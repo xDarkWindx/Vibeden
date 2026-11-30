@@ -51,6 +51,14 @@ public:
 
     [[nodiscard]] virtual std::string GetDeviceVendor() const = 0;
 
+    /// Shutdown phase 3 (docs/critical-path-study.md 10.7.2), after the GPU and back threads are joined: the renderer's
+    /// own threads that consume their work (render thread, fence thread, pipeline workers). Nothing by default.
+    virtual void StopThreads() {}
+
+    /// Shutdown phase 4: the device's queue and presentation are drained and idle, with every cache and channel alive.
+    /// Nothing by default.
+    virtual void DrainWorker() {}
+
     /// Video memory in use and its budget, in bytes, for a display read at its own rate (the performance overlay).
     /// False when the renderer cannot say; the default says nothing rather than a number it does not have.
     [[nodiscard]] virtual bool QueryVideoMemory(u64& used, u64& budget) const {

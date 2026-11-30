@@ -17,7 +17,6 @@
 #include "common/literals.h"
 #include "common/logging.h"
 #include "video_core/back_thread_stats.h"
-#include "video_core/draw_side_worker.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -104,17 +103,20 @@ StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& mem
 StagingBufferPool::~StagingBufferPool() = default;
 
 StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred) {
-    DRAW_SIDE_BACK_ONLY(Staging, Request(size, usage, deferred));
-    const auto shared_lock = guard.Lock(); // PD2-E4-B1: E and the render thread under render_thread=on
     VideoCommon::DrawSides::PoolUse(); // docs/draw-path-plan.md 24 (PD-0): both caches take from this pool
-    if (!deferred && usage == MemoryUsage::Upload && size <= region_size) {
-        return GetStreamBuffer(size);
+    if (VideoCommon::RenderThread::RouteStagingRequest(guard.Shared(), guard.OnStreamOwner(), deferred,
+                                                       usage == MemoryUsage::Upload, size,
+                                                       static_cast<size_t>(region_size)) ==
+        VideoCommon::RenderThread::StagingRoute::StreamNoLock) {
+        if (const std::optional<StagingBufferRef> ref = TryGetStreamBuffer(size)) {
+            return *ref;
+        }
     }
+    const auto shared_lock = guard.Lock(); // PD2-E4-B1 / PD2-E5-S1: R, 3rd thread, fallback, or non-stream
     return GetStagingBuffer(size, usage, deferred);
 }
 
 void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) {
-    DRAW_SIDE_BACK_ONLY(Staging, FreeDeferred(ref));
     const auto shared_lock = guard.Lock(); // PD2-E4-B1: E and the render thread under render_thread=on
     auto& entries = GetCache(ref.usage)[ref.log2_level].entries;
     const auto is_this_one = [&ref](const StagingBuffer& entry) {
@@ -174,7 +176,7 @@ void StagingBufferPool::Invalidate(const StagingBufferRef& ref) {
                  ref.invalidate.memory_type);
     }
     if (ref.invalidate.state == VideoCommon::InvalidateDescriptor<VkDeviceMemory>::State::NonCoherent &&
-        VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) { // the full download staging line (3.38)
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_invalidations, 1);
     }
     InvalidateApi api{device};
@@ -182,7 +184,6 @@ void StagingBufferPool::Invalidate(const StagingBufferRef& ref) {
 }
 
 void StagingBufferPool::TickFrame() {
-    DRAW_SIDE_BACK_ONLY(Staging, TickFrame());
     const auto shared_lock = guard.Lock(); // PD2-E4-B1: E and the render thread under render_thread=on
     current_delete_level = (current_delete_level + 1) % NUM_LEVELS;
 
@@ -191,12 +192,32 @@ void StagingBufferPool::TickFrame() {
     ReleaseCache(MemoryUsage::Download);
 }
 
-StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
-    VideoCommon::DrawSides::PoolUse();
+size_t StagingBufferPool::ReleaseIdleBuffers() {
+    const auto shared_lock = guard.Lock(); // same contract as Request/FreeDeferred/TickFrame (A3-B2)
+    size_t released = 0;
+    for (StagingBuffersCache* cache : {&device_local_cache, &upload_cache, &download_cache}) {
+        for (StagingBuffers& staging : *cache) {
+            released += std::erase_if(staging.entries, [this](const StagingBuffer& entry) {
+                return scheduler.IsFree(entry.tick);
+            });
+            staging.iterate_index = 0;
+            staging.delete_index = 0;
+        }
+    }
+    return released;
+}
+
+std::optional<StagingBufferRef> StagingBufferPool::TryGetStreamBuffer(size_t size) {
     if (AreRegionsActive(Region(free_iterator) + 1,
                          (std::min)(Region(iterator + size) + 1, NUM_SYNCS))) {
         // Avoid waiting for the previous usages to be free
-        return GetStagingBuffer(size, MemoryUsage::Upload);
+        return std::nullopt;
+    }
+    const bool wraps = iterator + size >= stream_buffer_size;
+    if (wraps && AreRegionsActive(0, Region(size) + 1)) {
+        // Avoid waiting for the previous usages to be free. Checked before any cursor moves: the wrap used to reset the
+        // cursors first, so the next call took offset 0 while the GPU still used it (or scanned a reversed range).
+        return std::nullopt;
     }
     const u64 current_tick = scheduler.CurrentTick();
     std::fill(sync_ticks.begin() + Region(used_iterator), sync_ticks.begin() + Region(iterator),
@@ -204,17 +225,12 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
     used_iterator = iterator;
     free_iterator = (std::max)(free_iterator, iterator + size);
 
-    if (iterator + size >= stream_buffer_size) {
+    if (wraps) {
         std::fill(sync_ticks.begin() + Region(used_iterator), sync_ticks.begin() + NUM_SYNCS,
                   current_tick);
         used_iterator = 0;
         iterator = 0;
         free_iterator = size;
-
-        if (AreRegionsActive(0, Region(size) + 1)) {
-            // Avoid waiting for the previous usages to be free
-            return GetStagingBuffer(size, MemoryUsage::Upload);
-        }
     }
     const size_t offset = iterator;
     iterator = Common::AlignUp(iterator + size, MAX_ALIGNMENT);

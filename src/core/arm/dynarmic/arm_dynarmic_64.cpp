@@ -11,6 +11,8 @@
 #include <ranges>
 #include <unordered_map>
 
+#include "common/cpu_features.h"
+#include "common/logging.h"
 #include "common/settings.h"
 #include "core/arm/debug.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
@@ -18,6 +20,7 @@
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
 #include "core/core_timing.h"
 #include "core/guest_clock.h"
+#include "core/policy_registry.h"
 #include "core/hle/kernel/k_process.h"
 #include "dynarmic/interface/A64/config.h"
 #include "video_core/back_thread_stats.h"
@@ -236,13 +239,14 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
         config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
         config.only_detect_misalignment_via_page_table_on_page_boundary = true;
 
-        config.fastmem_pointer = page_table->fastmem_arena ?
+        const bool disable_fastmem = Core::Policy::Session().capture_compat;
+        config.fastmem_pointer = (!disable_fastmem && page_table->fastmem_arena) ?
             std::optional<uintptr_t>{reinterpret_cast<uintptr_t>(page_table->fastmem_arena)} :
             std::nullopt;
         config.fastmem_address_space_bits = std::uint32_t(address_space_bits);
         config.silently_mirror_fastmem = false;
 
-        config.fastmem_exclusive_access = config.fastmem_pointer != std::nullopt;
+        config.fastmem_exclusive_access = !disable_fastmem && config.fastmem_pointer != std::nullopt;
         config.recompile_on_exclusive_fastmem_failure = true;
 
         if (reinterpret_cast<u64>(m_system.DeviceMemory().buffer.BackingBasePointer() +
@@ -270,7 +274,6 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     // Timing
     config.wall_clock_cntpct = m_uses_wall_clock;
     config.enable_cycle_counting = !m_uses_wall_clock;
-
     // Code cache size
 #if defined(ARCHITECTURE_arm64) || defined(__sun__) || defined(__NetBSD__) || defined(__DragonFly__) || defined(__OpenBSD__)
     config.code_cache_size = std::uint32_t(128_MiB);

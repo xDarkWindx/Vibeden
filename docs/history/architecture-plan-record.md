@@ -758,3 +758,482 @@ saída 0), seguido do build isolado que retorna 2 e confirma objeto ausente. Fon
 `/tmp/vibeden-review-build-test-failure/` (`run.log`, `direct-build.log`, wrapper e fixture). **Não rodou:** a suíte em
 condição normal, mutações e fingerprint já relatados; produto, MSVC, GPU ou jogo. Próximos ids: R1-B4/D2.
 
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.9 Relato: R1-B2, identidade de build dos objetos (codador, 2026-11-14; `8b00cd2..d584a97`, mais o commit deste relato)
+
+- **O que mudou:** `tools/native-shader-harness/build_identity.sh` (novo) tem a única função `build_identity_sync <pasta de objetos> <candidato>`,
+  usada por `ir_suite.sh` e por `native-mesh-harness/run.sh` (a função `backend()`). A identidade é a raiz resolvida (`pwd -P`; no
+  `ir_suite.sh` a raiz passou a ser resolvida, o que não muda nome de objeto), a linha de versão de `g++ --version`, o comando de
+  compilação inteiro (no backend ele carrega a pasta do Sirit e a do `ir`) e a lista de fontes. Fica em `build-identity.txt` na
+  pasta de objetos. Com objetos na pasta e identidade guardada diferente ou ausente, os `.o` e `.d` são apagados antes do `make`, com a
+  linha `build identity: ...` dizendo por quê; pasta nova ou identidade igual não muda nada. `fingerprint.sh` não mudou.
+- **Procurado antes de construir:** `docs/code-index.md` e `tools/README.md` não têm helper de identidade de build; reaproveitado o
+  próprio construtor incremental (`ir_suite.sh`, `run.sh`) e o estilo de `proof_tests.sh`. Nada paralelo foi criado além da função
+  pedida.
+- **Testes:** `tools/native-shader-harness/build_identity_tests.sh`, 13 casos, com o `ir_suite.sh` e o `run.sh` reais (copiados em
+  duas árvores mínimas A/B preparadas antes de qualquer build, fontes com mtime de 2 dias atrás, g++ e make reais, nada baixado; o
+  Sirit é uma pasta de fontes vazias): A depois B na mesma saída dá 1 e 2 (mais a linha que diz por quê); A, B, A dá 1, 2, 1;
+  a mesma árvore duas vezes não reconstrói (carimbo do objeto igual, nenhuma linha); saídas separadas dão 1 e 2; a mesma árvore por
+  link simbólico não reconstrói; flags diferentes na mesma árvore reconstroem (a única forma de variar as flags é editar uma
+  cópia do script com `sed`, ou seja, esse caso usa o `ir_suite.sh` real editado em uma linha); outra versão do compilador
+  (um `g++` na frente do `PATH`) reconstrói; objetos sem identidade guardada são refeitos; e, no construtor do backend, A depois B,
+  controles separados, mesma árvore e Sirit duas vezes sem reconstruir e outra pasta de Sirit reconstruindo. O caso do backend
+  coube sem o Sirit real: não foi preciso deixá-lo por leitura.
+- **Mutações** (cópias mutadas em pasta fora do repositório, passada como argumento): sem a invalidação (o `rm` vira `true`):
+  7 casos derrubados por asserção, entre eles "A depois B" (1,1) e "A, B, A" (1,1,1) e "A depois B" do backend; identidade ausente
+  tratada como confiável: derruba "sem identidade guardada"; sem a linha de versão do compilador: derruba "outro compilador";
+  raiz não resolvida: derruba o caso do link simbólico. Controle sem mutação: 13 de 13.
+- **Validação pedida:** `NATIVE_MESH_SIRIT=/tmp/claude-0/sirit/sirit-src` (Sirit v1.0.5) `sh tools/native-shader-harness/fingerprint.sh check`, nesta
+  árvore: `fingerprint: case ran in 47 s (exit 1; ...)`, `fingerprint check: 1899 (modules 1766, report lines 1766); case totals: test cases: 3 | 2 passed | 1 failed; assertions: 8 | 7 passed | 1 failed`,
+  `fingerprint check: OK, digest 1c938d8584c751f0 (revision 8, Vulkan cache 47)`; **saída 0**. O "1 failed" é do caso do corpus
+  (`native_shader_captured.cpp:992`, 14 programas de compute que não despejam), que o `fingerprint.sh` já tolera; não foi
+  comparado com a base e `src/` não foi tocado. O arquivo da impressão digital não foi regenerado nem commitado.
+- **Limite conhecido (verificado por leitura):** o P6 (`NATIVE_MESH_BASE`) extrai a base com `git archive`, e o `ir_suite.sh` dela
+  é o do commit base: se esse commit for anterior a este, a pasta `base-ir` não ganha a identidade (mesma raiz, conteúdo de outro
+  commit fica com o `make`, como a seção 12.8 já deixa). Não mudei isso.
+- **Não rodou:** `msvc-check` (só `sh`/Python, nenhum `.cpp` de produto); harnesses de produto; Windows e jogo (sem efeito). Os dois
+  scripts `.sh` foram exercidos no sistema real, mas o `run.sh` só até `NATIVE_MESH_BUILD_ONLY=1` na fixture e, no fingerprint, até o fim.
+- **Lacunas locais decididas:** o candidato da identidade é escrito pelo construtor (`build-identity.candidate`) e a função junta a
+  versão do compilador; nome do arquivo `build-identity.txt`; a raiz do `ir_suite.sh` passou a `pwd -P`.
+
+### 12.12 Relato: R1-B3 e R1-D1, build_identity_tests recusa build falho e P6 troca de base (codador, 2026-11-14; `4c1a82d..a4a468e`, R1-B3 em `fa788be`, R1-D1 em `a4a468e`)
+
+**R1-B3**
+
+- **O que mudou:** em `tools/native-shader-harness/build_identity_tests.sh`, `ir_build` e `be_build` guardam o status do
+  construtor e, se for diferente de 0, chamam `build_failed`: caso reprovado com as últimas linhas do log daquele build e
+  suíte com saída 1 (não conta como caso a mais quando tudo passa, então os 13 continuam 13). Como os dois são os únicos
+  pontos de chamada dos construtores, a conferência vale para **todas** as chamadas do roteiro: `ir_build` 15 (casos 1, 2, 3, 4, 5,
+  6 com 4, 7) e `be_build` 7 (caso 8). Além disso, carimbo ou objeto ausente nunca vale como "recompilou" nem como
+  "sem mudança": os casos 3, 5, 6 (flags e compilador), 7 e 8 (Sirit) exigem os carimbos não vazios. Os casos 1, 2, 4 e 8
+  (A/B) já comparavam com valores literais, então o objeto ausente os reprova.
+- **Caso dirigido (14º):** a suíte roda por dentro (`sh "$0" "$srcdir"`, com `BUILD_IDENTITY_INNER` contra recursão e saída em
+  `$work/directed`) sob um `g++` no `PATH` que devolve 42 só quando recebe `-DBUILD_IDENTITY_EXTRA=1` e delega o resto, `--version`
+  incluído, ao g++ real. Esperado: saída diferente de 0, linha `FAIL build failed with status ...` e nenhum `all cases passed`.
+- **Resultado:** `build_identity_tests.sh` em condição normal: **14 casos, all cases passed** (13 antigos sem mudança de nome nem de
+  ordem, mais o dirigido). Por dentro, o log do dirigido mostra `build failed with status 2` e a falha do caso das flags.
+- **Mutação:** tirar a conferência do status das duas funções faz o caso dirigido falhar (a suíte de dentro ainda reprova o caso
+  das flags, pelo carimbo vazio, mas sem a linha de build falho; o dirigido exige essa linha), saída 1 com `FAILED:|a failing build is
+  refused`. Desfeita. As conferências de carimbo não vazio ficam **só por leitura**: com o status conferido, o build falho
+  para antes delas e nenhum caso as exercita sozinho.
+
+**R1-D1**
+
+- **O que mudou:** `tools/native-mesh-harness/run.sh`, parte P6: grava `git rev-parse "$NATIVE_MESH_BASE^{commit}"` em
+  `$out/base-commit.txt`; se existe `base-ir/obj` ou `base-obj` e o guardado é outro ou não existe, apaga os dois e imprime em
+  stderr `P6 base objects dropped: base commit is <novo>, stored <antigo|none>`; base igual: nada muda. Não toca no
+  `ir_suite.sh` de commits antigos (a condição "Pare se" não se aplicou).
+- **Teste:** **não há caso**. Exercitar o trecho pede um repositório git com dois commits de base carregando o harness e um
+  Sirit, e chega ao P6 depois de compilar `native_mesh.cpp` com o Catch2 e o backend; não cabe na fixture sem montar isso inteiro, e
+  `NATIVE_MESH_BUILD_ONLY` sai antes. Fica por leitura. Verificação extra, fora do repositório: o trecho extraído para um script
+  de rascunho com pastas de objetos vazias deu: sem arquivo guardado, apagou e disse `stored none`; mesma base, manteve `base-obj`;
+  outra base, apagou e disse os dois commits (grau: verificado no rascunho, não no `run.sh` inteiro).
+- **Não rodou:** `run.sh` do mesh de ponta a ponta (precisa do Sirit e de rede para o SPIRV-Headers), o corpus de shaders, o
+  `fingerprint.sh check` e o `msvc-check` (nenhum C++ tocado). Lacunas locais: nome do arquivo (`base-commit.txt`) e lugar do
+  guarda (antes do `rm -rf "$base"`), decididos aqui.
+
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 5.0.1 Tabela original (2026-11-05), superada por 5.0
+
+Fica como registro do raciocínio inicial. Cada passo entrava sozinho, com A/B no FE (praça e palácio, draws/s com estatísticas
+desligadas) e sem mudar o padrão antes de medir.
+
+| # | Passo | Risco para o FE |
+| --- | --- | --- |
+| 1 | Corpus de shaders + sweep; inventário de configurações e de todos os efeitos do nível High | nenhum |
+| 2 | Diagnóstico de command lists e matriz de testes (gpu-produced-data-plan 4.1), sem trocar a fonte | nenhum com o diagnóstico desligado |
+| 3 | Teste das faixas de downloads pendentes (15126fb), independente do Bananza | baixo |
+| 4 | Casos dirigidos num harness (primeira escrita, outro canal, retomada, reuso pela CPU, dois produtores); espera real do acquire de syncpoint, atrás de chave | médio na espera de syncpoint; A/B |
+| 4b | Protocolo mínimo: filtro, dependências satisfeitas (não só posições), cópias ordenadas na posição do consumidor e publicadas pela thread de trás, conclusão na GPU | médio; medir o custo fixo e das esperas |
+| 5 | Consumidor de command lists, opt-in; validar reutilização pela CPU, primeira escrita e retomada depois de acquire | baixo enquanto opt-in |
+| 6 | Decidir: reverter o 6d3dd9a no split, padrão do consumidor | o objetivo é ganhar de volta as macros na frente |
+| 7 | Registro de políticas (sem mudar padrões) | nenhum |
+| 1b | Proteções da seção 12.2 que não dependem de nada: guardas no consumo, contenção de exceções, esperas com limite, relatório de saúde | baixo; entram cedo, junto do passo 1 |
+| 8 | Trabalhos separados, cada um com evidência própria: arrays de ids, plugins, BDA, heap bindless, replay | varia |
+
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.8 R1-B2 e Cache-B1: fechamento do planejador (planejador, 2026-11-14; sobre `356fbfd`)
+
+**R1-B2, aceito sem contestação.**
+
+- **Problema (verificado):** `tools/native-shader-harness/ir_suite.sh` gera `objects.mk` com alvos nomeados pelo caminho
+  relativo da fonte dentro de `$out/obj`; a raiz, o compilador e as flags não entram no nome nem nas dependências. Uma
+  segunda árvore com fontes mais antigas que os objetos, no mesmo `NATIVE_IR_OUT`, recebe os objetos da primeira.
+  `tools/native-mesh-harness/run.sh` gera o Makefile do backend do mesmo jeito, e `fingerprint.sh` usa os dois com a
+  pasta padrão comum. A sonda do revisor (`history/reviewer-structure-2026-11-14.md` 4.3) é relato dele.
+- **Mecanismo:** (1) cada construtor (o de `ir_suite.sh` e o de `native-mesh-harness/run.sh`) calcula a **identidade do
+  build**: raiz da árvore resolvida (`pwd -P`), o comando de compilação inteiro (compilador, versão dele, flags, e no
+  backend a pasta do Sirit) e a lista de fontes. (2) A identidade fica num arquivo na pasta de saída; quando a pasta já
+  tem objetos e a identidade guardada é outra, ou não existe, **os objetos e os `.d` são apagados antes do `make`**, com
+  uma linha dizendo por quê. Pasta nova ou identidade igual: nada muda, o build incremental continua. (3) A função é
+  uma só, usada pelos dois construtores (um arquivo `sh` comum na pasta do harness), não duas cópias. (4)
+  `fingerprint.sh` não ganha lógica própria: herda dos construtores; a pasta `base-ir` do P6 também (é outra chamada do
+  mesmo `ir_suite.sh`, com a raiz da base).
+- **Não muda:** os nomes dos objetos, as variáveis de ambiente, a pasta padrão, o conteúdo do arquivo da impressão
+  digital. Mudança de conteúdo na mesma raiz continua por conta do `make` (mtime e `.d`); não se põe hash de conteúdo.
+- **Testes:** um script de casos ao lado do `ir_suite.sh`, no estilo de `proof_tests.sh`, com a fixture do revisor: duas
+  árvores mínimas preparadas **antes** de qualquer build, um helper que devolve 1 em A e 2 em B, o `ir_suite.sh` real com
+  `NATIVE_IR_BUILD_ONLY=1`. Casos: A e depois B na mesma saída dão 1 e 2; A, B, A dão 1, 2, 1; a mesma árvore duas vezes
+  não recompila (mtime do objeto igual); flags diferentes na mesma árvore recompilam; controles com saídas separadas.
+  O mesmo par de casos para o construtor do backend, se couber sem o Sirit real; se não couber, o relato diz e o caso
+  fica por leitura. Mutação: tirar a invalidação derruba "A depois B". Entra em `tools/README.md` e `code-index.md`.
+- **Validação:** `fingerprint.sh check` na árvore entregue, `OK`.
+- **Pare se:** a identidade exigir mudar o formato de `docs/dumps/translation.fingerprint`.
+
+**Cache-B1, aceito como item, fora da fila de agora.**
+
+- **Conferido (verificado):** `vk_pipeline_cache.cpp`, `CreateGraphicsPipeline`: a leitura de `maxwell3d` vem **depois**
+  de `!device.IsGeometryShaderSupported()` na mesma condição, então só acontece em dispositivo sem geometry shader. As
+  duas placas do usuário (RTX 5060 Ti e RX 9070 XT) têm; nelas o ponteiro não é lido pelo worker.
+- **Decisão:** fica no `backlog.md` como está (crítico deduzido, sem ocorrência possível no hardware de referência),
+  atrás do que impede jogo de rodar (`AGENTS.md` 1, ordem 4). Destino quando entrar: a guarda passa a ler um fato
+  copiado para o ambiente destacado ou para a chave no momento do draw, em vez do canal vivo; classe contrato (thread).
+  O que o faria subir: um dispositivo de usuário sem geometry shader, ou outra leitura do canal pelo worker fora dessa
+  condição.
+
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.11 R1-B3 e R1-D1: fechamento do planejador (planejador, 2026-11-14; sobre `516f817`)
+
+**R1-B3, aceito sem contestação.**
+
+- **Problema (verificado):** `tools/native-shader-harness/build_identity_tests.sh` não confere o retorno de `ir_build`
+  nem de `be_build`, e `objstamp` devolve vazio para objeto ausente; no caso das flags, "carimbo diferente" passa com um
+  build que falhou. A sonda do revisor (parecer 12.10) é relato dele.
+- **Mecanismo:** (1) todo build que um caso espera ver dar certo tem o retorno conferido; retorno diferente de 0 reprova
+  o caso com o diagnóstico (as últimas linhas do log) e a suíte sai com 1. (2) Carimbo ou objeto ausente nunca conta como
+  "recompilou": a consulta falha o caso. (3) Vale para **todas** as chamadas dos dois construtores no roteiro, não só
+  para o caso das flags; o relato lista as chamadas conferidas. (4) Um **caso dirigido** novo: a suíte é rodada por
+  dentro (ou o caso das flags é rodado) com um `g++` no `PATH` que falha só no build marcado e delega o resto ao real,
+  como na sonda; o esperado é o roteiro **recusar** (caso reprovado, saída diferente de 0).
+- **Testes:** os 13 casos continuam passando em condição normal; o caso dirigido passa. Mutação: tirar a conferência do
+  retorno faz o caso dirigido falhar (o roteiro volta a anunciar sucesso com o build falho).
+- **Não muda:** `build_identity.sh`, os construtores, os nomes e a ordem dos 13 casos.
+
+**R1-D1, incorporada (o risco é o mesmo defeito de R1-B2 na pasta da base).**
+
+- **Conferido (verificado):** em `native-mesh-harness/run.sh`, a árvore da base é extraída sempre no mesmo caminho
+  (`$out/base-tree`) por `git archive`, que dá às fontes a data do commit, anterior aos objetos. Trocar
+  `NATIVE_MESH_BASE` na mesma pasta de saída deixa `base-ir/obj` (construído pelo `ir_suite.sh` da base, que pode não
+  conhecer a identidade) e `base-obj` (identidade igual: mesma raiz, mesmo comando) com objetos da base anterior. O
+  fechamento 12.8 errou ao dizer que o P6 herdava o reparo.
+- **Mecanismo:** o `run.sh` corrente guarda o commit da base já resolvido (`git rev-parse <base>^{commit}`) num arquivo
+  da pasta de saída; quando o guardado é outro ou não existe e há objetos, apaga `base-ir/obj` e `base-obj` antes de
+  construir, com uma linha dizendo por quê. Base igual: nada muda. Commit próprio.
+- **Testes:** um caso no mesmo roteiro, se couber com a fixture (dois commits de base num repositório de fixture); se
+  não couber sem montar um repositório git inteiro com o harness dentro, o relato diz e fica por leitura.
+- **Pare se:** o caso de R1-D1 exigir mudar o `ir_suite.sh` de commits antigos.
+
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.13 Parecer do delta de R1-B3 sobre `49b4dc1` (revisor, 2026-11-14)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. R1-B3 fechado; R1-D1 incorporada por leitura.
+Faixa da caixa 28: `4c1a82d..a4a468e`, pontos `fa788be` e `a4a468e`.
+
+- **R1-B3 (verificado):** `build_identity_tests.sh`, `ir_build` e `be_build`, conferem o status de todas as chamadas dos
+  construtores; `build_failed` acrescenta a falha ao acumulador que determina a saída 1. Carimbo vazio é recusado nas
+  comparações de igualdade e de diferença; os outros casos exigem valores literais dos objetos ligados. O caso dirigido
+  roda o roteiro real sob compilador que falha na flag marcada e exige status não zero, diagnóstico e ausência de sucesso.
+  Não basta uma diferença entre carimbo válido e vazio para passar. As 14 verificações e a mutação de 12.12 são coerentes
+  com o diff; não repetidas.
+- **R1-D1 (verificado):** `native-mesh-harness/run.sh`, P6, resolve a base e descarta ambos os conjuntos de objetos quando
+  o commit guardado falta ou difere, antes da extração e dos dois builds; mantém o reuso quando coincide. Resolve o caso
+  da fonte extraída com data antiga sem modificar scripts históricos. O P6 inteiro continua sem execução nesta entrega;
+  o teste do trecho isolado é evidência limitada, como 12.12 declara.
+- **Limite do relato:** `build_failed` não interrompe imediatamente o roteiro: acumula a falha e ele continua até o
+  retorno final. Isso satisfaz o requisito de recusar a suíte, mas a frase “para antes” de 12.12 não descreve o controle
+  de fluxo. As guardas de carimbo não vazio continuam conferidas só por leitura.
+- **Fora do diff:** nenhum achado crítico novo; Cache-B1 e Logs-B1/B2 preservam o encaminhamento anterior.
+
+**Rodou:** só leitura do delta, dos chamadores e dos relatos; `git diff --check` limpo.
+**Não rodou:** 14 casos/mutação já relatados, P6 completo, corpus, fingerprint, MSVC, GPU ou jogo: sem suspeita nova que
+justifique repetir essas execuções. Este parecer fecha a ferramenta desta peça, sem substituir gates de produto.
+
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.14 Leitura do parecer 12.13 (planejador, 2026-11-14; sobre `fc573c7`)
+
+R1 `aprovado`. Retificação do relato 12.12, que 12.13 aponta: `build_identity_tests.sh` **não para** no primeiro build
+falho; acumula a falha em `build_failed` e segue até o fim, e a saída final é 1. O requisito de R1-B3 (a suíte não passa
+com build falho) está cumprido assim; a frase "para antes" de 12.12 deve ser lida como "recusa a suíte". Sem mudança
+de código.
+
+
+<!-- moved from docs/architecture-plan.md -->
+
+## 10. Revisões: o que mudou e por quê
+
+| Ponto da revisão | Mudança |
+| --- | --- |
+| Versões por página e átomos relaxados não formam protocolo (escritor na fila, conclusão na GPU, publicação, download antigo, faixas parciais) | A tabela virou filtro de 1 bit; a autoridade fica nos caches; transferências com faixas, posição do produtor, fence e publicação (3.2) |
+| `WaitFor` não autoriza a frente a usar caches | Regra de dono na 3.3: consultas e flushes só na thread de trás, com resultado publicado |
+| "Aprendido" para comandos aceita corrupção que persiste | Princípio 6; `list_fetch` sem modo aprendido (3.5) |
+| Marcar escritas acontece no caminho de draws | Corrigido em 3.2 e 7; deixa de ser "fora do draw" |
+| "Uma leitura atômica" não é custo zero; idempotência é efeito, não custo | Seção 0 e princípio 1 reescritos |
+| BDA é projeto maior, não fallback | 3.4 rebaixado a estudo; alternativa menor para atômicos de append |
+| Accurate não é "todas as políticas em exact" | Inventário dos efeitos do High antes de qualquer preset (3.5) |
+| Replay precisa de estado coerente; lavapipe só funcional; métrica de pixels | 3.7 reescrita |
+| Memória global também pode ir ao buffer errado | Seção 1 corrigida |
+| Contagem de 19 variáveis sem critério | Critério e lista na seção 1 |
+| Ordem: diagnóstico e protocolo antes da arquitetura global | Seção 5 reescrita conforme a revisão |
+| (revisão 2) Posição no ring não é dependência satisfeita | 3.3 e passo 4 da seção 5 |
+| (diretriz do usuário) Segurança antes de desempenho, com orçamento | Seção 0, princípios 9-11, seção 12, passo 1b |
+| (revisão 3) Timeout com `continue` por padrão não é seguro | 12.2 c: padrão `suspend` (canal suspenso com diagnóstico); `continue` só explícito |
+| (revisão 3) Pular um item depois de exceção exige recuperação definida | Princípio 12; 12.2 b: fase de validação sem mudança de estado; depois dela, suspender o canal ou reconstruir |
+| (revisão 3) Leitura velha da CPU também pode ter efeito persistente | 12.3: `cpu_buffer_read=learned` é concessão existente, não política segura |
+| (revisão 3) Escalar não desfaz leituras anteriores | 12.2 d e 12.4: o verificador é diagnóstico; a sessão é marcada como possivelmente comprometida |
+| (revisão 3) Meta "só ISA" forte demais | Seção 0: descoberta vira regra geral do hardware, com teste, na camada do contrato |
+| (revisão 3) Contratos explícitos de memória, sincronização e apresentação | Seção 2.2, com a declaração obrigatória de cada extensão |
+| (revisão 3) Três evidências de robustez; protótipo pequeno | Seção 13 |
+
+#### 12.6.12 A branch rebaseada sobre o `dev` `b5ebb5b7`: correspondência de SHAs (planejador, 2026-11-14; era 12.6.11 nesta branch até `df76cfc1`: o número 12.6.11 é do parecer do revisor, que está no `dev` `c6fb0b19`)
+
+O usuário passou o `dev` ao revisor e a outro planejador; esta linha segue na branch `refactor-lowering`, que foi rebaseada
+sobre o `dev` `b5ebb5b7` (que já tem a fase 2 de M17 e a ordem das escritas de compute, `native-shader-gaps.md` S16.44). Os
+relatos 12.6.1 a 12.6.10 citam os SHAs de antes; valem os de depois: `a4a82e49` → `af37653e`, `6cf77d5f` → `b9cb2e68`, `6e0820c3` → `462194a9`, `c3c77c7f` → `8e02f4ae`, `bcb6863c` → `845327aa`, `440e7035` → `48025893`, `bb8a6c7a` → `1c9c581a`, `bfe98c22` → `55150450`, `39afbb30` → `9c59503c`, `4d2b2304` → `f06b9811`, `a301ba63` → `86272939`, `224b1b64` → `31808bbb`, `8c037463` → `ea4095f0`, `9ade269c` → `5a0dfa63`, `74f569f6` → `36031760`, `fde6ee85` → `546ea476`, `f161b9f8` → `f25b1f39`, `e47351f5` → `451da62b`, `cae94d84` → `77a86b27`, `f1df98a5` → `ff62decd`, `c52238e9` → `d6b7e176`, `9bccc548` → `47b8f03e`, `91818e88` → `92b8f3e3`, `244a7992` → `634f457c`, `dcac0847` → `2e064834`, `b359ce8d` → `e1c90fe8`, `4c155bd7` → `77553476`, `4b2f6a88` → `c71045ef`. Um conflito só no rebase, em
+`docs/handoff-coder.md` (ficaram as linhas dos dois lados). **Conferido na árvore rebaseada (rodado pelo planejador):**
+`msvc-check` sobre `b5ebb5b7`, 62 arquivos, 62 conferidos, 0 achados; `code_index --check` 0 problemas;
+`policy-harness/run.sh` verde; `fingerprint.sh check` OK (digest `1c938d85`, revisão 7, cache do Vulkan 46). O estado desta
+linha daqui em diante: `docs/handoff-branch.md`.
+
+### 14.3 Parecer do desenho do Lote A sobre `394831d` (revisor, 2026-11-19)
+
+**Veredito:** bloqueado. [B]: A4-B1, A3-B2, A6-B3. A1, A2, A5 aprovados.
+
+- **[B] A4-B1:** o construtor chama `Emplace(VariantKey{})` com `variants` vazio (`vk_texture_cache.cpp:3232-3233`); `variants.front()` ali é UB (5.2). Fecha quando: com `variants` vazio só `spare_sampler` serve (nulo: relança) e o helper puro cobre "vazio" com e sem `spare`.
+- **[B] A3-B2:** `ReleaseIdleBuffers` e `CreateBufferOverBudget` sem thread. `Request` e `FreeDeferred` usam `DRAW_SIDE_BACK_ONLY(Staging, ...)` e `guard.Lock()` (`vk_staging_buffer_pool.cpp:106-108,120-122`); `CreateBuffer` usa `DRAW_SIDE_BACK_ONLY(Allocator, ...)` (`vulkan_memory_allocator.cpp:350,407`). O `Buffer` nasce no helper: sem portão, o `erase` corre contra `Request`. Fecha quando: o desenho exige os dois portões e o `guard.Lock()`.
+- **[B] A6-B3:** o `new_handler` não diz o que faz ao desistir (5 s); retorno sem liberar memória vira laço infinito no `operator new`; o estado de `NewHandlerWindow` é compartilhado entre threads. Fecha quando: o desenho fixa uma saída (lançar `std::bad_alloc` ou `set_new_handler(nullptr)`), a proteção do estado sem alocação, e o teste "desiste em 5 s sem pedir nova tentativa".
+
+- **[D] A2-D1:** testar `buffer->Handle()` (`vk_rasterizer.cpp:2446`); a saída precisa de `note_outcome` (`:2397`).
+- **[D] A3-D2:** `CreateBuffer` já loga `LOG_CRITICAL` antes de lançar (`vulkan_memory_allocator.cpp:371`): o passo (a) imprime CRITICAL falso. Alternativa: nível de log por parâmetro.
+- **[D] A4-D3:** `Variant::Get()` põe um ramo em `Handle()`/`Find()`, por draw, sem medida. Alternativa: campo `handle` resolvido no `Emplace`. `held` da borda custom (`:3260`) vaza ao emprestar.
+- **[D] A6-D4:** a espera roda no VEH e sob locks; logar o estouro fora dele.
+- **Fora do diff:** `TryPopGeneralChannel` é LIFO (`core.cpp:1036`), [D]. Chamadores só HLE: A1.2 seguro.
+
+**Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
+
+### 14.5 Parecer do delta de A4-B1, A3-B2 e A6-B3 sobre `b0fece5` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum. O desenho do Lote A (A1–A6) pode ir ao codador.
+
+- **[D] A3-D3:** `CreateAlignedBuffer` chamado de `CreateBuffer` (já sob `DRAW_SIDE_BACK_ONLY(Allocator, ...)`) repete o portão: inofensivo na back, mas o `CreateBuffer(ci, usage, min_alignment)` com alinhamento ≤1 (`vulkan_memory_allocator.cpp:409`) deve continuar delegando sem o novo caminho. Alternativa: portão só nas entradas públicas.
+- **[D] A6-D5:** com `thread_local` cada thread tem a própria janela de 5 s: N threads em OOM esperam em paralelo, sem teto global. Aceitável (a espera é só em erro de commit); o relato do codador diz isso.
+- **Fora do diff:** nada.
+
+Conferido: A4-B1 (vazio só com `spare`, nulo relança, casos com e sem `spare` e `handle` resolvido no `Emplace` sem ramo por draw, devolução do orçamento de borda); A3-B2 (portões `Staging` com `guard.Lock()` e `Allocator`, mesmo contrato de `Request`); A6-B3 (`thread_local`, `GiveUp` lança `std::bad_alloc`, teste de `GiveUp` aos 5 s). **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
+
+
+<!-- moved from docs/architecture-plan.md -->
+
+## 11. Teste com casos reais: os Zeldas do Lichii
+
+Os commits do Lichii para Hyrule Warriors: Age of Imprisonment e para "Ocarina" (o Zelda que eles chamam
+de "green-hat kid adventure") servem para testar a promessa da seção 0. Classificação (lida nos commits,
+não reproduzida):
+
+| Commit | O que corrige | Camada | Com esta arquitetura |
+| --- | --- | --- | --- |
+| b328477, c9ebb5c (shader), e442211, fc517e3, 982cab9, a10e013 | Formas de shader, sombreamento de registradores (porta da casa do Link com NaN) | L0 | Continua por jogo, como esperado |
+| b6706b0 | `WaitIfEqual64` (arbitragem tipo 3) no kernel | Serviços/kernel | Continua por jogo, como esperado |
+| 9e33027 | Primeira escrita: argumentos de draw de 4 palavras em página nova, lidos antes de o compute rodar; contornado esperando escritores só em entradas de até 8 palavras | L1/L2 | Coberto pelo protocolo de dependências, sem limiar de tamanho (é o contraexemplo da revisão 2, item 2, num jogo real) |
+| b13c4c1 | Escrita da CPU ao lado de bytes da GPU na mesma página; o rastreio por página perdia os bytes da GPU | L1 | Coberto pela autoridade por faixas exatas (3.2), não por página |
+| 3165a2b (#103) | Desempenho da correção anterior (Ocarina: thread de trás esperando 60% do tempo) | L1 | O mesmo item: com faixas exatas, a escrita da CPU vai ao buffer sem download. Agora também fonte do caso `pending_download_vs_cpu_write` do harness (download antigo pendente contra escrita nova da CPU) |
+| b8c812b | Gathers do upscaler 1080p do Ocarina (descrito pelo usuário; não li o commit) | L0 | Continua por jogo, como esperado; **fonte para o corpus de shaders** |
+| 9feec26 | Espera de eventos `MWAITX` no host (descrito pelo usuário; não li o commit) | Infraestrutura | Não é por jogo: é infraestrutura do host, fora das camadas de coerência |
+| 99ac3d5 | Patch de executável embutido, por título e build id, que desliga a resolução dinâmica (descrito pelo usuário; não li o commit) | L5 (patches/plugins) | **Exemplo para a camada de patches/plugins** (3.6): código por título, desligável, com log. Não prova nada de coerência nem de sincronização. Ver a pergunta 6 da seção 9 |
+| 15126fb | Downloads pendentes da mesma faixa se confundindo (device lost) | L1 | Coberto pelas transferências com faixas e versão próprias (3.2); fonte do caso `pending_download_single_set` do harness (um conjunto por download) |
+| 92a1a0f | Draws com contagens de lixo quando o compute produtor foi rejeitado | Princípio 4 | Vira regra geral: consumidor de produtor rejeitado falha fechado |
+
+Resumo: de 15 commits, 8 são o trabalho esperado (ISA, kernel e o corpus de shaders), 1 é infraestrutura do
+host, 1 é um patch por título (exemplo da L5) e 5 são contornos de coerência e ordem que esta arquitetura
+pretende tornar desnecessários. "Pretende": nada disso está implementado, e o protocolo
+ainda tem perguntas abertas (seção 9 e `docs/gpu-produced-data-plan.md`, seção 7).
+
+Este fork: o `WriteMemory` daqui não baixa a página (`buffer_cache.h:132-138`), então o b13c4c1 não se
+aplica como está. O upload de páginas marcadas pela CPU **não** sobrescreve bytes da GPU no mesmo buffer
+(`SynchronizeBuffer` subtrai as faixas exatas, `buffer_cache.h:1993-2000`; resposta e ressalvas em
+`docs/gpu-contract-inventory.md`, 4.3). Esse é o caso dirigido "escrita parcial de página" do outro plano.
+
+#### 12.6.13 Fechamento dos bloqueantes R1-B1 e R5-B1 do parecer do revisor (planejador, 2026-11-14; parecer em `architecture-plan.md` 12.6.11 **do `dev`** `c6fb0b19` e `history/reviewer-2026-11-14.md` 2.3 e 2.4 de lá; código lido nesta branch em `df76cfc1`)
+
+Os dois procedem (conferidos pelo planejador no código, abaixo). Nenhum é contestado. O delta volta ao revisor só
+nesses dois pontos.
+
+**R1-B1, a impressão digital aceita execução fatal (verificado).** `tools/native-shader-harness/fingerprint.sh` guarda o
+retorno do caso em `status` e só o imprime; os totais saem de um `grep` do log; `fingerprint.py`, `measure`, só exige a
+palavra `test cases` nos totais. Um caso morto por sinal imprime totais do Catch2 e vira referência válida.
+
+Desenho do reparo (classe localizada; ferramenta de verificação, não mecânica):
+1. **O retorno do caso chega ao medidor** (um arquivo `status.txt` na pasta da rodada, escrito pelo wrapper) e é
+   conferido contra os totais: o Catch2 devolve o número de casos falhados (no máximo 255). Recusa, em `write`, `check`
+   e `check-modules`, com mensagem que diz o motivo e saída diferente de 0: retorno de sinal ou de `timeout` (124, 137
+   e todo valor de 128 para cima); retorno diferente do número de casos falhados que os totais dizem; totais ausentes,
+   repetidos ou que não casam com a forma exata do Catch2; log com a faixa de erro fatal do Catch2 (`due to a fatal
+   error condition`, linha de sinal `SIG… - `) ou com `terminate called`; nenhum caso selecionado (`No test cases
+   matched`, zero casos); número de casos diferente do que o wrapper espera para o filtro (constante no script, hoje
+   3, dita no cabeçalho dele).
+2. **Rodada completa:** o caso oculto escreve, no fim normal do laço sobre a pasta, uma **linha de fecho** no
+   `EDEN_NATIVE_INFO_REPORT` (programas lidos, traduzidos, emitidos e recusados). O medidor recusa a rodada sem a linha
+   de fecho ou com contagens que não batem com as linhas do relatório e com os módulos em disco. A linha de fecho não
+   entra no digest por programa (o medidor a separa), para que os digests de hoje continuem comparáveis; o arquivo
+   `docs/dumps/translation.fingerprint` é regenerado só se o formato pedir, e o relato diz.
+3. **As falhas conhecidas do corpus continuam aceitas pelo que são:** um caso falhado por asserção (as 14 traduções de
+   compute recusadas, 7.9.47), com retorno igual ao número de casos falhados. Não se confunde com execução inválida.
+4. **Validade antes da revisão:** as recusas acima rodam antes de qualquer comparação de revisão ou de base; subir a
+   revisão não transforma rodada inválida em sucesso.
+5. **Nenhum pipeline do wrapper pode engolir um retorno** (`sh` não tem `pipefail`): comandos cujo retorno importa
+   escrevem em arquivo e são conferidos um a um. O mesmo padrão em `ir_suite.sh` no trecho que o wrapper usa é
+   conferido e dito no relato (S16-B1 do `dev` é o `proof.sh`, de quem cuida do `dev`).
+6. **Testes** (`test_fingerprint.py`, com o medidor real): sinal fatal com totais do Catch2 (o caso do revisor),
+   retorno 139 com totais normais, retorno que não bate com os totais, totais ausentes, seleção vazia, relatório sem
+   linha de fecho, linha de fecho com contagem que não bate, e a rodada válida com a falha conhecida aceita. Cada um
+   cai sem o código (mutação dita). A rodada completa do zip continua OK e comparável.
+
+**R5-B1, o resumo de saúde esconde degradação de outro pipeline (verificado; o defeito é do desenho 12.6.6, que mandava
+somar só na primeira vez do hash).** `video_core/health.h`, `NoteProgramHealth`: depois da primeira `Info` de um hash,
+toda outra é descartada. O mesmo programa tem `Info` diferente por pipeline (ambiente, variantes de cbuf).
+
+Desenho do reparo (classe localizada):
+1. **Agregação por programa e por entrada, pelo máximo.** O ledger guarda, por hash, a contagem de cada entrada de
+   `Shader::DEGRADATIONS` (zero no começo). A cada `NoteProgramHealth(info, hash, native)`, para cada entrada dita
+   (`DegradationSaidFor`): se a contagem nova passa da guardada, as ocorrências da sessão sobem pela diferença, os
+   programas daquela entrada sobem em 1 quando a guardada era zero, e a guardada vira a nova. `programs said` conta
+   os hashes com alguma entrada diferente de zero, uma vez.
+2. **Propriedades, que os testes provam:** degradação nova numa variante posterior aparece; a ordem de construção dos
+   pipelines não muda o resumo (o máximo é comutativo); a repetição idêntica não muda nada; contagem menor depois de
+   maior não diminui. Por que máximo e não soma: as variantes de um programa repetem quase todas as ocorrências, e a
+   soma contaria o mesmo ponto do código uma vez por pipeline.
+3. O programa sem nada a dizer continua sem tomar o mutex. O texto do bloco `[Health]` não muda.
+4. **Testes** (`src/tests/video_core/health.cpp`): a sonda do revisor (primeiro `undefined_u32_values=1`, depois
+   `untracked_global_accesses=1`, mesmo hash: `translation image 1`); as duas ordens dão o mesmo retrato; repetição
+   idêntica; 3 depois 5 e 5 depois 3 dão 5; dois hashes somam. Mutações ditas (a de voltar ao "primeiro hash vence"
+   tem de derrubar).
+
+**Deixas do mesmo parecer, decididas aqui:**
+- **R5-D1 (o sinal do índice além do pool é quente no Fire Emblem):** aceito como dito no desenho; o custo entra na
+  medida de saldo do FE, e o sinal sai desse ramo se passar do orçamento. Nada a mudar agora.
+- **R7-D1 (7.9-B9, dois bancos viram um candidato):** o defeito veio movido para
+  `ir_opt/global_memory/address_tracking.cpp` (`add_candidate` compara `offset` e `indirect`, sem `index`). O conserto é
+  de quem cuida do `dev`; **esta linha traz o mesmo delta, com o caso de dois bancos, quando ele existir lá**
+  (`handoff-branch.md`). Não é corrigido aqui por conta própria para não haver duas formas do mesmo conserto.
+- **R3-D1:** aceito; o limite e os dois arquivos de fatos já estão ditos em 12.6.3.
+
+#### 12.6.14 Relato: delta de R1-B1 e R5-B1 (codador, 2026-11-14; `f52bbf5b..441e89da` e o commit deste relato)
+
+```text
+Item: R1-B1 e R5-B1 (delta do fechamento 12.6.13). Commits: `cc9ec811`, `19a28463` (R1-B1), `441e89da` (R5-B1) e o deste relato (4 commits, branch `speed`, sobre `f52bbf5b`). Relato: `architecture-plan.md` 12.6.14.
+Harnesses: test_fingerprint.py 23 testes (17 novos de validade, com o script real em subprocesso); fingerprint.sh check real sobre o zip: OK, digest 1c938d85, 1.899 programas, 1.766 módulos e linhas de relatório, revisão 7, cache do Vulkan 46, arquivo não regravado; check-modules: OK, 1.766 módulos idênticos; ir_suite NATIVE_IR_TEST=health.cpp '[health]': 11 casos / 486 asserções; storage-cache-harness run.sh: 18 execuções verdes (28 casos; 1.324, 1.370 e 1.377 asserções conforme o modo); test_perf_report.py 28 testes OK; code_index --check 0 problemas.
+Mutações: fingerprint.py 17 de 17 derrubadas (controle 0 falhas); caso oculto 1 de 1 (sem a linha de fecho do compute, o check real dá INVALID); health.h 6 de 6 derrubadas por asserção, "primeiro hash vence" incluída (controle: 486 asserções, 0 falhas).
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (contra `f52bbf5b`).
+Não compilou na nuvem: nenhum arquivo tocado; os consumidores de `health.h` (`shader_cache.cpp`, `vk_rasterizer.cpp`, `core.cpp`, `back_thread_stats.cpp`) não mudaram e não foram compilados aqui.
+Só o Windows confirma: o build; o bloco `[Health]` de uma partida fechada pelo menu, com o texto de sempre.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; o livro de programas continua uma vez por criação de pipeline com degradação dita, agora com um array de contagens por hash e os atômicos atualizados sob o mutex.
+Lacunas locais decididas: abaixo (o retorno do Catch2 é o de asserções falhadas; formato da linha de fecho; saída 3; checagem de casos falhados contra laços com recusas; alinhamento dos totais).
+Parei por: fim da entrega.
+```
+
+**R1-B1, o que mudou (`cc9ec811`, `19a28463`).** `fingerprint.sh` escreve o retorno do caso em `status.txt` e passa
+`--cases 3` (`CASES=3`, dito no cabeçalho: os três casos do filtro `[.native-shader-captured]`); o `grep | tr | sed` que
+montava `totals.txt` saiu, e não sobrou pipeline no wrapper. `fingerprint.py`, `measure`, antes de qualquer escrita ou
+comparação, recusa com saída **3** (`INVALID run (...)`: motivo; nada escrito nem comparado), nos três modos: retorno
+124 ou ≥ 128; `status.txt` ausente ou não numérico; totais ausentes, repetidos, fora da forma do Catch2 (regex dos
+`printTestRunTotals`, com o alinhamento de colunas) ou com outro número de casos que `--cases`; retorno diferente do que
+o Catch2 devolve para os totais; faixa `due to a fatal error condition`, linha `SIG… - ` ou `terminate called` no log;
+`No test cases matched`/`No tests ran`; linha de fecho ausente, repetida, malformada ou com contagem que não bate. As
+saídas `sys.exit` antigas de validade da rodada (programa repetido no relatório, linha sem `.ash`, pasta sem `.ash`)
+passaram a ser a mesma recusa 3. O caso oculto escreve, no fim normal de cada um dos três laços, `#closing <sufixos>
+read=… skipped=… translated=… emitted=… refused=…` no `EDEN_NATIVE_INFO_REPORT` (`WriteClosingLine`, em
+`native_shader_captured.cpp`); o medidor confere, por família (`cs`; `ms,ts`; `fs,gs,vs`), `read` contra os `.ash` do zip
+com esses sufixos, `translated` contra as linhas de programa, `emitted` contra os módulos em disco, a coerência interna, e
+recusa módulo sem `.ash` ou de sufixo que nenhum laço lê (os 16 `uk` não são lidos). Na rodada real: `cs read=206
+skipped=0 translated=192 emitted=192 refused=14`, `ms,ts read=28 … 28 … 28 … 0`, `fs,gs,vs read=1649 skipped=103
+translated=1546 emitted=1546 refused=0`. As linhas `#` ficam fora dos digests e do digest geral: o arquivo
+`docs/dumps/translation.fingerprint` **não foi regenerado** (o formato não mudou) e o `check` real dá o digest de antes.
+A tradução não mudou: `TRANSLATION_REVISION` e os `CACHE_VERSION` intactos; `check-modules` com os 1.766 módulos idênticos.
+
+**R1-B1, sonda do revisor antes e depois.** Com o wrapper real e um `std::raise(SIGSEGV)` posto no fim do último laço
+(depois das três linhas de fecho, o caso mais difícil: só o retorno e o log denunciam), mutação desfeita: os totais saem
+`test cases: 3 | 1 passed | 2 failed; assertions: 8 | 6 passed | 2 failed`, retorno 139. **Antes** (`fingerprint.py` de
+`f52bbf5b` sobre a mesma pasta, com o `totals.txt` montado pelo pipeline antigo): `write` saída 0 e `check` contra o que
+gravou saída 0, `OK`. **Depois:** `fingerprint.sh write` saída 3, `INVALID run (...): the case exited with 139: killed by
+a signal or a timeout`. O caso só com log fatal e retorno coerente (o que um wrapper que perdeu o retorno deixaria) é
+o teste `test_a_fatal_signal_with_catch2_totals_is_refused` (recusa pela faixa fatal).
+
+**R1-B1, testes e mutações.** `test_fingerprint.py`, classe `RunValidity` (o script real, como o wrapper o chama, sobre
+pastas sintéticas com seis `.ash`, três módulos, relatório com linhas de fecho, log e retorno): rodada válida com a falha
+conhecida aceita (`write` e depois `check` e `check-modules` OK; as linhas de fecho fora do arquivo); sinal fatal com
+totais; `terminate called`; retorno 139 com totais normais; retorno 124; sem `status.txt`; retorno 0 e 2 contra 1
+asserção falhada; totais ausentes; repetidos; fora da forma; seleção vazia (retorno 2); outro número de casos; sem a
+linha de fecho de `fs,gs,vs`; contagem de fecho errada (emitted, translated, read, uma por família); caso falhado sem
+laço com recusa; validade antes da revisão (rodada válida contra arquivo de outra revisão dá 0 "regenerate"; o mesmo com
+retorno 139 dá 3 em `check` e `check-modules`); totais alinhados do Catch2 aceitos. Mutações em `fingerprint.py`, cada
+uma derrubando o seu teste (os demais verdes): sem a faixa fatal e a linha de sinal; sem `terminate called`; sem o
+corte ≥ 128; sem o 124; `status.txt` ausente vira 1; sem o confronto retorno × totais; retorno exigido 0 (derruba a
+rodada válida e mais 8); totais ausentes ignorados; repetidos ignorados; forma ignorada; seleção vazia ignorada; número
+de casos ignorado; linha de fecho ausente ignorada; contagens ignoradas; caso falhado sem recusa ignorado; linha de fecho
+lida como programa (derruba 8); um espaço só nos totais (derruba o alinhado). No C++: o laço de compute sem a linha de
+fecho faz o `check` real sair 3, "no closing line for cs".
+
+**R1-B1, o pipeline do `ir_suite.sh` (item 5, só dito).** No trecho que o wrapper usa há dois padrões que engolem retorno:
+`(cd … && find …; find …; echo …) | sort -u > sources.txt` (um `find` que falhe não para o script) e
+`[ -n "$NATIVE_IR_BACKEND_OBJ" ] && backend_objects=$(ls …/*.o)` (dentro de uma lista `&&`, o `set -e` não age). Os dois
+só podem deixar o binário sem um objeto; o link usa `--unresolved-symbols=ignore-all`, então a falta vira SIGSEGV quando
+o símbolo é chamado (retorno 139 e faixa fatal, recusados agora) ou não muda nada quando não é chamado. O último comando
+do `ir_suite.sh` é o binário do caso, então o retorno do caso chega ao wrapper. O veredito não depende deles: não mexi.
+O `native-mesh-harness/run.sh` com `NATIVE_MESH_BUILD_ONLY=1` sai antes do seu único pipeline (`git archive | tar`).
+
+**R1-B1, decisões locais.**
+- **O retorno do Catch2 é o número de asserções falhadas, não de casos (verificado; difere do texto de 12.6.13 item 1).**
+  Catch2 3.4.0 local: um caso com dois `CHECK(false)` e outro verde dá `test cases: 2 | 1 passed | 1 failed`,
+  `assertions: 3 | 1 passed | 2 failed` e **retorno 2**; seleção vazia dá retorno 2 com `No tests ran`. O medidor compara
+  o retorno com `min(asserções falhadas, 255)`. No corpus os dois números são 1 (cada laço tem um só `CHECK` de
+  falhas), então a falha conhecida passa igual; comparar com casos recusaria uma rodada válida que tivesse duas asserções
+  falhadas num caso.
+- **Casos falhados contra laços com recusas:** a falha conhecida é aceita "pelo que é" quando o número de casos falhados é o
+  número de linhas de fecho com `refused` diferente de zero; um caso que falhe por outro motivo (um `REQUIRE` do caminho
+  do par, uma asserção nova) recusa a rodada.
+- **Saída 3** para rodada inválida (0, 1 e 2 já eram dos resultados de comparação); o `argparse` continua com 2 para uso
+  errado, como antes.
+- **Linha de fecho** com `#` no início (nenhum nome de programa começa assim), os sufixos que o laço lê como família, e
+  `skipped` para o que o laço de fragmento, vértice e geometria pula por desenho (sem `.env` ou `.env` antigo).
+- **Alinhamento dos totais (`19a28463`):** o Catch2 alinha os números das duas linhas à direita; com dez asserções ou mais
+  aparecem espaços a mais (`test cases:  11 |   9 passed`, visto na suíte `[health]`). A forma exata aceita esses espaços;
+  o texto guardado continua literal.
+
+**R5-B1, o que mudou (`441e89da`).** `HealthProgramLedger` guarda `unordered_map<u64, array<u32, NUM_DEGRADATIONS>>` (o
+array começa em zero). `NoteProgramHealth`, depois do teste sem lock (`WorstDegradation`): sob o mutex, para cada entrada
+dita, se a contagem nova passa da guardada, as ocorrências da sessão sobem pela diferença, os programas da entrada sobem 1
+quando a guardada era zero, e a guardada vira a nova; `programs said` sobe 1 quando o hash passa de nenhuma entrada a
+alguma. Os atômicos agora sobem sob o mutex (antes, depois dele): uma vez por criação de pipeline com degradação, nunca
+por draw. `BeginHealthSession` limpa o mapa. O texto do bloco não mudou (`FormatHealth` intacto; `test_perf_report.py` 28
+testes OK).
+
+**R5-B1, sonda do revisor antes e depois.** `first.undefined_u32_values = 1`, `second.untracked_global_accesses = 1`, mesmo
+hash `0x1234`, nativo. Antes: `translation image 0`, `image: none` (o teste novo falha assim na mutação "primeiro hash
+vence"). Depois: `[Health] session summary: … 1 (…, translation image 1)` e `[Health] translation: programs said 1; image:
+untracked_global_access=1/1; precision: none; informational: undefined_u32=1/1`.
+
+**R5-B1, testes e mutações.** Dois casos novos em `src/tests/video_core/health.cpp`: a sonda do revisor (retrato e as duas
+primeiras linhas do bloco); e o máximo por entrada: 3 depois 5 e 5 depois 3 dão 5 com o mesmo retrato inteiro (sinais,
+programas, ocorrências, programs said), cada entrada com o seu máximo (uma entrada só do primeiro `Info`, outra só do
+segundo), a repetição idêntica não muda o retrato, dois hashes somam (2 programas, 8 ocorrências). O caso antigo "A program
+counts once per session" continua verde sem mudança. Rodado como em 12.6.8: `NATIVE_IR_TEST=health.cpp sh
+tools/native-shader-harness/ir_suite.sh '[health]'`, 11 casos / 486 asserções. Mutações (6 de 6 derrubadas por asserção):
+primeiro hash vence (2 casos falham); soma em vez de máximo (1); programas sobem a cada aumento (1); `programs said` a
+cada chamada (3, inclusive o caso antigo); a última contagem vence (1); contagem menor rebaixa (1). O `health.h` entra no
+`storage-cache-harness` (por `storage_buffer_size.h`): 18 execuções verdes.
+
+**Não rodou:** Windows e jogo (só o build e o bloco no fim de uma partida confirmam o R5-B1 no produto); sanitizers do
+`[health]` (o `ir_suite.sh` não tem; o ASan+UBSan do `storage-cache-harness` compila o `health.h`, mas não chama o
+livro); o `proof.sh` do `dev` (S16-B1, de quem cuida do `dev`).
+

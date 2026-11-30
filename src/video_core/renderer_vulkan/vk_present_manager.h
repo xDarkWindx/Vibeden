@@ -66,6 +66,10 @@ public:
     /// Waits for the present thread to finish presenting all queued frames.
     void WaitPresent();
 
+    /// Shutdown phase 4 (docs/critical-path-study.md 10.7.2), after WaitPresent: joins the present thread
+    /// (VulkanPresent); nothing with the synchronous path. Idempotent.
+    void Stop();
+
     /// How many additional frames can be queued without stalling the render thread
     [[nodiscard]] size_t MaxExtraFrames() const;
 

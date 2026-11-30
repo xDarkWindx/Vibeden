@@ -1,8 +1,24 @@
 # Pedido em aberto ao revisor
 
-```text
-Papel: revisor. Traga `ui/temas-v1` na ponta e faça o push nela (não avance `dev`).
-Peça: revisão do delta da entrega `4b` dos temas Qt. Classe: contrato. Só o delta.
-Diff: `94394f8..039eb87` (8 commits). Contrato: parecer `4b.6` (critérios de fechamento de `4b-B9` e `4b-B10`) e as deixas `4b-D3`, `D5`–`D9` que o fechamento mandou entrar (registro, `4b.7`); relato `4b.8`.
-Entrega: parecer `4b.9` em `docs/desenho-tecnico-ui-temas.md` 8, estado no quadro e linha em `docs/history/validation-log.md`.
-```
+Parecer do lote anterior em `critical-path-study.md` 10.105. O `perf_report` segue com o planejador pelos dois
+bloqueios de medição.
+
+## 1. Retirada de quatro chaves de experimento (`92c313fd`..`1ca41001`)
+
+Classe mecânica (apagar experimento sem ganho, `critical-path-study.md` 10.108). Pré-revisão do planejador: as linhas
+restauradas são as de antes de cada chave; `msvc-check` 0 achados. Pede-se uma leitura do diff por lote.
+
+## 2. Mod `60 FPS` do FE (`tools/windows/mods/04007EF01F8AE000/`)
+
+Dado e um script gerador, sem código do emulador (`AGENTS.md` 4, perfil por título como dado). Origem e o que foi
+conferido: README da pasta. Pede-se: (a) ler `make_rate_cheat.py` contra `fefw_frame_rate.cpp` da origem
+(`TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch`, `source-v1.7.6.14`); (b) dizer se a forma (IPS de terceiro guardado
+como binário, cheat gerado) cabe na regra. Deixa proposta pelo planejador: [D] o carregador lê o arquivo de cheat duas
+vezes no Windows (`PatchManager::CreateCheatList`, maiúsculas e minúsculas), então o programa roda em dobro; o cheat
+deste mod é idempotente, mas um cheat de alternância se cancelaria.
+
+## 3. Páginas voláteis de buffer
+
+Classe contrato, fundação E5. Rascunho em `critical-path-study.md` 10.112. Pede-se conferir a cobertura de consumidores,
+a revogação antes de mudar o dono da página e a ordem da cópia de staging entre a Trás, a Render e os limites de lote.
+**Aguarde o delta:** a pré-revisão do planejador (10.113) devolveu o rascunho ao autor com três [B].

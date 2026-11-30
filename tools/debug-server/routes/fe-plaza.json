@@ -1,0 +1,25 @@
+{
+ "program_id": "04007EF01F8AE000",
+ "title": "Fire Emblem: Fortune's Weave (the measuring copy, loaded from its folder: FW-update-131072\\updates\\131072\\exefs\\main)",
+ "scene": "the plaza where the save stops, standing still (docs/measurement.md)",
+ "note": "From the tester's run of 2026-11-25. The title starts the intro presentation after ~10 s without input (only Plus leaves it), so the first A goes in as soon as the title holds 30 FPS. Four A: title, Continue, then the Yes of 'Continue from where you left off?'.",
+ "steps": [
+  {"call": "wait_stable", "params": {"min_ms": 25, "max_ms": 45, "hold_s": 2, "timeout_s": 90},
+   "note": "the boot runs at ~4 FPS; the title at 30"},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 90}]},
+   "note": "A at the title, before the presentation starts"},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 90}]},
+   "note": "Continue"},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 90}]},
+   "note": "the third A of the user's route; the dialog may already be up after it"},
+  {"call": "screenshot", "params": {"height": 540}, "expect": "'Continue from where you left off?' with Yes selected"},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 10}]},
+   "note": "Yes; no stick input from here on"},
+  {"sleep_s": 5, "note": "the menu still runs at 30 FPS for a moment before the load (0 FPS)"},
+  {"call": "wait_stable", "params": {"min_ms": 25, "max_ms": 60, "hold_s": 5, "timeout_s": 120},
+   "note": "the plaza runs near 36 ms"},
+  {"call": "screenshot", "params": {"height": 720, "save": true}, "expect": "the plaza, the lord standing, the minimap at the top right"},
+  {"sleep_s": 40, "note": "the measuring window: stay still; the report reads 5 to 35 s after wait_stable"},
+  {"call": "quit", "note": "then close the main window (CloseMainWindow), so vibeden.ps1 run saves the log"}
+ ]
+}

@@ -11,6 +11,7 @@
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/policy_registry.h"
 
 namespace Core {
 
@@ -167,11 +168,12 @@ void ArmDynarmic32::MakeJit(Common::PageTable* page_table) {
         config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
         config.only_detect_misalignment_via_page_table_on_page_boundary = true;
 
-        config.fastmem_pointer = page_table->fastmem_arena ?
+        const bool disable_fastmem = Core::Policy::Session().capture_compat;
+        config.fastmem_pointer = (!disable_fastmem && page_table->fastmem_arena) ?
             std::optional<uintptr_t>{uintptr_t(page_table->fastmem_arena)} :
             std::nullopt;
 
-        config.fastmem_exclusive_access = config.fastmem_pointer  != std::nullopt;
+        config.fastmem_exclusive_access = !disable_fastmem && config.fastmem_pointer  != std::nullopt;
         config.recompile_on_exclusive_fastmem_failure = true;
 
         if (reinterpret_cast<u64>(m_system.DeviceMemory().buffer.BackingBasePointer() +

@@ -5,6 +5,11 @@
 // GPU, the settings and the diagnostics (tools/query-publication-harness/stub). Fake fences complete when the test says so.
 
 #include <atomic>
+#include <cstdlib>
+#include <functional>
+#include <type_traits>
+#include <new>
+#include <vector>
 #include <chrono>
 #include <condition_variable>
 #include <memory>
@@ -12,6 +17,37 @@
 #include <thread>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/fence_manager.h"
+
+// QC-1: the allocations of at least 1 KiB (an operation list is 2 KiB at its first reserve) made while a test counts them.
+namespace {
+std::atomic<bool> g_count_large{false};
+std::atomic<unsigned long> g_large_allocations{0};
+thread_local std::size_t fail_allocation_size{};
+thread_local bool watch_pool_allocation{};
+thread_local bool saw_pool_allocation{};
+} // namespace
+void* operator new(std::size_t size) {
+    if (fail_allocation_size != 0 && size == fail_allocation_size) {
+        fail_allocation_size = 0;
+        throw std::bad_alloc{};
+    }
+    if (watch_pool_allocation && size == sizeof(std::vector<std::function<void()>>)) {
+        saw_pool_allocation = true;
+    }
+    if (size >= 1024 && g_count_large.load(std::memory_order_relaxed)) {
+        g_large_allocations.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (void* pointer = std::malloc(size ? size : 1)) {
+        return pointer;
+    }
+    throw std::bad_alloc{};
+}
+void operator delete(void* pointer) noexcept {
+    std::free(pointer);
+}
+void operator delete(void* pointer, std::size_t) noexcept {
+    std::free(pointer);
+}
 
 namespace {
 struct FakeFence : VideoCommon::FenceBase {
@@ -33,12 +69,48 @@ struct FakeCache {
     bool ShouldWaitAsyncFlushes() const { return wait; }
     bool HasUncommittedFlushes() const { return false; }
     void PopAsyncFlushes() {}
+    /// BC3-B7: a texture cache that has downloaded buffers at this fence tells the callback where, and the buffer cache's
+    /// NoteGuestWrite (the keep table's generation) is what the manager gives it.
+    std::vector<std::pair<DAddr, u64>> downloaded_by_the_fence;
+    std::vector<std::pair<DAddr, u64>> noted;
+    template <class Note>
+    void PopAsyncFlushes(Note&& note) {
+        for (const auto& [address, size] : downloaded_by_the_fence) note(address, size);
+    }
+    void NoteGuestWrite(DAddr address, u64 size) { noted.emplace_back(address, size); }
     void CommitAsyncFlushes() {}
     void AccumulateFlushes() {}
 };
 
+/// BC4-B5 (docs/draw-path-plan.md 32.111): stands for the proxy MSVC's debug iterators allocate whenever a list is constructed
+/// (default, copy, move, or from another allocator): every construction of the allocator is counted while `counting`. swap
+/// with equal allocators and move assignment construct none, as they allocate no proxy there.
+thread_local bool counting_list_constructions{};
+thread_local int list_constructions{};
+template <typename T>
+struct ListAllocator {
+    using value_type = T;
+    using propagate_on_container_move_assignment = std::true_type;
+    using is_always_equal = std::true_type;
+    ListAllocator() noexcept { Count(); }
+    ListAllocator(const ListAllocator&) noexcept { Count(); }
+    template <typename U>
+    ListAllocator(const ListAllocator<U>&) noexcept { Count(); }
+    ListAllocator& operator=(const ListAllocator&) noexcept = default;
+    T* allocate(std::size_t count) { return std::allocator<T>{}.allocate(count); }
+    void deallocate(T* pointer, std::size_t count) noexcept { std::allocator<T>{}.deallocate(pointer, count); }
+    template <typename U>
+    bool operator==(const ListAllocator<U>&) const noexcept { return true; }
+    static void Count() noexcept {
+        if (counting_list_constructions) {
+            ++list_constructions;
+        }
+    }
+};
+
 template <bool Async>
 struct Traits {
+    using OperationAllocator = ListAllocator<std::function<void()>>;
     using FenceType = FencePtr;
     using TextureCacheType = FakeCache;
     using BufferCacheType = FakeCache;
@@ -82,6 +154,8 @@ public:
         for (auto& fence : created) fence->Signal();
     }
     using Base::SignalFenceCoalescedDeferred;
+    using Base::SyncOperation;
+    using Base::SpareOperations;
     using Base::SignalFenceCoalesced;
     using Base::FlushCoalesced;
     using Base::SignalFence;
@@ -290,4 +364,243 @@ TEST_CASE("A stubbed fence enters and leaves the count like any other (fencing t
     REQUIRE_FALSE(manager.InFlight());
     REQUIRE(manager.created_count == 3);
     REQUIRE(manager.created.front()->IsStubbed());
+}
+
+// ---- QC-1 (docs/draw-path-plan.md 32.96 item 1, 32.100 BC4-D3): the operation lists are vectors recycled through a pool.
+
+namespace {
+template <bool Async>
+void DrainCompletedFences(TestManager<Async>& manager) {
+    manager.CompleteAll();
+    manager.WaitPendingFences(false);
+    if constexpr (Async) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while (manager.InFlight() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+    }
+    REQUIRE_FALSE(manager.InFlight());
+}
+
+template <bool Async>
+void CheckColdReserveFailure() {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    rig.buffer.wait = true;
+    std::vector<int> order;
+    TestManager<Async> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    manager.SignalFenceCoalescedDeferred([&] { order.push_back(1); });
+    fail_allocation_size = 64 * sizeof(std::function<void()>);
+    bool reserve_error_escaped = false;
+    try {
+        manager.FlushCoalesced();
+    } catch (const std::bad_alloc&) {
+        reserve_error_escaped = true;
+    }
+    const bool failed_as_requested = fail_allocation_size == 0;
+    fail_allocation_size = 0;
+    CHECK_FALSE(reserve_error_escaped);
+    REQUIRE(failed_as_requested);
+    CHECK(manager.InFlight());
+    CHECK(manager.created_count == 1);
+
+    manager.SyncOperation([&] { order.push_back(2); });
+    manager.SignalFence([] {});
+    DrainCompletedFences(manager);
+    const std::vector<int> expected{1, 2};
+    CHECK(order == expected);
+}
+
+template <bool Async>
+void CheckPoolReturn() {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    rig.buffer.wait = true;
+    bool second_ran = false;
+    bool pool_allocated = false;
+    TestManager<Async> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    manager.SyncOperation([] {
+        saw_pool_allocation = false;
+        watch_pool_allocation = true;
+    });
+    manager.SignalFence([] {});
+    manager.SyncOperation([&] {
+        pool_allocated = saw_pool_allocation;
+        watch_pool_allocation = false;
+        second_ran = true;
+    });
+    manager.SignalFence([] {});
+    DrainCompletedFences(manager);
+    CHECK(second_ran);
+    CHECK_FALSE(pool_allocated);
+}
+} // namespace
+
+TEST_CASE("A failed cold reserve preserves both fences and their FIFO operations", "[fence-deferred][qc1]") {
+    SECTION("sync check") { CheckColdReserveFailure<false>(); }
+    SECTION("fencing thread") { CheckColdReserveFailure<true>(); }
+}
+
+TEST_CASE("Returning the first operation list to the pool does not allocate", "[fence-deferred][qc1]") {
+    SECTION("sync check") { CheckPoolReturn<false>(); }
+    SECTION("fencing thread") { CheckPoolReturn<true>(); }
+}
+
+TEST_CASE("Operation lists are recycled: no list is allocated in steady state, in order and once each (sync check)",
+          "[fence-deferred][qc1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    std::vector<int> order;
+    int next = 0;
+    // One fence per cycle with 20 small operations (they fit the inline storage of a std::function: no allocation of theirs).
+    const auto cycle = [&](bool record) {
+        for (int i = 0; i < 20; ++i) {
+            const int value = next++;
+            if (record) {
+                manager.SyncOperation([&order, value] { order.push_back(value); });
+            } else {
+                manager.SyncOperation([] {});
+            }
+        }
+        manager.SignalFence([] {});
+        manager.created.clear(); // the manager holds the fences; keep this vector small
+        manager.TickFrame();     // and the ring that keeps the released ones for a few frames
+    };
+    for (int warmup = 0; warmup < 10; ++warmup) cycle(false);
+    g_large_allocations = 0;
+    g_count_large = true;
+    for (int i = 0; i < 1000; ++i) cycle(false);
+    g_count_large = false;
+    CHECK(g_large_allocations.load() == 0);
+    // Order and exactly-once survive the reuse: every operation of the next cycles runs once, in the order it was made.
+    order.clear();
+    const int first = next;
+    for (int i = 0; i < 5; ++i) cycle(true);
+    manager.SignalFence([] {}); // releases the last fence
+    REQUIRE(order.size() == 100);
+    for (size_t i = 0; i < order.size(); ++i) REQUIRE(order[i] == first + static_cast<int>(i));
+    CHECK(manager.SpareOperations().max_capacity <= 4096);
+}
+
+TEST_CASE("Operation lists: a burst past 4096 does not stay in the pool, and the pool holds at most 16",
+          "[fence-deferred][qc1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    rig.buffer.wait = true; // fences stay until signaled, so that many lists are queued at once
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    int ran = 0;
+    for (int i = 0; i < 5000; ++i) manager.SyncOperation([&ran] { ++ran; });
+    manager.SignalFence([] {});
+    for (int fence = 0; fence < 24; ++fence) {
+        for (int i = 0; i < 10; ++i) manager.SyncOperation([&ran] { ++ran; });
+        manager.SignalFence([] {});
+    }
+    manager.CompleteAll();
+    manager.SignalOrdering(); // releases all 25 fences: 25 lists come back
+    manager.WaitPendingFences(true);
+    REQUIRE(ran == 5000 + 24 * 10);
+    const auto spare = manager.SpareOperations();
+    CHECK(spare.lists <= 16);
+    CHECK(spare.lists >= 1);
+    CHECK(spare.max_capacity <= 4096); // the burst's list (capacity of 5000 or more) was dropped
+}
+
+TEST_CASE("Operation lists under the fencing thread: E, a render thread serialized with it, and the fences, all exactly once",
+          "[fence-deferred][qc1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<true> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    std::atomic<long> ran{0};
+    long produced = 0;
+    // BC4-D3: E and R both make operations and fences, never at the same time (the render thread works while E waits in
+    // CatchUpRender, and gets the turn back through the same mutex): the producer baton. The fencing thread runs alongside.
+    std::mutex baton;
+    std::condition_variable turn_cv;
+    int turn = 0; // 0: E, 1: R
+    std::atomic<bool> done{false};
+    std::thread completer([&] {
+        while (!done.load()) {
+            {
+                std::scoped_lock lock{manager.created_mutex};
+                for (auto& fence : manager.created) fence->Signal();
+                manager.created.clear();
+            }
+            std::this_thread::yield();
+        }
+    });
+    constexpr int rounds = 1500;
+    const auto produce = [&](int who) {
+        for (int round = 0; round < rounds; ++round) {
+            std::unique_lock lock{baton};
+            turn_cv.wait(lock, [&] { return turn == who; });
+            const int count = 3 + (round + who) % 9;
+            for (int i = 0; i < count; ++i) {
+                manager.SyncOperation([&ran] { ran.fetch_add(1, std::memory_order_relaxed); });
+                ++produced; // serialized by the baton
+            }
+            manager.SignalFence([] {});
+            turn = 1 - who;
+            turn_cv.notify_all();
+        }
+    };
+    std::thread render([&] { produce(1); });
+    produce(0);
+    render.join();
+    // Everything left: the fences complete, the fencing thread delivers.
+    manager.SignalFence([] {});
+    for (int wait = 0; wait < 5000 && manager.InFlight(); ++wait) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    done = true;
+    completer.join();
+    REQUIRE_FALSE(manager.InFlight());
+    CHECK(ran.load() == produced);
+    CHECK(produced > 10000);
+}
+
+TEST_CASE("A texture download delivered at a fence is told to the buffer cache with its address and extent (BC3-B7)",
+          "[fence-deferred][bc3]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    rig.texture.downloaded_by_the_fence = {{0x1000, 64}, {0x7000, 8}};
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    manager.SignalFence([] {});
+    CHECK(rig.buffer.noted.empty()); // the fence has not been released yet
+    manager.SignalFence([] {});      // the next one releases the first: PopAsyncFlushes, with the buffer cache's notice
+    CHECK(rig.buffer.noted == std::vector<std::pair<DAddr, u64>>{{0x1000, 64}, {0x7000, 8}});
+}
+
+TEST_CASE("Operation lists: taking the next list under the lock constructs none, from an empty pool or a warm one (BC4-B5)",
+          "[fence-deferred][qc1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    rig.buffer.wait = true; // no fence is released inside the SignalFence measured: only the take and the push run
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    int ran = 0;
+    // The one construction left is the list moved into pending_operations (deque::emplace_back), not the take.
+    const auto signal_constructions = [&] {
+        list_constructions = 0;
+        counting_list_constructions = true;
+        manager.SignalFence([] {});
+        counting_list_constructions = false;
+        return list_constructions;
+    };
+    // Cold: the pool is empty, the producer keeps an empty list (prewarmed after the lock).
+    REQUIRE(manager.SpareOperations().lists == 0);
+    manager.SyncOperation([&ran] { ++ran; });
+    CHECK(signal_constructions() == 1);
+    // Release it: its list comes back to the pool.
+    manager.CompleteAll();
+    manager.SignalOrdering();
+    manager.WaitPendingFences(true);
+    REQUIRE(ran == 1);
+    const auto warm = manager.SpareOperations().lists;
+    REQUIRE(warm >= 1);
+    // Hot: the list comes out of the pool by swap.
+    manager.SyncOperation([&ran] { ++ran; });
+    CHECK(signal_constructions() == 1);
+    CHECK(manager.SpareOperations().lists == warm - 1); // the warm list was taken, not left in the pool
+    manager.CompleteAll();
+    manager.SignalOrdering();
+    manager.WaitPendingFences(true);
+    CHECK(ran == 2);
 }

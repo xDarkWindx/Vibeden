@@ -81,11 +81,6 @@ C2 = {
     "c2-skip-shadow-changed": ("return shadow_kept && current == value && !sink_pending;",
                                "return current == value && !sink_pending;"),
     "c2-direct-write-not-in-sink": ("sink_pending = !from_macro;", "sink_pending = false;"),
-    # docs/native-shader-gaps.md S16.37: the policy front_instance_loop=off.
-    "c2-policy-ignored": ("if (skipping && Skips(method, value, current, shadow_kept)) {",
-                          "if (Skips(method, value, current, shadow_kept)) {"),
-    "c2-policy-cleared-by-reset": ("        instance_loop = false;\n        sink_pending = true;\n    }",
-                                   "        instance_loop = false;\n        sink_pending = true;\n        skipping = true;\n    }"),
 }
 
 DT_REL = "video_core/texture_cache/descriptor_table.h"
@@ -143,10 +138,10 @@ FSN = {
     "fsn-md-value-of-the-wrong-word": ("values != nullptr ? values[word] : 0", "values != nullptr ? values[words - 1 - word] : 0"),
     "fsn-md-value-lost": ("mechanism.NoteUpload(env, address, value, position);", "mechanism.NoteUpload(env, address, 0, position);"),
     "fsn-md-wait-for-idle-not-noted": ("    } else if (method == MAXWELL3D_REG_INDEX(wait_for_idle)) {\n        sink.HostWait(position);\n    }", "    }"),
-    "fsn-md-host-wait-ignored": ("void HostWait(std::uint64_t) { mechanism.NoteHostWait(); }", "void HostWait(std::uint64_t) {}"),
+    "fsn-md-host-wait-ignored": ("void HostWait(std::uint64_t) { mechanism.NoteHostWait(VideoCommon::MacroReadSim::Source::HostWait3DIdle); }", "void HostWait(std::uint64_t) {}"),
     "fsn-md-draw-drops-the-snapshots": ("void Draw(std::uint64_t) {} // draws do not drop", "void Draw(std::uint64_t position) { mechanism.NoteUnranged(position); } // draws do not drop"),
     "fsn-md-report-of-four-bytes": ("mechanism.NoteWrite(env, address, 16, position);", "mechanism.NoteWrite(env, address, 4, position);"),
-    "fsn-md-unranged-ignored": ("void Unranged(std::uint64_t position) { mechanism.NoteUnranged(position); }", "void Unranged(std::uint64_t) {}"),
+    "fsn-md-unranged-ignored": ("void Unranged(std::uint64_t position) {\n        mechanism.NoteUnranged(position, VideoCommon::MacroReadSim::Source::Inline3D);\n    }", "void Unranged(std::uint64_t) {}"),
     "fsn-sim-sink-wait-noted": ("    void HostWait(std::uint64_t) {}\n};", "    void HostWait(std::uint64_t position) { sim.NoteUnranged(position); }\n};"),
 }
 

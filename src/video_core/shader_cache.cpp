@@ -178,6 +178,17 @@ bool ShaderCache::ReadMeshState(MeshState& state) const {
     return true;
 }
 
+bool ShaderCache::GraphicsStagesUnchanged() const {
+    if (maxwell3d->dirty.flags[Dirty::Shaders]) {
+        return false;
+    }
+    if (maxwell3d->regs.IsMeshEnabled() && maxwell3d->GetNativeMacroEngine().native_turing) {
+        MeshState now;
+        return ReadMeshState(now) && !NeedsRefresh(mesh_state, now.has_header, now.header);
+    }
+    return true;
+}
+
 bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
     auto& dirty{maxwell3d->dirty.flags};
     // S15-D16: the CPU can rewrite the primitive header without a register write. The bit test comes first, so a draw
@@ -187,7 +198,7 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
         MeshState now;
         if (!ReadMeshState(now) || NeedsRefresh(mesh_state, now.has_header, now.header)) {
             dirty[VideoCommon::Dirty::Shaders] = true;
-            if (BackStats::Enabled()) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Mesh, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium [Mesh] line (3.38)
                 MeshStats::Add(MeshStats::Get().header_refreshes);
             }
         }
@@ -507,6 +518,7 @@ void ShaderCache::InvalidatePageEntries(std::vector<Entry*>& entries, VAddr addr
         UnmarkMemory(entry);
         RemoveEntryFromInvalidationCache(entry);
         marked_for_removal.push_back(entry);
+        invalidation_generation.fetch_add(1, std::memory_order_release);
         pending_removals.store(true, std::memory_order_seq_cst);
     }
 }

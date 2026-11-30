@@ -4,13 +4,14 @@
 #pragma once
 
 // Who keeps the cache of built pipelines on Vulkan (docs/speed-round.md V3.1 item 4): our port of Frizti/Fritchii
-// 70b39fe1 (cherry-pick of ea3dcd44), behind the L4 policy vk_pipeline_cache=auto|driver|app (core/policy_registry.h).
+// 70b39fe1 (cherry-pick of ea3dcd44), behind the L4 policy vk_pipeline_cache=auto|app (core/policy_registry.h).
 //
 // The NVIDIA and AMD proprietary drivers keep a disk cache of built pipelines of their own. The emulator's
 // VkPipelineCache on top holds every pipeline the title ever built in host memory (the reference: a 245 MB file) and
-// copies it whole at each save. "driver" does not create, load or save that blob; "app" does what the emulator did
-// before (the setting use_vulkan_driver_pipeline_cache decides); "auto", the default, is "driver" on the drivers the
-// reference names and "app" on the others. The registry does not know the device, so "auto" is resolved here, where the
+// copies it whole at each save. "driver" (what "auto" resolves to on the drivers the reference names) does not create, load
+// or save that blob; "app" does what the emulator did before (the setting use_vulkan_driver_pipeline_cache decides);
+// "auto", the default, is "driver" on those drivers and "app" on the others. The policy no longer offers "driver" on
+// every driver (retired, docs/critical-path-study.md 10.7.3). The registry does not know the device, so "auto" is resolved here, where the
 // pipeline cache is created. The emulator's shader disk cache (programs and keys) is not affected.
 //
 // Pure (integers and strings, no Vulkan include) so that the tests run THE decision and THE log line the Vulkan side
@@ -22,19 +23,18 @@
 
 namespace Vulkan::PipelineCacheOwner {
 
-/// The modes of the policy, in the registry's order (Core::Policy::VkPipelineCacheOwner). This header does not include the
-/// registry, so that a test of it does not pull in Core::Policy::Session; vk_pipeline_cache.cpp maps one to the other with
-/// a switch (FromPolicy) the compiler checks for every enumerator.
+/// Auto and App are the modes of the policy (Core::Policy::VkPipelineCacheOwner); Driver is what Auto resolves to on the
+/// drivers that keep their own cache. This header does not include the registry, so that a test of it does not pull in
+/// Core::Policy::Session; vk_pipeline_cache.cpp maps one to the other with a switch (FromPolicy) the compiler checks for
+/// every enumerator.
 enum class Mode : std::uint8_t { Auto = 0, Driver = 1, App = 2 };
 
-/// The registry's projection to this Mode (any enum with the enumerators Auto, Driver and App).
+/// The registry's projection to this Mode (any enum with the enumerators Auto and App).
 template <typename PolicyMode>
 [[nodiscard]] constexpr Mode FromPolicy(PolicyMode mode) {
     switch (mode) {
     case PolicyMode::Auto:
         return Mode::Auto;
-    case PolicyMode::Driver:
-        return Mode::Driver;
     case PolicyMode::App:
         return Mode::App;
     }

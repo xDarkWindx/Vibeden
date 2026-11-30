@@ -1788,3 +1788,1279 @@ e demora a escolher". **Decisão do usuário:** fica como pendência ("depois ot
 entre os dois modos fixos em cada jogo. **Para quem retomar:** conferir `ReadModeChooser::Note` e a amostra em
 `ProcessGpuWrittenEntry` contra os números de 15.61 com um caso de duas épocas reais.
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.50 Segunda leitura: o que falta na folhagem do Ocarina e por que o `cut` custa (sessão de apoio do usuário, 2026-11-15; sobre `3b1c0c6`; só leitura de logs e de código)
+
+(15.49 fica reservado ao relato da medida pedida em `inbox/coder.md`.)
+
+**A. Folhagem do Ocarina: com `cut` o tradutor recusa quatro programas gráficos que o `off` nunca vê.**
+**Medido** (logs guardados; três partidas `cut`: `232957`, `065936`, `074537`; duas `off`: `232830`, `065820`): com
+`off`, zero linhas `Native graphics shader rejected` e zero `Native graphics draw failed`; com `cut`, as mesmas quatro
+recusas nas três partidas e de 1.024 a mais de 4.096 draws falhados por partida.
+
+| Programa (endereço em `074537`) | Instrução | Motivo | Palavras |
+| --- | --- | --- | --- |
+| `0x115d7fac00`, chave `6bf44a32799776dc`, **estágio 7 (`Task`)** | `0x410` | `native uniform predicate-to-register mode` (16 a 17 por partida) | `3f057883 00000040 08000000 000fc400` |
+| `0x115d70f100` | `0x7110` | `native return linkage mode` | `02007950 ffff8ee0 03c3ffff 000fea00` |
+| `0x115d7ffc00` | `0x1bb0` | `native return linkage mode` | `00007950 ffffe440 03c3ffff 000fea00` |
+| `0x115d732600` | `0x21d0` (`0x370` em `ec3c7e3`) | `native register shadowing mode` | `00e97a02 01008900 00000f00 000fc400` |
+
+**Leitura:** a folhagem é desenhada por pipelines de task e mesh cujas contagens a GPU escreve (por isso só existe com
+`cut`), e parte desses pipelines falha na tradução. As capturas do usuário (2026-11-15: Vibeden `cut`, Fritchii v5.8.4,
+Vibeden `off`) mostram dois defeitos, não um: (1) a folhagem de perto **não aparece nem com `cut`** (a árvore continua
+seca, o arbusto não existe), o que casa com draws falhados (hipótese forte); (2) as plantas distantes aparecem brancas e
+brilhantes (causa aberta: pode ser um passe que falta por recusa, ou textura errada num programa aceito). A referência
+desenha as duas certas, então a pergunta de 15.48 ("o Fritchii desenha com cor?") está respondida: sim.
+**Nenhum dos quatro programas está em `shaders.zip`** (conferido no manifesto): eles só são traduzidos numa partida com
+`cut`, e nenhum dump veio de uma.
+
+**O que fazer, em ordem:**
+1. **`UP2UR` com máscara geral (caminho curto, porte; `AGENTS.md` 2).** `LowerUniformPredicateToRegister`
+   (`lowering/predicate.h`) só aceita a máscara `1`; o programa de task usa `0x40`. O Fritchii (`nx2` `f66ea63`,
+   `lower_to_maxwell.h`, `case 0x883`) aceita qualquer máscara até `0x7f`: zera o destino e, para cada bit `k` da
+   máscara, põe `UPk` (bit `6-k` do registrador de predicados uniformes) no bit `k`. A forma de hoje é o caso `k = 0`.
+   Teste: as palavras acima e a máscara `1` com o mesmo resultado de hoje; mutação no deslocamento.
+2. **Dump numa partida `cut`** (usuário): Ocarina na sacada, `EDEN_POLICY=gpu_written_lists=cut`, `dump_guest_shaders`
+   ligado, cache de shaders do jogo fora do lugar. Traz os quatro recusados e os programas dos draws que aparecem brancos.
+   Com ele: as duas recusas de `return linkage` e a de `register shadowing` viram itens de `native-shader-gaps.md`, e
+   `fingerprint.sh check` com a regra D1 de S18 diz se o índice dinâmico sem base (G1) atinge os programas da folhagem.
+3. **Só depois, se as plantas distantes continuarem brancas com zero recusa:** captura do Nsight de um desses draws
+   (`docs/measurement.md` 4).
+
+**B. Custo no Bananza: o que custa é o dreno completo por entrada, não a leitura.**
+**Medido** (`232700`, Bananza no túnel, `cut`): 13.669 positivas/s, 520 ms/s da frente nelas (38 µs por entrada), 442 kB/s
+compostos, ou seja **~32 bytes (8 palavras) por entrada**, em 99 páginas: ~490 entradas por quadro, cada uma os
+argumentos de um draw. **Verificado no código:** cada entrada positiva faz `split.Drain` completo, `InvalidateGPUCache` e
+a leitura do cache (`DmaPusher::ProcessGpuWrittenEntry`, `RasterizerVulkan::ReadGpuWrittenList`). Como entre duas
+entradas a frente manda os draws da anterior, o dreno seguinte espera esses draws: frente e trás andam em série ~490
+vezes por quadro. A referência não drena (`Frizti/Fritchii` `nx2` `f66ea63`):
+- `GpuSplit::WaitForWriters` espera só até `last_writer_position`, a posição do último trabalho **que escreve** (dispatch
+  de compute, cópia de DMA) que a frente mandou; depois da primeira entrada do lote, as outras não esperam nada;
+- `BufferCache::Nx2ReadListCopy` devolve `Synced` quando nenhuma escrita da GPU chegou à página desde a última
+  sincronização (`synced_writes == writes`): a entrada lê a memória do jogo, sem tocar o cache;
+- só a página reescrita usa a cópia feita pela trás logo depois do produtor (`Copied`), e a página escrita por draw
+  espera o último ponto de sincronização (`WaitForSync`), não a fila inteira.
+
+**Proposta de ordem para o custo (substitui a ordem de 15.48; o planejador do item decide):** a etapa 2 de 15.48 tem
+duas metades de custo muito diferente, e a primeira não pede os protocolos de CL-B3 e CL-B4.
+1. **Metade barata, "página sem escrita nova não drena":** a trás conta as escritas da GPU por página de lista (o passo 3
+   de 15.13 já passa por lá) num contador que a frente lê; a frente guarda, por página, o valor da última leitura com
+   dreno e o conjunto de proveniência daquele momento; a frente guarda também a posição do último trabalho que pode
+   escrever pelo cache de buffers. Entrada positiva: espera a trás passar dessa posição (espera dirigida, como o corte de
+   15.13 passo 1); se o contador das páginas não mudou, compõe da memória com a proveniência guardada, sem dreno, sem
+   `InvalidateGPUCache` e sem download (não há download, então nada sobrescreve escrita segurada: 15.42 não se aplica);
+   se mudou, o caminho de hoje. A retirada de 15.36 tem de mexer no mesmo contador. **Hipótese a medir antes:** quase
+   todas as ~490 entradas por quadro caem no caso sem escrita nova (a GPU escreve as páginas uma vez por quadro).
+2. **Metade cara, a cópia na hora do produtor:** só se o que sobrar do item 1 ainda passar de 3%.
+3. **O filtro de `method_count`** (pedido em curso) continua útil como número, mas não ataca o dreno das entradas que
+   são de fato da GPU; não deve decidir sozinho.
+
+**Medida que decide o item 1 (acrescentar ao pedido em curso, mesma classe, só estatística):** por entrada positiva,
+(a) o download achou faixa modificada pela GPU na entrada ou não; (b) o `Drain` encontrou a trás com trabalho pendente
+ou não, e o tempo dele separado do tempo da leitura; (c) quantas escritas da GPU por segundo cruzam páginas de lista.
+Se (a) for "não" na grande maioria, o item 1 resolve.
+
+**C. Ligação com S18 (`native-shader-gaps.md`).** Conferido em `TryGetConstBuffer` e `Track` (`texture_pass.cpp`): com
+`GetCbufU32(b, idx << s)` a função devolve `nullopt` e a busca em largura **desce pelo operando de offset** da leitura;
+se o índice vem de storage, lança; se vem de outra leitura de cbuf, devolve essa leitura como se fosse o handle. O caso
+do FE é isso (verificado pela leitura; o efeito na imagem é hipótese). É defeito da classe "funciona por acaso"
+(`AGENTS.md` 5.2) no caminho comum, não só lacuna do Kirby: D1 merece passar à frente na fila do revisor, e D2/D3 (Kirby,
+que não é jogo de referência e não chega ao jogo) ficam atrás do Ocarina e do Bananza pela ordem da seção 1. A contagem
+do array dinâmico limitada pelo cbuf deveria ser o desenho, não o plano B: ler handle além do cbuf ligado não tem
+sentido, e é o que segura o custo no FE.
+
+### 15.59 LW-1: uma leitura por corte (planejador, 2026-11-16; desenho fechado; classe contrato; revisão em lote)
+
+**Problema (medido, 15.57; Ocarina na mesma rodada):** cada entrada positiva faz `Drain` completo e lê pelo cache de
+buffers (`DmaPusher::ProcessGpuWrittenEntry`, `BufferCache::ReadGpuWrittenList`). Bananza: 14.966 entradas/s, 136 cortes/s,
+322 ms/s de dreno; só 7% das leituras baixam bytes novos. Ocarina: 1.192 entradas/s, 608 cortes/s, 96 ms/s na frente
+(22 de dreno, o resto é a espera da GPU no download, que é LW-2).
+
+**Por que pode (verificado no código e na semântica de 15.13 passo 1):** uma entrada com o bit de sync é a espera de
+nível de host e marca o corte (`NoteListCut`); uma entrada sem ele não espera nada no hardware e só pode contar com o
+que a GPU escreveu antes do último corte. O dreno por entrada dá mais do que isso (vê produtores depois do corte).
+
+**Mecanismo:**
+1. **Foto da frente** (`ListSnapshot`, cabeçalho puro em `gpu_written_list.h`): a época do corte em que foi tirada, as
+   páginas de lista que cobre e, para elas, as faixas que o registro diz escritas pela GPU, com os bytes copiados.
+2. **Entrada positiva com cópia da submissão** (as retomadas seguem como hoje): se a foto é da época atual, cobre todas
+   as páginas da entrada e nenhuma escrita da CPU sobre palavra da GPU mudou o registro desde ela (geração atômica,
+   aumentada onde hoje se conta `CPU writes over GPU words on known list pages`), a entrada é composta da foto pelo
+   mesmo `Compose`, **sem dreno e sem cache**. Senão: dreno como hoje, o cache de buffers registra as páginas da
+   entrada, baixa o que está sujo em **todas** as páginas de lista conhecidas, tira a foto nova e a entrada é composta
+   dela.
+3. **Política `gpu_list_reads = entry | cut | verify`**, padrão `cut` (decisão vigente de `plan.md` 4: conferência com
+   zero diferença liga no `dev`). `entry` é o de hoje. `verify` decide como `cut`, compõe da foto, depois drena e lê
+   como `entry`, usa o resultado de `entry` e conta as entradas com bytes diferentes (linha de erro limitada
+   `[GpuListReads] verify difference`).
+4. **Contadores** na linha de 15.13: entradas compostas da foto, fotos tiradas e por motivo (época nova, página fora,
+   geração da CPU, sem cópia), bytes copiados para a foto.
+
+**O que não muda:** a classificação por bits de página, a espera do corte (`WaitListCut`), o caminho das retomadas, o
+caminho `off`. A frente continua sem consultar cache fora do dreno (`AGENTS.md` 4).
+
+**Testes:** casos puros da foto (cobertura, composição igual à de `Compose` com o registro, página fora, época velha,
+geração) com mutações; política no `policy-harness`; `msvc-check`.
+
+**Esperado (hipótese):** Bananza, drenos de ~15 mil/s para ≤ ~150/s e a frente nas listas de ~24 para ~2 ms por quadro;
+Ocarina, ~1 ms por quadro. **Portão:** `verify` com 0 diferenças nos três jogos que usam listas; ganho no Bananza
+abaixo de 5 ms por quadro faz rever a hipótese antes de LW-2. **Derrubaria:** diferença no `verify` (um jogo que
+depende de escrita da GPU sem sync); a foto custando mais que o dreno (páginas de lista demais).
+
+**Depois (LW-2):** a espera da GPU no download (o resto do Ocarina): a cópia feita logo depois do produtor, como o
+Fritchii (15.48 item 2), para a frente esperar só o tick dela.
+
+### 15.63 Revisão das medidas de 15.61 e 15.62: as partidas eram curtas (planejador, 2026-11-17; mesmos logs)
+
+**Retirada parcial de 15.61:** "Zelda 45,6 → 55,7 ms com a foto" está inflado. As partidas novas duraram ~60 s e ainda
+estabilizavam: quadro médio por trecho de 10 s, `211559` 111 → 63,5 → 53,2 ms (caindo) contra `194041` 50,1 → 49,5 → 45,2
+→ 44,9 (estável); o custo da trás por draw cai dentro da partida (13,9 → 11,1 µs) e na antiga é plano (10,9). O DK
+também ainda melhorava (`211903`: 45,4 → 39,5 → 37,6 ms; antes 45,2 estável): o ganho dele é de pelo menos 4 FPS.
+**O que fica medido no Zelda:** a frente gasta mais nas listas com a foto (140 contra 96 ms/s), ~2 ms por quadro; o
+resto da diferença não se separa do aquecimento. **Não muda:** `verify` com 0 diferenças; `cut` como padrão; o defeito
+de medida do `auto`. **Método daqui em diante:** Zelda e DK parados **60 s** depois de carregar, e o `perf_report`
+precisa avisar quando o custo por draw do primeiro relatório difere do último (hoje só mostra o desvio).
+
+### 15.66 Parecer do diff LW-1/LW-1c sobre `3c226016` (revisor, 2026-11-17)
+
+**Veredito:** bloqueado. [B] aberto: LW-B1.
+
+- **[B] LW-B1:** uma escrita parcial pode deixar a foto velha depois de terminar. Em `core/memory.cpp`
+  `WriteBlockImpl`, o aviso chega antes do memcpy. `BufferCache::OnCPUWrite` sobe a geração antes do store, e
+  `RetireCpuWrite` preserva a proveniência da palavra parcial. Se a foto for tirada nesse intervalo, ela contém
+  o byte velho com a geração nova. Mesmo depois de a CPU terminar, `ListSnapshot::Decide` aceita a foto no
+  mesmo corte. O limite CL-D20 admite escrita em curso durante a leitura; aqui a próxima leitura pode começar
+  depois do store. Fecha quando o caminho rejeitar a foto velha nessa sequência sem perder a palavra parcial.
+- **[D] LW-D1:** a rodada de 17/11 confirma a escolha observada do `auto` em Zelda e DK. A foto fixa custou 4,4 ms
+  no Zelda (15.64); falta comparar o automático com `entry` no mesmo método, inclusive no Pokopia.
+- **Fora do diff:** nada.
+
+**Rodou:** uma sonda determinística de `Build/Decide/ComposeFrom` com geração e store intercalados (alias Boost não
+usado, substituído localmente para compilar). **Não rodou:** integração de threads, MSVC ou jogo.
+
+### 15.67 Delta de LW-B1 (planejador, 2026-11-18; `0649b3eb`, `8105a66a`)
+
+- **Correção:** a escrita da CPU sobre palavra de lista sobe a geração no aviso e **de novo depois do store**
+  (`NoteCpuOverwriteNotice`, `CompleteCpuOverwrite` em `gpu_written_list.h`; marca por thread). A foto tirada no
+  intervalo fica com a geração do meio e `Decide` a recusa quando a escrita termina; a proveniência da palavra
+  parcial não muda. Ganchos de conclusão em `core/memory.cpp` (`WriteBlockImpl`, `ZeroBlock`, `Write<T>`,
+  `WriteExclusive`, caches de dados); o fastmem cai em `Write<T>` pela falta de permissão das páginas em cache.
+- **A sequência do revisor virou caso** (falhava antes: `Decide` devolvia `Use` com o byte velho).
+- **Aberto, declarado:** (1) `held_write_answer=lock` (não padrão): a escrita na página já segurada pula o aviso;
+  (2) **`mirror`, o padrão:** corrida de registro, a resposta sem trava sai antes de a página virar de lista e o store
+  cai depois da foto; fechar pede barreira em toda escrita coberta pelo espelho, não posta; (3) NCE (arm64) sem
+  gancho; (4) `DeviceMemoryManager::Write<T>` não avisa (anterior ao LW-1).
+- **Rodou:** gpu-written-lists 60 casos puros e 15 de ganchos ×3; mutantes 44/44 e 27/27; msvc-check 0 achados.
+  **Não rodou:** os pontos de chamada de `memory.cpp` em execução; jogo.
+
+### 15.68 Parecer do delta de LW-B1 sobre `32264541` (revisor, 2026-11-17)
+
+**Veredito:** bloqueado. [B] aberto: LW-B1.
+
+- **[B] LW-B1:** o segundo bump fecha a sequência de 15.66 quando `OnCPUWrite` observou a página de lista.
+  No `mirror` padrão, a CPU pode observar `AllHeld` e parar antes de `CollectNotice`. A frente registra a
+  página, junta os avisos disponíveis e tira a foto. A CPU então publica o aviso e completa o store.
+  Como `plan.ask_locked` era falso, não houve `NoteCpuOverwriteNotice`; `CompleteCpuOverwrite` não muda a
+  geração. A próxima entrada no mesmo corte pode usar a foto velha mesmo depois do store e antes de juntar
+  o aviso. Limpar o bit no registro só afeta futuras consultas. Fecha com um caso que force essa ordem
+  no caminho padrão e invalide a foto, ou com fallback que impeça seu uso nesse caminho.
+- **[D] LW-D2:** o parecer da sequência com aviso cobre os ganchos que o executam. `lock` com página lembrada,
+  NCE e escrita direta do gerenciador seguem fora dessa cobertura. Qualquer promoção que inclua esses caminhos
+  precisa da mesma garantia.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do registro, do caminho CPU/foto e dos testes relatados. **Não rodou:** suites já executadas, Windows e jogo.
+
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+## 0. Resumo
+
+1. **Problema do Bananza:** o terreno destrutível some em Fast. Com a releitura dos parâmetros de macro
+   (`EDEN_GPU_HIGH_PARTS=1`) ele aparece, mas **preto**. Em Accurate ele aparece certo.
+2. **O 6d3dd9a liga a releitura em todo jogo de Switch 2** e, para isso, tira as macros da thread da frente
+   (verificado: `gpu_split.cpp:102-103`; a variável vale para o processo todo). No FE a thread de trás é o
+   gargalo. Esse custo **ainda não foi medido**.
+3. **Hipótese:** parte das command lists que o Bananza executa é produzida pela GPU, e a versão que chega ao
+   parser em Fast é anterior ao produtor. O código tem **três fontes** de palavras para uma entrada
+   (verificado, `dma_pusher.cpp:141-163`):
+   - **snapshot da submissão** (`submitted_words`), o caso comum;
+   - **memória atual sem flush** (`UnsafeRead`), quando a entrada é retomada depois de um acquire
+     (`command_resume_offset != 0`) ou não tem snapshot;
+   - **memória atual com flush** (`SafeRead`), só com split desligado e DMA Safe (ou Accurate).
+   Ler "ao vivo" não quer dizer coerente com a GPU: a segunda fonte pode ler bytes velhos (o host ainda não
+   devolveu o que a GPU escreveu) ou novos demais (o jogo já reaproveitou a memória para o frame seguinte,
+   que é o motivo do snapshot, `nvhost_gpu.cpp:392-397`).
+   A hipótese **não está demonstrada**: falta saber quais palavras o Bananza produz, quem as escreve e que
+   versão chega ao parser.
+4. **Proposta:** primeiro um build de diagnóstico que compara, por entrada, as palavras usadas com a versão
+   coerente e diz o que difere (seção 4.1), e casos dirigidos num harness (4.1.4). Só depois vem o consumidor
+   (seção 4.2), sem execução especulativa de comandos; ele só pode ser chamado de exato quando os casos
+   dirigidos passarem.
+
+## 1. Restrições
+
+- **Segurança antes de desempenho, com orçamento (diretriz do usuário, 2026-11-05).** Uma pequena regressão
+  no FE é aceitável em troca de algo mais seguro e agnóstico, dentro do orçamento de
+  `docs/architecture-plan.md`, seção 12.1 (proposta: até 5% de draws/s por item). A praça está em ~20 FPS
+  porque a thread de trás trabalha ~43 ms por frame (`docs/back-thread-split-plan.md`, 3.14); o modo 2 do
+  split existe para tirar as macros dela, e o custo de cada passo continua medido.
+- **No FE, este fork é bem mais rápido que os forks de origem.** O usuário testou o Eglantine e o Lichii:
+  no pior ponto da praça, ~14 FPS lá contra ~21 aqui (2026-11-05; versões e configurações não registradas).
+  Os forks servem de referência do que o Bananza precisa, não de desenho. Nada deles entra no caminho do FE
+  sem A/B aqui.
+- Nada ligado por título. O FE é protegido por **classificação correta** (o caminho caro só roda onde a
+  GPU produziu os dados), não por aceitar dados possivelmente velhos.
+- Toda mudança traz contador no `EDEN_BACK_THREAD_STATS`, variável para desligar e medição de draws/s na
+  praça e no palácio com as estatísticas desligadas.
+
+## 2. O que este fork faz hoje (verificado)
+
+| Ponto | Código | Comportamento |
+| --- | --- | --- |
+| Fonte das palavras de uma entrada | `dma_pusher.cpp:141-163` | Três fontes (seção 0, item 3). Existe ainda a lista de prefetch, executada da cópia própria (`:101-107`). |
+| Snapshot | `nvhost_gpu.cpp:392-406` | Só em canais com ABI nativa. Feito porque o jogo reescreve memória de comandos já submetida quando roda à frente da GPU emulada. |
+| Parâmetros de macro escritos pela GPU | `dma_pusher.cpp:121-138`, `maxwell_3d.cpp:266` | `IsMemoryDirty` quando os parâmetros começam numa entrada nova; `RefreshParametersImpl` relê com flush. Só na thread de trás. |
+| 6d3dd9a | `accuracy_parts.h`, `gpu_split.cpp:102-103` | Releitura em todo título nativo; macros fora da frente. |
+| `SafeRead` | `memory_manager.cpp:409-444` | `ReadBlockImpl` chama `FlushRegion`, que baixa **texturas e buffers** da região (`vk_rasterizer.cpp:841-856`). Ou seja, o modo Safe também muda leituras de textura e o tempo. |
+| Ordem das esperas de host na frente | `puller.cpp` | Acquires de semáforo drenam (`:151`, `:186`, `:285`). Acquire de syncpoint (`:126-132`) e WFI (`:322-323`) vão para a thread de trás **sem** drenar. O bit de sync da entrada só drena com "Sync Memory Operations" ligado (`dma_pusher.cpp:173-183`). |
+| Primeira leitura da CPU de buffer escrito pela GPU | `vk_rasterizer.cpp:883-908`, `gpu.cpp:257-272` | No Vulkan, só registra a leitura (`NoteCpuRead`) e retorna `preemtive = true` para buffers: essa primeira leitura não baixa nada, e as fences seguintes baixam a faixa. É o único "aprendido" que existe hoje, e é para dados lidos pela CPU, não para comandos. |
+
+## 3. O que os forks têm e serve aqui
+
+Os forks são ~14 FPS contra ~21 daqui na praça do FE. O que vem deles é tratado como pista do que precisa
+ser verdade para o Bananza, e o desenho é refeito aqui com o custo medido no FE.
+
+### 3.1 Command lists escritas pela GPU (Eglantine e Lichii)
+
+- **Evidência externa (medida por eles, não reproduzida):** e3d8e9c (Lichii #70) conta "about 9k lists a
+  second" do Bananza em páginas **escritas por draws**. Isso não prova que as listas inteiras vêm de compute,
+  nem qual parte delas difere.
+- **O mecanismo deles:** bitmap de páginas que a GPU escreveu (marcado pelo buffer cache, nunca limpo),
+  `WaitForWriters` em toda entrada fora do bitmap, e leitura da memória atual (ou de uma cópia feita depois
+  do escritor) para entradas no bitmap (8f1435f, 9479d8f, e3d8e9c).
+- **Problemas do mecanismo deles para este fork (revisão, conferidos):**
+  1. Ler a memória atual para toda página marcada pode trazer palavras **novas demais** (o motivo do
+     snapshot daqui). Um bit "a GPU já escreveu esta página" não distingue lista produzida agora pela GPU,
+     lista da CPU numa página que a GPU usou antes, outros dados na mesma página ou memória reaproveitada.
+  2. `WaitForWriters` em toda entrada multiplica as esperas na thread que limita o FE.
+  3. Marcar páginas em cada escrita de storage ou render target acontece **no caminho de draws**.
+- **A ideia que fica:** a versão certa de uma entrada é "o snapshot da submissão, com as faixas que
+  produtores anteriores ao fetch escreveram". E3d8e9c dá a pista para a ordem: no hardware, o que um draw
+  escreve só chega ao fetch de uma lista depois de uma espera de host (acquire de semáforo, acquire de
+  syncpoint, WFI, bit de sync), porque o GPFIFO busca à frente. Isso vira o protocolo da seção 4.2
+  (**hipótese**, a confirmar com o diagnóstico).
+
+### 3.2 Downloads pendentes com faixas próprias (Lichii 15126fb)
+
+`async_downloads` é um `OverlapRangeSet` compartilhado (verificado, `buffer_cache.h:682-723`), ao lado de
+filas de cópias por download (`pending_downloads`). O problema que o Lichii corrigiu está em validar e
+aposentar os downloads pelo conjunto compartilhado. Aqui só as faixas lidas pela CPU baixam, o que reduz a
+exposição sem eliminá-la. É independente do Bananza: primeiro um teste que reproduza o caso (download mais
+novo da mesma faixa antes do pop do antigo), depois o port.
+
+### 3.3 Arrays em vez de mapas em `VisitImageView`/`GetSamplerId` (Eglantine #256)
+
+Os mapas estão confirmados (`texture_cache.h:340-343`, `576-582`). O ganho no FE não segue disso: os bancos
+reaproveitados (100adbf) já evitam muitas consultas, e os forks têm o #256 e são mais lentos no FE. Só com
+`EDEN_TEXTURE_TABLE_STATS=1` mostrando consultas restantes.
+
+### 3.4 Rede DLSS do FE
+
+Este fork lowera HMMA (verificado: `frontend/ampere/visitor.cpp:484`); isso não prova que toda a rede do FE
+roda só por esse caminho. Os forks trocam a avaliação do FE por upscale espacial, FSR 3.1 ou DLSS, por
+contrato do FE. Primeiro medir quanto da GPU a rede ocupa (Nsight Graphics ou timestamps em volta dos
+dispatches; o `EDEN_GPU_PROFILE` antigo saiu). Se entrar, é um plugin desligado por padrão.
+
+### 3.5 Já cobertos ou fora de escopo
+
+- Lichii #104: este fork já baixa só `cpu_read_ranges` (com escopo: downloads explícitos continuam).
+- Lichii #103: o `WriteMemory` daqui não baixa.
+- Lote de fences (660e5f0): este fork tem `SignalFenceCoalesced`.
+- Tensor e atômicos de append do Bananza: conferir no log ("Global atomic add with no routable storage
+  buffer", tela roxa). Os atômicos globais de 64 bits lançam exceção nos emissores citados
+  (`emit_spirv_atomic.cpp:473-485`); não vale para todos os atômicos de storage de 64 bits.
+
+### 3.6 Ferramentas
+
+Contadores por caminho de leitura (`EDEN_NX2_CMDPAGE_DIAG` do Lichii) e servidor de depuração com MCP
+(Lichii #111) como ideias para depois.
+
+## 4. Plano
+
+### 4.1 Diagnóstico de command lists (antes de mudar qualquer fonte)
+
+**4.1.1 Matriz de testes (usuário, Bananza, sem código novo).** PowerShell novo para cada linha, GPU em
+**Fast**, `EDEN_GPU_SPLIT=0` em todas, o resto constante, o mesmo lugar e a mesma câmera:
+
+| | `EDEN_NX2_MACRO_REFRESH=0` | `EDEN_NX2_MACRO_REFRESH=1` |
+| --- | --- | --- |
+| DMA Accuracy = Default | referência (esperado: chão invisível) | só macros (esperado: chão preto) |
+| DMA Accuracy = Safe | listas com flush, sem macro | as duas |
+
+Isso diz se o modo Safe conserta a cor, mas **não confirma a causa**: o Safe passa por `FlushRegion`, que
+baixa também texturas e muda o tempo (seção 2). Uma melhora pode vir disso.
+
+**4.1.2 Build de diagnóstico (desligado por padrão, `EDEN_LIST_DIAG=1`).** Observa sem mudar o que é
+executado. Para cada entrada em página com faixas modificadas pela GPU, executada pelo snapshot **ou** pela
+memória atual (entradas retomadas, `UnsafeRead`):
+
+1. **Versão coerente na posição da entrada:** a frente enfileira um pedido no ring junto com a entrada; a
+   thread de trás o grava no fluxo do Vulkan como cópia GPU → buffer privado do diagnóstico, depois de todo
+   o trabalho enviado antes da entrada e antes de qualquer coisa enviada depois. Não baixa para a memória do
+   jogo nem muda `gpu_modified_ranges`. O resultado é lido de forma assíncrona, frames depois. Isso reduz a
+   perturbação, mas não a zera: há barreiras e cópias a mais no fluxo, e o tempo muda.
+2. **Comparação:** palavras usadas pelo parser contra a versão coerente. Para cada diferença: deslocamento;
+   cabeçalho, dados de método ou parâmetros de macro; método e subcanal; tipo e posição do último produtor
+   da faixa; última espera de host antes da entrada (tipo, condição e posição).
+3. **Escrita perdida (ponto cego da primeira escrita):** na posição da entrada, a thread de trás confere se
+   algum produtor executado **depois** de a frente ter lido a entrada (enviado antes dela, ainda na fila no
+   momento da leitura) escreveu nas páginas da entrada. Conta esses casos mesmo quando a página não estava
+   marcada na leitura (ideia do `CheckMissedWrite` do Lichii, e3d8e9c).
+4. **Pontos cegos que continuam:** produtores fora do buffer cache (imagens, render targets, storage images
+   com alias, queries, escritas de HLE). O diagnóstico lista os que conseguir identificar e diz o que não
+   cobre.
+5. Log limitado (primeiras N entradas, depois amostragem) e contadores por segundo.
+
+No FE, o mesmo build mede: entradas candidatas, marcações por segundo no caminho de draws, consultas por
+página e esperas de host que o protocolo da 4.2 acrescentaria. **~0 entradas candidatas elimina quase todo o
+custo das transferências; o custo fixo (marcações e consultas) e o das esperas precisa ser medido.**
+
+**4.1.3 O que o diagnóstico pode e não pode concluir.** Diferenças em cabeçalhos ou dados de método,
+precedidas por uma espera de host, nas entradas dos draws do terreno, **sustentam** a hipótese nesses casos.
+Não demonstram que toda produção relevante passa por uma espera, nem que essas diferenças causam o chão
+preto. A causalidade só vem com o consumidor em modo experimental. Escritas perdidas (item 3) sem espera de
+host antes derrubam a regra da 4.2, item 2. Sem diferenças fora de macros, a causa está em outro lugar
+(bissecção de `EDEN_GPU_HIGH_PARTS` com 14, 2, 4 e 8).
+
+**4.1.4 Casos dirigidos (antes do consumidor).** Um harness fora da árvore, como os do split (ring real,
+`DmaPusher` e puller reais, buffer cache e GPU falsos com produtores roteirizados), com a versão esperada de
+cada entrada em cada caso:
+
+| Caso | Roteiro | O que precisa sair certo |
+| --- | --- | --- |
+| Primeira escrita | página nunca marcada; produtor na fila quando a frente lê a entrada consumidora | a entrada vê o produtor (ou o caso é detectado e contado) |
+| Produtor de outro canal | produtor no canal A, consumidor no canal B depois de um acquire de syncpoint | a entrada só executa depois de a condição do acquire ser satisfeita |
+| Retomada dentro da entrada | acquire no meio da entrada; produtor antes do release | as palavras depois do acquire são a versão coerente |
+| Reuso pela CPU | o jogo observa a conclusão (sinalizada antes da hora) e reescreve a memória submetida | a entrada executa a versão da submissão mais o produtor, não a reescrita |
+| Dois produtores na mesma faixa | P1 e P2 escrevem a mesma faixa antes do fetch; um deles depois da espera | a versão escolhida é a definida no item 3 da 4.2 |
+| Argumentos pequenos em página nova (caso real: Hyrule Warriors, Lichii 9e33027) | compute escreve 4 palavras de argumentos em memória nunca escrita pela GPU; a entrada que as lê vem logo depois | a entrada vê os argumentos sem depender de um limiar de tamanho |
+| Escrita parcial de página (caso real: Lichii b13c4c1, #103) | a CPU escreve uma estrutura pequena ao lado de bytes da GPU na mesma página | os bytes da GPU sobrevivem ao upload, sem download síncrono |
+
+### 4.2 Consumidor de command lists (só depois do diagnóstico e dos casos dirigidos; opt-in)
+
+Só pode ser chamado de exato depois dos casos da 4.1.4.
+
+**Versão de uma entrada (definição):** o snapshot da submissão com as faixas escritas por todo produtor
+enviado ao ring **antes** da entrada, e só por eles. Produtores enviados entre a espera de host e a entrada
+entram (na ordem do fluxo eles vêm antes); no hardware a visibilidade deles sem espera é indefinida, e
+esta é uma escolha, documentada. **Revisão 3:** com essa definição, a regra do item 2 abaixo não é exata
+(contraexemplo `producer_after_wait_new_page` do harness, seção 11).
+
+**Protocolo:**
+
+1. **Filtro:** bitmap de 1 bit por 4 KiB (2 MiB), marcado pela thread de trás quando executa uma escrita da
+   GPU. **Bit desligado não dispensa espera por si só:** só prova que nenhum produtor **já executado**
+   escreveu ali.
+2. **Dependências, não posições (revisão 2).** "A thread de trás processou o método de espera" não é "a
+   dependência foi satisfeita":
+   - Acquire de semáforo: já é satisfeito hoje (a frente drena e confere o valor).
+   - Acquire de syncpoint: **não é implementado** (`WaitFence` comentado, `puller.cpp:126-132`; só agenda
+     `ReleaseFences`). Para servir de dependência, precisa virar uma espera real pela condição
+     (syncpoint ≥ valor). **Três coisas que não podem ser confundidas (revisão 3, item 9 da seção 11):**
+     1. **O valor observado.** O guest sobe primeiro (`IncrementGuest`, `fence_manager.h:143`) e é o que o
+        jogo, o decodificador e as ações do composite veem (`memory_manager.cpp:281-285`,
+        `native_video_decoder.cpp:127,603`, `gpu.cpp:332-335`). O host (`IncrementHost`) é o que o evento
+        de espera do nvhost usa (`nvhost_ctrl.cpp:152,202`).
+     2. **O processamento do produtor pela thread de trás.** A instrução de incremento roda na trás, na
+        ordem do fluxo (`puller.cpp:133-138`): quando o incremento é processado, tudo o que veio antes dele
+        já foi gravado.
+     3. **A conclusão real do trabalho na GPU.** Só aqui o trabalho terminou.
+     **Quando o host sobe (verificado):** `IncrementHost` é o callback de `SignalFence`
+     (`fence_manager.h:144-145`). Com o comportamento de fence `Default` e o nível Fast, o callback roda **na
+     sinalização**, logo depois de `QueueFence` (`:128-130`): o host sobe antes da conclusão. Só com fences
+     adiadas (nível High, ou `GPU Fence Behavior` `Balanced` ou `Accurate`, `:113`) o callback espera a
+     fence completar (`:123-125`, `:216-239`) e o host sobe na conclusão. **Um acquire satisfeito pelo valor
+     do host prova ordem (2), não conclusão (3).** Riscos: incrementos vindos de outros clientes do host1x,
+     valores que nunca chegam e custo no FE. Ao estourar o limite de tempo, a dependência continua não
+     satisfeita: o canal fica suspenso com diagnóstico (`docs/architecture-plan.md`, 12.2 c); seguir sem ela
+     é opção explícita de compatibilidade.
+   - WFI: grava um evento no fluxo do Vulkan (`vk_rasterizer.cpp:1125-1145`); serve de marco de ordem, não
+     de conclusão.
+   - Bit de sync da entrada: drena só com "Sync Memory Operations"; sem isso, é só marco de ordem.
+   Com isso, a regra é: na primeira entrada depois de uma dependência nova, a frente espera **a dependência
+   ser satisfeita** e a thread de trás passar dela, e só então consulta o bitmap.
+3. **Cópia ordenada na posição da entrada:** o pedido de cópia é enviado ao ring junto com a entrada,
+   então fica depois de todo produtor enviado antes e antes de qualquer outro. A thread de trás grava a
+   cópia (GPU → buffer da entrada, com barreira) nessa posição; a frente lê depois da fence da cópia. Custo:
+   uma ida e volta (thread de trás + GPU) por entrada **candidata**. Cópias preservadas na hora do produtor
+   (como o 8f1435f do Lichii) são uma otimização posterior, com o mesmo critério de versão.
+   **Regra (revisão 3): a transferência tem conclusão própria.** A conclusão é a fence da cópia ordenada
+   depois do produtor, e a garantia de que os bytes estão prontos **não pode depender da política de
+   callbacks antecipados** (nem do valor do syncpoint, nem do modo de fence). O syncpoint dá a ordem (o
+   produtor está antes da cópia no fluxo); a fence da cópia dá a conclusão. Para um **produtor de outro
+   canal**, o protocolo precisa **identificar qual trabalho satisfaz a dependência** (a instrução de
+   incremento ou o release daquele canal) e garantir que esse trabalho está **antes da cópia no fluxo**;
+   esperar a fence da cópia **não resolve uma dependência ausente**, porque a cópia fica na posição da
+   entrada, e um produtor depois dessa posição não está nela (`other_channel_missing_dependency`).
+   **Política de fence:** mudar as fences globalmente para `Accurate` **não é a solução**: não cria a
+   dependência que falta, e muda o custo de todos os jogos. Qualquer mudança de política de fence é
+   **medida à parte no FE** (orçamento da seção 12.1 do plano de arquitetura), não decidida aqui.
+4. **Publicação:** buffer próprio da entrada, release/acquire. A frente sobrepõe as faixas ao snapshot.
+5. **Entradas retomadas** seguem a mesma regra, em vez da memória atual sem flush. Muda um caminho
+   existente: atrás da chave, com contador.
+6. **Reuso pela CPU (revisão 2: não é necessariamente corrida do jogo).** Em Fast, o emulador sinaliza
+   conclusões antes da GPU emulada chegar nelas: `SignalFenceCoalesced` roda o callback na hora
+   (`fence_manager.h:80-96`) e o syncpoint que o jogo vê sobe no `IncrementGuest`. O jogo pode então
+   reutilizar, legalmente do ponto de vista dele, a memória de uma lista que o emulador ainda vai executar.
+   Para faixas candidatas, uma escrita da CPU nessa situação não pode chegar ao buffer do host antes de a
+   entrada consumidora ser executada. Duas saídas, a decidir com o caso dirigido "reuso pela CPU": segurar
+   essas escritas (o mecanismo de escritas seguradas já existe) até a entrada passar, ou preservar a saída
+   do produtor no momento em que ele escreve.
+
+**Regra de visibilidade (revisão 3).** O item 2 decide **quando** a frente pode confiar no filtro. Há duas
+implementações, trocáveis num ponto só (`VisibilityRule` em `tools/gpu-contract-harness/contracts.h`):
+
+- **`exact-drain` (regra exata, padrão):** enquanto houver produtor na fila (enviado e ainda não gravado
+  pela thread de trás), a entrada espera a thread de trás chegar até ela; só então consulta o filtro. No
+  harness passa em todos os casos e escalonamentos (**medido no modelo**, seção 11). É cara no FE só quando há
+  produtor na fila no momento do fetch; esse custo ainda **não foi medido** no jogo e entra no orçamento de
+  `docs/architecture-plan.md` 12.1.
+- **`after-satisfied-dependency` (otimização, desligada por padrão):** espera a dependência nova ser
+  satisfeita e a thread de trás passar dela, e depois confia no filtro. Só é exata com uma **garantia
+  adicional sobre os produtores**: todo produtor que uma entrada consome passou por uma dependência
+  satisfeita **e** não há produtor numa página ainda não marcada entre essa dependência e o fetch. O harness
+  tem dois contraexemplos (seção 11): `no_dependency` (nada entre produtor e fetch) e
+  `producer_after_wait_new_page` (produtor depois da espera, em página nova, que a definição de versão
+  inclui). Só pode ser ligada por escolha explícita, se o diagnóstico (4.1.2, escritas perdidas) e mais
+  jogos mostrarem que a garantia vale, e mesmo assim com o verificador por amostragem.
+
+**Riscos:** produtores fora do buffer cache não marcam o bitmap (inventário da seção 7, item 3). Bits nunca
+limpos geram falsos positivos; medir contra entradas com bytes realmente diferentes. A espera real do
+acquire de syncpoint muda o comportamento de todos os jogos que usam syncpoint, e por isso entra atrás de
+chave própria, com A/B no FE.
+
+**Chave e padrão:** `EDEN_GPU_LISTS=0/1`, padrão 0 até passar nos casos dirigidos e no Bananza. Depois
+disso, `exact-drain` é a referência correta e o candidato a padrão (`docs/architecture-plan.md` 12.3), mesmo
+com um custo pequeno no FE dentro do orçamento (12.1). Acima do orçamento, a pendência é registrada e as
+opções de compatibilidade ficam explícitas e opt-in; `submitted` não volta como padrão.
+`after-satisfied-dependency` não é candidata a padrão enquanto a garantia acima não estiver demonstrada.
+
+### 4.3 Releitura de macro
+
+Fica como está (`EDEN_NX2_MACRO_REFRESH=0` restaura as macros na frente) até o consumidor da 4.2 provar
+que cobre os parâmetros de macro, incluindo parâmetros que atravessam entradas e retomadas depois de
+acquire. Depois disso, o 6d3dd9a sai e a releitura volta ao Accurate e ao bit 1. O override de diagnóstico
+continua.
+
+### 4.4 Correções pequenas
+
+15126fb (seção 3.2) com teste próprio. #256 (seção 3.3) só com ganho medido.
+
+### 4.5 Medir a rede DLSS do FE
+
+Seção 3.4.
+
+## 5. Ordem e aceite
+
+1. Matriz 4.1.1 (usuário) e, no mesmo build, FE na praça com `EDEN_NX2_MACRO_REFRESH=0` e `=1`.
+2. Build de diagnóstico 4.1.2 (código), no Bananza e no FE.
+3. Teste e port do 15126fb (independente).
+4. Harness com os casos dirigidos da 4.1.4. **Feito no modelo** (`tools/gpu-contract-harness/`, seção 11);
+   ainda falta o harness com `DmaPusher` e puller reais.
+5. Espera real do acquire de syncpoint, atrás de chave, com A/B no FE.
+6. Consumidor 4.2, opt-in. Aceite: casos dirigidos passando; chão certo no Bananza em Fast; no FE, draws/s
+   da praça e do palácio ≥ os de antes do 6d3dd9a, e o custo fixo medido (marcações, consultas, esperas).
+7. Só então: reverter o 6d3dd9a e decidir o padrão do consumidor.
+
+## 6. O que não fazer
+
+- Ligar correções por título.
+- Executar comandos possivelmente velhos como política padrão.
+- Ler a memória atual de uma lista sem saber qual versão ela representa.
+- Dispensar uma espera porque um bit está desligado, sem antes satisfazer as dependências.
+- Tratar "a thread de trás processou o método" como "a dependência foi satisfeita".
+- Consultar ou fazer flush dos caches na frente depois de uma espera parcial.
+- Portar em bloco dos forks.
+
+## 8. Referências
+
+| Origem | Commit / doc | Assunto |
+| --- | --- | --- |
+| Lichii | 8f1435f | Listas escritas pela GPU lidas de cópias |
+| Lichii | e3d8e9c (#70) | Páginas escritas por draws; esperas de host antes do fetch |
+| Lichii | 9479d8f (#54) | Sem `Drain` por entrada; `WaitForWriters` |
+| Lichii | 9960298 (#59) | Flush da frente executado na de trás |
+| Lichii | 15126fb | Faixas por download pendente |
+| Lichii | 0bf0f83 (#104), 3165a2b (#103) | Já cobertos |
+| Eglantine | #256 (merge 47882d1) | `bound_ids` em vez de mapas |
+| Lichii | `docs/native-dlss-replacement.md`, `docs/FE_UPSCALE_STANDIN.md` | Rede DLSS do FE |
+| Lichii | `docs/bananza-*.md` | Diagnósticos do Bananza (ID `040074A01BF12000`) |
+| Este fork | 6d3dd9a, c2a5438 | Releitura de macro e `EDEN_GPU_HIGH_PARTS` |
+
+## 9. Revisão 1: o que mudou e por quê
+
+| # | Ponto da revisão | Conferido | Mudança |
+| --- | --- | --- | --- |
+| 1 | Fast também lê ao vivo (retomada, sem snapshot) | Sim, `dma_pusher.cpp:141-163` | Três fontes na seção 0 e na 2; a hipótese foi reescrita e rebaixada |
+| 2 | "Aprendido" não erra só um frame: o parser guarda estado entre entradas | Sim, `dma_pusher.cpp:121-138` e `ProcessCommands` | Opção B removida; protocolo exato na 4.2 |
+| 3 | Memória atual pode ser nova demais | Sim, `nvhost_gpu.cpp:392-397` | Versão certa = snapshot + faixas da GPU |
+| 4 | Teste não isola a causa; Safe também faz flush de texturas | Sim, `memory_manager.cpp:409-444`, `vk_rasterizer.cpp:841-856` | Matriz 2x2 e build de diagnóstico |
+| 5 | Versões e átomos relaxados não formam protocolo | Sim | Bitmap é só filtro; autoridade nos caches; publicação e conclusão explícitas |
+| 6 | Espera parcial não autoriza a frente a usar caches | Sim, `memory_manager.cpp:518`, `vk_rasterizer.cpp:862-878` | Toda consulta e flush pela thread de trás, com resultado publicado |
+| — | "Primeira leitura velha da CPU" não demonstrado | **Discordo em parte:** no Vulkan, `GetFlushArea` retorna `preemtive = true` para buffers (`vk_rasterizer.cpp:883-908`) e `OnCPURead` não baixa nada nesse caso (`gpu.cpp:257-272`). O `BufferCache::GetFlushArea` citado na revisão é usado pelo OpenGL (`gl_rasterizer.cpp:523`). | Mantido, com escopo: vale para dados lidos pela CPU no Vulkan e **não** justifica nada para comandos |
+| — | Texturas: o bit 2 limita a detecção automática, não o download explícito | Sim, `vk_rasterizer.cpp:845-850` | Seção 2 corrigida |
+| — | Memória global escolhe a base mais próxima abaixo do endereço | Sim, `spirv_emit_context.cpp:976` | Levado ao plano de arquitetura |
+
+## 10. Revisão 2: o que mudou e por quê
+
+| # | Ponto da revisão | Conferido | Mudança |
+| --- | --- | --- | --- |
+| — | Primeira leitura da CPU no Vulkan | A revisão aceitou a contestação | Sem mudança |
+| 1 | Passar pelo acquire de syncpoint não satisfaz o acquire; WFI só grava um evento | Sim, `puller.cpp:126-132` (`WaitFence` comentado), `vk_rasterizer.cpp:1125-1145`. Além disso, o syncpoint que o jogo vê sobe antes da GPU (`fence_manager.h:142-146`) | 4.2, item 2: dependências satisfeitas; espera real do acquire de syncpoint como passo próprio (5.5) |
+| 2 | O fallback "esperar em toda entrada que cai no bitmap" perde a primeira escrita | Sim (contraexemplo correto) | Fallback reescrito: a única opção exata sem a regra é esperar em toda entrada com produtor na fila; só opt-in |
+| 3 | `gpu_modified_ranges` não guarda versões; a cópia pode pegar uma versão posterior; reuso pela CPU não é necessariamente corrida do jogo | Sim; o reuso legal vem das conclusões sinalizadas antes da hora (`fence_manager.h:80-96`) | Versão definida pela posição da entrada no ring, com a cópia ordenada ali (item 3); reuso pela CPU como item 6, com duas saídas a decidir |
+| 4 | O diagnóstico tem pontos cegos e não pode confirmar o que a 4.1.3 prometia | Sim | Diagnóstico cobre entradas retomadas, conta escritas perdidas e declara o que não cobre; 4.1.3 rebaixada; casos dirigidos (4.1.4) |
+| 5 | "~0 entradas filtradas ⇒ grátis no FE" | Sim | Frase trocada pela da revisão |
+
+## 11. Revisão 3: harness dos contratos (T1) e revisão dele
+
+Fonte: `tools/gpu-contract-harness/` (modelo com frente, trás e GPU falsos; `run.sh` com `-O2`, TSan e
+ASan+UBSan). Tudo aqui é **medido no modelo**, não no emulador; o que o modelo não cobre está no `README.md`
+dele.
+
+| # | Ponto | Conferido | Mudança |
+| --- | --- | --- | --- |
+| 1 | A regra "produtor visível só depois de dependência satisfeita" é exata? | Não. `no_dependency` e `producer_after_wait_new_page` falham com ela (`WordMismatch`, no aleatório e em todos os forçados menos o `eager`, onde não há janela). O segundo mostra que a regra contradiz a própria definição de versão: um produtor entre a espera e o fetch, em página nova, entra na definição e fica fora do filtro | 4.2: `exact-drain` é a regra exata e o padrão; `after-satisfied-dependency` vira otimização condicionada a uma garantia adicional sobre os produtores, desligada por padrão |
+| 2 | Segurar escritas da CPU sobre entradas submetidas e não buscadas | Necessário: `cpu_reuse_no_hold` falha (`WordMismatch`) no aleatório, `gpu-lags` e `eager`, e **passa** em `back-lags` (o upload vem antes do produtor, que escreve por cima). Um escalonamento só não basta para pegar | Pergunta 7.2 respondida no modelo; o mecanismo real precisa ser conferido |
+| 3 | Upload das escritas da CPU por palavra (faixas exatas), não por página | Necessário: `partial_page_write_page_upload` falha sempre (`WordMismatch`); o upload da página inteira apaga as palavras da GPU (o caso do Lichii b13c4c1) | Requisito do consumidor e do mecanismo de upload |
+| 4 | `valid_until` conferido antes de reaproveitar uma transferência (inclui época do mapeamento) | Necessário: `remap_ignore_valid_until` falha sempre (`WordMismatch`) | Requisito do consumidor |
+| 5 | Acquire de syncpoint satisfeito pelo valor do host (`IncrementHost`), não pelo do guest | Necessário: `other_channel_guest_value` falha (`DependencyViolated`) em todos os escalonamentos menos `eager`: a entrada começa antes de a GPU concluir. As palavras ainda saem certas, porque a cópia é ordenada; o que se viola é a dependência | Reforça 4.2, item 2, e o passo 5.5 |
+| 6 | Bug do cache (revisão do T1): a validade cobria só as faixas copiadas | Sim. Uma transferência vazia (o filtro não achou nada) ficava válida para sempre, e uma entrada em duas páginas não perdia a validade quando um produtor escrevia na página que o filtro tinha descartado. Com `exact-drain`, `stale_empty_transfer` e `stale_two_pages` falhavam (20/20 no `eager`, 28–37% no aleatório) | `Transfer` separa `requested` (o que foi copiado) de `covered` (a região inteira da entrada no fetch); `valid_until` cobre `covered`, e o contrato lê a validade antes do filtro. Os dois casos passam em todos os escalonamentos |
+| 7 | Negativos só diziam "falhou", sem dizer por quê | Sim | Negativos tipados: cada um declara o tipo de falha (`WordMismatch`, `DependencyViolated`...), e qualquer outro tipo reprova o teste |
+| 8 | (revisão do T1) Regra por dependências retirada da preferência de padrões; exact-drain como referência; custo não torna exato um caminho potencialmente incorreto | Decisão do usuário e do revisor, sobre o resultado do T1 (`no_dependency`, `producer_after_wait_new_page`) | 4.2 (chave e padrão) e `docs/architecture-plan.md` 12.3 e 13.2 alinhados |
+| 9 | (revisão do T1) O valor host do syncpoint não sobe na conclusão da GPU em Fast com fences `Default`: o item 2 da 4.2 dizia que sobe na conclusão (`fence_manager.h:142-146`) e confundia valor observado, processamento pela trás e conclusão | Sim, `fence_manager.h:123-130` (callback na sinalização) e `:113` (adiado só em High, `Balanced` ou `Accurate`). Nos modos adiados o callback espera a fence (`:123-125`) | 4.2, itens 2 e 3: as três coisas separadas; um acquire pelo host prova ordem, não conclusão; a transferência tem conclusão própria (a fence da cópia); produtor de outro canal exige dependência identificada; política de fence medida à parte. Harness: dois modos de incremento do host (`host-early`, `host-deferred`), todos os casos nos dois |
+| 10 | O harness não tinha o produtor de outro canal sem dependência nem o syncpoint que chega antes da GPU | Sim. `syncpoint_before_gpu` (passa nos dois modos: a entrada espera a fence da própria cópia), `syncpoint_trusted_as_ready` (negativo: falha com `WordMismatch` em `host-early`, passa em `host-deferred`) e `other_channel_missing_dependency` (falha com `WordMismatch` com as duas regras: esperar a cópia não substitui a dependência) | Requisito do consumidor: não ler bytes por causa de um syncpoint; conclusão pela fence da cópia |
+| 11 | O harness não tinha downloads da GPU para a memória do jogo (Lichii 3165a2b e 15126fb) | Sim. `pending_download_vs_cpu_write` passa (escrita nova sobrevive; o upload seguinte leva os bytes novos) em ordens em que o download conclui antes e depois da escrita. Negativos: sem cancelar os pendentes antes da escrita da CPU (`pending_download_no_cancel`, `WordMismatch`); com um conjunto único de faixas pendentes (`pending_download_single_set`, `WordMismatch`) | Requisitos do mecanismo de downloads: cancelar o pendente na escrita da CPU (`ClearDownload`, `buffer_cache.h:209-216`) e um conjunto por download. Fora do modelo: a janela da escrita **segurada** (README do harness) |
+| 12 | Janela das escritas seguradas: a CPU escreve numa página com dados da GPU, o aviso fica segurado e o pop assíncrono de um download pendente cai por cima dos bytes novos antes da aplicação | A ausência de proteção é verificada no código (`docs/gpu-contract-inventory.md`, 7.1, itens a a e); a probabilidade não foi medida. O harness reproduz a sequência: `held_write_vs_pending_download` falha com `WordMismatch` em `gpu-lags` e `both-lag` (todas as rodadas), e o positivo `held_write_vs_pending_download_protected` (o pop pula os bytes cobertos por avisos segurados) passa em todos os escalonamentos e nos dois modos de host | Nenhuma mudança de código. Pendência do T4 (seção 12 abaixo) |
+| 13 | (revisão do T1) Precisão: em `host-deferred` o consumidor que confia no syncpoint passa porque a política dá uma garantia mais forte; o erro é depender dela sem declará-la | Sim. `syncpoint_trusted_as_ready` passa em `host-deferred` e falha com `WordMismatch` em `host-early` (aleatório, `gpu-lags` e `both-lag`); o texto do README foi corrigido | A regra da 4.2, item 3, fica como está: a conclusão vem da fence da própria cópia, nunca da política de callbacks |
+
+| 14 | Hipótese 7.2 (avisos segurados em blocos de 64 bytes): a aplicação do aviso cobre bytes vizinhos só da GPU? | No modelo, sim: `held_write_block_clobbers_gpu_bytes` (aviso em bloco de 64 bytes; a GPU escreveu o bloco, a CPU escreve uma palavra) falha com `WordMismatch` em todas as rodadas e escalonamentos; o positivo `held_write_block_exact_notices` (avisos exatos) passa. **Problema separado da janela do pop** (linha 12): sem download no roteiro, e corrigir um não resolve o outro | Nenhuma mudança de código. Pendência do T4 (seção 12). No emulador é caminho plausível por leitura (`core/gpu_dirty_memory_manager.h:66-79,94-96,113-121`, `buffer_cache.h:141-157,2105-2128`), **sem ocorrência nem frequência medidas**; o positivo do modelo não decide o mecanismo |
+
+Resultado do último `run.sh` (três builds), na data deste commit: ver `tools/gpu-contract-harness/README.md`,
+"Resultado do último `run.sh`": `-O2` com 2000 rodadas aleatórias e 200 forçadas por escalonamento (por caso,
+regra e modo de host), TSan e ASan/UBSan com 200 e 20; o LeakSanitizer rodou (confirmado num programa que
+vaza de propósito, com as mesmas opções).
+
+## 12. Pendência do T4: escritas seguradas contra downloads pendentes
+
+Só descrição; **nenhuma correção foi proposta no emulador nem será feita antes do T4**. O problema e o grau de
+certeza estão em `docs/gpu-contract-inventory.md`, 7.1. Duas direções, cada uma com a declaração da seção 2.2
+do plano de arquitetura:
+
+| Declaração | (1) o pop respeita os avisos segurados | (2) as escritas seguradas são aplicadas antes do pop |
+| --- | --- | --- |
+| Condição nova | O pop (`PopAsyncBuffers`, `buffer_cache.h:703-730`) não grava na memória do jogo os bytes cobertos por um aviso segurado ainda não aplicado | A thread de fences aplica os avisos segurados (o equivalente de `InvalidateGPUCache`) antes de cada pop |
+| Esperas novas | Nenhuma esperando outra thread; o pop consulta os avisos (hoje em `GPUDirtyMemoryManager`, atômicos e um `guard`, `core/gpu_dirty_memory_manager.h:26-48`) sem consumi-los, o que o `Gather` atual não permite (ele troca os buffers, `:56-65`) | O pop passa a esperar a aplicação, que toma `buffer_cache.mutex` e consome os avisos de todos os núcleos; a thread de fences ganha uma chamada de `GatherGPUDirtyMemory` (o `static thread_local` de `gpu.cpp:129` já a suporta por thread) |
+| Recursos retidos | A faixa fica em `async_downloads` e `gpu_modified_ranges` até o aviso ser aplicado (hoje o pop a tira, `:723-725`): um conjunto de faixas "órfãs" por aviso pendente | Nenhum novo; os avisos já existem |
+| Custo sem uso | Uma consulta por faixa de download, sem avisos pendentes; hipótese: desprezível, **a medir** no FE (orçamento da seção 12.1 do plano de arquitetura) | Um `Gather` por fence na thread de fences, mesmo sem escrita segurada: hipótese de custo pequeno, mas toca todos os núcleos; **a medir** |
+| Caminhos afetados | `PopAsyncBuffers`; leitura dos avisos pelo dirty manager; o texture cache e as queries também têm pop, e não foram analisados | A thread de fences (`ReleaseThreadFunc`) e a ordem entre `InvalidateGPUCache` e `PopAsyncFlushes`; o `OnCPURead` já faz isso no caminho síncrono (`gpu.cpp:263-268`) |
+| Teste | `held_write_vs_pending_download_protected` (já existe) | Roteiro com `ApplyHeld` **antes** de `WaitDownloads` no harness (a acrescentar) |
+
+### 12.1 Dois problemas, separados
+
+| | Janela do pop | Blocos de 64 bytes |
+| --- | --- | --- |
+| O que é | um download antigo é publicado (pop) sobre bytes que têm um aviso de escrita segurado ainda não aplicado; a aplicação então sobe os bytes velhos | a aplicação de um aviso segurado cobre um bloco de 64 bytes que inclui bytes ainda em `gpu_modified_ranges`; o upload do bloco sobrescreve no host dados vizinhos só da GPU |
+| Natureza | **ordem** entre o pop e a aplicação | **granularidade** do aviso (e da subtração em `gpu_modified_ranges`) |
+| Harness | `held_write_vs_pending_download` (negativo) e `..._protected` (positivo) | `held_write_block_clobbers_gpu_bytes` (negativo) e `held_write_block_exact_notices` (positivo) |
+| Contadores e logs no T3 | próprios (`docs/list-diag-design.md`, 4) | próprios (idem, 5) |
+
+Há uma **terceira intercalação**, lida e não medida pelo diagnóstico: a aplicação do aviso antes do `memcpy` da escrita
+(`core/memory.cpp:587-590`, `:649-653`); no modelo, `held_write_apply_before_memcpy` (negativo, sem proteção
+modelada). O diagnóstico do T3 vê **avisos registrados**, não escritas concluídas (`docs/list-diag-design.md`, 3.5).
+
+Corrigir um não resolve o outro: a direção (2) (aplicar os avisos antes do pop) não muda o tamanho do bloco que a
+aplicação sobe, e avisos exatos não mudam a ordem entre pop e aplicação.
+
+### 12.2 Requisitos registrados para o T4 (revisão do T3)
+
+Nenhuma delas é correção proposta nem decidida; são condições que qualquer das direções da tabela acima precisa
+cumprir, para que a escolha não reintroduza uma janela.
+
+1. **"Aplicar os avisos antes do pop" não pode significar rodar uploads e operações do scheduler na thread de
+   fences.** A aplicação (`OnCachedWrites`, `vk_rasterizer.cpp:958-992`) toma o `texture_cache.mutex` e o
+   `buffer_cache.mutex` **um de cada vez**, em blocos separados (**verificado**), e `CachedWriteMemory` termina em
+   `InlineMemoryImplementation`, que sincroniza o buffer e grava no scheduler
+   (`SynchronizeBuffer`, `runtime.CopyBuffer`/`ImmediateUpload`, `buffer_cache.h:2110-2127`); a thread de fences
+   toma os dois mutexes **juntos** no pop, num `scoped_lock` (`fence_manager.h:286-293`). Esses uploads e
+   operações têm **donos** (a thread de trás com o split, a thread da GPU sem ele:
+   `docs/gpu-contract-inventory.md`, 1) e uma **ordem de travas** que o T4 precisa levantar por leitura antes de
+   propor a direção (2): não a afirmo aqui (**hipótese**: o scheduler como folha). A direção (2) tem de preservar
+   os donos e a ordem; por exemplo, a thread de fences só **entrega**
+   a tarefa de aplicação ao dono (e o pop espera essa conclusão, ou o pop é adiado), em vez de executá-la. Isso
+   precisa de teste de ordem de travas (TSan) no harness, com a espera nova declarada pela seção 2.2.
+2. **"O pop respeita avisos pendentes" exige que a proteção esteja publicada antes de os bytes ficarem
+   vulneráveis, e que retirá-la não abra outra janela.** Hoje o aviso segurado só é registrado no `Collect`
+   (`core/memory.cpp:765`) **antes** de o `memcpy` no guest (`:587-590`, `:649-653`); a direção (1) precisa que
+   o registro que o pop consulta esteja visível ao pop pelo menos desde o instante em que o `memcpy` pode
+   ocorrer, e que a retirada da proteção (na aplicação) só aconteça depois de o upload ter lido os bytes
+   novos. Retirar a proteção cedo reabre a janela (o pop cai entre a retirada e o upload); retirá-la tarde
+   mantém a faixa em `async_downloads`/`gpu_modified_ranges` (recurso retido, linha "Recursos retidos" da
+   tabela da seção 12). O teste do harness tem de forçar o pop **entre a retirada e o upload**.
+3. **Princípio (decisão do usuário): uma intercalação encontrada e reproduzida justifica a correção.** A medição no
+   jogo (o build de diagnóstico do T3) serve para **dimensionar** a exposição e o custo, e uma execução sem
+   ocorrências **não invalida** a correção: a janela é uma propriedade da ordem permitida pelas travas, não de
+   um jogo ou de uma sessão. O que a medição pode mudar é a **escolha entre as direções** e o orçamento de custo
+   (seção 12.1 do plano de arquitetura), não a existência do problema. O alcance continua sendo: no harness, as
+   duas perdas de dados foram reproduzidas e as proteções modeladas passaram; no emulador, há caminhos
+   plausíveis identificados por leitura, sem ocorrência nem frequência medidas; a correção de produção está em
+   aberto e o positivo do harness não decide qual mecanismo integrar.
+
+Mudanças de política de fence continuam sendo medidas à parte no FE.
+
+
+### 13.11 Perguntas ao revisor (uma rodada, [B] e [D])
+
+1. O corte antes da aquisição SafeRead e antes dos métodos da tentativa, com evidência limitada a
+   buffers já gravados, é suficiente como primeira ligação A3/A4? Há algum produtor do prefixo,
+   sink/draw adiado ou mudança de canal que o desenho ainda trate indevidamente como concluído?
+2. Aceita a captura síncrona limitada, diferente de 4.1.2, com submit/oclusão declaradamente
+   perturbados? Se isso impede o objetivo diagnóstico, identificar o requisito violado, para o
+   fechamento decidir o delta; não liberar substituição por execução da referência.
+3. A identidade/guarda restrita de mapeamento e retenção de fonte/staging cobrem remap ABA,
+   fila descartada e cancelamento até o teardown, sem inversão de trava? Há mutador ou liberação
+   real que escape às entradas citadas e exija ampliar o recorte antes de implementar?
+4. A restrição condicional de 7.8 e a ausência de prova de A/M/G/dependência estão suficientemente
+   explícitas para que nenhum relatório seja apresentado como versão exata/saúde do guest? Há
+   acesso novo que ainda possa ocorrer sob guard de syncpoint ou fora do dono?
+5. Os testes propostos alcançam o leitor/payload real (inclusive a indisponibilidade NI sem split),
+   conclusão GPU distinta de consumo CPU, progresso sem guest e terminal único, ou sobra um caminho
+   em que o harness só confirmaria seu próprio modelo?
+6. O orçamento desligado e os tetos ligados são verificáveis sem instrumentação nova por palavra
+   ou crescimento ilimitado? Quais dos riscos acima são [B] verificáveis e quais são [D] a conferir
+   no fechamento do planejador, conforme AGENTS 2?
+
+**Onde parar:** este rascunho, registro de leitura em `history/validation-log.md` e handoff do codador.
+Próxima ação é revisão independente e fechamento pelo planejador; não há código autorizado por esta seção.
+
+### 15.32 Bananza: a etapa 1 original desenha o chão (planejador, 2026-11-15; partidas `221109` e `221854`)
+
+**Build:** `ef6f5b90` com mudanças locais, compilado às 19:53 de 2026-11-14: é a etapa 1 **antes** do delta (bits pelo
+alcance inteiro). Não mede o delta. **Medido, uma partida por braço, Bananza no túnel, `base`:** com `cut` o chão de
+terra aparece e **sem** os polígonos pretos da releitura de macro (relato do usuário); com `off`, sem chão, como sempre.
+`cut`: 20,6 FPS (1% low 3,3), ~10.900 entradas positivas/s depois de entrar no túnel, 99 páginas de lista, escritas da
+CPU sobre "palavras da GPU" na hora em que as páginas viram de lista; `off`: 27,4 FPS (1% low 14,3). **Leitura:** o
+consumidor resolve o chão (o mecanismo está certo); o custo dessa forma é ~25% no Bananza, além do FE a 7 FPS.
+**O que falta saber, com o build do delta (`d8f515e` ou depois):** se o chão continua com os bits só pela marca (se
+sumir e o contador de entradas só no alcance subir no túnel, é o limite de CL-B8 agindo: o alcance provado tem de cobrir
+o produtor) e quanto das ~10.900 positivas/s sobra; se o custo passar de 3%, o filtro do Fritchii (15.13 passo 9) entra.
+
+### 15.48 Decisão do usuário e o caminho do custo (planejador, 2026-11-15)
+
+**Decisão do usuário (2026-11-15):** "não existe escolha. a folha tem que ser desenhada certo e sem custo". O `cut` só
+vira padrão com a folhagem do Ocarina certa **e** o custo dentro do orçamento (3% por item) nos quatro jogos; não há
+pergunta de gosto entre folhagem branca e ausente (substitui o último item de 15.47).
+
+**Custo (Bananza, ~10.500 entradas positivas/s, ~28%):** dois caminhos, nesta ordem.
+1. **Medida antes do desenho (classe localizada, só estatística):** quantas entradas positivas começam dentro dos dados
+   de um método em curso (`dma_state.method_count` diferente de zero no início da entrada) e, delas, quantas são carga de
+   macro do 3D ou inline do compute. É o que decide o filtro do Fritchii (15.13 passo 9: só essas são candidatas, e a
+   trás confere as outras depois). Se o filtro tirar a maior parte, ele entra; se não, vai direto ao item 2.
+2. **Etapa 2, a cópia na hora do produtor** (15.8: o caminho normal da referência, `Nx2ReadListCopy` no Fritchii
+   `4f5c531`): a trás copia as páginas de lista logo depois do trabalho que as escreve, e a frente lê a cópia sem
+   drenar. Pede os protocolos de CL-B3 e CL-B4 (posição do escritor, canal pendente, staging não coerente); desenho
+   próprio, com a referência como base.
+
+**Folhagem branca (Ocarina):** pela regra de defeito visual, primeiro a referência: o Fritchii desenha essa folhagem com
+cor? Depois, a primeira divergência num desses draws (captura do Nsight com `cut` na sacada).
+
+### 15.52 O que o planejador do item aproveita de 15.50 e 15.51 (planejador, 2026-11-15; sobre `0bf7363c`)
+
+**Conferido nos logs guardados (`ec3c7e3`, `e2787ab`):** com `off`, zero recusa nativa; com `cut`, além das quatro
+recusas gráficas de 15.50 (UP2UR máscara 0x40; `return linkage` em dois programas; `register shadowing`), aparecem
+**recusas de compute** que 15.50 não lista: `byte permutation`, `high effective address`, `indexed constant load` e
+`return linkage` (33 linhas na partida `065936`). Como o `cut` faz rodar trabalho que antes não rodava, esses computes
+podem ser os que geram os dados da folhagem; entram na mesma análise.
+
+**Decisões:**
+- **Folhagem: primeiro as recusas, antes de qualquer captura** (15.50 A). Vai ao codador como porte (caminho curto), o
+  `UP2UR` geral do Fritchii e a análise das demais recusas, gráficas e de compute, contra a referência.
+- **Custo: aceita a divisão de 15.50 B.** A "etapa 2" de 15.48 vira duas: (B1) página sem escrita nova da GPU desde a
+  última sincronização não drena (lê a memória), como a referência; (B2) a cópia na hora do produtor, só se o que
+  sobrar passar de 3%. Antes do desenho de B1, os contadores (a), (b) e (c) de 15.51 se juntam à medida de 15.48 item 1.
+- **Os dois vão num lote** (`docs/inbox/coder.md`): commits independentes, um build; o porte pede revisão do diff, a
+  medida é só estatística.
+- **S18 D1 à frente na fila do revisor**, logo depois do pedido 48 (risco de imagem errada no FE, defeito no caminho
+  comum); D2 e D3 atrás do Ocarina e do Bananza. O dono de S18 é o planejador de shaders; aqui só a fila.
+
+### 15.54 O item (A) do lote foi feito pelo planejador de shaders (2026-11-15; `2de63a61`)
+
+As recusas do Ocarina com `cut` (UP2UR e as demais, gráficas e de compute) estão resolvidas no lowering:
+`native-shader-gaps.md` S17.5. A caixa do codador ficou só com o item (B), a medida do custo no Bananza.
+
+### 15.56 FE com `cut`: imagem certa (planejador de desempenho, 2026-11-16)
+
+Usuário, sobre a rodada de `12bc77a3` (`draw-path-plan.md` 25 e 25.1): FE com `cut`, imagem certa e 28 FPS na
+captura. Para 15.48 ainda faltam a folhagem do Ocarina e o custo nos quatro jogos. Os `Unmapped Device ReadBlock`
+de `172739` não são do `cut`: 3,2 por segundo com `cut` e em `211542` sem (mesmos tamanhos e primeiro endereço).
+
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+## 7. Perguntas abertas (revisão 2)
+
+1. A regra "produtor só é visível ao fetch depois de uma dependência satisfeita" vale para o NVN? O e3d8e9c
+   é pista, não garantia do hardware. O diagnóstico (escritas perdidas) e os casos dirigidos respondem
+   parte; o resto depende de mais jogos.
+2. Para o reuso pela CPU (4.2, item 6): segurar as escritas da CPU ou preservar a saída do produtor? A
+   primeira reaproveita um mecanismo existente; a segunda custa uma cópia por produtor em página candidata.
+   **Revisão 3:** no modelo, segurar o upload das escritas sobre entradas submetidas e não buscadas basta
+   (`cpu_reuse`), e sem isso o caso falha (`cpu_reuse_no_hold`). Falta conferir o mecanismo real de escritas
+   seguradas (junção por página, limites) contra isso.
+3. Inventário de produtores: storage buffers de draws e compute, imagens, storage images e render targets
+   com alias, queries, escritas de CPU e HLE, cópias, mudanças de mapeamento. Quais podem produzir comandos?
+4. O caminho de entradas retomadas (`UnsafeRead`) já causa problemas hoje? O diagnóstico conta.
+5. A espera real do acquire de syncpoint é viável sem travar jogos que esperam incrementos de outros
+   clientes do host1x (decodificador de vídeo, VIC)?
+6. Os forks desenham o chão do Bananza em Fast? Ajuda, mas não confirma.
+
+### 13.1 Recorte e garantia pretendida
+
+A3 e A4 nascem no leitor **que já existe**, não num executor novo: observar o fetch de uma entrada de
+GPFIFO, copiar privadamente o estado de buffers na sua posição e comparar com palavras efetivamente
+consumidas pelo parser. O backend desta fatia é Vulkan, em canais de ABI nativa, com split 0/1/2. Outros backends/ABIs
+registram `unsupported-backend/abi` quando a opção for pedida, sem adaptação fictícia de tick/invalidação.
+A execução continua usando a fonte legada; o readback nunca alimenta métodos,
+macros nem memória guest. Não se implementa ainda o consumidor corretivo da 4.2, espera de syncpoint,
+suspensão persistente de canal, pacote de draw ou transporte para outras threads clientes.
+
+**Opt-in proposto:** token explícito `cmd` em `EDEN_LIST_DIAG=cmd` (combinável com os tokens existentes),
+resolvido uma vez por partida. Sem variável nova ou escolha por jogo. Não ativar por `=1` nem pelo antigo
+`list`: `list_diag/config.h:21-25,134-152` já reserva `PartList` e inclui esse bit em `=1`, mas o consumidor
+não existe. Um bit próprio de diagnóstico evita dar readbacks implicitamente a quem usava esse alias.
+O commit de implementação terá de atualizar `env-switches.md` e o anúncio efetivo após o logger existir.
+Destino do token: permanecer ferramenta de comparação enquanto a 4.2 estiver aberta; qualquer uso
+corretivo será outra política/desenho, com aceite próprio. Nenhum padrão muda neste rascunho.
+
+**Escolha concreta para esta primeira fatia:** uma captura síncrona e limitada por amostra, no dono,
+com conclusão própria. Isto **difere** da captura assíncrona frames depois descrita em 4.1.2: propõe
+menos estados/lifetime para a primeira ligação real, ao custo de uma espera e um submit por amostra.
+A revisão deve aceitar ou contestar explicitamente essa interferência (13.11); a 4.1.2 não é declarada
+implementada. Não usar esse ensaio para afirmar equivalência de pacing/oclusão ou correção do terreno.
+
+O que será possível afirmar: "estas palavras usadas pelo parser diferem/igualam estes bytes de um
+buffer do host, copiados no corte K, concluídos e invalidados". Só se afirma isso nas faixas com
+observação e origem identificadas. **Não** se afirma, com A/M/G e dependências incompletas, que esse
+estado é a versão correta de todos os comandos do guest. Igualdade não absolve o legado.
+
+### 13.2 Consumidor real, fontes e ponto de inserção
+
+| Etapa verificada | Fonte / leitura | Consequência para a integração proposta |
+| --- | --- | --- |
+| Submissão nativa | `nvhost_gpu.cpp:392-408` lê cada entrada com `ReadBlockUnsafe` e preenche `submitted_words`/`submitted_offsets`; `:420-449` intercala listas HLE de espera/incremento | Identificar submissão e entrada; snapshot é baseline privado, não inclui automaticamente escritas posteriores da GPU |
+| Ordem de canal | `control/scheduler.cpp:33-53` obtém `shared_ptr<ChannelState>`, agenda BindChannel e chama `Push`/`DispatchCalls`; bind com split é deferido em `:19-30` | O marcador da captura vai depois desse bind e dos métodos anteriores, na mesma sequência SPSC |
+| Seleção e retomada | `dma_pusher.cpp:82-110,140-164`: `ResumeNativeAcquire` antes de ler; `submitted` só com offset zero e sem dirtiness que exija SafeRead | Cada retomada é outro corte; não reaproveitar readback anterior ao acquire |
+| C1 | `dma_pusher.cpp:146-155`: span de `submitted_words` | Capturar/comparar sem alterar esse vetor nem a condição `submitted` |
+| C2 / C3 | `dma_pusher.cpp:156-163`: `GpuGuestMemory` UnsafeRead/SafeRead; `core/guest_memory.h:118-147,160-165` pode devolver span direto ou cópia; SafeRead chama flush | Capturar **antes de construir** o SafeRead, para não confundir seu download/limpeza de tracking com ausência de produtor |
+| Parser efetivo | `dma_pusher.cpp:188-243`: cabeçalho em `:210-212`, argumento em `:200-204`, NI em lote em `:191-196`; `dma_word_offset` guarda a posição real | Observar o valor carregado, não uma segunda leitura da memória depois da execução |
+| Encaminhamento NI | `dma_pusher.cpp:304-335`; com split, `gpu_split.cpp:285-298` faz a cópia do payload no ring | Para NI no split, a observação usa os bytes da cópia **já feita no ring**, antes de Commit; não relê `base_start` para fabricar evidência |
+| Prefetch HLE | `dma_pusher.cpp:101-107`; criação em `nvhost_gpu.cpp:322-357` | Não é comando produzido pela GPU: contar `host-prefetch`, sem captura nem comparação GPU |
+
+Ponto exato proposto: em `Step`, dentro de `header.size > 0`, após calcular o ramo `submitted` e antes
+de entrar em qualquer dos três ramos de leitura (`dma_pusher.cpp:146-150`). Manter a emissão anterior
+que atualiza `current_dirty` (`:121-138`). A captura cobre a entrada a partir de `command_resume_offset`,
+com offset original em palavras; `ProcessCommands` informa quantas palavras realmente consumiu antes
+de parar (`:241`). Cabeçalhos/métodos/parâmetros de macro recebem classificação e offset, não só CRC.
+Não comparar o sufixo ainda não executado como se tivesse sido consumido. Parâmetro que atravessa
+entradas preserva a identidade de cada segmento (`dma_state`, `dma_pusher.h:168-175`). C5/C6 (releitura
+interna da macro/FIFO) continuam leitores separados e fora da garantia deste primeiro consumidor.
+
+**Limite importante de C2/C3:** o span pode apontar para guest mutável. Valores escalares são observados
+a partir do local já carregado pelo parser; payload NI no split, a partir do payload copiado para o
+ring. Sem split, um NI passado por ponteiro a um engine não fornece por si prova de cada valor que
+esse engine leu. Quando a fonte não é privada/cópia estável, registrar `observed-value-unavailable`
+para esse lote, sem comparação conclusiva. Não introduzir um snapshot extra como fonte de execução,
+nem afirmar que um memcpy paralelo do diagnóstico viu os mesmos valores. Esse limite deve aparecer
+no resumo do Bananza e nos testes de retomada; a 4.2 não está liberada enquanto persistir.
+
+### 13.3 A4 mínimo, privado deste consumidor
+
+Não criar registro global de recursos, grafo de dependências ou API de tarefas de uso geral. Nomes
+abaixo são conceituais; só esses dados precisam existir na primeira implementação.
+
+| Dado mínimo | Campos usados aqui / dono | Para que serve |
+| --- | --- | --- |
+| Identidade da leitura | sessão, identidade estável do ChannelState, `MemoryManager::GetID()`, ordinal local de submissão, índice da entrada, offset de retomada, número da tentativa | `bind_id` sozinho pode ser reutilizado; GPUVAddr sozinho não identifica memória. `GetID` já existe em `memory_manager.h:54-55`; ChannelState guarda `memory_manager_owner` em `control/channel_state.h:59-67` |
+| Corte / versão observada | época do dono (muda no stop/restart do split), posição de transporte local, geração do mapeamento, GPUVAddr/tamanho e segmentos DAddr, baseline de submissão quando houver | Compara posições só dentro da mesma época. O corte é antes dos métodos desta leitura e depois do prefixo anterior, não o número do quadro ou `draw_serial` |
+| Evidência de produtor | por faixa observada: posição/canal, tipo de escrita de buffer, footprint conservador, `declarado` ou `gravado`; ausência explícita / overflow de evidência | Identifica quais produtores **gravados** entram antes da cópia. Binding gravável não é prova de shader executado nem de cada byte escrito |
+| Evidência de dependência | tipo (nenhuma, semáforo nativo, syncpoint, externa/desconhecida), condição/valor observado, posição da observação e posição do release/produtor **se identificada** | Não substituir por um bool "esperou". Sem origem identificada, a causalidade entre canais é limitada |
+| Conclusão da transferência | tick Vulkan da cópia, estado CPU terminal e motivo; tick só acessível ao adaptador do dono | Distingue ring consumido, submit no worker e cópia realmente concluída |
+| Validade e resultado | geração/corte de origem, intervalos comparáveis, motivos de cobertura limitada, bytes **próprios**, sucesso/falha/cancelamento | Um resultado é histórico nesse corte; não autoriza voltar a ler o guest ou usar o mesmo handle após remap |
+
+A retenção de canal, memória, fonte e staging é detalhe privado do adaptador, não mais uma abstração
+A4 pública. Nenhum tipo futuro de C0/bindless, recurso de draw ou compilador entra aqui.
+
+### 13.4 A3: pedido, dono, ordem e publicação
+
+**Quem pede:** apenas a thread GPU que já executa `DmaPusher::Step` (frente com split; única sem ele).
+Serviço de nvdrv só entrega snapshot/metadados da submissão pela fila existente; não consulta cache,
+não usa scheduler nem publica diretamente no ring. O ring é SPSC (`gpu_split.h:27-32,93-104`).
+Não usar `GPU::RequestSyncOperation` para localizar o corte: ele põe funções numa fila de TickWork
+(`gpu.cpp:252-257,277-288`), não na posição do fetch entre os métodos.
+
+Sequência proposta de uma amostra:
+
+1. A frente testa a chave, limite e orçamento, cria o pedido com referências de lifetime e publica
+   seus campos imutáveis no transporte existente. Com split, um adaptador **específico de captura de
+   command list** insere um `Kind::Call` via a receita de Defer, depois do BindChannel/pré-prefixo e
+   antes de emitir métodos da entrada. Publica **imediatamente**, mesmo abaixo de PublishEvery.
+   Sem split, chama a mesma receita no dono GPU em linha, sem ring e sem esperar por si própria.
+2. O dono verifica sessão/época/canal e executa a consulta do cache. Não há consulta na frente nem
+   chamada de rasterizador da frente baseada numa espera parcial. Consultar depois do marcador
+   resolve a primeira escrita: um filtro negativo observado antes de consumir o prefixo não pode
+   dispensar essa etapa. Não se acrescenta bitmap de páginas nesta fatia.
+3. Sob as travas curtas da 13.6, traduz e seleciona os buffers/faixas existentes, fixa a evidência
+   do prefixo e retém as fontes. A cópia usa staging privado e o fluxo em ordem (`CopyBuffer` com
+   barreira, **sem upload reordenado**). Nenhum FindBuffer que crie/sincronize, nenhum upload do guest.
+4. Solta travas de mapeamento/cache; força o submit da cópia, obtém seu tick e espera **só esse tick**,
+   com polling finito de `MasterSemaphore::Refresh`/`IsFree` (`vk_master_semaphore.cpp:62-77`,
+   `vk_scheduler.h:133-139`). Não usa o `Wait` sem limite de `vk_master_semaphore.cpp:80-109`, nem
+   `Finish` como uma operação cancelável que ele não é. Poll no máximo a cada 1 ms, orçamento total
+   de 250 ms desde o pedido; stop/cancel observado a cada iteração. O orçamento é de diagnóstico,
+   não uma forma de satisfazer acquire. Não esperar trabalho ainda não enviado por outro canal.
+5. Só após conclusão: `BufferCacheRuntime::InvalidateStaging` (`vk_buffer_cache.cpp:404-405`) sobre
+   o descritor imutável de 7.7 (`vk_staging_buffer_pool.h:25-35,49-58`), copia o mapeamento para um
+   vetor CPU próprio, valida a geração novamente e publica o resultado terminal **release**. A
+   frente acorda e faz **acquire** antes de ler campos/bytes, depois retoma a fonte legada. No modo
+   único, usa a mesma máquina de estados sem espera entre threads. Staging nunca escapa ao parser.
+6. O parser registra/compara somente palavras realmente lidas/emitidas (13.2); fecha o relato de
+   cada tentativa, com origem, cobertura e interferência. A referência não é sobreposta ao snapshot
+   executado. O prefixo anterior a um acquire não é comparado de novo na retomada.
+
+O transporte de Defer já usa publicação e consumo atômicos (`gpu_split.cpp:222-256,374-437`), mas isso
+não é publicação dos bytes produzidos pela GPU. O pedido terá slot de resultado próprio, mutex/CV
+com predicado terminal + stop, sem sinalização perdida; campos só são lidos após acquire. Só o dono
+publica Ready; cancelamento disputa um único estado terminal, impedindo Ready tardio de substituí-lo.
+
+**Progresso sem guest novo:** o pedido bem admitido chama Publish antes de a frente esperar. O dono
+não espera outro comando para submeter sua cópia nem um próximo TickWork para publicar resultado.
+O worker/Vulkan podem concluí-la com a frente parada. Não registrar ação de syncpoint para acordar
+ou executar a captura. O tempo finito termina a amostra com erro, nunca com bytes tratados como prontos.
+
+### 13.5 Capacidade, falha, cancelamento e mudança de dono
+
+Limites propostos, anunciados no startup: uma captura em voo por GPU, entrada de até **64 KiB**,
+no máximo uma amostra/s e burst inicial de duas; ledger de evidência até 1024 intervalos por sessão.
+Entradas maiores não são truncadas silenciosamente: `skipped-size`. Cabeçalho tem tamanho em palavras
+(`dma_pusher.h:77-84`); verificar multiplicação, endereço final e limites antes de alocar. Guardar no
+máximo a entrada admitida; logar as primeiras 16 divergências e depois apenas contadores/amostragem.
+
+| Situação | Comportamento proposto, sem alterar o canal guest |
+| --- | --- |
+| Orçamento esgotado, slot ocupado ou ring cheio | `skipped-budget/busy/queue-full`; continua leitura legada. O adaptador específico só admite Call se couber inclusive Wrap, sem entrar no WaitForSpace do pedido diagnóstico (`gpu_split.cpp:154-174`). Não drenar para conseguir lugar nem executar o pedido na thread errada |
+| Canal/AS expirou, sem buffer íntegro, mapa em mudança, remap, fonte não coberta | Resultado explícito `unavailable/stale/limited`, com motivo; não inventa zeros nem considera iguais faixas ausentes |
+| Alocação/submit/leitura falhou | `failed`, código/fase e log limitado; desabilita novas capturas na sessão se não puder assegurar recuperação. Erro Vulkan fatal/device lost segue o tratamento existente; o desenho não promete recuperar o dispositivo |
+| 250 ms sem conclusão, ou atraso do dono antes de iniciar | `timeout`, desliga as capturas da sessão; não invalida/lê staging pendente. O dono pode concluir descarte depois, sem publicar Ready |
+| Cancelado antes de executar Call | terminal `cancelled`; o callback checa antes de usar canal/cache. O registro da sessão mantém o pedido vivo até consumir ou descartar o Call |
+| Cancelado durante cópia | acorda a frente com `cancelled`; mantém fontes/staging retidos até o tick ou teardown seguro. Não reutilizar buffer porque o resultado CPU foi cancelado |
+| Split para por mudança de configuração | fechar admissões antes de `Drain`/`Stop(false)` (`gpu_split.cpp:83-86,114-151`), cancelar resultado pendente e retirar referências do ring antes de destruí-lo. Incrementar época; próxima leitura usa receita em linha no dono único |
+| Split reinicia | época nova, posições/engine do ring zerados por Stop; nenhuma referência/resultado antigo pode satisfazer a tentativa nova, mesmo bind_id/endereço iguais |
+| Partida acaba | fechar admissões e cancelar/acordar leitores **antes** do join da GPU (`gpu_thread.cpp:185-189`); preservar contexto até a GPU sair e `split.Stop` unir a trás (`:119`, `gpu_split.cpp:122-151`). Depois limpar Calls descartados. Só então liberar referências CPU de sessão/canal |
+
+O owner loop atual chama Execute sem capturar uma exceção do callback (`gpu_split.cpp:355-358,423`).
+A nova receita tem saída terminal em todos os ramos recuperáveis e não deixa exceção de diagnóstico
+escapar pelo Call; não altera o tratamento dos métodos do guest. `HasFailedNativeWork` e limpeza de
+flags continuam intactos. Também não cria um segundo produtor do ring no shutdown/cancelamento:
+essas threads apenas fecham a sessão e sinalizam o slot; o callback/dono faz o acesso ao backend.
+
+Retenção cancelada/timeout não é liberação imediata: o staging é pedido como deferred
+(`vk_buffer_cache.cpp:392-393`, `vk_staging_buffer_pool.cpp:112-121`). A fonte recebe uma retenção
+privada por identidade da alocação; o DeleteBuffer tem de estacionar uma fonte retida em vez de
+liberá-la pelo número de quadros. Hoje só a move para delayed_destruction_ring
+(`buffer_cache.h:2380-2387`), insuficiente como prova de tick. Sem ponteiros para slots/vetores.
+O dono recolhe retenções quando o tick termina; sem tráfego, podem ficar limitadas a uma amostra
+até o teardown, sem prender o leitor. Em encerramento, conservar as alocações até depois de
+WaitWorker/Finish no destrutor do rasterizador (`vk_rasterizer.cpp:249-252`) e WaitIdle do renderer
+(`renderer_vulkan.cpp:202-205`); não destruí-las antes dessas barreiras. Device lost usa o teardown
+fatal existente. O contexto CPU de pedidos pertence à sessão e sobrevive aos joins; a quarentena
+Vulkan pertence ao rasterizador e é liberada explicitamente após Finish no corpo de seu destrutor,
+com pool/device ainda vivos, não no destrutor tardio de um pedido CPU. Join da thread CPU sozinho
+não prova que a GPU largou um recurso. A ordem normal de core fecha serviços/núcleos antes de
+`gpu_core.reset` e só depois destrói Host1x (`core/core.cpp:447-463`); não se deduz daí cancelamento
+das ações antigas de Composite que capturam Impl. Esta fatia não registra ações novas nem transfere
+seu lifetime para tais callbacks; essa restrição de 7.8 permanece na 13.8.
+
+### 13.6 Identidade de memória, remap e travas
+
+`MemoryManager::GetID` identifica o AS, não uma versão do mapeamento. A geração atômica existente
+(`memory_manager.h:215`) é incrementada no **início** de Map/MapSparse/Unmap
+(`memory_manager.cpp:218-248`); PageTableOp altera estruturas não atômicas (`:133-149`). Ler geração
+antes/depois, sem exclusão, não torna seguro um novo walk concorrente nem detecta operação ainda
+incompleta. Map de Mapped para Mapped pode trocar DAddr sem notificar a mudança de EntryType
+(`:135-149`): não basear identidade só no aviso ao rasterizador.
+
+Proposta restrita ao diagnóstico: uma guarda de leitura/mutação por MemoryManager, instalada desde
+a criação desse AS quando a opção estiver ligada. Map/MapSparse/Unmap tomam exclusividade durante
+a mutação inteira; a **nova** resolução da captura usa try-lock compartilhado. AS preexistente sem
+essa guarda é `unsupported-map-lifetime`, não recebe ativação em tempo de jogo. Não usar o mutex
+`contiguous_mutex` como se ele já protegesse as tabelas; não há essa garantia no código.
+
+Ordem obrigatória no adaptador: guarda de mapa → buffer_cache.mutex. Mutadores já chamam invalidação
+no rasterizador (`memory_manager.cpp:243-248`; `vk_rasterizer.cpp:1116-1134`); preservar a ordem
+existente de textura e buffer, sem segurar o buffer enquanto se pede a guarda de mapa/textura.
+Não adquirir scheduling_guard, syncpoint guard, sync_request_mutex ou request_swap_mutex nesse
+caminho. Try-lock que não consegue a guarda retorna `map-busy`, sem esperar sob mutex de cache.
+
+A guarda cobre tradução GPUVAddr→segmentos DAddr e gravação/retensão das cópias; soltar antes de
+Flush/poll/publicação. Em nova leitura curta da geração, após conclusão, mudança implica `stale-map`:
+sem overlay/comparação conclusiva. Remap depois do resultado não muda seus bytes históricos, mas
+invalida reutilização; uma retomada resolve de novo. Para C1, guardar também a geração da submissão
+sob a mesma guarda ao obter o snapshot; geração diferente no fetch não permite comparar identidades.
+Não reter span para a memória guest. A proteção não corrige a semântica geral do remap nem as leituras
+legadas: só evita acrescentar um walk inseguro e recusa a prova quando a identidade mudou.
+
+### 13.7 Produtores, versão, conclusão e limites da prova
+
+| Obrigação | Como a fatia a demonstra / onde a evidência termina |
+| --- | --- |
+| Prefixo correto | Call no mesmo ring depois de BindChannel/métodos anteriores e antes dos métodos desta tentativa; corte/época persistem no pedido. A frente não envia métodos posteriores enquanto espera seu resultado. Sem split vale a mesma ordem de chamada |
+| Primeira escrita / página nova | Consulta/evidência feita pelo dono depois de consumir prefixo; nunca decisão negativa de cache na frente. Produtor entre dependência e fetch entra nesse corte, inclusive 4 palavras; nada de limiar ou after-satisfied-dependency |
+| Faixa / produtor real | Observação habilitada nos produtores de buffer já existentes: `MarkWrittenBuffer` (`buffer_cache.h:1743-1752`) e cópia/clear (`:269-310`). Registrar canal/posição/tipo; cópia espelha faixas, então só MarkWrittenBuffer não basta. `gpu_modified_ranges` (`:761-775`) é cobertura atual, não histórico de produtores |
+| Declarado vs gravado | Storage binding pode ser marcado antes do Configure/retorno do draw: `buffer_cache.h:1243-1244`, `vk_rasterizer.cpp:385-431,783-842`. Observar os mesmos desfechos reais de A2.1, por hook guardado pelo bit `cmd` (independente de BackStats estar ligado), para qualificar evidência; não tratar pipeline rejeitado como produtor executado. Mesmo recorded significa comandos CPU gravados, não sucesso de shader/driver |
+| Cópia sem adulterar fonte | Receita como `BlkcmpEnv::FindSingleBuffer`/`CopyParts` (`buffer_cache.h:2201-2229`): consulta pura a buffers existentes sob mutex. Começar só com range contido num buffer registrado; demais casos `unsupported-buffer-layout`. Copiar interseções identificadas, mantendo offsets exatos; nunca FindBuffer/ObtainBuffer/DownloadMemory que criem uploads, escrevam guest ou aposentem tracking |
+| Barreira e tick próprio | `vk_buffer_cache.cpp:459-475,562-587`: CopyBuffer em ordem e barreiras; capturar tick retornado por `Scheduler::Flush` (`vk_scheduler.cpp:61-65,387-394`). Acrescentar barreira transfer-write → host-read ao fim da cópia antes desse submit. Tick de consumidor não é callback de SignalFence nem valor guest/host de syncpoint |
+| CPU pode ler | Tick concluído, depois invalidação pelo descritor 7.7, depois cópia privada e release/acquire do resultado (13.4). Staging vivo até acabar a leitura; sem coerência assumida da RTX |
+| Versão | Para C1: snapshot da submissão **mais a vista dos intervalos de buffers efetivamente capturados no corte**. Só essa vista é comparável; não chamá-la implementação exata de "todos os produtores" da 4.2. C2/C3 usam valores efetivamente observados, com os limites NI da 13.2. Produtor depois do corte não entra, nem se terminar antes de a frente ler o resultado |
+
+Há ainda trabalho anterior retido **na CPU**: `EngineInterface::ConsumeSink` (`engines/engine_interface.h:41-45`)
+e draws instanciados adiados (`maxwell_3d.cpp:346-351`, `draw_manager.cpp:96-101`). Consumir o ring não os
+materializa por definição. A fatia não chama ConsumeSink/DrawDeferred fora dos pontos existentes para
+"melhorar" a referência. Dono detecta sink/draw pendente nos canais do prefixo (identidades limitadas
+aos canais vistos na sessão); marca `pending-engine-work`. Isso limita a versão; sem essa evidência
+não se pode promover o resultado a exato só porque o tick terminou.
+
+**Dependências entre canais:** acquire nativo só libera a retomada após Matches no valor observado
+(`puller.cpp:158-169`), e scheduler mantém/retoma canais pendentes (`control/scheduler.cpp:49-65`,
+`gpu_thread.cpp:47-54`). Registrar essa observação e relacionar um release identificado ao prefixo
+quando disponível. Syncpoint acquire continua sem espera (`puller.cpp:133-143`); WFI, bit sync ou
+valor guest/host antecipado não substituem prova de produtor. Se o produtor/dependência não é
+identificável antes do corte, `limited-dependency`; não esperar P futuro que exigiria a frente rodar,
+não suspender o canal nem executar comandos futuros para completar uma referência anterior.
+O caso de outro canal sem dependência continua negativo mesmo com a cópia concluída.
+
+**A/M/G limitam os dados antes da cópia.** A (pop antigo sobre escrita nova) continua possível em
+`buffer_cache.h:714-740`; M registra o aviso antes do memcpy (`core/memory.cpp:650-653,783-784`);
+G de 4 B ainda cobre vizinhos em u8/u16/desalinhado (T4, resumo; `core/gpu_dirty_memory_manager.h`,
+CollectT). Nem mutex do buffer nem o tick comprovam que o escritor CPU já terminou. Não acrescentar
+Gather na frente/fences nem aplicar avisos extras. Se for usado o diagnóstico de avisos existente,
+seu silêncio não certifica ausência de M. **Toda referência de buffer nesta fatia leva a ressalva
+`AMG-not-proven`**, até haver prova própria do caminho; hazards conhecidos acrescentam os motivos
+específicos. Uma igualdade com essa ressalva é observação, não aceite da 4.2.
+
+Também fora da cobertura positiva: imagens/storage images e aliases, queries/semaphores no guest,
+DMA lento/inline/reset em CPU, HLE/vídeo/VIC e escrita global não roteável (inventário 3.1). Ledger
+cheio, produtor desconhecido e alias não identificado são cobertura desconhecida, nunca "nenhum
+produtor". O ledger de intervalos é apenas evidência limitada de escritas de **buffer** observadas,
+não oráculo de toda memória. Não marcar por quadro/bitmap para fingir resolver esses pontos cegos.
+
+### 13.8 Restrição do Composite (inventário 7.8)
+
+O adaptador conserva o dono atual: GPUBack com split; GPU sem split; não usa a exceção de handoff
+após Drain para criar outro dono. **Citar e preservar 7.8.3–7.8.4:** no Windows, `738c32d`, Bananza
+com vídeo e FE tiveram zero off-owner; isso é evidência negativa nessas cenas, não exclusão mútua
+nem prova de segurança de toda chamada do renderer. `Tracker` significa última thread em TickWork,
+pode mudar em handoff; não é lock nem autorização de acesso.
+
+`RequestComposite` registra ações (`gpu.cpp:415-439`); a ação pode rodar no registrador ou incrementador,
+inclusive sob `SyncpointManager::guard` (`host1x/syncpoint_manager.cpp:13-33,76-89`). Composite usa
+scheduler/present (`renderer_vulkan.cpp:242-265`). **Nunca** enviar ao ring ou esperar o dono de dentro
+desse guard para a captura. Não acrescentar chamadas ao pool/VMA/scheduler em callback, frente,
+thread de fences, serviço ou cancelador. Exclusão de allocator/bloco de memória não se obtém só
+com um wrapper de encaminhamento nem com buffer_cache.mutex.
+
+Se o aviso de 7.8 aparecer, ou houver evidência de acesso concorrente, desabilitar novas capturas,
+qualificar a sessão como `owner-unproven` e retirar conclusões anteriores dessa sessão; manter logs
+para investigar contexto/tokens/fences. O conserto do Composite vira desenho próprio antes de
+prosseguir com aquela garantia. Esse mecanismo é **detecção**, não prevenção de uma corrida já
+ocorrida. A restrição existente não é resolvida por este A3 e não se transforma em executor genérico;
+por 7.8.3 não é exigido conserto preventivo de dono sem ocorrência. A revisão deve julgar esse
+alcance condicional explicitamente.
+
+### 13.9 Interferência, custo e observabilidade
+
+Com **tudo desligado**, custo proposto novo: uma leitura/teste do bit diagnóstico por fetch/tentativa;
+leitura/teste nos pontos de observação de produtor de buffer, nos desfechos de draw/dispatch e nas
+mutações de mapeamento. A seleção do loop com posição instrumentada ocorre uma vez ao iniciar o dono,
+sem contador/serial nem teste adicional por entrada do ring no loop desligado. Sem ledger,
+serial extra por método, cópia, alocação, lock de mapa, tick, wake, submit, readback ou log. O parser
+instrumentado só é selecionado depois desse teste (especialização comum da receita, sem teste novo
+por palavra no caminho desligado). Verificar código gerado/contadores e medir isso na implementação:
+**não** declarar custo zero. O custo sempre ligado de Composite já existe, inclusive RecordOwner
+por draw (7.8.4 D3), e não deve ser atribuído de novo a esta fatia.
+
+Ligado: o loop instrumentado anota a posição de cada entrada do ring antes de Execute; no modo único,
+a receita instrumentada do pusher anota a posição antes de chamar métodos. Não usar draw_serial para
+ordenar DMA/puller/binds. Evidência de produtor e posição só atrás da chave; consulta no dono por amostra admitida;
+bytes retidos limitados por 64 KiB + snapshot/relato + fontes retidas, com uma amostra/quarentena.
+O ledger para de aceitar evidência ao atingir o teto, sem crescimento sem limite. Medir montagem,
+bytes, waits CPU/GPU, latência, amostras elegíveis/admitidas/omitidas, faixas comparáveis e desconhecidas,
+diferenças por classe de palavra e fonte; log por sessão mostra opção, limites e commit.
+
+**Interferência explícita:** um submit por captura, barreiras/copias e espera do tick alteram timing e
+submissões. `Scheduler::SubmitExecution` chama `EndPendingOperations`, que zera ZPassPixelCount64
+(`vk_scheduler.cpp:387-389,469-471`): 7.5 continua aberto. Registrar a contagem de submits extras e
+`occlusion-queries-perturbed` em toda sessão deste ensaio. Um resultado visual diferente com `cmd`
+não demonstra causa nem autoriza patch de query/precisão. Não mudar globalmente a política de fence,
+Safe DMA, releitura de macro ou sincronização de host para fazer o diagnóstico parecer funcionar.
+
+### 13.10 Verificação proposta e portões para implementar
+
+Não acrescentar apenas um modelo de fila que imita a implementação. Estender o harness de contratos
+com a receita extraída **usada no caminho de produção** e o adaptador do ring real; integrar
+`DmaPusher`/puller reais com backend/memória falsos conforme 4.1.4. Testar parser e interrupção/reentrada,
+não só o classificador puro. Resolver dependências de build sem substituir o consumidor por outro
+parser falso. A revisão do desenho precede qualquer extração/código.
+
+| Caso dirigido proposto | Resultado exigido / mutação que deve derrubá-lo |
+| --- | --- |
+| Snapshot A, produtor P1 ainda na fila em página nunca marcada, fetch E; incluir 4 palavras e cruzar 4 KiB | owner vê P1 antes de decidir cobertura; tirar o marcador/deferir depois de E ou filtrar negativo na frente falha |
+| P1 → dependência → P2 em página nova → E → P3 na mesma faixa | captura inclui P1/P2 gravados e exclui P3; mover CopyParts para depois do resultado ou usar regra só pós-dependência falha |
+| Offset zero e retomada após acquire, método/NI/macro atravessando entradas | novo corte no sufixo, sem recontar prefixo e sem usar bytes antigos; reaproveitar resultado da primeira tentativa ou zerar offset falha |
+| C1, SafeRead, UnsafeRead; prefetch HLE e entrada vazia | fonte legada intacta, HLE/vazia não capturam; trocar fonte pela referência, capturar depois do SafeRead ou tratar prefetch como memória GPU falha |
+| NI com span guest mutável, com e sem split | evidência usa payload efetivamente copiado no ring; sem observação real marca indisponível; segunda leitura usada como prova ou "igual" para NI não observado falha |
+| Outro canal: release identificado antes de E; acquire não satisfeito e produtor independente capaz de avançar; syncpoint só com callback antecipado | não forja dependência, preserva scheduler nativo; tratar host/guest value ou Drain como cópia pronta falha; remover limitação de dependência deve falhar o negativo |
+| Worker consumiu Call mas tick ainda não concluiu; memória não coerente com cache CPU velho | sem Ready/leitura antes do tick e da invalidação; remover wait, trocar tick ou retirar invalidate derruba asserção de sequência/bytes |
+| Publicação/resultado sob threads reais | nenhum campo parcial, notificação perdida ou terminal duplo; publicar Ready antes de bytes, retirar predicado/ordem release-acquire ou permitir Ready após Cancelled falha. Não depender só de TSan detectar weak memory |
+| Fila cheia incluindo Wrap; pedido pequeno abaixo de PublishEvery; zero guest novo depois | queue-full contado sem acesso na frente; pedido admitido sempre acorda o dono e termina; retirar Publish, chamar Reserve bloqueante ou fazer fallback no front falha |
+| Produtor declarado com pipeline rejeitado; sink/draw CPU ainda pendente | não recebe status de produtor executado/versão exata; promover binding a execução ou omitir pending-engine-work falha |
+| A, M (pausa entre aviso e memcpy), G u8/u16/desalinhado, aliases e produtor não coberto | ressalvas/intervalos desconhecidos preservados, nunca "exato" por igualdade; remover AMG-not-proven ou converter ausência/overflow de ledger em nenhum produtor falha |
+| Remap/unmap antes de executar, durante gravação e após tick; ABA do mesmo endereço; AS diferente com mesmo bind_id | walk protegido, geração/identidade diferentes recusadas; usar só GPUVAddr, tirar guarda/checagem de geração ou validar só EntryType falha |
+| Cancelar antes do Call e depois de gravar, timeout com GPU parada | leitor termina sem bytes, tick ainda retém fonte/staging; liberar retenção na chegada de Cancelled/timeout ou ler staging para fabricar erro falha |
+| Stop(false), restart e fim de partida, com Call nunca executado e com cópia em voo | uma conclusão terminal, nenhum UAF/reuso de época, teardown sem depender de guest; remover cancel/wake, reciclar fonte antes do tick ou aceitar resposta da sessão anterior falha |
+| Composite fora do dono ou sem dono; captura pedida a partir de callback de syncpoint | captura recusada/contexto contaminado, sem enqueue/espera sob guard; ignorar contaminação ou permitir segundo produtor do ring falha |
+| Tudo desligado e limites excedidos | mesma saída/ordem legada, zero ações diagnósticas, omitidos explícitos; habilitar capture no alias =1 ou ignorar teto/tamanho/overflow falha |
+
+Executar O2, TSan (trabalho entre threads), ASan+UBSan e ordens aleatórias relevantes na implementação;
+relatar **casos de cada execução**. Cada teste novo deve cair com sua mutação compilada e restaurada;
+executor comum recusa sinal, exceção, seleção vazia e falha de build como prova. Os 29 casos do modelo
+existente são regressão útil, não liberação por si da ligação real. Harnesses adicionais conforme os
+arquivos compartilhados efetivamente alterados (FrameStats/staging, diagnóstico, executor comum).
+
+**Windows após desenho fechado/implementação:** MSVC dos arquivos reais (pusher, gpu_thread/split,
+MemoryManager, buffer_cache templates e vk_*); testes dirigidos no alvo real; Bananza em uma cena
+**que tenha leituras de command list comprovadas pelos contadores**, incluindo retomada se ocorrer.
+Rodadas desligado/ligado com mesmo save/câmera/configuração, logs `-Pack` com commit/.info e contadores
+de cobertura, dependência, first-write, espera, remap, queries perturbadas e Composite. Cena sem
+amostra comparável é **cobertura ausente**, não sucesso; vídeo apenas não substitui command list.
+Chão/cor podem orientar investigação, mas este ensaio não declara causalidade nem corrige a imagem.
+Não exigir os três jogos por hábito: FE serve para triagem de custo **desligado** no caminho quente,
+na próxima rodada conjunta apropriada; Bananza mede interferência/cobertura opt-in. A/B com método e
+ruído de AGENTS 7 se o custo decidir aceite. Ramo não coerente exige teste sintético/placa apropriada,
+não se considera exercitado só porque a RTX informa memória coerente. Parada/carregar outra partida
+e alternância split 0/1/2 precisam de validação de lifecycle com o mesmo build.
+
+### 13.13 Desenho fechado A3/A4 (planejador, 2026-11-08, árvore `b744534`)
+
+O desenho a implementar é **13.1–13.10 com as decisões abaixo**, que prevalecem sobre o texto do rascunho onde
+divergirem. Rodada única concluída (13.12); B1 incorporado escolhendo uma das saídas que o próprio revisor ofereceu
+(marcar a rota como indisponível), sem hook novo, então não há delta a revisar antes de codar. Classe contrato.
+
+**B1, rotas de NI (conferido por leitura, `dma_pusher.cpp:305-332`, `maxwell_3d.cpp:925-937,955-972,1014`,
+`kepler_compute.cpp:454-480`):** a observação de carga efetiva só é afirmada onde há **um único consumidor** dos bytes
+de NI e ele é a cópia para o ring:
+- **Observada:** split ativo, entrada que `DmaPusher` manda direto a `split.MultiMethod` (sem `FrontMacros`, ou motor
+  sem `FrontRunsMacros`); a observação é a cópia já feita no ring, antes do `Commit` (13.12, resposta 5).
+- **Indisponível, com motivo próprio (`front-consumed`):** qualquer entrada que passe por `FrontCallMultiMethod` de
+  Maxwell3D ou KeplerCompute, inclusive o caminho não-macro do Maxwell (a frente lê o span para estado/shadow antes da
+  cópia do ring; com C2/C3 mutável as duas leituras não são provadas iguais). Parâmetros de macro acumulados em
+  `fs.parameters` e consumidos pela frente entram aqui. Nenhuma releitura do guest como prova; nenhuma inferência a
+  partir das escritas emitidas pela macro.
+- **Sem split:** como no rascunho (indisponível para NI).
+- O resumo agregado conta as entradas por motivo; uma captura com qualquer `front-consumed` nunca é relatada como
+  igualdade completa.
+- Testes: a rota real `FrontRunsMacros`/`FrontCallMultiMethod` (Maxwell e Kepler, macro que termina no lote e
+  parâmetros que atravessam entradas) produz `front-consumed`; o caminho direto produz observação; mutação que marque
+  a rota da frente como observada, ou que atribua ao consumidor os bytes da segunda leitura, derruba por asserção.
+  Rotas futuras (observar na leitura da frente) ficam fora desta fatia.
+
+**[D] incorporados como requisitos (13.12):**
+1. Corte e prefixo como no rascunho; não adquirir `scheduling_guard` no callback; não consumir `ConsumeSink` nem
+   `DrawDeferred` para completar a referência; binding/`MarkWrittenBuffer` não é prova de execução.
+2. Captura síncrona aceita como ensaio histórico opt-in: esperar o tick devolvido por `Flush`, invalidar e copiar; a
+   perturbação do submit extra (inclui o `ResetCounter` de 7.5) é declarada no relatório; nada de causalidade visual.
+3. Guarda de mapeamento no `MemoryManager` (não no fd/view); ordem mapa → cache, try-lock e soltura antes de
+   submit/poll; invalidação por remap também entre `Ready` e a comparação do parser (resultado limitado/stale, não
+   diferença conclusiva); retenção por alocação, não por `BufferId`; quarentena conta no teto até depois do terminal
+   CPU, inclusive em stop/restart do split; conferir GC, join, destruição e falha de submit.
+4. Restrição do `Composite` (7.8) como está, sem registro, enqueue nem espera sob o guard de syncpoint; a contaminação
+   invalida o resumo da sessão inteira, inclusive `Ready` anteriores, com revogação identificável nos logs; as
+   condições limitantes (`AMG-not-proven`, cobertura, `pending-engine-work`, `limited-dependency`) vão também no
+   resumo agregado; release com origem conhecida separado de valor só observado.
+5. Testes acrescentados: remap depois de `Ready` e durante `ProcessCommands`; cancelamento entre preencher os bytes e
+   publicar o terminal; falha depois de gravar a cópia e antes do tick; fonte removida por JoinOverlap/GC com a cópia
+   cancelada em voo; o fake de conclusão sem timeline não depende só de `Refresh` (o WaitThread também atualiza).
+6. Custo e tetos: auditar o custo desligado do pin/retirada em `DeleteBuffer` e da coleta de quarentena (nada de
+   lookup/refcount/alocação sempre ligados); declarar à parte bytes pinados (64 KiB limita a cópia, não a fonte) e
+   metadados por canal com teto/overflow explícitos (canais não são removidos, `gpu.cpp:118-150`); os 250 ms limitam
+   espera e publicação do pedido inteiro, de forma cooperativa e declarada (sem prometer preempção de mutex ou
+   chamada Vulkan); teste separa timeout CPU de término/liberação GPU.
+
+**Validação:** como 13.10 (harness com receita, pusher/puller e transporte reais; Windows com Bananza numa cena com
+command list, custo desligado e interferência opt-in separados), mais os casos de B1 acima.
+
+**O que derrubaria:** uma rota de NI que escape às três categorias acima; um mutador de tabela fora de
+Map/MapSparse/Unmap; uma liberação de fonte que a retenção por alocação não cubra.
+
+### 13.15 Fechamento do delta de 13.14 (planejador, 2026-11-08, árvore `af037de`)
+
+**Conferido:** a rota existe como descrita (`dma_pusher.cpp:191-196,304-306`; `puller.cpp:470-488`): métodos abaixo de
+`non_puller_methods` (0x40) em NI são consumidos palavra a palavra por `CallPullerMethod` na frente, com split ativo ou
+não, sem cópia do payload para o ring.
+
+**Decisão (substitui a lista de categorias de 13.13 por uma regra de lista positiva):**
+- **Observada** continua sendo só a rota provada de 13.13: entrada NI enviada por `DmaPusher` direto a
+  `split.MultiMethod`, com um único consumidor, observada na cópia do ring antes do `Commit`.
+- **Toda outra rota é indisponível**, com motivo: `front-consumed` (renomeado para cobrir qualquer consumo na frente:
+  `FrontCallMultiMethod` de Maxwell3D/KeplerCompute **e** os métodos do puller abaixo de 0x40 via
+  `Puller::CallMultiMethod`/`CallPullerMethod`), `no-split` (split desligado) e `unclassified` (qualquer rota que o
+  código venha a ter e que não seja a observada). Indisponível nunca vira igualdade completa no resumo.
+- Com isso, achar outra rota fora da observada **não é mais gatilho de parada**: ela cai em `unclassified` (ou no motivo
+  existente que a descreve), é contada e o codador a registra na entrega. Continua gatilho só uma rota que pareça
+  **observada** sem estar provada (por exemplo, um segundo consumidor dos bytes do ring).
+- Testes acrescentados: NI do puller (por exemplo `SemaphoreSequencePayload` com dois argumentos em ABI nativa, split
+  ativo) produz `front-consumed`; mutação que trate método < 0x40 como observado derruba por asserção.
+
+É a mesma saída que o revisor aceitou em 13.12 (marcar indisponível), aplicada como regra geral; não há mecanismo,
+dono ou thread novo, então não volta ao revisor antes de codar. O resto de 13.13 vale como está.
+
+### 13.19 Entrega do delta B1/B2 de 13.18 (codador, 2026-11-08)
+
+Base do delta `6c0af7f` (K1 já entregue separadamente); produção B2 `b1b304d`, testes/harness B1+B2
+`83b4aad`. Só o delta da revisão 13.18: nenhum mecanismo novo de captura, fonte C1/C2/C3 ou propriedade
+de coerência geral foi introduzido. A revisão independente do delta e os gates Windows continuam pendentes.
+
+**B1, verificado por execução.** O harness agora extrai **inteiros e sem reescrever** os corpos de
+`FrontCallMethod`, `FrontCallMultiMethod`, `FrontRunMacro` e `FrontRunsMacros` de Maxwell3D e KeplerCompute.
+O interpretador Turing é o cabeçalho de produção. Os casos novos usam uma macro que emite os três parâmetros:
+dois chegam na primeira entrada; a segunda, sem outro header, termina o lote. Antes do consumidor real da
+frente, depois da classificação diagnóstica, um hook muda o span vivo de 31 para 41. Ambos os runners reais
+emitem **17,23,41**, limpam o FIFO e só executam após o último parâmetro. O diagnóstico conserva 1 header
+comparável, 3 parâmetros indisponíveis, 0 diferenças e 3 unknown, sem promover leitura histórica a execução.
+
+Colaboradores simulados, explicitamente fora da prova: inicialização/armazenamento do FrontState, layout de
+registradores, posições/armazenamento das macros, sink das escritas de hardware, uploads, DMA e draw deferido.
+O layout Regs sintético só permite compilar os ramos completos; não se afirma validação desses ramos de hardware.
+Upload/FIFO DMA inesperado falha explicitamente. O caminho JIT e a seleção do macro engine por native_context
+não foram exercitados. Os corpos que acumulam/consomem parâmetros **não** foram substituídos por fake.
+Assim os casos exigidos couberam no Linux; não se adiou B1 para um jogo nem para um teste Windows não executado.
+Detalhe do limite em `tools/command-list-harness/README.md`.
+
+**B2, verificado por execução.** `Request::Terminal` verifica o prazo sob o mesmo mutex que protege a disputa
+Pending→terminal. Ready vencido vira Timeout, com motivo e sem bytes. Cancelamento/timeout que já venceu mantém
+a precedência. O caso novo chama Capture **em linha**, expira dentro de Read e só chama Wait depois de Capture
+retornar: não há waiter que possa corrigir a publicação pelo proprietário. Confere estado, bytes vazios, motivo,
+recusa da nova tentativa e liberação pelo caminho GPU concluído, sem quarentena indevida. O prazo continua
+cooperativo; não preempta mutex nem API Vulkan. Não se alterou o tratamento de trabalho GPU incompleto.
+
+**Harness executado, saída 0:** `sh tools/command-list-harness/run.sh`, O2, TSan e ASan+UBSan,
+ordem lexicográfica e sementes 11/12 em cada build. **Cada uma das nove rodadas pareadas**:
+- receita: **19 casos / 237 asserções**;
+- integração (DmaPusher/ring/Puller e os corpos de macro reais): **12 casos / 98 asserções**.
+Nenhum relatório de sanitizer. ASan com `ASAN_OPTIONS=detect_leaks=0`: **vazamento não validado**.
+Python invocado com `python3 -I`, inclusive pelo run.sh e pelas extrações por mutante.
+Catch2 oficial 3.7.1 / Boost 1.83 / fmt 10.1.1 extraídos em /tmp, como em O1.3; biblioteca Catch2 O2 sem sanitizer.
+A primeira compilação da expansão recusou um alias ausente de DrawManager no fake (0 casos daquela tentativa);
+corrigido o colaborador e rodada inteira repetida. O aviso de dram não usado é do ramo interpretador extraído,
+pois ARCHITECTURE_x86_64/JIT não está habilitado neste harness; não foi ocultado nem contado como falha de teste.
+
+**Limite de compilação.** Linux compilou os TUs reais `dma_pusher.cpp`/`gpu_split.cpp` e os extratos completos
+citados, além da receita. Não compilou os TUs inteiros de Maxwell/Kepler/Puller, o adaptador
+`renderer_vulkan/vk_rasterizer.cpp`, `video_core/gpu.cpp`, `vk_*`, os templates de buffer_cache ou o emulador MSVC
+(AGENTS 6). Compilação Windows e `tests.exe "[cmd-diag]"` continuam necessários; o jogo/log de A3/A4 continua
+como gate anterior, sem alegar uma medição nova ou validação Vulkan aqui. Produção de macros não foi alterada.
+
+**Mutantes, rodada completa com saída 0:** `python3 -I tools/command-list-harness/mutants.py`;
+10/10 controles do executor comum; baseline **0/31**; **35/35** aplicados, compilados e derrubados,
+com **31 casos isolados por mutante** (1085 execuções), **52 combinações** de falha normal
+de CHECK/REQUIRE. Crash, exceção, falha de ferramenta e seleção vazia não contam. Mutações em cópias;
+fontes e binários de controle não reaproveitam uma compilação falha.
+
+| Mutação | Casos que derrubaram (cada caso isolado) |
+| --- | --- |
+| `maxwell-early-run` | 1: cmd real Maxwell front macro ends in a batch across entries with a changing span |
+| `kepler-early-run` | 1: cmd real Kepler front macro ends in a batch across entries with a changing span |
+| `maxwell-drop-continuation` | 1: cmd real Maxwell front macro ends in a batch across entries with a changing span |
+| `kepler-drop-continuation` | 1: cmd real Kepler front macro ends in a batch across entries with a changing span |
+| `compute-front-as-observed` | 2: cmd real parser excludes front macro dispatch and no split; cmd real Kepler front macro ends in a batch across entries with a changing span |
+| `ready-after-deadline` | 1: cmd inline capture rejects Ready expiring during final byte preparation |
+| `no-copy` | 1: cmd real recipe waits invalidates and owns bytes |
+| `wrong-tick` | 4: cmd real Step preserves C1 and both guest sources across a page; cmd real acquire resumes with new cut only on suffix; cmd real owner loop sees first queued writer before fetch and excludes future writer; cmd real recipe waits invalidates and owns bytes |
+| `no-completion` | 3: cmd real recipe waits invalidates and owns bytes; cmd timeout terminal does not release incomplete GPU resources; cmd deadline releases reader while GPU stays pinned |
+| `no-invalidate` | 1: cmd real recipe waits invalidates and owns bytes |
+| `no-map-validation` | 2: cmd real recipe waits invalidates and owns bytes; cmd remap rejects reference after tick |
+| `ready-after-cancel` | 4: cmd timeout terminal does not release incomplete GPU resources; cmd cancellation between bytes and publication wins; cmd cancellation before call avoids backend; cmd inline capture rejects Ready expiring during final byte preparation |
+| `free-incomplete` | 2: cmd timeout terminal does not release incomplete GPU resources; cmd deadline releases reader while GPU stays pinned |
+| `stale-unprepared-final` | 2: cmd callback allocation failure is terminal and preserves legacy execution; cmd NI missing evidence is never equality |
+| `stale-unprepared-word` | 1: cmd callback allocation failure is terminal and preserves legacy execution |
+| `capture-disabled` | 1: cmd disabled real Step performs no capture actions |
+| `no-word-generation` | 1: cmd resume compares only consumed suffix and validates map per word |
+| `no-slot-limit` | 2: cmd timeout terminal does not release incomplete GPU resources; cmd bounded budgets and ledger include pending quarantine |
+| `no-size-limit` | 1: cmd bounded budgets and ledger include pending quarantine |
+| `no-ledger-limit` | 1: cmd bounded budgets and ledger include pending quarantine |
+| `no-contamination` | 1: cmd session revokes historical observations |
+| `cross-owner-origin` | 1: cmd release origin is scoped to address space and owner epoch |
+| `no-normal-retirement` | 1: cmd pinned allocation survives cache deletion and slot reuse until GPU release |
+| `no-allocation-pin` | 1: cmd pinned allocation survives cache deletion and slot reuse until GPU release |
+| `no-AMG-qualification` | 1: cmd report qualifies reference and aggregates classes and sources |
+| `promote-rejected-prefix` | 1: cmd declared buffers from rejected work never inherit a later recorded outcome |
+| `reset-detail-budget` | 1: cmd report qualifies reference and aggregates classes and sources |
+| `no-unknown-count` | 3: cmd real Maxwell front macro ends in a batch across entries with a changing span; cmd real Kepler front macro ends in a batch across entries with a changing span; cmd NI missing evidence is never equality |
+| `no-class-count` | 1: cmd report qualifies reference and aggregates classes and sources |
+| `implicit-alias-cmd` | 1: cmd explicit token is independent of aliases |
+| `puller-as-observed` | 1: cmd real puller NI is front consumed even with active split |
+| `front-as-observed` | 2: cmd real parser excludes front macro dispatch and no split; cmd real Maxwell front macro ends in a batch across entries with a changing span |
+| `no-ring-observation` | 1: cmd real direct NI observes only the existing ring copy |
+| `no-immediate-publish` | 2: cmd real ring publishes tiny Call immediately and checks wrap capacity; cmd real owner loop sees first queued writer before fetch and excludes future writer |
+| `no-suffix-resume` | 1: cmd real acquire resumes with new cut only on suffix |
+
+### 13.20 Revisão do delta B1/B2 de 13.18 (revisor, 2026-11-08, árvore `cd25fdd`)
+
+**Veredito: delta aprovado por leitura; B1 e B2 de 13.18 encerrados, sem [B] novo.** Recorte:
+`b1b304d`/`83b4aad` e relato 13.19. Não reabre o restante de A3/A4 nem libera o conserto geral da 4.2.
+**Todos os bloqueantes desta parte: nenhum remanescente no delta.** Referências relativas à raiz.
+
+- **[D] B1 atendido no recorte exigido.** `extract.py:37-57` passa a extrair os corpos completos de
+  FrontCallMethod/FrontCallMultiMethod/FrontRunMacro e a seleção FrontRunsMacros dos dois engines, sem trocar a
+  acumulação ou o runner por stubs. A macro usa o interpretador Turing de produção. Os dois casos integrados
+  começam com 17/23 em uma entrada, terminam sem novo header em outra, mudam 31 para 41 no Front chamado pelo
+  consumidor real depois da classificação e exigem emissão 17/23/41, FIFO vazio, nenhum disparo prematuro,
+  um header comparável e três parâmetros indisponíveis/unknown
+  (`tools/command-list-harness/integration.cpp:249-290`; `fakes/video_core/engines/maxwell_3d.h:35-46`;
+  `kepler_compute.h:21-26`). Conferidos contra DmaPusher e os corpos Maxwell/Kepler reais. Isso cobre o que
+  faltava em 13.18; armazenamento, layout sintético, sinks, DMA/uploads, seleção native_context e JIT continuam
+  limites explícitos, não prova do hardware ou das engines inteiras. As mutações de execução precoce,
+  continuação perdida e promoção a observado atingem os corpos/classificação corretos; a extração por mutante
+  lê o overlay antes da fonte original e o build usa esse extrato (`mutants.py:18-25,60-77`).
+- **[D] B2 atendido sem mudar a aposentadoria GPU.** `Request::Terminal` confere Pending e o prazo sob o mesmo
+  mutex; Ready vencido torna-se Timeout com bytes vazios e motivo, e um terminal anterior conserva precedência
+  (`src/video_core/list_diag/cmd.h:85-99`). O caso da receita Capture expira dentro de Read e só chama Wait
+  depois do retorno, cobrindo a execução em linha sem depender de outro waiter; confere liberação concluída,
+  ausência de pin/quarentena e recusa de Ready posterior (`src/tests/video_core/command_list_diag.cpp:200-218`).
+  O guard tem mutação própria. Complete/poll, cancelamento e recursos incompletos não foram alterados. O prazo
+  continua cooperativo; a checagem não preempta Vulkan, cópia ou mutex. O chamador ainda desabilita a sessão
+  vencida depois do callback/Wait (`src/video_core/dma_pusher.cpp:205-210`).
+- **[D] Evidência e gates preservados.** Relato coerente por leitura: 19 + 12 = 31 casos, seis entradas novas
+  somadas às 29 anteriores = 35 mutantes; 35 × 31 = 1085 execuções isoladas relatadas. Não reproduzi os
+  19/237, 12/98, controles 10/10 ou 52 combinações de kills. LSan desligado não valida vazamentos. Mantidas
+  as deixas de 13.18 sobre época do ledger, alcance de cpu-wait-us e custo desligado: build MSVC/Vulkan e
+  tests.exe, A/B FE com cmd desligado contra `489357f` e Bananza opt-in para cobertura/interferência são gates
+  distintos. Não inferir custo zero nem execução Vulkan dos fakes.
+
+**Verificação:** só leitura do delta/relato, receita e consumidores/parser/executor adjacentes. As suspeitas
+originais de B1/B2 foram conferidas nos caminhos corrigidos, sem surgir razão para sondagem profunda.
+Nenhum build, harness, sonda, mutante, sanitizer, MSVC, Vulkan, jogo, A/B ou consulta externa executado.
+Diff check documental limpo. Retorno só por delta novo ou evidência dos gates, conforme AGENTS 2.
+

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <limits>
 #include <span>
@@ -18,10 +19,16 @@
 #include "common/common_types.h"
 #include "common/div_ceil.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
+#include "video_core/buffer_cache/volatile_pages.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
 namespace VideoCommon {
+
+/// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the source of the managers' dirty generations. One process-wide counter,
+/// so every raise gives a manager a value no manager had: a sum over a fixed set of managers only grows when one of them
+/// is raised, and a manager made again never repeats an older value. Relaxed: it orders nothing.
+inline std::atomic<u64> next_dirty_generation{1};
 
 constexpr u64 PAGES_PER_WORD = 64;
 constexpr u64 BYTES_PER_PAGE = Core::DEVICE_PAGESIZE;
@@ -35,6 +42,51 @@ enum class Type {
     Preflushable,
     Max
 };
+
+/// Page untracking a thread applies itself once it drops the buffer cache's lock
+/// (RasterizerVulkan::OnCPUWrite): changing a page's host protection is a system call, and every
+/// other thread drawing or reading waited for it. Only untracking waits: a page protected a little
+/// longer traps a write that then finds it untracked, but a page tracked late lets a write through
+/// unseen.
+class DeferredPageCaching {
+public:
+    using Ranges = std::vector<std::pair<VAddr, size_t>>;
+    using Apply = void (*)(void* tracker, std::span<const std::pair<VAddr, size_t>>, s32 delta);
+
+    void Add(void* tracker, Apply apply, const Ranges& ranges, s32 delta) {
+        batches.push_back(Batch{tracker, apply, delta, collected.size(), ranges.size()});
+        collected.insert(collected.end(), ranges.begin(), ranges.end());
+    }
+
+    void ApplyAll() {
+        for (const Batch& batch : batches) {
+            batch.apply(batch.tracker,
+                        std::span<const std::pair<VAddr, size_t>>(collected).subspan(batch.begin,
+                                                                                    batch.count),
+                        batch.delta);
+        }
+        batches.clear();
+        collected.clear();
+    }
+
+    [[nodiscard]] bool Empty() const {
+        return batches.empty();
+    }
+
+private:
+    struct Batch {
+        void* tracker;
+        Apply apply;
+        s32 delta;
+        size_t begin;
+        size_t count;
+    };
+    std::vector<Batch> batches;
+    Ranges collected;
+};
+
+/// Set while the calling thread collects its page tracking changes instead of applying them.
+inline thread_local DeferredPageCaching* t_deferred_page_caching{};
 
 template <class DeviceTracker, size_t stack_words, size_t size_bytes>
 struct WordManager {
@@ -129,7 +181,7 @@ struct WordManager {
         return size_t(cpu_addr / BYTES_PER_WORD) + index;
     }
 
-    /// docs/draw-path-plan.md 20.1 (quiet_invalidations): the pages of `mask` of word `index` are about to leave the state
+    /// docs/draw-path-plan.md 20.1 (quiet invalidations): the pages of `mask` of word `index` are about to leave the state
     /// "ChangeRegionState(CPU, true) would change nothing" (CPU and Untracked set, CachedCPU clear). Called BEFORE the words
     /// change, with the bits it concerns under the lock of the buffer cache: the quiet bits of those pages go (epoch++ first,
     /// once per call of the site) and so, before any upload of the site reads guest memory, a later invalidation of them
@@ -157,9 +209,11 @@ struct WordManager {
         // These are the two types whose enable sets bits in the CPU or Untracked words (see cpu_hint).
         if (enable && type == Type::CPU) {
             cpu_hint = true;
+            RaiseDirtyGeneration();
         }
         if (enable && type == Type::CachedCPU) {
             cpu_hint = true;
+            RaiseDirtyGeneration();
         }
         std::vector<std::pair<VAddr, u64>> ranges;
         // Quiet pages leave their state when CPU is disabled or a cached write is enabled or disabled (CachedCPU enable sets
@@ -232,6 +286,11 @@ struct WordManager {
         // docs/draw-path-plan.md 20.1: clearing CPU or CachedCPU takes pages out of the quiet state, and `func` below reads
         // guest memory for them: the arming of a word comes before any call of `func` for its pages.
         QuietPages::Arming arming{clear && (type == Type::CPU || type == Type::CachedCPU) ? SessionQuietPages() : nullptr};
+        // EDEN_VOLATILE_PAGES=1 (critical-path-study.md 10.113, experiment; null with the key off): the volatile pages of
+        // an upload are uploaded but keep their CPU and Untracked bits, so they are never tracked (protected) again here.
+        VolatilePages* const volatile_pages = clear && type == Type::CPU ? SessionVolatilePages() : nullptr;
+        std::int64_t volatile_now = 0;
+        bool kept_any = false;
         IterateWords(offset, size, [&](size_t index, u64 mask) {
             if (type == Type::GPU)
                 mask &= ~untracked_words[index];
@@ -241,14 +300,22 @@ struct WordManager {
                 if (mirror && type == Type::GPU) {
                     MirrorNotGpuModified(index, mask);
                 }
+                // A page whose raw GPU bit is set (the GPU wrote it since it became volatile, masked by Untracked) is
+                // cleared as before, which makes that GPU bit visible again.
+                const u64 keep = volatile_pages != nullptr
+                                     ? volatile_pages->KeepMask(MirrorWord(index) * PAGES_PER_WORD,
+                                                                word & ~Span(Type::GPU)[index], volatile_now)
+                                     : 0;
+                kept_any |= keep != 0;
+                const u64 clear_mask = mask & ~keep;
                 if (type == Type::CPU || type == Type::CachedCPU) {
-                    CollectChangedRanges(true, index, untracked_words[index], mask, ranges);
+                    CollectChangedRanges(true, index, untracked_words[index], clear_mask, ranges);
                 }
-                state_words[index] &= ~mask;
+                state_words[index] &= ~clear_mask;
                 if (type == Type::CPU || type == Type::CachedCPU)
-                    untracked_words[index] &= ~mask;
+                    untracked_words[index] &= ~clear_mask;
                 if (type == Type::CPU)
-                    cached_words[index] &= ~word;
+                    cached_words[index] &= ~(word & ~keep);
             }
             const size_t base_offset = index * PAGES_PER_WORD;
             IteratePages(word, [&](size_t pages_offset, size_t pages_size) {
@@ -270,6 +337,12 @@ struct WordManager {
         }
         if (!ranges.empty()) {
             ApplyCollectedRanges(ranges, 1);
+        }
+        if (kept_any) {
+            // BC-G1: a sync memo stores "clean" only when the generation did not move during the sync; the kept pages are
+            // still CPU-modified and the guest rewrites them unseen, so the memo must never take this range as clean.
+            RaiseDirtyGeneration();
+            volatile_pages->MaybeReport(volatile_now);
         }
         if (clear && type == Type::CPU) {
             // The only place the hint is lowered. Every word of the manager, not only the queried ones: the hint
@@ -343,6 +416,7 @@ struct WordManager {
 
     void FlushCachedWrites() noexcept {
         cpu_hint = true; // the cached bits move into the CPU and Untracked words below
+        RaiseDirtyGeneration();
         auto const cached_words = Span(Type::CachedCPU);
         auto const untracked_words = Span(Type::Untracked);
         auto const cpu_words = Span(Type::CPU);
@@ -396,8 +470,17 @@ struct WordManager {
             }
         }
         coalesced.emplace_back(cur_addr, cur_size);
-        // Use batch API to reduce lock acquisitions and contention.
-        tracker->UpdatePagesCachedBatch(coalesced, delta);
+        if (t_deferred_page_caching != nullptr && delta < 0) {
+            t_deferred_page_caching->Add(
+                tracker,
+                [](void* t, std::span<const std::pair<VAddr, size_t>> batch, s32 d) {
+                    static_cast<DeviceTracker*>(t)->UpdatePagesCachedBatch(batch, d);
+                },
+                coalesced, delta);
+        } else {
+            // Use batch API to reduce lock acquisitions and contention.
+            tracker->UpdatePagesCachedBatch(coalesced, delta);
+        }
         ranges.clear();
     }
 
@@ -430,6 +513,12 @@ struct WordManager {
     /// FlushCachedWrites), lowered only at the end of ForEachModifiedRange(CPU, clear), which is also its only reader.
     /// Same synchronisation as the words. docs/gpu-contract-inventory.md, 7.9.11 (E1-A).
     bool cpu_hint = true;
+    /// BC-G1: raised (from next_dirty_generation) at the three sites that raise cpu_hint, i.e. wherever a CPU or Untracked
+    /// bit can be set; never lowered. Equal values at two moments mean no such bit was set between them.
+    u64 dirty_gen = next_dirty_generation.fetch_add(1, std::memory_order_relaxed);
+    void RaiseDirtyGeneration() noexcept {
+        dirty_gen = next_dirty_generation.fetch_add(1, std::memory_order_relaxed);
+    }
     /// The held-write mirror (docs/draw-path-plan.md 11), or null. Set by MemoryTrackerBase::SetHeldMirror; written
     /// under the same synchronisation as the words.
     HeldWriteMirror* mirror = nullptr;

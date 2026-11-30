@@ -34,24 +34,42 @@ from typing import NamedTuple, Optional
 REPORT = re.compile(r'\[\s*([\d.]+)\].*Back thread: (\d+) draws/s; busy ([\d.]+)%.*other busy[^0-9]*([\d.]+)%')
 # The first line of every report since the levels (back_thread_stats.cpp, Report) and the line BeginSession writes at the
 # start of a game with the statistics on.
+POSTED = re.compile(r'posting \(E4\): draws posted (\d+)/s')  # Render thread line: draws posted to the render thread
 REPORT_HEADER = re.compile(r'Statistics report #\d+: window [\d.]+ s; level (\w+); groups (\S+)')
 SELECTION_LINE = re.compile(r'Statistics on: EDEN_BACK_THREAD_STATS=(.*); level (\w+); groups (\S+); verify (\w+)')
 FULL_LEVEL = 'full'
 # Without a header, the block of a report is the 32 lines from "Back thread:" on (a build before the levels).
 OLD_BLOCK_LINES = 32
-# Counters summed over the window, as (label, pattern with one group of microseconds per second).
+# Counters summed over the window, as (label, pattern with one group of microseconds per second, the level of the line
+# that prints it). The level is said when the figure is absent from a report below it (docs/back-thread-split-plan.md
+# 3.38: the spans and the cache locks moved to the medium level; the split front's drain waits, once on the cache locks
+# line, are on the basic "Split handoffs" line since 3.39).
+LEVELS = {'basic': 1, 'medium': 2, 'full': 3}
 PER_SECOND_US = [
-    ('front waiting on the back (split drains)', r'Split front: \d+ drains/s waiting (\d+) us/s'),
-    ('front waiting for guest submissions', r'front waiting for guest submissions \d+ times/s, (\d+) us/s'),
-    ('guest threads waiting for the cache locks (OnCPUWrite, all threads)', r'OnCPUWrite \d+/s waiting (\d+) us/s'),
-    ('other threads in Wait(tick)', r'Wait\(tick\) on other threads [\d.]+/s (\d+) us/s'),
-    ('PrepareCounter (occlusion segments)', r'PrepareCounter (\d+) us/s'),
+    # On the basic "Split handoffs" line since 3.39 (on "Cache locks" before: an older log still matches).
+    ('front waiting on the back (split drains)', r'Split front: \d+ drains/s waiting (\d+) us/s', 'basic'),
+    ('front waiting for guest submissions', r'front waiting for guest submissions \d+ times/s, (\d+) us/s', 'basic'),
+    ('guest threads waiting for the cache locks (OnCPUWrite, all threads)', r'OnCPUWrite \d+/s waiting (\d+) us/s',
+     'medium'),
+    ('other threads in Wait(tick)', r'Wait\(tick\) on other threads [\d.]+/s (\d+) us/s', 'basic'),
+    ('PrepareCounter (occlusion segments)', r'PrepareCounter (\d+) us/s', 'medium'),
 ]
+# The spans line: one list of buckets before docs/critical-path-study.md 10.95, then "on E: ...; on R: ..." with the same
+# names. The first match of a bucket is E's in both formats.
 PERCENT = [
-    ('query prepare span', r'query prepare ([\d.]+)%'),
-    ('lock wait span', r'lock wait ([\d.]+)%'),
-    ('Vulkan worker busy', r'Vulkan worker: busy ([\d.]+)%'),
+    ('query prepare span', r'query prepare ([\d.]+)%', 'medium'),
+    ('lock wait span', r'lock wait ([\d.]+)%', 'medium'),
+    ('Vulkan worker busy', r'Vulkan worker: busy ([\d.]+)%', 'basic'),
 ]
+# 10.95: R's half of the posted draws; only in a log of the new format (absent in an older one, so nothing is said).
+PERCENT_ON_R = [
+    ('query prepare span on R', r'; on R: .*?query prepare ([\d.]+)%'),
+    ('lock wait span on R', r'; on R: .*?lock wait ([\d.]+)%'),
+]
+# The "Threads:" line (basic level since 3.38, from the thread budget): the busiest thread of each group, its work and,
+# for the GPU threads, its spin, in % of the report's window.
+THREADS = re.compile(r'Threads: (.*?); busiest thread of each group')
+THREAD_ITEM = re.compile(r'(\w+) ([\d.]+)%(?: \(\+([\d.]+)% spin\))?')
 
 
 # The "Video memory" line (basic level, back_thread_stats.cpp): the device's usage and budget (or "not available"), the
@@ -90,6 +108,35 @@ def video_memory_lines(blocks):
     return out
 
 
+def threads_lines(blocks, fps):
+    """The "Threads:" line of each report of the window (docs/back-thread-split-plan.md 3.38): the mean over the reports of
+    each group's busiest thread, work and spin in % of a report's window, and in ms of work per frame when the CSV gives
+    the frame rate. A log without the line says so; a report whose reader had no data yet is left out."""
+    rows = {}
+    seen = 0
+    for block in blocks:
+        for line in block:
+            if (m := THREADS.search(line)):
+                seen += 1
+                for name, work, spin in THREAD_ITEM.findall(m[1]):
+                    entry = rows.setdefault(name, ([], []))
+                    entry[0].append(float(work))
+                    if spin:
+                        entry[1].append(float(spin))
+                break
+    if not seen:
+        return ['   threads: not in this log (a build before the Threads line, or no report with data yet)']
+    cells = []
+    for name, (works, spins) in rows.items():
+        cell = f'{name} {statistics.mean(works):.1f}%'
+        if spins:
+            cell += f' (+{statistics.mean(spins):.1f}% spin)'
+        if fps:
+            cell += f' = {statistics.mean(works) * 10.0 / fps:.1f} ms of work per frame'
+        cells.append(cell)
+    return [f'   threads, busiest of each group, % of the window over {seen} reports: ' + ', '.join(cells)]
+
+
 def read_lines(path):
     opener = gzip.open if path.endswith('.gz') else open
     with opener(path, 'rt', encoding='utf-8', errors='replace') as handle:
@@ -119,12 +166,16 @@ def level_text(levels):
     return '/'.join(sorted(set(levels)))
 
 
-def absence_text(levels, groups):
+def absence_text(levels, groups, needed=None):
     """What an absent figure says: nothing at level full (or before the levels), else the level and the groups read from
-    the log, without naming a cause: "not in this log (level basic, groups none)"."""
+    the log, without naming a cause: "not in this log (level basic, groups none)". `needed`: the level of the line that
+    prints the figure, when the caller knows it; a report below it adds "; ask for level <needed>" (3.38)."""
     if not below_full(levels):
         return ''
-    return f' (level {level_text(levels)}, groups {"/".join(sorted({g for g in groups if g is not None})) or "?"})'
+    ask = ''
+    if needed is not None and any(level is not None and LEVELS.get(level, 3) < LEVELS[needed] for level in levels):
+        ask = f'; ask for level {needed}'
+    return f' (level {level_text(levels)}, groups {"/".join(sorted({g for g in groups if g is not None})) or "?"}{ask})'
 
 
 def below_full(levels):
@@ -281,8 +332,6 @@ HEALTH = (
     Sign('textures', 'null view, no view of the type', r'no view of the type (\d+)/s', 'max', True),
     Sign('textures', 'null view, aspect is not depth', r'aspect is not depth (\d+)/s', 'max', True),
     Sign('textures', 'null view, no depth comparison', r'no depth comparison (\d+)/s', 'max', True),
-    Sign('textures', 'null view, bound colour under depth compare', r'bound colour under depth compare (\d+)/s', 'max', True),
-    Sign('textures', 'null view, depth compare off by policy (S16.37)', r'depth compare off by policy \(S16\.37\) (\d+)/s', 'max', True),
     Sign('textures', 'null table elements, outside the buffer', r'null table elements decoded \(S13d\): outside the buffer (\d+)/s', 'max', True),
     Sign('textures', 'null table elements, excluded by tag', r'excluded by tag (\d+)/s', 'max', True),
     Sign('textures', 'null table elements, handle past the TIC or TSC table', r'handle past the TIC or TSC table (\d+)/s', 'max', True),
@@ -379,6 +428,9 @@ def health_lines(lines):
     else:
         changed = [f'{m[1]}={m[2]} (origin {m[3]})' for m in POLICY_ENTRY.finditer(effective[-1]) if m[3].strip() != 'default']
         out.append('   health policies not at their default origin: ' + (', '.join(changed) or 'none'))
+        # The values too: a build that changed a default shows (macro_query_reads=stale against =exact) though both origins
+        # say "default".
+        out.append('   health policies effective values: ' + ', '.join(f'{m[1]}={m[2]}' for m in POLICY_ENTRY.finditer(effective[-1])))
     return out + session_health_lines(lines)
 
 
@@ -528,6 +580,19 @@ def scene_window(reports, first, threshold, early):
 SETTLING = 0.05
 
 
+def reports_with_posted(lines, reports):
+    """The reports with their draws/s replaced by the lent ones plus the ones posted to the render thread (the Render
+    thread line of the same report block), so the scene is found by every draw the back prepares. A report whose block has
+    no posting part keeps its lent count."""
+    headers = report_headers(lines)
+    totals = []
+    for r in reports:
+        block = report_block(lines, headers, r[4])[0]
+        found = [int(m[1]) for line in block if (m := POSTED.search(line))]
+        totals.append((r[0], r[1] + (found[0] if found else 0), r[2], r[3], r[4]))
+    return totals
+
+
 def analyse(path, args):
     lines = read_lines(path)
     reports = [(float(m[1]), int(m[2]), float(m[3]), float(m[4]), index)
@@ -537,13 +602,22 @@ def analyse(path, args):
     if args.start is not None:
         window = [r for r in reports if args.start < r[0] <= args.end]
     else:
-        first = next((k for k, r in enumerate(reports) if r[1] > args.threshold), None)
+        # The scene is found by every draw, lent on E plus posted to the render thread: with render_thread=on the
+        # "Back thread:" count is only the lent ones, and alone it never passes the threshold.
+        totals = reports_with_posted(lines, reports)
+        first = next((k for k, r in enumerate(totals) if r[1] > args.threshold), None)
         if first is None:
-            return f'{path}: no report above {args.threshold} draws/s; give --from and --to', False
-        window = scene_window(reports, first, args.threshold, getattr(args, 'early', False))
+            return f'{path}: no report above {args.threshold} draws/s (lent plus posted); give --from and --to', False
+        chosen = {r[4] for r in scene_window(totals, first, args.threshold, getattr(args, 'early', False))}
+        window = [r for r in reports if r[4] in chosen]
     if len(window) < 3:
         return f'{path}: only {len(window)} reports in the window', False
-    begin, end = window[0][0] - 4.0, window[-1][0]
+    # With --from/--to the frames are exactly the interval asked, the same one the tail uses, so the mean, the p95 and the
+    # 1% low describe the same frames; otherwise the frames of the reports (each covers the 4 s before it).
+    if args.start is not None:
+        begin, end = args.start, args.end
+    else:
+        begin, end = window[0][0] - 4.0, window[-1][0]
 
     csv_path = (path[:-3] if path.endswith('.gz') else path) + '.frametimes1.csv'
     stamps, anchor_notes, csv_ok = [], [], True
@@ -557,10 +631,21 @@ def analyse(path, args):
             stamps = [t / 1e6 + offset for t, interval in zip(times, intervals) if interval is not None]
     frames = [stamp for stamp in stamps if begin <= stamp <= end]
     ok = csv_ok
-    out = [f'== {path}', f'   window {begin:.0f}..{end:.0f} s of the log, {len(window)} reports']
+    given = ' (given by --from/--to; frames, p95 and tail use this interval)' if args.start is not None else ''
+    out = [f'== {path}', f'   window {begin:.0f}..{end:.0f} s of the log{given}, {len(window)} reports']
     out += anchor_notes
     out += settings_lines(lines)
-    per_draw = [busy * 1e4 / draws for _, draws, busy, _, _ in window]
+    headers = report_headers(lines)
+    blocks, levels, groups = zip(*(report_block(lines, headers, r[4]) for r in window))
+    posted = [int(m[1]) for block in blocks for line in block if (m := POSTED.search(line))]
+    posted_s = statistics.mean(posted) if posted else None
+    # Back time per draw over every draw the back prepares: the lent ones and the posted ones (render_thread=on).
+    posted_per_report = []
+    for block in blocks:
+        found = [int(m[1]) for line in block if (m := POSTED.search(line))]
+        posted_per_report.append(found[0] if found else 0)
+    per_draw = [busy * 1e4 / max(1, draws + posted_here)
+                for (_, draws, busy, _, _), posted_here in zip(window, posted_per_report)]
     draws_s = statistics.mean(r[1] for r in window)
     busy = statistics.mean(r[2] for r in window)
     if len(frames) > 10:
@@ -569,42 +654,55 @@ def analyse(path, args):
         frame_ms = 1000.0 / fps
         out.append(f'   frames {len(gaps)}: {fps:.2f} FPS, mean {frame_ms:.1f} ms, median {1000 * gaps[len(gaps) // 2]:.1f} ms, '
                    f'p95 {1000 * gaps[int(len(gaps) * 0.95)]:.1f} ms')
-        out.append(f'   draws per frame {draws_s / fps:.0f} (compare runs only when this matches)')
+        if posted_s is None:
+            out.append(f'   draws per frame {draws_s / fps:.0f} (lent on E only; posted: not in this log; compare runs '
+                       'only when this matches)')
+        else:
+            out.append(f'   draws per frame {(draws_s + posted_s) / fps:.0f} (lent {draws_s / fps:.0f} on E, posted '
+                       f'{posted_s / fps:.0f} to the render thread; compare runs only when this matches)')
     else:
         fps = frame_ms = None
         out.append('   no frame CSV for this window: per-frame figures are missing')
     spread = statistics.stdev(per_draw) / statistics.mean(per_draw)
-    out.append(f'   back thread: busy {busy:.1f}%, {draws_s:.0f} draws/s, {statistics.mean(per_draw):.2f} us per draw '
-               f'(per report: {" ".join(f"{value:.2f}" for value in per_draw)}; sd {100 * spread:.1f}%)')
+    # Busy time over every draw, not a draw's own cost: the busy time also holds compute, clears, macros, uploads and the
+    # waits inside the batch, and the draws are counted lent plus posted.
+    out.append(f'   back thread: busy {busy:.1f}%, {draws_s:.0f} draws/s on E (lent), back busy per draw {statistics.mean(per_draw):.2f} us '
+               f'(lent plus posted; includes compute, macros and waits inside the batch, not a pure draw cost; '
+               f'per report: {" ".join(f"{value:.2f}" for value in per_draw)}; sd {100 * spread:.1f}%)')
     drift = (per_draw[-1] - per_draw[0]) / statistics.mean(per_draw)
     if abs(drift) > SETTLING:
-        out.append(f'   WARNING: the window is still settling: back time per draw goes from {per_draw[0]:.2f} to '
+        out.append(f'   WARNING: the window is still settling: back busy per draw goes from {per_draw[0]:.2f} to '
                    f'{per_draw[-1]:.2f} us ({100 * drift:+.0f}%); stay longer in the scene before closing')
     if frame_ms:
         out.append(f'   back thread per frame: busy {busy / 100 * frame_ms:.1f} ms, not busy {(1 - busy / 100) * frame_ms:.1f} ms')
     drift = (per_draw[-1] - per_draw[0]) / statistics.mean(per_draw)
     monotonic = all(b >= a for a, b in zip(per_draw, per_draw[1:])) or all(b <= a for a, b in zip(per_draw, per_draw[1:]))
     if monotonic and abs(drift) > 0.05:
-        out.append(f'   NOT STATIONARY: the time per draw moves {100 * drift:+.0f}% across the window, one way; read it as a trend')
-    out.append(f'   other busy (methods outside draws, not attributed): {statistics.mean(r[3] for r in window):.1f}%')
-    headers = report_headers(lines)
-    blocks, levels, groups = zip(*(report_block(lines, headers, r[4]) for r in window))
-    # A figure whose line the level left out is said, not dropped (absent is not zero).
-    outside = f'not in this log{absence_text(levels, groups)}' if below_full(levels) else None
-    for label, pattern in PER_SECOND_US:
+        out.append(f'   NOT STATIONARY: the back busy per draw moves {100 * drift:+.0f}% across the window, one way; read it as a trend')
+    out.append(f'   other busy (the back busy left after the lent draws and the parts the line names; not attributed, and with '
+               f'render_thread=on it can include preparing posted draws): {statistics.mean(r[3] for r in window):.1f}%')
+    # A figure whose line the level left out is said, not dropped (absent is not zero), with the level that prints it.
+    def outside(needed):
+        return f'not in this log{absence_text(levels, groups, needed)}' if below_full(levels) else None
+    for label, pattern, needed in PER_SECOND_US:
         values = [float(m[1]) for block in blocks for line in block if (m := re.search(pattern, line))]
         if values:
             mean = statistics.mean(values)
             per_frame = f', {mean / 1000.0 / fps:.1f} ms per frame' if fps else ''
             out.append(f'   {label}: {mean / 1e4:.1f}% of a second{per_frame}')
-        elif outside:
-            out.append(f'   {label}: {outside}')
-    for label, pattern in PERCENT:
+        elif outside(needed):
+            out.append(f'   {label}: {outside(needed)}')
+    for label, pattern, needed in PERCENT:
         values = [float(m[1]) for block in blocks for line in block if (m := re.search(pattern, line))]
         if values:
             out.append(f'   {label}: {statistics.mean(values):.1f}%')
-        elif outside:
-            out.append(f'   {label}: {outside}')
+        elif outside(needed):
+            out.append(f'   {label}: {outside(needed)}')
+    for label, pattern in PERCENT_ON_R:
+        values = [float(m[1]) for block in blocks for line in block if (m := re.search(pattern, line))]
+        if values:
+            out.append(f'   {label}: {statistics.mean(values):.1f}%')
+    out += threads_lines(blocks, fps)
     out += video_memory_lines(blocks)
     return '\n'.join(out), ok
 
@@ -691,11 +789,20 @@ def played_stretch(path, lines, args):
         begin, end = args.start, args.end
         how = f'given by --from/--to ({begin:g}..{end:g} s of the log)'
     else:
-        reports = [(float(m[1]), int(m[2])) for line in lines if (m := REPORT.match(line))]
+        raw = [(float(m[1]), int(m[2]), float(m[3]), float(m[4]), index)
+               for index, line in enumerate(lines) if (m := REPORT.match(line))]
+        # Lent plus posted, as the main window: with render_thread=on the lent count alone is a few hundred a second.
+        reports = [(r[0], r[1]) for r in reports_with_posted(lines, raw)]
         if len(reports) < MIN_RUN_REPORTS:
             return None, (f'the played stretch cannot be established automatically (only {len(reports)} '
                           '"Back thread:" reports; the statistics may be off): give --from and --to')
+        # The same scene test as the window analysis: a run with no report above --threshold draws/s is not a scene
+        # (a game stopped at the menu has a relative "scene" of its own, which is not the played stretch).
+        if not any(r[1] > args.threshold for r in reports):
+            return None, (f'no scene found: no report above {args.threshold} draws/s (lent plus posted); '
+                          'give --from and --to')
         runs, level, cut = scene_runs(reports)
+        runs = [run for run in runs if any(r[1] > args.threshold for r in run)]
         runs.sort(key=len, reverse=True)
         if not runs or len(runs[0]) < MIN_STRETCH_REPORTS:
             return None, 'no run of scene reports long enough to be the played stretch: give --from and --to'
@@ -869,9 +976,12 @@ def main():
             print('\n'.join(shader_lines(path, read_lines(path), args)))
         text, ok = analyse(path, args)
         print(text)
-        print(tail_report(path, read_lines(path), args))
-        # A summary is asked for whatever the run was: a log with no window to analyse is not a failure of it.
-        status |= 0 if ok or args.summary else 1
+        tail = tail_report(path, read_lines(path), args)
+        print(tail)
+        # A summary is asked for whatever the run was: a log with no window to analyse is not a failure of it. A failed
+        # self-check is, in both modes: its figures are not to be trusted.
+        failed = 'SELF-CHECK FAILED' in text or 'SELF-CHECK FAILED' in tail
+        status |= 0 if (ok or args.summary) and not failed else 1
     return status
 
 

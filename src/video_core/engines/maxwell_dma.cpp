@@ -11,7 +11,9 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/guest_memory.h"
 #include "video_core/memory_manager.h"
@@ -103,7 +105,15 @@ void MaxwellDMA::Launch() {
             }
             read_buffer.resize_destructive(regs.line_length_in * sizeof(u32));
             std::ranges::fill(std::span<u32>(reinterpret_cast<u32*>(read_buffer.data()), regs.line_length_in), regs.remap_const.remap_consta_value);
-            memory_manager.WriteBlockUnsafe(regs.offset_out, reinterpret_cast<u8*>(read_buffer.data()), static_cast<size_t>(regs.line_length_in) * component_size);
+            const auto size = static_cast<size_t>(regs.line_length_in) * component_size;
+            memory_manager.WriteBlockUnsafe(regs.offset_out, reinterpret_cast<u8*>(read_buffer.data()), size);
+            if (component_size != 4 && size != 0) {
+                // BC3-B7: the store went behind the CPU dirty bits; the buffer cache's generation of it goes up.
+                VideoCommon::NoteMappedGuestWrite(memory_manager, regs.offset_out, size,
+                                                  [this](DAddr addr, u64 mapped_size) {
+                                                      rasterizer->NoteDirectGuestWrite(addr, mapped_size);
+                                                  });
+            }
         } else {
             memory_manager.FlushCaching();
             const auto convert_linear_2_blocklinear_addr = [](u64 address) {
@@ -355,11 +365,14 @@ void MaxwellDMA::ReleaseSemaphore() {
         break;
     case LaunchDMA::SemaphoreType::RELEASE_ONE_WORD_SEMAPHORE: {
         VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseDma);
+        // docs/draw-path-plan.md 27 (the QMD feed): what lands is published for the split's front.
+        const Tegra::Engines::AcquireAnswer::PublishScope publish{Tegra::Engines::AcquireAnswer::Producer::Dma};
         rasterizer->Query(address, VideoCommon::QueryType::Payload, flags, payload, 0);
         break;
     }
     case LaunchDMA::SemaphoreType::RELEASE_FOUR_WORD_SEMAPHORE: {
         VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseDma);
+        const Tegra::Engines::AcquireAnswer::PublishScope publish{Tegra::Engines::AcquireAnswer::Producer::Dma};
         rasterizer->Query(address, VideoCommon::QueryType::Payload,
                           flags | VideoCommon::QueryPropertiesFlags::HasTimeout, payload, 0);
         break;

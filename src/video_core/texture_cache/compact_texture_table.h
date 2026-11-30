@@ -70,7 +70,8 @@ struct CompactTextureTable {
     /// one by one did. A collision only lists a key twice (two slots that resolve the same way).
     void Build(std::span<const std::pair<u32, u32>> handles, std::span<const u8> excluded) {
         // Not on the helper thread of draw_sides=parallel: the counters are the back thread's (docs/draw-path-plan.md 26).
-        if (BackStats::Enabled() && !DrawSideWorker::OnHelper()) {
+        // docs/back-thread-split-plan.md 3.38: the medium tables and ranges line.
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
             CountChanges(handles, excluded);
         }
         element_tics.clear();
@@ -80,30 +81,60 @@ struct CompactTextureTable {
         element_pairs.clear();
         element_tics.reserve(handles.size());
         element_pairs.reserve(handles.size());
-        static thread_local SlotMemo<u32, 2048> tic_slots;
-        static thread_local SlotMemo<u32, 256> tsc_slots;
-        static thread_local SlotMemo<u64, 4096> pair_slots;
-        tic_slots.Reset();
-        tsc_slots.Reset();
-        pair_slots.Reset();
-        for (size_t element = 0; element < handles.size(); ++element) {
-            const auto [tic, tsc] = handles[element];
-            const bool is_excluded = excluded[element] != 0;
-            const auto [tic_slot, new_tic] = tic_slots.Get(tic, static_cast<u32>(unique_tics.size()));
-            if (new_tic) {
-                unique_tics.push_back(tic);
+        if (handles.size() < kCompactElementLimit) {
+            // TC-M1: 25 KiB of 8-byte entries (1024 + 128 + 2048), inside the 32 KiB L1d of the host (the wide memos
+            // below are 91 KiB). The slots are below the element count, so they fit 15 bits.
+            static thread_local CompactSlotMemo<1024> tic_slots;
+            static thread_local CompactSlotMemo<128> tsc_slots;
+            static thread_local CompactSlotMemo<2048> pair_slots;
+            tic_slots.Reset();
+            tsc_slots.Reset();
+            pair_slots.Reset();
+            for (size_t element = 0; element < handles.size(); ++element) {
+                const auto [tic, tsc] = handles[element];
+                const bool is_excluded = excluded[element] != 0;
+                const auto [tic_slot, new_tic] = tic_slots.Get(tic, static_cast<u32>(unique_tics.size()));
+                if (new_tic) {
+                    unique_tics.push_back(tic);
+                }
+                const auto [tsc_slot, new_tsc] = tsc_slots.Get(tsc, static_cast<u32>(unique_tscs.size()));
+                if (new_tsc) {
+                    unique_tscs.push_back(tsc);
+                }
+                const u32 key = tic_slot | (tsc_slot << 16) | (is_excluded ? (u32{1} << 31) : 0U);
+                const auto [pair_slot, new_pair] = pair_slots.Get(key, static_cast<u32>(pairs.size()));
+                if (new_pair) {
+                    pairs.push_back(Pair{tic_slot, tsc_slot, is_excluded});
+                }
+                element_tics.push_back(tic);
+                element_pairs.push_back(pair_slot);
             }
-            const auto [tsc_slot, new_tsc] = tsc_slots.Get(tsc, static_cast<u32>(unique_tscs.size()));
-            if (new_tsc) {
-                unique_tscs.push_back(tsc);
+        } else {
+            static thread_local SlotMemo<u32, 2048> tic_slots;
+            static thread_local SlotMemo<u32, 256> tsc_slots;
+            static thread_local SlotMemo<u64, 4096> pair_slots;
+            tic_slots.Reset();
+            tsc_slots.Reset();
+            pair_slots.Reset();
+            for (size_t element = 0; element < handles.size(); ++element) {
+                const auto [tic, tsc] = handles[element];
+                const bool is_excluded = excluded[element] != 0;
+                const auto [tic_slot, new_tic] = tic_slots.Get(tic, static_cast<u32>(unique_tics.size()));
+                if (new_tic) {
+                    unique_tics.push_back(tic);
+                }
+                const auto [tsc_slot, new_tsc] = tsc_slots.Get(tsc, static_cast<u32>(unique_tscs.size()));
+                if (new_tsc) {
+                    unique_tscs.push_back(tsc);
+                }
+                const u64 key = u64{tic_slot} | (u64{tsc_slot} << 32) | (is_excluded ? (u64{1} << 63) : 0);
+                const auto [pair_slot, new_pair] = pair_slots.Get(key, static_cast<u32>(pairs.size()));
+                if (new_pair) {
+                    pairs.push_back(Pair{tic_slot, tsc_slot, is_excluded});
+                }
+                element_tics.push_back(tic);
+                element_pairs.push_back(pair_slot);
             }
-            const u64 key = u64{tic_slot} | (u64{tsc_slot} << 32) | (is_excluded ? (u64{1} << 63) : 0);
-            const auto [pair_slot, new_pair] = pair_slots.Get(key, static_cast<u32>(pairs.size()));
-            if (new_pair) {
-                pairs.push_back(Pair{tic_slot, tsc_slot, is_excluded});
-            }
-            element_tics.push_back(tic);
-            element_pairs.push_back(pair_slot);
         }
         has_excluded = std::ranges::any_of(pairs, &Pair::excluded);
         tics_hash = Common::CityHash64(reinterpret_cast<const char*>(unique_tics.data()),
@@ -135,6 +166,40 @@ private:
         }
     }
 
+public:
+    /// Tables of at least this many elements use the wide memos (a slot would not fit 15 bits).
+    static constexpr size_t kCompactElementLimit = 0x8000;
+    /// TC-M1: the direct-mapped memo with 8-byte entries (key, u16 generation, u16 slot). Generation 0 is never current: a
+    /// fresh or wrapped memo holds nothing, and the wrap (every 65535 resets) clears the entries so a stale tag cannot match.
+    template <size_t Size>
+    struct CompactSlotMemo {
+        static_assert((Size & (Size - 1)) == 0);
+        struct Entry {
+            u32 key{};
+            u16 generation{};
+            u16 slot{};
+        };
+        static_assert(sizeof(Entry) == 8);
+        std::array<Entry, Size> entries{};
+        u16 generation{};
+
+        void Reset() noexcept {
+            if (++generation == 0) {
+                entries.fill({});
+                generation = 1;
+            }
+        }
+        std::pair<u32, bool> Get(u32 key, u32 next) noexcept {
+            Entry& entry = entries[static_cast<size_t>((key ^ (key >> 13) ^ (key >> 21)) & (Size - 1))];
+            if (entry.generation == generation && entry.key == key) {
+                return {entry.slot, false};
+            }
+            entry = Entry{key, generation, static_cast<u16>(next)};
+            return {next, true};
+        }
+    };
+
+private:
     /// Direct-mapped key -> slot map, emptied by Reset in O(1) (generation tags).
     template <typename Key, size_t Size>
     struct SlotMemo {

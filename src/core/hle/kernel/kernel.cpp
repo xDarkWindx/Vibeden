@@ -46,6 +46,7 @@
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/result.h"
 #include "core/hle/service/server_manager.h"
+#include "core/service_stop.h"
 #include "core/hle/service/sm/sm.h"
 #include "core/memory.h"
 
@@ -89,6 +90,11 @@ struct KernelCore::Impl {
     }
 
     void Initialize(KernelCore& kernel) {
+        {
+            // A new session: its services run again (docs/critical-path-study.md 10.14).
+            std::scoped_lock lk{server_lock};
+            service_admission.Open();
+        }
         hardware_timer.emplace(kernel);
         hardware_timer->Initialize();
 
@@ -203,6 +209,18 @@ struct KernelCore::Impl {
 
         hardware_timer->Finalize();
         hardware_timer.reset();
+    }
+
+    void StopServiceThreads() {
+        // docs/critical-path-study.md 10.14: shutdown phase 1 joins every service thread but keeps the servers, their
+        // ports and sessions (and the mappings and devices their handlers own) until CloseServices. A server that
+        // arrives from here on is refused (RunServer). Under the lock, as CloseServices: a server that asks to run
+        // meanwhile waits for the lock and is then refused; none of the threads joined here takes it.
+        std::scoped_lock lk{server_lock};
+        service_admission.Close();
+        for (auto& server_manager : server_managers) {
+            server_manager->Stop();
+        }
     }
 
     void CloseServices() {
@@ -798,6 +816,8 @@ struct KernelCore::Impl {
 
     std::mutex server_lock;
     std::vector<std::unique_ptr<Service::ServerManager>> server_managers;
+    /// Under server_lock: closed by StopServiceThreads, opened by Initialize (docs/critical-path-study.md 10.14).
+    Core::ServiceAdmission service_admission;
 
     std::array<std::optional<Kernel::PhysicalCore>, Core::Hardware::NUM_CPU_CORES> cores;
 
@@ -861,6 +881,10 @@ void KernelCore::Initialize() {
 
 void KernelCore::Shutdown() {
     impl->Shutdown(*this);
+}
+
+void KernelCore::StopServiceThreads() {
+    impl->StopServiceThreads();
 }
 
 void KernelCore::CloseServices() {
@@ -1006,6 +1030,17 @@ void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_mana
     {
         std::scoped_lock lk{impl->server_lock};
         if (impl->is_shutting_down) {
+            // The kernel's own shutdown refuses as well (Initialize opens the admission again).
+            impl->service_admission.Close();
+        }
+        if (!impl->service_admission.Admit()) {
+            // Never silent (AGENTS.md 5.1): the server does not run, and its destructor (in the caller) must not wait
+            // for a loop that never started.
+            server_manager->MarkRefused();
+            LOG_WARNING(Kernel,
+                        "[SessionLifecycle] a service server asked to run after the services were stopped: refused, "
+                        "not run ({} refused this session)",
+                        impl->service_admission.Rejected());
             return;
         }
 

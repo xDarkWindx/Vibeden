@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <bit>
 #include <map>
 #include <cstdlib>
 #include <chrono>
@@ -17,6 +18,9 @@
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 
+#include "common/logging.h"
+#include "common/scope_exit.h"
+#include "video_core/render_view.h"
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/policy_registry.h"
@@ -50,10 +54,7 @@ void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf,
 Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
     : device{device_}, state_tracker{state_tracker_},
       master_semaphore{std::make_unique<MasterSemaphore>(device)},
-      command_pool{std::make_unique<CommandPool>(*master_semaphore, device)},
-      compute_write_order{Core::Policy::Session().compute_write_order_barrier ? ComputeWriteOrder::Mode::Barrier
-                                                                              : ComputeWriteOrder::Mode::Legacy} {
-    draw_shortcuts_on = Core::Policy::Session().draw_shortcuts_on;
+      command_pool{std::make_unique<CommandPool>(*master_semaphore, device)} {
 
     AcquireNewChunk();
     AllocateWorkerCommandBuffer();
@@ -63,7 +64,6 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
 Scheduler::~Scheduler() = default;
 
 u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, Flush(signal_semaphore, wait_semaphore));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerSubmit);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedFlush);
     // When flushing, we only send data to the worker thread; no waiting is necessary.
@@ -71,11 +71,11 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     AllocateNewContext();
     // V3.1 item 1: everything recorded so far, the submission included, went with it.
     submitted_serial = record_serial;
+    last_flush = std::chrono::steady_clock::now();
     return signal_value;
 }
 
 void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, Finish(signal_semaphore, wait_semaphore));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerSubmit);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedFinish);
     const VideoCommon::BackStats::WaitTimer wait_timer{VideoCommon::BackStats::shared.finish,
@@ -86,10 +86,45 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
     Wait(presubmit_tick);
     AllocateNewContext();
     submitted_serial = record_serial; // V3.1 item 1, as in Flush
+    last_flush = std::chrono::steady_clock::now();
+}
+
+bool Scheduler::IdleGpuAwaitsWork() {
+    // Experiment EDEN_IDLE_SUBMIT_US=N (docs/env-switches.md, docs/critical-path-study.md 10.120; 100 without it): how
+    // long after the last flush an idle GPU makes the native draw path submit what was recorded.
+    static const auto age = [] {
+        const char* const value = std::getenv("EDEN_IDLE_SUBMIT_US");
+        long us = 100;
+        if (value != nullptr) {
+            char* end = nullptr;
+            const long parsed = std::strtol(value, &end, 10);
+            if (end != value && *end == '\0' && parsed >= 10 && parsed <= 100000) {
+                us = parsed;
+                LOG_INFO(Render_Vulkan, "[Experiment] EDEN_IDLE_SUBMIT_US={}: an idle GPU takes the recorded work {} us "
+                                        "after the last flush (100 without the key)", us, us);
+            } else {
+                LOG_ERROR(Render_Vulkan, "[Experiment] EDEN_IDLE_SUBMIT_US=\"{}\" ignored (10 to 100000): 100 us", value);
+            }
+        }
+        return std::chrono::microseconds{us};
+    }();
+    if (pending_buffer_commands != nullptr || state.renderpass || deferred_clear.framebuffer ||
+        !RecordedSinceSubmit()) {
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_flush < age || now < next_idle_gpu_check) {
+        return false;
+    }
+    next_idle_gpu_check = now + age;
+    const u64 last_submitted = CurrentTick() - 1;
+    if (!IsFreeOnDevice(last_submitted)) {
+        master_semaphore->Refresh();
+    }
+    return IsFreeOnDevice(last_submitted);
 }
 
 void Scheduler::WaitWorker() {
-    DRAW_SIDE_BACK_ONLY(Scheduler, WaitWorker());
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerSubmit);
     const VideoCommon::BackStats::WaitTimer wait_timer{VideoCommon::BackStats::shared.wait_worker,
                                                        StatsQueued(), StatsRetained()};
@@ -105,9 +140,29 @@ void Scheduler::WaitWorker() {
     std::scoped_lock el{execution_mutex};
 }
 
+void Scheduler::NoteSchedulerShared(const char* what) {
+    const u64 count = shared_violations.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (count <= 8 || std::has_single_bit(count)) {
+        LOG_CRITICAL(Render_Vulkan, "[RenderThread] scheduler entered by two threads at once: {} ({} so far)", what,
+                     count);
+    }
+}
+
 void Scheduler::DispatchWork() {
-    DRAW_SIDE_BACK_ONLY(Scheduler, DispatchWork());
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerSubmit);
+    // render_thread=on: one dispatching thread at a time (the chunk is null between the push and AcquireNewChunk).
+    const void* const self = &capped_thread;
+    const bool owner_check = capped_ticks != nullptr;
+    if (owner_check) [[unlikely]] {
+        if (dispatching.exchange(self, std::memory_order_acq_rel) != nullptr) {
+            NoteSchedulerShared("two threads in DispatchWork");
+        }
+    }
+    SCOPE_EXIT {
+        if (owner_check) [[unlikely]] {
+            dispatching.store(nullptr, std::memory_order_release);
+        }
+    };
     if (chunk && !chunk->Empty()) {
         // Waking the worker is a system call: skip it while the worker is still busy, it pops
         // the queue before waiting again. (Eglantine a99484f3.)
@@ -154,7 +209,7 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
     // resources); nothing else orders those reads after the dispatch. Taken here, on the recording thread; the command
     // gets the value by copy.
     const bool after_compute = compute_write_order.TakeRenderPassBarrier();
-    if (after_compute && VideoCommon::BackStats::Enabled()) {
+    if (after_compute && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium compute write order line (3.38)
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.compute_to_graphics_barriers, 1);
     }
     Record([renderpass, framebuffer_handle, render_area, values, clear_value_count, after_compute](
@@ -225,7 +280,6 @@ void Scheduler::RealizeDeferredClear() {
 
 bool Scheduler::DeferColorClear(const Framebuffer* framebuffer, u32 rt_slot,
                                 const VkClearValue& value) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, DeferColorClear(framebuffer, rt_slot, value));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     if (IsRenderPassActive()) {
         return false;
@@ -241,7 +295,6 @@ bool Scheduler::DeferColorClear(const Framebuffer* framebuffer, u32 rt_slot,
 }
 
 bool Scheduler::DeferDepthStencilClear(const Framebuffer* framebuffer, const VkClearValue& value) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, DeferDepthStencilClear(framebuffer, value));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     if (IsRenderPassActive()) {
         return false;
@@ -257,7 +310,6 @@ bool Scheduler::DeferDepthStencilClear(const Framebuffer* framebuffer, const VkC
 }
 
 void Scheduler::FlushDeferredClear() {
-    DRAW_SIDE_BACK_ONLY(Scheduler, FlushDeferredClear());
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     if (deferred_clear.framebuffer == nullptr) {
         return;
@@ -267,7 +319,6 @@ void Scheduler::FlushDeferredClear() {
 }
 
 void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, RequestRenderpass(framebuffer));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedRequestRenderpass);
     if (deferred_clear.framebuffer == framebuffer) {
@@ -288,14 +339,12 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
 }
 
 void Scheduler::RequestOutsideRenderPassOperationContext() {
-    DRAW_SIDE_BACK_ONLY(Scheduler, RequestOutsideRenderPassOperationContext());
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedRequestOutsideRenderPass);
     EndRenderPass();
 }
 
 bool Scheduler::UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, UpdateGraphicsPipeline(pipeline));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     if (state.graphics_pipeline == pipeline) {
         if (pipeline && pipeline->UsesExtendedDynamicState() &&
@@ -323,7 +372,6 @@ bool Scheduler::UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
 }
 
 bool Scheduler::UpdateRescaling(bool is_rescaling) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, UpdateRescaling(is_rescaling));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     if (state.rescaling_defined && is_rescaling == state.is_rescaling) {
         return false;
@@ -334,9 +382,8 @@ bool Scheduler::UpdateRescaling(bool is_rescaling) {
 }
 
 bool Scheduler::UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& wanted) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, UpdateIndexBuffer(wanted));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
-    if (VideoCommon::DrawShortcuts::MaySkipIndexBind(draw_shortcuts_on, state.index_bind, wanted)) {
+    if (VideoCommon::DrawShortcuts::MaySkipIndexBind(state.index_bind, wanted)) {
         return false;
     }
     state.index_bind = wanted;
@@ -344,9 +391,8 @@ bool Scheduler::UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& w
 }
 
 bool Scheduler::UpdateRescalePush(const VideoCommon::DrawShortcuts::RescalePush& wanted) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, UpdateRescalePush(wanted));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
-    if (VideoCommon::DrawShortcuts::MaySkipRescalePush(draw_shortcuts_on, state.rescale_push, wanted)) {
+    if (VideoCommon::DrawShortcuts::MaySkipRescalePush(state.rescale_push, wanted)) {
         return false;
     }
     state.rescale_push = wanted;
@@ -354,7 +400,6 @@ bool Scheduler::UpdateRescalePush(const VideoCommon::DrawShortcuts::RescalePush&
 }
 
 bool Scheduler::UpdateDescriptorBufferChunk(u32 descriptor_chunk) {
-    DRAW_SIDE_BACK_ONLY(Scheduler, UpdateDescriptorBufferChunk(descriptor_chunk));
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     if (state.descriptor_buffer_bound && descriptor_chunk == state.descriptor_buffer_chunk) {
         return false;
@@ -538,7 +583,6 @@ void Scheduler::AllocateNewContext() {
 }
 
 void Scheduler::InvalidateState() {
-    DRAW_SIDE_BACK_ONLY(Scheduler, InvalidateState());
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedInvalidateState);
     state.graphics_pipeline = nullptr;
@@ -561,7 +605,10 @@ void Scheduler::EndRenderPass()
             return;
         }
 
-        query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
+        // Posted WFIs require TFB to be inactive and have no access to its streamer on R.
+        if (!VideoCommon::RenderView::PostedWfiScope::Active()) {
+            query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
+        }
 
         // Log render pass end
         if (GPU::Logging::IsActive() &&

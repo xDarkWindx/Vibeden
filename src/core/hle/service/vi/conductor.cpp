@@ -15,6 +15,7 @@
 #include "core/hle/service/vi/container.h"
 #include "core/hle/service/vi/display_list.h"
 #include "core/hle/service/vi/vsync_manager.h"
+#include "core/timing_thread_stop.h"
 
 constexpr auto FrameNs = std::chrono::nanoseconds{1000000000 / 60};
 
@@ -53,12 +54,17 @@ Conductor::Conductor(Core::System& system, Container& container, DisplayList& di
 }
 
 Conductor::~Conductor() {
-    m_system.CoreTiming().UnscheduleEvent(m_event);
+    this->Stop();
+}
 
-    if (m_system.IsMulticore()) {
-        m_thread.request_stop();
-        m_signal.Set();
-    }
+void Conductor::Stop() {
+    m_stop_once.Run([this] {
+        // Waits for a composition event already running (single core: ProcessVsync on the core's timing thread).
+        m_system.CoreTiming().UnscheduleEvent(m_event);
+        // Stop before the wake, as Core::Timing::StopAndJoin: a wake that came first could be consumed by a loop that
+        // then parks again with nothing left to wake it. Not joinable in single core (no thread).
+        Core::Timing::StopAndJoin(m_thread, m_signal);
+    });
 }
 
 void Conductor::LinkVsyncEvent(u64 display_id, Event* event) {

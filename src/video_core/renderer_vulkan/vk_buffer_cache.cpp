@@ -8,12 +8,14 @@
 #include <chrono>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstring>
 #include <span>
 #include <vector>
 
 #include "common/log_budget.h"
+#include "common/thread.h"
 #include "core/policy_registry.h"
 #include "video_core/buffer_commands.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
@@ -22,9 +24,11 @@
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
+#include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/vulkan_common/oom_fallback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -64,8 +68,11 @@ size_t BytesPerIndex(VkIndexType index_type) {
     }
 }
 
-vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allocator, u64 size,
-                        VkDeviceSize sparse_alignment) {
+static_assert(OomFallback::ErrorOutOfHostMemory == VK_ERROR_OUT_OF_HOST_MEMORY &&
+              OomFallback::ErrorOutOfDeviceMemory == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+              OomFallback::ErrorTooManyObjects == VK_ERROR_TOO_MANY_OBJECTS);
+
+VkBufferCreateInfo GuestBufferCreateInfo(const Device& device, u64 size) {
     VkBufferUsageFlags flags =
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
         VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
@@ -81,7 +88,7 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
     if (device.IsBufferDeviceAddressSupported()) {
         flags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     }
-    const VkBufferCreateInfo buffer_ci = {
+    return VkBufferCreateInfo{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .pNext = nullptr,
         .flags = 0,
@@ -91,10 +98,49 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
         .queueFamilyIndexCount = 0,
         .pQueueFamilyIndices = nullptr,
     };
-    if (sparse_alignment > 1) {
-        return memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal, sparse_alignment);
+}
+
+/// Lote A (docs/architecture-plan.md 14, A3; Fritchii cfd69216 / 05a9b32c, Lichii #1931/#1963): a guest buffer that runs
+/// out of memory (a) is retried once after the staging pool freed its idle buffers (at most once a second, no wait for
+/// the GPU), and (b) then created over the budget; only when that fails too it is an error.
+vk::Buffer CreateGuestBuffer(const Device& device, const MemoryAllocator& memory_allocator,
+                             StagingBufferPool& staging_pool, u64 size, VkDeviceSize sparse_alignment) {
+    static OomFallback::ReleaseCooldown release_cooldown;
+    const VkBufferCreateInfo buffer_ci = GuestBufferCreateInfo(device, size);
+    const VkDeviceSize alignment = sparse_alignment > 1 ? sparse_alignment : 1;
+    const auto create = [&] { return memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal, alignment); };
+    try {
+        return create();
+    } catch (const vk::Exception& first) {
+        if (!OomFallback::IsMemoryPressure(static_cast<OomFallback::Result>(first.GetResult()))) {
+            throw;
+        }
+        const auto now_ms = static_cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                 std::chrono::steady_clock::now().time_since_epoch())
+                                                 .count());
+        if (release_cooldown.TryFire(now_ms)) {
+            const size_t released = staging_pool.ReleaseIdleBuffers();
+            static std::atomic<u64> releases{};
+            if (const u64 count = ++releases; count <= 8 || std::has_single_bit(count)) {
+                LOG_WARNING(Render_Vulkan,
+                            "Guest buffer of {} bytes ran out of memory ({}): released {} idle staging buffers ({} so far)",
+                            size, first.what(), released, count);
+            }
+            try {
+                return create();
+            } catch (const vk::Exception& second) {
+                if (!OomFallback::IsMemoryPressure(static_cast<OomFallback::Result>(second.GetResult()))) {
+                    throw;
+                }
+            }
+        }
+        try {
+            return memory_allocator.CreateBufferOverBudget(buffer_ci, MemoryUsage::DeviceLocal, alignment);
+        } catch (const vk::Exception& last) {
+            LOG_CRITICAL(Render_Vulkan, "Guest buffer of {} bytes failed over the budget too: {}", size, last.what());
+            throw;
+        }
     }
-    return memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal);
 }
 
 namespace BC = VideoCommon::BufferCommands;
@@ -155,7 +201,7 @@ struct CopyRecorder {
                     return scheduler.ClaimUploadBegin();
                 }
                 void UploadBeginBarrier() {
-                    if (VideoCommon::BackStats::Enabled()) {
+                    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) { // the full upload reordering line (3.38)
                         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.upload_begin_barriers, 1);
                     }
                     upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
@@ -317,7 +363,7 @@ struct BufferCacheRuntime::CommandExecutor {
             if (const auto note = budget.Next(); note.log) {
                 LOG_ERROR(Render_Vulkan,
                           "[DrawShortcuts] index bind: skipped, but the command buffer does not hold buffer {:#x} offset {} "
-                          "type {}; bound anyway; {} so far; back with EDEN_POLICY=draw_shortcuts=off",
+                          "type {}; bound anyway; {} so far",
                           wanted.buffer, wanted.offset, wanted.type, note.total);
             }
             cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
@@ -428,12 +474,32 @@ bool BufferCacheRuntime::DetachDrawCommands(BC::Packet& out) {
     return command_stager.Detach(out, executor);
 }
 
-void BufferCacheRuntime::ReplayDetached(const BC::Packet& packet) {
-    if (packet.Empty()) {
-        return;
+bool BufferCacheRuntime::RetainCommandBuffer(Buffer& buffer) {
+    if (posting) {
+        auto* const cont = RenderHalves::phase == RenderHalves::Phase::EHalf ? RenderHalves::continuation : nullptr;
+        if (wfi_retention.Retain(buffer.Handle(), buffer, scheduler.CurrentTick(), cont ? cont->number : 0,
+                                 cont ? &cont->retained_wfi_joins : nullptr,
+                                 [this](u64 tick) { return scheduler.IsFree(tick); })) {
+            return true;
+        }
     }
-    CommandExecutor executor{*this, scheduler};
-    BC::Replay(packet, executor);
+    return command_pin.Retain(buffer);
+}
+
+void BufferCacheRuntime::RecordWfiTargets(std::span<const WfiSyncTarget> targets) {
+    if (!targets.empty()) {
+        wfi_retention.RecordedTargets(targets, scheduler.CurrentTick());
+    }
+}
+
+void BufferCacheRuntime::ReplayDetached(const BC::Packet& packet, std::span<const VkBuffer> joins, u64 number) {
+    if (!packet.Empty()) {
+        CommandExecutor executor{*this, scheduler};
+        BC::Replay(packet, executor);
+    }
+    if (!joins.empty()) {
+        wfi_retention.RecordedJoins(joins, number, scheduler.CurrentTick());
+    }
 }
 
 BufferCacheRuntime::DrawCommandsScope::~DrawCommandsScope() {
@@ -462,7 +528,7 @@ void BufferCacheRuntime::NoteReplay(const BC::ReplayResult& result) {
         }
         LOG_ERROR(Render_Vulkan,
                   "[BufferCommands] verify: {} of {} commands of a packet differ from the direct calls ({}); the direct "
-                  "result was recorded; {} packets so far; back with EDEN_POLICY=buffer_commands=direct",
+                  "result was recorded; {} packets so far",
                   result.comparison.differences, result.comparison.commands, first, note.total);
     }
 }
@@ -484,8 +550,8 @@ Buffer::Buffer(BufferCacheRuntime& runtime, DAddr cpu_addr_, u64 size_bytes_,
                bool sparse_compatible_)
     : VideoCommon::BufferBase(cpu_addr_, size_bytes_), device{&runtime.device},
       scheduler{&runtime.scheduler},
-      buffer{CreateBuffer(*device, runtime.memory_allocator, SizeBytes(),
-                          runtime.SparseAlignmentFor(sparse_compatible_))},
+      buffer{CreateGuestBuffer(*device, runtime.memory_allocator, runtime.staging_pool, SizeBytes(),
+                               runtime.SparseAlignmentFor(sparse_compatible_))},
       tracker{SizeBytes()} {
     sparse_compatible = sparse_compatible_;
     if (runtime.device.HasDebuggingToolAttached()) {
@@ -746,7 +812,8 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
                                        ComputePassDescriptorQueue& compute_pass_descriptor_queue,
                                        DescriptorPool& descriptor_pool)
     : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
-      staging_pool{staging_pool_}, guest_descriptor_queue{guest_descriptor_queue_},
+      master_semaphore{scheduler_.GetMasterSemaphore()}, staging_pool{staging_pool_},
+      guest_descriptor_queue{guest_descriptor_queue_},
       quad_index_pass(device, scheduler, descriptor_pool, staging_pool,
                       compute_pass_descriptor_queue),
       multi_range_buffers(device_) {
@@ -764,25 +831,16 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
                                                                      scheduler_, staging_pool_);
     quad_strip_index_buffer = std::make_shared<QuadStripIndexBuffer>(device_, memory_allocator_,
                                                                      scheduler_, staging_pool_);
-    // docs/draw-path-plan.md 29 (PD-2 E1): policy buffer_commands, read once.
-    static_assert(static_cast<u8>(Core::Policy::BufferCommands::Direct) == static_cast<u8>(BC::Mode::Direct) &&
-                  static_cast<u8>(Core::Policy::BufferCommands::Staged) == static_cast<u8>(BC::Mode::Staged) &&
-                  static_cast<u8>(Core::Policy::BufferCommands::Verify) == static_cast<u8>(BC::Mode::Verify));
-    const auto& policy = Core::Policy::Session();
-    const auto requested = static_cast<BC::Mode>(policy.buffer_commands);
-    const BC::Mode mode = BC::EffectiveMode(requested, policy.draw_sides_parallel);
+    // docs/draw-path-plan.md 29 (PD-2 E1): the buffer side of graphics draws is staged (recorded into a packet replayed in
+    // order) exactly where render_thread=on needs it, and direct elsewhere (capture_compat, which turns the render thread
+    // off, included). The policy buffer_commands that chose it is retired (docs/critical-path-study.md 10.7.3).
+    const BC::Mode mode = Core::Policy::Session().render_thread == Core::Policy::RenderThread::On ? BC::Mode::Staged
+                                                                                                 : BC::Mode::Direct;
     command_stager = BC::Stager{mode};
     BC::stats.mode = mode;
-    BC::stats.refused_parallel = mode != requested;
-    if (mode != requested) {
-        LOG_ERROR(Render_Vulkan,
-                  "[BufferCommands] buffer_commands={} with draw_sides=parallel: the texture side's helper reaches the "
-                  "scheduler while the back would hold a packet; the buffer side records direct",
-                  BC::ModeName(requested));
-    } else if (mode != BC::Mode::Direct) {
-        LOG_INFO(Render_Vulkan, "[BufferCommands] buffer_commands={}: the buffer side of graphics draws is recorded from a "
-                                "packet replayed in order (draw-path-plan 29, E1)",
-                 BC::ModeName(mode));
+    if (mode != BC::Mode::Direct) {
+        LOG_INFO(Render_Vulkan, "[BufferCommands] the buffer side of graphics draws is recorded from a packet replayed in "
+                                "order (draw-path-plan 29, E1; render_thread=on)");
     }
 }
 
@@ -835,12 +893,12 @@ u64 BufferCacheRuntime::GetMaxStorageBufferRange() const {
 }
 
 void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept {
+    InvalidateKeptUniforms();
+    if (posting) {
+        wfi_retention.Collect([this](u64 tick) { return scheduler.IsFree(tick); });
+    }
     VideoCommon::UploadFlow::ResetFreeBuffers(slot_buffers.begin(), slot_buffers.end(),
                                               [this](u64 tick) { return scheduler.IsFree(tick); });
-}
-
-u64 BufferCacheRuntime::CurrentTick() {
-    return scheduler.CurrentTick();
 }
 
 bool BufferCacheRuntime::IsFree(u64 tick) {
@@ -852,8 +910,57 @@ void BufferCacheRuntime::Wait(u64 tick) {
     scheduler.Wait(tick);
 }
 
+bool BufferCacheRuntime::WaitSubmittedListCopyTick(u64 tick) {
+    MasterSemaphore& semaphore = scheduler.GetMasterSemaphore();
+    if (!VideoCommon::ListPageCopies::TickSubmitted(tick, semaphore.CurrentTick())) [[unlikely]] {
+        // The producer flushes before E finishes the method and the front drains E first: never expected.
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan,
+                      "[GpuListCopies] the copy tick {} is not submitted (current {}): the page is downloaded; {} in "
+                      "this session",
+                      tick, semaphore.CurrentTick(), note.total);
+        }
+        return false;
+    }
+    const VideoCommon::BackStats::WaitOriginScope origin{VideoCommon::GpuWaitOrigins::Origin::BufferCache}; // GW
+    semaphore.Wait(tick);
+    return true;
+}
+
 void BufferCacheRuntime::Finish() {
     scheduler.Finish();
+}
+
+u64 BufferCacheRuntime::SubmitForHostRead() {
+    // As Finish: the tick recorded into is the one the submission signals.
+    const u64 tick = scheduler.CurrentTick();
+    scheduler.Flush();
+    return tick;
+}
+
+void BufferCacheRuntime::WaitForHostRead(u64 tick) {
+    // Not Scheduler::Wait: that may Flush the open tick and move the render thread's cap, both the recording thread's.
+    // The tick went to the scheduler's worker (SubmitForHostRead) before the reader got it, ordered by the sync
+    // operation's fence; the worker's queue submission may come later, which a host wait on the timeline allows.
+    const VideoCommon::BackStats::WaitOriginScope origin{VideoCommon::GpuWaitOrigins::Origin::BufferCache}; // GW
+    MasterSemaphore& semaphore = scheduler.GetMasterSemaphore();
+    // docs/draw-path-plan.md 32.210: a read-back wait that passes 2 s says who waits on which tick, once per wait (the
+    // diagnostic of a hang on close the dropped sync operations do not cover). Not on the fence path (no timed wait).
+    constexpr u64 SlowWaitNs = 2'000'000'000;
+    if (!semaphore.WaitFor(tick, SlowWaitNs)) [[unlikely]] {
+        LOG_WARNING(Render_Vulkan,
+                    "[ReadBack] thread '{}' has waited 2 s for the host GPU to reach read-back tick {} (logical tick {}, "
+                    "known done {}); it waits on",
+                    Common::GetCurrentThreadName(), tick, semaphore.CurrentTick(), semaphore.KnownGpuTick());
+        semaphore.Wait(tick);
+    }
+}
+
+u64 BufferCacheRuntime::HostReadDoneTick() {
+    MasterSemaphore& semaphore = scheduler.GetMasterSemaphore();
+    semaphore.Refresh();
+    return semaphore.KnownGpuTick();
 }
 
 bool BufferCacheRuntime::CanReorderUpload(const Buffer& buffer,
@@ -872,7 +979,7 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
     std::ranges::transform(copies, vk_copies.begin(), MakeBufferCopy);
     const bool stream = src_buffer == staging_pool.StreamBuf();
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) { // the full upload reordering line (3.38)
         // EFFECT (not permission): which path this copy takes. The permission, CanReorderUpload, is counted at
         // its callers (buffer_cache.h).
         u64 bytes = 0;

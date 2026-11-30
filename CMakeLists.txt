@@ -251,6 +251,12 @@ cmake_dependent_option(USE_DISCORD_PRESENCE "Enables Discord Rich Presence" OFF 
 
 option(YUZU_TESTS "Compile tests" "${BUILD_TESTING}")
 
+# Profile-guided optimization of the emulator's own targets with MSVC (CMakeModules/VibedenPgo.cmake, used from
+# src/CMakeLists.txt). OFF adds no flag at all.
+set(VIBEDEN_PGO "OFF" CACHE STRING "MSVC profile-guided optimization: OFF, GENERATE (instrumented build) or USE (optimized build)")
+set_property(CACHE VIBEDEN_PGO PROPERTY STRINGS OFF GENERATE USE)
+set(VIBEDEN_PGO_PGD "" CACHE FILEPATH "Absolute path of the .pgd profile database (written by GENERATE, read by USE)")
+
 # Install udev rules on Linux (mainly for gyros)
 # Only acts on joysticks and nothing else.
 cmake_dependent_option(YUZU_INSTALL_UDEV_RULES "Install udev rules for gyro access" OFF "LINUX" OFF)

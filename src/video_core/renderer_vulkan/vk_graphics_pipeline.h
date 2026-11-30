@@ -20,7 +20,6 @@
 #include "common/thread_worker.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/draw_path_stats.h"
-#include "video_core/draw_side_worker.h"
 #include "video_core/draw_split.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
@@ -33,6 +32,7 @@
 #include "video_core/render_view.h"
 #include "video_core/texture_cache/buffer_texture_record.h"
 #include "video_core/texture_cache/compact_texture_table.h"
+#include "video_core/texture_cache/handle_table_cache.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace VideoCore {
@@ -53,6 +53,7 @@ struct Continuation {
     DescriptorUpdateEntry* draw_start{};      ///< the first entry of the draw's ranges
     /// The buffer side's commands, replayed by R before its descriptors; only those of packet `number` (PD2-E4-B4).
     VideoCommon::BufferCommands::SlotCommands commands;
+    std::vector<VkBuffer> retained_wfi_joins;
     std::uint64_t number{};
     bool replayed{}; ///< R's half replayed them (an exception after the join must not replay them again)
 };
@@ -118,7 +119,6 @@ public:
         GuestDescriptorQueue& guest_descriptor_queue,
         DescriptorBufferRing& descriptor_buffer_ring, Common::ThreadWorker* worker_thread,
         PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
-        VideoCommon::DrawSideWorker::Worker& draw_side_worker,
         const GraphicsPipelineCacheKey& key,
         std::shared_ptr<const GraphicsShaderModules> modules,
         const std::array<const Shader::Info*, NUM_STAGES>& infos);
@@ -126,6 +126,9 @@ public:
     bool HasDynamicVertexInput() const noexcept { return key.state.dynamic_vertex_input; }
     /// A task/mesh pipeline (B4, docs/native-shader-gaps.md S15.44 step 7): no vertex input, no index buffer.
     bool IsMeshPipeline() const noexcept { return is_mesh_pipeline; }
+    /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: the fragment shader writes no depth, sample mask or
+    /// memory and binds no image or storage buffer, so a draw with no color write could skip its fragment stage (OCCL_LEAN).
+    bool IsFragmentOcclLeanEligible() const noexcept { return fragment_occl_lean_eligible; }
     /// With a task program the draw launches task workgroups, else mesh workgroups.
     bool HasTaskProgram() const noexcept { return has_task_program; }
     /// docs/draw-path-plan.md 29 (PD-2 E3 forecast): texture or image buffer descriptors in any stage (the buffer cache
@@ -138,13 +141,18 @@ public:
         }
         return false;
     }
-    /// docs/draw-path-plan.md 29 (PD-2 E4a): reads, on E at the draw's place, the handle words this pipeline's texture side
-    /// will read through its handle word reader: every element of its plain texture and image descriptors (no buffer
-    /// source, no index program, fewer than 16 elements), the secondary bank included, from `engine`'s constant buffer
-    /// bindings, into `capture` (sealed). False when a descriptor takes a path the capture does not cover (a constant
-    /// buffer array read as a block, a buffer-backed table or record): such a draw is not posted.
-    bool CaptureHandles(const Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory,
-                        VideoCommon::RenderView::HandleCapture& capture) const;
+    /// docs/draw-path-plan.md 29 (PD-2 E4a) and 31 (E4e): reads, on E at the draw's place, what this pipeline's texture side
+    /// will read of the game's memory for its handles, from `engine`'s constant buffer bindings, into `capture` (sealed):
+    /// the words of plain texture and image descriptors (the secondary bank included) and of index programs, the block of
+    /// a constant buffer array, the records' span of a buffer-backed table and the resolved record of a one-element
+    /// descriptor. Takes the buffer cache's mutex (E only) to ask whether a table's or record's bytes are GPU-modified.
+    /// Posted when everything was captured; HandleTableGpuModified when a table or record reads bytes the GPU wrote (R
+    /// must not download them: the draw is lent); HandleTables when a path cannot be captured (an array past 32-bit
+    /// offsets or over the syncpoint shim, a root or mapping the legacy path throws for, an invalid exclusion field).
+    [[nodiscard]] VideoCommon::RenderView::LendReason CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
+                                                                     Tegra::MemoryManager& memory,
+                                                                     VideoCommon::RenderView::HandleCapture& capture,
+                                                                     bool record_index_words = true) const;
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }
@@ -217,7 +225,7 @@ public:
     }
     /// PD-2 E4d: whether ConfigureSplitImpl takes this pipeline (no texture or image buffer descriptors).
     [[nodiscard]] bool UsesSplitBody() const noexcept {
-        return draw_sides_split && split_body;
+        return split_body;
     }
 
 private:
@@ -255,24 +263,10 @@ private:
 
     std::array<Shader::Info, NUM_STAGES> stage_infos;
 
-    /// Handles of a buffer-backed texture array as read at its last draw (see ConfigureImpl).
-    /// Pure function of the inputs kept here, so a draw whose handle records are byte-identical
-    /// reuses them; the texture and sampler lookups still run on every draw.
-    struct BufferTextureHandles {
-        const Shader::TextureDescriptor* desc{};
-        Shader::BufferTextureSource source{};
-        u32 count{};
-        bool via_header_index{};
-        u32 tic_limit{};
-        u32 tsc_limit{};
-        bool cacheable{};
-        std::vector<u8> bytes;
-        std::vector<std::pair<u32, u32>> handles;
-        std::vector<u8> excluded;
-        VideoCommon::CompactTextureTable compact; ///< handles/excluded as distinct pairs
-    };
-    /// A deque: draws keep pointers to these (compact blocks) while other arrays are added.
-    std::deque<BufferTextureHandles> buffer_texture_handles;
+    /// Handles of the buffer-backed (and constant buffer array) texture arrays as read at their last draws (see ConfigureImpl),
+    /// four tables per descriptor (TC-M1, docs/draw-path-plan.md 32.96). Pure function of the inputs kept with each, so a draw
+    /// whose handle records are byte-identical reuses them; the texture and sampler lookups still run on every draw.
+    VideoCommon::HandleTableCache<4> buffer_texture_handles;
     /// The one record a one-element buffer-backed descriptor read at its last draw (S13c): its pair, and the table of
     /// one element built from it, kept while the pair is the same. Same lifetime rules as above.
     struct SingleRecordHandle {
@@ -293,6 +287,7 @@ private:
     size_t num_image_elements{};
     u32 num_textures{};
     bool fragment_has_color0_output{};
+    bool fragment_occl_lean_eligible{}; ///< computed once in the constructor, see IsFragmentOcclLeanEligible
     bool is_mesh_pipeline{};
     bool has_task_program{};
     /// Stages of the push constant range: every graphics stage, plus task and mesh in a mesh pipeline.
@@ -316,21 +311,10 @@ private:
     std::atomic_bool is_built{false};
     bool uses_push_descriptor{false};
     bool uses_descriptor_buffer{false};
-    /// Policy buffer_table_depth_compare=null (docs/native-shader-gaps.md S16.37), read once when the pipeline is
-    /// created: depth-compare descriptors of buffer-backed texture tables bind the null view.
-    const bool null_depth_compare_tables{Core::Policy::Session().buffer_table_depth_compare_null};
-    /// Policy draw_sides=split (docs/draw-path-plan.md 24.3), read once when the pipeline is created; true for parallel too.
-    const bool draw_sides_split{Core::Policy::Session().draw_sides_split};
-    /// Policy draw_sides=parallel (docs/draw-path-plan.md 26, PD-1b), read once when the pipeline is created: the split body
-    /// runs its texture side on the helper thread of the back (the pipeline cache's worker) while the back runs the buffer
-    /// side.
-    const bool draw_sides_parallel{Core::Policy::Session().draw_sides_parallel};
-    /// The helper thread of the back thread (one per pipeline cache, so per rasterizer; stopped with it).
-    VideoCommon::DrawSideWorker::Worker& side_worker;
-    /// The pipeline takes the split body: the policy says split, the entry ranges tile the layout and no stage has texture or
-    /// image buffer descriptors (their view and their binding need both caches). Set by the constructor.
+    /// The pipeline takes the split body (docs/draw-path-plan.md 24.3): the entry ranges tile the layout and no stage has
+    /// texture or image buffer descriptors (their view and their binding need both caches). Set by the constructor.
     bool split_body{false};
-    /// Why the pipeline takes the legacy body under draw_sides=split (valid when draw_sides_split and not split_body).
+    /// Why the pipeline takes the legacy body (valid when not split_body).
     VideoCommon::DrawSides::LegacyReason legacy_under_split_reason{VideoCommon::DrawSides::LegacyReason::TextureBuffers};
     /// Where each (stage, side) writes its entries in the range a draw acquires (video_core/draw_split.h).
     VideoCommon::DrawSplit::DrawRanges descriptor_ranges{};

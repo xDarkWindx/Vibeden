@@ -14,6 +14,9 @@ The pure headers of `docs/gpu-contract-inventory.md` 7.10, each against its real
 - `src/video_core/texture_cache/collector_budget.h` (7.10.37): the budget of a collector pass (deletions spent only by
   a deletion, a cap on the images looked at) and the bytes of the sentenced images it keeps out of the driver usage
   (`SentencedBytes`). Cases: `src/tests/video_core/collector_budget.cpp`.
+- `src/video_core/texture_cache/video_memory_census.h` (7.10.38, VM-0): the class (costly load, needs download, bad
+  overlap, other) and the age bucket of a live image, and the census sums. Cases: `src/tests/video_core/video_memory_census.cpp`;
+  it does not cover the walk over the slots (`TextureCache::MaybeRunVideoMemoryCensus`) nor the report line.
 
 The case files are the ones the emulator's test target builds.
 

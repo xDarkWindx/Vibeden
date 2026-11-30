@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <memory>
 
 #include "common/common_types.h"
@@ -29,6 +30,11 @@ public:
 
     void Unmap(VAddr start, size_t size);
 
+    /// docs/critical-path-study.md 10.23 (E1-A-B2): runs, in order and once, the Unmap requests every live mapper held
+    /// since phase 1. Called after phase 4, after the GMMU and VA allocator drains and before the SMMU's (its bodies'
+    /// SMMU unmaps run at once then); returns how many ran.
+    static std::size_t DrainDeferredUnmaps();
+
     DAddr GetRegionStart() const {
         return m_daddress;
     }
@@ -38,6 +44,9 @@ public:
     }
 
 private:
+    /// Unmap's body, with m_guard held: run at once or by DrainDeferredUnmaps.
+    void UnmapLocked(VAddr start, size_t size);
+
     struct HeapMapperInternal;
     VAddr m_vaddress;
     DAddr m_daddress;

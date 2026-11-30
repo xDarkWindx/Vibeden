@@ -2,6 +2,8 @@
 
 `perf_report.py` reads a log of `EDEN_BACK_THREAD_STATS=1` (plain or `.gz`) and the frame CSV next to it and prints, for
 the window of `AGENTS.md` 7, the figures `docs/perf-ledger.md` uses: FPS and frame time from the CSV, draws per frame,
+(lent on E plus posted to the render thread, both from the log, so scenes compare with `render_thread=on`; a log without
+the `Render thread` posting part says `posted: not in this log` and keeps the lent count),
 the back thread's time per frame and per draw, and what the other threads were waiting for, per frame.
 
 **Levels of the report** (`docs/back-thread-split-plan.md` 3.29). Since the levels, every report opens with
@@ -9,7 +11,12 @@ the back thread's time per frame and per draw, and what the other threads were w
 A log without that header (every build before the levels, all of `docs/logs` today) is read as before: 32 lines from the
 `Back thread:` line, with the same numbers. A figure that is absent below the level full prints `not in this log (level L, groups G)` instead
 of being dropped; at level `basic` that is `PrepareCounter`, whose line (`Sample segments`) is in `medium`. The script
-reads the level from the log and keeps no table of which line belongs to which level.
+reads the level from the log; since 3.38 (the level decides what is measured) the few figures of the run table carry the
+level of the line that prints them, and an absent one below it adds `; ask for level medium` (the draw spans, the cache
+locks and `PrepareCounter`). The split front's drain waits ("front waiting on the back") are on the basic `Split
+handoffs:` line since 3.39 (on `Cache locks:` before; the same pattern reads both). The basic `Threads:` line (the thread
+budget of `docs/measurement.md` 2.1) gives, over the window, each group's busiest thread: work and spin in % of a
+second, and ms of work per frame with the CSV.
 
 ```sh
 python3 -I tools/perf-report/perf_report.py docs/logs/<round>/<run>.txt.gz [more runs]
@@ -21,6 +28,16 @@ draws/s, without the very last one (it can hold the menu or the close). The star
 after the save loads (shaders, caches), not the scene. A window whose first and last report differ by more than 5% in
 back time per draw prints `WARNING: the window is still settling`. `--early` is the rule of before (the five reports
 right after the scene start), kept to reproduce figures already written in the docs.
+With `--from/--to` the frame figures (mean, median, p95) and the tail use that same interval, and the `window` line says so
+(the time per draw still comes from the reports whose end falls inside it).
+Since 2026-11-29 the draws/s of the threshold and the back time per draw count every draw the back prepares: the lent ones
+(`Back thread:`) plus the ones posted to the render thread (`Render thread:` ... `draws posted`). With `render_thread=on`
+the lent ones alone are a few hundred a second: the scene was never found without `--from`/`--to`, and the time per
+draw read ~100 times too high.
+The figure is printed as `back busy per draw` (it was `us per draw`): it is the back's busy time over those draws, so it
+includes compute, clears, macros, uploads and the waits inside the batch; it is not the cost of a draw alone. `other busy`
+is what is left of the busy time after the parts the log line names; with `render_thread=on` it can include preparing
+posted draws.
 
 After the window it prints the options of the run, read from the configuration the emulator logs when a game starts: a
 fixed list that decides which path is measured (`WATCHED` in the script: video memory mode, ASTC recompression and
@@ -45,11 +62,13 @@ per-second value over the reports; `range` is over the reports where it is not z
 (captures, with the values when there are 8 or fewer).
 
 Absent is not zero: a sign that lives in a per-second report (`stats`) says `not in this log: ...` when the log has
-reports but this build never printed that field (the 7.9.50 fields, `depth compare off by policy (S16.37)` and the
+reports but this build never printed that field (the 7.9.50 fields and the
 `slot unmapped` reason of `null so far`, inventory 7.9.59, in older logs), or `not in this log (level L, groups G): ...` when the report headers say a level below `full` (it names the level and the groups, not the cause), and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
 (untracked global accesses, `Software HMMA requires`, `Lane operation in a ... program`, `Storage buffer limit`, the
 form-bit warnings, `... is past the pool`, `Buffer-backed texture entry`) are counted with or without the statistics.
-Policies: the last `[Policy] effective` line, every entry whose origin is not `default`.
+Policies: the last `[Policy] effective` line, every entry whose origin is not `default`, and then the effective value of
+every entry (`health policies effective values:`), so two builds that changed a default (`macro_query_reads=stale` against
+`=exact`) differ in the summary even when every origin is `default`.
 
 ## Shaders (`--summary`, docs/speed-round.md V4.3)
 
@@ -79,6 +98,8 @@ parentheses; strictly above, per minute of the stretch's own frame time) and the
 warning under 1,000. With `--from S --to S` the stretch is that interval of the log. Without them it is found from the
 `Back thread:` reports, and **what was taken is printed with the figures**:
 
+- The draws/s of a report are the lent ones plus the posted ones, as in the window; with no report above `--threshold`
+  there is no scene and the tail (and the shader summary) say `no scene found` instead of taking a stretch of a menu.
 - A report is a *scene report* when its draws/s reach 25% of the run's 75th percentile. Loading and menus draw 10 to 700
   draws/s where the scene draws tens of thousands.
 - The stretch is the longest run of consecutive scene reports, from 4 s before its first report (a report covers the 4 s
@@ -99,7 +120,7 @@ It is an analysis tool, not a harness. The CSV's `t_ms = 0` is the session's fir
 line (a menu or loading screens sit between them). The tool replays the windows from the CSV by the recorder's own rule
 (`frame_stats.h`, `WindowAccumulator`) and requires each closed `[FrameStats] #N` line to match its replayed window:
 interval count, duration (to the 1 ms it is printed with) and longest interval. A mismatch is `SELF-CHECK FAILED` and exit
-1, and no per-frame figure is printed. The first present's log time is each line's time minus its replayed close time
+1 (with `--summary` too), and no per-frame figure is printed. The first present's log time is each line's time minus its replayed close time
 (median). A line more than 0.25 s from that is also a failure: that is a consistency check between the log clock and the
 presents, not a proof of the anchor. It also flags a window whose time per draw drifts one way by more than 5%. It only
 reads lines the emulator already logs: a counter the report does not print is not there.

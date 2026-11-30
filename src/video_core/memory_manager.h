@@ -21,6 +21,7 @@
 #include "common/range_map.h"
 #include "common/scratch_buffer.h"
 #include "common/sparse_large_vector.h"
+#include "core/deferred_unmaps.h"
 #include "video_core/contiguous_run_cache.h"
 #include "video_core/invalidation_accumulator.h"
 #include "video_core/map_generation.h"
@@ -80,6 +81,11 @@ public:
 
     template <typename T>
     void Write(GPUVAddr addr, T data);
+
+    /// docs/draw-path-plan.md 32.20 item 2 (C3-E2): adds `delta` to the u32 at the device address and returns the new value
+    /// (a QMD reduction the split's front bound to the device word it noted, so no second GPU translation can name
+    /// another page). Back thread, where the GPU's writes happen. The caller's render-thread guard note is its own.
+    u32 AddU32AtDevice(DAddr device_addr, u32 delta);
 
     [[nodiscard]] u8* GetPointer(GPUVAddr addr);
 
@@ -162,10 +168,28 @@ public:
     boost::container::small_vector<std::pair<GPUVAddr, std::size_t>, 32> GetSubmappedRange(
         GPUVAddr gpu_addr, std::size_t size) const;
 
+    /// Returns gpu_addr, or 0 when refused (RefusesRemap: only in the shutdown's unmap window).
     GPUVAddr Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size,
                  PTEKind kind = PTEKind::INVALID, bool is_big_pages = true);
+    /// docs/critical-path-study.md 10.32 (closes 10.26): true, counted and warned, when the unmap window is open and
+    /// [gpu_addr, +size) overlaps one of this manager's held Unmap/MapSparse requests (the drain would erase a Map
+    /// there). Map refuses through it; nvhost_as_gpu asks first, so that its ioctl fails before it changes any state.
+    /// Outside the window: one acquire load. 10.35: with `released`, also when the range overlaps one an earlier entry of
+    /// the same request releases (a batch's pre-pass, before it applies any entry).
+    [[nodiscard]] bool RefusesRemap(GPUVAddr gpu_addr, std::size_t size,
+                                    const Core::RequestReleases* released = nullptr);
+    /// 10.35: whether the unmap window is open (one acquire load), for a batch that checks every entry before it applies
+    /// one.
+    [[nodiscard]] bool DefersUnmaps() const noexcept {
+        return deferred_unmaps.Deferring();
+    }
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages = true);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
+
+    /// docs/critical-path-study.md 10.19 and 10.23 (E1-A-B2): runs, in arrival order and once, the Unmap and MapSparse
+    /// requests every live manager (each address space and Host1x's) held since phase 1. Called after phase 4, with
+    /// every GPU thread gone, after the lifecycle's window closed and before the other drains; returns how many ran.
+    static std::size_t DrainDeferredUnmaps();
 
     void FlushRegion(GPUVAddr gpu_addr, size_t size,
                      VideoCommon::CacheType which = VideoCommon::CacheType::All) const;
@@ -200,6 +224,7 @@ public:
     std::shared_mutex* CommandMapMutex() const { return command_map_mutex.get(); }
     /// Inventory 7.9.37 (P1): see the reader protocol in video_core/map_generation.h.
     u64 CommandMapGeneration() const { return mapping_generation.Read(); }
+    [[nodiscard]] u64 PageBits() const noexcept { return page_bits; }
 private:
     std::unique_ptr<std::shared_mutex> command_map_mutex;
     template <typename FuncMapped, typename FuncReserved, typename FuncUnmapped>
@@ -265,6 +290,23 @@ private:
 
     std::vector<u64> entries;
     std::vector<u64> big_entries;
+
+    /// Unmap's and MapSparse's bodies, run at once or by DrainDeferredUnmaps.
+    void UnmapNow(GPUVAddr gpu_addr, std::size_t size);
+    GPUVAddr MapSparseNow(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages);
+
+    struct DeferredUnmap {
+        /// 10.23: MapSparse over a Mapped range is how a sparse mapping is released (nvhost_as_gpu), so it is held in the
+        /// same FIFO: the range keeps its Mapped entries until the drain.
+        enum class Kind : u8 { Unmap, MapSparse };
+        Kind kind;
+        GPUVAddr gpu_addr;
+        std::size_t size;
+        bool is_big_pages;
+    };
+    /// 10.19: this manager's held Unmap and MapSparse requests, under the queue's own leaf mutex (the page tables are
+    /// not touched until the drain). 10.32: a Map over a held request's range is refused (RefusesRemap).
+    Core::DeferredUnmapQueue<DeferredUnmap> deferred_unmaps;
 
     GPUVAddr PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);
     GPUVAddr BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);

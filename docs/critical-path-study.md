@@ -1,0 +1,3321 @@
+# Estudo do caminho crítico do Ocarina
+
+O que vale são as seções 9 (estudo 3: as capturas que faltam) e 10 (o programa estrutural, 2026-11-26), com o marco
+do Ocarina a ~60 FPS embaixo da sacada. Os estudos 1 (seções 1 a 7) e 2 (seção 8, passo travado e plano SL) e as
+hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `history/critical-path-study-record.md`.
+
+| Item | Estado | Onde |
+| --- | --- | --- |
+| CP-0 a CP-5 | estudo 1: `encerrado`; os Blocos Críticos 1 a 4 saíram dele e foram medidos (`draw-path-plan.md` 32.115) | registro, 1 a 7 |
+| CP-7 | estudo 2: passo travado entre Frente e Trás e o plano SL; resolvido em outra forma pela base nova (`draw-path-plan.md` 32.190 a 32.201) | registro, 8 |
+| CP-8 | estudo 3: capturas de E0 (Ocarina e FE em `a8e735fa`); `encerrado` para decisão de ordem | 9.4, 9.5 |
+| CP-9 | programa estrutural, fases E1 a E5; `aberto`; ordem revista (`E2` #1, `E5 enxuto` #2; `E3`/`E4` pausados por teto `0,0 ms`) em `plan.md` 1 | 10 |
+| Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
+| E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
+| E1 Parte A | `aprovado`; último bloqueio fechado no diff. Conferência nos logs das partidas normais segue no Windows | 10.36, 10.41, 10.43 |
+| E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
+| Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
+| D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
+| Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
+
+## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
+
+**Por quê.** De 32.204 a 32.212 os cortes de 0,5 a 1 ms escolhidos por perfil de uma thread empataram (`render_catch_ups`,
+`grouped_storage`, `uniform_page_memo`, `keep`); os que renderam (`nrte` −7,4 ms, `inline_upload_runs` −2,2) mudaram a
+forma do trabalho, não um ponto dele. Este estudo escolhe pela forma: como o quadro se reparte entre as threads, quem
+espera quem, e o que as referências fazem diferente na mesma cena. Desde 2026-11-26 ele não trava o programa (10): as
+capturas dão o peso de cada fase, a base de medida e a linha de corte de E2.
+
+### 9.1 O que medir (testador, uma sessão, Ocarina embaixo da sacada)
+1. **Nós, padrão do `dev`:** captura de CPU com pilhas **e trocas de contexto** (Concurrency Visualizer ou ETL do kernel com
+   `CSwitch` e `ReadyThread`), ~4 s na cena, convertida no PC com `tools/diagsession-json` e o PDB do build; o `.etl` do
+   kernel passa também por `tools/etl-ledger` (quem dorme, quanto e quem acorda).
+2. **Fritchii v6.2 e Lichii**, a mesma captura no mesmo ponto do mesmo save, se o save abrir neles embaixo da sacada
+   (o PDB do Fritchii v6.2 é público; o do Lichii, se não houver, a captura vale sem nomes para o ledger).
+3. Uma `medio` do padrão na mesma sessão, para as linhas de estatística do mesmo momento.
+
+### 9.2 O que sai dele (planejador)
+- O quadro de cada um como cadeia: por thread, trabalho, giro, sono e quem acordou; o caminho crítico de um quadro típico.
+- Por thread, o trabalho dividido em blocos funcionais (decodificar listas, macros, registradores, draw, compute, upload,
+  leitura de volta, entrega à render, gravação Vulkan, submit), lado a lado com as referências.
+- **A linha de corte de E2:** que blocos do draw a referência faz na thread de gravação e quais na de trás.
+- Quem espera em `buffer_cache.mutex` (trás, núcleo do jogo da cadeia, frente) e quanto: o peso de E5 e a base para medi-lo.
+
+### 9.3 Hipóteses (2026-11-26, com o grau)
+
+| # | Hipótese | Grau e o que sustenta | O que pesa contra ou falta |
+| --- | --- | --- | --- |
+| H1 | A trás é o muro do Ocarina e a render tem folga: equilibrar as duas tira ~5 a 7 ms do quadro | trás 91,5% ocupada, render 61% ociosa, anel com marca d'água 63 de 64 (medido, `171146`); `TryPostDraw` toma `buffer_cache.mutex` três vezes (verificado, `vk_rasterizer.cpp` 1966, 2020 e 2030); `TryPostDraw` 37,7% da trás (medido, captura `b926b3c`, leitura do Neon) | o tamanho é hipótese: somamos ~36 ms de trás mais render contra ~39 do Fritchii v6.0, mas em cenas diferentes (sacada contra embaixo dela); trabalho passado à render pode alongar os 3.448 catch-ups/s |
+| H2 | A trava do cache de buffers e as árvores de intervalos atrasam o quadro | 400 ms/s de espera no Ocarina, 854,6 ms/s só em `OnCPUWrite` no FE da praça (medido, `171146` e `133134`); o espelho sem trava cobre só escrita segurada (verificado, `vk_rasterizer.cpp` 4150, `held_write_answer=mirror`). As 1.537 armas/s derrubam áreas de leitura 1.242 vezes/s e mandam os núcleos a `GetFlushArea`, que toma as travas de texturas e de buffers e conta em `other` (medido, `171146`; verificado, `vk_rasterizer.cpp` 3735 a 3755) | não se sabe quem da cadeia espera: E0 mede |
+| H3 | Leitura de volta: as cópias adiantadas e os ~2.500 submits/s pesam na trás e no worker | Ocarina: 1.923 cópias/s, 123 MiB/s, 2.501 submits/s; FE: 1.601 cópias/s e 25 leituras/s contadas (medido). No Ocarina as cópias servem: `nrta` 37,9 contra `nrte` 35,0 ms (32.189) | **o contador `landed before` (1.746/s) é teto, não leituras servidas:** soma toda leitura cuja área guardada cruza bytes pousados, lidos ou não (verificado, `buffer_cache.h` 876 a 886); com `trap-async` o jogo lia 118/s páginas escritas pela GPU (32.189). O custo na trás não está separado |
+| H4 | O corte de lista põe frente e trás em fila: a frente espera a trás em toda entrada com bit de sync | Ocarina 1.257 esperas/s (149 ms/s) e 114 drenos de lista escrita pela GPU (145 ms/s); **FE 495 esperas/s (442 ms/s) com nenhuma página de lista escrita pela GPU** (medido, `133134`); a espera independe de haver escrita (verificado, `dma_pusher.cpp` 197 a 215) | no Ocarina a trás é o muro e a fila some em parte quando ela acelerar; no FE da praça ela é a cadeia hoje |
+| H5 | Ciclo de vida implícito: os três defeitos de 32.209 a 32.213 têm a mesma raiz (sem fases ordenadas de parada) | os três vistos em dump; quatro ganchos globais (`draw_thread_hook`, `stream_write_hook`, `front_drain_hook`, `flush_carried_hook`) (verificado) | as correções pontuais seguram hoje; o contrato em fases é desenho próprio |
+| H6 | O núcleo 0 do jogo (87%) vira o muro quando a trás cair | 87% no Ocarina; 1,39 milhão de leituras lentas/s em páginas em cache que a GPU não escreveu (15/s escritas), uma para cada leitura de relógio (1,35 milhão/s); nos núcleos 1 a 5, ~192 mil/s (medido, `171146`). No perfil, o relógio é 3,4% e a leitura lenta 8,3% do núcleo 0 (medido, captura `b926b3c`, leitura do revisor) | o par 1 para 1 sugere um laço de espera, que não encurta o quadro se ficar mais rápido (hipótese); a proteção seletiva de E5 tira as leituras lentas do caminho de callback de qualquer forma |
+
+### 9.4 Relato: a parte sem admin de E0 (testador, 2026-11-26; build `580cb899`, `Release`; logs `67ee718`, num zip: `2026-11-26/vibeden-logs-20261126-072717.zip`)
+
+Só o Vibeden (as capturas e as referências são da parte do usuário, 9.1). Uma `medio` de 60 s por braço, na mesma
+sessão, pela rota (`ocarina-under-balcony`, `fe-plaza`, com 65 s parado); janela de 60 s, do `quit` menos 61 ao `quit`
+menos 1; linhas, média das 15 da janela. Nenhum comando dentro da janela; todas fecharam sem travar.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | Imagem |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ocarina, padrão | `070648` | 30,5 ms (32,8 FPS) | 26,1 | 3 | 21 | certa |
+| Ocarina, `diag_skip=draws` | `071306` | 29,2 ms (34,3 FPS) | 29,4 | 1 | 1.986 | preta (de propósito) |
+| FE na praça, padrão | `071550` | 36,9 ms (27,1 FPS) | 22,8 | 379 | 9 | certa |
+| FE na praça, `gpu_written_lists=off` | `071748` | 36,9 ms (27,1 FPS) | 22,9 | 335 | 9 | certa, igual |
+
+**Linha `Threads:`** (a thread mais ocupada de cada grupo, % da janela; trabalho, e o giro entre parênteses):
+
+| Partida | front | back | render | worker | fence | game |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ocarina, padrão | 46,7 (+16,4) | 80,2 (+8,6) | 38,6 (+36,0) | 45,6 | 3,3 | 88,6 |
+| Ocarina, `diag_skip=draws` | 54,9 (+12,6) | 78,1 (+12,7) | 5,5 (+63,2) | 15,5 | 2,8 | 96,6 |
+| FE, padrão | 41,7 (+5,4) | 70,6 (+7,8) | 28,0 (+39,1) | 31,8 | 0,3 | 66,4 |
+| FE, `gpu_written_lists=off` | 41,6 (+6,7) | 69,0 (+8,6) | 28,5 (+37,6) | 31,6 | 0,3 | 65,2 |
+
+- **Linha `Back thread`:** Ocarina padrão 690 draws/s, ocupada 91,2%, `other busy` 75,9%, `inline upload` 3,5%; com
+  `diag_skip=draws`, ocupada 84,9%, `prepare draw` 0%, `other busy` 70,0%; FE 254 e 255 draws/s, ocupada 81,0% e 79,6%,
+  `prepare draw` 92 e 90 us/draw. `Finish` da trás: Ocarina 0,04/s, com `diag_skip` 0,95/s, FE 27,1/s nos dois (14,8 e
+  14,9 ms/s, todo dentro da trava do draw).
+- **Contador do D1 (`windows-pending.md`), `landings over held CPU writes` no fim da linha `Read back wait`: não deu 0.**
+  No Ocarina padrão, 0 nos 6 primeiros relatórios (antes da cena) e depois de 21 a 88 por relatório (7 a 67 KB); 45
+  (82.936 bytes) no último da janela. Com `diag_skip=draws`, 46 (676.508 bytes); no FE, 53 (13.592 bytes) e 50 (5.656
+  bytes) com `gpu_written_lists=off`.
+- **Ressalvas:** uma partida por braço. Duas tentativas do FE não chegaram à praça (logs `070901` e `071052`): neste
+  build o boot passa uma tela preta a ~30 FPS antes do título, o `wait_stable` da rota a tomou pelo título e os A se
+  perderam; as partidas valem as refeitas, que esperaram o título pelo print (tela deixa de ser preta) e seguiram a rota.
+  A rota do FE precisa desse passo (`debug-server.md`).
+
+### 9.5 Leitura das capturas com admin de E0 (planejador + Neon, 2026-11-26; `a8e735fa`, padrão, `play`; `docs/logs/2026-11-26-e0-a8e735f/`)
+
+Uma captura de cada (perfil de CPU de 10,67 s / 10,47 s e ETL de 2,32 s / 2,04 s), Ocarina embaixo da sacada e FE na
+praça, nosso build; Fritchii e Lichii não foram refeitos (o ETL do Fritchii v6.2 já dá a divisão dele, `findings.md`).
+**O que pesa nos dois jogos é o mesmo problema estrutural (medido, `ms/s` de 1 núcleo):**
+
+| Componente (`GPUBack` / `GPURender` / ETL, `ms/s`) | Ocarina | FE |
+| --- | --- | --- |
+| `GPUBack` na CPU / em espera (ETL) | `852` / `143` | `776` / `214` |
+| `GPU` (frente) esperando `GPUBack` (ETL) | `365` | `431` |
+| `GPURender` trabalho útil / ociosa (`Channel::Loop` + espera) | `305` / `~676` (~68%) | `260` / `~668` (~67%) |
+| `GPUBack` → `Draw` → `TryPostDraw` (total) | `369,6` (44%) | `307,0` (40%) |
+| ↳ `ConfigureSplitImpl` (`EHalf`, metade de buffers) | `204,5` (`BindHostStageBuffers` `60,7`, `BindHostGraphicsUniformBuffer` `43,0`) | `161,1` (`BindHostStageBuffers` `31,5`, `UpdateGraphicsBuffers` `26,5`) |
+| ↳ imposto puro da ponte `E → R` (`Fill` + `CaptureHandles` + `TryPostDraw` self) | `111,0` (`45,9` + `45,8` + `19,3`) | `83,1` (`44,8` + `20,5` + `17,8`) |
+| `GPUBack` parada por `GPURender` (`Channel<64>::Park` giro + sono ETL) | `82,6` (`62,2` + `20,4`; 73% `CatchUpRender`, 23% `LendDraw`) | `109,3` (`76,3` + `33,0`; 77% `CatchUpRender`, `40,2` só em `Draw → LendDraw`) |
+| `GPUBack` → `KeplerCompute::CallMethod` (`DispatchCompute`) | `105,9` (`61,5`) | `72,2` (`48,4`) |
+| `GPUBack` → `BackLoopImpl` self + `Execute` + `ProcessDirtyRegisters` (inclui ~80 ms/s de giro ocioso de `9.4`) | `154,1` | `185,5` |
+| **Teto limpo de E5 (ETL):** `GPUBack` acordada por `CPUCore_0..5` (contenção de trava) | `36,6` (`910/s`) | `44,2` (`1.470/s`) |
+| Contenção de processo (`RtlpAcquireSRWLockExclusiveContended`) / `OnCPUWrite` (núcleos CPU) | `62,2` / — | `88,2` / `205,0` (`GPU` espera `CPUCore_3`/`0` `120,4 ms/s`) |
+
+- **A trás (`GPUBack`) é o muro nos dois jogos, com `GPURender` ~67% ociosa** (medido, perfil + ETL): `TryPostDraw` +
+  paradas por `GPURender` consomem **`452 ms/s` no Ocarina e `416 ms/s` no FE** (>50% da thread gargalo). Isso casa
+  com o teto corrigido de E2 em `10.28` (`30,3 → 21,6 ms`, `−8,7 ms` só em draws; `18,6 ms` draws+dispatches): **E2 é
+  a maior alavanca comum aos dois jogos** (desenho em `10.29`).
+- **Teto limpo de E5 (travas CPU↔GPU):** no ETL, o tempo em que `GPUBack` fica bloqueada esperando núcleos da CPU é
+  `36,6 ms/s` no Ocarina e `44,2 ms/s` no FE (~1–1,5 ms/quadro direto na trás), mais `205 ms/s` de `OnCPUWrite` nos
+  núcleos do FE e `120,4 ms/s` da frente esperando `CPUCore_3`/`0` — justifica um **E5 enxuto** (focado em contenção
+  real de `buffer_cache.mutex` / `OnCPUWrite`), **depois de E2**.
+- **Núcleo 0 do jogo:** 76 a 79% do tempo próprio em código do JIT, sem nome; não dá para separar trabalho de laço de
+  espera do jogo por aqui.
+- **Sinal lateral (`9.4` e `10.24`):** o contador `landings over held CPU writes` (hipótese D1) **não é zero**
+  (`45–110`/relato no Ocarina, `50–70` no FE); fica no radar antes de qualquer mudança em E4/E5.
+
+## 10. Programa estrutural (2026-11-26, CP-9): o Ocarina a ~60 FPS embaixo da sacada
+
+**Por quê.** O usuário fechou a base nova (~31 ms embaixo da sacada, `draw-path-plan.md` 32.221) e pediu mudanças de forma
+antes dos cortes de 1 a 2 ms. O marco é **~60 FPS (16,7 ms) embaixo da sacada**, sem caminho por jogo, com FE, Bananza
+e Pokopia sem piorar (`perf-ledger.md`). A opinião do Neon (cinco falhas estruturais, 2026-11-26, na conversa) é a
+base; o que difere dela está dito em cada linha.
+
+### 10.1 Onde está o quadro (Ocarina, `171146`, `74e394f`, `medio`, uma partida; FE `133134`, `d08ba6e`, uma partida)
+- **Ocarina:** trás 91,5% ocupada (78,5% de trabalho e 9,6% de giro), render 36,7% de trabalho e 36,5% de giro, frente
+  45,3% e 16,2% de giro, worker 45,6%, jogo 87,0%. 86.621 draws postados/s; 3.448 catch-ups/s. A frente espera a trás
+  ~520 ms/s (acquire de semáforo 209, corte de lista 149, lista escrita pela GPU 145, acquire nativo 16). Travas: 400
+  ms/s. Leitura de volta: 1.923 cópias adiantadas/s, 2.501 submits/s. (medido)
+- **FE na praça:** quadro 40 ms; trás 27,5 ms (+3,0 de giro), render 11,8 (+14,0), frente 16,0, jogo 26,1. Esperas da
+  frente no corte 442 ms/s; `OnCPUWrite` 63.402/s com 854,6 ms/s de espera. (medido)
+- **Distância:** para 16,7 ms a trás tem de sair de ~24 ms de trabalho para ≤ 15. Só E2 move esse tamanho:
+  equilibrar com a render leva a ~18 ms cada (hipótese); o resto sai de E3 a E5 e, depois do programa, dos cortes
+  pelo perfil e do PGO.
+
+### 10.2 As fases
+
+| Fase | O que muda na forma | Grandeza que move (medida) | Previsto (hipótese) | Classe e caminho | O que derruba |
+| --- | --- | --- | --- | --- | --- |
+| E0 | Capturas de 9.1 | — | dá o peso de cada fase, a base de medida e a linha de corte de E2 | testador | o save não abre nas referências embaixo da sacada: vale só a nossa |
+| E1 | **Ciclo de vida com um dono e quatro fases:** parar produtores (núcleos do jogo, esperas canceladas), parar frente e trás, drenar e parar a render, drenar o worker; só então destruir caches e estado. Os quatro ganchos globais viram registro desse dono. **Poda:** sai todo modo de política que não é padrão, nem o exato do padrão relaxado, nem o `verify` dele, nem tem A/B aberto | três defeitos de vida em quatro dias (32.209 a 32.213) | nenhum travamento ao fechar nas rodadas seguintes (sem contagem própria: o usuário fechou o D2); quadro igual | contrato: desenho em rodada única, revisão do diff, partidas de abrir e fechar | um travamento ou crash ao fechar que a ordem das fases não explique |
+| E5 | **Coerência de páginas fora da trava do cache de buffers (a fundação):** mapa plano por página (bits atômicos de modificado pela CPU e pela GPU, idade) no lugar de `interval_set` nos caminhos quentes; `OnCPUWrite` e `GetFlushArea` sem `buffer_cache.mutex`; proteção de leitura só nas páginas escritas pela GPU. O mapa é lido sem trava de qualquer thread: dá a idade por página que E4 usa e os bits de página que a frente consulta em E3 | 400 ms/s de trava no Ocarina, 854,6 ms/s no FE; `interval_set::subtract` 1,7% da trás | esperas de trava perto de 0; o jogo do FE descendo de 25,3 ms; o quadro do Ocarina muda pouco antes de E2 (a trás segue o muro) | contrato (coerência): desenho em rodada única, revisão, mutantes; atrás de política com o caminho de hoje intacto, A/B | divergência de imagem; as esperas de trava não caírem; a escrita do jogo em página em cache ficar mais cara |
+| E3 | **Frente e trás sem fila no corte:** a frente só espera no corte quando há escrita da GPU em voo que alcance as páginas da entrada (registro de escritores publicado pela trás), não por todo bit de sync; draw de mesh indireto para as listas escritas pela GPU do Ocarina. Escritas de registrador em bloco no anel ficam fora por custo: teto de ~1 a 1,5 ms pelo perfil (`GpuSplit::Execute` 2,6% e `ProcessDirtyRegisters` 2,7%); a medida de `draw-path-plan.md` 32.164 e 32.165 (uma partida, `RelWithDebInfo`, atrás da espera de fences de então) não fecha o assunto, e elas voltam depois do programa | Ocarina ~295 ms/s de corte e dreno de lista; FE 442 ms/s sem lista escrita pela GPU | Ocarina: esperas no corte de 1.257/s para perto de 0 e a trás menos faminta (8,5% ociosa); quadro −1 a −2 ms, porque a trás segue o muro; FE na praça: a maior parte da cadeia de hoje | desempenho: experimento; o corte toca coerência de lista: `verify` contra o corte de hoje antes de promover | `verify` com diferença, as esperas no corte não caírem, ou o FE não descer |
+| E4 | **Leitura de volta em lote e com idade:** as cópias adiantadas de vários dispatches entram num só envio, na fronteira de sincronização seguinte; a página que a CPU não lê por N quadros sai do conjunto, pela idade no mapa de E5 | 2.501 submits/s e 123 MiB/s no Ocarina; 1.601 cópias/s para 25 leituras no FE | submits/s ÷ 5; o quadro do Ocarina muda pouco antes de E2; FE mais | desempenho: experimento | `Read back wait` subir (hoje 97 leituras/s esperam, 195 ms/s), `missed` sair de ~0, o brilho mudar, ou o quadro não descer. O `landed before` cai sozinho quando páginas frias saem e não é critério (H3) |
+| E2 | **Trás e render equilibradas (o eixo do programa):** o pacote E→R vira um registro imutável por draw, numa arena por quadro, com o anel medido em bytes. **Fica na trás, numa tomada só de `buffer_cache.mutex`:** coerência, endereços, handles e a cópia dos bytes do jogo para o stream (a ordem contra as escritas do jogo é dela). **Vai à render, sem ela tocar no cache de buffers:** escrita de descritores (`UpdateDescriptorQueue::AddBuffer`), `MakeDrawParams`, gravação dos binds de geometria e de uniformes. **Sai:** o espelho do `Maxwell3D` na render (`RenderViewState::Fill`, `WalkStages`), trocado pelo delta no pacote. Os catch-ups fora do draw (query, cópia, invalidação) viram pacotes postados. **Contrato a fechar no desenho:** o recurso citado num pacote vive até a render passar dele (destruição adiada pela posição da render) | Ocarina: trás 91,5% contra render 61% ociosa; FE na praça: trás 26,2 ms contra render 11,0 e 14,5 de giro; `TryPostDraw` 37,7% da trás, `ConfigureSplitImpl` 21,3%, `Fill` 3,4% (captura `b926b3c`); três tomadas da trava por draw (verificado, `vk_rasterizer.cpp` 1966, 2020 e 2030); 3.448 catch-ups/s | trás de ~24 para ~18 ms e render de ~11 para ~18 ms; quadro ~20 a 22 ms. Sem mover trabalho real de `TryPostDraw`, os 16,7 ms não fecham: E3 a E5 sozinhos não tiram ~9 ms da trás. A camada 2 (1,3 a 2,5 ms, `draw-path-plan.md` 32.145) não é teto: foi medida atrás de 268 ms/s de espera de fence e deixou a metade de buffers na trás | desempenho: experimento atrás de política, desligado, caminho antigo intacto (`AGENTS.md` 4.1); desenho curto do planejador depois de E4, no terreno limpo; a linha de corte sai de E0; revisão e A/B na promoção | a render subir sem a trás descer o mesmo tanto, os catch-ups crescerem, ou o quadro não descer 3 ms |
+
+### 10.3 Regras do programa
+- **Ordem por causa e consequência** (parecer do Neon, 2026-11-26, aceito): E0 e E1 juntos agora; depois E5, E3, E4
+  e por último E2. Medir ou desenhar o meio do pipe com as pontas entupidas repete o SL-2, que escondeu o BAL
+  (`draw-path-plan.md` 32.156 a 32.166): com a trás mais rápida, os cortes (E3) a deixam faminta e a descarga por
+  dispatch das cópias adiantadas (E4; cada uma força um `scheduler.Flush()` com a render alcançada, verificado em
+  `vk_rasterizer.cpp` 3281 a 3286 e 4575 a 4586) pesa mais; e E5 dá a E4 a idade por página e a E3 os bits sem trava,
+  sem tabela provisória que depois se joga fora. **Troca:** se o desenho de E5 não fechar numa rodada de revisão,
+  E3 passa à frente enquanto ele se resolve; E4 espera E5 de qualquer forma, e E2 fica por último.
+- **Régua das fases de fundação (E5, E3, E4):** até E2 a trás é o muro do Ocarina, então o quadro dele pouco muda.
+  Cada uma se julga pela grandeza direta que diz mover, pelo quadro do FE na praça e pelo Ocarina não piorar; o quadro
+  do Ocarina decide em E2. É a regra de fundação de `AGENTS.md` 4.2: ninguém se apaga pelo quadro do Ocarina.
+- **Proteção contra obra sem resultado** (usuário, 2026-11-26; `roles/planner.md` 2): (1) **teto limpo antes da obra:**
+  cada fase mede o teto sem desligar trabalho útil do quadro (sonda que desliga upload/draw infla o teto e engana);
+  quando o muro da trás esconde o teto, mede-se também com ele tirado (`diag_skip=draws`: o que sobra do quadro quando a
+  trás não desenha); teto abaixo de 1 ms em todos os jogos de referência, a fase não começa, salvo se a seguinte depender
+  dela. (2) **Medida do teto por fase:** E3, `gpu_written_lists=off` no FE da praça (lá não há página de lista; chave
+  existente); E4, `diag_ceiling=early-no-flush` (pedido ao codador, `inbox/coder.md`, sem desligar cópias nem uploads);
+  **E5, direto pelo ETL (`CSwitch`/`ReadyThread`) de E0** no Ocarina e no FE (em vez de `cpu-write-unmarked`, descartada
+  por desligar uploads e inflar o teto); E2, `diag_skip=draws` no Ocarina. (3) **Ponto de parada antes de E2:** com E5,
+  E3 e E4 no `dev`, o FE na praça (que tem teto próprio de **30 FPS / 33,33 ms**) precisa cravar `~33,3 ms`
+  (`>40 ms/min ≈ 0`) **e** mostrar queda real no tempo de CPU de `front`/`back`/`game` compatível com os tetos (não se
+  exige frametime abaixo do cap de 33,3 ms); se não apareceu, para e se replaneja antes de E2.
+- **Anti-pingue-pongue na fundação (`roles/planner.md` 2):** no máximo 1 desenho + 1 delta em E1 e E5; passou disso,
+  fatia-se no menor contrato que entrega o necessário ou outra fase passa à frente. Antes de qualquer pedido ao codador,
+  conferir no código os fallbacks do caminho alvo e a definição exata de cada contador usado em "o que derruba".
+- **Cada fase sai com:** a grandeza que diz mover, medida antes e depois na mesma sessão; "previsto X, medido Y" na
+  linha da fase; as políticas que ela torna velhas fora no commit seguinte à promoção; o código novo no arquivo do
+  seu assunto, não nos três grandes (`vk_rasterizer.cpp` 5.980 linhas, `buffer_cache.h` 4.662,
+  `vk_graphics_pipeline.cpp` 3.607). A divisão dos três acontece assim, fase a fase, não como refatoração à parte.
+- **O que difere do Neon e do revisor** (parecer do revisor sobre `37fd9b32`, 2026-11-26, na conversa): (1) as cópias
+  adiantadas servem o Ocarina (`nrte` −2,9 ms contra `nrta`), então E4 agrupa envios e esquece páginas frias em vez de
+  cortar cópias; o tamanho do que servem não se lê no `landed before`, que é teto (H3); (2) a proteção seletiva fica
+  dentro de E5, que mexe no mesmo contrato de páginas, mas não é de graça: as leituras lentas e as áreas derrubadas
+  levam os núcleos às travas (H2, H6), e E5 vem logo depois de E1; (3) o FE da praça não é só a trás: a cadeia passa pelo
+  corte (H4) e pela trava (H2), por isso E3 e E5 estão no programa mesmo com o Ocarina como marco; (4) os registradores
+  em bloco ficam fora por custo, não por medida fechada (E3).
+- **Parado até o fim do programa:** cortes de 1 a 2 ms escolhidos por perfil de uma thread; PGO (SL-0) por último.
+
+### 10.4 Relato: sonda diag_ceiling=early-no-flush (codador, 2026-11-26; sobre `4a071d1`)
+
+```text
+Item: sonda `diag_ceiling` (teto do `Flush()` das cópias adiantadas, 10.3). Commits: `4a071d1..HEAD` (3 commits). Relato: `critical-path-study.md` 10.4.
+Harnesses: policy-harness: 138 casos / 2823 asserções [policy-pure] (g++ e asan), 4 casos / 58 asserções os de `diag_ceiling`; 7 execuções reais (e2e/capture) passaram. back-stats-harness: 48 casos / 1289 asserções (bsh-asan).
+Mutações: 13 de 13 derrubadas por asserção dos casos novos (`dce-*` em `mutants.py`); controles do executor passaram.
+msvc-check: 8 arquivos, 8 verificados, 0 achados.
+Não compilou na nuvem: `vk_rasterizer.cpp`, `back_thread_stats.cpp` (só `msvc-check`; o build completo é do Windows).
+Só o Windows confirma: o teto medido (Ocarina) e que a linha `[DiagCeiling]` e o contador aparecem num log real.
+Custo esperado: com `off`, um teste de modo (constante lida uma vez) nos dois sítios, sem contador; nenhum caminho por draw tocado.
+Lacunas locais decididas: política no fim do registro (índice 45, a linha efetiva dos testes ganhou o sufixo `diag_ceiling=off`); decisão pura em `diag_ceiling.h` (`Flushes`, `CountsSkippedFlush`) usada pelos dois sítios; nova linha em `enabled-sites.tsv` para o `Enabled()` do contador.
+Parei por: fim da entrega.
+```
+
+- Interação com `flush_list_copies` (dispatch): o `Flush` das cópias listadas (`RecordListedPageCopies`) nunca é suprimido; só a parte que `RecordEarlyDownloads` acrescentava. O contador só conta quando as cópias adiantadas pediram e as listadas não (verificado, `diag_ceiling.h` `CountsSkippedFlush`; `diag_ceiling.cpp`).
+- Dúvida: sem `scheduler.Flush()` no `TickFrame`, o envio das cópias fica para o próximo natural (fim do quadro seguinte no pior caso); a espera de leitura que isso cria é justamente o que a sonda mede (hipótese).
+
+### 10.6 Parecer do desenho E1 sobre `8084f228` (revisor, 2026-11-25)
+
+**Veredito: bloqueado.** [B] abertos: E1-B1 a E1-B5.
+
+- **[B] E1-B1 — Fechar a entrada sem cortar o progresso das esperas.** Na Fase 1, `is_powered_on=false` impede
+  `DmaPusher::DispatchCalls` de avançar listas já aceitas (`src/video_core/dma_pusher.cpp:104–109`). Se uma lista
+  ainda contém o incremento que libera um serviço, `NvHostCtrl` pode ficar preso em `WaitHost` depois de
+  `StallApplication`. O predicado só aceita que o syncpoint avance, e `CloseServices` espera o servidor sair
+  (`src/core/hle/service/nvdrv/devices/nvhost_ctrl.cpp:148–154`, `src/video_core/host1x/syncpoint_manager.cpp:72–100`,
+  `src/core/hle/service/server_manager.cpp:97–104`). `SyncRequests::Stop` acorda a própria fila, que também serve
+  `WaitForComposite` (`src/video_core/gpu.cpp:325–339,629–639`). A `sync_cv` da GPU tem um aviso e nenhum leitor
+  (`gpu.cpp:418,680`). Um readback já submetido ainda espera o tick do dispositivo (`gpu.cpp:491–506`,
+  `src/video_core/renderer_vulkan/vk_buffer_cache.cpp:946–968`). A junta real dos núcleos hoje está em
+  `CpuManager::Shutdown` (`src/core/cpu_manager.cpp:37–43`), que o desenho põe na Fase 4.
+  **Fecha quando** a Fase 1 fechar a admissão e especificar, para cada espera, quem ainda garante progresso ou como
+  ocorre o cancelamento e a devolução da memória. Incluir a entrada cheia de `PushCommand`
+  (`src/video_core/gpu_thread.cpp:232–249`) e a barreira efetiva dos produtores antes da Fase 2. O teste deve
+  fechar com um syncpoint pendente de lista, um readback já submetido e um produtor parado na entrada, em casos
+  controlados que falhem se a fonte de progresso for cortada cedo.
+
+- **[B] E1-B2 — Manter os ganchos e o registro ativos até o último chamador.** A Fase 2 desarma
+  `RenderPages::session` antes de `GPURender` aposentar seus pacotes. O registro de imagem em R chama
+  `ImageRegistered`, que passa a retornar antes de marcar a imagem ou contar `read_ahead` quando a sessão está
+  nula (`src/video_core/texture_cache/texture_cache.h:3073`, `src/video_core/render_pages.h:311–322`,
+  `src/video_core/render_thread.h:287–299`). Além disso, a cerca de `SyncRequests` pode aposentar o registro
+  de um `Composite` antes de o callback rodar, e o worker de tradução ainda pode publicar recusas após
+  `FrameStats.End` (`src/video_core/gpu.cpp:573–595`, `src/video_core/renderer_vulkan/renderer_vulkan.cpp:276–283`,
+  `src/video_core/renderer_vulkan/vk_pipeline_cache.cpp:1599–1602,1642–1648`,
+  `src/video_core/frame_stats_session.cpp:162–175`). **Fecha quando** o desenho capturar título e ID com o loader
+  vivo, acertar o término ou cancelamento dos callbacks de syncpoint que capturam `this`, manter cada gancho
+  até seu último leitor e fechar o CSV após seus últimos produtores. O teste precisa reter um pacote de R, uma
+  ação de composição e uma recusa de pipeline até a transição de fase, com asserções sobre seus efeitos.
+
+- **[B] E1-B3 — A apresentação Vulkan e os descartes precisam de destino explícito.** `Present` deixa no
+  scheduler um callback que ainda pode enfileirar um frame. Ao fechar depois de um `Composite` com apresentação
+  assíncrona, esse último frame pode chegar à fila durante `WaitWorker`. `VulkanPresent` consome a fila e
+  submete à GPU em outra thread. `WaitWorker` e `Finish` do scheduler não esperam essa apresentação. A ordem
+  proposta admite submissão concorrente com o `WaitIdle` que já está no destrutor do renderer
+  (`src/video_core/renderer_vulkan/vk_present_manager.cpp:190–203,318–358,585–602`,
+  `src/video_core/renderer_vulkan/vk_scheduler.cpp:81–109`,
+  `src/video_core/renderer_vulkan/renderer_vulkan.cpp:210–213`). Já `StopFenceThread` sai antes de consumir
+  o restante da fila, inclusive callbacks de syncpoint, e `split.Stop(true)` apaga o anel depois da junta
+  (`src/video_core/fence_manager.h:194–198,343–371`, `src/video_core/gpu_split.cpp:186–226`).
+  **Fecha quando** o dono publicar a ordem terminal de quem ainda enfileira, de quem apresenta e de quem espera o
+  dispositivo, e definir quais itens da frente, trás e cercas terminam ou são cancelados, com contagem e liberação
+  dos recursos associados. Drenar o enfileiramento do scheduler antes de usar `WaitPresent`, ou cancelar com
+  garantia equivalente. Reter em teste o enqueue da última apresentação e uma cerca ainda na fila. A falha de
+  ordem ou uma segunda chamada de shutdown deve ser detectável pelas asserções de fila, recursos e estado.
+
+- **[B] E1-B4 — A poda muda o braço `antigo`.** `docs/plan.md:63` mantém o conjunto anterior selecionável.
+  Dos 11 valores de `antigo`, o rascunho fixa quatro nos da base nova: `front_wake=sleep→event`,
+  `front_release_notes=inline→all`, `qmd_read=flush→inline` e `inline_upload_runs=word→run`
+  (`tools/windows/vibeden.profiles.psd1:65–69`). O perfil resultante mistura configurações e perde o braço de
+  comparação prometido. **Fecha quando** o teste comparar os 11 valores efetivos com o perfil anterior ou
+  houver decisão explícita de aposentar esse braço com uma referência reproduzível e critérios de aceite atualizados.
+
+- **[B] E1-B5 — E5 ainda precisa do caminho com trava para comparar coerência.** `held_write_answer=mirror`
+  pode decidir pela leitura do espelho antes da consulta com trava (`src/core/memory.cpp:963–984`,
+  `src/core/policy_registry.h:209–221`). A decisão registrada preserva `lock` para voltar em caso de defeito
+  de imagem ou irregularidade e para o A/B do FE (`docs/history/draw-path-plan-record.md:904–914,1500–1502`).
+  A poda fixa `mirror` já no E1, antes da fase que substitui o mapa e cuja medida é justamente a espera de
+  `OnCPUWrite` (H2 e 10.2). **Fecha quando** a poda mantiver `lock` selecionável até E5 demonstrar um caminho
+  exato equivalente e fechar a comparação, ou trouxer o fechamento anterior dessa obrigação com evidência.
+
+- **[D] E1-D1 — Fechar a conta do caminho crítico por fase.** Uma ordem que mantém workers e dados vivos até a
+  quiescência resolve a causa dos fechamentos, desde que cubra as dependências acima. Para E1, registrar a fase em
+  que cada encerramento concluiu e o tempo de espera de produtor, R e worker. Usar quadro e cauda como orçamento
+  de regressão. E0 continua precisando atribuir as esperas do Ocarina e do FE às threads que as causam (H2–H6).
+  Rodar as cargas de jogo com os fallbacks de captura preservados e conferir valores efetivos, inclusive Vulkan
+  com captura e caminho de apresentação síncrona (`src/core/policy_registry.h:929–957`,
+  `src/video_core/renderer_vulkan/vk_present_manager.cpp:134`). As pendências explícitas da lista de Windows,
+  `gpu_list_reads=entry/verify` e `acquire_answer=verify`, estão cobertas na enumeração da poda.
+
+**Rodou:** sonda C++ com `SyncRequests` e `SyncpointManager` reais, quatro asserções sobre a cerca aposentada,
+o callback posterior e a espera de host. Conferência das 45 chaves da tabela e dos 11 valores de cada perfil.
+**Validação pendente:** implementação, integração Vulkan e rodadas Windows, pois a entrega é um desenho.
+
+### 10.7 Desenho fechado de E1: ciclo de vida em quatro fases e poda de políticas (2026-11-26; fecha 10.6 sobre `39e7d12`)
+
+Classe: **contrato** (`AGENTS.md` 2 e 4.2). Substitui o rascunho `10.5` (arquivado em `history/critical-path-study-record.md`) e **fecha** os 5 `[B]` e a `[D]` do parecer `10.6`. Entregue em duas frentes independentes e compiláveis: **Parte A (ciclo de vida + registro de ganchos)** e **Parte B (poda 45 → 24 políticas)**.
+
+#### 10.7.1 Fechamento do parecer `10.6` (`E1-B1` a `E1-B5`, `E1-D1`)
+- **`E1-B1` (incorporado):** `is_powered_on` permanece `true` durante a drenagem dos produtores na Fase 1 (não congela `DmaPusher::DispatchCalls` em `dma_pusher.cpp:106` nem trava `NvHostCtrl`/`WaitHost`); `SyncpointManager::CancelWaits()` acorda `WaitHost`/`WaitGuest` no shutdown (`syncpoint_manager.cpp:72–101`); `CpuManager::Shutdown()` sobe para a Fase 1 logo após `kernel.ShutdownCores()` (junta de fato todos os `CPUCore_N` OS threads antes da Fase 2); removida referência indevida a `sync_cv` (`WaitForComposite` usa `SyncRequests`); `PushCommand` segue consumido pela thread `GPU` viva durante a Fase 1; `is_powered_on = false` só baixa no fim da Fase 1, com zero produtores vivos.
+- **`E1-B2` (incorporado):** desarme dos ganchos dividido por leitor real: `Hooks().ClearFrontBack()` na Fase 2 (após `GPU`/`GPUBack` juntarem: `draw_thread_hook`, `stream_write_hook`, `front_drain_hook`, `flush_carried_hook`) e `Hooks().ClearRender()` na Fase 3 (logo após `render_thread->Stop()` juntar `GPURender`: `RenderPages::session`); `SyncpointManager::ClearPendingActions()` na Fase 2 destrói callbacks pendentes de `Composite` (capturando `GPU::Impl*`, `gpu.cpp:579–593`) antes da Fase 3/4; `frame_stats.End(program_id, title, title_known)` vai para o fim da Fase 3 (após drenar workers de pipeline), usando `(program_id, title)` capturados na Fase 1 com `app_loader` vivo.
+- **`E1-B3` (incorporado):** ordem terminal explícita na Fase 4: `scheduler.WaitWorker()` → `present_manager.WaitPresent()` → `present_manager.Stop()` (junta `VulkanPresent` quando `use_present_thread=true`; no-op seguro em modo síncrono) → `scheduler.Finish()` → `device.GetLogical().WaitIdle()`, tudo com `channels`, `Maxwell3D`, `shader_notify` e caches ainda vivos. Restos em `FenceManager`, `GpuSplit` e `SyncpointManager` após o fim dos produtores são descartados de forma limpa com contagem em `[SessionLifecycle]` se > 0 (`AGENTS.md` 5.1).
+- **`E1-B4` (decisão do usuário, 2026-11-26):** perfil **`antigo` aposentado**. A `base-nova` já está promovida no `main` (`76f1eb3b`), que é a âncora reproduzível por SHA (`AGENTS.md` 4).
+- **`E1-B5` (incorporado):** **`held_write_answer` (`mirror`/`lock`) mantida intacta** até E5 substituir o mapa de páginas e fechar a comparação. A poda vai de **45 → 24 políticas** (21 removidas inteiras + 6 enxugadas + 18 intactas = 45).
+- **`E1-D1` (incorporado):** log `[SessionLifecycle]` ao concluir o shutdown imprime a fase atingida, os tempos por fase (ms) e as contagens de descartes (`syncpoints`, `fences`, `ring`, `violations`).
+- **Escopo dos testes (`roles/planner.md` 4 — rebaixamento fundamentado da parcela sintética de `E1-B1..B3`):** em vez de montar mocks sintéticos de kernel/Vulkan prendendo simultaneamente pacote de R, ação de composição, recusa de pipeline, `Present` em voo e fila cheia de `PushCommand` (custo alto e fora do que compila na nuvem), a nuvem valida com rigor a máquina de estados, a separação `ClearFrontBack`/`ClearRender`, `SyncpointManager::CancelWaits`/`ClearPendingActions`, idempotência, TSan e mutantes; a integração real com `VulkanPresent`, kernel e `capture_compat=on` / apresentação síncrona valida-se nas partidas Windows. Risco residual: regressão de ordenação específica do backend Vulkan apareceria na bateria Windows de abrir/fechar antes do `main`.
+
+#### 10.7.2 Parte A — Dono único, 4 fases e registro dos ganchos (`src/video_core/session_lifecycle.h`)
+- **Header puro (compila e testa na nuvem):** `VideoCommon::SessionLifecycle` + `VideoCommon::SessionHooks` em `src/video_core/session_lifecycle.h`.
+- **Estados monotônicos:** `Idle` → `Running` → `StoppingProducers` (Fase 1) → `StoppingFrontBack` (Fase 2) → `StoppingRenderFences` (Fase 3) → `DrainingWorker` (Fase 4) → `Stopped` (`Reset()` volta `Stopped → Idle` só no início da sessão seguinte).
+- **Idempotência e não-silêncio (`AGENTS.md` 5.1):** `Shutdown()` é idempotente (chamada repetida, de `Idle`, ou falha parcial de `Load` em `core.cpp:399, 433`), sempre na thread de controle. Registro fora de `Idle`/`Running`, desarme fora de ordem ou `Reset()` fora de `Idle`/`Stopped` loga `LOG_ERROR` `[SessionLifecycle]` e incrementa `violations`.
+- **As quatro fases em `System::Impl::ShutdownMainProcess()` (`src/core/core.cpp:485–542`):**
+
+| Fase | Estado | Ordem exata de execução | Pós-condição garantida |
+| --- | --- | --- | --- |
+| **1** | `StoppingProducers` | (1) `debug_service.reset()`, `SetShuttingDown(true)`, `exit_locked=false`, `exit_requested=false`, `stop_event.request_stop()`, `ADPF::Shutdown()`, captura `(program_id, title, title_known)` com `app_loader` vivo. (2) **`gpu_core->BeginShutdown()`**: marca `shutting_down=true`, `sync_ops.Stop()` + `ServeSyncRequests()` (destrava `WaitForSyncOperation`/`OnCPURead`/`WaitForComposite`), `CmdDiag::Cancel(true)`, acorda `FrontWake::SessionEvent()` — mantendo `is_powered_on=true` e `GPU`/`GPUBack`/`VulkanWorker` vivos para progresso de `DmaPusher`, `PushCommand` e `WaitForHostRead`. (3) **`host1x_core->GetSyncpointManager().CancelWaits()`** (acorda `WaitHost`/`WaitGuest` para `CloseServices` nunca travar em `NvHostCtrl`). (4) `core_timing.SyncPause(false)`, `Network::CancelPendingSocketOperations()`, `kernel.SuspendEmulation(true)`, `kernel.CloseServices()`, `kernel.ShutdownCores()`, **`cpu_manager.Shutdown()`** (join efetivo de todas as OS threads `CPUCore_N`), `services.reset()`, `service_manager.reset()`, `fs_controller.Reset()`, `cheat_engine.reset()`, `core_timing.ClearPendingEvents()`, `audio_core.reset()`. (5) Só agora **`is_powered_on = false`**. | **Zero produtores vivos** (`CPUCore_N` já juntados via `cpu_manager.Shutdown()`, serviços HLE, `debug_service`, áudio encerrados). Sem deadlock em `DmaPusher`, `PushCommand`, `WaitHost`, `WaitForComposite` ou `WaitForHostRead`. |
+| **2** | `StoppingFrontBack` | (1) **`gpu_core->StopFrontAndBack()`**: acorda `FrontWake::SessionEvent()`, junta `ThreadManager::thread` (`GPU`); o fim do laço em `gpu_thread.cpp:185` passa **`split.Stop(/*session_end=*/true)`** (junta `GPUBack` sem `on_stop`/`TakeDrawThread` e conta entradas descartadas do anel se > 0). (2) `CmdDiag::AfterJoin()`, dreno residual de `sync_ops` + `ServeSyncRequests()`. (3) **`host1x_core->GetSyncpointManager().ClearPendingActions()`** (destrói callbacks pendentes de `Composite` que capturam `GPU::Impl*`, contando descartes se > 0). (4) **`SessionLifecycle::Current().Hooks().ClearFrontBack()`** (desarma `draw_thread_hook`, `stream_write_hook`, `front_drain_hook`, `flush_carried_hook`). | `GPU` e `GPUBack` juntados; zero chamadores dos 4 ganchos de frente/trás; zero callbacks pendentes com `GPU::Impl*`; zero produtores de pacotes para `GPURender`. |
+| **3** | `StoppingRenderFences` | (1) **`gpu_core->StopRenderAndFences(program_id, title, title_known)`** → `RendererBase::StopThreads()` (em `RendererVulkan` → `RasterizerVulkan::StopThreads()`): (a) se `render_thread`: `render_thread->Stop()` (drena pacotes pendentes e junta `GPURender`), `scheduler.SetOwnerCheck(nullptr, nullptr)`, `fatal_halt=false`; (b) **`SessionLifecycle::Current().Hooks().ClearRender()`** (desarma `RenderPages::session` após `GPURender` parar); (c) **`fence_manager.Stop()`** (chama `StopFenceThread`, junta `GPUFencingThread` e descarta fila residual contando descartes se > 0); (d) drena workers de `pipeline_cache` (`workers`, `translation_workers`, `serialization_thread`); (e) retira `command_capture` se ativo. (2) **`frame_stats.End(program_id, title, title_known)`** (zero produtores de stats ou recusas de pipeline vivos). | `GPURender`, `GPUFencingThread` e workers de pipeline parados; `RenderPages::session` desarmado sem leitor vivo; CSV de `frame_stats` fechado completo. |
+| **4** | `DrainingWorker` → `Stopped` | (1) **`gpu_core->DrainWorker()`** → `RendererBase::DrainWorker()` (em `RendererVulkan`: **`scheduler.WaitWorker()`** → **`present_manager.WaitPresent()`** → **`present_manager.Stop()`** [junta `VulkanPresent` se assíncrono] → **`scheduler.Finish()`** → `scheduler.RegisterOnSubmit([] {})` → `device.GetLogical().WaitIdle()`, tudo com `channels`, `Maxwell3D`, `shader_notify`, `state_tracker` e caches vivos). (2) Loga resumo `[SessionLifecycle]` (fase final, tempos por fase em ms, descartes e `violations`). (3) `app_loader.reset()`, `gpu_core.reset()` (`GPU::Impl` ordenado para `renderer` destruir antes de `channels` e `shader_notify`, removendo o hack `get_deleter()`/`release()` de `gpu.cpp:124–127`; `~RasterizerVulkan` verifica idempotentemente Fases 2–4 com `LOG_WARNING` em fallback), `host1x_core.reset()`, `perf_stats.reset()`, `debugger.reset()`, `general_channel_event`/`context.reset()`, `kernel.Shutdown()`, `ListDiag::EndSession()`, `ReportHealth()`, `stop_event={}`, `Network::RestartSocketOperations()`, `arp_manager.ResetAll()`. | `VulkanWorker` e `VulkanPresent` drenados e parados antes de qualquer destrutor de cache/canal (elimina `32.209` e corrida com `WaitIdle`); estado `Stopped`; 2ª partida no mesmo processo (`Stats-B1`) começa limpa. |
+
+- **Ganchos no caminho quente:** `SessionHooks` dentro de `SessionLifecycle` substitui os 4 `inline` soltos (`draw_thread_hook`, `stream_write_hook`, `front_drain_hook`, `flush_carried_hook`) e `RenderPages::session`, mantendo o mesmo custo de leitura (uma carga atômica acquire, zero mutex/alocação). `ClearIfOwner(this)` idempotente no `~RasterizerVulkan` só para falha de construtor (com `LOG_WARNING`).
+
+#### 10.7.3 Parte B — Poda das políticas decididas (45 → 24 políticas em `src/core/policy_registry.h`)
+1. **21 políticas removidas inteiras (fixadas no padrão promovido ao `main`):**
+   - **Exatas já no `main` / bissecção encerrada (16):** `held_write_merge` (`on`), `buffer_table_depth_on_color` (`null`), `alias_copy_upload` (`skip`), `front_instance_loop` (`on`), `buffer_table_depth_compare` (`bind`), `compute_write_order` (`barrier`), `draw_shortcuts` (`on`), `quiet_invalidations` (`on`), `ring_shortcuts` (`on`), `macro_on_back` (`on`), `front_publish` (`back-idle`), `geometry_bind_memo` (`on`), `front_wake` (`event`), `front_release_notes` (`all`), `qmd_read` (`inline`), `inline_upload_runs` (`run`).
+   - **Substituídas / encerradas / rejeitadas (5):** `guest_memory_import` (sonda UM-0, `off`); `draw_sides` (fixo `split` onde `UsesSplitBody()`; apaga `draw_side_worker.h`, a thread morta `DrawSideWorker`, `tests/video_core/draw_side_worker.cpp` e o macro `DRAW_SIDE_BACK_ONLY`; mantém helper mínimo `Relax()`); `buffer_commands` (remove política e `verify`; `BufferCommands::Stager` fica interno sob `render_thread=on` até E2); `uniform_stream_reuse` (apaga política, `uniform_stream_reuse.h` e testes); `release_landing` (fixo `at-once`, remove `fenced`/SL-2).
+2. **6 políticas enxugadas:** `native_table_pointers` (sai `direct` → `bind`/`off`); `vk_pipeline_cache` (sai `driver` → `auto`/`app`); `guest_counter_read` (sai `inline` → `plain`/`fenced`); `gpu_list_reads` (sai `cut` → `auto`/`entry`/`verify`); `render_thread` (saem `lent`/`verify` → `on`/`off`); `native_read_back` (saem `trap`/`trap-async` → `trap-early`/`fence`/`trap-early-check`).
+3. **18 políticas mantidas intactas:** `held_write_answer` (`mirror`/`lock`, mantida até E5), `held_write_grain` (`grain-4`/`legacy-64`, alias `EDEN_DIRTY_GRAIN`), `contained_images` (`discard`/`keep`), `native_gpu_time` (`nanoseconds`/`legacy-ticks`), `barrier_noop_fallback` (`on`/`off`), `texture_handle_float_arm` (`accept`/`refuse`), `native_form_bits` (`warn`/`refuse`), `native_acquire_fences` (`idle`/`force`/`quiet`), `gpu_written_lists` (`indirect`/`cut`/`off`), `macro_memory_reads` (`snapshot`/`drain`/`verify`), `diag_skip` (`off`/`draw-calls`/`draws`/`draws-dispatches`), `superseded_targets` (`sweep`/`keep`), `acquire_answer` (`noted`/`drain`/`verify`), `gpu_thread_placement` (`pin`/`off`), `capture_compat` (`off`/`on`), `macro_query_reads` (`stale`/`exact`), `collector_reach` (`skip-free`/`legacy`), `acquire_equal` (`latched`/`drain`). *(Se `diag_ceiling` já estiver no `dev` antes da Parte B, preserva-a até o fim dos tetos.)*
+4. **Perfis e docs no mesmo commit da Parte B:** `tools/windows/vibeden.profiles.psd1` aposenta `antigo` e os perfis mortos (`sl`, `sl-todas`, `combo-sl`, `nrt`, `nrta`, `iur`, `qmdi`, `sl134`), e enxuga `base-nova` para as 7 chaves sobreviventes (`gpu_thread_placement`, `render_thread`, `macro_query_reads`, `gpu_written_lists`, `acquire_equal`, `native_acquire_fences`, `native_read_back`). Atualiza `docs/env-switches.md`, `docs/code-index.md` e `docs/plan.md` 4.
+
+#### 10.7.4 O que NÃO muda, verificação e critério de aceite
+- **Não muda:** semântica de renderização, coerência de cache, escalonamento de macros, `SyncRequests` (reaproveitado na Fase 1/2), `StopFenceThread` (reaproveitado na Fase 3), `TimingThreadStop`, `src/yuzu/` (outra sessão).
+- **Testes novos na nuvem (`src/tests/video_core/session_lifecycle.cpp` no `frame-stats-harness`, `-O2`, TSan e ASan+UBSan):** (1) ordem estrita das 4 fases e registro de tempos/descartes; (2) idempotência (`Shutdown` repetido, de `Idle`, de falha parcial de `Load`); (3) separação `ClearFrontBack` (Fase 2) vs `ClearRender` (Fase 3) + `ClearIfOwner` com aviso contado; (4) erro contado (`violations`) em registro/reset fora de estado; (5) `SyncpointManager::CancelWaits()` acordando `WaitHost`/`WaitGuest` e `ClearPendingActions()` descartando callbacks pendentes com contagem; (6) teste TSan concorrente de produtor encerrado antes de `ClearFrontBack`/`ClearRender`; (7) mutantes dedicados em `tools/frame-stats-harness/session-lifecycle-mutants.py` (100% derrubados).
+- **Harnesses e checks (`AGENTS.md` 6):** `frame-stats-harness`, `policy-harness` (contagem para 24 políticas, ou 25 se `diag_ceiling` estiver junto, + mutantes), `back-stats-harness`, `command-list-harness`, `gpu-written-lists-harness`, `sh tools/msvc-check/run.sh <base>` com 0 achados.
+- **Windows:** partidas de abrir e fechar (`quit` e menu) nos 4 jogos + 2ª partida no mesmo processo (`Stats-B1`) + teste rápido de `capture_compat=on` e apresentação síncrona sem travamento nem crash `0xC0000005` (`[SessionLifecycle]` e `[Health]` presentes, `violations=0`); quadro do Ocarina e do FE dentro do ruído (orçamento `AGENTS.md` 4).
+- **O que derruba:** travamento/crash ao abrir ou fechar, regressão > 3% em qualquer jogo de referência, ou quebra de `capture_compat=on` / Switch 1.
+
+
+
+### 10.8 Relato: E1 Parte B, poda de 45 para 25 políticas (codador, 2026-11-26; sobre 2521e1b2)
+
+```text
+Item: E1 Parte B (10.7.3 e 10.7.4). Commits: `2521e1b2..HEAD` (5 commits). Relato: `critical-path-study.md` 10.8.
+Harnesses: policy-harness: 107 casos / 1690 asserções (g++ e asan); frame-stats-harness: 506 casos (três builds, 1343890 asserções); back-stats-harness: 48 casos / 1278 asserções; command-list-harness: 12/161/37 casos nos três builds; gpu-written-lists-harness: 22 e 98 casos; cq-harness, query-publication-harness (12 e 16 casos), clear-cover-harness e `[buffer-texture-view]` (2 casos / 532 asserções) verdes; perf-report 56 testes; `stats_sites.py --check`, `docs_check.py --check` e `code_index.py --check` com 0 problemas.
+Mutações: policy-harness 60 de 60 derrubadas (as novas e as mudadas: `nrb-*`, `rth-*`, `table-pointers-*`, `pipeline-cache-*`, `gpu-lists-*`, `gcr-*`, `glr-*`, `cwo-*`, `observed-merge-alias-*`, `cc-keeps-*`); `geometry-binding-memo` 16, `draw-shortcuts` 34, `ring-shortcuts` 26, `draw-split` 39, `buffer-commands` 34, `qmd-read` 9, todas derrubadas; back-stats 7 derrubadas (as de `rth-*`, `bcm-*` e `mark-not-gated`); controles do executor 11 de 11.
+msvc-check: 91 arquivos, 87 verificados, 0 parciais, 4 não verificados (`arm_dynarmic_64.cpp`, `blit_image.cpp`, `vk_compute_pass.cpp`, `vulkan_wrapper.cpp`: faltam cabeçalhos), 0 falhas, 0 achados.
+Não compilou na nuvem: nenhum arquivo é compilado por completo (build Vulkan, `core.cpp`, `gpu.cpp`, `memory.cpp`, `buffer_cache.h` instanciado, `vk_*`: só `msvc-check`).
+Só o Windows confirma: build MSVC completo; que nenhum padrão mudou (linha `[Policy]` do log com 25 políticas e as chaves aposentadas em `observed`); partidas dos 4 jogos de referência com o desenho dividido e o lado de buffers em pacote já fixos.
+Custo esperado: nenhum caminho novo; saem testes de modo (lidos uma vez) e ramos mortos nos caminhos por draw (`draw_shortcuts`, `ring_shortcuts`, `geometry_bind_memo`, `quiet_invalidations`, lado de buffers, `DrawSideWorker` e `DRAW_SIDE_BACK_ONLY`); a medida em jogo falta.
+Lacunas locais decididas: `IndexOf(nome)` e `Sel(resolução, "nome")` no registro no lugar do índice posicional (commit à parte, antes da poda); `EDEN_HELD_WRITE_MERGE` virou chave observada sem efeito (nota `retired alias`); sob `render_thread=on` o runtime usa o `Stager` e sob `off` o direto; `Relax()` mínimo em `render_thread.h`; `tools/frame-stats-harness/*-mutants.py` e `mutants.py` do back-stats e da policy: padrões velhos reescritos (ver abaixo).
+Parei por: fim da entrega.
+```
+
+- Nenhum padrão do registro difere do desenho: os 21 valores fixos são os padrões de `2521e1b2`.
+- Aparados: `native_table_pointers` (sem `direct`), `vk_pipeline_cache` (sem `driver`; o modo efetivo `Driver` do `Auto` fica), `guest_counter_read` (sem `inline`; saíram `guest_counter_inline.h` e o bloco do `arm_dynarmic_64.cpp`), `gpu_list_reads` (sem `cut`), `render_thread` (sem `lent` e `verify`), `native_read_back` (sem `trap` e `trap-async`). `held_write_answer` intacta.
+- Perfis aposentados: `antigo`, `sl`, `sl-todas`, `combo-sl`, `nrt`, `nrta`, `iur`, `qmdi`, `sl134`; `base-nova` ficou com as sete chaves que sobraram.
+- [D] deixado de propósito (cabeçalhos puros com teste e mutante próprios, caros de tirar sem ganho): `macro_on_back.h` `Mode::Off`/`Verify` e a simulação do `maxwell_3d.cpp`; `ring_publish.h` `Mode::Batch`; `inline_upload_runs.h` `Mode::Word`; `FrontReleaseNotes::Format(all=false)`; `buffer_commands.h` `Mode::Verify` e `NoteReplay`; `render_view.h` E3 (`FormatChecks`) e os enums `ModeLent`/`Verify`; o nível `Shader::NativeTablePointers::Direct` do `shader_recompiler`; o balde `BackStats::SideJoin`; `inline_cntpct_*` do dynarmic em `externals`; comentários antigos que ainda citam `render_thread=verify`, `native_read_back=trap` e `draw_sides=parallel`; o ramo de mapa nulo de `quiet_pages` (OpenGL e backend nulo).
+- Mutantes velhos, já desatualizados em `2521e1b2`, reescritos: `buffer-commands` (`end-without-replay`, `full-not-replayed`, `line-take-resets-total`, `replay-gate-not-cleared` casava 2 vezes), `back-stats` `rth-line-full` (faltava `seal_alarm`); `policy-harness` aceita o nome `compute write order` na lista pura. Sem teste que os cubra, `rth-view-not-taken` saiu com o `verify`. Perdeu-se o teste de `TrackerSets` dentro de um lado com a `LateSets`; o `draw-split` ganhou um caso novo e o mutante `tracker-sets-not-noted-by-side` passou a morrer (antes sobrevivia: 0 de 16).
+- Já abertos antes da poda e não mexidos (hipótese: nasceram de cabeçalhos que mudaram depois dos scripts): `clear-cover` `gcb-walked-cap-1024` sobrevive (`collector_budget.h`, 0 de 14); `cq-harness` `fsn-md-host-wait-ignored` (padrão 0 vezes); `command-list-harness` `kepler-early-run` (padrão casa 3 vezes em `kepler_compute.cpp`); `back-stats-harness` `rpu-idle-as-batch` (padrão velho). O script de cada um para no primeiro, então os mutantes depois deles não rodaram: `clear-cover` e `cq-harness` depois do primeiro defeito; `command-list` e o resto do `back-stats` inteiros.
+- Os commits agrupam o código numa mudança grande: os consumidores se entrelaçam (o mesmo arquivo de teste e de política mexe em vários), então só o primeiro e o segundo são compiláveis sozinhos de forma independente.
+
+### 10.9 Relato: E1 Parte A, ciclo de vida em quatro fases (codador, 2026-11-26; sobre `9620b803`)
+
+```text
+Item: E1 Parte A (10.7.2 e 10.7.4). Commits: `9620b803..bbca79d0` (5 commits). Relato: `critical-path-study.md` 10.9.
+Harnesses: frame-stats-harness: 515 casos / 1344097 asserções nos três builds (9 casos novos `[session-lifecycle]`); policy-harness: 105 casos / 1690 asserções (seis builds) e as 11 seleções de 1 caso; back-stats-harness: 48 casos / 1278 asserções (seis rodadas); command-list-harness: 31, 16, 3 e 1 casos nos três builds (fmt 12 da pasta do `msvc-check`); gpu-written-lists-harness: 22 e 98 casos; `stats_sites.py --check`, `docs_check.py --check` e `--commits`, `code_index.py --check`: 0 problemas.
+Mutações: `session-lifecycle-mutants.py` 48 de 48 derrubadas por asserção (40 no cabeçalho, 8 no `syncpoint_manager.cpp`); controle 0 de 9; controles do executor 11 de 11; `render-thread-mutants.py take-draw-thread-noop` (padrão reescrito) derrubado.
+msvc-check: 27 arquivos, 26 verificados, 0 parciais, 1 não verificado (`vk_present_manager.cpp`: falta `vulkan/vk_enum_string_helper.h`), 0 falhas, 0 achados.
+Não compilou na nuvem: `core/core.cpp`, `video_core/gpu.cpp`, `vk_rasterizer.cpp`, `renderer_vulkan.cpp`, `vk_pipeline_cache.cpp`, `vk_present_manager.cpp`, `nvhost_ctrl.cpp` (só `msvc-check`; o último sem verificação).
+Só o Windows confirma: abrir e fechar (`quit` e menu) nos 4 jogos, 2ª partida no mesmo processo (`Stats-B1`), `capture_compat=on` e apresentação síncrona, sem travar nem `0xC0000005`; a linha `[SessionLifecycle] state=Stopped ... violations=0` e nenhum `[SessionLifecycle]` de aviso no log; quadro do Ocarina e do FE no ruído.
+Custo esperado: no caminho quente, os cinco leitores dos ganchos fazem a mesma carga acquire de um global de inicialização constante (`constinit`); nada novo por draw. O fechamento passa a esperar a fila do worker e da apresentação antes de destruir caches.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Desvio (acréscimo fora de 10.7):** `~nvhost_ctrl` desregistra as ações de host das esperas ainda armadas (`src/core/hle/service/nvdrv/devices/nvhost_ctrl.cpp:32`), como `IocCtrlClearEventWait` já faz. Motivo: a Fase 1 destrói os serviços (`services.reset()`) com `GPU`/`GPUBack`/`GPUFencingThread` vivos, e a ação registrada em `nvhost_ctrl.cpp:214–221` captura `this`; um `IncrementHost` de cerca depois disso rodaria um `nvhost_ctrl` liberado (verificado por leitura; antes só a thread de cercas tinha essa janela). Commit próprio (`32c0a8dc`), para o revisor aceitar ou pedir outro dono.
+- **Desvio de nome:** o desarme é `SessionLifecycle::Current().ClearFrontBack()` / `ClearRender()` / `ClearIfOwner()` (no dono, que confere o estado), não `Hooks().ClearFrontBack()`; `Hooks()` só lê. O registro é por `ArmDrawThread`, `ArmStreamWrite`, `ArmFrontDrain`, `ArmFlushCarried`, `ArmRenderPages`.
+- **Lacuna decidida:** o cabeçalho é puro, então o `LOG_ERROR`/`LOG_WARNING` `[SessionLifecycle]` sai por um sink (`SetSink`) que `core.cpp` instala no `Load`; sem sink, só conta. `Reset()` no início do `Load`, `Begin()` no fim do `Load` com sucesso; um `Load` que falha deixa `Idle`, e o `Shutdown` de lá roda as quatro fases uma vez; o segundo `ShutdownMainProcess` (o do frontend depois da falha) não faz nada e diz isso em `LOG_INFO`.
+- **Lacuna decidida:** "drena workers de `pipeline_cache`" ficou como parar e juntar (`Common::StatefulThreadWorker::StopAndJoin`): cada worker termina a tarefa em curso e as da fila caem sem rodar, contadas em `pipeline_tasks`, como o destrutor já fazia; drenar a fila inteira podia segurar o fechamento numa rajada de compilação.
+- **Lacuna decidida:** `FenceManager::Stop()` junta a thread e descarta a fila restante sem rodar as operações, contada em `fences`; `GpuSplit::Stop(true)` conta em `ring` as palavras escritas e não executadas (`write_position - consumed`); `ClearPendingActions` conta em `syncpoints`. Também é violação um gancho ainda armado depois da Fase 2 ou 3 (desarmado na hora), além do que 10.7.2 lista.
+- **Lacuna decidida:** `command_capture` sai na Fase 3 (`RasterizerVulkan::StopThreads`), antes do `WaitWorker` da Fase 4, como 10.7.2 pede; o staging usa `FreeDeferredStagingBuffer`. `~RasterizerVulkan` e `~RendererVulkan` sem as fases avisam (`LOG_WARNING [SessionLifecycle]`) e fazem a ordem antiga, agora com `WaitPresent` e `PresentManager::Stop` antes do `WaitIdle`.
+- **Risco para o Windows (hipótese):** com `is_powered_on=true` durante `CloseServices`, `ServiceFrameworkBase::HandleSyncRequest` (`src/core/hle/service/service.cpp:176`) volta a escrever a resposta na memória do convidado, que ainda vive até `kernel.Shutdown()`; e a `GPU` consome listas com os serviços sendo destruídos. A ordem é a de 10.7.2; a bateria de abrir e fechar decide.
+### 10.10 Parecer do diff da sonda de E4 sobre `86a844fb` (revisor, 2026-11-26)
+
+**Veredito: aprovado.** [B] abertos: nenhum.
+
+- **[D] DCE-D1 — A remoção de um pedido de envio pode reaparecer na leitura.** Os dois sítios só suprimem o
+  pedido de `RecordEarlyDownloads`. O de `RecordListedPageCopies` mantém o envio pelo mesmo caminho, e o
+  contador fica inativo com `off` (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:945–950,3230–3256,4523–4537`).
+  Uma leitura de cópia ainda no tick aberto força `SubmitForHostRead` antes de esperar
+  (`src/video_core/buffer_cache/buffer_cache.h:373–407`). Portanto, `early-copy flushes skipped` conta decisões
+  locais, e `submits/s` mede o efeito líquido. No A/B previsto para E0, ler ambos com `early ticks submitted by a
+  read`, espera total de leitura, cópias adiantadas, cauda do quadro e imagem. Se cair só o contador dos sítios
+  e os envios migrarem para a leitura, E4 precisa de uma fronteira de envio anterior a essa espera. Se caírem
+  os envios totais, mas o quadro e a cauda não moverem, a hipótese de que esses envios limitam o trecho perde
+  força. O teste da imagem continua necessário antes de aproveitar o resultado.
+
+**Rodou:** leitura dos dois sítios, do consumidor do tick e dos contadores. **Validação pendente:** A/B em jogo para
+medir o teto e confirmar o modo efetivo no log.
+
+### 10.11 Parecer do diff de E1 Parte B sobre `86a844fb` (revisor, 2026-11-26)
+
+**Veredito: aprovado.** [B] abertos: nenhum.
+
+- **[D] E1-PODA-D1 — Lacuna no caminho real de Kepler.** O conserto de `kepler-early-run` em `7feef1e4` voltou
+  a testar o laço correspondente no harness. As outras entradas de `KeplerCompute::FrontCallMultiMethod`
+  ainda carecem de casos que derrubem mutações dos laços de `0x107` e `0xae` a `0xb0` (handoff do planejador,
+  `d9bb2edc`). A alteração deixou a leitura inline como padrão fixo e preservou a leitura coerente nos demais
+  QMDs (`src/video_core/engines/kepler_compute.cpp`, `ProcessNativeMethod`). Incorporar esses casos quando E3
+  tocar o caminho de listas/Kepler. Diferença de comandos ou regressão demonstrada nesse caminho reabre o achado.
+
+**Rodou:** sonda C++ dos registros de `2521e1b2` e `86a844fb`, quatro verificações. Contou 46 entradas com a
+sonda de teto na base anterior e 25 na ponta, confirmou 21 retiradas e comparou os 25 padrões sobreviventes.
+Também conferi `capture_compat` na projeção e nos consumidores Vulkan, `gpu_list_reads=entry/verify`,
+`acquire_answer=verify`, `held_write_answer=lock/mirror` e o resultado interno `Driver` de `vk_pipeline_cache=auto`.
+**Validação pendente:** build completo e linha de políticas nas partidas normais.
+
+### 10.12 Parecer do diff de E1 Parte A sobre `86a844fb` (revisor, 2026-11-26)
+
+**Veredito: bloqueado.** [B] abertos: E1-A-B1 a E1-A-B4. A junta de R e dos workers precede o fechamento do CSV,
+e a ordem `WaitWorker → WaitPresent → Stop → Finish → WaitIdle` fecha o caminho de apresentação de 10.6.
+
+- **[B] E1-A-B1 — O callback de `nvhost_ctrl` pode usar o evento depois da liberação.** Um pedido normal de
+  espera assíncrona arma uma ação que captura `this`. O callback já em `Signalling` pode estar prestes a chamar
+  `KEvent::Signal`, ou ter sinalizado e ainda precisar gravar `Signalled` em `events[slot]`. O destrutor só
+  entra no guard do `SyncpointManager` para `Waiting`; em `Signalling` libera os eventos sem esperar a ação
+  retornar (`src/core/hle/service/nvdrv/devices/nvhost_ctrl.cpp:32–51,203–223`,
+  `src/video_core/host1x/syncpoint_manager.cpp:76–89`,
+  `src/core/hle/service/kernel_helpers.cpp:71–75`). No fechamento as threads que entregam as cercas seguem
+  vivas durante a destruição dos serviços (`src/core/core.cpp:524–552`,
+  `src/video_core/fence_manager.h`, `SignalSyncPoint` e `ReleaseThreadFunc`). A rotina de limpar a espera
+  também pode produzir `Cancelled` enquanto um callback já iniciado ainda roda
+  (`nvhost_ctrl.cpp:288–308`). **Fecha quando** a destruição remover as ações pendentes e esperar toda ação
+  iniciada que ainda pode tocar o evento, inclusive após um clear. Eu usaria o guard de ações como barreira de
+  encerramento, depois de cancelar as pendentes e antes de soltar o evento, com identificador cuja validade
+  sobreviva à retirada da ação. Uma checagem de estado atômico isolada deixa a janela aberta.
+
+- **[B] E1-A-B2 — Encerrar produtores ainda libera mapeamentos usados pelo consumidor.** A Fase 1 mantém
+  `DispatchCalls` ativo enquanto fecha serviços e encerra processos. A destruição de `NVDRV` chama
+  `CloseSession`, que desmapeia os últimos handles e devolve sua área de SMMU
+  (`src/core/core.cpp:532–552`, `src/core/hle/service/nvdrv/nvdrv_interface.cpp:305–310`,
+  `src/core/hle/service/nvdrv/core/container.cpp:117–134`, `src/core/hle/service/nvdrv/core/nvmap.cpp:83–113,273–295,328–342`).
+  Um GPFIFO já aceito pode buscar suas palavras por um endereço de dispositivo cujo mapeamento acabou de
+  sumir (`src/video_core/dma_pusher.cpp:376–389`). `Unmap` zera o endereço físico, `GetPointer` retorna
+  nulo nessa entrada e o caminho de página normal em `ReadBlockImpl` passa esse ponteiro para `memcpy`
+  (`src/core/device_memory_manager.inc:249–263,354–373`, `src/video_core/memory_manager.cpp:485–514`).
+  Manter o `KProcess` vivo ou o `MemoryManager` do canal em `shared_ptr` não mantém o mapeamento.
+  **Fecha quando** a entrega definir e implementar a barreira entre parar os produtores e liberar seus
+  recursos. Eu fecharia a entrada e aguardaria as threads de serviço, preservaria os donos dos mapeamentos
+  enquanto frente/trás/R aposentam ou descartam o trabalho aceito e só então liberaria os recursos que eles
+  referenciam. Separar a espera dos produtores da destruição de seus objetos evita reintroduzir E1-B1.
+
+- **[B] E1-A-B3 — Cancelar `WaitHost` pode desfazer a suspensão do fechamento.** O ioctl de fallback segura
+  `suspend_guard` via `StallApplication`, dorme em `WaitHost` e chama `UnstallApplication` ao retornar
+  (`src/core/hle/service/nvdrv/devices/nvhost_ctrl.cpp:161–169`). A Fase 1 agora provoca esse retorno via
+  `CancelWaits` imediatamente antes de chamar `kernel.SuspendEmulation(true)` sem o guard
+  (`src/core/core.cpp:300–312,524–538`). Com o jogo em execução, o ioctl pode retomar threads após a
+  solicitação de suspensão, enquanto `SuspendEmulation(true)` ainda gira esperando os núcleos saírem dos
+  processos. O método depende de serialização externa e só solicita suspensão uma vez
+  (`src/core/hle/kernel/kernel.cpp:1213–1255`). **Fecha quando** a suspensão terminal e a retomada do ioctl
+  forem serializadas: publicar o fechamento, cancelar as esperas antes de tentar tomar o guard e impedir
+  que uma espera cancelada retome o convidado. Conferir o fechamento com o ioctl já estacionado e também
+  com o ioctl a caminho de `StallApplication`.
+
+- **[B] E1-A-B4 — O descarte da frente ainda é silencioso.** A frente sai no pedido de stop sem consumir
+  `state.queue` e pode sair logo depois de retirar `next`, antes de executá-lo
+  (`src/video_core/gpu_thread.cpp:67–76,113–141,176–179,248–254`). Com listas assíncronas enfileiradas
+  durante uma partida, o contador `ring` só vê palavras que já chegaram à trás
+  (`src/video_core/gpu_split.cpp:194–204`). Um encerramento com zero descartes no resumo pode ter perdido
+  listas ainda na frente (`AGENTS.md` 5.1 e compromisso de descarte explícito de 10.7.1).
+  **Fecha quando** o fechamento aposentar ou cancelar e contabilizar os comandos aceitos, inclusive o item
+  já retirado que ainda não começou. A prova precisa distinguir fila vazia de fila com trabalho abandonado.
+
+**Rodou:** sonda com o `SyncpointManager` real e a vida do evento modelada, quatro asserções. A ação em
+`Signalling` continuou após o ramo de destruição liberar o evento no modelo. **Validação pendente:** build
+completo e integração em jogo. A validação Windows usa os logs das partidas normais, conforme a decisão
+mais recente em `windows-pending.md`.
+
+### 10.13 Relato: delta de E1 Parte A para 10.12 (codador, 2026-11-26; sobre `930cdf5d`)
+
+```text
+Item: E1 Parte A, delta de 10.12 (E1-A-B1, B3 e B4; B2 parado). Commits: `930cdf5d..5a17a4f5` (3 commits). Relato: `critical-path-study.md` 10.13.
+Harnesses: frame-stats-harness: 518 casos / 1344115 asserções nos três builds (-O2, TSan, ASan+UBSan; 3 casos novos `[session-lifecycle]`); policy-harness: 105 casos / 1690 asserções (seis builds) e as 11 seleções de 1 caso; back-stats-harness: 48 casos / 1278 asserções (seis rodadas); `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `session-lifecycle-mutants.py` 54 de 54 derrubadas por asserção (6 novas: `flush-no-guard`, `cancel-not-sticky`, `unrun-ignores-taken`, `unrun-ignores-queue`, `unrun-keeps-queue`, `summary-front-queue-missing`); controle 0 de 12; controles do executor 11 de 11. À mão: `PopWait` que sempre diz "tirou" derruba o caso de B4.
+msvc-check: 8 arquivos, 8 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+Não compilou na nuvem: `core/core.cpp`, `nvhost_ctrl.cpp`, `gpu_thread.cpp` (só `msvc-check`).
+Só o Windows confirma: abrir e fechar sem travar nem `0xC0000005`, com `front_queue=` na linha `[SessionLifecycle]`; o fechamento com o ioctl de fallback de `NvHostCtrl` estacionado.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; no laço da thread `GPU`, um booleano em registrador por comando.
+Lacunas locais decididas: ver abaixo.
+Parei por: E1-A-B2, lacuna de contrato em `src/core/core.cpp`, `ShutdownMainProcess`: mover os resets não move o fim do NVDRV dos jogos nativos e adia a junta de `VSyncThread` para depois da Fase 4 (abaixo).
+```
+
+- **E1-A-B2 parado (verificado por leitura).** Os caminhos do NVDRV depois da Fase 4 são seguros: `UnmapMemory`, `InvalidateRegion` e `OnCacheInvalidation` passam por `CatchUpRender`, que volta na hora fora de E e, em E, porque `WaitPlayedSlept` devolve 0 com R parado (`vk_rasterizer.cpp:1488`, `render_thread.h:431–433`); `TextureCache::UnmapMemory` apaga com `FramebufferRemoval::Defer` sem gravar no escalonador (`texture_cache.h:1193`); o resto é só trava de cache. Mas a ordem pedida não fecha o [B]: (1) o NVDRV do jogo nativo (`nvdrv:gsv`, `graphics_supervisor.cpp:2239`) vive só na sessão do `ServerManager` do `am` (`graphics_session.cpp:25–28`) e morre em `kernel.CloseServices()` (`kernel.cpp:211`, `server_manager.cpp:114–120`), ainda na Fase 1; `services.reset()` não o segura. Só os NVDRV registrados por nome (`nvdrv`, `nvdrv:s`, `nvdrv:t`, `nvdrv.cpp:109–117`) vivem até `service_manager.reset()` (`sm.h:103`). (2) `service_manager.reset()` também destrói o `Container` do `vi` e junta `VSyncThread` (`conductor.cpp:41,55–61`); depois da mudança, um `ProcessVsync` em voo em `SetShuttingDown` chega a `RequestComposite` → `TickGPU` (`gpu.cpp:609`) → `PushCommand` (`gpu_thread.cpp:241`) com a thread `GPU` já juntada: comando perdido sem conta e, com a fila cheia, `EmplaceWait` espera para sempre (`bounded_threadsafe_queue.h:87`). (3) `core_timing.ClearPendingEvents()` adiado deixa os eventos de serviço (`NativeViBufferRelease`, `graphics_supervisor.cpp:983`) rodando nas Fases 2 a 4. Fechar pede separar, no kernel, parar as threads de serviço de destruir as sessões (desenho).
+- **Desvio (E1-A-B3):** a retomada em `UnstallApplication` olha `terminal_suspend` (`core.cpp:312`), não `is_shutting_down`: o frontend liga este antes de `RequestGameExit` (`src/yuzu/main_window.cpp:2096–2098`), com o jogo ainda precisando rodar para sair. A pausa do relógio que `StallApplication` tomou continua desfeita; só a retomada do convidado cai. `is_shutting_down` já era atômico (`seq_cst`). O cancelamento já era permanente (`waits_cancelled`, `syncpoint_manager.cpp:91–100`) e volta a falso com o `Host1x` novo de cada `Load`; o caso novo só o prova com limite.
+- **Lacuna decidida (E1-A-B1):** a barreira no clear só corre quando o estado anterior era `Signalling` (`nvhost_ctrl.cpp:311`): de `Waiting`, o `DeregisterHostAction` já toma o mesmo guard. A ordem de travas é a de antes (`NvEventsLock` → `guard`); a ação não toma `NvEventsLock`.
+- **Lacuna decidida (E1-A-B4):** `SPSCQueue::PopWait(T&, stop_token)` passa a devolver se tirou (`bounded_threadsafe_queue.h:46`), para saber se `next` foi tirado sem rodar; os outros chamadores ignoram o valor. O dreno da fila sai da thread `GPU` antes de `split.Stop(true)` (`gpu_thread.cpp:184`).
+
+### 10.14 Adendo de desenho fechado: `E1-A-B2` — separar parada de threads de serviço da destruição de sessões (2026-11-26; sobre `21ee193`)
+
+Resolve os três obstáculos levantados em `10.13` sem reintroduzir `E1-B1` nem tocar em caminho quente:
+
+1. **Separar parada das threads de serviço da destruição das sessões (`nvdrv:gsv` e demais serviços):**
+   - `Service::ServerManager::Stop()` (novo, idempotente via `bool m_threads_stopped{false}` em `src/core/hle/service/server_manager.h`, `.cpp`): executa o trecho já existente no topo de `~ServerManager()` (`m_stop_source.request_stop()`, `m_wakeup_event->Signal(m_system.Kernel())`, `m_stopped.Wait()`, `m_threads.clear()`), **sem** destruir `m_servers` nem `m_sessions`. `~ServerManager()` chama `Stop()` primeiro e depois libera `m_servers`, `m_sessions` e eventos.
+   - `Kernel::KernelCore::StopServiceThreads()` (novo em `src/core/hle/kernel/kernel.h`, `.cpp`): sob `server_lock`, marca `services_stopping = true` (rejeitado junto com `is_shutting_down` em `KernelCore::RunServer`, `kernel.cpp:1008`) e chama `server->Stop()` em cada item de `server_managers`, mantendo `server_managers` vivo. `KernelCore::CloseServices()` segue fazendo `server_managers.clear()` (agora já com zero threads de serviço rodando).
+2. **Parar e juntar `vi::Conductor::VsyncThread` ainda na Fase 1 (sem destruir `service_manager`):**
+   - `Service::VI::Conductor::Stop()` (novo, idempotente em `src/core/hle/service/vi/conductor.h`, `.cpp`): faz `UnscheduleEvent(m_event)`, `m_thread.request_stop()`, `m_signal.Set()` e **`m_thread.join()`** se `m_thread.joinable()`. `~Conductor()` chama `Stop()`.
+   - `Service::VI::Container::OnTerminate()` (`src/core/hle/service/vi/container.cpp:44`): chama `if (m_conductor) { m_conductor->Stop(); }` **fora de `m_lock`** (evita deadlock com `ComposeOnDisplay`, que toma `m_lock` em `container.cpp:276`), e só depois toma `m_lock`, marca `m_is_shut_down = true` e limpa camadas/displays (`DestroyLayerLocked` só toca `m_surface_flinger`/`m_layers`, não chama `CloseSession`).
+   - Em `ShutdownMainProcess()` (`src/core/core.cpp`), **`gpu_core->BeginShutdown()` e `host1x_core->GetSyncpointManager().CancelWaits()` sobem para antes de `stop_event.request_stop()`**: quando `stop_event.request_stop()` dispara o `std::stop_callback` de `VI::LoopProcess` (`vi.cpp:29`) → `Container::OnTerminate()`, qualquer `WaitForComposite()` em `VSyncThread` já está destravado e `VSyncThread` junta ainda na Fase 1, com `GPU` vivo.
+3. **Ordem exata em `ShutdownMainProcess()` (`src/core/core.cpp`):**
+   - **Fase 1 (`StoppingProducers`):** `debug_service.reset()`, `SetShuttingDown(true)`, `exit_locked/exit_requested=false`, `Common::ADPF::Shutdown()`, captura `(program_id, title)`, `gpu_core->BeginShutdown()`, `CancelWaits()`, **`stop_event.request_stop()`** (junta `VSyncThread`), `core_timing.SyncPause(false)`, `Network::CancelPendingSocketOperations()`, trava `suspend_guard` + `terminal_suspend` + `kernel.SuspendEmulation(true)`, **`kernel.StopServiceThreads()`** (junta todas as threads de serviço mantendo sessões e mapeamentos SMMU/nvmap vivos), `kernel.ShutdownCores()`, `cpu_manager.Shutdown()`, `fs_controller.Reset()`, `cheat_engine.reset()`, **`core_timing.ClearPendingEvents()`** (permanece na Fase 1: zero eventos de tempo como `NativeViBufferRelease` disparam nas Fases 2–4), `audio_core.reset()`, `is_powered_on = false`.
+   - **Fases 2–4:** inalteradas (`StopFrontAndBack` → `ClearPendingActions` → `ClearFrontBack` → `StopRenderAndFences` → `DrainWorker`). Durante todas elas, zero produtores estão vivos e os donos de mapeamento (`NVDRV`, `nvdrv:gsv`, `vi::SharedBufferManager`) seguem intactos.
+   - **Pós-Fase 4, antes de `gpu_core.reset()`:** **`kernel.CloseServices()`**, **`services.reset()`**, **`service_manager.reset()`** (destrói `nvdrv:gsv`, `nvdrv*` e `vi::Container`, desmapeando SMMU/nvmap com todas as threads de GPU já paradas e `gpu_core`/`host1x_core`/`kernel` ainda vivos), seguido de `app_loader.reset()`, `gpu_core.reset()`, `host1x_core.reset()`, ..., `kernel.Shutdown()`.
+4. **Verificação:** `msvc-check` (0 achados) nos arquivos tocados (`server_manager.*`, `kernel.*`, `conductor.*`, `container.cpp`, `core.cpp`) + caso puro em `session_lifecycle.cpp` cobrindo a barreira (serviços/sessões destruídos só após Fase 4, depois de produtores parados na Fase 1) com mutante dedicado no `session-lifecycle-mutants.py`.
+
+
+### 10.15 Relato: fechamento de E1-A-B2 (codador, 2026-11-26; sobre `81694392`)
+
+```text
+Item: E1 Parte A, E1-A-B2 (10.14, passos 1 e 2; passo 3 parado). Commits: `81694392..` (5 commits; o último é este relato). Relato: `critical-path-study.md` 10.15.
+Harnesses: frame-stats-harness: 522 casos / 1344141 asserções nos três builds (-O2, TSan, ASan+UBSan; 4 casos novos `[service-stop]`); policy-harness: 105 casos / 1690 asserções (seis builds) e as seleções de 1 caso; `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `service-stop-mutants.py` 7 de 7 derrubadas por asserção, controle 0 de 4; `session-lifecycle-mutants.py` 54 de 54 (header não tocado).
+msvc-check: 10 arquivos, 10 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+Não compilou na nuvem: `core.cpp`, `kernel.cpp`, `server_manager.cpp`, `conductor.cpp`, `container.cpp` (só `msvc-check`).
+Só o Windows confirma: abrir e fechar (`quit` e menu) sem travar nem `0xC0000005`, com `VSyncThread` juntada no pedido de parada; nenhuma linha `[SessionLifecycle] a service server asked to run after...` numa partida normal.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; só o encerramento.
+Lacunas locais decididas: ver abaixo.
+Parei por: lacuna de contrato em `src/core/core.cpp`, `ShutdownMainProcess`: as sessões de áudio não sobrevivem a `audio_core.reset()` na Fase 1 (abaixo); `CloseServices`, `services.reset` e `service_manager.reset` ficam na Fase 1.
+```
+
+- **Parado no passo 3 (verificado por leitura).** O `IAudioRendererManager` (porta `audren:u`, `audio.cpp:261–262`) é dono do `AudioCore::Renderer::Manager` (`audio_renderer_manager.h:36`), cujo `SystemManager` guarda uma referência ao renderizador do ADSP de `audio_core` (`system_manager.cpp:19`) e roda a thread `AudioRenderSystemManager` com `Signal`/`Wait` nele (`system_manager.cpp:29–40`). Com `CloseServices` depois da Fase 4 e `audio_core.reset()` na Fase 1 (10.14, passo 3), essa thread usa o ADSP destruído, e o destrutor das sessões depois da Fase 4 também: `~IAudioRenderer` → `Finalize` → `System::Stop` espera `terminate_event` (`audio_renderer.cpp:47–51`, `renderer/system.cpp:439–448`), que só a thread do `SystemManager` sinaliza (`renderer/system.cpp:631`), e `SystemManager::Stop` chama `audio_renderer.Stop()` (`system_manager.cpp:52–58`); `~IAudioOut` → `Free`/`Finalize` chega ao `output_sink` de `audio_core` (`audio_out_system.cpp:42–45`, `audio_core.cpp:42`). Manter a ordem antiga nesse ponto (`audio_core.reset()` depois de `CloseServices`) deixa vivas nas Fases 2 a 4 o ADSP e o `SystemManager`, e o ADSP chega à frente da GPU: `CaptureCommand` grava a memória do convidado com `Write32` (`capture.cpp:25–27`) → `Write<T>` → `HandleRasterizerWrite` (`memory.cpp:817`) → `InvalidateGPUMemory` → `GPU::InvalidateRegion` (`memory.cpp:1079`) → `TickGPU`/`WaitForSyncOperation` (`gpu.cpp:546–551`) com a thread `GPU` juntada; e lê memória de processo já terminado em `ShutdownCores`. Fechar pede desenho: parar o processamento de áudio na Fase 1 sem destruir as sessões (o `SystemManager` é da sessão, o ADSP é de `audio_core`).
+- **Conferência 1 (quem chama a frente entre a Fase 1 e a 2), verificado por leitura.** `PushGPUEntries` (`nvhost_gpu.cpp:436–462`), `RequestComposite`/`WaitForComposite` (`nvdisp_disp0.cpp:101,109`): threads de serviço (`nvservices`, `am` para `nvdrv:gsv`), paradas por `StopServiceThreads` (`core.cpp:554`), e `VSyncThread` (`hardware_composer.cpp:80`), juntada por `Conductor::Stop` no pedido de parada (`core.cpp:539`, `container.cpp:48`); em núcleo único a composição é evento do `CoreTiming`, retirado com espera em `Conductor::Stop` (`conductor.cpp:63`). `InvalidateRegion`/`GetAppletCaptureBuffer` do `vi` (`shared_buffer_manager.cpp:249,525`) e do decodificador nativo (`native_video_decoder.cpp:570,651`, em `PumpOutput`, na thread do `am`): serviço. `OnCPURead`/`InvalidateGPUMemory` (`memory.cpp:895,921,1079`): núcleos (`cpu_manager.Shutdown`, `core.cpp:558`), serviço e áudio (`audio_core.reset`, `core.cpp:564`, com as sessões já destruídas). Incremento de syncpoint fora da GPU: `native_video_decoder.cpp:133,687` (serviço). Eventos de serviço do `CoreTiming`: `ClearPendingEvents` (`core.cpp:563`). Threads de sessão que sobreviveriam ao passo 3 sem tocar a frente: `NativeVideoDecode` (`native_video_decoder.cpp:470–492`, só decodifica), `TimeWorker` (`glue/time/worker.cpp:125`), trabalhadores do `nifm` e do `nim`. Lacuna só a de áudio, acima.
+- **Conferência 2 (sessões depois da Fase 4):** os caminhos do 10.13 continuam (`DeviceMemoryManager::Unmap` → `device_inter->InvalidateRegion` é o rasterizador direto, `device_memory_manager.inc:253`, `gpu.cpp:190`; `~nvhost_gpu` só libera eventos e syncpoint, `nvhost_gpu.cpp:53–58`). Não exercido: as sessões seguem destruídas na Fase 1.
+- **Conferência 3 (`StopServiceThreads` sem deadlock):** `WaitHost`/`WaitGuest` liberados por `CancelWaits` (`core.cpp:537`), agora antes do pedido de parada; `WaitForComposite` e `WaitForSyncOperation` por `BeginShutdown` (`gpu.cpp:392–402,643–652`); `PushCommand` com fila cheia: a thread `GPU` consome até a Fase 2. Resíduo de antes, não novo: um `DequeueBuffer` bloqueado (`buffer_queue_producer.cpp:220`) só a composição libera; `Container::OnTerminate` não abandona a fila (`surface_flinger.cpp:152–155`), e a `VSyncThread` já saía no primeiro despertar com `IsShuttingDown` (`conductor.cpp:99–103`), então o `CloseServices` de antes tinha a mesma espera.
+- **Lacuna decidida:** servidor recusado (`kernel.cpp:1036–1044`) marca `MarkRefused` e o destrutor não espera um laço que nunca rodou (antes, a recusa por `is_shutting_down` deixava a thread presa no `~ServerManager`). A recusa por `is_shutting_down` também fecha a admissão e conta; `Initialize` abre de novo (`kernel.cpp:96`). A segunda chamada de `StopOnce` espera a primeira terminar (mutex), não volta antes.
+- **Desvio:** `ADPF::Shutdown()` fica depois do pedido de parada (ordem antiga), não antes como lista 10.14: a `VSyncThread` chama `ADPF::SetTargetWorkDuration` até ser juntada. A ordem B3 se mantém: `terminal_suspend` (`core.cpp:533`) antes de `CancelWaits` (`core.cpp:537`), ambos antes de tomar `suspend_guard`.
+
+### 10.16 Adendo de desenho fechado: `E1-A-B2` passo 3 — parar áudio na Fase 1 e destruir sessões + `audio_core` pós-Fase 4 (2026-11-26; sobre `6a381b5`)
+
+Fecha a lacuna de áudio de `10.15` no mesmo molde de `VI::LoopProcess` (`vi.cpp:29`), liberando a descida de `CloseServices()`, `services.reset()` e `service_manager.reset()` para pós-Fase 4:
+
+1. **Parar `AudioRenderSystemManager` e `ADSP::AudioRenderer` na Fase 1 (sem destruir as sessões):**
+   - `Service::Audio::LoopProcess(Core::System& system, std::stop_token token)` (`src/core/hle/service/audio/audio.cpp:239`, `audio.h`, `services.cpp:92` — passa `token` como `VI::LoopProcess` já faz): registra `std::stop_callback cb(token, [audio_renderer] { audio_renderer->Stop(); });` (só `audren:u` / `aud:u`, compartilhado por `audio_renderer`, possui `AudioCore::Renderer::Manager`; `ForApplet` e `ForDebugger` são stubs).
+   - `IAudioRendererManager::Stop()` (`audio_renderer_manager.h`, `.cpp`): encaminha para `if (impl) { impl->Stop(); }` (`Manager::Stop()` → `SystemManager::Stop()`).
+   - `AudioCore::Renderer::SystemManager::Stop()` (`src/audio_core/renderer/system_manager.h`, `.cpp`): idempotente e serializado sob `mutex2` (mesma trava de `Add`/`Remove`; a thread `AudioRenderSystemManager` só toma `mutex1`, nunca `mutex2`, logo sem deadlock): marca `stopped = true` (`Add()` passa a recusar novos sistemas com `return false;` quando `stopped`), se `active` desliga `active = false`, faz `thread.request_stop()`, `thread.join()`, `audio_renderer.Stop()` (junta `ADSP::AudioRenderer::main_thread` e fecha streams, `audio_renderer.cpp:44–65`); em seguida, sob `mutex1`, chama `system->NotifyTerminated()` (`terminate_event.Set()` em `AudioCore::Renderer::System`) para cada `System*` ainda em `systems`. Assim, quando `~IAudioRenderer` → `Finalize()` → `System::Stop()` rodar pós-Fase 4, `terminate_event.Wait()` (`renderer/system.cpp:447`) retorna na hora sem travar.
+2. **Parar `AudioManager` na Fase 1, destruir `audio_core` pós-Fase 4:**
+   - Na **Fase 1** (`src/core/core.cpp`), após `kernel.StopServiceThreads()`, `kernel.ShutdownCores()`, `cpu_manager.Shutdown()` e `core_timing.ClearPendingEvents()`, chama **`audio_core->Shutdown()`** (já existe e é idempotente: junta a thread `AudioManager`, `audio_manager.cpp:37–43`), mantendo o objeto `audio_core` vivo (`output_sink`, `input_sink` e `ADSP::OpusDecoder`, que só responde a chamadas `hwopus` já paradas em `StopServiceThreads` e é usado no destrutor das sessões `hwopus`).
+   - Resultado no fim da Fase 1 (`is_powered_on = false`): **zero threads produtoras vivas** (`CPUCore_N`, threads de serviço, `VSyncThread`, `AudioRenderSystemManager`, `ADSP::AudioRenderer`, `AudioManager` e eventos de `CoreTiming` todos parados com `GPU` e processos ainda vivos — zero escrita de `ADSP` na memória do convidado durante Fases 2–4).
+3. **Destruição das sessões e `audio_core` pós-Fase 4 (`src/core/core.cpp`, após `DrainWorker` e antes de `gpu_core.reset()`):**
+   - Ordem exata: **`kernel.CloseServices()`** → **`services.reset()`** → **`service_manager.reset()`** → **`audio_core.reset()`** → `app_loader.reset()` → `gpu_core.reset()` → `host1x_core.reset()` → ... → `kernel.Shutdown()`.
+   - Durante `CloseServices()` / `service_manager.reset()`: todas as threads de GPU estão mortas (elimina `E1-A-B2`, SMMU/nvmap sem corrida com `DmaPusher`), enquanto `gpu_core`, `host1x_core`, `kernel` e `audio_core` (sinks + `OpusDecoder`) seguem vivos para os destrutores das sessões (`nvdrv:gsv`, `IAudioRenderer`, `IAudioOut`, `IAudioIn`, `OpusDecoder`).
+4. **Verificação:** `msvc-check` (0 achados) nos arquivos tocados (`system_manager.*`, `renderer/system.*`, `audio_renderer_manager.*`, `audio.*`, `services.cpp`, `core.cpp`) + caso puro em `src/tests/core/service_stop.cpp` cobrindo parada idempotente de `Stop` com recusa de novo registro e despertar de `terminate_event` antes da destruição pós-Fase 4, com mutantes dedicados em `service-stop-mutants.py`.
+
+
+### 10.17 Relato: passo 3 de E1-A-B2 (codador, 2026-11-26; sobre `66559872`)
+
+```text
+Item: E1 Parte A, E1-A-B2 (10.16, passo 3 de 10.14). Commits: `66559872..` (4 commits; o último é este relato). Relato: `critical-path-study.md` 10.17.
+Harnesses: frame-stats-harness: 525 casos / 1344164 asserções nos três builds (-O2, TSan, ASan+UBSan; 3 casos novos `[service-stop]`); policy-harness: 105 casos / 1690 asserções (seis builds) e as seleções de 1 caso; `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `service-stop-mutants.py` 16 de 16 derrubadas por asserção (9 novas: `terminate-not-sticky`, `reset-clears-terminate`, `terminate-no-notify`, `wait-ignores-terminate`, `set-not-consumed`, `registry-every-time`, `registry-no-close`, `registry-no-terminate`, `registry-terminate-first`); `session-lifecycle-mutants.py` 54 de 54 (header não tocado).
+msvc-check: 15 arquivos, 15 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+Não compilou na nuvem: `core.cpp`, `system_manager.cpp`, `renderer/system.cpp`, `audio.cpp`, `audio_renderer_manager.cpp`, `services.cpp`, `nvhost_ctrl.cpp` (só `msvc-check`); o `SystemManager` real não monta em harness (precisa de `Core::System`): o caso da ordem é um modelo com a admissão, a trava e o `StopRegistry` reais.
+Só o Windows confirma: abrir e fechar (`quit` e menu) sem travar nem `0xC0000005`, com som tocando ao fechar; a linha `[SessionLifecycle] audio renderer manager stopped, N render system(s) still registered` uma vez por partida, e nenhuma `audio render system refused` numa partida normal.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; no ciclo do áudio (~200 Hz), o `Reset` do `terminate_event` toma uma trava como o `Common::Event` já tomava.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Lacuna decidida (fim sticky):** `terminate_event` virou `Core::TerminateLatch` (`service_stop.h`), com `Set`/`Reset`/`Wait` do `Common::Event` (auto-reset) e `Terminate` permanente. Um `Set` só (10.16) seria consumido pelo primeiro `System::Stop`; um segundo (`Start` e `Stop` de novo entre o pedido de parada e `StopServiceThreads`, ou o destrutor depois da Fase 4) esperaria para sempre (`common/thread.h:31–35`).
+- **Lacuna decidida (parada de `Remove`):** o corpo antigo de `SystemManager::Stop` virou `StopThreadsUnsafe` (`system_manager.cpp:65`), que `Remove` chama sob `mutex2` (`:108`) sem fechar a admissão: chamar o `Stop` novo ali travaria no próprio `mutex2`. A ordem do fechamento é `Core::StopRegistry` (`service_stop.h`): fecha a admissão, junta as threads, avisa os sistemas registrados.
+- **Desvio de forma:** `Audio::LoopProcess` sai do laço sem token em `services.cpp` e sobe antes dele (`services.cpp:90`), mantendo a ordem de partida dos processos.
+- **Conferência 1 (threads de `audio_core`), verificado por leitura.** `AudioRenderSystemManager` e `DSP_AudioRenderer_Main`: param no pedido de parada (`core.cpp:541` → `audio.cpp:275` → `system_manager.cpp:45–63`; `audio_renderer.cpp:44–65` junta a thread e fecha os streams do renderizador). `AudioManager` (libera e registra buffers de `AudioOut`/`AudioIn`: memória do convidado e `KEvent`): junta em `audio_core->Shutdown()` (`core.cpp:567`, `audio_manager.cpp:37–43`), depois de `ClearPendingEvents` (`core.cpp:562`), que tira o `AudioOutSampleTick` (`device_session.cpp:25,74`) e o temporizador do `audsmx:u`. Ficam vivas nas Fases 2 a 4: as threads de callback dos streams de `AudioOut`/`AudioIn`/`audsmx:u` (cubeb `cubeb_sink.cpp:169–187`, SDL `sdl3_sink.cpp:184–222`), que só tocam a fila do host e devolvem silêncio com `IsShuttingDown` (`sink_stream.cpp:122,174–183`), sem memória do convidado, evento do kernel nem GPU; e `DSP_OpusDecoder_Init/Main` (`opus_decoder.cpp:67–90`), parada no mailbox, que só responde ao `hwopus` (threads juntas) e ao destrutor das sessões, com buffer do host. Correção de passagem: antes, as sessões morriam com a `AudioManager` viva, cujo callback aponta para o `AudioOut::Manager` da sessão; agora ela junta antes.
+- **Conferência 2 (threads vivas do fim da Fase 1 à Fase 4), verificado por leitura.** As da GPU (consumidoras, paradas nas Fases 2 a 4); as de áudio acima; as de sessão que agora vivem até depois da Fase 4: `NativeVideoDecode` (`native_video_decoder.cpp:470–492`, só decodifica), `TimeWorker` (`glue/time/worker.cpp:125–200`, eventos do kernel e alarmes), trabalhadores do `nifm` (`nifm.cpp:311–329`) e do `nim` (`nim.cpp:115–125`), que sinalizam `KEvent` com o kernel vivo; nenhuma chama `PushGPUEntries`, `RequestComposite`, `InvalidateRegion` da GPU nem escreve memória do convidado. Resíduo de antes, não novo: o processo de host de cada `LoopProcess` (thread solta) desmonta os locais depois de `StopServiceThreads` sem que ninguém o espere (`am.cpp:17–29`: `EventObserver`, `ButtonPoller`, `WindowSystem`); não chega à frente da GPU.
+- **Conferência 3 (destrutores depois da Fase 4), verificado por leitura.** NVDRV/`nvdrv:gsv`: o caminho do 10.13 (`device_memory_manager.inc:253` → `vk_rasterizer.cpp:3826` → `CatchUpRender` com R parado); `~nvhost_ctrl` acha as listas de ações vazias (`ClearPendingActions` na Fase 2, `syncpoint_manager.cpp:108–122`) e não compara iterador (`:44`). `~IAudioRenderer` → `System::Finalize` → `Stop`: `terminate_event` já terminado (`system.cpp:447,452`); `PoolMapper::Unmap` não toca memória (`pool_mapper.cpp:154–166`); `Remove` acha a thread parada (`system_manager.cpp:108`). `~IAudioOut`/`~IAudioIn` → `System::Stop` → `ReleaseBuffers`: o `AudioIn` escreve com `WriteBlockUnsafe` (`device_session.cpp:115`), sem `HandleRasterizerWrite` (`memory.cpp:343–351`); `UnscheduleEvent` com o `CoreTiming` vivo. `OpusDecoder` (`opus/decoder.cpp:29–34`) com o ADSP de `audio_core` vivo. `vi`: `Conductor` já junto (`container.cpp:44–58`), `~SurfaceFlinger` só fecha o fd (`surface_flinger.cpp:27`); nenhum destrutor apresenta.
+- **Conferência 4 (travas), verificado por leitura.** A thread `AudioRenderSystemManager` só toma `mutex1` (`system_manager.cpp:34`) e a trava do `System`; `Stop` toma `mutex2` e depois `mutex1`, a ordem de `Add`/`Remove` (`:75,89,98,100`). O callback roda na thread que chama `request_stop` (a de `ShutdownMainProcess`), antes de `StopServiceThreads` (`core.cpp:541,556`): um `Add`/`Remove` de serviço espera o `mutex2` e então acha a admissão fechada ou a thread parada; um `System::Stop` de serviço parado no `Wait` não segura `mutex2` (`renderer/audio_renderer.cpp:38–47`: `system.Finalize` antes de `RemoveSystem`) e acorda pelo `Terminate`. Um servidor de áudio recusado não registra o callback, e não tem sessão.
+- **Não reproduzido nem medido:** nada roda o encerramento na nuvem.
+
+### 10.18 Parecer dos deltas de E1 Parte A sobre `12da0234` (revisor, 2026-11-26)
+
+A revisão confirmou a correção de dois problemas: o fechamento mantém o jogo suspenso e registra os comandos da frente descartados.
+
+Ainda há dois problemas a resolver antes de aprovar o encerramento:
+
+- **Cancelamento de notificações.** Uma notificação cancelada pode apagar outra espera que ainda está ativa. A revisão confirmou a perda de uma notificação em uma sonda. O jogo pode ficar esperando por um aviso que nunca chega.
+- **Memória gráfica ao fechar.** O fechamento em lote já espera a GPU. Uma sessão que termina sozinha ou uma liberação programada ainda pode devolver memória que a GPU está usando e causar uma falha ao fechar. A memória precisa continuar disponível até a GPU terminar, inclusive nesses dois casos.
+
+A confirmação em jogo segue pelos logs das partidas normais.
+
+### 10.19 Adendo de desenho fechado: `E1-A-B2` — adiamento nos dois pontos de desmapeamento nas Fases 1–4 (2026-11-26; sobre `d6b0bc5`)
+
+Fecha `E1-A-B2` (de `10.18`) nos **dois pontos de convergência** em vez de perseguir cada produtor de desmapeamento (fechamento de sessão por IPC, timer `GpuMemoryRelease`, limpeza no `vi::OnTerminate` ou futuros caminhos), mantendo intacto tudo o que já entrou em `10.14`–`10.17`:
+
+1. **Janela e sinal de adiamento (`VideoCommon::SessionLifecycle` em `src/video_core/session_lifecycle.h`):**
+   - Flag atômica `defer_unmaps` (`std::atomic<bool>`, `memory_order_acquire`/`release`): ligada na **entrada da Fase 1** (`BeginUnmapDeferral`, antes de `BeginShutdown`/`CancelWaits`/`request_stop`) e desligada **logo após o `DrainWorker()` da Fase 4** (`EndUnmapDeferral`), **antes** de `kernel.CloseServices()`. Fora do shutdown (`Running`), é uma única carga atômica falsa (sem trava nem alocação; os dois pontos já são caminho frio de `Unmap`/`Free`).
+   - Novo contador de descarte/adiamento `SessionDiscard::DeferredUnmaps` impresso no resumo `[SessionLifecycle]`.
+2. **Os dois pontos de convergência e a fila FIFO (`Core::DeferredUnmapQueue` em `src/core/service_stop.h` ou header puro dedicado):**
+   - **SMMU (`DeviceMemoryManager` em `src/core/device_memory_manager.h`, `.inc`; instância única em `host1x_core->MemoryManager()`):**
+     - `Unmap(DAddr, size_t)`, `Free(DAddr, size_t)` e `UnregisterProcess(Asid)` (`device_memory_manager.inc:203, 250, 563`): se `SessionLifecycle::Current().IsDeferringUnmaps()` for `true`, enfileiram `{Kind::Unmap | Kind::Free | Kind::UnregisterProcess, addr, size, asid}` numa **única fila FIFO** protegida por `deferred_unmap_mutex` (trava própria, nunca aninhada com `mapping_guard`), incrementam `DeferredUnmaps` e retornam mantendo as tabelas físicas (`tracked_entries`, `compressed_device_addr`, `registered_processes`) e o alocador intactos.
+     - **Por que `UnregisterProcess` entra na mesma fila:** um `CloseSession` por IPC na Fase 1 zera `registered_processes[asid.id]` (`device_memory_manager.inc:564`), o que quebraria `UpdatePagesCachedCount`/`ExtractCPUBacking` ainda em curso na GPU; na mesma FIFO, respeita a ordem exata **`Unmap → Free → UnregisterProcess`**.
+     - **Por que releitura na mesma faixa é segura durante Fases 1–4:** como `Free` também é adiado, o alocador nunca devolve nem reutiliza a mesma faixa `DAddr` durante o fechamento; e já estamos em `ShutdownMainProcess` (núcleos sendo suspensos na Fase 1), logo nenhum código da sessão depende de causar fault numa página recém-desmapeada.
+   - **VA da GPU (`Tegra::MemoryManager::Unmap(GPUVAddr, size_t)` em `src/video_core/memory_manager.h`, `.cpp`; cobre `nvhost_as_gpu` e `host1x.gmmu_manager`):**
+     - Se `IsDeferringUnmaps()` for `true`, enfileira `{gpu_addr, size}` no `deferred_unmaps` **do próprio `MemoryManager`** (sob sua trava própria, sem tocar `page_table`/`big_page_table_dev`/`kind_map`), incrementa `DeferredUnmaps` e retorna mantendo a tradução válida. Se um `MemoryManager` de AS for destruído antes do dreno (ninguém mais o referencia), o próprio destrutor libera suas tabelas sem ponteiro solto; os ainda referenciados por canais seguem vivos até `gpu_core.reset()`.
+     - Se um `Map` na Fase 1 sobrescrever um `GPUVAddr` cujo `Unmap` foi adiado, o `Map` grava a nova entrada normalmente e o `Unmap` adiado só roda após a Fase 4, com todas as threads da GPU mortas.
+3. **Dreno pós-Fase 4 (em `ShutdownMainProcess`, logo após `DrainWorker()` e antes de `kernel.CloseServices()`):**
+   - `lifecycle.EndUnmapDeferral()` → (a) `host1x_core->gmmu_manager.DrainDeferredUnmaps()` + `gpu_core->DrainChannelUnmaps()` (esvazia `Tegra::MemoryManager::Unmap` dos canais vivos) → (b) `host1x_core->MemoryManager().DrainDeferredUnmaps()` (esvazia a FIFO da SMMU em ordem estrita `Unmap → Free → UnregisterProcess`, trocando o vetor sob `deferred_unmap_mutex` e executando fora da trava).
+   - **Idempotência:** a troca esvazia a fila na primeira chamada; segunda chamada é no-op (executa cada limpeza **exatamente uma vez**). Como todas as threads da GPU já estão paradas (Fases 2–4 concluídas), as chamadas a `device_inter->InvalidateRegion` dentro de `Unmap` rodam no mesmo estado já verificado seguro em `10.13` (`CatchUpRender` retorna na hora com R parado).
+4. **Verificação (teste do revisor + nuvem):**
+   - Teste puro em `frame-stats-harness` (`-O2`, TSan, ASan+UBSan + mutantes dedicados): (a) prende uma lista com o backing vivo, entra na Fase 1 (`BeginUnmapDeferral`), dispara um fechamento de sessão por IPC (`Unmap` + `Free` + `UnregisterProcess`) e um timer (`Unmap` + `Free`) antes da barreira → valida que a tradução continua devolvendo o backing válido, o alocador não liberou a faixa e `DeferredUnmaps` contou todos os pedidos; (b) passa a barreira (`EndUnmapDeferral` + `Drain`) → valida ordem estrita `Unmap → Free → UnregisterProcess`, tradução agora limpa, faixa liberada e idempotência num segundo `Drain` (limpeza roda 1×); (c) fora do shutdown (`Running`), `Unmap`/`Free` executam imediatamente sem enfileirar; (d) teste concorrente TSan de tradução simultânea a `Unmap`/`Free` adiados.
+   - `sh tools/msvc-check/run.sh <base>` com 0 achados nos arquivos tocados.
+
+### 10.20 Relato: IDs estáveis nas ações de syncpoint (E1-A-B1 de 10.18) (codador, 2026-11-26; sobre `d6b0bc57`)
+
+```text
+Item: E1 Parte A, delta de E1-A-B1 (10.18). Commits: `d6b0bc57..` (2 commits: código e relato). Relato: `critical-path-study.md` 10.20.
+Harnesses: frame-stats-harness: 527 casos / 1344178 asserções nos três builds (-O2, TSan, ASan+UBSan; 2 casos novos `[session-lifecycle]`); `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `session-lifecycle-mutants.py`, os 15 do `SyncpointManager` derrubados por asserção (5 novos: `deregister-any-id`, `action-id-not-advanced`, `handle-without-id`, `deregister-keeps-action`, `deregister-reports-absent-found`); controle 0 de 14; controles do executor 11 de 11.
+msvc-check: 3 arquivos, 3 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+Não compilou na nuvem: nenhum arquivo tocado; os chamadores `nvhost_ctrl.cpp` e `gpu.cpp` ficam iguais e não compilam na nuvem.
+Só o Windows confirma: a espera do convidado num evento de `NvHostCtrl` não se perde ao cancelar; encerramento sem travar.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; no registro, um `u64` a mais por ação sob o guard; `Increment` igual.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Teste falha sem a correção (verificado):** os dois casos novos `[session-lifecycle]` contra `syncpoint_manager.{h,cpp}` de `d6b0bc57` (o teste com `Deregister*` sem o retorno): em `-O2` a ação B não roda depois de cancelar o handle de A, no host e no convidado (2 asserções); com `-D_GLIBCXX_DEBUG` aborta em "attempt to compare a dereferenceable (start-of-sequence) iterator". Com a correção, 14 casos / 239 asserções passam em `-O2` e em `-D_GLIBCXX_DEBUG`.
+- **Lacuna decidida:** `ActionHandle` leva só o ID (o syncpoint segue no argumento de `Deregister*Action`, como antes); ID 0 não nomeia ação (rodou no registro ou foi zerada). `Deregister*Action` devolve se achou; os chamadores ignoram. O guard é tomado mesmo com ID 0, porque o ramo `Waiting` de `nvhost_ctrl` usa essa aquisição como barreira (10.13).
+- **Chamadores (verificado por leitura):** `nvhost_ctrl.cpp` (destrutor, `IocCtrlEventWait`, `IocCtrlClearEventWait`) e `nvhost_ctrl.h` (`wait_handle{}`, `= {}`) compilam sem mudança com o tipo novo; `gpu.cpp` (`RegisterGuestAction` do Composite) ignora o handle. `am` não usa a API diretamente.
+
+### 10.21 Relato: adiamento dos desmapeamentos (E1-A-B2, 10.19) (codador, 2026-11-26; sobre `1a9a0dd4`)
+
+```text
+Item: E1 Parte A, E1-A-B2 de 10.18 pelo adendo 10.19. Commits: `1a9a0dd4..` (5 commits; o último é este relato). Relato: `critical-path-study.md` 10.21.
+Harnesses: frame-stats-harness: 534 casos / 1344319 asserções nos três builds (-O2, TSan, ASan+UBSan; 7 casos novos `[session-lifecycle]`); command-list-harness (inclui o `memory_manager.h` real): saída 0, com o fmt 12 da pasta do `msvc-check`; memory-tracker-harness: 40 casos nos dois builds e 1 no de TSan (não cobre o `DeviceMemoryManager`); policy-harness: 105 casos / 1690 asserções (seis builds) e as seleções de 1 caso; `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `session-lifecycle-mutants.py` 74 de 74 derrubadas por asserção (15 novas, abaixo); controle 0 de 21; controles do executor 11 de 11; `service-stop-mutants.py` 16 de 16 (não tocado). A correção ausente (`defer-never`) derruba 6 casos.
+msvc-check: 8 arquivos, 7 verificados, 0 parciais, 1 não verificado (`device_memory_manager.inc`; o incluidor `gpu_device_memory_manager.cpp` com `--all-lines`: 0 achados), 0 falhas, 0 achados.
+Não compilou na nuvem: `core/core.cpp`, `video_core/memory_manager.cpp`, `device_memory_manager.inc` (só `msvc-check`); `storage-cache-harness` já não compila na base (`NoteGuestWrite`, `read_back_async`, `SynchronizeAndMarkStorageBinding`), e o extrato novo de `UnmapNow` não aparece entre os erros.
+Só o Windows confirma: fechar (`quit` e menu) sem `0xC0000005` com lista em voo; `deferred_unmaps=` e `dropped_unmaps=` na linha `[SessionLifecycle]` com `violations=0`; havendo adiados, a linha `unmaps held since phase 1 ran after phase 4`.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado. Fora do fechamento, cada `Unmap`/`Free`/`UnregisterProcess` da SMMU e cada `Unmap` do VA da GPU leem um ponteiro e fazem uma carga acquire de um booleano (um `mov` no x86) e um desvio; criar ou destruir um `Tegra::MemoryManager` toma a trava da lista de donos.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Testes (modelos):** os modelos da SMMU e do VA da GPU usam a fila, a lista de donos e a janela reais; as classes reais precisam do kernel e do rasterizador. Casos: (a) sessão fechada por IPC na Fase 1; (b) timer numa thread na Fase 1. Nos dois, a tradução e a faixa do alocador valem até o dreno, a ordem é `gpu-unmap → unmap → free → unregister` e o segundo dreno não roda nada. (c) Fora do fechamento nada fica retido, e `BeginUnmapDeferral` fora da Fase 1 é recusado e contado. (d) Janela fechada na Fase 2 ou esquecida aberta: contada. (e) `Map` sobre `Unmap` retido. (f) Dois espaços de endereço vivos drenados; um destruído antes conta em `dropped_unmaps`. (g) A thread GPU lê a lista enquanto serviço e timer fecham juntos (TSan).
+- **Mutantes novos:** `unmap-window-any-state`, `unmap-window-not-opened`, `unmap-window-not-closed`, `unmap-window-end-silent`, `unmap-window-left-open`, `summary-deferred-missing`, `defer-never`, `defer-uncounted`, `defer-held-but-run`, `drain-keeps-queue`, `drain-reversed`, `drain-runs-none`, `dropped-uncounted`, `owners-remove-noop`, `owners-drain-first-only`. Sem mutante: a releitura da janela sob a trava em `Defer`; só uma corrida com o fechamento a derruba.
+- **Lacuna decidida (dreno do VA da GPU):** em vez de `gmmu_manager.DrainDeferredUnmaps()` mais `gpu_core->DrainChannelUnmaps()`, cada `Tegra::MemoryManager` entra numa lista de donos ao nascer e sai ao morrer (`DeferredUnmapOwners`, `memory_manager.cpp`). O dreno é estático. Os canais não alcançam um espaço de endereço sem canal ligado, que vive até `CloseServices` e perderia os pedidos. O que morre antes do dreno leva os pedidos com as tabelas, contado em `dropped_unmaps`.
+- **Lacuna decidida (janela):** `EndUnmapDeferral` fora da Fase 4 conta violação e fecha mesmo assim (comportamento antigo). `Shutdown` que termina com a janela aberta conta violação e fecha; os pedidos ficam na fila.
+- **Lacuna decidida (dreno):** os pedidos rodam pelos corpos (`UnmapNow`, `FreeNow`, `UnregisterProcessNow`), não pelas entradas. A janela fecha antes da troca da fila, e `Defer` relê a janela sob a trava. Assim, um pedido que corre com o fechamento roda na hora ou entra no dreno.
+- **Conferência 1, verificado por leitura:** IPC `nvdrv_interface.cpp:305–309` → `container.cpp:117–134` (`UnmapAllHandles` → `nvmap.cpp:83–113`: `gmmu_manager.Unmap` `:92`, `smmu.Unmap`/`Free` `:104–105`, `mapper->Unmap` `:111` → `heap_mapper.cpp:70`; `mapper.reset()` → `heap_mapper.cpp:34`; `smmu.Free` `:129`; `UnregisterProcess` `:133`). `~IGpuWorker` (`gpu_session.cpp:69–91`) → `UnmapNative4K` → `FreeSpace` → `gmmu->Unmap` `nvhost_as_gpu.cpp:426`, `FreeHandle`, `CloseSession`. Timer: `FinishRelease` → `FreeHandle` → `UnmapHandle` (`nvmap.cpp:292`). `vi`: `~GraphicBuffer` (`graphic_buffer.cpp:33–37`) → `FreeHandle`. `nvhost_as_gpu.cpp:400,426,743` → `Tegra::MemoryManager::Unmap`. Achados a mais, todos cobertos: o despejo da fila em `PinHandle` (`nvmap.cpp:211–221`) passa por `UnmapHandle`; `rasterizer->UnmapMemory` só sai de `MemoryManager::Unmap`; `ReleaseChannel` não desmapeia (`gpu.cpp:183–185`).
+- **Conferência 1, não coberto (comportamento antigo mantido):** a liberação de um mapeamento esparso faz `gmmu->MapSparse` em vez de `Unmap` (`nvhost_as_gpu.cpp:396–397,739–740`; `FreeMappingLocked` no `FreeSpace` do `~IGpuWorker`). A entrada passa de `Mapped` a `Reserved` na hora, e a tradução cai na Fase 1. A leitura de VA reservado não segue ponteiro de dispositivo (ramo `func_reserved` de `MemoryOperation`). Hipótese: lista ou imagem errada no fechamento, não `0xC0000005`. Fechar pede decidir no desenho se `MapSparse` sobre `Mapped` também fica retido.
+- **Conferência 2, verificado por leitura:** `Free` retido segura a faixa do `FlatAllocator` (`DeviceMemoryManagerAllocator::Free`); `UnregisterProcess` retido segura o ASID (`id_pool`). O `HeapMapper` mapeia em `DAddr` fixo (`heap_mapper.cpp:52`), e os alocadores de VA da GPU liberam na hora (`nvhost_as_gpu.cpp:392,440`; `nvmap.cpp:94`). Esses são o caso `Map` sobre `Unmap` retido: o dreno desmapeia o mapeamento novo depois da Fase 4. Na SMMU, o `Map` por cima deixa uma entrada reversa duplicada em `compressed_device_addr`, e o dreno tira uma. Sobra uma entrada velha até o `host1x_core.reset()` logo depois.
+- **Conferência 2, resíduo (hipótese):** o `UnregisterProcess` retido mantém o `Memory*` do processo em `registered_processes`. Se a mesma desmontagem soltar a última referência do `KProcess` nas Fases 1–4 (`m_process->Close` no fim do `~IGpuWorker`), o ponteiro fica solto até o dreno, e `UpdatePagesCachedCount` da GPU o seguiria. O processo do jogo vive até `kernel.Shutdown()` (`kernel.cpp:146–148`), depois do dreno. Antes, o mesmo caso seguia um ponteiro nulo (`MarkRegionCaching` no laço, sem teste de nulo). Não visto em log.
+- **Conferência 3, verificado por leitura:** o dreno roda na thread de controle depois do `DrainWorker`. `MemoryManager::UnmapNow` → `RasterizerVulkan::UnmapMemory`: `CatchUpRender` volta na hora fora do emprestador (`vk_rasterizer.cpp:1488–1500`); depois vêm as travas dos caches e `ShaderCache::OnCacheInvalidation` (`shader_cache.cpp:138–142`). `DeviceMemoryManager::UnmapNow` → `InvalidateRegion` (`vk_rasterizer.cpp:3826`). Nenhum precisa de thread da GPU viva; é o estado de 10.13.
+- **Conferência 4, verificado por leitura:** `Defer` só toma a trava da própria fila e nada embaixo dela; o contador é atômico. Os chamadores seguram a trava do handle e `unmap_queue_lock` (`nvmap.cpp:280,291`), `session_guard` (`container.cpp:118`), `m_guard` (`heap_mapper.cpp:62`) ou a trava de `nvhost_as_gpu` (`:409`); nenhuma é tomada sob a trava da fila. No dreno, a lista de donos vem antes da fila (só a troca). Os corpos não tomam a lista; só o construtor e o destrutor de `MemoryManager` a tomam.
+- **Não reproduzido nem medido:** nada roda o fechamento na nuvem.
+
+### 10.22 Parecer das correções de E1 Parte A sobre `0c57bf6f` (revisor, 2026-11-26)
+
+A correção da perda de notificações está aprovada. A espera que deveria continuar ativa recebeu seu aviso nas duas versões da sonda.
+
+A correção da memória gráfica ainda está incompleta. A entrega adiou as liberações mais comuns até a GPU terminar. Restam dois casos:
+
+- Uma liberação que já estava em andamento quando o fechamento começou ainda pode concluir cedo. A sonda confirmou que abrir a proteção não espera nem retém essa operação.
+- Liberar uma região esparsa ainda pode deixar uma parte dela sem memória antes da hora. Se a GPU ler essa parte, poderá receber zeros em vez dos dados do jogo. Também é possível reaproveitar um endereço enquanto sua liberação anterior está pendente e trocar a memória que o trabalho já aceito deveria ler.
+
+Para fechar, o trabalho já aceito precisa continuar acessando a memória que lhe foi atribuída até a GPU terminar, inclusive quando a liberação começou antes do fechamento ou quando o endereço pode ser reutilizado. A verificação em jogo segue pelos logs das partidas normais.
+
+### 10.23 Adendo de desenho fechado: `E1-A-B2` (fecha `10.22`) — `MapSparse`, bloqueio de reuso de faixas e barreira de desmapeamento em andamento (2026-11-26; sobre `226a9cf`)
+
+Fecha os dois resíduos apontados em `10.22` sobre a base de `10.19` (`deferred_unmaps.h`), mantendo custo fora do fechamento fora do caminho quente:
+
+1. **Esparsa (`Tegra::MemoryManager::MapSparse` na mesma FIFO de `Unmap`):**
+   - `Tegra::MemoryManager::deferred_unmaps` (`src/video_core/memory_manager.h`, `.cpp`) passa a carregar `{Kind::Unmap | Kind::MapSparse, gpu_addr, size, is_big_pages}`.
+   - `MemoryManager::MapSparse` entra pelo mesmo portão de `Unmap` (`DeferOrEnter`, item 3 abaixo): com a janela aberta, enfileira `Kind::MapSparse` e retorna mantendo as entradas `Mapped` intactas. Cobre em um único ponto os quatro sítios de liberação esparsa (`nvhost_as_gpu.cpp:398, 578, 620, 741`). No dreno pós-Fase 4, executa `UnmapNow` ou `MapSparseNow` na ordem FIFO exata.
+2. **Bloqueio de reaproveitamento de endereços durante Fases 1–4:**
+   - **Alocadores de VA do `nvhost_as_gpu` (`nvhost_as_gpu.cpp:392, 440, 735`):** cada `nvhost_as_gpu` possui um `DeferredUnmapQueue<VaFreeRequest>` (`{is_big_page, page_offset, page_count}`) registrado em `DeferredUnmapOwners`. Com a janela aberta, `allocator.Free(...)` fica retido (o endereço não volta ao `FlatAllocator` e nenhum `Map` seguinte pode reocupar a faixa); dreno pós-Fase 4 devolve todas as faixas antes de `CloseServices()`.
+   - **Alocador de pin GMMU (`nvmap.cpp:94`, `host1x.Allocator().Free`):** retido na fila de `Host1x` enquanto a janela estiver aberta; dreno pós-Fase 4 (logo após `gmmu_manager`) libera as faixas retidas.
+   - **Endereços fixos do `HeapMapper` (`src/core/hle/service/nvdrv/core/heap_mapper.cpp:63–72`):** `HeapMapper::Unmap` entra pelo mesmo portão; com a janela aberta, enfileira `{start, size}` **sem subtrair de `m_mapped_ranges` nem chamar `smmu.Unmap`**. Como a faixa segue em `m_mapped_ranges`, um `HeapMapper::Map` no mesmo `VAddr` (mesmo `DAddr` fixo) durante a Fase 1 vê a faixa já mapeada (`heap_mapper.cpp:45–48`) e não chama `smmu.Map` por cima (elimina sobrescrita e entrada reversa duplicada em `compressed_device_addr`). No dreno pós-Fase 4 (antes de `CloseServices`), `HeapMapper::DrainDeferredUnmaps` executa `UnmapNow` (subtrai de `m_mapped_ranges` e chama `smmu.Unmap`), e `~HeapMapper()` limpa o restante sem duplicar.
+3. **Barreira de desmapeamentos em andamento + tolerância a ponteiro nulo no fechamento:**
+   - **Contador de corpos em execução (`VideoCommon::SessionLifecycle`):** adiciona `std::atomic<u32> in_flight_unmaps{0}`, `in_flight_mutex` e `in_flight_cv`.
+   - **Protocolo livre de corrida (`EnterImmediateUnmap` / `DeferOrEnter`):** toda entrada protegida (`DeviceMemoryManager::Unmap/Free/UnregisterProcess`, `Tegra::MemoryManager::Unmap/MapSparse`, `HeapMapper::Unmap` e os `Free` dos alocadores de VA) faz `in_flight_unmaps.fetch_add(1, seq_cst)` **antes** de ler `defer_unmaps.load(seq_cst)`. Se `false`, executa o corpo imediato sob RAII guard (`~Guard` faz `fetch_sub(1, acq_rel)` e só toma `in_flight_mutex` + `notify_all()` se o resultado for 0 **e** `defer_unmaps` estiver `true`); se `true`, decrementa imediatamente (acordando se 0) e chama `queue.Defer(req)`.
+   - **`BeginUnmapDeferral()` (1º passo da Fase 1, antes de `BeginShutdown`/`CancelWaits`/`SuspendEmulation`/`StopServiceThreads`):** publica `defer_unmaps.store(true, seq_cst)` sob `in_flight_mutex` e espera `in_flight_cv` até `in_flight_unmaps.load(acquire) == 0`. Sem deadlock: nenhuma thread de GPU ou serviço foi parada ainda, e `BeginUnmapDeferral` não segura outra trava; aninhamento no mesmo thread (`HeapMapper::UnmapNow` → `DeviceMemoryManager::Unmap`) é seguro porque a chamada interna vê `defer_unmaps == true`, enfileira e retorna imediatamente. Ao sair de `BeginUnmapDeferral`, **zero** corpos de desmapeamento estão em execução e nenhum novo começa até `EndUnmapDeferral()`.
+   - **Segunda proteção (resíduo que terminou 1 µs antes de `BeginUnmapDeferral`):** em `Tegra::MemoryManager::ReadBlockImpl` (`src/video_core/memory_manager.cpp:522–523, 534–535`) e `WriteBlockImpl` (`:565–566, 577–578`), no ramo `if (physical == nullptr) [[unlikely]]` (custo zero no caminho não nulo): quando `SessionLifecycle::Current().IsDeferringUnmaps()` estiver `true`, conta `SessionDiscard::NullAccesses` (impresso no resumo `[SessionLifecycle]`), preenche `dest_buffer` com zeros em `ReadBlockImpl` (ou avança `src_buffer` em `WriteBlockImpl`) e retorna em vez de fazer `memcpy` em `nullptr`. (Leituras por `TryRead`/`Read` já tratam `GetPointer == nullptr`.)
+4. **Ordem de dreno pós-Fase 4 (após `DrainWorker`, antes de `CloseServices`):** `lifecycle.EndUnmapDeferral()` → dreno de `Tegra::MemoryManager` (`Unmap`/`MapSparse`) → dreno dos alocadores de VA (`nvhost_as_gpu`, `host1x.Allocator()`) e `HeapMapper` → dreno de `DeviceMemoryManager` (`Unmap`/`Free`/`UnregisterProcess`).
+5. **Verificação (nuvem + `msvc-check`):**
+   - Novos casos em `src/tests/video_core/session_lifecycle.cpp` (`-O2`, TSan, ASan+UBSan + mutantes em `session-lifecycle-mutants.py`): (a) `MapSparse` retido na janela mantendo entrada `Mapped` até o dreno; (b) `Free` de alocador de VA e `HeapMapper::Unmap` retidos impedindo reaproveitamento de faixa e sobrescrita por `Map` até o dreno; (c) corpo de desmapeamento já em andamento (preso em barreira) faz `BeginUnmapDeferral()` esperar até terminar antes de avançar a Fase 1, e uma chamada nova depois da flag vai direto para a fila (TSan); (d) leitura/escrita com ponteiro nulo na janela de fechamento retorna zeros/pula e incrementa `NullAccesses` sem crashar.
+   - `sh tools/msvc-check/run.sh <base>` com 0 achados nos arquivos tocados.
+
+
+### 10.24 Relato: o teto da sonda `diag_ceiling=early-no-flush` (E4) e as linhas de E1 em partidas normais (testador, 2026-11-26; build `226a9cf7`, `Release`; logs `36d63f0`, num zip: `2026-11-26/vibeden-logs-20261126-141942.zip`)
+
+Na sessão seguinte à de 9.4, como pedia o `handoff-tester.md`. Ocarina embaixo da sacada, dois pares alternados, e o FE
+na praça, um par; `medio` no padrão contra `medio EDEN_POLICY=diag_ceiling=early-no-flush`, pela rota (40 s parado;
+no FE, o título esperado pelo print, 9.4). Janela de 30 s, de 5 a 35 s depois do `wait_stable`; linhas, média da janela.
+Imagem a olho no print da cena: igual nos dois braços dos dois jogos.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | `flushes skipped` | GPU do host por leitura |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Ocarina, padrão (1) | `140111` | 29,9 ms | 25,9 | 4 | 25 | 0/s | 714 us |
+| Ocarina, `early-no-flush` (1) | `140256` | 30,2 ms | 23,9 | 12 | 23 | 1.810/s | 2.390 us |
+| Ocarina, padrão (2) | `140440` | 30,1 ms | 19,0 | 6 | 20 | 0/s | 963 us |
+| Ocarina, `early-no-flush` (2) | `140624` | 29,9 ms | 25,8 | 2 | 22 | 1.860/s | 2.430 us |
+| FE, padrão | `140806` | 36,8 ms | 22,5 | 368 | 10 | 0/s | 2.700 us |
+| FE, `early-no-flush` | `140940` | 36,4 ms | 22,4 | 322 | 12 | 1.770/s | 2.510 us |
+
+- **Médias no Ocarina:** padrão 30,0 ms (29,9 e 30,1), sonda 30,0 ms (30,2 e 29,9); ruído de 0,2 a 0,3 ms dentro de cada
+  braço. O FE, uma partida por braço: 36,8 contra 36,4 ms.
+- **`Read back wait` no Ocarina:** fila até a operação 1,30 e 1,41 ms no padrão, 1,41 e 1,26 ms com a sonda; leituras que
+  esperaram 121 e 123/s contra 115 e 127/s. **`Read back early`:** cópias adiantadas 2.170/s nos quatro, 135 a 159 MiB/s.
+  `[DiagCeiling]` aparece uma vez em cada log da sonda (`Warning`, na criação do rasterizador).
+- **`Threads:` no Ocarina** (trabalho, giro): trás 79,6 e 79,4% (+9,3 e 8,6) no padrão, 78,9 e 78,5% (+9,0 e 9,1) com a
+  sonda; worker 45,3 e 45,4% contra 40,6 e 41,2%; jogo 89,6 e 88,9% contra 87,5 e 87,0%.
+- **Contador do D1 (`landings over held CPU writes`), outra vez diferente de 0** em todas: 49 a 110 por relatório no
+  Ocarina, 60 e 70 no FE.
+- **E1 nas seis partidas (`windows-pending.md`):** `[SessionLifecycle] ... violations=0` nas seis; a linha `[Policy]` com
+  25 políticas; uma `audio renderer manager stopped` por partida e nenhuma `audio render system refused`;
+  `deferred_unmaps=0 dropped_unmaps=0` no Ocarina e `deferred_unmaps=8400 dropped_unmaps=0` no FE. Fases do
+  fechamento (`phase_ms`): Ocarina 30,9 a 34,8 / 0,8 / 3,6 a 3,9 / 0,3 a 0,8 ms; FE 45,3 e 48,6 / 0,9 / 3,5 e 3,6 /
+  30,6 e 31,1 ms. As seis fecharam sem travar.
+- **Fora do estudo: a suíte `tests.exe` do `windows-pending.md` não compilou** (`vibeden.ps1 tests`, `build-tests`,
+  `226a9cf7`): `src/tests/core/hardware_audio_codec.cpp` (via `audio_core/opus/hardware_opus.h:11`) e
+  `src/tests/core/batch_decoder.cpp:15` dão `C1083` sem `opus.h`; o alvo `tests` não recebe o include do Opus. O ninja
+  parou ali (1.249 passos, o resto não chegou a rodar), nenhuma tag foi executada.
+
+### 10.25 Relato: resíduos de E1-A-B2 por 10.23 (codador, 2026-11-26; sobre `4452e73d`)
+
+```text
+Item: E1 Parte A, E1-A-B2 pelo adendo 10.23 (fecha 10.22). Commits: `4452e73d..` (7 commits; o último é este relato). Relato: `critical-path-study.md` 10.25.
+Harnesses: frame-stats-harness: 540 casos / 1344437 asserções nos três builds (-O2, TSan, ASan+UBSan; 6 casos novos `[session-lifecycle]`, 27 na tag); command-list-harness (inclui o `memory_manager.h` real): saída 0, com o fmt 12 da pasta do `msvc-check`; policy-harness: 105 casos / 1690 asserções (seis builds) e as seleções de 1 caso; `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `session-lifecycle-mutants.py` 85 de 85 derrubadas por asserção (11 novas, 3 reescritas, abaixo); controle 0 de 27; controles do executor 11 de 11; `service-stop-mutants.py` 16 de 16 (não tocado).
+msvc-check: 14 arquivos, 12 verificados, 0 parciais, 1 não verificado (`device_memory_manager.inc`; o incluidor `gpu_device_memory_manager.cpp` com `--all-lines`: 0 achados), 1 falha (`nvhost_as_gpu.cpp`, abaixo), 0 achados.
+Não compilou na nuvem: `core.cpp`, `memory_manager.cpp`, `heap_mapper.cpp`, `nvmap.cpp`, `host1x.cpp` (só `msvc-check`); `nvhost_as_gpu.cpp` (só `g++ -fsyntax-only`); `storage-cache-harness` já não compila na base (os erros de 10.21; nenhum novo sobre `MapSparseNow`/`DeferredUnmap`); memory-tracker-harness não rodou (não inclui header tocado).
+Só o Windows confirma: fechar sem travar nem `0xC0000005`; `null_accesses=` na linha `[SessionLifecycle]` (esperado 0); havendo adiados, `unmaps held since phase 1 ran after phase 4: gpu_va= va_frees= heap= device=`.
+Custo esperado: por draw, um teste de ponteiro nulo a mais por trecho de página nos quatro ramos mapeados de `ReadBlockImpl`/`WriteBlockImpl` (abaixo), não medido; nas entradas de desmapeamento (não são por draw: ioctl, timer, fim de sessão), dois RMW sequencialmente consistentes e uma carga, contra uma carga antes.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Desvio (custo no caminho quente):** 10.23 item 3 supõe o ramo `if (physical == nullptr) [[unlikely]]` em `memory_manager.cpp:522–523, 534–535, 565–566, 577–578`; na base ele não existe (o `memcpy` segue direto o `GetPointer`). Entrou o teste, com a mudança toda dentro dele; fora da janela o ramo cai no `memcpy` de antes (o caminho do crash fica igual). O `GetPointer` já desvia em `phys_addr == 0`; se o compilador funde os dois não foi conferido.
+- **Lacuna decidida (barreira):** espera por `std::atomic::wait`/`notify_all` no próprio contador, não `mutex` + `condition_variable`: a `condition_variable` não tem construtor `constexpr` e o ciclo de vida é global `constinit`. O protocolo é o de 10.23 (`fetch_add` antes de ler a janela, tudo `seq_cst`); `EnterUnmapBody` devolve o guarda RAII (`UnmapBody`). `Defer` saiu: `DeferOrEnter` é a única entrada e, se a janela fechou entre a leitura e a trava da fila, tenta entrar de novo.
+- **Lacuna decidida (guarda do nulo):** `AbsorbNullRead`/`AbsorbNullWrite` no `SessionLifecycle`, testáveis e mutáveis no harness; `memory_manager.cpp` só os chama no ramo nulo.
+- **Lacuna decidida (donos):** `nvhost_as_gpu` e `HeapMapper` entram numa lista de donos (como `Tegra::MemoryManager` em 10.21); o dreno de cada `nvhost_as_gpu` roda sob o `mutex` dele. A fila de pin é membro do `Host1x` (único). O `~HeapMapper` descarta os pedidos retidos sem contar em `dropped_unmaps`: a varredura de `m_mapped_ranges` do destrutor desmapeia cada faixa uma vez. Um `nvhost_as_gpu` destruído antes do dreno leva os pedidos com os alocadores, contado em `dropped_unmaps`.
+- **Consequência do portão único em `MapSparse`:** o `MapSparse` de `AllocateSpace` (`nvhost_as_gpu.cpp:383`, reserva, não liberação) também fica retido; um `Map` fixo na mesma faixa na Fase 1 é sobrescrito por `Reserved` no dreno, sem thread da GPU.
+- **Conferência 1, deadlock da espera (verificado por leitura):** um corpo pode esperar só por travas: `command_map_mutex` (`memory_manager.cpp:309,333`), `texture_cache.mutex`/`buffer_cache.mutex` (`vk_rasterizer.cpp:3833,3840,4204,4209,4219`), `mapping_guard`, a trava do `FlatAllocator`, `m_guard` (`heap_mapper.cpp:87`); o `CatchUpRender` volta na hora fora do emprestador e da frente (`vk_rasterizer.cpp:1488–1500`), e os chamadores são threads de serviço e o timer. Nenhum espera `CancelWaits`, `request_stop`, `SuspendEmulation`/`suspend_guard`, `StopServiceThreads` ou a GPU parar: na entrada da Fase 1 tudo isso ainda roda, e quem chama `ShutdownMainProcess` não segura trava (`emu_thread.cpp:78`, `yuzu.cpp:392`). `BeginUnmapDeferral` é o primeiro passo (`core.cpp:525`).
+- **Conferência 2, aninhamento (verificado por leitura):** `HeapMapper::UnmapLocked` → `DeviceMemoryManager::Unmap` e `NvMap::UnmapHandle` (`nvmap.cpp:83–113`: GMMU, pin, SMMU ou heap) caem em filas diferentes; o dreno (`core.cpp:608–613`) vai GMMU → alocadores de VA e pin → heap → SMMU, a ordem causal de cada cadeia. Única inversão: em `FreeMappingLocked`/`UnmapBuffer` o `Free` do VA vem antes do `MapSparse`/`Unmap` do GMMU; no dreno nenhum `Map` corre entre os dois. Cada pedido está numa fila só e o `Drain` troca o vetor: roda uma vez; a chamada aninhada no dreno roda na hora (janela fechada). Resíduo: um corpo de `HeapMapper` que entrou antes da flag tem o `Unmap` aninhado da SMMU retido; um `Map` no mesmo `VAddr` então mapeia o mesmo `DAddr` por cima (o caso de 10.21), só nessa corrida.
+- **Conferência 3, sítios (verificado por grep em `src/core` e `src/video_core`):** `gmmu->Unmap` `nvhost_as_gpu.cpp:435,461,777`, `gmmu->MapSparse` `:383,433,613,655,775` e `host1x.gmmu_manager.Unmap` `nvmap.cpp:92` passam por `MemoryManager::Unmap/MapSparse`; `allocator.Free` `nvhost_as_gpu.cpp:427,474,769` por `FreeVaLocked`; `host1x.Allocator().Free` por `FreePinRange` (`nvmap.cpp:95`); SMMU `nvmap.cpp:104–105`, `container.cpp:129,133`, `heap_mapper.cpp` (destrutor e `UnmapLocked`) pelas entradas da SMMU; `mapper->Unmap` `nvmap.cpp:111` pelo `HeapMapper`. Fora: `main_allocator.Free` (`device_memory_manager.inc:169`) é o corpo de `FreeNow`; `virtual_ranges.Unmap` (`buffer_cache.h:188`) é contabilidade do cache chamada pelos corpos; os desmapeamentos do kernel são da memória do convidado, não da tradução da GPU.
+- **Conferência 4, guarda do nulo (verificado por leitura):** `AbsorbNullRead/Write` (`session_lifecycle.h:370,380`) devolvem falso com a janela fechada, e os quatro sítios (`memory_manager.cpp:547,566,602,620`) seguem para o `memcpy` como antes.
+- **Testes:** reais o `SessionLifecycle`, a fila e a lista de donos; modelos da SMMU, do VA da GPU, do alocador de VA (`nvhost_as_gpu`/`Host1x`), do `HeapMapper` e dos ramos mapeados de `ReadBlockImpl`/`WriteBlockImpl` (as classes reais pedem o kernel e o rasterizador). (a), (b) VA e (b) heap falham sem o portão no modelo (mutação temporária, desfeita: 7, 10 e 10 asserções); (c) e (d) pelos mutantes novos: `begin-no-wait`, `enter-not-counted`, `held-entry-stays-counted`, `leave-no-decrement`, `leave-no-notify`, `null-read-outside-window`, `null-write-outside-window`, `null-read-not-zeroed`, `null-read-uncounted`, `summary-null-missing`, `discard-noop`; `defer-never`, `defer-uncounted` e `defer-held-but-run` reescritos para `DeferOrEnter`. Sem mutante: ler a janela antes do `fetch_add` (só uma corrida a derruba). Surpresa: `owners-remove-noop` abortava o caso do heap (double free no dreno) em vez de falhar asserção; corrigido no commit próprio do teste.
+- **msvc-check, `nvhost_as_gpu.cpp`:** o clang 18 cai ("Stack dump") ao instanciar `WrapVariable` de `NativeRemap` (`ioctl_serialization.h:126`), também na base `4452e73d` (verificado com o arquivo da base); `g++ -fsyntax-only` com as mesmas inclusões: sem erro nem aviso.
+- **Não reproduzido nem medido:** nada roda o fechamento na nuvem.
+
+### 10.26 Parecer do delta de E1-A-B2 sobre `1cdc8f1d` (revisor, 2026-11-26)
+
+O E1 ainda fica aberto. O delta passou a esperar liberações já em andamento e a adiar a liberação de regiões esparsas. Ainda dá para pedir de novo um endereço fixo que está reservado para a GPU. A revisão confirmou que essa nova reserva é aceita e que a liberação anterior pode apagá-la. Se o endereço passar a apontar para outra memória antes de a GPU terminar, o trabalho pendente pode usar os dados errados.
+
+Para fechar, toda mudança que reaproveite uma faixa ainda em uso precisa aguardar o fim do trabalho que depende dela. A confirmação deve cobrir tanto uma nova reserva no mesmo endereço quanto a troca da memória por trás de um endereço que já estava reservado.
+
+A sonda confirmou o comportamento do alocador e da fila de liberações. O efeito em jogo segue pendente. O custo da proteção adicional nas leituras e escritas também ainda não foi medido.
+
+### 10.27 Relato: diag_skip pula antes de emprestar o draw (codador, 2026-11-26; sobre `0d1c192d`)
+
+O rótulo 10.26 já era do parecer do revisor; este usa o seguinte. Com `render_thread=on` (o padrão), `diag_skip=draws|draws-dispatches` não media o back sem desenhar: `Draw` chamava `TryPostDraw`, que recusa todo draw com `facts.diagnostic`, e então emprestava o draw (`LendDraw`, síncrono E para R); só `DrawDirect` pulava, na R. A sonda medeu um empréstimo por draw. **O teto de E2 em 9.4 (29,2 ms, `diag_skip=draws`) está retirado por esse artefato e precisa ser medido de novo** (a linha `Back thread` deve mostrar `prepare draw` 0 e a R perto de ociosa, sem o giro +63%).
+
+- Correção: `SkipsDrawAtEntry(diag_skip)` (`diag_skip.h`) testado no topo de `Draw` e de `DrawIndirect`, antes do post e do empréstimo. `DrawCarried` só é chamado por `Draw`, então fica coberto pelo teste dele (os testes internos de `DrawDirect` e `DrawCarriedDirect` ficam). Com `diag_skip=off` é um desvio `[[unlikely]]` num membro lido no construtor.
+- `DispatchCompute` não é emprestado nem postado: roda na E, depois de `CatchUpRender`, que sem draws postados não espera. Sem problema.
+- Entrada de malha: não é entrada própria, é o lançamento dentro de `PrepareDraw`; `draw-calls` o pula como a chamada do draw.
+- `draw-calls` prepara todo draw e segue o caminho normal (posta ou empresta como no padrão): `facts.diagnostic` recusa o post, então cada draw é emprestado. É o mesmo custo de empréstimo, mas aí ele faz parte do que o modo mede (preparar sem gravar); ler com isso em mente.
+- `DrawTexture` não é pulado por nenhum modo (nem antes, nem agora), e é emprestado.
+- Só um jogo mostra o efeito: o teste puro cobre a decisão, não a ordem das chamadas no rasterizador.
+
+### 10.28 Relato: o teto do E2 medido de novo, com o `diag_skip` de 10.27, e a suíte `tests.exe` (testador, 2026-11-26; build `6a8528a2`, `Release`; logs `4d0860f`, num zip: `2026-11-26/vibeden-logs-20261126-164202.zip`)
+
+Ocarina embaixo da sacada, `medio`, pela rota (40 s parado); os braços com a sonda usaram uma cópia da rota com o piso
+do `wait_stable` em 18 ms (a cena com a sonda roda a ~21 ms, fora da faixa de 25 a 50 ms; na primeira, `160101`, a rota
+parou ali e a janela foi tomada à mão, 40 s parado antes do `quit`). Janela de 30 s, do `quit` menos 36 ao `quit`
+menos 6. Imagem preta de propósito nos braços da sonda. Todas fecharam sem travar.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro |
+| --- | --- | --- | --- | --- | --- |
+| padrão (1) | `155622` | 29,9 ms | 21,1 | 2 | 19 |
+| `diag_skip=draws` (1) | `160101` | 21,6 ms | 36,4 | 0 | 1.972 |
+| `diag_skip=draws` (2) | `163446` | 21,6 ms | 34,7 | 0 | 1.977 |
+| padrão (2) | `164020` | 30,6 ms | 20,4 | 4 | 19 |
+| padrão (3) | `163630` | 30,3 ms | 27,0 | 0 | 23 |
+| `diag_skip=draws-dispatches` | `163812` | 18,6 ms | 35,5 | 2 | 1.945 |
+
+| Partida | `Back thread` (ocupada; `prepare draw`; `other busy`) | `Threads:` front / back / render / worker / game (giro) |
+| --- | --- | --- |
+| padrão (1) | 90,4%; 0,9%; 76,4% | 47,9 (+16,8) / 81,0 (+8,1) / 35,3 (+38,9) / 45,4 / 89,1 |
+| `draws` (1) | 75,3%; 0,0%; 53,6% | 72,0 (+18,4) / 69,1 (+18,3) / 9,3 (+36,0) / 22,5 / 92,4 |
+| `draws` (2) | 74,3%; 0,0%; 53,1% | 71,5 (+18,3) / 68,0 (+18,3) / 9,5 (+35,1) / 22,1 / 91,1 |
+| padrão (2) | 91,6%; 0,9%; 76,1% | 46,5 (+16,5) / 80,4 (+8,5) / 37,5 (+37,3) / 45,8 / 89,7 |
+| padrão (3) | 91,3%; 1,1%; 75,3% | 46,5 (+16,6) / 79,8 (+9,0) / 36,5 (+37,5) / 46,2 / 89,3 |
+| `draws-dispatches` | 70,6%; 0,0%; 61,0% | 82,3 (+9,9) / 66,5 (+22,3) / 10,7 (+41,0) / 11,5 / 94,8 |
+
+- **Médias:** padrão 30,3 ms (29,9, 30,6 e 30,3), `draws` 21,6 ms nas duas, `draws-dispatches` 18,6 ms (uma).
+- **A conferência do handoff:** `prepare draw` 0,0% nos três braços da sonda; o trabalho da render cai de 35 a 37,5% para
+  9,3 a 10,7%, mas o giro dela fica em +35 a +41%, como no padrão (+37 a +39%). Pelo critério de `566aff5d` (o trabalho,
+  não o giro) passa; o agente parou depois da primeira partida pelo critério antigo e seguiu com o aval do usuário.
+- **Uma partida perdida:** a primeira tentativa do padrão (2) (`163243`) fechou sozinha aos 8,6 s do boot, com o
+  `[Health]` e a gravação da configuração (fechamento normal, sem `quit` do servidor nem crash); refeita (`164020`).
+- **Suíte `tests.exe` (`vibeden.ps1 tests` com as 13 tags de `windows-pending.md`): ainda não compila.** Três tentativas
+  na sessão, cada uma parando num arquivo: em `6a8528a2`, `opus.h` (corrigido em `1cdc8f1d`); em `a88e24d0`,
+  `ring_shortcuts.cpp(39)` `C4388` e `native_shader.cpp` `C1128` (`/bigobj`), corrigidos em `c7b0df61`; **em `566aff5d`,
+  o primeiro e único erro: `src/tests/video_core/render_view.cpp(2835): error C4388` ("==" com e sem sinal).** Nenhuma
+  tag rodou.
+  **Em `d5195159` (com `a28113f7`) compila tudo e para no link:** `native_interpolation.cpp.obj : error LNK2019`
+  `Shader::Backend::GLSL::EmitContext::EmitContext` (e `GLSL::EmitGetAttribute`), em `CATCH2_INTERNAL_TEST_6`; o teste
+  usa o backend GLSL, e o `vibeden.ps1` configura com `ENABLE_OPENGL=OFF` (hipótese: o GLSL não entra no link). Nenhuma
+  tag rodou.
+
+### 10.29 Desenho curto de E2: equilibrar `GPUBack` e `GPURender` em quatro degraus (Neon, 2026-11-26; sobre `a28113f`)
+
+Classe: **desempenho — experimento por degraus atrás de política, desligado por padrão** (`AGENTS.md` 4.1). Baseado nos
+perfis e ETL de **Ocarina e FE** (`9.5`, `a8e735fa`) e no teto corrigido de `10.28` (`30,3 → 21,6 ms`, `−8,7 ms`).
+
+**Por quê (o mesmo gargalo estrutural nos dois jogos):** `GPUBack` satura em `852 ms/s` (Ocarina) e `776 ms/s` (FE),
+enquanto `GPURender` fica ~67% ociosa (`305` e `260 ms/s` de trabalho útil). Dentro da `GPUBack`, `TryPostDraw` +
+paradas por `GPURender` somam **`452 ms/s` no Ocarina e `416 ms/s` no FE** (>50% da thread gargalo!). Cada degrau entra
+atrás de política (`e2_draw_path=off|e2-1|e2-2|e2-3`, padrão `off`, caminho antigo intacto quando `off`, modo no log e
+contadores), mede-se no Ocarina e no FE, e só se promove com ganho real e imagem certa (`AGENTS.md` 4.1).
+
+#### 10.29.1 Degrau `E2-1` — Cortar o imposto puro da ponte `E → R` e reduzir de 3 para 1 tomada de `buffer_cache.mutex` por draw
+- **Alvo medido nos dois jogos (`9.5`):** `111,0 ms/s` no Ocarina (`Fill` `45,9`, `CaptureHandles` `45,8`, `TryPostDraw` self `19,3`) e `83,1 ms/s` no FE (`Fill` `44,8`, `CaptureHandles` `20,5`, `TryPostDraw` self `17,8`), além de 2 tomadas extras de `buffer_cache.mutex` por draw.
+- **Mudanças localizadas:**
+  1. **Trava única de `buffer_cache.mutex` em `TryPostDraw` (`vk_rasterizer.cpp:1892, 1976, 2030`):**
+     - `GraphicsPipeline::CaptureHandles` (`vk_graphics_pipeline.cpp:548–561`) aceita `caller_holds_buffer_mutex=true`, consultando `buffer_cache.IsRegionGpuModified` direto sem re-travar o mutex a cada tabela/registro; a tomada única abre antes de `CaptureHandles` (após checagens sem trava e `DescriptorRoom`/`samples_budget`) e cobre `CaptureHandles` + `pipeline->Configure(is_indexed)` (`EHalf`) + a checagem `!HasStorageScatter()` → `FlushStorageWrites()` (quando `!scatter`, `FlushStorageWrites()` só limpa o batch sem gravar no scheduler, `vk_rasterizer.cpp:2034`). Só no caso raro `scatter == true` solta o lock, chama `CatchUpRender(StorageScatter)` e dá flush.
+  2. **Eliminar a varredura de 4,3 KB de `RenderViewState::FillStages` (`vk_rasterizer.cpp:260–289`) e cópia integral de `draw_state` (`:306`):**
+     - `Maxwell3D` passa a manter `std::array<u32, Maxwell::MaxShaderStage> cbuf_dirty_mask{}` (20 bytes), marcando o bit `(1u << index)` nos funis de bind de cbuf (`ProcessCBBind`, bind de canal, reset e `NoteHleMacroFields`). `FillStages` itera só os bits setados (`std::countr_zero`) e zera a máscara — 0 iterações quando nada mudou, sem comparar `90 × 24 B` por draw.
+     - Em `TryPostDraw`, `Fill` pula a cópia de `update.draw_state = bound.draw_manager.draw_state` (`:306`) para draws postados (em `PlayDraw`, `slot.params` e `slot.mesh_groups` já carregam o draw; `LendDraw` continua sincronizando completo em `SyncViewEngine`).
+  3. **Acelerar `CaptureHandles` (`vk_graphics_pipeline.cpp:536–734`):**
+     - Cache de ponteiro de página de 4 KiB (`handle_page` / `handle_page_pointer`, no molde de `ConfigureSplitImpl:1924–1946`) no lugar de `memory.Read<u32>` por palavra.
+     - Memo por `(base, size, CommandMapGeneration, buffer_cache.binding_epoch)` para tabelas de textura em buffer (`:694–733`): quando a tabela limpa não mudou desde a captura anterior (e nenhuma escrita de stream tocou a faixa), reutiliza o bloco imutável já capturado em vez de repetir `ReadBlockUnsafe(base, dst, span)` por draw.
+- **Previsto (hipótese):** `GPUBack` −50 a −75 ms/s nos dois jogos (~1,5–2,5 ms/quadro no Ocarina e no FE), sem tocar em `TextureCache` nem no formato de `PlayDraw`. **O que derruba:** `GPUBack` cair < 25 ms/s nos dois jogos, erro de imagem, ou `e_wait_holding_lock > 0`.
+
+#### 10.29.2 Degrau `E2-2` — Derrubar `CatchUpRender` e `LendDraw` (`82,6 ms/s` Ocarina, `109,3 ms/s` FE)
+- **Alvo medido nos dois jogos (`9.5`):** `GPUBack` perde `82,6 ms/s` no Ocarina (`62,2` giro `Park` + `20,4` sono ETL; 73% `CatchUpRender`, 23% `LendDraw`) e `109,3 ms/s` no FE (`76,3` giro + `33,0` sono; **`40,2 ms/s` só em `Draw → LendDraw → CatchUpRender`**).
+- **Pré-requisito de medida (zero chute, `AGENTS.md` 5.4):** ler na linha `Render thread` de uma `medio` (Ocarina e FE) o ranking exato dos `LendReason` e `CatchUpSite` que disparam hoje, e atacar os 2–3 primeiros.
+- **Alvos já verificados no código:**
+  1. **Postar `DrawCarried` e `DrawIndirect` (`vk_rasterizer.cpp:2754, 2820`):** hoje 100% emprestados (`LendReason::Indirect`). Passar `{VkBuffer indirect_buf, u64 offset, u32 draw_count, u32 stride, bool is_indexed}` no pacote `E → R` elimina o empréstimo síncrono (retendo o `VkBuffer` até `R` passar do pacote, contrato de `10.29.3`).
+  2. **Eliminar `CatchUpSite::DescriptorRoom` (`vk_rasterizer.cpp:1926`):** morre automaticamente quando `guest_descriptor_queue` passa a ter dono único em `GPURender` (`E2-3`), ou ampliando o anel de slots (64 → 128) se `slot_wait` aparecer no FE (`8,9 ms/s` em `9.5`).
+  3. **Postar o top `CatchUpSite` fora de draw** que aparecer no ranking da `medio` (ex.: `BlitCopy` / `SignalFence` / `DispatchCompute` sem retorno síncrono para `E`), mantendo o restante em `CatchUpRender`.
+- **Previsto (hipótese):** `GPUBack` −45 a −70 ms/s (~1,5–2,5 ms/quadro, com destaque no FE). **O que derruba:** `Park` + sono em `GPURender` não cair ≥ 30% ou quebra de sincronia/imagem.
+
+#### 10.29.3 Degrau `E2-3` — Mover escrita de descritores de buffer e binds de geometria para `GPURender` (dona única de `guest_descriptor_queue`)
+- **Alvo medido nos dois jogos (`9.5`):** `ConfigureSplitImpl` (`EHalf`) custa **`204,5 ms/s` no Ocarina** (`BindHostStageBuffers` `60,7`, `BindHostGraphicsUniformBuffer` `43,0`) e **`161,1 ms/s` no FE** (`BindHostStageBuffers` `31,5`, `UpdateGraphicsBuffers` `26,5`), enquanto `GPURender` tem **~670 ms/s livres**.
+- **Linha de corte exata (zero `buffer_cache.mutex` em `GPURender`):**
+  - **Fica na `GPUBack` (dentro da trava única de `E2-1`):** coerência, `UpdateGraphicsBuffers`, `TouchBuffer`, `memcpy` de uniformes rápidos / root tables para o stream buffer (ordem contra escritas da CPU do jogo), e emissão de um **registro plano imutável `BufferDrawRecord`** (em arena linear por slot, zero alocação de heap):
+    - `index_binding` (`VkBuffer`, `offset`, `VkIndexType`, `valid`) + `vertex_bindings` (`first`, `count`, arrays inline de `VkBuffer`/`offset`/`size`/`stride` só para os bindings ativos);
+    - `buffer_descriptors`: array compacto de `{u16 descriptor_index, VkBuffer handle, u32 offset, u32 size}` para UBOs e SSBOs na ordem de `descriptor_ranges`.
+    - `BufferCommands` do pacote só recebe comandos reais de cópia/upload/barreira (`CopyBuffer`, `PostCopyBarrier`) quando `any_buffer_uploaded == true` (~5% dos draws), eliminando `DrawCommandsScope` + `Detach` + `ReplayDetached` para binds de geometria nos ~95% restantes.
+  - **Vai para `GPURender` (sem `buffer_cache.mutex`):**
+    - **Dona única de `guest_descriptor_queue`:** `Acquire(...)`, gravação dos descritores de buffer a partir de `BufferDrawRecord` + descritores de textura (já em `R`) + `EndDrawRanges` — elimina `SeekInDraw`, `RangeWriter` dividido entre threads, `continuation->draw_start` e `CatchUpSite::DescriptorRoom`.
+    - Gravação direta no `scheduler` de `BindIndexBuffer`, `BindVertexBuffers(2EXT)`, `MakeDrawParams`, `ConfigureDraw`, `UpdateDynamicStates` e `Draw`/`DrawIndexed`/`DrawMeshTasksEXT`.
+- **Contrato de vida de `VkBuffer` (obrigatório):** todo `VkBuffer` citado em `BufferDrawRecord` vive até `GPURender` aposentar o pacote (`render_thread->Played() >= retired_at`). Em `BufferCache::DeleteBuffer` (`src/video_core/buffer_cache/buffer_cache.h:4013–4020`, estendendo `RetainCommandBuffer`), quando `!render_thread->CaughtUp()`, o `Vulkan::Buffer` movido entra em `retired_for_render` carimbado com `render_thread->Posted()`; quando `Played()` ultrapassa o carimbo (varredura barata no `TickFrame` e no início de `UpdateGraphicsBuffers`), `E` empurra o buffer para o `delayed_destruction_ring` normal da GPU (que espera o tick Vulkan). Em shutdown (Fase 3 de E1, após `render_thread->Stop()`), `retired_for_render` esvazia no `delayed_destruction_ring` antes do `WaitIdle` da Fase 4.
+- **Previsto (hipótese):** `GPUBack` −55 a −90 ms/s e `GPURender` +50 a +80 ms/s (equilibrando ambas em ~17–19 ms/quadro no Ocarina; **quadro do Ocarina ~22–24 ms** somando `E2-1..E2-3`, e **FE travado no teto de 30 FPS / 33,3 ms**). **O que derruba:** `GPURender` subir sem `GPUBack` cair pelo menos metade, UAF/validação Vulkan em `VkBuffer`, ou quadro total não cair ≥ 3 ms no Ocarina.
+
+#### 10.29.4 Degrau `E2-4` (condicional, só se `E2-1..E2-3` ainda deixarem `GPUBack > 16 ms` no Ocarina)
+- Memo de `PipelineCache::CurrentGraphicsPipeline()` por geração de shaders/estado fixo (`24,0 ms/s` Ocarina, `21,4 ms/s` FE) e compactação do anel `PostedSlot` em arena linear de bytes.
+
+#### 10.29.5 O que NÃO muda, verificação e promoção (`AGENTS.md` 4.1 e 6)
+- **Não muda:** semântica de coerência de `BufferCache`/`TextureCache`, `SessionLifecycle` (E1), `src/yuzu/`, nem o caminho `e2_draw_path=off` (intacto quando desligado).
+- **Verificação na nuvem por degrau:**
+  - `E2-1`: casos puros para `cbuf_dirty_mask` e memo de tabela limpa em `frame-stats-harness` + mutantes dedicados + `policy-harness` + `msvc-check` (0 achados).
+  - `E2-2`/`E2-3`: casos puros em `frame-stats-harness` (`-O2`, TSan, ASan+UBSan) para `BufferDrawRecord` + fila `retired_for_render` (provando que nenhum buffer sai antes de `Played() >= stamp` e todos drenam em `Stop()`), com mutantes dedicados + `msvc-check` (0 achados).
+- **Medição no Windows (cada degrau como experimento):** `medio` + print no Ocarina embaixo da sacada e no FE na praça (`off` vs degrau ativo na mesma sessão), checando: `GPUBack` cai, `GPURender` absorve sem saturar, `CatchUpRender`/`e_wait_holding_lock=0`, imagem certa; antes da promoção ao padrão, conferir Bananza e Pokopia (`perf-ledger.md`) e passar pelo revisor final.
+
+### 10.30 Parecer do desenho de E2 e da sonda de draws sobre `cfeb9d54` (revisor, 2026-11-26)
+
+**O E2 é a prioridade certa. O primeiro degrau precisa de dois ajustes antes do experimento.** O perfil dos dois jogos mostra que preparar draws ocupa boa parte da trás, enquanto a frente espera. A render tem margem para receber mais trabalho. Julgar a transferência pelo tempo de quadro e pelas quedas, incluindo qualquer espera que passe para os núcleos do jogo.
+
+- **E2-1 · Estado da geometria.** Ao pular a cópia proposta, a render ainda precisa receber o tipo de primitiva de cada draw. Hoje ela usa esse estado para decidir como reiniciar uma sequência de primitivas e quando aplicar o deslocamento de profundidade. Uma sequência que alterna linhas e triângulos pode usar as regras da geometria anterior e mudar a imagem. Carregar esse estado no pacote e verificar uma sequência que alterna os tipos.
+- **E2-1 · Reaproveitamento de dados de textura.** O jogo pode mudar os dados da tabela no mesmo endereço, sem trocar o mapeamento nem os buffers. A chave proposta permite reutilizar dados antigos nesse caso. Manter a leitura de cada draw até haver uma forma de reconhecer essas escritas, inclusive por outro endereço da mesma memória. A redução da varredura de estado e a consolidação das travas podem ser medidas separadamente desse reaproveitamento. Para as travas, medir também quanto tempo o núcleo do jogo fica esperando, sobretudo no FE.
+- **E2-2 · Tirar primeiro as esperas mais caras.** Priorizar tempo total perdido por motivo, incluindo giro e sono, junto com a frequência. No FE já aparecem cerca de 40 ms/s de giro ao esperar antes do empréstimo de draws comuns. A proposta de postar draws indiretos precisa conservar as formas que leem a quantidade de draws de outro buffer e as que usam contagem em bytes. Casos sem pacote equivalente continuam no caminho atual. O aumento da fila só vale se as esperas e a cauda do quadro melhorarem.
+- **E2-3 · Manter recursos até a GPU terminar.** A render terminar de gravar um draw ainda deixa trabalho que pode estar na fila de envio ou na GPU. A fila de descarte indicada vence após um número fixo de quadros e pode destruir um buffer que ainda esteja em uso. A sonda confirmou que a fila libera o recurso sem verificar a conclusão da GPU. A proteção precisa durar até o último uso real, inclusive sob atraso da GPU e durante o fechamento. O desenho deve também definir quem grava e recicla os descritores usados pelo compute e pelos draws que continuam no caminho síncrono.
+- **Régua de desempenho.** No FE, cerca de 9 ms/s de espera já estão dentro dos 307 ms/s de preparação e entram de novo na parcela de espera. Os totais servem para localizar o gargalo, com a sobreposição retirada antes de somar ganhos. O Ocarina passou de 30,3 a 21,6 ms quando a sonda retirou draws inteiros. Esse resultado justifica a prioridade e inclui trabalho que E2 terá de preservar. Medir cada degrau contra o anterior com a mesma carga, a cauda do quadro, a espera dos núcleos e o custo por draw. Os 22–24 ms no Ocarina e os 30 FPS no FE seguem como hipóteses. Para o E5, os despertares identificam onde investigar as travas. Ainda falta atribuir a espera à trava que o desenho pretende remover.
+
+**Sonda de draws (§10.27) aprovada para diagnóstico.** Ela pula os draws comuns e indiretos antes do empréstimo. Usar o resultado como referência da remoção de draws inteiros. A rodada removeu trabalho gráfico de propósito e não mede o ganho de reorganizá-lo.
+
+**Verificação.** Conferidos os dois perfis de CPU e os extratos do ETL. A sonda de retenção usou a fila atual fora do Vulkan. O E2 ainda está em desenho, sem A/B da implementação. O último ponto do E1 segue pendente conforme a revisão anterior.
+
+### 10.31 Adendo de fechamento de `10.30` para E2 (Neon, 2026-11-26; sobre `9af8682`)
+
+Incorpora todos os pontos do parecer `10.30` antes do experimento `E2-1`:
+
+1. **`E2-1` · Estado da geometria (`vk_rasterizer.cpp:162, 187, 306, 4956, 5415, 5529`, `vk_query_cache.cpp:1051`, `maxwell_3d.h:3081–3091`):**
+   - Verificado por busca em `renderer_vulkan/`, `texture_cache/` e `query_cache/`: o único campo de `view.draw_manager.draw_state` lido em `GPURender` (`PlayDraw`) é **`draw_state.topology`** (`UpdateDynamicStates:4956`, `UpdatePrimitiveRestartEnable:5415`, `UpdateDepthBiasEnable:5529` e `vk_query_cache.cpp:1051`).
+   - Em `ViewUpdate`, em vez de omitir o estado ou copiar `DrawManager::State` inteiro (que contém `std::vector<u8> inline_index_draw_indexes`), entra `bool draw_state_full{false}` + `Maxwell3D::Regs::PrimitiveTopology draw_topology{}` (4 bytes). Nos draws postados, `Fill` grava `draw_state_full = false` e `draw_topology = bound.draw_manager.draw_state.topology`; `ApplyViewUpdate` escreve `view.draw_manager.draw_state.topology = update.draw_topology`. Em `SyncViewEngine`/`LendDraw`, `draw_state_full = true` continua copiando o `draw_state` completo.
+   - **Teste obrigatório em `frame-stats-harness`:** sequência de draws postados alternando topologias (`Lines` → `Triangles` → `Points` → `TriangleStrip`), verificando que `view.draw_manager.draw_state.topology` e as decisões derivadas (primitive restart e depth bias enable) atualizam a cada draw.
+
+2. **`E2-1` · Sem reaproveitamento de tabela de textura + separação entre varredura de estado e trava única (`vk_graphics_pipeline.cpp:694–733`):**
+   - **Memo de tabela limpa removido de `E2-1`:** o convidado pode sobrescrever uma tabela limpa no mesmo endereço (ou por alias de VA) sem mover `CommandMapGeneration` nem `buffer_cache.binding_epoch`. `CaptureHandles` continua lendo a memória viva a cada draw, acelerado só pelo cache de ponteiro de página de 4 KiB (`handle_page`/`handle_page_pointer`, sem estado velho).
+   - **Modos separáveis na política:** `e2_draw_path=off|e2-1-state|e2-1|e2-2|e2-3` (padrão `off`). `e2-1-state` liga apenas `cbuf_dirty_mask` + `draw_topology` compacta + cache de página 4 KiB em `CaptureHandles`; `e2-1` soma a consolidação de `buffer_cache.mutex` (3 → 1 por draw). Na `medio` (especialmente no FE), comparar `Cache locks` e o tempo de espera dos núcleos do jogo (`OnCPUWrite`) entre `off`, `e2-1-state` e `e2-1`.
+
+3. **`E2-2` · Priorizar tempo perdido (`giro + sono`) e preservar todas as formas de `DrawIndirect` (`vk_rasterizer.cpp:2839–2875`):**
+   - Antes de codar `E2-2`, classificar `LendReason` e `CatchUpSite` por **tempo total perdido (giro + sono, `ms/s`) junto com a frequência** no Ocarina e no FE — investigando em especial os **`~40,2 ms/s`** gastos no FE em `Draw → LendDraw → CatchUpRender` (draws comuns recusados antes de postar).
+   - Para `DrawIndirect`, preservar explicitamente as três formas: `is_byte_count` (`DrawIndirectByteCountEXT`), `include_count` (`DrawIndirectCount`/`DrawIndexedIndirectCount`, com retenção do `count_buffer`) e indireto simples. Qualquer forma sem pacote equivalente permanece em `LendDraw` (nunca degradada em silêncio).
+   - Aumento da fila (`64 → 128`) só entra se reduzir `slot_wait` e melhorar a cauda do quadro (`1% low` / `>40 ms/min`).
+
+4. **`E2-3` · Vida real de `VkBuffer` até a conclusão da GPU e dono serializado de `guest_descriptor_queue`:**
+   - **Sem `DelayedDestructionRing` (`delayed_destruction_ring.h:17–32`):** a fila atual limpa após 8 `TickFrame()` sem checar conclusão da GPU (confirmado pela sonda de `10.30`). Em vez dela, `BufferCacheRuntime` mantém uma fila de retenção guardada por tick real da GPU (**`render_buffer_retention`**, no molde já validado de `WfiTargetRetention`, `render_view.h:1224–1309` e `vk_buffer_cache.cpp:477–503, 896`):
+     1. Em `BufferCache::DeleteBuffer` (`buffer_cache.h:4013–4020`), sob `e2-3`, `runtime.RetainCommandBuffer` move o `Vulkan::Buffer` para `render_buffer_retention`: se `!render_thread->CaughtUp()`, entra em estado `WaitingRender` com `retire_packet = render_thread->Posted()`; se `CaughtUp()`, entra direto em `WaitingGpu` com `gpu_tick = scheduler.CurrentTick()`.
+     2. Em `TickFrame()` (que já chama `CatchUpRender(Submit)` antes, `vk_rasterizer.cpp:4522`) e na coleta periódica em `E`, toda entrada `WaitingRender` com `render_thread->Played() >= retire_packet` lê `tick = scheduler.CurrentTick()` **depois** de observar `Played() >= retire_packet` (como `R` grava o pacote `P` no `scheduler` antes de avançar `Played()` para `P`, `tick` é garantidamente `>=` o tick de gravação do pacote `P`) e transita para `WaitingGpu(gpu_tick = tick)`.
+     3. Antes da coleta em `TickFrame()`, chama `scheduler.RefreshCommandCapture()` (`master_semaphore->Refresh()`, `vk_scheduler.h:262–264`), e destrói uma entrada **somente** quando `state == WaitingGpu` e `scheduler.IsFree(entry.gpu_tick)` (`KnownGpuTick() >= gpu_tick`, `vk_master_semaphore.h:42–44`) retornar `true`. Assim o recurso sobrevive a qualquer atraso da GPU (>8 quadros).
+     4. No fechamento (E1 Fases 3 → 4): Fase 3 (`render_thread->Stop()`) esgota os pacotes pendentes; Fase 4 (`scheduler.Finish()` / `device.WaitIdle()`) espera a GPU concluir todos os ticks; só **depois** do `WaitIdle()` `render_buffer_retention.ClearAfterIdle()` destrói o restante.
+     5. **Teste obrigatório em `frame-stats-harness`:** relógio sintético de GPU atrasada — buffer deletado no pacote `P` permanece vivo enquanto `Played() < P`, permanece vivo após `Played() >= P` mesmo após 20 `TickFrame()` enquanto `IsFree(gpu_tick) == false`, e só é destruído quando `IsFree(gpu_tick)` vira `true` ou após `Stop()` + `WaitIdle()`.
+   - **Dono e reciclagem de `guest_descriptor_queue` (verificado no código):** acesso estritamente serializado, sem escritor concorrente: (a) draws postados gravam só em `GPURender`; (b) draws emprestados (`LendDraw`, `vk_rasterizer.cpp:1449–1465`) já fazem `CatchUpRender(LendDraw)` e rodam na própria `GPURender` com `E` parado; (c) compute (`DispatchCompute`, `vk_rasterizer.cpp:3193`) já faz `CatchUpRender(DispatchCompute)` na entrada e roda em `E` com `R` parado; (d) `guest_descriptor_queue.TickFrame()` (`vk_rasterizer.cpp:4522–4525`) já roda após `CatchUpRender(Submit)`. Isso elimina `SeekInDraw`, `RangeWriter` entre threads, `continuation->draw_start` e `CatchUpSite::DescriptorRoom` sem criar corrida com compute nem com `LendDraw`.
+
+5. **Régua de desempenho e contabilidade (`10.30`):**
+   - No FE, ~9 ms/s de espera de slot dentro de `TryPostDraw` (`307 ms/s`) também aparecem na parcela de espera (`109,3 ms/s`), dando soma líquida de `~407 ms/s` (sem dupla contagem).
+   - O `30,3 → 21,6 ms` de `10.28` vale como referência de remoção de draws inteiros (justifica a prioridade de E2); os alvos de `22–24 ms` (Ocarina) e `30 FPS` (FE) seguem **hipóteses** a medir degrau contra degrau (`off` vs `e2-1-state` vs `e2-1` → `e2-2` → `e2-3`), conferindo tempo de quadro, cauda (`1% low`, `>40 ms/min`), espera dos núcleos do jogo e custo por draw. Para E5, os despertares do ETL (`9.5`) indicam onde investigar e ainda precisam de atribuição direta à trava antes do desenho.
+
+### 10.32 Relato: recusa de remapeamento na janela (último resíduo de E1-A-B2, 10.26) (codador, 2026-11-27; sobre `8a2aa818`)
+
+```text
+Item: E1 Parte A, último resíduo de E1-A-B2 (parecer 10.26), pelo desenho do planejador no pedido. Commits: `8a2aa818..` (4 commits; o último é este relato). Relato: `critical-path-study.md` 10.32.
+Harnesses: frame-stats-harness: 543 casos / 1344516 asserções nos três builds (-O2, TSan, ASan+UBSan; 3 casos novos e 1 reescrito `[session-lifecycle]`, 30 na tag); command-list-harness (inclui o `memory_manager.h` real): saída 0, com o fmt 12 da pasta do `msvc-check`; policy-harness: 106 casos / 1694 asserções (seis builds) e as seleções de 1 caso; `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `session-lifecycle-mutants.py` 94 de 94 derrubadas por asserção (9 novas, abaixo; em três execuções, `disarm-keeps-draw-thread` derrubado na 1ª lista e sozinho 3 de 3, ver abaixo); controle 0 de 30; controles do executor 11 de 11; `service-stop-mutants.py` 16 de 16 (não tocado).
+msvc-check: 9 arquivos, 7 verificados, 0 parciais, 1 não verificado (`device_memory_manager.inc`; o incluidor `gpu_device_memory_manager.cpp` com `--all-lines`: 0 achados), 1 falha (`nvhost_as_gpu.cpp`: o clang 18 cai em `WrapVariable` de `NativeRemap`, como na base, 10.25; `g++ -fsyntax-only -Wall -Wextra -Wshadow -Wconversion`: nenhum aviso nas linhas tocadas), 0 achados.
+Não compilou na nuvem: `memory_manager.cpp`, `device_memory_manager.inc` (só `msvc-check`), `nvhost_as_gpu.cpp` (só `g++ -fsyntax-only`).
+Só o Windows confirma: `refused_remaps=` na linha `[SessionLifecycle]` (esperado 0 quase sempre); havendo recusa, um `[SessionLifecycle] ... refused during the shutdown` por potência de dois.
+Custo esperado: nenhum caminho por draw tocado. Fora da janela, `Tegra::MemoryManager::Map` e `DeviceMemoryManager::Map` fazem uma carga acquire da janela e um desvio a mais; os caminhos fixos e de remapeamento do `nvhost_as_gpu` perguntam antes e o `Map` pergunta de novo (duas cargas); `AllocateSpace` fixo, duas. Não medido.
+Lacunas locais decididas: ver abaixo.
+Parei por: um ponto de STOP (`HeapMapper::Map`, abaixo); fim da entrega.
+```
+
+- **Portões (verificado por leitura):** `Core::DeferredUnmapQueue::RefuseOverlap` (`deferred_unmaps.h:86`) lê a fila sob a trava folha dela e conta por `SessionLifecycle::NoteRefusedRemap` (`session_lifecycle.h:394`), fora da trava. Entradas: `Tegra::MemoryManager::Map` (`memory_manager.cpp:295`, devolve 0) por `RefusesRemap` (`:285`, contra `Unmap`/`MapSparse` retidos); `DeviceMemoryManager::Map` (`device_memory_manager.inc:239`, devolve `false`, contra `Unmap`/`Free` retidos, antes de `mapping_guard`); `nvhost_as_gpu` com `NvResult::Busy` antes de mudar estado ou fixar handle: `AllocateSpace` fixo (`nvhost_as_gpu.cpp:375`, contra o `Free` de VA retido por `RefusesVaReuseLocked` `:413` e contra o GMMU), `ModifyKind` (`:565`), `NativeRemap` (`:597`, na validação, antes de copiar estado), `Remap` (`:683`, antes do `PinHandle`; as entradas anteriores ficam, como no `BadValue` de antes), `MapBufferEx` remapeamento (`:723`) e fixo (`:743`; o cálculo de `size` subiu para antes do `PinHandle`, sem dependência dele).
+- **STOP (comportamento antigo mantido): `HeapMapper::Map` (`heap_mapper.cpp:61`).** O `DAddr` que ele devolve não tem valor de falha, e `NvMap::PinHandle` (`nvmap.cpp:207`) o entrega sem conferir a `MapBufferEx`, `Remap` e `NativeRemap`, que mapeariam o VA da GPU para `DAddr` 0. Por leitura, o caso comum já não perde nada: o `Unmap` retido deixa a contagem em `m_mapped_ranges`, o `Map` soma, o dreno tira um e o mapeamento novo fica; o `DAddr` é fixo para o mesmo `VAddr` e o mesmo ASID, então não troca memória. A corrida de 10.25 (corpo que entrou antes da janela, `Unmap` aninhado da SMMU retido, `Map` no mesmo `VAddr`) agora para no `DeviceMemoryManager::Map`, cujo `false` o `HeapMapper` ignora: fica a tradução antiga, idêntica, até o dreno.
+- **Sem portão, por não haver reuso (verificado por leitura):** `DeviceMemoryManager::Allocate` e o alocador de pin (o `Free` retido segura a faixa); `DeviceMemoryManager::AllocateFixed` (`device_memory_manager.h:58`, sem chamador em `src/`); `AllocateSpace` e `MapBufferEx` não fixos (`nvhost_as_gpu.cpp:778`: o alocador de VA segura a faixa); `MapSparse` (retido na mesma FIFO; a ordem do dreno dá o resultado certo). Os `Map` de `nvmap.cpp:173` (pin no GMMU) e `:226` (SMMU) ignoram a recusa; só o portão de dentro os cobre, e pelos alocadores eles não sobrepõem faixa retida.
+- **Lacuna decidida (aviso):** `LOG_WARNING` pelo sink do ciclo de vida na 1ª, 2ª, 4ª, 8ª... recusa da sessão, com a contagem; não é violação.
+- **Lacuna decidida (verificação e `Map` não atômicos):** uma liberação que entra na fila entre a pergunta e o `Map` veio depois dele; o dreno apagar o mapeamento é a ordem certa.
+- **Retirada (teste):** o caso de 10.19 "a Map over a held GPU VA Unmap is written; the held Unmap runs at the drain" afirmava o comportamento que 10.26 condenou; virou o caso (b).
+- **Testes:** reais o `SessionLifecycle`, a fila e a lista de donos; modelos da SMMU, do VA da GPU e do alocador de VA com o portão escrito como o real. (a) `AllocateSpace` fixo no mesmo endereço e por cima dele, com o `Free` retido: 6 recusas, 3 avisos, o `Free` roda uma vez no dreno e o endereço volta a valer depois; (b) `Map` no VA da GPU e na SMMU sobre liberação retida: recusados, a lista segue lida e o dreno desmapeia só o antigo; (c) mapas e reserva vizinhos, dos dois lados: aceitos; (d) fora da janela (rodando, e com a janela fechada cedo e pedidos ainda na fila): nada recusado. Mutação da correção (`refuse-never`) derruba (a) e (b); `refuse-outside-window`, (d); `refuse-any-held` e `overlap-inclusive`, (c). Mutantes novos: `refuse-never`, `refuse-outside-window`, `refuse-any-held`, `refuse-unnoted`, `overlap-inclusive`, `refused-uncounted`, `refused-silent`, `refused-not-rate-limited`, `summary-refused-missing`. Surpresa: um `REQUIRE` dentro da fase, sob o `REQUIRE(Shutdown(...))`, vira exceção e erro do executor (não morte por asserção); trocado por `CHECK`. E um caso novo que roda um `MapSparse` antes da janela sem conferir `UnmapBodiesInFlight() == 0` travava sob `enter-not-counted` (contador negativo, `BeginUnmapDeferral` espera para sempre); entrou o `REQUIRE` que os casos de 10.23 já usam. Não determinístico, fora do tocado: numa execução inteira, `disarm-keeps-draw-thread` saiu como erro do executor (abort -6 depois de 3 asserções falhas no caso concorrente de TSan de 10.7), e nas outras duas inteiras e em 3 de 3 sozinho foi derrubado por asserção; a lista seguinte rodou por nome (70 de 70).
+- **Não reproduzido nem medido:** nada roda o fechamento na nuvem.
+
+### 10.33 Parecer do último delta de E1-A-B2 sobre `9dfe1576` (revisor, 2026-11-26)
+
+**O E1 segue aberto.** A proteção recusa a nova reserva quando já existe uma liberação pendente. Falta o caso em que um único pedido libera uma faixa e logo pede outro mapeamento para o mesmo endereço.
+
+Nesse caso, a validação inicial aceita o lote. A primeira operação deixa a liberação pendente, a segunda é recusada, e o serviço pode confirmar o pedido inteiro como concluído. O jogo pode usar o endereço acreditando que a memória nova está disponível, enquanto a GPU ainda enxerga a antiga. Uma sonda confirmou a divergência entre o registro do serviço e a memória que estaria visível. O efeito em jogo segue sem confirmação.
+
+Para completar o fechamento, eu recusaria o lote conflitante inteiro antes que ele altere qualquer faixa ou referência. O critério é simples: o pedido só pode informar sucesso se o mapeamento aceito for o que a GPU de fato enxergará. Conferir um lote que libera e remapeia a mesma faixa e outro que modifica faixas vizinhas.
+
+### 10.34 Relato: E2-1 como experimento (codador, 2026-11-27; sobre `fc85d6d6`)
+
+O pedido citava `10.33` como rótulo; o revisor já o usou (parecer de E1-A-B2), e este é o seguinte livre.
+
+```text
+Item: E2-1 (10.29.1, com o fechamento de 10.31 itens 1, 2 e 5), experimento atrás de `e2_draw_path=off|e2-1-state|e2-1`, padrão `off` (`AGENTS.md` 4.1). Commits: `fc85d6d6..` (6 commits; o último é este relato). Relato: `critical-path-study.md` 10.34.
+Harnesses: frame-stats-harness: 550 casos / 1346560 asserções nos três builds (-O2, TSan, ASan+UBSan; 7 casos novos `[e2-draw-path]`); policy-harness: 107 casos / 1749 asserções (seis builds; 1 caso novo) e as seleções de 1 caso; back-stats-harness: 48 casos / 1278 asserções (seis execuções); command-list-harness (compila o `maxwell_3d.h` real): saída 0, com o fmt 12 da pasta do `msvc-check`; `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `e2-draw-path-mutants.py` 28 de 28 derrubadas por asserção (controle 0 de 7; controles do executor 11 de 11); `policy-harness/mutants.py` por nome, 6 de 6 (`e2-*`; controle 0 de 109).
+msvc-check: 11 arquivos, 11 verificados, 0 parciais, 0 não verificados, 0 falhas; 0 achados.
+Não compilou na nuvem: `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`, `maxwell_3d.cpp` (só `msvc-check`, inteiros); `back_thread_stats.cpp` pelo back-stats-harness.
+Só o Windows confirma: o A/B de 10.31 item 5 (`windows-pending.md`); `[E2DrawPath]` uma vez no log; o trecho `e2_draw_path=` na linha `Render thread`, com `full compares` perto de 0; `E waited for R holding a cache lock` em 0 com `e2-1`.
+Custo esperado com `off`: um OR por bind de constant buffer (`ProcessCBBind`); por draw postado, um bool a mais no pacote e o teste dele no `ApplyViewUpdate`, o leitor de página construído e não usado no `CaptureHandles` (dois ponteiros e dois contadores) e um teste por palavra lida, e o teste de `held` antes das duas tomadas da trava. Não medido.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Quem escreve os bindings que `FillStages` compara (verificado por busca de `const_buffers`, `shader_stages` e `state =` em `src/video_core` e `src/core`):** só `Maxwell3D::ProcessCBBind` (`maxwell_3d.cpp:877`; a nota em `:881`), chamado pelos registros `CB_BIND` dos 5 estágios (`maxwell_3d.cpp:586–594`) e pela macro HLE de bind (`macro.cpp:344`). `NoteHleMacroFields` só anota palavras de registro; ninguém atribui `state` inteiro. Os motores de vista são escritos por `ApplyViewUpdate`, mas nunca são o motor ligado que `Fill` lê. A troca de canal chega como semente (`vk_rasterizer.cpp:1670` e `:2665`), e o caminho inteiro limpa a máscara. Nenhum escritor ficou fora da máscara.
+- **O que a render lê de `draw_state` num draw postado (verificado por busca de `draw_manager` em `renderer_vulkan/`, `texture_cache/`, `query_cache/` e `buffer_cache/`):** só `topology`, em `UpdateDynamicStates` (`vk_rasterizer.cpp:5075`), `UpdatePrimitiveRestartEnable` (`:5534`), `UpdateDepthBiasEnable` (`:5648`) e `vk_query_cache.cpp:1051` (pelo motor de vista). As outras leituras (`vk_pipeline_cache.cpp:675, 711, 1153`, `fixed_pipeline_state.cpp:106`, `buffer_cache.h:1161, 1655, 2531` e as de `TryPostDraw` e `Draw`) correm em E, no motor ligado. O pacote de `EndPostedPacket`, os syncs, a semente e o draw emprestado (o `CatchUpRender` dele sincroniza, porque todo pacote zera `synced_at_catchup`) levam o estado inteiro.
+- **Ordem das travas (verificado por leitura):** em `TryPostDraw`, E só toma `buffer_cache.mutex`; nada entre a captura e a checagem de storage toma `texture_cache.mutex` (o lado de textura do `Configure` roda em R, em `PlayDraw`, `:2589`, só com a de texturas). Os outros lugares que tomam as duas seguem iguais: juntas por `std::scoped_lock` (`:1450`, `:3365`, `:4317` e `fence_manager.h`) ou em escopos separados. Com `e2-1`, a trava única vai de antes do `CaptureHandles` até a checagem de storage, logo depois da metade de E; é solta para o `CatchUpRender(DescriptorRoom)` e tomada de novo, e solta antes do `Fill`, do `Post` e do `CatchUpRender(StorageScatter)`.
+- **Desvios do desenho (10.29.1), decididos pelo mais simples (`docs/roles/coder.md` 1):** (1) a checagem de storage sem scatter (só limpa o lote) subiu para antes do `Fill` e do `Post`, para a trava não atravessar o envio do pacote; com scatter, a espera e o flush ficam depois do envio, como antes. (2) A espera de espaço de descritores e o `TryReserveDraw` não mudaram de lugar: a espera solta e retoma a trava (contada em `relocked`); o `TryReserveDraw` e o `BeginPrepare` correm sob ela (o primeiro só lê contadores; o segundo gira só enquanto R submete, e R não toma essa trava, PD2-E4-B2). (3) A máscara cobre 5 × 32 bindings (`Regs::MaxConstBuffers` é 32, não 18); um bind de grupo HLE além dos 5 estágios marca `outside`, e o próximo pacote compara tudo, contado em `full compares`. (4) O leitor de página não usa ponteiro na página do shim de syncpoint (`OverlapsSyncpointShim`), cujas palavras o `Read<u32>` tira do gerenciador; o `ConfigureSplitImpl` não faz esse desvio.
+- **O que ficou sem trava e por quê (experimento):** a máscara é escrita e lida pela thread que roda o motor (a mesma que já lê `state`). O ponteiro de página vale por uma captura: um remapeamento no meio lê a memória antiga, a mesma classe da leitura por palavra de antes (a prova de limpeza com `CommandMapGeneration` segue só nas tabelas e registros).
+- **Testes (modelos, exceto o cabeçalho e o `ConstBufferInfo`, reais):** (a) oito draws postados `Lines → Triangles → Points → TriangleStrip`, duas voltas, com um modelo do lado da render (o `ChangePrimitiveTopology` e as tabelas de restart e depth bias copiados de `vk_rasterizer.cpp`, aparelho sem restart de lista): topologia, restart e depth bias mudam a cada draw, e o resto do estado só no sync; (b) binds em vários estágios e slots, um repetido e um ao mesmo valor: cada binding visitado uma vez, o delta igual ao da comparação inteira, a máscara limpa, 0 visitas sem bind, e o `outside`; (c) leitor contra a leitura por palavra em cada deslocamento de quatro páginas não contíguas no host (uma sem mapa, uma do shim), com as palavras que cruzam a página e a última palavra inteira, e a busca do ponteiro só na troca de página. Sem caso da trava única: a ordem é do rasterizador, que a nuvem não compila.
+- **Não reproduzido nem medido:** ganho, imagem e espera dos núcleos (`Cache locks`, `OnCPUWrite`) dependem do Windows.
+
+### 10.35 Relato: recusa do pedido inteiro na janela (E1-A-B2, 10.33) (codador, 2026-11-27; sobre `a779bda7`)
+
+```text
+Item: E1 Parte A, E1-A-B2, pelo parecer 10.33 (proposta do revisor aprovada pelo planejador). Commits: `a779bda7..` (5 commits; o último é este relato). Relato: `critical-path-study.md` 10.35.
+Harnesses: frame-stats-harness: 554 casos / 1346722 asserções nos três builds (-O2, TSan, ASan+UBSan; 4 casos novos `[session-lifecycle]`, 34 na tag, cada um em `Remap` e `NativeRemap`); command-list-harness: saída 0, com o fmt 12 da pasta do `msvc-check` (`CMD_DIAG_INCLUDES`); policy-harness: 107 casos / 1749 asserções (seis builds) e as seleções de 1 caso; `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `session-lifecycle-mutants.py` 99 de 99 derrubadas por asserção (bateria inteira: o contrato de `RefuseOverlap` mudou; 5 novas); controle 0 de 34; controles do executor 11 de 11; `service-stop-mutants.py` 16 de 16.
+msvc-check: 5 arquivos, 4 verificados, 0 parciais, 0 não verificados, 1 falha (`nvhost_as_gpu.cpp`: o clang cai como na base, 10.25 e 10.32; `g++ -fsyntax-only -Wall -Wextra -Wshadow -Wconversion`: nenhum aviso nas linhas tocadas de `nvhost_as_gpu.cpp`, `deferred_unmaps.h`, `memory_manager.h/.cpp`), 0 achados.
+Não compilou na nuvem: `memory_manager.cpp` (só `msvc-check`), `nvhost_as_gpu.cpp` (só `g++ -fsyntax-only`).
+Só o Windows confirma: `refused_remaps=` na linha `[SessionLifecycle]` (esperado 0); havendo recusa de lote, `GPU VA map batch refused during the shutdown`.
+Custo esperado: nenhum caminho por draw tocado. Fora da janela, `Remap` faz uma carga acquire a mais por pedido (`DefersUnmaps`) e `NativeRemap` uma por pedido mais o teste do bool por entrada sem handle; o conjunto de liberações só é montado na janela. Não medido.
+Lacunas locais decididas: ver abaixo.
+Parei por: um ponto de STOP (despejo de `NvMap::PinHandle`, abaixo); fim da entrega.
+```
+
+- **Pontos de entrada com mais de um passo (verificado por leitura, linhas de `nvhost_as_gpu.cpp` depois da entrega):** `Remap` (`:659`) ganhou a pré-passagem na janela (`:670`): entrada sem handle soma a faixa às liberações do pedido; entrada com handle pergunta `RefusesRemap(..., &released)` (`:677`); `Busy` antes de qualquer `MapSparse`, `PinHandle` ou `Map`. `NativeRemap` (`:574`) já validava tudo antes de mudar estado; a validação passou a somar as entradas sem handle (`:621`) e a perguntar com elas (`:606`). `MapBufferEx` remapeamento (`:752`) e fixo (`:772`), `ModifyKind` (`:568`) e `AllocateSpace` fixo (`:378`) são um passo só de mapa, sem liberação no mesmo pedido: a pergunta de 10.32, antes de tudo, já é a validação inteira. `FreeSpace` (`:463`), `UnmapBuffer` (`:821`) e `UnmapNative4K` (`:244`) só liberam. `MapNative4K` (`:130`) e `MapNativeImage` (`:209`) reservam e mapeiam; o `AllocateSpace` fixo do primeiro pergunta pela mesma faixa nas duas filas, e o não fixo do segundo não sobrepõe faixa retida (o alocador a segura).
+- **Correção a mais, no mesmo efeito (verificado por leitura):** o `Busy` do `MapBufferEx` vem antes do `PinHandle`, e `MapNative4K`/`MapNativeImage` desfaziam com `UnpinHandle` em qualquer falha: um pino a menos num pedido recusado. Agora não desfazem o pino no `Busy` (`:172`, `:234`).
+- **Desvio (portão por entrada mantido em `Remap`, `:712`):** o pedido mandava tirar a aplicação parcial por entrada. Com a pré-passagem, ele só dispara quando a janela abriu depois dela ou outra thread reteve uma liberação no meio (o `Remap` não toma o `mutex` do dispositivo, como antes); tirá-lo faria o `Map` recusar por dentro e o lote informar sucesso. Fica, comentado, para o pedido não confirmar o que não aplicou.
+- **Lacuna decidida (nome e aviso):** o aviso de recusa de lote diz `GPU VA map batch`; mesma contagem `refused_remaps`, mesma limitação por potência de dois. O `BadValue` no meio do `Remap` segue deixando as entradas anteriores, como antes (não é sucesso).
+- **Resíduo declarado:** pedido que leu a janela fechada e a viu abrir no meio (a primeira liberação retida, o mapa seguinte recusado pelo portão por entrada) ainda volta `Busy` com as entradas anteriores aplicadas. Fechar exigiria que o pedido inteiro contasse como corpo em andamento e que os pontos de entrada aninhados soubessem disso (contrato da barreira de 10.23); sem caso em jogo.
+- **STOP (comportamento de 10.32 mantido): despejo de `NvMap::PinHandle` (`nvmap.cpp:211`).** Quando a SMMU não tem espaço, o pino desmapeia handles da fila de desmapeamento até `Allocate` conseguir; a necessidade só aparece no meio do pedido. Na janela o `Free` fica retido, então a faixa despejada não volta e não há remapeamento sobre ela (sem divergência de registro), mas o laço esvazia a fila e segue chamando `unmap_queue.front()` com a lista vazia (comportamento indefinido, já fora da janela quando a SMMU enche). Não mexi: pede desenho. O STOP de 10.32 em `HeapMapper::Map` (`heap_mapper.cpp:61`) segue igual.
+- **Observação, fora do escopo:** `Remap` lê `allocation_map` sem o `mutex` do dispositivo (de antes); `AllocateSpace` esparso em janela registra a reserva e retém o `MapSparse` (a GPU vê a faixa livre, não reservada, até o dreno; de 10.23).
+- **Testes (modelos, com a fila, o `SessionLifecycle` e `RequestReleases` reais; `Remap` e `NativeRemap` modelados com o portão escrito como o real; registros só gravados em sucesso):** (a) lote que devolve a esparso e mapeia no mesmo endereço, e o mesmo com o mapa em parte e um mapa sem conflito antes: recusados inteiros, nada retido, pinos iguais, registros iguais ao que a GPU vê antes e depois do dreno, 2 avisos com `GPU VA map batch refused`; (b) lote misto com a última entrada sobre liberação retida de pedido anterior: recusado inteiro, as entradas anteriores não aplicadas; (c) lote sem conflito na janela, com mapas vizinhos de liberação do próprio lote e uma liberação depois de um mapa da mesma faixa: aplicado inteiro, as duas liberações retidas, registros iguais à GPU depois do dreno; (d) fora da janela: aplicado de uma vez. Mutação da correção: `batch-no-prepass` (o `Deferring` falso: sem pré-passagem nem liberações) derruba (a) e (b); `batch-releases-ignored` e `batch-release-not-added`, (a); `batch-skips-held` (com liberações, sem olhar a fila), (b); `batch-always-refused`, (c); `refuse-outside-window`, os casos de 10.32 (d).
+- **Não reproduzido nem medido:** nada roda o fechamento na nuvem.
+
+### 10.36 Parecer do delta de E1-A-B2 sobre `af6a0b81` (revisor, 2026-11-27)
+
+**O E1 segue aberto.** Com o fechamento já em curso, os dois tipos de pedido recusam o lote conflitante antes de mudar a memória. Ainda há um caso quando o fechamento começa entre a validação e a aplicação. A liberação fica pendente e o novo mapa é recusado. O serviço ainda pode registrar o novo mapa e informar sucesso. A GPU continua enxergando a memória antiga. No outro tipo de pedido, a mesma mudança de fase pode deixar parte do lote aplicada e devolver erro.
+
+Para fechar, o pedido inteiro precisa seguir a mesma regra do início ao fim. Eu encerraria a entrada de novos pedidos de remapeamento e deixaria os já aceitos terminarem sob a regra anterior antes de começar a reter liberações. O caso decisivo é iniciar o fechamento depois de validar o lote e antes de aplicar a primeira alteração. A resposta e o estado da memória precisam concordar.
+
+A sonda usou a fila e o registro de mapeamentos reais com a execução do pedido modelada. Confirmou a divergência, ainda sem confirmação em jogo. O defeito anterior na tentativa de recuperar espaço quando a memória de endereçamento encheu fica para investigação separada.
+
+### 10.37 Desenho fechado de `E2-2` (pelos `ms/s` de `10.24`) e diagnóstico + desenho do fix de `D1` (Neon, 2026-11-27; sobre `7d5026f`)
+
+#### 10.37.1 Ranking real de `E waited for R (spin + sleep)` em `10.24` (`226a9cf`, Ocarina `140111` e FE `140806`)
+
+Medido nas linhas `Render thread` de `10.24` (sem dupla contagem):
+
+| Sítio (`E waited for R`, spin + sleep, `ms/s`) | Ocarina (`140111`) | FE (`140806`) | Chamadas/s (Ocarina / FE) | Causa raiz verificada no código |
+| --- | --- | --- | --- | --- |
+| `lend draw` + `parked for lent body` | `1,8 + 13,7–15,9` (**`15,5–17,7`**) | `45,1–46,1 + 23,0–23,5` (**`68,6–69,1`**) | `845–951/s` / `252–293/s` | **91% no FE (`267/s`) e ~99% no Ocarina são `samples_budget_refused`!** (`27/s` no FE são `handle table GPU-modified` com `Finish` `14,6 ms/s`) |
+| `query` catch-ups | **`19,7–29,1`** (`2,5–8,0` sono) | `0,4–0,5` | `1.635–1.724/s` / `132–134/s` | **`samples_budget_refused` (`2.016–2.033/s` no Ocarina!)** — trava no limite de `256` passos embora `Sample segments` tenha **`0/s` drenos** |
+| `memory flush` catch-ups | **`21,2–22,6`** (`4,5–5,1` sono) | `0,0` | `594–600/s` / `2–3/s` | `FlushRegion` / `FlushRegionForRead` / leituras de lista em `E` |
+| `blit or copy` catch-ups | `0,5–0,8` | **`13,1–13,8`** (`0,9–1,0` sono) | `143–148/s` / `298–302/s` | `AccelerateSurfaceCopy` / `AccessAccelerateDMA` / `AccelerateInlineToMemory` (`vk_rasterizer.cpp:4724, 4733, 4782`) |
+| `wait for idle` catch-ups | `5,1–5,3` | `0,0` | `966–993/s` / `0/s` | `WFI refused other sync` (`1.402–1.457/s`) |
+| `draw slot` + `packet slot` | `2,0–2,9` | `2,8–2,9` | high-water `63/64` | Anel de 64 slots (menor que o topo) |
+| **Total `E waited for R`** | **`66,5–80,0 ms/s`** | **`85,6–87,1 ms/s`** | | **`DrawIndirect`, `DescriptorRoom` e `StorageScatter`: `0/s` nos dois jogos!** |
+
+**Retirada sobre `10.29.2`:** `DrawIndirect` e `DescriptorRoom` deram **`0/s` em Ocarina e FE** (`10.24`), então saem da prioridade de `E2-2`. O grande gargalo comum de `E → R` nos dois jogos é **`samples_budget`** (**`~55 ms/s` no FE** e **`~35–47 ms/s` no Ocarina**!).
+
+#### 10.37.2 Desenho de `E2-2` (atrás de `e2_draw_path=e2-2`, incluindo `e2-1` ou `e2-1-state` conforme o A/B de `E2-1`)
+
+Duas mudanças cirúrgicas, ambas verificadas no código:
+
+1. **`E2-2a` — Não cobrar nem preparar `ZPassPixelCount64` quando `zpass_pixel_count_enable == 0` (`vk_rasterizer.cpp:2030, 2495, 2587, 3036`):**
+   - Hoje `TryPostDraw` (`:2030`) cobra `-1 slice` e `-1 bank_slot` em `samples_budget` em **100% dos draws** (`102.533/s` no FE, onde `Sample segments` só tem `110/s` reports, `1/s` pacote de 256 passos e `0/s` drenos!), fazendo `room.slices` bater em `Margin (1)` `267 vezes/s` no FE e mandando draws comuns por `LendDraw` (`45,1 ms/s` + `~15 ms/s` parked!).
+   - Verificado em `query_cache.h:204–216` e `vk_query_cache.cpp:332–339`: quando `regs.zpass_pixel_count_enable == 0`, `CounterEnable(ZPassPixelCount64, false)` chama apenas `PauseCounter()` (`EndQuery` + `ledger.Pause()`), que **nunca aloca fatia, nunca aloca slot de banco, nunca sela e nunca drena**. O mesmo vale para `Clear` (`TryPostClear:2495` / `ClearOn:3036`).
+   - **Mudança:** sob `e2-2`, só chamar `samples_budget.TryReserveDraw` / `TryReserveClear` em `E` e `query_cache.PrepareCounter(ZPassPixelCount64)` em `R` quando `regs.zpass_pixel_count_enable != 0`. `CounterEnable(..., false)` continua rodando em `R` normalmente para pausar se o draw anterior estava ativo.
+   - **Alvo previsto (hipótese):** **FE** `samples_budget_refused` `267/s → ~0/s` (**`−45` a `−55 ms/s` em `GPUBack`**, ~1,5–2,0 ms/quadro no FE); **Ocarina** elimina a cobrança fantasma nos ~60% de draws com `zpass_pixel_count_enable == 0`.
+
+2. **`E2-2b` — `SamplesPostBudget` antecipa e paga selos por limite de `256` passos/relatórios em `R` (`render_view.h:1535–1696, 1774–1776`, `vk_query_cache.cpp:526–589`):**
+   - No Ocarina (`10.24`), `414/s` selos por `256` passos e `65/s` por reset em cauda cheia ocorrem com `0/s` drenos, mas `SamplesPostBudget` recusa em `room.slices <= 1` e dispara `1.700/s` `CatchUpRender(Query)` (`19,7–29,1 ms/s`) + `LendDraw`.
+   - Verificado em `vk_query_cache.cpp:540–589`: quando `ledger.InFlight() < MaxPackets` e `!diagnose_values`, `Checkpoint()` em `R` **não toma `buffer_cache.mutex` nem `texture_cache.mutex`, não chama `Drain()` nem `Finish()`, e usa só `scheduler` + `compute_pass_descriptor_queue`** (ambos de posse exclusiva de `R` enquanto `R` roda, e executando antes do lock de `texture_cache` em `vk_rasterizer.cpp:2580–2589`).
+   - **Prova do invariante (zero dreno em `R`):**
+     - Quando `!diagnose_values`, `room.packets > Margin + 1` e `room.bank_slots > Margin`: se `room.slices <= Margin` (em `TryReserveStep` ou `TryReserveReset`), o orçamento **paga 1 pacote (`--room.packets`) e recarrega `room.slices = MaxSlices`**, **sem** zerar `room.reports`, **sem** limpar `room.regions` (mantido como superconjunto) e **sem** desligar `room.tail_has_report` (conservador). Análogo para `room.reports <= Margin` em `TryReserveQuery`: paga `--room.packets` e recarrega `room.reports = MaxReports` (sem mexer em `room.slices` nem `room.regions`).
+     - Pela desigualdade `floor((init + R_steps) / 256) <= floor((init + B_steps) / 255)` (e `257` vs `256` em relatórios), o número real de selos em `R` nunca excede os pacotes pagos pelo orçamento → `ledger.InFlight()` nunca atinge `MaxPackets (64)` e `samples_drains_in_posted_packet` permanece **estritamente 0**.
+     - `SealOnRenderIsDefect` (`render_view.h:1774`) passa a aceitar `SealCause::Slices`, `SealCause::Reset` e `SealCause::Full` sob `e2-2` (mantendo `SealCause::Other` e `samples_drains_in_posted_packet == 0` como erro duro!). Com `diagnose_values == true`, o orçamento mantém o comportamento conservador antigo.
+   - **Alvo previsto (hipótese):** **Ocarina** derruba os `1.700/s` `CatchUpRender(Query)` e `845–951/s` `LendDraw` (**`−30` a `−40 ms/s` em `GPUBack`**, ~1,0–1,5 ms/quadro no Ocarina).
+   - **O que derruba `E2-2`:** qualquer `samples_drains_in_posted_packet > 0`, `SealCause::Other > 0`, erro de occlusion/queries/imagem, ou queda de `E waited for R` < 30 ms/s nos dois jogos.
+   - **Verificação na nuvem:** casos puros de `SamplesPostBudget` em `frame-stats-harness` (incluindo o caso adversarial onde `R` está atrasado nos passos reais e sela só depois do wrap do orçamento, provando `real_seals <= budget_paid_packets` e `in_flight < MaxPackets`, mais o caso `zpass_pixel_count_enable == 0` consumindo 0 fatias/slots e `diagnose_values == true` recusando no limite) + mutantes + `msvc-check` (0 achados).
+
+*(Após `E2-2a+b`: se ainda restar parada relevante em `E → R`, os alvos seguintes medidos são `memory flush` `21–23 ms/s` no Ocarina e `blit or copy` `13–14 ms/s` + `handle table GPU-modified` `14,6 ms/s` no FE.)*
+
+#### 10.37.3 Diagnóstico e desenho do fix de `D1` (`landings over held CPU writes` ≠ 0, `draw-path-plan.md` 32.216)
+
+- **Causa raiz verificada nos logs (`10.24`) e no código (`buffer_cache.h:175, 633–692, 832`):**
+  - **100%** dos avisos `[ReadBack] landed ... bytes over CPU writes still held` no Ocarina (`40–66`/relatório, até `51 KB`) e no FE (`60–65`/relatório, até `27 KB`) são de entradas **`early`** pousadas fora da operação de sincronia (`BufferCache::TickFrame:175` e `BufferCache::ReadTrapFlushArea:832`) **sem aplicar antes as escritas seguradas da CPU (`Core::GPUDirtyMemoryManager`)**.
+  - Como `held_write_answer=mirror` (e `last_address` em `memory.cpp:967`) segura a escrita da CPU sem chamar `OnCPUWrite` → `read_downloads.Replace`, `LandReadDownload` grava bytes mais velhos da GPU por cima dos bytes novos da CPU em memória do convidado (`buffer_cache.h:662`).
+- **Correção exata (classe: contrato/coerência, sem custo por draw):**
+  1. Em `RasterizerVulkan::TickFrame()` (`vk_rasterizer.cpp:4535`, fora dos locks de cache), chamar `gpu.InvalidateGPUCache()` uma vez por quadro **antes** do bloco de `buffer_cache.mutex` (`RecordEarlyDownloads` + `buffer_cache.TickFrame`), aplicando as escritas seguradas (via `OnCPUWrite` → `read_downloads.Replace`) antes de pousar ou gravar cópias `early`.
+  2. Em `BufferCache::LandReadDownload()` (`buffer_cache.h:633–691`), consultar `SessionDirtyGuardRegistry()` **sempre** (não apenas com estatísticas `medio` ligadas; só roda nos ~23–145 pousos/s, 4 guardas sem disputa):
+     - **Se `entry.early == true` e qualquer subfaixa do pouso cruza `ForEachHeld`:** **descartar o pouso dessa entrada `early`** (sem `WriteBlockUnsafe` e sem `gpu_modified_ranges.Subtract`, devolvendo o staging ao `async_buffers_death_ring` e contando em `read_early_dropped_over_held`). Exato para escritas de 1 byte e qualquer `held_write_grain`: os bytes ficam `gpu_modified` e armados, e uma leitura real passa pela operação de sincronia (que chama `InvalidateGPUCache()` antes).
+     - **Se `entry.early == false`** (leitura ativa em `FinishRead`, após `OnCPURead` já ter chamado `InvalidateGPUCache()`): se outra thread escreveu durante a espera da GPU (`over_held != 0`), continuar contando e logando em `read_back_landed_over_held` e pular a escrita sobre a interseção segurada (não sobrescrever os bytes novos do convidado).
+- **Verificação:** teste puro no `frame-stats-harness` provando que (a) entrada `early` sobre escrita segurada não altera a memória do convidado nem remove `gpu_modified_ranges`, liberando o staging e incrementando `read_early_dropped_over_held`; (b) entrada `early` sem sobreposição pousa normalmente; no Windows (`medio`), `landings over held CPU writes` cai para **0** (com `read_early_dropped_over_held` contado na linha `Read back early`).
+
+### 10.38 Adendo final de E1-A-B2 (fecha `10.36`): barreira em dois passos para pedidos de mapa/remapeamento (Neon, 2026-11-27; sobre `f1bf2a4`)
+
+Fecha a transição entre validação e aplicação apontada em `10.36` para **todos** os pedidos de mapa/remapeamento folha do `nvhost_as_gpu`, garantindo que nenhum pedido muda de regra no meio:
+
+1. **Barreira em dois passos em `SessionLifecycle` (`src/video_core/session_lifecycle.h:333–418`):**
+   - Acrescentar `std::atomic<bool> block_map_requests{false}` e `std::atomic<std::uint32_t> in_flight_map_requests{0}`, com o guarda RAII `MapRequestGuard EnterMapRequest() noexcept` (protocolo idêntico ao `EnterUnmapBody`: `in_flight_map_requests.fetch_add(1, seq_cst)` → se `block_map_requests.load(seq_cst)`, chama `LeaveMapRequest()` e devolve guarda desengajado; caso contrário devolve engajado, e o destrutor faz `fetch_sub(1, seq_cst)` + `notify_all()` no `1 → 0` se `block_map_requests`).
+   - Em `BeginUnmapDeferral()`:
+     1. **Passo 1 (fecha entrada de novos mapas e drena os já aceitos sob a regra normal):** `block_map_requests.store(true, seq_cst)` e espera `in_flight_map_requests == 0` (`in_flight_map_requests.wait(...)`). Enquanto espera, `defer_unmaps` **ainda é `false`**.
+     2. **Passo 2 (só depois de `in_flight_map_requests == 0`):** `defer_unmaps.store(true, seq_cst)` e espera `in_flight_unmaps == 0` (como antes).
+   - Em `EndUnmapDeferral()` e `Reset()`: zera `defer_unmaps` e `block_map_requests` (e reseta `in_flight_map_requests` em `Reset()`).
+
+2. **Entrada única nos 5 métodos folha de mapa/remapeamento em `nvhost_as_gpu.cpp` (`AllocateSpace:350`, `ModifyKind:550`, `NativeRemap:574`, `Remap:659`, `MapBufferEx:728`):**
+   - Verificado por leitura: nenhum desses 5 métodos chama outro deles (**zero recursão**). `MapNative4K` (`:130`), `ReserveNativeSparse4K` (`:182`) e `MapNativeImage` (`:209`) chamam `AllocateSpace` e `MapBufferEx` em sequência — se o fechamento abrir entre os dois, `MapBufferEx` retorna `NvResult::Busy` antes de pinar, e `:172`/`:234` já não desfazem pino inexistente e chamam `FreeSpace(release)`.
+   - No topo de cada um dos 5 métodos (antes de `scoped_lock lock{mutex}` e antes de alterar qualquer tabela/pino/GMMU):
+     ```cpp
+     const auto map_request = VideoCommon::SessionLifecycle::Global().EnterMapRequest();
+     if (!map_request) {
+         VideoCommon::SessionLifecycle::Global().NoteRefusedRemap("GPU VA map request", 0, 0);
+         return NvResult::Busy;
+     }
+     ```
+   - **Garantias:**
+     - Todo pedido que recebeu guarda engajado executa inteiro com `defer_unmaps == false` do começo ao fim (nenhuma liberação vira retida no meio, nenhum `gmmu->Map` falha em silêncio, registro do serviço e memória da GPU concordam 100%).
+     - Todo pedido novo após o início da Fase 1 recebe `NvResult::Busy` imediato, sem tocar `gmmu`, `nvmap`, alocadores ou mapas do serviço, contado em `refused_remaps` e avisado por potência de dois.
+     - **Sem deadlock:** `BeginUnmapDeferral()` (`core.cpp:525`) não segura nenhum mutex de dispositivo/serviço; os pedidos já aceitos correm com `defer_unmaps == false` (regra normal) e terminam sem esperar a Fase 1.
+     - **Simplificação segura:** os portões `RefuseOverlap` internos de `Tegra::MemoryManager::Map` e `DeviceMemoryManager::Map` permanecem como defesa em profundidade (para chamadores fora de `nvhost_as_gpu`); a pré-passagem `RequestReleases` e o portão por entrada em `Remap`/`NativeRemap` deixam de ser alcançáveis na janela (podem ser removidos ou mantidos simplificados).
+
+3. **Verificação na nuvem (`src/tests/video_core/session_lifecycle.cpp`, `-O2`, TSan, ASan+UBSan + mutantes em `session-lifecycle-mutants.py` + `msvc-check`):**
+   - **Caso decisivo de `10.36` (para `Remap` e `NativeRemap`):** thread A entra em `EnterMapRequest()`, valida lote que libera e remapeia a mesma faixa e para numa barreira antes da primeira alteração; thread B chama `BeginUnmapDeferral()` (liga `block_map_requests` e bloqueia em `in_flight_map_requests == 1` mantendo `IsDeferringUnmaps() == false`); thread C tenta novo lote e recebe `Busy` imediato (`refused_remaps == 1`, zero mutação); barreira solta thread A, que aplica todo o lote com sucesso (`Success`, estado da GPU == registro do serviço) e sai do guarda; só então thread B desbloqueia e abre `defer_unmaps == true`.
+   - Mutantes dedicados: não bloquear em `in_flight_map_requests`, abrir `defer_unmaps` antes de drenar `in_flight_map_requests`, ignorar `!map_request`, não limpar `block_map_requests` em `EndUnmapDeferral`.
+
+### 10.39 Relato: A/B do experimento `e2_draw_path` (E2-1, 10.34) no Ocarina e no FE (testador, 2026-11-27; build `130b9023`)
+
+Build `130b9023`, Release, perfil `medio`. Os braços com a sonda rodaram com `EDEN_POLICY=e2_draw_path=e2-1-state` e
+`=e2-1` (log `custom`). Ocarina embaixo da sacada (`ocarina-under-balcony.json`), uma partida por braço. FE na praça
+(`fe-plaza.json` pelo `fe_arm.py`, `debug-server.md` 4.9), duas rodadas alternadas `off`, `e2-1-state`, `e2-1`.
+Janela de 30 s, do `quit` − 36 ao `quit` − 6 (5 a 35 s depois do `wait_stable`); `perf_report.py --from/--to`. As
+linhas de relatório são a média dos 7 ou 8 relatórios da janela. Tempos em segundos de log. "Chegada" é o primeiro
+relatório `Back thread` com 100 draws/s ou mais; ele cobre os 4 s anteriores. Logs `20261127-0646..0731` no zip
+`9795ade` do branch `logs` (`2026-11-27/vibeden-logs-20261127-073726.zip`).
+
+**Ocarina** (06:46 a 06:51):
+
+| Braço | janela (s de log) | quadro (ms, média / mediana / p95) | `1% low` | `>40 ms/min` | `Threads:` trabalho front / back / render (+giro render) | game | `OnCPUWrite` espera (us/s) | imagem |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `off` | 59,8–89,8 | 30,2 / 30,0 / 33,3 | 25,9 | 2 | 46,9 / 79,2 / 36,5 (+37,4) | 88,9 | 109 524 | certa |
+| `e2-1-state` | 55,4–85,4 | 30,0 / 29,7 / 33,2 | 26,8 | 0 | 48,0 / 78,8 / 37,4 (+36,6) | 87,8 | 113 009 | certa |
+| `e2-1` | 56,4–86,4 | 30,5 / 30,2 / 33,5 | 25,5 | 6 | 47,0 / 78,2 / 37,0 (+36,6) | 87,6 | 148 113 | certa |
+
+**FE** (07:19 a 07:31; a 1ª linha de cada braço é a rodada 1):
+
+| Braço | chegada → janela (s de log) | quadro (ms, média / mediana / p95) | `1% low` | `>40 ms/min` | `Threads:` trabalho front / back / render (+giro render) | game | `OnCPUWrite` espera (us/s) | imagem |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `off` | 33,9 → 46,3–76,3 | 39,2 / 39,0 / 44,6 | 21,5 | 654 | 40,9 / 70,2 / 28,9 (+38,7) | 64,5 | 825 610 | certa |
+| `off` | 33,7 → 48,4–78,4 | 40,9 / 40,5 / 49,9 | 15,7 | 776 | 41,9 / 70,7 / 28,5 (+38,9) | 65,4 | 777 526 | certa |
+| `e2-1-state` | 33,1 → 46,1–76,1 | 38,8 / 39,3 / 43,5 | 21,6 | 677 | 41,7 / 67,7 / 28,2 (+36,7) | 64,6 | 892 138 | certa |
+| `e2-1-state` | 33,6 → 48,4–78,4 | 39,6 / 40,4 / 43,6 | 21,3 | 860 | 41,6 / 65,8 / 28,1 (+34,6) | 63,9 | 872 867 | certa |
+| `e2-1` | 33,3 → 48,1–78,1 | 39,0 / 39,5 / 43,5 | 21,9 | 699 | 42,9 / 67,1 / 28,2 (+36,5) | 64,0 | 926 483 | certa |
+| `e2-1` | 33,3 → 47,9–77,9 | 38,9 / 39,5 / 43,3 | 22,1 | 712 | 42,4 / 66,6 / 28,4 (+36,2) | 64,1 | 941 782 | certa |
+
+- **Ruído no FE (mesmo braço, duas partidas):** quadro médio 1,7 ms no `off` (o `off` da rodada 2 teve um trecho a
+  ~43 ms de +25 a +29 s da chegada; `1% low` 15,7), 0,8 ms no `e2-1-state` e 0,1 ms no `e2-1`. Médias por braço:
+  40,1 / 39,2 / 39,0 ms. O `>40 ms/min` acompanha a mediana colada em 40 ms e muda centenas por partida.
+- **`OnCPUWrite`:** ~63 000 a 65 000/s no FE, igual nos três braços. A espera fica em 778 a 826 ms/s no `off`, 873 a
+  892 no `e2-1-state` e 926 a 942 no `e2-1`, a mesma ordem nas duas rodadas. No Ocarina, 110 / 113 / 148 ms/s, em uma
+  partida. `prepare draw` por draw no FE: 91 a 95 us (`off`), 104 a 109 (`e2-1-state`), 111 a 112 (`e2-1`).
+- **Conferências pedidas (verificado nos logs):** `[E2DrawPath]` sai uma vez em cada braço com a sonda, com o modo
+  certo, e não sai no `off`. Na linha `Render thread` dos braços com a sonda, `full compares for a bind outside the
+  mask` fica em 0/s em todos os relatórios das janelas; `relocked` em 0/s no `e2-1`; `E waited for R holding a cache
+  lock` em 0 em todos os braços. `draws under one buffer lock` é igual aos `topology-only packets` no `e2-1`.
+- **Imagem:** a olho, no `step-09` (Ocarina) e no `step-01` da cena (FE), igual entre os braços de cada jogo.
+- **O FE mudou de patamar entre 06:59 e 07:10 (medido; causa não achada):** os braços da 1ª tentativa (06:51 a 06:59,
+  descartados por janela desigual) rodaram a 36,8 (`e2-1-state`), 37,5 (`e2-1`) e 37,0 ms (`off`, janela 41 s depois
+  da chegada). Tudo desde 07:10 roda a 38,8 a 40,9 ms, inclusive um `e2-1` com a janela 42 s depois da chegada (39,0).
+  Não é o ponto da cena: em todas as partidas a mediana a cada 4 s fica plana de ~13 s depois da chegada até o
+  `quit`, dentro de ~1 ms. As linhas `Threads:` (front, back, render, game, em % da janela) são as mesmas nos dois
+  lotes com o quadro ~2,5 ms mais longo; todas as threads mais lentas na mesma proporção sugerem a máquina (clock,
+  temperatura ou processo de fundo), não o emulador (hipótese; sem medida de clock). Entre os dois lotes só houve
+  edição de arquivos e leitura de logs, nada rodando.
+- **Ressalvas:** Ocarina com uma partida por braço (sem ruído medido). Partidas descartadas no FE: duas do `off` com a
+  janela na tela de dica do carregamento e uma do `e2-1` com a janela 42 s depois da chegada (`debug-server.md` 4.9).
+- **Não rodou:** a suíte `tests.exe` (fora do pedido desta rodada); o Bananza e o Pokopia (o pedido cita só Ocarina e
+  FE).
+
+### 10.40 Pré-revisão do planejador sobre `10.37` e `10.38`, com a leitura de `10.39` (planejador, 2026-11-27; sobre `38ce8ac`)
+
+Veredito: os três desenhos do Neon seguem para o código com as decisões abaixo (conferidas no código; o que não diz
+grau é hipótese).
+
+- **Leitura de `10.39` (E2-1):** sem ganho demonstrado (Ocarina dentro de uma partida; FE 40,1 / 39,2 / 39,0 ms com
+  ruído de 1,7 ms) e a espera de `OnCPUWrite` sobe nos dois braços com a sonda (FE 778–826 → 873–942 ms/s). E2-1 fica
+  desligado; não se apaga agora porque o imposto que ele corta está escondido atrás do empréstimo por `samples_budget`
+  (`10.37.1`): mede-se **E2-2 sozinho e E2-2 com `e2-1-state`** na próxima rodada; se E2-1 não somar, sai então.
+- **E2-2 em política própria:** `e2_samples_budget=off|e2-2a|e2-2` (padrão `off`; `e2-2` = `e2-2a` + `e2-2b`), não
+  dentro de `e2_draw_path`, para medir sem confundir com E2-1 (`roles/planner.md` 2: uma política por experimento).
+- **[B] em `E2-2a` (crash alcançável):** E decide pelo `zpass_pixel_count_enable` da sua vista; R não pode decidir de
+  novo pela dele. Se divergirem, R chama `StartCounter` sem `PrepareCounter` e `Ledger::Begin` lança `logic_error`
+  com a cauda cheia (`sample_segments.h:107–109`). A decisão vai no slot do draw (e do clear), R pula o
+  `PrepareCounter` só pelo bit, e a divergência entre o bit e o registro que o `CounterEnable` lê é contada e logada.
+  Os caminhos síncronos (`vk_rasterizer.cpp:1446`, `:3036`, `:3106`) não mudam.
+- **`E2-2b`:** aceito como desenho; a prova de `10.37.2` é hipótese até o caso adversarial do harness (R atrasado,
+  selo depois da volta do orçamento) e os mutantes passarem. `samples_drains_in_posted_packet` e `SealCause::Other`
+  seguem erro duro. Classe contrato: codador Opus, sozinho.
+- **D1 (`10.37.3`):** aceito. Item 2 (descartar o pouso `early` sobre escrita segurada, inteiro; pular a interseção no
+  não `early`) é a correção e vai sem política, com a consulta ao registro sempre ligada. Conferido: o descarte deixa
+  os bytes `gpu_modified`, então a leitura que viria do pouso (`ReadTrapFlushArea`, `buffer_cache.h:832`) cai na
+  operação de sincronia, que chama `InvalidateGPUCache` antes (`gpu.cpp:487`). Item 1 (`InvalidateGPUCache` por quadro
+  no `TickFrame`) muda custo, não exatidão: commit separado. **Resíduo declarado [D]:** `ForEachHeld` não vê o que um
+  `Gather` já tirou e ainda não aplicou (`gpu_dirty_memory_manager.h:210–214`); um pouso de `ReadTrapFlushArea` (thread
+  do convidado) nessa janela ainda sobrescreve. Sem caso medido; o contador novo de descartes não o vê.
+- **E1 (`10.38`):** aceito. A pré-passagem `RequestReleases` e o portão por entrada em `Remap`/`NativeRemap` ficam
+  (defesa em profundidade, comentário atualizado), sem remoção neste lote.
+- **Despacho:** E1 e D1 em paralelo (arquivos disjuntos), depois E2-2 sozinho; pré-revisão do planejador em cada
+  entrega e o revisor final no lote.
+- **Leitura das entregas (planejador):** E1 (`10.41`) aprovado na pré-revisão, fiel a `10.38`; o `wait` do passo 1 só
+  acorda na transição `1 → 0`, que sempre notifica (`session_lifecycle.h`, `LeaveMapRequest`), e o guarda vem antes do
+  `mutex` do dispositivo; os desvios de `10.41` ficam. D1 (`10.42`) aprovado com um delta de custo (`SplitByHeld`
+  era O(n²) nas faixas seguradas por pouso; agora `MergeHeld` ordena e funde uma vez, `a0d9eb4`). Conferido no branch
+  juntado: `policy-harness` 113 casos nas 6 execuções. O custo do D1 (consulta sempre ligada e `InvalidateGPUCache`
+  por quadro) não foi medido: a linha `Read back` da próxima rodada diz.
+
+### 10.41 Relato: barreira em dois passos para pedidos de mapa e remapeamento (E1-A-B2, 10.38) (codador, 2026-11-27; `dfa2d56..6c6f849`)
+
+```text
+Item: E1 Parte A, E1-A-B2, fecho de 10.36 pelo desenho 10.38 com as decisões de 10.40. Commits: `dfa2d56..6c6f849` (4 commits de código e ferramenta; o 5º é este relato). Relato: `critical-path-study.md` 10.41.
+Harnesses: frame-stats-harness: 557 casos / 1346815 asserções nos três builds (-O2, TSan, ASan+UBSan; 3 casos novos `[session-lifecycle]`, 37 na tag, o decisivo em `Remap` e `NativeRemap`).
+Mutações: `session-lifecycle-mutants.py` 106 de 106 derrubadas por asserção (bateria inteira: o `Begin`/`Reset`/fim da janela mudaram; 7 novas); controle 0 de 37; controles do executor 11 de 11.
+msvc-check: 3 arquivos, 2 verificados, 0 parciais, 0 não verificados, 1 falha (`nvhost_as_gpu.cpp`: o clang cai como na base, 10.35), 0 achados; `g++ -fsyntax-only -Wall -Wextra -Wshadow -Wconversion` com o fmt 12 da pasta do `msvc-check`: 0 erros e nenhum aviso nas linhas tocadas.
+Não compilou na nuvem: `nvhost_as_gpu.cpp` (só `g++ -fsyntax-only`).
+Só o Windows confirma: `refused_remaps=` na linha `[SessionLifecycle]` (esperado 0 num fechamento sem pedido de mapa na janela); havendo recusa, `GPU VA map request refused during the shutdown`; nenhum fechamento preso na Fase 1 (a espera por pedido em voo não deve passar de uma ioctl).
+Custo esperado: nenhum caminho por draw tocado. Cada um dos 5 pedidos faz um `fetch_add` e um `load` seq_cst e, ao sair, um `fetch_sub` seq_cst (mais um `load` no `1 → 0`); só em ioctl de mapa. Não medido.
+Lacunas locais decididas: nomes `MapRequestGuard`, `MapRequestsInFlight`, `IsBlockingMapRequests`; instância `SessionLifecycle::Current()` (o desenho dizia `Global()`, que não existe); aviso `GPU VA map request`.
+Parei por: fim da entrega.
+```
+
+- **Sem reentrada do guarda (verificado por leitura):** nenhum dos 5 corpos chama outro dos 5 nem a si mesmo (`AllocateSpace` `nvhost_as_gpu.cpp:346–462`, `ModifyKind` `:541–573`, `NativeRemap` `:574–658`, `Remap` `:659–727`, `MapBufferEx` `:728–820`, antes da edição; só chamam `RefusesRemap`, `Map`, `MapSparse`, `PinHandle`). `MapNative4K`, `ReserveNativeSparse4K`, `MapNativeImage`, `GetNativeSyncpointShim` e `ModifyNativeKind` chamam um deles de cada vez, em sequência, sem guarda própria: cada chamada toma e solta o seu.
+- **Sem deadlock (verificado por leitura):** `BeginUnmapDeferral` é a primeira instrução da Fase 1 (`core.cpp:525`, dentro do lambda de `ShutdownMainProcess`); antes dela não há trava de dispositivo ou serviço, e `suspend_guard` só é tomado em `core.cpp:556`, depois. Os guardas são tomados antes do `mutex` do dispositivo e soltos depois dele (destrutor de variável local declarada antes do `scoped_lock`), então a espera do passo 1 só depende de pedidos que já correm sem esperar pela Fase 1.
+- **Desvios do desenho:** (1) `Reset()` também zera `defer_unmaps` e `in_flight_map_requests` (o desenho dizia `block_map_requests` e o contador; `defer_unmaps` não era zerado antes e fica coerente com o resto); (2) o ramo de violação de `Shutdown` ("janela ainda ligada depois da Fase 4") também zera `block_map_requests`, senão uma janela encerrada à força deixaria a barreira fechada para a próxima sessão (caso (b) abaixo); (3) pré-passagem e portão por entrada mantidos (10.40), só os comentários mudaram.
+- **Testes (modelos, com `SessionLifecycle` e a fila reais; `Remap` e `NativeRemap` modelados como em 10.35, com um ponto de parada depois da validação):** (a) guarda: contado em voo enquanto vive, movido sem contar duas vezes, desengajado na janela e sem deixar contagem, `EndUnmapDeferral` e `Reset` reabrem o portão; (b) janela deixada aberta depois da Fase 4: violação contada, as duas chaves desligadas; (c) o caso de 10.38 item 3, em threads reais: A entra, valida o lote que libera e remapeia a mesma faixa e para; B inicia o fechamento e fica bloqueado com `IsDeferringUnmaps() == false`; C recebe `Busy` (`refused_remaps == 1`, sem pino, sem retido, registros iguais); A aplica o lote inteiro com sucesso, registro igual à GPU; só então B abre a janela.
+- **Mutação (temporária, desfeita, resultado dito):** `map-barrier-no-wait` e `map-barrier-window-first` derrubam (c) (A aplica com a janela aberta: liberação retida, mapa recusado, `Refused`); `map-enter-ignores-block` derruba (a) e (c); `map-end-keeps-block` derruba (a) e (c); `map-leave-no-notify` derruba (c) (B não acorda; a asserção de fim falha depois de 5 s); `map-refused-keeps-count` derruba (a) e (c); `map-shutdown-keeps-block` derruba (b). Sem mutante para a limpeza em `Reset()`: é redundante com o ramo de violação e com `EndUnmapDeferral`, e nenhum estado público leva `block_map_requests` ligado até um `Reset` (hipótese: equivalente).
+- **Tentado e não serviu:** o primeiro `map-barrier-no-wait` (tirar só o `wait`) sobreviveu: o laço virava espera ocupada e continuava certo; o mutante agora zera a leitura inicial do contador. O gancho de parada do modelo disparava para o pedido C do mutante `map-enter-ignores-block` (`promise` com dois valores, exceção): agora só o primeiro pedido para.
+- **Resíduo declarado [D]:** `FreeSpace`, `UnmapBuffer` e `UnmapNative4K` não entram na barreira (são o lado do desmapeamento, já cobertos por `EnterUnmapBody`); um pedido de mapa aceito antes do fechamento atrasa o início da Fase 1 pelo tempo de uma ioctl (sem medida).
+- **Não reproduzido nem medido:** nada roda o fechamento nem o `nvhost_as_gpu` real na nuvem.
+
+### 10.42 Relato: D1, o pouso `early` sobre escrita segurada e o `InvalidateGPUCache` por quadro (codador, 2026-11-27; sobre `dfa2d56`)
+
+```text
+Item: D1 (`10.37.3`, com `10.40`). Commits: `8457f33` (correção, sem política), `e2c8c6e` (`InvalidateGPUCache` por quadro no `TickFrame`) e o commit de ferramentas e docs que fecha este relato. Branch `coder/d1-early-over-held`, sem push. Relato: `critical-path-study.md` 10.42.
+Harnesses: policy-harness (onde estão os casos de `read_downloads`; o `frame-stats-harness` não cobre este código): 114 casos nas duas builds (-O2, ASan+UBSan), três ordens cada, 5 casos novos `[policy-pure]` em `src/tests/video_core/read_downloads.cpp`; as seleções de 1 caso passaram; back-stats-harness: 48 casos / 1278 asserções nas duas builds; `stats_sites.py --check`: 120 sítios, 0 problemas. TSan não rodou (nenhuma thread no código novo; o `LandGuarded` é puro).
+Mutações: 7 de 7 derrubadas por asserção (`rdl-d1-early-ignores-held`, `-early-lands-anyway`, `-held-written`, `-drop-bytes-zero`, `-held-offset`, `-held-skips-clean`, `-early-always-dropped`); controle sem mutação: 0 de 114; controles do executor passaram.
+msvc-check: `sh tools/msvc-check/run.sh dfa2d56`, 0 achados (ver a linha final no log de validação).
+Não compilou na nuvem: `buffer_cache.h` (templates; só o `msvc-check` e o `LandGuarded` puro no teste), `vk_rasterizer.cpp`, `back_thread_stats.cpp` (a tabela do relatório roda no back-stats-harness).
+Só o Windows confirma: `landings over held CPU writes` em 0 (`medio`); `early copies dropped over held CPU writes N (B bytes)` na linha `Read back early`; imagem certa no Ocarina e no FE.
+Custo esperado: por pouso (23 a 145/s), a consulta ao registro (4 guardas sem disputa) que antes só rodava com `medio`, mais uma passagem sobre as faixas da entrada só quando `early` e há faixa segurada; por quadro, um `InvalidateGPUCache` (um `Gather` por gerenciador; a aplicação só se houver escrita segurada). Não medido.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Decisão pura num header leve (`read_downloads.h`, `LandGuarded` e `SplitByHeld`):** o `LandReadDownload` real não compila na nuvem, então a regra (descartar a entrada `early` inteira com qualquer byte segurado; senão pousar tudo menos a interseção) está fora dele e é a que o teste exercita; o `buffer_cache.h` só passa as faixas de `ForEachHeld` e os efeitos (`WriteBlockUnsafe`, `gpu_modified_ranges.Subtract`, `early_landed.Add`).
+- **(a) Conferido (verificado por leitura):** a entrada pousada sai de `read_downloads` antes do pouso (`read_downloads.h` `Queue::PopUpTo` move e tira da fila; no caso `Push` recusado, `buffer_cache.h` `RecordReadDownload` nunca a enfileirou); o descarte não chama `clean`, então `gpu_modified_ranges` não perde nada nem `early_landed` ganha, e `ForEachFresh`/`NewestOver` não veem a entrada (teste "a dropped entry leaves no fresh bytes"). A leitura seguinte em `ReadTrapFlushArea` pergunta `IsRegionGpuModified` depois do pouso (`read_traps.h` `ReadArea`): os bytes seguem modificados, a área sai não `preemtive` e a leitura passa pela operação de sincronia, que chama `InvalidateGPUCache` antes (`gpu.cpp:487`, citado em `10.40`; não reaberto). O contador `served landed now` conta `modified_before_landing` e pode contar uma leitura cujo pouso foi descartado (só estatística).
+- **(b) Quem chama `LandReadDownload` (verificado por leitura):** todas sob `buffer_cache.mutex`: `TickFrame` do cache (`LandDoneReadDownloads`, dentro do bloco do `RasterizerVulkan::TickFrame`), `ReadTrapFlushArea` (`vk_rasterizer.cpp` `GetFlushArea` toma o mutex e chama `ReadTrapFlushArea`, na thread do convidado), `DownloadMemoryForRead` (`LandDoneReadDownloads`, na operação de sincronia, mutex tomado em `FlushRegionForRead`), `FinishRead` (thread do convidado, mutex tomado, depois da espera sem trava) e `CheckEarlyLanded`. `ForEachHeld` toma a `guard` de cada gerenciador, que é folha: nenhum `Gather` roda callback sob ela e nada sob ela toma `buffer_cache.mutex`; antes isso já rodava sob o mutex com `medio`, agora sempre.
+- **`InvalidateGPUCache` no `TickFrame` (`e2c8c6e`):** no ponto da chamada nenhuma trava de cache está tomada (o escopo do `texture_cache.mutex` fecha antes; o do `buffer_cache.mutex` abre depois), e `OnCachedWrites` toma as duas (verificado por leitura). `TickFrame` é chamado do fim do `Composite` do `RendererVulkan`, na mesma thread que roda a operação de sincronia e os `InvalidateGPUCache` adiados do `SubmitList` (hipótese: dois `Gather` ao mesmo tempo no mesmo gerenciador é a corrida declarada em `gpu_dirty_memory_manager.h` `GatherT`, que não existe se as três chamadas são da mesma thread; não conferi o agendamento em todos os modos).
+- **Desvio do desenho:** (1) o relato usa o `policy-harness`, não o `frame-stats-harness`, porque os casos de `read_downloads` moram lá; (2) o não `early` agora também **conta e loga sempre** `read_back_landed_over_held` (antes só com `medio`), com texto novo do aviso (`skipped ... the guest's newer bytes there were kept`); (3) o descarte conta sempre `read_early_dropped_over_held` e seus bytes (`AGENTS.md` 5.1), mesmo sem `medio`, na linha `Read back early` (só impressa com `medio`); (4) no não `early` os bytes segurados saem da escrita mas **continuam saindo de `gpu_modified_ranges`** (`clean` como antes): a escrita segurada, ao ser aplicada, faz `OnCPUWrite` sobre a mesma faixa.
+- **Resíduo declarado (`10.40`):** o que um `Gather` já tirou e o cache ainda não aplicou não aparece em `ForEachHeld`; um pouso da thread do convidado nessa janela ainda sobrescreve. O contador de descartes não o vê. Comentado no código.
+- **Testes (puros, `LandGuarded` real):** (a) `early` com um byte segurado: nada escrito nem limpo, `dropped_bytes` e `over_held` certos; (b) `early` com faixas seguradas encostando nas bordas mas sem sobrepor, e sem faixa: pousa como `Land`; (c) não `early`: duas faixas seguradas sobrepostas e fora de ordem mais uma na borda da segunda cópia: escreve o resto com os `offset` certos, `over_held` conta cada byte uma vez, `clean` inteiro; (d) sem faixa, igual a `Land`; (e) entrada descartada não deixa `ForEachFresh` nem `NewestOver`. Mutações: `early-ignores-held` e `early-lands-anyway` derrubam (a) e (e); `early-always-dropped`, (b); `held-written` e `held-offset`, (c); `drop-bytes-zero`, (a); `held-skips-clean`, (b), (c) e (d).
+- **Não reproduzido nem medido:** o efeito em jogo (`landings over held CPU writes` → 0) e o custo por pouso e por quadro.
+- **Delta da pré-revisão (custo, sem mudar resultado):** as faixas seguradas são ordenadas e fundidas uma vez por pouso (`read_downloads.h` `MergeHeld`, tocando e sobrepondo), e `SplitByHeld` faz uma busca binária e uma varredura sobre a lista fundida, em vez de O(peças × faixas) com crescimento O(faixas²); as `copies` não vêm em ordem de endereço, por isso a busca binária por peça. Caso novo com faixas fora de ordem, sobrepostas, contidas e encostadas (policy 115 casos nas duas builds; 113 na lista pura); mutantes `merge-unsorted`, `merge-not-touching` e `merge-shrinks` derrubados (10 de 10 `rdl-d1-*`, controle 0 de 115). Custo: uma alocação por pouso com faixa segurada (nenhuma sem faixa). Não medido.
+
+### 10.43 Parecer do delta de E1-A-B2 sobre `3243f6a6` (revisor, 2026-11-27)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+- Fechado o bloqueio de 10.36. Quem já foi admitido termina o lote inteiro sob a mesma regra. O fechamento espera com
+  os consumidores da GPU ainda ativos, e um pedido novo recebe recusa antes de alterar o estado. Conferido pela ordem
+  do fechamento, pelo escopo da proteção nos dois remapeamentos e pelo teste concorrente relatado em 10.41.
+
+**Rodou:** só leitura. **Não rodou:** fechamento no Windows. A conferência segue nos logs das partidas normais.
+
+### 10.44 Parecer do diff de D1 sobre `a0d9eb46` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado para fechamento. [B] abertos: D1-B1.
+
+- **[B] D1-B1. A validação pode aprovar perda de dados.** A métrica antiga contava cópias que passaram por cima
+  de escritas do jogo. A linha com o mesmo nome agora conta apenas as interseções puladas em leituras sob demanda.
+  As cópias adiantadas têm um contador de descartes próprio. Na sonda, uma cópia adiantada preservou os quatro bytes
+  quando a escrita ainda aparecia na consulta. Quando a escrita já havia sido recolhida para aplicar ou chegou
+  após a consulta, a cópia substituiu os quatro bytes mais novos, limpou o registro de alteração e devolveu zero
+  interseções e zero descartes. Esse zero pode passar pelo critério de Windows e liberar E5 sem verificar D1.
+  Fecha quando a proteção ou a validação distingue esses casos de um pouso íntegro. Para fechar D1 por medição,
+  mostrar cobertura nas duas janelas e integridade dos dados em Ocarina e FE. Até lá, o descarte é mitigação parcial.
+- **[D] D1-D1. Isolar o custo da aplicação por quadro.** Ela foi adicionada a todo quadro Vulkan apresentado, inclusive
+  nos modos sem cópia adiantada. Com escritas pendentes, pode acrescentar espera pela renderização e disputa pelos
+  caches. O inventário 7.8 também deixa em aberto quem pode executar o fim do quadro: uma execução fora da thread
+  habitual agora pode recolher escritas em paralelo. Alternativa: medir a proteção sozinha e a aplicação por quadro em
+  braços separados, mantendo esta última na thread que já aplica as escritas. Comparar cauda do quadro, espera da
+  GPUBack pela GPURender e custo das leituras nas mesmas cenas, incluindo o trabalho perdido em cópias descartadas.
+
+**Rodou:** sonda C++ otimizada, três casos, com o gerenciador de escritas e a lógica de cópia reais. A ordem e a memória
+do jogo foram modeladas. **Não rodou:** renderizador Vulkan nem Windows. A sonda verifica o ponto cego e o efeito nos
+bytes, sem estimar frequência em jogo nem custo por quadro.
+
+### 10.45 Relato: E2-2 como experimento `e2_samples_budget` (codador, 2026-11-27; `daf9035..`)
+
+```text
+Item: E2-2 (10.37.2, com as decisões de 10.40), experimento atrás de `e2_samples_budget=off|e2-2a|e2-2`, padrão `off`, independente de `e2_draw_path` (`AGENTS.md` 4.1). Commits: `daf9035..` (5 commits: `0394e6d` política, `5d71b78` E2-2a, `77a784f` E2-2b, `5c387da` contadores e texto do log, e este relato). Branch `coder/e2-2-samples-budget`, sem push. Relato: `critical-path-study.md` 10.45.
+Harnesses: frame-stats-harness: 567 casos / 6010490 asserções nos três builds (-O2, TSan, ASan+UBSan; 10 casos novos `[e2-samples-budget]`); policy-harness: 114 casos / 1849 asserções (seis execuções; 1 caso novo) e as seleções de 1 caso; back-stats-harness: 48 casos / 1278 asserções (seis execuções); `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `e2-samples-budget-mutants.py` 26 de 26 derrubadas por asserção (9 em `e2_samples_budget.h`, 17 no orçamento de `render_view.h`; controle 0 de 10; controles do executor 11 de 11); `policy-harness/mutants.py` por nome, 12 de 12 (`e2sb-*` e `e2-*`; controle 0 de 116).
+msvc-check: `sh tools/msvc-check/run.sh daf9035`: 10 arquivos, 10 verificados, 0 parciais, 0 não verificados, 0 falhas; 0 achados.
+Não compilou na nuvem: `vk_rasterizer.cpp`, `vk_query_cache.cpp` (só `msvc-check`, inteiros); `back_thread_stats.cpp` pelo back-stats-harness.
+Só o Windows confirma: o A/B (`windows-pending.md`, três braços); `[E2SamplesBudget]` uma vez no log; `zpass bit against R's register` em 0; `samples drains in a posted packet` e `other` em 0 com `e2-2`; imagem (oclusão) certa.
+Custo esperado com `off`: por draw ou clear postado, o `ChargesSamples` (constante com `off`) e um bool gravado no slot; em R, por draw e clear postados, o `PreparesZpass` (dois testes); por reserva do orçamento, um teste de `recharge` antes de cada `TryReserveStep` e `TryReserveQuery`; por relatório de estatística, uma leitura relaxada de `seals_paid`. Não medido.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Previsto (hipótese, pelas faixas de 10.37.1 e 10.37.2; `10.24`, `226a9cf`):** FE com `e2-2`: `samples_budget_refused` `267/s → perto de 0` (quase todo draw do FE tem `zpass` desligado: `110/s` reports e `1/s` pacote de 256 passos), `lend draw` `252–293/s → ~27/s` (só `handle table GPU-modified`), `E waited for R` `lend draw + parked` `68,6–69,1 → ≤ 20 ms/s`. Ocarina: `samples_budget_refused` `2.016–2.033/s → < 100/s`, `CatchUpRender(Query)` `1.635–1.724/s` e `LendDraw` `845–951/s` caem a uma fração, `E waited for R` `query` + `lend` (`35–47 ms/s`) `→ ≤ 10 ms/s`; pacotes pagos por cauda de passos perto dos `414 + 65/s` selos de 256 passos e de reset que `10.24` mediu em E. **O que derruba:** `samples drains in a posted packet` > 0, `other` > 0, `zpass bit against R's register` > 0, erro de oclusão ou de imagem, ou `E waited for R` caindo menos de 30 ms/s nos dois jogos (`10.37.2`).
+- **As três conferências de antes do E2-2b (verificado por leitura, `docs/roles/planner.md` 2):** (1) `Checkpoint` (`vk_query_cache.cpp:541–590`) com `!diagnose_values`: `ledger.Seal` (`:542`; `Retire` só lê atômicos), `NoteUnbudgetedMutation`, `scheduler.RequestOutsideRenderPassOperationContext` e `Record` (`:546–561`), `reducer->Run` (`:564`; `vk_compute_pass.cpp:483–520`: `queue.Acquire` e `scheduler`), `pending_sync`/`pending_flush` (`:588–589`); o `staging_pool.Request` só no ramo `diagnose_values` (`:567–585`); nenhuma trava de cache, nenhum `Drain` nem `Finish`. O `Prepare` (`sample_segments.h:426–435`) só drena com `InFlight() == MaxPackets` (`:428`, `:432`); o `Drain` + `Finish` do caminho de bancos do `PrepareCounter` (`vk_query_cache.cpp:296–305`) segue guardado por `bank_slots`, que a recarga não toca. (2) `compute_pass_descriptor_queue`: os passes do cache de buffers (`vk_buffer_cache.cpp:1148–1166`) só correm em E num draw que E empresta antes da metade (`vk_rasterizer.cpp:1948–1954`, PD2-E4-B1, que já diz que a fila é de R); os do cache de texturas (`vk_texture_cache.cpp:2094`, `:2113`, `:3575`) correm no lado de textura (R, no `PlayDraw`, sob `texture_cache.mutex`) ou em E depois de alcançar R; o `Resolve` condicional (`vk_query_cache.cpp:1569`) só pelo caminho lento do ACR, que alcança R antes (`vk_rasterizer.cpp:4793`); o `TickFrame` de E alcança R antes do `compute_pass_descriptor_queue.TickFrame` (`vk_rasterizer.cpp:4714–4719`); todo `Record` de E passa pelo `GateOnEngine` (`vk_rasterizer.cpp:1726`, instalado em `:956`), que espera R. Nenhum uso de E em paralelo achado. (3) O selo em R já existe: `CheckpointFor(Cross)` (`vk_query_cache.cpp:391`) chama o mesmo `Checkpoint` que `Slices` (`:288`), `Reset` (`:352`) e `Full` (`:391`); o E2-2b muda a frequência, não o caminho.
+- **A prova de 10.37.2 (era hipótese; medida no modelo):** o caso adversarial (40 sementes × 20.000 operações, o `Ledger` real, R atrasado e tocando só parte do que recebeu, nada aposentado entre refreshes) confere, a cada operação tocada, `selos em R desde o refresh ≤ pacotes pagos quando ela foi aceita`, `InFlight < MaxPackets` e 0 drenos: passou. Nas 40 sementes: 1.213 pacotes pagos por cauda de passos e 898 por cauda de relatórios; selos em R: 73 `slices`, 276 `full`, 6 `reset`, 0 `other`. Recusas (alcances de R) nas mesmas sementes: 221 com a recarga, 48.813 sem ela (`e2-2a`). O caso determinístico: com 6 passos livres, o orçamento paga no 6º draw e no 261º; R sela no 7º e no 263º.
+- **Desvios do desenho e lacunas decididas:** (1) a recarga de relatórios não pede `bank_slots > Margin` (um relatório não toma slot de banco); a de passos pede, como o desenho. (2) Um relatório que precisa da recarga e também pode cruzar paga dois pacotes (a recarga e o cruzamento), conservador; o `Ledger` só sela uma vez nesse caso. (3) A decisão de R está em `RasterizerVulkan::PreparesZpass`: pelo bit; o registro só acrescenta o `PrepareCounter` quando diverge para "ligado" (10.40). A divergência conta com a política ligada (com `off` o bit é sempre 1). (4) O clear postado leva o bit em `ClearOn(..., std::optional<bool>)`; o caminho síncrono passa vazio e prepara sempre. (5) `seals_paid` é um atômico do processo (`e2_samples_budget.h`), gravado uma vez pelo construtor do rasterizador; o alarme de `CheckpointFor` e a linha leem dele. (6) Com `e2-2`, o trecho de selos da linha `Render thread` diz `paid by e2_samples_budget: full, slices, reset` e só `other` como "must be 0". (7) Os contadores de draws e clears não cobrados só contam com as estatísticas ligadas (um `fetch_add` por draw no FE seria ~100 mil/s).
+- **O que ficou sem trava e por quê (experimento):** o bit é escrito por E no slot antes do `Post` e lido por R depois de pegar o pacote, a mesma publicação dos outros campos do slot. `seals_paid` é escrito antes do primeiro pacote; leituras relaxadas.
+- **Verificação parcial declarada:** a última bateria do orçamento (17) e o `frame-stats-harness` rodaram antes de um caso do E2-2a trocar `REQUIRE_NOTHROW` por `try` e `REQUIRE_FALSE` (o executor conta exceção como erro, não como morte); o caso mudado passou no -O2 e a bateria da política (9) rodou depois.
+- **Testes (puros, os headers reais e o `Ledger` real):** decisão de E e de R; draws e clears com `zpass` desligado não tomam passo nem slot (com `off`, tomam até o limite); a divergência no limite: pelo bit com o acréscimo do registro, prepara e sela; sem preparar, `Ledger::Begin` lança (o [B] de 10.40); o caso adversarial; o determinístico de passos e de relatórios; recarga com folga estrita, recusa sem pagar na falta de pacote ou de slot, reset e relatório pagos guardando relatórios, regiões e `tail_has_report`; `diagnose_values` e os modos sem `e2-2` recusam no limite como antes; `SealOnRenderIsDefect` e o trecho de selos. O caso L4-1 de `render_view.cpp` segue com o orçamento padrão (sem recarga) e as invariantes de antes (o `off` intacto).
+- **Achado de passagem:** em `render-view-mutants.py`, os padrões de `l41-seal-line-reset-as-slices` e `sd-step-keeps-zeroing` foram ajustados para seguir únicos; 10 outros padrões do script já não casavam (0 ou 3 vezes) antes desta entrega (`block-bytes-kept`, `l41-seal-cross-is-defect`, `acr-segment-*`, entre outros) e não foram mexidos.
+- **Não reproduzido nem medido:** ganho, imagem e espera dependem do Windows.
+
+### 10.46 Leitura dos pareceres 10.43 e 10.44 e pedido de delta do D1 (planejador, 2026-11-27; sobre `4f7f4dd`)
+
+O rótulo 10.45 fica com o relato do E2-2 (codador, em curso).
+
+- **E1 (10.43):** aprovado. Fica só a conferência nos logs das partidas normais (`windows-pending.md`).
+- **D1-B1 (10.44): mantido como [B]**, sem rebaixamento (`roles/planner.md` 4): o pouso pode sobrescrever bytes novos
+  do convidado com o contador em zero, o que fere `AGENTS.md` 5.1 e deixa o critério do Windows cego. Retiro o
+  "resíduo declarado [D]" de 10.40: o revisor mostrou na sonda as duas janelas (escrita já recolhida pelo `Gather` e
+  ainda não aplicada; escrita que chega depois da consulta). O código de 10.42 fica no `dev`: não piora nada e cobre o
+  caso visível; até o delta é **mitigação parcial declarada**, e E5 não promove.
+- **Delta pedido ao Neon (um delta, `roles/planner.md` 2):** fechar ou contar as duas janelas. Direção do planejador,
+  a confirmar no desenho: (1) entrada `early` é opcional (descartada, a leitura cai na operação de sincronia), então
+  basta saber se há `Gather` tirado e não aplicado, por exemplo um contador de aplicação pendente que o `Gather` sobe e
+  a aplicação nos caches desce; pendente ≠ 0 descarta a entrada, com causa própria no contador; (2) a escrita que chega
+  depois da consulta não se impede sem parar os núcleos (a mesma corrida de qualquer flush contra escrita da CPU): conta-se
+  por checagem depois do pouso (`GatherEpoch` mudou ou `ForEachHeld` cruza o que foi escrito); (3) critério novo do
+  Windows: os contadores das duas janelas mais a comparação de bytes de `native_read_back=trap-early-check` no Ocarina
+  e no FE.
+- **D1-D1 (10.44): aceito.** A aplicação por quadro de `606a4c9` passa a agir só com cópia adiantada e ganha chave
+  temporária (`AGENTS.md` 5.7) para os dois braços que o revisor pede (proteção sozinha; proteção mais aplicação por
+  quadro). O delta diz em que thread roda o `TickFrame` hoje e se alguma fora da habitual pode chegar lá (inventário 7.8).
+- **Leitura do E2-2 (10.45):** aprovado na pré-revisão. A recarga só age com `e2-2` e sem `diagnose_values`
+  (`e2_samples_budget.h`, `Recharges`); a de passos exige folga de pacote e de slot de banco, como 10.37.2. R decide
+  pelo bit do slot; na divergência para "ligado" prepara mesmo assim e conta (troca a queda de `Ledger::Begin` por um
+  possível dreno contado: aceito para o experimento). Os desvios de 10.45 ficam. Sai do `dev` direto ao A/B
+  (`handoff-tester.md` 1) e ao revisor; promover pede o A/B com ganho e o parecer.
+
+### 10.47 Delta de desenho do D1 (fecha `D1-B1` e `D1-D1` de `10.44` conforme `10.46`) (Neon, 2026-11-27; sobre `997ca02`)
+
+Fecha as duas janelas de `D1-B1` e a questão de thread/custo de `D1-D1` numa única rodada, mantendo `LandGuarded` puro e testável no `policy-harness`:
+
+1. **Janela 1 de `D1-B1` (escrita já recolhida pelo `Gather` e ainda não aplicada aos caches) — fechamento exato:**
+   - Em `Core::DirtyGuardRegistry` (`src/core/gpu_dirty_memory_manager.h:415–445`), acrescentar `std::atomic<std::uint32_t> pending_applies_{0}` com RAII `GatherApplyGuard BeginGatherApply() noexcept` (`fetch_add(1, seq_cst)` na entrada; `fetch_sub(1, release)` no destrutor) e `[[nodiscard]] std::uint32_t PendingApplies() const noexcept` (`load(seq_cst)`).
+   - Em `Core::GPUDirtyMemoryManager` (`gpu_dirty_memory_manager.h:203–261`): subir `gather_epoch` para `fetch_add(1, release)` em `GatherT` e `load(acquire)` em `GatherEpoch()`.
+   - Em `GPU::Impl::InvalidateGPUCache()` (`src/video_core/gpu.cpp:204–276`): abrir `const auto apply_guard = Core::SessionDirtyGuardRegistry().BeginGatherApply();` **antes** de `GatherAll` / `GatherGPUDirtyMemory` (`:227`, `:232`); o guarda só sai **depois** de `renderer->ReadRasterizer()->OnCachedWrites(cached_writes)` (`:270`, `:275`) retornar (ou no retorno antecipado quando `cached_writes.empty()`).
+   - **Prova de cobertura (zero ponto cego na Janela 1):** em `BufferCache::LandReadDownload()` (`buffer_cache.h:633`), o chamador já segura `buffer_cache.mutex`. Ele lê `pending_before`, coleta `ForEachHeld` + soma dos `GatherEpoch()` (`epoch_before`), e lê **`pending_after_snap = registry.PendingApplies()`** logo **depois** de `ForEachHeld`. Se qualquer `Gather` retirou escritas antes de `ForEachHeld` e ainda não terminou `OnCachedWrites`, `OnCachedWrites` está bloqueado esperando `buffer_cache.mutex`, logo `apply_guard` **não pode sair** enquanto `LandReadDownload` segura o mutex → **`pending_after_snap != 0` é garantido**.
+   - **Ação quando `pending_before != 0 || pending_after_snap != 0`:**
+     - Se `entry.early == true`: **descartar a entrada inteira** (sem `WriteBlockUnsafe`, sem `gpu_modified_ranges.Subtract`, sem `early_landed.Add`; staging vai ao `async_buffers_death_ring`), contado em **`read_early_dropped_pending_apply`** (e bytes) + aviso limitado por potência de dois. A leitura cai na operação de sincronia, que chama `InvalidateGPUCache()` antes.
+     - Se `entry.early == false` (leitura sob demanda em `FinishRead`): não pode descartar sem perder os bytes esperados pelo leitor, então segue `LandGuarded`, mas **conta e avisa** em **`read_back_landed_pending_apply`** (nunca silencioso, `AGENTS.md` 5.1).
+
+2. **Janela 2 de `D1-B1` (escrita da CPU chegando depois de `ForEachHeld`, durante `WriteBlockUnsafe`) — detecção explícita:**
+   - Sem parar os núcleos do convidado, qualquer flush pode correr contra um store simultâneo da CPU. Para eliminar o ponto cego no contador:
+   - Logo **após** `LandGuarded(...)` terminar (ainda sob `buffer_cache.mutex`, só quando `!landing.dropped && landing.written != 0`), `LandReadDownload` faz uma **checagem pós-pouso**:
+     - Recoleta `held_after`, `epoch_after` (soma dos `GatherEpoch()`) e `pending_after_write = registry.PendingApplies()`.
+     - Verifica se (a) qualquer subfaixa efetivamente escrita (`entry.land` menos o que já foi pulado por `held_before`) agora cruza `held_after`, **ou** (b) `epoch_after != epoch_before || pending_after_write != 0` (um `Gather` abriu durante a escrita).
+     - Se positivo: incrementa **`read_back_landed_raced_after_check`** (e bytes sobrepostos, ou `landing.written` quando `Gather` mudou o epoch), emite aviso limitado (`[ReadBack] ... CPU write arrived during landing`), e **se `entry.early == true`, remove a faixa de `early_landed`** (não a declara íntegra).
+   - **Separação clara dos contadores na linha de log (sem reaproveitar nome antigo para ocultar caso):**
+     - `Read back early`: `early copies dropped over held CPU writes N (B bytes), over pending apply M (C bytes)`
+     - `Read back wait`: `skipped over held CPU writes N (B bytes), over pending apply M, raced after check R (D bytes)`
+
+3. **`D1-D1` (thread do `TickFrame` pelo inventário 7.8 + isolamento de custo com chave temporária `AGENTS.md` 5.7):**
+   - **Thread verificada no código (`gpu.cpp:615–641`, `renderer_vulkan.cpp:303`, `vk_rasterizer.cpp:4640–4665`, `gpu-contract-inventory.md` 7.8):** `RasterizerVulkan::TickFrame()` só é chamado por `RendererVulkan::Composite()` → `GPU::Impl::RunComposite()`. No caminho habitual roda na thread dona do `TickWork` (`GPUBack` com split, `GPU` sem split) — a mesma que já roda `InvalidateGPUCache()`. Porém, pelo inventário 7.8, uma ação de syncpoint pode chamar `RunComposite()` **fora da thread dona** (`composite_owner.Check() != Verdict::Owner`), o que criaria corrida em `GPUDirtyMemoryManager::front_buffer`.
+   - **Mudança exata em `RasterizerVulkan::TickFrame()` (`vk_rasterizer.cpp:4657`):** só chamar `gpu.InvalidateGPUCache()` quando **todas** as três condições valerem:
+     1. `read_back_early` está ativo (`Core::Policy::NativeReadBackEarly(...)` — zero custo nos modos sem cópia adiantada);
+     2. Chave temporária **`EDEN_D1_TICKFRAME_INVALIDATE=1`** está ligada (padrão `0`, registrada em `docs/env-switches.md` com destino: apagar logo após o A/B de D1 que compara proteção sozinha vs proteção + `TickFrame` no Ocarina e no FE);
+     3. A chamada está na thread dona do `TickWork` (`gpu.IsCompositeOnOwnerThread()`, lendo `composite_owner.IsCurrentOwner()`); se cair fora do dono, pula `InvalidateGPUCache()` e conta em `d1_tickframe_invalidate_off_owner` (a proteção das Janelas 1 e 2 em `LandReadDownload` continua garantindo integridade!).
+
+4. **Verificação na nuvem (`policy-harness`, `-O2` e ASan+UBSan + mutantes + `msvc-check`):**
+   - Estender `LandGuarded` / helper puro em `read_downloads.h` para aceitar `pending_apply` e `post_check` (puro e mutável), cobrindo exatamente os 3 casos da sonda do revisor em `10.44`: (a) escrita visível em `ForEachHeld` → `early` descartada; (b) escrita já recolhida por `Gather` (`pending_apply > 0`) → `early` descartada com `dropped_pending_apply`, não `early` conta `landed_pending_apply`; (c) escrita chegando após a consulta (`held_after` ou `epoch_after != epoch_before`) → `raced_after_check > 0` e não entra em `early_landed`.
+   - **Critério de fechamento de D1 no Windows:** no Ocarina e no FE (`medio` + `native_read_back=trap-early-check`, comparando `EDEN_D1_TICKFRAME_INVALIDATE=0` vs `=1` na mesma sessão): `differ_reads == 0` e `differ_bytes == 0` no `trap-early-check`, `raced_after_check == 0` (ou investigado se > 0), imagem certa, e comparação de cauda do quadro, espera da `GPUBack` pela `GPURender`, custo de leituras e volume descartado entre os dois braços.
+
+### 10.48 Contrato de implementação de `E2-3` (`e2_buffer_handoff=off|on`) e aposentadoria da trava única `e2-1` (Neon, 2026-11-27; sobre `997ca02`)
+
+**Aposentadoria de `e2_draw_path=e2-1` (trava única):** medido em `10.39`, segurar `buffer_cache.mutex` de `CaptureHandles` até `EHalf` elevou a espera de `OnCPUWrite` nos dois jogos (Ocarina `110 → 148 ms/s`; FE `800 → 934 ms/s`) sem reduzir `GPUBack` além de `e2-1-state` (`66,8%` vs `66,9%` no FE). A consolidação da trava está **retirada** (`plan.md` 5); no A/B de `E2-2`, testa-se apenas `e2_samples_budget` sozinho e com `e2_draw_path=e2-1-state` (que cortou `−37 ms/s` na `GPUBack` do FE e `−11 ms/s` no Ocarina).
+
+**Contrato de `E2-3` (experimento em política própria `e2_buffer_handoff=off|on`, padrão `off`, `AGENTS.md` 4.1; independe de D1/E5):**
+Ataca o maior bloco restante comum aos dois jogos (`ConfigureSplitImpl` = `204,5 ms/s` no Ocarina e `161,1 ms/s` no FE, com `GPURender` ~67% ociosa):
+
+1. **Registro plano imutável `BufferDrawRecord` no `PostedSlot` (zero alocação em regime permanente):**
+   - Struct reutilizada por slot (`std::vector` pré-reservado por slot, `clear()` sem liberar memória):
+     - `index_bind`: `{bool valid; PrimitiveTopology topology; IndexFormat format; u32 num_indices; u32 base_vertex; VkBuffer buffer; u32 offset; u32 size;}`
+     - `vertex_binds`: `{u32 first; u32 count; std::array<VkBuffer, 32> buffers; std::array<u64, 32> offsets; std::array<u64, 32> sizes; std::array<u64, 32> strides;}` (cobre `BindVertexBuffers` e `BindVertexBuffer`, `vk_buffer_cache.h:195–197`).
+     - `stage_ranges[Maxwell::MaxShaderStage]`: `{u16 begin; u16 count;}` indexando `descriptors` (`std::vector<BufferDescEntry>` com `{VkBuffer handle; VkDeviceAddress address; u32 offset; u32 size;}` — 24–32 B por entrada).
+   - Em `EHalf` (`vk_graphics_pipeline.cpp:2585–2771`), sob `e2_buffer_handoff=on`:
+     - `E` **não** chama `guest_descriptor_queue.Acquire`, `SeekInDraw` nem `AddBuffer`, e `TryPostDraw` pula `guest_descriptor_queue.Fits` / `CatchUpSite::DescriptorRoom` (`vk_rasterizer.cpp:2020–2023`).
+     - `BufferCacheRuntime` redireciona `BindBuffer` (`vk_buffer_cache.h:369`), `BindMappedUniformBuffer` (`:203`), `BindMultiRangeStorageBuffer` (`vk_buffer_cache.cpp:1114, 1144`), `BindIndexBuffer` (`:190`) e `BindVertexBuffers` (`:197`) para gravar direto no `BufferDrawRecord*` do slot. `DrawCommandsScope` só acumula comandos reais de cópia/upload/barreira (`CopyBuffer`, `PostCopyBarrier`) quando há upload (~5% dos draws); nos ~95% restantes `slot.cont.commands.Empty() == true`.
+   - Em `RHalf` (`PlayDraw` em `GPURender`, zero `buffer_cache.mutex`!):
+     - `GPURender` é o único escritor ativo de `guest_descriptor_queue` (acesso serializado verificado em `10.31` item 4: `LendDraw`, `DispatchCompute` e `TickFrame` já fazem `CatchUpRender` antes!): chama `Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer)`, grava texturas + descritores de buffer de `slot.buffer_record` nos offsets de `descriptor_ranges` e fecha com `EndDrawRanges(descriptor_ranges.total)`.
+     - Só chama `ReplayDetached` se `!slot.cont.commands.Empty()`; grava `BindIndexBuffer` e `BindVertexBuffers` direto no `scheduler` a partir de `slot.buffer_record`.
+
+2. **Retenção real por tick da GPU (`render_buffer_retention` em `BufferCacheRuntime`, fechando `10.30`):**
+   - **Nunca usar `DelayedDestructionRing`** (que limpa após 8 `TickFrame()` sem checar conclusão da GPU).
+   - Em `BufferCache::DeleteBuffer` (`buffer_cache.h:4013–4020`), sob `e2_buffer_handoff=on`, `runtime.RetainCommandBuffer(buffer)` move o `Vulkan::Buffer` para `render_buffer_retention` (e qualquer `vk::Buffer` destruído por `multi_range_buffers` entra na mesma retenção se não for já guardado por `scheduler.IsFree`):
+     - Se `!render_thread->CaughtUp()`: estado `WaitingRender { retire_packet = render_thread->Posted(), buffer }`.
+     - Se `CaughtUp()`: estado `WaitingGpu { gpu_tick = scheduler.CurrentTick(), buffer }`.
+   - Na coleta em `TickFrame()` (após `CatchUpRender(Submit)` e `scheduler.RefreshCommandCapture()`) e periodicamente em `E`:
+     - Toda entrada `WaitingRender` com `render_thread->Played() >= retire_packet` lê `tick = scheduler.CurrentTick()` **depois** de observar `Played() >= retire_packet` e transita para `WaitingGpu { gpu_tick = tick }`.
+     - Toda entrada `WaitingGpu` só é destruída quando `scheduler.IsFree(entry.gpu_tick)` (`KnownGpuTick() >= gpu_tick`) retorna `true`.
+   - No fechamento (E1 Fases 3 → 4): Fase 3 (`render_thread->Stop()`) esgota os pacotes; Fase 4 (`WaitIdle()`) espera a GPU; só **depois** do `WaitIdle()` `render_buffer_retention.ClearAfterIdle()` destrói o restante.
+   - `StagingBufferRef` de `BindMappedUniformBuffer` já é guardado por `staging_pool` com `scheduler.IsFree(tick)` + `capped_ticks`.
+
+3. **Verificação na nuvem (`frame-stats-harness`, `-O2`, TSan, ASan+UBSan + mutantes + `policy-harness` + `msvc-check`):**
+   - Casos puros para `render_buffer_retention` (relógio sintético de GPU atrasada > 20 `TickFrame()`, provando retenção enquanto `Played() < retire_packet`, retenção após `Played() >= retire_packet` enquanto `IsFree(gpu_tick) == false`, liberação só em `IsFree == true` ou após `Stop() + WaitIdle()`) e para `BufferDrawRecord` (múltiplos estágios, bindings esparsos de vértice e índice, zero vazamento entre slots).
+   - **Alvo previsto (hipótese):** `GPUBack` `−55` a `−90 ms/s` transferidos para `GPURender` (medido no Windows contra `E2-2`, conferindo quadro, cauda, espera dos núcleos e imagem no Ocarina e no FE; antes de promover, Bananza e Pokopia). **O que derruba:** `GPURender` subir sem `GPUBack` cair ≥ metade, qualquer erro de validação/imagem/UAF, ou ganho de quadro < 2 ms no Ocarina sobre `E2-2`.
+
+### 10.49 Pré-revisão do planejador sobre `10.47` e `10.48` (planejador, 2026-11-27; sobre `708bce1`)
+
+- **10.47 (delta do D1): aceito.** Conferido: todo `Gather` das escritas seguradas passa por `GPU::Impl::InvalidateGPUCache`
+  (`gpu.cpp:227`, `:232`); o `fence_manager.h:191`, o `vk_rasterizer.cpp` e o `gpu_thread.cpp` chamam essa função, então o
+  guarda de aplicação pendente ali cobre todos os aplicadores. **[D] aceito:** a checagem pós-pouso separa dois
+  contadores, `raced after check` (cruzamento visto em `ForEachHeld`) e `gather during landing` (época mudou, sem saber se
+  cruzou); o critério do Windows exige 0 no primeiro e lê o segundo como volume. Codador Sonnet.
+- **10.48 (E2-3): aceito como experimento** (`e2_buffer_handoff`, padrão `off`), codador Opus sozinho, depois do D1. O
+  codador confere antes: (1) que toda destruição de `VkBuffer` que um slot pode citar passa pela retenção (inclusive o
+  coletor de lixo e os `multi_range_buffers`); (2) que nenhuma leitura de E sobre o `guest_descriptor_queue` sobra com a
+  política ligada; (3) que o draw emprestado e o `DispatchCompute` seguem pelo caminho antigo. Fica `e2_draw_path=e2-1`
+  retirado (`10.48`, `plan.md` 5), a apagar no mesmo lote do E2-3.
+- **Leitura do delta do D1 (10.50): aprovado na pré-revisão.** O pouso segue 10.47 com os dois contadores pedidos; os
+  desvios de 10.50 ficam. A entrega veio em partes: o planejador corrigiu três mutantes que não compilavam com `-Werror`
+  (`7bf5a68`, `5ead90f`, `c1fcf63`, erro do executor, não morte) e conferiu os 29 `rdl-d1-*` derrubados por asserção, o
+  `msvc-check` no HEAD (13 arquivos, 0 achados) e o `stats_sites` (0 problemas, depois de `7810620`, falha do E2-2 que a
+  pré-revisão de 10.46 deixou passar). Com a chave em 0, o `TickFrame` não aplica mais as seguradas por quadro.
+- **Leitura do E2-3 (10.51): aprovado na pré-revisão.** As três conferências de 10.49 vêm com `arquivo:linha` e os
+  desvios de 10.51 ficam. **[D] aceito, a lacuna declarada:** com a fila cheia, o `Acquire` de R chama `WaitWorker`
+  segurando `texture_cache.mutex`; o `WaitWorker` só espera o worker do Vulkan esvaziar a fila e executar
+  (`vk_scheduler.cpp`, `Scheduler::WaitWorker`), e os comandos gravados não tomam essa trava: espera, não trava mútua;
+  rara depois que a fila cresce (`vk_update_descriptor.cpp`, `Acquire`). A fiação no runtime e no pipeline não tem caso
+  (não compila na nuvem): a primeira compilação real é o build do Windows.
+
+### 10.50 Relato: delta do D1, aplicação pendente e corrida no pouso, chave do TickFrame (codador, 2026-11-27; `4f0b634..41eb8b9`)
+
+```text
+Item: D1 delta (10.47 itens 1 a 4, com 10.49). Commits: `4f0b634..41eb8b9` (6 commits: `60f20fc` guarda, `35bebe7` pouso, `4374edb` chave do TickFrame, `94e6c8f`, `ba9ceed` e `41eb8b9` ajustes de mutantes). Relato: `critical-path-study.md` 10.50.
+Harnesses: policy-harness: 123 casos puros (9 novos), -O2 e ASan+UBSan, 3 ordens cada; list-diag-harness: completo (-O2, TSan, ASan+UBSan, 2 grãos, ordem aleatória), 1 caso novo; back-stats-harness: 48 casos / 1278 asserções, -O2 e ASan+UBSan; composite_owner: 7 casos / 45 asserções (1 novo, compilado à parte); stats_sites.py --check: 1 problema anterior (E2-2, dois sítios `!zpass_charged`; não é deste delta).
+Mutações: 29 de 29 `rdl-d1-*` derrubadas por asserção (19 novos; os 3 `pending` e os 16 restantes em rodadas separadas, após corrigir o -Werror de 7 mutantes que davam erro do executor, não kill); controles do executor 11 de 11, baseline 0 de 125; list-diag: 3 mutantes manuais do guarda derrubados; composite_owner: 2 derrubados, 1 equivalente (`owner != 0`, o token nunca é 0).
+msvc-check: `sh tools/msvc-check/run.sh 4f0b634`, 0 achados (12 arquivos verificados, 0 parciais, 0 não verificados).
+Não compilou na nuvem: `buffer_cache.h` (templates; só `LandObserved` puro e o msvc-check), `vk_rasterizer.cpp`, `gpu.cpp`.
+Só o Windows confirma: `raced after check` em 0; `gather during landing`, `over writes a Gather took` e `dropped ... over writes a Gather took` lidos como volume; `differ_reads == 0` e `differ_bytes == 0` no `trap-early-check` em Ocarina e FE, com `EDEN_D1_TICKFRAME_INVALIDATE=0` contra `=1`; a linha `[D1] EDEN_D1_TICKFRAME_INVALIDATE=` no log.
+Custo esperado: por `InvalidateGPUCache` (todo), um `fetch_add` e um `fetch_sub`; por pouso (23 a 145/s), duas passadas do registro (4 guardas cada) e 3 leituras de `PendingApplies`, a segunda passada só se algo foi escrito, mais uma lista das peças escritas (vetor com 16 inline); por quadro, nada com a chave em 0. Não medido.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Busca (10.49):** só `GPU::Impl::InvalidateGPUCache` chama `GatherAll` / `GatherGPUDirtyMemory` / `Gather` fora de testes (`gpu.cpp`; `core.cpp` `System::GatherGPUDirtyMemory` é a própria rotina). Nenhum outro.
+- **Desvio:** a decisão do pouso e da checagem ficou num helper puro único (`read_downloads.h` `LandObserved`, com `CheckAfterLanding`), para o `policy-harness` cobrir também a retirada de `early_landed`; o `buffer_cache.h` só passa os efeitos e a leitura do estado.
+- **Lacuna decidida:** `gather during landing` não conta quando o pouso já via aplicação pendente (evita contar duas vezes); a retirada de `early_landed` vale para todas as faixas `clean` da entrada, não só a que correu; `raced_bytes` conta duas vezes um byte de peças sobrepostas; a checagem pós-pouso só roda se algo foi escrito.
+- **Mudança de padrão (10.46):** com a chave em 0 o `TickFrame` deixa de aplicar as escritas seguradas por quadro (o `e2c8c6e` o fazia sempre); só com `trap-early`, a chave e a thread dona ele aplica.
+- **Surpresa:** mutante que só remove o uso de um parâmetro não compila com -Werror e o executor o conta como erro; 7 mutantes foram reescritos para manter o parâmetro em uso.
+
+### 10.51 Relato: E2-3 como experimento `e2_buffer_handoff` e a trava única `e2-1` apagada (codador, 2026-11-27; `fc09d39..a694bde`)
+
+```text
+Item: E2-3 (10.48 itens 1 a 3, com 10.49) atrás de `e2_buffer_handoff=off|on`, padrão `off`, e a retirada de `e2_draw_path=e2-1`. Commits: `fc09d39..a694bde` (3 commits: `9a7fb08` retira `e2-1`, `3c31ee0` política e partes puras, `a694bde` fiação; mais este relato). Branch `coder/e2-3-buffer-handoff`, sem push. Relato: `critical-path-study.md` 10.51.
+Harnesses: frame-stats-harness: 580 casos / 6012703 asserções nos três builds (-O2, TSan, ASan+UBSan; 12 casos novos `[e2-buffer-handoff]`); policy-harness: 124 casos / 1955 asserções (seis execuções; 1 caso novo) e as seleções de 1 caso; back-stats-harness: 48 casos / 1278 asserções (seis execuções); `stats_sites.py --check`: 124 sítios, 0 problemas (2 sítios novos `policy-line`).
+Mutações: `e2-buffer-handoff-mutants.py` 35 de 35 derrubadas por asserção (controle 0 de 12; controles do executor 11 de 11); `policy-harness/mutants.py` por nome, 16 de 16 (`e2-*`, `e2sb-*`, `e2bh-*`; controle 0 de 126); `e2-draw-path-mutants.py` por nome, os 5 tocados pela retirada de `e2-1` (controle 0 de 7), os outros 22 só compilados.
+msvc-check: `sh tools/msvc-check/run.sh fc09d39`: 16 arquivos, 16 verificados, 0 parciais, 0 não verificados, 0 falhas; 0 achados.
+Não compilou na nuvem: `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`, `vk_buffer_cache.cpp`, `renderer_vulkan.cpp` (só `msvc-check`, inteiros); templates do `buffer_cache_base.h`; `back_thread_stats.cpp` pelo back-stats-harness.
+Só o Windows confirma: o A/B (`windows-pending.md`, contra `e2_samples_budget=e2-2`); `[E2BufferHandoff]` uma vez no log; `record faults` em 0 e a retenção sem crescer sem limite no trecho `e2_buffer_handoff=` da linha `Render thread`; nenhum erro de validação Vulkan; imagem certa.
+Custo esperado: com `off`, por draw postado, um bool gravado e testado no slot, o teste de `EChecksQueueRoom` e dois `SetDrawRecord` (ponteiro); por metade, três bools no `ConfigureSplitImpl`; no runtime, um teste de ponteiro nulo por descritor de buffer e por bind de índice e de vértice, e um bool por `DeleteBuffer` e por `TickFrame`; o `PostedSlot` cresce ~1,4 KB por lugar (64 lugares), sem uso com `off`. Previsto com `on` (10.48, hipótese): `GPUBack` −55 a −90 ms/s passados à `GPURender`. Não medido.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Conferência (1), toda destruição de `VkBuffer` que um slot pode citar (verificado por leitura):** os buffers do cache só saem por `BufferCache::DeleteBuffer` (`buffer_cache.h:4043`), que chama `RetainCommandBuffer` (`:4105–4106`) → `RetainForRender` (`vk_buffer_cache.cpp:477–518`): coletor de lixo (`buffer_cache.h:131`), buffer de índice inline (`:2641`) e recriação por crescimento, que é junção com `DeleteBuffer` das sobreposições (`:3536`; não há redimensionamento no lugar de `Vulkan::Buffer`). O `ReleaseCommandReference` do diagnóstico (`buffer_cache_base.h:273–281`) passa pela retenção também. Antes dela continuam a `wfi_retention` (`vk_buffer_cache.cpp:478–485`) e o `command_pin`. Fora da retenção, já guardados por `scheduler.IsFree` com o tick lido na aposentadoria: `multi_range_buffers` (`RetireEntry` e `DrainRetired`, `vk_multi_range_buffer.cpp:172–234`) e os staging e uniformes mapeados (`vk_staging_buffer_pool.cpp:263–281`, `:358–391`; o stream buffer nunca é destruído e suas regiões seguem `AreRegionsActive`, `:248–252`). Vale porque nenhuma submissão cai entre o post de um pacote e o play dele (`MaybeSubmitAfterPlay`, `vk_rasterizer.cpp:2233–2253`, só com nada postado depois; E só submete alcançado; o `IsFree` é o capado, `vk_scheduler.h:231–238`). O `null_buffer` nunca é destruído; as tabelas de quad, o passe de 8 bits e as views de texel não entram num registro (recusados, `vk_buffer_cache.cpp:1231`, `:1242`, `:1271`; `vk_buffer_cache.h:294–297`).
+- **Conferência (2), E e o `guest_descriptor_queue` com a política ligada (verificado por leitura):** a metade de E não adquire, não lê `UpdateData`/`DrawStart` nem preenche o padrão (`vk_graphics_pipeline.cpp:2590–2598`, `AcquiresQueue` falso), não faz `SeekInDraw`/`OffsetInDraw` (`:2806–2812`), nem `EndDrawRanges` (`:2862–2864`) nem `CountUnwritten` (`:2887`); os descritores do runtime vão por `AddBufferDescriptor` (`vk_buffer_cache.h:230`, `:398–411`; `vk_buffer_cache.cpp:1189`, `:1219`), e o texel é recusado antes do `UsesDescriptorBuffer` (`vk_buffer_cache.h:294–297`); o `TryPostDraw` pula `Fits` e `DescriptorRoom` (`vk_rasterizer.cpp:2086–2087`). Os usos de E que sobram correm com R alcançado: compute (`vk_compute_pipeline.cpp:179`, depois de `CatchUpRender(DispatchCompute)`, `vk_rasterizer.cpp:3407`), o `TickFrame` (`:4739`, depois de `CatchUpRender(Submit)`); o corpo legado (`vk_graphics_pipeline.cpp:1648`, `:1761`) nunca é postado (sem corpo dividido o draw é emprestado).
+- **Conferência (3), caminho antigo para o resto (verificado por leitura):** `LendDraw` (`vk_rasterizer.cpp:1606–1643`) roda o corpo inteiro em R sem continuação, então `RecordsOnE`/`WritesOnR` dão falso (`vk_graphics_pipeline.cpp:1791–1798`), e o `draw_record` do runtime só é posto e tirado em volta da metade de E (`vk_rasterizer.cpp:2161`, `:2166`); `DispatchCompute` idem, inteiro em E; o caminho síncrono (`render_thread` não `on`) deixa a política inativa (`Active`), e sem `StartBufferHandoff` o `RetainForRender` devolve falso e o anel segue como antes.
+- **Desvios do desenho (10.48), decididos pelo mais simples (`docs/roles/coder.md` 1):** (1) dentro da metade de E o pacote de retirada é o do próprio draw (`max(cont->number, Posted)`), não `Posted()`: a junção que apaga uma sobreposição copia dela no pacote que E prepara. (2) "Alcançado" na retenção é `Played() >= retire_packet`, lido antes do tick, em vez de `CaughtUp()`; usa-se `PostedPublished()` (atômico), porque a retenção também corre em R num corpo emprestado. (3) Os binds de vértice ficam como as chamadas em ordem (corridas `first`, `count`), não um só `first`/`count`: `BindHostVertexBuffers` faz uma chamada por corrida contígua (`buffer_cache.h:1827–1866`). (4) Texel, transform feedback, tabela de quad, conversão de índice e o bind de vértice único são recusados no registro (exceção contada em `record faults`; esses draws já são emprestados pelo `ClassifyTwoStage`). (5) Faixa de estágio do registro diferente da do pipeline em R: contada em `record faults` e logada, o draw segue (o caminho antigo escrevia o mesmo). (6) Coleta no `TickFrame` (com `RefreshCommandCapture`) e a cada retenção, sem refresh. (7) A limpeza depois do `WaitIdle` está no `DrainWorker` do renderer e no fallback do destrutor do rasterizador, depois do `Finish`. (8) `wfi_retention`, `multi_range_buffers` e staging ficam como estão (ver conferência 1). (9) Para o "E ainda chamando `Fits`" virar mutante, as decisões de quem toca a fila por metade são funções puras do header (`RecordsOnE`, `WritesOnR`, `AcquiresQueue`, `EChecksQueueRoom`).
+- **O que ficou sem trava e por quê (experimento):** o registro é escrito por E antes do post e lido por R depois de pegar o pacote (a publicação do anel). A retenção corre sob `buffer_cache.mutex` (E, ou R num corpo emprestado com E parado). Com fila cheia, o `Acquire` agora corre em R e pode chamar `WaitWorker` segurando só `texture_cache.mutex` (antes era E, que alcançava R antes, PD2-E4-B2); a realocação da fila não tem mais draw postado apontando para ela.
+- **Testes (puros, o header real, buffers e relógios modelo):** quem toca a fila por metade e slot; registro com estágios vazios e cheios em ordem, binds de vértice esparsos (`0–1`, `5`, `9`) com e sem estado dinâmico estendido e o último índice valendo, recusa de mais de 32 vínculos e de spans desiguais, dois slots alternados sem nada do draw anterior, capacidade fixa depois do aquecimento em 1000 draws; retenção com R parado abaixo do pacote por 25 quadros e a GPU 30 quadros atrasada, o tick lido depois do progresso de R (na coleta e na retenção), cada transição na fronteira, quatro buffers livres numa coleta só, e a limpeza só depois de `Stop` e `WaitIdle`.
+- **Não reproduzido nem medido:** ganho, imagem, erros de validação e espera dos núcleos dependem do Windows.
+
+### 10.52 Relato: A/B do E2-2, do E2-3 e do D1 no Ocarina e no FE (testador, 2026-11-27; build `ee9a6731`)
+
+Rodada de `handoff-tester.md` 1. Release `ee9a6731`, `medio`, Ocarina embaixo da sacada (`arm.py`) e FE na praça
+(`fe_arm.py`). Janela de 30 s, do `quit` − 36 ao − 6, com `perf_report --from/--to`; médias das linhas de relatório na
+mesma janela. Braços: `off`; `e2-2` = `e2_samples_budget=e2-2`; `+state` = `e2-2` com `e2_draw_path=e2-1-state`;
+`+handoff` = `e2-2` com `e2_buffer_handoff=on`; `D1-0` e `D1-1` = `native_read_back=trap-early-check` com
+`EDEN_D1_TICKFRAME_INVALIDATE=0` e `=1` (sem `e2_samples_budget`). Ocarina: uma partida por braço, 12:54 a 13:05. FE:
+duas rodadas dos quatro braços E2 e uma de cada D1. A primeira partida (`off`) foi às 13:08; as outras, de 17:01 a
+17:15, depois da pausa da conta. Uma partida `e2-2` das 13:10 foi descartada: o portão do `fe_arm.py` não viu a praça
+(ressalvas). Medido; nenhum braço foi repetido no Ocarina, então o ruído dele não foi medido.
+
+**Ocarina** (`back`/`render` = `Threads:`, % da janela; espera = `E waited for R` por sítio, ms/s; recusas =
+`run on E for samples room`, /s):
+
+| Braço | Quadro (média / mediana) | `1% low` | >40 ms/min | `back` / `render` | emprestados/s (`Back thread`) | recusas/s | espera `query` / `lend draw` / `parked` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `off` | 34,2 / 33,2 ms | 21,8 | 86 | 75,8 / 36,2 | 560 | 1.532 | 31,4 / 0,8 / 9,7 |
+| `e2-2` | 33,6 / 32,8 | 22,5 | 96 | 75,4 / 35,5 | 3,8 | 652 | 33,3 / 0,1 / 0,1 |
+| `+state` | 32,9 / 32,1 | 23,5 | 64 | 75,3 / 37,0 | 5,3 | 696 | 36,5 / 0,1 / 0,2 |
+| `+handoff` | 33,4 / 32,5 | 22,5 | 76 | 75,9 / 36,9 | 3,5 | 666 | 33,9 / 0,1 / 0,1 |
+| `D1-0` | 48,5 / 48,2 | 17,4 | 1.238 | 55,9 / 23,4 | — | — | — |
+| `D1-1` | 47,6 / 47,5 | 18,8 | 1.257 | 55,8 / 22,7 | — | — | — |
+
+**FE** (rodada 1 / rodada 2):
+
+| Braço | Quadro (média) | `1% low` | >40 ms/min | `back` / `render` | emprestados/s | recusas/s | `E waited for R` total, ms/s | `OnCPUWrite`, ms/s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `off` | 37,6 / 36,7 ms | 18,9 / 19,7 | 322 / 232 | 71,0 / 28,8; 70,8 / 28,2 | 268 / 254 | 243 / 228 | 94,6 / 89,1 | 807 / 804 |
+| `e2-2` | 37,1 / 36,9 | 21,0 / 20,3 | 272 / 252 | 69,3 / 28,4; 68,8 / 27,7 | 69 / 68 | 43 / 42 | 92,8 / 85,9 | 771 / 777 |
+| `+state` | 36,4 / 36,6 | 19,0 / 18,2 | 244 / 266 | 67,5 / 28,1; 67,2 / 28,1 | 72 / 71 | 45 / 44 | 88,0 / 89,6 | 916 / 908 |
+| `+handoff` | 36,6 / 36,6 | 18,2 / 19,8 | 258 / 260 | 68,1 / 28,8; 69,1 / 28,9 | 74 / 72 | 47 / 45 | 91,9 / 89,8 | 844 / 825 |
+| `D1-0` | 36,9 | 20,1 | 318 | 70,6 / 27,7 | 289 | 263 | 86,0 | 747 |
+| `D1-1` | 37,0 | 20,3 | 304 | 70,5 / 28,0 | 283 | 258 | 90,0 | 772 |
+
+- **Ruído no FE:** entre as rodadas, o `off` variou 0,9 ms e os braços E2, até 0,7 ms. A primeira partida `off` (13:08)
+  é de outro lote, quatro horas antes das demais; a do mesmo lote é a da rodada 2. A janela do `off` da rodada 1 caiu
+  em 73 a 103 s de log (carga lenta, chegada aos 57,9 s); as outras, em 48 a 78 s (chegada aos ~33 s).
+- **E2-2:** `[E2SamplesBudget]` sai uma vez nos braços com a política e não sai nos outros. Em todos os braços com `e2-2`:
+  `other` 0, `zpass bit against R's register` 0, `samples drains in a posted packet` 0, nenhuma linha `the samples counter
+  drained`, `uncharged draws 0/s, clears 0/s`. Pacotes pagos por cauda de passos: Ocarina 456 a 496/s, de relatórios
+  2,5 a 10/s; FE 128 a 138/s e 0/s. Selos pagos por relatório de 4 s no Ocarina: `full` 0, `slices` ~1.250 a 1.415,
+  `reset` ~250 a 400. Os emprestados caem (Ocarina ~560 → ~4/s; FE ~260 → ~70/s, `lent by reason: handle tables`), e
+  `parked for lent body` cai a ~0. A espera em `query` (Ocarina 31 a 37 ms/s) não cai. No Ocarina, a linha
+  `Back thread` passa a contar ~4 draws/s com `e2-2` (são os emprestados), e o `perf_report` dá `draws per frame 0`.
+- **E2-3 (`+handoff`):** `[E2BufferHandoff]` sai uma vez. `record faults` 0; `descriptor room` 0/s; draws com registro
+  ~82.000/s no Ocarina (descritores escritos por R ~700.000/s). Buffers retidos: Ocarina 2/s, FE 0,4/s, todos
+  destruídos no mesmo ritmo; `waiting now for R` no máximo 2 e `for the GPU` no máximo 1. Nenhuma linha com `VUID` ou
+  `Validation Error` no log (a camada de validação não estava ligada). Nenhuma queda nem travamento. **A linha dos
+  retidos destruídos depois do `WaitIdle` não aparece no fechamento** (procurado de `Debug server quit` ao fim do log,
+  Ocarina). Contra `e2-2`: `back` 75,4 → 75,9 % no Ocarina e 69,1 → 68,6 % no FE (média das rodadas); quadro −0,2 ms no
+  Ocarina (uma partida) e −0,4 ms no FE (37,0 → 36,6, média das rodadas).
+- **D1:** `[D1] EDEN_D1_TICKFRAME_INVALIDATE=0 (from the environment)` e `=1` uma vez cada, e `=0 (default)` nos outros
+  braços. `differing 0 reads, 0 bytes` em todos os relatórios dos quatro braços D1. **`raced after check` deu 1 no
+  Ocarina nas duas chaves**: `D1-0` aos 92,7 s (1.480 bytes) e `D1-1` aos 84,7 s (1.792 bytes), as duas na janela. No
+  FE, 0. `frame-end InvalidateGPUCache skipped off the TickWork thread` 0. Na janela do Ocarina (`D1-0` / `D1-1`):
+  `gather during landing` 15 / 21,6 por relatório; `landings over writes a Gather took` 2,6 / 4,7; `early copies dropped
+  over held CPU writes` 4,4 / 5,3; `over writes a Gather took` 15,4 / 15,9; `Back thread waits: Finish` 1.350 / 1.384/s,
+  319 / 325 ms/s. No FE: `Finish` 44/s, ~33 ms/s nas duas chaves, contra 27/s e ~15 ms/s nos braços sem D1.
+- **`[SessionLifecycle]`:** `refused_remaps=0`, `owner_fallbacks=0` e `violations=0` nas 16 partidas; `audio renderer
+  manager stopped` uma vez em cada.
+- **Imagem:** certa nos 16 prints (Ocarina `step-09`; FE o `step-01` da rota da cena). Sombras e oclusão iguais ao
+  `off` a olho.
+- **Ressalvas:** o `off` do Ocarina deu 34,2 ms, contra 30,2 ms no 10.39 (`130b9023`), às 06:46. A causa não foi
+  investigada; a hipótese é a máquina, como o patamar do FE no 10.39. Com `e2-2`, a linha `Back thread` conta só os
+  emprestados (~70/s na praça), e o portão do `fe_arm.py` (≥ 100 draws/s) não viu a praça. Ele agora aceita também
+  `draws posted` ≥ 50.000/s na linha `Render thread` (praça ~83.000/s; menus e carga até 24.000/s), provado em 9
+  partidas (`debug-server.md` 4.9).
+- **Não rodou:** a suíte `tests.exe`, o Bananza, o Pokopia (pedidos antes de promover o E2-3), o perfil de CPU e o ETL
+  (ficam com o usuário), e uma segunda partida por braço no Ocarina.
+- **Logs:** zip `022aeae` no branch `logs` (`2026-11-27/vibeden-logs-20261127-171919.zip`, 17 partidas, inclusive a
+  descartada).
+
+### 10.53 Fechamento de `10.52` e experimento 1: `EXP35` (`held_write_answer=collect-clean|collect-all`) (Neon, 2026-11-27; sobre `1fc6639`)
+
+Decisão com o usuário (2026-11-27): **sem estudo novo e sem ETL novo** (o ETL e o perfil de CPU de `a8e735f` em `9.5` já
+mostram o gargalo). Ordem direta: limpeza de `10.52` → experimento **1** (`EXP35`, ataca o gargalo do FE e a disputa de
+trava que comeu ganhos da `GPUBack`) → experimento **2** (tirar trabalho real dos 3 blocos grandes da `GPUBack` no
+Ocarina: `ConfigureSplitImpl` `204 ms/s`, `KeplerCompute`/`DispatchCompute` `128 ms/s`, ponte `E→R` `111 ms/s`).
+
+1. **Limpeza de `10.52` (antes ou junto do experimento 1):**
+   - Apagar `E2-3` (`e2_buffer_handoff`) e `e2-1-state` (`e2_draw_path`): 0 ms de ganho medido (`10.52`).
+   - Manter `E2-2` (`e2_samples_budget`, padrão `off`) desligado como fundação (corta emprestados sem custo).
+   - **D1:** apagar a chave temporária `EDEN_D1_TICKFRAME_INVALIDATE` e o `InvalidateGPUCache` de fim de quadro em
+     `TickFrame` (`10.52`: sem redução de descartes ou `raced` sobre `D1-0`, e `differing 0 reads, 0 bytes` nos 4 braços).
+     Manter a proteção `D1-0` (`pending_applies_` + contador `raced_after_check`, que pegou 1 corrida de ~1,5 KiB numa
+     aterrissagem `early` de 368 KiB sem divergência de bytes).
+2. **Experimento 1 — `EXP35` ampliando `held_write_answer` (`AGENTS.md` 2 e 4.1; reaproveita `HeldWriteMirror` + `SessionGpuWrittenPages`):**
+   - **Política (`src/core/policy_registry.h`):** ampliar `held_write_answer` de `lock|mirror` para
+     `lock|mirror|collect-clean|collect-all`, **mantendo `mirror` (índice 1) como padrão**. Com `lock` ou `mirror`, o
+     caminho atual fica 100% intacto (`held_write_answer_mirror` segue `true` em `mirror`, `collect-clean` e
+     `collect-all`, preservando `HeldWriteMirror`, `gpu_list_reads` e `CompleteGuestCpuWrite`).
+   - **Caminho sem trava (`src/video_core/buffer_cache/held_write_mirror.h`, `buffer_cache_base.h`, `vk_rasterizer.cpp`):**
+     - `collect-clean` (`EXP35=1` do `xFritchx`, `core/memory.cpp:1329`): se `AnswerHeld(addr, size)` for `true`, igual a
+       `mirror`; senão, se `gpu_written_lists` estiver ativo e `addr != 0 && size != 0 && !SessionGpuWrittenPages().Any(addr, size)`,
+       registra `(addr, size)` em `PendingHeldAnswers()` (preservando o recheck `acq_rel` de `listed` em
+       `CompleteHeldAnswers` / `LW-B1`) e retorna `Covered`.
+     - `collect-all` (`EXP35=2` do `xFritchx`): se `addr != 0 && size != 0 && !listed.Any(addr, size)` (qualquer página
+       dentro do espaço de endereços fora das páginas de lista conhecidas), registra em `PendingHeldAnswers()` e retorna
+       `Covered`. Só páginas em `listed` caem em `OnCPUWrite` com `buffer_cache.mutex`.
+     - **Atenção:** `HandleRasterizerWrite` coleta normalmente em `gpu_dirty_managers[core]` e `InvalidateGPUCache` →
+       `OnCachedWrites` aplica em lote (`texture_cache.WriteMemory`, `buffer_cache.CachedWriteMemory` que já delega páginas
+       limpas para `WriteMemory`, `pipeline_cache.InvalidateRegion`). `VerifyHeldMirror` (`verify`) só confere respostas do
+       espelho `held`, não as coletas limpas. Não gravar `last_address` (a leitura de `SessionGpuWrittenPages`/`listed` é
+       um load relaxado e evita erro se a página virar lista depois).
+   - **Rastro (`AGENTS.md` 4.1 e 5.6):** linha única `[HeldWriteAnswer]` com o modo ativo na abertura; contador atômico de
+     escritas coletadas sem trava por este modo impresso em `medio` (na linha `Held write answers` ou própria), junto ao
+     `OnCPUWrite` e ao `E waited for R` (`invalidate`, pois `OnCachedWrites` chama `CatchUpRender` em
+     `vk_rasterizer.cpp:4257`).
+   - **Previsão e derrubada:**
+     - **FE:** no ETL (`9.5`), `OnCPUWrite` trava `GPU` (`132 ms/s` → `GPUBack` parada `120 ms/s`) + `GPUBack` direto
+       (`44 ms/s`) = teto `~164 ms/s`. Previsto: `OnCPUWrite` cai de `~800 ms/s` para `< 100 ms/s` e o quadro cai **−2 a
+       −5 ms** (2 rodadas `medio`: `mirror` vs `collect-clean` vs `collect-all`).
+     - **Ocarina:** teto `~65 ms/s` no ETL; previsto **−0,5 a −2 ms**, sem regressão.
+     - **Derruba:** imagem errada, travamento, regressão > 1 ms em qualquer jogo, ou FE sem queda clara de `OnCPUWrite` e
+       sem ganho de quadro/`1% low` nos dois modos (nesse caso, apaga os modos novos no commit seguinte).
+3. **Passo 2 (após o A/B de 1):** experimento direto num dos 3 blocos da `GPUBack` no Ocarina (`DispatchCompute` postado
+   na `GPURender` — `63–128 ms/s` — ou corte real dentro de `ConfigureSplitImpl` `204 ms/s`).
+
+
+### 10.54 Pré-revisão do planejador sobre `10.53` (planejador, 2026-11-27; sobre `8c1d163`)
+
+- **Limpeza (`10.53` item 1): aceita**, classe mecânica; um commit por retirada (E2-3, `e2-1-state`, chave do D1 com o
+  `InvalidateGPUCache` do `TickFrame`), testes e mutantes das partes apagadas saem junto. `e2_draw_path` fica sem modo
+  além de `off`: a política inteira sai, com a linha de `env-switches.md`.
+- **EXP35 (`10.53` item 2): aceito como experimento**, padrão `mirror`. A escrita coletada sem trava segue no
+  `gpu_dirty_managers` e é aplicada em lote no `InvalidateGPUCache`, a mesma classe das seguradas de hoje. O codador
+  confere antes, com `arquivo:linha`: que toda leitura da GPU de uma página coletada passa por uma operação que chama
+  `InvalidateGPUCache` antes (o argumento do `mirror`, agora para páginas fora de lista), e que o D1 (`10.50`) continua
+  vendo essas escritas pelo `ForEachHeld`/`PendingApplies`.
+- **Ordem:** limpeza, depois EXP35 (os dois tocam `policy_registry.h`, `vk_rasterizer.cpp` e `env-switches.md`).
+- **Leitura da limpeza (10.55): aprovada.** Conferido: `maxwell_3d.cpp`/`.h` voltaram idênticos ao de antes do E2-1
+  (`9dfe157`); o que difere em `render_view.h` e `vk_rasterizer.cpp` contra essa base é do E2-2 e posterior. O planejador
+  acertou `handoff-tester.md` 1 e a linha do D1 em `findings.md`, que citavam o que saiu.
+- **STOP do EXP35 decidido: relaxado declarado (opção a; `AGENTS.md` 4.1).** O codador mostrou que, com
+  `collect-clean`/`collect-all`, uma página limpa escrita pela CPU no meio de uma lista já em execução só chega aos
+  caches no próximo `InvalidateGPUCache` (submit, fence, sync de leitura, `MemOpB`); o acquire de semáforo do
+  `puller.cpp` não aplica as seguradas. É a janela que o `mirror` já aceita para páginas da GPU, agora também para as
+  limpas, e o `EXP35` da referência roda assim. Não se fecha com custo no acquire. Rastro: com um modo `collect-*`
+  ativo, o acquire de semáforo conta quando há escrita coletada e não aplicada (`ForEachHeld` não vazio ou
+  `PendingApplies` ≠ 0), na linha `Held write answers`; o que derruba inclui esse contador acompanhar imagem errada.
+- **Sobre 10.56 (desenhista):** o contador acima usa o teste sem trava de 10.56 item 2, não `ForEachHeld` (retirado:
+  travaria os coletores a cada acquire). A reordenação de `OnCachedWrites` (10.56 item 1) vale só com `collect-*` ativo;
+  com `lock`/`mirror` a função fica como hoje. Passo 2 na ordem de 10.56 item 4: `OCCL_LEAN`, uniform bank sinalizado,
+  `DispatchCompute` postado e esperas de `query`/`flush`.
+
+### 10.55 Relato: limpeza de 10.52 (E2-3, E2-1 e a chave do D1 apagados) (codador, 2026-11-27; `a765c36..3430221`)
+
+```text
+Item: limpeza de 10.53 item 1 (aceita em 10.54). Commits: `a765c36..3430221` (3 commits: `e5d4510` E2-3, `9bc06e2` E2-1, `3430221` chave do D1). Branch `coder/cleanup-10-52`, sem push. Relato: `critical-path-study.md` 10.55.
+Harnesses: frame-stats-harness: 560 casos / 6008446 asserções, três builds (580 antes; saem 12 do E2-3, 7 do E2-1, 1 do composite_owner); policy-harness: 123 casos / 1876 asserções, seis execuções (124 antes; sai 1 do E2-3, entra 1 de política aposentada); back-stats-harness: 48 casos / 1278 asserções; stats_sites.py --check: 122 sítios, 0 problemas. list-diag-harness: não rodou (nada que ele cobre foi tocado).
+Mutações: policy-harness/mutants.py por nome, 9 de 9 derrubadas (`e2sb-*` x6, `dce-default-early-no-flush`, `dce-projection-reads-neighbour`, `retired-e2-draw-path-named` novo; controles do executor 11 de 11); composite-owner-mutants 5 de 5 (controle 0 de 6). Apagados com a política: `e2bh-*`, `e2-*` (5) e os dois scripts `e2-*-mutants.py`.
+msvc-check: `sh tools/msvc-check/run.sh a765c36`: 18 arquivos, 18 verificados, 0 parciais, 0 não verificados, 0 falhas; 0 achados.
+Não compilou na nuvem: `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`, `vk_buffer_cache.cpp`, `renderer_vulkan.cpp`, `gpu.cpp`, `back_thread_stats.cpp` (este, pelo back-stats-harness), templates do `buffer_cache_base.h`; só `msvc-check`.
+Só o Windows confirma: build; a linha `Render thread` sem os trechos `e2_draw_path=` e `e2_buffer_handoff=`; nenhuma linha `[E2DrawPath]`, `[E2BufferHandoff]` nem `[D1] EDEN_D1_TICKFRAME_INVALIDATE`; `EDEN_POLICY` com um dos dois nomes dá erro de política desconhecida.
+Custo esperado: nenhum (cada retirada deixa o caminho exatamente como estava com `off`/chave em 0; sai um teste de modo por draw postado, um OR por `ProcessCBBind` e os bools do slot).
+Lacunas locais decididas: nenhuma de contrato; ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Busca antes de apagar (0 referências em `src/` e `tools/` depois):** `e2_buffer_handoff`, `E2BufferHandoff`, `BufferDrawRecord`, `RenderBufferRetention`, `RetainForRender`, `StartBufferHandoff`, `ReplayBufferRecord`, `RecordsOnE`, `WritesOnR`, `AcquiresQueue`, `EChecksQueueRoom`; `e2_draw_path`, `E2DrawPath`, `CbufDirtyMask`, `cbuf_dirty`, `PageWordReader`, `CompactState`, `e2_mode`, `kE2DrawPathModes`; `d1_tickframe_invalidate`, `EDEN_D1_TICKFRAME_INVALIDATE`, `d1_tickframe_invalidate_off_owner`, `IsCompositeOnOwnerThread`, `IsCurrentOwner`. As duas últimas só o `TickFrame` usava; saíram com o teste de `composite_owner.cpp`.
+- **Forma:** E2-3 por reversão dos dois commits dele (`fee6b5a`, `962ca9a`, limpa); E2-1 à mão (os cinco commits dele têm vizinhos de E2-2 e E2-3 no mesmo código); `FillStages` volta a `const`, `Fill` e `CaptureHandles` perdem o parâmetro e o pacote leva o `draw_state` inteiro.
+- **Lacuna decidida (D1):** apagou-se também o comentário e a chamada de `InvalidateGPUCache` do `TickFrame` (com a chave em 0 ela já não rodava, 10.50); a proteção do pouso (`pending_applies_`, `raced after check`) não foi tocada.
+- **Teste novo:** `policy e2_draw_path and e2_buffer_handoff are retired` (nomear qualquer um é política desconhecida, erro); o mutante `retired-e2-draw-path-named` o derruba por asserção (7 casos caem com o nome de volta, entre eles o dele).
+- **Não apagado:** `e2_samples_budget` (E2-2) intacto; `findings.md` e `handoff-tester.md` seguem citando os braços medidos em 10.52 (histórico, não vigente); `docs/plan.md`, `docs/inbox/*` e `docs/handoff-planner.md` não foram editados.
+
+### 10.56 Conferência anti-patinação de `EXP35` e do Passo 2 contra `10.52`, `9.5` e o preset real do `xFritchx` v6.2 (Neon, 2026-11-27; sobre `55c5742`)
+
+Três armadilhas concretas encontradas antes da rodada do `EXP35`, mais o retrato real do Passo 2 lido direto de
+`xFritchx/src/yuzu/main.cpp:280–350`, `fritchii_switch_defaults.cpp` e `fritchii_occl_lean.h`:
+
+1. **Armadilha A em `EXP35` — `CatchUpRender(MemoryInvalidate)` em todo lote de `OnCachedWrites` (`vk_rasterizer.cpp:4257`):**
+   - Hoje (`mirror`), `InvalidateGPUCache` roda `1.920/s` no Ocarina (`32.35`), mas ~95% dos lotes vêm vazios (`memory
+     invalidate` só alcança `R` `85/s` no FE e `96/s` no Ocarina em `10.52`). Com `collect-clean`/`collect-all`, as
+     `~34.736/s` escritas limpas do FE (`~12.380/s` no Ocarina) entram nos coletores e quase todo `InvalidateGPUCache`
+     fica não-vazio: chamar `CatchUpRender(MemoryInvalidate)` na entrada de `OnCachedWrites` drenaria a `GPURender` a cada
+     command list, comendo o ganho (mesmo defeito que `PD2-E5-I2` corrigiu).
+   - **Correção obrigatória junto ao `EXP35` (com `collect-*` ativo, ou geral):** `texture_cache.WriteMemory`,
+     `pipeline_cache.InvalidateRegion` e o ramo limpo de `CachedWriteMemory` (`WriteMemory`, `buffer_cache.h:235`) não
+     gravam comando Vulkan (`InnerInvalidation` em `vk_rasterizer.cpp:4080` já os roda sem `CatchUpRender`). Só o ramo
+     `IsRegionGpuModified(aligned_start, aligned_end - aligned_start)` (`InlineMemoryImplementation`, `:243`) toca o
+     `scheduler`: em `OnCachedWrites`, aplicar primeiro `texture_cache` e os ranges limpos de `buffer_cache` sob
+     `buffer_cache.mutex`, guardar num vetor local só os ranges com `IsRegionGpuModified` na página, e **só se esse vetor
+     não for vazio** soltar `buffer_cache.mutex`, chamar `CatchUpRender(MemoryInvalidate)`, retravar `buffer_cache.mutex`
+     e aplicar os restantes (`apply_guard` do D1 em `gpu.cpp:215` cobre a função inteira).
+2. **Armadilha B no contador do STOP de `10.54` (`55c5742`) — não usar `ForEachHeld` no acquire de semáforo:**
+   - `ForEachHeld` (`gpu_dirty_memory_manager.h:396`) trava `guard` nos 6 `GPUDirtyMemoryManager`s e varre `back_buffer`
+     (milhares de entradas em `grain-4`) a cada acquire (`1.109/s` no FE), criando nova contenção entre Frente, `Collect`
+     da CPU e `Gather` da `GPUBack`.
+   - **Correção:** testar sem trava `HasWrites(current.load(std::memory_order_acquire))` em cada manager (exato: só
+     `Gather` grava `default_transform` com `mask == 0`, como `NothingCollected` em `xFritchx`
+     `gpu_dirty_memory_manager.h:109`), somado a `PendingApplies() != 0`.
+3. **Armadilha C em `EXP35` — amplificação de faltas de fastmem (`slow writes/s`):**
+   - Pular `OnCPUWrite` adia o `UpdatePagesCachedCount(-1)` (restauração do fastmem da página) até o próximo
+     `InvalidateGPUCache`, então escritas repetidas na mesma página continuam caindo em `HandleRasterizerWrite`. O
+     `xFritchx` v6.2 liga junto `FRITCHII_STORE_MEMO=2` (`main.cpp:300`, memo por linha de 64 B antes de
+     `ApplyOpOnPointer`). No A/B do `EXP35`, olhar `slow writes/s` na linha `Guest callbacks by core`: se saltar muito e
+     comer o ganho da CPU, entra o memo de 64 B como delta curto; se já ganhar sem ele, não precisa.
+4. **Passo 2 conferido contra a árvore da `GPUBack` (`9.5`) e o preset real do `xFritchx` v6.2 (`main.cpp:280–350`):**
+   - Não existe função única de 300 ms na `GPUBack` (`875 ms/s` Ocarina): são ~3.000 draws/quadro (`88k/s`) espalhados em
+     `BindHostGraphicsUniformBuffer` (`70 ms/s`), `DoUpdateGraphicsBuffers` (`45 ms/s`), `CaptureHandles` (`47 ms/s`),
+     `Fill`+`Pack` (`36 ms/s`), `KeplerCompute` (`108 ms/s`, sendo `DispatchCompute` `63 ms/s`) e `CatchUpRender`/`Park`
+     (`62–80 ms/s`).
+   - O `xFritchx` v6.2 baixa a trás com **quatro cortes ativos juntos** (verificados no código):
+     (a) **`FRITCHII_OCCL_LEAN=1`** (`fritchii_occl_lean.h`, regra geral de hardware sem `if` por jogo): ~75% dos draws do
+         Ocarina em Kakariko (~2.570 de ~3.420/quadro) têm `zpass_pixel_count_enable=1` e máscara de cor 0; quando o
+         fragmento não tem `discard`, saída de depth/sample-mask, stores nem alpha-test, usa pipeline irmão sem pixel
+         shader, cortando de uma vez uniforms, storage e `CaptureHandles` do pixel stage na `GPUBack` **e** texturas +
+         execução do fragment shader na `GPURender`;
+     (b) **`FRITCHII_ONEF_OP_DISPATCH=7`** (`main.cpp:326`: dispatches postados na `GPURender` **vêm ligados** no v6.2;
+         alvo `63–108 ms/s`);
+     (c) **`EXP9=3` + `FRITCHII_BANK_FLAGGED=1` + `FRITCHII_ONEF_CB_LEAN=3`** (`fritchii_switch_defaults.cpp:29`,
+         `main.cpp:288,329`: compara páginas de uniform bank só quando sinalizadas como escritas; alvo `70 ms/s`);
+     (d) **`FRITCHII_ONEF_POST_FENCE=1` + `POST_FENCE_REPORT=1` + `POST_IDLE=2` + `FLUSH_E=1` + `OP_DMA=1`**
+         (`main.cpp:321–330`: corta `E waited for R` em `query` `33 ms/s`, `memory flush` `28 ms/s`, `wait for idle` `8 ms/s`).
+   - Ordem dos experimentos do Passo 2 (maior alavanca limpa primeiro no Ocarina): **(2a) `OCCL_LEAN`** → **(2b) uniform
+     bank flagged (`EXP9`/`BANK_FLAGGED`)** → **(2c) postar `DispatchCompute` / esperas `query`+`flush`**.
+
+### 10.57 Revisão do plano e ajuste fino do Passo 2 (Neon, 2026-11-27; sobre `5e83cad`)
+
+Conferência de `docs/plan.md`, `inbox/reviewer.md`, `windows-pending.md`, dos logs `10.52` e do código real de
+`BindHostGraphicsUniformBuffer` e `FlushRegion`:
+
+1. **`OCCL_LEAN` já medido nos nossos logs (`10.52`, linha `Draw ends (D4)`, sensor `NoteOcclLeanCandidate` em `vk_rasterizer.cpp:3546`):**
+   - **FE na praça:** `41.035 / 87.314` draws/s (**47,0%** elegíveis).
+   - **Ocarina embaixo da sacada:** `29.712 / 79.577` draws/s (**37,3%** elegíveis).
+   - **Ressalva:** no `xFritchx`, `FRITCHII_OCCL_LEAN` vem `default 0` (`switches.md:2838`). O experimento aqui deve
+     incluir o contador de UBOs/texturas do estágio 4 realmente pulados por draw elegível, para medir se o ganho está na
+     CPU (`GPUBack`/`GPURender`) ou na GPU.
+2. **Retirada de `EXP9` / `BANK_FLAGGED` da fila `2b` — trocado por `UniformRangeKept` (`EXP92`) + `EXP18=4`:**
+   - Verificado no código (`buffer_cache.h:1941–2045`): não temos o loop de comparação por página de `native_bank`
+     (`0x10000`) que o `EXP9` otimiza no `xFritchx`. Os `70 ms/s` do nosso `BindHostGraphicsUniformBuffer` vêm do ramo
+     `use_fast_buffer` (`ReadBlockUnsafe` `26,4 ms/s`, `StagingBufferPool::Request` `5,8 ms/s`) e `TouchBuffer`
+     (`5,9 ms/s`).
+   - O porte aplicável aqui é o reuso O(1) de slice fast-UBO (`UniformRangeKept`, `xLichx` `buffer_cache.h:2619`,
+     invalidação por bitmap de página escrita, **sem** hash por draw) + `EXP18=4` (tocar LRU 1× por quadro).
+3. **`ONEF_FLUSH_E` sobe para junto de `OCCL_LEAN` (antes de `OP_DISPATCH`):**
+   - Em `10.52` (Ocarina), `FlushRegion` (`vk_rasterizer.cpp:3587`) chama `CatchUpRender(MemoryFlush)` `610/s`
+     (**`28,2 ms/s`** na `GPUBack`). Pular `CatchUpRender` quando `!SessionGpuWrittenPages().Any(addr, size)` e sem
+     imagem/query marcada em `R` (como `OneFollowerFlushClean`, `xFritchx` `vk_rasterizer.cpp:6709`) custa ~30 linhas e
+     ataca `28,2 ms/s` antes do porte grande de `OP_DISPATCH` (`63–108 ms/s`).
+4. **Ordem revisada do Passo 2 e critério de acúmulo:**
+   - **(2a) `OCCL_LEAN`** (47% FE / 37% Ocarina) + **(2b) `ONEF_FLUSH_E`** (`28,2 ms/s` Ocarina, ~30 linhas) →
+     **(2c) `UniformRangeKept` + `EXP18=4`** (`70 ms/s` Ocarina / `44 ms/s` FE) → **(2d) `OP_DISPATCH`** (`63–108 ms/s`)
+     + **teste do PGO (`SL-0`)** mais cedo (única alavanca que encolhe todas as fatias da `GPUBack` de uma vez).
+   - Como a `GPUBack` está pulverizada em ~8 fatias de `25–108 ms/s`, o salto de ~30 para ~18–20 ms virá da **soma** de
+     cortes de 1,5–3 ms (manter ganho limpo ≥ 1,0–1,5 ms acima do ruído; apagar ~0 ms).
+5. **Limpeza de caixas/docs para o planejador:**
+   - `docs/inbox/reviewer.md`: remover Peça 3 (`E2-3`, apagado em `10.55`) e Peça 1 (`E2-2`, experimento `off` sem
+     promoção); deixar só o delta do `D1` (ativo no padrão).
+   - `docs/plan.md` (§1–§3) e `docs/windows-pending.md`: tirar referências velhas a `E2-1`, `E2-3`, A/B já rodado do
+     `E2-2` e chave apagada do `D1`; alinhar §1/§2/§3 com `EXP35` → Passo 2 (`10.57`).
+
+### 10.58 Leitura de `10.57` e limpeza das filas (planejador, 2026-11-27; sobre `405c7e3`)
+
+- `10.57` aceito como está; o planejador conferiu o sensor `NoteOcclLeanCandidate` no código, não os números do log.
+- `plan.md` reescrito na ordem de `10.57` item 4, com o critério do usuário (fica o que ganhar ≥ 1,0–1,5 ms acima do
+  ruído) e o PGO liberado para quando o usuário puder (antes "por último", 2026-11-24); a regra "programa estrutural
+  antes dos cortes pequenos" (2026-11-26) caiu.
+- `inbox/reviewer.md` só com o delta do D1 e a evidência de `10.52`, para o revisor decidir se o D1 fecha;
+  `windows-pending.md` sem o A/B do E2-2 e sem a bateria do D1 (rodados em `10.52`).
+- **Leitura do EXP35 (10.59): aprovado na pré-revisão.** `OnCachedWritesCollected` segue `10.56` item 1 e só entra com
+  `collect-*`; com `lock`/`mirror`, `OnCachedWrites` sai pelo caminho de antes. O contador do acquire usa `HasCollected`
+  sem trava (`10.56` item 2). Desvio aceito: `collect-clean` também exclui página de lista. Conferido no branch juntado:
+  `msvc-check` (base `eccf830`) 14 arquivos, 0 achados; `policy-harness` 129 casos nas 6 execuções; `stats_sites`, docs
+  e índice limpos. O relato saiu como 10.57 e foi renumerado para 10.59 (10.57 e 10.58 já existiam).
+
+### 10.59 Relato: `EXP35`, `held_write_answer=collect-clean|collect-all` (codador, 2026-11-27; `c5a55bc..`, 8 commits; sobre `c5a55bc`)
+
+```text
+Item: EXP35 (10.53 item 2, 10.54, 10.56 itens 1 a 3), experimento atrás de `held_write_answer`, padrão `mirror` (índice 1, sem mudar). Commits: `ce27d6f` política, decisão pura e recheck; `f151c55` contador do acquire e linha `Held write collect`; `106adfc` caminho sem trava e `OnCachedWritesCollected`; `d9006b0` achados do msvc-check; `8251ebc` docs; `8d13d9c` mutantes; o último commit é este relato (docs). Branch `coder/exp35`, sem push. Relato: `critical-path-study.md` 10.57.
+Harnesses: policy-harness: 129 casos / 1958 asserções, seis execuções e as seleções (123 antes; 6 novos: política dos modos, decisão `lock`/`mirror`, `collect-clean`, `collect-all`, zero, recheck do espelho); back-stats-harness: 48 casos / 1283 asserções, -O2 e ASan+UBSan, ordens 11 e 12 (caso `policy-lines` com dois filhos novos, `collect-clean` e `collect-all`); list-diag-harness: completo, 138 casos (1 novo `[exp35]`, e `HasCollected` igual ao `ForEachHeld` em 6000 passos por grão), -O2, TSan, ASan+UBSan, dois grãos; gpu-written-lists-harness: 98 casos puros e 23 de ganchos (1 novo, com os cabeçalhos reais), -O2 e ASan+UBSan; stats_sites.py --check: 122 sítios, 0 problemas.
+Mutações: policy-harness 17 de 17 derrubadas por asserção (12 novas `hwa-collect-*` e `hwa-any-listed-*` e 5 de `held-answer-*`, estas com o padrão do `mode >= 1`; baseline 0 de 131); back-stats 8 de 8 `collect-*` derrubadas pelo caso `policy-lines`.
+msvc-check: `sh tools/msvc-check/run.sh 55c5742`: 14 arquivos, 14 verificados, 0 parciais, 0 achados (os 2 primeiros, sombra de nome e include do puller, corrigidos em `d9006b0`).
+Não compilou na nuvem: `vk_rasterizer.cpp`, `puller.cpp`, `buffer_cache.h` (template), `back_thread_stats.cpp` (só pelo back-stats-harness); só o `msvc-check`.
+Só o Windows confirma: o A/B (`windows-pending.md`); `[HeldWriteAnswer] held_write_answer=collect-*` uma vez no log; imagem certa; a linha `Held write collect`.
+Custo esperado com `mirror`: um bool lido uma vez (`HeldCollectMode`) por escrita que o espelho não cobre, e um por `OnCachedWrites` e por acquire de semáforo; nada mais. Com `collect-*`: por escrita não coberta, duas leituras relaxadas de bitmap (`listed`, e `SessionGpuWrittenPages` no `clean`); por acquire, a trava do registro e um load por manager; por lote, a classificação por range sob `buffer_cache.mutex`. Previsto (10.53, hipótese): FE `OnCPUWrite` de ~800 para < 100 ms/s, quadro −2 a −5 ms; Ocarina −0,5 a −2 ms. Não medido. Derruba (10.53): imagem errada, travamento, regressão > 1 ms em qualquer jogo, ou FE sem queda clara de `OnCPUWrite` e sem ganho de quadro nem `1% low` nos dois modos; some a isso o contador do acquire acompanhar imagem errada (10.54).
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Conferência (1), feita antes (parada e decisão em 10.54):** toda leitura da GPU numa lista submetida depois da escrita passa por um `InvalidateGPUCache` (`gpu_thread.cpp:142` e `:169`, `fence_manager.h:191`, `gpu.cpp:492`, `vk_rasterizer.cpp` das leituras de lista, `maxwell_3d.cpp:611`, `puller.cpp` `MemOpB`); não passa a leitura dentro de uma lista já em execução sem fence nem release no meio. Janela declarada (relaxado, `AGENTS.md` 4.1), no código (`held_write_answer.h`, `vk_rasterizer.cpp`), em `env-switches.md` e na nota dos modos: página limpa escrita no meio de uma lista só é vista pela GPU no próximo `InvalidateGPUCache`.
+- **Conferência (2), D1:** a escrita coletada vai ao mesmo `Collect` (`core/memory.cpp`) que a segurada; `ForEachHeld` a vê e, depois do `Gather`, `PendingApplies` cobre até os caches aplicarem (`buffer_cache.h:642–685`).
+- **Decisão (`vk_rasterizer.cpp`):** em `QueryHeldWriteMirror`, depois do espelho dizer não, `HeldWriteCollects` (`buffer_cache_base.h`) chama `CollectsWithoutLock` (`held_write_answer.h`, puro): `collect-all` coleta o que não for página de lista; `collect-clean`, o que também não tem bit de `SessionGpuWrittenPages`, e só com `gpu_written_lists` ligado; endereço ou tamanho 0 nunca. Registra com `NoteCollected` (mesmo `PendingHeldAnswers`, recheck de `listed` de LW-B1 intacto).
+- **Desvio do desenho:** o `collect-clean` também exige não ser página de lista (`listed`, uma leitura relaxada a mais) além do bit de `SessionGpuWrittenPages`: com o recheck basta, mas é mais conservador e um caso de lista sem bit ficaria na trava.
+- **Armadilha A (10.56 item 1), só com `collect-*`:** `OnCachedWritesCollected` aplica `texture_cache`, os ranges de buffer que não gravam comando (`CachedWriteRecordsCommand`: registrado e página GPU-modificada) e só então, se algum range foi guardado, solta a trava, chama `CatchUpRender(MemoryInvalidate)`, retrava e aplica os guardados (cada `CachedWriteMemory` reavalia). O `pipeline_cache` fica por último como antes. Com `lock`/`mirror` o `OnCachedWrites` é o de antes, sem mudança. Contadores na linha: lotes aplicados sem e com `CatchUpRender` por segundo. Não fechou por mudança de contrato: nada além do que 10.56 descreve.
+- **Armadilha B (10.56 item 2):** o acquire de semáforo (`puller.cpp`, `ProcessSemaphoreAcquire`) conta, só com `collect-*` (um bool lido uma vez), os acquires e os que acham escrita coletada não aplicada: `PendingApplies() != 0` ou algum manager com `HasCollected()` (um `load` acquire de `current`, sem trava; método `const` novo, caso puro `[exp35]`), nunca `ForEachHeld`. Pela trava do registro (um mutex, sem disputa fora de abertura e fim de sessão).
+- **Armadilha C (10.56 item 3, só observação):** pular o `OnCPUWrite` adia o `UpdatePagesCachedCount(-1)` da página até o próximo `InvalidateGPUCache`; no A/B ler `slow writes/s` em `Guest callbacks by core`. Se saltar e comer o ganho, entra o memo de 64 B (`STORE_MEMO=2` do `xFritchx`) como delta curto; se ganhar sem ele, não.
+- **O que ficou sem trava e por quê (experimento):** `listed` e `SessionGpuWrittenPages` lidos relaxados na decisão (página que vira lista depois é coberta pelo recheck de `CompleteHeldAnswers`; página que ganha bit de GPU depois só atrasa a aplicação, como a segurada); `HasCollected` e `PendingApplies` são contadores de observação, não de decisão.
+- **Reaproveitado:** `HeldWriteMirror`/`PendingHeldAnswers`/`CompleteHeldAnswers`, `SessionGpuWrittenPages`, `OnCachedWrites`/`CachedWriteMemory`, o caso de LW-B1 do `cache_hooks.cpp`, o caso `policy-lines` do back-stats-harness.
+- **Não rodou:** build integrado e jogo (nuvem não roda); mutante do caso novo de `cache_hooks.cpp` (o recheck é derrubado pelo mutante `hwa-collect-not-rechecked` do policy-harness); `mutants.py` e `hooks_mutants.py` do gpu-written-lists-harness inteiros.
+
+### 10.60 Pedido curto: `ONEF_FLUSH_E` como experimento `flush_clean_on_e` (planejador, 2026-11-27; sobre `7c932b6`)
+
+Item 2 de `plan.md`, metade pequena; experimento (`AGENTS.md` 4.1), sem rodada de desenho. O `OCCL_LEAN` segue com o Neon.
+
+- **Referência:** `xFritchx` `RasterizerVulkan::OneFollowerFlushClean` e o começo de `FlushRegion`/`MustFlushRegion`
+  (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:6709–6747`, `:6870`; clone em `/home/user/xfritchx`). E responde
+  sozinho a um flush limpo: metade de buffer limpa se nenhuma página foi escrita pela GPU; de query, se nenhum report
+  marcado; de textura, só com R alcançado e o filtro de páginas sem imagem.
+- **Aqui:** `RasterizerVulkan::FlushRegion` (`vk_rasterizer.cpp:3575`) chama `CatchUpRender(MemoryFlush)` antes de tudo:
+  610/s e 28,2 ms/s no Ocarina (`10.52`). Política `flush_clean_on_e=off|on`, padrão `off`; com `on`, o teste limpo vem
+  antes do `CatchUpRender`, em `FlushRegion` e `MustFlushRegion`.
+- **Armadilha (checagem de 2 minutos, `roles/planner.md` 2):** o lado de textura do draw e as queries rodam em R
+  (`PlayDraw`), como na referência; com `TextureCache` no `which`, só se pula com R alcançado. Se a maioria dos flushes
+  pede textura com R atrasado, o ganho some. O experimento conta os flushes por resultado: pulados, presos na metade de
+  buffer, de query, de textura com R atrasado, de textura com página de imagem.
+- **Conferir antes do código, com `arquivo:linha`:** quem marca `SessionGpuWrittenPages` e quando (tem de ser E, antes
+  do pacote que grava a página; se for R, STOP); qual filtro de páginas de imagem e de reports existe aqui e quem o
+  escreve.
+- **Grandeza e faixa:** `memory flush` em `E waited for R` no Ocarina, 28,2 ms/s; previsto −10 a −25 ms/s, ~0,3 a 0,8 ms
+  por quadro. **Derruba:** imagem errada, leitura de dado velho (`trap-early-check` com diferença), ou queda < 5 ms/s.
+
+### 10.61 Relato: A/B do `EXP35` (`held_write_answer=mirror|collect-clean|collect-all`) no FE e no Ocarina (testador, 2026-11-27; build `7c932b65`)
+
+```text
+Item: EXP35 (10.53 item 2, 10.54, 10.59), A/B de três braços; build `7c932b65` (dev), perfil `medio`, mesma sessão. Ocarina embaixo da sacada, uma partida por braço (19:45–19:50); FE na praça, duas rodadas alternadas (mir, cc, ca | ca, cc, mir; 19:50–20:00). Janela: `quit` − 36 a − 6, `perf_report --from/--to`; médias das linhas de relatório na mesma janela.
+Logs: zip `cdabbb4` no branch `logs`.
+Parei por: fim da rodada.
+```
+
+| Jogo, braço | Quadro médio / mediana / p95 (ms) | `1% low` (FPS) | `>40 ms` (/min) | `OnCPUWrite` (n/s; espera ms/s) | `slow writes/s` (soma dos núcleos) | Coletadas sem trava/s | Lotes sem / com `CatchUpRender`/s | Imagem |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ocarina `mirror` | 31,8 / 30,9 / 38,0 | 23,8 | 22 | 24 338; 118,7 | 0,82 M | — | — | certa |
+| Ocarina `collect-clean` | 31,9 / 30,8 / 37,8 | 24,2 | 24 | 13 937; 20,3 | 1,90 M | 1,10 M | 784 / 337 | certa |
+| Ocarina `collect-all` | 32,4 / 31,3 / 38,8 | 23,7 | 40 | 3 106; 5,1 | 1,87 M | 1,09 M | 715 / 318 | certa |
+| FE `mirror` (r1 / r2) | 38,0 / 37,8 (med 37,3 / 37,2) | 17,8 / 19,3 | 392 / 430 | 65 311 / 67 103; 847 / 859 | 1,19 M / 1,20 M | — | — | certa |
+| FE `collect-clean` (r1 / r2) | 43,7 / 43,8 (med 43,4 / 43,3) | 19,7 / 18,5 | 1365 / 1365 | 10 005 / 9 878; 3,6 / 3,8 | 10,41 M / 10,38 M | 9,62 M / 9,59 M | 853 / 235; 877 / 202 | certa |
+| FE `collect-all` (r1 / r2) | 43,9 / 43,8 (med 43,5 / 43,5) | 19,7 / 20,3 | 1371 / 1368 | 0 / 0; 0 / 0 | 10,42 M / 10,38 M | 9,64 M / 9,61 M | 851 / 185; 847 / 238 | certa |
+
+- **FE:** com os dois `collect-*`, o quadro sobe ~6 ms (37,9 → 43,8 ms, média das rodadas), e a mediana vai a ~43,4 ms, quase todo quadro acima de 40 ms (`>40 ms/min` de ~410 a ~1365). A espera do `OnCPUWrite` cai como previsto (de ~850 ms/s para 3,7 ms/s no `collect-clean` e 0 no `collect-all`). Na mesma janela, `slow writes/s` vai de 1,2 M para 10,4 M (×8,7); `back` cai de ~70 % para ~61 %, `render` de ~28 % para ~24 %. Ruído entre as rodadas: ≤ 0,2 ms de quadro em cada braço.
+- **Ocarina:** sem diferença de quadro na janela de uma partida (31,8 / 31,9 / 32,4 ms); a espera do `OnCPUWrite` cai de 119 para 20 e 5 ms/s; `slow writes/s` de 0,82 M para ~1,9 M (×2,3). `collect-all` com `>40 ms/min` 40 contra 22 a 24 (uma partida só; não separado do ruído).
+- **Linha `Held write collect`:** `semaphore acquires` 0/s e `with a collected write not applied` 0/s nos 7 braços `collect-*`, em todas as janelas lidas (não vi acquire de semáforo nenhum nos dois jogos).
+- **Conferências:** `[HeldWriteAnswer] held_write_answer=collect-*` uma vez em cada log `collect-*`; `the mirror said held` 0; `[SessionLifecycle]` `refused_remaps=0`, `violations=0` nos 9 logs; nenhuma linha de validação (camada não ligada). **Limpeza de 10.55:** nenhuma linha `[E2DrawPath]`, `[E2BufferHandoff]` nem `[D1] EDEN_D1_TICKFRAME_INVALIDATE`, e nenhum `e2_draw_path=` nem `e2_buffer_handoff=` em nenhum dos 9 logs.
+- **Imagem:** certa nos 9 braços, a olho no print da rota (`step-09.png` no Ocarina, `step-01.png` no FE); nenhum travamento.
+- **Hipótese (não medida):** é a Armadilha C de 10.56 item 3. O salto de `slow writes/s` acompanha a queda de `OnCPUWrite` e come o ganho no FE.
+- **Não rodou:** a linha `Held write answers (11.3…)` (só no nível `Full`, fora do `medio`); Bananza e Pokopia; segunda partida do Ocarina por braço; perfil de CPU e ETL (com o usuário).
+- **Logs:** zip `cdabbb4` no branch `logs`.
+
+### 10.62 Leitura de `10.61`: o EXP35 sem o memo de escrita perde no FE (planejador, 2026-11-27; logs `cdabbb4`)
+
+- **Veredito: os dois modos `collect-*` reprovam como estão.** FE +5,9 ms (37,9 → 43,8 ms, ruído ≤ 0,2 ms, duas
+  rodadas), `>40 ms/min` de ~410 para ~1365; Ocarina sem diferença numa partida. Previsto −2 a −5 ms no FE: errado.
+- **O mecanismo previsto aconteceu, e o custo apareceu ao lado:** a espera do `OnCPUWrite` caiu de ~850 para 0–4 ms/s no
+  FE (de 119 para 5–20 no Ocarina), mas `slow writes/s` subiu de 1,2 M para 10,4 M no FE (×8,7) e de 0,82 para 1,9 M no
+  Ocarina. É a armadilha C de `10.56` item 3: sem o `OnCPUWrite`, a página não volta ao fastmem até o próximo
+  `InvalidateGPUCache`, e cada escrita repetida cai no caminho lento (hipótese do mecanismo, com a correlação medida).
+- **No Ocarina o `OnCPUWrite` não estava no caminho crítico:** −114 ms/s de espera sem mudar o quadro.
+- **Sem acquire de semáforo nos dois jogos** (`semaphore acquires` 0/s): a janela declarada em 10.54 não apareceu.
+- **Decisão (anti-pingue-pongue, `roles/planner.md` 2: um delta):** um delta só, desenhado pelo Neon, que ataque o custo
+  das escritas lentas: o memo de 64 B por núcleo do `xFritchx` (`FRITCHII_STORE_MEMO=2`, `src/common/fritchii_page_flags.h`
+  `g_store_memo_epoch`, `src/core/memory.cpp` ~1169, ligado no preset `src/yuzu/main.cpp:300`) ou devolver a página ao
+  fastmem na coleta, o que for mais barato e exato. Derruba: o FE com `collect-*` não ficar ≥ 1,0 ms abaixo do `mirror`
+  na mesma sessão; aí os dois modos saem no commit seguinte.
+
+### 10.63 Relato: `flush_clean_on_e=off|on`, `ONEF_FLUSH_E` como experimento (codador, 2026-11-27; `54c38eb..5aa07d8` e docs; pedido em 10.60)
+
+```text
+Item: `flush_clean_on_e` (10.60), experimento atrás de política, padrão `off`. Commits: `54c38eb..5aa07d8` (3 de código e ferramenta) mais o de docs. Relato: `critical-path-study.md` 10.63.
+Harnesses: policy-harness: 135 casos puros / 2934 asserções, seis execuções e as seleções (6 novos: 5 de `flush_clean_on_e.cpp`, 1 de política; 137 isolados nos mutantes); back-stats-harness: 48 casos / 1283 asserções (-O2 e ASan+UBSan, seeds 11 e 12; compila `back_thread_stats.cpp` com a linha nova); stats-sites: 122 sítios, 0 problemas.
+Mutações: policy-harness 29 de 29 `fce-*` derrubadas por asserção (6 de registro e projeção, 23 da decisão, dos contadores e da linha); controle 0 de 137 e controles do executor passaram.
+msvc-check: `sh tools/msvc-check/run.sh ac05380` e `54c38eb`: 9 arquivos, 9 verificados, 0 parciais, 0 achados.
+Não compilou na nuvem: nenhum arquivo ficou `not checked`; `vk_rasterizer.cpp` e `back_thread_stats.cpp` só passam pelo `msvc-check` (sintaxe) e, o segundo, pelo back-stats-harness; não há build integrado nem jogo.
+Só o Windows confirma: imagem certa e sem dado velho (`native_read_back=trap-early-check`, sem diferença), a grandeza (`windows-pending.md`), `[FlushCleanOnE]` uma vez e a linha `Flush clean on E`.
+Custo esperado com `off`: uma comparação de um enum membro em `FlushRegion` e em `MustFlushRegion`; no registro de cada report, um teste de ponteiro nulo (`report_pages`) sob a trava que já existe; uma comparação de política por janela de estatística. Nada mais por draw, report ou dispatch. Com `on`: por flush testado, até três leituras de bitmap (`SessionGpuWrittenPages::Any` faz um `fetch_or(0)` por palavra) e, por report registrado, uma marca de 16 bytes no filtro novo (512 KiB, alocado só com `on`); a medida é o A/B.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Conferência (10.60), quem marca `SessionGpuWrittenPages` e quando (verificado, código):** o único escritor é
+  `GpuWrittenRegistry::NoteWrite` (`gpu_written_registry.h:60`), chamado por `BufferCache::NoteGpuWrite`
+  (`buffer_cache.h:3007`, sai se `gpu_written_lists` for `off`) de `MarkWrittenBuffer` (`buffer_cache.h:2983`, que o
+  `UpdateGraphicsBuffers`, `UpdateComputeBuffers` e `ObtainBuffer` chamam: `:1147`, `:2325`, `:2417`, `:2455`, `:2571`,
+  `:3692`) e da DMA (`buffer_cache.h:1064`). O lado de buffer do draw roda em E: `TryPostDraw` abre a metade de E
+  (`vk_rasterizer.cpp:2053`, `Phase::EHalf`) e `vk_graphics_pipeline.cpp:1754` faz `run_buffer` valer nas fases `EHalf` e
+  `Whole`, nunca em `RHalf`; o pacote só sai depois (`vk_rasterizer.cpp:2213`), então a marca vem antes do pacote que grava a
+  página. Dispatch e DMA rodam em E depois de `CatchUpRender(DispatchCompute)` (`vk_rasterizer.cpp:3296`). R marca só num
+  draw emprestado, com E parado. Os bits são pegajosos na sessão (`gpu_written_pages.h:8`, limpos em `core.cpp:371`). Não
+  houve STOP.
+- **Conferência (10.60), filtros de imagem e de report (verificado, código):** imagem, `RenderPages::Marks::AnyImage`
+  (`render_pages.h:46`), escrita por R no registro (`ImageRegistered`, `texture_cache.h:3073`, em qualquer thread): por isso a
+  metade de textura só pula com `HasUnplayedWork()` falso (nenhum pacote nem operação carregada por tocar). Report, E já
+  marcava os postados (`Marks::MarkQuery`, `vk_rasterizer.cpp:2509` e `:4626`), mas o report que E registra direto
+  (`Query` e `QueryAtDevice` depois do `CatchUpRender`) não: então a metade de query usaria um filtro furado.
+  **Criado:** `QueryCacheBase::EnableReportPages` e `AnyReportPage` (`query_cache_base.h`), marca de 16 bytes no registro
+  (`query_cache.h`, junto do `quiet->Arm`, sob `cache_mutex`); só existe com `on`. O `QuietPages` não serve (bit pode estar
+  limpo por página nunca classificada, e é do invalidar, não do flush).
+- **Desvio da referência:** o `OneFollowerFlushClean` do `xFritchx` usa o filtro de report do cache de queries, aqui
+  inexistente (criado). Em `MustFlushRegion` a metade de query não é pedida e a de textura só com a parte `TextureFlush`,
+  porque a resposta original não olha para elas: pede-se só o que o caminho de antes olharia, sem pular menos.
+- **Lacunas decididas (experimento, 4.1):**
+  - Só em E (`OnLender() && !OnRender()`); R e as outras threads seguem o caminho de antes e contam `other_thread`.
+  - Endereço ou tamanho 0, `off` e nenhuma metade pedida: caminho de antes, sem contar.
+  - Exige `gpu_written_lists=cut|indirect` (os bits são dele) e `render_thread=on`; senão `[FlushCleanOnE] ... is inactive`.
+  - Segmento de imagem esparsa fora de `cpu_addr` não está nas marcas de imagem (`RegisterImage` marca só `cpu_addr` e
+    tamanho): resíduo teórico, sem caso em jogo, deixa declarada.
+  - A ordem de teste é buffer, query, textura; o motivo contado é o primeiro que prende; textura testa R atrasado antes de página de imagem.
+- **Reaproveitado:** `SessionGpuWrittenPages` e `GpuWrittenPages` (o filtro de reports é uma segunda instância),
+  `RenderPages::Marks`, `HasUnplayedWork`, o modelo de política `e2_samples_budget` (entrada, projeção, linha, caso de
+  política), o `policy-harness` e seu `mutants.py`.
+- **Previsto X (10.60):** `memory flush` em `E waited for R` de 28,2 ms/s no Ocarina para −10 a −25 ms/s (~0,3 a 0,8 ms por
+  quadro), conforme a fração de flushes que pedem textura com R atrasado (os contadores dizem). **Derruba:** imagem errada,
+  dado velho (`trap-early-check` com diferença) ou queda < 5 ms/s.
+- **Não rodou:** build integrado, jogo e A/B (nuvem não roda); `frame-stats-harness` e `gpu-written-lists-harness` (o código
+  tocado não entra neles); mutante da fiação em `vk_rasterizer.cpp` (nenhum harness a cobre; a cobre só a medida e o
+  `trap-early-check`).
+
+### 10.64 Leitura de `10.63` (`flush_clean_on_e`) e a rodada seguinte (planejador, 2026-11-27; sobre `b4f935e`)
+
+- **Aprovado na pré-revisão.** A marca de `SessionGpuWrittenPages` é de E antes do pacote (`10.63`, com `arquivo:linha`);
+  a metade de textura só pula com R sem trabalho pendente, como na referência; o filtro novo de páginas de report só é
+  alocado com `on`. Conferido no `dev`: `msvc-check` (base `54c38eb`) 9 arquivos, 0 achados; `stats_sites`, docs e
+  índice limpos. A fiação no rasterizador não tem caso (não compila na nuvem): o `trap-early-check` da rodada cobre.
+- **Rodada do testador já pode rodar** (`handoff-tester.md` 1): `off` contra `on`, sem esperar o delta do EXP35.
+
+### 10.65 Desenhos curtos: delta único do EXP35 (`10.62`), `OCCL_LEAN` (`plan.md` item 2) e ressalvas de `flush_clean_on_e` / `OP_DISPATCH` (Neon, 2026-11-27; sobre `2183e94`)
+
+#### 10.65.1 Delta único do `EXP35` (`10.62`): memo de página limpa + `CollectPage` + `LW-B1` sem ping-pong MESI
+
+Classe: **desempenho — experimento** (delta único sobre `held_write_answer=collect-clean|collect-all`, mantendo `mirror`
+como padrão intacto; `AGENTS.md` 4.1).
+
+- **Por que NÃO "devolver a página ao fastmem na coleta" (rejeitada):** `DeviceMemoryManager::UpdatePagesCachedCountNoLock`
+  (`device_memory_manager.inc:657–702`) só chama `MarkRegionCaching(..., true)` quando `count == 1 && delta > 0`. Tirar a
+  proteção com `cached_pages >= 1` deixaria a página desprotegida em transições `1 → 2`, em `MarkRegionAsGpuModified` ou em
+  `ListPages` (nenhum deles chama `UpdatePagesCachedCount(+1)`), gerando corrupção silenciosa; fechar exigiria um novo
+  bitmap sob `counter_guard` em quatro subsistemas além de `VirtualProtect` + TLB shootdown em ~55k páginas/s a partir de
+  quatro núcleos simultâneos.
+- **Por que NÃO portar literal o `FRITCHII_STORE_MEMO=2` de 64 B (`xFritchx` `memory.cpp:1169`):** no `xFritchx`,
+  `GPUDirtyMemoryManager` usa grão de 64 B; aqui o padrão é **`grain-4`** (`gpu_dirty_memory_manager.h:83`, 4 B por bit,
+  128 B por transformação). Pular `Collect` num segundo store dentro dos 64 B em página GPU-modificada perderia bits de 4 B
+  e quebraria `D1`/`T4.1`. Além disso, em `10.61` (`cdabbb4`), as `9,62 M/s` de escritas coletadas no FE somaram quatro
+  custos empilhados: (a) segundo walk da `page_table` em `HandleRasterizerWrite` (`memory.cpp:937`); (b) chamada virtual
+  `QueryHeldWriteMirror` + 3 walks de bitmap por store; (c) `Collect(grain-4)` trocando `guard` a cada 128 B (32 entradas
+  por página de 4 KiB aplicadas uma a uma em `OnCachedWritesCollected`); e (d) **`GpuWrittenPages::AnySynchronized`
+  (`gpu_written_pages.h:150`) executando `fetch_or(0, acq_rel)` (`LOCK OR`) nas mesmas linhas de cache de 64 B de `listed`
+  nos 4 núcleos do jogo ao mesmo tempo (9,6 M/s de RFO / ping-pong MESI)**.
+- **Quatro peças cirúrgicas:**
+  1. **`host_ptr` sem 2º walk da `page_table` (sempre ligado, exato):** em `Memory::Impl::GetPointerImpl`
+     (`src/core/memory.cpp:746–748`), passar `host_ptr` ao callback `on_rasterizer` (`if constexpr (std::invocable<F2, u8*>)`)
+     nos chamadores `Write<T>`, `WriteExclusive<T>` e `WriteExclusive128` (`:813–864`); `HandleRasterizerWrite` recebe
+     `const u8* host_ptr = nullptr` e evita chamar `GetPointerImpl` uma segunda vez (`:937`) quando `host_ptr != nullptr`.
+  2. **`LW-B1` sem ping-pong MESI em `listed` (sempre ligado, exato):** em `HeldWriteMirror::ListPages`
+     (`src/video_core/buffer_cache/held_write_mirror.h:70`), trocar `acq_rel` por `std::memory_order_seq_cst`; em
+     `GpuWrittenPages::AnySynchronized` (`src/video_core/gpu_written_pages.h:133–156`), emitir **uma**
+     `std::atomic_thread_fence(std::memory_order_seq_cst)` seguida de `words[...].load(std::memory_order_acquire)` (em
+     `HeldWriteMirror::CompleteHeldAnswers`, um único fence antes do loop das até 4 faixas, consultando `AnyAcquire`).
+     Equivalência exata em C++20 `seq_cst` (ordem total entre o RMW `seq_cst` de `ListPages` e o fence `seq_cst` após o
+     store), com o fence na stack privada de cada núcleo e `listed` em estado compartilhado `S` no L1.
+  3. **`GPUDirtyMemoryManager::CollectPage` + `MemoEpoch` (`src/core/gpu_dirty_memory_manager.h`, só usado por `collect-*` e
+     desligado sob `Diag == true`):**
+     - Canal paralelo de páginas limpas de 4 KiB (`std::vector<PAddr> clean_pages_back, clean_pages_front` +
+       `std::atomic<bool> has_clean_pages{false}`) sob o mesmo `guard`. `CollectPage(PAddr page_addr)` alinha a 4 KiB, empilha
+       se `clean_pages_back.empty() || clean_pages_back.back() != page_addr` e grava `has_clean_pages.store(true, release)`.
+     - `std::atomic<u64> memo_epoch{0}`: bits `0..15` = `in_flight`, bits `16..63` = geração. Em `GatherT`, quando há algo em
+       `current` ou `has_clean_pages.load(acquire)`: `memo_epoch.fetch_add(1, acq_rel)` antes do swap, troca
+       `clean_pages_back`/`front` sob `guard` (zerando `has_clean_pages`), `memo_epoch.fetch_add((u64{1} << 16) - 1, release)`
+       depois do swap, entrega `(page_addr, 4096)` no `callback` e limpa `clean_pages_front`.
+     - `HasCollected()` passa a `HasWrites(current.load(acquire)) || has_clean_pages.load(acquire)`; `ForEachHeld` inclui
+       `clean_pages_back` sob `guard` como `(page_addr, 4096)` (contrato `D1` intacto).
+     - Em `GpuWrittenRegistry::NoteWrite` (`gpu_written_registry.h:60`), somente quando `SessionGpuWrittenPages().Mark`
+       realmente vira algum bit `0 → 1` (0/s em regime estável), sobe um contador atômico global `clean_memo_gpu_epoch`
+       (`fetch_add(1, release)`), invalidando qualquer entrada de memo se a página receber sua primeira escrita da GPU.
+  4. **`CleanPageMemo` de 4 entradas por núcleo (`src/core/memory.cpp`, só ativo com `HeldCollectMode() != CollectMode::Off`;
+     `lock` e `mirror` intactos):**
+     - `struct alignas(64) CleanPageMemo { struct Entry { u64 page{~u64{0}}; u64 epoch{}; u64 gpu_epoch{}; }; std::array<Entry, 4> entries{}; };`
+       — um por núcleo (sem falso compartilhamento; `sys_core` já sob `sys_core_guard`).
+     - Aplica-se só a stores contidos numa única página de 4 KiB (`address != 0 && size != 0 && ((address + size - 1) >> 12) == (address >> 12)`),
+       com `page = address & ~4095ULL`, `slot = (page >> 12) & 3`, fora de `EDEN_LIST_DIAG`:
+       - **Hit:** lê `e = gpu_dirty_managers[core].MemoEpoch()` (`acquire`) e `ge = SessionCleanMemoGpuEpoch()` (`acquire`). Se
+         `(e & 0xFFFF) == 0 && entry.page == page && entry.epoch == e && entry.gpu_epoch == ge`, pula `QueryHeldWriteMirror`,
+         `OnCPUWrite` e `Collect`, registra `(page, 4096)` em `PendingHeldAnswers` (sem chamada virtual, via ponteiro
+         `HeldWriteMirror*` guardado em `Memory::Impl` na sessão ou método direto) para o recheck `LW-B1` após o store, conta
+         `memo_hits` e retorna.
+       - **Miss em página limpa coletada** (`!SessionGpuWrittenPages().Any(page, 4096) && !listed.Any(page, 4096)`, tanto em
+         `collect-clean` quanto no ramo limpo de `collect-all`): lê `(e, ge)` **antes** de `CollectPage(page)`, chama
+         `gpu_dirty_managers[core].CollectPage(page)` (1 faixa de 4 KiB em vez de 32 transformações `grain-4`), grava
+         `{page, e, ge}` em `memo.entries[slot]` se `(e & 0xFFFF) == 0`, e registra `(page, 4096)` em `PendingHeldAnswers`.
+       - **Páginas GPU-modificadas** (hits do `mirror` e ramo GPU-escrito de `collect-all`): **nunca** usam `CleanPageMemo`
+         nem `CollectPage`; seguem no `Collect(address, size)` exato em `grain-4` (preservando `D1`/`T4.1`).
+     - **Contadores na linha `Held write collect`:** `clean page memo hits/misses`, `clean pages collected/s` e (em
+       `OnCachedWritesCollected`) `clean page became gpu-modified` (aviso limitado se > 0; esperado 0).
+- **Verificação na nuvem (`AGENTS.md` 6):** (a) `list-diag-harness` (`-O2`, TSan, ASan+UBSan): `CollectPage`, `MemoEpoch`
+  (invalidação por `Gather`, `in_flight != 0`, `clean_memo_gpu_epoch`), `HasCollected` e `ForEachHeld`; (b)
+  `gpu-written-lists-harness`: `AnySynchronized` com `seq_cst` fence + `load(acquire)` contra `ListPages` `seq_cst`; (c)
+  `policy-harness` + mutantes dedicados + `back-stats-harness` + `msvc-check` (0 achados).
+- **Ressalva e critério de queda (`10.62`, `draw-path-plan.md` 32.116):** o delta remove o ping-pong MESI, o 2º walk, o
+  `QueryHeldWriteMirror` e os swaps de `grain-4`, mas **não** elimina os traps de fastmem nem o salto de `slow reads` /
+  `Cache locks: other` (a página segue `RasterizerCachedMemory` até `InvalidateGPUCache`). **Grandeza:** quadro e `game` do
+  FE (`10.61` `mirror` 37,9 ms). **Previsto (hipótese):** só ganha ≥ 1,0 ms no FE se liberar `CPUCore_3`/`0` cortar parte dos
+  `120 ms/s` de espera da Frente/Trás (`9.5`) acima do custo residual dos traps. **Derruba (`10.62`):** FE com `collect-*`
+  não ficar **≥ 1,0 ms abaixo de `mirror`** na mesma sessão, imagem errada ou regressão > 1 ms no Ocarina → **apagar
+  `collect-clean`, `collect-all`, `CleanPageMemo` e `CollectPage` no commit seguinte** (mantendo só as Peças 1 e 2, exatas e
+  sempre ligadas, caso não regridam `mirror`).
+
+#### 10.65.2 Desenho curto de `OCCL_LEAN` (`plan.md` item 2, política `occl_lean=off|dry|verify|on`, padrão `off`)
+
+Classe: **desempenho — experimento** (`AGENTS.md` 4.1). Referência: `xFritchx` `fritchii_occl_lean.h` e
+`vk_pipeline_cache.cpp:3518–3710, 4184–4228` (lá ficou `default 0`; aqui o sensor `NoteOcclLeanCandidate` em `10.52` já
+mediu **47,0% dos draws do FE e 37,3% do Ocarina** elegíveis, mas ainda falta contar quantos recursos do estágio 4 esses
+draws realmente ligam).
+
+- **Política (`src/core/policy_registry.h`):** `occl_lean=off|dry|verify|on`, padrão `off` (lida uma vez na criação de
+  `RasterizerVulkan`, log `[OcclLean] occl_lean=...` quando != `off`). Com `off`: caminho atual 100% intacto (um teste de
+  enum em `TryPostDraw`, zero irmão traduzido).
+- **Header puro (`src/video_core/occl_lean.h`):**
+  - `enum class Mode : u8 { Off, Dry, Verify, On }` e
+    `enum class PipelineClass : u8 { Lean, NoPixel, Mesh, KeyState, Discards, DepthOrMask, Stores, VertexDiffers, Failed, Count }`.
+  - **`ClassifyRegs(regs)` (puro):** testa escrita de cor pelas **duas leituras** — índice direto `rt[i]` (`0..7`) com
+    `color_mask[common ? 0 : i]` **e** slot mapeado `rt_control.Map(slot)` (`0..min(rt_control.count, 8)`), aceitando só
+    quando ambas dão zero escrita de cor; `zpass_pixel_count_enable` é contado à parte (`counting`, **não** exigido para
+    aplicar: cobre oclusão, shadow map e depth pre-pass); recusa (`regs_refused`) se `alpha_to_coverage != 0` ou
+    `alpha_test_enabled != 0 && alpha_test_func != Always_GL && alpha_test_func != Always_D3D`.
+  - **`ClassifyPipeline(...)` (puro):** recusa se `unique_hashes[5] == 0` (`NoPixel`), `is_mesh_pipeline` (`Mesh`),
+    `alpha_test_func != Always_GL || attachment0_dual_source_blend != 0` (`KeyState`), `uses_demote_to_helper_invocation`
+    (`Discards`), `stores_frag_depth || stores_sample_mask` (`DepthOrMask`), ou qualquer escrita/atômico de fragmento
+    (`stores_global_memory`, `uses_typeless_image_writes`, `uses_global_atomics`, `uses_atomic_*`,
+    `uses_shared/global_increment/decrement`, `uses_int64_bit_atomics`, `uses_atomic_image_u32`, ou qualquer entrada em
+    `storage_buffers_descriptors`/`image_descriptors`/`image_buffer_descriptors` com `is_written == true`). **Diferença
+    deliberada frente ao sensor conservador `fragment_occl_lean_eligible` (`vk_graphics_pipeline.cpp:418`):** SSBO ou imagem
+    **somente leitura** no estágio 4 é aceito como `Lean` (é exatamente onde há ganho real de CPU na `GPUBack`/`GPURender`).
+  - **`VertexSideSame(...)` (puro):** compara `full` e `sibling` em `HasDynamicVertexInput`, `HasTexelBuffers`,
+    `UsesSplitBody`, `UsesDescriptorBuffer`, `IsMeshPipeline` e, para cada estágio `0..3`: `enabled_uniform_buffer_masks`,
+    `uniform_buffer_sizes`, `constant_buffer_mask`, `storage_buffers_descriptors` (`cbuf_index`, `cbuf_offset`, `is_written`,
+    `indirect_offset`), `texture_descriptors` (`cbuf_index`, `cbuf_offset`, `count`, `index_program`, `type`), contagens de
+    `image`/`texture_buffer`/`image_buffer_descriptors` e `index_programs` (`shader_info.h:449`). Divergência marca `full`
+    como `VertexDiffers` para a sessão, loga aviso limitado e mantém `full`.
+- **Integração em `GraphicsPipeline`, `PipelineCache` e `RasterizerVulkan` (somente E, sem tocar no cache em disco):**
+  - `GraphicsPipeline` (`vk_graphics_pipeline.h`): getters `const` (`Key()`, `StageInfos()`, `EnabledUniformBufferMasks()`,
+    `UniformBufferSizes()`, `UsesDescriptorBuffer()`) + dois campos de uso exclusivo de E (`u8 occl_class{0}`,
+    `GraphicsPipeline* occl_sibling{nullptr}`). Vida segura verificada: `graphics_cache` (`vk_pipeline_cache.cpp:948, 1166,
+    1669`) nunca faz `erase`/`clear` durante a sessão.
+  - `PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const Maxwell3D::Regs& regs, Mode mode, u64 frame_tick)`:
+    1. Classifica `regs` e `full` (`occl_class` calculado 1×). Se `Lean`: acumula os **recursos reais do estágio 4 em `full`**
+       (`std::popcount(full->EnabledUniformBufferMasks()[4])`, `NumDescriptors(frag.texture_descriptors) +
+       NumDescriptors(frag.image_descriptors)`, `frag.storage_buffers_descriptors.size()`, `frag.index_programs.size()`).
+    2. Em `dry`: retorna `full` sem traduzir irmão.
+    3. Em `verify` / `on`: busca `key = full->Key()` com `key.unique_hashes[5] = 0` em `graphics_cache` (`found++`); se não
+       existir, só traduz quando `graphics_key.unique_hashes == full->Key().unique_hashes` e `occl_made_frame != frame_tick`
+       (**no máximo 1 tradução de irmão por quadro** em E), por uma sobrecarga interna `CreateGraphicsPipelineNoDisk(key)`
+       (mesmo corpo de `CreateGraphicsPipeline()` em `:1502`, porém **sem** `SerializeGraphicsPipeline` nem
+       `QueueVulkanPipelineCacheFlush()`, com `build_in_parallel = true` e `try/catch` marcando `Failed` em erro), e insere
+       em `graphics_cache`.
+    4. Na primeira associação `full->occl_sibling`, roda `VertexSideSame(*full, *sibling)` (`compared++`/`differ++`).
+    5. Enquanto `!sibling->IsBuilt()`: conta `not_ready++` e retorna `full` (zero espera!). Em `verify`: `ready_unused++` e
+       retorna `full`. Em `on`: `drawn_lean++` e retorna `sibling`.
+  - **Gancho exato em `RasterizerVulkan::TryPostDraw` (`vk_rasterizer.cpp:1949–1960`):**
+    - Logo após `GraphicsPipeline* pipeline = pipeline_cache.CurrentGraphicsPipeline();` (`:1949`) e `lookup->pipeline = pipeline;`
+      (`:1950`, preservando `full` caso o draw caia em `LendDraw`), se `occl_lean_mode != Mode::Off && pipeline != nullptr &&
+      pipeline->IsBuilt()`, executa `pipeline = pipeline_cache.OcclLeanPipeline(pipeline, maxwell3d->regs, occl_lean_mode,
+      occl_frame_tick);` (`occl_frame_tick` incrementado em `TickFrame()`).
+    - **Não** altera `PipelineCache::current_pipeline` nem `graphics_key` (o atalho `PipelineKeyReuse` segue intacto). Como
+      roda **antes** de `CaptureHandles` (`:1956`), `NumDescriptorEntries` (`:1988`), `SetEngine` (`:2052`) e `Configure`
+      (`:2053`), o irmão pula o estágio 4 inteiro em `CaptureHandles`, `EHalf`, `RHalf` e na GPU.
+- **Linha de relatório (`back_thread_stats.cpp`, quando `BackStats::Enabled()` e `occl_lean != off`):**
+  `Occlusion lean (occl_lean=...)`: `draws/s`, `colour_off/s`, `counting/s`, `regs_refused/s`, `lean/s`, **médias do estágio 4
+  por draw `lean` (`pixel UBOs`, `textures`, `storage`, `index_programs`)**, recusas por classe, `drawn_lean/s`, `not_ready/s`,
+  `ready_unused/s`, `siblings made/found/failed`, `vertex compared/differ`.
+- **Verificação na nuvem (`AGENTS.md` 6):** casos puros em `policy-harness` (`occl_lean` no registro, `ClassifyRegs` com
+  ambas leituras de `rt`/`rt_control`, `alpha_to_coverage` e `alpha_test`, `ClassifyPipeline` cobrindo todas as classes
+  incluindo SSBO/imagem somente-leitura vs `is_written`, `VertexSideSame` para cada divergência nos estágios `0..3`, linha de
+  relatório) + mutantes dedicados + `back-stats-harness` + `msvc-check` (0 achados).
+- **Grandeza, previsão e critério de queda (`draw-path-plan.md` 32.116):** **grandeza:** quadro e `GPUBack`/`GPURender`
+  (`Threads:`) no Ocarina e no FE, acompanhados das médias de estágio 4 por draw `lean`. **Previsto (hipótese):** **0 a −3 ms**
+  (condicionado ao que o estágio 4 realmente vincula nos `37%`/`47%` elegíveis; se `pixel UBOs/textures/storage ≈ 0`, o ganho
+  fica só na GPU e não move `GPUBack`). **Derruba:** qualquer erro de imagem (oclusão, sombras, profundidade), `differ > 0`
+  usado, crash/validação Vulkan, ou ganho < 1,0 ms no Ocarina e no FE no A/B `off` vs `on` (rodar `verify` em 1 partida de
+  cada jogo antes de promover para confirmar `differ = 0` e `failed = 0`).
+
+#### 10.65.3 Ressalvas operacionais para o planejador (`flush_clean_on_e` e `OP_DISPATCH`)
+
+- **`flush_clean_on_e` (`10.63`, no A/B do testador):** olhar primeiro `texture_r_behind` na linha `Flush clean on E`. Como
+  `Maxwell3D::ReadMacroMemory` (`maxwell_3d.cpp:366`) chama `ReadBlock` com `CacheType::All` (inclui `TextureCache`), a
+  expectativa por leitura de código é quase todos os `610/s` com R atrasado caírem em `texture_r_behind` (~0% pulados; e no
+  FE `memory flush` já é `0,0 ms/s` em `10.61`). Se o A/B confirmar queda < 5 ms/s, apagar direto sem gastar delta (teto
+  absoluto no Ocarina é ~0,4–0,8 ms, abaixo da régua de 1,0–1,5 ms).
+- **`OP_DISPATCH` (`plan.md` item 4):** no perfil `a8e735f`, ~77–79% de `ComputePipeline::Configure` é
+  `BufferCache::BindHostComputeBuffers` + `BindComputeStorageBuffer` (FE: `0,68%` de `0,88%` do processo), que **fica na
+  `GPUBack`** mesmo em `FRITCHII_ONEF_OP_DISPATCH=7` (`xFritchx` `switches.md:4131`). Mover só views de textura +
+  `vkCmdDispatch` para `R` teria teto de ~10–15 ms/s (~0,3–0,5 ms/quadro) por ~500–600 linhas. Recomendação: retirar
+  `OP_DISPATCH` do item 4 de `plan.md` e priorizar **PGO (`SL-0`)** + o item 3 (`UniformRangeKept` + `EXP18=4`) e/ou o censo
+  de `GetFlushArea` (`Cache locks: other` = `271,8 ms/s` no Ocarina `10.61`, candidato a `EXP86` sem trava) depois dos A/Bs
+  do delta do `EXP35` e de `OCCL_LEAN`.
+
+
+
+### 10.66 Pré-revisão do planejador sobre `10.65` (planejador, 2026-11-28; sobre `114c63d`)
+
+- **10.65.2 (`OCCL_LEAN`): aceito como experimento**, codador Opus, primeiro (alavanca nos dois jogos). O codador confere
+  antes, com `arquivo:linha`: que o pipeline sem estágio de fragmento mantém escrita e teste de profundidade e a contagem
+  de amostras da oclusão iguais aos do `full` (Vulkan sem fragment shader); e que `graphics_cache` não apaga entradas na
+  sessão (o ponteiro `occl_sibling` vive tanto quanto o `full`).
+- **10.65.1 (delta do EXP35): aceito**, codador Opus, depois do `OCCL_LEAN`. **[D] aceito:** o registro em
+  `PendingHeldAnswers` a cada acerto do memo descarta a página igual à última registrada pelo núcleo, para não virar um
+  empurrão por escrita (~9,6 M/s no FE). **[D] aceito:** as Peças 1 e 2 ficam sempre ligadas; o braço `mirror` do A/B
+  já as inclui, e a leitura compara esse braço com o `mirror` de `10.61` (dias diferentes: só o que passar do ruído da
+  máquina conta).
+- **10.65.3: aceito.** `OP_DISPATCH` sai do item 4 de `plan.md`; entram o PGO e o censo do `GetFlushArea`. No A/B do
+  `flush_clean_on_e`, se `texture_r_behind` comer os flushes, apaga-se sem delta.
+
+### 10.67 Parecer do delta de D1-B1 sobre `ee48572c` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado para fechamento. [B] abertos: D1-B1.
+
+- **[B] D1-B1 continua aberto.** A proteção descarta a cópia adiantada quando já sabe que há escritas recolhidas
+  para aplicar. Se a sobreposição aparece depois da cópia, a alteração da GPU já foi dada como resolvida e a cópia
+  sinalizada sai da comparação de integridade. Na sonda, a cópia antiga sobrescreveu os quatro bytes mais novos.
+  O alerta disparou, a comparação ficou de fora e a leitura seguinte recebeu os bytes antigos sem pedir sincronização.
+- **Evidência em jogo.** Os dois braços de verificação no Ocarina registraram uma cópia adiantada sinalizada cada,
+  com 1.480 e 1.792 bytes de sobreposição. Nos logs completos da mesma rodada, com a política padrão de leitura,
+  a partida de controle registrou quatro cópias adiantadas sinalizadas. Outro braço registrou ainda duas leituras
+  sob demanda sinalizadas. São sobreposições observadas. Os logs e os prints de 10.52 não estabelecem qual valor
+  venceu nessas cópias.
+- **Fecha quando** um caso com valores distintos para CPU e GPU prova que o conteúdo entregue ao jogo está correto
+  quando a escrita entra durante a cópia ou já foi recolhida para aplicação. Cobrir cópia adiantada e leitura sob
+  demanda. Na rodada de Ocarina e FE, mostrar quais ocorrências tiveram os bytes verificados ou foram evitadas.
+  Zero divergências entre as cópias restantes é insuficiente.
+- **Como eu faria.** Pararia de ajustar os contadores e verificaria quem pode gravar na memória do jogo entre a última
+  checagem e a publicação dos bytes. Usaria um limite de sincronização já existente para garantir essa ordem.
+  Se a cópia adiantada não puder respeitar esse limite com custo aceitável, restringiria sua publicação e testaria
+  o caminho sob demanda separadamente. Um alerta ou uma nova leitura depois da sobrescrita não recupera o valor perdido.
+- **D1-D1 atendido.** A aplicação extra por quadro foi retirada em 10.55. Os dois braços de 10.52 tiveram uma
+  sobreposição na janela do Ocarina, e o FE mostrou tempos de quadro de 36,9 e 37,0 ms. Para medir o custo da próxima
+  correção, comparar com o mesmo modo de leitura e medir cauda do quadro e esperas de leitura e da GPU. A verificação
+  síncrona usada nos braços D1 torna inadequada a comparação direta de seu tempo de quadro com o da partida de controle.
+
+**Rodou:** sonda C++ otimizada com três casos, usando a decisão real de cópia e de leitura e memória modelada.
+Conferi o zip da rodada 10.52. **Não rodou:** Vulkan ou nova rodada Windows.
+
+### 10.68 Relato: `occl_lean=off|dry|verify|on`, `OCCL_LEAN` como experimento (codador, 2026-11-28; `bd1fbd3..317819d` e docs; desenho 10.65.2, decisões 10.66)
+
+```text
+Item: `occl_lean` (10.65.2), experimento atrás de política, padrão `off`. Commits: `bd1fbd3..317819d` (3 de código) mais o de ferramenta e o de docs. Relato: `critical-path-study.md` 10.67.
+Harnesses: policy-harness: 143 casos puros / 3183 asserções, seis execuções e as seleções (7 novos: 6 de `occl_lean.cpp`, 1 de política); back-stats-harness: 48 casos / 1286 asserções (-O2 e ASan+UBSan, seeds 11 e 12; filho novo `occl_lean=verify` com 12 asserções); stats-sites: 122 sítios, 0 problemas; code-index e docs-check: 0 problemas.
+Mutações: policy-harness 55 de 55 `ol-*` derrubadas por asserção (4 de registro e projeção, 51 do header puro; controle 0 de 145 isolados e controles do executor passaram); back-stats-harness 3 de 3 `occl-line-*` (controle 0 de 48). Os 55 `ol-*` compilaram com `-Werror` antes da bateria (`g++ -fsyntax-only` em cada um).
+msvc-check: `sh tools/msvc-check/run.sh bd1fbd3`: 11 arquivos, 11 verificados, 0 parciais, 0 achados.
+Não compilou na nuvem: nenhum arquivo ficou `not checked`; `vk_pipeline_cache.cpp`, `vk_rasterizer.cpp` e `vk_graphics_pipeline.*` só passam pelo `msvc-check` (sintaxe); não há build integrado nem jogo.
+Só o Windows confirma: imagem certa (sombras, oclusão, profundidade), `differ = 0` e `failed = 0` em `verify`, a grandeza (`windows-pending.md`), `[OcclLean]` uma vez e a linha `Occlusion lean`.
+Custo esperado com `off`: um teste de enum membro por draw postado (`TryPostDraw`), um incremento por quadro (`TickFrame`), uma comparação de política por janela de estatística; o sensor `NoteOcclLeanCandidate` lê `lookup->pipeline` (o mesmo ponteiro); `GraphicsPipeline` ganha cerca de 16 bytes (`occl_class`, `occl_sibling`, `build_failed`) e uma store relaxada no ramo de falha do build. Com `dry|verify|on`: por draw postado, `ClassifyRegs` (8 alvos, duas leituras) e até 4 stores relaxadas; por draw `Lean`, `PixelResources`; em `verify|on`, no máximo uma tradução de irmão por quadro em E (SPIR-V e módulos; o `vkCreateGraphicsPipeline` vai aos workers).
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Conferência 1 (10.66), pipeline sem estágio de fragmento (verificado, código em `317819d`; o comportamento do Vulkan,
+  pela especificação, capítulos "Fragment Operations" e "Occlusion Queries"):** a chave com `unique_hashes[5] = 0` não
+  traduz nem emite o pixel (`vk_pipeline_cache.cpp:1203` e `:1262`), e `MakePipeline` monta só os módulos presentes
+  (`vk_graphics_pipeline.cpp:3478`): sem estágio de fragmento. Profundidade, stencil, descarte do rasterizador e amostras
+  vêm da mesma chave, não do pixel (`:3230` `rasterizerDiscardEnable`, `:3299` `rasterizationSamples`, `:3302`
+  `pSampleMask = nullptr`, `:3312` a `:3318` teste e escrita de profundidade e stencil); a render pass também (a mesma
+  `MakeRenderPassKey(key.state)`). Sem fragment shader, os testes por fragmento e a contagem da query de oclusão rodam
+  sobre a cobertura e a profundidade rasterizadas; o `full` só difere disso por discard, profundidade, máscara de amostra
+  ou alpha (todos recusados: `ClassifyPipeline`, e `alpha_to_coverage`, `alpha_to_one` e alpha test em `ClassifyRegs`).
+  Cor: o irmão tem `fragment_store_mask = 0xff` (`vk_graphics_pipeline.h:321`; só o pixel o zera, `.cpp:413` a `:420`), então
+  a máscara de escrita é a da chave (`:3342`) e a dinâmica a dos registradores (`vk_rasterizer.cpp:5953`, `:5963`); as duas
+  são 0 em todo alvo com formato, pelas duas leituras de `ClassifyRegs`; alvo sem formato não tem anexo. Fecha; não houve
+  STOP.
+- **Conferência 2 (10.66), vida do irmão (verificado, código):** `graphics_cache` só recebe `emplace`
+  (`vk_pipeline_cache.cpp:948` na carga do disco, `:1166`, `:1644` o irmão, `:1877` a adoção) e é lido por `find` e
+  `contains` (`:1084`, `:1101`, `:1116`, `:1610`, `:1819`); nenhum `erase` ou `clear`; a remoção de shaders
+  (`shader_cache.cpp:481`) apaga `ShaderInfo`, não pipelines, e o `GraphicsPipeline` guarda cópias dos `Shader::Info`. O
+  irmão vive tanto quanto o `full` (os dois morrem com o `PipelineCache`). Um `emplace` da adoção sobre uma chave já posta
+  pelo irmão não troca a entrada; mesmo assim o irmão não é traduzido enquanto a chave está em `translating_graphics`.
+- **Conferência 3 (10.66), o gancho (verificado, código):** em `TryPostDraw`, `lookup->pipeline` recebe o `full`
+  (`vk_rasterizer.cpp:1978`) antes do gancho (`:1983`), que roda antes de `CaptureHandles` (`:1990`); o empréstimo reusa
+  `lookup->pipeline` (`:1405`), então segue com o `full`. `OcclLeanPipeline` (`vk_pipeline_cache.cpp:1648` a `:1730`) e
+  `FindOrMakeOcclSibling` (`:1606`) não escrevem `current_pipeline`, `graphics_key` nem `key_reusable` (as únicas escritas
+  estão em `:666` a `:720` e `:1125` a `:1126`); só leem `graphics_key.unique_hashes` (`:1624`), e a tradução recebe a chave do
+  irmão por parâmetro (`CreateGraphicsPipelineNoDisk`, `:1525`), sem trocar `graphics_key` como a referência fazia. R toca
+  `slot.pipeline`, o irmão (`:2064`, `:2630`).
+- **Desvios do desenho:**
+  - `ClassifyRegs` recebe fatos simples (`RegsFacts`), não `Maxwell3D::Regs`: o header da Maxwell não compila no
+    `policy-harness`; o adaptador `OcclRegsFacts` (`vk_pipeline_cache.cpp`) lê `rt_control` uma vez (o `Map` monta uma
+    tabela por chamada).
+  - `alpha_to_one` também recusa: `UpdateAlphaToOneEnable` (`vk_rasterizer.cpp:5876`) depende do pipeline mas só se suja
+    pelo registrador; um irmão (sem saída de cor 0) deixaria o estado dinâmico desligado para o próximo `full`. O
+    `alpha_to_coverage` já era recusado e tem o mesmo padrão (`:5856`).
+  - Texel buffers e corpo dividido comparados só nos estágios 0 a 3 (`317819d`): um texture ou image buffer no pixel liga
+    `HasTexelBuffers` e recusa o corpo dividido só no `full`, e contaria `differ` sem divergência de vértice. Efeito: um
+    `full` com texel buffer só no pixel era emprestado (`ClassifyTwoStage`); com `on`, o irmão é postado.
+  - Os contadores só crescem (E escreve com load e store relaxados) e a janela toma a diferença: o `exchange(0)` da
+    referência perde incrementos que correm com a janela.
+  - `BuildFailed()` novo em `GraphicsPipeline` (`build_failed` gravado antes de `is_built`): aqui não havia `Failed()`.
+- **Lacunas decididas (experimento, 4.1):** só em E e só com `render_thread=on` (senão `[OcclLean] ... is inactive`); no
+  máximo um irmão traduzido por quadro, só quando os registradores nomeiam os programas do `full`; chave em tradução num
+  worker, irmão por construir ou orçamento gasto: `not_ready` e o `full` desenha; entrada nula no cache para a chave do
+  irmão, tradução recusada ou build com falha: classe `Failed` na sessão; `differ`: `VertexDiffers` na sessão e aviso
+  limitado a 8 linhas com os programas. `drawn lean` conta o irmão devolvido, mesmo que o draw seja emprestado depois.
+- **Risco declarado (hipótese):** `UsesDescriptorBuffer` entra na comparação (desenho e referência), mas a escolha entre
+  push descriptor, descriptor buffer e sets depende do total de descritores, pixel incluído (`pipeline_helper.h:159` a
+  `:175`): num `full` com muitos descritores de pixel ela pode virar só no irmão e contar `differ` sem divergência de
+  vértice. Em `verify`, um `differ > 0` se confere pela linha `[OcclLean] the pixel-less pipeline of programs ...` antes de
+  derrubar.
+- **Reaproveitado:** o sensor `NoteOcclLeanCandidate` e `IsFragmentOcclLeanEligible` (ficam como estão, mais
+  conservadores), `CreateGraphicsPipeline(pools, ...)`, `GetGraphicsEnvironments`, `Common::LogBudget`, o modelo de
+  política `flush_clean_on_e` (entrada, projeção, linha, caso de política, filho do back-stats), o `policy-harness` e o seu
+  `mutants.py`.
+- **Previsto X (10.65.2, hipótese):** 0 a −3 ms por quadro no Ocarina e no FE, condicionado às médias do estágio 4 por draw
+  `lean` na linha `Occlusion lean` (`pixel UBOs`, `textures`, `storage`, `index programs`): perto de 0, o ganho fica na GPU
+  e não move `GPUBack`/`GPURender`. **Derruba:** imagem errada (sombras, oclusão, profundidade), `differ > 0` que não se
+  explique pelo risco acima, `failed > 0`, crash ou validação Vulkan, ou ganho < 1,0 ms no Ocarina e no FE no A/B `off`
+  contra `on`.
+- **Não rodou:** build integrado, jogo e A/B (a nuvem não roda); `fingerprint.sh` (nada em `shader_recompiler/`);
+  `frame-stats-harness` e os demais (o código tocado não entra neles); mutante da fiação em `vk_pipeline_cache.cpp` e
+  `vk_rasterizer.cpp` (nenhum harness a cobre; a cobrem o `verify` e o A/B).
+
+### 10.69 Leitura de `10.67` (D1-B1) e de `10.68` (`OCCL_LEAN`) (planejador, 2026-11-28; sobre `581b76d`)
+
+- **`OCCL_LEAN` (10.68): aprovado na pré-revisão.** As três conferências de 10.66 fecharam com `arquivo:linha`; os
+  desvios ficam (`alpha_to_one` recusado, texel buffers e corpo dividido só nos estágios 0..3, contadores que só crescem).
+  Risco declarado aceito: `UsesDescriptorBuffer` pode dar `differ > 0` sem divergência de vértice; a rodada lê o log
+  `[OcclLean]` antes de derrubar. Conferido no branch: `stats_sites`, docs e índice limpos. O relato saiu como 10.67 e
+  foi renumerado para 10.68 (o parecer do revisor chegou com o mesmo rótulo).
+- **D1-B1 (10.67): mantido.** Não se rebaixa (`roles/planner.md` 4): sobreposição observada em jogo, inclusive no braço
+  de controle com a política padrão (quatro cópias adiantadas sinalizadas), e na sonda a leitura seguinte recebeu os
+  bytes antigos. Os contadores de 10.50 viram o caso, mas não o impedem. **Pedido ao Neon:** um desenho que ponha a
+  publicação dos bytes de uma cópia adiantada atrás de um limite de sincronização que já existe, ou restrinja essa
+  publicação ao caminho em que o limite vale, com o custo medido contra o `trap-early` de hoje (a base nova deve a ele
+  boa parte dos −7,5 ms do Ocarina, 32.194); e um caso com valores distintos de CPU e GPU para cópia adiantada e leitura
+  sob demanda, como o revisor pede.
+
+### 10.70 Relato: delta único do `EXP35` (`10.65.1`), peças 1 a 4 (codador, 2026-11-28; `605c6da..aa8e632`)
+
+```text
+Item: EXP35 delta (10.65.1, decisões 10.66), experimento atrás de `held_write_answer=collect-clean|collect-all`, padrão `mirror` sem mudar. Commits: `605c6da..aa8e632` (4 commits, um por peça: `3db0dde` peça 1, `6d26a58` peça 2, `b682bdc` peça 3, `aa8e632` peça 4); o relato e os docs no commit seguinte. Branch `coder/exp35-delta`, sem push. Relato: `critical-path-study.md` 10.70.
+Harnesses: list-diag-harness: completo, 143 casos (5 novos `[exp35-memo]`; 3 `[!shouldfail]` de antes), -O2, TSan, ASan+UBSan, dois grãos, -O2 em ordem aleatória; gpu-written-lists-harness: 100 casos puros / 63 096 973 asserções e 24 de ganchos (2 novos puros, 1 novo de ganchos: o litmus de LW-B1 com duas threads), -O2 e ASan+UBSan, três ordens; policy-harness: 146 casos / 3212 asserções (3 novos), seis execuções e as seleções; back-stats-harness: 48 casos / 1286 asserções (o caso `policy-lines` com os 4 contadores novos no filho), -O2 e ASan+UBSan; stats_sites.py --check: 122/0.
+Mutações: policy-harness 13 de 13 (11 novas `hwa-*` do memo e da página limpa, mais `hwa-covered-still-asks-the-lock` reescrita e o controle `hwa-collect-not-rechecked`; baseline 0 de 148); gpu-written-lists `mutants.py` 10 de 10 (7 `pages`, 3 `registry`; os `any-synchronized-*` antigos viraram `any-acquire-*`); `hooks_mutants.py` 5 de 5 (`held-recheck-no-fence` novo, morto pelo litmus em todas as rodadas: 195 a 447 de 400 000 rodadas sem as duas visões); back-stats 5 de 5 `collect-*`; list-diag 21 de 21 manuais (12 do `CollectPage`/`MemoEpoch`, 9 do `CleanPageMemo`), controle passa. Controles dos executores 11 de 11.
+msvc-check: `sh tools/msvc-check/run.sh 605c6da`: 15 arquivos, 15 verificados, 0 parciais, 0 não verificados, 0 achados.
+Não compilou na nuvem: `memory.cpp`, `vk_rasterizer.cpp`, `buffer_cache_base.h` (o `HeldWriteCollects`) e `back_thread_stats.cpp` (só pelo back-stats-harness); só o `msvc-check`.
+Só o Windows confirma: o A/B (`windows-pending.md`); imagem certa com `collect-*`; a linha `Held write collect` com `clean page memo hits` alto e `clean pages GPU-modified when applied` em 0; `slow writes/s`; o `mirror` com as peças 1 e 2 contra o de 10.61.
+Custo esperado: com `mirror` e `lock`, peça 1 tira um walk da `page_table` por escrita em página do rasterizador (`Write`, `WriteExclusive`, `WriteExclusive128`); peça 2 troca, por resposta segurada, o `LOCK OR` na linha compartilhada de `listed` por um fence (no MSVC x64, uma operação travada na pilha da thread) e um `load`; por `ListPages` (página nova de lista, raro) um fence e um `fetch_add` a mais. Fica rodando sempre: um `load` de `has_clean_pages` por `Gather`, um a mais em `HasCollected`, o laço vazio das páginas limpas em `ForEachHeld`, um bool lido por pedaço em `HandleRasterizerWrite`, a marca de bit novo em `GpuWrittenRegistry::NoteWrite`. Com `collect-*`: por escrita numa página, dois `load` acquire e o memo (4 entradas); no acerto, nada mais que o registro do recheck; na falta, a pergunta de antes e, se a página for limpa, `CollectPage` (a trava do gerenciador) no lugar de até 32 transformações de 4 B. Previsto (10.65.1, hipótese): FE com `collect-*` ≥ 1,0 ms abaixo do `mirror` só se cortar a espera de `CPUCore_3`/`0` acima do custo dos traps que ficam. Não medido.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Peça 2, o argumento (desvio: um fence a mais na frente).** Ordem total `S` do C++20 (`[atomics.order]` 4). Convidado: grava, `Fg` (fence `seq_cst`, um por `CompleteHeldAnswers`, antes do laço), `L` (load `acquire` da palavra de `listed`). Frente: `M` (`fetch_or` `seq_cst` em `ListPages`), `Ff` (fence `seq_cst`), lê a página para o snapshot. Se `L` lê valor anterior a `M`, então `Fg` precede `M` em `S` (4.3) e portanto `Ff`; se o snapshot não visse a gravação, `Ff` precederia `Fg` (4.4): contradição, o snapshot vê a gravação. Se `L` lê o bit de `M`, a geração anda depois da gravação, como antes. O desenho pedia só o `seq_cst` em `M`: no C++ o `M` sem fence depois dele não ordena a leitura do snapshot (só fences e operações `seq_cst` entram em 4.4), por isso `Ff`; no x86 o `LOCK OR` já é barreira completa, então `Ff` não aparece em nenhum teste daqui (não é mutante). `ListPages` roda uma vez por página nova de lista.
+- **Desvio: `ListPages` também move a época do memo** (`SessionCleanMemoGpuEpoch`). Sem isso, uma página que vira de lista continuaria no memo até o próximo `Gather` e as escritas nela pulariam a trava (página de lista vai à trava em todo modo, 10.59); o recheck depois da gravação seguiria certo, mas o `OnCPUWrite` (a retirada das palavras) não rodaria.
+- **Lacuna (10.66, registro no acerto):** `NoteCollectedBy` descarta a faixa igual à última que a thread registrou **e ainda não completou**. Não guarda a página entre gravações: toda gravação completa (`CompleteHeldAnswers`) e o recheck depois dela é o que fecha o LW-B1; guardar entre gravações deixaria sem recheck uma página que virou de lista entre duas escritas. Na prática o descarte só age entre aliases de uma mesma escrita; o custo por acerto é um registro de 16 bytes numa thread-local, não um empurrão em vetor.
+- **Lacuna: página limpa em `collect-all` só com `gpu_written_lists` ligado** (`CollectedIsClean`): sem o consumidor nada marca `SessionGpuWrittenPages` e toda página pareceria limpa; aí `collect-all` segue no `Collect` exato.
+- **Lacuna: o memo e o `CollectPage` não rodam com as notícias do `EDEN_LIST_DIAG`** (`ListDiag::NoticesEnabled()` por escrita); o `GatherT<Diag = true>` entrega as páginas limpas igual, se houver.
+- **Lacuna: identificar a página inteira na aplicação.** `OnCachedWritesCollected` reconhece a página do `CollectPage` por `IsWholeCleanPage` (4 KiB alinhados; as transformações têm no máximo 2 KiB) e, se ela estiver GPU-modificada ao aplicar, conta `clean pages GPU-modified when applied` (todo nível) e avisa `[HeldWriteAnswer] a clean page held whole ...` (16 vezes). A página inteira sobe da memória do convidado por cima de bytes da GPU que a CPU não escreveu: **risco declarado, esperado 0.**
+- **Lacuna: o memo guarda o `HeldWriteMirror*` por núcleo** (`HeldWriteMirror::PendingMirror()` depois da pergunta que respondeu `CoveredClean`); o espelho vive com o buffer cache da sessão, mais que as escritas dos núcleos; `Memory::SetGPUDirtyManagers` esvazia os memos.
+- **Os bits `in_flight` do `MemoEpoch`** não mudam o resultado: a soma depois da troca muda sempre o valor, e o memo compara por igualdade. Ficaram como o desenho pede; os mutantes deles morrem pelos casos diretos do `CleanPageMemo`, não pela corrida.
+- **Largura (dito no desenho, conferir na imagem):** com `collect-*` a página limpa é aplicada inteira: `texture_cache.WriteMemory`, `pipeline_cache.InvalidateRegion` e o `WriteMemory` do buffer veem 4 KiB em vez dos bytes; uma textura ou programa na mesma página é invalidado a mais. No D1, `ForEachHeld` vê a página inteira (o pouso pula mais, a entrada adiantada cai mais).
+- **Reaproveitado:** `PendingHeldAnswers`/`CompleteHeldAnswers`, `HeldWriteCollects`, `OnCachedWritesCollected`, a linha `Held write collect` e o caso `policy-lines`, os `Gates`/`TestHooks` do list-diag (um ponto novo `g.clean_decided` no `GatherT`), `tools/common/header_mutants.py` e os executores de mutantes dos harnesses.
+- **Não rodou:** build integrado e jogo (a nuvem não roda); mutante do fence da frente (`ListPages`), igual no x86; os mutantes inteiros dos scripts (só os da área, AGENTS.md 6); os mutantes do list-diag são manuais (o harness não tem script), com o executor no scratchpad.
+
+### 10.71 Leitura do delta do EXP35 (`10.70`) (planejador, 2026-11-28; sobre `4b44ef9`)
+
+- **Aprovado na pré-revisão.** O argumento de equivalência da peça 2 confere; o fence a mais em `ListPages` é necessário
+  (sem ele o `fetch_or` sozinho não ordena a leitura do snapshot) e o litmus de duas threads derruba o mutante sem fence
+  em toda execução. Conferido no `dev`: `stats_sites`, docs e índice limpos.
+- **Risco declarado aceito para o experimento:** a página limpa aplicada inteira sobe a memória do convidado por cima de
+  bytes que a GPU tenha escrito na página depois da coleta (`clean pages GPU-modified when applied`, aviso
+  `[HeldWriteAnswer] a clean page held whole`). Só com `collect-*`; promover exige esse contador em 0 no A/B.
+- **As peças 1 e 2 mudam o caminho padrão** (exatas, sempre ligadas, em `memory.cpp` e no recheck do LW-B1): vão ao
+  revisor agora, sem esperar o A/B do `collect-*`.
+
+### 10.72 Relato: `occl_lean`, `flush_clean_on_e` e o delta do `EXP35` numa build (testador, 2026-11-28; build `4c64b88d`)
+
+```text
+Item: rodada do handoff do testador (10.63, 10.68, 10.70): `occl_lean`, `flush_clean_on_e` e o delta do EXP35; build `4c64b88d` (dev), `Release`, `medio`, mesma sessão (07:15–08:04). Ocarina embaixo da sacada, FE na praça; 26 partidas. Ordem por jogo: `occl_lean=verify`, depois base, occl, flush, cc, ca | ca, cc, flush, occl, base (alternadas), depois `flush_clean_on_e=on` e base, os dois com `native_read_back=trap-early-check`. O braço base (`medio`, os três no padrão: `occl_lean=off`, `flush_clean_on_e=off`, `held_write_answer=mirror`) é comum aos três A/B. Janela: `quit` − 36 a − 6, `perf_report --from/--to`; médias das linhas de relatório na mesma janela.
+Logs: zip `2b7a5be` no branch `logs`.
+Parei por: fim da rodada.
+```
+
+| Jogo, braço | Quadro médio (ms), partida 1 / 2 | `1% low` (FPS) | `>40 ms` (/min) | `back` / `render` (`Threads:`, %) | Imagem |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina base | 34,4 / 34,5 | 17,0 / 22,7 | 114 / 120 | 76 / 37 | certa |
+| Ocarina `occl_lean=on` | 34,3 / 35,0 | 23,0 / 21,4 | 98 / 212 | 76 / 36 | certa |
+| Ocarina `flush_clean_on_e=on` | 34,2 / 34,9 | 22,9 / 22,2 | 118 / 168 | 77 / 35 | certa |
+| Ocarina `collect-clean` | 33,4 / 33,8 | 23,3 / 23,4 | 62 / 52 | 76 / 37 | certa |
+| Ocarina `collect-all` | 34,0 / 33,5 | 22,4 / 22,0 | 88 / 88 | 75 / 36 | certa |
+| Ocarina base + `trap-early-check` | 53,5 | 10,6 | 1125 | 55 / 25 | certa |
+| Ocarina `flush_clean_on_e=on` + `trap-early-check` | 53,1 | 16,7 | 1134 | 55 / 23 | certa |
+| FE base | 39,8 / 39,6 | 17,9 / 18,1 | 656 / 642 | 70 / 28 | certa |
+| FE `occl_lean=on` | 39,1 / 39,1 | 18,2 / 18,2 | 566 / 578 | 71 / 28 | certa |
+| FE `flush_clean_on_e=on` | 39,9 / 39,8 | 17,0 / 17,7 | 678 / 680 | 69 / 29 | certa |
+| FE `collect-clean` | 39,9 / 40,2 | 21,0 / 20,8 | 633 / 712 | 66 / 28 | certa |
+| FE `collect-all` | 39,9 / 39,9 | 21,0 / 21,6 | 600 / 618 | 66 / 29 | certa |
+| FE base + `trap-early-check` | 39,5 | 17,8 | 594 | 69 / 28 | certa |
+| FE `flush_clean_on_e=on` + `trap-early-check` | 39,4 | 17,9 | 556 | 69 / 29 | certa |
+
+- **Ruído:** entre as duas partidas do mesmo braço, até 0,7 ms no Ocarina (`occl` e `flush`) e até 0,3 ms no FE. O patamar do FE base (39,7 ms) não se compara com o `mirror` de 10.61 (37,9 ms): outro dia, outra build (o `mirror` daqui já tem as peças 1 e 2 de 10.70).
+- **`occl_lean=verify`** (uma partida por jogo): `differ 0` e `failed 0` em todas as janelas; `vertex side compared 0`; nenhuma linha `[OcclLean] the pixel-less pipeline ...`. Imagem certa.
+- **`occl_lean=on`:** Ocarina 34,65 ms contra 34,45 (base), sem diferença fora do ruído; FE 39,1 contra 39,7 (−0,6 ms nas duas partidas). Linha `Occlusion lean`: Ocarina ~28,5 mil draws `lean`/s de ~79 mil, FE ~38 mil de ~96 mil; `drawn lean` igual ao `lean`, `not ready` ~0, `failed 0`. As médias do estágio 4 por draw `lean` dão **0,00** em `pixel UBOs`, `textures`, `storage` e `index programs` nos dois jogos, e `siblings made 0, found 0`. `GPUBack`/`GPURender` não existem no log desta build: a tabela traz `back`/`render` de `Threads:`.
+- **`flush_clean_on_e=on`:** quadro igual ao base nos dois jogos. `memory flush` em `E waited for R`, na janela: Ocarina 5,3 / 6,2 ms/s contra 6,0 / 5,4 no base (não os 28,2 ms/s de 10.63: na janela da cena, o log inteiro dá ~20); FE 0,0 nos dois. Linha `Flush clean on E`, Ocarina: testados ~3440/s, pulados ~1960/s; presos por buffer ~1190/s, query ~1/s, **textura com R atrasado ~290/s**, textura com página de imagem 0/s; fora de E ~1160/s. FE: testados ~930/s, todos pulados, nenhum preso; fora de E 300 a 675/s. Com `trap-early-check`: `differing 0 reads, 0 bytes` nos 4 logs; `raced after check` 4 no Ocarina com `flush` (0 sem); o Ocarina com `trap` roda a ~53 ms nos dois braços (fora do teto de 50 ms do `wait_stable`; a partida com `flush` foi fechada à mão pelo roteiro do `LEIA-ME`, a de base usou uma cópia da rota com teto de 70 ms).
+- **Delta do EXP35:** Ocarina `collect-clean` 33,6 ms e `collect-all` 33,75 contra 34,45 (−0,7 a −0,85 ms, `>40 ms/min` de ~117 para 57 e 88); FE 40,05 e 39,9 contra 39,7 (sem ganho de quadro; `1% low` de ~18 para ~21 FPS nos quatro). Já não há a perda de ~6 ms de 10.61. `OnCPUWrite` (espera): Ocarina 116 → 18 (`clean`) e 6 ms/s (`all`); FE 845 → 5 e 0 ms/s. **`slow writes/s`** continuam altas: Ocarina 0,8 M → 1,8 M; FE 1,1 M → 11,6 M. Linha `Held write collect`, por segundo: Ocarina coletadas ~6 mil (`clean`) e ~17 mil (`all`), `clean page memo hits` ~1,05 M, `misses` ~0,79 M, páginas limpas ~5,9 mil; FE coletadas ~29 mil e ~39 mil, `hits` ~10,7 M, `misses` ~1,14 M, páginas limpas ~29 mil; `semaphore acquires` 0.
+- **`clean pages GPU-modified when applied` não deu 0:** em todas as janelas dos braços `collect-*` dos dois jogos, ~380 por janela no Ocarina e ~3 280 no FE, nos dois modos. Cada log `collect-*` tem 25 a 29 linhas `[HeldWriteAnswer] a clean page held whole at 0x... is GPU-modified when its write is applied; the whole page is uploaded from guest memory` (o resto parece não ir ao log; os endereços se repetem, por exemplo `0x14f24f000` a `0x14f26d000` no Ocarina). A imagem saiu certa nesses braços, a olho, no print da rota.
+- **Conferências:** `[OcclLean] occl_lean=...`, `[FlushCleanOnE] flush_clean_on_e=on` e `[HeldWriteAnswer] held_write_answer=collect-*` uma vez em cada log do braço; `[SessionLifecycle]` `violations=0` nos 26 logs; nenhuma queda nem travamento; camada de validação não ligada.
+- **Não rodou:** Bananza e Pokopia; perfil de CPU e ETL (com o usuário); uma só partida de cada braço com `trap-early-check`.
+
+### 10.73 Leitura de `10.72` e próximo passo: limpeza e porte em lote das pontas novas (planejador, 2026-11-28; sobre `b259fab`)
+
+Régua (usuário, 2026-11-28, `AGENTS.md` 4.1): fica o que ganhar ≥ 1 ms acima do ruído, com imagem certa e sem custo lateral.
+
+- **`occl_lean`: sai.** Ocarina sem diferença (ruído 0,7 ms); FE −0,6 ms (ruído 0,3). As médias do estágio 4 por draw
+  `lean` dão 0,00 nos dois jogos: o pixel desses draws não liga recurso, e não há trabalho de CPU a cortar. O
+  `verify` deu `differ 0`, `failed 0`. Ressalva: `siblings made 0, found 0` com `drawn lean` igual a `lean` não fecha
+  (contador ou caminho); não se investiga, porque o item sai.
+- **`flush_clean_on_e`: sai.** Quadro igual nos dois jogos; na janela da cena o `memory flush` é ~6 ms/s, não os 28,2 de
+  `10.52` (o log inteiro dá ~20); 290/s presos por textura com R atrasado; `raced after check` 4 no Ocarina com ele.
+- **Delta do EXP35 (`collect-*`): sai** (corte de `10.62`). Ocarina −0,7 a −0,85 ms (dentro do ruído de 0,7), FE sem
+  ganho; `clean pages GPU-modified when applied` ~380 (Ocarina) e ~3.280 (FE) por janela, o risco declarado em `10.71`
+  acontecendo. Ficam as peças 1 e 2 (exatas, caminho padrão), com o revisor.
+- **Limpeza (mecânica, um commit por item):** reverter o código, testes, mutantes e as linhas de `env-switches.md`,
+  `code-index.md` e `stats_sites` de `occl_lean` (`db48233`, `456affc`, `317819d`, `d5adbed`), `flush_clean_on_e`
+  (`6d366fa`, `945ec82`, `5aa07d8`) e `collect-*` (`e227981`, `11d2ae8`, `dadb498`, `45eabf9`, `3c6e1fb`, `d6c084f`,
+  `b682bdc`, `aa8e632`), mantendo `3db0dde` e `6d26a58` (peças 1 e 2) funcionando; os relatos ficam.
+- **Próximo:** porte em lote das mudanças pequenas já provadas nas pontas novas (`xLichx` `nx2` `d17f0eee`, `xFritchx`
+  `main` `15345d1` / v6.5), sem `if` por jogo, como experimento barato (`AGENTS.md` 4.1): um build, o lote medido junto,
+  separado só se houver regressão ou erro de imagem. O levantamento começa pelo `xLichx`. O PGO fica fora da régua.
+
+### 10.74 Relato: limpeza de `occl_lean`, `flush_clean_on_e` e `collect-*` (codador, 2026-11-28; `259e178..0d96d98`)
+
+```text
+Item: limpeza de 10.73. Commits: `259e178..0d96d98` (3 commits). Relato: `critical-path-study.md` 10.74.
+Harnesses: policy-harness 123 casos / 1876 asserções (6 execuções, -O2 e ASan+UBSan, declarada e sementes 11 e 12) mais 11 processos isolados; back-stats-harness 48 casos / 1278 asserções, 6 execuções; list-diag-harness 137 casos nos 3 builds e 2 grãos (3 `[!shouldfail]` esperados); gpu-written-lists-harness 98 casos puros e 23 de ganchos, 6 execuções cada; stats_sites 122 sites / 0 problemas.
+Mutações: policy `held-answer-default-lock`, `-projection-inverted`, `-mirror-note-missing` 3 de 3; hooks `held-answer-not-kept`, `held-recheck-never-bumps`, `-always-bumps`, `-reads-held-bits`, `-no-fence`, `any-acquire-inverted` 6 de 6; pages `any-acquire-skips-last-page`, `-ignores-mask`, `-wrap-false`, `-past-space-false`, `any-synchronized-not-any-acquire`, `mark-ordered-sets-no-bit` 6 de 6 e `bits-not-marked` 1 de 1; back-stats `answers-total-is-window`, `locks-line-basic` 2 de 2; controles 0.
+msvc-check: 0 findings (25 arquivos, 0 não verificados).
+Não compilou na nuvem: `memory.cpp`, `vk_rasterizer.cpp`, `vk_graphics_pipeline.*`, `vk_pipeline_cache.*`, `query_cache*.h` (só o `msvc-check`).
+Só o Windows confirma: que o build do `dev` compila e que Ocarina e FE seguem iguais ao braço padrão (as peças 1 e 2 seguem no caminho padrão).
+Custo esperado: nenhum caminho novo; saem testes de política por draw (`TryPostDraw`), `FlushRegion` e a pergunta de página limpa de `HandleRasterizerWrite`.
+Lacunas locais decididas: o litmus de LW-B1 de `cache_hooks.cpp` usa `AnswerHeld` em vez de `NoteCollected`; os mutantes `any-acquire-*` de `gpu-written-lists-harness/mutants.py` foram mantidos.
+Parei por: fim da entrega.
+```
+
+- Peças 1 e 2 intactas (verificado): `memory.cpp` `HandleRasterizerWrite(..., host_ptr)`, `held_write_mirror.h` `CompleteHeldAnswers`/`ListPages`, `gpu_written_pages.h` `AnyAcquire`/`AnySynchronized`. O revert de `aa8e632` tinha levado de volta os mutantes `any-synchronized-*` antigos; refeitos.
+- `NoteOcclLeanCandidate` e o contador `occl_lean_candidates` ficam como antes de `db48233` (0 referências aos demais símbolos de `occl_lean`, `flush_clean_on_e`, `CollectMode`, `CleanPageMemo`, `CollectPage`, `MemoEpoch`, `SessionCleanMemoGpuEpoch`, `Held write collect`).
+- A linha final de `validation-log.md` em `origin/dev` termina em `>>>>>>> origin/dev` solta, fora desta entrega.
+
+### 10.75 O piscar do Ocarina é o `macro_query_reads=stale`; pedido de desenho ao Neon (planejador, 2026-11-28; sobre `c619779c`)
+
+- **Bissecção do usuário (medido, a olho, no Ocarina girando a câmera):** pisca de `6a2fd10` a `d9e30446`; não pisca em
+  `2f58f26` nem com `render_thread=on` ali; `render_thread=off` resolve hoje. Entrou com `233d9af0` (as onze políticas da
+  base nova). Na build `d9e30446`, só `macro_query_reads=exact` corrige a imagem, com ~5 FPS a menos (27 contra ~32,
+  overlay, uma partida).
+- **Mecanismo (verificado no código; a ligação com a cena é hipótese forte):** `stale` deixa a leitura de memória da macro
+  num report de contador seguir sem alcançar R (`render_view.h`, `DecideMacroQueryRead`; "reports R has not played yet
+  may lag"). No Ocarina, a macro `0xe2c` faz renderização condicional lendo por DMA dois resultados de query de 64 bits
+  (+0 e +16), compara e escreve `render_enable.mode` (`xFritchx` `src/video_core/macro_hle_oot.h:314`, `E2C`): com o
+  report ainda não tocado, a condição vira de quadro a quadro. `exact` alcança R e espera a GPU a cada leitura: o custo.
+- **O que a referência faz:** `EDEN_NX2_OCCLUSION_HLE` troca a leitura dos contadores pelos registradores de renderização
+  condicional (`0x554`/`0x555` = endereço do report, `0x556` = `IfEqual`/`IfNotEqual`), decididos pelo caminho de queries
+  e pela renderização condicional da GPU; sem espera e sem valor velho. Lá a HLE é da macro do título (`macro_hle_oot.h`).
+- **Pedido ao Neon (contrato; imagem errada passa à frente, `AGENTS.md` 1):** desenho curto que mantenha o desempenho do
+  `stale` e a imagem do `exact`, sem `if` por jogo: reconhecer pelo efeito (leitura DMA de macro de um par de reports de
+  contador cujo resultado só decide `render_enable`) e entregar a decisão ao nosso caminho de renderização condicional
+  (`AccelerateConditionalRendering`, `render_view.h` `ClassifyAcrKind`), ou outra forma que o Neon ache melhor. Enquanto
+  isso, o padrão segue `stale` (o `exact` custa 5 FPS) e o defeito fica aberto no plano; quem quiser a imagem certa já
+  usa `EDEN_POLICY=macro_query_reads=exact`.
+
+### 10.76 Desenho fechado do piscar: a comparação da macro postada na Render (usuário e planejador, 2026-11-28; sobre `aa983da3`)
+
+Desenho do usuário; o planejador conferiu as armadilhas no código. Experimento barato (`AGENTS.md` 4.1), atrás de
+`EDEN_MACRO_COND_POST=1`, desligado por padrão; com ganho e imagem certa, promoção (política, testes, revisão, A/B).
+
+- **Reforço do diagnóstico:** `0xe2c` (entrada `0x142`) foi a única macro com DMA numa partida antiga, e as divergências
+  vieram das leituras com escrita de report ainda na fila (`history/performance-roadmap-record.md:104–113`).
+- **Ideia:** enfileirar a comparação na Render, na posição da macro, e deixar a GPU decidir se desenha; some a leitura de
+  volta para a CPU que custa os ~5 FPS do `exact`.
+- **Armadilhas (verificadas):** (1) o caminho lento de `AccelerateConditionalRendering` chama `CatchUpRender(Query)` para
+  `IfEqual`/`IfNotEqual` (`vk_rasterizer.cpp:4724`); (2) com `gpu_accuracy` abaixo de High, o comparador Vulkan encerra a
+  renderização condicional e devolve `true` sem predicado (`vk_query_cache.cpp:1664–1667`): o draw passa sempre. (3) Na
+  referência, o ramo `E2C` existe na v6.5 mas `OcclusionHle()` volta `false` nos contextos de produção: mostra a
+  equivalência da comparação, não valida o desempenho.
+- **Passos:** (1) reconhecer o efeito no bytecode, com `MacroEffects` como filtro: provar que o DMA só alimenta a
+  comparação de 64 bits em `+0` e `+16` cujo único efeito é decidir `render_enable`; guardar o resultado por entrada e
+  geração do código; se o modo puder ser lido pela CPU ou por outra macro, materializar o `True`/`False` original a partir
+  do resultado congelado naquele ponto. (2) Postar um pacote de comparação, reaproveitando de `TryPostWaitForIdle` a
+  reserva de queries e a preparação dos buffers (`vk_rasterizer.cpp:4423–4498`): a Render toca antes os reports
+  anteriores, resolve o predicado com `ConditionalRenderingResolvePass` (`resolve_conditional_render.comp:23–28`) e o
+  aplica aos draws seguintes; o pacote só é aceito quando o backend consegue instalar o predicado, senão essa chamada usa
+  a leitura exata. (3) Medir as quebras de render pass (o passe roda fora dele, `vk_compute_pass.cpp:431–475`); se pesar,
+  reusar o predicado enquanto as versões dos dois reports e o modo forem os mesmos; se ainda pesar, fundir a comparação
+  com a redução de queries quando os dois valores já estiverem nela.
+- **Medida:** Ocarina embaixo da sacada e no ponto do piscar, `medio`: padrão (`stale`, pisca), `macro_query_reads=exact`
+  e `stale` + `EDEN_MACRO_COND_POST=1`. Passa se a imagem não piscar e o quadro ficar a ≤ 1 ms do `stale`. Contadores na
+  linha `Render thread`: comparações postadas, recusadas por predicado não instalável (caíram no exato), quebras de render
+  pass. A `gpu_accuracy` da partida vai ao relato.
+
+### 10.77 Relato: 10.76 passos 1 e 2 atrás de `EDEN_MACRO_COND_POST=1` (codador, 2026-11-28; `6ae1088b..a83dc341`)
+
+```text
+Item: 10.76 passos 1 e 2 (experimento, AGENTS.md 4.1). Commits: `6ae1088b..a83dc341` (2 commits). Relato: `critical-path-study.md` 10.77.
+Harnesses: back-stats-harness: 48 casos / 1278 asserções, 6 execuções; stats-sites: 122 sítios, 0 problemas.
+Mutações: nenhuma (experimento, sem teste novo).
+msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `maxwell_3d.cpp`, `vk_rasterizer.cpp`, `vk_query_cache.cpp`, `back_thread_stats.cpp` (só a sintaxe do msvc-check).
+Só o Windows confirma: o reconhecimento da `0x142` no log, a imagem sem piscar e o quadro contra `stale` (`windows-pending.md`).
+Custo esperado: com a chave, um WFI postado e um dispatch por chamada reconhecida e 3 execuções do interpretador na frente; sem ela, um teste de flag por macro da frente e por escrita IfEqual/IfNotEqual.
+Lacunas locais decididas: fila frente→trás casada por endereço e modo; leitores de 0x556 recusam; predicado por entrada própria; ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Desvio (onde roda):** no padrão a macro não roda em E: roda na frente do split ou vai inteira à trás (`maxwell_3d.cpp`
+  `FrontRunMacro`, `FrontRunOnBack`, `macro_on_back` On). O reconhecimento entra na frente, antes do `FrontRunOnBack`; a frente
+  manda `render_enable` = endereço lido, `IfEqual`/`IfNotEqual`, e devolve o endereço anterior; a trás casa a escrita com a
+  fila (`macro_cond_post.h` `PostQueue`) em `AccelerateConditionalRendering` e posta. Com `EDEN_GPU_SPLIT` ≠ 2 não age.
+- **Predicado (lacuna decidida):** não passa por `HostConditionalRenderingCompareValues` (o atalho abaixo de High); entrada
+  própria `HostConditionalRenderingCompareResolved` instala em qualquer `gpu_accuracy`. Recusa (cai no exato: R alcançado,
+  sem predicado, leitura do `ProcessQueryCondition`): driver Qualcomm/ARM/Turnip, sem a extensão, 24 bytes não contíguos,
+  ou recusa do WFI postado (contexto, fence `Accurate`, amostras só na CPU, TFB, outro streamer, páginas incertas, orçamento).
+- **Leitura do modo (lacuna decidida):** recusa em vez de materializar: se alguma macro da tabela de posições pode ler
+  `0x556` (ou lê endereço calculado), toda chamada recusa, com log. Resíduo declarado: `Replay` da sombra de `0x556`
+  depois de uma postagem refaz a comparação no endereço corrente; `Replay` na própria chamada recusa.
+- **Grau do reconhecimento:** sondagem, não prova (3 DMAs sintéticos por chamada, 7 na primeira de cada início e geração).
+  Conferido só numa macro equivalente à `E2C` montada à mão (scratch, sem harness): reconhecida com `p0` 0 e 1; a que só
+  compara a palavra baixa é recusada; uma escrita a mais cai no filtro. O bytecode real do Ocarina não está no repositório.
+- **Quebras:** cada postagem é um WFI (barreira fora do render pass) mais o dispatch; o contador conta o pacote que achou
+  render pass aberto. O passo 3 (reuso, fusão) não entrou.
+
+### 10.78 Leitura de `10.77` (`EDEN_MACRO_COND_POST`) (planejador, 2026-11-28; sobre `358ba8a4`)
+
+- **Aprovado para medir.** O desvio fica: no padrão a macro roda na frente do split (e vai inteira à trás por
+  `FrontRunOnBack`), não em E; o reconhecimento entra na frente e a trás casa a escrita de `render_enable` por uma fila.
+  A instalação do predicado não passa pelo atalho de baixa precisão (`HostConditionalRenderingCompareResolved`), então vale
+  em `gpu_accuracy` Normal.
+- **Custos a ler na rodada:** o reconhecimento roda o interpretador três vezes por chamada (sete na primeira de cada
+  geração), na frente; cada comparação postada custa um WFI postado e um dispatch. A rodada lê `front` e `render` em
+  `Threads:` e os contadores `macro_cond_post` (postadas, recusas por predicado e por reconhecimento, quebras de render
+  pass, `target misses` = 0).
+- **Não verificado:** a macro real do Ocarina (o bytecode não está no repositório); se o reconhecimento recusar, o contador
+  diz, e a imagem segue piscando.
+- O planejador pôs a linha do `macro_cond_post.h` no `code-index.md` (o `code_index --check` pede para arquivo novo).
+
+
+### 10.79 Relato: delta de 10.78 em `EDEN_MACRO_COND_POST` (codador, 2026-11-28; `50609f2d..ac5ac1b1`)
+
+```text
+Item: 10.76, delta de 10.78 (experimento). Commits: `50609f2d..ac5ac1b1` (1 commit). Relato: `critical-path-study.md` 10.79.
+Harnesses: back-stats-harness: 48 casos / 1278 asserções, 6 execuções; stats-sites: 122 sítios, 0 problemas.
+Mutações: nenhuma (experimento, sem teste novo).
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `maxwell_3d.cpp` (só a sintaxe do msvc-check).
+Só o Windows confirma: postagens da `0x142` acima de 0, leituras materializadas da `0x32`, imagem e quadro.
+Custo esperado: não candidata, uma busca num mapa; candidata, uma execução isolada do interpretador por chamada no lugar da sua; leitura de registrador da frente, uma comparação de índice a mais.
+Lacunas locais decididas: a leitura materializada guarda o valor até a próxima escrita do registrador; os itens 1 e 2 num commit só (o cabeçalho é comum).
+Parei por: fim da entrega.
+```
+
+- **Leitura do modo:** a frente lê registradores de macro só em `maxwell_3d.cpp` `FrontRunMacro`, no lambda `read` (o JIT
+  recebe o mesmo); macro que lê registrador não vai à trás (`macro_effects.h` `Eligibility::RegisterRead`). O teste do índice
+  `0x556` com a postagem pendente fica nele, para toda macro: uma comparação a mais. Pendente e o registrador ainda com o
+  `IfEqual`/`IfNotEqual` enviado: drena a trás e lê o report fora do `MacroQueryReadScope` (exato), contado e com aviso.
+- **Sondagem:** por chamada roda uma execução isolada com palavras iguais, que dá o endereço e o valor (os dois vêm dos
+  parâmetros, então não dá para guardar por início); ela substitui a execução da própria macro. A prova de sete sondas
+  roda uma vez por início, geração e valor (`IfEqual` ou `IfNotEqual`); falha guardada também.
+- **O que eram as ~520 mil recusas/s (hipótese):** contavam também as chamadas de macros fora do filtro (métodos não
+  conhecidos ou DMA com mais efeitos), a cada chamada; agora só candidatas recusadas contam. Quantas macros a frente chama por
+  segundo sai na linha das escritas de macro da frente (`DrawPathStats::FormatMacroWrites`, invocações), só no nível `full`.
+
+### 10.80 Relato: o piscar do Ocarina com `EDEN_MACRO_COND_POST` (testador, 2026-11-28; build `2e02a628`)
+
+```text
+Item: handoff do testador (10.75 a 10.79), três braços `medio` no Ocarina; build `2e02a628` (título da janela conferido), uma instância só. Rodou `medio` e `medio; EDEN_MACRO_COND_POST=1`; parei aí (queda e piscar com `posted` > 0). `macro_query_reads=exact` não rodou.
+Rota: `tools/debug-server/routes/oot-flicker-sweep.json` (carga, 40 s parado embaixo da sacada, depois 7 passos de 20 quadros de `right_stick` à direita, print a cada passo). `oot-sign.json`: a mesma carga e 32 quadros à direita, termina no ângulo que estoura (usuário: ~90 a 129 graus).
+Logs: zip `5759472` no branch `logs` (os 54 logs do dia; os desta rodada são `20261128-175828` e `20261128-180216`).
+Parei por: condição de parada do handoff.
+```
+
+| Braço | Quadro parado embaixo da sacada (janela de 30 s) | `1% low` | `>40 ms/min` | `Threads:` front / back / render (%) | Pisca |
+| --- | --- | --- | --- | --- | --- |
+| `medio` | 33,5 ms (mediana 32,7), log 59–89 s | 23,0 | 48 | 45 / 78 / 35 | sim: estoura no passo 2 (40 quadros à direita); brilho parcial no passo 7; os outros passos normais |
+| `medio; EDEN_MACRO_COND_POST=1` | 60,8 ms (mediana 60,5), log 80–110 s | 14,1 | 987 | 28 / 45 / 35 | sim, já no ângulo da carga, sem girar: a tela toda estoura |
+
+- **`gpu_accuracy`:** a do perfil `medio`, sem mudança.
+- **Com a chave:** a cena ficou em ~61 ms, fora do teto de 50 ms do `wait_stable`; a rota parou ali e o quadro foi medido numa janela de 30 s depois da carga, sem girar a câmera. Trecho `macro_cond_post` da linha `Render thread`: `posted` ~11 100/s, `refused (no predicate, exact read)` ~6 600/s, `refused (recognition)` ~245/s, `render pass breaks` ~10 400/s, `mode reads materialized` 0/s, `target misses` 0. Linhas `[MacroCondPost]` do começo: a macro `0x142` (geração 3828) `candidate` e `IfNotEqual: recognized`; `0x21`, `0x187`, `0x8`, `0x308` e `0x311` recusadas (`reads memory: not a candidate, methods not known`).
+- **Hipótese (não medida):** a queda acompanha as ~10 mil quebras de render pass por segundo; o estouro com `posted` > 0 aponta para a comparação na GPU (10.79).
+- **Não rodou:** `macro_query_reads=exact`; o `Avg` do overlay (o print do servidor não pega o overlay); a varredura da câmera no braço com a chave.
+
+### 10.81 Leitura de `10.80` e o próximo experimento: a macro reconhecida desenha quando o report não pousou (planejador, 2026-11-28; sobre `27cc5189`)
+
+- **`EDEN_MACRO_COND_POST=1` (comparação postada, a GPU decide): sai.** Medido pelo testador, uma partida por braço:
+  `medio` 33,5 ms e pisca no passo 2; com a chave 60,8 ms e a tela toda estoura já no ângulo da carga. O
+  reconhecimento funciona (`0x142` `IfNotEqual: recognized`; `posted` ~11 100/s; `mode reads materialized` 0), mas cada
+  comparação quebra o render pass (~10 400/s) e leva um WFI, e o predicado resolvido decide "não desenha" errado: a mesma
+  assinatura do Accurate sem vegetação (o usuário). Por quê a comparação na GPU erra (report lido antes de pousar ou
+  condição invertida) fica hipótese; o caminho não volta sem essa causa achada.
+- **Próximo experimento (barato, `AGENTS.md` 4.1), `EDEN_MACRO_COND_POST=2`:** reaproveita o reconhecimento da `0x142`
+  (e a guarda em tempo de execução de quem lê o modo) sem pacote na Render: quando a leitura seria `stale` (o report
+  ainda numa página que R não tocou, o mesmo teste de `DecideMacroQueryRead`), a chamada escreve `render_enable` como
+  **sempre desenhar**; quando o report já pousou, segue o caminho de hoje (a macro lê o valor real). Num teste de
+  oclusão, desenhar o que estaria oculto não muda a imagem (o teste de profundidade cobre): troca o piscar por algum
+  trabalho a mais na GPU, sem espera, sem WFI e sem quebra de render pass. Hipótese a medir: imagem certa e quadro a
+  ≤ 1 ms do `medio`. O braço `exact` entra na mesma rodada (custo limpo dele ainda não medido: os 27 FPS de antes
+  tinham outra instância aberta).
+
+### 10.82 Relato: `EDEN_MACRO_COND_POST=2`, a macro reconhecida desenha quando o report não pousou (codador, 2026-11-29; `95a27c73..25f6712a`)
+
+```text
+Item: 10.81. Commits: `95a27c73..25f6712a` (1 commit de código). Relato: `critical-path-study.md` 10.82.
+Harnesses: back-stats-harness: 48 casos / 1278 asserções; stats-sites: 122 sítios, 0 problemas.
+Mutações: nenhuma (experimento, AGENTS.md 4.1; sem teste novo).
+msvc-check: 4 arquivos: 4 checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `maxwell_3d.cpp`, `vk_rasterizer.cpp/.h`.
+Só o Windows confirma: o build, o piscar, o quadro, os contadores.
+Custo esperado: só com a chave, uma vez por chamada reconhecida da `0x142` (teste de marcas, sem espera); Ocarina.
+Lacunas locais decididas: o teste de "não pousou" só roda com `macro_query_reads=stale` (a política que alimenta as marcas); com `exact` toda chamada conta `ran`.
+Parei por: fim da entrega.
+```
+
+- Teste de "não pousou": `RasterizerVulkan::MacroQueryReadIsStale` (o `DecideMacroQueryRead` do `FlushRegion`) sobre os 24
+  bytes, dentro de `MacroQueryReadScope`, em E (a thread que roda os métodos do back), em `AccelerateMacroCondStale`.
+- "Sempre desenhar" = `render_enable.mode` `True` (1; `AcrModeTrue`, `MacroCondPost::ModeTrue`), escrito no registro do
+  back; o front segue com o modo da comparação e uma leitura de `0x556` por macro é exata (`FrontCondPostModeRead`, conta
+  `mode reads materialized`). Pousou: R alcançado e `ProcessQueryCondition` lê as palavras exatas, como hoje.
+- O `=1` não muda; com `=2` não há pacote nem WFI. Trecho da linha `Render thread`: `recognized`, `refused
+  (recognition)`, `drawn (report not landed)`, `ran (report landed)`, `mode reads materialized`.
+
+### 10.83 Relato do testador: o piscar do Ocarina com EDEN_MACRO_COND_POST=2 (build `34ac62f3`, 2026-11-28)
+- **Estado:** medido; **parou** pela condição do handoff (queda no braço `=2`). Logs `cd434fc`.
+- **Roteiro:** `oot-flicker-sweep.json`, perfil `medio`, uma instância, `Threads: 16`; janela de 30 s do marcador `status` +5 s (perf_report `--from/--to`), parado embaixo da sacada.
+- **Ressalva:** a primeira rodada passou as chaves como variáveis de ambiente, que o `arm.py` não repassa; os três braços dela rodaram como `medio` puro (logs `212400`, `212550`, `212740`) e ficaram como medida de ruído. Os braços com chave rodaram de novo com a chave no perfil (logs `custom` `213007`, `213159`), e o log mostra a chave.
+
+| Braço | Quadro médio | `1% low` | `>40 ms/min` | Pisca |
+| --- | --- | --- | --- | --- |
+| `medio` (3 partidas) | 33,6 / 33,2 / 32,7 ms | 22,3 / 23,0 / 24,1 | 70 / 68 / 32 | sim: passos 13 (1º giro) e 25 (último), chão branco |
+| `medio EDEN_MACRO_COND_POST=2` | 45,6 ms | 18,7 | 1301 | não, nos 8 prints |
+| `medio EDEN_POLICY=macro_query_reads=exact` | 38,1 ms | 22,1 | 276 | não, nos 8 prints |
+
+- **`=2`:** `[MacroCondPost] on, mode 2` no log; macro `0x142` candidata e `IfNotEqual: recognized`; `0x21`, `0x187`, `0x8`, `0x308` e `0x311` recusadas (`methods not known`). Linha `Render thread` na janela: `recognized` ~25.000/s, `refused (recognition)` ~190/s, `drawn (report not landed)` ~24.400/s, `ran (report landed)` ~700/s, `mode reads materialized` 0/s.
+- **Ruído entre as partidas `medio`:** 0,9 ms no quadro médio, 1,8 no `1% low`. Os dois braços com chave rodaram uma vez cada; as janelas têm menos de 1000 quadros (o `1% low` repousa em 7 a 10 quadros) e o perf_report avisa que o tempo por draw ainda assentava (−6 a −16%).
+- **Não medido:** o `Avg` do overlay, porque o print do servidor não pega o overlay; o `Avg` acima é do CSV.
+- **Refeito alinhado com a placa** (pedido do usuário: o brilho só ativa nesse ângulo): rota `oot-sign.json`, print no passo 14 e 40 s parado ali, janela `quit` −36 a −6 s, uma partida por braço (logs `7a455d9`).
+
+| Braço (na placa) | Quadro médio | `1% low` | `>40 ms/min` | Pisca |
+| --- | --- | --- | --- | --- |
+| `medio` | 19,7 ms | 37,2 | 0 | sim: as plantas em volta do Link estouram de branco |
+| `medio EDEN_MACRO_COND_POST=2` | 19,4 ms | 37,8 | 0 | não |
+| `medio EDEN_POLICY=macro_query_reads=exact` | 20,2 ms | 39,2 | 0 | não |
+
+- No `=2` na placa: `recognized` 11.441/s, `refused (recognition)` 52/s, `drawn (report not landed)` 9.824/s, `ran (report landed)` 1.621/s, `mode reads materialized` 0/s. Pelo critério do handoff, nesse ângulo o `=2` **passa** (não pisca, quadro a até 1 ms do `medio`). A queda a 45,6 ms da tabela de cima, na varredura embaixo da sacada, segue medida; uma partida por braço, ruído não medido nesta cena.
+
+### 10.84 Decisão do usuário: `macro_query_reads=exact` volta a ser o padrão (planejador, 2026-11-29; sobre `bc856fc9`)
+
+- **Decisão (usuário):** "não é uma pescadinha, é uma rave": a imagem certa vence (`AGENTS.md` 1). O padrão volta a
+  `exact`; `stale` fica selecionável. Custo medido (`10.83`, testador, uma partida por braço): +4,9 ms embaixo da sacada
+  (33,2 → 38,1 ms, ruído do `medio` 0,9 ms) e ~+0,5 ms na placa (19,7 → 20,2). O que derrubaria: um caminho que corrija a
+  imagem mais barato que isso.
+- **`EDEN_MACRO_COND_POST` sai inteiro** (`=1`: 61 ms e tela estourada, `10.80`; `=2`: corrige a imagem mas 45,6 ms
+  embaixo da sacada, porque ~98% das chamadas caem em "report não pousou" e a oclusão do jogo fica desligada, `10.83`).
+  Limpeza depois da troca do padrão.
+- **Pedido ao Neon:** recuperar os ~5 ms do `exact` sem piscar. O que já se sabe: a macro `0x142` é a única leitura de
+  report que decide imagem (`10.75`); ~25.000 chamadas/s embaixo da sacada, ~700/s com o report já pousado; "sempre
+  desenhar" custa caro, a espera também. Uma direção: o último resultado já pousado de cada report (por endereço), em vez
+  do valor que estiver na memória ou de esperar; outra: esperar só o pacote que escreve aquele report, não alcançar a
+  Render inteira. O desenho diz o que derruba cada uma.
+
+### 10.85 Parecer do diff do EXP35, peças 1 e 2, sobre `3db0dde` e `6d26a58` (revisor, 2026-11-29)
+
+**Veredito:** peça 1 aprovada. Peça 2 bloqueada. [B] abertos: EXP35-B1.
+
+- **Peça 1.** A escrita comum e as duas escritas exclusivas passam ao aviso o endereço já encontrado para a própria
+  escrita. A ordem aviso, escrita e conclusão foi preservada, inclusive quando a tentativa exclusiva falha. As
+  operações por bloco continuam resolvendo o endereço pelo caminho anterior.
+- **[B] EXP35-B1. A peça 2 perde a sincronização dos bytes da lista no caminho padrão.** Uma escrita pode ser
+  aceita sem trava enquanto a página ainda é tratada como buffer comum. Se essa escrita termina e a frente
+  registra a página como lista logo depois, a verificação da CPU não marca a lista como alterada. Nessa ordem,
+  o registro antigo adquiria a publicação da CPU. Com a troca, ele já não adquire a gravação. A ordenação
+  entre as barreiras explica o teste com dados atômicos, mas falta a relação de sincronização para os bytes
+  comuns que a frente copia ao aplicar a escrita ou preparar a lista. Isso quebra a garantia de LW-B1 no fluxo
+  normal que registra páginas com uma escrita pendente. Uma cópia incorreta pode chegar à lista que o emulador executa.
+  Na sonda com o registro real e bytes comuns, o ThreadSanitizer acusou a corrida só com a peça 2.
+  Fecha quando a publicação e a cópia voltarem a ter uma relação de sincronização comprovada, ou o caminho
+  anterior for restaurado. Para manter a otimização, o teste precisa representar os bytes reais e os dois
+  resultados possíveis do registro, com e sem invalidação da lista.
+- **[D] EXP35-D1. Custo das peças no padrão ainda sem medida isolada.** O A/B de 10.72 já tinha as duas peças no
+  controle. A retirada da segunda busca faz menos trabalho por escrita. Já a barreira da peça 2 roda a cada
+  registro, inclusive para páginas conhecidas, enquanto o custo que ela substitui foi estimado no modo coletor
+  já retirado. Se a troca voltar, compare no modo padrão a cauda do quadro e a espera dos núcleos no FE, com a
+  mesma rota e a mesma configuração. A queda do contador de trava no modo retirado não se traduziu em ganho de
+  quadro, então não há motivo para reabrir aquela frente.
+
+**Rodou:** sonda C++ com duas threads, comparando antes e depois da peça 2 com ThreadSanitizer. Usou o registro
+real e modelou a memória do jogo. O sanitizador do GCC avisa que não instrumenta barreiras atômicas. A conclusão
+sobre a perda da relação de sincronização vem da leitura do contrato e do caminho real, corroborada pela sonda.
+**Não rodou:** Windows, jogo nem nova medição de custo. Harnesses da entrega em 10.70 e 10.74.
+
+### 10.86 Decisão sobre `10.85`: a peça 2 do EXP35 volta ao caminho antigo (planejador, 2026-11-29; sobre `e01d2618`)
+
+- **Peça 1 aprovada** (`3db0dde`): fica.
+- **EXP35-B1 mantido, sem rebaixar** (`roles/planner.md` 4): corrida nos bytes de lista que o emulador executa, no
+  caminho padrão (corrupção possível). **Decisão: restaurar o caminho anterior da peça 2** (`6d26a58`: `ListPages` com
+  `acq_rel` e o recheck com `fetch_or`) em vez de provar a sincronização: a peça foi feita para o ping-pong de cache dos
+  modos `collect-*`, que saíram (`10.73`); no `mirror` o ganho nunca foi medido, e a barreira nova roda em todo registro
+  (`10.85`, EXP35-D1). O teste de duas threads (litmus do LW-B1) fica, com o `fetch_or`.
+- O que derrubaria: uma medida no `mirror` que mostre custo do `fetch_or` acima de 1 ms no FE.
+
+### 10.87 Relato: a peça 2 do EXP35 volta ao caminho antigo (codador, 2026-11-29; `3243d04e`, sobre `6697525a`)
+
+Item: EXP35-B1 (10.85), decisão 10.86. Branch `coder/revert-exp35-piece2`, sem push. Peça 1 (`3db0dde`) intacta.
+
+- **Feito.** Revert de `6d26a58`: `HeldWriteMirror::ListPages` volta a `acq_rel` sem o fence; o recheck
+  (`CompleteHeldAnswers`) volta a `GpuWrittenPages::AnySynchronized` com `fetch_or(0, acq_rel)`; `AnyAcquire` e o fence do
+  recheck apagados (busca em `src/` e `tools/`: 0 ocorrências). Conflito só em `cache_hooks.cpp` (a limpeza de 10.74 tirou o
+  teste `collect-*` que o revert recolocaria: descartado); o litmus de duas threads (`[lw-b1-fence]`) fica contra o `fetch_or`.
+  `mutants.py` volta aos `any-synchronized-*` (5); `hooks_mutants.py`: `held-recheck-reads-held-bits` e
+  `any-synchronized-inverted` no caminho antigo, `held-recheck-no-fence` e `any-acquire-inverted` saem, entra
+  `held-recheck-relaxed-load` (o `fetch_or` trocado por `load` relaxado).
+- **Fora do pedido, no mesmo commit.** O `cache_hooks.cpp` não compilava desde `9126e6a9` (Lote 1: `WriteMemory` e os ganchos
+  chamam `NoteUniformWrite`, que o substituto não tinha); acrescentei um `NoteUniformWrite` vazio ao substituto.
+- **Verificado.** `gpu-written-lists-harness`: puros 98 casos (63 096 960 asserções) x 6 execuções, ganchos 23 casos
+  (583 413) x 6 (`-O2` e ASan+UBSan, declarada e sementes 11 e 12). Mutantes: 5 de `hooks_mutants.py` mortos (o
+  `held-recheck-relaxed-load` morre só no litmus, `cache_hooks.cpp:1193`); 5 `any-synchronized-*` de `mutants.py` mortos,
+  controle 0/12. `list-diag-harness` 3 builds x 2 grãos, 137 casos, os 3 `[!shouldfail]` falham como esperado.
+  `policy-harness` 124 casos (1917), 6 execuções. `msvc-check` 0 achados.
+- **Não rodou:** Windows, jogo, A/B do `mirror` (EXP35-D1 segue aberto: só reabre com medida acima de 1 ms no FE);
+  a bateria inteira de mutantes (só os que cobrem o código tocado); TSan do litmus (a sonda do revisor em 10.85 é dele).
+
+### 10.88 Relato: Lote 2 dos forks, dois experimentos e seis exatos (codador, 2026-11-29; `f58dce86..6b73ef2c`, sobre `2fcb64bb`)
+
+```text
+Item: Lote 2 (perf-ledger.md 6.3). Commits: `2fcb64bb..6b73ef2c` (9 commits). Relato: `critical-path-study.md` 10.88.
+Harnesses: gpu-written-lists-harness (blocos extraídos de texture_cache.h): todas as execuções passaram, ganchos 23 casos / 583 413 x 6; range_map (src/tests/common/range_map.cpp + aleatório contra modelo plano, fora do repo): 2 casos / 10 200 871 asserções.
+Mutações: 1 de 1 derrubada (range_map, primeiro valor lido do nó errado); nenhum teste novo no repositório.
+msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: host_memory.cpp (ramo Windows), vk_rasterizer.cpp, vk_scheduler.h, core/memory.cpp, texture_cache.h/util.cpp no emulador.
+Só o Windows confirma: EDEN_SUBMIT_RP_HALF e EDEN_PROTECT_UNLOCKED (ganho e imagem), restauração das proteções no Unmap parcial.
+Custo esperado: FlushWork (por draw, nos pontos CHECK_MASK, só com a chave) e Protect (só com a chave) em Ocarina e FE; os exatos fora do caminho por draw, salvo InternalMap (menos buscas).
+Lacunas locais decididas: contagem por LogBudget (total na linha) em vez de sinal de [Health], para não mudar o relatório.
+Parei por: fim da entrega.
+```
+
+- `EDEN_SUBMIT_RP_HALF` (`vk_rasterizer.cpp:4998`, `Scheduler::AtRenderPassBoundary`): metade do período nativo (63 de 127),
+  só nos pontos `CHECK_MASK`, só sem pacote da Render pendente, sem render pass aberto e sem clear adiado; não usa o
+  `RenderTargetsDirty` do Lichii (submeteria dentro de render pass aberto).
+- `Protect` (`host_memory.cpp:234`, `:383`, `:411`): (a) exato, sem chave; (b) `EDEN_PROTECT_UNLOCKED=1`, contadores
+  logados quando quedas ao lock mais refeitos chegam a potência de dois.
+- `InternalMap` (`range_map.h:101`): fim em `end()` conferido antes de desreferenciar (o antigo lia `begin()` de mapa vazio).
+- Robustez: `texture_cache_base.h:714`, `texture_cache.h:1914`, `util.cpp:862`, `texture_cache.h:3044`, `memory.cpp:799`/`:828`
+  (orçamento por direção, 64 primeiras e potências de dois). `texture_cache.h` está em LF no `dev` (não CRLF); preservado.
+- Fora: linha em `env-switches.md` das duas chaves (experimento, `AGENTS.md` 4.1); entra na promoção se ganhar ≥ 1 ms.
+
+### 10.89 Relato do testador: Lote 2 dos forks (`EDEN_SUBMIT_RP_HALF=1 EDEN_PROTECT_UNLOCKED=1`) e o piscar na mesma build (`fb6440fb`, 2026-11-29)
+- **Estado:** medido. Logs `099a7e9`. Build `Release` `fb6440fb`, uma instância, perfil `medio`; braço com chave digitado `medio EDEN_SUBMIT_RP_HALF=1 EDEN_PROTECT_UNLOCKED=1`, partidas alternadas; janela `quit` −36 a −6 s (varredura: marcador `status` +5 a +35 s).
+- **Anúncios no braço com chave** (os 5 logs `custom`): `EDEN_SUBMIT_RP_HALF: native submit at render pass boundaries from half the period` e `EDEN_PROTECT_UNLOCKED: Protect inside one view without the placeholder lock`, com a contagem `NoteProtect` (`unlocked` / `fell back to the lock` / `redone after a split unmap`).
+- **Ressalva:** as duas primeiras partidas do FE (`235300` medio, `235423` chave) pararam fora da praça (menu do título e mapa do mundo; 0 draws na janela) e ficam fora; o par foi repetido no fim (`000611`, `000735`).
+
+| Jogo | Braço | Quadro médio (2 partidas) | `1% low` | `>40 ms/min` | draws/quadro |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina (sacada) | `medio` | 40,1 / 37,4 ms | 20,9 / 21,4 | 662 / 216 | 15 / 16 |
+| Ocarina (sacada) | chave | 37,7 / 39,1 ms | 16,4 / 20,4 | 218 / 450 | 16 / 15 |
+| FE (praça) | `medio` | 34,6 / 34,6 ms | 20,1 / 22,7 | 52 / 32 | 14 / 13 |
+| FE (praça) | chave | 34,8 / 34,8 ms | 20,3 / 20,1 | 60 / 72 | 13 / 12 |
+
+- **Médias:** Ocarina 38,8 (`medio`) contra 38,4 ms (chave), com ruído entre partidas do mesmo braço de 2,7 e 1,4 ms; FE 34,6 contra 34,8 ms, ruído 0,0. Nenhuma diferença acima do ruído na janela. A chave teve uma parada acima de 100 ms no Ocarina (`235127`) e as janelas têm menos de 1000 quadros (o `1% low` repousa em 8 a 9 quadros).
+- **Piscar, sem chave** (`macro_query_reads=exact` padrão): `oot-flicker-sweep.json` 38,9 ms (esperado ~38), nenhum dos 8 prints pisca; `oot-sign.json` 21,7 ms (esperado ~20), `1% low` 34,6, print na placa sem estouro.
+- **Imagem a olho:** certa nos prints do Ocarina e do FE em todos os braços válidos.
+
+### 10.90 Leitura de `10.89` (planejador, 2026-11-29; sobre `11e3ca5b`)
+
+- **Piscar: resolvido** com `macro_query_reads=exact` padrão; conferido sem piscar nas duas rotas (38,9 e 21,7 ms).
+- **Lote 2: as duas chaves saem** (`27f0bcbd`, `3cc80f25`): sem diferença acima do ruído (Ocarina 38,8 → 38,4 ms, ruído
+  2,7; FE 34,6 → 34,8, ruído 0,0). O contador `split_unmap_seq`, que só servia ao caminho sem trava, saiu junto. Ficam as
+  partes exatas do lote. `msvc-check` (base `11e3ca5b`): 3 arquivos, 0 achados.
+
+
+### 10.91 Próximos dois cortes na thread de trás (usuário e planejador, 2026-11-29; sobre `aa23195b`)
+
+Desenho do usuário, a partir dos logs embaixo da sacada (`10.83`) e do perfil (`9.5`); experimentos baratos (`AGENTS.md`
+4.1). Régua: imagem igual ao `exact` na varredura e na placa, e ganho repetível ≥ 1 ms acima do ruído embaixo da sacada.
+
+1. **A leitura `exact` sem esperar a Render inteira** (`EDEN_REPORT_VERSION_READ=1`). Com `exact`, os catch-ups em
+   `memory flush` sobem de ~500 para ~19.500/s e a espera ali de ~24 para ~78 ms/s; ~60 mil reports e resets/s passam a
+   rodar na trás (contra ~4,5 mil com `stale`); o `Finish` da trás fica em 0. Experimento: rastrear o report por faixa
+   e versão; a macro lê os dois valores de 64 bits em `+0` e `+16`. Se as versões que ela precisa já foram publicadas e
+   nenhuma escrita posterior tocou os bytes, a leitura segue direto; com produtor pendente, espera só o pacote dele e a
+   publicação do valor; remap, sobreposição ou origem incerta caem no `exact` de hoje. O dado-chave é a taxa de acerto:
+   os ~98% de "report não pousou" do `=2` (`10.83`) vinham de uma marca persistente por página, que fica ligada depois
+   que o report pousa (`RasterizerVulkan::FlushRegion`, `MacroQueryReadIsStale`, as marcas de report da Render).
+2. **O reuso de UBO preservado em dispatch sem escrita** (`EDEN_UBO_KEEP_COMPUTE=1`). A metade de buffers custou
+   204,5 ms/s no Ocarina, 43 ms/s em `BindHostGraphicsUniformBuffer`; o reuso (`uniform_keep_reuse=on`) já está ligado,
+   mas `UpdateComputeBuffers` invalida todos os UBOs retidos em cada chamada. Experimento: manter a invalidação integral
+   em dispatch com escrita ou de efeito incerto e preservar o reuso nos comprovadamente sem escrita; contar as recópias
+   de UBO evitadas.
+3. **Depois:** `CaptureHandles` numa caminhada só (validar o mapeamento, percorrer os segmentos e traduzir uma vez,
+   entregando os intervalos traduzidos à verificação de escrita da GPU). A troca da varredura de constant buffers por
+   máscara fica de fora: o E2-1 levou esse corte ao jogo sem ganho de quadro (`10.39`).
+
+### 10.92 Relato: `EDEN_REPORT_VERSION_READ=1`, a leitura `exact` pela versão do report (codador, 2026-11-29; `f87613ed..a945ef7c`)
+
+- **Estado:** entregue (experimento, `AGENTS.md` 4.1; desligado por padrão). Pedido: 10.91 item 1.
+- **Onde o report é publicado (verificado):** `query_cache.h:257-273` (`FinishCounterReport`, o `write`), na thread de R
+  para o report final na criação (publicação cedo, durante o `PlayCarried`) e na thread das fences para o diferido (sob o
+  `cache_mutex`, 7.5.13); o `Payload` em `query_cache.h:404-414`, em R. A versão sobe ali, depois do `memcpy`, por
+  `fetch-max` com `release` num atômico por faixa de 16 B (`report_versions.h`, `Table::Publish`); sem trava.
+- **Como a frente sabe a versão:** E carimba o report ao aceitá-lo (`TryPostQuery`, `NotePosted`; a versão vai no
+  `CarriedOp`, R a põe no `QueryBase` por `PlayingScope`). Etiqueta, versão postada e pacote ficam só com E; a leitura
+  (`TryReportVersionRead`, chamada em `FlushRegion` dentro do `MacroQueryReadScope`) lê a publicada com `acquire`.
+  Versões globais e crescentes: um pouso atrasado de report velho não faz o novo parecer pousado.
+- **Decisão por leitura:** as condições do `stale` (`DecideMacroQueryRead`, com `any_query` respondido pela versão)
+  ou `exact`; faixa sem etiqueta (report desalinhado, rodado fora de pacote postado, faixa de WFI: `Forget`) ou mais de
+  4 faixas: `exact`; versão pousada: direto; pendente: o pacote dele (sai da lista de carregados agora, ou roda em E com
+  R parado) e confere de novo; não pousou (report diferido esperando a fence): `exact`. As marcas de alvo de render
+  passam a ser alimentadas também com a chave.
+- **Contadores** (linha `Render thread`, com estatísticas): `report_version_read: direct`, `packet-only waits` (com
+  ms/s), `exact (others may write, untracked, not landed after its packet)`.
+- **Hipótese a medir:** se o report da `0x142` for diferido (fence), a maior parte cai em `not landed` e não há ganho.
+- **Interferência e custo desligado:** com a chave desligada, um `bool` por report e por leitura de macro, e 4 B a mais
+  no `QueryBase`; ligada, as marcas de alvo por draw (as do `stale`).
+
+```text
+Item: 10.91 item 1. Commits: `f87613ed..a945ef7c` (1 commit de código). Relato: `critical-path-study.md` 10.92.
+Harnesses: query-publication-harness todas passaram (16 casos/179 asserções x9; 12 casos/848-918 x9); frame-stats-harness 3 builds, 561 casos/6.008.454 asserções; back-stats-harness 48 casos x6; stats_sites 0.
+Mutações: nenhuma (sem teste novo; experimento).
+msvc-check: 7 file(s): 7 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_rasterizer.cpp, back_thread_stats.cpp (msvc-check os verificou).
+Só o Windows confirma: imagem sem piscar com a chave, taxa direta e ganho embaixo da sacada.
+Custo esperado: por report e por leitura de macro com a chave; marcas de alvo por draw; Ocarina, a medir.
+Lacunas locais decididas: `CarriedFlush::Drain` para o pacote só de carregados da espera; versões de 32 bits (alias após 2^31 posts sem tocar a faixa, declarado).
+Parei por: fim da entrega.
+```
+
+### 10.93 Relato: `EDEN_UBO_KEEP_COMPUTE=1`, o reuso de UBO preservado em dispatch sem escrita (codador, 2026-11-29; `b01522b9`)
+
+- **Estado:** entregue (experimento, `AGENTS.md` 4.1; desligado por padrão). Pedido: 10.91 item 2.
+- **O que a invalidação protege (verificado):** o reuso afirma que a fatia de stream do slot ainda tem os bytes da
+  memória convidada em `addr` (`RebindKeptUniform`, `vk_buffer_cache.h`; conferido só no mesmo buffer de comandos). As
+  escritas da CPU, do DMA, de comando e as remoções chegam a `NoteUniformWrite`; troca de quadro, canal, mapa e escrita
+  quieta perdida invalidam tudo. O que sobra é a escrita da GPU que a guarda do fast-UBO (`IsRegionGpuModified`) não vê:
+  imagem, memória global, storage. Um dispatch que não declara nenhuma escrita não muda esses bytes; o binding de UBO do
+  próprio compute usa a fatia do estágio 0 sem chave de reuso (`buffer_cache.h`, `BindHostComputeUniformBuffers`).
+- **De onde vem "sem escrita":** `BufferCache::ClassifyComputeWrites` (`buffer_cache_base.h`) sobre o `Shader::Info` do
+  pipeline, chamada em `ComputePipeline::Configure` (`vk_compute_pipeline.cpp`) antes de `UpdateComputeBuffers`:
+  `StorageBufferDescriptor::is_written` (`global_memory_to_storage_buffer_pass.cpp:145`, `writes` inclui atômicos,
+  `global_memory_opcodes.h:170`); `is_written` de imagem e de image buffer (`texture_pass.cpp:1002`, atômico conta como
+  escrita) e `uses_atomic_image_u32`; `stores_global_memory` (`collect_shader_info_pass.cpp:426`, lojas e atômicos
+  globais), `uses_global_atomics`, `uses_global_subword_write`, `native_global_bounds` (ponteiro escolhido em execução).
+  Qualquer um deles, ou dispatch sem classificação (OpenGL, chave desligada): invalidação integral de hoje.
+- **Contadores** (linha `[UniformKeep] EDEN_UBO_KEEP_COMPUTE=1` a cada 600 quadros, acumulados; só dispatches com reuso
+  vivo): `preserved`, `invalidated` por `storage-write`/`image-write`/`global-write`/`unclassified`, `avoided UBO copies`
+  (rebinds de um reuso que atravessou um dispatch preservado).
+- **Interferência e custo desligado:** um `bool` estático lido por dispatch e por quadro; ligada, a classificação por
+  dispatch (laço curto nos descritores) e um laço nos 5x18 slots ao preservar.
+
+```text
+Item: 10.91 item 2. Commits: `b01522b9` (1 commit de código). Relato: `critical-path-study.md` 10.93.
+Harnesses: gpu-written-lists-harness todas passaram (98 casos/63.096.960 asserções x5; ganchos 23 casos/583.413 x6); stats_sites 0.
+Mutações: nenhuma (sem teste novo; experimento).
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: buffer_cache.h no emulador, vk_compute_pipeline.cpp (msvc-check os verificou).
+Só o Windows confirma: imagem sem piscar com a chave, contagem de preservados e ganho embaixo da sacada e no FE.
+Custo esperado: classificação por dispatch com a chave; Ocarina e FE, a medir.
+Lacunas locais decididas: storage escrito invalida mesmo sem sobreposição com o UBO (conservador, primeira versão).
+Parei por: fim da entrega.
+```
+
+### 10.94 Relato do testador: `EDEN_REPORT_VERSION_READ=1` (10.92) e `EDEN_UBO_KEEP_COMPUTE=1` (10.93) (`9752f776`, 2026-11-29)
+- **Estado:** medido. Logs `15d3a9f`. Build `Release` `9752f776`, uma instância, perfil `medio`; braços alternados na mesma sessão, `medio` comum aos dois experimentos; janela `quit` −36 a −6 s. Anúncios no log: `[RenderThread] EDEN_REPORT_VERSION_READ=1` e `[UniformKeep] EDEN_UBO_KEEP_COMPUTE=1` nos braços com chave.
+- **Não rodado:** `oot-flicker-sweep.json` e `oot-sign.json` com as chaves; o usuário (2026-11-29) dispensou a placa, com o piscar dado como resolvido.
+
+| Jogo | Braço | Quadro médio (2 partidas) | `1% low` | `>40 ms/min` | draws/quadro |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina (sacada) | `medio` | 39,4 / 38,6 ms | 21,6 / 21,0 | 530 / 362 | 16 / 16 |
+| Ocarina (sacada) | `REPORT_VERSION_READ=1` | 38,3 / 38,5 ms | 21,4 / 21,0 | 302 / 328 | 16 / 16 |
+| Ocarina (sacada) | `UBO_KEEP_COMPUTE=1` | 39,1 / 39,3 ms | 20,5 / 21,1 | 440 / 581 | 15 / 14 |
+| FE (praça) | `medio` | 34,8 / 34,9 ms | 22,7 / 21,3 | 68 / 60 | 14 / 13 |
+| FE (praça) | `UBO_KEEP_COMPUTE=1` | 34,9 / 34,9 ms | 20,3 / 20,8 | 74 / 78 | 14 / 14 |
+
+- **`report_version_read`** (Ocarina, fim da partida 2): `direct (version landed)` 0/s, `packet-only waits` 0/s, `exact`: `others may write` 3/s, `untracked` 29.004/s, `not landed after its packet` 0/s. O caminho novo não foi tomado: toda leitura caiu no `exact` por `untracked`.
+- **`[UniformKeep]`** (último relatório): Ocarina `preserved=0`, invalidados `storage-write=7023`, `image-write=0`, `avoided UBO copies=0`; FE `preserved=0`, `storage-write=11`, `image-write=1035`, `avoided UBO copies=0`. Nenhuma fatia preservada nos dois jogos.
+- **Médias:** Ocarina 39,0 (`medio`), 38,4 (`REPORT_VERSION_READ`), 39,2 ms (`UBO_KEEP`), ruído entre partidas do `medio` 0,8 ms; FE 34,85 contra 34,9 ms. Nenhuma diferença acima do ruído na janela, coerente com os contadores em zero. Janelas com menos de 1000 quadros. Imagem certa nos prints da parada no save.
+
+### 10.95 Desenho: spans de draw por thread (planejador, 2026-11-29; achado do usuário sobre `3e50d896`)
+
+- **Defeito (verificado):** `draw_thread` é um global único (`back_thread_stats.cpp:95`); `Mark` (`back_thread_stats.h:1137`)
+  soma `now - draw_thread.last` e grava `last` sem trava. Com `render_thread=on`, `TryPostDraw` carimba o início em `E`
+  (`vk_rasterizer.cpp:1875`) e a metade de `R` (`PlayDraw`, `:2512`, em `ConfigureSplitImpl`) chama `Mark` no mesmo
+  estado, sem início próprio: corrida de dados (5.2) e tempo de `E` atribuído a baldes de `R`. O usuário reproduziu com o
+  `Mark` real: 50 ms de espera de `E` caíram em `Handles` de `R`. Lacunas: `CaptureHandles` (`:1942`) fica dentro de
+  `post entry`; `LockWait` só em `PrepareDraw`, fora das aquisições de `TryPostDraw` e `PlayDraw`.
+- **Retirada:** números de span medidos com `render_thread=on` (por exemplo `findings.md`, Lote 2, `stage buffers`)
+  valem como hipótese até a correção; `FrameStats` (cadência) e os perfis de CPU não passam por `Mark`.
+- **Desenho:** (1) estado de span por thread: `Mark` escreve num coletor `thread_local` (o de `E` continua sendo
+  `draw_thread`; `R` tem o seu); (2) `PlayDraw` carimba o início da metade de `R` quando `SpanProbes()`; (3) `R` soma o
+  coletor em atômicos de `Shared` (relaxado) no fim de cada pacote tocado, e o relatório de `E` os toma; (4) a linha de
+  spans ganha o segmento `on R` com os mesmos nomes, e a de `E` diz `on E`; a divisão de texturas de V10.3 fica só
+  em `E`, dito no comentário; (5) span próprio para `CaptureHandles` no caminho postado e `LockWait` nas aquisições
+  principais de `TryPostDraw` e `PlayDraw`; (6) `perf_report` lê os dois formatos. Custo só com `SpanProbes()`.
+- **Teste:** caso no `back-stats-harness` com duas threads e o `Mark` real: `E` espera 50 ms antes de `R` tocar; o
+  span de `R` fica abaixo de 5 ms. Mutante: `R` escrevendo no coletor de `E` tem de morrer. Classe: contrato (estado
+  entre threads); revisão do diff.
+- **Derrubaria:** o `R` não ser a única outra thread a chamar `Mark` (conferir todos os chamadores).
+
+### 10.96 Relato: spans de draw por thread (codador, 2026-11-29; `711cf2c7..6370dc6a`)
+
+```text
+Item: 10.95. Commits: `711cf2c7..6370dc6a` (3 commits). Relato: `critical-path-study.md` 10.96.
+Harnesses: back-stats-harness: 49 casos / 1289 asserções, O2 e ASan+UBSan, ordem declarada e seeds 11 e 12 (6 execuções); frame-stats-harness: 561 casos / 6008454 asserções, 3 execuções; test_perf_report: 67 casos; stats_sites --check: 127 sítios, 0 problemas.
+Mutações: 3 de 3 derrubadas por asserção (`r-writes-e-collector`, `mark-not-gated`, `prepare-end-is-last-span`); controle 0 de 49.
+msvc-check: 4 file(s): 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum (os dois .cpp do Vulkan só pelo msvc-check).
+Só o Windows confirma: a linha `on E: ...; on R: ...` num log real com `render_thread=on` e nível médio.
+Custo esperado: só com `SpanProbes()`: por draw, uma leitura do ponteiro `thread_local` em cada `Mark`; por pacote postado, dois carimbos, duas escritas `thread_local` e um `fetch_add` relaxado por balde tocado (`RenderSpans`). Desligado: o teste de `probe_lines` de sempre e o ponteiro não é lido.
+Lacunas locais decididas: coletor como base de `DrawThread` (`SpanCollector`), ponteiro `span_collector` e escopo `RenderSpans` em `back_thread_stats.h`; o coletor de `R` vive na pilha de `PlayDraw` e é somado em `shared.render_spans` no fim; baldes de `R`: `post entry` (entrada, view, carried), `query prepare`, `lock wait`, o resto da metade nos baldes de `ConfigureSplitImpl` e `tail` (estados dinâmicos até a submissão).
+Parei por: fim da entrega.
+```
+
+- Chamadores conferidos (verificado): `Mark` só em `PrepareDraw`, `TryPostDraw`, `PlayDraw`, `ConfigureImpl`, `ConfigureSplitImpl` e `ConfigureDraw`; rodam em `E`, ou em `R` num draw emprestado (com `E` parado, `render_thread.h:49`), ou em `R` na metade postada. O ajudante de `draw_sides=parallel` está aposentado (`vk_graphics_pipeline.cpp:1740`). Nenhuma terceira thread.
+- O draw emprestado em `R` continua escrevendo em `draw_thread` (o ponteiro só muda dentro de `PlayDraw`); `Post` rodado no lugar, sem `R`, conta a metade como `on R` (serial, sem corrida).
+- Fora do desenho, não mexido: outros campos de `draw_thread` escritos pela metade de `R` (`pipeline_helper.h:539`, `vk_descriptor_buffer.cpp:111`, `ConfigureDraw`). Os de `descriptors` nível cheio fazem o draw ser emprestado (`vk_rasterizer.cpp:1884`; verificado); os contadores de download de tabela (`vk_graphics_pipeline.cpp:967`, `textures` médio) não passam por esse filtro: chegar a eles na metade postada é hipótese.
+- `measure_table_split` ganhou `phase != RHalf` além do comentário: com a sonda ligada o draw já é emprestado, então não muda o que roda hoje.
+### 10.97 Decisão: `EDEN_UBO_KEEP_COMPUTE` apagado; `EDEN_REPORT_VERSION_READ` ganha um delta (planejador, 2026-11-29; ok do usuário)
+
+- **`UBO_KEEP_COMPUTE`:** `preserved=0` nos dois jogos (`10.94`): todo dispatch invalida por `storage-write` (Ocarina)
+  ou `image-write` (FE). Revertido (`b01522b9`); `uniform_keep_reuse` (Lote 1) fica como está.
+- **`REPORT_VERSION_READ`:** `direct` 0, `untracked` 29.004/s. Delta, depois dos spans (`10.95`): o `untracked` dividido
+  pelos motivos (report desalinhado, report fora de pacote postado, faixa de WFI, mais de 4 faixas) e o dominante
+  fechado; se ainda não engatar, apaga-se. Derrubaria: o dominante ser um caso em que a versão não pode valer.
+
+### 10.98 Relato: `untracked` do `EDEN_REPORT_VERSION_READ` dividido por motivo (codador, 2026-11-29; `a4493213`)
+
+- **Estado:** entregue (experimento, `AGENTS.md` 4.1; desligado por padrão, anúncio de 10.92 sem mudança). Pedido: 10.97.
+- **Caminhos até `Untracked` (verificado):** `Table::Find` (`report_versions.h`) com faixa de mais de 4 grânulos
+  (`more than 4 granules`), ou com um grânulo cuja etiqueta não é a dele; aí vale o motivo do último `Forget` daquele
+  grânulo: `NotePosted` desalinhado (`misaligned`), `Query`/`QueryAtDevice` fora de pacote, no lugar ou emprestado
+  (`outside a posted packet`), a faixa do WFI (`WFI`); sem `Forget` registrado, ou fatia tomada por outro endereço
+  (4096 fatias com hash): `never stamped or evicted`; `size == 0`: `other`.
+- **Candidato dominante (hipótese, não fechado):** `WFI`. As faixas do WFI são as **páginas** de 4 KiB de todo report
+  desde o WFI anterior (`render_view.h:1145`, `WfiSyncPages`; `vk_rasterizer.cpp:4576`, `Coalesce`), e o `Forget` em
+  `vk_rasterizer.cpp:4631` apaga a etiqueta de cada report postado nessas páginas a cada WFI; a leitura seguinte, até o
+  próximo report, cai em `untracked`. Segundo candidato: `outside a posted packet`, pois só o `ZPassPixelCount64` é
+  postado (`render_view.h:1142`); payload e outros tipos rodam no lugar e esquecem o grânulo (`vk_rasterizer.cpp:3527`).
+- **Por que não fechado:** valer a versão no WFI pede saber que o WFI só regrava nos bytes do grânulo o valor do próprio
+  report (as escritas de `WfiDestinationOperation`); a leitura não dá essa certeza. Derrubaria: a linha no Windows mostrar
+  outro motivo dominante.
+- **Custo:** só com a chave; 16 B a mais por fatia (E) e um contador por leitura `untracked` com estatísticas.
+
+```text
+Item: 10.97 (delta de 10.91 item 1). Commits: `a4493213` (1 commit de código). Relato: `critical-path-study.md` 10.98.
+Harnesses: back-stats-harness 49 casos/1289 asserções x6; query-publication-harness 16 casos/179 x9 e 12 casos/848-903 x9; fence.sh 16 casos/179 x9; stats_sites 127 sítios, 0.
+Mutações: nenhuma (sem teste novo; experimento).
+msvc-check: 2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_rasterizer.cpp (msvc-check o verificou).
+Só o Windows confirma: o motivo dominante na linha `Render thread`; imagem sem piscar com a chave.
+Custo esperado: por report e por leitura de macro, só com a chave; Ocarina.
+Lacunas locais decididas: o `Forget` grava o motivo também em grânulo sem etiqueta; na limpeza total, só nas etiquetadas.
+Parei por: fim da entrega (peça 2 sem certeza).
+```
+
+### 10.99 Relato do testador: delta do `EDEN_REPORT_VERSION_READ` (10.98) e os spans `on E` / `on R` (10.96) (`2bddcfa4`, 2026-11-29)
+- **Estado:** medido. Logs `b0b99f7`. Build `Release` `2bddcfa4`, uma instância, Ocarina embaixo da sacada, `medio` contra `medio EDEN_REPORT_VERSION_READ=1`, duas partidas por braço, alternadas; janela `quit` −36 a −6 s.
+- **Ressalvas:** na 1ª partida `medio` um A da rota se perdeu na lista de saves; o testador deu dois A pelo servidor (Load), antes do `wait_stable`, então a janela não foi tocada. Não rodados: `oot-flicker-sweep.json` e `oot-sign.json` com a chave (o usuário dispensou a placa em 2026-11-29, com o piscar dado como resolvido).
+
+| Braço | Quadro médio (2 partidas) | `1% low` | `>40 ms/min` | draws/quadro |
+| --- | --- | --- | --- | --- |
+| `medio` | 38,3 / 38,6 ms | 22,0 / 20,6 | 274 / 412 | 2656 / 2617 |
+| `REPORT_VERSION_READ=1` | 38,4 / 39,6 ms | 21,0 / 20,6 | 304 / 618 | 2607 / 2652 |
+
+- **`report_version_read`** (as duas partidas com chave, por segundo): `direct` 0, `packet-only waits` 0, `exact`: `others may write` 4, `untracked` 29.519 / 29.159, dos quais `never stamped or evicted` 29.454 / 29.090, `outside a posted packet` 36 / 38, `WFI` 29 / 31, `misaligned` 0, `more than 4 granules` 0, `other` 0; `not landed after its packet` 0.
+- **Spans** (`medio`, a linha `Back thread draw spans` traz `on E:` e `on R:`; 5 maiores, % do tempo de parede, partidas 1 / 2):
+  - `on E`: `stage buffers` 9,3 / 9,1; `post entry` 7,0 / 7,0; `buffers` 5,4 / 5,5; `capture handles` 4,1 / 4,0; `storage bind` 1,7 / 1,7.
+  - `on R`: `handles` 5,0 / 4,8; `resolve` 4,4 / 4,1; `push images` 2,9 / 2,9; `post entry` 2,8 / 2,7; `post configure` 2,5 / 2,5.
+- **Médias:** 38,45 (`medio`) contra 39,0 ms (chave), ruído entre partidas do mesmo braço 0,3 e 1,2 ms; sem diferença acima do ruído, com o caminho direto em 0. Janelas com menos de 1000 quadros. Imagem certa na parada no save.
+
+### 10.100 Leitura do 10.99 e corte seguinte (planejador, 2026-11-29; `39bad3bb`)
+
+- **`REPORT_VERSION_READ`:** 99,8% do `untracked` é `never stamped or evicted` (29.454 / 29.090 por segundo); o `WFI`
+  (29/s) e o `outside a posted packet` (36/s) caem como candidatos (hipótese de 10.98, **retirada**). O balde junta
+  duas causas com correções diferentes: tabela de 4.096 slots cheia (a leitura acha o slot com o carimbo de outro
+  grânulo) e endereço que nenhum report postado carimba (o macro lê o que outro caminho escreve). `39bad3bb` as separa:
+  `never stamped` e `evicted by another granule`. Decide: `evicted` dominante → tabela maior ou chave por
+  endereço; `never stamped` dominante → achar quem escreve ali; se for algo sem versão possível, apaga-se a chave.
+- **Spans limpos (10.96):** em `E`, `stage buffers` 9,3% da parede, `post entry` 7,0%, `buffers` 5,4%,
+  `capture handles` 4,1%; em `R`, `handles` 5,0%, `resolve` 4,4%, `push images` 2,9%. A preparação de buffers em
+  `E` volta a medido (2 partidas); `capture handles` em `E` é o alvo de 10.91 item 3.
+
+### 10.101 Relato do testador: `untracked` com `never stamped` e `evicted` separados (`44fc5e81`, 2026-11-29)
+- **Estado:** medido. Logs `d3a3f01`. Build `Release` `44fc5e81`, uma partida `medio EDEN_REPORT_VERSION_READ=1`, Ocarina embaixo da sacada, sem braço `medio` (o handoff pede uma só).
+- **`report_version_read`** (os três últimos relatórios, por segundo): `direct` 0, `packet-only waits` 0; `exact`: `others may write` 3; `untracked` 26.087 / 26.445 / 26.755, dos quais `evicted by another granule` 25.052 / 25.202 / 25.621, `never stamped` 1.003 / 1.200 / 1.096, `outside a posted packet` 25 / 27 / 22, `WFI` 7 / 16 / 15, `misaligned` 0, `more than 4 granules` 0, `other` 0; `not landed after its packet` 0.
+- **Quadro** (janela `quit` −36 a −6 s, 708 quadros): média 42,3 ms, `1% low` 19,4, `>40 ms/min` 1159. Partida única, sem `medio` no mesmo dia; não comparável como delta (em 10.99 o mesmo braço deu 38,4 / 39,6 ms).
+- Imagem certa na parada no save.
+
+### 10.102 Leitura do 10.101 e corte seguinte (planejador, 2026-11-29; `fb5d2276`)
+
+- **Leitura:** `evicted by another granule` é 96% do `untracked` (cerca de 25.000/s); `never stamped` cerca de 1.100/s.
+  A tabela de 4.096 slots (64 KiB de grânulos) não segura os reports até o macro lê-los (hipótese: os de mais ou
+  menos um quadro a sobrescrevem). `fb5d2276`: 65.536 slots e o hash `g ^ (g >> 16)`, cerca de 2,6 MiB, só com a chave.
+- **Custo novo, só com a chave:** um `Forget` de faixa entre 64 KiB e 1 MiB percorre até 65.536 grânulos (antes limpava
+  4.096 slots).
+- **Decide:** `evicted` cai e `direct` sobe → A/B de duas partidas por braço, com as rotas de flicker; `evicted`
+  cai e `direct` fica em 0 → a causa está em outro lugar (o `published`, ou o pacote), relato antes de mais código;
+  `evicted` não cai → o hash, não o tamanho.
+
+### 10.103 Relato do testador: `EDEN_REPORT_VERSION_READ=1` com a tabela de 65.536 slots (`d22effc1`, 2026-11-29)
+- **Estado:** medido. Logs `6fe9245`. Build `Release` `d22effc1`, uma partida `medio EDEN_REPORT_VERSION_READ=1`, Ocarina embaixo da sacada.
+- **`report_version_read`** (três relatórios do fim, por segundo): `direct` **0**, `packet-only waits` 0; `exact`: `others may write` 2 a 4; `untracked` 25.411 / 25.859 / 25.381, dos quais `evicted by another granule` 12.876 / 13.487 / 13.214, `WFI` 8.809 / 8.679 / 8.606, `never stamped` 3.576 / 3.572 / 3.381, `outside a posted packet` 150 / 122 / 179, `misaligned` 0, `more than 4 granules` 0, `other` 0; `not landed after its packet` 0.
+- **Contra 10.101 (tabela menor, uma partida):** `evicted` cai de ~25.300 para ~13.200/s; `WFI` sobe de ~13 para ~8.700/s e `never stamped` de ~1.100 para ~3.500/s; o total do `untracked` fica em ~25.500/s.
+- **Quadro** (janela `quit` −36 a −6 s, 677 quadros): média 44,3 ms, `1% low` 18,8, `>40 ms/min` 1336. Partida única sem `medio`; não é delta.
+- Imagem certa na parada no save. Como o `direct` ficou em zero, as rotas de flicker não rodaram (o handoff só as pede com `direct` > 0).
+
+### 10.104 Decisão: `EDEN_REPORT_VERSION_READ` apagado (planejador, 2026-11-29; `a39d214f`; regra de 10.97)
+
+- **Evidência:** `direct` 0 em 10.94, 10.99, 10.101 e 10.103. Com a tabela 16 vezes maior, o `untracked` fica em
+  ~25.500/s: `evicted` cai de ~25.300 para ~13.200/s, e o que sai dele reaparece como `WFI` (~8.700/s) e
+  `never stamped` (~3.500/s). O macro lê reports que um WFI ou muitos reports depois já apagaram da tabela; versão
+  por grânulo, guardada no `E`, não cobre esse padrão de leitura (hipótese do porquê, medida a contagem).
+- **Custo à parte:** as partidas com a chave deram 42,3 e 44,3 ms contra 38,4–39,6 ms do `medio` em 10.99 (dias e
+  partidas diferentes, sem braço no mesmo dia; não é delta medido).
+- **Para o Neon (recuperar os ~5 ms do `exact`, 10.84):** o `exact` espera a `R` porque o valor do report só existe
+  lá; os números acima pedem algo que não dependa da etiqueta do `E` sobreviver ao WFI (por exemplo o valor publicado
+  pela `R` por endereço, com o WFI como fronteira). Derrubaria: um log em que o macro leia sobretudo reports do
+  mesmo quadro e ainda assim caia em `evicted`.
+
+### 10.105 Parecer do lote sobre `eadbcb81` (revisor, 2026-11-29)
+
+**Veredito:** partes sem chave, spans e três reverts aprovados. `perf_report` bloqueado. [B] abertos: PERF-REPORT-B1 e PERF-REPORT-B2.
+
+- **[B] PERF-REPORT-B1. Média e cauda contam intervalos diferentes na mesma janela explícita.** A média e o p95
+  usam a diferença entre instantes dentro da janela. A cauda inclui também o primeiro intervalo que termina na
+  janela, mesmo começando antes dela. Uma sonda com log e CSV consistentes e uma pausa cruzando a abertura de uma
+  janela de 12 s deu 590 quadros, 50 FPS e p95 de 20 ms na análise. A cauda da mesma janela deu 591 quadros,
+  13 s de duração, média de 45,5 FPS e 1% low de 4,6 FPS. Isso pode inverter um A/B no indicador de jogabilidade.
+  Fecha quando média, p95 e cauda usarem o mesmo conjunto de intervalos, com um caso que cruze a borda.
+- **[B] PERF-REPORT-B2. O resumo pode aceitar um log cuja checagem de relógio falhou.** Sem linhas de desempenho
+  da GPU, a única checagem útil é a da cauda. Numa sonda, o CSV bateu em contagens e durações, mas uma janela estava
+  deslocada 1 s. O resumo devolveu sucesso e imprimiu que as oito janelas batiam. A mensagem descartou a rejeição
+  do relógio. Fecha quando o resumo mostrar a causa e retornar erro também nesse caso.
+- **Spans por thread, aprovados.** A metade postada tem coleta própria. A execução emprestada continua no
+  coletor da GPUBack enquanto ela espera. O log real de 10.99 já mostrou os dois grupos. A medida ajuda a
+  localizar o custo, mas os percentuais das duas threads se sobrepõem no tempo. Um corte num grupo precisa
+  aparecer na espera entre as threads ou no tempo de quadro para demonstrar ganho.
+- **[D] Resíduo dos spans.** O caminho postado usa a tabela capturada e evita as rotas de download citadas
+  na pré-revisão. A estatística antiga de tabelas iguais ou alteradas, por sua vez, continua somando o resultado
+  da Render e da GPUBack em contadores comuns. Isso pode distorcer a linha de texturas, fora dos spans
+  separados. Até separar a coleta, essa linha não sustenta conclusão de desempenho com render paralela.
+- **Partes sem chave, aprovadas no diff.** O pacote de draw conserva as marcas consumidas pela Render, o
+  registro das páginas do WFI conserva o limite e a limpeza, e o slot vazio continua sem segmento.
+  **[D]** A busca linear do WFI aumenta com o número de páginas distintas. Os dois mapas reservam juntos
+  384 KiB com as chaves desligadas quando há Render, além do estado adicional por operação de query.
+  O A/B de uma promoção precisa separar esses custos do ganho da chave que estiver em teste.
+- **Reverts aprovados.** P1–P10 voltaram à árvore de `20fb747b`. O revert do UBO restaurou os arquivos
+  afetados. A remoção do `REPORT_VERSION_READ` preservou os spans e retirou os três deltas do experimento.
+  As quatro rodadas tiveram zero leituras diretas. A tabela maior deslocou recusas para outras causas. O
+  próximo desenho precisa atacar a disponibilidade do resultado da query após o WFI, como pede 10.104.
+
+**Rodou:** duas sondas Python com a ferramenta real e pares de log e CSV sintéticos. Conferência de árvores
+e leitura dos diffs. **Não rodou:** jogo nem nova rodada Windows. Testes da entrega constam nos relatos.
+
+### 10.106 Relato do testador: as nove chaves das notas de patch no Ocarina e no FE (`fb02184a`, 2026-11-29)
+- **Estado:** medido. Logs `5a51230`. Build `Release` `fb02184a`, uma instância, perfil `medio`, `Threads: 16`. Ocarina embaixo da sacada com 60 s parado (rota `ocarina-under-balcony.json` com `sleep_s` 60); FE na praça com 35 s parado (`fe-plaza.json` com `sleep_s` 35, a pedido do usuário). Janela de 30 s até 6 s antes do `quit` (FE: 29 s). Cada braço com chave escreveu a(s) sua(s) linha(s) `(experiment)` (contagem: 1 por chave; `Todas` 9).
+- **Ressalvas:**
+  - 1ª partida de `EDEN_SAMPLES_UNIFORM_ALIGN=1` sozinha (log `170118`): a abertura não apresentou quadro (`0 of 50 frames were presented within 12 s`), o log termina em ~500 linhas `native_video_decoder.cpp:822 ReleaseImage: native video release of idle image`; os braços seguintes abriram instâncias por cima (até 6 abertas) e foram descartados. Repetido (`12b`): passou normal.
+  - O controle final do Ocarina e o 1º controle do FE foram cortados por um `quit` do testador e repetidos (`14b`, `15b`; os cortados ficaram fora).
+- **Ocarina** (quadro médio do CSV na janela; back = `back thread: busy`, µs = `back busy per draw`; threads = front / back / render, % da janela):
+
+| # | Braço | Quadro | `1% low` | `>40 ms/min` | back | µs/draw | threads F/B/R |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | controle | 34,7 ms | 23,3 | 20 | 91,0% | 11,89 | 40,9 / 76,3 / 28,4 |
+| 2 | `Todas` | 40,5 ms | 15,9 | 799 | 91,7% | 13,89 | 35,0 / 79,5 / 27,5 |
+| 3 | controle | 35,4 ms | 24,2 | 20 | 90,9% | 12,15 | 40,1 / 75,0 / 28,4 |
+| 4 | conferência (`EXACT_QUERY_FLUSH=verify`, `NATIVE_GROUPED_STORAGE=check`) | 35,7 ms | 24,6 | 14 | 91,5% | 12,41 | 40,0 / 76,4 / 28,3 |
+| 5 | `EXACT_QUERY_FLUSH=1` | 32,2 ms | 19,1 | 14 | 89,0% | 10,73 | 44,4 / 78,3 / 35,7 |
+| 6 | `EXACT_QUERY_FLUSH=1` + `PAYLOAD_QUERY_NO_CATCHUP=1` | 31,6 ms | 25,0 | 12 | 87,8% | 10,51 | 44,9 / 77,3 / 35,0 |
+| 7 | `RENDER_PERIODIC_FLUSH=1` | 35,6 ms | 24,3 | 12 | 92,0% | 12,33 | 41,0 / 75,8 / 29,8 |
+| 8 | `UBO_SKIP_CACHE_SIZE=0` | 42,6 ms | 20,1 | 1203 | 93,1% | 15,01 | 32,6 / 77,0 / 23,9 |
+| 9 | `UBO_GPU_PAGE_FILTER=1` | 34,7 ms | 24,1 | 20 | 90,4% | 11,87 | 40,8 / 76,0 / 27,4 |
+| 10 | `GUARD_PAGE_CACHE=1` | 35,5 ms | 24,6 | 16 | 91,1% | 12,22 | 39,9 / 75,0 / 29,1 |
+| 11 | `CAPTURE_FAST=1` | 34,6 ms | 24,4 | 12 | 90,6% | 11,84 | 41,6 / 76,6 / 27,8 |
+| 12b | `SAMPLES_UNIFORM_ALIGN=1` | 34,2 ms | 24,7 | 10 | 91,1% | 11,81 | 41,1 / 73,9 / 29,4 |
+| 13 | `NATIVE_GROUPED_STORAGE=0` | 35,6 ms | 24,3 | 26 | 91,6% | 12,26 | 40,4 / 75,4 / 28,6 |
+| 14b | controle | 35,6 ms | 24,4 | 20 | 91,2% | 12,31 | 40,5 / 75,5 / 28,4 |
+
+- Controles do Ocarina: 34,7 / 35,4 / 35,6 ms (ruído 0,9 ms).
+- **Conferência:** `[ExactQueryFlush] VERIFY MISMATCH` 0; última linha `verify: total=999424 clean=363802 (36.4%) blocked(posted=606556 active=24676 tex=4390 buf=0)`. Nenhuma linha `[GroupedStorage]` no log desse braço (nem aviso, nem anúncio do `check`). `[SessionLifecycle]` desse braço: `refused_remaps=4`.
+- **FE** (praça):
+
+| Braço | Quadro | `1% low` | `>40 ms/min` | back | µs/draw | threads F/B/R |
+| --- | --- | --- | --- | --- | --- | --- |
+| controle (15b) | 35,4 ms | 19,2 | 141 | 82,8% | 7,89 | 40,8 / 74,6 / 30,6 |
+| `Todas` | 45,3 ms | 14,4 | 808 | 89,2% | 10,85 | 30,9 / 72,7 / 24,3 |
+| controle | 35,5 ms | 19,0 | 141 | 82,8% | 7,87 | 39,7 / 74,2 / 30,5 |
+
+- **E1 nos controles** (`[SessionLifecycle]` ao parar): `violations=0`, `refused_remaps=0`, `null_accesses=0` em todos os controles do Ocarina e do FE.
+- Uma partida por braço; janelas com menos de 1000 quadros no Ocarina (o `1% low` repousa em 8 a 10 quadros). Imagem não conferida braço a braço (o handoff dispensa).
+
+### 10.107 Relato do testador: `EDEN_EXACT_QUERY_FLUSH=1` e `+ EDEN_PAYLOAD_QUERY_NO_CATCHUP=1` no FE (`fb02184a`, 2026-11-29)
+- **Estado:** medido, a pedido do usuário. Logs `9f15fbb`. Mesma build e sessão de 10.106; FE na praça, 35 s parado, janela de 29 s até 6 s antes do `quit`. Duas partidas por braço com chave, alternadas; controle: um novo (`171848`) e os dois de 10.106 (o usuário dispensou mais controles na mesma build). Uma partida com `EXACT_QUERY_FLUSH=1` foi interrompida pelo testador e ficou fora (não salvou log).
+
+| Braço | Quadro | `1% low` | `>40 ms/min` | µs/draw (back) |
+| --- | --- | --- | --- | --- |
+| controle (`171848`; 10.106: 35,4 / 35,5) | 35,3 ms | 19,2 | 137 | 7,77 |
+| `EXACT_QUERY_FLUSH=1` | 35,5 / 35,4 ms | 18,9 / 20,3 | 130 / 170 | 7,93 / 7,99 |
+| `EXACT_QUERY_FLUSH=1` + `PAYLOAD_QUERY_NO_CATCHUP=1` | 35,7 / 35,8 ms | 20,0 / 19,3 | 151 / 192 | 7,98 / 8,00 |
+
+- No FE nenhum dos dois braços se afasta do controle além de ~0,5 ms (controles 35,3 a 35,5 ms); no Ocarina (10.106) os mesmos braços deram −3,0 e −3,6 ms. Linhas `(experiment)` presentes (1 e 2).
+
+### 10.108 Leitura de 10.106 e 10.107: as nove chaves das notas de patch (planejador, 2026-11-29; logs `5a51230`, `9f15fbb`)
+
+Controles do Ocarina 34,7 / 35,4 / 35,6 ms (média 35,2, ruído 0,9); do FE 35,3 a 35,5 ms. Uma partida por braço.
+
+| Chave | Ocarina | FE | Decisão |
+| --- | --- | --- | --- |
+| `EDEN_EXACT_QUERY_FLUSH=1` | 32,2 ms (−3,0) | 35,5 / 35,4 (igual) | **promove**, junto da de baixo |
+| `+ EDEN_PAYLOAD_QUERY_NO_CATCHUP=1` | 31,6 ms (−3,6) | 35,7 / 35,8 (igual, até +0,4) | **promove** |
+| `EDEN_SAMPLES_UNIFORM_ALIGN=1` | 34,2 (−1,0) | não medido só | fica para o grupo |
+| `EDEN_CAPTURE_FAST=1` | 34,6 (−0,6) | não medido só | fica para o grupo |
+| `EDEN_UBO_GPU_PAGE_FILTER=1` | 34,7 (−0,5) | não medido só | fica para o grupo |
+| `EDEN_RENDER_PERIODIC_FLUSH=1`, `EDEN_GUARD_PAGE_CACHE=1`, `EDEN_NATIVE_GROUPED_STORAGE=0` | 35,6 / 35,5 / 35,6 (zero) | — | **saem** |
+| `EDEN_UBO_SKIP_CACHE_SIZE=0` | 42,6 (+7,4) | — | **sai** |
+
+- **Por que o `EXACT_QUERY_FLUSH` rende só no Ocarina (medido, linha `Render thread`):** no controle (`164338`) a trás
+  alcança a render 20.419 vezes/s por `memory flush`; com as duas chaves (`164943`), 1.464/s. O FE (`171848`) não tem
+  nenhum `memory flush`. O ganho é espera tirada, não trabalho movido. Exatidão: `verify` com 0 divergências em 999 mil
+  leituras (36,4% limpas). É a recuperação de 3,6 dos ~5 ms que o `macro_query_reads=exact` custou (10.84).
+- **`Todas` ruim (Ocarina 40,5, FE 45,3) não condena o grupo:** a `UBO_SKIP_CACHE_SIZE=0` sozinha custa 7,4 ms no
+  Ocarina (hipótese para o FE: a mesma chave). O grupo sem ela não foi medido.
+- **O FE mede pouco (usuário, 2026-11-29):** a praça está encostada no teto de 30 FPS do jogo (35,4 ms contra 33,3),
+  então só os quadros lentos podem melhorar e "igual" no FE subestima; o usuário vai pôr um mod de 60 FPS, e a
+  partir dele o FE ganha uma base nova de comparação.
+- **Ressalvas:** o `1% low` de `EXACT_QUERY_FLUSH` sozinho deu 19,1 (8 a 10 quadros na conta); uma abertura de
+  `SAMPLES_UNIFORM_ALIGN=1` não apresentou quadro e a repetição passou (instâncias empilhadas pelo testador); o `check`
+  de `NATIVE_GROUPED_STORAGE` não escreveu nem o anúncio.
+- **Próxima rodada (grupo, `AGENTS.md` 4.1):** três pares alternados de `EXACT_QUERY_FLUSH + PAYLOAD_QUERY_NO_CATCHUP`
+  contra as cinco chaves com sinal (as duas mais `SAMPLES_UNIFORM_ALIGN`, `CAPTURE_FAST`, `UBO_GPU_PAGE_FILTER`), no
+  Ocarina e no FE: as três pequenas ficam se o grupo render ≥ 1 ms sobre as duas.
+- **Rumo de longo prazo (o que as medidas dizem):** os ganhos que ficaram (`trap-early` −7,4, `inline_upload_runs`
+  −2,2, este −3,6) tiraram esperas entre threads; os que moveram trabalho (E2-1, E2-3) empataram. O que resta de espera
+  da trás pela render com as duas chaves: `query` 1.054/s (11,4 ms/s dormindo, mais o giro), `memory flush` 1.464/s,
+  `wait for idle` 902/s; no FE, `lend draw` 320/s (4,1 ms/s) e `blit or copy` 338/s. O caminho é o mesmo do
+  `EXACT_QUERY_FLUSH` em cada sítio: a trás só espera quando sabe, por registro exato, que a render tem trabalho
+  pendente naquela faixa. Derrubaria: um sítio em que a espera cai e o quadro não acompanha.
+
+
+### 10.109 Leitura do Fortune's Eden v1.7.6.14, fork do `eden-fefw` 1.12 (planejador, 2026-11-29; `TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch`, `source-v1.7.6.14`, `d7dd85d`)
+
+Por que: o usuário rodou esse fork na máquina dele e a praça do FE deu 43 FPS (23,3 ms) contra 35,4 ms aqui (relato,
+uma captura de tela). **Não é o mesmo braço:** lá há modo 60 FPS, FSR 3.1 no lugar do DLSS do jogo, build com PGO,
+GPU `Fast` e shaders assíncronos. O código foi lido; nenhum número deles foi medido aqui (os citados são dos
+comentários do fork: hipótese). Relato do usuário (2026-11-29): trocar lá entre o DLSS do jogo, o DLSS da NVIDIA e o
+FSR não mudou o FPS; o upscaler sai da lista de explicações.
+
+- **Verificado no código deles:** não há thread de render (nenhum `render_thread` nem `render_view` em
+  `src/video_core`); são frente e trás (`gpu_split.cpp`). Cada corte tem chave de desligar, e as linhas `Back thread`
+  de `EDEN_BACK_THREAD_STATS` são da mesma família das nossas (draws/s, `busy`, us por draw): dá para comparar log
+  com log e medir cada corte no binário deles antes de portar.
+
+| Corte deles (chave, padrão ligado) | O que faz | O nosso equivalente |
+| --- | --- | --- |
+| `EDEN_SPECULATIVE_HANDLES` (`SpeculativeHandleTables`, `vk_graphics_pipeline.cpp`) | tabela de handle escrita pela GPU usada sem esperar depois de 32 downloads iguais; a cópia da GPU é gravada sem esperar e conferida quando fica pronta; download real a cada 2 s; a que muda volta a esperar até sair igual 120 vezes | não temos: `LendReason::HandleTableGpuModified` empresta o draw e faz `Finish`, 27/s no FE, 14,8 ms/s (9.4), ~0,5 ms por quadro direto |
+| `EDEN_CPU_WRITE_HOLD` | escrita da CPU em memória de buffer que a GPU não escreveu é segurada sem trava e aplicada em lote | o `EXP35` (`collect-*`, 10.53): a espera do `OnCPUWrite` caiu de ~850 para ~4 ms/s e o quadro do FE não (o lote alcançava a render); apagado |
+| `EDEN_CPU_WRITE_FAST` | resposta "segurada" sem `buffer_cache.mutex` | `held_write_answer=mirror` (padrão) |
+| `EDEN_MACRO_WRITE_SINK` | escrita de macro em registro que não executa nada vai ao sink, sem `CallMethod` (dizem 9 milhões/s) | blocos de registro: fora por custo, uma partida só (32.164) |
+| `EDEN_INLINE_DEFER`, `EDEN_HELD_WRITE_MERGE` | uploads inline avisam os caches depois; faixas da mesma página viram uma (~400 → ~38 por lote) | `inline_upload_runs=run` cobre parte; o resto, a conferir |
+| PGO e lista de aquecimento do JIT | build treinado no jogo | fora da régua (usuário) |
+
+- **Leitura para o longo prazo (hipótese):** o desenho deles ficou em duas threads e os ganhos são cortes dentro da
+  trás. O nosso acrescentou a render, e o `EXP35` repetiu o padrão de 10.108: a espera some e o quadro não anda,
+  porque o corte bate num alcance E→R. A pergunta que decide a direção é de medida: **quanto a render nos dá hoje**.
+- **Medidas pedidas (`handoff-tester.md` 1b):** (1) no nosso build, `render_thread=off` contra `on`, pares
+  alternados, FE na praça e Ocarina na sacada; (2) no binário deles, na praça, com `EDEN_BACK_THREAD_STATS=1`: padrão
+  e uma partida com cada chave em `0` (`SPECULATIVE_HANDLES`, `CPU_WRITE_HOLD`, `MACRO_WRITE_SINK`, `INLINE_DEFER`).
+  O corte que não mover o quadro lá não se porta; o que mover entra como experimento 4.1.
+- **Tabelas de handle:** experimento barato possível (a trás responde "limpa" para faixa estável e relê de verdade a
+  cada 2 s), mas o teto direto no FE é ~0,5 ms por quadro: entra em grupo, não sozinho.
+- **Derrubaria:** `render_thread=off` pior que `on` por mais que o ruído nos dois jogos (a render se paga e o caminho
+  segue sendo cortar alcances); o binário deles igual com as chaves em `0` (o ganho deles é PGO e configuração).
+
+### 10.110 Releitura do `EXP35` à luz do Fortune's Eden (planejador, 2026-11-29; pedido do usuário; sobre 10.61, 10.65.1, 10.72 e 10.73)
+
+O que o `EXP35` (`held_write_answer=collect-*`, o mesmo corte do `EDEN_CPU_WRITE_HOLD` do fork) mediu, já com o delta
+de 10.65.1, contra `mirror` na mesma sessão (10.72):
+
+| Jogo | Quadro | Cauda | Espera do `OnCPUWrite` | `slow writes/s` |
+| --- | --- | --- | --- | --- |
+| FE, praça | 40,05 e 39,9 contra 39,7 ms (igual) | `1% low` de ~18 para ~21 FPS nas quatro partidas | 845 → 5 e 0 ms/s | 1,1 M → 11,6 M |
+| Ocarina | −0,7 a −0,85 ms (ruído 0,7) | `>40 ms/min` de ~117 para 57 e 88 | 116 → 18 e 6 ms/s | 0,8 M → 1,8 M |
+
+- **Por que empatou no FE (medido o par, hipótese o mecanismo):** trocou-se um custo das threads do jogo por outro. Em
+  `mirror`, a primeira escrita numa página limpa espera `buffer_cache.mutex` e devolve a página ao caminho rápido; com
+  `collect-*` ninguém espera, mas a página fica protegida até o lote seguinte e cada escrita repetida cai no caminho
+  lento (×10). A trás estava em ~70% ocupada: no FE o lado do jogo também está no caminho crítico, e os dois custos
+  pesam nele.
+- **O que a régua de hoje leria diferente:** (1) a cauda decide antes do quadro (`AGENTS.md` 7) e a do FE melhorou nas
+  quatro partidas; (2) pela regra de grupo (4.1, 2026-11-29) o −0,7 a −0,85 ms do Ocarina soma; (3) o FE estava
+  encostado no teto de 30 FPS, onde "igual" subestima (10.108). **O que não mudou:** o alarme
+  `clean pages GPU-modified when applied` deu ~380 (Ocarina) e ~3.280 (FE) por janela, com imagem certa a olho; é
+  defeito de coerência aberto e impede o padrão.
+- **O que há a melhorar (proposta, sem desenho): páginas voláteis.** O defeito de fundo é rastrear por proteção de
+  página memória que o jogo reescreve a cada lista de comandos. A opção "devolver a página ao caminho rápido na coleta"
+  segue rejeitada (10.65.1: contagem ≥ 1, quatro subsistemas). A alternativa não mexe em proteção por escrita: página
+  limpa de buffer que foi escrita em N lotes seguidos é classificada volátil (por comportamento observado, regra
+  geral, sem jogo), **deixa de ser protegida**, e a cada lote o cache a marca suja de uma vez; de tempos em tempos
+  volta a ser rastreada um lote para confirmar que ainda é escrita. Some a espera **e** o caminho lento: a escrita do
+  jogo fica no caminho rápido. O relaxamento é o mesmo das escritas seguradas (visível à GPU no lote seguinte).
+- **Previsto (hipótese):** FE −2 a −5 ms, o teto do ETL de 10.53 (~164 ms/s), que o `EXP35` não entregou por causa do
+  caminho lento; o custo novo é reenviar páginas voláteis não escritas naquele lote.
+- **Antes do desenho (teto, 4.2):** metade da conta já está medida em 10.72 e 10.61, no FE: ~29 mil coletas de
+  página/s para ~10,7 M acertos do memo, em ~1.090 lotes/s, ou seja ~27 páginas por lote com ~370 escritas cada (o
+  fork cita ~38 por lote na praça). Falta saber se são **as mesmas** páginas de um lote para o outro: a linha
+  `Write page census` (`a01f525f`, `medio`, só estatística) dá, por janela do relatório, as páginas distintas das
+  chamadas de `OnCPUWrite` que chegam à trava. **Decide o número de páginas distintas contra o de chamadas**; a fração
+  "em ≥ 90% dos lotes" é só indício (página escrita uma vez por quadro, e não por lote, também serve e fica fora dela).
+  Poucas centenas a poucos milhares de páginas: segue para desenho (Neon; forks primeiro, `xLichx` `2dad3dbe` é
+  vizinho). `calls past the table` alto (mais de 3.072 páginas por janela): espalhado, a proposta cai.
+- **Derrubaria:** a contagem espalhada; ou o FE com o mod `60 FPS` (sem teto) e `collect-*` de volta não mostrar a
+  cauda melhor em pares alternados, o que diria que o ganho de cauda de 10.72 era efeito do teto.
+- **`collect-*` de volta para o grupo?** Possível como reversão de `0d96d981` (1.360 linhas, com harness e mutantes),
+  mas não antes de fechar o alarme acima; fica atrás da contagem.
+
+### 10.111 Leitura do censo de páginas: o conjunto é pequeno e fixo (planejador, 2026-11-29; partida `185103`, `26fd925a`, `medio`, relato do usuário por captura de tela)
+
+Medido, uma partida (carregada pela pasta, logo depois da do Ocarina; FE por hipótese até o usuário confirmar), 11 janelas depois da carga, braço padrão
+(`held_write_answer=mirror`):
+
+| Janelas | `OnCPUWrite` na trava | Páginas distintas por janela | Lotes por janela | `calls past the table` |
+| --- | --- | --- | --- | --- |
+| carga (3) | 8,2 a 28,8 mil/s | 225 a 3.072 (teto numa) | 350 a 774 | 0, 0, 5 |
+| cena (11) | 35,9 a 41,0 mil/s; as 8 últimas 38,9 a 41,0 | 1.819 a 2.615; as 6 últimas **1.886 a 1.895** | 958 a 1.301 | 0 |
+
+Ocarina, partida `184935` (mesma build e perfil; o `.info` traz o nome do jogo), uma partida:
+
+| Janelas | `OnCPUWrite` na trava | Páginas distintas por janela | Lotes por janela | `calls past the table` |
+| --- | --- | --- | --- | --- |
+| abertura (6) | 0,1 a 2,6 mil/s | 3 a 851 | 0 a 285 | 0 |
+| cena (4) | 11,6 a 14,8 mil/s, depois 26,6 mil/s | **374 a 435** | 899 a 1.527 | 0 |
+| uma janela de troca | 66,9 mil/s | 3.072 (teto) | 2.237 | 1.998 |
+| cena seguinte (2) | 8,0 e 12,4 mil/s | 260 e 261 | 2.037 e 2.635 | 0 |
+
+- **Ocarina: mesmo padrão, conjunto menor** (~400 páginas, ~30 a 35 passagens por página por segundo). O conjunto
+  muda com a cena (435 → 260) e há uma janela de troca que estoura a tabela: a classificação tem de entrar e sair
+  rápido e aguentar a rajada da troca sem custo. Isso responde à segunda medida pedida abaixo para o Ocarina.
+
+- **O conjunto é fixo:** nas seis últimas janelas a contagem varia 9 páginas em ~1.890 (7,4 MiB). São as mesmas
+  páginas voltando (hipótese forte: a contagem não diz quais, mas um conjunto que rodasse não pararia no mesmo número).
+- **Cada página passa pela trava ~21 vezes por segundo** (40 mil ÷ 1.890): perto de uma vez por quadro, não por lote.
+  Bate com `0 pages written in >=90%` dos lotes, que era só indício (10.110).
+- **Veredito pelo critério de 10.110: segue para desenho.** Poucos milhares de páginas concentram todas as ~40 mil
+  esperas de trava por segundo das threads do jogo.
+- **O que o número muda na proposta:** a página é escrita uma vez por quadro e há ~250 a 300 lotes por segundo. Marcar
+  as ~1.890 sujas a cada lote reenviaria, em todo lote, as que são usadas em vários lotes sem serem reescritas. O
+  desenho tem de escolher o grão da marca (por lote, exato como as escritas seguradas; ou relaxado declarado, com o
+  conteúdo conferido por amostra) e dizer o custo de reenvio de cada um.
+- **Pedido de desenho (Neon, classe contrato; fundação 4.2 se depender de outra peça):** classificar por comportamento
+  observado, sem jogo; entrada e saída da classe com contador e linha de log; página que a GPU escreve fica fora;
+  texturas ficam fora (filtro de página); caminho antigo intacto atrás de política; forks primeiro (`xLichx`
+  `2dad3dbe`). Grandeza direta: chamadas de `OnCPUWrite` na trava (40 mil/s → perto de 0) **sem** subir
+  `slow writes/s` (o que derrubou o `EXP35`), e bytes reenviados por segundo. Previsto no quadro: −2 a −5 ms no FE
+  (hipótese, teto do ETL de 10.53).
+- **Derrubaria:** os bytes reenviados custarem mais que as esperas tiradas; ou o conjunto mudar de cena para cena a
+  ponto de a classificação viver entrando e saindo (medir o censo numa segunda cena e no Ocarina).
+- **Custo do censo ligado:** uma busca numa tabela de 4.096 entradas por página, dentro da trava, em toda chamada; só
+  com `medio`. Sai junto com a decisão do desenho.
+
+### 10.112 Rascunho de contrato das páginas voláteis de buffer (2026-11-29, sobre `852d424a`)
+
+**Proposta.** `volatile_buffer_pages=off|on`, fundação E5 (`AGENTS.md` 4.2), padrão `off`. Páginas de buffer que a CPU
+reescreve com frequência deixam de pedir proteção pelo cache de buffers. A Trás confere o conteúdo no primeiro uso de
+cada lote e só envia os bytes alterados. A fundação habilita o A/B de remoção da espera em `OnCPUWrite` na praça do FE.
+Com `off`, o custo previsto é um teste do modo nos pontos de integração, com censo, tabela e cópias da fundação inativos.
+
+**O que sustenta.** `WritePageCensus::Note` conta incidências por página que chegam ao caminho com trava, inclusive páginas
+de uma mesma chamada que cruza fronteira. O número de chamadas que realmente bloquearam vem do ETL. A variação pequena
+de cardinalidade no FE sustenta a hipótese de recorrência, sem identificar as páginas. A janela de relatório é de pelo
+menos 4 s (`back_thread_stats.cpp`, `Report`); o denominador é `OnCachedWrites` com dados. Sujar todas as ~1.890 páginas
+em 250–300 lotes/s moveria **1,8–2,2 GiB/s** se todas fossem consumidas a cada lote (hipótese de teto de tráfego).
+No Ocarina, ~400 páginas a 225–382 lotes/s dão **0,34–0,58 GiB/s**. Uma marca por quadro seria mais barata e deixaria
+uma escrita entre listas atrasar até o próximo quadro. A checagem sob demanda preserva o grão de lote e cobra pelo
+conjunto efetivamente consumido. Reusa `DeferredPageCaching`, o porte de `xLichx` `2dad3dbe` já presente em `6e9d1448`
+(`perf-ledger.md` 6.3–6.4). Esse porte retira o custo de desproteger de dentro da trava. A classificação e a checagem são
+o delta local. A leitura direta das pontas de `xLichx` e `xFritchx` ficou bloqueada nesta sessão (HTTP 403); a comparação
+usa o levantamento registrado e o código do porte local.
+
+**Elegibilidade e classificação.** A chave é a página física de 4 KiB e a geração de seu backing. Mudança no conjunto
+de aliases invalida a geração usada na classificação.
+Começar por páginas inteiras de buffers usados só para leitura pela GPU, com todos os usos passando pelas rotas de
+sincronização auditadas. Textura (inclusive buffer de textura), código ou dados de shader lidos fora dessas rotas,
+handles, listas, reports, destino de GPU/DMA e páginas com cópia, download ou escrita segurada pendente vetam aquele
+backing. Um uso desconhecido veta também. Consultar os donos de página, inclusive aliases, antes de desproteger e antes
+de registrar qualquer uso incompatível. O censo vira observação de candidatas elegíveis: entrada após 8 avisos de escrita
+distribuídos por pelo menos 3 lotes distintos em 250 ms (limiares iniciais para a medida). Limitar observação a 3.072
+páginas e a classe ativa a 2.048 (até 8 MiB de cópias de referência). Em tabela cheia, novas candidatas seguem protegidas
+e somam ao contador. Revalidar em rodízio com proteção após 1 s, expirar após 250 ms sem consumo ou 8 lotes consumidos sem
+mudança, e exigir nova observação na entrada seguinte. Nenhuma classificação usa título, endereço fixo, nem evento de cena.
+
+**Estado e proteção.** O cache Vulkan guarda a classe, a versão consumida e o último conteúdo enviado por página e pela
+identidade do buffer residente. Uma marca separada em `WordManager` suspende apenas a contribuição de proteção do cache
+de buffers em `UpdatePagesCachedBatch`. A transição passa pelo rastreador que serializa mapa, geração e contagem de
+referências da página. Desproteger depois de publicar o estado volátil. Na saída, manter a checagem ativa até restaurar
+a proteção e invalidar as gerações e os memos de upload. O primeiro uso incompatível espera essa transição e roda a
+sincronização antiga sobre o conteúdo atual, antes de usar ou entregar a página ao novo dono. `MarkWrittenBuffer`, cópia
+de buffer, registro de página de lista, `TrackImage`, registro de dependência de shader e desmapeamento têm de revogar
+antes de publicar o novo uso. A mesma barreira cobre uma desproteção já enfileirada, aliases, reuso de endereço e fim de
+sessão. Em caso de dúvida sobre o backing, falha de transição ou caminho sem cobertura, ficar no rastreio normal e contar
+o motivo. Sem esperar a Render segurando trava de cache ou de mapa.
+
+**Visibilidade e upload.** A época do consumo avança nos limites de `GPU::Impl::InvalidateGPUCache` já ordenados com o
+trabalho da Trás, inclusive chamada cujo `Gather` sai vazio. Fences e aplicação fora da Trás preservam a ordem de
+publicação dessas fronteiras. A época do censo serve só para medir. No primeiro uso da página em cada época, antes de
+qualquer atalho de buffer limpo, copiar pelo caminho de leitura de memória de convidado do upload para staging e comparar
+essa cópia com os bytes enviados ao buffer residente. Usar comparação de bytes inteira e enviar da mesma cópia staging
+quando diferente. Uma página fora do consumo do lote custa zero bytes de comparação ou upload. Recriar ou trocar o
+buffer força a primeira sincronização. Cópia, geração e destinação ficam na mesma ordem que `SynchronizeBuffer` e os
+comandos destacados pelo `EHalf` de `TryPostDraw`. A Render reproduz o comando do pacote sem reler RAM. Os memos de
+geometria e UBO só podem responder após a checagem do lote para todo o intervalo usado. Os consumidores que não passam
+por esse ponto perdem a elegibilidade. O relaxamento declarado é reutilizar o primeiro conteúdo observado no mesmo lote
+mesmo se a CPU o reescrever entre dois usos. Escrita ordenada depois da primeira checagem fica visível no primeiro uso
+do lote seguinte. A segurança da leitura de RAM segue o contrato do upload existente. A saída é `off`.
+
+**Regra de coerência.** A página volátil nunca entra como escrita segurada de página limpa. `GPUDirtyMemoryManager`,
+`HeldWriteMirror`, `CachedWriteMemory` e o alarme de D1 continuam atendendo o caminho normal. Antes de qualquer marca de
+GPU, entrega de download ou reaproveitamento de backing, a página tem de estar protegida e fora da classe. Uma sobreposição
+detectada com estado volátil é erro: desarma novas admissões, registra o endereço e retorna ao rastreio normal. Um único
+caso reproduzível de imagem errada ou divergência fora da janela relaxada derruba o braço.
+
+**Régua.** Primeiro validar cobertura no censo de páginas elegíveis, em `off`, inclusive segunda cena do FE e troca de
+cena do Ocarina. Se as rotas cobertas não concentrarem a maior parte das incidências, parar antes de ampliar o contrato.
+`[VolatileBufferPages]` dá o modo efetivo e, com `medio`, admissões, saídas por motivo, saturação, páginas ativas,
+checagens por época, bytes comparados/reenviados por segundo e custo de staging, além de sobreposições. No mesmo `Release`,
+comparar `off` e `on` alternados na praça do FE sem teto de 30 FPS e no Ocarina embaixo da sacada e após troca de cena.
+Alvo inicial: queda de pelo menos 80% nas incidências do censo da cena estável (~40 mil/s → ≤8 mil/s), queda nas esperas
+do ETL e `slow writes/s` dentro do ruído. Medir o efeito com a proteção realmente retirada (`cached count` chega a zero).
+Separar bytes relidos da RAM dos bytes realmente copiados à GPU. A previsão de
+−2 a −5 ms no FE ainda é hipótese de 10.110. Se comparação, upload ou churn devolverem a espera ao quadro, retirar a
+fundação. Na validação do contrato, reaproveitar os casos dos harnesses de `gpu-written-lists` e `buffer-commands` para
+cobrir revogação antes do primeiro uso incompatível, reuso de endereço, lote vazio, dois usos com escrita entre eles e
+reprodução atrasada da Render. Os casos novos derrubam a remoção de cada guarda correspondente.
+
+### 10.113 Pré-revisão do rascunho 10.112: a direção serve, três pontos impedem o código (planejador, 2026-11-29; a pedido do usuário)
+
+**Serve ao propósito?** Na direção, sim: tira a proteção das páginas que o jogo reescreve, mantém o grão de lote das
+escritas seguradas e troca "marcar tudo sujo" por conferir o conteúdo no primeiro uso, que era o risco de 10.111.
+A régua pede o que derrubou o `EXP35` (`slow writes/s` no ruído). Como está, porém, não entrega o ganho medido:
+
+- **[B1] Os limiares de entrada e saída contradizem o censo.** Entrada: 8 avisos em 250 ms. Medido em 10.111: cada
+  página passa pela trava ~21 vezes/s no FE (5 em 250 ms) e ~33/s no Ocarina (8 em 250 ms, no limite). No FE quase
+  nenhuma página entraria. Saída "8 lotes consumidos sem mudança": a página muda uma vez por quadro e há ~9 lotes com
+  dados por quadro (mais os vazios, que o rascunho também conta como época); ela sairia quase todo quadro. Os limiares
+  têm de ser na escala do quadro (por exemplo, escrita em N de M janelas de ~100 ms; saída por tempo sem mudança).
+- **[B2] Falta o teto do custo novo, e ele cai na Trás.** O ganho previsto é das threads do jogo; a comparação de
+  4 KiB e a cópia de referência rodam na Trás, que é o limite do FE em 70 a 82% do quadro. O custo depende de quantos
+  pares (página, época) são consumidos por segundo, e isso ninguém mediu: de ~1.890 por quadro (barato, ~0,2 ms) a
+  ~1.890 × dezenas de épocas (alguns ms, mais que o ganho). `AGENTS.md` 4.2 pede o teto antes do código: contar, só
+  com estatística, os usos por página do censo por época de `InvalidateGPUCache`, inclusive as vazias. O critério de
+  queda precisa de número do lado da Trás (por exemplo, `back` ocupada não sobe mais que o ruído).
+- **[B3] É contrato demais antes de provar que tirar a espera move o quadro.** O `EXP35` tirou a espera inteira e o
+  quadro do FE não andou; a hipótese de 10.110 (foi o caminho lento que comeu o ganho) ainda não foi medida. Antes de
+  elegibilidade por aliases, revogação em seis donos e cópias de referência, cabe um experimento de teto barato
+  (4.1, atrás de `getenv`): página do censo acima do limiar, nunca escrita pela GPU (`SessionGpuWrittenPages`), deixa
+  de voltar a "limpa" no cache de buffers (fica sempre suja, sem proteção própria; texturas seguem protegendo as
+  suas). Reenvia a cada uso, então mede o **lado do jogo** sem o caminho lento: se nem assim a cauda ou o quadro do
+  FE melhorarem (com o mod `60 FPS`), a fundação cai sem custo; se melhorarem, o contrato de 10.112 se justifica e a
+  conta de bytes reenviados sai do mesmo log.
+
+Sugestões, não bloqueiam:
+- **[D1] O grão como política** (`lote|quadro`): pela regra "na dúvida, o rápido" (4.1), o relaxado por quadro deve
+  ser braço medido, não descartado no desenho.
+- **[D2] Forks:** a leitura de `xLichx`/`xFritchx` ficou sem fazer (403 na sessão do autor); o planejador tem os
+  clones e confere antes do fechamento.
+- **[D3] Tamanho:** 2.048 páginas ativas cabem no FE medido (~1.890) com 8% de folga; uma cena maior satura. Dizer o
+  que acontece na saturação além de contar.
+
+**Estado:** `em desenho`; volta ao autor pelos três [B]. O revisor final lê depois do delta.
+
+### 10.115 FE com o mod `60 FPS`: a sonda corta passagens e derruba o quadro (2026-11-29)
+
+Uma partida por braço, `185103` (`26fd925a`, `medio`) e `192214` (`390e10cb`, `medio` + `EDEN_VOLATILE_PAGES=1`).
+Os `.info` confirmam FE pelo ID `04007EF01F8AE000`, `Release`, PGO desligado e as mesmas políticas e opções registradas.
+Ambos aplicaram o IPS `60 FPS` e usaram `Native present swap interval 1`. O diff em `src/` entre builds é só a sonda.
+As primeiras três janelas de apresentação são parecidas (19,2, ~50, ~56/48 FPS). O trecho de jogo diverge depois.
+Faltam confirmação da rota por captura de cena, repetição alternada no mesmo executável e os CSVs originais. Os logs
+e os `.info` estão em `docs/logs/2026-11-29-volatile-390e10c/`.
+
+| Grandeza | `off` | `on` |
+| --- | ---: | ---: |
+| `FrameStats` #8–11, quadros / tempo | 451 / 16,018 s | 125 / 16,370 s |
+| Quadro médio / FPS nesse trecho | 35,5 ms / 28,2 | 131,0 ms / 7,6 |
+| Quadros acima de 100 ms nesse trecho | 0/451 | 85/125 |
+| `1% low` no trecho automático de cada `.info` | 4,5 FPS | 2,3 FPS |
+| Censo de escritas e tomadas `OnCPUWrite`, por segundo | 40,7 mil / 71,8 mil | 9,6 mil / 15,2 mil |
+| Espera total `OnCPUWrite` das threads do jogo | 777 ms/s | 474 ms/s |
+| `slow writes/s`, todos os núcleos | 1,30 M | 0,31 M |
+| Trás ocupada / `stage buffers` em E | 81,7% / 10,9% | 84,5% / 47,1% |
+| Espera `Finish` na Trás | 15,6 ms/s | 135,3 ms/s |
+| Download de tabela de handles, tempo médio por chamada (mediana das janelas) | 187 µs | 6.492 µs |
+
+Stats de CPU são medianas de quatro relatórios entre 43 e 60 s de cada log. A janela `FrameStats` usa os mesmos números
+de relatório de apresentação após a abertura. As taxas por segundo caem junto com a produção de quadros. Normalizando
+aproximadamente, o censo passa de ~1.440 para ~1.260 incidências/quadro, e a espera somada do jogo passa de ~28 para
+~62 ms/quadro. A diferença de `1% low` cobre o trecho automático de cada execução, com aberturas distintas.
+
+**Leitura.** A sonda reprova como implementação: manter sujo a cada uso derruba o quadro e a cauda. A alta de `stage
+buffers` e `Finish` aponta para pressão de sincronização e upload na Trás. Os milhões de incidências em `KeepMask`
+registrados no 10.114 contam passagens repetidas. Continuam sem medida os bytes efetivamente reenviados, os pares
+distintos (página, época) de [B2] e o ganho que seria possível sem o reenvio repetido. [B3] fica sem evidência para
+promover o contrato. Manter a chave desligada. Uma eventual confirmação usa `390e10cb` nos dois braços na mesma cena.
+
+### 10.116 FE com o mod `60 FPS`: limite de 16 ms recupera o quadro (2026-11-29)
+
+Partida `195146`, log do usuário. O log confirma `131ed096`, FE pelo ID `04007EF01F8AE000`, stats `medio`, IPS `60 FPS`,
+swap interval 1 e modo `EDEN_VOLATILE_PAGES=2`. Faltam `.info`, CSV, imagem e controle no mesmo executável. Comparação
+com o 10.115, uma partida por braço. Quadro nas janelas `FrameStats` #8–11 e CPU pela mediana dos relatórios entre 43 e
+60 s de cada log (quatro nos braços anteriores, cinco no modo 2).
+
+| Grandeza | Controle histórico | Modo 1 | Modo 2 |
+| --- | ---: | ---: | ---: |
+| Quadro médio / FPS | 35,5 ms / 28,2 | 131,0 ms / 7,6 | 37,0 ms / 27,0 |
+| Acima de 40 ms no trecho | 30/451 | 123/125 | 78/433 |
+| Acima de 100 ms no trecho | 0/451 | 85/125 | 0/433 |
+| `stage buffers` em E | 10,9% | 47,1% | 11,4% |
+| Espera `Finish` na Trás | 15,6 ms/s | 135,3 ms/s | 16,2 ms/s |
+| Censo de escritas / tomadas `OnCPUWrite` | 40,7 / 71,8 mil/s | 9,6 / 15,2 mil/s | 39,4 / 69,1 mil/s |
+| Espera total `OnCPUWrite` | 777 ms/s | 474 ms/s | 809 ms/s |
+
+O limite entrou em ação cerca de 95–99 mil vezes por janela nas quatro janelas `[VolatilePages]` de 45–58 s. As
+transições adiadas caíram de milhões para cerca de 94–98 mil por janela. No modo 2, a segunda passagem dentro de 16 ms
+faz o upload atual e segue a transição normal para limpa. A volta de `stage buffers` e `Finish` para perto do controle
+sustenta a hipótese do reenvio repetido. A volta da espera de `OnCPUWrite` para perto do controle mostra que o limite
+também devolve o custo de proteção das escritas. Sem ganho demonstrado frente ao controle histórico. Manter `off`.
+
+### 10.117 Núcleo: false sharing no anel da trás e threads fora do `pin` (2026-11-29, sobre `14423f8b`)
+
+Caça no núcleo (`cpu_manager`, `core_timing`, `gpu_thread`, `gpu_split`, colocação das threads), a pedido do usuário.
+
+- **False sharing no `GpuSplit` (verificado no código; layout pelo `clang -fdump-record-layouts`, MSVC presumido
+  igual).** Antes de `82076d9b`, a linha 0 do objeto tinha `system` e `ring`, que a trás relê a cada entrada (as
+  chamadas indiretas do `Execute` impedem guardá-los em registrador), junto com `write_position`, que a frente escreve a
+  cada `Commit`. A linha 1 tinha `consumed_cache`, `publish_check` e `front_engine`, que a frente lê a cada comando,
+  junto com `upload_word_held`, que a trás grava a cada entrada (`std::exchange`). Microbenchmark na nuvem com o mesmo
+  padrão (Xeon de 4 vCPUs, 3 rodadas por braço): 20–51 ns por entrada contra 5–12 ns com a trás numa linha própria.
+  **Previsto:** 1–3 ms por quadro no Ocarina (2,28 M entradas/s, `findings.md`), na trás e na frente. **Derruba:** o
+  MSVC manter `ring` e `system` em registrador (sobraria só a linha 1) ou nenhum ganho acima do ruído. `82076d9b` põe
+  os campos da frente e os da trás em linhas próprias. Sem chave (não muda comportamento): A/B por build contra
+  `14423f8b`.
+- **O `pin` só afasta os núcleos do jogo (verificado).** Só frente, trás, render e núcleos do jogo chamam
+  `PinCurrentThread`. `VulkanWorker` (`TIME_CRITICAL`, ~13 ms por quadro no overlay), `HostTiming`,
+  `GPUFencingThread`, os workers de shader e as threads do driver podem dividir o núcleo físico das threads da GPU.
+  Experimento `EDEN_GPU_CPU_SETS=1` (`321f511d`, desligado): CPU sets padrão do processo sem esses núcleos, e
+  seleção explícita nas três threads da GPU. Hipótese: que o padrão do processo vale para threads que já existem
+  (a `HostTiming` nasce antes).
+- **Visto, sem código:** no Zen (`monitorx`), o `Event::WaitFor` (`common/thread.cpp:670`) espera em `MWAITX`. A
+  `HostTiming` (`HIGHEST`) fica rodando para o sistema enquanto houver evento na fila, e um acordar espúrio devolve
+  timeout antes da hora (`:688`). `timer_resolution_ns` é gravado e nunca lido. Hipótese, não conferida no STL do MSVC:
+  `FrontWake::Sleep(500 µs)` dorme ≥ 1 ms, porque o `wait_for` arredonda para milissegundos.
+
+### 10.118 Conferência de uma análise externa do núcleo, e retirada de 10.117 (2026-11-29, sobre `9a50197f`)
+
+**Retirada (10.117):** o "previsto 1–3 ms" do false sharing não apareceu. Na partida do usuário, nada mudou no quadro
+com `82076d9b` nem com `EDEN_GPU_CPU_SETS=1`. O layout fica (não custa nada); a chave sai em `cdd82709`.
+
+Uma análise de outro agente, que leu 10 arquivos e o log `ultimo.txt` do usuário (os números dela não foram conferidos
+aqui), foi checada contra o código:
+
+| Alegação | Veredito | Evidência |
+| --- | --- | --- |
+| `GuestStreamer::pending_sync` guarda o id de um Payload publicado cedo; o WFI postado é recusado por `OtherStreamersHavePendingSync` | verificado, mas **não cortar** | `query_cache.h:66`, `:466`; `vk_rasterizer.cpp:4712`. O id "vazado" é o que leva o valor até a cópia da GPU no WFI seguinte (`SyncWrites`; o slot liberado guarda o valor, `query_stream.h:142`); levar essa sincronização dentro do pacote do WFI é contrato |
+| Flags compartilhadas presas em E; `ShouldSyncView` sempre verdadeiro | verificado, e pior | com vertex input e blending dinâmicos (padrão na RTX), nada em E limpa `VertexInput`, `VertexBinding*` e `Blending` (`fixed_pipeline_state.cpp:190`, `:248`; só `UpdateVertexInput` da R, `vk_rasterizer.cpp:6207`). Cada pacote as leva de novo à R, que refaz vertex input e blending a cada draw. Experimento `EDEN_VIEW_SHARED_FLAGS=1` (`e782256f`) |
+| `FrontTakeListDraw` cai sempre em `MacroOnBack` | verificado | `on_back` fixo em `On` desde o E1-B (`maxwell_3d.cpp:85`, `:1036`). Reabrir é contrato (posse dos registradores da macro) |
+| Gather agrupado copia a cada draw (`vk_buffer_cache.cpp:1094`) | verdade, **conserto proposto errado** | `needs_gather` vem do `write_tick`, que só muda em escrita de storage pela GPU (`buffer_cache.h:3129`), não em upload da CPU; o caminho não agrupado tem o mesmo risco latente |
+| `RETURNS_BOOL` sempre falso (`invoke_result` sem `_t`) | verificado, herdado; **não consertar como está** | ligar a saída antecipada muda o `FlushRegion`, que hoje faz semi-flush de todas as queries da faixa |
+| `CopyBlock` anda pelo destino (`memory.cpp:378`) | verificado, herdado | corrigido em `2fa9ebe1`; só `Read`/`WriteIoMemoryImpl` usam |
+| `IsGranularRange` usa `page_index` | verificado, herdado | sem chamador: código morto |
+| `IsRegionRegistered` aborta no primeiro buffer | falso | os buffers são alinhados à página de cache (`AlignedCacheBufferRange`): o primeiro achado sempre cobre a faixa |
+| Lock duplo no `TryPostDraw`; `played.notify_all()` a cada pacote | verdade, pequeno | uma trava a mais por draw postado; `notify_all` sem espera não entra no kernel. Não feito |
+
+### 10.119 Segunda rodada da análise externa: o que entrou e o que caiu (2026-11-29, sobre `af338cdf`)
+
+A análise de 10.118 voltou com uma lista em dois níveis e números de perfis do usuário (`a8e735fa22-play-fe.json`,
+`ocarina.json`; não conferidos aqui). Conferido no código:
+
+| Item | Feito / veredito | Evidência |
+| --- | --- | --- |
+| Segundo lock por draw postado no `TryPostDraw` | **feito** `c62222c9`, sem chave (mesmo efeito) | o lote de storage só cresce na metade de E, sob o mesmo lock (`BeginStorageBatch`, `vk_buffer_cache.h:311`); sem scatter, a limpeza não grava nada |
+| `played.notify_all()` em todo `Retire`; atômicos de E e R numa linha | **feito** `94a99458` | par de Dekker `front_waiters`/`played` (`seq_cst` nos dois lados); 30 casos `[render-thread]` em O2, TSan e ASan; mutante "nunca notificar" trava um caso (morto por tempo esgotado) |
+| `Read<T>` sem o `host_ptr` | **feito** `da11bf9a` | o mesmo ponteiro que `HandleRasterizerWrite` já recebia |
+| `consumed` a cada 4.096 palavras atrasa o `WaitListCut` | **experimento** `EDEN_CONSUMED_EARLY=1` (`d9da1e0f`) | só no corte de lista; no dreno completo o alvo é o fim do anel, e a trás já publica quando seca |
+| `binding_epoch` fora da chave do memo de UBO | **cai** | o memo também garante que o `buffer_id` guardado existe (`buffer_cache.h:1199`); `CreateBuffer`/`DeleteBuffer` sobem o epoch. A tradução já tem memo próprio (`TranslateBindGpuAddr`) |
+| Não invalidar os keeps de UBO no compute | **já medido** | `EDEN_UBO_KEEP_COMPUTE` (`b01522b9`, saiu em `124190ac`: nenhum dispatch preservou keep) |
+| 3 `fetch_add` por binding de storage nativo | **só com stats** | atrás de `Probes(Storage, Medium)` (`buffer_cache.h:4632`): custo da medida `medio`, não do jogo |
+| Cópia do `NativeQmdScheduler` na frente | adiado | `CopyStatesFrom` já é incremental (`native_qmd.h:49`); a cópia inteira só ocorre fora da janela de 4.096 mudanças; é custo da frente, que espera a trás |
+| `e2_samples_budget=e2-2` padrão; `RingCapacity` 64→128 | medir antes, sem código | `EDEN_POLICY=e2_samples_budget=e2-2` já existe; `RingCapacity` dimensiona também o array de `PostedSlot` (`vk_rasterizer.cpp:618`) |
+| `WordManager`, `FenceManager`, `LandReadDownload` fora do lock, `WaitForRenderAtDrain` no corte, gather coerente, WFI com o `SyncValues`, `occl-lean`, upload inline, `FrontTakeListDraw` | adiados | mexem em coerência ou sincronização: pedem desenho antes do código |
+
+### 10.120 Terceira rodada da análise externa: VIDS desligado por erro de versão e quatro bugs (2026-11-29, sobre `ecdbd9d8`)
+
+**Correção de 10.118:** o log do usuário (`20261129-172449`, NVIDIA 610.88) mostra `Disabling broken
+VK_EXT_vertex_input_dynamic_state` e `dyna_state: EDS2`. Sem VIDS e sem blending do EDS3, E já limpa `VertexInput` e
+`Blending` (`fixed_pipeline_state.cpp:211`, `:250`); só `VertexBinding*` fica preso. Nessa máquina, a R não refaz
+vertex input nem blending a cada draw, e `EDEN_VIEW_SHARED_FLAGS` só destrava o salto de sincronização da view. Com
+`EDEN_NVIDIA_VIDS=1`, o `VertexInput` passa a ficar preso, e as duas chaves se medem juntas.
+
+| Item | Veredito | Evidência / feito |
+| --- | --- | --- |
+| VIDS desligado na RTX | **bug de versão** | `vulkan_device.cpp:1311` compara o empacotamento da NVIDIA com `VK_MAKE_API_VERSION(580, 119, 2, 0)`, cujo major passa de 7 bits; 580.119, 610.88 e 999.99 falham todos. Experimento `EDEN_NVIDIA_VIDS=1` (`ab3802c3`). A checagem da Intel tem o mesmo problema de formato |
+| `KeplerCompute::uploads` cresce em modo nativo | **verificado**, feito `857a66a6` | o `launch` (0xaf) é tomado por `ProcessNativeMethod` (retorna `true`), então o `clear` nunca roda |
+| Volta do stream buffer zera cursores antes de checar | **verificado**, herdado, feito `5540345e` | a chamada seguinte toma o offset 0 em uso ou percorre faixa invertida |
+| Padding das entradas de descritor no `memcmp` | **verificado**, feito `d1b1aa89` | imagem e endereço deixam 4 bytes, texel buffer 16; o reuso do último payload (`vk_graphics_pipeline.cpp:3057`) via diferença |
+| Upload inline de várias palavras pula bytes pendentes | **verificado**, feito `9fca3e8f` | `engine_upload.cpp:122`: o caminho direto movia `flushed_offset` sem gravar o pendente |
+| `AlphaToCoverageEnable` sobrescrito no `tables[0]` | verificado, herdado; não feito | só pesa com alpha-to-coverage dinâmico (EDS3); a palavra já tem três donos |
+| Pontilhado de linha fora do `Size()`; `depth_bounds` mortos | verificado; não feito | raro, e mexer no layout invalida o cache de pipelines em disco |
+| `DrawArrayInstanced` deixa `Instance` armado | código igual ao do yuzu; não feito | pede contador antes de mudar a semântica do draw |
+| Corrida do `native_turing` na criação de pipeline | não acontece nessa máquina | só lido sem suporte a geometry shader |
+| `notify_all` por chunk no `VulkanWorker` | verdade, pequeno | ~6.000/s numa thread fora do gargalo |
+| Submit com a GPU ociosa a cada 100 µs | experimento `EDEN_IDLE_SUBMIT_US` (`7be0e91d`) | calibra latência contra submits |
+| Retomadas do QMD por `data_upload`, trava do staging, `FrontTakeListDraw` | adiados | mexem na simulação da frente ou em sincronização |
+
+`upload-staging-harness` já quebrava antes (`guard` não declarado no `FreeDeferred` extraído): não cobre esta entrega.

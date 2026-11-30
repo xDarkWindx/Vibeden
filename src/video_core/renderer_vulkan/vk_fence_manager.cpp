@@ -8,6 +8,9 @@
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
+// FenceManager::PopAsyncFlushes hands the texture cache a lambda (BC3-B7: the buffer cache is told of the buffers it downloads),
+// so TextureCache::PopAsyncFlushes is a member template that this translation unit instantiates: its definition is needed here.
+#include "video_core/texture_cache/texture_cache.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
 namespace Vulkan {

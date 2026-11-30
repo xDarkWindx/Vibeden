@@ -91,8 +91,8 @@ void NvMap::UnmapHandle(Handle& handle_description) {
     if (handle_description.pin_virt_address) {
         host1x.gmmu_manager.Unmap(static_cast<GPUVAddr>(handle_description.pin_virt_address),
                             handle_description.aligned_size);
-        host1x.Allocator().Free(handle_description.pin_virt_address,
-                                static_cast<u32>(handle_description.aligned_size));
+        // 10.23: held with the GMMU unmap above during the shutdown, so no pin reuses the range before the drain.
+        host1x.FreePinRange(handle_description.pin_virt_address, static_cast<u32>(handle_description.aligned_size));
         handle_description.pin_virt_address = 0;
     }
 

@@ -13,10 +13,11 @@ sys.path.insert(0,str(ROOT/'tools/common'))
 from catch2_executor import ExecutorError,run_controls,list_cases,run_case,case_spec
 OUT=Path(os.environ.get('CMD_DIAG_MUTANTS_OUT','/tmp/command-list-mutants'))
 CXX=os.environ.get('CXX','g++')
-# Compiler dependency flags can be supplied through CXX (the ordinary project runner convention).
+# Include flags (the fmt 10+ headers on a cloud image with fmt 9) come from CMD_DIAG_INCLUDES, as in run.sh.
 MUTANTS={
  'maxwell-early-run':('engines/maxwell_3d.cpp','if (amount == methods_pending) {','if (amount != 0) {'),
- 'kepler-early-run':('engines/kepler_compute.cpp','methods_pending - i <= 1, segment','true, segment'),
+ # Three loops in KeplerCompute::FrontCallMultiMethod pass this flag; the case of this name reaches the first (registers 0xe00 and up).
+ 'kepler-early-run':('engines/kepler_compute.cpp','method >= 0xe00 && method < fs.registers.size()) {\n        for (u32 i = 0; i < amount; ++i) {\n            FrontCallMethod(system, split, method, base_start[i], methods_pending - i <= 1, segment','method >= 0xe00 && method < fs.registers.size()) {\n        for (u32 i = 0; i < amount; ++i) {\n            FrontCallMethod(system, split, method, base_start[i], true, segment'),
  'maxwell-drop-continuation':('engines/maxwell_3d.cpp','fs.parameters.insert(fs.parameters.end(), base_start, base_start + amount);','fs.parameters.assign(base_start, base_start + amount);'),
  'kepler-drop-continuation':('engines/kepler_compute.cpp','fs.parameters.push_back(argument);','fs.parameters.assign(1, argument);'),
  'compute-front-as-observed':('dma_pusher.cpp','''if constexpr (Observe) if (command_observation) command_observation->Missing(VideoCommon::CmdDiag::Route::FrontConsumed, num_methods);
@@ -54,14 +55,36 @@ MUTANTS={
                         maxwell3d->FrontCallMultiMethod''','''if constexpr (Observe) if (command_observation) command_observation->Ring({base_start,num_methods}, dma_state.dma_word_offset / 4);
                         maxwell3d->FrontCallMultiMethod'''),
  'no-ring-observation':('gpu_split.cpp','if (observation) observation->Ring({reinterpret_cast<const u32*>(entry + head), piece}, word_offset);','(void)observation;'),
+ 'macro-end-no-clear':('gpu_split.cpp','        ClearNativeFailures(reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]));\n        return 2;','        return 2;'),
  'no-immediate-publish':('gpu_split.cpp','Commit(words);\n    Publish();','Commit(words);'),
  'no-suffix-resume':('dma_pusher.cpp','id.resume = command_resume_offset;','id.resume = 0;'),
  # docs/speed-round.md V1.2: the native acquire's fences when a suspended channel is checked again.
- 'acquire-check-ignores-idle':('engines/puller.cpp','acquire_fences.OnCheck(AcquireFencesMode(), idle)','acquire_fences.OnCheck(AcquireFencesMode(), true)'),
+ 'acquire-check-ignores-idle':('engines/puller.cpp','acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, idle)','acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, true)'),
+ # docs/draw-path-plan.md 32.202: idle in effect only where read traps arm.
+ 'acquire-check-ignores-effective':('engines/puller.cpp','acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, idle)','acquire_fences.OnCheck(AcquireFencesMode(), idle)'),
+ 'acquire-effective-ignores-channel':('engines/puller.cpp','ReadBackTraps(), dma_pusher.memory_manager.UsesNativeTiling())','ReadBackTraps(), true)'),
+ 'acquire-effective-ignores-read-back':('engines/puller.cpp','ReadBackTraps(), dma_pusher.memory_manager.UsesNativeTiling())','true, dma_pusher.memory_manager.UsesNativeTiling())'),
  'acquire-idle-release-forces':('engines/puller.cpp','ReleaseFences(false);\n            observed','ReleaseFences(true);\n            observed'),
  'acquire-idle-release-no-reread':('engines/puller.cpp','            observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);\n            matched = native_acquire->Matches(observed);\n            break;\n        case NativeAcquireFences::Action::Force:','            break;\n        case NativeAcquireFences::Action::Force:'),
  'acquire-idle-force-no-reread':('engines/puller.cpp','BackStats::shared.acquire_idle_force_ticks);\n            matched = native_acquire->Matches(observed);','BackStats::shared.acquire_idle_force_ticks);'),
  'acquire-forced-wait-releases':('engines/puller.cpp','dma_pusher.rasterizer->ReleaseFences(true);\n        word','dma_pusher.rasterizer->ReleaseFences(false);\n        word'),
+ 'bc1-b5-cached-cut-ignores-halt':('gpu_split.h','''            WaitListCutSlow();
+        } else {
+            RenderThread::ThrowIfFatalHalt();
+        }''','''            WaitListCutSlow();
+        }'''),
+ 'bc1-b5-slow-early-cut-ignores-halt':('gpu_split.cpp','''    if (!active || consumed_cache >= cut_target) {
+        RenderThread::ThrowIfFatalHalt();
+        return;''','''    if (!active || consumed_cache >= cut_target) {
+        return;'''),
+ 'bc1-b5-waiting-cut-skips-render':('gpu_split.cpp','    (void)RenderThread::WaitForRenderAtDrain();','    (void)0;'),
+ 'bc1-d11-space-flushes-carry':('gpu_split.cpp','    if (drain || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {',
+                                '    if (drain || front_waiting.load(std::memory_order_seq_cst) || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {'),
+
+ 'fm-1-copies-the-one-shot': ('engines/maxwell_3d.cpp',
+    'if (fs.parameters.empty() && amount == methods_pending) {',
+    'if (false && fs.parameters.empty() && amount == methods_pending) {'),
+
 }
 def build(directory,mutation=None):
     directory.mkdir(parents=True,exist_ok=True)
@@ -78,7 +101,7 @@ def build(directory,mutation=None):
     binary=directory/'tests'
     binary.unlink(missing_ok=True)
     source=lambda rel: str(target if target and target.name==Path(rel).name and target.suffix=='.cpp' else ROOT/rel)
-    args=[CXX,'-std=c++20','-O2','-pthread','-DFMT_HEADER_ONLY','-ffunction-sections','-fdata-sections','-I',str(directory),'-I',str(HERE/'fakes'),'-I',str(ROOT/'src'),source('src/video_core/dma_pusher.cpp'),source('src/video_core/gpu_split.cpp'),str(directory/'puller.cpp'),str(HERE/'integration.cpp'),str(ROOT/'src/tests/video_core/command_list_diag.cpp'),'-Wl,--gc-sections','-lCatch2Main','-lCatch2','-o',str(binary)]
+    args=[CXX,'-std=c++20','-O2','-pthread','-DFMT_HEADER_ONLY','-ffunction-sections','-fdata-sections',*os.environ.get('CMD_DIAG_INCLUDES','').split(),'-I',str(directory),'-I',str(HERE/'fakes'),'-I',str(ROOT/'src'),source('src/video_core/dma_pusher.cpp'),source('src/video_core/gpu_split.cpp'),str(ROOT/'src/video_core/gpu_thread_placement.cpp'),str(directory/'puller.cpp'),str(HERE/'integration.cpp'),str(ROOT/'src/tests/video_core/command_list_diag.cpp'),'-Wl,--gc-sections','-lCatch2Main','-lCatch2','-o',str(binary)]
     with (directory/'build.log').open('w') as log: subprocess.run(args,check=True,stdout=log,stderr=subprocess.STDOUT)
     return binary
 
@@ -86,7 +109,13 @@ def exercise(binary,directory,protocol):
     cases=list_cases(binary,'[cmd-diag],[cmd-integration]',dict(os.environ))
     killed=[]
     for i,name in enumerate(cases):
-        outcome=run_case(binary,case_spec(name),dict(os.environ),directory/f'{i}.xml',protocol)
+        env=dict(os.environ)
+        # The fence cases of mode idle are hidden from the plain runs and get their policies named here, as run.sh does
+        # (read once; with read traps, 32.202, unless the case says without; idle and trap-early are the defaults since
+        # draw-path-plan.md 32.215, so "without" names native_read_back=fence).
+        if 'idle without read traps' in name: env['EDEN_POLICY']='native_acquire_fences=idle,native_read_back=fence'
+        elif 'native acquire fences (V1.2), idle' in name: env['EDEN_POLICY']='native_acquire_fences=idle,native_read_back=trap-early'
+        outcome=run_case(binary,case_spec(name),env,directory/f'{i}.xml',protocol)
         if outcome=='kill': killed.append(name)
     return cases,killed
 

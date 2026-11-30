@@ -18,6 +18,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
 #include "video_core/gpu.h"
+#include "video_core/gpu_thread_placement.h"
 
 namespace Core {
 
@@ -185,6 +186,8 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
     Common::SetCurrentThreadName(name.c_str());
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
+    // docs/draw-path-plan.md 34 (gpu_thread_placement=pin): the guest cores keep off the GPU threads' cores.
+    VideoCommon::GpuThreadPlacement::PinCurrentThread(VideoCommon::GpuThreadPlacement::Role::Guest);
     auto& data = core_data[core];
     data.host_context = Common::Fiber::ThreadToFiber();
 

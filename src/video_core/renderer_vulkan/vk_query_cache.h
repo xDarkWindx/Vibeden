@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "video_core/query_cache/query_cache_base.h"
+#include "video_core/render_view.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 namespace VideoCore {
@@ -41,6 +42,9 @@ public:
     void SyncValues(std::span<SyncValuesType> values, VkBuffer base_src_buffer = VkBuffer{});
 
     void Barriers(bool is_prebarrier);
+    [[nodiscard]] bool SamplesCpuOnly() const noexcept;
+    [[nodiscard]] bool OtherStreamersHavePendingSync() const;
+    void NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets);
 
     void EndHostConditionalRendering();
 
@@ -57,6 +61,15 @@ public:
     VideoCommon::StreamerInterface* GetStreamerInterface(VideoCommon::QueryType query_type);
 
     void Bind3DEngine(Tegra::Engines::Maxwell3D* maxwell3d);
+
+    /// PD2-E5-B2: the samples counter's room (E, with the render thread caught up).
+    /// L4-1: not const (it retires finished packets first, R stopped); `with_regions`: the tail's report regions too.
+    [[nodiscard]] VideoCommon::RenderView::SamplesPressure SamplesPressure(bool with_regions);
+    /// BC1-B3: the count of samples-ledger mutations made outside a posted packet (one relaxed load).
+    [[nodiscard]] std::uint64_t UnbudgetedLedgerMutations() const;
+    /// docs/critical-path-study.md 10.37.2 (e2_samples_budget=e2-2): EDEN_QUERY_SEGMENT_VALUES=1, whose seals download
+    /// (a staging request) and so are not paid on the render thread.
+    [[nodiscard]] bool SamplesDiagnoseValues() const noexcept;
 
     template <typename Func>
     void View3DRegs(Func&& func);

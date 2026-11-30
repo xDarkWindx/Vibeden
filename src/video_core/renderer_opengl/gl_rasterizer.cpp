@@ -125,16 +125,16 @@ RasterizerOpenGL::RasterizerOpenGL(Core::Frontend::EmuWindow& emu_window_, Tegra
       query_cache(*this, device_memory_), accelerate_dma(buffer_cache, texture_cache),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache),
       blit_image(program_manager_) {
-    // docs/draw-path-plan.md 29 (PD-2 E1): buffer_commands is read only by the Vulkan buffer cache runtime; the OpenGL one
-    // records direct whatever it says. Said once, so that a log of a staged or verify run on OpenGL is not taken for one.
-    if (Core::Policy::Session().buffer_commands != Core::Policy::BufferCommands::Direct) {
-        LOG_WARNING(Render_OpenGL, "[BufferCommands] buffer_commands is not direct, but only the Vulkan backend reads it: "
-                                   "OpenGL records the buffer side direct");
-    }
     // docs/draw-path-plan.md 29 (PD-2 E2): render_thread is read only by the Vulkan rasterizer.
     if (Core::Policy::Session().render_thread != Core::Policy::RenderThread::Off) {
         LOG_WARNING(Render_OpenGL, "[RenderThread] render_thread is not off, but only the Vulkan backend reads it: OpenGL "
                                    "runs every draw on the thread that prepares it");
+    }
+    // docs/critical-path-study.md 8.6 (SL-5): OpenGL keeps no list slots (ListSlots is null), so every entry indirect would
+    // carry falls back to cut, counted as no slot only with the statistics on; said once here.
+    if (Core::Policy::Session().gpu_written_lists_indirect) {
+        LOG_WARNING(Render_OpenGL, "[GpuWrittenLists] gpu_written_lists=indirect, but only the Vulkan backend carries "
+                                   "entries: on OpenGL every GPU-written entry is read back as with cut");
     }
 }
 
@@ -479,13 +479,13 @@ void RasterizerOpenGL::DispatchCompute() {
             buffer_cache.ObtainBuffer(*indirect_address, 12, sync_info, post_op);
         glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, buffer->Handle());
         glDispatchComputeIndirect(static_cast<GLintptr>(offset));
-        if (VideoCommon::BackStats::Enabled() && kepler_compute->IsNativeMode()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium) && kepler_compute->IsNativeMode()) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_dispatches, 1);
         }
         return;
     }
     glDispatchCompute(qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z);
-    if (VideoCommon::BackStats::Enabled() && kepler_compute->IsNativeMode()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium) && kepler_compute->IsNativeMode()) {
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_dispatches, 1);
     }
     ++num_queued_commands;

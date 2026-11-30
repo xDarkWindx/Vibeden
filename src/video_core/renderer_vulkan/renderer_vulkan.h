@@ -47,6 +47,11 @@ public:
                             std::unique_ptr<Core::Frontend::GraphicsContext> context_);
     ~RendererVulkan() override;
 
+    /// Phase 3: the rasterizer's threads (RasterizerVulkan::StopThreads).
+    void StopThreads() override;
+    /// Phase 4: WaitWorker -> WaitPresent -> PresentManager::Stop -> Finish -> WaitIdle. Idempotent.
+    void DrainWorker() override;
+
     void Composite(std::span<const Tegra::FramebufferConfig> framebuffers) override;
 
     std::vector<u8> GetAppletCaptureBuffer() override;
@@ -71,11 +76,6 @@ public:
 
     // Enhanced platform-specific initialization
     void InitializePlatformSpecific();
-
-    /// docs/unified-memory-plan.md 4 (UM-0), guest_memory_import=probe: tries to import the emulated physical memory
-    /// (the backing of Common::HostMemory) as a buffer and logs the result; nothing renders from it. Called once by
-    /// VideoCore::CreateGPU, after the constructor and before the renderer is bound to the GPU.
-    void ProbeGuestMemoryImport(const u8* backing, size_t backing_size) noexcept;
 
 private:
     void InterpolateFrames(Frame* prev_frame, Frame* curr_frame);
@@ -116,6 +116,8 @@ private:
     BlitScreen blit_capture;
     BlitScreen blit_applet;
     RasterizerVulkan rasterizer;
+    /// DrainWorker ran (phase 4, or the destructor's fallback).
+    bool worker_drained{};
 #ifdef HAS_LSFG
     FrameGen frame_gen;
 #endif

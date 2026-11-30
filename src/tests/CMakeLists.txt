@@ -6,8 +6,10 @@
 
 add_executable(tests
     common/bit_field.cpp
+    common/commit_wait.cpp
     common/log_budget.cpp
     common/overlay_figures.cpp
+    common/thread_budget.cpp
     common/cityhash.cpp
     common/container_hash.cpp
     common/fibers.cpp
@@ -26,6 +28,9 @@ add_executable(tests
     common/unique_function.cpp
     common/wall_clock.cpp
     core/core_timing.cpp
+    core/timing_thread_stop.cpp
+    core/service_stop.cpp
+    core/read_trap_pages.cpp
     core/system_test_context.h
     core/hardware_audio_codec.cpp
     core/hardware_audio_codec_protocol.cpp
@@ -34,6 +39,7 @@ add_executable(tests
     core/batch_decoder.cpp
     core/native_video_codec_name.cpp
     core/nx2_sysmix_ring.cpp
+    core/nx2_debug_server.cpp
     core/vfs_file_limit.cpp
     core/address_arbiter_kernel.cpp
     core/address_arbiter_contract.cpp
@@ -88,16 +94,22 @@ add_executable(tests
     video_core/discarded_ranges.cpp
     video_core/superseded_target.cpp
     video_core/collector_budget.cpp
+    video_core/video_memory_census.cpp
+    video_core/forced_wait_slice.cpp
     video_core/gpu_timestamp.cpp
     video_core/gpu_written_list.cpp
+    video_core/gpu_written_list_indirect.cpp
+    video_core/gpu_written_list_indirect_front.cpp
     video_core/gpu_written_pages.cpp
     video_core/gpu_written_registry.cpp
     video_core/diag_skip.cpp
+    video_core/diag_ceiling.cpp
+    video_core/e2_samples_budget.cpp
+    video_core/gpu_thread_placement.cpp
     video_core/draw_shortcuts.cpp
     video_core/ring_shortcuts.cpp
     video_core/quiet_pages.cpp
     video_core/pipeline_key_registers.cpp
-    video_core/guest_memory_import.cpp
     video_core/held_write_answer.cpp
     video_core/health.cpp
     video_core/alias_cover.cpp
@@ -107,19 +119,30 @@ add_executable(tests
     video_core/front_instance_loop.cpp
     video_core/compute_write_order.cpp
     video_core/native_acquire_fences.cpp
+    video_core/read_downloads.cpp
+    video_core/read_traps.cpp
     video_core/pipeline_cache_owner.cpp
     video_core/shader_build_stats.cpp
     video_core/draw_path_stats.cpp
     video_core/draw_sides.cpp
     video_core/draw_split.cpp
-    video_core/draw_side_worker.cpp
     video_core/macro_read_sim.cpp
     video_core/macro_read_md.cpp
     video_core/macro_effects.cpp
     video_core/macro_on_back.cpp
     video_core/buffer_commands.cpp
     video_core/render_thread.cpp
+    video_core/session_lifecycle.cpp
+    video_core/sync_requests.cpp
     video_core/render_view.cpp
+    video_core/acquire_answer.cpp
+    video_core/front_release_notes.cpp
+    video_core/front_qmd.cpp
+    video_core/qmd_read.cpp
+    video_core/inline_upload_runs.cpp
+    video_core/ring_publish.cpp
+    video_core/oom_fallback.cpp
+    video_core/pending_framebuffer_removals.cpp
     video_core/compute_entry_class.cpp
     video_core/front_sim_note.cpp
     video_core/gpu_wait_origins.cpp
@@ -135,12 +158,19 @@ target_link_libraries(tests PRIVATE common core input_common video_core)
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
 # core/nup_container.cpp hashes the containers it builds.
 target_link_libraries(tests PRIVATE OpenSSL::Crypto)
+# audio_core/opus tests include opus.h; core links audio_core PRIVATE, so the Opus include path is not inherited.
+target_link_libraries(tests PRIVATE Opus::opus)
 # O1g-B1: libdav1d and the VIC hardware configurations are required only when the AV1 package (ffmpeg-ci-av1) was selected.
 if (FFmpeg_CI_AV1_PACKAGE)
     target_compile_definitions(tests PRIVATE VIBEDEN_TEST_REQUIRES_AV1_PACKAGE=1)
 endif()
 
 add_test(NAME tests COMMAND tests)
+
+# native_shader.cpp holds more sections than the default COFF object allows (C1128 on MSVC).
+if (MSVC)
+    set_source_files_properties(video_core/native_shader.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
+endif()
 
 # needed for vma
 if (NOT MSVC)

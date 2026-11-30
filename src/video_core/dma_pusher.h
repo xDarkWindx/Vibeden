@@ -17,8 +17,10 @@
 #include "common/common_types.h"
 #include "common/scratch_buffer.h"
 #include "video_core/engines/engine_interface.h"
+#include "video_core/engines/front_release_notes.h"
 #include "video_core/engines/puller.h"
 #include "video_core/gpu_written_list.h"
+#include "video_core/gpu_written_list_indirect.h"
 #include "video_core/list_diag/cmd.h"
 
 namespace Core {
@@ -111,6 +113,8 @@ inline CommandHeader BuildCommandHeader(BufferMethods method, u32 arg_count, Sub
 struct CommandList final {
     CommandList() = default;
     explicit CommandList(std::size_t size) : command_lists(size) {}
+    CommandList(std::size_t size, boost::container::default_init_t)
+        : command_lists(size, boost::container::default_init) {}
     explicit CommandList(boost::container::small_vector<CommandHeader, 512>&& prefetch_command_list_)
         : prefetch_command_list{std::move(prefetch_command_list_)} {}
 
@@ -182,6 +186,26 @@ private:
     /// 15.59, gpu_list_reads=verify: counts and logs an entry whose bytes from the snapshot differ from the drained ones.
     void CompareVerifiedEntry(std::span<const u8> from_snapshot, std::span<const u8> drained, GPUVAddr address,
                               bool earlier_snapshot) const;
+    /// docs/critical-path-study.md 8.6, SL-5 (gpu_written_lists=indirect): what the entry about to be read is, as the
+    /// kinds of video_core/gpu_written_list_indirect.h see it (dma_state and the bound engine).
+    [[nodiscard]] VideoCommon::ListIndirect::Classified ClassifyIndirectEntry(u32 size) const;
+    /// SL-5, before the cut wait: whether the entry is of a carried kind and its pages are known GPU-written already.
+    [[nodiscard]] bool IndirectSkipsCut(u32 size) const;
+    /// SL-5: carries a GPU-written entry of the draw kind: the 3D call takes a slot's placeholders (in command_headers,
+    /// which the caller processes) and the back copies the words into the slot, and builds its draw command, at the
+    /// entry's place. FallBack::Count when carried; otherwise why not, and nothing was kept or sent.
+    [[nodiscard]] VideoCommon::ListIndirect::FallBack CarryDrawEntry(const CommandList& command_list,
+                                                                     const CommandListHeader& header);
+    /// SL-5: carries a GPU-written entry of the compute kind: the call takes a slot's placeholders (in command_headers,
+    /// which the caller processes) and the back copies the words into the slot at the entry's place.
+    /// FallBack::Count when carried; otherwise why not, and nothing was kept or sent.
+    [[nodiscard]] VideoCommon::ListIndirect::FallBack CarryComputeEntry(const CommandList& command_list,
+                                                                        const CommandListHeader& header);
+    /// SL-5, gpu_list_reads=verify: the carried entry's words as cut reads them against its slot's (drains and waits).
+    void VerifyCarriedEntry(const CommandList& command_list, const CommandListHeader& header, u32 slot);
+    /// SL-5: a GPU-written entry of a kind, or one that fell back to cut (statistics on only).
+    static void NoteIndirectCandidate(VideoCommon::ListIndirect::Kind kind);
+    static void NoteIndirectFallBack(VideoCommon::ListIndirect::FallBack reason);
     /// The statistics of a positive entry (15.13 step 8, 15.48, 15.51); drain_end 0: no drain (15.59).
     void NoteGpuWrittenEntry(u64 read_start, const VideoCommon::GpuWrittenList::Composed& composed, bool has_copy,
                              u64 drain_end, bool drain_waited, u64 downloaded_bytes, const CommandList& command_list);
@@ -197,6 +221,10 @@ private:
     void CallMethod(u32 argument);
     template<bool Observe> void CallMultiMethod(const u32* base_start, u32 num_methods);
     [[nodiscard]] bool WantsSegment() const;
+    /// SL-4 (front_release_notes=all): `count` words of `method` were just sent to the copy engine `engine`: its
+    /// semaphore registers are copied, and a launch notes the semaphore it releases.
+    void NoteCopyWrites(const Engines::EngineInterface* engine, u32 method, const u32* words, u32 count);
+    Engines::FrontReleaseNotes::CopySemaphoreCopy copy_semaphore; ///< Front only (NoteCopyWrites)
 
 public:
     Common::ScratchBuffer<CommandHeader> command_headers; ///< Buffer for list of commands fetched at once
@@ -230,8 +258,14 @@ public:
     VideoCore::RasterizerInterface* rasterizer = nullptr;
     /// gpu_written_lists=cut with a renderer that has the consumer (15.25 item 7, CL-B7); set by BindRasterizer.
     bool lists_cut = false;
+    /// docs/critical-path-study.md 8.6, SL-5: gpu_written_lists=indirect over an effective cut; set by BindRasterizer.
+    bool lists_indirect = false;
+    /// SL-5 with gpu_list_reads=verify: every carried entry is also read as cut and compared (VerifyCarriedEntry).
+    bool indirect_verify = false;
+    /// SL-5: the current entry skipped the cut wait (IndirectSkipsCut); front only, cleared once the entry is decided.
+    bool indirect_cut_skipped = false;
     /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59), effective; set by BindRasterizer.
-    enum class ListReads : u8 { Entry, Cut, Verify, Auto };
+    enum class ListReads : u8 { Entry, Verify, Auto };
     ListReads list_reads = ListReads::Entry;
     /// 15.65 (LW-1c), gpu_list_reads=auto: the pure rent-or-buy decider, the counters already added to the statistics
     /// and the regime changes already logged. Front only.

@@ -119,20 +119,4 @@ struct HeldWriteGrain {
     return grain == DirtyGrain::B4 ? 4 : 64;
 }
 
-// D1: every present value other than exactly 0/1 is rejected, including empty strings.
-struct HeldWriteMerge {
-    bool enabled = true;
-    bool invalid = false;
-};
-
-[[nodiscard]] constexpr HeldWriteMerge ResolveHeldWriteMerge(const char* value) {
-    if (value == nullptr) {
-        return {};
-    }
-    if ((value[0] == '0' || value[0] == '1') && value[1] == '\0') {
-        return {value[0] == '1', false};
-    }
-    return {true, true};
-}
-
 } // namespace Core

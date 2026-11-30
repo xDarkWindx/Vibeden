@@ -3,10 +3,14 @@
 #pragma once
 #include <cstdlib>
 #include <array>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 namespace Tegra {
 
@@ -37,6 +41,65 @@ public:
     /// ~32 MiB with a conservative 128 B per entry (MSVC's list nodes are larger). One scheduler per address space.
     static constexpr std::size_t kDefaultMaxStates = std::size_t{1} << 18;
     explicit NativeQmdScheduler(std::size_t max_states = kDefaultMaxStates) : max_states{max_states} {}
+    /// SL-4 (docs/critical-path-study.md 8.6, front_release_notes=all; own port of xDarkWindx/xLichx 1d471c6 native_qmd.h
+    /// OwnTable, CopyStates, BeginAttempt): the split's front runs the scheduling on a table of its own ahead of the back
+    /// (VideoCommon::FrontQmdView). It takes the back's QMD states over while the back runs nothing (CopyStatesFrom;
+    /// the map reuses its nodes), and runs a signal it may have to take back: from BeginAttempt on, Signal records the
+    /// state each QMD had before it changed it, until CommitAttempt keeps the changes or RollbackAttempt restores them.
+    void CopyStatesFrom(const NativeQmdScheduler& other) {
+        if (this == &other) {
+            return;
+        }
+        const bool same_source = synced_from_id == other.instance_id && other.epoch >= synced_epoch &&
+                                 (other.epoch - synced_epoch) <= kRecentSize;
+        if (same_source) {
+            auto sync_addr = [&](Address addr) {
+                const auto it = other.states.find(addr);
+                if (it != other.states.end()) {
+                    states.insert_or_assign(addr, it->second);
+                } else {
+                    states.erase(addr);
+                }
+            };
+            for (const Address addr : local_touched) {
+                sync_addr(addr);
+            }
+            local_touched.clear();
+            for (std::uint64_t e = synced_epoch; e < other.epoch; ++e) {
+                sync_addr(other.recent_addrs[e & kRecentMask]);
+            }
+            synced_epoch = other.epoch;
+            return;
+        }
+        states = other.states;
+        local_touched.clear();
+        synced_from_id = other.instance_id;
+        synced_epoch = other.epoch;
+    }
+    [[nodiscard]] std::size_t StateCount() const {
+        return states.size();
+    }
+    void BeginAttempt() {
+        undo.clear();
+        attempting = true;
+    }
+    void CommitAttempt() {
+        undo.clear();
+        attempting = false;
+    }
+    void RollbackAttempt() {
+        // Newest first: each QMD ends with the state it had before the attempt.
+        for (auto it = undo.rbegin(); it != undo.rend(); ++it) {
+            if (it->had) {
+                states.insert_or_assign(it->address, it->state);
+            } else {
+                states.erase(it->address);
+            }
+            NoteMutated(it->address);
+        }
+        undo.clear();
+        attempting = false;
+    }
     struct RejectShaderDispatch { bool operator()(const Descriptor&) const { return false; } };
     template <typename Read, typename Release>
     std::string_view Signal(Address address, Word argument, Read read, Release release) {
@@ -55,7 +118,13 @@ public:
             const auto request = pending[i];
             // Refuse before creating anything: no state, read or release for an address that cannot be remembered.
             if (states.size() >= max_states && !states.contains(request.address)) return "QMD history limit";
+            if (attempting) [[unlikely]] {
+                const auto found = states.find(request.address);
+                undo.push_back(found != states.end() ? Undo{request.address, found->second, true}
+                                                     : Undo{request.address, State{}, false});
+            }
             auto& state = states[request.address];
+            NoteMutated(request.address);
             // The descriptor is only ever used inside this iteration: read where it is used, never kept in the state.
             Descriptor descriptor{};
             if (request.action == 3 || request.action == 2) {
@@ -135,7 +204,71 @@ private:
         bool scheduled{};
         bool completed{};
     };
+    struct Undo {
+        Address address;
+        State state;
+        bool had;
+    };
+    void NoteMutated(Address address) {
+        recent_addrs[epoch & kRecentMask] = address;
+        ++epoch;
+        if (synced_from_id != 0) {
+            local_touched.push_back(address);
+        }
+    }
+    static constexpr std::size_t kRecentSize = 4096;
+    static constexpr std::size_t kRecentMask = kRecentSize - 1;
+    static inline std::atomic<std::uint64_t> next_instance_id{1};
+    std::uint64_t instance_id{next_instance_id.fetch_add(1, std::memory_order_relaxed)};
+    std::uint64_t epoch{};
+    std::array<Address, kRecentSize> recent_addrs{};
+    std::uint64_t synced_from_id{};
+    std::uint64_t synced_epoch{};
+    std::vector<Address> local_touched;
     std::size_t max_states;
     std::unordered_map<Address, State> states;
+    std::vector<Undo> undo; ///< SL-4: see BeginAttempt
+    bool attempting{};
 };
+
+/// docs/draw-path-plan.md 32.20 item 2 (C3-E2): the releases of an inline QMD (method 0x107), from its 64 words alone,
+/// by the rule NativeQmdScheduler::Signal applies when it runs the QMD, so the split's front can note them without
+/// reading guest memory (the words are the front's own registers). `eligible` only for a QMD Signal would run at once
+/// and release with no dependency or chain in the way: version 3.0, no queue bit, no dependencies, no dependent QMD, and
+/// every enabled release of a format Signal accepts. The slots are the enabled releases in the order Signal runs them.
+struct InlineQmdRelease {
+    NativeQmdScheduler::Address destination{}; ///< the GPU address the release writes
+    NativeQmdScheduler::Word payload{};
+    bool is_add{}; ///< a reduction (add) of `payload` into the word, not a store
+};
+struct InlineQmdReleases {
+    std::array<InlineQmdRelease, 3> slots{};
+    std::size_t count{};
+    bool eligible{};
+};
+[[nodiscard]] inline InlineQmdReleases ExtractInlineQmdReleases(
+    std::span<const NativeQmdScheduler::Word, 64> qmd) noexcept {
+    using Word = NativeQmdScheduler::Word;
+    InlineQmdReleases out;
+    if ((qmd[18] & 0xff) != 0x30 || (qmd[4] & 0x100)) {
+        return out;
+    }
+    if (((qmd[4] >> 14) & 0xffff) != 0 || (qmd[16] & 1)) {
+        return out;
+    }
+    for (const Word base : NativeQmdScheduler::ReleaseWords) {
+        const Word flags = qmd[base + 1];
+        if (!(flags & (1U << 23))) {
+            continue;
+        }
+        const bool add = (flags & (1U << 26)) != 0;
+        if ((flags & (0x3bU << 24)) || (flags >> 30) != 1 || (add && (flags & (7U << 20)))) {
+            return out; // Signal would refuse the format after dispatching: nothing is noted
+        }
+        out.slots[out.count++] = {(NativeQmdScheduler::Address{flags & 0xff} << 32) | qmd[base], qmd[base + 2], add};
+    }
+    out.eligible = true;
+    return out;
+}
+
 } // namespace Tegra

@@ -77,6 +77,7 @@ add_library(
     lz4_compression.cpp
     lz4_compression.h
     math_util.h
+    commit_wait.h
     memory_detect.cpp
     memory_detect.h
     multi_level_page_table.cpp
@@ -122,6 +123,9 @@ add_library(
     swap.h
     thread.cpp
     thread.h
+    thread_budget.cpp
+    thread_budget.h
+    thread_budget_view.h
     adpf.cpp
     adpf.h
     thread_queue_list.h

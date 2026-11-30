@@ -10,13 +10,21 @@ BufferCache's SnapshotGpuWrittenLists and RasterizerVulkan::TakeGpuWrittenListSn
 that cache_hooks.cpp compiles the real bodies as members of stand-ins. The brace matching skips string and character
 literals and comments.
 
-Usage: extract_hooks.py <buffer_cache.h> <vk_rasterizer.cpp> <out.inc>"""
+BC3-B7 (docs/draw-path-plan.md 32.109): two blocks the cloud cannot compile inside their own function, copied unchanged next
+to out.inc for cache_hooks.cpp to run in stand-ins: the buffer branch of the asynchronous download of
+TextureCache<P>::PopAsyncFlushes (texture_download_branch.inc: the `else` block of `if (download_info.is_swizzle)`) and the
+remap_const store of MaxwellDMA::Launch (remap_const_branch.inc: from `auto& accelerate` to the end of the remap block).
+
+Usage: extract_hooks.py <buffer_cache.h> <vk_rasterizer.cpp> <out.inc> <texture_cache.h> <maxwell_dma.cpp>"""
 import re
 import sys
 from pathlib import Path
 
 NAMES = ['WriteMemory', 'CachedWriteMemory', 'OnCPUWrite', 'NoteCpuWriteApplied', 'RegisterGpuWrittenListPages',
-         'ReadGpuWrittenList', 'SnapshotGpuWrittenLists']
+         'ReadGpuWrittenList', 'SnapshotGpuWrittenLists', 'InlineMemory', 'DMAClear', 'DMACopy']
+# BC3-B7 (docs/draw-path-plan.md 32.104): the writers that tell the uniform keep table about a guest write the CPU dirty bits
+# never saw (NoteGuestWrite); the overload with three arguments of DownloadBufferMemory (the other one calls it).
+EXTRA = [('DownloadBufferMemory', r'Buffer& buffer, DAddr device_addr, u64 size\)')]
 RASTERIZER_NAMES = ['ReadGpuWrittenList', 'TakeGpuWrittenListSnapshot']
 
 
@@ -49,6 +57,45 @@ def body_end(text, i):
     raise SystemExit('extract_hooks: unbalanced braces')
 
 
+def function_body(text, start, label):
+    """The text of the function whose definition begins with `start` (found exactly once), braces included."""
+    if text.count(start) != 1:
+        raise SystemExit(f'extract_hooks: {label}: "{start}" found {text.count(start)} times, expected 1')
+    begin = text.index(start)
+    open_brace = text.index('{', begin + len(start) - 1)
+    return text[open_brace:body_end(text, open_brace) + 1]
+
+
+def unique(text, needle, label):
+    if text.count(needle) != 1:
+        raise SystemExit(f'extract_hooks: {label}: "{needle}" found {text.count(needle)} times, expected 1')
+    return text.index(needle)
+
+
+def texture_download_branch(texture):
+    body = function_body(texture, 'void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write) {',
+                         'PopAsyncFlushes')
+    start = unique(body, 'if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {', 'PopAsyncFlushes')
+    async_open = body.index('{', start)
+    asynchronous = body[async_open:body_end(body, async_open) + 1]
+    swizzle = unique(asynchronous, 'if (download_info.is_swizzle) {', 'PopAsyncFlushes, asynchronous branch')
+    swizzle_close = body_end(asynchronous, asynchronous.index('{', swizzle))
+    match = re.match(r'\s*else\s*\{', asynchronous[swizzle_close + 1:])
+    if not match:
+        raise SystemExit('extract_hooks: PopAsyncFlushes: no else after the swizzle branch')
+    else_open = swizzle_close + match.end()
+    return asynchronous[else_open:body_end(asynchronous, else_open) + 1]
+
+
+def remap_const_branch(dma):
+    body = function_body(dma, 'void MaxwellDMA::Launch() {', 'MaxwellDMA::Launch')
+    start = unique(body, 'auto& accelerate = rasterizer->AccessAccelerateDMA();', 'MaxwellDMA::Launch')
+    remap = unique(body, 'if (regs.launch_dma.remap_enable != 0 && is_const_a_dst) {', 'MaxwellDMA::Launch')
+    if remap < start:
+        raise SystemExit('extract_hooks: MaxwellDMA::Launch: the remap block comes before the accelerate')
+    return body[start:body_end(body, body.index('{', remap)) + 1]
+
+
 def main():
     source = Path(sys.argv[1]).read_text()
     rasterizer = Path(sys.argv[2]).read_text()
@@ -64,6 +111,18 @@ def main():
         text = source[match.start():end + 1]
         text = text.replace('template <class P>\n', '', 1).replace('BufferCache<P>::', 'HookCache::', 1)
         chunks.append(f'// ---- extracted unchanged from buffer_cache.h: BufferCache<P>::{name}\n{text}\n\n')
+    for name, signature in EXTRA:
+        found = list(re.finditer(r'template <class P>\n([^\n]*?)BufferCache<P>::' + name + r'\(' + signature, source))
+        if len(found) != 1:
+            raise SystemExit(f'extract_hooks: BufferCache<P>::{name}({signature}) found {len(found)} times, expected 1')
+        match = found[0]
+        end = body_end(source, source.index('{', match.end()))
+        text = source[match.start():end + 1]
+        text = text.replace('template <class P>\n', '', 1).replace('BufferCache<P>::', 'HookCache::', 1)
+        chunks.append(f'// ---- extracted unchanged from buffer_cache.h: BufferCache<P>::{name}\n{text}\n\n')
+        # The same body again as a member of the stand-in without memory maps (USE_MEMORY_MAPS is the platform's constant:
+        # one body, two branches, and each branch notes its own writes).
+        chunks.append(f'// ---- the same, for the immediate download (no memory maps)\n{text.replace("HookCache::", "HookCacheImmediate::", 1)}\n\n')
     for name in RASTERIZER_NAMES:
         found = list(re.finditer(r'\n([^\n]*?)RasterizerVulkan::' + name + r'\(', rasterizer))
         if len(found) != 1:
@@ -73,7 +132,15 @@ def main():
         text = rasterizer[match.start() + 1:end + 1].replace('RasterizerVulkan::', 'HookRasterizer::', 1)
         chunks.append(f'// ---- extracted unchanged from vk_rasterizer.cpp: RasterizerVulkan::{name}\n{text}\n\n')
     out.write_text(''.join(chunks))
-    print(f'extract_hooks: {len(chunks)} functions')
+    texture = Path(sys.argv[4]).read_text()
+    dma = Path(sys.argv[5]).read_text()
+    (out.parent / 'texture_download_branch.inc').write_text(
+        '// ---- extracted unchanged from texture_cache.h: the buffer branch of PopAsyncFlushes\n'
+        + texture_download_branch(texture) + '\n')
+    (out.parent / 'remap_const_branch.inc').write_text(
+        '// ---- extracted unchanged from maxwell_dma.cpp: the remap_const store of Launch\n'
+        + remap_const_branch(dma) + '\n')
+    print(f'extract_hooks: {len(chunks)} functions and 2 blocks')
 
 
 main()

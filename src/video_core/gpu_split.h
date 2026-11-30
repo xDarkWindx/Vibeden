@@ -13,8 +13,11 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/engines/acquire_answer.h"
 #include "video_core/macro_read_md.h"
 #include "video_core/macro_read_sim.h"
+#include "video_core/render_thread.h"
+#include "video_core/ring_publish.h"
 
 namespace Core {
 class System;
@@ -124,6 +127,15 @@ public:
     void DeferClassified(const Func& func) {
         DeferEntry(func);
     }
+    /// The end of a front macro that wrote and issues nothing else: what DeferClassified([engine] { ClearNativeFailures(engine); })
+    /// did, as an entry with no callable (header, engine). Same ring position, same MD-0 and MD notes (none: it writes no
+    /// guest memory); the back clears the engine's failure flags inline, with no thunk call.
+    void MacroEnd(Tegra::Engines::EngineInterface* engine) {
+        u64* const entry = Reserve(2);
+        entry[0] = static_cast<u64>(Kind::MacroEnd);
+        entry[1] = reinterpret_cast<u64>(engine);
+        Commit(2);
+    }
     /// Runs `thunk(payload)` on the back after everything sent before it; the payload is `head` (trivially copyable) then
     /// the words of `first` and of `second`, packed (policy macro_on_back: a macro call queued whole). Like
     /// DeferClassified, nothing is noted for MD-0 and MD: the caller's call writes no guest memory. The caller bounds
@@ -170,6 +182,70 @@ public:
     /// it is visible to a read made after this call. Front only (a read of the back's atomic; no state changes).
     [[nodiscard]] u64 ConsumedNow() const {
         return consumed.load(std::memory_order_acquire);
+    }
+    /// docs/draw-path-plan.md 27 (C-3 relaxed, policy acquire_answer=noted|verify): the releases the front sent, by device
+    /// word, null with the policy at drain or while the split is stopped. Front thread only.
+    [[nodiscard]] const Tegra::Engines::AcquireAnswer::ReleaseNotes* ReleaseNotes() const {
+        return release_notes.get();
+    }
+    /// C-3 relaxed: a puller semaphore release of `bytes` bytes of `payload` to `device_address` was just sent (noted at
+    /// the position after its entry); `translation`: the address space and mapping generation it was translated in
+    /// (C3-B2). Nothing without the notes. Front only.
+    void NoteRelease(u64 device_address, u32 payload, u64 bytes,
+                     Tegra::Engines::AcquireAnswer::Translation translation,
+                     Tegra::Engines::AcquireAnswer::Producer producer = Tegra::Engines::AcquireAnswer::Producer::Puller) {
+        if (release_notes != nullptr) [[unlikely]] {
+            release_notes->NoteRelease(device_address, payload, bytes, write_position, translation, producer);
+        }
+    }
+    /// SL-4 (front_release_notes=all): `bytes` bytes from `device_address` were just written with values the front cannot
+    /// tell (ReleaseNotes::NoteUnknown). Front only.
+    void NoteUnknownRelease(u64 device_address, u64 bytes, Tegra::Engines::AcquireAnswer::Translation translation,
+                            Tegra::Engines::AcquireAnswer::Producer producer) {
+        if (release_notes != nullptr) [[unlikely]] {
+            release_notes->NoteUnknown(device_address, bytes, write_position, translation, producer);
+        }
+    }
+    /// SL-4: a release the front cannot place at all (no address) was just sent: see ReleaseNotes::NoteBlind. Front only.
+    void NoteBlindRelease() {
+        if (release_notes != nullptr) [[unlikely]] {
+            release_notes->NoteBlind(write_position);
+        }
+    }
+    /// SL-4 (docs/critical-path-study.md 8.6): the notes exist and front_release_notes=all: the front also notes 3D
+    /// reports, copy semaphores and PCAS-launched QMD releases. Read at each start. Front only.
+    [[nodiscard]] bool AllReleaseNotes() const {
+        return all_release_notes;
+    }
+    /// The number of times the split started (front only): what the front copies of engine registers it keeps outside
+    /// the engines (DmaPusher's copy of the copy engine's semaphore) are stamped with, since a stopped split leaves the
+    /// engine's registers to the one-thread path.
+    [[nodiscard]] u64 Starts() const {
+        return starts;
+    }
+    /// C3-E2: a QMD reduction (add) of `delta` into the word at `device_address` was just sent (see
+    /// ReleaseNotes::NoteAdd). Reads what the back published at the word now. Front only.
+    void NoteReleaseAdd(u64 device_address, u32 delta, Tegra::Engines::AcquireAnswer::Translation translation) {
+        if (release_notes != nullptr) [[unlikely]] {
+            release_notes->NoteAdd(device_address, delta, write_position, translation, ConsumedNow(),
+                                   Tegra::Engines::AcquireAnswer::SessionPublishedWords().At(device_address));
+        }
+    }
+    /// C-3 relaxed: an acquire was met by a release still queued at `position`: what the front reads after the acquire
+    /// (the next command list entry, WaitListCut) waits for the back to run the work sent before that release, as the
+    /// drain it replaces did (the reference's NoteSync(release)). The cut epoch and the MD snapshots do not move: the
+    /// drain did not move them either. Front only.
+    void NoteQueuedRelease(u64 position) {
+        // A position past what was sent would make WaitListCut wait forever: never more than write_position.
+        position = (std::min)(position, write_position);
+        if (active && position > cut_target) {
+            cut_target = position;
+        }
+    }
+    /// C-3 relaxed, statistics only: the position after the last entry sent to a compute engine while the notes exist (0:
+    /// none). Front only.
+    [[nodiscard]] u64 LastComputeEntry() const {
+        return last_compute_entry;
     }
     /// docs/draw-path-plan.md 14.1 (MD-0), statistics only: the front's simulation of the macro memory reads, null while
     /// the line that prints it does not (or the front does not run macros). Front thread only.
@@ -234,6 +310,8 @@ public:
     void WaitListCut() {
         if (cut_target > consumed_cache) [[unlikely]] {
             WaitListCutSlow();
+        } else {
+            RenderThread::ThrowIfFatalHalt();
         }
     }
 
@@ -244,6 +322,7 @@ private:
         Method, ///< Bits 8-23 method, 32-63 argument; flags IsLast, HasSegment (word 1), Direct, Quiet
         Multi,  ///< Bits 8-23 method, 32-63 amount; word 1 methods pending, [segment], words
         Call,   ///< Bits 8-31 payload size in words; word 1 thunk, then the payload
+        MacroEnd, ///< Word 1 the engine whose native failure flags clear (ClearNativeFailures), as a Call of it would
     };
     static constexpr u64 IsLast = 1 << 4;
     static constexpr u64 HasSegment = 1 << 5;
@@ -257,6 +336,7 @@ private:
     /// do not handle. Larger runs (over 1 MiB of data) go in pieces so they fit the ring.
     static constexpr u32 MaxMultiWords = static_cast<u32>(RingWords / 4);
     static constexpr size_t PublishEvery = 256;
+    static constexpr u64 ConsumedEarlyStep = 256; ///< EDEN_CONSUMED_EARLY's step (the default step is 4096)
 
     template <typename Func>
     void DeferEntry(const Func& func) {
@@ -274,6 +354,9 @@ private:
     /// its `count` words: only for the statistics of the MD what-if (the class of a compute entry).
     void NoteOtherEngineEntry(u32 method, const u32* words, u32 count) {
         if (other_engine_noted) [[unlikely]] {
+            if (release_notes != nullptr && other_engine_is_compute) {
+                last_compute_entry = write_position;
+            }
             if (macro_sim != nullptr) {
                 if (other_engine_is_compute) {
                     macro_sim->NoteDispatch(write_position);
@@ -309,10 +392,30 @@ private:
     }
     u64* ReserveSlow(size_t words);
     void Commit(size_t words) {
+        // PD2-E4-B8: sending new work ends the front's full-drain interval before the back can observe it.
+        RenderThread::LeaveFrontDrain();
         write_position += words;
-        if (write_position - published_local >= publish_every) {
-            Publish();
+        // publish_check is publish_every with front_publish=batch; with back-idle it is RingPublish::AfterIdle (or
+        // less), so only a commit that holds that many words loads the back's back_idle_at (PublishAfterCommit).
+        if (write_position - published_local >= publish_check) {
+            PublishAfterCommit();
         }
+    }
+    /// The rule of front_publish (ring_publish.h) after a commit; publishes when it says so.
+    void PublishAfterCommit() {
+        const RingPublish::Cause cause =
+            RingPublish::AfterCommit(publish_mode, write_position, published_local, publish_every,
+                                     [this] { return back_idle_at.load(std::memory_order_relaxed); });
+        if (cause != RingPublish::Cause::None) {
+            PublishFor(cause);
+        }
+    }
+    /// Publish, counted under `cause` (None: an explicit Publish).
+    void PublishFor(RingPublish::Cause cause);
+    /// publish_every and the threshold Commit compares with.
+    void SetPublishEvery(size_t words) {
+        publish_every = words;
+        publish_check = RingPublish::CheckFrom(publish_mode, words);
     }
     void WaitForSpace(size_t words);
     void WaitListCutSlow();
@@ -321,7 +424,7 @@ private:
     /// Front: spins up to spin_limit pauses, then sleeps until the back moves `consumed`, until
     /// done() (which reads consumed_cache) holds.
     template <typename Done>
-    void WaitForBack(u32 spin_limit, Done&& done);
+    void WaitForBack(u32 spin_limit, std::atomic<bool>& waiting, Done&& done);
     /// Back: publishes its read position and wakes the front if it sleeps on it.
     void StoreConsumed(u64 position);
     void SelectEngine(Tegra::Engines::EngineInterface* engine) {
@@ -333,7 +436,11 @@ private:
 
     void BackLoop(std::stop_token stop_token);
     template<bool Diagnostic> void BackLoopImpl(std::stop_token stop_token);
-    size_t Execute(const u64* entry);
+    /// `next`: inline_upload_runs=run only, the word after a one-word entry when the front published it (else null).
+    size_t Execute(const u64* entry, const u64* next = nullptr);
+    /// inline_upload_runs=run: whether the macro write of `method` the back is about to call is held by its engine's upload
+    /// (the entry after it, `next_head`, writes the same port: InlineUploadRuns::NextContinues).
+    bool HoldMacroWord(Tegra::Engines::EngineInterface* engine, u32 method, u64 next_head);
 
     Core::System* system{};
     std::vector<std::function<void()>> on_stop;
@@ -341,8 +448,10 @@ private:
     bool front_macros{};
     std::unique_ptr<u64[]> ring;
 
-    // Front side.
-    u64 write_position{};
+    // Front side. Its own cache lines: the front writes write_position at every Commit, and the back reads `system` and
+    // `ring` above at every entry (Execute's indirect calls make it reload them); sharing a line with the back's fields
+    // made every entry move the line between the two cores (false sharing, 3-4x per entry in a cloud microbenchmark).
+    alignas(64) u64 write_position{};
     u64 published_local{};
     u64 consumed_cache{};
     /// 15.13 step 1: write_position at the last entry with the sync bit (0: none). Positions start at 0 with each
@@ -352,19 +461,30 @@ private:
     u64 list_cut_epoch{};
     /// Words between publishes: small right after a drain, while the back has nothing to do.
     size_t publish_every{PublishEvery};
+    /// front_publish (ring_publish.h): the mode, read at each start, and the threshold Commit compares with.
+    RingPublish::Mode publish_mode{RingPublish::Mode::Batch};
+    u64 publish_check{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};
     /// MD-0 (statistics only, front only): the simulation while the line prints and the front runs macros; the same
     /// pointer in other_engine_sim while the engine entries go to is not the 3D one.
     std::unique_ptr<MacroReadSim::Simulation> macro_sim;
     /// MD (14.3, front only): the mechanism of the policy macro_memory_reads=verify|snapshot (snapshot is the default). Null at drain.
     std::unique_ptr<MacroReadMd::Mechanism> macro_md;
+    /// C-3 relaxed (front only): see ReleaseNotes. Created at each start with acquire_answer other than drain.
+    std::unique_ptr<Tegra::Engines::AcquireAnswer::ReleaseNotes> release_notes;
+    u64 last_compute_entry{}; ///< see LastComputeEntry
+    bool all_release_notes{}; ///< see AllReleaseNotes
+    u64 starts{};             ///< see Starts
     bool front_notes{};         ///< macro_sim or macro_md exists
     bool other_engine_noted{};  ///< the engine entries go to is not the 3D one and something is noted
     bool other_engine_is_compute{};
     DrawPathStats::EngineClass other_engine_class{DrawPathStats::EngineClass::Unknown};
 
-    // Back side.
-    Tegra::Engines::EngineInterface* back_engine{};
+    // Back side, on a line of its own: the back writes upload_word_held at every entry.
+    alignas(64) Tegra::Engines::EngineInterface* back_engine{};
+    /// inline_upload_runs=run: the entry just run held its word (the read position is not handed back between it and
+    /// the entry that writes it).
+    bool upload_word_held{};
 
     static GpuSplit instance;
     static inline std::atomic<bool> native_channel_seen{};
@@ -372,8 +492,13 @@ private:
     alignas(64) std::atomic<u64> published{};
     alignas(64) std::atomic<u64> consumed{};
     alignas(64) std::atomic<bool> back_waiting{};
-    // The front sleeps on `consumed` once Drain/WaitForSpace have spun a while; the back wakes it.
+    /// front_publish=back-idle: the position the back last found nothing at (RingPublish::NotIdle before it first
+    /// waits). Back stores it (relaxed) when it runs dry; the front loads it (relaxed) only in PublishAfterCommit. A
+    /// hint for when to publish: the wake-up protocol is Publish's and the back's, unchanged (ring_publish.h).
+    alignas(64) std::atomic<u64> back_idle_at{RingPublish::NotIdle};
+    // Both wait on `consumed`; only a position wait needs E's carried operations.
     alignas(64) std::atomic<bool> front_waiting{};
+    std::atomic<bool> front_waiting_drain{};
     // Statistics (EDEN_BACK_THREAD_STATS): when each side last called the other awake.
     std::atomic<u64> consumed_notify_stamp{};
     std::atomic<u64> publish_notify_stamp{};
@@ -381,6 +506,8 @@ private:
     u64 last_drain_ticks{}; ///< Front, statistics only: LastDrainTicks
     u64 front_sleeps{};  ///< Front: sleeps in WaitForBack (statistics)
     std::atomic<u32> wake{};
+    /// EDEN_CONSUMED_EARLY (experiment): the front waits for a list cut; the back reads it per entry, so a line of its own.
+    alignas(64) std::atomic<bool> front_wants_cut{};
     std::jthread back_thread;
 };
 

@@ -448,6 +448,10 @@ void System::Stop() {
     }
 }
 
+void System::NotifyTerminated() {
+    terminate_event.Terminate();
+}
+
 Result System::Update(std::span<const u8> input, std::span<u8> performance, std::span<u8> output) {
     std::scoped_lock l{lock};
 

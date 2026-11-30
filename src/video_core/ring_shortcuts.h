@@ -13,7 +13,7 @@
 #include "video_core/draw_path_stats.h"
 #include "video_core/draw_shortcuts.h"
 
-// docs/draw-path-plan.md 23 (RR1, policy ring_shortcuts): the decisions of the three cuts in what the back thread does for
+// docs/draw-path-plan.md 23 (RR1, ring_shortcuts, always on since E1-B): the decisions of the three cuts in what the back thread does for
 // register writes, and the statistics line that counts them. Pure (integers, strings and atomics; no engine, no memory
 // manager, no Vulkan, no log), so that the tests run THE decisions and THE line the emulator uses
 // (src/tests/video_core/ring_shortcuts.cpp, built by tools/frame-stats-harness).
@@ -29,10 +29,10 @@ namespace Detail = DrawPathStats::Detail;
 // ---------------------------------------------------------------------------------------------------------------------
 // Item 1: a macro write to a method that executes nothing takes the short path.
 
-/// The front's decision when it sends a macro's write (Maxwell3D::FrontWrite): the entry is marked quiet when the policy is
-/// on and the method is not executable. The mark is a claim the back checks again (RouteQuietMacroWrite).
-[[nodiscard]] constexpr bool MarkQuietMacroWrite(bool policy_on, bool executable) noexcept {
-    return policy_on && !executable;
+/// The front's decision when it sends a macro's write (Maxwell3D::FrontWrite): the entry is marked quiet when the method is
+/// not executable. The mark is a claim the back checks again (RouteQuietMacroWrite).
+[[nodiscard]] constexpr bool MarkQuietMacroWrite(bool executable) noexcept {
+    return !executable;
 }
 
 /// The back's decision for a macro's write: the short path (shadow RAM and dirty flags, what Maxwell3D::ConsumeSinkImpl does
@@ -98,15 +98,13 @@ private:
     std::uint64_t generation_{};
 };
 
-/// Whether the range of a constant buffer write is left out of the invalidation accumulator: the policy is on, the quiet bit of
-/// every page of the range is set and the shader cache has no pending removals. The guest words were written before this
-/// runs, and the bits are asked FIRST (QuietPages::AllQuiet fences before it looks; docs/draw-path-plan.md 20.1): the
-/// removals are not asked when the bits already say no, and nothing is asked with the policy off. The same two conditions, in
-/// the same order, as RasterizerVulkan::InnerInvalidation.
+/// Whether the range of a constant buffer write is left out of the invalidation accumulator: the quiet bit of every page of
+/// the range is set and the shader cache has no pending removals. The guest words were written before this runs, and the
+/// bits are asked FIRST (QuietPages::AllQuiet fences before it looks; docs/draw-path-plan.md 20.1): the removals are not
+/// asked when the bits already say no. The same two conditions, in the same order, as RasterizerVulkan::InnerInvalidation.
 template <class BitsQuiet, class RemovalsPending>
-[[nodiscard]] constexpr bool MaySkipAccumulator(bool policy_on, BitsQuiet&& bits_quiet,
-                                                RemovalsPending&& removals_pending) {
-    return policy_on && bits_quiet() && !removals_pending();
+[[nodiscard]] constexpr bool MaySkipAccumulator(BitsQuiet&& bits_quiet, RemovalsPending&& removals_pending) {
+    return bits_quiet() && !removals_pending();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -133,7 +131,6 @@ struct Counters {
 };
 
 struct Totals {
-    bool on{};
     std::uint64_t macro_short{};
     std::uint64_t macro_full{};
     std::uint64_t cb_short{};
@@ -185,9 +182,8 @@ inline void NoteCompactReport(Counters& counters) {
     Detail::Add(counters.reports_compact, 1);
 }
 
-[[nodiscard]] inline Totals Take(Counters& counters, bool on) {
+[[nodiscard]] inline Totals Take(Counters& counters) {
     Totals totals;
-    totals.on = on;
     totals.macro_short = Detail::Take(counters.macro_short);
     totals.macro_full = Detail::Take(counters.macro_full);
     totals.cb_short = Detail::Take(counters.cb_short);
@@ -203,9 +199,6 @@ inline void NoteCompactReport(Counters& counters) {
 
 [[nodiscard]] inline std::string Format(const Totals& t, double seconds) {
     std::string line = "Ring shortcuts (draw-path-plan 23): ";
-    if (!t.on) {
-        return line + "off";
-    }
     const auto rate = [&](std::uint64_t value) { return Fixed(Detail::PerSecond(value, seconds), 0) + "/s"; };
     line += "macro writes to methods that execute nothing, short path " + rate(t.macro_short) + ", full path " +
             rate(t.macro_full);

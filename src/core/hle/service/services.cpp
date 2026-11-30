@@ -86,10 +86,12 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
     // Eventually we'd need a "heapless" solution so the overhead is nil - but again a good starting point
     // is removing all the cold clones ;)
 
+    // audio first, as before; it takes the stop token for shutdown phase 1 (docs/critical-path-study.md 10.16).
+    kernel.RunOnHostCoreProcess("audio",      [&, token] { Audio::LoopProcess(system, token); }).detach();
+
     // BEGONE cold clones of lambdas, for I have merged you all into a SINGLE lambda instead of
     // spamming lambdas like it's some kind of lambda calculus class
     for (auto const& e : std::vector<std::pair<std::string_view, void (*)(Core::System&)>>{
-        {"audio",      &Audio::LoopProcess},
         {"FS",         &FileSystem::LoopProcess},
         {"ldn",        &LDN::LoopProcess},
         {"nvservices", &Nvidia::LoopProcess},

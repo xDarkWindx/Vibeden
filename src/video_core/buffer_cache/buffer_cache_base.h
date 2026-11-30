@@ -9,8 +9,10 @@
 #include <cstdlib>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -24,6 +26,7 @@
 #include "common/common_types.h"
 #include "common/div_ceil.h"
 #include "common/literals.h"
+#include "common/log_budget.h"
 #include "common/lru_cache.h"
 #include "common/page_filtered_range_set.h"
 #include "common/range_sets.h"
@@ -39,9 +42,13 @@
 #include "video_core/buffer_cache/compute_storage_mask.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
+#include "video_core/buffer_cache/list_page_copies.h"
+#include "video_core/buffer_cache/read_downloads.h"
+#include "video_core/buffer_cache/read_traps.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/table_entry.h"
+#include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
@@ -85,6 +92,10 @@ static_assert(NUM_STORAGE_BUFFERS == Shader::Info::MAX_GRAPHICS_SSBOS,
               "the graphics storage buffers the translator gives are the ones the cache binds");
 static_assert(NUM_COMPUTE_STORAGE_BUFFERS == ComputeStorageMask::BITS, "the compute masks hold every position");
 static_assert(NUM_COMPUTE_STORAGE_BUFFERS >= NUM_STORAGE_BUFFERS);
+// BC-S1: the storage slots of the sync memo are laid out by the numbers above.
+static_assert(VideoCommon::GeometryBindingMemo::NumGraphicsStorageStages == NUM_STAGES);
+static_assert(VideoCommon::GeometryBindingMemo::GraphicsStorageSlotsPerStage == NUM_STORAGE_BUFFERS);
+static_assert(VideoCommon::GeometryBindingMemo::ComputeStorageSlots == NUM_COMPUTE_STORAGE_BUFFERS);
 
 using UniformBufferSizes = std::array<std::array<u32, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>;
 using ComputeUniformBufferSizes = std::array<u32, NUM_COMPUTE_UNIFORM_BUFFERS>;
@@ -308,6 +319,10 @@ public:
     void WriteMemory(DAddr device_addr, u64 size);
 
     void CachedWriteMemory(DAddr device_addr, u64 size);
+    /// Caller holds mutex. A guest write that bypassed the CPU dirty-bit path.
+    void NoteGuestWrite(DAddr device_addr, u64 size) {
+        memory_tracker.RaiseDirtyGenerationRange(device_addr, size);
+    }
 
     bool OnCPUWrite(DAddr device_addr, u64 size);
 
@@ -330,6 +345,90 @@ public:
     /// Returns the bytes copied back from the GPU (0: nothing there was GPU-modified and still to download).
     u64 DownloadMemory(DAddr device_addr, u64 size);
 
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap): DownloadMemory for a guest read that took a trap, and with it
+    /// the GPU writes over the pages read before (cpu_read_ranges) when a trapped read asked for them since the last one:
+    /// the reads that usually follow find nothing left to flush. Port of DownloadMemoryForRead of xLichx 1d471c6 without
+    /// its asynchronous submission (still a synchronous download, as DownloadMemory). Returns the bytes copied back.
+    u64 DownloadMemoryForRead(DAddr device_addr, u64 size);
+
+    /// docs/draw-path-plan.md 32.182: whether the read traps act for the current channel (the policy at trap and a native
+    /// channel). Under the cache's lock.
+    [[nodiscard]] bool ReadTrapsActive() const {
+        return VideoCommon::ReadTraps::Active(read_traps_policy, AsyncBufferDownloads());
+    }
+
+    /// docs/draw-path-plan.md 32.182: a guest read of [device_addr, device_addr + size) with the traps active, the texture
+    /// cache's area (if any) in hand: the read consumes the traps of the area it gets, flushes when the buffer cache holds
+    /// GPU writes there (the old path waited for the fence), and its pages join cpu_read_ranges. Under the cache's lock.
+    [[nodiscard]] VideoCore::RasterizerDownloadArea ReadTrapFlushArea(
+        DAddr device_addr, u64 size, const std::optional<VideoCore::RasterizerDownloadArea>& texture_area);
+
+    /// docs/draw-path-plan.md 32.186 step 2 (trap-async): the tick of the read download the last DownloadMemoryForRead
+    /// recorded, taken once (0: none, the read's bytes are in guest memory). Under the cache's lock, by the operation.
+    [[nodiscard]] u64 TakeReadDownloadTick() {
+        return std::exchange(last_read_download_tick, u64{0});
+    }
+
+    /// The reader's side, without the cache's lock: waits for the device to reach `tick`.
+    void WaitReadDownloadTick(u64 tick) {
+        if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+            runtime.WaitForHostRead(tick);
+        }
+    }
+
+    /// The reader's side, under the cache's lock: lands every read download up to `tick`, oldest first. Returns the
+    /// entries landed.
+    std::size_t LandReadDownloads(u64 tick) {
+        return read_downloads.PopUpTo(tick, [this](VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
+            LandReadDownload(entry);
+        });
+    }
+
+    /// docs/draw-path-plan.md 32.188 (native_read_back=trap-early; after BufferCache::RecordEarlyDownloads of xLichx
+    /// 1d471c6): copies the GPU writes over the pages read before (cpu_read_ranges) noted since the last call into one
+    /// deferred staging, as a read download in flight that no reader waits for yet, without submitting. By E with R caught
+    /// up (after a dispatch, at TickFrame), under the cache's lock: the work that wrote the bytes is recorded before the
+    /// copies. Returns true when it recorded copies: the caller flushes once the locks are released (PD2-E4-B2).
+    [[nodiscard]] bool RecordEarlyDownloads();
+
+    /// EDEN_UBO_GPU_PAGE_FILTER=1 (experiment): a uniform buffer on pages the session's GPU-written bits never saw skips
+    /// the memory tracker's walk. Hole, declared: a buffer copy marks its whole destination GPU-modified in the tracker
+    /// but only the source's modified intervals in the bits, so such a destination can read as clean here.
+    [[nodiscard]] bool UniformMaybeGpuModified(DAddr device_addr, u64 size) {
+        static const bool filter = [] {
+            const char* v = std::getenv("EDEN_UBO_GPU_PAGE_FILTER");
+            const bool on = v != nullptr && v[0] == '1';
+            if (on) {
+                LOG_INFO(HW_GPU, "[UniformBuffers] EDEN_UBO_GPU_PAGE_FILTER=1 (experiment): uniform buffers on pages "
+                                 "never written by the GPU skip the GPU-modified walk");
+            }
+            return on;
+        }();
+        if (filter && gpu_written_lists && !VideoCommon::SessionGpuWrittenPages().Any(device_addr, size)) {
+            return false;
+        }
+        return memory_tracker.IsRegionGpuModified(device_addr, size);
+    }
+
+    /// Lands every read download the device already ran, oldest first (any thread, under the cache's lock).
+    void LandDoneReadDownloads() {
+        if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+            if (!read_downloads.Empty()) {
+                (void)LandReadDownloads(runtime.HostReadDoneTick());
+            }
+        }
+    }
+
+    /// docs/draw-path-plan.md 32.186: a guest read outside a native channel hands the core `area` too: its traps are
+    /// forgotten as ReadTrapFlushArea forgets them, so every area a core keeps had its traps forgotten when it was made.
+    /// Under the cache's lock.
+    void ForgetReadTraps(const VideoCore::RasterizerDownloadArea& area) {
+        if (area.end_address > area.start_address) {
+            read_trapped_ranges.Forget(static_cast<DAddr>(area.start_address),
+                                       static_cast<u64>(area.end_address - area.start_address));
+        }
+    }
+
     /// docs/gpu-produced-data-plan.md 15.44 (CL-D18): the pages of a positive entry become list pages, before the held CPU
     /// writes are applied, so that their application retires on a first read as on a known page. Returns the new pages.
     /// Under the cache's lock, by the front with the back drained (AGENTS.md 4) or by the only GPU thread.
@@ -347,6 +446,20 @@ public:
     /// dirty over all list pages and fills `snapshot` (cut epoch `epoch`, the CPU-overwrite generation read here) with
     /// the provenance's bytes inside them. Returns the bytes downloaded. Same lock and threads as ReadGpuWrittenList.
     u64 SnapshotGpuWrittenLists(u64 epoch, VideoCommon::GpuWrittenList::ListSnapshot& snapshot);
+
+    /// docs/draw-path-plan.md 32.42 (LW-2 step a): the writes of the method that runs between Begin and End (a compute
+    /// dispatch, a DMA copy) are producers whose list pages get a copy (RecordListedPageCopies); every other write over a
+    /// list page makes its copy stale. Under the cache's lock, by E (R caught up).
+    void BeginListCopyProducer() noexcept {
+        list_copy_producer = true;
+    }
+    void EndListCopyProducer() noexcept {
+        list_copy_producer = false;
+    }
+    /// Records a 4 KiB copy of every list page a producer wrote since the last call, at the current tick. True when it
+    /// recorded one: the caller flushes the scheduler right after releasing the cache's lock (PD2-E4-B2), so the copy's
+    /// tick is submitted before the front can wait for it. Under the cache's lock, by E.
+    [[nodiscard]] bool RecordListedPageCopies();
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 
@@ -468,6 +581,81 @@ public:
         } while (channel_state->has_deleted_buffers);
     }
 
+    void NoteQuietUniformWrite(DAddr addr, u64 size) {
+        if (quiet_uniform_writes_lost) {
+            return;
+        }
+        if (pending_quiet_uniform_writes.size() >= 16) {
+            quiet_uniform_writes_lost = true;
+            pending_quiet_uniform_writes.clear();
+            return;
+        }
+        pending_quiet_uniform_writes.emplace_back(addr, size);
+    }
+
+    void NoteExternalQuietUniformWrite() noexcept {
+        external_quiet_epoch.fetch_add(1, std::memory_order_release);
+    }
+
+    void InvalidateAllUniformKeeps() noexcept {
+        if (kept_uniform_count == 0) {
+            return;
+        }
+        for (auto& stage_slots : uniform_keeps) {
+            for (auto& slot : stage_slots) {
+                slot.kept = false;
+            }
+        }
+        kept_uniform_count = 0;
+    }
+
+    void ClearUniformKeep(size_t stage, u32 slot) noexcept {
+        if (stage >= NUM_STAGES || slot >= NUM_GRAPHICS_UNIFORM_BUFFERS) {
+            return;
+        }
+        auto& k = uniform_keeps[stage][slot];
+        if (k.kept) {
+            k.kept = false;
+            --kept_uniform_count;
+        }
+    }
+
+    void SetUniformKeep(size_t stage, u32 slot, DAddr addr, u32 size) noexcept {
+        if (stage >= NUM_STAGES || slot >= NUM_GRAPHICS_UNIFORM_BUFFERS) {
+            return;
+        }
+        auto& k = uniform_keeps[stage][slot];
+        if (!k.kept) {
+            ++kept_uniform_count;
+        }
+        k.addr = addr;
+        k.size = size;
+        k.kept = true;
+    }
+
+    void NoteUniformWrite(DAddr addr, u64 size) noexcept {
+        if (kept_uniform_count == 0 || size == 0) {
+            return;
+        }
+        const DAddr write_end =
+            size > (std::numeric_limits<DAddr>::max)() - addr ? (std::numeric_limits<DAddr>::max)()
+                                                              : addr + size;
+        for (auto& stage_slots : uniform_keeps) {
+            for (auto& k : stage_slots) {
+                if (!k.kept) {
+                    continue;
+                }
+                const DAddr keep_end = k.addr + k.size;
+                if (k.addr < write_end && addr < keep_end) {
+                    k.kept = false;
+                    if (--kept_uniform_count == 0) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     std::recursive_mutex mutex;
     Runtime& runtime;
     bool any_buffer_uploaded = false;
@@ -522,6 +710,10 @@ private:
     void BindHostGraphicsUniformBuffers(size_t stage);
 
     void BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind);
+
+    void DrainQuietUniformWrites() noexcept;
+
+    [[nodiscard]] std::optional<DAddr> TranslateBindGpuAddr(GPUVAddr gpu_addr);
 
     void BindHostGraphicsStorageBuffers(size_t stage);
 
@@ -584,6 +776,20 @@ private:
     /// invalidations and preservations also call (CL-B9). With the policy off, nothing.
     void NoteCpuWriteApplied(DAddr device_addr, u64 size);
 
+    /// docs/draw-path-plan.md 32.42 (LW2-B1): the one point where a change of a buffer's content over a list page reaches
+    /// the producer copies. Leaves at once off the list pages (and on OpenGL, which has no consumer).
+    void NoteListPageBufferMutation(DAddr device_addr, u64 size, VideoCommon::ListPageCopies::MutationKind kind);
+
+    /// LW3-D3: the stagings of the copies the GPU is done with go back to the pool (`all`: every one, the cache ends).
+    void FreeListPageCopies(bool all);
+
+    /// LW-2 step a: fills list_copy_served with the snapshot's pages a copy serves (after the wait of their ticks and the
+    /// invalidation of their stagings), counting why the others are downloaded. False when it serves none.
+    bool ServeListPagesFromCopies();
+    [[nodiscard]] bool IsListPageServed(u64 page) const;
+    /// The snapshot's read: a served page from its copy, any other from guest memory (downloaded before).
+    void ReadListBytes(u64 address, u8* destination, u64 size);
+
     [[nodiscard]] BufferId FindBuffer(DAddr device_addr, u32 size, bool sparse_compatible);
 
     void SynchronizeBufferWrites(Buffer& buffer);
@@ -608,8 +814,8 @@ private:
 
     /// Synchronizes a storage binding before a use: all of it, or for a native binding with a window that window
     /// now and the rest once per frame (inventory 7.9.19).
-    VideoCommon::NativeStorageUse SynchronizeAndMarkStorageBinding(Buffer& buffer, const Binding& binding, bool is_written,
-                                                                   bool needs_sync);
+    VideoCommon::NativeStorageUse SynchronizeAndMarkStorageBinding(size_t storage_slot, Buffer& buffer, const Binding& binding,
+                                                                   bool is_written, bool needs_sync);
 
     void UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,
                       std::span<BufferCopy> copies);
@@ -719,6 +925,22 @@ private:
     /// Written under `mutex` (the tracker's words, ChangeRegister, RegisterGpuWrittenListPages), read by guest threads
     /// through HeldWriteMirrorCovers without it. Created in the constructor, before any other thread can call.
     std::unique_ptr<VideoCommon::HeldWriteMirror> held_write_mirror;
+    /// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos, keyed by the cache's existing `binding_epoch`
+    /// below (bumped on CreateBuffer, ChangeRegister and DeleteBuffer).
+    VideoCommon::GeometryBindingMemo::UpdateMemo<Binding> geometry_update_memo;
+    VideoCommon::GeometryBindingMemo::SyncMemo<> geometry_sync_memo;
+    /// BC-S1: the same for the storage bindings, one slot per (stage, index) and the compute positions after them.
+    VideoCommon::GeometryBindingMemo::SyncMemo<VideoCommon::GeometryBindingMemo::NumStorageSlots> storage_sync_memo;
+    /// BC-G1 and BC-S1: SynchronizeBuffer through the memo `sync_memo` at `slot` .
+    /// `hits` and `misses` are the counters of the memo's kind (geometry or storage).
+    template <class Memo>
+    void SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits, std::atomic<u64>& misses, size_t slot, Buffer& buffer,
+                             BufferId buffer_id, DAddr device_addr, u32 size);
+    /// BC-G1: the geometry binding of `slot` from the memo, or computed by `compute` (kept when the mapping held still).
+    template <class Compute>
+    Binding GeometryBinding(size_t slot, VideoCommon::GeometryBindingMemo::UpdateKey key, Compute&& compute);
+    /// BC-G1: SynchronizeBuffer for a geometry binding, skipped when the range was left clean and no CPU bit was set since.
+    void SynchronizeGeometry(size_t slot, Buffer& buffer, BufferId buffer_id, DAddr device_addr, u32 size);
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;
     /// CQ4 (docs/perf-ledger.md 9.2): the exact set with a bit per 4 KiB page in front of it, so that
     /// IsRegionGpuModified answers the (mostly negative) one-page queries without the tree.
@@ -732,6 +954,15 @@ private:
     /// session's (video_core/gpu_written_pages.h), cleared where the session begins (core.cpp).
     VideoCommon::GpuWrittenRegistry gpu_written_registry{VideoCommon::SessionGpuWrittenPages(),
                                                          VideoCommon::SessionGpuReachPages()};
+
+    /// docs/draw-path-plan.md 32.42 (LW-2 step a): the producer copies of the list pages, only where the backend has a
+    /// download staging with a mapped span and a submitted-tick wait (Vulkan).
+    static constexpr bool LIST_PAGE_COPIES = USE_MEMORY_MAPS && !IS_OPENGL;
+    using ListCopyStaging = std::conditional_t<LIST_PAGE_COPIES, Async_Buffer, int>;
+    VideoCommon::ListPageCopies::Table<ListCopyStaging> list_page_copies;
+    bool list_copy_producer{};
+    /// The snapshot pages served by a copy during one SnapshotGpuWrittenLists: (page index, the copy's mapped bytes).
+    std::vector<std::pair<u64, const u8*>> list_copy_served;
 
     /// Whether every GPU-written range is copied back to guest memory at the next fence. Switch 2
     /// titles (native tiling) copy back only what their CPU reads (cpu_read_ranges): copying
@@ -747,21 +978,117 @@ private:
     /// Queues the parts of a GPU write to [addr, addr + size) that are copied back at the next
     /// fence.
     void QueueDownload(DAddr addr, u64 size) {
+        if (read_back_async && !read_downloads.Empty()) [[unlikely]] {
+            // docs/draw-path-plan.md 32.186 (trap-async): a GPU write over a read download in flight; it still lands (the
+            // bytes as of its read), and they stay GPU-modified for a later read.
+            read_downloads.GpuRewrote(addr, size);
+        }
+        if (read_back_early && !early_landed.Empty()) [[unlikely]] {
+            // docs/draw-path-plan.md 32.188: landed early bytes the GPU writes again no longer stand for the GPU's.
+            early_landed.Subtract(addr, size);
+        }
+        if (read_traps_policy && ReadTrapsActive()) [[unlikely]] {
+            if (read_back_early) {
+                // docs/draw-path-plan.md 32.188 (trap-early): the parts over pages the guest read before are copied back
+                // at the next RecordEarlyDownloads (after the dispatch, or at the frame's end).
+                cpu_read_ranges.ForEachInRange(
+                    addr, size, [this](DAddr start, DAddr end) { early_pending.Add(start, end - start); });
+            }
+            // docs/draw-path-plan.md 32.182 (native_read_back=trap): no copy at the next fence; the guest's next read of
+            // these pages takes a trap and flushes them (GetFlushArea, ReadTrapFlushArea).
+            ArmReadTraps(addr, size);
+            return;
+        }
         if (AsyncBufferDownloads()) {
             uncommitted_gpu_modified_ranges.Add(addr, size);
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (docs/back-thread-split-plan.md 3.38)
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, size);
             }
             return;
         }
         cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
             uncommitted_gpu_modified_ranges.Add(start, end - start);
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, end - start);
             }
         });
     }
     std::deque<Common::RangeSet<DAddr>> committed_gpu_modified_ranges;
+
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, read once; the policy is frozen per process). Not on OpenGL
+    /// (32.216, D6): its rasterizer does not land what a trap asks for (VideoCore::EffectiveNativeReadBack says it).
+    const bool read_traps_policy{!IS_OPENGL && Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
+    /// The pages armed and not read since (VideoCommon::ReadTraps::Tracker).
+    VideoCommon::ReadTraps::Tracker read_trapped_ranges;
+    /// A trapped read flushed since the last DownloadMemoryForRead: that one also takes the pages read before.
+    bool download_cpu_read_ranges{};
+    /// docs/draw-path-plan.md 32.186 (a): the copies of one read's download, every range and buffer together, with the
+    /// staging offsets they take (from 0).
+    struct ReadCopy {
+        BufferId buffer_id;
+        BufferCopy copy;
+    };
+    struct ReadCopies {
+        boost::container::small_vector<ReadCopy, 16> copies;
+        u64 total_size_bytes{};
+        /// trap-async only: the bytes already taken (nothing is cleared, so a later range would take them again).
+        Common::RangeSet<DAddr> taken;
+    };
+    /// Collects (and clears from the tracking) what DownloadMemory(device_addr, size) would download. Returns its bytes.
+    u64 CollectReadCopies(DAddr device_addr, u64 size, ReadCopies& out);
+    /// Copies them into one staging buffer, waits once (Finish) and writes them to guest memory. Returns the CopyBuffer
+    /// calls (one per run of a buffer's copies), the Finish count DownloadMemory per range had at most.
+    u64 LandReadCopies(ReadCopies& copies);
+    /// docs/draw-path-plan.md 32.186 step 2 (native_read_back=trap-async, read once; with memory maps outside OpenGL):
+    /// the read's download is submitted without waiting and landed by the reading guest thread.
+    const bool read_back_async{!IS_OPENGL && USE_MEMORY_MAPS &&
+                               Core::Policy::NativeReadBackAsync(Core::Policy::Session().native_read_back)};
+    /// The read downloads in flight (under the cache's mutex), and the tick of the last one recorded, for the operation
+    /// that recorded it (TakeReadDownloadTick).
+    VideoCommon::ReadDownloads::Queue<Async_Buffer> read_downloads;
+    u64 last_read_download_tick{};
+    /// docs/draw-path-plan.md 32.188 (native_read_back=trap-early or trap-early-check, read once; only with read_back_async):
+    /// GPU writes over the pages read before are copied back early (RecordEarlyDownloads).
+    const bool read_back_early{read_back_async &&
+                               Core::Policy::NativeReadBackEarly(Core::Policy::Session().native_read_back)};
+    /// trap-early-check: every read an early copy served is compared with a synchronous download (CheckEarlyLanded).
+    const bool read_back_check{read_back_early && Core::Policy::Session().native_read_back ==
+                                                      Core::Policy::NativeReadBack::TrapEarlyCheck};
+    /// The GPU-written bytes over pages read before, noted since the last RecordEarlyDownloads (under the cache's mutex).
+    Common::RangeSet<DAddr> early_pending;
+    /// The bytes early entries landed that no GPU write, CPU write or read took since: what a read finds served by them
+    /// (counted; compared by trap-early-check). Bounded by cpu_read_ranges.
+    Common::RangeSet<DAddr> early_landed;
+    /// The bound of the early copies' staging (read_downloads.h).
+    VideoCommon::ReadDownloads::EarlyBudget early_budget;
+    /// The staging bytes of the read downloads in flight (for the high-water mark).
+    u64 read_download_staging_bytes{};
+    /// trap-early-check, by the sync operation: waits for the read downloads over the range, lands them and compares the
+    /// early bytes landed there with a synchronous download of the same bytes; a difference is counted and logged.
+    void CheckEarlyLanded(DAddr device_addr, u64 size);
+    /// Collects what DownloadMemory(device_addr, size) would download, without clearing the tracking: the bytes stay
+    /// GPU-modified until they land (as the fence copies). Older fence copies there no longer land.
+    u64 CollectReadCopiesKept(DAddr device_addr, u64 size, ReadCopies& out);
+    /// Copies them into a deferred staging buffer, submits without waiting and queues the entry. Returns its tick (0:
+    /// nothing to copy); `groups`: the CopyBuffer calls. `early` (32.188): an early entry, recorded without submitting
+    /// (its tick is the open one; the caller flushes).
+    u64 RecordReadDownload(ReadCopies& copies, u64& groups, bool early = false);
+    /// Writes an entry whose tick the device reached to guest memory and hands its staging to the death ring.
+    void LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry);
+    /// Arms the pages of a GPU write not copied back at fences: only the parts not armed yet go to the core.
+    void ArmReadTraps(DAddr addr, u64 size) {
+        const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                          VideoCommon::BackStatsSelection::Level::Medium);
+        const u64 armed = read_trapped_ranges.Arm(addr, size, [this, stats](DAddr part, u64 part_size) {
+            device_memory.ArmReadTraps(part, part_size);
+            if (stats) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_trap_parts_armed, 1);
+            }
+        });
+        if (stats && armed != 0) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_trap_bytes_armed, armed);
+        }
+    }
 
     // Async Buffers
     Common::OverlapRangeSet<DAddr> async_downloads;
@@ -827,6 +1154,53 @@ private:
 #ifdef YUZU_LEGACY
     bool immediately_free = false;
 #endif
+
+    static constexpr size_t FIND_PAGE_MEMO_SIZE = 256;
+    static constexpr size_t SINGLE_SEG_MEMO_SIZE = 256;
+    static constexpr size_t BIND_ADDR_MEMO_SIZE = 64;
+
+    struct FindPageMemoEntry {
+        u64 page{~u64{0}};
+        u64 epoch{};
+        BufferId buffer_id{};
+    };
+    std::array<FindPageMemoEntry, FIND_PAGE_MEMO_SIZE> find_page_memo{};
+
+    struct SingleSegMemoEntry {
+        size_t address_space{};
+        u64 generation{};
+        GPUVAddr gpu_addr{};
+        u32 size{};
+        bool valid{};
+    };
+    std::array<SingleSegMemoEntry, SINGLE_SEG_MEMO_SIZE> single_seg_memo{};
+
+    struct BindAddrMemoEntry {
+        size_t address_space{};
+        u64 generation{};
+        u64 gpu_page{~u64{0}};
+        DAddr cpu_page{};
+        bool valid{};
+    };
+    std::array<BindAddrMemoEntry, BIND_ADDR_MEMO_SIZE> bind_addr_memo{};
+
+    struct UniformKeepEntry {
+        DAddr addr{};
+        u32 size{};
+        bool kept{};
+    };
+    std::array<std::array<UniformKeepEntry, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
+        uniform_keeps{};
+    u32 kept_uniform_count = 0;
+    const void* last_ubo_channel_state = nullptr;
+    const void* last_ubo_gpu_memory = nullptr;
+    u64 last_ubo_map_gen = 0;
+    std::atomic<u64> external_quiet_epoch{0};
+    u64 seen_external_quiet_epoch = 0;
+    boost::container::small_vector<std::pair<DAddr, u64>, 16> pending_quiet_uniform_writes{};
+    bool quiet_uniform_writes_lost = false;
+    u64 ubo_verify_checked = 0;
+    u64 ubo_verify_mismatches = 0;
 
     std::array<BufferId, ((1ULL << 34) >> CACHING_PAGEBITS)> page_table;
     Common::ScratchBuffer<u8> tmp_buffer;

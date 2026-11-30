@@ -255,7 +255,8 @@ enum UploadStage : u32 {
 /// path owns one: the path of a cache hit never reaches it.
 class UploadTimer {
 public:
-    UploadTimer() : on{BackStats::Enabled()}, last{on ? BackStats::Stamp() : 0} {}
+    // docs/back-thread-split-plan.md 3.38: the steps of the full upload path line.
+    UploadTimer() : on{BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)}, last{on ? BackStats::Stamp() : 0} {}
 
     /// The time since the last mark belongs to `stage`.
     void Mark(UploadStage stage) {
@@ -331,7 +332,8 @@ private:
 /// Does nothing with the statistics off. Not nested: the outer one is restored.
 class CreatePathScope {
 public:
-    CreatePathScope(CreatePath& slot_, CreatePath path) : slot{slot_}, previous{slot_}, armed{BackStats::Enabled()} {
+    CreatePathScope(CreatePath& slot_, CreatePath path)
+        : slot{slot_}, previous{slot_}, armed{BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)} {
         if (armed) {
             slot = path;
         }

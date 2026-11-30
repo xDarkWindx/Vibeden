@@ -6,6 +6,8 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -355,4 +357,128 @@ TEST_CASE("Native VPRS full-rate fallback preserves coverage and rejects side-ef
     controls.fill(0);
     rates_a.fill(0); rates_b.fill(0);
     REQUIRE(Tegra::ClassifyNativeVprs(controls, rates_a, rates_b).AllowsFullRate(true));
+}
+
+// C3-E2 (docs/draw-path-plan.md 32.20 item 2): the releases of an inline QMD read from its 64 words, against what the
+// scheduler really releases when it runs that QMD.
+namespace {
+using Qmd = Tegra::NativeQmdScheduler::Descriptor;
+// A valid QMD 3.0 with no dependency and no chain; release slot `slot` (0..2) enabled at (`address`, `payload`).
+void SetRelease(Qmd& qmd, std::size_t slot, u64 address, u32 payload, bool add) {
+    const u32 base = Tegra::NativeQmdScheduler::ReleaseWords[slot];
+    qmd[base] = static_cast<u32>(address);
+    qmd[base + 1] = static_cast<u32>(address >> 32) | (1U << 23) | (add ? (1U << 26) : 0U) | (1U << 30);
+    qmd[base + 2] = payload;
+}
+Qmd ValidQmd() {
+    Qmd qmd{};
+    qmd[18] = 0x30;
+    return qmd;
+}
+// What Signal releases for `qmd` (action 3), as (destination, payload, is_add) in call order.
+std::vector<std::tuple<u64, u32, bool>> SignalReleases(const Qmd& qmd, std::string_view* error = nullptr) {
+    Tegra::NativeQmdScheduler scheduler;
+    std::vector<std::tuple<u64, u32, bool>> out;
+    const auto result = scheduler.Signal(
+        0x1000, 3, [&](u64, Qmd& descriptor) { descriptor = qmd; return true; },
+        [&](u64 address, u32 payload, u32 flags) { out.emplace_back(address, payload, (flags & (1U << 26)) != 0); return true; },
+        [](const auto&) { return true; });
+    if (error != nullptr) {
+        *error = result;
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("Inline QMD releases: the extraction names what the scheduler releases", "[native-gpu]") {
+    {
+        const auto releases = Tegra::ExtractInlineQmdReleases(Qmd{});
+        CHECK_FALSE(releases.eligible); // version 0
+    }
+    Qmd qmd = ValidQmd();
+    {
+        const auto none = Tegra::ExtractInlineQmdReleases(qmd);
+        CHECK(none.eligible);
+        CHECK(none.count == 0);
+        CHECK(SignalReleases(qmd).empty());
+    }
+    SetRelease(qmd, 0, 0x12'3456'7000ULL, 7, false);
+    SetRelease(qmd, 1, 0x4000, 3, true);
+    SetRelease(qmd, 2, 0x5008, 9, false);
+    const auto releases = Tegra::ExtractInlineQmdReleases(qmd);
+    REQUIRE(releases.eligible);
+    REQUIRE(releases.count == 3);
+    const auto expected = SignalReleases(qmd);
+    REQUIRE(expected.size() == 3);
+    for (std::size_t i = 0; i < 3; ++i) {
+        CHECK(releases.slots[i].destination == std::get<0>(expected[i]));
+        CHECK(releases.slots[i].payload == std::get<1>(expected[i]));
+        CHECK(releases.slots[i].is_add == std::get<2>(expected[i]));
+    }
+    CHECK(releases.slots[0].destination == 0x12'3456'7000ULL);
+    CHECK(releases.slots[1].is_add);
+    CHECK_FALSE(releases.slots[2].is_add);
+    // A middle slot disabled: the others still come out in order.
+    qmd[Tegra::NativeQmdScheduler::ReleaseWords[1] + 1] = 0;
+    const auto two = Tegra::ExtractInlineQmdReleases(qmd);
+    REQUIRE(two.count == 2);
+    CHECK(two.slots[1].destination == 0x5008);
+    CHECK(SignalReleases(qmd).size() == 2);
+}
+
+TEST_CASE("Inline QMD releases: what the scheduler would not run at once is not eligible", "[native-gpu]") {
+    const auto with_release = [] {
+        Qmd qmd = ValidQmd();
+        SetRelease(qmd, 0, 0x2000, 1, false);
+        return qmd;
+    };
+    CHECK(Tegra::ExtractInlineQmdReleases(with_release()).eligible);
+    {   // another version
+        Qmd qmd = with_release();
+        qmd[18] = 0x20;
+        CHECK_FALSE(Tegra::ExtractInlineQmdReleases(qmd).eligible);
+    }
+    {   // the queue bit
+        Qmd qmd = with_release();
+        qmd[4] |= 0x100;
+        CHECK_FALSE(Tegra::ExtractInlineQmdReleases(qmd).eligible);
+    }
+    {   // dependencies
+        Qmd qmd = with_release();
+        qmd[4] |= 1U << 14;
+        CHECK_FALSE(Tegra::ExtractInlineQmdReleases(qmd).eligible);
+        std::string_view error;
+        CHECK(SignalReleases(qmd, &error).empty()); // it waits for its dependency: no release now
+    }
+    {   // a dependent QMD chained
+        Qmd qmd = with_release();
+        qmd[16] |= 1 | (4U << 1);
+        qmd[15] = 0x30;
+        CHECK_FALSE(Tegra::ExtractInlineQmdReleases(qmd).eligible);
+    }
+    {   // a release format the scheduler refuses (reserved bits, a width other than 32 bits, an add with a type)
+        for (const u32 extra : {1U << 24, 1U << 25, 1U << 27, 1U << 28, 1U << 29}) {
+            Qmd qmd = with_release();
+            qmd[Tegra::NativeQmdScheduler::ReleaseWords[0] + 1] |= extra;
+            INFO("extra bit " << extra);
+            CHECK_FALSE(Tegra::ExtractInlineQmdReleases(qmd).eligible);
+        }
+        Qmd qmd = with_release();
+        qmd[Tegra::NativeQmdScheduler::ReleaseWords[0] + 1] &= ~(3U << 30);
+        qmd[Tegra::NativeQmdScheduler::ReleaseWords[0] + 1] |= 2U << 30;
+        CHECK_FALSE(Tegra::ExtractInlineQmdReleases(qmd).eligible);
+        Qmd add = ValidQmd();
+        SetRelease(add, 2, 0x2000, 1, true);
+        CHECK(Tegra::ExtractInlineQmdReleases(add).eligible);
+        add[Tegra::NativeQmdScheduler::ReleaseWords[2] + 1] |= 1U << 20; // an add with a reduction type
+        CHECK_FALSE(Tegra::ExtractInlineQmdReleases(add).eligible);
+        // an invalid slot after a valid one drops the whole QMD (the scheduler validates all before any release)
+        Qmd late = with_release();
+        SetRelease(late, 2, 0x3000, 1, false);
+        late[Tegra::NativeQmdScheduler::ReleaseWords[2] + 1] |= 1U << 25;
+        CHECK_FALSE(Tegra::ExtractInlineQmdReleases(late).eligible);
+        std::string_view error;
+        CHECK(SignalReleases(late, &error).empty());
+        CHECK(error == "unsupported QMD release format");
+    }
 }

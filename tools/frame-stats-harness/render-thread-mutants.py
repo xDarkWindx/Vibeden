@@ -25,6 +25,14 @@ TEST = ROOT / "src/tests/video_core/render_thread.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    # PD2-E5-D1: E's sleep ticks.
+    "d1-sleep-not-added": ("                if (slept != 0) {\n                    Detail::Add(counters.e_sleep_ticks, slept);\n                }\n", ""),
+    "d1-sleep-not-returned": ("                return slept;\n            }\n            if (round < spins)", "                return 0;\n            }\n            if (round < spins)"),
+    "d1-sleep-start-after": ("                    const std::uint64_t start = clock();\n                    e_wake.wait(seen, std::memory_order_seq_cst);\n                    const std::uint64_t end = clock();",
+                             "                    e_wake.wait(seen, std::memory_order_seq_cst);\n                    const std::uint64_t start = clock();\n                    const std::uint64_t end = clock();"),
+    "d1-slept-wait-uncounted": ("        Detail::Add(counters.catch_up_waits, 1);\n        return Park(number);", "        return Park(number);"),
+    "d1-take-keeps": ("s.e_sleep_ticks = take(e_sleep_ticks);", "s.e_sleep_ticks = e_sleep_ticks.load(std::memory_order_relaxed);"),
+    "d1-line-ms-wrong": ("static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds", "static_cast<double>(ticks) / ticks_per_us / seconds"),
     # The ring.
     "ring-full-unchecked": ("if (at - head.load(std::memory_order_acquire) == Capacity) {",
                             "if (at - head.load(std::memory_order_acquire) == Capacity + 1) {"),
@@ -42,8 +50,8 @@ MUTATIONS = {
     # The owner checks.
     "owner-on-r-unchecked": ("            if (!lent_playing) {\n                Detail::Add(counters.owner_on_r, 1);",
                              "            if (false && !lent_playing) {\n                Detail::Add(counters.owner_on_r, 1);"),
-    "owner-lender-as-third": ("Detail::lender_of == this ? counters.owner_on_e : counters.owner_third",
-                              "Detail::lender_of == this ? counters.owner_third : counters.owner_on_e"),
+    "owner-lender-as-third": ("Detail::Add(on_e ? counters.owner_on_e : counters.owner_third, 1);",
+                              "Detail::Add(on_e ? counters.owner_third : counters.owner_on_e, 1);"),
     "playing-not-marked": ("playing.store(packet.number, std::memory_order_relaxed);",
                            "playing.store(0 * packet.number, std::memory_order_relaxed);"),
     # The lent identity.
@@ -64,7 +72,6 @@ MUTATIONS = {
     "catch-up-not-counted": ("        Detail::Add(counters.catch_up_waits, 1);\n        Park(number);\n", "        Park(number);\n"),
     "caught-up-off-by-one": ("return played.load(std::memory_order_acquire) >= next_number;",
                              "return played.load(std::memory_order_acquire) > next_number;"),
-    "on-lender-always": ("return Detail::lender_of == this;", "return true;"),
     # PD2-E4-B1: the shared guard.
     "shared-guard-no-lock": ("return shared ? std::unique_lock<std::mutex>{mutex} : std::unique_lock<std::mutex>{};",
                              "return std::unique_lock<std::mutex>{};"),
@@ -76,13 +83,76 @@ MUTATIONS = {
                                       "        submitting.store(true, std::memory_order_seq_cst);\n        if (false && preparing.load(std::memory_order_seq_cst)) {"),
     "gate-prepare-ignores-submit": ("        while (submitting.load(std::memory_order_seq_cst)) {", "        while (false && submitting.load(std::memory_order_seq_cst)) {"),
     # PD2-E4-B3 (second round): the capped completion.
-    "capped-ignores-cap": ("        return tick < c && complete(c);", "        (void)c; return complete(tick);"),
-    "capped-cap-not-complete": ("        return tick < c && complete(c);", "        return tick < c && (complete(c) || true);"),
-    "capped-moves-back": ("while (current > seen && !cap.compare_exchange_weak", "while (current != seen && !cap.compare_exchange_weak"),
+    "capped-ignores-cap": ("        if (c == 0 || !complete(c)) {\n            return false;", "        if (!complete(tick)) {\n            return false;"),
+    "capped-cap-not-complete": ("        if (c == 0 || !complete(c)) {", "        if (c == 0) {"),
+    "capped-unstamped-not-free": ("        if (tick == 0) {", "        if (false) {"),
+    "capped-moves-back": ("        if (current > newest) {\n            const std::uint64_t n", "        if (current != newest) {\n            const std::uint64_t n"),
+    # PD2-E4-B2 (third round): the lock marker.
+    "lock-mark-not-counted": ("        ++depth;\n", ""),
+    "front-not-marked": ("inline void MarkFrontThread() noexcept {\n    front_thread = true;", "inline void MarkFrontThread() noexcept {\n    front_thread = false;"),
+    # render_thread=on: the third-thread check names a thread that is neither E nor R, once E is known, R playing or not.
+    "third-includes-lender": ("        if (OnRender() || lender.load(std::memory_order_acquire) == 0 || OnLender()) {",
+                              "        if (OnRender() || lender.load(std::memory_order_acquire) == 0) {"),
+    "third-only-while-playing": ("        if (OnRender() || lender.load(std::memory_order_acquire) == 0 || OnLender()) {",
+                                 "        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {"),
+    "third-without-lender": ("        if (OnRender() || lender.load(std::memory_order_acquire) == 0 || OnLender()) {",
+                             "        if (OnRender() || OnLender()) {"),
+    # E is the thread that runs the methods: known from the bind, before its first lend or post, and moved when the split
+    # starts or stops with the channel unchanged (the old thread is no longer E).
+    "adopt-noop": ("        lender.store(Detail::ThreadToken(), std::memory_order_release);\n", ""),
+    "adopt-keeps-first": ("        lender.store(Detail::ThreadToken(), std::memory_order_release);\n",
+                          "        if (lender.load(std::memory_order_relaxed) == 0) lender.store(Detail::ThreadToken(), std::memory_order_release);\n"),
+    "lender-any-thread": ("        return lender.load(std::memory_order_acquire) == Detail::ThreadToken();",
+                          "        return lender.load(std::memory_order_acquire) != 0;"),
+    "lend-no-adopt": ("            return;\n        }\n        if (!OnLender()) [[unlikely]] {\n            AdoptLender();\n        }\n        const std::uint64_t number = Push",
+                      "            return;\n        }\n        const std::uint64_t number = Push"),
+    "take-draw-thread-noop": ("        function(hook.context.load(std::memory_order_relaxed));\n", "        (void)function;\n"),
+    # Startup under render_thread=on: unarmed completion is the device's; Arm publishes.
+    "unarmed-capped": ("        if (Cap() == 0) {\n            // Not armed", "        if (false) {\n            // Not armed"),
+    # The cap history (smallest cap above a stamp, the completion mark).
+    "cap-above-newest": ("            if (value > tick) {\n                return value;", "            if (value > tick && i + 1 == n) {\n                return value;"),
+    "cap-above-at-stamp": ("            if (value > tick) {\n                return value;", "            if (value >= tick) {\n                return value;"),
+    "mark-too-loose": ("        if (tick < complete_mark.load(std::memory_order_acquire)) {", "        if (tick <= complete_mark.load(std::memory_order_acquire)) {"),
+    "mark-not-raised": ("        NoteComplete(c);\n        return true;", "        return true;"),
+    "wait-target-newest": ("        return CapAbove(tick);\n    }", "        return CapAbove(tick) != 0 ? Cap() : 0;\n    }"),
+    "history-overflow-index": ("        const std::uint64_t first = n > kHistory ? n - kHistory : 0;", "        const std::uint64_t first = 0;"),
+    "advance-arms": ("        if (Cap() != 0) {\n            Publish(current);", "        if (true) {\n            Publish(current);"),
+    "arm-no-publish": ("    void Arm(std::uint64_t current) {\n        Publish(current);", "    void Arm(std::uint64_t current) {\n        (void)current;"),
+    # PD2-E4-B3 (fourth round): R's cap only after the replay or in a lent body.
+    "cap-before-replay": ("        return playing && replay_done && nothing_posted_after;", "        return playing && nothing_posted_after;"),
+    "cap-lent-not-restored": ("        ~LentBody() {\n            lent = before;", "        ~LentBody() {\n            (void)before;"),
+    "cap-ignores-preparing": ("        if (preparing) {\n            return false;\n        }\n        if (lent) {",
+                              "        if (preparing && !lent && !playing) {\n            return false;\n        }\n        if (lent) {"),
     # E4e: the front's drain.
     "wait-all-posted-early": ("            if (now >= target) {\n                return true;", "            if (now + 1 >= target) {\n                return true;"),
     "posted-not-published": ("        posted_published.store(number, std::memory_order_release);\n", ""),
+    # PD2-E4-B8: front full-drain interval in CheckThirdThread.
+    "front-drain-enter-noop": ("inline void EnterFrontDrain() noexcept {\n    front_drained = true;",
+                               "inline void EnterFrontDrain() noexcept {\n    front_drained = false;"),
+    "front-drain-leave-noop": ("inline void LeaveFrontDrain() noexcept {\n    front_drained = false;",
+                               "inline void LeaveFrontDrain() noexcept {\n    (void)front_drained;"),
+    "front-drain-ignores-front-mark": ("    return front_thread && front_drained;",
+                                       "    return front_drained;"),
+    "front-drain-ignores-drained-flag": ("    return front_thread && front_drained;",
+                                         "    return front_thread;"),
+    "front-drain-ignores-r-behind": ("            if (done >= posted && playing.load(std::memory_order_relaxed) == 0) {",
+                                     "            (void)done; (void)posted; if (true) {"),
     "line-hop-out-as-hop-in": ("\", R end to E resumed \" + us_per_lent(s.hop_out)", "\", R end to E resumed \" + us_per_lent(s.hop_in)"),
+    # PD2-E5-S1: RouteStagingRequest and SharedGuard::OnStreamOwner.
+    "s1-route-ignores-owner": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                               "    (void)shared;\n    (void)on_stream_owner;\n    if (!deferred && is_upload && size <= region_size) {"),
+    "s1-route-allows-deferred": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                                 "    (void)deferred;\n    if (is_upload && size <= region_size && (!shared || on_stream_owner)) {"),
+    "s1-route-allows-non-upload": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                                   "    (void)is_upload;\n    if (!deferred && size <= region_size && (!shared || on_stream_owner)) {"),
+    "s1-route-allows-oversized": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                                  "    (void)size;\n    (void)region_size;\n    if (!deferred && is_upload && (!shared || on_stream_owner)) {"),
+    "s1-route-strict-lt-region": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                                  "    if (!deferred && is_upload && size < region_size && (!shared || on_stream_owner)) {"),
+    "s1-guard-owner-always-true": ("        return !shared || (is_stream_owner != nullptr && is_stream_owner(owner_context));",
+                                   "        return true;"),
+    "s1-guard-owner-ignores-unshared": ("        return !shared || (is_stream_owner != nullptr && is_stream_owner(owner_context));",
+                                        "        return is_stream_owner != nullptr && is_stream_owner(owner_context);"),
 }
 
 

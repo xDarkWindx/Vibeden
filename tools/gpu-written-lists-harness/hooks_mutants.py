@@ -26,6 +26,23 @@ TAG = "[gpu-written-hooks]"
 CPU_WRITE_CALL = "    NoteCpuWriteApplied(device_addr, size);\n    WriteMemory(device_addr, size);\n    return false;\n"
 CACHED_CALL = "    NoteCpuWriteApplied(device_addr, size);\n    // EDEN_LIST_DIAG (part blkcmp)"
 MUTATIONS = {
+    # BC3-B7 (docs/draw-path-plan.md 32.104): each writer that bypasses the CPU dirty bits tells the uniform keep table.
+    "keep-inline-memory-not-noted": ("    InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);\n    NoteGuestWrite(dest_address, copy_size);\n",
+                                     "    InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);\n"),
+    "keep-inline-memory-wrong-extent": ("    InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);\n    NoteGuestWrite(dest_address, copy_size);\n",
+                                        "    InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);\n    NoteGuestWrite(dest_address, copy_size + 1);\n"),
+    "keep-dma-clear-not-noted": ("    NoteGuestWrite(*cpu_dst_address, size);\n", ""),
+    "keep-dma-clear-notes-words": ("    NoteGuestWrite(*cpu_dst_address, size);\n", "    NoteGuestWrite(*cpu_dst_address, amount);\n"),
+    "keep-dma-copy-not-noted": ("    NoteGuestWrite(*cpu_dest_address, amount);\n    return true;", "    return true;"),
+    "keep-dma-copy-notes-the-source": ("    NoteGuestWrite(*cpu_dest_address, amount);\n    return true;", "    NoteGuestWrite(*cpu_src_address, amount);\n    return true;"),
+    "keep-download-not-noted": ("            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",
+                                "            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n"),
+    "keep-download-wrong-extent": ("            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",
+                                   "            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size + 1);\n"),
+    "keep-immediate-download-not-noted": ("            device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",
+                                          "            device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);\n"),
+    "keep-immediate-download-wrong-address": ("            device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",
+                                              "            device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);\n            NoteGuestWrite(buffer.CpuAddr(), copy.size);\n"),
     # CL-B9: the retirement in the common WriteMemory, which preservations also call.
     "retire-in-write-memory": ("void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {\n",
                                "void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {\n"
@@ -97,8 +114,29 @@ RASTERIZER_EXTRA = {"apply-before-register": (APPLY + "    if (apply_start", "  
                     "apply-under-the-lock": (APPLY + "    if (apply_start", "    if (apply_start")}
 RASTERIZER = ROOT / "src" / "video_core" / "renderer_vulkan" / "vk_rasterizer.cpp"
 
+# BC3-B7 (docs/draw-path-plan.md 32.109): the two blocks extract_hooks.py copies out of texture_cache.h and maxwell_dma.cpp,
+# mutated in copies of the real files (read with universal newlines: the extraction does not care about CRLF).
+TEXTURE = ROOT / "src" / "video_core" / "texture_cache" / "texture_cache.h"
+DMA = ROOT / "src" / "video_core" / "engines" / "maxwell_dma.cpp"
+TEXTURE_NOTICE = "VideoCommon::NoteMappedGuestWrite(*gpu_memory, buffer_info.address, buffer_info.size, note_guest_write);"
+DMA_NOTICE = "VideoCommon::NoteMappedGuestWrite(memory_manager, regs.offset_out, size,"
+SITE_MUTATIONS = {
+    "keep-texture-download-commented": ("texture", TEXTURE_NOTICE, "// " + TEXTURE_NOTICE),
+    "keep-texture-download-if-false": ("texture", TEXTURE_NOTICE, "if (false) " + TEXTURE_NOTICE),
+    "keep-texture-download-wrong-extent": ("texture", TEXTURE_NOTICE, TEXTURE_NOTICE.replace("buffer_info.size,", "buffer_info.size + 1,")),
+    "keep-texture-download-wrong-address": ("texture", TEXTURE_NOTICE, TEXTURE_NOTICE.replace("buffer_info.address,", "buffer_info.address + 1,")),
+    "keep-remap-const-if-false": ("dma", "rasterizer->NoteDirectGuestWrite(addr, mapped_size);",
+                                  "if (false) rasterizer->NoteDirectGuestWrite(addr, mapped_size);"),
+    "keep-remap-const-call-if-false": ("dma", DMA_NOTICE, "if (false) " + DMA_NOTICE),
+    "keep-remap-const-notes-components": ("dma", DMA_NOTICE, DMA_NOTICE.replace("size,", "regs.line_length_in,")),
+    "keep-remap-const-wrong-address": ("dma", "rasterizer->NoteDirectGuestWrite(addr, mapped_size);",
+                                       "rasterizer->NoteDirectGuestWrite(addr + 1, mapped_size);"),
+    "keep-remap-const-only-bytes": ("dma", "if (component_size != 4 && size != 0) {", "if (component_size == 1 && size != 0) {"),
+}
+
 # docs/gpu-produced-data-plan.md 15.68 (LW-B1): the guest's recheck after a held answer of the mirror, mutated in a copy
-# of the real header (put ahead of src/ on the include path). The memory orders are not mutated: one thread runs here.
+# of the real header (put ahead of src/ on the include path). The memory orders are not mutated: one thread runs here,
+# except the guest's read-modify-write (10.65.1 piece 2), which the two-thread litmus `[lw-b1-fence]` covers.
 # Not clearing the answers is not a mutant: the next case's completion reads the destroyed mirror (a crash, not a kill).
 MIRROR_H = "video_core/buffer_cache/held_write_mirror.h"
 PAGES_H = "video_core/gpu_written_pages.h"
@@ -109,6 +147,8 @@ HEADER_MUTATIONS = {
     "held-recheck-always-bumps": (MIRROR_H, "bool listed_now = answers.count > HeldAnswers::Slots;", "bool listed_now = true;"),
     "held-recheck-reads-held-bits": (MIRROR_H, "answers.mirror->listed.AnySynchronized(", "answers.mirror->held.AnySynchronized("),
     "any-synchronized-inverted": (PAGES_H, "fetch_or(0, std::memory_order_acq_rel) & mask) != 0) {", "fetch_or(0, std::memory_order_acq_rel) & mask) == 0) {"),
+    # 10.65.1 piece 2: the read-modify-write replaced by a relaxed load (the store buffering litmus `[lw-b1-fence]`).
+    "held-recheck-relaxed-load": (PAGES_H, "fetch_or(0, std::memory_order_acq_rel) & mask) != 0) {", "load(std::memory_order_relaxed) & mask) != 0) {"),
 }
 
 OUT = Path(os.environ.get("GPU_WRITTEN_LISTS_MUTANTS_OUT",
@@ -123,7 +163,7 @@ def replace_once(text, old, new, name):
     return text.replace(old, new)
 
 
-def build_and_run(source_text, rasterizer_text, label, headers=None):
+def build_and_run(source_text, rasterizer_text, label, headers=None, sites=None):
     work = OUT / label
     work.mkdir(parents=True, exist_ok=True)
     for rel, text in (headers or {}).items():
@@ -133,9 +173,13 @@ def build_and_run(source_text, rasterizer_text, label, headers=None):
     cache.write_text(source_text)
     rasterizer = work / "vk_rasterizer.cpp"
     rasterizer.write_text(rasterizer_text)
+    texture = work / "texture_cache.h"
+    texture.write_text(sites["texture"])
+    dma = work / "maxwell_dma.cpp"
+    dma.write_text(sites["dma"])
     inc = work / "cache_hooks_extracted.inc"
-    subprocess.run([sys.executable, "-I", str(HERE / "extract_hooks.py"), str(cache), str(rasterizer), str(inc)],
-                   check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable, "-I", str(HERE / "extract_hooks.py"), str(cache), str(rasterizer), str(inc),
+                    str(texture), str(dma)], check=True, stdout=subprocess.DEVNULL)
     binary = work / "hooks"
     build = subprocess.run([os.environ.get("CXX", "g++"), "-I", str(ROOT / "tools" / "list-diag-harness" / "stub"),
                             "-I", str(work), "-pthread", "-std=c++20", "-Wall", "-Wextra", "-Werror",
@@ -159,22 +203,27 @@ def build_and_run(source_text, rasterizer_text, label, headers=None):
 
 def main():
     argv = sys.argv[1:]
-    unknown = set(argv) - set(MUTATIONS) - set(RASTERIZER_MUTATIONS) - set(HEADER_MUTATIONS)
+    unknown = set(argv) - set(MUTATIONS) - set(RASTERIZER_MUTATIONS) - set(HEADER_MUTATIONS) - set(SITE_MUTATIONS)
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
     original = CACHE.read_text()
     original_rasterizer = RASTERIZER.read_text()
-    code, failed = build_and_run(original, original_rasterizer, "control")
+    original_sites = {"texture": TEXTURE.read_text(), "dma": DMA.read_text()}
+    code, failed = build_and_run(original, original_rasterizer, "control", sites=original_sites)
     print(f"== control (no mutation): exit {code}, {len(failed)} failed assertions")
     if code != 0:
         print("EXECUTOR ERROR: the control fails", file=sys.stderr)
         sys.exit(2)
     survived = []
-    for name in argv or list(MUTATIONS) + list(RASTERIZER_MUTATIONS) + list(HEADER_MUTATIONS):
+    for name in argv or list(MUTATIONS) + list(RASTERIZER_MUTATIONS) + list(HEADER_MUTATIONS) + list(SITE_MUTATIONS):
         text, rasterizer_text = original, original_rasterizer
         headers = {}
-        if name in HEADER_MUTATIONS:
+        sites = dict(original_sites)
+        if name in SITE_MUTATIONS:
+            key, old, new = SITE_MUTATIONS[name]
+            sites[key] = replace_once(sites[key], old, new, name)
+        elif name in HEADER_MUTATIONS:
             rel, old, new = HEADER_MUTATIONS[name]
             headers[rel] = replace_once((ROOT / "src" / rel).read_text(), old, new, name)
         elif name in MUTATIONS:
@@ -185,7 +234,7 @@ def main():
             rasterizer_text = replace_once(rasterizer_text, *RASTERIZER_MUTATIONS[name], name)
             if name in RASTERIZER_EXTRA:
                 rasterizer_text = replace_once(rasterizer_text, *RASTERIZER_EXTRA[name], name)
-        code, failed = build_and_run(text, rasterizer_text, name, headers)
+        code, failed = build_and_run(text, rasterizer_text, name, headers, sites)
         if code == 0:
             print(f"== {name}: SURVIVED")
             survived.append(name)

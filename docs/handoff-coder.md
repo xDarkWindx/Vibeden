@@ -1,12 +1,22 @@
 # Handoff: codador
 
-Atualizado: 2026-11-30 · delta `4b` dos temas na branch `ui/temas-v1`
+Atualizado: 2026-11-29 · branch `dev`
 
 ## 1. Agora
 
-- Em curso: nenhum. Entregues na branch `ui/temas-v1`: delta e fechamento do bloco de manifestos, descoberta de pacotes, busca por ID e caso Pokopia (`686a924..7d3e440`, relato 2.2), o delta 2.4 (`2a5dc72..40eec29`, relato 2.5) e 2.5-D1 (`34cc194`, relato 2.8) a 3a (`dc850d1^..30ace9a`, relato 3.1) o delta 3.3 (`60ceae3..07f94ba`, relato 3.4) e a 3b (`dc0b63c..8282b5a`, relato 3.7) o delta 3.9 (`d8224f5..6444282`, relato 3.10) a 3c (`9fe7945..6bd857b`, relato 3.13) o delta 3.14 com 3c-B1 (`f061d5f..510a0f6`, relato 3.16), o delta 3.14-B1 (`ea25835`, relato 3.20), a 3.22 (`b52bf89..12e5f52`, relato 3.23; encerrada em 3.31), a 3d (`afee0ce..775d7b8`), a 4a (`8654174..5dc61cf`, relato 4a.4) o delta 4a (`55a2ec7..678b75f`, relato 4a.7) a 4b (`2694098..748e4b3`, relato 4b.4) e o delta 4b (`1c81a57..039eb87`, relato 4b.8), todos em `desenho-tecnico-ui-temas.md`.
-- Entregues no branch `dp0-sim`, sem revisão do diff nem push: cortes locais 1 (`draw-path-plan.md` 18.4, `49b36f7a..ad366d99`; item 3 não feito), protótipo de E2a (11.3, `724d0e8b..21212136`), MD-0 (14.2, `4d61af56..4073a3a1`), GW (13.1, `4073a3a1..35cdf38a`) protótipo de MD (14.3, `d2be8b21..6219f20a`) e UM-0, a sonda `guest_memory_import=probe` (`unified-memory-plan.md` 4.1, `deb417a6..3c988026`); ID e `diag_skip` sem a apresentação de CPU (`draw-path-plan.md` 20.4, `95a4012f..HEAD`, sem push).
-- Próximo passo: leitura do planejador e revisão do diff do delta `4b` (relato 4b.8); build Windows.
+- **Delta do `EDEN_REPORT_VERSION_READ`** entregue em `critical-path-study.md` 10.98 (peça 1; dominante não fechado,
+  candidato WFI); aguarda a linha do Windows (`handoff-tester.md` 1).
+
+- **E1** entregue nas duas partes (`critical-path-study.md` 10.8 e 10.9); delta de 10.12 (B1, B3, B4) em 10.13; E1-A-B1 de 10.18 (IDs estáveis nas ações de syncpoint) entregue em 10.20, aguarda revisão do diff. **E1-A-B2:** passos 1 e 2 de 10.14 entregues (10.15); passo 3 pelo adendo 10.16 entregue (10.17): sessões e `audio_core` destruídos depois da Fase 4; adiamento dos desmapeamentos pelo adendo 10.19 entregue (10.21); os resíduos de 10.22 pelo adendo 10.23 (`MapSparse`, reuso de faixas, barreira de corpos em andamento, guarda do nulo) entregues em 10.25 (branch `coder/e1-a-b2-10-23`, sem push); o último resíduo (10.26: mapa ou reserva sobre liberação retida) recusado na janela em 10.32 (branch `coder/e1-a-b2-10-26`, sem push; STOP em `HeapMapper::Map`); o lote que libera e remapeia (10.33) recusado inteiro em 10.35 (branch `e1-batch-refusal`, sem push; STOP no despejo de `NvMap::PinHandle`); aguarda revisão do diff.
+
+- **E1-A-B2 (fecho de 10.36)** entregue em 10.41 e **D1** em 10.42, os dois no `dev` e pré-revisados (10.40); aguardam o revisor e o Windows. Próximo: **E2-2** (`inbox/coder.md`). **D1 delta** (10.47) entregue em 10.50 (branch `coder/d1-delta`, sem push; `4f0b634..41eb8b9`).
+
+- **E2-2** (`e2_samples_budget=off|e2-2a|e2-2`, padrão `off`) entregue em `critical-path-study.md` 10.45 (branch `coder/e2-2-samples-budget`, sem push); aguarda a pré-revisão, o revisor e o A/B (`windows-pending.md`).
+
+- **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).
+- Micro-delta final **BC4-B5** (QC-1) entregue em `0991ef8` (`draw-path-plan.md` 32.112); aguarda revisão do diff. BC3-B7 e BC4-B1 aprovados (32.113).
+- Próximo na fila: Bloco Crítico 4 (32.100).
+- **Temas Qt** (`ui/temas-v1`): delta `4b` entregue (relato `4b.8`).
 
 ## 2. Leia antes de agir
 
@@ -19,11 +29,13 @@ Atualizado: 2026-11-30 · delta `4b` dos temas na branch `ui/temas-v1`
 
 ## 4. Passagens em aberto
 
-Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1); protótipo de MD (14.3); UM-0 (`unified-memory-plan.md` 4.1).
+Entregas ainda sem revisão do diff: Bloco Crítico 3 (32.97); `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`, `draw-path-plan.md` 32.18); `capture_compat=off|on` (`docs/measurement.md` 5); PD2-E4e, PD2-E5, GPU-AFFINITY e JIT-CLOCK (`draw-path-plan.md` 31.1, 32.1, 34.3, 34.4); `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1); protótipo de MD (14.3); UM-0 (`unified-memory-plan.md` 4.1).
+
+- Fora do delta: parte A do lote de command lists do Ocarina em `dp0-sim` (2026-11-15, branch local da sessão anterior).
 
 ## 5. Armadilhas desta tarefa
 
-- Harness Qt: um CHECK falho sai por `std::exit` e o processo cai com SIGSEGV depois; vale a linha `theme.cpp:N` impressa antes.
-- `MediaProvider::CancelAll` mata os pedidos das folhas também: a lista cancela só os slots `legacy:N`.
+Em `render-view-mutants.py`, rode os mutantes por nome. O `ir_suite.sh` só compila em O0: O2 e ASan/UBSan do TU de teste à mão (32.110; UBSan pelo clang, com `libclang-rt-18-dev` e `-no-pie`). frame-stats pede fmt 10 (`CXX="g++ -isystem /tmp/native-ir/fmtinc -DFMT_HEADER_ONLY"`). `block-bytes-kept` segue com padrão antigo. As entregas anteriores, com branch e faixa de commits: `history/handoff-coder-record.md`.
+- Harness Qt: CHECK falho sai por `std::exit` (o SIGSEGV depois não conta); visibilidade só depois do laço de eventos.
 
 As entregas anteriores, com branch e faixa de commits: `history/handoff-coder-record.md`.

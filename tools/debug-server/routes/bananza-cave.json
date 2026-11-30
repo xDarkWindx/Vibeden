@@ -1,0 +1,25 @@
+{
+ "program_id": "040074A01BF12000",
+ "title": "Donkey Kong Bananza (booted from the update nsp, updates\\458752 [040074A01BF12000].nsp; the base nsp panics at 2.2 s on this build)",
+ "scene": "the Banana-Mining Site cave of File 2, standing still since the load (docs/measurement.md)",
+ "note": "From the tester's run of 2026-11-25. Menu at 60 FPS, the load at 0, the cave near 20 to 25 FPS. Three A: Press A, Continue, File 2 (selected already), then Load.",
+ "steps": [
+  {"until_uptime_s": 30, "note": "the screens before the title also run at 60 FPS: an A there is lost"},
+  {"call": "wait_stable", "params": {"min_ms": 10, "max_ms": 20, "hold_s": 2, "timeout_s": 90},
+   "note": "the title at 60 FPS"},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 180}]},
+   "note": "Press A"},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 180}]},
+   "note": "Continue"},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 180}]},
+   "note": "File 2, Ingot Isle, Banana-Mining Site (selected already)"},
+  {"call": "screenshot", "params": {"height": 540}, "expect": "'Load this file?' with Load selected"},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 10}]},
+   "note": "Load; no stick input from here on"},
+  {"call": "wait_stable", "params": {"min_ms": 30, "max_ms": 70, "hold_s": 5, "timeout_s": 150},
+   "note": "the menu runs at 16.7 ms and the load at 0 FPS, both outside the band"},
+  {"call": "screenshot", "params": {"height": 720, "save": true}, "expect": "DK and the monkey on the platform in the cave"},
+  {"sleep_s": 40, "note": "the measuring window: stay still; the report reads 5 to 35 s after wait_stable"},
+  {"call": "quit", "note": "then close the main window (CloseMainWindow), so vibeden.ps1 run saves the log"}
+ ]
+}

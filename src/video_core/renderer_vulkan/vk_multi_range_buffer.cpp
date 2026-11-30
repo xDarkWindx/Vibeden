@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "video_core/renderer_vulkan/vk_multi_range_buffer.h"
+#include "video_core/render_view.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
@@ -176,6 +177,18 @@ void MultiRangeBufferCache::RetireEntry(Scheduler& scheduler, Entry& entry) {
     if (retired.size() == retired.capacity() || retired_bytes + bytes > MAX_RETIRED_BYTES) {
         DrainRetired(scheduler);
     }
+    if (defer_waits && (retired.size() == retired.capacity() || retired_bytes + bytes > MAX_RETIRED_BYTES)) {
+        // PD2-E4-B3: no wait inside E's half; the entry waits for its tick in the overflow list.
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.retire_deferred, 1);
+        retired_bytes += bytes;
+        overflow.push_back(Retired{
+            .handle = std::move(entry.sparse_handle),
+            .gathered = std::move(entry.gathered),
+            .tick = scheduler.CurrentTick(),
+            .bytes = bytes,
+        });
+        return;
+    }
     while (!retired.empty() &&
            (retired.size() == retired.capacity() || retired_bytes + bytes > MAX_RETIRED_BYTES)) {
         u64 oldest = retired.front().tick;
@@ -197,6 +210,15 @@ void MultiRangeBufferCache::RetireEntry(Scheduler& scheduler, Entry& entry) {
 }
 
 void MultiRangeBufferCache::DrainRetired(Scheduler& scheduler) {
+    for (size_t at = 0; at < overflow.size();) {
+        if (scheduler.IsFree(overflow[at].tick)) {
+            retired_bytes -= overflow[at].bytes;
+            overflow[at] = std::move(overflow.back());
+            overflow.pop_back();
+        } else {
+            ++at;
+        }
+    }
     size_t index = 0;
     while (index < retired.size()) {
         if (scheduler.IsFree(retired[index].tick)) {
@@ -218,7 +240,7 @@ MultiRangeRef MultiRangeBufferCache::Get(const Device& device, Scheduler& schedu
     if (sources.empty() || total == 0) {
         return MultiRangeRef{};
     }
-    if (!retired.empty()) {
+    if (!retired.empty() || !overflow.empty()) {
         DrainRetired(scheduler);
     }
     const u64 geometry = HashSources(sources);

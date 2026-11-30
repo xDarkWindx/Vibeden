@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <thread>
+#include <utility>
 
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -12,6 +13,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/thread.h"
+#include "common/thread_budget.h"
 #include "core/core.h"
 #include "core/policy_registry.h"
 #include "video_core/render_thread.h"
@@ -22,9 +24,11 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/gpu_split.h"
+#include "video_core/gpu_thread_placement.h"
 #include "video_core/macro_turing.h"
 #include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
+#include "video_core/session_lifecycle.h"
 
 namespace VideoCommon {
 
@@ -43,6 +47,22 @@ void Pause() {
 #endif
 }
 
+// Experiment EDEN_CONSUMED_EARLY=1 (docs/env-switches.md, docs/critical-path-study.md 10.119; off by default): while the
+// front waits for a GPU-written list's cut (WaitListCutSlow), the back hands `consumed` back every 256 words instead of
+// every 4096 or when the ring runs dry, so the front wakes near the cut instead of after everything it published.
+bool ConsumedEarly() {
+    static const bool on = [] {
+        const char* const value = std::getenv("EDEN_CONSUMED_EARLY");
+        const bool enabled = value != nullptr && value[0] == '1';
+        if (enabled) {
+            LOG_INFO(HW_GPU, "[Experiment] EDEN_CONSUMED_EARLY=1: the back hands consumed back every 256 words while "
+                             "the front waits for a list cut");
+        }
+        return enabled;
+    }();
+    return on;
+}
+
 /// EDEN_GPU_SPLIT: '0' off, '1' engine methods on the back, '2' (default) macros on the front too.
 char SplitMode() {
     static const char mode = [] {
@@ -57,7 +77,9 @@ void ConsumeSinkTimed(Tegra::Engines::EngineInterface* engine, Core::System& sys
     if (engine->method_sink.empty()) {
         return;
     }
-    const VideoCommon::BackStats::ScopedTime sink_time{VideoCommon::BackStats::draw_thread.sink_ticks};
+    // docs/back-thread-split-plan.md 3.38: only the full ring lines read the method sink's time.
+    const VideoCommon::BackStats::ScopedTime sink_time{VideoCommon::BackStats::draw_thread.sink_ticks,
+                                                       VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)};
     engine->ConsumeSink(system);
 }
 
@@ -101,8 +123,21 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     ring = std::make_unique<u64[]>(RingWords);
     cut_target = 0;
     ++list_cut_epoch; // 15.59: the cuts before this start are forgotten
+    // docs/draw-path-plan.md 27 (the QMD feed): with acquire_answer other than drain the back publishes the semaphore
+    // words it writes; a new ring starts the table empty (its positions are of the old ring). Before the back starts.
+    // SL-3 (acquire_equal=latched) needs the published words and the notes too.
+    if (Core::Policy::Session().acquire_answer != Core::Policy::AcquireAnswer::Drain ||
+        Core::Policy::Session().acquire_equal_latched) {
+        Tegra::Engines::AcquireAnswer::SessionPublishedWords().Reset();
+        Tegra::Engines::AcquireAnswer::publishing_enabled.store(true, std::memory_order_relaxed);
+    }
+    // front_publish (ring_publish.h; back-idle since E1-B): set at each start; the back has not waited anywhere yet.
+    publish_mode = RingPublish::Mode::BackIdle;
+    SetPublishEvery(PublishEvery);
+    back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
+    RenderThread::LeaveFrontDrain();
     // Statistics: the back prepares draws from here on; this thread (the front) may have before.
     VideoCommon::BackStats::is_draw_thread = false;
 #ifdef ARCHITECTURE_x86_64
@@ -142,6 +177,19 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         }
     }
     front_notes = macro_sim != nullptr || macro_md != nullptr;
+    // C-3 relaxed (docs/draw-path-plan.md 27): the release notes exist with acquire_answer at noted or verify; a new ring
+    // starts them empty (positions begin again).
+    if (Core::Policy::Session().acquire_answer != Core::Policy::AcquireAnswer::Drain ||
+        Core::Policy::Session().acquire_equal_latched) {
+        release_notes = std::make_unique<Tegra::Engines::AcquireAnswer::ReleaseNotes>();
+        BackStats::shared.acquire_answer.mode.store(static_cast<u8>(Core::Policy::Session().acquire_answer),
+                                                    std::memory_order_relaxed); // the "Acquire answer" line prints
+        // SL-4 (docs/critical-path-study.md 8.6): the front also notes 3D reports, copy semaphores and PCAS-launched QMD
+        // releases (front_release_notes=all, always since E1-B).
+        all_release_notes = true;
+    }
+    ++starts;
+    last_compute_entry = 0;
     LOG_INFO(HW_GPU, "GPU thread split: engine methods run on a second thread{}",
              front_macros ? ", macros on the first" : "");
 }
@@ -163,8 +211,21 @@ void GpuSplit::Stop(bool session_end) {
     wake.fetch_add(1, std::memory_order_seq_cst);
     wake.notify_one();
     back_thread.join();
+    if (session_end) {
+        // E1-B3 (docs/critical-path-study.md 10.7.2, phase 2): the words the front wrote and the back did not run are
+        // dropped with the ring below; counted for the session's [SessionLifecycle] line. A Stop that is not the session's
+        // end drains first, so nothing is left.
+        SessionLifecycle::Current().NoteDiscards(SessionDiscard::Ring,
+                                                 write_position - consumed.load(std::memory_order_acquire));
+    }
+    Tegra::Engines::AcquireAnswer::publishing_enabled.store(false, std::memory_order_relaxed);
     CmdDiag::AfterSplitJoin();
     active = false;
+    RenderThread::LeaveFrontDrain();
+    if (!session_end) {
+        // The front runs the methods again (after the join: the back's E state passes with it).
+        RenderThread::TakeDrawThread();
+    }
     // Engines that ran their macros on the front take them back (one thread from here on).
     // At the end of a session they may be gone already: nothing runs on them again anyway.
     auto leave = std::move(on_stop);
@@ -185,12 +246,17 @@ void GpuSplit::Stop(bool session_end) {
     consumed_cache = 0;
     cut_target = 0;
     ++list_cut_epoch; // 15.59: as cut_target, but never back to a value a snapshot was taken at
-    publish_every = PublishEvery;
+    SetPublishEvery(PublishEvery);
+    back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
     front_engine = nullptr;
     back_engine = nullptr;
     front_macros = false;
     macro_sim.reset(); // positions begin again with the next ring
     macro_md.reset();
+    release_notes.reset();
+    all_release_notes = false;
+    last_compute_entry = 0;
+    BackStats::shared.acquire_answer.mode.store(0, std::memory_order_relaxed); // the line stops printing with the notes
     BackStats::shared.macro_md.mode.store(0, std::memory_order_relaxed); // the line stops printing with the mechanism
     front_notes = false;
     other_engine_noted = false;
@@ -219,28 +285,35 @@ void GpuSplit::WaitForSpace(size_t words) {
     }
     Publish();
     const VideoCommon::BackStats::ScopedSharedTime space_time{VideoCommon::BackStats::shared.space_ticks};
-    WaitForBack(4096, [&] { return write_position + words - consumed_cache <= RingWords; });
+    WaitForBack(4096, front_waiting, [&] { return write_position + words - consumed_cache <= RingWords; });
 }
 
 template <typename Done>
-void GpuSplit::WaitForBack(u32 spin_limit, Done&& done) {
+void GpuSplit::WaitForBack(u32 spin_limit, std::atomic<bool>& waiting, Done&& done) {
     // Spin briefly (the back often catches up within microseconds), then sleep on `consumed`
     // until the back moves it. Yield-spinning here kept a host thread busy for as long as the back
     // took, often on the same physical core as the back thread itself, which is the bottleneck
-    // in draw-heavy scenes. front_waiting/consumed form a Dekker pair with the back's
-    // consumed-store/front_waiting-load (all seq_cst), so a wake-up is never missed.
+    // in draw-heavy scenes. The waiting flag and consumed form a Dekker pair with the back's
+    // consumed store and waiting flag load (all seq_cst), so a wake-up is never missed.
+    // The overlay's thread rows (common/thread_budget.h): the spin is stamped at its two edges, not per pause.
+    u64 spin = 0;
     for (u32 spins = 0;; ++spins) {
         consumed_cache = consumed.load(std::memory_order_acquire);
         if (done()) {
+            Common::ThreadBudget::SpinEnd(spin);
             return;
         }
         if (spins < spin_limit) {
+            if (spins == 0) {
+                spin = Common::ThreadBudget::SpinBegin();
+            }
             Pause();
             continue;
         }
+        Common::ThreadBudget::SpinEnd(spin);
         // Statistics: a stamp left by a call this front did not sleep through is not this sleep's.
         consumed_notify_stamp.store(0, std::memory_order_relaxed);
-        front_waiting.store(true, std::memory_order_seq_cst);
+        waiting.store(true, std::memory_order_seq_cst);
         consumed_cache = consumed.load(std::memory_order_seq_cst);
         if (!done()) {
             consumed.wait(consumed_cache, std::memory_order_acquire);
@@ -253,26 +326,39 @@ void GpuSplit::WaitForBack(u32 spin_limit, Done&& done) {
                 }
             }
         }
-        front_waiting.store(false, std::memory_order_relaxed);
+        waiting.store(false, std::memory_order_relaxed);
     }
 }
 
 void GpuSplit::StoreConsumed(u64 position) {
     consumed.store(position, std::memory_order_seq_cst);
-    if (front_waiting.load(std::memory_order_seq_cst)) {
+    const bool drain = front_waiting_drain.load(std::memory_order_seq_cst);
+    if (drain || front_waiting.load(std::memory_order_seq_cst)) {
         if (VideoCommon::BackStats::Enabled()) {
             consumed_notify_stamp.store(VideoCommon::BackStats::Stamp(), std::memory_order_relaxed);
         }
         consumed.notify_one();
     }
+    // The front can use the freed ring space immediately. A drain also waits for pending carry before proceeding.
+    if (drain || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {
+        RenderThread::FlushCarriedOnBack(RenderThread::CarriedFlush::Drain);
+    }
 }
 
 void GpuSplit::Publish() {
+    PublishFor(RingPublish::Cause::None);
+}
+
+void GpuSplit::PublishFor(RingPublish::Cause cause) {
     if (published_local == write_position) {
         return;
     }
+    RenderThread::LeaveFrontDrain();
+    if (VideoCommon::BackStats::Enabled()) {
+        RingPublish::Count(VideoCommon::BackStats::shared.ring_publish, cause, write_position - published_local);
+    }
     published_local = write_position;
-    publish_every = (std::min<size_t>)(publish_every * 2, PublishEvery);
+    SetPublishEvery((std::min<size_t>)(publish_every * 2, PublishEvery));
     if (drained_stamp != 0) {
         namespace BackStats = VideoCommon::BackStats;
         BackStats::Add(BackStats::shared.drain_to_publish, BackStats::Stamp() - drained_stamp);
@@ -297,7 +383,7 @@ bool GpuSplit::Drain(u32 site) {
     bool waited = false;
     if (consumed_cache != write_position) {
         WaitForPosition(write_position, site);
-        publish_every = 8;
+        SetPublishEvery(8);
         waited = true;
     }
     // docs/draw-path-plan.md 29.4 (PD-2 E4e, render_thread=on): the back done is not the draws done; the render thread
@@ -305,6 +391,9 @@ bool GpuSplit::Drain(u32 site) {
     if (RenderThread::WaitForRenderAtDrain()) {
         waited = true;
     }
+    // PD2-E4-B8: E consumed everything sent and R played every posted packet; the front may use the scheduler safely
+    // until it commits or publishes more work (or the split starts/stops).
+    RenderThread::EnterFrontDrain();
     return waited;
 }
 
@@ -340,7 +429,7 @@ void GpuSplit::WaitForPosition(u64 target, u32 site) {
     const u64 sleeps_before = front_sleeps;
     // `consumed` moves in steps (every 4096 words, and all of it when the back runs dry), always at entry boundaries:
     // waiting past `target` only costs time.
-    WaitForBack(16384, [&] { return consumed_cache >= target; });
+    WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= target; });
     if (wait_start != 0) {
         // Only this wait's own sleeps (WaitForSpace sleeps in WaitForBack too).
         BackStats::Add(BackStats::shared.front_slept, front_sleeps - sleeps_before);
@@ -352,40 +441,49 @@ void GpuSplit::WaitForPosition(u64 target, u32 site) {
             BackStats::Add(BackStats::shared.drains, 1);
             BackStats::Add(BackStats::shared.drain_ticks, ticks);
         }
-        auto& counters = BackStats::shared.drain_sites[site < BackStats::shared.drain_sites.size() ? site : 0];
-        BackStats::Add(counters.count, 1);
-        BackStats::Add(counters.ticks, ticks);
+        // 3.38: by caller only while the medium "Split drains by caller" line prints (the drain itself is basic).
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+            auto& counters = BackStats::shared.drain_sites[site < BackStats::shared.drain_sites.size() ? site : 0];
+            BackStats::Add(counters.count, 1);
+            BackStats::Add(counters.ticks, ticks);
+        }
     }
 }
 
 void GpuSplit::WaitListCutSlow() {
     consumed_cache = consumed.load(std::memory_order_acquire);
     if (!active || consumed_cache >= cut_target) {
+        RenderThread::ThrowIfFatalHalt();
         return;
     }
-    // E4e: after the back's wait below, the render thread's too.
-    struct RenderToo {
-        ~RenderToo() {
-            (void)RenderThread::WaitForRenderAtDrain();
-        }
-    } render_too;
     // The back may be asleep with the cut's work unpublished.
     Publish();
     namespace BackStats = VideoCommon::BackStats;
     const u64 wait_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     const u64 sleeps_before = front_sleeps;
     // `consumed` moves in steps (every 4096 words, and all of it when the back runs dry): waiting past the cut only
-    // costs time.
-    WaitForBack(16384, [&] { return consumed_cache >= cut_target; });
+    // costs time. EDEN_CONSUMED_EARLY: steps of 256 while this flag is up (a hint: the wait itself is unchanged).
+    const bool early = ConsumedEarly();
+    if (early) {
+        front_wants_cut.store(true, std::memory_order_relaxed);
+    }
+    WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_target; });
+    if (early) {
+        front_wants_cut.store(false, std::memory_order_relaxed);
+    }
     if (wait_start != 0) {
         BackStats::Add(BackStats::shared.front_slept, front_sleeps - sleeps_before);
         const u64 ticks = BackStats::Stamp() - wait_start;
-        auto& counters = BackStats::shared.drain_sites[BackStats::DrainListCut];
-        BackStats::Add(counters.count, 1);
-        BackStats::Add(counters.ticks, ticks);
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+            auto& counters = BackStats::shared.drain_sites[BackStats::DrainListCut];
+            BackStats::Add(counters.count, 1);
+            BackStats::Add(counters.ticks, ticks);
+        }
         BackStats::Add(BackStats::shared.gpu_lists.cut_waits, 1);
         BackStats::Add(BackStats::shared.gpu_lists.cut_ticks, ticks);
     }
+    // The drain can throw a fatal halt to the caller before it reads the list.
+    (void)RenderThread::WaitForRenderAtDrain();
 }
 
 void GpuSplit::NoteEngineSwitch(Tegra::Engines::EngineInterface* engine) {
@@ -415,7 +513,7 @@ void GpuSplit::NoteComputeEntryClass(u32 method, const u32* words, u32 count) {
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
     front_engine = engine;
-    if (front_notes) [[unlikely]] {
+    if (front_notes || release_notes != nullptr) [[unlikely]] {
         NoteEngineSwitch(engine);
     }
     u64* const entry = Reserve(2);
@@ -483,7 +581,27 @@ void GpuSplit::DeferFunction(std::function<void()>&& func) {
     });
 }
 
-size_t GpuSplit::Execute(const u64* entry) {
+bool GpuSplit::HoldMacroWord(Tegra::Engines::EngineInterface* engine, u32 method, u64 next_head) {
+    namespace IR = VideoCommon::InlineUploadRuns;
+    const IR::NextEntry next{.published = true,
+                             .method = (next_head & 0xf) == static_cast<u64>(Kind::Method),
+                             .direct = (next_head & Direct) != 0,
+                             .quiet = (next_head & Quiet) != 0,
+                             .index = static_cast<u32>((next_head >> 8) & 0xffff)};
+    if (!IR::NextContinues(method, next)) {
+        return false;
+    }
+    const IR::Hold hold = engine->HoldMacroWord(method);
+    if (hold != IR::Hold::NotPort &&
+        BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+        BackStats::Add(hold == IR::Hold::Hold ? BackStats::shared.inline_upload_runs.held
+                                              : BackStats::shared.inline_upload_runs.page_or_end,
+                       1);
+    }
+    return hold == IR::Hold::Hold;
+}
+
+size_t GpuSplit::Execute(const u64* entry, const u64* next) {
     const u64 head = entry[0];
     switch (static_cast<Kind>(head & 0xf)) {
     case Kind::Wrap:
@@ -499,7 +617,7 @@ size_t GpuSplit::Execute(const u64* entry) {
             // A macro's write: a failure counts until the macro ends (the front sends that).
             ConsumeSinkTimed(engine, *system); // the sink first: its entries come before this write
             const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's
-            // docs/draw-path-plan.md 23 (RR1 item 1): the front marked the write quiet (policy on, method not executable);
+            // docs/draw-path-plan.md 23 (RR1 item 1): the front marked the write quiet (method not executable);
             // the mask is asked again here. Then the write is what Maxwell3D::ConsumeSinkImpl does for the same entry. A
             // write that executes nothing cannot set the native failure flags, so leaving ClearNativeFailures out stays as
             // it was for every macro write.
@@ -512,6 +630,11 @@ size_t GpuSplit::Execute(const u64* entry) {
             }
             if (quiet) {
                 static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrite(method, argument);
+            } else if (next != nullptr && HoldMacroWord(engine, method, *next)) [[unlikely]] {
+                // docs/draw-path-plan.md 32.199 (inline_upload_runs=run): the next entry, run right after this one, writes
+                // the port again and flushes this word with it.
+                upload_word_held = true;
+                engine->CallMethod(*system, method, argument, false);
             } else {
                 engine->CallMethod(*system, method, argument, true);
             }
@@ -546,6 +669,9 @@ size_t GpuSplit::Execute(const u64* entry) {
         reinterpret_cast<void (*)(const u64*)>(entry[1])(entry + 2);
         return 2 + payload;
     }
+    case Kind::MacroEnd:
+        ClearNativeFailures(reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]));
+        return 2;
     }
     return 1;
 }
@@ -559,7 +685,11 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     Common::SetCurrentThreadName("GPUBack");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
+    GpuThreadPlacement::PinCurrentThread(GpuThreadPlacement::Role::Back);
     system->RegisterHostThread();
+    // The methods run here from now on: the render thread's E is this thread, not the front (no bind may come: the
+    // channel can stay the same).
+    RenderThread::TakeDrawThread();
     // EDEN_LIST_DIAG: this thread uses the rasterizer as the back (3.8.6).
     VideoCommon::ListDiag::MarkThread(VideoCommon::ListDiag::ThreadRole::Back);
     namespace BackStats = VideoCommon::BackStats;
@@ -567,6 +697,12 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
         if (auto s = CmdDiag::active.load()) CmdDiag::owner_epoch = s->epoch;
     }
     u64 read_position = 0;
+    // docs/draw-path-plan.md 27 (the QMD feed): this thread publishes semaphore words (AcquireAnswer::PublishScope), at
+    // a position after the entry it runs. Read once: the policy is fixed for the process.
+    Tegra::Engines::AcquireAnswer::on_back_thread = true;
+    // front_publish: set by the front before this thread started, fixed until it stops.
+    const bool idle_hint = publish_mode == RingPublish::Mode::BackIdle;
+    const bool publishing = Tegra::Engines::AcquireAnswer::publishing_enabled.load(std::memory_order_relaxed);
     u64 idle_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     // V10.3 items 5 and 6 (docs/speed-round.md), statistics only: the class of back_engine, looked up in the front's
     // registry of bound engines when an Engine entry changes it.
@@ -577,17 +713,32 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                                                VideoCommon::BackStatsSelection::Level::Full);
     // V10.3 item 6: BackStats::TriggeredWork after the last entry, to tell what each entry set off.
     u64 triggered_last = ring_probes ? BackStats::TriggeredWork() : 0;
+    // docs/draw-path-plan.md 32.199 (inline_upload_runs=run, always since E1-B): Execute sees the next published word, so a
+    // macro's upload word that the next entry continues is held.
+    const bool upload_runs = true;
+    const bool consumed_early = ConsumedEarly(); // EDEN_CONSUMED_EARLY (experiment)
+    LOG_INFO(HW_GPU, "[InlineUploadRuns] a compute macro's upload words that follow each other in the ring are written as "
+                     "one inline upload per 4 KiB page (docs/draw-path-plan.md 32.199)");
     while (!stop_token.stop_requested()) {
         u64 available = published.load(std::memory_order_acquire);
         if (available == read_position) {
+            // PD2-CARRY (BC1-TRAP-1): the ring ran dry: the carried counter operations E holds leave now, before E spins or
+            // sleeps (a no-op without posted draws or without any).
+            RenderThread::FlushCarriedOnBack(RenderThread::CarriedFlush::Idle);
+            // front_publish=back-idle: the front publishes what it holds once it holds a few words more.
+            if (idle_hint) {
+                back_idle_at.store(read_position, std::memory_order_relaxed);
+            }
             if (idle_start != 0) {
                 ++BackStats::draw_thread.back_idle_episodes;
             }
             // The front usually sends more within microseconds: spin briefly before sleeping.
+            u64 spin = Common::ThreadBudget::SpinBegin();
             for (u32 spins = 0; spins < 8192 && available == read_position; ++spins) {
                 Pause();
                 available = published.load(std::memory_order_acquire);
             }
+            Common::ThreadBudget::SpinEnd(spin);
             if (available == read_position) {
                 // Publish bumps `wake` when it sees back_waiting: read it before the last look
                 // at `published`, so a publish in between ends the wait at once.
@@ -596,8 +747,10 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                 const u32 seen = wake.load(std::memory_order_seq_cst);
                 available = published.load(std::memory_order_seq_cst);
                 if (available == read_position && !stop_token.stop_requested()) {
+                    const u64 sleep_start = idle_start != 0 ? BackStats::Stamp() : 0;
                     wake.wait(seen, std::memory_order_seq_cst);
                     if (idle_start != 0) {
+                        BackStats::draw_thread.back_sleep_ticks += BackStats::Stamp() - sleep_start;
                         ++BackStats::draw_thread.back_slept;
                         if (const u64 stamp = publish_notify_stamp.exchange(0, std::memory_order_relaxed)) {
                             BackStats::draw_thread.back_wake += BackStats::Stamp() - stamp;
@@ -616,7 +769,8 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             BackStats::draw_thread.back_loop = true;
         }
         u64 last_store = read_position;
-        u64 entry_start = busy_start;
+        // 3.38: a stamp per ring entry only while the full ring lines print (ring_probes); busy and idle stay basic.
+        u64 entry_start = ring_probes ? busy_start : 0;
         while (read_position != available) {
             const size_t index = read_position & RingMask;
             // Statistics: the entry's kind (method, macro write, multi-word method, call, other).
@@ -627,7 +781,14 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                                 : (head & 0xf) == static_cast<u64>(Kind::Call)  ? 3
                                                                                 : 4;
             if constexpr (Diagnostic) CmdDiag::owner_position = read_position;
-            const size_t size = Execute(&ring[index]);
+            if (publishing) {
+                Tegra::Engines::AcquireAnswer::back_entry_position = read_position;
+            }
+            // inline_upload_runs=run: the next entry's first word, when published (a one-word entry's next one).
+            const u64* const next =
+                upload_runs && read_position + 1 != available ? &ring[(read_position + 1) & RingMask] : nullptr;
+            const size_t size = Execute(&ring[index], next);
+            const bool word_held = upload_runs && std::exchange(upload_word_held, false);
             if (entry_start != 0) {
                 const u64 now = BackStats::Stamp();
                 BackStats::draw_thread.ring_ticks[kind] += now - entry_start;
@@ -654,7 +815,11 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             }
             read_position += size != 0 ? size : RingWords - index;
             // Hand ring space back now and then while working through a long batch.
-            if (read_position - last_store >= 4096 && read_position != available) {
+            // Not between a held upload word and the entry that writes it (inline_upload_runs=run): the front reads the
+            // position as "the back ran these entries", the word's write included.
+            const u64 run = read_position - last_store;
+            if (run >= ConsumedEarlyStep && read_position != available && !word_held &&
+                (run >= 4096 || (consumed_early && front_wants_cut.load(std::memory_order_relaxed)))) {
                 StoreConsumed(read_position);
                 last_store = read_position;
             }

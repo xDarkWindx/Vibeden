@@ -1,25 +1,30 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-29. Parecer 4b.6 de Temas Qt no commit deste handoff, em `ui/temas-v1`.
+Atualizado em 2026-11-29. Parecer do lote em 10.105 do estudo do caminho crítico.
 
 ## 1. Agora
 
-- `draw-path-plan.md` 29.11: E4 bloqueada por B2, B3 e B5. B1 fechado. O planejador retira o pedido respondido
-  da caixa e encaminha os deltas pendentes.
-- O gatilho de MD-D2 e o limite do contador estão em `plan.md` 4. A promoção usa `drain`.
-- Temas Qt (`ui/temas-v1`): delta de 3d bloqueado por `3d-B1` e `3d-B4` em
-  `desenho-tecnico-ui-temas.md` 3d.15. B2 e B3 fechados. O planejador revê o pedido diante da reincidência.
+- `perf_report` volta ao planejador. Média e cauda usam quadros diferentes e o resumo pode engolir erro de relógio (10.105).
+- EXP35. A peça 2 foi revertida em 10.87.
+- Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
+- D1-B1 segue com o planejador (10.67). Ocarina registrou sobreposições. A comparação exclui a cópia sinalizada.
+- DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
-- Temas Qt 4b bloqueado no diff por `4b-B9` (cache do carrossel por linha) e `4b-B10` (`visible`
-  em `stack`) em `desenho-tecnico-ui-temas.md` 4b.6. Próximo: o codador corrige; o revisor vê só o delta.
-- Armadilha do harness Qt: `isVisibleTo` logo depois de `Apply` passa antes do `show` enfileirado da
-  composição nova; confira visibilidade depois do laço de eventos.
+- VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).
+  VM-0-B2 fechado. A rodada aponta crescimento de `BadOverlap`.
+- VM-1 bloqueado pela atribuição de corte e pela falta de medida da passada real (7.10.45).
+- NAF-M bloqueado por junção da amostra, parcelas de tempo e origem da espera (32.135).
+- 1A/1B parados por 32.117/32.119. Camada 2 aprovada como direção, com desenho próprio.
+- Blocos Críticos 1 a 4 aprovados no diff. Evidência da rodada Windows em 32.115.
+
+- Temas Qt (`ui/temas-v1`): delta `4b` (`4b.9`) e delta do `tools/qt-check` em revisão; última rodada.
 
 ## 2. Aguardando validação
 
-- G1-B2 passou na revisão do delta. Falta Windows para testar o tratador e esclarecer a trava do Mario Tennis
-  (`game-notes.md` G1.9).
-- A rodada com `render_thread=on` aguarda os bloqueios da E4. Padrão `off`.
-- A/B de `macro_on_back` e custo de LW no FE antes de promoção.
-- Temas Qt 2.1–2.5, 2.5-D1, 3a, delta 3.3, 3b, delta 3.9, 3c e delta 3.14 no Windows (`windows-pending.md`).
-- Temas Qt 4a aprovado em `desenho-tecnico-ui-temas.md` 4a.11. Faltam build MSVC e teste visual no Windows.
+- E1 Parte A aprovada (10.43). Conferência de fechamento só nos logs das partidas normais.
+- Rodada `181128` já lida (32.131 e 7.10.43). O A/B do VM-1 e a medida NAF-M aguardam os deltas.
+- A correção de listas de 32.115 segue na frente aplicável enquanto o desenho SP fecha.
+
+## 3. Passagens em aberto
+
+- Próximos deltas de revisão: VM-1-B1/B2 e NAF-M-B1 a B3. VM-0-D5 e retirada da SP-T-M com o codador (32.134).

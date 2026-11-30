@@ -112,6 +112,10 @@ public:
 
     void CounterReport(GPUVAddr addr, QueryType counter_type, QueryPropertiesFlags flags,
                        u32 payload, u32 subreport);
+    /// CounterReport at a device address the caller already translated (docs/draw-path-plan.md 30.3, C3-B2: a puller
+    /// release bound to the translation the split's front used for its note).
+    void CounterReportAt(DAddr cpu_addr, QueryType counter_type, QueryPropertiesFlags flags, u32 payload,
+                         u32 subreport);
 
     void NotifyWFI();
 
@@ -129,6 +133,12 @@ public:
     void NotifySegment(bool resume);
 
     void BindToChannel(s32 id) override;
+
+    /// EDEN_EXACT_QUERY_FLUSH (experiment): count report operations not yet finished, per address. Set once, before any
+    /// report.
+    void SetTrackActiveQueries(bool on) noexcept;
+    /// Whether a counted report operation over [addr, addr + size) has not finished yet (true for a wide range).
+    [[nodiscard]] bool HasActiveQueryInRange(DAddr addr, u64 size) const noexcept;
 
 protected:
     template <bool remove_from_cache, typename Func>
@@ -176,6 +186,7 @@ protected:
     using ContentCache = ::Common::unordered_map<u64, ::Common::unordered_map<u32, QueryLocation>>;
 
     void InvalidateQuery(QueryLocation location);
+    /// SL-2 (release_landing=fenced): InvalidateRegion for the fence-marked reports kept to land in order.
     bool IsQueryDirty(QueryLocation location);
     bool SemiFlushQueryDirty(QueryLocation location);
     void RequestGuestHostSync();

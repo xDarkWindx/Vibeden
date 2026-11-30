@@ -201,11 +201,34 @@ public:
     /// Bumped by every Gather: what a writer remembered about pages it collected before is stale
     /// once their writes were applied (core/memory.cpp, the held-page statistics).
     [[nodiscard]] u64 GatherEpoch() const {
-        return gather_epoch.load(std::memory_order_relaxed);
+        // acquire: pairs with the release bump in GatherT (docs/critical-path-study.md 10.47 item 1, 10.50): a reader that sees
+        // the new epoch also sees what the Gather took out of the guarded state.
+        return gather_epoch.load(std::memory_order_acquire);
     }
 
     void Gather(std::function<void(PAddr, size_t)>& callback) {
         GatherT<false>(callback, nullptr, nullptr);
+    }
+
+    /// docs/draw-path-plan.md 32.216 (D1), for the statistics: `visit(address, size)` for each run of grains held and not
+    /// gathered yet (the current transformation and the ones queued behind it), the ranges the next Gather would deliver
+    /// so far. Under the guard, as the writers swap and Gather takes them. What a Gather already took and the caches have
+    /// not applied yet is not seen (its `front_buffer` is read outside the guard): a count built on this is a floor.
+    template <class Visit>
+    void ForEachHeld(Visit&& visit) const {
+        std::scoped_lock lk(guard);
+        const TransformAddress t = current.load(std::memory_order_acquire);
+        if (fine_grain) {
+            for (const TransformAddress& queued : back_buffer) {
+                VisitRuns<kAlignBits4>(queued, visit);
+            }
+            VisitRuns<kAlignBits4>(t, visit);
+        } else {
+            for (const TransformAddress& queued : back_buffer) {
+                VisitRuns<kAlignBits64>(queued, visit);
+            }
+            VisitRuns<kAlignBits64>(t, visit);
+        }
     }
 
     /// `Diag = false` is the Gather of before the diagnostic (`lots` and `lot_out` unused).
@@ -237,7 +260,7 @@ public:
             }
             Hooks::At("g.after_inc");
         }
-        gather_epoch.fetch_add(1, std::memory_order_relaxed);
+        gather_epoch.fetch_add(1, std::memory_order_release);
         {
             std::scoped_lock lk(guard);
             TransformAddress t = current.exchange(default_transform, exchange_order);
@@ -313,6 +336,23 @@ private:
         }
     }
 
+    /// The runs of one transformation, as Deliver gives them (ForEachHeld; Deliver keeps its own loop).
+    template <size_t AlignBits, class Visit>
+    static void VisitRuns(const TransformAddress& transform, Visit& visit) {
+        constexpr size_t page_bits = AlignBits + 5;
+        size_t offset = 0;
+        u64 mask = transform.mask;
+        while (mask != 0) {
+            const size_t empty_bits = std::countr_zero(mask);
+            offset += empty_bits << AlignBits;
+            mask = mask >> empty_bits;
+            const size_t continuous_bits = std::countr_one(mask);
+            visit((static_cast<PAddr>(transform.address) << page_bits) + offset, continuous_bits << AlignBits);
+            mask = continuous_bits < mask_width ? (mask >> continuous_bits) : 0;
+            offset += continuous_bits << AlignBits;
+        }
+    }
+
     constexpr static TransformAddress default_transform = {.address = ~0U, .mask = 0U};
 
     /// A transformation holds writes iff its mask is not zero; the empty one is `default_transform` (what
@@ -353,7 +393,7 @@ private:
     /// The grain, fixed at construction (next to `current`: the same cache line).
     const bool fine_grain; ///< true: 4 B grain (transformation 128 B); false: 64 B (2 KiB)
     const bool count_guard; ///< the statistics are on: count the guard takes
-    std::mutex guard;
+    mutable std::mutex guard; ///< mutable: ForEachHeld reads under it
     std::atomic<u64> gather_epoch{};
     std::atomic<u64> guard_takes{}; ///< cumulative; written only inside `guard`
     std::vector<TransformAddress> back_buffer;
@@ -379,6 +419,34 @@ public:
         std::erase_if(entries_, [serial](const Entry& entry) { return entry.serial == serial; });
     }
 
+    /// docs/critical-path-study.md 10.47 item 1 and 10.50 (D1): a Gather has taken writes out of the managers and the caches have
+    /// not applied them yet. GPU::Impl::InvalidateGPUCache opens the guard BEFORE its Gathers and lets it go AFTER
+    /// OnCachedWrites returned, so a reader that holds the buffer cache's mutex (OnCachedWrites takes it) and sees the
+    /// managers without a taken write also sees this count not zero.
+    class GatherApplyGuard {
+    public:
+        explicit GatherApplyGuard(std::atomic<std::uint32_t>& count) noexcept : count_{count} {
+            count_.fetch_add(1, std::memory_order_seq_cst);
+        }
+        ~GatherApplyGuard() {
+            count_.fetch_sub(1, std::memory_order_release);
+        }
+        GatherApplyGuard(const GatherApplyGuard&) = delete;
+        GatherApplyGuard& operator=(const GatherApplyGuard&) = delete;
+
+    private:
+        std::atomic<std::uint32_t>& count_;
+    };
+
+    [[nodiscard]] GatherApplyGuard BeginGatherApply() noexcept {
+        return GatherApplyGuard{pending_applies_};
+    }
+
+    /// The Gather-and-apply operations in flight (0: every write a Gather took has been applied).
+    [[nodiscard]] std::uint32_t PendingApplies() const noexcept {
+        return pending_applies_.load(std::memory_order_seq_cst);
+    }
+
     /// `visit(serial, index, manager)` for every registered manager, under the registry's lock.
     template <class Visit>
     void ForEach(Visit&& visit) const {
@@ -398,6 +466,7 @@ private:
     mutable std::mutex mutex_;
     std::vector<Entry> entries_;
     u64 next_serial_{1};
+    std::atomic<std::uint32_t> pending_applies_{0};
 };
 
 /// The registry of the session: the System registers its array here.

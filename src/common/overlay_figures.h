@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <deque>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <vector>
 
 // Pure figures of the performance overlay's capture context (docs/performance-roadmap.md 0): the tail of the last 60 s
@@ -192,6 +194,86 @@ inline Settle ComputeSettle(const std::deque<Sample>& samples, double window = W
     result.drift = std::abs(second_mean - first_mean) / first_mean;
     result.state = result.drift > SETTLE_DRIFT ? SettleState::Drifting : SettleState::Settled;
     return result;
+}
+
+/// The non-default policies as the overlays show them, split from the ", "-separated text of
+/// Core::Policy::NonDefaultPolicies(): one entry per line in the policies panel. `non_default` counts the "name=mode"
+/// entries; anything else (the text is "invalid registry" when the registry failed) stays an entry, shown, never dropped.
+struct PolicyList {
+    std::vector<std::string> entries;
+    std::size_t non_default{};
+};
+
+[[nodiscard]] inline PolicyList SplitPolicies(std::string_view policies) {
+    PolicyList list;
+    while (!policies.empty()) {
+        const std::size_t comma = policies.find(", ");
+        const std::string_view entry = policies.substr(0, comma);
+        policies = comma == std::string_view::npos ? std::string_view{} : policies.substr(comma + 2);
+        if (entry.empty()) {
+            continue;
+        }
+        if (entry.find('=') != std::string_view::npos) {
+            ++list.non_default;
+        }
+        list.entries.emplace_back(entry);
+    }
+    return list;
+}
+
+/// The performance overlay's one-line summary (the policies panel has the whole list): "default", "N non-default", or
+/// the first entry that is not "name=mode" (an error text) verbatim, so a broken registry does not read as a count.
+[[nodiscard]] inline std::string PolicySummary(const PolicyList& list) {
+    if (list.entries.empty()) {
+        return "default";
+    }
+    if (list.non_default != list.entries.size()) {
+        return *std::find_if(list.entries.begin(), list.entries.end(),
+                             [](const std::string& entry) { return entry.find('=') == std::string::npos; });
+    }
+    return std::to_string(list.non_default) + " non-default";
+}
+
+/// The emulator's environment switches as the overlays show them (user, 2026-11-28): every `EDEN_*` variable but
+/// `EDEN_POLICY` (its policies are listed already), as "NAME=value", sorted, so a screenshot says which experiment keys
+/// were on. `environment` holds "NAME=value" strings (the process environment); anything without '=' is skipped.
+[[nodiscard]] inline std::vector<std::string> EnvironmentSwitches(const std::vector<std::string>& environment) {
+    constexpr std::string_view prefix = "EDEN_";
+    constexpr std::string_view policy = "EDEN_POLICY=";
+    std::vector<std::string> switches;
+    for (const std::string& entry : environment) {
+        const std::string_view view{entry};
+        if (view.substr(0, prefix.size()) != prefix || view.substr(0, policy.size()) == policy ||
+            view.find('=') == std::string_view::npos) {
+            continue;
+        }
+        switches.push_back(entry);
+    }
+    std::sort(switches.begin(), switches.end());
+    return switches;
+}
+
+/// The policies panel's columns, each up to `max_rows` entries joined by '\n': as few columns as hold every entry,
+/// balanced (rows split evenly, the last column the shortest), never cutting one, so a screenshot shows the whole list.
+/// `max_rows` is how many lines fit in the height the panel has; 0 counts as 1.
+[[nodiscard]] inline std::vector<std::string> PolicyColumns(const std::vector<std::string>& entries,
+                                                             std::size_t max_rows) {
+    std::vector<std::string> columns;
+    if (entries.empty()) {
+        return columns;
+    }
+    max_rows = std::max<std::size_t>(max_rows, 1);
+    const std::size_t count = (entries.size() + max_rows - 1) / max_rows;
+    const std::size_t rows = (entries.size() + count - 1) / count;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (i % rows == 0) {
+            columns.emplace_back();
+        } else {
+            columns.back() += '\n';
+        }
+        columns.back() += entries[i];
+    }
+    return columns;
 }
 
 } // namespace Common::OverlayFigures

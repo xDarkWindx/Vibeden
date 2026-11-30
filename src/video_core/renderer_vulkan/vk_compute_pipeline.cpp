@@ -304,7 +304,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     {
         const VideoCommon::BackStats::SideScope push_side{sides_on, VideoCommon::DrawSides::Side::Texture};
         PushImageDescriptors(texture_cache, guest_descriptor_queue, info, rescaling, samplers_it,
-                             views_it, null_depth_compare_tables);
+                             views_it);
     }
     sides_draw.End(); // the record of the dispatch is not part of the sides
 

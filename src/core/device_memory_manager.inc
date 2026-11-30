@@ -201,12 +201,49 @@ void DeviceMemoryManager<Traits>::AllocateFixed(DAddr start, size_t size) {
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::Free(DAddr start, size_t size) {
+    // 10.19: held during the shutdown, so the allocator never hands this range out again before the drain.
+    // 10.23: counted in flight until the body ends, so that phase 1's entry waits for it.
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredRequest::Kind::Free, start, size, Asid{}});
+    if (!body) {
+        return;
+    }
+    FreeNow(start, size);
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::FreeNow(DAddr start, size_t size) {
     impl->Free(start, size);
 }
 
 template <typename Traits>
-void DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size_t size, Asid asid,
+size_t DeviceMemoryManager<Traits>::DrainDeferredUnmaps() {
+    return deferred_unmaps.Drain([this](const DeferredRequest& request) {
+        switch (request.kind) {
+        case DeferredRequest::Kind::Unmap:
+            UnmapNow(request.address, request.size);
+            break;
+        case DeferredRequest::Kind::Free:
+            FreeNow(request.address, request.size);
+            break;
+        case DeferredRequest::Kind::UnregisterProcess:
+            UnregisterProcessNow(request.asid);
+            break;
+        }
+    });
+}
+
+template <typename Traits>
+bool DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size_t size, Asid asid,
                                       bool track) {
+    // 10.32: before the mapping guard (the queue's lock is a leaf; nothing is taken under it).
+    if (deferred_unmaps.RefuseOverlap(
+            [address, size](const DeferredRequest& held) {
+                return held.kind != DeferredRequest::Kind::UnregisterProcess &&
+                       Core::RangesOverlap(held.address, held.size, address, size);
+            },
+            "SMMU map", address, size)) [[unlikely]] {
+        return false;
+    }
     Core::Memory::Memory* process_memory = registered_processes[asid.id];
     size_t start_page_d = address >> Memory::YUZU_PAGEBITS;
     size_t num_pages = Common::AlignUp(size, Memory::YUZU_PAGESIZE) >> Memory::YUZU_PAGEBITS;
@@ -244,13 +281,27 @@ void DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size
     if (track) {
         TrackContinuityImpl(address, virtual_address, size, asid);
     }
+    return true;
 }
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::Unmap(DAddr address, size_t size) {
+    // 10.19 (E1-A-B2): from phase 1 to the drain after phase 4 the translation stays, for a GPFIFO still being fetched.
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredRequest::Kind::Unmap, address, size, Asid{}});
+    if (!body) {
+        return;
+    }
+    UnmapNow(address, size);
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::UnmapNow(DAddr address, size_t size) {
     size_t start_page_d = address >> Memory::YUZU_PAGEBITS;
     size_t num_pages = Common::AlignUp(size, Memory::YUZU_PAGESIZE) >> Memory::YUZU_PAGEBITS;
     device_inter->InvalidateRegion(address, size);
+    while (deferred_cached_updates.load(std::memory_order_acquire) != 0) {
+        std::this_thread::yield();
+    }
     std::scoped_lock lk(mapping_guard);
 
     tracked_entries.CommitRegion(start_page_d, start_page_d + num_pages); // should already be committed, but just in case
@@ -561,6 +612,16 @@ Asid DeviceMemoryManager<Traits>::RegisterProcess(Memory::Memory* memory_device_
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::UnregisterProcess(Asid asid) {
+    // 10.19: after the session's held Unmap/Free (one FIFO); the ID is not reused before the drain either.
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredRequest::Kind::UnregisterProcess, 0, 0, asid});
+    if (!body) {
+        return;
+    }
+    UnregisterProcessNow(asid);
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::UnregisterProcessNow(Asid asid) {
     registered_processes[asid.id] = nullptr;
     id_pool.push_front(asid.id);
 }
@@ -642,6 +703,43 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedCountNoLock(DAddr addr, size_
         }
     }
     release_pending();
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::ArmReadTraps(DAddr addr, size_t size) {
+    // Port of DeviceMemoryManager::ArmReadTraps of xLichx 1d471c6: the runs of guest pages behind the device range, as
+    // UpdatePagesCachedCountNoLock walks them. A page with no CPU backing is skipped (nothing to trap there).
+    const auto MarkRegionReadTrap = &DeviceMemoryManager<Traits>::DeviceMethods::MarkRegionReadTrap;
+    if (size == 0) {
+        return;
+    }
+    Memory::Memory* run_inter = nullptr;
+    u64 run_begin = 0;
+    u64 run_pages = 0;
+    const auto release_run = [&] {
+        if (run_pages > 0 && run_inter != nullptr) {
+            MarkRegionReadTrap(run_inter, run_begin << Memory::YUZU_PAGEBITS, run_pages << Memory::YUZU_PAGEBITS);
+        }
+        run_pages = 0;
+    };
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const size_t page_end = Common::DivCeil(addr + size, Memory::YUZU_PAGESIZE);
+    for (size_t page = addr >> Memory::YUZU_PAGEBITS; page != page_end; ++page) {
+        auto [asid, vaddr] = ExtractCPUBacking(page);
+        const u64 vpage = vaddr >> Memory::YUZU_PAGEBITS;
+        if (vpage == 0) {
+            release_run();
+            continue;
+        }
+        auto* const inter = registered_processes[asid.id];
+        if (inter != run_inter || vpage != run_begin + run_pages) {
+            release_run();
+            run_inter = inter;
+            run_begin = vpage;
+        }
+        ++run_pages;
+    }
+    release_run();
 }
 
 template <typename Traits>

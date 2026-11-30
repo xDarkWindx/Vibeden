@@ -110,7 +110,7 @@ public:
     /// emulator sets them from EDEN_LIST_DIAG_SAMPLE and _SEED before the first notice.
     u64 sample_n = 1;
     u64 sample_seed = 1;
-    /// False when EDEN_HELD_WRITE_MERGE=0: the final ranges of a lot may overlap, premise pi2 of
+    /// False when the caller says the upload does not merge (production always does): the final ranges of a lot may overlap, premise pi2 of
     /// 3.7.3 fails, and every range is declared incomplete (blk_incomplete_nomerge).
     bool merge_on = true;
 

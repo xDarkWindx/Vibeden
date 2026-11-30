@@ -34,6 +34,9 @@
 #include "video_core/ring_shortcuts.h"
 #include "video_core/accuracy_parts.h"
 #include "video_core/back_thread_stats.h"
+#include "common/log_budget.h"
+#include "video_core/engines/acquire_answer.h"
+#include "video_core/front_wake.h"
 
 namespace VideoCommon {
 
@@ -177,6 +180,41 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     std::mutex flush_guard;
     std::deque<u64> flushes_pending;
     std::vector<QueryCacheBase<Traits>::QueryLocation> pending_unregister;
+
+    /// EDEN_EXACT_QUERY_FLUSH (experiment): the report operations made but not finished yet, counted per hashed word of
+    /// their bytes (a collision only answers "active": safe). Counted only while `track_active_queries` holds, which the
+    /// rasterizer sets once before any report.
+    static constexpr std::size_t ActiveQueryBuckets = 32768;
+    static constexpr std::size_t ActiveQueryMask = ActiveQueryBuckets - 1;
+    std::array<std::atomic<u32>, ActiveQueryBuckets> active_query_buckets{};
+    bool track_active_queries{};
+
+    void NoteActiveQuery(DAddr cpu_addr, bool has_timestamp, bool add) noexcept {
+        const u64 bytes = has_timestamp ? 16 : 4;
+        for (u64 w = cpu_addr >> 2; w <= (cpu_addr + bytes - 1) >> 2; ++w) {
+            if (add) {
+                active_query_buckets[w & ActiveQueryMask].fetch_add(1, std::memory_order_release);
+            } else {
+                active_query_buckets[w & ActiveQueryMask].fetch_sub(1, std::memory_order_release);
+            }
+        }
+    }
+    [[nodiscard]] bool HasActiveQueryInRange(DAddr addr, u64 size) const noexcept {
+        if (size == 0) {
+            return false;
+        }
+        const u64 first = addr >> 2;
+        const u64 last = (addr + size - 1) >> 2;
+        if (last - first >= 64) {
+            return true; // a wide range takes the exact path
+        }
+        for (u64 w = first; w <= last; ++w) {
+            if (active_query_buckets[w & ActiveQueryMask].load(std::memory_order_acquire) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
 };
 
 template <typename Traits>
@@ -247,18 +285,33 @@ void QueryCacheBase<Traits>::BindToChannel(s32 id) {
 }
 
 template <typename Traits>
+void QueryCacheBase<Traits>::SetTrackActiveQueries(bool on) noexcept {
+    impl->track_active_queries = on;
+}
+
+template <typename Traits>
+bool QueryCacheBase<Traits>::HasActiveQueryInRange(DAddr addr, u64 size) const noexcept {
+    return impl->HasActiveQueryInRange(addr, size);
+}
+
+template <typename Traits>
 template <typename Streamer, typename Query>
 void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* streamer, Query* query_base,
                                                  QueryLocation query_location, u8* pointer, u8* pointer_timestamp,
                                                  u64 early_page, u32 early_offset) {
-    const auto write = [this, query_base, pointer, pointer_timestamp] {
+    const auto write = [this, query_base, pointer, pointer_timestamp, early_page, early_offset] {
+        // docs/draw-path-plan.md 27 (the QMD feed): the words land here; a producer's scope on the split's back
+        // publishes them for the front (nothing outside a scope: a deferred operation on another thread).
+        const u64 device = (early_page << Core::DEVICE_PAGEBITS) | early_offset;
         if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
             u64 timestamp = impl->gpu.GetTicks();
             std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
             std::memcpy(pointer, &query_base->value, sizeof(query_base->value));
+            Tegra::Engines::AcquireAnswer::PublishLandedReport(device, query_base->value, true);
         } else {
             u32 value = static_cast<u32>(query_base->value);
             std::memcpy(pointer, &value, sizeof(value));
+            Tegra::Engines::AcquireAnswer::PublishLandedReport(device, value, false);
         }
     };
     // Early (final at creation, producer thread): the report registered at this address, if any,
@@ -270,6 +323,28 @@ void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* strea
     if (outcome == VideoCommon::QueryPublication::Outcome::NotFinal) [[unlikely]] {
         LOG_ERROR(HW_GPU, "Query report value not synchronized. Consider increasing GPU accuracy.");
     }
+    // SL-2 (AGENTS.md 5.1): a deferred report the publication drops (the guest invalidated the address, or a newer report
+    // won it) is counted, and logged when a suspended channel waits for that word: its release never lands.
+    if (outcome == VideoCommon::QueryPublication::Outcome::Invalidated ||
+        outcome == VideoCommon::QueryPublication::Outcome::Suppressed) [[unlikely]] {
+        const bool invalidated = outcome == VideoCommon::QueryPublication::Outcome::Invalidated;
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium release landing line (3.38)
+            VideoCommon::BackStats::Add(invalidated ? VideoCommon::BackStats::shared.report_dropped_invalidated
+                                                    : VideoCommon::BackStats::shared.report_dropped_suppressed,
+                                        1);
+        }
+        const u64 device = (early_page << Core::DEVICE_PAGEBITS) | early_offset;
+        if (VideoCommon::FrontWake::SessionWords().Waits(device)) {
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[ReleaseLanding] a report to {:#x}, which a suspended channel waits for, was dropped ({}): its "
+                          "value {:#x} never lands; {} in this session",
+                          device, invalidated ? "the address was invalidated" : "a newer report won the address",
+                          static_cast<u32>(query_base->value), note.total);
+            }
+        }
+    }
     if (!is_synced) [[likely]] {
         impl->pending_unregister.push_back(query_location);
     }
@@ -278,6 +353,16 @@ void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* strea
 template <typename Traits>
 void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type,
                                            QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+    auto cpu_addr_opt = gpu_memory->GpuToCpuAddress(addr);
+    if (!cpu_addr_opt) [[unlikely]] {
+        return;
+    }
+    CounterReportAt(*cpu_addr_opt, counter_type, flags, payload, subreport);
+}
+
+template <typename Traits>
+void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_type, QueryPropertiesFlags flags,
+                                             u32 payload, u32 subreport) {
     const bool has_timestamp = True(flags & QueryPropertiesFlags::HasTimeout);
     const bool is_fence = True(flags & QueryPropertiesFlags::IsAFence);
     size_t streamer_id = static_cast<size_t>(counter_type);
@@ -288,11 +373,6 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         streamer_id = static_cast<size_t>(counter_type);
         streamer = impl->streamers[streamer_id];
     }
-    auto cpu_addr_opt = gpu_memory->GpuToCpuAddress(addr);
-    if (!cpu_addr_opt) [[unlikely]] {
-        return;
-    }
-    DAddr cpu_addr = *cpu_addr_opt;
     const size_t new_query_id = streamer->WriteCounter(cpu_addr, has_timestamp, payload, subreport);
     auto* query = streamer->GetQuery(new_query_id);
     if (is_fence) {
@@ -315,41 +395,59 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation;
     const u64 early_page = gen_caching_indexing(cpu_addr).first;
     const u32 early_offset = gen_caching_indexing(cpu_addr).second;
-    // docs/draw-path-plan.md 23 (RR1 item 3): the operation is stored by value in the fence manager's queues as a
-    // std::function, which keeps a capture that does not fit its inline storage on the heap. With the policy on the capture
-    // is the six pointers and words below plus a flag and the location: 56 bytes, what the MSVC library keeps inline (a
-    // library with a smaller inline storage still allocates; hypothesis, the library is not in the cloud). The body is the
-    // same member function either way, so who owns what and when the value is written do not change.
-    static const bool compact_capture = Core::Policy::Session().ring_shortcuts_on;
-    std::function<void()> operation;
-    if (compact_capture) {
-        // The order is the layout: the two small members last, so that they share one word.
-        const auto compact = [this, streamer, query_base = query, pointer, pointer_timestamp, cpu_addr, query_location,
-                              is_synced] {
-            FinishCounterReport(is_synced, streamer, query_base, query_location, pointer, pointer_timestamp,
-                                cpu_addr >> Core::DEVICE_PAGEBITS, static_cast<u32>(cpu_addr & Core::DEVICE_PAGEMASK));
-        };
-        static_assert(sizeof(compact) <= 7 * sizeof(void*));
-        static_assert(std::is_nothrow_move_constructible_v<decltype(compact)>);
+    // docs/draw-path-plan.md 32.96 item 1 (QC-1): the operation is stored by value in the fence manager's queues as a
+    // std::function, which keeps a capture that does not fit its inline storage on the heap (the lambda this replaces was 56
+    // bytes: one `operator new` per report, 55,000 a second, and one more when the fence manager's deque took it). This
+    // named functor is 48 bytes, what the MSVC library keeps inline (a library with a smaller inline storage still allocates;
+    // hypothesis, it is not in the cloud). The streamer is not captured: `impl->streamers` is filled once by the
+    // constructor and never changes, so the fencing thread reads it from the stream id of the location. Everything the
+    // value of the report is read from (`pointer`, `pointer_timestamp`, `query_base`) is still resolved here, on the
+    // producer: nothing of the device memory or of the query slots is looked up on the fencing thread. It is built only where
+    // it is handed over (a Payload report published at once never makes one).
+    struct ReportOperation {
+        QueryCacheBase* cache;
+        QueryBase* query_base;
+        u8* pointer;
+        u8* pointer_timestamp;
+        DAddr cpu_addr;
+        u32 location; ///< QueryLocation::raw; the small members last, so that they share one word
+        bool is_synced;
+        bool tracked;       ///< EDEN_EXACT_QUERY_FLUSH: counted in active_query_buckets at creation
+        bool has_timestamp; ///< the bytes it counted: 16 with a timestamp, 4 otherwise
+        void operator()() const {
+            QueryLocation query_location{};
+            query_location.raw = location;
+            auto* const op_streamer = cache->impl->streamers[query_location.stream_id.Value()];
+            cache->FinishCounterReport(is_synced, op_streamer, query_base, query_location, pointer, pointer_timestamp, cpu_addr >> Core::DEVICE_PAGEBITS,
+                                       static_cast<u32>(cpu_addr & Core::DEVICE_PAGEMASK));
+            if (tracked) {
+                // Landed (memcpy before, release here) or dropped as Invalidated/Suppressed.
+                cache->impl->NoteActiveQuery(cpu_addr, has_timestamp, false);
+            }
+        }
+    };
+    static_assert(sizeof(ReportOperation) <= 48);
+    static_assert(std::is_trivially_copyable_v<ReportOperation>);
+    static_assert(std::is_nothrow_move_constructible_v<ReportOperation>);
+    const auto make_operation = [&]() -> ReportOperation {
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                            VideoCommon::BackStatsSelection::Level::Full)) {
             VideoCommon::RingShortcuts::NoteCompactReport(VideoCommon::BackStats::shared.ring_shortcuts);
         }
-        operation = compact;
-    } else {
-        operation = [this, is_synced, streamer, query_base = query, query_location, pointer, pointer_timestamp, early_page,
-                     early_offset] {
-            FinishCounterReport(is_synced, streamer, query_base, query_location, pointer, pointer_timestamp, early_page,
-                                early_offset);
-        };
-    }
+        const bool tracked = impl->track_active_queries;
+        if (tracked) {
+            impl->NoteActiveQuery(cpu_addr, has_timestamp, true);
+        }
+        return ReportOperation{this,     query,          pointer,       pointer_timestamp, cpu_addr, query_location.raw,
+                               is_synced, tracked, has_timestamp};
+    };
     if (is_fence) {
         if (is_synced) {
-            impl->rasterizer.SignalFenceCoalesced(std::move(operation));
+            impl->rasterizer.SignalFenceCoalesced(make_operation());
         } else {
             // Not final at creation (or no relaxed concession): the fence manager keeps the operation
             // until a fence covers it, and the fences the coalescing already has drive the progress.
-            impl->rasterizer.SignalFenceCoalescedDeferred(std::move(operation));
+            impl->rasterizer.SignalFenceCoalescedDeferred(make_operation());
         }
     } else {
         if (!VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering) &&
@@ -363,6 +461,8 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
                 } else {
                     std::memcpy(pointer, &payload, sizeof(payload));
                 }
+                // docs/draw-path-plan.md 27 (the QMD feed): published for the split's front inside a producer's scope.
+                Tegra::Engines::AcquireAnswer::PublishLandedReport(cpu_addr, payload, has_timestamp);
             };
             VideoCommon::QueryPublication::PublishEarly(
                 cache_mutex, cached_queries, early_page, early_offset,
@@ -370,7 +470,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             streamer->Free(new_query_id);
             return;
         }
-        impl->rasterizer.SyncOperation(std::move(operation));
+        impl->rasterizer.SyncOperation(make_operation());
     }
     if (is_synced) {
         streamer->Free(new_query_id);
@@ -392,8 +492,9 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             sub_container.insert_or_assign(base, query_location);
             return;
         }
+        // A newer report rewrites the older (QueryPublication::Supersede).
         auto* old_query = impl->ObtainQuery(it_current->second);
-        old_query->flags |= QueryFlagBits::IsRewritten;
+        VideoCommon::QueryPublication::Supersede(*old_query);
         sub_container.insert_or_assign(base, query_location);
     }
 }

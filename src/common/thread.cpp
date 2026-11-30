@@ -5,7 +5,9 @@
 // SPDX-FileCopyrightText: 2014 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <thread>
@@ -15,6 +17,7 @@
 #include "common/logging.h"
 #include "common/assert.h"
 #include "common/thread.h"
+#include "common/thread_budget.h"
 #ifdef __APPLE__
 #include <mach/mach.h>
 #elif defined(__HAIKU__)
@@ -503,7 +506,22 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
 #endif
 }
 
+namespace {
+thread_local char current_thread_name[32]{};
+} // namespace
+
+const char* GetCurrentThreadName() {
+    return current_thread_name[0] != '\0' ? current_thread_name : "unnamed";
+}
+
 void SetCurrentThreadName(const char* name) {
+    {
+        const size_t length = std::min<size_t>(std::strlen(name), sizeof(current_thread_name) - 1);
+        std::memcpy(current_thread_name, name, length);
+        current_thread_name[length] = '\0';
+    }
+    // The overlay's thread rows (common/thread_budget.h): keeps the GPU threads and the guest cores, ignores the rest.
+    ThreadBudget::RegisterThread(name);
 #ifdef _MSC_VER
     // Sets the debugger-visible name of the current thread.
     if (auto pf = (decltype(&SetThreadDescription))(void*)GetProcAddress(GetModuleHandle(TEXT("KernelBase.dll")), "SetThreadDescription"); pf)

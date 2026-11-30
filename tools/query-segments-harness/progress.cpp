@@ -26,6 +26,9 @@ struct Cache {
     bool ShouldWaitAsyncFlushes() const { return false; }
     bool HasUncommittedFlushes() const { return false; }
     void PopAsyncFlushes() {}
+    template <class NoteGuestWrite>
+    void PopAsyncFlushes(NoteGuestWrite&&) {}
+    void NoteGuestWrite(DAddr, u64) {}
     void CommitAsyncFlushes() {}
     void AccumulateFlushes() {}
 };

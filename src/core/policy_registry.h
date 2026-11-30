@@ -25,21 +25,9 @@ inline std::optional<size_t> GrainAlias(const char* raw) {
     return parsed.grain == DirtyGrain::B4 ? 0 : 1;
 }
 
-inline std::optional<size_t> MergeAlias(const char* raw) {
-    const auto parsed = ResolveHeldWriteMerge(raw);
-    if (parsed.invalid) {
-        return std::nullopt;
-    }
-    return parsed.enabled ? 0 : 1;
-}
-
 inline constexpr std::array<Machine::Mode, 2> kGrainModes{{
     {"grain-4", "experimental", HeldWriteGrainMitigationNote(DirtyGrain::B4)},
     {"legacy-64", "compat", "known neighbour-byte loss"},
-}};
-inline constexpr std::array<Machine::Mode, 2> kMergeModes{{
-    {"on", "compat", ""},
-    {"off", "compat", ""},
 }};
 // docs/gpu-contract-inventory.md 7.10.18: a declared mitigation (AGENTS.md 4.1). "discard" deletes, without a
 // download, the images whose guest range lies inside a render target created by a clear that covers it; "keep" is the
@@ -56,16 +44,6 @@ inline constexpr std::array<Machine::Mode, 2> kContainedImagesModes{{
 inline constexpr std::array<Machine::Mode, 2> kNativeGpuTimeModes{{
     {"nanoseconds", "experimental", "new default; A/B against legacy-ticks owed before main"},
     {"legacy-ticks", "compat", ""},
-}};
-// docs/native-shader-gaps.md S13.47: a depth-compare descriptor of a buffer-backed table whose record is a colour view
-// (Ocarina form A: R16_FLOAT). "null" binds the null view, as S13b decided (VUID 06479: comparison needs a format with
-// depth-comparison support); "bind" binds the colour view as it is, as Frizti/Fritchii fritchii-v5.8.4 does
-// (pipeline_helper.h, PushImageDescriptors): undefined by Vulkan, an experiment until the round. No alias.
-inline constexpr std::array<Machine::Mode, 2> kBufferTableDepthOnColorModes{{
-    {"null", "compat", ""},
-    {"bind", "experimental",
-     "mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan (VUID 06479); the exact "
-     "comparison would be in the shader"},
 }};
 // docs/native-shader-gaps.md S15.22 (B2b) and S15.33 (B5): a native program the reconvergence-token model refuses at a
 // barrier ("native barrier cancellation exit path" or "... mode") or at an EXIT inside an open scope ("native unclosed
@@ -94,14 +72,12 @@ inline constexpr std::array<Machine::Mode, 2> kTextureHandleFloatArmModes{{
 // computed offset. "bind" (the new default) binds phases 1 and 2: the table entry as a storage buffer
 // (Shader::StorageBufferDescriptor::indirect_offset), as zortos293/lichii 87d84d5 does for the immediate holder form,
 // and, in compute programs only, the slots of pointer arrays and the entries of tables behind a phi, a select or an
-// array slot (7.9.46); "direct" binds phase 1 only (bisection and the A/B arm of phase 2); "off" leaves those accesses
-// on the global path, which reads zero there, as before (bisection and the A/B arm of phase 1). Read at translation
+// array slot (7.9.46); "off" leaves those accesses on the global path, which reads zero there, as before (bisection and the
+// A/B arm). The phase-1-only mode "direct" is retired (docs/critical-path-study.md 10.7.3). Read at translation
 // (HostTranslateInfo::native_table_pointers): the shader disk cache does not tell the modes apart. No alias.
-inline constexpr std::array<Machine::Mode, 3> kNativeTablePointersModes{{
+inline constexpr std::array<Machine::Mode, 2> kNativeTablePointersModes{{
     {"bind", "experimental",
      "new default; A/B against off owed before main; move the shader disk cache away when changing the mode"},
-    {"direct", "experimental",
-     "phase 1 only (no pointer arrays nor dynamic tables); move the shader disk cache away when changing the mode"},
     {"off", "compat", ""},
 }};
 // docs/native-shader-gaps.md S16.14 (run F): a native instruction the form check of the lowering flags (a bit its ISA row
@@ -115,68 +91,41 @@ inline constexpr std::array<Machine::Mode, 2> kNativeFormBitsModes{{
      "matches and a warning names it; move the shader disk cache away when changing the mode"},
     {"refuse", "compat", ""},
 }};
-// docs/native-shader-gaps.md S16.37 (bisection switches): P-2a (docs/ocarina-walk-design.md 39 and 43). "skip" (the
-// default, as since a7d8fd81) leaves out the guest upload of an image JoinImages creates when one alias copy of the join
-// writes it whole; "upload" uploads it always, as before 0cd4d43c. Read once by the texture cache when it is built. No
-// alias.
-inline constexpr std::array<Machine::Mode, 2> kAliasCopyUploadModes{{
-    {"skip", "experimental", "new default; A/B against upload owed before main"},
-    {"upload", "compat", ""},
-}};
-// docs/native-shader-gaps.md S16.37 (bisection switches): C-2 (docs/ocarina-walk-design.md 38 and 42). "on" (the
-// default, as since 84c9e69c) lets the split's front leave out the instance loop writes the back would ignore; "off"
-// sends every write, as before. Read by the front thread when it creates its state. No alias.
-inline constexpr std::array<Machine::Mode, 2> kFrontInstanceLoopModes{{
-    {"on", "experimental", "new default; A/B against off owed before main"},
-    {"off", "compat", ""},
-}};
-// docs/native-shader-gaps.md S16.37 (bisection switches): the depth-compare descriptors of buffer-backed texture tables.
-// "bind" (the default, as today) binds the view a record resolves to, or the null view for the reasons of S13.47;
-// "null" binds the null view for every record of such a descriptor, which is what the reference ends up doing for the 76
-// fragment programs of the table at CB0+0x520 (S16.32). Read by each Vulkan pipeline when it is created. No alias.
-inline constexpr std::array<Machine::Mode, 2> kBufferTableDepthCompareModes{{
-    {"bind", "compat", ""},
-    {"null", "experimental", "bisection: depth-compare descriptors of buffer-backed texture tables sample the null view"},
-}};
-// docs/native-shader-gaps.md S16.44: order of compute writes on the Vulkan backend (our port of Fritchii 57ed438cdc).
-// "barrier" (the default) records a barrier before every dispatch, direct or indirect, one before the render pass that
-// follows a dispatch, and a pipeline barrier with memory visibility in WaitForIdle; "legacy" records what the backend did
-// before (video_core/renderer_vulkan/compute_write_order.h). Read once by the Vulkan scheduler when it is built. No alias.
-inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
-    {"barrier", "experimental", "new default; A/B against legacy owed before main"},
-    {"legacy", "compat", ""},
-}};
 // docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire. "force" (the
-// default, as before V1) forces the fences at every unmet acquire; "idle" releases them without forcing at the acquire
+// default until 2026-11-19, as before V1) forces the fences at every unmet acquire; "idle" releases them without forcing at the acquire
 // and forces them once per suspension, when the front has nothing else from the guest to process
-// (video_core/engines/native_acquire_fences.h). "idle" is not the default because it breaks the image: the forced wait
-// also delivered to the guest the downloads of GPU buffers that it reads, and without it they arrive late (Ocarina: the
-// brightness of the screen varies; V1.5 of docs/speed-round.md, measured on Windows on 2026-11-14). It stays
-// selectable as an option. "quiet" (V9.1) skips the forced wait only when the fence manager has nothing to deliver
+// (video_core/engines/native_acquire_fences.h). "quiet" was the default from draw-path-plan.md 30.7 (round 71204fc) to
+// 32.215; force stays selectable. "idle" alone breaks the image: the forced wait also delivered to the guest the
+// downloads of GPU buffers that it reads, and without it they arrive late (Ocarina: the brightness of the screen varies;
+// V1.5 of docs/speed-round.md, measured on Windows on 2026-11-14). So since docs/draw-path-plan.md 32.202 it is in
+// effect only on a channel whose GPU writes arm read traps (native_read_back other than fence, a native channel), which
+// deliver that data instead; elsewhere it is in effect as quiet (Tegra::Engines::NativeAcquireFences::EffectiveMode,
+// said by the puller). With that rule it is the default since docs/draw-path-plan.md 32.215 (with
+// native_read_back=trap-early); native_read_back=fence makes it quiet everywhere. "quiet" (V9.1) skips the forced wait only when the fence manager has nothing to deliver
 // (no fence in flight, no uncommitted operation, no committed or uncommitted flush: FenceWaitStats::IsQuiet), and
 // forces it otherwise, as "force" does; a backend that does not give that state is treated as pending. The modes keep
 // their indices (idle 0, force 1, quiet 2). Read once by the Puller. No alias.
 inline constexpr std::array<Machine::Mode, 3> kNativeAcquireFencesModes{{
     {"idle", "experimental",
-     "breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); kept "
-     "selectable"},
+     "default since draw-path-plan.md 32.215: in effect only on native channels with native_read_back other than fence "
+     "(read traps deliver GPU-written data); elsewhere in effect as quiet, as without traps the data arrives late "
+     "(Ocarina: the brightness varies)"},
     {"force", "compat", ""},
     {"quiet", "experimental",
-     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to deliver); A/B "
-     "against force owed"},
+     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to deliver); the "
+     "default until draw-path-plan.md 32.215, and what idle is in effect as where read traps do not arm"},
 }};
 // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan (our port of Frizti/Fritchii 70b39fe1).
 // "auto" (the default) is "driver" on the drivers that keep a disk cache of built pipelines of their own (the NVIDIA and
 // AMD proprietary drivers, the criterion of the reference) and "app" on the others, resolved where the pipeline cache is
-// created (video_core/renderer_vulkan/pipeline_cache_owner.h); "driver" leaves it to the driver on every driver: the
-// emulator does not create, load or save its own VkPipelineCache blob (vulkan_pipelines.bin); "app" does what the
-// emulator did before on every driver (the setting use_vulkan_driver_pipeline_cache decides). The emulator's shader disk
+// created (video_core/renderer_vulkan/pipeline_cache_owner.h); "app" does what the emulator did before on every driver
+// (the setting use_vulkan_driver_pipeline_cache decides). The mode "driver" (the driver's cache on every driver) is
+// retired (docs/critical-path-study.md 10.7.3). The emulator's shader disk
 // cache (programs and keys, vulkan.bin) does not change. Read once by the Vulkan pipeline cache. No alias.
-inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
+inline constexpr std::array<Machine::Mode, 2> kVkPipelineCacheModes{{
     {"auto", "experimental",
      "new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed before "
      "main"},
-    {"driver", "experimental", "no VkPipelineCache of the emulator on any driver"},
     {"app", "compat", ""},
 }};
 // docs/gpu-produced-data-plan.md 15.12, 15.13, 15.15 and 15.25: command list entries in pages the GPU wrote (stage 1).
@@ -186,13 +135,19 @@ inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
 // the GPU wrote before the cut, after a drain and a flush of the buffer cache (video_core/gpu_written_list.h). The name
 // does not say exact: four limits are declared (a CPU rewrite of a GPU word after the submission, a remap between the
 // submission and the execution, a resumed entry, and GPU bytes past a binding's mark, 15.25), each with a counter. "off"
-// is the behaviour before: the copy from the submission or memory without a flush. Read once by the DmaPusher and the
-// buffer cache. No alias.
-inline constexpr std::array<Machine::Mode, 2> kGpuWrittenListsModes{{
+// is the behaviour before: the copy from the submission or memory without a flush. "indirect" (docs/critical-path-study.md
+// 8.6, SL-5; the default since docs/draw-path-plan.md 32.215, cut before) is "cut" everywhere, except that an entry whose
+// GPU-written words are of a kind video_core/gpu_written_list_indirect.h carries is not read back: the front parses placeholders for its words and the
+// back takes them over on the host GPU; every other entry and every other use of such a word falls back to "cut",
+// counted by reason. Read once by the DmaPusher and the buffer cache. No alias.
+inline constexpr std::array<Machine::Mode, 3> kGpuWrittenListsModes{{
     {"cut", "experimental",
-     "new default; A/B against off owed before main; GPU bytes past a binding's mark are not consumed (counted; exact: "
+     "the default until draw-path-plan.md 32.215; GPU bytes past a binding's mark are not consumed (counted; exact: "
      "EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0)"},
     {"off", "compat", ""},
+    {"indirect", "experimental",
+     "default since draw-path-plan.md 32.215, SL-5: cut, with the entries of the kinds it carries not read back (only "
+     "the Vulkan backend carries them; elsewhere they fall back to cut, counted)"},
 }};
 // docs/draw-path-plan.md 11 (E2a) and 15: who answers "held" to a guest write on a page the GPU modified. "mirror" is the
 // default since the 2026-11-15 round (about 10% of the frame in FE; the A/B against "lock" is owed before main). "lock"
@@ -224,16 +179,6 @@ inline constexpr std::array<Machine::Mode, 3> kMacroMemoryReadsModes{{
      "new default: a macro memory read is answered without the drain when nothing sent since the last drained read can have "
      "changed it; A/B against drain and verify on the other three games owed before main"},
 }};
-// docs/unified-memory-plan.md 4 (UM-0), a declared experiment, diagnostic only: "probe" enables VK_EXT_external_memory_host
-// when the driver offers it and, once at start-up, tries to import the emulated physical memory as a VkBuffer and to read
-// it with the GPU, logging each step ([GuestMemoryImport]); nothing is used to render. "off" creates and logs nothing.
-// Read once at device creation. No alias.
-inline constexpr std::array<Machine::Mode, 2> kGuestMemoryImportModes{{
-    {"off", "compat", ""},
-    {"probe", "experimental",
-     "experiment: diagnostic only; imports the emulated physical memory as a buffer once at start-up to see whether the "
-     "driver accepts it, then destroys it; nothing renders from it"},
-}};
 // docs/draw-path-plan.md 16.1, a declared experiment, diagnostic only: the Vulkan rasterizer does not record the draw
 // calls ("draw-calls": everything else of a draw is prepared), returns at the entry of Draw and DrawIndirect ("draws") or
 // also of DispatchCompute ("draws-dispatches"), to read the ceiling of the frame rate with the GPU's work removed. The image
@@ -253,71 +198,23 @@ inline constexpr std::array<Machine::Mode, 4> kDiagSkipModes{{
 // (the default) reads rdtsc without the two lfence; "fenced" is the read of before. Only the guest's own reads (the JIT's
 // CNTPCT callbacks) change; host timing, GetTimeNS, the GPU tick and the event scheduling keep the fenced read. Relaxes the
 // order of the stamp against the instructions around it (a few instructions, never the scale or the epoch). Read once by
-// CoreTiming when it is built. No alias.
+// CoreTiming when it is built. No alias. The experiment "inline" (the 64-bit JIT reading the counter in the block,
+// docs/draw-path-plan.md 34) is retired (docs/critical-path-study.md 10.7.3).
 inline constexpr std::array<Machine::Mode, 2> kGuestCounterReadModes{{
     {"plain", "experimental", "new default; A/B against fenced owed before main"},
     {"fenced", "compat", ""},
 }};
-// docs/draw-path-plan.md 23 (RR1, ring_shortcuts): three cuts in what the back thread does for register writes. "on" (the
-// default): a macro write to a method that executes nothing is applied by the short path the writes outside macros already
-// have (shadow RAM and dirty flags, no virtual call and no switch); the single-word constant buffer writes keep the
-// translation of the current page and do not add a range to the invalidation accumulator when the quiet bit of its device
-// page is set (video_core/quiet_pages.h); the per-draw report is built with a capture small enough for the library's
-// inline callable storage. "off" does all of it as before. With the full statistics level of the group held the quiet skip
-// of the constant buffer also runs the locked classification and counts a disagreement. Read once when the engine and the
-// memory manager are built; the OpenGL and null backends do not read it. No alias.
-inline constexpr std::array<Machine::Mode, 2> kRingShortcutsModes{{
-    {"on", "experimental", "new default; A/B against off owed before main"},
-    {"off", "compat", ""},
-}};
-// docs/draw-path-plan.md 20.1 (quiet_invalidations): invalidations that change nothing in any cache. "on" (the default) keeps
-// one bit per 4 KiB device page, "an invalidation of this page does nothing" (video_core/quiet_pages.h); the batches of
-// FlushCaching and the inline uploads whose pages all carry it return without taking the texture and buffer cache locks, and
-// every point that can make an invalidation do something clears the bits first. "off" allocates no map, the hooks do nothing
-// and every invalidation takes the locks as before. With the full statistics level of the group held the shortcut also runs
-// the locked classification and counts a disagreement. Read once when the Vulkan rasterizer is built; the OpenGL and null
-// backends do not read it. No alias.
-inline constexpr std::array<Machine::Mode, 2> kQuietInvalidationsModes{{
-    {"on", "experimental", "new default; A/B against off owed before main"},
-    {"off", "compat", ""},
-}};
-// docs/draw-path-plan.md 18.2 (draw_shortcuts): the local cuts of the draw path. "on" (the default) lets a draw reuse the
-// pipeline of the previous one when no register the key reads was written (video_core/draw_shortcuts.h), skip the index
-// buffer bind and the rescaling push constants that repeat what the command buffer holds; "off" does all of it every draw,
-// as before. With the full statistics level of the group descriptors each shortcut also computes the old result and counts a
-// difference (the old result is used). Read once by the pipeline cache and the Vulkan scheduler when they are built; the
-// OpenGL and null backends do not read it. No alias.
-inline constexpr std::array<Machine::Mode, 2> kDrawShortcutsModes{{
-    {"on", "experimental", "new default; A/B against off owed before main"},
-    {"off", "compat", ""},
-}};
-// docs/draw-path-plan.md 24.3 (PD-1a, draw_sides): how the Vulkan graphics pipeline prepares one draw. "legacy" is the order
-// of before: texture and buffer work alternating per stage. "split" (the default since draw-path-plan 25.1: same image as
-// legacy on the Ocarina, 100% of the draws split, no range or flag error) runs one thread in the order pre-step,
-// texture side (all stages), buffer side (all stages), join: the descriptor queue entries of each side go to their own
-// ranges, the dirty flags a side writes are applied at the join, and the buffer-backed table downloads happen in the
-// pre-step. A pipeline with texture or image buffer descriptors takes the legacy body under "split" (counted). "parallel"
-// (docs/draw-path-plan.md 26, PD-1b; opt-in) is "split" with the texture side run by a helper thread of the back thread
-// while the back runs the buffer side; what only the back may touch is asked of the back and served after the buffer side
-// (video_core/draw_side_worker.h). With the "Draw sides" probes or the descriptor range self-check on, "parallel" runs as
-// "split" (counted). Read once when a graphics pipeline is built; the OpenGL and null backends do not read it. No alias.
-inline constexpr std::array<Machine::Mode, 3> kDrawSidesModes{{
-    {"legacy", "compat", ""},
-    {"split", "experimental", "new default; A/B against legacy owed before main"},
-    {"parallel", "experimental", "opt-in experiment, A/B against split"},
-}};
 // docs/gpu-produced-data-plan.md 15.59 (LW-1, gpu_list_reads): how the front reads a command list entry in a page the GPU
 // wrote, under gpu_written_lists=cut. "entry" is the behaviour before: every such entry drains the split and reads through
-// the buffer cache. "cut" drains once per cut: the front keeps a snapshot of the GPU-written bytes of every
-// known list page and composes the next entries from it, with no drain and no cache, until a cut, a CPU write over those
-// bytes or a page outside the snapshot. "verify" decides as cut, composes from the snapshot, then reads as entry, uses the
-// entry result and counts and logs the entries whose bytes differ. "auto" (the default, 15.65, LW-1c) rents or buys per
-// cut epoch: entries read as entry until the measured break-even, then the snapshot, or the snapshot at the first entry
+// the buffer cache. The front can keep a snapshot of the GPU-written bytes of every known list page and compose the next
+// entries from it, with no drain and no cache, until a cut, a CPU write over those bytes or a page outside the snapshot.
+// "verify" decides as that snapshot, composes from it, then reads as entry, uses the entry result and counts and logs the
+// entries whose bytes differ. "auto" (the default, 15.65, LW-1c) rents or buys per cut epoch (the mode that forced the
+// snapshot at every cut, "cut", is retired: docs/critical-path-study.md 10.7.3): entries read as entry until the measured break-even, then the snapshot, or the snapshot at the first entry
 // when the predicted entries per cut reach it (gpu_written_list.h ListReadDecider). Entries resumed after an acquire (no
 // copy from the submission) read as entry under every mode. Read once by the DmaPusher. No alias.
-inline constexpr std::array<Machine::Mode, 4> kGpuListReadsModes{{
+inline constexpr std::array<Machine::Mode, 3> kGpuListReadsModes{{
     {"entry", "compat", ""},
-    {"cut", "experimental", "forces the snapshot at every cut"},
     {"verify", "experimental", "experiment: decides as cut, reads as entry, counts the entries that differ"},
     {"auto", "experimental", "new default: per cut, rent (read per entry) or buy (the snapshot) by the measured break-even (15.65)"},
 }};
@@ -332,64 +229,180 @@ inline constexpr std::array<Machine::Mode, 2> kSupersededTargetsModes{{
      "as a command logs an error"},
     {"keep", "compat", ""},
 }};
-// macro_on_back (video_core/macro_on_back.h; own port of xDarkWindx/xLichx 9c9a1dfa FrontRunOnBack): a native 3D macro
-// call that reads memory with the FIFO DMA read and writes only methods the back alone acts on runs whole on the split's
-// back, which reads memory at the call's place in the stream as a drained front read does; the front does not drain and
-// waits only for a register such a call may have written. Exact by construction (commands stay exact): nothing is
-// relaxed, the drain moves. "on" is the default (docs/performance-roadmap.md 0: -3.2 ms per frame on the Ocarina, verify
-// clean, no effect on the Fire Emblem); "off" is the path of before: the front runs every macro and drains for its reads.
-// "verify" runs on the back and checks one call in four against a dry run on the front over two full drains (counted,
-// logged). The A/B against off at the user's machine is owed before main. Read once per front state. No alias.
-inline constexpr std::array<Machine::Mode, 3> kMacroOnBackModes{{
+// render_thread (docs/draw-path-plan.md 29, PD-2 E2 and E4; video_core/render_thread.h): who runs the body of a Vulkan graphics
+// draw (Draw, DrawIndirect, DrawTexture). "off" is the path of before: the thread that prepares draws runs it. "on" (E4, the
+// default since 32.215, a declared relaxed mode, docs/draw-path-plan.md 29.4) starts a render thread ("GPURender"): plain
+// draws are posted and the preparing thread runs ahead; the render thread plays them from its own view engine; everything
+// else is lent (reasons counted). The buffer side of a draw is staged (a packet replayed in order) and the draw is prepared
+// by the split body. The modes "lent" and "verify" (the hop alone, and the owner checks) are retired
+// (docs/critical-path-study.md 10.7.3). Leftover: a page that becomes an image for a draw not played yet is read ahead of
+// the stream, counted on the "Render thread" line. Read once by the Vulkan rasterizer; the OpenGL and null backends do not
+// read it (the log says so when it is not off). No alias.
+inline constexpr std::array<Machine::Mode, 2> kRenderThreadModes{{
     {"off", "compat", ""},
-    {"on", "experimental", "new default; A/B against off owed before main"},
-    {"verify", "experimental", "experiment: as on, and one call in four is checked against a dry run on the front "
-                               "between two drains; differences are counted and logged"},
+    {"on", "experimental", "default since draw-path-plan.md 32.215, relaxed, declared: plain draws posted to the render "
+                           "thread, the rest lent; reads ahead of the stream counted; Vulkan only (elsewhere it runs as "
+                           "off, said in the log)"},
 }};
-// buffer_commands (docs/draw-path-plan.md 29, PD-2 E1; video_core/buffer_commands.h): how the Vulkan buffer cache runtime
-// records the buffer side of a graphics draw. "direct" (the default) is today's path: each bind, copy, barrier and clear is
-// recorded into the scheduler where the buffer cache asks for it. "staged" writes them into a by-value packet while the
-// draw's buffer side runs and replays the packet into the same scheduler calls, in the same order, at the end of the buffer
-// side or before any other scheduler entry (the step a render thread needs; one thread here). "verify" stages, compares the
-// replayed packet with the direct calls command by command (counted, logged) and records the direct result when they
-// differ. Compute dispatches and calls outside a draw stay direct. With draw_sides=parallel, staged and verify run direct
-// (an error in the log). Read once by the Vulkan buffer cache runtime; the OpenGL and null backends do not read it (the log
-// says so when it is not direct). Experiment with a destination: E2 builds on staged after verify is clean on the four
-// reference games and the frame time is within the gate of draw-path-plan 29. No alias.
-inline constexpr std::array<Machine::Mode, 3> kBufferCommandsModes{{
-    {"direct", "compat", ""},
-    {"staged", "experimental", "experiment: the buffer side of a draw is recorded from a packet replayed in order; "
-                               "A/B against direct owed"},
-    {"verify", "experimental", "experiment: as staged, and every replayed packet is compared with the direct calls; "
-                               "differences are counted and logged and the direct result is recorded"},
+// docs/draw-path-plan.md 27 (C-3, relaxed) and video_core/engines/acquire_answer.h: how the split's front answers a native
+// semaphore acquire. "noted" is the default on the dev since draw-path-plan.md 30.7 (round 71204fc); "drain" (the exact one, selectable) drains the back before reading the word, as before; "noted" (relaxed,
+// declared; the Lichii's rule, xLichx build-341 9c9a1dfa) answers a gequal or equal acquire without the drain from the
+// last release the front sent to the word (an equal acquire only by that; C3-E1, draw-path-plan 32.22, since the guest CPU
+// resets equality semaphores and the published table does not see it), or a gequal one from the word the back published,
+// and notes the releases of an inline compute QMD (C3-E2): a store as Known, an add (reduction) as KnownAdd, the sum on
+// the word the back published. DECLARED ASSUMPTION of KnownAdd, as of the published table: the word's value does not
+// drop between that publication and the add (a release the front did not note, from a non-inline QMD, or the guest CPU,
+// that zeroes the word first breaks the sum; verify counts it as unlanded or decreased). An equal acquire never uses it.
+// A noted release whose QMD then fails or is deferred (native_execution_failed, the scheduler's history limit) resumes an
+// acquire without the word landing: verify counts it as unlanded. And lets a busy poll of a suspended acquire drain at
+// most once per 1 ms; "verify" behaves as drain and counts where noted would have answered otherwise. The modes keep their
+// indices (drain 0, noted 1, verify 2). Read once by the Puller and the split. No alias.
+inline constexpr std::array<Machine::Mode, 3> kAcquireAnswerModes{{
+    {"drain", "compat", ""},
+    {"noted", "experimental",
+     "new default, relaxed, declared: a gequal acquire is answered from the last release sent to its word or from "
+     "memory, without the drain; a busy poll drains at most once per 1 ms; counted; A/B against drain owed before "
+     "main"},
+    {"verify", "experimental",
+     "experiment: as drain, and what noted would answer is checked against the drained word; late, unlanded and wrong "
+     "answers are counted and logged"},
 }};
-// render_thread (docs/draw-path-plan.md 29, PD-2 E2; video_core/render_thread.h): who runs the body of a Vulkan graphics
-// draw (Draw, DrawIndirect, DrawTexture). "off" (the default) is today's path: the thread that prepares draws runs it.
-// "lent" starts a render thread ("GPURender") with the Vulkan rasterizer; every draw is a packet the preparing thread posts
-// and parks on while the render thread runs the same code on the same engine and caches, then releases it: the hop's price,
-// no gain expected. "verify" is lent with the owner checks (an entry of the scheduler used by the render thread outside a
-// packet, or by another thread while it plays one; a draw body off the render thread): counted, must be 0. With
-// draw_sides=parallel, lent and verify run off (an error in the log). Read once by the Vulkan rasterizer; the OpenGL and
-// null backends do not read it (the log says so when it is not off). Experiment with a destination: E3 (the render thread's
-// own register view) builds on lent after the hop is measured at the user's machine. No alias.
-// "on" (E4, a declared relaxed mode, docs/draw-path-plan.md 29.4): plain draws are posted and the preparing thread runs
-// ahead; the render thread plays them from its own view engine; everything else is lent (reasons counted). It implies
-// draw_sides=split and buffer_commands=staged (a direct buffer_commands runs staged; the log says so) and is refused with
-// draw_sides=parallel. Leftover: a page that becomes an image for a draw not played yet is read ahead of the stream,
-// counted on the "Render thread" line.
-inline constexpr std::array<Machine::Mode, 4> kRenderThreadModes{{
+// gpu_thread_placement (docs/draw-path-plan.md 34, video_core/gpu_thread_placement.h): where the GPU threads and the
+// guest cores run. "off" (the default until docs/draw-path-plan.md 32.215) leaves them to the system. "pin" (the default
+// since; Windows; adapted from xFritchx bcb57076 and
+// e9a04cc5) gives the split's front ("GPU"), its back ("GPUBack") and, when render_thread is not off, the render thread
+// ("GPURender") one physical core each, never the core of logical processor 0, and keeps the guest cores on every other
+// core, so no SMT sibling shares a GPU thread's core. Planned once from the topology and logged with the masks, or with
+// why nothing is placed (too few cores; another OS: a warning, once). No alias.
+inline constexpr std::array<Machine::Mode, 2> kGpuThreadPlacementModes{{
     {"off", "compat", ""},
-    {"lent", "experimental", "experiment: every draw runs on the render thread while the preparing thread is parked; "
-                             "A/B against off owed"},
-    {"verify", "experimental", "experiment: as lent, and the owner checks of the hand-off run; violations are counted "
-                               "and logged"},
-    {"on", "experimental", "relaxed, declared: plain draws posted to the render thread, the rest lent; reads ahead of "
-                           "the stream counted; A/B against off owed"},
+    {"pin", "experimental",
+     "default since draw-path-plan.md 32.215: the GPU threads get a physical core each and the guest cores keep off them "
+     "(Windows; elsewhere nothing is placed, said in the log)"},
 }};
+// capture_compat (docs/measurement.md 5): diagnostic mode for NVIDIA Nsight Graphics / RenderDoc capture. "off" (the
+// default) changes nothing; "on" disables fastmem, descriptor_buffer, aftermath, validation, async_presentation,
+// async_shaders, vk_pipeline_cache, render_thread and gpu_thread_placement=pin. Read at startup;
+// zero cost when off. No alias.
+inline constexpr std::array<Machine::Mode, 2> kCaptureCompatModes{{
+    {"off", "compat", ""},
+    {"on", "experimental",
+     "diagnostic: disables fastmem, descriptor_buffer, aftermath, validation, async_presentation, async_shaders, "
+     "vk_pipeline_cache, render_thread and gpu_thread_placement=pin for capture"},
+}};
+// macro_query_reads (docs/draw-path-plan.md 32.20 item 3, PD2-E5-M1; video_core/render_view.h DecideMacroQueryRead): what a
+// 3D macro's memory read of a counter report does when render_thread=on. "exact" (the default again since 2026-11-29,
+// docs/critical-path-study.md 10.83: "stale" made the Ocarina flicker; it was the default from docs/draw-path-plan.md
+// 32.215) catches the render thread up before every such read, as any read of guest memory does. "stale" (selectable;
+// relaxed, declared; resolved at startup) lets the
+// read go on without catching R up (and without the query cache's fence release) when the range is a page that only
+// counter reports touched: no image, descriptor pool or render target of E's posts, none the buffer cache wrote, and the
+// GPU-written page bits fed (gpu_written_lists=cut). The value it reads may then lag the reports R has not played yet:
+// the occlusion loops that poll them take the older one. Counted (macro_query_reads_stale on the Render thread line).
+// Inactive, said in the log, with render_thread other than on. No alias.
+inline constexpr std::array<Machine::Mode, 2> kMacroQueryReadsModes{{
+    {"exact", "compat", ""},
+    {"stale", "experimental",
+     "selectable, relaxed, declared (the default from draw-path-plan.md 32.215 to 2026-11-29; the Ocarina flickers with it, "
+     "critical-path-study.md 10.83): a macro's read of a counter report does not catch the "
+     "render thread up when only reports touched its page (render_thread=on; inactive otherwise, said in the log); "
+     "counted"},
+}};
+// acquire_equal (docs/critical-path-study.md 8.3 to 8.6, SL-3): how the front answers an AcquireEqual semaphore acquire
+// without draining the back. "drain" (the default until docs/draw-path-plan.md 32.215) as before: a fresh one never
+// answers from a published word, and every poll of a suspended one drains. "latched" (the default since; the model of
+// xDarkWindx/xLichx 1d471c6, nx2.h
+// Nx2SemaphoreWaiters and puller.cpp CanResumeAcquire): a poll of a suspended one waits for the latch the landing write
+// lights (the back or the fence thread; the guest CPU is seen by the 1 ms valve), and a fresh one whose target the back
+// published, with no release queued and the word in memory equal, goes on without the drain. Needs the notes of
+// acquire_answer (it turns them on by itself). Read once. No alias.
+inline constexpr std::array<Machine::Mode, 2> kAcquireEqualModes{{
+    {"drain", "compat", ""},
+    {"latched", "experimental",
+     "default since draw-path-plan.md 32.215, SL-3: an equal acquire is not drained for: a suspended one waits for the "
+     "latch of the landing write, a fresh one met by the published word and memory goes on"},
+}};
+
+// collector_reach (docs/gpu-contract-inventory.md 7.10.43, VM-1; video_core/texture_cache/collector_budget.h): how far a
+// pass of the texture cache's garbage collector reaches. "legacy" is the pass of before: every image it looks at, taken or
+// not, spends a cap of 256, so the images it may not take (costly to load, to be downloaded, decoding) at the cold end of
+// the LRU can use the cap up before it reaches those it may. "skip-free" (the default on the dev; mitigation, who may be
+// deleted does not change): an image the pass may not take does not spend that cap, and a second cap of 4096 images walked
+// per pass bounds its cost. Read by the texture cache at every pass. No alias.
+inline constexpr std::array<Machine::Mode, 2> kCollectorReachModes{{
+    {"skip-free", "experimental",
+     "mitigation: the collector's pass does not spend its cap of images looked at on images it may not take, and a cap "
+     "of 4096 images walked bounds its cost; who may be deleted does not change; A/B against legacy owed before main"},
+    {"legacy", "compat", ""},
+}};
+// native_read_back (docs/draw-path-plan.md 32.182; port of the read traps of xLichx 1d471c6): how GPU-written buffer data of
+// a native channel (native tiling, BufferCache::AsyncBufferDownloads false) reaches guest memory. "fence" as before: a guest
+// read of a cached page only notes its pages (cpu_read_ranges) and the GPU writes there are copied back at the next fence.
+// "trap-early" (the default since docs/draw-path-plan.md 32.215; 32.188, after the early downloads of xLichx 1d471c6,
+// BufferCache::RecordEarlyDownloads): a GPU write arms read traps on its pages instead of a fence copy; the guest's first
+// read of an armed page that the GPU modified flushes it on demand (GPU::OnCPURead), the GPU side submitting the read's
+// download without waiting for the host GPU (the reading guest thread waits for its tick and writes guest memory, 32.186
+// step 2); armed pages drop the cores' cached read areas, and with reactive flushing off they lose read permission until
+// that read (selective protection). The GPU writes over the pages the guest read before are copied back right after the
+// dispatch that wrote them and at the end of each frame, so that a later read finds them landed or in flight. Other channels
+// keep their copies at fences. "trap-early-check": as trap-early, and every read an early copy serves is compared with a
+// synchronous download of the same bytes (slow; a difference is counted and logged). The modes "trap" and "trap-async" (the
+// same traps without the early copies, and with a synchronous or an asynchronous read) are retired
+// (docs/critical-path-study.md 10.7.3). Read once per process. No alias.
+inline constexpr std::array<Machine::Mode, 3> kNativeReadBackModes{{
+    {"fence", "compat", ""},
+    {"trap-early", "experimental",
+     "default since draw-path-plan.md 32.215: GPU-written data is copied back when the guest reads an armed page, the GPU "
+     "writes over pages read before are copied back after their dispatch and at frame end (native channels only)"},
+    {"trap-early-check", "experimental",
+     "experiment: as trap-early, each read an early copy serves is compared with a synchronous download; off by "
+     "default"},
+}};
+// diag_ceiling (docs/critical-path-study.md 10.3), a declared experiment, diagnostic only: "early-no-flush" records the early
+// read-back copies (native_read_back=trap-early) as before but does not make the submit they ask for (after a dispatch, at
+// frame end); they ride the next natural submit, to read the ceiling the forced submits cost. The image is unchanged (the
+// traps still serve every read); read waits may grow. "off" changes nothing and logs nothing. Read once when the Vulkan
+// rasterizer is created. No alias.
+inline constexpr std::array<Machine::Mode, 2> kDiagCeilingModes{{
+    {"off", "compat", ""},
+    {"early-no-flush", "experimental",
+     "experiment: diagnostic only; the early read-back copies do not force a submit, they ride the next one; read waits may "
+     "grow"},
+}};
+// e2_samples_budget (docs/critical-path-study.md 10.37.2 and 10.40; video_core/e2_samples_budget.h), a declared
+// performance experiment (AGENTS.md 4.1), only with render_thread=on: what the samples
+// budget charges a posted packet. "off" is the path of before. "e2-2a": a posted draw or clear is charged a step only when
+// its zpass counter is on (E decides; the slot carries the decision to R's PrepareCounter). "e2-2": e2-2a plus, at the
+// limit of a tail's steps or reports, the budget pays a packet and posts on (the seal happens on R) instead of lending.
+// Destiny: promoted or removed after its A/B (windows-pending.md). Read once when the Vulkan rasterizer is created. No alias.
+inline constexpr std::array<Machine::Mode, 3> kE2SamplesBudgetModes{{
+    {"off", "compat", ""},
+    {"e2-2a", "experimental",
+     "experiment: render_thread=on only; a posted draw or clear with its zpass counter off is not charged to the samples "
+     "budget"},
+    {"e2-2", "experimental",
+     "experiment: e2-2a plus a packet paid at the limit of a tail's steps or reports instead of a lend; the samples "
+     "counter then seals on the render thread"},
+}};
+// docs/perf-ledger.md 6.4: reuses fast-UBO stream slices within the open command buffer while no write hits their
+// range (tracked per guest slot and invalidated on CPU/GPU/DMA/command writes, deletes, fences and frame boundaries).
+// "on" is the default; "off" restores per-draw stream copy; "verify" compares guest bytes against a CPU shadow copy on
+// every kept fast-UBO bind and logs mismatches under [UniformKeep]. Read once when buffer/rasterizer run. No alias.
+inline constexpr std::array<Machine::Mode, 3> kUniformKeepReuseModes{{
+    {"on", "experimental",
+     "new default (perf-ledger 6.4): reuses fast-UBO stream slices within the open command buffer while no write hits "
+     "their range"},
+    {"off", "compat", ""},
+    {"verify", "experimental",
+     "compares guest bytes against a CPU shadow copy on every kept fast-UBO bind and logs mismatches under "
+     "[UniformKeep]"},
+}};
+// draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
+// that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 30> kEntries{{
+inline constexpr std::array<Machine::Entry, 27> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -398,123 +411,161 @@ inline constexpr std::array<Machine::Entry, 30> kEntries{{
      GrainAlias,
      "4 or 64",
      {}},
-    {"held_write_merge",
-     kMergeModes,
-     0,
-     Machine::Boundary::Process,
-     "EDEN_HELD_WRITE_MERGE",
-     MergeAlias,
-     "0 or 1",
-     {}},
     {"contained_images", kContainedImagesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_gpu_time", kNativeGpuTimeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"buffer_table_depth_on_color", kBufferTableDepthOnColorModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"barrier_noop_fallback", kBarrierNoopFallbackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"texture_handle_float_arm", kTextureHandleFloatArmModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_table_pointers", kNativeTablePointersModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_form_bits", kNativeFormBitsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"alias_copy_upload", kAliasCopyUploadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"front_instance_loop", kFrontInstanceLoopModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"buffer_table_depth_compare", kBufferTableDepthCompareModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"native_acquire_fences", kNativeAcquireFencesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_acquire_fences", kNativeAcquireFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"gpu_written_lists", kGpuWrittenListsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_written_lists", kGpuWrittenListsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"held_write_answer", kHeldWriteAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_memory_reads", kMacroMemoryReadsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"guest_memory_import", kGuestMemoryImportModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_skip", kDiagSkipModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"draw_shortcuts", kDrawShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_counter_read", kGuestCounterReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"quiet_invalidations", kQuietInvalidationsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"ring_shortcuts", kRingShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"draw_sides", kDrawSidesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"gpu_list_reads", kGpuListReadsModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_list_reads", kGpuListReadsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"superseded_targets", kSupersededTargetsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"macro_on_back", kMacroOnBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"buffer_commands", kBufferCommandsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"render_thread", kRenderThreadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"render_thread", kRenderThreadModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"acquire_answer", kAcquireAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_thread_placement", kGpuThreadPlacementModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"capture_compat", kCaptureCompatModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"macro_query_reads", kMacroQueryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"collector_reach", kCollectorReachModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"acquire_equal", kAcquireEqualModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_read_back", kNativeReadBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"e2_samples_budget", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"uniform_keep_reuse", kUniformKeepReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
-enum class NativeTablePointers : std::uint8_t { Off = 0, Direct = 1, Bind = 2 };
+enum class NativeTablePointers : std::uint8_t { Off = 0, Bind = 2 };
 
 /// Projection of vk_pipeline_cache, in the order of its modes. Auto is resolved against the driver by the Vulkan
 /// pipeline cache (video_core/renderer_vulkan/pipeline_cache_owner.h), not here: the registry does not know the device.
-enum class VkPipelineCacheOwner : std::uint8_t { Auto = 0, Driver = 1, App = 2 };
+enum class VkPipelineCacheOwner : std::uint8_t { Auto = 0, App = 1 };
 
 /// Projection of macro_memory_reads, in the order of its modes (docs/draw-path-plan.md 14).
 enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2 };
 
-/// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
-enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+/// Projection of native_read_back, in the order of its modes (docs/draw-path-plan.md 32.182).
+enum class NativeReadBack : std::uint8_t { Fence = 0, TrapEarly = 1, TrapEarlyCheck = 2 };
+[[nodiscard]] constexpr const char* NativeReadBackName(NativeReadBack mode) {
+    return mode == NativeReadBack::TrapEarly        ? "trap-early"
+           : mode == NativeReadBack::TrapEarlyCheck ? "trap-early-check"
+                                                    : "fence";
+}
+/// Whether a read's download is left in flight for the reading guest thread (every mode with traps; 32.186 step 2 and
+/// 32.188).
+[[nodiscard]] constexpr bool NativeReadBackAsync(NativeReadBack mode) {
+    return mode != NativeReadBack::Fence;
+}
+/// Whether GPU writes over the pages read before are copied back early (docs/draw-path-plan.md 32.188).
+[[nodiscard]] constexpr bool NativeReadBackEarly(NativeReadBack mode) {
+    return mode != NativeReadBack::Fence;
+}
+/// Whether the mode takes read traps (every mode but fence; docs/draw-path-plan.md 32.182 and 32.186).
+[[nodiscard]] constexpr bool NativeReadBackTraps(NativeReadBack mode) {
+    return mode != NativeReadBack::Fence;
+}
+/// docs/draw-path-plan.md 32.216 (D6): the mode in effect on the session's backend. Only the Vulkan rasterizer lands
+/// what a read trap asks for; elsewhere the selection runs as fence (no traps armed), so native_acquire_fences=idle falls
+/// back to quiet by its own rule (32.202). VideoCore::EffectiveNativeReadBack applies it and says it once.
+[[nodiscard]] constexpr NativeReadBack NativeReadBackOnBackend(NativeReadBack selected, bool vulkan) {
+    return vulkan ? selected : NativeReadBack::Fence;
+}
 
-/// Projection of buffer_commands, in the order of its modes (video_core/buffer_commands.h Mode takes the same values).
-enum class BufferCommands : std::uint8_t { Direct = 0, Staged = 1, Verify = 2 };
-
-/// Projection of render_thread, in the order of its modes (video_core/render_thread.h Mode takes the same values).
-enum class RenderThread : std::uint8_t { Off = 0, Lent = 1, Verify = 2, On = 3 };
+/// Projection of render_thread, in the order of its modes.
+enum class RenderThread : std::uint8_t { Off = 0, On = 1 };
 
 /// Projection of diag_skip, in the order of its modes (docs/draw-path-plan.md 16.1).
 enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispatches = 3 };
 
+/// Projection of diag_ceiling, in the order of its modes (docs/critical-path-study.md 10.3).
+enum class DiagCeiling : std::uint8_t { Off = 0, EarlyNoFlush = 1 };
+
+/// Projection of e2_samples_budget, in the order of its modes (docs/critical-path-study.md 10.37.2;
+/// video_core/e2_samples_budget.h Mode takes the same values).
+enum class E2SamplesBudget : std::uint8_t { Off = 0, Zpass = 1, Full = 2 };
+
 /// Projection of gpu_list_reads, in the order of its modes (docs/gpu-produced-data-plan.md 15.59).
-enum class GpuListReads : std::uint8_t { Entry = 0, Cut = 1, Verify = 2, Auto = 3 };
+enum class GpuListReads : std::uint8_t { Entry = 0, Verify = 1, Auto = 2 };
+
+/// Projection of acquire_answer, in the order of its modes (video_core/engines/acquire_answer.h Mode takes the same values).
+enum class AcquireAnswer : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
 
 /// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
 enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
 
+/// Projection of uniform_keep_reuse, in the order of its modes (docs/perf-ledger.md 6.4).
+enum class UniformKeepReuse : std::uint8_t { On = 0, Off = 1, Verify = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
-    bool held_write_merge;
     bool discard_contained_images;
     bool native_gpu_nanoseconds;
-    bool buffer_table_depth_on_color_bind;
     bool barrier_noop_fallback;
     bool texture_handle_float_arm_accept;
     NativeTablePointers native_table_pointers;
     bool native_form_bits_warn;
-    bool alias_copy_upload_skip;
-    bool front_instance_loop;
-    bool buffer_table_depth_compare_null;
-    bool compute_write_order_barrier;
     NativeAcquireFences native_acquire_fences;
     VkPipelineCacheOwner vk_pipeline_cache;
-    /// gpu_written_lists: true for "cut" (docs/gpu-produced-data-plan.md 15.13), false for "off".
+    /// gpu_written_lists: true for "cut" (docs/gpu-produced-data-plan.md 15.13) and "indirect" (it is cut with the
+    /// carried kinds on top), false for "off".
     bool gpu_written_lists_cut;
     /// held_write_answer: true for "mirror" (docs/draw-path-plan.md 11), false for "lock".
     bool held_write_answer_mirror;
     /// macro_memory_reads (docs/draw-path-plan.md 14): the mode index, 0 drain, 1 verify, 2 snapshot.
     MacroMemoryReads macro_memory_reads;
-    /// guest_memory_import (docs/unified-memory-plan.md 4, UM-0): true for "probe", false for "off".
-    bool guest_memory_import_probe;
     /// diag_skip (docs/draw-path-plan.md 16.1): the mode index, 0 off, 1 draw-calls, 2 draws, 3 draws-dispatches.
     DiagSkip diag_skip;
-    /// draw_shortcuts (docs/draw-path-plan.md 18.2): true for "on", false for "off".
-    bool draw_shortcuts_on;
     /// guest_counter_read (docs/draw-path-plan.md 19.1): true for "plain", false for "fenced".
     bool guest_counter_plain;
-    /// quiet_invalidations (docs/draw-path-plan.md 20.1): true for "on", false for "off".
-    bool quiet_invalidations_on;
-    /// ring_shortcuts (docs/draw-path-plan.md 23): true for "on", false for "off".
-    bool ring_shortcuts_on;
-    /// draw_sides (docs/draw-path-plan.md 24.3): true for "split" and for "parallel" (both prepare the draw by sides), false
-    /// for "legacy".
-    bool draw_sides_split;
-    /// draw_sides (docs/draw-path-plan.md 26, PD-1b): true for "parallel" only (the texture side on the helper thread).
-    bool draw_sides_parallel;
-    /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59): the mode index, 0 entry, 1 cut, 2 verify, 3 auto.
+    /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59): the mode index, 0 entry, 1 verify, 2 auto.
     GpuListReads gpu_list_reads;
     /// superseded_targets (docs/gpu-contract-inventory.md 7.10.37): true for "sweep", false for "keep".
     bool superseded_targets_sweep;
-    /// macro_on_back (video_core/macro_on_back.h): the mode index, 0 off, 1 on, 2 verify.
-    MacroOnBack macro_on_back;
-    /// buffer_commands (docs/draw-path-plan.md 29, PD-2 E1): the mode index, 0 direct, 1 staged, 2 verify.
-    BufferCommands buffer_commands;
-    /// render_thread (docs/draw-path-plan.md 29, PD-2 E2/E4): the mode index, 0 off, 1 lent, 2 verify, 3 on.
+    /// render_thread (docs/draw-path-plan.md 29, PD-2 E2/E4): the mode index, 0 off, 1 on.
     RenderThread render_thread;
+    /// acquire_answer (docs/draw-path-plan.md 27, C-3 relaxed): the mode index, 0 drain, 1 noted, 2 verify.
+    AcquireAnswer acquire_answer;
+    /// gpu_thread_placement (docs/draw-path-plan.md 34): true for "pin", false for "off".
+    bool gpu_thread_placement_pin;
+    /// capture_compat (docs/measurement.md 5): true for "on", false for "off".
+    bool capture_compat;
+    /// macro_query_reads (docs/draw-path-plan.md 32.20 item 3): true for "stale", false for "exact".
+    bool macro_query_reads_stale;
+    /// collector_reach (docs/gpu-contract-inventory.md 7.10.43): true for "skip-free", false for "legacy".
+    bool collector_reach_skip_free;
+    /// acquire_equal (docs/critical-path-study.md 8.6, SL-3): true for "latched", false for "drain".
+    bool acquire_equal_latched;
+    /// gpu_written_lists (docs/critical-path-study.md 8.6, SL-5): true for "indirect" only.
+    bool gpu_written_lists_indirect;
+    /// native_read_back (docs/draw-path-plan.md 32.182, 32.186, 32.188): the mode (NativeReadBack).
+    NativeReadBack native_read_back;
+    /// diag_ceiling (docs/critical-path-study.md 10.3): the mode (DiagCeiling).
+    DiagCeiling diag_ceiling;
+    /// e2_samples_budget (docs/critical-path-study.md 10.37.2): the mode (E2SamplesBudget).
+    E2SamplesBudget e2_samples_budget;
+    /// uniform_keep_reuse (docs/perf-ledger.md 6.4): the mode (UniformKeepReuse).
+    UniformKeepReuse uniform_keep_reuse;
 };
+
+/// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
+[[nodiscard]] constexpr size_t IndexOf(std::string_view name) {
+    for (size_t i = 0; i < kEntries.size(); ++i) {
+        if (kEntries[i].name == name) {
+            return i;
+        }
+    }
+    throw std::logic_error("policy_registry: no entry with that name");
+}
+
+[[nodiscard]] inline const Machine::Selection& Sel(const Machine::Resolution& resolution, std::string_view name) {
+    return resolution.selected[IndexOf(name)];
+}
 
 template <class Reader>
 Snapshot Resolve(Reader&& reader) {
@@ -522,7 +573,7 @@ Snapshot Resolve(Reader&& reader) {
     if (!resolution.registry_errors.empty()) {
         throw std::logic_error(Machine::JoinErrors(resolution.registry_errors));
     }
-    const auto& grain = resolution.selected[0];
+    const auto& grain = Sel(resolution, "held_write_grain");
     HeldWriteGrain typed;
     typed.grain = grain.mode == 0 ? DirtyGrain::B4 : DirtyGrain::B64;
     switch (grain.origin) {
@@ -540,64 +591,51 @@ Snapshot Resolve(Reader&& reader) {
         typed.origin = HeldWriteGrainOrigin::Policy;
         break;
     }
-    const bool merge = resolution.selected[1].mode == 0;
-    const bool discard_contained = resolution.selected[2].mode == 0;
-    const bool native_nanoseconds = resolution.selected[3].mode == 0;
-    const bool depth_on_color_bind = resolution.selected[4].mode == 1;
-    const bool barrier_noop = resolution.selected[5].mode == 0;
-    const bool float_arm_accept = resolution.selected[6].mode == 0;
-    const NativeTablePointers table_pointers = resolution.selected[7].mode == 0   ? NativeTablePointers::Bind
-                                               : resolution.selected[7].mode == 1 ? NativeTablePointers::Direct
-                                                                                  : NativeTablePointers::Off;
-    const bool form_bits_warn = resolution.selected[8].mode == 0;
-    const bool alias_copy_skip = resolution.selected[9].mode == 0;
-    const bool instance_loop_skip = resolution.selected[10].mode == 0;
-    const bool depth_compare_null = resolution.selected[11].mode == 1;
-    const bool compute_order_barrier = resolution.selected[12].mode == 0;
-    const NativeAcquireFences acquire_fences = resolution.selected[13].mode == 0   ? NativeAcquireFences::Idle
-                                               : resolution.selected[13].mode == 1 ? NativeAcquireFences::Force
+    const bool discard_contained = Sel(resolution, "contained_images").mode == 0;
+    const bool native_nanoseconds = Sel(resolution, "native_gpu_time").mode == 0;
+    const bool barrier_noop = Sel(resolution, "barrier_noop_fallback").mode == 0;
+    const bool float_arm_accept = Sel(resolution, "texture_handle_float_arm").mode == 0;
+    const NativeTablePointers table_pointers =
+        Sel(resolution, "native_table_pointers").mode == 0 ? NativeTablePointers::Bind : NativeTablePointers::Off;
+    const bool form_bits_warn = Sel(resolution, "native_form_bits").mode == 0;
+    const NativeAcquireFences acquire_fences = Sel(resolution, "native_acquire_fences").mode == 0   ? NativeAcquireFences::Idle
+                                               : Sel(resolution, "native_acquire_fences").mode == 1 ? NativeAcquireFences::Force
                                                                                    : NativeAcquireFences::Quiet;
-    const VkPipelineCacheOwner pipeline_cache = resolution.selected[14].mode == 0   ? VkPipelineCacheOwner::Auto
-                                                : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver
-                                                                                    : VkPipelineCacheOwner::App;
-    const bool gpu_written_lists_cut = resolution.selected[15].mode == 0;
-    const bool held_write_answer_mirror = resolution.selected[16].mode == 1;
-    const MacroMemoryReads macro_memory_reads = resolution.selected[17].mode == 0   ? MacroMemoryReads::Drain
-                                                : resolution.selected[17].mode == 1 ? MacroMemoryReads::Verify
+    const VkPipelineCacheOwner pipeline_cache =
+        Sel(resolution, "vk_pipeline_cache").mode == 0 ? VkPipelineCacheOwner::Auto : VkPipelineCacheOwner::App;
+    const bool gpu_written_lists_cut = Sel(resolution, "gpu_written_lists").mode != 1;
+    const bool gpu_written_lists_indirect = Sel(resolution, "gpu_written_lists").mode == 2;
+    const bool held_write_answer_mirror = Sel(resolution, "held_write_answer").mode == 1;
+    const MacroMemoryReads macro_memory_reads = Sel(resolution, "macro_memory_reads").mode == 0   ? MacroMemoryReads::Drain
+                                                : Sel(resolution, "macro_memory_reads").mode == 1 ? MacroMemoryReads::Verify
                                                                                     : MacroMemoryReads::Snapshot;
-    const bool guest_memory_import_probe = resolution.selected[18].mode == 1;
-    const DiagSkip diag_skip = static_cast<DiagSkip>(resolution.selected[19].mode);
-    const bool draw_shortcuts_on = resolution.selected[20].mode == 0;
-    const bool guest_counter_plain = resolution.selected[21].mode == 0;
-    const bool quiet_invalidations_on = resolution.selected[22].mode == 0;
-    const bool ring_shortcuts_on = resolution.selected[23].mode == 0;
-    // render_thread=on (E4) needs the split draw and the staged buffer side; it is refused with parallel (rasterizer).
-    const bool render_thread_on = resolution.selected[29].mode == 3;
-    const bool draw_sides_split =
-        resolution.selected[24].mode == 1 || resolution.selected[24].mode == 2 || render_thread_on;
-    const bool draw_sides_parallel = resolution.selected[24].mode == 2;
-    const GpuListReads gpu_list_reads = resolution.selected[25].mode == 0   ? GpuListReads::Entry
-                                        : resolution.selected[25].mode == 1 ? GpuListReads::Cut
-                                        : resolution.selected[25].mode == 2 ? GpuListReads::Verify
-                                                                            : GpuListReads::Auto;
-    const bool superseded_targets_sweep = resolution.selected[26].mode == 0;
-    const MacroOnBack macro_on_back = resolution.selected[27].mode == 1   ? MacroOnBack::On
-                                      : resolution.selected[27].mode == 2 ? MacroOnBack::Verify
-                                                                          : MacroOnBack::Off;
-    const BufferCommands buffer_commands = resolution.selected[28].mode == 1   ? BufferCommands::Staged
-                                           : resolution.selected[28].mode == 2 ? BufferCommands::Verify
-                                           : render_thread_on                  ? BufferCommands::Staged
-                                                                               : BufferCommands::Direct;
-    const RenderThread render_thread = resolution.selected[29].mode == 1   ? RenderThread::Lent
-                                       : resolution.selected[29].mode == 2 ? RenderThread::Verify
-                                       : resolution.selected[29].mode == 3 ? RenderThread::On
-                                                                           : RenderThread::Off;
-    return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
-            barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
-            depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
-            macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
-            ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
-            macro_on_back, buffer_commands, render_thread};
+    const DiagSkip diag_skip = static_cast<DiagSkip>(Sel(resolution, "diag_skip").mode);
+    const bool guest_counter_plain = Sel(resolution, "guest_counter_read").mode == 0;
+    const bool capture_compat = Sel(resolution, "capture_compat").mode == 1;
+    // capture_compat=on forces render_thread=Off and gpu_thread_placement_pin=false.
+    const GpuListReads gpu_list_reads = Sel(resolution, "gpu_list_reads").mode == 0   ? GpuListReads::Entry
+                                        : Sel(resolution, "gpu_list_reads").mode == 1 ? GpuListReads::Verify
+                                                                                      : GpuListReads::Auto;
+    const bool superseded_targets_sweep = Sel(resolution, "superseded_targets").mode == 0;
+    const RenderThread render_thread =
+        !capture_compat && Sel(resolution, "render_thread").mode == 1 ? RenderThread::On : RenderThread::Off;
+    const AcquireAnswer acquire_answer = Sel(resolution, "acquire_answer").mode == 1   ? AcquireAnswer::Noted
+                                         : Sel(resolution, "acquire_answer").mode == 2 ? AcquireAnswer::Verify
+                                                                             : AcquireAnswer::Drain;
+    const bool gpu_thread_placement_pin = !capture_compat && Sel(resolution, "gpu_thread_placement").mode == 1;
+    const bool macro_query_reads_stale = Sel(resolution, "macro_query_reads").mode == 1;
+    const bool collector_reach_skip_free = Sel(resolution, "collector_reach").mode == 0;
+    const bool acquire_equal_latched = Sel(resolution, "acquire_equal").mode == 1;
+    const auto native_read_back = static_cast<NativeReadBack>(Sel(resolution, "native_read_back").mode);
+    const auto diag_ceiling = static_cast<DiagCeiling>(Sel(resolution, "diag_ceiling").mode);
+    const auto e2_samples_budget = static_cast<E2SamplesBudget>(Sel(resolution, "e2_samples_budget").mode);
+    const auto uniform_keep_reuse = static_cast<UniformKeepReuse>(Sel(resolution, "uniform_keep_reuse").mode);
+    return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
+            macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
+            render_thread, acquire_answer, gpu_thread_placement_pin,
+            capture_compat, macro_query_reads_stale, collector_reach_skip_free, acquire_equal_latched,
+            gpu_written_lists_indirect, native_read_back,
+            diag_ceiling, e2_samples_budget, uniform_keep_reuse};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
@@ -619,7 +657,7 @@ inline std::optional<std::string> ReadEnvironment(std::string_view name) {
     return Machine::NonDefault(kEntries, Session().resolution);
 }
 
-inline constexpr std::array<std::string_view, 16> kObservedNames{{
+inline constexpr std::array<std::string_view, 17> kObservedNames{{
     "EDEN_GPU_SPLIT",
     "EDEN_GPU_HIGH_PARTS",
     "EDEN_NX2_MACRO_REFRESH",
@@ -639,6 +677,8 @@ inline constexpr std::array<std::string_view, 16> kObservedNames{{
     // Windows of docs/gpu-contract-inventory.md 7.9.19: on by default, these keys change or turn them off.
     "EDEN_NATIVE_SSBO_MARK_WINDOW_MIB",
     "EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB",
+    // Retired alias (AGENTS.md 5.1): held_write_merge is always on, and a set key must not pass for a switch.
+    "EDEN_HELD_WRITE_MERGE",
 }};
 using Observed = std::vector<std::pair<std::string, std::string>>;
 
@@ -693,6 +733,8 @@ inline std::vector<Machine::Message> Describe(const Snapshot& snapshot, const Ob
             text += name + "=" + raw;
             if (name == "EDEN_CPU_WRITE_PAGES") {
                 text += " (removed rejected experiment; no effect)";
+            } else if (name == "EDEN_HELD_WRITE_MERGE") {
+                text += " (retired alias: the held-write merge is always on; no effect)";
             }
         }
         lines.push_back({Machine::Level::Info, std::move(text)});

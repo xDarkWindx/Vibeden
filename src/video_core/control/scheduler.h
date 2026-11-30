@@ -29,6 +29,8 @@ public:
     /// the front loop, nothing else to process (docs/speed-round.md V1.2: the acquire may then wait for the GPU).
     void ResumePending(GPU& gpu, bool idle);
     [[nodiscard]] bool HasPendingNativeChannels() const { return !pending_native_channels.empty(); }
+    /// SL-1 (front_wake=event): the front's progress test, the suspended channels before and after a resume pass.
+    [[nodiscard]] std::size_t PendingNativeCount() const { return pending_native_channels.size(); }
 
     void DeclareChannel(std::shared_ptr<ChannelState> new_channel);
 

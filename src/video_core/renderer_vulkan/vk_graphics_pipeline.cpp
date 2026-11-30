@@ -5,11 +5,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
+#include <mutex>
 #include <span>
 #include <string>
 
@@ -26,6 +29,7 @@
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_split.h"
+#include "video_core/render_thread.h"
 #include "shader_recompiler/index_program.h"
 #include "video_core/texture_cache/cbuf_array_read.h"
 #include "video_core/texture_cache/buffer_texture_record.h"
@@ -41,6 +45,8 @@
 #include "video_core/texture_cache/texture_cache.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/gpu_logging/gpu_logging.h"
+#include "video_core/gpu_written_pages.h"
+#include "core/policy_registry.h"
 #include "common/settings.h"
 
 #if defined(_MSC_VER) && defined(NDEBUG)
@@ -89,16 +95,128 @@ void NoteHandleTableBytes(GPUVAddr base, std::span<const u8> bytes) {
 /// draw order, each covering table->element_tics.size() views and samplers from its first ones.
 /// docs/draw-path-plan.md 29 (PD-2 E4a): a handle read of a draw whose words E captured: counted per result (a miss and a
 /// difference are the alarms of the "Render thread" line).
-template <class ReadMemory>
-u32 ReadCapturedHandle(const VideoCommon::RenderView::ActiveCapture& active, GPUVAddr address, ReadMemory&& read_memory) {
+/// docs/draw-path-plan.md 29 and 31 (PD-2 E4a, E4e): a miss and a difference are the alarms of the "Render thread" line.
+void CountCaptureResult(VideoCommon::RenderView::CaptureResult result) {
     namespace RV = VideoCommon::RenderView;
-    RV::CaptureResult result{};
-    const u32 word = RV::CaptureLookup(*active.capture, active.use, address, read_memory, result);
     if (result == RV::CaptureResult::Miss) [[unlikely]] {
         RV::CheckCounters::Add(RV::checks.handle_misses, 1);
     } else if (result == RV::CaptureResult::Differs) [[unlikely]] {
         RV::CheckCounters::Add(RV::checks.handle_diffs, 1);
     }
+}
+
+/// EDEN_SPECULATIVE_HANDLES=1 (experiment, docs/env-switches.md, docs/critical-path-study.md 10.109): a handle table or
+/// record the GPU writes, but whose real downloads came out byte-identical STREAK times in a row, is read by E from guest
+/// memory as is (the last download's bytes), so the draw is posted instead of lent for a download that waits for the GPU.
+/// A real download still happens at least every REFRESH per range and is compared; a change after the shortcut was in use
+/// is logged. Keyed by (device address, size) of each submapped range, the same walk on both sides. Threads: Download runs
+/// where the real download does (R inside a lent body while E is parked in Channel::Lend, or E itself when the draw runs
+/// in place or render_thread is off); Serve runs on E in CaptureHandles. Both hold buffer_cache.mutex already; the own
+/// mutex keeps the state correct without relying on that. The state is process-wide (not reset per emulation session):
+/// a stale slot can only be served within REFRESH of its last real download.
+struct SpeculativeHandleSlot {
+    DAddr addr{};
+    u64 size{}; ///< 0: empty (no range has size 0)
+    u32 streak{};
+    u64 last_use{};
+    std::chrono::steady_clock::time_point last_real{};
+};
+
+class SpeculativeHandles {
+public:
+    static bool Enabled() {
+        static const bool on = [] {
+            const char* const v = std::getenv("EDEN_SPECULATIVE_HANDLES");
+            const bool enabled = v != nullptr && v[0] == '1';
+            if (enabled) {
+                LOG_INFO(Render_Vulkan, "[SpeculativeHandles] EDEN_SPECULATIVE_HANDLES=1 (experiment): GPU-modified "
+                                        "handle ranges identical {} downloads in a row are read from guest memory, a "
+                                        "real download at least every {} ms",
+                         STREAK, REFRESH.count());
+            }
+            return enabled;
+        }();
+        return on;
+    }
+
+    /// E: whether the GPU-modified range [addr, addr + size) may be read without a download.
+    static bool Serve(DAddr addr, u64 size) {
+        if (!Enabled()) {
+            return false;
+        }
+        std::scoped_lock lock{mutex};
+        const Slot* const slot = Find(addr, size);
+        return slot != nullptr && slot->streak >= STREAK &&
+               std::chrono::steady_clock::now() - slot->last_real < REFRESH;
+    }
+
+    /// In place of buffer_cache.DownloadMemory(addr, size) for a range of a handle table or record at gpu_addr.
+    static void Download(BufferCache& buffer_cache, Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr, DAddr addr,
+                         u64 size) {
+        if (!Enabled() || size > MAX_SIZE || !buffer_cache.IsRegionGpuModified(addr, size)) {
+            buffer_cache.DownloadMemory(addr, size);
+            return;
+        }
+        static thread_local std::vector<u8> before, after;
+        before.resize(size);
+        after.resize(size);
+        gpu_memory.ReadBlockUnsafe(gpu_addr, before.data(), size);
+        buffer_cache.DownloadMemory(addr, size);
+        gpu_memory.ReadBlockUnsafe(gpu_addr, after.data(), size);
+        const bool same = std::memcmp(before.data(), after.data(), size) == 0;
+        const auto now = std::chrono::steady_clock::now();
+        std::scoped_lock lock{mutex};
+        Slot* slot = Find(addr, size);
+        if (slot == nullptr) {
+            // Least recently used replacement; a new slot starts its streak from this download.
+            slot = &*std::min_element(slots.begin(), slots.end(),
+                                      [](const Slot& a, const Slot& b) { return a.last_use < b.last_use; });
+            *slot = Slot{addr, size, 0, ++use, now};
+        }
+        if (same) {
+            slot->streak = (std::min)(slot->streak + 1, STREAK);
+        } else {
+            if (slot->streak >= STREAK && warnings < MAX_WARNINGS) {
+                ++warnings;
+                LOG_WARNING(Render_Vulkan,
+                            "[SpeculativeHandles] range 0x{:x} ({} bytes) changed while served from guest memory, {} ms "
+                            "after its last real download ({}/{} warnings)",
+                            addr, size,
+                            std::chrono::duration_cast<std::chrono::milliseconds>(now - slot->last_real).count(),
+                            warnings, MAX_WARNINGS);
+            }
+            slot->streak = 0;
+        }
+        slot->last_real = now;
+    }
+
+private:
+    using Slot = SpeculativeHandleSlot;
+    static constexpr u32 STREAK = 32;
+    static constexpr std::chrono::milliseconds REFRESH{2000};
+    static constexpr u64 MAX_SIZE = 256 * 1024;
+    static constexpr u32 MAX_WARNINGS = 16;
+    static Slot* Find(DAddr addr, u64 size) {
+        for (Slot& slot : slots) {
+            if (slot.size == size && slot.addr == addr) {
+                slot.last_use = ++use;
+                return &slot;
+            }
+        }
+        return nullptr;
+    }
+    static inline std::mutex mutex;
+    static inline std::array<Slot, 16> slots{};
+    static inline u64 use{};
+    static inline u32 warnings{};
+};
+
+template <class ReadMemory>
+u32 ReadCapturedHandle(const VideoCommon::RenderView::ActiveCapture& active, GPUVAddr address, ReadMemory&& read_memory) {
+    namespace RV = VideoCommon::RenderView;
+    RV::CaptureResult result{};
+    const u32 word = RV::CaptureLookup(*active.capture, active.use, address, read_memory, result);
+    CountCaptureResult(result);
     return word;
 }
 
@@ -371,14 +489,12 @@ GraphicsPipeline::GraphicsPipeline(
     GuestDescriptorQueue& guest_descriptor_queue_, DescriptorBufferRing& descriptor_buffer_ring_,
     Common::ThreadWorker* worker_thread,
     PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
-    VideoCommon::DrawSideWorker::Worker& draw_side_worker,
     const GraphicsPipelineCacheKey& key_, std::shared_ptr<const GraphicsShaderModules> modules,
     const std::array<const Shader::Info*, NUM_STAGES>& infos)
     : key{key_}, device{device_}, texture_cache{texture_cache_}, buffer_cache{buffer_cache_},
       pipeline_cache(pipeline_cache_), scheduler{scheduler_},
       guest_descriptor_queue{guest_descriptor_queue_},
-      descriptor_buffer_ring{descriptor_buffer_ring_}, spv_modules{std::move(modules)},
-      side_worker{draw_side_worker} {
+      descriptor_buffer_ring{descriptor_buffer_ring_}, spv_modules{std::move(modules)} {
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
@@ -407,6 +523,11 @@ GraphicsPipeline::GraphicsPipeline(
     fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
     if (infos[NUM_STAGES - 1]) {
         const auto& frag{stage_infos[NUM_STAGES - 1]};
+        // PD2-E5-D1: what must be false for a fragment stage that has no effect but its color outputs.
+        fragment_occl_lean_eligible = !frag.uses_demote_to_helper_invocation && !frag.stores_frag_depth &&
+                                      !frag.stores_sample_mask && !frag.uses_global_memory &&
+                                      frag.storage_buffers_descriptors.empty() && frag.image_descriptors.empty() &&
+                                      frag.image_buffer_descriptors.empty();
         fragment_store_mask = 0;
         for (size_t rt = 0; rt < frag.stores_frag_color.size(); ++rt) {
             fragment_store_mask |= frag.stores_frag_color[rt] ? 1u << rt : 0u;
@@ -434,7 +555,7 @@ GraphicsPipeline::GraphicsPipeline(
         descriptor_ranges = VideoCommon::DrawSplit::ComputeRanges(entry_counts);
         const bool ranges_agree = VideoCommon::DrawSplit::Tiles(descriptor_ranges, entry_counts) &&
                                   descriptor_ranges.total == num_descriptor_entries;
-        if (draw_sides_split && !ranges_agree) {
+        if (!ranges_agree) {
             LOG_ERROR(Render_Vulkan,
                       "[DrawSides] Graphics pipeline {:016X}: descriptor ranges total {} entries, the layout has {}; the "
                       "pipeline takes the legacy body",
@@ -442,7 +563,7 @@ GraphicsPipeline::GraphicsPipeline(
         }
         legacy_under_split_reason = !ranges_agree ? VideoCommon::DrawSides::LegacyReason::RangesDisagree
                                                   : VideoCommon::DrawSides::LegacyReason::TextureBuffers;
-        split_body = draw_sides_split && ranges_agree && !texture_buffers;
+        split_body = ranges_agree && !texture_buffers;
     }
 
     DescriptorLayoutBuilder builder{MakeBuilder(device, stage_infos)};
@@ -523,9 +644,78 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
     transitions.push_back(transition);
 }
 
-bool GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory,
-                                      VideoCommon::RenderView::HandleCapture& capture) const {
+VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
+                                                                     Tegra::MemoryManager& memory,
+                                                                     VideoCommon::RenderView::HandleCapture& capture,
+                                                                     bool record_index_words) const {
+    namespace RV = VideoCommon::RenderView;
+    // EDEN_CAPTURE_FAST=1 (experiment, docs/env-switches.md): a range inside one 4 KiB device page skips the submapped
+    // walk, and with gpu_written_lists cut a page the GPU never wrote skips the buffer cache's mutex (its bits are a
+    // sticky superset of what IsRegionGpuModified can answer true for).
+    static const bool fast_capture = [] {
+        const char* v = std::getenv("EDEN_CAPTURE_FAST");
+        const bool on = v != nullptr && v[0] == '1';
+        if (on) {
+            LOG_INFO(Render_Vulkan, "[CaptureHandles] EDEN_CAPTURE_FAST=1 (experiment): single-page fast path, index "
+                                    "words not captured on posted draws");
+        }
+        return on;
+    }();
     capture.Clear();
+    const auto& regs{engine.regs};
+    const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
+    const bool page_bits_fed = fast_capture && Core::Policy::Session().gpu_written_lists_cut;
+    const auto single_page = [&](GPUVAddr address, u64 size) noexcept {
+        return fast_capture && size != 0 && memory.PageBits() >= Core::DEVICE_PAGEBITS &&
+               (address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE;
+    };
+    // docs/draw-path-plan.md 31 (PD-2 E4e): whether the bytes of [address, address + size) were written by the GPU, walked by
+    // device range as the legacy download walks them; false when a range is not mapped in order (the legacy path throws or
+    // resolves the record as unmapped: such a draw is lent or keeps that outcome). Asked under the buffer cache's mutex,
+    // held only for the walk (page table lookups and IsRegionGpuModified, which downloads nothing and never waits for the
+    // render thread: PD2-E4-B2). R never takes this mutex.
+    // EDEN_SPECULATIVE_HANDLES=1 relaxes PD2-E4e-D1 (render_view.h: a GPU-modified range is never read) as a declared
+    // experiment: a range SpeculativeHandles::Serve vouches for counts as clean, so E reads the last download's bytes and
+    // a table the GPU did change shows stale handles for up to its REFRESH (2 s). Off: Serve is one static bool test.
+    const auto gpu_modified = [&](GPUVAddr address, u64 size, bool& modified) {
+        if (single_page(address, size)) {
+            // One GPU page (GPU pages are at least a device page): one translation, mapped in order by construction.
+            const auto device_address = memory.GpuToCpuAddress(address);
+            if (!device_address) {
+                return false;
+            }
+            if (page_bits_fed && !VideoCommon::SessionGpuWrittenPages().Any(*device_address, size)) {
+                return true;
+            }
+            std::scoped_lock lock{buffer_cache.mutex};
+            const VideoCommon::RenderThread::CacheLockMark lock_mark;
+            modified = modified || (buffer_cache.IsRegionGpuModified(*device_address, size) &&
+                                    !SpeculativeHandles::Serve(*device_address, size));
+            return true;
+        }
+        std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark;
+        GPUVAddr expected = address;
+        for (const auto& [range_address, range_size] : memory.GetSubmappedRange(address, size)) {
+            const auto device_address = memory.GpuToCpuAddress(range_address);
+            if (range_address != expected || !range_size || !device_address) {
+                return false;
+            }
+            modified = modified || (buffer_cache.IsRegionGpuModified(*device_address, range_size) &&
+                                    !SpeculativeHandles::Serve(*device_address, range_size));
+            expected += range_size;
+        }
+        return expected == address + size;
+    };
+    // A table or record over GPU-written bytes is lent with its own reason; a path the capture cannot take wins over it
+    // (the draw could not be posted even with the bytes clean).
+    bool any_gpu_modified = false;
+    const auto refuse = [&] {
+        capture.Clear();
+        return RV::LendReason::HandleTables;
+    };
+    // PD2-E4e-B1: the proof that a range is clean and its copy go through one translation (render_view.h).
+    const auto map_generation = [&] { return memory.CommandMapGeneration(); };
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine.state.shader_stages[stage].const_buffers};
@@ -542,10 +732,161 @@ bool GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine, T
             const GPUVAddr address{cbufs[bank].address + offset};
             capture.Add(address, memory.Read<u32>(address));
         };
-        for (const auto& desc : info.texture_descriptors) {
-            if (desc.buffer_source.enabled || desc.index_program != ~0U || desc.count >= 16) {
-                capture.Clear();
-                return false;
+        const auto bound = [&](u32 bank) { return bank < cbufs.size() && cbufs[bank].enabled; };
+        for (size_t desc_index = 0; desc_index < info.texture_descriptors.size(); ++desc_index) {
+            const auto& desc = info.texture_descriptors[desc_index];
+            const u32 desc_key = RV::DescriptorKey(stage, desc_index);
+            if (desc.index_program != ~0U) {
+                // ConfigureSplitImpl's single_record on E's memory: the index program over the bound words (captured as
+                // words, so that verify compares them too), the root, and the record made available only if clean.
+                using WordSource = VideoCommon::IndexWordSource;
+                const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
+                RV::RecordCapture resolved;
+                WordSource unbound_source{WordSource::Bound};
+                const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                    const WordSource source = bank < cbufs.size()
+                                                  ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
+                                                  : WordSource::NotBound;
+                    if (source != WordSource::Bound) {
+                        if (!resolved.unbound) {
+                            resolved.unbound_bank = bank;
+                            unbound_source = source;
+                        }
+                        resolved.unbound = true;
+                        return 0U;
+                    }
+                    const GPUVAddr address{cbufs[bank].address + offset};
+                    const u32 word = memory.Read<u32>(address);
+                    if (record_index_words) {
+                        capture.Add(address, word);
+                    }
+                    return word;
+                })};
+                u64 base{}, size{};
+                VideoCommon::SingleRecord record{};
+                // The root, the proof and the record's words through one stable translation (PD2-E4e-B1); a record
+                // over GPU-written bytes is refused by its preparation, so none of its words is read (PD2-E4e-D1).
+                const RV::LendReason taken = RV::CaptureCleanRange(
+                    map_generation, [] { return RV::LendReason::Posted; },
+                    [&] {
+                        if (bound(desc.cbuf_index)) {
+                            const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                            base = memory.Read<u64>(root);
+                            size = memory.Read<u64>(root + 8);
+                        }
+                        bool modified = false;
+                        record = VideoCommon::ResolveSingleRecord(
+                            index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
+                            [&](GPUVAddr address, u64 bytes) -> bool {
+                                if (single_page(address, bytes)) {
+                                    return gpu_modified(address, bytes, modified) && !modified;
+                                }
+                                return memory.IsFullyMappedRange(address, bytes) &&
+                                       gpu_modified(address, bytes, modified) && !modified;
+                            },
+                            [&](GPUVAddr address) -> u32 { return memory.Read<u32>(address); },
+                            [&](u32 raw) { return TexturePair(raw, via_header_index); });
+                        if (modified) {
+                            return RV::LendReason::HandleTableGpuModified;
+                        }
+                        // The legacy path throws for an invalid exclusion field.
+                        return record.outcome == VideoCommon::SingleRecordOutcome::InvalidExclusion
+                                   ? RV::LendReason::HandleTables
+                                   : RV::LendReason::Posted;
+                    });
+                if (taken == RV::LendReason::HandleTables) {
+                    return refuse();
+                }
+                if (taken == RV::LendReason::HandleTableGpuModified) {
+                    any_gpu_modified = true;
+                    continue;
+                }
+                RV::RecordCapture& captured = capture.AddRecord(desc_key);
+                captured = resolved;
+                captured.key = desc_key;
+                captured.outcome = static_cast<std::uint8_t>(record.outcome);
+                captured.tic = record.tic;
+                captured.tsc = record.tsc;
+                captured.unbound_source = static_cast<std::uint8_t>(unbound_source);
+                captured.has_index = index.has_value();
+                captured.index = index.value_or(0);
+                captured.base = base;
+                captured.size = size;
+                continue;
+            }
+            if (!desc.buffer_source.enabled && desc.count >= 16) {
+                // ConfigureSplitImpl's cbuf_handles: the same limits, then the block of words.
+                if (!bound(desc.cbuf_index) || (desc.has_secondary && !bound(desc.secondary_cbuf_index))) {
+                    return refuse();
+                }
+                const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
+                const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                const GPUVAddr secondary =
+                    desc.has_secondary ? cbufs[desc.secondary_cbuf_index].address + desc.secondary_cbuf_offset : 0;
+                const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+                const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+                if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
+                    memory.OverlapsSyncpointShim(primary, span) ||
+                    (desc.has_secondary && memory.OverlapsSyncpointShim(secondary, span))) {
+                    return refuse();
+                }
+                RV::BlockCapture& block = capture.AddBlock(desc_key);
+                const std::span<u8> dst = capture.AllocateBlockBytes(block, desc.has_secondary ? span * 2 : span);
+                const auto read_from = [&](GPUVAddr base) {
+                    return [&, base](u64, u8* out, u64 bytes) { memory.ReadBlockUnsafe(base, out, bytes); };
+                };
+                block.past_bound_bytes = VideoCommon::CbufArrayRead::ReadBlock(
+                    dst.subspan(0, span), desc.cbuf_offset, cbufs[desc.cbuf_index].size, read_from(primary));
+                if (desc.has_secondary) {
+                    block.past_bound_bytes += VideoCommon::CbufArrayRead::ReadBlock(
+                        dst.subspan(span, span), desc.secondary_cbuf_offset,
+                        cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
+                }
+                continue;
+            }
+            if (desc.buffer_source.enabled && desc.count > 0) {
+                // ConfigureSplitImpl's table_base, download_table and prepare_buffer_table: what the legacy path would
+                // throw for is lent; bytes the GPU wrote are lent (R must not download them); clean ones are read here.
+                if (!bound(desc.cbuf_index)) {
+                    return refuse();
+                }
+                const auto& source = desc.buffer_source;
+                GPUVAddr base{};
+                // The root, the proof and the copy through one stable translation (PD2-E4e-B1).
+                const RV::LendReason taken = RV::CaptureCleanRange(
+                    map_generation,
+                    [&] {
+                        const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                        base = memory.Read<u64>(root);
+                        if (memory.Read<u64>(root + 8) != source.size || !base || base + source.size < base ||
+                            !memory.IsFullyMappedRange(base, source.size)) {
+                            return RV::LendReason::HandleTables;
+                        }
+                        bool modified = false;
+                        if (!gpu_modified(base, source.size, modified)) {
+                            return RV::LendReason::HandleTables;
+                        }
+                        return modified ? RV::LendReason::HandleTableGpuModified : RV::LendReason::Posted;
+                    },
+                    [&] {
+                        const u64 span = (std::min)(u64{source.size}, u64{desc.count} * source.stride +
+                                                                          (std::max)(source.offset, source.stride) + 8);
+                        RV::BlockCapture& block = capture.AddBlock(desc_key);
+                        block.base = base;
+                        const std::span<u8> dst = capture.AllocateBlockBytes(block, span);
+                        memory.ReadBlockUnsafe(base, dst.data(), span);
+                        return RV::LendReason::Posted;
+                    });
+                if (taken == RV::LendReason::HandleTables) {
+                    return refuse();
+                }
+                if (taken == RV::LendReason::HandleTableGpuModified) {
+                    any_gpu_modified = true;
+                }
+                continue;
+            }
+            if (desc.buffer_source.enabled) {
+                return refuse(); // no element: the legacy body asserts on such a descriptor
             }
             for (u32 index = 0; index < desc.count; ++index) {
                 add(desc.cbuf_index, desc.cbuf_offset, desc.size_shift, index);
@@ -560,12 +901,21 @@ bool GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine, T
             }
         }
     }
+    if (any_gpu_modified) {
+        capture.Clear();
+        return RV::LendReason::HandleTableGpuModified;
+    }
     capture.Seal();
-    return true;
+    return RV::LendReason::Posted;
 }
 
 template <typename Spec>
 bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+    // XP-3 C2-1: E's half of a posted draw goes straight to the split body's buffer side; the VPRS check reads the
+    // texture side's engine and is made by the render thread's half of the same draw.
+    if (RenderHalves::phase == RenderHalves::Phase::EHalf && split_body) {
+        return ConfigureSplitImpl<Spec>(is_indexed);
+    }
     if (std::any_of(stage_infos.begin(), stage_infos.end(), [](const auto& info) {
             return info.stores[Shader::IR::Attribute::VprsTableIndex];
         })) {
@@ -593,16 +943,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                                        state.enabled, state.coarse, state.unsupported, writes);
     }
 
-    // docs/draw-path-plan.md 24.3 (PD-1a): under draw_sides=split the draw is prepared by ConfigureSplitImpl (pre-step, texture side,
-    // buffer side, join); a pipeline it cannot take (texture or image buffer descriptors) runs this body and is counted. With
-    // the policy off this is one read of a bool.
-    if (draw_sides_split) [[unlikely]] {
-        if (split_body) {
-            return ConfigureSplitImpl<Spec>(is_indexed);
-        }
-        if (VideoCommon::BackStats::SidesProbes()) {
-            VideoCommon::DrawSides::tracker.NoteLegacyUnderSplit(legacy_under_split_reason);
-        }
+    // docs/draw-path-plan.md 24.3 (PD-1a; draw_sides=split, always since E1-B): the draw is prepared by ConfigureSplitImpl (pre-step,
+    // texture side, buffer side, join); a pipeline it cannot take (texture or image buffer descriptors) runs this body and is
+    // counted.
+    if (split_body) [[unlikely]] {
+        return ConfigureSplitImpl<Spec>(is_indexed);
+    }
+    if (VideoCommon::BackStats::SidesProbes()) {
+        VideoCommon::DrawSides::tracker.NoteLegacyUnderSplit(legacy_under_split_reason);
     }
 
     // docs/draw-path-plan.md 24 (PD-0), statistics only: which side (texture, buffer, neither) each statement below belongs
@@ -766,8 +1114,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                     if (range_address != expected || !range_size || !device_address)
                         throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
                     namespace BackStats = VideoCommon::BackStats;
-                    const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
-                    buffer_cache.DownloadMemory(*device_address, range_size);
+                    const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
+                    SpeculativeHandles::Download(buffer_cache, *gpu_memory, range_address, *device_address, range_size);
                     if (download_start != 0) {
                         auto& draw_stats = BackStats::draw_thread;
                         ++draw_stats.table_downloads;
@@ -786,7 +1134,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
             buffer_texture_bytes.resize(span);
             gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
-            if (download && VideoCommon::BackStats::Enabled()) {
+            // docs/back-thread-split-plan.md 3.38: a hash per download, for the medium tables and ranges line.
+            if (download && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                 NoteHandleTableBytes(base, buffer_texture_bytes);
             }
         }};
@@ -839,38 +1188,34 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // handle (outside the buffer, excluded, past the TIC or TSC table) is a null element with the pair (0, 0), counted
         // and logged, and the draw goes on (S13.43, item 2). Only an exclusion field outside the record throws.
         static VideoCommon::TableElementWarnings table_element_warnings;
-        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles& {
+        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable& {
             const auto& source = desc.buffer_source;
             prepare_buffer_table(desc, true);
             const u32 tic_limit = regs.tex_header.limit;
             const u32 tsc_limit = regs.tex_sampler.limit;
-            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
-            if (cached != buffer_texture_handles.end() && cached->cacheable && cached->source == source &&
-                cached->count == desc.count && cached->via_header_index == via_header_index &&
-                cached->tic_limit == tic_limit && cached->tsc_limit == tsc_limit &&
-                cached->bytes == buffer_texture_bytes) {
+            // TC-M1 (docs/draw-path-plan.md 32.96): four tables per descriptor, the last one tested first without hashing.
+            const std::span<const u8> view{buffer_texture_bytes};
+            const VideoCommon::HandleTableKey table_key{source, desc.count, via_header_index, tic_limit, tsc_limit};
+            auto& group = buffer_texture_handles.GroupOf(&desc);
+            const auto probe = buffer_texture_handles.Find(group, table_key, view);
+            if (probe.hit != nullptr) {
                 if (stats) {
                     ++compact_stats.reused;
                 }
-                return *cached;
+                return probe.hit->compact;
             }
             if (stats) {
                 ++compact_stats.decoded;
             }
-            BufferTextureHandles decoded;
-            decoded.desc = &desc;
-            decoded.source = source;
-            decoded.count = desc.count;
-            decoded.via_header_index = via_header_index;
-            decoded.tic_limit = tic_limit;
-            decoded.tsc_limit = tsc_limit;
-            decoded.cacheable = u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8 <=
-                                buffer_texture_bytes.size();
+            // Decoded into scratch reused by every miss: an exclusion field outside the record throws before any entry
+            // of the cache is touched.
+            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+            static thread_local std::vector<u8> decode_excluded;
             using Outcome = VideoCommon::TableElementOutcome;
-            const auto decode = VideoCommon::DecodeTableElements(
-                desc.count, source, source.size, tic_limit, tsc_limit,
+            const auto decode = VideoCommon::DecodeTableElementsFromBytes(
+                desc.count, source, source.size, tic_limit, tsc_limit, view,
                 [&](u64 offset) { return read_buffer_texture_word(offset); },
-                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decoded.handles, decoded.excluded,
+                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decode_handles, decode_excluded,
                 [&](u32 index, Outcome outcome) {
                     if (!table_element_warnings.Take(outcome)) return;
                     // The handle word is read only when it is inside the table (it is, for every outcome but OutsideBuffer).
@@ -886,7 +1231,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             if (decode.invalid_exclusion) {
                 throw Shader::RuntimeError("Invalid buffer texture exclusion field");
             }
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                 namespace BackStats = VideoCommon::BackStats;
                 const auto& outcomes = decode.outcomes;
                 BackStats::Add(BackStats::shared.table_element_outside, outcomes[static_cast<size_t>(Outcome::OutsideBuffer)]);
@@ -894,14 +1239,17 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 BackStats::Add(BackStats::shared.table_element_handle_limits,
                                outcomes[static_cast<size_t>(Outcome::HandleOutsideLimits)]);
             }
-            decoded.bytes = buffer_texture_bytes;
-            decoded.compact.Build(decoded.handles, decoded.excluded);
+            // Reusable when the bytes held are everything the table reads (the exact bound, not the shader's widest
+            // reading: a table over a smaller buffer than the shader's array reads no more than it has).
+            const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, source, source.size);
+            const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            if (cached != buffer_texture_handles.end()) {
-                *cached = std::move(decoded);
-                return *cached;
-            }
-            return buffer_texture_handles.emplace_back(std::move(decoded));
+            // BC4-B2: the entry is valid only once the table is built; a failure inside Fill leaves it a miss.
+            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash,
+                                                      [&](VideoCommon::CompactTextureTable& compact) {
+                                                          compact.Build(decode_handles, decode_excluded);
+                                                      });
+            return entry.compact;
         }};
         // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the
         // program's value over this draw's constant buffer words (an unbound buffer reads zero), the record is validated
@@ -916,7 +1264,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             namespace BackStats = VideoCommon::BackStats;
             using Outcome = VideoCommon::SingleRecordOutcome;
             const auto count_case{[&](std::atomic<u64>& counter) {
-                if (BackStats::Enabled()) BackStats::Add(counter, 1);
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) BackStats::Add(counter, 1);
             }};
             const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
             // A word of a buffer that is not bound, or past the size the buffer is bound with, reads zero and is said below:
@@ -954,8 +1302,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                     for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
                         const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
                         if (range_address != expected || !range_size || !device_address) return false;
-                        const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
-                        buffer_cache.DownloadMemory(*device_address, range_size);
+                        const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
+                        SpeculativeHandles::Download(buffer_cache, *gpu_memory, range_address, *device_address, range_size);
                         if (download_start != 0) {
                             auto& draw_stats = BackStats::draw_thread;
                             ++draw_stats.table_downloads;
@@ -1087,7 +1435,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // Weave): the words are read in one block and the decoded handles reused while the words are
         // unchanged, as for buffer-backed arrays. Decoding matches read_handle word for word.
         static thread_local std::vector<u8> cbuf_words;
-        const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles* {
+        const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable* {
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
             const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
@@ -1121,52 +1469,48 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             if (stats) {
                 compact_stats.cbuf_past_bound_bytes += past_bound;
             }
-            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
-            if (cached != buffer_texture_handles.end() && cached->cacheable &&
-                cached->count == desc.count && cached->via_header_index == via_header_index &&
-                cached->bytes == cbuf_words) {
+            // TC-M1: the same four-way cache as the buffer-backed tables; the key has no source or limits.
+            const std::span<const u8> view{cbuf_words};
+            const VideoCommon::HandleTableKey table_key{{}, desc.count, via_header_index, 0, 0};
+            auto& group = buffer_texture_handles.GroupOf(&desc);
+            const auto probe = buffer_texture_handles.Find(group, table_key, view);
+            if (probe.hit != nullptr) {
                 if (stats) {
                     ++compact_stats.cbuf_reused;
                 }
-                return &*cached;
+                return &probe.hit->compact;
             }
             if (stats) {
                 ++compact_stats.cbuf_decoded;
             }
             const auto word_at = [&](u64 offset) {
                 u32 word;
-                std::memcpy(&word, cbuf_words.data() + offset, sizeof(word));
+                std::memcpy(&word, view.data() + offset, sizeof(word));
                 return word;
             };
-            // Decoded in place (nothing below throws), reusing the entry's storage: these arrays may
-            // change on every draw, and the table keeps its written descriptors for patching (the
-            // banks usually stay the same when the array changes).
-            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            BufferTextureHandles& decoded = cached != buffer_texture_handles.end()
-                                                ? *cached
-                                                : buffer_texture_handles.emplace_back();
-            decoded.desc = &desc;
-            decoded.source = {};
-            decoded.count = desc.count;
-            decoded.via_header_index = via_header_index;
-            decoded.tic_limit = 0;
-            decoded.tsc_limit = 0;
-            decoded.cacheable = true;
-            decoded.handles.clear();
+            // Decoded into scratch (nothing below throws), then into the entry in place: these arrays may change on every
+            // draw, and the table keeps its written descriptors for patching (the banks usually stay the same when the
+            // array changes).
+            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+            static thread_local std::vector<u8> decode_excluded;
+            decode_handles.clear();
             for (u32 index = 0; index < desc.count; ++index) {
                 const u64 offset = u64{index} << desc.size_shift;
                 if (desc.has_secondary) {
                     const u32 lhs_raw{word_at(offset) << desc.shift_left};
                     const u32 rhs_raw{word_at(span + offset) << desc.secondary_shift_left};
-                    decoded.handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
+                    decode_handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
                 } else {
-                    decoded.handles.push_back(TexturePair(word_at(offset), via_header_index));
+                    decode_handles.push_back(TexturePair(word_at(offset), via_header_index));
                 }
             }
-            decoded.excluded.assign(desc.count, 0);
-            decoded.bytes.assign(cbuf_words.begin(), cbuf_words.end());
-            decoded.compact.Build(decoded.handles, decoded.excluded);
-            return &decoded;
+            decode_excluded.assign(desc.count, 0);
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
+            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash,
+                                                      [&](VideoCommon::CompactTextureTable& compact) {
+                                                          compact.Build(decode_handles, decode_excluded);
+                                                      });
+            return &entry.compact;
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
@@ -1197,16 +1541,16 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 continue;
             }
             if (!desc.buffer_source.enabled && desc.count >= 16) {
-                if (const BufferTextureHandles* const decoded = cbuf_handles(desc)) {
-                    add_compact_block(decoded->compact, desc.count, TableBlock);
+                if (const VideoCommon::CompactTextureTable* const decoded = cbuf_handles(desc)) {
+                    add_compact_block(*decoded, desc.count, TableBlock);
                     continue;
                 }
             }
             if (desc.buffer_source.enabled && desc.count > 0) {
-                const BufferTextureHandles& decoded = buffer_handles(desc);
+                const VideoCommon::CompactTextureTable& decoded = buffer_handles(desc);
                 // Samplers resolve here, in binding order, one per distinct TSC; views resolve with
                 // the draw's other views (FillImageViews), one per distinct TIC.
-                add_compact_block(decoded.compact, desc.count, TableBlock);
+                add_compact_block(decoded, desc.count, TableBlock);
                 continue;
             }
             for (u32 index = 0; index < desc.count; ++index) {
@@ -1442,7 +1786,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
         VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
         PushImageDescriptors(texture_cache, guest_descriptor_queue, stage_infos[stage], rescaling,
-                             samplers_it, views_it, null_depth_compare_tables,
+                             samplers_it, views_it,
                              compact_blocks.empty() ? nullptr : &compact_binding);
         texture_side.End();
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::PushImages);
@@ -1545,9 +1889,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
 //   3. buffer side, every stage: uniform state, storage binds, vertex and index buffers, the buffer descriptors of each
 //      stage's range;
 //   4. join (neither side): the dirty flags each side made pending, the barrier after buffer uploads, the statistics.
-// Under split one thread runs the sides one after the other; under draw_sides=parallel (docs/draw-path-plan.md 26, PD-1b) the
-// texture side runs on the helper thread of the back while the back runs the buffer side. ConfigureImpl stays the order of
-// before and runs for pipelines with texture
+// One thread runs the sides one after the other (the helper thread that ran the texture side while the back ran the buffer
+// side, draw_sides=parallel, is retired: docs/critical-path-study.md 10.7.3). ConfigureImpl stays the order of before and runs
+// for pipelines with texture
 // or image buffer descriptors (their view comes from the texture cache and their binding from the buffer cache). The body of
 // each statement is the one of ConfigureImpl; what differs is where it runs and, for the descriptor queue and the dirty flags,
 // where it writes (draw_split.h).
@@ -1570,7 +1914,11 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
     using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
     const bool measure_coherence = VideoCommon::BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full);
-    const bool measure_table_split = VideoCommon::BackStats::Probes(BackStatsGroup::Textures, BackStatsLevel::Full);
+    // docs/critical-path-study.md 10.95 item 4: the V10.3 texture split reads E's spans (draw_thread.draw), so only a
+    // texture side that runs on E measures it; R's half of a posted draw has spans of its own (RenderSpans). With this
+    // probe on, TryPostDraw lends every draw; the guard keeps R off E's spans should a posted draw get here with it.
+    const bool measure_table_split = VideoCommon::BackStats::Probes(BackStatsGroup::Textures, BackStatsLevel::Full) &&
+                                     phase != RenderHalves::Phase::RHalf;
     std::array<u64, VideoCommon::DrawPathStats::TexSpanCount> tex_spans_before{};
     auto& probe_stats = VideoCommon::BackStats::draw_thread;
     if (measure_coherence) {
@@ -1590,9 +1938,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     };
     // Kept between draws (ConfigureImpl does not nest): buffer-backed arrays add hundreds of records per draw, past the
     // inline capacity of a small_vector, which then allocated on the heap for every draw. Sized up front and written in
-    // place. docs/draw-path-plan.md 26 (PD-1b, item 1): one object of the back thread, reached only through the references
-    // below. Under draw_sides=parallel the texture side runs on the helper thread, where a function-scope thread_local
-    // would name the helper's own instance (empty, and a sampler memo the pre-step never resets: stale samplers, no error).
+    // place. One object of the back thread, reached only through the references below.
     struct DrawScratch {
         std::vector<VideoCommon::ImageViewInOut> views;
         std::vector<VideoCommon::SamplerId> samplers;
@@ -1612,9 +1958,13 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     DrawScratch& scratch = back_scratch;
     auto& views = scratch.views;
     auto& samplers = scratch.samplers;
-    views.clear();
-    samplers.clear();
-    views.resize(num_image_elements);
+    // XP-3 C2-1 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on only): E's half runs the buffer side alone and
+    // goes straight to it; what only the texture side reads (the views, the samplers, the sampler memo) is not prepared.
+    if (run_texture) {
+        views.clear();
+        samplers.clear();
+        views.resize(num_image_elements);
+    }
     // Buffer-backed texture arrays bound as compact tables (compact_texture_table.h): per array, its
     // place in views/samplers and its resolved ids (one per distinct TIC and TSC).
     auto& compact_blocks = scratch.compact_blocks;
@@ -1646,7 +1996,9 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         }
         ++view_count;
     }};
-    samplers.resize(num_textures);
+    if (run_texture) {
+        samplers.resize(num_textures);
+    }
     size_t sampler_count{};
 
     // Called as body(stage) for each stage the specialization has, in stage order.
@@ -1700,7 +2052,9 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // Resolved banks reused between draws (texture_bank_reuse.h).
     const bool heap_reuse = VideoCommon::HeapReuseEnabled();
     auto& sampler_memo = scratch.sampler_memo;
-    sampler_memo.Reset();
+    if (run_texture) {
+        sampler_memo.Reset();
+    }
 
     const auto& regs{engine->regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
@@ -1708,11 +2062,17 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // (index 0) and the handle records are read with one block read instead of per element.
     GPUVAddr buffer_texture_base{};
     auto& buffer_texture_bytes = scratch.buffer_texture_bytes;
+    std::span<const u8> buffer_texture_view{};
+    // docs/draw-path-plan.md 31 (PD-2 E4e): the bytes are E's capture (a posted draw): a word past them is read ahead of E.
+    bool buffer_texture_captured{};
     const auto read_buffer_texture_word{[&](u64 offset) {
-        if (offset + sizeof(u32) <= buffer_texture_bytes.size()) {
+        if (offset + sizeof(u32) <= buffer_texture_view.size()) {
             u32 word;
-            std::memcpy(&word, buffer_texture_bytes.data() + offset, sizeof(word));
+            std::memcpy(&word, buffer_texture_view.data() + offset, sizeof(word));
             return word;
+        }
+        if (buffer_texture_captured) [[unlikely]] {
+            CountCaptureResult(VideoCommon::RenderView::CaptureResult::Miss);
         }
         return gpu_memory->Read<u32>(buffer_texture_base + offset);
     }};
@@ -1765,6 +2125,27 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     const auto texture_stage{[&](size_t stage, bool pre_step) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine->state.shader_stages[stage].const_buffers};
+        // docs/draw-path-plan.md 31 (PD-2 E4e): what E captured for a table, an array or a record of this stage (CaptureHandles,
+        // same key). Posted (Read): used in place of memory; a table or record not captured is a miss that throws (R never
+        // downloads: the draw is not drawn, counted and logged). Verify (Compare): memory is read and compared with it.
+        namespace RV = VideoCommon::RenderView;
+        const RV::ActiveCapture& active = RV::active_capture;
+        const bool reading_capture = active.capture != nullptr && active.use == RV::CaptureUse::Read;
+        const auto key_of{[&](const Shader::TextureDescriptor& desc) {
+            return RV::DescriptorKey(stage, static_cast<size_t>(&desc - info.texture_descriptors.data()));
+        }};
+        const auto captured_block{[&](const Shader::TextureDescriptor& desc) -> const RV::BlockCapture* {
+            return active.capture != nullptr ? active.capture->FindBlock(key_of(desc)) : nullptr;
+        }};
+        const auto captured_record{[&](const Shader::TextureDescriptor& desc) -> const RV::RecordCapture* {
+            return active.capture != nullptr ? active.capture->FindRecord(key_of(desc)) : nullptr;
+        }};
+        const auto require_captured{[&](const void* captured) {
+            if (captured == nullptr) [[unlikely]] {
+                CountCaptureResult(RV::CaptureResult::Miss);
+                throw Shader::RuntimeError("Posted draw without the captured handle table or record");
+            }
+        }};
         // Buffer-backed texture array, pre-step part: validates the root, the size and the mapping and returns the base of
         // the table (the legacy prepare_buffer_table did this first, before its download).
         const auto table_base{[&](const Shader::TextureDescriptor& desc) -> GPUVAddr {
@@ -1786,8 +2167,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 if (range_address != expected || !range_size || !device_address)
                     throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
                 namespace BackStats = VideoCommon::BackStats;
-                const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
-                buffer_cache.DownloadMemory(*device_address, range_size);
+                const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
+                SpeculativeHandles::Download(buffer_cache, *gpu_memory, range_address, *device_address, range_size);
                 if (download_start != 0) {
                     auto& draw_stats = BackStats::draw_thread;
                     ++draw_stats.table_downloads;
@@ -1805,12 +2186,25 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         const auto prepare_buffer_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) {
             const auto& source = desc.buffer_source;
             buffer_texture_base = base;
+            buffer_texture_captured = false;
             const u64 span = (std::min)(u64{source.size},
                 u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
-            buffer_texture_bytes.resize(span);
-            gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
-            if (VideoCommon::BackStats::Enabled() && !VideoCommon::DrawSideWorker::OnHelper()) { // draw_thread is the back's
-                NoteHandleTableBytes(base, buffer_texture_bytes);
+            const RV::BlockCapture* const captured = captured_block(desc);
+            if (reading_capture) {
+                require_captured(captured);
+                buffer_texture_view = active.capture->BlockBytes(*captured);
+                buffer_texture_captured = true;
+            } else {
+                buffer_texture_bytes.resize(span);
+                gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
+                buffer_texture_view = buffer_texture_bytes;
+                if (active.capture != nullptr) [[unlikely]] {
+                    CountCaptureResult(RV::CompareBlock(*active.capture, captured, base, 0, buffer_texture_view));
+                }
+            }
+            // draw_thread is the back's; docs/back-thread-split-plan.md 3.38: a hash per download, medium line.
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
+                NoteHandleTableBytes(base, buffer_texture_view);
             }
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
@@ -1852,38 +2246,34 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         // handle (outside the buffer, excluded, past the TIC or TSC table) is a null element with the pair (0, 0), counted
         // and logged, and the draw goes on (S13.43, item 2). Only an exclusion field outside the record throws.
         static VideoCommon::TableElementWarnings table_element_warnings;
-        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) -> const BufferTextureHandles& {
+        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) -> const VideoCommon::CompactTextureTable& {
             const auto& source = desc.buffer_source;
             prepare_buffer_table(desc, base);
             const u32 tic_limit = regs.tex_header.limit;
             const u32 tsc_limit = regs.tex_sampler.limit;
-            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
-            if (cached != buffer_texture_handles.end() && cached->cacheable && cached->source == source &&
-                cached->count == desc.count && cached->via_header_index == via_header_index &&
-                cached->tic_limit == tic_limit && cached->tsc_limit == tsc_limit &&
-                cached->bytes == buffer_texture_bytes) {
+            // TC-M1 (docs/draw-path-plan.md 32.96): four tables per descriptor, the last one tested first without hashing.
+            const std::span<const u8> view{buffer_texture_view};
+            const VideoCommon::HandleTableKey table_key{source, desc.count, via_header_index, tic_limit, tsc_limit};
+            auto& group = buffer_texture_handles.GroupOf(&desc);
+            const auto probe = buffer_texture_handles.Find(group, table_key, view);
+            if (probe.hit != nullptr) {
                 if (stats) {
                     ++compact_stats.reused;
                 }
-                return *cached;
+                return probe.hit->compact;
             }
             if (stats) {
                 ++compact_stats.decoded;
             }
-            BufferTextureHandles decoded;
-            decoded.desc = &desc;
-            decoded.source = source;
-            decoded.count = desc.count;
-            decoded.via_header_index = via_header_index;
-            decoded.tic_limit = tic_limit;
-            decoded.tsc_limit = tsc_limit;
-            decoded.cacheable = u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8 <=
-                                buffer_texture_bytes.size();
+            // Decoded into scratch reused by every miss: an exclusion field outside the record throws before any entry
+            // of the cache is touched.
+            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+            static thread_local std::vector<u8> decode_excluded;
             using Outcome = VideoCommon::TableElementOutcome;
-            const auto decode = VideoCommon::DecodeTableElements(
-                desc.count, source, source.size, tic_limit, tsc_limit,
+            const auto decode = VideoCommon::DecodeTableElementsFromBytes(
+                desc.count, source, source.size, tic_limit, tsc_limit, view,
                 [&](u64 offset) { return read_buffer_texture_word(offset); },
-                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decoded.handles, decoded.excluded,
+                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decode_handles, decode_excluded,
                 [&](u32 index, Outcome outcome) {
                     if (!table_element_warnings.Take(outcome)) return;
                     // The handle word is read only when it is inside the table (it is, for every outcome but OutsideBuffer).
@@ -1899,7 +2289,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             if (decode.invalid_exclusion) {
                 throw Shader::RuntimeError("Invalid buffer texture exclusion field");
             }
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                 namespace BackStats = VideoCommon::BackStats;
                 const auto& outcomes = decode.outcomes;
                 BackStats::Add(BackStats::shared.table_element_outside, outcomes[static_cast<size_t>(Outcome::OutsideBuffer)]);
@@ -1907,14 +2297,17 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 BackStats::Add(BackStats::shared.table_element_handle_limits,
                                outcomes[static_cast<size_t>(Outcome::HandleOutsideLimits)]);
             }
-            decoded.bytes = buffer_texture_bytes;
-            decoded.compact.Build(decoded.handles, decoded.excluded);
+            // Reusable when the bytes held are everything the table reads (the exact bound, not the shader's widest
+            // reading: a table over a smaller buffer than the shader's array reads no more than it has).
+            const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, source, source.size);
+            const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            if (cached != buffer_texture_handles.end()) {
-                *cached = std::move(decoded);
-                return *cached;
-            }
-            return buffer_texture_handles.emplace_back(std::move(decoded));
+            // BC4-B2: the entry is valid only once the table is built; a failure inside Fill leaves it a miss.
+            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash,
+                                                      [&](VideoCommon::CompactTextureTable& compact) {
+                                                          compact.Build(decode_handles, decode_excluded);
+                                                      });
+            return entry.compact;
         }};
         // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the
         // program's value over this draw's constant buffer words (an unbound buffer reads zero), the record is validated
@@ -1929,58 +2322,90 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             namespace BackStats = VideoCommon::BackStats;
             using Outcome = VideoCommon::SingleRecordOutcome;
             const auto count_case{[&](std::atomic<u64>& counter) {
-                if (BackStats::Enabled()) BackStats::Add(counter, 1);
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) BackStats::Add(counter, 1);
             }};
-            const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
             // A word of a buffer that is not bound, or past the size the buffer is bound with, reads zero and is said below:
             // the game's memory at that address is not what the shader reads there (S13c-B4, S13.35).
             using WordSource = VideoCommon::IndexWordSource;
             bool unbound{};
             u32 unbound_bank{};
             WordSource unbound_source{WordSource::Bound};
-            const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
-                const WordSource source = bank < cbufs.size()
-                                              ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
-                                              : WordSource::NotBound;
-                if (source != WordSource::Bound) {
-                    if (!unbound) {
-                        unbound_bank = bank;
-                        unbound_source = source;
-                    }
-                    unbound = true;
-                    return 0U;
-                }
-                return read_handle_word(cbufs[bank].address + offset);
-            })};
-            if (unbound) count_case(BackStats::shared.single_record_cbuf_unbound);
+            std::optional<u32> index;
             u64 base{}, size{};
-            if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
-                const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-                base = gpu_memory->Read<u64>(root);
-                size = gpu_memory->Read<u64>(root + 8);
-            }
-            const auto record{VideoCommon::ResolveSingleRecord(
-                index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
-                [&](GPUVAddr address, u64 bytes) -> bool {
-                    if (!gpu_memory->IsFullyMappedRange(address, bytes)) return false;
-                    GPUVAddr expected = address;
-                    for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
-                        const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
-                        if (range_address != expected || !range_size || !device_address) return false;
-                        const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
-                        buffer_cache.DownloadMemory(*device_address, range_size);
-                        if (download_start != 0) {
-                            auto& draw_stats = BackStats::draw_thread;
-                            ++draw_stats.table_downloads;
-                            draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
-                            draw_stats.table_draws_since_compute += draw_stats.draw_serial - draw_stats.last_compute_serial;
+            VideoCommon::SingleRecord record{};
+            const RV::RecordCapture* const captured = captured_record(desc);
+            if (reading_capture) {
+                // E4e: the record E resolved at the draw's place (clean bytes, nothing to download); the counters and the
+                // log lines below are R's, as for a record resolved here.
+                require_captured(captured);
+                unbound = captured->unbound;
+                unbound_bank = captured->unbound_bank;
+                unbound_source = static_cast<WordSource>(captured->unbound_source);
+                if (captured->has_index) {
+                    index = captured->index;
+                }
+                base = captured->base;
+                size = captured->size;
+                record = {static_cast<Outcome>(captured->outcome), captured->tic, captured->tsc};
+            } else {
+                const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
+                index = Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                    const WordSource source = bank < cbufs.size()
+                                                  ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
+                                                  : WordSource::NotBound;
+                    if (source != WordSource::Bound) {
+                        if (!unbound) {
+                            unbound_bank = bank;
+                            unbound_source = source;
                         }
-                        expected += range_size;
+                        unbound = true;
+                        return 0U;
                     }
-                    return expected == address + bytes;
-                },
-                [&](GPUVAddr address) -> u32 { return gpu_memory->Read<u32>(address); },
-                [&](u32 raw) { return TexturePair(raw, via_header_index); })};
+                    return read_handle_word(cbufs[bank].address + offset);
+                });
+                if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
+                    const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                    base = gpu_memory->Read<u64>(root);
+                    size = gpu_memory->Read<u64>(root + 8);
+                }
+                record = VideoCommon::ResolveSingleRecord(
+                    index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
+                    [&](GPUVAddr address, u64 bytes) -> bool {
+                        if (!gpu_memory->IsFullyMappedRange(address, bytes)) return false;
+                        GPUVAddr expected = address;
+                        for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
+                            const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
+                            if (range_address != expected || !range_size || !device_address) return false;
+                            const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
+                            SpeculativeHandles::Download(buffer_cache, *gpu_memory, range_address, *device_address, range_size);
+                            if (download_start != 0) {
+                                auto& draw_stats = BackStats::draw_thread;
+                                ++draw_stats.table_downloads;
+                                draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
+                                draw_stats.table_draws_since_compute += draw_stats.draw_serial - draw_stats.last_compute_serial;
+                            }
+                            expected += range_size;
+                        }
+                        return expected == address + bytes;
+                    },
+                    [&](GPUVAddr address) -> u32 { return gpu_memory->Read<u32>(address); },
+                    [&](u32 raw) { return TexturePair(raw, via_header_index); });
+                if (active.capture != nullptr) [[unlikely]] {
+                    RV::RecordCapture resolved;
+                    resolved.outcome = static_cast<std::uint8_t>(record.outcome);
+                    resolved.tic = record.tic;
+                    resolved.tsc = record.tsc;
+                    resolved.unbound = unbound;
+                    resolved.unbound_bank = unbound ? unbound_bank : 0;
+                    resolved.unbound_source = static_cast<std::uint8_t>(unbound_source);
+                    resolved.has_index = index.has_value();
+                    resolved.index = index.value_or(0);
+                    resolved.base = base;
+                    resolved.size = size;
+                    CountCaptureResult(RV::CompareRecord(captured, resolved));
+                }
+            }
+            if (unbound) count_case(BackStats::shared.single_record_cbuf_unbound);
             // The limited log lines (one counter per case; the draw thread is the only one here).
             static VideoCommon::SingleRecordWarnings warnings;
             // A constant buffer word of the index that is not there read zero: said whatever the record resolved to and whether
@@ -2100,86 +2525,98 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         // Weave): the words are read in one block and the decoded handles reused while the words are
         // unchanged, as for buffer-backed arrays. Decoding matches read_handle word for word.
         auto& cbuf_words = scratch.cbuf_words;
-        const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles* {
+        const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable* {
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
-            const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-            GPUVAddr secondary{};
-            if (desc.has_secondary) {
-                ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
-                secondary = cbufs[desc.secondary_cbuf_index].address + desc.secondary_cbuf_offset;
-            }
-            // read_handle computes offsets in 32 bits; keep to arrays where that cannot wrap, and away
-            // from the syncpoint shim (Read<u32> serves it from the syncpoint manager).
-            const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-            const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-            if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
-                gpu_memory->OverlapsSyncpointShim(primary, span) ||
-                (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, span))) {
-                return nullptr;
-            }
-            // S18 D1: only the bytes inside the bound constant buffer are read; the rest of the array reads as 0, as the
-            // hardware's out-of-range constant read gives (an array of 1024 elements over a smaller buffer, the FE).
-            cbuf_words.resize(desc.has_secondary ? span * 2 : span);
-            const auto read_from = [&](GPUVAddr base) {
-                return [&, base](u64, u8* dst, u64 bytes) { gpu_memory->ReadBlockUnsafe(base, dst, bytes); };
-            };
-            u64 past_bound = VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data(), span), desc.cbuf_offset,
+            const RV::BlockCapture* const captured = captured_block(desc);
+            u64 past_bound{};
+            std::span<const u8> cbuf_words_view{};
+            if (reading_capture && captured != nullptr) {
+                // E4e: E read the block at the draw's place, with the limits below checked there.
+                cbuf_words_view = active.capture->BlockBytes(*captured);
+                past_bound = captured->past_bound_bytes;
+            } else {
+                if (reading_capture) [[unlikely]] {
+                    CountCaptureResult(RV::CaptureResult::Miss); // read below from memory, ahead of E (declared, counted)
+                }
+                const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                GPUVAddr secondary{};
+                if (desc.has_secondary) {
+                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
+                    secondary = cbufs[desc.secondary_cbuf_index].address + desc.secondary_cbuf_offset;
+                }
+                // read_handle computes offsets in 32 bits; keep to arrays where that cannot wrap, and away
+                // from the syncpoint shim (Read<u32> serves it from the syncpoint manager).
+                const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+                const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+                if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
+                    gpu_memory->OverlapsSyncpointShim(primary, span) ||
+                    (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, span))) {
+                    return nullptr;
+                }
+                // S18 D1: only the bytes inside the bound constant buffer are read; the rest of the array reads as 0, as the
+                // hardware's out-of-range constant read gives (an array of 1024 elements over a smaller buffer, the FE).
+                cbuf_words.resize(desc.has_secondary ? span * 2 : span);
+                const auto read_from = [&](GPUVAddr base) {
+                    return [&, base](u64, u8* dst, u64 bytes) { gpu_memory->ReadBlockUnsafe(base, dst, bytes); };
+                };
+                past_bound = VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data(), span), desc.cbuf_offset,
                                                                    cbufs[desc.cbuf_index].size, read_from(primary));
-            if (desc.has_secondary) {
-                past_bound += VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data() + span, span),
-                                                                    desc.secondary_cbuf_offset,
-                                                                    cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
+                if (desc.has_secondary) {
+                    past_bound += VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data() + span, span),
+                                                                        desc.secondary_cbuf_offset,
+                                                                        cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
+                }
+                cbuf_words_view = cbuf_words;
+                if (active.capture != nullptr && !reading_capture) [[unlikely]] {
+                    CountCaptureResult(RV::CompareBlock(*active.capture, captured, 0, past_bound, cbuf_words_view));
+                }
             }
             if (stats) {
                 compact_stats.cbuf_past_bound_bytes += past_bound;
             }
-            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
-            if (cached != buffer_texture_handles.end() && cached->cacheable &&
-                cached->count == desc.count && cached->via_header_index == via_header_index &&
-                cached->bytes == cbuf_words) {
+            // TC-M1: the same four-way cache as the buffer-backed tables; the key has no source or limits.
+            const std::span<const u8> view{cbuf_words_view};
+            const VideoCommon::HandleTableKey table_key{{}, desc.count, via_header_index, 0, 0};
+            auto& group = buffer_texture_handles.GroupOf(&desc);
+            const auto probe = buffer_texture_handles.Find(group, table_key, view);
+            if (probe.hit != nullptr) {
                 if (stats) {
                     ++compact_stats.cbuf_reused;
                 }
-                return &*cached;
+                return &probe.hit->compact;
             }
             if (stats) {
                 ++compact_stats.cbuf_decoded;
             }
             const auto word_at = [&](u64 offset) {
                 u32 word;
-                std::memcpy(&word, cbuf_words.data() + offset, sizeof(word));
+                std::memcpy(&word, view.data() + offset, sizeof(word));
                 return word;
             };
-            // Decoded in place (nothing below throws), reusing the entry's storage: these arrays may
-            // change on every draw, and the table keeps its written descriptors for patching (the
-            // banks usually stay the same when the array changes).
-            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            BufferTextureHandles& decoded = cached != buffer_texture_handles.end()
-                                                ? *cached
-                                                : buffer_texture_handles.emplace_back();
-            decoded.desc = &desc;
-            decoded.source = {};
-            decoded.count = desc.count;
-            decoded.via_header_index = via_header_index;
-            decoded.tic_limit = 0;
-            decoded.tsc_limit = 0;
-            decoded.cacheable = true;
-            decoded.handles.clear();
+            // Decoded into scratch (nothing below throws), then into the entry in place: these arrays may change on every
+            // draw, and the table keeps its written descriptors for patching (the banks usually stay the same when the
+            // array changes).
+            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+            static thread_local std::vector<u8> decode_excluded;
+            decode_handles.clear();
             for (u32 index = 0; index < desc.count; ++index) {
                 const u64 offset = u64{index} << desc.size_shift;
                 if (desc.has_secondary) {
                     const u32 lhs_raw{word_at(offset) << desc.shift_left};
                     const u32 rhs_raw{word_at(span + offset) << desc.secondary_shift_left};
-                    decoded.handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
+                    decode_handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
                 } else {
-                    decoded.handles.push_back(TexturePair(word_at(offset), via_header_index));
+                    decode_handles.push_back(TexturePair(word_at(offset), via_header_index));
                 }
             }
-            decoded.excluded.assign(desc.count, 0);
-            decoded.bytes.assign(cbuf_words.begin(), cbuf_words.end());
-            decoded.compact.Build(decoded.handles, decoded.excluded);
-            return &decoded;
+            decode_excluded.assign(desc.count, 0);
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
+            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash,
+                                                      [&](VideoCommon::CompactTextureTable& compact) {
+                                                          compact.Build(decode_handles, decode_excluded);
+                                                      });
+            return &entry.compact;
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
@@ -2202,6 +2639,13 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     pre_steps.push_back({&single_record(desc), 0});
                     break;
                 case Kind::Table: {
+                    if (reading_capture) {
+                        // E4e: E validated the root and found the table clean: nothing to download, the base is E's.
+                        const RV::BlockCapture* const captured = captured_block(desc);
+                        require_captured(captured);
+                        pre_steps.push_back({nullptr, captured->base});
+                        break;
+                    }
                     const GPUVAddr base = table_base(desc);
                     download_table(desc, base);
                     pre_steps.push_back({nullptr, base});
@@ -2224,16 +2668,16 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 continue;
             }
             case Kind::CbufArray:
-                if (const BufferTextureHandles* const decoded = cbuf_handles(desc)) {
-                    add_compact_block(decoded->compact, desc.count, TableBlock);
+                if (const VideoCommon::CompactTextureTable* const decoded = cbuf_handles(desc)) {
+                    add_compact_block(*decoded, desc.count, TableBlock);
                     continue;
                 }
                 break;
             case Kind::Table: {
-                const BufferTextureHandles& decoded = buffer_handles(desc, pre_steps.at(pre_next++).base);
+                const VideoCommon::CompactTextureTable& decoded = buffer_handles(desc, pre_steps.at(pre_next++).base);
                 // Samplers resolve here, in binding order, one per distinct TSC; views resolve with
                 // the draw's other views (FillImageViews), one per distinct TIC.
-                add_compact_block(decoded.compact, desc.count, TableBlock);
+                add_compact_block(decoded, desc.count, TableBlock);
                 continue;
             }
             case Kind::Elements:
@@ -2279,9 +2723,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // --- 2. Texture side.
     RescalingPushConstant rescaling;
     RenderAreaPushConstant render_area;
-    // Run by this thread (split) or by the helper thread (parallel, docs/draw-path-plan.md 26): it touches only the texture
-    // cache, the scratch above, its own descriptor ranges and, through the current overlay, the dirty flags; what only the
-    // back may use is gated (DRAW_SIDE_BACK_ONLY) and served by the back in Join.
+    // Run by this thread: it touches only the texture cache, the scratch above, its own descriptor ranges and, through the
+    // current overlay, the dirty flags.
     const auto texture_side{[&] {
         for_each_stage([&](size_t stage) { texture_stage(stage, false); });
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::Handles);
@@ -2381,7 +2824,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     ? DescriptorRangeWriter{continuation->draw_start, continuation->draw_start + range.texture_offset}
                     : guest_descriptor_queue.RangeWriter(range.texture_offset);
             PushImageDescriptors(texture_cache, writer, stage_infos[stage], rescaling, samplers_it, views_it,
-                                 null_depth_compare_tables, compact_blocks.empty() ? nullptr : &compact_binding);
+                                 compact_blocks.empty() ? nullptr : &compact_binding);
             judge_range(range.texture_count, range.texture_offset, writer.OffsetInDraw());
             VideoCommon::BackStats::Mark(VideoCommon::BackStats::PushImages);
             if (stage_infos[stage].uses_render_area) {
@@ -2445,74 +2888,22 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         });
     }};
 
-    // docs/draw-path-plan.md 26 (PD-1b): under draw_sides=parallel the texture side runs on the helper thread while this
-    // thread runs the buffer side; then Join serves, in order, what the texture side asked of the back (its overlay current,
-    // so that a flag a served call writes is the texture side's, as under split), until the helper is done. Each side's
-    // flags stay in its overlay until the join below, an exception included. The probes that read this thread's side (the
-    // "Draw sides" line and the range self-check) or the texture spans need the sides on this thread: with them on the
-    // sides run here one after the other, as under split, counted.
-    namespace SideWorker = VideoCommon::DrawSideWorker;
-    const bool parallel = draw_sides_parallel && !sides_on && !measure_table_split;
-    if (draw_sides_parallel && !parallel && VideoCommon::BackStats::Enabled()) [[unlikely]] {
-        SideWorker::parallel_stats.NoteSerial(sides_on ? SideWorker::SerialReason::SidesProbes
-                                                       : SideWorker::SerialReason::TextureSpansProbe);
-    }
-    Split::LateSets late_sets;
-    // docs/draw-path-plan.md 29 (PD-2 E1, buffer_commands=staged|verify): the buffer side's records go into a packet from
-    // here, replayed at the join after the post-copy barrier (or earlier, by the scheduler's gate). A no-op under direct and
-    // under parallel (buffer_commands refuses it: the runtime runs direct).
+    // docs/draw-path-plan.md 29 (PD-2 E1): the buffer side's records go into a packet from here (render_thread=on), replayed at
+    // the join after the post-copy barrier (or earlier, by the scheduler's gate). A no-op when the runtime records direct.
     // E4b: the render thread's half opens no scope (the runtime is E's); it replays E's detached commands at the join.
     std::optional<BufferCacheRuntime::DrawCommandsScope> buffer_commands;
     if (run_buffer) {
         buffer_commands.emplace(buffer_cache.runtime);
     }
-    if (parallel) {
-        auto texture_job{[&] {
-            const Split::CurrentOverlay current{texture_overlay};
-            texture_side();
-        }};
-        side_worker.StartCallable(texture_job);
-        // docs/draw-path-plan.md 26: from here to the join the state tracker leaves the flag words alone (the helper reads
-        // them); its sets, the ones of the requests the helper makes included, are applied after both sides.
-        const Split::LateSetsScope late_scope{late_sets};
-        std::exception_ptr buffer_failed;
-        try {
-            const Split::CurrentOverlay current{buffer_overlay};
-            buffer_side();
-        } catch (...) {
-            // Kept until the helper is done: the texture side still uses this frame.
-            buffer_failed = std::current_exception();
-        }
-        SideWorker::JobReport job;
-        std::exception_ptr texture_failed;
-        try {
-            const Split::CurrentOverlay current{texture_overlay};
-            side_worker.Join(job);
-        } catch (...) {
-            texture_failed = std::current_exception();
-        }
-        VideoCommon::BackStats::Mark(VideoCommon::BackStats::SideJoin);
-        if (VideoCommon::BackStats::Enabled()) {
-            SideWorker::parallel_stats.NoteJob(job);
-        }
-        if (texture_failed || buffer_failed) [[unlikely]] {
-            // As under split, a side that ends by an exception has made its pending flag changes; both sides ran here
-            // (each up to its exception, if any), so both overlays are applied. The texture side's exception is the one
-            // rethrown when both failed, as split (texture side first) would have thrown it.
-            Split::ApplyParallelJoin(dirty_flags, texture_overlay, buffer_overlay, late_sets);
-            std::rethrow_exception(texture_failed ? texture_failed : buffer_failed);
-        }
-    } else {
-        if (run_texture) {
-            const VideoCommon::BackStats::SideScope texture_scope{sides_on, VideoCommon::DrawSides::Side::Texture};
-            const Split::OverlayScope<Flags> texture_flags{texture_overlay, texture_dirty_flags};
-            texture_side();
-        }
-        if (run_buffer) {
-            const VideoCommon::BackStats::SideScope buffer_scope{sides_on, VideoCommon::DrawSides::Side::Buffer};
-            const Split::OverlayScope<Flags> buffer_flags{buffer_overlay, dirty_flags};
-            buffer_side();
-        }
+    if (run_texture) {
+        const VideoCommon::BackStats::SideScope texture_scope{sides_on, VideoCommon::DrawSides::Side::Texture};
+        const Split::OverlayScope<Flags> texture_flags{texture_overlay, texture_dirty_flags};
+        texture_side();
+    }
+    if (run_buffer) {
+        const VideoCommon::BackStats::SideScope buffer_scope{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        const Split::OverlayScope<Flags> buffer_flags{buffer_overlay, dirty_flags};
+        buffer_side();
     }
 
     // --- 4. Join.
@@ -2527,19 +2918,15 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         if (const auto note = budget.Next(); note.log) {
             LOG_ERROR(Render_Vulkan,
                       "[DrawSides] {} dirty flag(s) written by one side and written or read by the other in one draw: the order "
-                      "of the sides shows (draw_sides=split); {} in this session",
+                      "of the sides shows; {} in this session",
                       conflicts, note.total);
         }
     }
-    if (parallel) {
-        Split::ApplyParallelJoin(dirty_flags, texture_overlay, buffer_overlay, late_sets);
-    } else {
-        if (!texture_overlay.Empty()) {
-            texture_overlay.ApplyTo(texture_dirty_flags);
-        }
-        if (!buffer_overlay.Empty()) {
-            buffer_overlay.ApplyTo(dirty_flags);
-        }
+    if (!texture_overlay.Empty()) {
+        texture_overlay.ApplyTo(texture_dirty_flags);
+    }
+    if (!buffer_overlay.Empty()) {
+        buffer_overlay.ApplyTo(dirty_flags);
     }
     if (run_buffer) {
         guest_descriptor_queue.EndDrawRanges(descriptor_ranges.total);
@@ -2554,7 +2941,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         buffer_commands->Detach(continuation->commands.Target());
     } else if (phase == RenderHalves::Phase::RHalf) {
         continuation->replayed = true;
-        buffer_cache.runtime.ReplayDetached(continuation->commands.For(continuation->number));
+        buffer_cache.runtime.ReplayDetached(continuation->commands.For(continuation->number),
+                                            continuation->retained_wfi_joins, continuation->number);
     } else {
         buffer_commands->End();
     }
@@ -2567,7 +2955,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             if (const auto note = budget.Next(); note.log) {
                 LOG_ERROR(Render_Vulkan,
                           "[DrawSides] descriptor payload of pipeline {:016x}: {} range(s) short, {} long, {} of {} entries "
-                          "written by no side (draw_sides=split or parallel); {} in this session",
+                          "written by no side; {} in this session",
                           key.Hash(), ranges_short, ranges_long, unwritten, descriptor_ranges.total, note.total);
             }
         }
@@ -2646,7 +3034,9 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     namespace BackStats = VideoCommon::BackStats;
     const u64 payload_bytes = u64{num_descriptor_entries} * sizeof(DescriptorUpdateEntry);
     auto& draw_stats = BackStats::draw_thread;
-    if (BackStats::Enabled()) {
+    // docs/back-thread-split-plan.md 3.38: the descriptor figures below feed the full descriptors line only.
+    const bool descriptor_stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors, VideoCommon::BackStatsSelection::Level::Full);
+    if (descriptor_stats) {
         const BackStats::DescriptorPath path =
             !descriptor_set_layout  ? BackStats::PathNone
             : uses_descriptor_buffer ? BackStats::PathBuffer
@@ -2666,7 +3056,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             same_generation &&
             std::memcmp(last_descriptor_payload.data(), entries,
                         num_descriptor_entries * sizeof(DescriptorUpdateEntry)) == 0;
-        if (BackStats::Enabled() && same_generation) {
+        if (descriptor_stats && same_generation) {
             draw_stats.compared_bytes += payload_bytes;
         }
         BackStats::Mark(BackStats::DescCompare);
@@ -2674,7 +3064,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             descriptor_buffer_offset = last_descriptor_buffer_offset;
             descriptor_buffer_chunk = last_descriptor_buffer_chunk;
             descriptor_buffer_ring.TouchFrame(scheduler);
-            if (BackStats::Enabled()) {
+            if (descriptor_stats) {
                 ++draw_stats.buffer_reused;
             }
         } else {
@@ -2694,7 +3084,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             last_descriptor_buffer_generation = alloc.generation;
             last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
             BackStats::Mark(BackStats::DescAssign);
-            if (BackStats::Enabled()) {
+            if (descriptor_stats) {
                 ++draw_stats.buffer_allocated;
                 draw_stats.buffer_entries += num_descriptor_entries;
                 draw_stats.assigned_bytes += payload_bytes;
@@ -2741,8 +3131,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
         // The comparison runs only when the pipeline stays bound and the sizes match.
         const bool compares = !bind_pipeline && last_descriptor_payload.size() == num_descriptor_entries;
-        if (BackStats::Enabled() && bind_pipeline &&
-            last_descriptor_payload.size() == num_descriptor_entries &&
+        if (descriptor_stats && bind_pipeline && last_descriptor_payload.size() == num_descriptor_entries &&
             std::memcmp(last_descriptor_payload.data(), entries,
                         num_descriptor_entries * sizeof(DescriptorUpdateEntry)) == 0) {
             // Statistics: a set this pipeline last wrote would have served (same entries).
@@ -2755,7 +3144,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         if (update_descriptors) {
             last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
         }
-        if (BackStats::Enabled()) {
+        if (descriptor_stats) {
             if (compares) {
                 draw_stats.compared_bytes += payload_bytes;
             }
@@ -2809,8 +3198,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                 if (const auto note = budget.Next(); note.log) {
                     LOG_ERROR(Render_Vulkan,
                               "[DrawShortcuts] rescaling push: skipped, but the command buffer does not hold these "
-                              "words for layout {:#x}; pushed anyway; {} so far; back with "
-                              "EDEN_POLICY=draw_shortcuts=off",
+                              "words for layout {:#x}; pushed anyway; {} so far",
                               rescale_wanted.layout, note.total);
                 }
                 push_words = true;

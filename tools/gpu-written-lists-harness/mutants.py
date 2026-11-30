@@ -128,6 +128,7 @@ GROUPS = [
         "test": "src/tests/video_core/gpu_written_registry.cpp",
         "tag": "[gpu-written-registry]",
         "mutations": {
+            "list-piece-not-clipped": ("            list_pages.ForEachInRange(address, size, std::forward<Func>(func));", "            func(address, address + size);"),
             "bits-not-marked": ("            written.bit_words = pages->Mark(address, size);\n", ""),
             "provenance-not-added": ("            gpu_written_words.Add(address, size);\n", ""),
             # The pure stand-in of "a download erases gpu_written_words" (the real download is the contract harness's).
@@ -186,6 +187,51 @@ GROUPS = [
         "tag": "[gpu-written-registry]",
         "mutations": {
             "written-sync-ignores-the-mark": ("        use.sync_now = use.mark;\n", ""),
+        },
+    },
+    {
+        # BC3-B7 (32.104): the notice of a guest write behind the CPU dirty bits, per mapped segment.
+        "name": "guest-write-notice",
+        "header": "video_core/buffer_cache/guest_write_notice.h",
+        "test": "src/tests/video_core/guest_write_notice.cpp",
+        "tag": "[guest-write-notice]",
+        "mutations": {
+            "gwn-first-segment-only": ("        if (const auto device_address = memory.GpuToCpuAddress(segment_gpu)) {\n            note(*device_address, segment_size);\n        }",
+                                       "        if (const auto device_address = memory.GpuToCpuAddress(segment_gpu)) {\n            note(*device_address, segment_size);\n            break;\n        }"),
+            "gwn-notes-the-gpu-address": ("            note(*device_address, segment_size);", "            note(segment_gpu, segment_size);"),
+            "gwn-notes-the-whole-size": ("            note(*device_address, segment_size);", "            note(*device_address, size);"),
+            "gwn-notes-unmapped-segments": ("        if (const auto device_address = memory.GpuToCpuAddress(segment_gpu)) {\n            note(*device_address, segment_size);\n        }",
+                                            "        const auto device_address = memory.GpuToCpuAddress(segment_gpu);\n        note(device_address.value_or(0), segment_size);"),
+            "gwn-asks-another-range": ("memory.GetSubmappedRange(gpu_address, size)", "memory.GetSubmappedRange(gpu_address, size + 1)"),
+        },
+    },
+    {
+        # docs/draw-path-plan.md 32.42 (LW-2, step a): the producer copies of the list pages.
+        "name": "list-page-copies",
+        "header": "video_core/buffer_cache/list_page_copies.h",
+        "test": "src/tests/video_core/list_page_copies.cpp",
+        "tag": "[list-page-copies]",
+        "mutations": {
+            "lpc-producer-not-queued": ("                if (std::find(pending.begin(), pending.end(), page) == pending.end()) {\n                    pending.push_back(page);\n                }", "                (void)pending;"),
+            "lpc-producer-queued-twice": ("                if (std::find(pending.begin(), pending.end(), page) == pending.end()) {", "                if (true) {"),
+            "lpc-other-kind-not-stale": ("                entry.stale = true;\n                entry.stale_kind = kind;", "                entry.stale_kind = kind;"),
+            "lpc-stale-kind-lost": ("                entry.stale_kind = kind;\n                if (kind", "                if (kind"),
+            "lpc-delete-keeps-staging": ("                if (kind == MutationKind::Delete && entry.has_copy) {\n                    Retire(entry);\n                }", "                (void)entry;"),
+            "lpc-record-keeps-stale": ("        entry.stale = false; // a mutation after the producer shows as copy_writes != writes", "        (void)entry;"),
+            "lpc-record-copy-writes-current": ("        entry.copy_writes = entry.producer_writes;", "        entry.copy_writes = entry.writes;"),
+            "lpc-record-no-retire": ("        if (entry.has_copy) {\n            Retire(entry);\n        }\n        entry.staging = std::move(staging);", "        entry.staging = std::move(staging);"),
+            "lpc-record-without-producer": ("        if (it == entries.end() || it->second.producer_writes == 0) {\n            return false;", "        if (it == entries.end()) {\n            return false;"),
+            "lpc-ignores-complete": ("        if (!entry.complete || (gpu_words & ~entry.covered).any()) {", "        if ((gpu_words & ~entry.covered).any()) {"),
+            "lpc-cpu-keeps-covered": ("                        entry.covered.reset(word);", "                        (void)word;"),
+            "lpc-cpu-rounds-inward": ("                const auto word_from = from / 4;\n                const auto word_to = (to + 3) / 4;", "                const auto word_from = (from + 3) / 4;\n                const auto word_to = to / 4;"),
+            "lpc-record-ignores-cpu-trims": ("        entry.covered = covered & ~entry.cpu_cleared_since_producer;", "        entry.covered = covered;"),
+            "lpc-ignores-covered": ("        if (!entry.complete || (gpu_words & ~entry.covered).any()) {", "        if (!entry.complete) {"),
+            "lpc-ignores-copy-writes": ("        if (entry.stale || (entry.has_copy && entry.copy_writes != entry.writes)) {", "        if (entry.stale) {"),
+            "lpc-ignores-stale-flag": ("        if (entry.stale || (entry.has_copy && entry.copy_writes != entry.writes)) {", "        if (entry.has_copy && entry.copy_writes != entry.writes) {"),
+            "lpc-retire-ignores-tick": ("            if (is_free(retired[i].first)) {", "            if (((void)is_free, true)) {"),
+            "lpc-retire-inverted": ("            if (is_free(retired[i].first)) {", "            if (!is_free(retired[i].first)) {"),
+            "lpc-tick-open-chunk": ("    return tick < current_tick;", "    return tick <= current_tick;"),
+            "lpc-clear-keeps-staging": ("            if (entry.has_copy) {\n                Retire(entry);\n            }\n        }\n        entries.clear();", "            (void)entry;\n        }\n        entries.clear();"),
         },
     },
 ]

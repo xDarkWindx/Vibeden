@@ -99,8 +99,4 @@ struct HeldWriteGrain {
     return resolved.origin == HeldWriteGrainOrigin::InvalidAlias;
 }
 
-
-constexpr bool ResolveHeldWriteMerge(const char* value) {
-    return value == nullptr || value[0] != '0';
-}
 } // namespace PolicyLegacyL4

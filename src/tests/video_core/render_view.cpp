@@ -11,10 +11,17 @@
 #include <bitset>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <random>
+#include <string>
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include "video_core/buffer_cache/gpu_written_registry.h"
+#include "video_core/buffer_cache/list_page_copies.h"
+#include "video_core/buffer_commands.h"
+#include "video_core/query_cache/sample_segments.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_view.h"
@@ -242,14 +249,15 @@ TEST_CASE("render view lend reasons: the first that applies, in order; posted on
         V::LendReason reason;
     };
     // From the last reason to the first: each one set on top of the later ones wins.
-    const std::array<Step, 15> steps{{
+    const std::array<Step, 16> steps{{
         {[](V::DrawFacts& d) { d.guest_read = true; }, V::LendReason::GuestRead},
         {[](V::DrawFacts& d) { d.transform_feedback = true; }, V::LendReason::TransformFeedback},
         {[](V::DrawFacts& d) { d.condition = true; }, V::LendReason::Condition},
+        {[](V::DrawFacts& d) { d.buffer_sync = true; }, V::LendReason::BufferSync},
         {[](V::DrawFacts& d) { d.index_conversion = true; }, V::LendReason::IndexConversion},
+        {[](V::DrawFacts& d) { d.handle_table_gpu_modified = true; }, V::LendReason::HandleTableGpuModified},
         {[](V::DrawFacts& d) { d.handle_tables = true; }, V::LendReason::HandleTables},
         {[](V::DrawFacts& d) { d.texel_buffers = true; }, V::LendReason::TexelBuffers},
-        {[](V::DrawFacts& d) { d.mesh = true; }, V::LendReason::Mesh},
         {[](V::DrawFacts& d) { d.pipeline_ready = false; }, V::LendReason::PipelineNotReady},
         {[](V::DrawFacts& d) { d.inline_index = true; }, V::LendReason::InlineIndex},
         {[](V::DrawFacts& d) { d.kind = V::DrawKind::Indirect; }, V::LendReason::Indirect},
@@ -594,6 +602,136 @@ TEST_CASE("render view handle capture: sealed lookup by address, first value of 
     CHECK_FALSE(capture.Find(0x100, value));
 }
 
+TEST_CASE("render view E4e: blocks and records captured by descriptor key, compared with what R reads",
+          "[render-view]") {
+    // docs/draw-path-plan.md 31: the key tells stages and descriptors apart.
+    CHECK(V::DescriptorKey(0, 1) != V::DescriptorKey(1, 0));
+    CHECK(V::DescriptorKey(4, 0) != V::DescriptorKey(0, 4));
+    CHECK(V::DescriptorKey(2, 3) == V::DescriptorKey(2, 3));
+    V::HandleCapture capture;
+    CHECK(capture.FindBlock(V::DescriptorKey(0, 0)) == nullptr);
+    V::BlockCapture& array = capture.AddBlock(V::DescriptorKey(0, 0));
+    array.past_bound_bytes = 8;
+    {
+        const auto dst = capture.AllocateBlockBytes(array, 4);
+        REQUIRE(dst.size() == 4);
+        dst[0] = 1;
+        dst[1] = 2;
+        dst[2] = 3;
+        dst[3] = 4;
+    }
+    V::BlockCapture& table = capture.AddBlock(V::DescriptorKey(1, 2));
+    table.base = 0x4000;
+    {
+        // Force arena growth on the 2nd block; the 1st block's bytes must remain intact across reallocation.
+        const std::size_t big = capture.ArenaCapacity() + 64;
+        const auto dst = capture.AllocateBlockBytes(table, big);
+        REQUIRE(dst.size() == big);
+        std::fill(dst.begin(), dst.end(), std::uint8_t{9});
+    }
+    V::BlockCapture& empty_block = capture.AddBlock(V::DescriptorKey(2, 0));
+    CHECK(capture.AllocateBlockBytes(empty_block, 0).empty());
+    CHECK(empty_block.size == 0);
+    V::RecordCapture& record = capture.AddRecord(V::DescriptorKey(4, 1));
+    record.outcome = 2;
+    record.tic = 7;
+    record.tsc = 3;
+    record.has_index = true;
+    record.index = 5;
+    record.base = 0x8000;
+    record.size = 0x100;
+    capture.Add(0x100, 11); // an index program's word, beside the blocks
+    // Not sealed: nothing is found (E is still filling the slot).
+    CHECK(capture.FindBlock(V::DescriptorKey(0, 0)) == nullptr);
+    CHECK(capture.FindRecord(V::DescriptorKey(4, 1)) == nullptr);
+    capture.Seal();
+    CHECK(capture.Blocks() == 3);
+    CHECK(capture.Records() == 1);
+    const V::BlockCapture* found = capture.FindBlock(V::DescriptorKey(1, 2));
+    REQUIRE(found != nullptr);
+    CHECK(found->base == 0x4000);
+    {
+        const auto table_bytes = capture.BlockBytes(*found);
+        CHECK(table_bytes.size() >= 64);
+        CHECK(std::all_of(table_bytes.begin(), table_bytes.end(), [](std::uint8_t b) { return b == 9; }));
+    }
+    const V::BlockCapture* found_empty = capture.FindBlock(V::DescriptorKey(2, 0));
+    REQUIRE(found_empty != nullptr);
+    CHECK(capture.BlockBytes(*found_empty).empty());
+    found = capture.FindBlock(V::DescriptorKey(0, 0));
+    REQUIRE(found != nullptr);
+    CHECK(found->past_bound_bytes == 8);
+    CHECK(std::ranges::equal(capture.BlockBytes(*found), std::array<std::uint8_t, 4>{1, 2, 3, 4}));
+    CHECK(capture.FindBlock(V::DescriptorKey(0, 1)) == nullptr);
+    CHECK(capture.FindRecord(V::DescriptorKey(1, 2)) == nullptr); // a block's key is no record
+    const V::RecordCapture* const found_record = capture.FindRecord(V::DescriptorKey(4, 1));
+    REQUIRE(found_record != nullptr);
+    CHECK(found_record->tic == 7);
+    std::uint32_t word = 0;
+    REQUIRE(capture.Find(0x100, word));
+    CHECK(word == 11);
+
+    // Compare (verify): a miss without a capture, a hit when equal, a difference in any part.
+    const std::array<std::uint8_t, 4> same{1, 2, 3, 4};
+    const std::array<std::uint8_t, 4> other_byte{1, 2, 3, 5};
+    const std::array<std::uint8_t, 3> shorter{1, 2, 3};
+    CHECK(V::CompareBlock(capture, nullptr, 0, 8, same) == V::CaptureResult::Miss);
+    CHECK(V::CompareBlock(capture, found, 0, 8, same) == V::CaptureResult::Hit);
+    CHECK(V::CompareBlock(capture, found, 0, 8, other_byte) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(capture, found, 0, 8, shorter) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(capture, found, 0, 4, same) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(capture, found, 0x10, 8, same) == V::CaptureResult::Differs);
+    V::RecordCapture resolved = *found_record;
+    resolved.key = 0; // the key is not part of the result
+    CHECK(V::CompareRecord(nullptr, resolved) == V::CaptureResult::Miss);
+    CHECK(V::CompareRecord(found_record, resolved) == V::CaptureResult::Hit);
+    const std::array<void (*)(V::RecordCapture&), 10> changes{{
+        [](V::RecordCapture& r) { r.outcome = 0; },
+        [](V::RecordCapture& r) { r.tic = 8; },
+        [](V::RecordCapture& r) { r.tsc = 4; },
+        [](V::RecordCapture& r) { r.unbound = true; },
+        [](V::RecordCapture& r) { r.unbound_bank = 2; },
+        [](V::RecordCapture& r) { r.unbound_source = 1; },
+        [](V::RecordCapture& r) { r.has_index = false; },
+        [](V::RecordCapture& r) { r.index = 6; },
+        [](V::RecordCapture& r) { r.base = 0x9000; },
+        [](V::RecordCapture& r) { r.size = 0x200; },
+    }};
+    for (std::size_t i = 0; i < changes.size(); ++i) {
+        V::RecordCapture changed = resolved;
+        changes[i](changed);
+        INFO("field " << i);
+        CHECK(V::CompareRecord(found_record, changed) == V::CaptureResult::Differs);
+    }
+
+    // The next draw in the same slot: everything goes, the arena stays (no allocation or zero-init per draw).
+    const std::uint8_t* const arena_before_clear = capture.ArenaData();
+    const std::size_t cap_before_clear = capture.ArenaCapacity();
+    capture.Clear();
+    CHECK(capture.ArenaData() == arena_before_clear);
+    CHECK(capture.ArenaCapacity() == cap_before_clear);
+    CHECK(capture.Blocks() == 0);
+    CHECK(capture.Records() == 0);
+    CHECK(capture.FindBlock(V::DescriptorKey(0, 0)) == nullptr);
+    CHECK(capture.FindRecord(V::DescriptorKey(4, 1)) == nullptr);
+    V::BlockCapture& again = capture.AddBlock(V::DescriptorKey(3, 0));
+    CHECK(capture.BlockBytes(again).empty());
+    CHECK(again.base == 0);
+    CHECK(again.past_bound_bytes == 0);
+    CHECK(capture.AllocateBlockBytes(again, 4).size() == 4);
+    CHECK(capture.ArenaData() == arena_before_clear); // fits in the existing arena without reallocating
+    V::BlockCapture& again_table = capture.AddBlock(V::DescriptorKey(3, 1)); // the earlier table's place
+    CHECK(again_table.base == 0);
+    CHECK(capture.BlockBytes(again_table).empty());
+    V::RecordCapture& record_again = capture.AddRecord(V::DescriptorKey(0, 0));
+    CHECK(record_again.tic == 0);
+    CHECK_FALSE(record_again.has_index);
+    capture.Seal();
+    CHECK(capture.FindBlock(V::DescriptorKey(1, 2)) == nullptr); // the earlier draw's second block is gone
+    CHECK(capture.FindBlock(V::DescriptorKey(3, 0)) != nullptr);
+    CHECK(std::string{V::LendReasonName(V::LendReason::HandleTableGpuModified)} == "handle table GPU-modified");
+}
+
 TEST_CASE("render view PD2-E3-B1: an HLE program's direct writes reach each of its draws; direct producers are noted",
           "[render-view]") {
     // The program notes its field set at entry, then assigns the base directly before each of its two draws (as
@@ -653,7 +791,7 @@ TEST_CASE("render pages: images ever held, stamps of writes ahead, the read-ahea
     CHECK(marks.WrittenAfter(0x9000, 0x10, 4));
     CHECK_FALSE(marks.WrittenAfter(0xa000, 0x10, 0));
     // The leftover: an image registered by R while it plays packet 4 over a page E wrote ahead.
-    P::session.store(&marks);
+    VideoCommon::SessionLifecycle::Current().Hooks().render_pages.store(&marks);
     const auto before = P::counters.read_ahead.load();
     P::playing_packet = 0;
     CHECK_FALSE(P::ImageRegistered(0x8000, 0x100)); // outside a posted packet: not checked
@@ -662,7 +800,7 @@ TEST_CASE("render pages: images ever held, stamps of writes ahead, the read-ahea
     P::playing_packet = 5;
     CHECK_FALSE(P::ImageRegistered(0x8000, 0x100));
     P::playing_packet = 0;
-    P::session.store(nullptr);
+    VideoCommon::SessionLifecycle::Current().Hooks().render_pages.store(nullptr);
     CHECK(P::counters.read_ahead.load() == before + 1);
     CHECK(marks.AnyImage(0x8000, 1)); // registered images mark their pages
 }
@@ -688,6 +826,197 @@ TEST_CASE("render pages stress: E stamps while R marks and asks (ThreadSanitizer
     CHECK(marks.WrittenAfter(999u << 12, 1, 0));
 }
 
+TEST_CASE("render view PD2-E4e-B1: a table or record is captured only through one stable translation",
+          "[render-view]") {
+    // Model: the GPU address of a table translates to device page A (clean) or, after a remap, to B (GPU-modified); the
+    // page table's generation is the real one (MemoryManager::CommandMapGeneration).
+    constexpr int A = 1, B = 2;
+    VideoCommon::MapGeneration generation;
+    int page = A;
+    const auto read_generation = [&] { return generation.Read(); };
+    const auto remap_to_b = [&] {
+        const auto change = generation.Change();
+        page = B;
+    };
+    int checks = 0, reads = 0, read_from = 0;
+    const auto check_clean = [&] {
+        ++checks;
+        return page == A ? V::LendReason::Posted : V::LendReason::HandleTableGpuModified;
+    };
+    const auto read = [&] {
+        ++reads;
+        read_from = page;
+        return V::LendReason::Posted;
+    };
+    // Control: stable and clean, read once from A.
+    CHECK(V::CaptureCleanRange(read_generation, check_clean, read) == V::LendReason::Posted);
+    CHECK(reads == 1);
+    CHECK(read_from == A);
+    // A remap of A to B between the proof and the copy: the bytes read are B's, never posted.
+    page = A;
+    checks = reads = 0;
+    const auto remap_then_read = [&] {
+        remap_to_b();
+        return read();
+    };
+    CHECK(V::CaptureCleanRange(read_generation, check_clean, remap_then_read) == V::LendReason::HandleTables);
+    CHECK(read_from == B);
+    // A remap between the first generation and the proof: the proof itself sees B (GPU-modified), and nothing is read
+    // (PD2-E4e-D1: a GPU-modified range is never read).
+    page = A;
+    checks = reads = 0;
+    const auto remap_then_check = [&] {
+        remap_to_b();
+        return check_clean();
+    };
+    CHECK(V::CaptureCleanRange(read_generation, remap_then_check, read) == V::LendReason::HandleTableGpuModified);
+    CHECK(reads == 0);
+    // A change already open: lent before anything is checked or read.
+    page = A;
+    checks = reads = 0;
+    {
+        const auto change = generation.Change();
+        CHECK(V::CaptureCleanRange(read_generation, check_clean, read) == V::LendReason::HandleTables);
+    }
+    CHECK(checks == 0);
+    CHECK(reads == 0);
+    // A change that opens during the copy and is still open at the second read.
+    std::optional<VideoCommon::MapGeneration::ChangeScope> open;
+    const auto open_then_read = [&] {
+        open.emplace(generation);
+        return read();
+    };
+    CHECK(V::CaptureCleanRange(read_generation, check_clean, open_then_read) == V::LendReason::HandleTables);
+    open.reset();
+    // What the proof or the copy refuses is the answer (invalid root, unmapped range), with no read after a refused proof.
+    reads = 0;
+    CHECK(V::CaptureCleanRange(read_generation, [] { return V::LendReason::HandleTables; }, read) ==
+          V::LendReason::HandleTables);
+    CHECK(reads == 0);
+    CHECK(V::CaptureCleanRange(read_generation, [] { return V::LendReason::Posted; },
+                               [] { return V::LendReason::HandleTableGpuModified; }) ==
+          V::LendReason::HandleTableGpuModified);
+    // A GPU-modified page: lent with its reason, unread.
+    page = B;
+    reads = 0;
+    CHECK(V::CaptureCleanRange(read_generation, check_clean, read) == V::LendReason::HandleTableGpuModified);
+    CHECK(reads == 0);
+}
+
+namespace {
+/// A room as the streamer reports it with a report on the tail (BC1-TRAP-4: a reset then spends a step); `Refresh({..})`
+/// alone is a tail without one, whose reset is a discard.
+V::SamplesPressure WithTail(std::size_t packets, std::size_t slices, std::size_t reports, std::size_t bank_slots) {
+    V::SamplesPressure room{packets, slices, reports, bank_slots};
+    room.tail_has_report = true;
+    return room;
+}
+} // namespace
+
+TEST_CASE("render view PD2-E5-B2/B3/B4': draws, clears, reports and resets are posted only with strict samples room",
+          "[render-view]") {
+    V::SamplesPostBudget budget;
+    // Nothing is posted before the first refresh (R caught up).
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
+    CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
+    CHECK_FALSE(budget.TryReserveReset());
+    // Room for two of each: one is posted, the last is kept (strict room, Margin 1).
+    budget.Refresh(WithTail(2, 2, 2, 2));
+    CHECK(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveClear()); // one step and one slot left: a clear could start the last slice
+    CHECK_FALSE(budget.TryReserveDraw());
+    CHECK_FALSE(budget.TryReserveReset()); // the clear took the step the reset needed
+    CHECK(budget.TryReserveQuery(0x1000, 4));
+    CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
+    // The ring near full (MaxPackets - 1 sealed): a report could seal the last packet and drain; a draw or clear could
+    // seal (full tail) or drain (PrepareCounter with InFlight == MaxPackets), and a reset could seal on its zeroing.
+    budget.Refresh(WithTail(1, 100, 100, 100));
+    CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
+    CHECK_FALSE(budget.TryReserveReset());
+    // One packet more than the margin: all four go.
+    budget.Refresh(WithTail(2, 100, 100, 100));
+    CHECK(budget.TryReserveClear());
+    CHECK(budget.TryReserveDraw());
+    CHECK(budget.TryReserveReset());
+    // The ring full.
+    budget.Refresh(WithTail(0, 100, 100, 100));
+    CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
+    CHECK_FALSE(budget.TryReserveReset());
+    // Reports full on the tail.
+    budget.Refresh(WithTail(100, 100, 1, 100));
+    CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
+    CHECK(budget.TryReserveReset());
+    CHECK(budget.TryReserveDraw());
+    // The tail at its last steps (MaxSlices - 1): no draw, clear or reset (a zeroing or a seal could drain).
+    budget.Refresh(WithTail(100, 1, 100, 100));
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
+    CHECK_FALSE(budget.TryReserveReset());
+    CHECK(budget.TryReserveQuery(0x1000, 4));
+    // Banks used up (no free bank after the current one): no draw or clear; a reset or report takes no slot.
+    budget.Refresh(WithTail(100, 100, 100, 0));
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
+    CHECK(budget.TryReserveReset());
+    CHECK(budget.TryReserveQuery(0x1000, 4));
+    // Each report takes a packet (a seal) as well as a report.
+    budget.Refresh(WithTail(3, 100, 100, 100));
+    CHECK(budget.TryReserveQuery(0x1000, 4));
+    CHECK(budget.TryReserveQuery(0x1000, 4));
+    CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
+    CHECK(budget.Room().packets == 1);
+    // One free slot left (== Margin): refused; two: posted.
+    budget.Refresh(WithTail(100, 100, 100, 1));
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
+    budget.Refresh(WithTail(100, 100, 100, 2));
+    CHECK(budget.TryReserveDraw());
+    // A report, then draws until the tail reaches the margin: the draws are refused before the steps run out, and the
+    // packets the report reserved are never touched (B4': no draw seals).
+    budget.Refresh(WithTail(100, 4, 100, 100));
+    CHECK(budget.TryReserveQuery(0x1000, 4));
+    const std::size_t packets_after_report = budget.Room().packets;
+    CHECK(budget.TryReserveDraw());
+    CHECK(budget.TryReserveDraw());
+    CHECK(budget.TryReserveDraw());       // 4 -> 1 steps
+    CHECK_FALSE(budget.TryReserveDraw()); // slices == Margin
+    CHECK(budget.Room().slices == V::SamplesPostBudget::Margin);
+    CHECK(budget.Room().packets == packets_after_report);
+    // A draw takes its slice and slot from what follows it, down to the margin.
+    budget.Refresh(WithTail(100, 3, 100, 3));
+    CHECK(budget.TryReserveDraw());
+    CHECK(budget.Room().slices == 2);
+    CHECK(budget.Room().bank_slots == 2);
+    CHECK(budget.TryReserveClear());
+    CHECK(budget.Room().slices == 1);
+    CHECK(budget.Room().bank_slots == 1);
+    CHECK_FALSE(budget.TryReserveDraw());
+    CHECK_FALSE(budget.TryReserveReset());
+    // A refresh after R played gives the room back; an invalidation takes it away.
+    budget.Refresh(WithTail(10, 10, 10, 10));
+    CHECK(budget.TryReserveReset());
+    CHECK(budget.Room().slices == 9);
+    budget.Invalidate();
+    CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveReset());
+}
+
+TEST_CASE("render view E5: a counter report is posted only from the samples counter, a fence one only undelayed",
+          "[render-view]") {
+    CHECK(V::PostsQuery(true, false, false));
+    CHECK(V::PostsQuery(true, false, true));  // not a fence: delayed fences do not matter
+    CHECK(V::PostsQuery(true, true, false));  // a fence report, coalesced on R
+    CHECK_FALSE(V::PostsQuery(true, true, true)); // a delayed fence commits on the buffer cache: E catches R up
+    CHECK_FALSE(V::PostsQuery(false, false, false)); // Payload and transform feedback: E's
+    CHECK_FALSE(V::PostsQuery(false, true, false));
+}
+
 TEST_CASE("render view posting line: posted and lent draws by reason, the guard, the leftover", "[render-view]") {
     V::CheckCounters counters;
     counters.posted = 600;
@@ -695,13 +1024,63 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.lends[static_cast<std::size_t>(V::LendReason::PipelineNotReady)] = 4;
     counters.flushes_held = 2;
     counters.played_failed = 0;
+    counters.posted_clears = 10;
+    counters.posted_queries = 6;
+    counters.posted_resets = 4;
+    counters.posted_fragment_barriers = 8;
+    counters.samples_budget_refused = 2;
+    counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::Query)] = 14;
+    counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::LendDraw)] = 2;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
-    CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; stream "
-                  "writes: caught R up 50/s, ahead of R 1000/s; R submissions held 1/s; caught R up for descriptor room 0/s; E "
-                  "waited for R holding a cache lock (must be 0, process) 0; posted draws not drawn 0/s; read "
+    CHECK(line == "; posting (E4): draws posted 300/s, clears posted 5/s, counter reports posted 3/s, counter "
+                  "resets posted 2/s, fragment barriers posted 4/s, run on E for samples room 1/s, sync view skipped 0/s, carried ops in draws 0/s, in clears 0/s, in other packets 0/s, alone 0/s, run on E 0/s, drain re-entries 0/s, "
+                  "CarriedOnly packets full 0/s, idle 0/s, drain 0/s, samples drains in a posted packet (must be 0, "
+                  "process) 0, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
+                  "up by entry: query 7/s, lend draw 1/s; E park sleep by site (ms/s): none; stream "
+                  "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
+                  "a storage scatter 0/s; E waited for R holding a cache lock (must be 0, process) 0, waits that could not "
+                  "move the cap (process) 0; storage retirements deferred 0/s; posted draws not drawn 0/s; read "
                   "ahead (declared leftover, process) 3, pool pages unmapped when guarded (process) 1, pools dropped (process) 0; "
                   "handle misses 0");
-    CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 0, 0, 2.0).find("lent by reason: none") != std::string::npos);
+    const std::string empty = V::FormatPosting(counters.Take(), 0, 0, 0, 0, 0, 2.0);
+    CHECK(empty.find("lent by reason: none") != std::string::npos);
+    CHECK(empty.find("E caught R up by entry: none") != std::string::npos); // a window count: taken
+    CHECK(empty.find("clears posted 0/s, counter reports posted 0/s") != std::string::npos);
+    // The drain alarm is a process total: kept by every window.
+    counters.samples_drains_posted = 3;
+    CHECK(counters.Take().samples_drains_posted == 3);
+    CHECK(counters.Take().samples_drains_posted == 3);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(V::CatchUpSite::Count); ++i) {
+        CHECK(std::string{V::CatchUpSiteName(static_cast<V::CatchUpSite>(i))} != "?");
+    }
+}
+
+TEST_CASE("render pages PD2-E5-B1: a posted counter report's page sends E's later write to R first", "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    P::Marks marks{24};
+    // E posts a report at 0x5010 (R behind: not registered yet); the page holds no image, pool or shader.
+    constexpr std::uint64_t report = 0x5010;
+    CHECK_FALSE(marks.AnyPostedUse(0x5000, 0x1000));
+    marks.MarkQuery(report, 16);
+    // E's later write to another word of the same page (ProcessCBMultiData): the guard catches R up before it.
+    CHECK(marks.AnyQuery(0x5ff0, 4));
+    CHECK(marks.AnyPostedUse(0x5ff0, 4));
+    // A write that straddles into the page, and one in another page.
+    CHECK(marks.AnyPostedUse(0x4ffc, 8));
+    CHECK_FALSE(marks.AnyPostedUse(0x6000, 4));
+    CHECK_FALSE(marks.AnyQuery(0x4000, 0x1000));
+    // The report's marks are its own: no image or pool on that page.
+    CHECK_FALSE(marks.AnyImage(report, 16));
+    CHECK_FALSE(marks.AnyPool(report, 16));
+    // Images and pools still answer the posted-use question, each alone.
+    marks.MarkImage(0x8000, 4);
+    marks.MarkPool(0x9000, 4);
+    CHECK(marks.AnyPostedUse(0x8000, 4));
+    CHECK(marks.AnyPostedUse(0x9000, 4));
+    CHECK_FALSE(marks.AnyQuery(0x8000, 4));
+    CHECK_FALSE(marks.AnyQuery(0x9000, 4));
+    // Sticky: still marked later (a report registered by R and freed is not tracked; a write there catches R up).
+    CHECK(marks.AnyQuery(report, 4));
 }
 
 TEST_CASE("render pages PD2-E4-B5: descriptor pool pages by device page, sticky, apart from images", "[render-view]") {
@@ -755,4 +1134,1976 @@ TEST_CASE("render pages PD2-E4-B5: a remap keeping kind, base and limits moves t
     }
     CHECK(pools.evicted == 1);
     CHECK(P::counters.pool_evicted.load() == before + 1);
+}
+
+TEST_CASE("render pages PD2-E4-B5: a remap between the pool refresh and the write's lookup is caught before the write",
+          "[render-view][render-pages-b5]") {
+    namespace P = VideoCommon::RenderPages;
+    // The reviewer's interval: E reads the generation, refreshes the pools (pool at device page A), a remap moves the pool
+    // to device page B (the alias E writes through already maps B), E looks the write up on B: unmarked.
+    P::Marks marks{24};
+    P::PoolSet pools;
+    VideoCommon::MapGeneration map;
+    std::uint64_t generation = map.Read(); // a real quiet value
+    std::uint64_t pool_page = 0xA000;
+    const auto mark = [&](const P::PoolParams&) { marks.MarkPool(pool_page, 0x1000); };
+    pools.Note({0x1000, 127, nullptr}, generation, mark);
+    const std::uint64_t before = generation;
+    pools.Refresh(generation, mark);
+    {
+        const auto change = map.Change(); // the remap: inside it the value names a change in progress
+        const std::uint64_t inside = map.Read();
+        CHECK_FALSE(P::GuardStable(inside, inside));
+        CHECK_FALSE(P::GuardStable(before, inside));
+        pool_page = 0xB000;
+    }
+    generation = map.Read();
+    CHECK(P::GuardStable(generation, generation)); // after the remap: quiet again, no drain at every guard
+    const bool hit = marks.AnyPool(0xB000, 4); // the write through the alias of B
+    CHECK_FALSE(hit);                           // the marks are behind...
+    CHECK_FALSE(P::GuardStable(before, generation)); // ...and the guard sees it: E catches R up before writing
+    // A quiet interval read from the real producer is stable before any remap too.
+    VideoCommon::MapGeneration fresh;
+    CHECK(P::GuardStable(fresh.Read(), fresh.Read()));
+    // The next refresh moves the mark to B.
+    pools.Refresh(generation, mark);
+    CHECK(marks.AnyPool(0xB000, 4));
+}
+
+TEST_CASE("render view PD2-E5-G1: the guard asks the pipeline cache unless the pages are quiet and nothing waits for removal",
+          "[render-view][render-pages-g1]") {
+    namespace P = VideoCommon::RenderPages;
+    CHECK_FALSE(P::NeedShaderPageCheck(true, false)); // the only case that skips the cache
+    CHECK(P::NeedShaderPageCheck(false, false));      // no quiet map or a page without its bit
+    CHECK(P::NeedShaderPageCheck(true, true));        // an entry waits for its removal: the bits cannot see it
+    CHECK(P::NeedShaderPageCheck(false, true));
+}
+
+TEST_CASE("render view PD2-E4-B2: a draw whose buffer side would wait for buffer writes is lent before E's half",
+          "[render-view][render-lend-b2]") {
+    // Accurate fences: FindBuffer waits for an existing buffer's write tick (SynchronizeBufferWrites) under the buffer
+    // cache's mutex, in E's half; past the cap that wait would catch R up while R may need the mutex (query drain). The
+    // draw goes to R whole instead: no half, no lock held by E while R plays it.
+    V::DrawFacts f;
+    f.posting = true;
+    f.view_seeded = true;
+    f.pipeline_ready = true;
+    f.buffer_sync = true;
+    CHECK(V::Classify(f) == V::LendReason::BufferSync);
+    CHECK(V::ClassifyKind(f) == V::LendReason::BufferSync); // the E3 forecast counts it too
+    CHECK(std::string{V::LendReasonName(V::LendReason::BufferSync)} == "accurate buffer sync");
+    f.buffer_sync = false;
+    CHECK(V::Classify(f) == V::LendReason::Posted);
+}
+
+TEST_CASE("render view PD2-E5-A1: conditional rendering is classified by what the registers ask", "[render-view]") {
+    using K = V::AcrKind;
+    // Any override other than UseRenderEnable (0) wins over the mode.
+    for (const std::uint32_t mode : {0u, 1u, 2u, 3u, 4u, 9u}) {
+        CHECK(V::ClassifyAcrKind(1, mode) == K::Override);
+        CHECK(V::ClassifyAcrKind(2, mode) == K::Override);
+    }
+    CHECK(V::ClassifyAcrKind(0, 0) == K::False);
+    CHECK(V::ClassifyAcrKind(0, 1) == K::True);
+    CHECK(V::ClassifyAcrKind(0, 2) == K::Conditional);
+    CHECK(V::ClassifyAcrKind(0, 3) == K::CompareValues);
+    CHECK(V::ClassifyAcrKind(0, 4) == K::CompareValues);
+    CHECK(V::ClassifyAcrKind(0, 5) == K::Unknown);
+    CHECK(V::ClassifyAcrKind(0, 0xffffffffu) == K::Unknown);
+}
+
+TEST_CASE("render view PD2-E5-A1: the ACR counters are taken per window and printed", "[render-view]") {
+    V::CheckCounters counters;
+    counters.acr_override = 1;
+    counters.acr_true = 2;
+    counters.acr_false = 3;
+    counters.acr_conditional = 4;
+    counters.acr_compare_values = 5;
+    counters.acr_fast_posted = 6;
+    counters.acr_fast_skipped = 7;
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.acr_override == 1);
+    CHECK(window.acr_true == 2);
+    CHECK(window.acr_false == 3);
+    CHECK(window.acr_conditional == 4);
+    CHECK(window.acr_compare_values == 5);
+    CHECK(window.acr_fast_posted == 6);
+    CHECK(window.acr_fast_skipped == 7);
+    const std::string line = V::FormatAcr(window, 1.0, false);
+    CHECK(line.find("override 1/s") != std::string::npos);
+    CHECK(line.find("true 2/s") != std::string::npos);
+    CHECK(line.find("false 3/s") != std::string::npos);
+    CHECK(line.find("conditional 4/s") != std::string::npos);
+    CHECK(line.find("compare values 5/s") != std::string::npos);
+    CHECK(line.find("fast end posted 6/s") != std::string::npos);
+    CHECK(line.find("fast skipped 7/s") != std::string::npos);
+    // The next window starts at zero.
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.acr_override + next.acr_true + next.acr_false + next.acr_conditional + next.acr_compare_values +
+              next.acr_fast_posted + next.acr_fast_skipped ==
+          0);
+    // Nothing asked and not `on`: no segment; `on` always says, zeros included.
+    CHECK(V::FormatAcr(next, 1.0, false).empty());
+    CHECK(V::FormatAcr(next, 1.0, true).find("override 0/s") != std::string::npos);
+    // Any one asked counter makes the segment appear, compare values included.
+    V::CheckSnapshot only_compare{};
+    only_compare.acr_compare_values = 1;
+    CHECK_FALSE(V::FormatAcr(only_compare, 1.0, false).empty());
+    V::CheckSnapshot only_fast{};
+    only_fast.acr_fast_skipped = 4; // fast counters alone do not say anything was asked
+    CHECK(V::FormatAcr(only_fast, 1.0, false).empty());
+    // Rates divide by the window.
+    CHECK(V::FormatAcr(window, 5.0, false).find("compare values 1/s") != std::string::npos); // 5 over 5 s
+}
+
+TEST_CASE("render view PD2-E5-A2: conditional rendering takes the fast path only for non-conditional states", "[render-view]") {
+    using P = V::AcrPath;
+    for (const bool active : {false, true}) {
+        const P fast = active ? P::FastPostEnd : P::FastSkipNoOp;
+        // An override (any mode), and the True / False modes.
+        for (const std::uint32_t mode : {0u, 1u, 2u, 3u, 4u, 7u}) {
+            CHECK(V::ClassifyAcr(1, mode, active) == fast);
+            CHECK(V::ClassifyAcr(2, mode, active) == fast);
+        }
+        CHECK(V::ClassifyAcr(0, 0, active) == fast);
+        CHECK(V::ClassifyAcr(0, 1, active) == fast);
+        // The conditional modes and an unknown mode catch R up, whatever may be open.
+        CHECK(V::ClassifyAcr(0, 2, active) == P::SlowCatchUp);
+        CHECK(V::ClassifyAcr(0, 3, active) == P::SlowCatchUp);
+        CHECK(V::ClassifyAcr(0, 4, active) == P::SlowCatchUp);
+        CHECK(V::ClassifyAcr(0, 5, active) == P::SlowCatchUp);
+        CHECK(V::ClassifyAcr(0, 0xffffffffu, active) == P::SlowCatchUp);
+    }
+}
+
+TEST_CASE("render view PD2-E5-A2: a region may be open after a true answer or an unknown mode", "[render-view]") {
+    // The slow path answered true: a region is open.
+    CHECK(V::HcrMayBeActiveAfterSlow(0, 2, true));
+    CHECK(V::HcrMayBeActiveAfterSlow(0, 3, true));
+    // It answered false for a known mode: its own code ended any region.
+    CHECK_FALSE(V::HcrMayBeActiveAfterSlow(0, 2, false));
+    CHECK_FALSE(V::HcrMayBeActiveAfterSlow(0, 4, false));
+    // An unknown mode answers false without ending one that may be open: stays conservative.
+    CHECK(V::HcrMayBeActiveAfterSlow(0, 9, false));
+    CHECK(V::HcrMayBeActiveAfterSlow(0, 9, true));
+    // An override with an odd mode value is an override, not an unknown mode.
+    CHECK_FALSE(V::HcrMayBeActiveAfterSlow(1, 9, false));
+}
+
+TEST_CASE("render view PD2-E5-A2: the End packet is a kind of its own", "[render-view]") {
+    CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::Draw);
+    CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::Clear);
+    CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::Query);
+    CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::ResetCounter);
+    for (const auto other : {V::PacketKind::Draw, V::PacketKind::Clear, V::PacketKind::Query, V::PacketKind::ResetCounter,
+                             V::PacketKind::EndConditionalRendering}) {
+        CHECK(V::PacketKind::FragmentBarrier != other); // PD2-E5-B5
+    }
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.posted_fragment_barriers, 3);
+    CHECK(counters.Take().posted_fragment_barriers == 3);
+    CHECK(counters.Take().posted_fragment_barriers == 0); // a window count
+}
+
+// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.
+TEST_CASE("MacroQueryRead decision: stale only when every condition holds, each field alone changes the verdict",
+          "[render-view]") {
+    V::MacroQueryReadInputs all;
+    all.render_thread_on = all.stale_policy = all.in_macro_read = all.on_lender = all.lists_fed = true;
+    all.any_query = true;
+    CHECK(V::DecideMacroQueryRead(all) == V::MacroQueryReadVerdict::StaleHit);
+    CHECK(V::DecideMacroQueryRead({}) == V::MacroQueryReadVerdict::CatchUp);
+    const auto catches_up = [&](auto field) {
+        V::MacroQueryReadInputs in = all;
+        in.*field = !(in.*field);
+        return V::DecideMacroQueryRead(in) == V::MacroQueryReadVerdict::CatchUp;
+    };
+    // The conditions that must hold.
+    CHECK(catches_up(&V::MacroQueryReadInputs::render_thread_on));
+    CHECK(catches_up(&V::MacroQueryReadInputs::stale_policy));
+    CHECK(catches_up(&V::MacroQueryReadInputs::in_macro_read));
+    CHECK(catches_up(&V::MacroQueryReadInputs::on_lender));
+    CHECK(catches_up(&V::MacroQueryReadInputs::lists_fed));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_query));
+    // The conditions that must not.
+    CHECK(catches_up(&V::MacroQueryReadInputs::fatal_halt));
+    CHECK(catches_up(&V::MacroQueryReadInputs::rt_marking_uncertain));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_image));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_pool));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_render_target));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_buffer_gpu_written));
+}
+
+TEST_CASE("MacroQueryReadScope: armed only inside, restored on exit, nested and exception safe", "[render-view]") {
+    CHECK_FALSE(V::MacroQueryReadScope::Active());
+    {
+        const V::MacroQueryReadScope outer;
+        CHECK(V::MacroQueryReadScope::Active());
+        {
+            const V::MacroQueryReadScope inner;
+            CHECK(V::MacroQueryReadScope::Active());
+        }
+        CHECK(V::MacroQueryReadScope::Active()); // the inner one restored the outer's value, not false
+    }
+    CHECK_FALSE(V::MacroQueryReadScope::Active());
+    try {
+        const V::MacroQueryReadScope scope;
+        throw 1;
+    } catch (int) {
+    }
+    CHECK_FALSE(V::MacroQueryReadScope::Active());
+    // Per thread: another thread does not see this one's scope.
+    const V::MacroQueryReadScope here;
+    bool other_active = true;
+    std::thread other([&] { other_active = V::MacroQueryReadScope::Active(); });
+    other.join();
+    CHECK_FALSE(other_active);
+}
+
+TEST_CASE("RenderPages marks: a render target page is sticky, by device page, apart from images, pools and reports",
+          "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    P::Marks marks{24};
+    CHECK_FALSE(marks.AnyRenderTarget(0x10000, 0x2000));
+    marks.MarkRenderTarget(0x10000, 0x2000); // two pages
+    CHECK(marks.AnyRenderTarget(0x10000, 4));
+    CHECK(marks.AnyRenderTarget(0x11ffc, 4));
+    CHECK(marks.AnyRenderTarget(0xf000, 0x2000)); // a range reaching into the first page
+    CHECK_FALSE(marks.AnyRenderTarget(0xf000, 0x1000));
+    CHECK_FALSE(marks.AnyRenderTarget(0x12000, 0x1000));
+    // The other marks are not moved, and this one is not moved by them.
+    CHECK_FALSE(marks.AnyImage(0x10000, 0x2000));
+    CHECK_FALSE(marks.AnyPool(0x10000, 0x2000));
+    CHECK_FALSE(marks.AnyQuery(0x10000, 0x2000));
+    CHECK_FALSE(marks.AnyPostedUse(0x10000, 0x2000)); // the guard's set is unchanged (E4d)
+    marks.MarkQuery(0x30000, 16);
+    marks.MarkImage(0x31000, 4096);
+    marks.MarkPool(0x32000, 4096);
+    CHECK_FALSE(marks.AnyRenderTarget(0x30000, 0x3000));
+    // A range past the space marks and finds nothing.
+    marks.MarkRenderTarget(std::uint64_t{1} << 40, 0x1000);
+    CHECK_FALSE(marks.AnyRenderTarget(std::uint64_t{1} << 40, 0x1000));
+    CHECK_FALSE(marks.AnyRenderTarget(0x10000, 0)); // an empty range has no page
+}
+
+TEST_CASE("RenderView macro_query_reads counters: the window takes them and the line says them only while stale",
+          "[render-view]") {
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.macro_query_reads_stale, 6);
+    V::CheckCounters::Add(counters.rt_mark_calls, 4);
+    V::CheckCounters::Add(counters.rt_mark_segments, 8);
+    V::CheckCounters::Add(counters.rt_mark_uncertain, 2);
+    V::CheckCounters::Add(counters.rt_mark_range_hits, 20);
+    V::CheckCounters::Add(counters.rt_mark_range_collisions, 6);
+    V::CheckCounters::Add(counters.rt_mark_range_gen_resets, 2);
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.macro_query_reads_stale == 6);
+    CHECK(window.rt_mark_calls == 4);
+    CHECK(window.rt_mark_segments == 8);
+    CHECK(window.rt_mark_uncertain == 2);
+    CHECK(window.rt_mark_range_hits == 20);
+    CHECK(window.rt_mark_range_collisions == 6);
+    CHECK(window.rt_mark_range_gen_resets == 2);
+    const std::string line = V::FormatMacroQueryReads(window, 2.0, true, true);
+    CHECK(line == "; macro_query_reads=stale: reads answered without catching R up 3/s, render target markings 2/s "
+                  "(segments translated 4/s, uncertain 1/s; ranges already marked 10/s, cache collisions 3/s, generation "
+                  "resets 1/s)");
+    CHECK(V::FormatMacroQueryReads(window, 2.0, false, true).empty());
+    CHECK(V::FormatMacroQueryReads(window, 2.0, false, false).empty());
+    CHECK(V::FormatMacroQueryReads(window, 2.0, true, false) ==
+          "; macro_query_reads=stale: inactive (render_thread is not on)");
+    // Taken: the next window starts at zero.
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.macro_query_reads_stale + next.rt_mark_calls + next.rt_mark_segments + next.rt_mark_uncertain +
+              next.rt_mark_range_hits + next.rt_mark_range_collisions + next.rt_mark_range_gen_resets ==
+          0);
+}
+
+// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5).
+TEST_CASE("render view posting line: E's park sleep by site and for a packet slot, in ms per second", "[render-view]") {
+    V::CheckCounters counters;
+    counters.catch_up_sleep_ticks[static_cast<std::size_t>(V::CatchUpSite::MemoryFlush)] = 8000;
+    counters.catch_up_sleep_ticks[static_cast<std::size_t>(V::CatchUpSite::Other)] = 2000;
+    counters.slot_wait_sleep_ticks = 4000;
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.slot_wait_sleep_ticks == 4000);
+    // ticks_per_us 1, 2 s: 8000 ticks = 8 ms over 2 s = 4.0 ms/s.
+    const std::string line = V::FormatPosting(window, 0, 0, 0, 0, 0, 2.0, 1.0);
+    CHECK(line.find("; E park sleep by site (ms/s): memory flush 4.0, other 1.0, slot wait 2.0; stream writes") !=
+          std::string::npos);
+    CHECK(counters.Take().slot_wait_sleep_ticks == 0); // a window count
+    CHECK(counters.Take().catch_up_sleep_ticks[static_cast<std::size_t>(V::CatchUpSite::MemoryFlush)] == 0);
+    CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 0, 0, 2.0, 1.0).find("E park sleep by site (ms/s): none;") !=
+          std::string::npos);
+}
+
+TEST_CASE("OCCL_LEAN candidate: a fragment stage with no effect and no color write", "[render-view]") {
+    std::array<bool, 8> active{};
+    std::array<std::uint8_t, 8> masks{};
+    active[0] = active[1] = true;
+    const auto lean = [&](bool eligible, bool a2c, bool alpha_test, bool common, std::uint32_t count) {
+        return V::IsOcclLeanDraw(eligible, a2c, alpha_test, common, count, active, masks);
+    };
+    CHECK(lean(true, false, false, false, 2)); // nothing written
+    CHECK_FALSE(lean(false, false, false, false, 2));
+    CHECK_FALSE(lean(true, true, false, false, 2));
+    CHECK_FALSE(lean(true, false, true, false, 2));
+    masks[1] = 0x8; // a write on the second target
+    CHECK_FALSE(lean(true, false, false, false, 2));
+    CHECK(lean(true, false, false, false, 1)); // past the count
+    CHECK(lean(true, false, false, true, 2));  // common: target 0's mask (zero) applies to all
+    masks[0] = 0x1;
+    CHECK_FALSE(lean(true, false, false, true, 2));
+    masks = {};
+    masks[2] = 0xf; // a target past the count, and a target not bound
+    CHECK(lean(true, false, false, false, 8) == true);
+    active[2] = true;
+    CHECK_FALSE(lean(true, false, false, false, 8));
+    CHECK(lean(true, false, false, false, 2));
+    CHECK(lean(true, false, false, false, 0)); // no targets at all: a depth-only pass
+    CHECK_FALSE(V::IsOcclLeanDraw(true, false, false, false, 100, active, masks)); // the count is clamped to 8
+}
+
+// L4-0 (docs/draw-path-plan.md 32.49 item 2, 32.53): E's waits for R, spin and sleep, by site.
+namespace {
+std::uint64_t l4_clock_now = 0;
+std::uint64_t L4Clock() {
+    return l4_clock_now;
+}
+} // namespace
+
+TEST_CASE("render view waits: a timed wait adds its span, none without a counter", "[render-view]") {
+    std::atomic<std::uint64_t> counter{0};
+    l4_clock_now = 100;
+    {
+        const V::WaitSpan<std::uint64_t (*)()> span{&counter, &L4Clock};
+        l4_clock_now = 130; // the wait took 30 ticks
+    }
+    CHECK(counter.load() == 30);
+    {
+        const V::WaitSpan<std::uint64_t (*)()> span{&counter, &L4Clock};
+        l4_clock_now = 135;
+    }
+    CHECK(counter.load() == 35); // added, not replaced
+    {
+        const V::WaitSpan<std::uint64_t (*)()> span{&counter, &L4Clock};
+        l4_clock_now = 120; // a clock that went back adds nothing
+    }
+    CHECK(counter.load() == 35);
+    int reads = 0;
+    const auto counting_clock = [&reads] {
+        ++reads;
+        return std::uint64_t{0};
+    };
+    {
+        const V::WaitSpan<decltype(counting_clock)> span{nullptr, counting_clock};
+    }
+    CHECK(reads == 0); // statistics off: no clock read at all
+}
+
+TEST_CASE("render view waits: the line says each site and the total in ms per second", "[render-view]") {
+    V::CheckCounters counters;
+    counters.catch_up_wait_ticks[static_cast<std::size_t>(V::CatchUpSite::MemoryInvalidate)] = 8000;
+    counters.other_wait_ticks[static_cast<std::size_t>(V::OtherWait::PacketSlot)] = 2000;
+    counters.other_wait_ticks[static_cast<std::size_t>(V::OtherWait::LentBody)] = 6000;
+    const V::CheckSnapshot window = counters.Take();
+    // ticks_per_us 1, 2 s: 8000 ticks = 8 ms over 2 s = 4.0 ms/s.
+    CHECK(V::FormatWaits(window, 2.0, 1.0, false) ==
+          "; E waited for R (spin + sleep, ms/s) by site: memory invalidate 4.0, packet slot 1.0, parked for lent body "
+          "3.0; total 8.0 (two clock reads per wait; a wait inside a posted draw's entry counts in the post entry span "
+          "too)");
+    const V::CheckSnapshot next = counters.Take(); // a window count
+    CHECK(next.catch_up_wait_ticks[static_cast<std::size_t>(V::CatchUpSite::MemoryInvalidate)] == 0);
+    CHECK(next.other_wait_ticks[static_cast<std::size_t>(V::OtherWait::PacketSlot)] == 0);
+    CHECK(V::FormatWaits(next, 2.0, 1.0, false).empty());
+    CHECK(V::FormatWaits(next, 2.0, 1.0, true) ==
+          "; E waited for R (spin + sleep, ms/s) by site: none; total 0.0 (two clock reads per wait; a wait inside a "
+          "posted draw's entry counts in the post entry span too)");
+    for (std::size_t i = 0; i < V::OtherWaitNames.size(); ++i) {
+        V::CheckSnapshot only{};
+        only.other_wait_ticks[i] = 1000;
+        CHECK(V::FormatWaits(only, 1.0, 1.0, false).find(std::string{V::OtherWaitNames[i]} + " 1.0") != std::string::npos);
+    }
+    // BC1-0 (L4-D19): the engine gate keeps its slot under the new name.
+    CHECK(std::string{V::OtherWaitNames[static_cast<std::size_t>(V::OtherWait::EngineGate)]} == "engine gate");
+}
+
+// L4-1 (docs/draw-path-plan.md 32.49, 32.53, 32.57): the samples budget against the real Ledger.
+namespace {
+namespace S = VideoCommon::Samples;
+
+/// R's side of the samples counter, as the Vulkan streamer drives the Ledger (vk_query_cache.cpp), with no GPU: a drain
+/// is a failure of the budget, and nothing retires unless the test says so.
+struct LedgerModel {
+    S::Ledger ledger;
+    std::size_t slot{};
+    std::size_t query{};
+    std::size_t drains{};
+    std::uint64_t unbudgeted{}; ///< the streamer's NoteUnbudgetedMutation count (BC1-B3)
+    /// PD2-CARRY: operations run on E (outside a posted packet): each ledger mutation counts, as NoteUnbudgetedMutation does.
+    bool engine_side{false};
+    void Note() {
+        if (engine_side) {
+            ++unbudgeted;
+        }
+    }
+    void Seal() {
+        ledger.Retire();
+        REQUIRE(ledger.InFlight() < S::MaxPackets);
+        (void)ledger.Seal();
+        Note();
+    }
+    // Mutations of the ledger made outside a posted packet (E, the front under a fence, a lent body): each one counts, as
+    // the streamer's NoteUnbudgetedMutation does. None may drain here (E may, in the emulator; the test keeps the ring).
+    [[nodiscard]] bool ForeignHasRoom() const {
+        return ledger.InFlight() + 2 < S::MaxPackets && ledger.Slices() + 2 < S::MaxSlices && !ledger.Active();
+    }
+    void ForeignSeal() { // a fence's Presync of the front
+        S::Presync(ledger, [] {}, [this] {
+            Seal();
+            ++unbudgeted;
+        });
+    }
+    void ForeignReport(std::uint64_t address, std::size_t width) { // a report run on E
+        if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {
+            return;
+        }
+        ledger.AddReport(query++, address, width);
+        ++unbudgeted;
+    }
+    void ForeignReset() { // a lent body's reset
+        const S::ResetOutcome outcome = S::ResetTail(ledger, [] {}, [this] { Seal(); ++unbudgeted; }, [this] { ++drains; });
+        if (outcome == S::ResetOutcome::Zeroed) {
+            ++unbudgeted;
+        }
+        if (outcome == S::ResetOutcome::Discard || outcome == S::ResetOutcome::Sealed) {
+            ledger.Reset();
+            ++unbudgeted;
+        }
+    }
+    void ForeignBegin() { // a lent draw's slice
+        ledger.Begin(0, 1, slot++);
+        ledger.Pause();
+        ++unbudgeted;
+    }
+    void FillRing(std::size_t free_slots) {
+        while (ledger.InFlight() < S::MaxPackets - free_slots) {
+            ledger.Begin(0, 1, slot++);
+            ledger.Pause();
+            Seal();
+        }
+    }
+    void RetireAll() {
+        for (const auto& packet : ledger.Packets()) {
+            packet->cpu_done = true;
+            packet->gpu_done = true;
+            packet->published = true;
+        }
+        ledger.Retire();
+    }
+    V::SamplesPressure Pressure(bool with_regions) {
+        ledger.Retire(); // as the streamer's Pressure (L4-D6)
+        V::SamplesPressure pressure;
+        pressure.packets = S::MaxPackets - ledger.InFlight();
+        pressure.slices = S::MaxSlices - ledger.Slices();
+        pressure.reports = S::MaxReports - ledger.TailReports();
+        pressure.bank_slots = 1'000'000;
+        pressure.tail_has_report = ledger.TailHasReport();
+        pressure.last_is_zeroing = ledger.LastStepIsZeroing();
+        pressure.unbudgeted_mutations = unbudgeted;
+        if (with_regions) {
+            pressure.regions_known = true;
+            ledger.ForEachTailRegion([&](std::uint64_t address, std::size_t width) {
+                if (pressure.region_count < V::MaxSampleRegions) {
+                    pressure.regions[pressure.region_count++] = {address, width};
+                } else {
+                    pressure.regions_overflow = true;
+                }
+            });
+        }
+        return pressure;
+    }
+    void Wfi() { S::Presync(ledger, [this] { ledger.Pause(); }, [this] { Seal(); }); }
+    void Step() { // a draw or a clear: PrepareCounter, then a slice
+        S::Prepare(ledger, [] {}, [this] { Seal(); }, [this] { ++drains; });
+        ledger.Begin(0, 1, slot++);
+        ledger.Pause();
+        Note();
+    }
+    void Report(std::uint64_t address, std::size_t width) {
+        S::PrepareReport(ledger, address, width, [] {}, [this] { Seal(); }, [this] { ++drains; });
+        ledger.AddReport(query++, address, width);
+        Note();
+    }
+    void Reset() {
+        const S::ResetOutcome outcome = S::ResetTail(ledger, [] {}, [this] { Seal(); }, [this] { ++drains; });
+        if (outcome == S::ResetOutcome::Zeroed) {
+            Note();
+        }
+        if (outcome == S::ResetOutcome::Discard || outcome == S::ResetOutcome::Sealed) {
+            ledger.Reset();
+            Note();
+        }
+    }
+};
+
+enum class Op : std::uint8_t { Draw, Clear, Report, Reset, Wfi };
+struct Posted {
+    Op op;
+    std::uint64_t address;
+    std::size_t width;
+};
+} // namespace
+
+TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a drain, against the real Ledger",
+          "[render-view]") {
+    std::uint64_t accepted_reports = 0;
+    std::uint64_t reports_without_packet = 0;
+    std::uint64_t foreign_moves = 0;
+    for (std::uint32_t seed = 1; seed <= 40; ++seed) {
+        INFO("seed " << seed);
+        std::mt19937 rng{seed};
+        const auto pick = [&rng](std::uint32_t bound) { return static_cast<std::uint32_t>(rng() % bound); };
+        LedgerModel model;
+        model.FillRing(2 + pick(5)); // 2 to 6 free slots
+        // A tail with many regions (60+ for some seeds), some of them where the sequence reports.
+        const std::uint32_t initial_reports = seed % 3 == 0 ? 60 + pick(10) : pick(8);
+        for (std::uint32_t i = 0; i < initial_reports; ++i) {
+            model.ledger.AddReport(model.query++, 0x8000 + std::uint64_t{pick(512)} * 4, pick(2) != 0 ? 8 : 4);
+        }
+        V::SamplesPostBudget budget;
+        budget.Refresh(model.Pressure(true));
+        std::vector<Posted> queue; // posted by E, not played by R yet
+        const auto play = [&] {
+            for (const Posted& posted : queue) {
+                switch (posted.op) {
+                case Op::Draw:
+                case Op::Clear:
+                    model.Step();
+                    break;
+                case Op::Report:
+                    model.Report(posted.address, posted.width);
+                    break;
+                case Op::Reset:
+                    model.Reset();
+                    break;
+                case Op::Wfi:
+                    model.Wfi();
+                    break;
+                }
+                REQUIRE(model.drains == 0);
+                REQUIRE(model.ledger.InFlight() < S::MaxPackets);
+            }
+            queue.clear();
+        };
+        const auto pressure = [&model](bool with_regions) { return model.Pressure(with_regions); };
+        for (int step = 0; step < 3000; ++step) {
+            // R finishes what it was given on its own now and then (no catch-up of E, so no request to refresh).
+            if (!queue.empty() && pick(4) == 0) {
+                play();
+            }
+            // BC1-B3 (32.67): with R caught up, something other than the budget moves the ledger now and then.
+            if (queue.empty() && model.ForeignHasRoom() && pick(2) == 0) {
+                const std::size_t saved_drains = model.drains;
+                switch (pick(6)) {
+                case 0:
+                    model.ForeignSeal();
+                    break;
+                case 1:
+                case 5:
+                    model.ForeignReport(0x8000 + std::uint64_t{pick(24)} * 4, pick(2) != 0 ? 8 : 4);
+                    break;
+                case 2:
+                    model.ForeignReset();
+                    break;
+                case 3:
+                    model.ForeignBegin();
+                    break;
+                default:
+                    model.ForeignSeal();
+                    model.ForeignSeal();
+                    break;
+                }
+                model.drains = saved_drains;
+                ++foreign_moves;
+            }
+            if (queue.empty()) {
+                // The room is a lower bound of the real one (BC1-D8): slices only grow back through a predicted discard.
+                const V::SamplesPressure& room = budget.Room();
+                if (budget.NeedsRefresh() || room.unbudgeted_mutations != model.unbudgeted) {
+                    // stale by the count: the next reservation re-reads (checked by the drains below)
+                } else {
+                    REQUIRE(room.packets <= S::MaxPackets - model.ledger.InFlight());
+                    REQUIRE(room.slices <= S::MaxSlices - model.ledger.Slices());
+                    REQUIRE(room.reports <= S::MaxReports - model.ledger.TailReports());
+                    REQUIRE((!model.ledger.TailHasReport() || room.tail_has_report));
+                }
+            }
+            const Op op = static_cast<Op>(pick(10) < 5 ? 2 : pick(5));
+            // Addresses near each other: identical, A / A + 4 of 8 bytes, and distinct.
+            const std::uint64_t address = 0x8000 + std::uint64_t{pick(24)} * 4;
+            const std::size_t width = pick(2) != 0 ? 8 : 4;
+            const bool caught_up = queue.empty();
+            bool ok = false;
+            switch (op) {
+            case Op::Draw:
+                ok = budget.TryReserveDraw(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Clear:
+                ok = budget.TryReserveClear(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Report: {
+                const std::size_t packets_before = budget.Room().packets;
+                ok = budget.TryReserveQuery(address, width, caught_up, model.unbudgeted, pressure);
+                if (ok) {
+                    ++accepted_reports;
+                    reports_without_packet += budget.Room().packets == packets_before ? 1 : 0;
+                }
+                break;
+            }
+            case Op::Reset:
+                ok = budget.TryReserveReset(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Wfi:
+                ok = budget.TryReserveWfi(caught_up, model.unbudgeted, pressure);
+                if (ok) {
+                    budget.CommitWfi();
+                }
+                break;
+            }
+            if (ok) {
+                queue.push_back({op, address, width});
+                continue;
+            }
+            // Refused: the caller catches R up (R plays everything), and the GPU sometimes finishes what was sealed.
+            play();
+            if (pick(3) == 0 || budget.Room().packets <= V::SamplesPostBudget::Margin + 1) {
+                model.RetireAll();
+            }
+            budget.Refresh(model.Pressure(pick(2) == 0));
+        }
+        play();
+    }
+    CHECK(accepted_reports > 10000);
+    CHECK(reports_without_packet > 1000); // the new rule did let reports go without a packet
+    CHECK(foreign_moves > 200);           // BC1-B3: the ledger was moved behind the budget's back, and nothing drained
+}
+
+// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): the carried operations.
+namespace {
+V::CarriedOp ResetOp() {
+    V::CarriedOp op;
+    op.kind = V::CarriedKind::ResetCounter;
+    return op;
+}
+V::CarriedOp QueryOp(std::uint64_t address, std::uint32_t payload = 0) {
+    V::CarriedOp op;
+    op.kind = V::CarriedKind::Query;
+    op.query.address = address;
+    op.query.payload = payload;
+    return op;
+}
+} // namespace
+
+TEST_CASE("PD2-CARRY: CarriedQueue keeps order, holds eight and moves everything out with TakeAll", "[render-view]") {
+    V::CarriedQueue<> queue;
+    CHECK(queue.Empty());
+    CHECK_FALSE(queue.Full());
+    CHECK(sizeof(V::CarriedQueue<>) <= 264); // BC1-D5: 8 operations of 32 bytes and the count
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        CHECK_FALSE(queue.Full());
+        REQUIRE(queue.TryPush(QueryOp(0x1000 + i * 8, i)));
+        CHECK(queue.Size() == i + 1);
+    }
+    CHECK(queue.Full());
+    CHECK_FALSE(queue.TryPush(ResetOp())); // the ninth does not fit, and nothing changed
+    CHECK(queue.Size() == 8);
+    V::CarriedQueue<> out;
+    REQUIRE(out.TryPush(ResetOp())); // what `out` held is replaced
+    queue.TakeAll(out);
+    CHECK(queue.Empty());
+    REQUIRE(out.Size() == 8);
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        CHECK(out.At(i).kind == V::CarriedKind::Query);
+        CHECK(out.At(i).query.payload == i); // first in, first out
+        CHECK(out.At(i).query.address == 0x1000 + i * 8);
+    }
+    // A partly filled one moves too, and the emptied one takes new operations.
+    REQUIRE(queue.TryPush(ResetOp()));
+    REQUIRE(queue.TryPush(QueryOp(0x2000)));
+    V::CarriedQueue<> second;
+    queue.TakeAll(second);
+    CHECK(queue.Empty());
+    CHECK(second.Size() == 2);
+    CHECK(second.At(0).kind == V::CarriedKind::ResetCounter);
+    CHECK(second.At(1).query.address == 0x2000);
+    CHECK(queue.TryPush(ResetOp()));
+}
+
+TEST_CASE("PD2-CARRY BC1-B2/TRAP-2: a drain whose operations re-enter it runs each operation exactly once, in order",
+          "[render-view]") {
+    V::CarriedQueue<> queue;
+    bool draining = false;
+    std::atomic<std::uint64_t> reentries{0};
+    for (std::uint32_t i = 0; i < 5; ++i) {
+        REQUIRE(queue.TryPush(QueryOp(0x1000 + i * 8, i)));
+    }
+    std::vector<std::uint32_t> ran;
+    std::size_t nested_ran = 99;
+    const std::size_t ran_count = queue.Drain(draining, reentries, [&](const V::CarriedOp& op) {
+        // The whole list left before the first operation: the queue is empty from here on, and a drain started by this
+        // operation's own synchronization (CounterReportAt -> SyncOperation -> CatchUpRender) finds the guard.
+        CHECK(queue.Empty());
+        CHECK(draining);
+        ran.push_back(op.query.payload);
+        nested_ran = queue.Drain(draining, reentries, [&](const V::CarriedOp&) { ran.push_back(1000); });
+        CHECK(nested_ran == 0);
+    });
+    CHECK(ran_count == 5);
+    CHECK(ran == std::vector<std::uint32_t>{0, 1, 2, 3, 4});
+    CHECK(reentries.load() == 5); // each nested attempt was counted
+    CHECK_FALSE(draining);        // and the guard came back down
+    // Drained: nothing runs, nothing is counted.
+    CHECK(queue.Drain(draining, reentries, [&](const V::CarriedOp&) { ran.push_back(2000); }) == 0);
+    CHECK(reentries.load() == 5);
+    // The guard goes down also when an operation throws (the exception is the caller's: nothing runs twice later).
+    REQUIRE(queue.TryPush(ResetOp()));
+    REQUIRE(queue.TryPush(ResetOp()));
+    CHECK_THROWS(queue.Drain(draining, reentries, [&](const V::CarriedOp&) { throw std::runtime_error("op"); }));
+    CHECK_FALSE(draining);
+    CHECK(queue.Empty());
+    // A nested guard seen from outside: a drain asked while one runs does nothing, even with operations queued.
+    draining = true;
+    REQUIRE(queue.TryPush(ResetOp()));
+    CHECK(queue.Drain(draining, reentries, [&](const V::CarriedOp&) { ran.push_back(3000); }) == 0);
+    CHECK(queue.Size() == 1);
+    CHECK(reentries.load() == 6);
+    draining = false;
+}
+
+TEST_CASE("PD2-CARRY BC1-B1: a catch-up with R already caught up still drains the carried operations first, before the view sync",
+          "[render-view]") {
+    // The order of a catch-up entry (CatchUpRender): wait only when R was behind, then the carried operations, then the
+    // view sync, then the budget mark.
+    for (const bool caught_up : {true, false}) {
+        INFO("R was caught up: " << caught_up);
+        std::vector<std::string> steps;
+        V::CatchUpSteps(
+            caught_up, true, [&] { steps.push_back("wait"); }, [&] { steps.push_back("drain"); },
+            [&] { steps.push_back("sync"); }, [&] { steps.push_back("mark"); });
+        if (caught_up) {
+            CHECK(steps == std::vector<std::string>{"drain", "sync", "mark"});
+        } else {
+            CHECK(steps == std::vector<std::string>{"wait", "drain", "sync", "mark"});
+        }
+    }
+    std::vector<std::string> none;
+    V::CatchUpSteps(
+        true, false, [&] { none.push_back("wait"); }, [&] { none.push_back("drain"); }, [&] { none.push_back("sync"); },
+        [&] { none.push_back("mark"); });
+    CHECK(none == std::vector<std::string>{"sync", "mark"}); // nothing carried: no drain
+    // A report accepted with R caught up (carried, not run), then a catch-up without wait (an entry that lends a body):
+    // the report runs on E and the next reservation is accepted.
+    LedgerModel model;
+    model.FillRing(40);
+    V::SamplesPostBudget budget;
+    budget.Refresh(model.Pressure(true));
+    V::CarriedQueue<> pending;
+    bool draining = false;
+    std::atomic<std::uint64_t> reentries{0};
+    CHECK_FALSE(V::HasUnplayedWork(true, pending.Empty()));
+    REQUIRE(budget.TryReserveQuery(0x4000, 8, !V::HasUnplayedWork(true, pending.Empty()), model.unbudgeted,
+                                   [&](bool with_regions) { return model.Pressure(with_regions); }));
+    REQUIRE(pending.TryPush(QueryOp(0x4000)));
+    CHECK(V::HasUnplayedWork(true, pending.Empty())); // R is caught up and there is still work R has not seen
+    V::CatchUpSteps(
+        true, !pending.Empty(), [] {},
+        [&] {
+            model.engine_side = true;
+            pending.Drain(draining, reentries, [&](const V::CarriedOp& op) { model.Report(op.query.address, 8); });
+            model.engine_side = false;
+        },
+        [] {}, [&] { budget.MarkCaughtUp(); });
+    CHECK(pending.Empty());
+    CHECK(model.ledger.TailReports() == 1);
+    CHECK_FALSE(V::HasUnplayedWork(true, pending.Empty()));
+    CHECK(budget.TryReserveDraw(!V::HasUnplayedWork(true, pending.Empty()), model.unbudgeted,
+                                [&](bool with_regions) { return model.Pressure(with_regions); }));
+}
+
+TEST_CASE("PD2-CARRY BC1-D2: unplayed work is a packet R has not played or a carried operation no packet has", "[render-view]") {
+    CHECK_FALSE(V::HasUnplayedWork(true, true));
+    CHECK(V::HasUnplayedWork(false, true));
+    CHECK(V::HasUnplayedWork(true, false));
+    CHECK(V::HasUnplayedWork(false, false));
+}
+
+TEST_CASE("PD2-CARRY counters: the window takes the carried counts and the posting line says them", "[render-view]") {
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.carried_in_draws, 40);
+    V::CheckCounters::Add(counters.carried_in_clears, 8);
+    V::CheckCounters::Add(counters.carried_in_other, 6);
+    V::CheckCounters::Add(counters.carried_alone, 4);
+    V::CheckCounters::Add(counters.carried_packets[static_cast<std::size_t>(R::CarriedFlush::Full)], 2);
+    V::CheckCounters::Add(counters.carried_packets[static_cast<std::size_t>(R::CarriedFlush::Idle)], 4);
+    V::CheckCounters::Add(counters.carried_packets[static_cast<std::size_t>(R::CarriedFlush::Drain)], 6);
+    V::CheckCounters::Add(counters.carried_drained_on_e, 10);
+    V::CheckCounters::Add(counters.carried_drain_reentries, 2);
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.carried_in_draws == 40);
+    CHECK(window.carried_in_clears == 8);
+    CHECK(window.carried_in_other == 6);
+    CHECK(window.carried_alone == 4);
+    CHECK(window.carried_drained_on_e == 10);
+    CHECK(window.carried_drain_reentries == 2);
+    const std::string line = V::FormatPosting(window, 0, 0, 0, 0, 0, 2.0);
+    CHECK(line.find(", carried ops in draws 20/s, in clears 4/s, in other packets 3/s, alone 2/s, run on E 5/s, drain "
+                    "re-entries 1/s,") != std::string::npos);
+    CHECK(line.find(", CarriedOnly packets full 1/s, idle 2/s, drain 3/s,") != std::string::npos);
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.carried_packets == decltype(next.carried_packets){});
+    CHECK(next.carried_in_draws + next.carried_in_clears + next.carried_in_other + next.carried_alone +
+              next.carried_drained_on_e + next.carried_drain_reentries ==
+          0);
+}
+
+namespace {
+struct CarriedPacket {
+    std::vector<V::CarriedOp> carried; ///< played first, in order
+    bool has_own{false};
+    Op own{Op::Draw};
+};
+} // namespace
+
+TEST_CASE("PD2-CARRY: with reports and resets carried, drained on E and flushed as packets of their own, nothing drains on R "
+          "and the room stays a lower bound",
+          "[render-view]") {
+    std::uint64_t carried_in_packets = 0, drained_on_e = 0, alone = 0, foreign_moves = 0, refusals = 0;
+    for (std::uint32_t seed = 1; seed <= 40; ++seed) {
+        INFO("seed " << seed);
+        std::mt19937 rng{seed * 7919};
+        const auto pick = [&rng](std::uint32_t bound) { return static_cast<std::uint32_t>(rng() % bound); };
+        LedgerModel model;
+        model.FillRing(2 + pick(5));
+        V::SamplesPostBudget budget;
+        budget.Refresh(model.Pressure(true));
+        std::vector<CarriedPacket> queue; // posted by E, not played by R yet
+        V::CarriedQueue<> pending;        // accepted by E, in no packet yet
+        bool draining = false;
+        std::atomic<std::uint64_t> reentries{0};
+        const auto run_carried = [&](const V::CarriedOp& op) {
+            if (op.kind == V::CarriedKind::Query) {
+                model.Report(op.query.address, op.query.payload != 0 ? 8 : 4);
+            } else {
+                model.Reset();
+            }
+        };
+        const auto play = [&] { // R plays what was posted: each packet's carried operations first
+            for (const CarriedPacket& packet : queue) {
+                for (const V::CarriedOp& op : packet.carried) {
+                    run_carried(op);
+                    REQUIRE(model.drains == 0);
+                    REQUIRE(model.ledger.InFlight() < S::MaxPackets);
+                }
+                if (packet.has_own) {
+                    switch (packet.own) {
+                    case Op::Draw:
+                    case Op::Clear:
+                        model.Step();
+                        break;
+                    case Op::Wfi:
+                        model.Wfi();
+                        break;
+                    case Op::Report:
+                    case Op::Reset:
+                        FAIL("reports and resets are carried, never a packet of their own kind");
+                    }
+                    REQUIRE(model.drains == 0);
+                    REQUIRE(model.ledger.InFlight() < S::MaxPackets);
+                }
+            }
+            queue.clear();
+        };
+        const auto drain_on_engine = [&] { // E, R caught up: DrainCarriedOnEngine (outside a posted packet)
+            model.engine_side = true;
+            drained_on_e += pending.Drain(draining, reentries, run_carried);
+            model.engine_side = false;
+            REQUIRE(model.drains == 0); // reserved by the budget: no drain on E either
+            REQUIRE(model.ledger.InFlight() < S::MaxPackets);
+        };
+        const auto flush_as_packet = [&] { // FlushPendingCarriedAsPacket
+            if (pending.Empty()) {
+                return;
+            }
+            CarriedPacket packet;
+            V::CarriedQueue<> taken;
+            pending.TakeAll(taken);
+            for (std::size_t i = 0; i < taken.Size(); ++i) {
+                packet.carried.push_back(taken.At(i));
+            }
+            ++alone;
+            queue.push_back(std::move(packet));
+        };
+        const auto pressure = [&model](bool with_regions) { return model.Pressure(with_regions); };
+        for (int step = 0; step < 3000; ++step) {
+            // R finishes what it was given on its own; E flushes what it carries when it goes idle (BC1-TRAP-1).
+            if (!queue.empty() && pick(4) == 0) {
+                play();
+            }
+            if (!pending.Empty() && pick(10) == 0) {
+                if (queue.empty()) {
+                    drain_on_engine();
+                    budget.MarkCaughtUp();
+                } else {
+                    flush_as_packet();
+                }
+            }
+            const bool unplayed = V::HasUnplayedWork(queue.empty(), pending.Empty());
+            // BC1-B3 with R and E's list idle: foreign mutations count.
+            if (!unplayed && model.ForeignHasRoom() && pick(3) == 0) {
+                const std::size_t saved_drains = model.drains;
+                switch (pick(4)) {
+                case 0:
+                    model.ForeignSeal();
+                    break;
+                case 1:
+                    model.ForeignReport(0x8000 + std::uint64_t{pick(24)} * 4, pick(2) != 0 ? 8 : 4);
+                    break;
+                case 2:
+                    model.ForeignReset();
+                    break;
+                default:
+                    model.ForeignBegin();
+                    break;
+                }
+                model.drains = saved_drains;
+                ++foreign_moves;
+            }
+            if (!unplayed) {
+                const V::SamplesPressure& room = budget.Room();
+                if (!(budget.NeedsRefresh() || room.unbudgeted_mutations != model.unbudgeted)) {
+                    REQUIRE(room.packets <= S::MaxPackets - model.ledger.InFlight());
+                    REQUIRE(room.slices <= S::MaxSlices - model.ledger.Slices());
+                    REQUIRE(room.reports <= S::MaxReports - model.ledger.TailReports());
+                    REQUIRE((!model.ledger.TailHasReport() || room.tail_has_report));
+                }
+            }
+            const Op op = static_cast<Op>(pick(10) < 5 ? 2 : pick(5));
+            const std::uint64_t address = 0x8000 + std::uint64_t{pick(24)} * 4;
+            const std::size_t width = pick(2) != 0 ? 8 : 4;
+            const bool caught_up = !V::HasUnplayedWork(queue.empty(), pending.Empty());
+            bool ok = false;
+            switch (op) {
+            case Op::Draw:
+                ok = budget.TryReserveDraw(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Clear:
+                ok = budget.TryReserveClear(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Report:
+                ok = budget.TryReserveQuery(address, width, caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Reset:
+                ok = budget.TryReserveReset(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Wfi:
+                ok = budget.TryReserveWfi(caught_up, model.unbudgeted, pressure);
+                if (ok) {
+                    budget.CommitWfi();
+                }
+                break;
+            }
+            if (!ok) {
+                // Refused: E catches R up (R plays everything), runs what it carries, and the GPU sometimes finishes what
+                // was sealed; the next reservation re-reads the counter (MarkCaughtUp).
+                ++refusals;
+                play();
+                drain_on_engine();
+                if (pick(3) == 0 || budget.Room().packets <= V::SamplesPostBudget::Margin + 1) {
+                    model.RetireAll();
+                }
+                budget.MarkCaughtUp();
+                continue;
+            }
+            if (op == Op::Report || op == Op::Reset) {
+                if (pending.Full()) {
+                    flush_as_packet(); // eight wait: they leave as a packet of their own
+                }
+                REQUIRE(pending.TryPush(op == Op::Report ? QueryOp(address, width == 8 ? 1u : 0u) : ResetOp()));
+            } else {
+                CarriedPacket packet;
+                carried_in_packets += pending.Size();
+                V::CarriedQueue<> taken;
+                pending.TakeAll(taken);
+                for (std::size_t i = 0; i < taken.Size(); ++i) {
+                    packet.carried.push_back(taken.At(i));
+                }
+                packet.has_own = true;
+                packet.own = op;
+                queue.push_back(std::move(packet));
+            }
+        }
+        play();
+        drain_on_engine();
+    }
+    CHECK(carried_in_packets > 5000); // operations did ride in draws and clears
+    CHECK(drained_on_e > 1000);       // and were run on E by a drain
+    CHECK(alone > 20);                // a full list left as a packet of its own
+    CHECK(foreign_moves > 200);
+    CHECK(refusals > 100);
+}
+
+TEST_CASE("samples budget L4-1: with room and no crossing the whole sequence passes; a crossing, unknown regions or an "
+          "overflow spend a packet",
+          "[render-view]") {
+    LedgerModel model;
+    model.FillRing(3); // 3 free: a report that spends a packet leaves 2, the second leaves 1 = Margin
+    V::SamplesPostBudget budget;
+    budget.Refresh(model.Pressure(true));
+    // Disjoint regions (and identical repeats): never a seal, so far more reports than packets pass.
+    for (std::uint64_t i = 0; i < 40; ++i) {
+        INFO("report " << i);
+        REQUIRE(budget.TryReserveQuery(0x1000 + (i % 20) * 16, 8));
+        model.Report(0x1000 + (i % 20) * 16, 8);
+        REQUIRE(model.drains == 0);
+    }
+    CHECK(budget.Room().packets == 3);
+    // A / A + 4 of 8 bytes: may cross, spends a packet.
+    CHECK(budget.TryReserveQuery(0x1004, 8));
+    CHECK(budget.Room().packets == 2);
+    // A crossing with a region of the tail at the refresh, not posted since.
+    {
+        LedgerModel other;
+        other.ledger.AddReport(0, 0x2000, 8);
+        V::SamplesPostBudget fresh;
+        fresh.Refresh(other.Pressure(true));
+        const std::size_t before = fresh.Room().packets;
+        CHECK(fresh.TryReserveQuery(0x2000, 8)); // identical: no packet
+        CHECK(fresh.Room().packets == before);
+        CHECK(fresh.TryReserveQuery(0x2004, 4)); // crosses it: a packet
+        CHECK(fresh.Room().packets == before - 1);
+        CHECK(fresh.TryReserveQuery(0x2000, 8)); // now crosses the posted 0x2004: a packet again (the superset)
+        CHECK(fresh.Room().packets == before - 2);
+    }
+    // Regions not known (a refresh without them): every report spends a packet, as before.
+    {
+        LedgerModel other;
+        V::SamplesPostBudget unknown;
+        unknown.Refresh(other.Pressure(false));
+        const std::size_t before = unknown.Room().packets;
+        CHECK(unknown.TryReserveQuery(0x3000, 8));
+        CHECK(unknown.Room().packets == before - 1);
+    }
+    // More regions than kept: every report spends a packet.
+    {
+        LedgerModel other;
+        for (std::uint64_t i = 0; i < V::MaxSampleRegions + 1; ++i) {
+            other.ledger.AddReport(i, 0x10000 + i * 16, 8);
+        }
+        V::SamplesPostBudget full;
+        full.Refresh(other.Pressure(true));
+        CHECK(full.Room().regions_overflow);
+        const std::size_t before = full.Room().packets;
+        CHECK(full.TryReserveQuery(0x90000, 8));
+        CHECK(full.Room().packets == before - 1);
+    }
+}
+
+TEST_CASE("samples budget BC1-TRAP-3/B3/D9: the room is re-read only when a catch-up asked, the count of unbudgeted ledger "
+          "mutations moved, or the reservation would fail or spend a packet",
+          "[render-view]") {
+    LedgerModel model;
+    model.FillRing(40);
+    V::SamplesPostBudget budget;
+    int reads = 0;
+    const auto pressure = [&](bool with_regions) {
+        ++reads;
+        return model.Pressure(with_regions);
+    };
+    // Not valid yet (startup): no read even with R caught up, nothing posted.
+    CHECK_FALSE(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+    CHECK(reads == 0);
+    budget.Refresh(model.Pressure(true));
+    // Plenty of room, nothing moved, no needs_refresh: draws, clears and disjoint reports never read (BC1-TRAP-3).
+    for (std::uint64_t i = 0; i < 50; ++i) {
+        REQUIRE(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+        REQUIRE(budget.TryReserveClear(true, model.unbudgeted, pressure));
+        REQUIRE(budget.TryReserveQuery(0x1000, 8, true, model.unbudgeted, pressure)); // the same region: no seal
+    }
+    CHECK(reads == 0);
+    // A crossing report would spend a packet: it reads (once) before it does.
+    CHECK(budget.TryReserveQuery(0x1004, 8, true, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    // MarkCaughtUp (a catch-up or a carried drain): the next reservation re-reads, the one after it does not.
+    reads = 0;
+    budget.MarkCaughtUp();
+    CHECK(budget.NeedsRefresh());
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    CHECK_FALSE(budget.NeedsRefresh());
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    // R behind with needs_refresh: nothing is read and nothing is posted (the stale room is not trusted).
+    budget.MarkCaughtUp();
+    CHECK_FALSE(budget.TryReserveDraw(false, model.unbudgeted, pressure));
+    CHECK_FALSE(budget.TryReserveReset(false, model.unbudgeted, pressure));
+    CHECK_FALSE(budget.TryReserveQuery(0x5000, 8, false, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure)); // caught up: read, posted
+    CHECK(reads == 2);
+    // BC1-D9: a packet without a reservation (a fragment barrier) serves a catch-up's request too.
+    budget.MarkCaughtUp();
+    budget.RefreshIfNeeded(true, model.unbudgeted, pressure);
+    CHECK(reads == 3);
+    CHECK_FALSE(budget.NeedsRefresh());
+    // BC1-B3: the ledger moved by something the budget did not pay for (a fence's seal on the front). R caught up: the next
+    // reservation sees the count and re-reads; the room then is the real one.
+    reads = 0;
+    model.ledger.AddReport(model.query++, 0x7000, 8);
+    model.ForeignSeal();
+    const std::size_t believed = budget.Room().packets;
+    CHECK(model.unbudgeted == 1);
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    CHECK(budget.Room().packets == S::MaxPackets - model.ledger.InFlight());
+    CHECK(budget.Room().packets < believed);
+    // The same with R behind: the count raises needs_refresh (refuse until the next catch-up), no read.
+    reads = 0;
+    model.ForeignBegin();
+    CHECK_FALSE(budget.TryReserveDraw(false, model.unbudgeted, pressure));
+    CHECK(budget.NeedsRefresh());
+    CHECK(reads == 0);
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    // BC1-D9: a packet outside the reservations (a fragment barrier) re-reads on a moved count, without the needs_refresh guard.
+    reads = 0;
+    model.ForeignBegin();
+    CHECK_FALSE(budget.NeedsRefresh());
+    budget.RefreshIfNeeded(true, model.unbudgeted, pressure);
+    CHECK(reads == 1);
+    budget.RefreshIfNeeded(true, model.unbudgeted, pressure); // nothing moved: no read
+    CHECK(reads == 1);
+    // Invalid (a bind): never read, never raised.
+    budget.Invalidate();
+    model.ForeignBegin();
+    budget.RefreshIfNeeded(true, model.unbudgeted, pressure);
+    CHECK(reads == 1);
+    CHECK_FALSE(budget.NeedsRefresh());
+    // A step that would fail with R caught up reads once to see what R retired (the limit may have grown back).
+    LedgerModel tight;
+    tight.FillRing(3);
+    tight.RetireAll(); // the GPU finished everything the ring held
+    V::SamplesPostBudget low;
+    low.Refresh(V::SamplesPressure{1, 100, 100, 100}); // believed full: a refusal without the read
+    int tight_reads = 0;
+    const auto tight_pressure = [&](bool with_regions) {
+        ++tight_reads;
+        return tight.Pressure(with_regions);
+    };
+    CHECK(low.TryReserveDraw(true, tight.unbudgeted, tight_pressure));
+    CHECK(tight_reads == 1);
+    // With R behind the same refusal stands and nothing is read.
+    low.Refresh(V::SamplesPressure{1, 100, 100, 100});
+    CHECK_FALSE(low.TryReserveDraw(false, tight.unbudgeted, tight_pressure));
+    CHECK(tight_reads == 1);
+}
+
+TEST_CASE("samples budget BC1-TRAP-4/D8: a reset is predicted by the Ledger's outcome (discard, already zero, zeroing), and "
+          "the prediction stays a lower bound",
+          "[render-view]") {
+    LedgerModel model;
+    model.FillRing(40);
+    V::SamplesPostBudget budget;
+    // A tail with no report: a reset discards it (slices back to MaxSlices) and spends no step, however low `slices` was.
+    {
+        V::SamplesPressure room{40, 2, 100, 100};
+        budget.Refresh(room);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == S::MaxSlices);
+        CHECK(budget.TryReserveReset()); // again: still a discard
+        CHECK(budget.Room().slices == S::MaxSlices);
+    }
+    // A report on the tail: the first reset takes a step, the second (already zero) takes none.
+    {
+        V::SamplesPressure room = WithTail(40, 10, 100, 100);
+        budget.Refresh(room);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == 9);
+        CHECK(budget.Room().last_is_zeroing);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == 9);
+        // A draw and a report take the zeroing off the room's answer (the real Ledger keeps it after a report: the room
+        // is conservative there, BC1-D8) and the next reset spends a step again.
+        CHECK(budget.TryReserveDraw());
+        CHECK_FALSE(budget.Room().last_is_zeroing);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == 7);
+        CHECK(budget.TryReserveQuery(0x1000, 8));
+        CHECK_FALSE(budget.Room().last_is_zeroing);
+        CHECK(budget.Room().tail_has_report);
+    }
+    // A report accepted on a tail without one makes the tail's reset a real step (not a discard that would raise `slices`).
+    {
+        budget.Refresh(V::SamplesPressure{40, 10, 100, 100});
+        CHECK_FALSE(budget.Room().tail_has_report);
+        CHECK(budget.TryReserveQuery(0x1000, 8));
+        CHECK(budget.Room().tail_has_report);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == 9);
+    }
+    // A reset that would fail with R caught up reads once: what R retired may have made room (and a report on the tail whose
+    // reset the believed room refused is posted after the read); with R behind the refusal stands, with no read.
+    {
+        int reads = 0;
+        const auto pressure = [&](bool with_regions) {
+            ++reads;
+            return model.Pressure(with_regions);
+        };
+        model.ledger.AddReport(model.query++, 0x1000, 8);
+        budget.Refresh(WithTail(40, V::SamplesPostBudget::Margin, 100, 100));
+        CHECK_FALSE(budget.TryReserveReset(false, model.unbudgeted, pressure));
+        CHECK(reads == 0);
+        CHECK(budget.TryReserveReset(true, model.unbudgeted, pressure));
+        CHECK(reads == 1);
+    }
+    // At the margin a reset with a report on the tail and a step to spend is refused; a discard or an already-zero one is not.
+    {
+        budget.Refresh(WithTail(40, V::SamplesPostBudget::Margin, 100, 100));
+        CHECK_FALSE(budget.TryReserveReset());
+        V::SamplesPressure zero = WithTail(40, V::SamplesPostBudget::Margin, 100, 100);
+        zero.last_is_zeroing = true;
+        budget.Refresh(zero);
+        CHECK(budget.TryReserveReset());
+        budget.Refresh(V::SamplesPressure{40, V::SamplesPostBudget::Margin, 100, 100}); // no report: discard
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == S::MaxSlices);
+    }
+    // The Streamer's answers: the real Ledger agrees with each prediction.
+    {
+        LedgerModel real;
+        real.FillRing(40);
+        real.ledger.Begin(0, 1, real.slot++);
+        real.ledger.Pause();
+        V::SamplesPostBudget predicted;
+        predicted.Refresh(real.Pressure(true)); // no report
+        CHECK_FALSE(predicted.Room().tail_has_report);
+        CHECK(predicted.TryReserveReset());
+        real.Reset();
+        CHECK(predicted.Room().slices == S::MaxSlices - real.ledger.Slices());
+        real.ledger.AddReport(real.query++, 0x1000, 8);
+        predicted.Refresh(real.Pressure(true));
+        CHECK(predicted.Room().tail_has_report);
+        CHECK(predicted.TryReserveReset());
+        real.Reset(); // Zeroed
+        CHECK(predicted.Room().slices == S::MaxSlices - real.ledger.Slices());
+        CHECK(predicted.Room().last_is_zeroing == real.ledger.LastStepIsZeroing());
+        // Ledger::AddReport leaves last_is_zeroing; the budget's room drops it (conservative), a refresh gives it back.
+        CHECK(predicted.TryReserveQuery(0x2000, 8));
+        real.ledger.AddReport(real.query++, 0x2000, 8);
+        CHECK(real.ledger.LastStepIsZeroing());
+        CHECK_FALSE(predicted.Room().last_is_zeroing);
+    }
+}
+
+TEST_CASE("samples budget L4-D15: a region joins the superset once", "[render-view]") {
+    LedgerModel model;
+    model.FillRing(40);
+    V::SamplesPostBudget budget;
+    budget.Refresh(model.Pressure(true));
+    for (int i = 0; i < 100; ++i) {
+        REQUIRE(budget.TryReserveQuery(0x1000, 8));
+        REQUIRE(budget.TryReserveQuery(0x1008, 8));
+    }
+    CHECK(budget.Room().region_count == 2);
+    CHECK_FALSE(budget.Room().regions_overflow);
+}
+
+TEST_CASE("render pages PD2-RT-MEMO: MarkedRangeCache answers Hit, MissCold and MissCollision, and a new generation drops "
+          "everything",
+          "[render-view][render-pages]") {
+    using Cache = VideoCommon::RenderPages::MarkedRangeCache;
+    using Outcome = Cache::LookupOutcome;
+    constexpr std::uint64_t memory_a = 1;
+    constexpr std::uint64_t memory_b = 2;
+    Cache cache;
+    // The first generation is a reset (nothing was prepared), the same one again is not.
+    CHECK(cache.Prepare(1));
+    CHECK_FALSE(cache.Prepare(1));
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::MissCold);
+    cache.Insert(memory_a, 0x10000, 0x4000);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::Hit);
+    // Another address space, address or size is not a hit.
+    CHECK(cache.Lookup(memory_b, 0x10000, 0x4000) != Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, 0x20000, 0x4000) != Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x8000) != Outcome::Hit);
+    // Two tuples of one slot: the second is a collision until it replaces the first, which then collides.
+    std::uint64_t other = 0;
+    for (std::uint64_t address = 0x20000; address < 0x20000 + 0x100000 * 256; address += 0x1000) {
+        if (cache.Lookup(memory_a, address, 0x4000) == Outcome::MissCollision) {
+            other = address;
+            break;
+        }
+    }
+    REQUIRE(other != 0);
+    // The same address space and address with another size, in the same slot: a collision, never a hit.
+    std::uint64_t other_size = 0;
+    for (std::uint64_t size = 0x1000; size < 0x1000 * 4096; size += 0x1000) {
+        if (cache.Lookup(memory_a, 0x10000, size) == Outcome::MissCollision) {
+            other_size = size;
+            break;
+        }
+    }
+    REQUIRE(other_size != 0);
+    CHECK(cache.Lookup(memory_a, 0x10000, other_size) != Outcome::Hit);
+    cache.Insert(memory_a, other, 0x4000);
+    CHECK(cache.Lookup(memory_a, other, 0x4000) == Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::MissCollision);
+    // A mapping change drops every entry, and says so once.
+    CHECK(cache.Prepare(3));
+    CHECK(cache.Lookup(memory_a, other, 0x4000) == Outcome::MissCold);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::MissCold);
+    CHECK_FALSE(cache.Prepare(3));
+    // An empty range is never kept, and never evicts a range that sits in its slot.
+    cache.Insert(memory_a, 0x30000, 0);
+    CHECK(cache.Lookup(memory_a, 0x30000, 0) == Outcome::MissCold);
+    cache.Insert(memory_a, 0x10000, 0x4000);
+    std::uint64_t empty_at = 0;
+    for (std::uint64_t address = 0x1000; address < 0x1000 * 8192; address += 0x1000) {
+        if (cache.Lookup(memory_a, address, 0) == Outcome::MissCollision) {
+            empty_at = address;
+            break;
+        }
+    }
+    REQUIRE(empty_at != 0);
+    cache.Insert(memory_a, empty_at, 0);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::Hit);
+}
+
+TEST_CASE("render pages PD2-RT-MEMO: a marking feeds the cache only when it named every page in a stable generation",
+          "[render-view][render-pages]") {
+    using Cache = VideoCommon::RenderPages::MarkedRangeCache;
+    using Outcome = Cache::LookupOutcome;
+    constexpr std::uint64_t memory_id = 1;
+    const std::array<Cache::Range, 2> ranges{{{0x10000, 0x4000}, {0x80000, 0x2000}}};
+    const auto holds = [&](Cache& cache) {
+        return cache.Lookup(memory_id, 0x10000, 0x4000) == Outcome::Hit ||
+               cache.Lookup(memory_id, 0x80000, 0x2000) == Outcome::Hit;
+    };
+    constexpr std::uint64_t quiet = 1; // a quiet table is odd (MapGeneration::Stable)
+    {
+        Cache cache;
+        cache.InsertStable(memory_id, ranges.data(), ranges.size(), true, quiet, quiet);
+        CHECK(cache.Lookup(memory_id, 0x10000, 0x4000) == Outcome::Hit);
+        CHECK(cache.Lookup(memory_id, 0x80000, 0x2000) == Outcome::Hit);
+    }
+    {
+        Cache cache; // not every page named
+        cache.InsertStable(memory_id, ranges.data(), ranges.size(), false, quiet, quiet);
+        CHECK_FALSE(holds(cache));
+    }
+    {
+        Cache cache; // the generation moved during the translations
+        cache.InsertStable(memory_id, ranges.data(), ranges.size(), true, quiet, quiet + 2);
+        CHECK_FALSE(holds(cache));
+    }
+    {
+        Cache cache; // a change in progress (the other parity)
+        cache.InsertStable(memory_id, ranges.data(), ranges.size(), true, quiet + 1, quiet + 1);
+        CHECK_FALSE(holds(cache));
+    }
+}
+
+
+TEST_CASE("render pages BC1-B4: a recycled address space translates again in generation one",
+          "[render-view][render-pages][bc1-b4]") {
+    namespace RP = VideoCommon::RenderPages;
+    using Outcome = RP::MarkedRangeCache::LookupOutcome;
+    struct AddressSpace {
+        std::uint64_t id;
+        std::uint64_t device_address;
+    };
+    constexpr std::uint64_t generation = 1;
+    constexpr RP::MarkedRangeCache::Range range{0x10000, 0x1000};
+    RP::MarkedRangeCache cache;
+    RP::Marks marks{16};
+    std::optional<AddressSpace> storage{AddressSpace{1, 2 * range.size}};
+    const void* const address = &*storage;
+    const auto mark = [&] {
+        const auto outcome = cache.Lookup(storage->id, range.gpu_addr, range.size);
+        if (outcome != Outcome::Hit) {
+            marks.MarkRenderTarget(storage->device_address, range.size);
+            cache.InsertStable(storage->id, &range, 1, true, generation, generation);
+        }
+        return outcome;
+    };
+    CHECK(cache.Prepare(generation));
+    CHECK(mark() == Outcome::MissCold);
+    CHECK(mark() == Outcome::Hit);
+
+    // Find a new ID in the same slot, so the equality check has to distinguish the instances.
+    std::uint64_t new_id = 1 + (std::uint64_t{1} << 32);
+    for (std::size_t i = 0; i < 4096 &&
+                            cache.Lookup(new_id, range.gpu_addr, range.size) == Outcome::MissCold; ++i) {
+        new_id += std::uint64_t{1} << 32;
+    }
+    storage.emplace(AddressSpace{new_id, 3 * range.size});
+    CHECK(&*storage == address);
+    CHECK_FALSE(cache.Prepare(generation));
+    CHECK(mark() == Outcome::MissCollision);
+    CHECK(marks.AnyRenderTarget(storage->device_address, range.size));
+    CHECK(mark() == Outcome::Hit);
+}
+
+TEST_CASE("PD2-SYNC-DIRTY: ShouldSyncView skips only when every input says nothing moved", "[render-view]") {
+    CHECK_FALSE(V::ShouldSyncView(true, true, true, true, false, false, 0, false));
+    // Each input alone makes the sync run.
+    CHECK(V::ShouldSyncView(false, true, true, true, false, false, 0, false)); // R was behind
+    CHECK(V::ShouldSyncView(true, false, true, true, false, false, 0, false)); // the last sync was not at a catch-up
+    CHECK(V::ShouldSyncView(true, true, false, true, false, false, 0, false)); // another bound engine
+    CHECK(V::ShouldSyncView(true, true, true, false, false, false, 0, false)); // another epoch
+    CHECK(V::ShouldSyncView(true, true, true, true, true, false, 0, false));   // a seed is asked
+    CHECK(V::ShouldSyncView(true, true, true, true, false, true, 0, false));   // an HLE program is writing
+    CHECK(V::ShouldSyncView(true, true, true, true, false, false, 1, false));  // a word was written
+    CHECK(V::ShouldSyncView(true, true, true, true, false, false, 0, true));   // a forwarded flag is set
+}
+
+TEST_CASE("PD2-SYNC-DIRTY: Pack with nothing written and no seed answers an empty delta and takes no scan", "[render-view]") {
+    constexpr std::size_t kSmall = 64;
+    V::WrittenWords<kSmall> written;
+    std::array<V::Word, kSmall> words{};
+    std::array<std::array<std::uint8_t, kSmall>, 1> tables{};
+    V::Delta<8> delta;
+    // Garbage from an earlier packet: the empty answer must clear all of it.
+    delta.count = 5;
+    delta.overflow = true;
+    delta.seed = true;
+    delta.raised.Set(3);
+    V::Pack(written, words.data(), tables, false, delta);
+    CHECK(delta.count == 0);
+    CHECK_FALSE(delta.overflow);
+    CHECK_FALSE(delta.seed);
+    CHECK_FALSE(delta.raised.Test(3));
+    CHECK(written.Count() == 0);
+    // A seed asked still answers a seed, and a written word still answers its pair.
+    V::Pack(written, words.data(), tables, true, delta);
+    CHECK(delta.seed);
+    written.Note(7);
+    words[7] = 42;
+    V::Pack(written, words.data(), tables, false, delta);
+    REQUIRE(delta.count == 1);
+    CHECK(delta.pairs[0].index == 7);
+    CHECK(delta.pairs[0].value == 42);
+    CHECK(written.Count() == 0);
+}
+
+TEST_CASE("PD2-SYNC-DIRTY counters: the window takes sync_view_skipped and the reports without a packet; the lines say them",
+          "[render-view]") {
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.sync_view_skipped, 30);
+    V::CheckCounters::Add(counters.samples_reports_no_packet, 10);
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.sync_view_skipped == 30);
+    CHECK(window.samples_reports_no_packet == 10);
+    CHECK(V::FormatPosting(window, 0, 0, 0, 0, 0, 2.0).find(", sync view skipped 15/s,") != std::string::npos);
+    // Reports without a packet alone keep the seals part on (it is not empty), and it says them per second.
+    CHECK(V::FormatSamplesSeals(window, 2.0, false) ==
+          "; samples seals in a posted packet: cross 0/s; must be 0: full 0, slices 0, reset 0, other 0; reports without "
+          "packet 5/s");
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.sync_view_skipped + next.samples_reports_no_packet == 0);
+}
+
+TEST_CASE("samples seals L4-1: by cause on R, only a crossing is not a defect, and the line says them", "[render-view]") {
+    CHECK_FALSE(V::SealOnRenderIsDefect(V::SealCause::Cross));
+    CHECK(V::SealOnRenderIsDefect(V::SealCause::Full));
+    CHECK(V::SealOnRenderIsDefect(V::SealCause::Slices));
+    CHECK(V::SealOnRenderIsDefect(V::SealCause::Reset));
+    CHECK(V::SealOnRenderIsDefect(V::SealCause::Other));
+    CHECK(V::SealOnRenderIsDefect(V::SealCause::Sync));
+    CHECK_FALSE(V::SealOnRenderIsDefect(V::SealCause::Sync, true));
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Cross)], 40);
+    V::CheckCounters::Add(counters.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Reset)], 2);
+    V::CheckCounters::Add(counters.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Other)], 3);
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(V::FormatSamplesSeals(window, 2.0, false) ==
+          "; samples seals in a posted packet: cross 20/s; must be 0: full 0, slices 0, reset 2, other 3; reports without "
+          "packet 0/s");
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Cross)] == 0);
+    CHECK(V::FormatSamplesSeals(next, 2.0, false).empty());
+    CHECK(V::FormatSamplesSeals(next, 2.0, true) ==
+          "; samples seals in a posted packet: cross 0/s; must be 0: full 0, slices 0, reset 0, other 0; reports without "
+          "packet 0/s");
+    V::CheckSnapshot full{};
+    full.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Full)] = 1;
+    full.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Slices)] = 4;
+    CHECK(V::FormatSamplesSeals(full, 1.0, false).find("full 1, slices 4") != std::string::npos);
+}
+
+namespace {
+struct ResetFatalHalt {
+    ~ResetFatalHalt() {
+        R::fatal_halt.store(false, std::memory_order_relaxed);
+    }
+};
+} // namespace
+
+TEST_CASE("PD2-CARRY BC1-B5: a failure on R retires queued packets without playing them", "[render-view][bc1-b5]") {
+    const ResetFatalHalt reset;
+    struct Playback {
+        V::CarriedQueue<> carries;
+        std::atomic<bool> ready{};
+        unsigned carried{};
+        unsigned draws{};
+    } playback;
+    REQUIRE(playback.carries.TryPush(QueryOp(0x1000)));
+    REQUIRE(playback.carries.TryPush(QueryOp(0x2000)));
+    R::Counters counters;
+    R::Channel<4> channel{counters};
+    channel.Start();
+    channel.Post([](void* context) {
+        auto& state = *static_cast<Playback*>(context);
+        state.ready.wait(false, std::memory_order_acquire);
+        R::PublishHaltOnFailure([&] {
+            for (std::size_t i = 0; i < state.carries.Size(); ++i) {
+                ++state.carried;
+                if (state.carries.At(i).query.address == 0x1000) {
+                    throw std::runtime_error("injected failure on R");
+                }
+            }
+        });
+        ++state.draws;
+    }, &playback);
+    const auto last = channel.Post([](void* context) { ++static_cast<Playback*>(context)->draws; }, &playback);
+    playback.ready.store(true, std::memory_order_release);
+    playback.ready.notify_one();
+
+    const std::atomic<bool> pending{};
+    const auto front_drain = [&] {
+        return R::WaitForPostedAndCarried(pending, [&] { return channel.WaitForAllPosted(); }, [](auto) {});
+    };
+    CHECK_THROWS_AS(front_drain(), std::runtime_error);
+    CHECK(channel.Played() == last);
+    CHECK(playback.carried == 1);
+    CHECK(playback.draws == 0);
+    CHECK_THROWS_WITH(channel.Drain(), "injected failure on R");
+}
+
+TEST_CASE("PD2-CARRY BC1-B5: a failure on E clears pending carry and aborts the front drain", "[render-view][bc1-b5]") {
+    const ResetFatalHalt reset;
+    V::CarriedQueue<> queue;
+    REQUIRE(queue.TryPush(QueryOp(0x1000)));
+    REQUIRE(queue.TryPush(QueryOp(0x2000)));
+    std::atomic<bool> pending{true};
+    std::atomic<std::uint64_t> reentries{};
+    bool draining = false;
+    unsigned ran = 0;
+    std::string error;
+    const auto front_drain = [&] {
+        return R::WaitForPostedAndCarried(pending, [] { return false; }, [&](auto) {
+            // Fail on E after the front reached the pending wait.
+            std::jthread engine{[&] {
+                try {
+                    V::DrainPendingCarried(queue, draining, pending, reentries, [&](const auto& op) {
+                        ++ran;
+                        if (op.query.address == 0x1000) {
+                            throw std::runtime_error("injected failure on E");
+                        }
+                    });
+                } catch (const std::runtime_error& e) {
+                    error = e.what();
+                }
+            }};
+        });
+    };
+    CHECK_THROWS_AS(front_drain(), std::runtime_error);
+    CHECK(error == "injected failure on E");
+    CHECK(ran == 1);
+    CHECK_FALSE(pending.load(std::memory_order_acquire));
+    CHECK_FALSE(R::front_asks_carried.load(std::memory_order_acquire));
+    CHECK_FALSE(draining);
+    CHECK(queue.Empty());
+}
+
+TEST_CASE("PD2-CARRY BC1-B5: the front notices a halt while E still holds carry", "[render-view][bc1-b5]") {
+    const ResetFatalHalt reset;
+    std::atomic<bool> pending{true};
+    unsigned pauses = 0;
+    const auto front_drain = [&] {
+        return R::WaitForPostedAndCarried(pending, [] { return false; }, [&](auto) {
+            if (++pauses == 1) {
+                R::PublishFatalHalt();
+            } else {
+                pending.store(false, std::memory_order_release);
+            }
+        });
+    };
+    CHECK_THROWS_AS(front_drain(), std::runtime_error);
+    CHECK(pauses == 1);
+    CHECK(pending.load(std::memory_order_acquire));
+    CHECK_FALSE(R::front_asks_carried.load(std::memory_order_acquire));
+}
+
+TEST_CASE("MacroQueryRead BC1-B5: a halted render thread prevents the guest report copy", "[render-view]") {
+    namespace RP = VideoCommon::RenderPages;
+    const ResetFatalHalt reset;
+    constexpr std::uint64_t address = 0x1000;
+    constexpr std::uint64_t report = 37;
+    RP::Marks marks{16};
+    marks.MarkQuery(address, sizeof(report));
+    std::uint64_t destination = 0;
+    unsigned catch_ups = 0;
+
+    // Model ReadBlockImpl's flush-before-copy boundary with the production policy predicate and halt check.
+    const auto read_report = [&](bool halt_after_decision) {
+        const V::MacroQueryReadScope scope;
+        V::MacroQueryReadInputs in;
+        in.render_thread_on = in.stale_policy = in.on_lender = in.lists_fed = true;
+        in.in_macro_read = V::MacroQueryReadScope::Active();
+        in.any_query = marks.AnyQuery(address, sizeof(report));
+        in.fatal_halt = R::fatal_halt.load(std::memory_order_acquire);
+        const auto verdict = V::DecideMacroQueryRead(in);
+        if (halt_after_decision) {
+            R::PublishFatalHalt();
+        }
+        if (verdict == V::MacroQueryReadVerdict::CatchUp) {
+            ++catch_ups;
+        }
+        R::ThrowIfFatalHalt();
+        destination = report;
+    };
+
+    SECTION("eligible report with no halt") {
+        CHECK_NOTHROW(read_report(false));
+        CHECK(destination == report);
+        CHECK(catch_ups == 0);
+    }
+    SECTION("halt published before the decision") {
+        R::PublishFatalHalt();
+        CHECK_THROWS_AS(read_report(false), std::runtime_error);
+        CHECK(destination == 0);
+        CHECK(catch_ups == 1);
+    }
+    SECTION("halt published after an eligible decision") {
+        CHECK_THROWS_AS(read_report(true), std::runtime_error);
+        CHECK(destination == 0);
+        CHECK(catch_ups == 0);
+    }
+}
+
+TEST_CASE("RT-M1: classify again after discovering the pipeline kind", "[render-view][rt-m1]") {
+    namespace M = VideoCommon::MeshDraw;
+    V::DrawFacts facts{.posting = true, .view_seeded = true, .pipeline_ready = true};
+    M::Limits limits{.max_task_workgroup_count = 8, .max_mesh_workgroup_count = 12};
+    using Reason = V::LendReason;
+    for (const M::DrawRegisters registers : {
+             M::DrawRegisters{.vertex_count = 9, .quad_topology = true},
+             M::DrawRegisters{.indexed = true, .index_count = 9},
+         }) {
+        CHECK(V::ClassifyTwoStage(facts, true, false) == Reason::Posted);
+        CHECK(V::ClassifyTwoStage(facts, true, true) == Reason::IndexConversion);
+
+        auto mesh = facts;
+        mesh.mesh = true;
+        CHECK(V::ClassifyTwoStage(mesh, true, true) == Reason::Posted);
+        const auto launch = M::LaunchOf(registers);
+        CHECK(launch.groups == 9);
+        CHECK(V::CheckPostedMesh(limits, false, launch) == Reason::Posted);
+        CHECK(V::CheckPostedMesh(limits, true, launch) == Reason::Mesh);
+        auto limited = limits;
+        limited.max_mesh_workgroup_count = 8;
+        CHECK(V::CheckPostedMesh(limited, false, launch) == Reason::Mesh);
+
+        mesh.transform_feedback = true;
+        CHECK(V::ClassifyTwoStage(mesh, true, true) == Reason::TransformFeedback);
+        mesh.transform_feedback = false;
+        mesh.texel_buffers = true;
+        CHECK(V::ClassifyTwoStage(mesh, true, true) == Reason::TexelBuffers);
+    }
+}
+
+TEST_CASE("PD2-WFI: a report followed by four WFIs charges only the real seal", "[render-view][pd2-wfi]") {
+    LedgerModel model;
+    model.FillRing(4);
+    V::SamplesPostBudget budget;
+    budget.Refresh(model.Pressure(true));
+    REQUIRE(budget.TryReserveQuery(0x1000, 8));
+    const auto reserved = budget.Room();
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(budget.TryReserveWfi());
+        CHECK(budget.Room().packets == (i == 0 ? std::size_t{4} : std::size_t{3}));
+        budget.CommitWfi();
+        CHECK(budget.Room().packets == 3);
+        CHECK(budget.Room().slices == reserved.slices);
+        CHECK(budget.Room().reports == reserved.reports);
+        CHECK(budget.Room().bank_slots == reserved.bank_slots);
+    }
+    model.Report(0x1000, 8);
+    const auto sealed = model.ledger.InFlight();
+    for (int i = 0; i < 4; ++i) {
+        model.Wfi();
+    }
+    CHECK(model.ledger.InFlight() == sealed + 1);
+    REQUIRE(budget.TryReserveReset());
+    model.Reset();
+    REQUIRE(budget.TryReserveWfi());
+    budget.CommitWfi();
+    model.Wfi();
+    CHECK(budget.Room().packets == 3);
+    CHECK(model.ledger.InFlight() == sealed + 1);
+    budget.MarkCaughtUp();
+    CHECK_FALSE(budget.TryReserveWfi());
+}
+
+TEST_CASE("PD2-WFI: obtaining report pages preserves legacy GPU write ownership", "[render-view][pd2-wfi]") {
+    namespace Copies = VideoCommon::ListPageCopies;
+    constexpr std::uint64_t first = 0x1000;
+    constexpr std::uint64_t end = 0x3000;
+    constexpr std::uint64_t written = first + 0x40;
+
+    // Model the operation dispatch in BufferCache::ObtainCPUBuffer. Both obtain calls see the same pages.
+    enum class Operation { DoNothing, MarkAsWritten };
+    struct Cache {
+        std::unique_ptr<VideoCommon::GpuWrittenPages> pages =
+            std::make_unique<VideoCommon::GpuWrittenPages>();
+        std::unique_ptr<VideoCommon::GpuWrittenPages> reach =
+            std::make_unique<VideoCommon::GpuWrittenPages>();
+        VideoCommon::GpuWrittenRegistry registry{*pages, *reach};
+        Common::RangeSet<std::uint64_t> gpu_modified_ranges;
+        Copies::Table<int> list_copies;
+
+        void Obtain(std::uint64_t address, std::size_t size, Operation operation) {
+            if (operation == Operation::MarkAsWritten) {
+                gpu_modified_ranges.Add(address, size);
+                registry.NoteWrite(address, size);
+                list_copies.NoteMutation(address, size, Copies::MutationKind::Draw);
+            }
+        }
+    };
+    Cache legacy;
+    Cache posted;
+    for (auto* cache : {&legacy, &posted}) {
+        cache->Obtain(written, 4, Operation::MarkAsWritten);
+    }
+    legacy.Obtain(first, end - first, Operation::DoNothing);
+    posted.Obtain(first, end - first, V::WfiDestinationOperation<Operation>);
+
+    CHECK(posted.gpu_modified_ranges.IntervalCount() == legacy.gpu_modified_ranges.IntervalCount());
+    CHECK(posted.gpu_modified_ranges.Intersects(written, 4));
+    CHECK(posted.gpu_modified_ranges.Intersects(written + 4, end - written - 4) ==
+          legacy.gpu_modified_ranges.Intersects(written + 4, end - written - 4));
+
+    const auto provenance = [](const Cache& cache) {
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> result;
+        cache.registry.ForEachGpuWritten(first, end - first, [&](auto begin, auto end) {
+            result.emplace_back(begin, end);
+        });
+        return result;
+    };
+    CHECK(provenance(posted) == provenance(legacy));
+    REQUIRE(posted.list_copies.Find(first / Copies::PageSize));
+    CHECK(posted.list_copies.Find(first / Copies::PageSize)->writes ==
+          legacy.list_copies.Find(first / Copies::PageSize)->writes);
+    CHECK(posted.list_copies.Find(first / Copies::PageSize + 1) ==
+          legacy.list_copies.Find(first / Copies::PageSize + 1));
+}
+
+TEST_CASE("PD2-WFI: prepare detaches uploads from a recycled slot even on failure", "[render-view][pd2-wfi]") {
+    namespace BC = VideoCommon::BufferCommands;
+    BC::SlotCommands slot;
+    slot.Begin(1);
+    slot.Target().FillWhole(99);
+    slot.Begin(65);
+    CHECK(slot.For(1).Empty());
+    BC::Packet pending;
+    bool open = true;
+    bool dirty = true;
+    bool fail = false;
+    const auto prepare = [&] {
+        V::PreparePostedWfi([&] {
+            dirty = false; // the memory tracker consumed the CPU write before staging
+            if (fail) {
+                throw std::runtime_error("staging refused");
+            }
+            const std::array<BC::Copy, 1> copies{{{0, 32, 8}}};
+            pending.CopyInOrder(4, 8, true, copies);
+        }, [&] {
+            open = false;
+            std::swap(pending, slot.Target());
+        });
+    };
+    SECTION("stable upload is owned by this slot") {
+        prepare();
+        CHECK_FALSE(open);
+        REQUIRE(slot.For(65).Commands().size() == 1);
+        CHECK(slot.For(65).Commands().front().kind == BC::Kind::CopyInOrder);
+        CHECK(slot.For(65).Commands().front().offset == 8);
+    }
+    SECTION("failure after consuming the dirty mark closes without replay or posting") {
+        const ResetFatalHalt reset;
+        fail = true;
+        CHECK_THROWS_AS(R::PublishHaltOnFailure(prepare), std::runtime_error);
+        CHECK_FALSE(dirty);
+        CHECK_FALSE(open);
+        CHECK(slot.For(65).Empty());
+        CHECK_THROWS_AS(R::ThrowIfFatalHalt(), std::runtime_error);
+    }
+}
+
+TEST_CASE("PD2-WFI: replay and barrier precede the cap, and TFB activity requires a legacy WFI",
+          "[render-view][pd2-wfi]") {
+    using Refusal = V::WfiRefusal;
+    unsigned other_checks = 0;
+    const auto idle = [&] { ++other_checks; return false; };
+    CHECK_FALSE(V::WfiReason(false, false, false, false, false, idle));
+    CHECK(V::WfiReason(false, false, true, false, false, idle) == Refusal::TransformFeedback);
+    CHECK(V::WfiReason(false, false, false, true, false, idle) == Refusal::TransformFeedback);
+    CHECK(V::WfiReason(true, false, false, false, false, idle) == Refusal::Accurate);
+    CHECK(V::WfiReason(false, true, false, false, false, idle) == Refusal::CpuSamples);
+    CHECK(V::WfiReason(false, false, false, false, true, idle) == Refusal::Uncertain);
+    CHECK(V::WfiReason(false, false, false, false, false, [] { return true; }) == Refusal::OtherSync);
+    CHECK(other_checks == 1); // E does not inspect another streamer while TFB may be active.
+    std::vector<int> recorded;
+    unsigned tfb_calls = 0;
+    const auto close_render_pass = [&] {
+        if (!V::PostedWfiScope::Active()) {
+            ++tfb_calls;
+        }
+    };
+    for (int wfi = 0; wfi < 2; ++wfi) {
+        V::PlayPostedWfi([&] { recorded.push_back(1); }, [&] { recorded.push_back(2); },
+                         [&] { close_render_pass(); recorded.push_back(3); },
+                         [&] { close_render_pass(); recorded.push_back(4); },
+                         [&] { recorded.push_back(5); });
+    }
+    CHECK(tfb_calls == 0);
+    CHECK_FALSE(V::PostedWfiScope::Active());
+    CHECK(recorded == std::vector<int>{1, 2, 3, 4, 5, 1, 2, 3, 4, 5});
+    close_render_pass();
+    CHECK(tfb_calls == 1);
+}
+
+TEST_CASE("PD2-WFI: distinct report pages share a window and spanning reports cover both pages",
+          "[render-view][pd2-wfi]") {
+    V::WfiSyncPages pages;
+    CHECK(pages.Empty());
+    pages.Note(0x5000, 4); // legacy QueryAtDevice
+    pages.Note(0x1ffc, 8); // posted report across two pages
+    pages.Note(0x3000, 4); // legacy Query
+    for (std::size_t i = 0; i < 2 * V::WfiSyncPages::MaxPages; ++i) {
+        pages.Note(0x1ffc, 8);
+    }
+    CHECK_FALSE(pages.Uncertain());
+    CHECK(pages.Size() == 4);
+    CHECK(pages.Coalesce() == std::vector<V::WfiSyncPages::Range>{{0x1000, 0x4000}, {0x5000, 0x6000}});
+    const std::array<V::WfiSyncTarget<int>, 2> resolved{{{0x1000, 0x4000, 2, 1024}, {0x5000, 0x6000, 3, 0}}};
+    const std::span<const V::WfiSyncTarget<int>> targets{resolved};
+    REQUIRE(V::FindWfiSyncTarget(targets, 0x1ffc, 8));
+    CHECK(V::FindWfiSyncTarget(targets, 0x1ffc, 8)->handle == 2);
+    CHECK_FALSE(V::FindWfiSyncTarget(targets, 0x3ffc, 8));
+    pages.Note(std::nullopt, 4);
+    CHECK(pages.Uncertain());
+    pages.Clear();
+    CHECK(pages.Empty());
+    CHECK_FALSE(pages.Uncertain());
+    for (std::size_t i = 0; i < V::WfiSyncPages::MaxPages; ++i) {
+        pages.Note((i + 1) * V::WfiSyncPages::PageSize, 4);
+    }
+    CHECK_FALSE(pages.Uncertain());
+    pages.Note(0x1000, 4);
+    CHECK_FALSE(pages.Uncertain());
+    CHECK(pages.Note((V::WfiSyncPages::MaxPages + 1) * V::WfiSyncPages::PageSize, 4));
+    CHECK(pages.Uncertain());
+}
+
+TEST_CASE("PD2-WFI: attempts publish only stable targets and a later join retains through its own tick",
+          "[render-view][pd2-wfi]") {
+    using Target = V::WfiSyncTarget<int>;
+    V::WfiTargetRetention<int, std::shared_ptr<int>> retained;
+    std::vector<Target> targets;
+    auto resolve = [&](int handle) {
+        targets.clear(); // BufferOperations retry replaces the attempted bindings
+        targets.push_back({0x1000, 0x2000, handle, 0});
+    };
+    resolve(1);
+    resolve(2);
+    retained.Pin(targets);
+    auto old = std::make_shared<int>(1);
+    auto buffer = std::make_shared<int>(2);
+    std::weak_ptr<int> lifetime = buffer;
+    std::vector<int> joins;
+    std::uint64_t completed = 0;
+    const auto free = [&](std::uint64_t tick) { return tick <= completed; };
+    CHECK_FALSE(retained.Retain(1, old, 1, 0, nullptr, free));
+    bool second_wfi = false;
+    SECTION("N records before N+1 deletes") {
+        retained.RecordedTargets(targets, 2);
+    }
+    SECTION("a second WFI still owns the handle after the first tick completes") {
+        second_wfi = true;
+        retained.Pin(targets);
+        retained.RecordedTargets(targets, 2);
+        completed = 2;
+        retained.Collect(free);
+    }
+    REQUIRE(retained.Retain(2, buffer, 3, 66, &joins, free));
+    if (second_wfi) {
+        retained.RecordedTargets(targets, 3);
+    }
+    CHECK_FALSE(buffer);
+    completed = 3;
+    retained.Collect(free);
+    REQUIRE_FALSE(lifetime.expired());
+    retained.RecordedJoins(joins, 66, 4);
+    retained.Collect(free);
+    CHECK_FALSE(lifetime.expired());
+    completed = 4;
+    retained.Collect(free);
+    CHECK(lifetime.expired());
+}
+
+TEST_CASE("PD2-WFI: a destination miss pins its snapshot and halts the front before subsequent replay",
+          "[render-view][pd2-wfi]") {
+    const ResetFatalHalt reset;
+    S::Ledger ledger;
+    ledger.AddReport(0, 0x1ffc, 8);
+    auto packet = ledger.Seal();
+    unsigned alarms = 0;
+    bool synced = false;
+    const std::array<V::WfiSyncTarget<int>, 1> resolved{{{0x1000, 0x2000, 2, 0}}};
+    const std::span<const V::WfiSyncTarget<int>> targets{resolved};
+    const auto sync = [&] {
+        V::RequireWfiTarget(targets, *packet, 0x1ffc, 8, [&] { ++alarms; });
+        synced = true;
+    };
+
+    R::Counters counters;
+    R::Channel<4> channel{counters};
+    channel.Start();
+    std::atomic<bool> ready{};
+    auto play = [&] {
+        ready.wait(false, std::memory_order_acquire);
+        V::PlayPostedWfi([] {}, [] {}, sync, [] {}, [] {});
+    };
+    channel.Post([](void* context) { (*static_cast<decltype(play)*>(context))(); }, &play);
+    unsigned replayed = 0;
+    const auto end = channel.Post([](void* context) { ++*static_cast<unsigned*>(context); }, &replayed);
+    ready.store(true, std::memory_order_release);
+    ready.notify_one();
+
+    const std::atomic<bool> pending{};
+    const auto front = [&] {
+        return R::WaitForPostedAndCarried(pending, [&] { return channel.WaitForAllPosted(); }, [](auto) {});
+    };
+    CHECK_THROWS_AS(front(), std::runtime_error);
+    CHECK(channel.Played() == end);
+    CHECK(alarms == 1);
+    CHECK_FALSE(synced);
+    CHECK(replayed == 0);
+    CHECK_THROWS_AS(R::ThrowIfFatalHalt(), std::runtime_error); // E before lending DrawIndirect
+    packet->cpu_done = packet->gpu_done = packet->published = true;
+    ledger.Retire();
+    CHECK(ledger.InFlight() == 1);
+    CHECK(ledger.Seal()->buffer != packet->buffer);
 }

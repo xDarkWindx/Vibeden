@@ -27,14 +27,28 @@
 #include "video_core/gpu.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
+#include "video_core/session_lifecycle.h"
 
 namespace Service::Nvidia::Devices {
 
+namespace {
+/// docs/critical-path-study.md 10.23: every live address space device, so that the drain reaches the VA frees each one
+/// held. Never destroyed: a device may outlive the static destructors' order (it is owned by the services).
+Core::DeferredUnmapOwners<nvhost_as_gpu>& DeferredVaOwners() {
+    static auto* const owners = new Core::DeferredUnmapOwners<nvhost_as_gpu>();
+    return *owners;
+}
+} // namespace
+
 nvhost_as_gpu::nvhost_as_gpu(Core::System& system_, Module& module_, NvCore::Container& core)
     : nvdevice{system_, Type::GpuAddressSpace}, module{module_}, container{core}, nvmap{core.GetNvMapFile()}, vm{},
-      gmmu{} {}
+      gmmu{} {
+    DeferredVaOwners().Add(this);
+}
 
 nvhost_as_gpu::~nvhost_as_gpu() {
+    // A device destroyed before the drain takes its held frees with its allocators (counted by the queue).
+    DeferredVaOwners().Remove(this);
     for (const auto& [handle, address] : native_sparse_pins) nvmap.UnpinHandle(handle);
     if (m_owner_process) { m_owner_process->Close(system.Kernel()); }
 }
@@ -154,7 +168,9 @@ NvResult nvhost_as_gpu::MapNative4K(u32 handle_id, u64 address, u64 buffer_offse
     mapping.offset = static_cast<s64>(address);
     const auto result = MapBufferEx(mapping);
     if (result != NvResult::Success) {
-        nvmap.UnpinHandle(handle_id);
+        // 10.35: MapBufferEx's Busy (10.32's refusal in the shutdown's unmap window) comes before its pin; unpinning
+        // then would drop a pin this request never took.
+        if (result != NvResult::Busy) nvmap.UnpinHandle(handle_id);
         IoctlFreeSpace release{};
         release.offset = address;
         release.pages = reservation.pages;
@@ -215,7 +231,8 @@ NvResult nvhost_as_gpu::MapNativeImage(u32 handle_id, u64 buffer_offset, u64 siz
     if (result == NvResult::Success) {
         address = reservation.offset;
     } else {
-        nvmap.UnpinHandle(handle_id);
+        // 10.35: as in MapNative4K, Busy comes before MapBufferEx's pin.
+        if (result != NvResult::Busy) nvmap.UnpinHandle(handle_id);
         IoctlFreeSpace release{};
         release.offset = reservation.offset;
         release.pages = reservation.pages;
@@ -331,6 +348,14 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
     LOG_DEBUG(Service_NVDRV, "called, pages={:X}, page_size={:X}, flags={:X}", params.pages,
               params.page_size, params.flags);
 
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
+
     std::scoped_lock lock(mutex);
 
     if (!vm.initialised) {
@@ -355,6 +380,13 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
                                                           : *vm.big_page_allocator};
 
     if ((params.flags & MappingFlags::Fixed) != MappingFlags::None) {
+        // 10.32 (closes 10.26): in the shutdown's unmap window, a fixed reservation over a range whose release is held
+        // is refused before anything changes (the held Free or GMMU request would erase it at the drain). A non-fixed
+        // one cannot overlap: the allocator keeps a held range until the drain.
+        const u64 fixed_size{static_cast<u64>(params.pages) * params.page_size};
+        if (RefusesVaReuseLocked(params.offset, fixed_size) || gmmu->RefusesRemap(params.offset, fixed_size)) {
+            return NvResult::Busy;
+        }
         allocator.AllocateFixed(static_cast<u32>(params.offset >> page_size_bits), params.pages);
     } else {
         params.offset = static_cast<u64>(allocator.Allocate(params.pages)) << page_size_bits;
@@ -381,15 +413,46 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
     return NvResult::Success;
 }
 
+void nvhost_as_gpu::FreeVaLocked(bool big_page, u32 page_offset, u32 page_count) {
+    // 10.23 (E1-A-B2): held from phase 1 to the drain; counted in flight while it runs, so phase 1's entry waits for it.
+    const auto body = deferred_va_frees.DeferOrEnter({big_page, page_offset, page_count});
+    if (!body) {
+        return;
+    }
+    FreeVaNow(big_page, page_offset, page_count);
+}
+
+bool nvhost_as_gpu::RefusesVaReuseLocked(u64 offset, u64 size) {
+    return deferred_va_frees.RefuseOverlap(
+        [this, offset, size](const VaFreeRequest& held) {
+            const u32 bits{held.is_big_page ? vm.big_page_size_bits : VM::PAGE_SIZE_BITS};
+            return Core::RangesOverlap(u64{held.page_offset} << bits, u64{held.page_count} << bits, offset, size);
+        },
+        "GPU VA reservation", offset, size);
+}
+
+void nvhost_as_gpu::FreeVaNow(bool big_page, u32 page_offset, u32 page_count) {
+    auto& allocator{big_page ? *vm.big_page_allocator : *vm.small_page_allocator};
+    allocator.Free(page_offset, page_count);
+}
+
+std::size_t nvhost_as_gpu::DrainDeferredVaFrees() {
+    return DeferredVaOwners().DrainAll([](nvhost_as_gpu& device) {
+        std::scoped_lock lock{device.mutex};
+        return device.deferred_va_frees.Drain([&device](const VaFreeRequest& request) {
+            device.FreeVaNow(request.is_big_page, request.page_offset, request.page_count);
+        });
+    });
+}
+
 bool nvhost_as_gpu::FreeMappingLocked(u64 offset) noexcept {
     if (auto const it = mapping_map.find(offset); it != mapping_map.end()) {
         auto const mapping = it->second;
         if (!mapping.fixed) {
-            auto& allocator{mapping.big_page ? *vm.big_page_allocator : *vm.small_page_allocator};
             u32 page_size_bits{mapping.big_page ? vm.big_page_size_bits : VM::PAGE_SIZE_BITS};
             u32 page_size{mapping.big_page ? vm.big_page_size : VM::YUZU_PAGESIZE};
             u64 aligned_size{Common::AlignUp(mapping.size, page_size)};
-            allocator.Free(u32(mapping.offset >> page_size_bits), u32(aligned_size >> page_size_bits));
+            FreeVaLocked(mapping.big_page, u32(mapping.offset >> page_size_bits), u32(aligned_size >> page_size_bits));
         }
         nvmap.UnpinHandle(mapping.handle);
         // Sparse mappings shouldn't be fully unmapped, just returned to their sparse state
@@ -434,10 +497,10 @@ NvResult nvhost_as_gpu::FreeSpace(IoctlFreeSpace& params) {
             }
         }
 
-        auto& allocator{params.page_size == VM::YUZU_PAGESIZE ? *vm.small_page_allocator : *vm.big_page_allocator};
         u32 page_size_bits{params.page_size == VM::YUZU_PAGESIZE ? VM::PAGE_SIZE_BITS : vm.big_page_size_bits};
 
-        allocator.Free(u32(params.offset >> page_size_bits), u32(allocation.size >> page_size_bits));
+        FreeVaLocked(params.page_size != VM::YUZU_PAGESIZE, u32(params.offset >> page_size_bits),
+                     u32(allocation.size >> page_size_bits));
         allocation_map.erase(params.offset);
         return NvResult::Success;
     }
@@ -485,6 +548,14 @@ NvResult nvhost_as_gpu::ModifyNativeKind(u64 address, u64 size, u8 requested, u8
 }
 
 NvResult nvhost_as_gpu::ModifyKind(IoctlModifyKind& params) {
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
+
     const u32 requested = params.compressed_kind;
     const u32 fallback = params.uncompressed_kind;
     const u64 base = params.mapping_base;
@@ -510,12 +581,22 @@ NvResult nvhost_as_gpu::ModifyKind(IoctlModifyKind& params) {
     const auto& mapping = it->second;
     const u64 delta = address - it->first;
     if (delta >= mapping.size || size > mapping.size - delta) { return NvResult::BadParameter; }
+    // 10.32: refused over a held GMMU request in the shutdown's unmap window (the drain would erase it).
+    if (gmmu->RefusesRemap(address, size)) { return NvResult::Busy; }
     gmmu->Map(address, mapping.ptr + delta, size, static_cast<Tegra::PTEKind>(kind->backend),
               mapping.big_page);
     return NvResult::Success;
 }
 
 NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
+
     const std::scoped_lock lock{mutex};
     if (!m_extended_abi || !vm.initialised || entries.empty() || entries.size() > 256) {
         return NvResult::BadParameter;
@@ -523,6 +604,13 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
     std::vector<NativeSparseRange> ranges;
     std::vector<NativeMemoryKind> kinds;
     auto updated = native_sparse_mappings;
+    // 10.35 (closes 10.33): in the shutdown's unmap window an entry returned to sparse is a held release, so a later
+    // entry that maps over it would be erased at the drain; this loop runs before any entry applies, so the whole batch
+    // is refused. Built only in the window.
+    // 10.38: not reached in the window by a guarded request (the guard keeps the window closed until it ends); kept as
+    // defence in depth (10.40).
+    const bool deferring = gmmu->DefersUnmaps();
+    Core::RequestReleases released;
     for (const auto& entry : entries) {
         LOG_DEBUG(Service_NVDRV, "Native remap request flags={:#x}, kinds={:#x}/{:#x}, memory={}, source_pages={:#x}, destination_pages={:#x}, pages={:#x}",
                   u32{entry.flags}, u16{entry.kind}, u16{entry.fallback_kind}, u32{entry.handle},
@@ -540,6 +628,9 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
         }
         NativeMemoryKind kind{};
         if (range->handle) {
+            // 10.32: refused over a held GMMU request in the shutdown's unmap window, before any state changes; 10.35:
+            // or over a range an earlier entry of this batch releases.
+            if (gmmu->RefusesRemap(range->address, range->size, &released)) return NvResult::Busy;
             const auto handle = nvmap.GetHandle(range->handle);
             const auto* session = handle ? container.GetSession(handle->session_id) : nullptr;
             if (!handle || !handle->allocated || !session || session->process != m_owner_process ||
@@ -553,6 +644,8 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
             const auto selected = SelectNativeMemoryKind(static_cast<u8>(requested), static_cast<u8>(fallback));
             if (!selected) return NvResult::NotImplemented;
             kind = *selected;
+        } else if (deferring) {
+            released.Add(range->address, range->size);
         }
         updated.Replace(*range);
         ranges.push_back(*range);
@@ -591,10 +684,37 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
 }
 
 NvResult nvhost_as_gpu::Remap(std::span<IoctlRemapEntry> entries) {
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
+
     LOG_DEBUG(Service_NVDRV, "called, num_entries={:#x}", entries.size());
 
     if (!vm.initialised) {
         return NvResult::BadValue;
+    }
+
+    // 10.35 (closes 10.33): in the shutdown's unmap window the whole batch is checked before any entry applies. An entry
+    // without a handle returns its range to sparse (a held release); a later entry that maps over it, or over a held
+    // GMMU request, would be erased at the drain, so the batch is refused whole: no entry applied, no handle pinned.
+    // Outside the window: one acquire load.
+    // 10.38: a request holding its map-request guard started with the window closed and BeginUnmapDeferral waits for it, so
+    // this pre-pass is not reached in the window by a guarded request; it stays as defence in depth (10.40).
+    if (gmmu->DefersUnmaps()) [[unlikely]] {
+        Core::RequestReleases released;
+        for (const auto& entry : entries) {
+            const GPUVAddr virtual_address{static_cast<u64>(entry.as_offset_big_pages) << vm.big_page_size_bits};
+            const u64 size{static_cast<u64>(entry.big_pages) << vm.big_page_size_bits};
+            if (!entry.handle) {
+                released.Add(virtual_address, size);
+            } else if (gmmu->RefusesRemap(virtual_address, size, &released)) {
+                return NvResult::Busy;
+            }
+        }
     }
 
     for (const auto& entry : entries) {
@@ -623,6 +743,12 @@ NvResult nvhost_as_gpu::Remap(std::span<IoctlRemapEntry> entries) {
             if (!handle) {
                 return NvResult::BadValue;
             }
+            // 10.32: refused over a held GMMU request, before the pin. After the pre-pass above this only fires when
+            // the window opened, or another thread's release was held, after it (Remap takes no device lock); then,
+            // as with BadValue above, the entries before this one stay applied, but the batch does not report success.
+            if (gmmu->RefusesRemap(virtual_address, size)) {
+                return NvResult::Busy;
+            }
 
             DAddr base = nvmap.PinHandle(entry.handle, false);
             DAddr device_address{static_cast<DAddr>(
@@ -643,6 +769,14 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
               params.flags, params.handle, params.buffer_offset, params.mapping_size,
               params.offset);
 
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
+
     std::scoped_lock lock(mutex);
 
     if (!vm.initialised) {
@@ -659,6 +793,10 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
             }
             u64 gpu_address = u64(params.offset + params.buffer_offset);
             VAddr device_address{mapping.ptr + params.buffer_offset};
+            // 10.32: refused over a held GMMU request in the shutdown's unmap window (the drain would erase it).
+            if (gmmu->RefusesRemap(gpu_address, params.mapping_size)) {
+                return NvResult::Busy;
+            }
             gmmu->Map(gpu_address, device_address, params.mapping_size, Tegra::PTEKind(params.kind), mapping.big_page);
             return NvResult::Success;
         } else {
@@ -672,8 +810,14 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
         return NvResult::BadValue;
     }
 
-    DAddr device_address = DAddr(nvmap.PinHandle(params.handle, false) + params.buffer_offset);
     u64 size{params.mapping_size ? params.mapping_size : handle->orig_size};
+    // 10.32 (closes 10.26): in the shutdown's unmap window, a fixed mapping over a held GMMU request is refused before
+    // the pin (the drain would erase it). A non-fixed one cannot overlap (the VA allocator keeps a held range); Map's own
+    // refusal backs it.
+    if ((params.flags & MappingFlags::Fixed) != MappingFlags::None && gmmu->RefusesRemap(params.offset, size)) {
+        return NvResult::Busy;
+    }
+    DAddr device_address = DAddr(nvmap.PinHandle(params.handle, false) + params.buffer_offset);
 
     bool big_page{[&]() {
         if (Common::IsAligned(handle->align, vm.big_page_size)) {
@@ -730,9 +874,8 @@ NvResult nvhost_as_gpu::UnmapBuffer(IoctlUnmapBuffer& params) {
         auto const it = mapping_map.find(params.offset);
         auto const mapping = it->second;
         if (!mapping.fixed) {
-            auto& allocator{mapping.big_page ? *vm.big_page_allocator : *vm.small_page_allocator};
             u32 page_size_bits{mapping.big_page ? vm.big_page_size_bits : VM::PAGE_SIZE_BITS};
-            allocator.Free(u32(mapping.offset >> page_size_bits), u32(mapping.size >> page_size_bits));
+            FreeVaLocked(mapping.big_page, u32(mapping.offset >> page_size_bits), u32(mapping.size >> page_size_bits));
         }
 
         // Sparse mappings shouldn't be fully unmapped, just returned to their sparse state

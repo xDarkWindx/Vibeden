@@ -3,6 +3,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -12,6 +13,7 @@
 #include "common/fs/fs.h"
 #include "common/logging.h"
 #include "common/adpf.h"
+#include "common/memory_detect.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/string_util.h"
@@ -22,6 +24,7 @@
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
 #include "core/debugger/debugger.h"
+#include "core/debugger/nx2_debug_tools.h"
 #include "core/device_memory.h"
 #include "core/file_sys/fs_filesystem.h"
 #include "core/file_sys/patch_manager.h"
@@ -45,6 +48,8 @@
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/hle/service/glue/glue_manager.h"
 #include "core/hle/service/glue/time/static.h"
+#include "core/hle/service/nvdrv/core/heap_mapper.h"
+#include "core/hle/service/nvdrv/devices/nvhost_as_gpu.h"
 #include "core/hle/service/psc/time/static.h"
 #include "core/hle/service/psc/time/steady_clock.h"
 #include "core/hle/service/psc/time/system_clock.h"
@@ -67,12 +72,38 @@
 #include "video_core/gpu_written_pages.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/health.h"
-#include "video_core/held_write_merge.h"
 #include "video_core/list_diag.h"
+#include "video_core/memory_manager.h"
 #include "video_core/renderer_base.h"
+#include "video_core/session_lifecycle.h"
 #include "video_core/video_core.h"
 
 namespace Core {
+
+// Ported from zortos293/lichii nx2 aa891540 (src/core/core.cpp). Always on: one relaxed add and
+// one relaxed store per guest present (hardware_composer.cpp, graphics_supervisor.cpp).
+std::atomic<u64> g_nx2_present_count{};
+static_assert(std::atomic<u64>::is_always_lock_free);
+std::array<std::atomic<u64>, 4096> g_nx2_present_times_ns{};
+static std::atomic<bool> g_vi2_presents_seen{};
+
+void ResetGuestPresentSource() {
+    g_vi2_presents_seen.store(false, std::memory_order_relaxed);
+}
+
+void RecordGuestPresent(GuestPresentSource source) {
+    if (source == GuestPresentSource::Vi2) {
+        g_vi2_presents_seen.store(true, std::memory_order_relaxed);
+    } else if (g_vi2_presents_seen.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const u64 present = g_nx2_present_count.fetch_add(1, std::memory_order_relaxed) + 1;
+    const u64 present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+    g_nx2_present_times_ns[present % g_nx2_present_times_ns.size()].store(
+        present_ns, std::memory_order_relaxed);
+}
 
 FileSys::VirtualFile GetGameFileFromPath(const FileSys::VirtualFilesystem& vfs,
                                          const std::string& path) {
@@ -113,6 +144,17 @@ FileSys::VirtualFile GetGameFileFromPath(const FileSys::VirtualFilesystem& vfs,
     return vfs->OpenFile(path, FileSys::OpenMode::Read);
 }
 
+namespace {
+/// The session lifecycle's errors and warnings (video_core/session_lifecycle.h is pure: it calls this).
+void LogSessionLifecycle(VideoCommon::SessionLifecycle::Level level, const char* text) {
+    if (level == VideoCommon::SessionLifecycle::Level::Error) {
+        LOG_ERROR(Core, "{}", text);
+    } else {
+        LOG_WARNING(Core, "{}", text);
+    }
+}
+} // Anonymous namespace
+
 struct System::Impl {
     explicit Impl(System& system)
         : kernel{system}, fs_controller{system}, hid_core{kernel}, cpu_manager{system},
@@ -124,6 +166,11 @@ struct System::Impl {
         // The statistics report (video_core/back_thread_stats.cpp) sums the guard counter of THESE managers, registered here
         // explicitly: a manager made elsewhere is never read, and there is no allocator of slots.
         dirty_guard_registration = SessionDirtyGuardRegistry().Register(gpu_dirty_memory_managers);
+#ifdef _WIN32
+        // Lote A (docs/architecture-plan.md 14, A6): a short wait at the commit limit for operator new too. Here, not in a
+        // frontend: both vibeden.exe and vibeden-cli.exe build a System.
+        Common::InstallCommitLimitNewHandler();
+#endif
     }
 
     ~Impl() {
@@ -263,7 +310,11 @@ struct System::Impl {
     void UnstallApplication() {
         if (!IsPaused()) {
             core_timing.SyncPause(false);
-            kernel.SuspendEmulation(false);
+            // E1-A-B3 (docs/critical-path-study.md 10.12): a wait that shutdown phase 1 cancelled must not resume the guest
+            // under the terminal SuspendEmulation. The caller still releases the guard StallApplication returned.
+            if (!terminal_suspend.load(std::memory_order_acquire)) {
+                kernel.SuspendEmulation(false);
+            }
         }
     }
 
@@ -308,7 +359,7 @@ struct System::Impl {
     SystemResultStatus SetupForApplicationProcess(System& system, Frontend::EmuWindow& emu_window) {
         // The diagnostic session (docs/list-diag-design.md 12.1): built and published here, BEFORE any producer of this game exists
         // (the GPU, the guest cores and the services start below). It writes no log line; the announcement is GPU::Start's.
-        if (VideoCommon::ListDiag::BeginSessionFromEnvironment(VideoCommon::SessionHeldWriteMerge(),
+        if (VideoCommon::ListDiag::BeginSessionFromEnvironment(/*merge_on=*/true,
                                                                HeldWriteGrainName(SessionDirtyGrain())) ==
             VideoCommon::ListDiag::BeginStatus::AlreadyActive) {
             LOG_ERROR(Core, "[ListDiag] a diagnostic session is already open (Load without ShutdownMainProcess): it is left as it is");
@@ -343,6 +394,12 @@ struct System::Impl {
     }
 
     SystemResultStatus Load(System& system, Frontend::EmuWindow& emu_window, const std::string& filepath, Service::AM::FrontendAppletParameters& params) {
+        // docs/critical-path-study.md 10.7.2: a new session (Stopped or Idle -> Idle); the renderer built below arms its
+        // hooks in Idle. A Load over a running session is a counted violation, said in the log.
+        auto& lifecycle = VideoCommon::SessionLifecycle::Current();
+        lifecycle.SetSink(&LogSessionLifecycle);
+        lifecycle.Reset();
+        terminal_suspend.store(false, std::memory_order_release);
         if (params.launch_type == Service::AM::LaunchType::FrontendInitiated) {
             fs_controller.InitTempStorage();
         }
@@ -361,6 +418,8 @@ struct System::Impl {
         auto process = Service::AM::CreateApplicationProcess(control, app_loader, load_result, system, file, params.program_id, params.program_index);
         if (load_result != Loader::ResultStatus::Success) {
             LOG_CRITICAL(Core, "Failed to load ROM (Error {})!", load_result);
+            // The process destructor needs the kernel alive: it must not run after kernel.Shutdown().
+            process.reset();
             ShutdownMainProcess();
             return SystemResultStatus(u32(SystemResultStatus::ErrorLoader) + u32(load_result));
         }
@@ -394,6 +453,7 @@ struct System::Impl {
         SystemResultStatus init_result{SetupForApplicationProcess(system, emu_window)};
         if (init_result != SystemResultStatus::Success) {
             LOG_CRITICAL(Core, "Failed to initialize system (Error {})!", int(init_result));
+            process.reset(); // same as the load failure above: ~Process before kernel.Shutdown()
             ShutdownMainProcess();
             return init_result;
         }
@@ -439,40 +499,157 @@ struct System::Impl {
             game_info.version = title_version;
             room_member->SendGameInfo(game_info);
         }
+        // Started once the game has loaded and stopped first at shutdown, so the tools never see
+        // a half-built or half-destroyed system (docs/debug-server.md).
+        ResetGuestPresentSource();
+        debug_service = Nx2Debug::MaybeStartService(system, name, params.program_id);
+        lifecycle.Begin();
         return SystemResultStatus::Success;
     }
 
     void ShutdownMainProcess() {
-        SetShuttingDown(true);
-        Common::ADPF::Shutdown();
+        // docs/critical-path-study.md 10.7.2 (E1 part A): one owner, four phases, in this order. Each phase stops a set of
+        // threads only after everything that feeds them has stopped, and nothing they point into goes before phase 4.
+        // 10.16 (E1-A-B2): phase 1 stops every producer thread (services, VSyncThread, guest cores, audio) but destroys
+        // no session; the sessions (NVDRV, nvdrv:gsv, vi, audio) and audio_core go after phase 4, with no GPU thread left.
+        auto& lifecycle = VideoCommon::SessionLifecycle::Current();
+        u64 stats_program_id = 0;
+        std::string stats_title;
+        bool stats_title_known = false;
+        const bool ran = lifecycle.Shutdown(
+            [&] {
+                // Phase 1 (StoppingProducers): the guest's producers stop while the GPU, back and Vulkan worker threads still
+                // consume (DmaPusher, PushCommand and WaitForHostRead keep making progress): is_powered_on stays true.
+                // 10.19 (E1-A-B2): first, so that every device or GPU VA unmap from here on (a session closed by IPC while
+                // its server stops, a GpuMemoryRelease timer, vi's OnTerminate) is held until the drain after phase 4.
+                lifecycle.BeginUnmapDeferral();
+                debug_service.reset();
+                SetShuttingDown(true);
+                exit_locked = false;
+                exit_requested = false;
+                // The frame statistics end in phase 3; the title and ID are read now, with the loader and process alive.
+                stats_program_id = kernel.ApplicationProcess() != nullptr ? kernel.ApplicationProcess()->GetProgramId() : 0;
+                stats_title_known = app_loader && app_loader->ReadTitle(stats_title) == Loader::ResultStatus::Success;
+                // docs/critical-path-study.md 10.14: the waits end before the stop request below, whose callback
+                // (VI::LoopProcess -> Container::OnTerminate) joins the VSyncThread: a WaitForComposite or a syncpoint
+                // wait it is parked in returns, and the GPU thread still consumes what it queued.
+                if (gpu_core) {
+                    gpu_core->BeginShutdown();
+                }
+                // E1-A-B3: published before the cancel below, so that the wait it ends does not resume the guest
+                // (UnstallApplication); the cancel is sticky, so an ioctl on its way to WaitHost returns too.
+                terminal_suspend.store(true, std::memory_order_release);
+                if (host1x_core) {
+                    // A service thread parked in WaitHost/WaitGuest (NvHostCtrl under StallApplication) returns, so that
+                    // StopServiceThreads finishes (E1-B1).
+                    host1x_core->GetSyncpointManager().CancelWaits();
+                }
+                stop_event.request_stop();
+                Common::ADPF::Shutdown();
+                // Reset per-game flags
+                Settings::values.use_squashed_iterated_blend = false;
+                core_timing.SyncPause(false);
+                Network::CancelPendingSocketOperations();
+                {
+                    // E1-A-B3: serialized with StallApplication/UnstallApplication (SuspendEmulation needs it). Only the
+                    // suspension: an ioctl that enters StallApplication during CloseServices must not wait on this lock.
+                    std::scoped_lock lk{suspend_guard};
+                    kernel.SuspendEmulation(true);
+                }
+                // 10.14: every service thread joins here and no new server runs; the servers and their sessions stay
+                // (destroyed after phase 4). The audio render manager and the ADSP renderer already stopped on the stop
+                // request above (Audio::LoopProcess, 10.16).
+                kernel.StopServiceThreads();
+                kernel.ShutdownCores();
+                // The guest cores' host threads are joined here, before phase 2 (E1-B1), not after the GPU is reset.
+                cpu_manager.Shutdown();
+                fs_controller.Reset();
+                cheat_engine.reset();
+                core_timing.ClearPendingEvents();
+                // 10.16: the AudioManager thread (buffer release and register of AudioOut/AudioIn: guest memory and
+                // kernel events) joins here, after the timing events that wake it; the object (sinks, OpusDecoder)
+                // stays for the sessions' destructors.
+                if (audio_core) {
+                    audio_core->Shutdown();
+                }
+                // No producer is alive from here on.
+                is_powered_on = false;
+            },
+            [&] {
+                // Phase 2 (StoppingFrontBack): the GPU thread and the split's back are joined; then nothing calls the
+                // front/back hooks, and the syncpoint actions left (Composite's capture GPU::Impl*) are dropped.
+                if (gpu_core) {
+                    gpu_core->StopFrontAndBack();
+                }
+                if (host1x_core) {
+                    lifecycle.NoteDiscards(VideoCommon::SessionDiscard::Syncpoints,
+                                           host1x_core->GetSyncpointManager().ClearPendingActions());
+                }
+                lifecycle.ClearFrontBack();
+            },
+            [&] {
+                // Phase 3 (StoppingRenderFences): the render thread, the fence thread and the pipeline workers, then the
+                // frame statistics, after their last producers.
+                if (gpu_core) {
+                    gpu_core->StopRenderAndFences(stats_program_id, stats_title, stats_title_known);
+                }
+            },
+            [&] {
+                // Phase 4 (DrainingWorker): the Vulkan worker and the present thread drain and the device idles, with
+                // channels, Maxwell3D, shader_notify and the caches alive.
+                if (gpu_core) {
+                    gpu_core->DrainWorker();
+                }
+                // 10.19 and 10.23 (E1-A-B2): no GPU thread is left; the requests held since phase 1 run now, in order
+                // and once: the GPU VA unmaps and sparse releases first (their rasterizer invalidations read the device
+                // translation), then the VA ranges go back to their allocators (each address space's and Host1x's pin
+                // allocator) and the heap mappers' ranges are unmapped (their SMMU unmaps run at once now), then the
+                // SMMU's Unmap -> Free -> UnregisterProcess. Before CloseServices, whose unmaps run at once.
+                lifecycle.EndUnmapDeferral();
+                const std::size_t gpu_va_unmaps = Tegra::MemoryManager::DrainDeferredUnmaps();
+                const std::size_t va_frees = Service::Nvidia::Devices::nvhost_as_gpu::DrainDeferredVaFrees() +
+                                             (host1x_core ? host1x_core->DrainDeferredPinFrees() : 0);
+                const std::size_t heap_unmaps = Service::Nvidia::NvCore::HeapMapper::DrainDeferredUnmaps();
+                const std::size_t device_unmaps = host1x_core ? host1x_core->MemoryManager().DrainDeferredUnmaps() : 0;
+                if (gpu_va_unmaps + va_frees + heap_unmaps + device_unmaps != 0) {
+                    LOG_INFO(Core,
+                             "[SessionLifecycle] unmaps held since phase 1 ran after phase 4: gpu_va={} va_frees={} "
+                             "heap={} device={}",
+                             gpu_va_unmaps, va_frees, heap_unmaps, device_unmaps);
+                }
+            });
+        if (!ran) {
+            if (lifecycle.State() == VideoCommon::SessionState::Stopped) {
+                LOG_INFO(Core, "[SessionLifecycle] shutdown requested again: the session is already stopped");
+            }
+            return;
+        }
+        if (lifecycle.Violations() != 0) {
+            LOG_ERROR(Core, "{}", lifecycle.Summary());
+        } else {
+            LOG_INFO(Core, "{}", lifecycle.Summary());
+        }
 
-        // Reset per-game flags
-        Settings::values.use_squashed_iterated_blend = false;
-
-        is_powered_on = false;
-        exit_locked = false;
-        exit_requested = false;
-        if (gpu_core)
-            gpu_core->NotifyShutdown();
-
-        stop_event.request_stop();
-        core_timing.SyncPause(false);
-        Network::CancelPendingSocketOperations();
-        kernel.SuspendEmulation(true);
+        // 10.16 (E1-A-B2): the sessions go here, after phase 4: no GPU thread is left to race the SMMU/nvmap unmaps of
+        // NVDRV and nvdrv:gsv, while gpu_core, host1x_core, the kernel and audio_core (sinks, OpusDecoder) are still
+        // alive for their destructors. The servers' threads were joined in phase 1 (StopServiceThreads).
         kernel.CloseServices();
-        kernel.ShutdownCores();
         services.reset();
         service_manager.reset();
-        fs_controller.Reset();
-        cheat_engine.reset();
-        core_timing.ClearPendingEvents();
-        app_loader.reset();
         audio_core.reset();
+        app_loader.reset();
+        // GPU::Impl declares the renderer last: it is destroyed before channels and shader_notify.
         gpu_core.reset();
         host1x_core.reset();
         perf_stats.reset();
-        cpu_manager.Shutdown();
         debugger.reset();
+        {
+            // The channel's event and context hold kernel objects: they go before kernel.Shutdown(). The queued data stays and
+            // the next use of the channel recreates both (EnsureGeneralChannelInitialized signals it when data is waiting).
+            std::scoped_lock lk{general_channel_mutex};
+            general_channel_event.reset();
+            general_channel_context.reset();
+        }
         kernel.Shutdown();
         // The producers of this game are joined (GPU thread, back thread, guest cores, services): the diagnostic session ends here, and
         // its summary is exact if no operation is still in flight. Harmless without a session (a Load that failed before the Begin).
@@ -569,16 +746,24 @@ struct System::Impl {
     std::unordered_map<u64, u32> nvdec_active_channels;
     std::atomic_bool is_paused{};
     std::atomic_bool is_shutting_down{};
+    /// E1-A-B3: set by shutdown phase 1 before it cancels the syncpoint waits, cleared by Load. Not is_shutting_down: the
+    /// frontend sets that one before it asks the game to exit, while the guest must still run.
+    std::atomic_bool terminal_suspend{};
     std::atomic_bool is_powered_on{};
     bool is_multicore : 1 = false;
     bool extended_memory_layout : 1 = false;
     bool exit_locked : 1 = false;
     bool exit_requested : 1 = false;
+    /// Declared last among the members so it is destroyed first.
+    std::unique_ptr<Nx2Debug::Service> debug_service;
 
     void EnsureGeneralChannelInitialized(System& system) {
         if (!general_channel_event) {
             general_channel_context.emplace(system, "GeneralChannel");
             general_channel_event.emplace(*general_channel_context);
+            if (!general_channel.empty()) {
+                general_channel_event->Signal(kernel); // data queued before a shutdown reset the event
+            }
         }
     }
 };
@@ -1030,9 +1215,10 @@ void System::PushGeneralChannelData(std::vector<u8>&& data) {
 
 bool System::TryPopGeneralChannel(std::vector<u8>& out_data) {
     std::scoped_lock lk{impl->general_channel_mutex};
-    if (!impl->general_channel_event || impl->general_channel.empty()) {
+    if (impl->general_channel.empty()) {
         return false;
     }
+    impl->EnsureGeneralChannelInitialized(*this);
     out_data = std::move(impl->general_channel.back());
     impl->general_channel.pop_back();
     if (impl->general_channel.empty()) {
@@ -1051,12 +1237,13 @@ void System::RegisterExitCallback(ExitCallback&& callback) {
     impl->exit_callback = std::move(callback);
 }
 
-void System::Exit() {
+bool System::Exit() {
     if (impl->exit_callback) {
         impl->exit_callback();
-    } else {
-        LOG_CRITICAL(Core, "exit_callback must be initialized by the frontend");
+        return true;
     }
+    LOG_CRITICAL(Core, "exit_callback must be initialized by the frontend");
+    return false;
 }
 
 void System::RegisterApplicationChangedCallback(ApplicationChangedCallback&& callback) {

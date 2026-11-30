@@ -117,6 +117,25 @@ public:
         });
     }
 
+    /// Stops the workers: each finishes the task it is running and leaves; the tasks still queued are dropped without
+    /// running, as the destructor drops them. Returns how many were dropped. Idempotent.
+    size_t StopAndJoin() {
+        for (auto& thread : threads) {
+            thread.request_stop();
+        }
+        for (auto& thread : threads) {
+            if (thread.joinable()) {
+                thread.join();
+            }
+        }
+        std::queue<Task> dropped;
+        {
+            std::scoped_lock lock{queue_mutex};
+            dropped.swap(requests);
+        }
+        return dropped.size();
+    }
+
 private:
     std::queue<Task> requests;
     std::mutex queue_mutex;

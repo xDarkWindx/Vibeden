@@ -1,0 +1,217 @@
+{
+ "program_id": "0400486024DEC000",
+ "title": "Zelda: Ocarina of Time (64-bit)",
+ "scene": "under the balcony, camera turned right until Link lines up with the wooden sign (user's path, 2026-11-28)",
+ "note": "Load as in ocarina-under-balcony.json, then the right stick right in five pushes (32 frames), 20 still frames after each, as recorded on the PC with build 2e02a628. User (2026-11-28): the bug (white glare over the vegetation) shows with the camera turned about 90 to 129 degrees right from the load; this route ends inside that range.",
+ "steps": [
+  {
+   "until_uptime_s": 22,
+   "note": "the intro cutscene; at 14 s the screen is still black and the A is lost"
+  },
+  {
+   "call": "input_sequence",
+   "params": {
+    "steps": [
+     {
+      "buttons": [
+       "A"
+      ],
+      "frames": 5
+     },
+     {
+      "frames": 45
+     }
+    ]
+   },
+   "note": "A at the cutscene"
+  },
+  {
+   "call": "screenshot",
+   "params": {
+    "height": 540
+   },
+   "expect": "the menu, Continue selected"
+  },
+  {
+   "call": "input_sequence",
+   "params": {
+    "steps": [
+     {
+      "buttons": [
+       "A"
+      ],
+      "frames": 5
+     },
+     {
+      "frames": 45
+     }
+    ]
+   },
+   "note": "Continue"
+  },
+  {
+   "call": "screenshot",
+   "params": {
+    "height": 540
+   },
+   "expect": "the save list, the top save selected"
+  },
+  {
+   "call": "input_sequence",
+   "params": {
+    "steps": [
+     {
+      "buttons": [
+       "A"
+      ],
+      "frames": 5
+     },
+     {
+      "frames": 45
+     }
+    ]
+   },
+   "note": "the top save"
+  },
+  {
+   "call": "screenshot",
+   "params": {
+    "height": 540
+   },
+   "expect": "Load selected"
+  },
+  {
+   "call": "input_sequence",
+   "params": {
+    "steps": [
+     {
+      "buttons": [
+       "A"
+      ],
+      "frames": 5
+     },
+     {
+      "frames": 10
+     }
+    ]
+   },
+   "note": "Load; no stick or camera input from here on"
+  },
+  {
+   "call": "wait_stable",
+   "params": {
+    "min_ms": 25,
+    "max_ms": 50,
+    "hold_s": 5,
+    "timeout_s": 180
+   },
+   "note": "the loading screen runs at 16.7 ms and stays under min_ms; the scene runs near 33 ms"
+  },
+  {
+   "call": "input_sequence",
+   "params": {
+    "steps": [
+     {
+      "right_stick": [
+       1,
+       0
+      ],
+      "frames": 10
+     },
+     {
+      "frames": 20
+     }
+    ]
+   },
+   "note": "camera right, 10 frames"
+  },
+  {
+   "call": "input_sequence",
+   "params": {
+    "steps": [
+     {
+      "right_stick": [
+       1,
+       0
+      ],
+      "frames": 7
+     },
+     {
+      "frames": 20
+     }
+    ]
+   },
+   "note": "camera right, 7 frames"
+  },
+  {
+   "call": "input_sequence",
+   "params": {
+    "steps": [
+     {
+      "right_stick": [
+       1,
+       0
+      ],
+      "frames": 10
+     },
+     {
+      "frames": 20
+     }
+    ]
+   },
+   "note": "camera right, 10 frames"
+  },
+  {
+   "call": "input_sequence",
+   "params": {
+    "steps": [
+     {
+      "right_stick": [
+       1,
+       0
+      ],
+      "frames": 3
+     },
+     {
+      "frames": 20
+     }
+    ]
+   },
+   "note": "camera right, 3 frames"
+  },
+  {
+   "call": "input_sequence",
+   "params": {
+    "steps": [
+     {
+      "right_stick": [
+       1,
+       0
+      ],
+      "frames": 2
+     },
+     {
+      "frames": 20
+     }
+    ]
+   },
+   "note": "camera right, 2 frames"
+  },
+  {
+   "call": "screenshot",
+   "params": {
+    "height": 720,
+    "save": true
+   },
+   "expect": "Link in the middle, the wooden sign right above him"
+  },
+  {
+   "sleep_s": 40,
+   "note": "the measuring window: stay still (docs/measurement.md); the report reads 5 to 35 s after wait_stable"
+  },
+  {
+   "call": "quit",
+   "note": "then close the main window (CloseMainWindow), so vibeden.ps1 run saves the log"
+  }
+ ]
+}

@@ -13,6 +13,10 @@ if ((ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHIT
     add_library(dynarmic::dynarmic ALIAS dynarmic)
 endif()
 
+# PGO flags (empty unless VIBEDEN_PGO is set). Included after dynarmic is added on purpose: the flags below are
+# directory-scoped, so dynarmic and the externals keep the normal build.
+include(VibedenPgo)
+
 # CMake seems to only define _DEBUG on Windows
 set_property(DIRECTORY APPEND PROPERTY
     COMPILE_DEFINITIONS $<$<CONFIG:Debug>:_DEBUG> $<$<NOT:$<CONFIG:Debug>>:NDEBUG>)
@@ -146,6 +150,12 @@ if (MSVC AND NOT CXX_CLANG)
 
     set(CMAKE_EXE_LINKER_FLAGS_DEBUG   "/DEBUG /MANIFEST:NO" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_RELEASE "/DEBUG /MANIFEST:NO /INCREMENTAL:NO /OPT:REF,ICF" CACHE STRING "" FORCE)
+
+    if (VIBEDEN_PGO_COMPILE_OPTIONS)
+        add_compile_options(${VIBEDEN_PGO_COMPILE_OPTIONS})
+        set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} ${VIBEDEN_PGO_EXE_LINK_FLAGS}" CACHE STRING "" FORCE)
+        set(CMAKE_STATIC_LINKER_FLAGS "${CMAKE_STATIC_LINKER_FLAGS} ${VIBEDEN_PGO_LIB_LINK_FLAGS}")
+    endif()
 else()
     if (NOT MSVC)
         add_compile_options(
@@ -162,6 +172,21 @@ else()
             $<$<COMPILE_LANGUAGE:C,CXX>:-Werror=missing-declarations>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shadow>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Werror=unused>)
+    elseif (CXX_CLANG_CL)
+        # The same Windows definitions the cl build gets above: without NOMINMAX windows.h turns std::min and
+        # std::numeric_limits<>::max() into its macros, and UNICODE keeps the two builds on the same Win32 entry points.
+        add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE _SCL_SECURE_NO_WARNINGS
+                                NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+        # The cl build's linker flags too: without /DEBUG the Release link writes no PDB, and a crash of this build
+        # cannot be named (the first one could not).
+        set(CMAKE_EXE_LINKER_FLAGS_RELEASE "/DEBUG /MANIFEST:NO /INCREMENTAL:NO /OPT:REF,ICF" CACHE STRING "" FORCE)
+        # clang-cl reads -Wall as cl's /Wall, which is clang's -Weverything (hundreds of warnings per file, most of them
+        # from third-party headers); /W4 is its spelling of -Wall -Wextra.
+        add_compile_options(
+            /W4
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wmissing-declarations>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wshadow>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wunused>)
     else()
         add_compile_options(
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wall>

@@ -1,0 +1,310 @@
+
+=== GPURender: 1914 samples = 15.95 ms/frame on the CPU
+-- self, ms/frame
+    7.62  VideoCommon::OneFollower::`anonymous namespace'::RenderMain
+    0.96  ntoskrnl.exe
+    0.82  Vulkan::GraphicsPipeline::ConfigureImpl<Vulkan::`anonymous namespace'::SimpleStorageSpec,0,0>
+    0.59  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::FillImageViews
+    0.52  Vulkan::RasterizerVulkan::PrepareDraw<`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_rasterizer.cpp:3499:29'>
+    0.45  ntdll.dll
+    0.33  Vulkan::GraphicsPipeline::ConfigureImpl<Vulkan::`anonymous namespace'::SimpleVertexFragmentSpec,0,0>
+    0.30  vcruntime140.dll
+    0.30  Vulkan::RasterizerVulkan::UpdateDynamicStates
+    0.26  Vulkan::MemStage::PlayHeldTo
+    0.25  Vulkan::MemStage::TakeRingDraw
+    0.22  nvoglv64.dll
+    0.22  VideoCommon::QueryCacheBase<Vulkan::QueryCacheParams>::CounterReportAt
+    0.20  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::PrepareImageView
+    0.19  Vulkan::GraphicsPipeline::ConfigureDraw
+    0.16  Vulkan::OneFollowerDraw::OnPacket
+    0.14  Vulkan::`anonymous namespace'::SamplesStreamer::WriteCounter
+    0.13  Vulkan::`anonymous namespace'::SamplesStreamer::StartCounter
+    0.12  Tegra::MemoryManager::GetPointerForDescriptor
+    0.12  Vulkan::`anonymous namespace'::SamplesStreamer::PresyncWrites
+    0.08  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::ForEachImageInRegion<const `lambda at E:\lichii-src\src\.\video_core\texture_cache\texture_cach
+    0.07  Vulkan::RasterizerVulkan::Draw
+    0.07  Vulkan::RasterizerVulkan::SyncOperation
+    0.07  Vulkan::RasterizerVulkan::Query::<lambda_173>::__invoke
+    0.06  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::SynchronizeAliases
+    0.06  Vulkan::OneFollowerDraw::RouteDraw
+    0.06  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::UpdateRenderTargets
+    0.06  msvcp140.dll
+-- inclusive, ms/frame
+   15.14  ntdll.dll
+   15.14  kernel32.dll
+   15.14  ucrtbase.dll
+   15.14  std::thread::_Invoke<std::tuple<`lambda at E:\lichii-src\src\video_core\one_follower.cpp:1743:29',std::stop_token>,0,1>
+   15.14  VideoCommon::OneFollower::Start::<lambda_2>::operator()
+   15.13  VideoCommon::OneFollower::`anonymous namespace'::RenderMain
+    4.72  Vulkan::OneFollowerDraw::PlayDraw
+    4.56  Vulkan::RasterizerVulkan::Draw
+    4.41  Vulkan::RasterizerVulkan::PrepareDraw<`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_rasterizer.cpp:3499:29'>
+    1.88  Vulkan::GraphicsPipeline::ConfigureImpl<Vulkan::`anonymous namespace'::SimpleStorageSpec,0,0>
+    1.05  ntoskrnl.exe
+    0.98  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::FillImageViews
+    0.89  Vulkan::GraphicsPipeline::ConfigureImpl<Vulkan::`anonymous namespace'::SimpleVertexFragmentSpec,0,0>
+    0.75  Vulkan::RasterizerVulkan::Query::<lambda_173>::__invoke
+    0.65  VideoCommon::QueryCacheBase<Vulkan::QueryCacheParams>::CounterReportAt
+    0.50  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::UpdateRenderTargets
+    0.44  Vulkan::RasterizerVulkan::Clear::<lambda_34>::__invoke
+    0.44  Vulkan::RasterizerVulkan::Clear
+    0.41  nvoglv64.dll
+    0.41  msvcp140.dll
+    0.40  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::RescaleRenderTargets
+    0.37  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::FindRenderTargetView
+    0.37  Vulkan::RasterizerVulkan::UpdateDynamicStates
+    0.35  Vulkan::MemStage::TakeRingDraw
+    0.34  dxgkrnl.sys
+    0.32  Vulkan::RasterizerVulkan::OneFollowerPostFence::<lambda_24>::__invoke
+    0.30  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::FindDepthBuffer
+    0.30  vcruntime140.dll
+    0.29  Vulkan::RasterizerVulkan::TickFrame
+    0.29  Vulkan::RasterizerVulkan::OneFollowerPostDispatch::<lambda_157>::__invoke
+    0.29  Vulkan::MemStage::PlayHeldTo
+    0.28  VideoCommon::QueryCacheBase<Vulkan::QueryCacheParams>::NotifyWFI
+    0.27  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::InsertImage
+    0.27  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::JoinImages
+    0.26  Vulkan::GraphicsPipeline::ConfigureDraw
+    0.26  VideoCommon::FenceManager<Vulkan::FenceManagerParams>::SignalFence
+    0.25  Vulkan::MemoryAllocator::AllocateImage
+    0.25  Vulkan::MemoryAllocator::TryCreateImage
+    0.25  Vulkan::RasterizerVulkan::DispatchCompute
+    0.24  Vulkan::Image::Image
+    0.24  Vulkan::`anonymous namespace'::MakeImage
+    0.23  VideoCommon::TextureCache<Vulkan::TextureCacheParams>::PrepareImageView
+    0.22  vmaCreateImage
+    0.22  Vulkan::`anonymous namespace'::SamplesStreamer::StartCounter
+    0.20  Vulkan::`anonymous namespace'::SamplesStreamer::WriteCounter
+
+=== GPUBack: 1846 samples = 15.38 ms/frame on the CPU
+-- self, ms/frame
+    1.10  vcruntime140.dll
+    1.08  Vulkan::MemStage::FillDrawHere
+    0.97  VideoCommon::GpuSplit::BackLoop
+    0.95  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::ForEachEnabledBit<unsigned int,`lambda at E:\lichii-src\src\.\video_core\buffer_cache\buffer_cach
+    0.75  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::DoUpdateGraphicsBuffers::<lambda_1>::operator()
+    0.70  ntoskrnl.exe
+    0.69  VideoCommon::OneFollower::Lend
+    0.68  Vulkan::OneFollowerDraw::FillRing
+    0.60  VideoCommon::GpuSplit::Execute
+    0.47  Tegra::Engines::Maxwell3D::ApplyPairs
+    0.47  Tegra::Engines::Maxwell3D::CallConstBufferWords
+    0.47  Tegra::Engines::Maxwell3D::CallMethod
+    0.37  ntdll.dll
+    0.32  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::SynchronizeBuffer
+    0.26  Vulkan::RasterizerVulkan::InnerInvalidation
+    0.25  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindHostVertexBuffers
+    0.25  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindGraphicsStorageBuffer
+    0.24  Shader::EvaluateHandleProgram<`lambda at E:\lichii-src\src\.\video_core\shader_handle_program.h:58:16',`lambda at E:\lichii-src\src\.\video_core\shade
+    0.22  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::ForEachEnabledBit<unsigned long long,`lambda at E:\lichii-src\src\.\video_core\buffer_cache\buffe
+    0.21  Vulkan::RasterizerVulkan::Query
+    0.20  Vulkan::OneFollowerDraw::RouteDraw
+    0.19  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::CheckNativeBankPagesTracked
+    0.19  Vulkan::PipelineCache::CurrentGraphicsPipelineClean
+    0.17  VideoCommon::OneFollower::PackSpans
+    0.17  VideoCommon::OneFollower::PushDraw
+    0.15  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindHostGeometryBuffers
+    0.15  Tegra::MemoryManager::Read<unsigned int>
+    0.12  VideoCommon::ShaderCache::RefreshStages
+-- inclusive, ms/frame
+   15.06  ntdll.dll
+   15.06  kernel32.dll
+   15.06  ucrtbase.dll
+   15.06  std::thread::_Invoke<std::tuple<`lambda at E:\lichii-src\src\video_core\gpu_split.cpp:478:32',std::stop_token>,0,1>
+   15.06  VideoCommon::GpuSplit::MaybeStart::<lambda_1>::operator()
+   15.05  VideoCommon::GpuSplit::BackLoop
+   14.00  VideoCommon::GpuSplit::Execute
+    9.16  Tegra::Engines::Maxwell3D::CallMethod
+    7.86  Vulkan::RasterizerVulkan::Draw
+    7.77  Vulkan::OneFollowerDraw::RouteDraw
+    6.55  Vulkan::OneFollowerDraw::FillRing
+    5.25  Vulkan::MemStage::FillDrawHere
+    2.03  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::ForEachEnabledBit<unsigned int,`lambda at E:\lichii-src\src\.\video_core\buffer_cache\buffer_cach
+    1.85  Tegra::Engines::KeplerCompute::CallMethod
+    1.85  Tegra::Engines::KeplerCompute::ProcessNativeMethod
+    1.79  Tegra::NativeQmdScheduler::Signal<`lambda at E:\lichii-src\src\video_core\engines\kepler_compute.cpp:1274:13',`lambda at E:\lichii-src\src\video_core\
+    1.10  vcruntime140.dll
+    1.04  Vulkan::RasterizerVulkan::DispatchCompute
+    0.94  Vulkan::RasterizerVulkan::OneFollowerPostFence
+    0.81  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::SynchronizeBuffer
+    0.77  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::DoUpdateGraphicsBuffers::<lambda_1>::operator()
+    0.75  Vulkan::MemStage::FillRingDispatch
+    0.74  ntoskrnl.exe
+    0.71  VideoCommon::OneFollower::Lend
+    0.68  Vulkan::RasterizerVulkan::InvalidateGPUCache
+    0.67  Tegra::GPU::Impl::InvalidateGPUCache
+    0.63  VideoCommon::WordManager<Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>,16,4194304>::ApplyCollectedRanges
+    0.62  Vulkan::RasterizerVulkan::OnCacheInvalidations
+    0.62  Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>::UpdatePagesCachedBatch
+    0.62  Vulkan::PipelineCache::CurrentGraphicsPipelineClean
+    0.62  Vulkan::RasterizerVulkan::SignalFence
+    0.61  Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>::UpdatePagesCachedCountNoLock
+    0.58  Vulkan::RasterizerVulkan::ApplyGatherBufferHalf
+    0.57  Core::Memory::Memory::Impl::RasterizerMarkRegionCached
+    0.57  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindHostComputeBuffers
+    0.57  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindHostGeometryBuffers
+    0.57  Common::HostMemory::Impl::Protect
+    0.55  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::WriteMemory
+    0.52  Tegra::Engines::Maxwell3D::CallConstBufferWords
+    0.49  KernelBase.dll
+    0.47  Tegra::Engines::Maxwell3D::ApplyPairs
+    0.46  Vulkan::RasterizerVulkan::Query
+    0.41  Shader::EvaluateHandleProgram<`lambda at E:\lichii-src\src\.\video_core\shader_handle_program.h:58:16',`lambda at E:\lichii-src\src\.\video_core\shade
+    0.38  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::ForEachEnabledBit<unsigned long long,`lambda at E:\lichii-src\src\.\video_core\buffer_cache\buffe
+    0.36  VideoCommon::BufferCache<Vulkan::BufferCacheParams>::CheckNativeBankPagesTracked
+
+=== GPU: 1806 samples = 15.05 ms/frame on the CPU
+-- self, ms/frame
+    1.99  Tegra::DmaPusher::Step
+    1.86  Tegra::Engines::`anonymous namespace'::OotFrontContext<const `lambda at E:\lichii-src\src\video_core\engines\maxwell_3d.cpp:3829:27',std::span<const u
+    1.86  Tegra::Engines::Maxwell3D::FrontCallMethod
+    1.29  ntoskrnl.exe
+    1.11  VideoCommon::GpuSplit::WaitFor
+    1.02  vcruntime140.dll
+    0.90  Tegra::Engines::Maxwell3D::FrontCallMultiMethod
+    0.77  ntdll.dll
+    0.48  VideoCommon::GpuSplit::RangeLastWrite
+    0.46  Tegra::Engines::Maxwell3D::FrontDmaRead
+    0.37  VideoCommon::GpuSplit::Drain
+    0.34  Tegra::TuringMacroJit::Thunks<`lambda at E:\lichii-src\src\video_core\engines\maxwell_3d.cpp:3806:27',`lambda at E:\lichii-src\src\video_core\engines\
+    0.31  Tegra::OotMacros::Detail::E02<Tegra::Engines::`anonymous namespace'::OotFrontContext<const `lambda at E:\lichii-src\src\video_core\engines\maxwell_3d.
+    0.19  Tegra::DmaPusher::RefreshSnapshot
+    0.17  Common::WaitForFlag
+    0.17  Vulkan::RasterizerVulkan::HasCachedReports
+    0.15  VideoCommon::GpuSplit::HasAsyncWriteSwitched
+    0.15  VideoCommon::GpuSplit::NotedWriteSinceFast
+    0.15  Tegra::TuringMacroJit::Thunks<`lambda at E:\lichii-src\src\video_core\engines\kepler_compute.cpp:3951:23',`lambda at E:\lichii-src\src\video_core\engi
+    0.14  Tegra::Engines::Maxwell3D::FrontDmaRead::<lambda_0>::operator()
+    0.13  VideoCommon::GpuSplit::NoteAsyncWriteSwitched
+    0.12  [no-module]
+    0.12  Tegra::Engines::KeplerCompute::FrontRunMacro
+    0.10  VideoCommon::QmdPrediction::Settle
+    0.10  Tegra::Engines::Maxwell3D::FrontRunMacroFeaturesT<1>::<lambda_4>::operator()
+    0.09  Tegra::Engines::KeplerCompute::FrontQmdSignal::<lambda_0>::operator()
+    0.06  Tegra::Engines::`anonymous namespace'::PatchHolders
+    0.06  Tegra::Engines::SemaphoreReadableNow
+-- inclusive, ms/frame
+   13.64  ntdll.dll
+   13.64  VideoCommon::GPUThread::ThreadManager::StartThread::<lambda_0>::operator()
+   13.63  kernel32.dll
+   13.63  ucrtbase.dll
+   13.63  std::thread::_Invoke<std::tuple<`lambda at E:\lichii-src\src\video_core\gpu_thread.cpp:72:27',std::stop_token>,0,1>
+   13.20  Tegra::Control::Scheduler::ResumePending
+   12.24  Tegra::DmaPusher::Step
+   12.22  Tegra::DmaPusher::DispatchCalls
+    5.97  Tegra::Engines::Maxwell3D::FrontCallMultiMethod
+    3.12  Tegra::Engines::Maxwell3D::FrontRunMacroFeaturesT<1>::<lambda_4>::operator()
+    3.03  Tegra::Engines::Maxwell3D::FrontDmaRead
+    2.71  Tegra::Engines::Maxwell3D::FrontCallMethod
+    2.49  VideoCommon::GpuSplit::WaitFor
+    2.13  Tegra::Engines::`anonymous namespace'::OotFrontContext<const `lambda at E:\lichii-src\src\video_core\engines\maxwell_3d.cpp:3829:27',std::span<const u
+    1.39  KernelBase.dll
+    1.38  VideoCommon::GpuSplit::DispatchesMayWriteSince
+    1.26  ntoskrnl.exe
+    1.18  Tegra::Engines::Puller::CanResumeAcquire
+    1.07  [no-module]
+    1.02  vcruntime140.dll
+    0.87  Tegra::DmaPusher::RefreshSnapshot
+    0.64  Tegra::TuringMacroJit::Thunks<`lambda at E:\lichii-src\src\video_core\engines\kepler_compute.cpp:3951:23',`lambda at E:\lichii-src\src\video_core\engi
+    0.57  Tegra::Engines::Maxwell3D::FrontDmaRead::<lambda_0>::operator()
+    0.56  VideoCommon::GpuSplit::RangeLastWrite
+    0.51  Tegra::OotMacros::Detail::E02<Tegra::Engines::`anonymous namespace'::OotFrontContext<const `lambda at E:\lichii-src\src\video_core\engines\maxwell_3d.
+    0.51  Tegra::Engines::KeplerCompute::FrontNoteWriter
+    0.47  Tegra::Engines::KeplerCompute::FrontQmdSignal
+    0.40  VideoCommon::GpuSplit::Drain
+    0.34  Tegra::TuringMacroJit::Thunks<`lambda at E:\lichii-src\src\video_core\engines\maxwell_3d.cpp:3806:27',`lambda at E:\lichii-src\src\video_core\engines\
+    0.29  msvcp140.dll
+    0.27  Tegra::Engines::KeplerCompute::FrontRunMacro
+    0.26  Tegra::Engines::KeplerCompute::FrontCallMultiMethod
+    0.23  Tegra::Control::Scheduler::Push
+    0.22  Vulkan::RasterizerVulkan::HasCachedReports
+    0.19  Tegra::Engines::KeplerCompute::FrontQmdSignal::<lambda_0>::operator()
+    0.18  Common::WaitForFlag
+    0.16  VideoCommon::GpuSplit::HasAsyncWriteSwitched
+    0.16  Tegra::Engines::Puller::ProcessSemaphoreTriggerMethod
+    0.16  Tegra::Engines::`anonymous namespace'::MetByQmdPrediction
+    0.15  Tegra::Engines::KeplerCompute::FrontCallMethod
+    0.15  VideoCommon::GpuSplit::NotedWriteSinceFast
+    0.14  VideoCommon::QmdPrediction::Feed
+    0.13  VideoCommon::GpuSplit::NoteAsyncWriteSwitched
+    0.12  Tegra::Engines::KeplerCompute::FrontPatchOverlays
+    0.11  VideoCommon::QmdPrediction::Settle
+
+=== VulkanWorker: 1226 samples = 10.22 ms/frame on the CPU
+-- self, ms/frame
+    6.46  nvoglv64.dll
+    1.16  ntoskrnl.exe
+    0.86  Vulkan::Scheduler::SpinForWork
+    0.59  Vulkan::Scheduler::TypedCommand<`lambda at E:\lichii-src\src\.\video_core\renderer_vulkan\vk_scheduler.h:217:23'>::Execute
+    0.22  ntdll.dll
+    0.17  nvlddmkm.sys
+    0.14  dxgmms2.sys
+    0.11  dxgkrnl.sys
+    0.05  Vulkan::Scheduler::CommandChunk::ExecuteAll
+    0.03  Vulkan::Scheduler::TypedCommand<`lambda at E:\lichii-src\src\.\video_core\renderer_vulkan\vk_scheduler.h:217:23'>::~TypedCommand
+    0.02  Vulkan::ComputePipeline::Configure::<lambda_8>::operator()
+    0.02  msvcp140.dll
+    0.02  [no-module]
+    0.02  fritchii.exe+?
+    0.01  Vulkan::Scheduler::WorkerThread
+    0.01  win32u.dll
+    0.01  watchdog.sys
+    0.01  [kernel?]
+    0.01  win32k.sys
+    0.01  Vulkan::vk::CommandBuffer::PipelineBarrier
+    0.01  Vulkan::SlowGpu::End
+    0.01  Vulkan::Scheduler::TypedCommand<`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_mem_stage.cpp:5219:42'>::Execute
+    0.01  Vulkan::QueryCacheRuntime::SyncValues<VideoCommon::SyncValuesStruct>::<lambda_5>::~`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_query_ca
+    0.01  Vulkan::Scheduler::AllocateWorkerCommandBuffer
+    0.01  vcruntime140.dll
+    0.01  std::condition_variable_any::wait<std::unique_lock<std::mutex>,`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_scheduler.cpp:784:47'>
+    0.01  Vulkan::Scheduler::WorkerThread::<lambda_12>::operator()
+    0.01  std::_Stop_callback_base::_Do_attach<0>
+-- inclusive, ms/frame
+    9.30  ntdll.dll
+    9.30  kernel32.dll
+    9.30  ucrtbase.dll
+    9.30  std::thread::_Invoke<std::tuple<`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_scheduler.cpp:200:34',std::stop_token>,0,1>
+    9.30  Vulkan::Scheduler::Scheduler::<lambda_0>::operator()
+    9.30  Vulkan::Scheduler::WorkerThread
+    7.63  Vulkan::Scheduler::CommandChunk::ExecuteAll
+    7.29  nvoglv64.dll
+    5.91  Vulkan::Scheduler::TypedCommand<`lambda at E:\lichii-src\src\.\video_core\renderer_vulkan\vk_scheduler.h:217:23'>::Execute
+    1.57  Vulkan::Scheduler::TypedCommand<`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_scheduler.cpp:1229:28'>::Execute
+    1.53  ntoskrnl.exe
+    1.48  Vulkan::MasterSemaphore::SubmitQueue
+    1.48  Vulkan::MasterSemaphore::SubmitQueueTimeline
+    0.97  Vulkan::Scheduler::SpinForWork
+    0.89  dxgkrnl.sys
+    0.73  win32u.dll
+    0.57  dxgmms2.sys
+    0.49  Vulkan::Scheduler::AllocateWorkerCommandBuffer
+    0.28  nvlddmkm.sys
+    0.26  msvcp140.dll
+    0.24  Vulkan::vk::CommandBuffer::PipelineBarrier
+    0.17  std::condition_variable_any::wait<std::unique_lock<std::mutex>,`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_scheduler.cpp:784:47'>
+    0.17  Vulkan::ComputePipeline::Configure::<lambda_8>::operator()
+    0.12  KernelBase.dll
+    0.06  Vulkan::Scheduler::TypedCommand<`lambda at E:\lichii-src\src\.\video_core\renderer_vulkan\vk_scheduler.h:217:23'>::~TypedCommand
+    0.03  Vulkan::Scheduler::WorkerThread::<lambda_12>::operator()
+    0.03  storport.sys
+    0.02  Vulkan::Scheduler::TypedCommand<`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_mem_stage.cpp:5219:42'>::Execute
+    0.02  Vulkan::QueryCacheRuntime::SyncValues<VideoCommon::SyncValuesStruct>::<lambda_5>::~`lambda at E:\lichii-src\src\video_core\renderer_vulkan\vk_query_ca
+    0.02  CLASSPNP.SYS
+    0.02  [no-module]
+    0.02  fritchii.exe+?
+    0.02  Vulkan::SlowGpu::Begin
+    0.02  volsnap.sys
+    0.02  Wdf01000.sys
+    0.01  watchdog.sys
+    0.01  [kernel?]
+    0.01  win32k.sys
+    0.01  Vulkan::SlowGpu::End
+    0.01  vcruntime140.dll
+    0.01  std::_Stop_callback_base::_Do_attach<0>
+    0.01  Common::Nx2Timeline::Span::Span
+    0.01  Common::Nx2Timeline::Span::~Span
+    0.01  Common::LowEndSim::CpuWorkEnd
+    0.01  std::vector<std::unique_ptr<Vulkan::Scheduler::CommandChunk,std::default_delete<Vulkan::Scheduler::CommandChunk> >,std::allocator<std::unique_ptr<Vulk
+
+resolved self samples 4818.6865999998645 unresolved 3.8076000000000003

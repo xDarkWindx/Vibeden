@@ -17,6 +17,7 @@
 #include "video_core/host1x/vic.h"
 
 #include "common/address_space.h"
+#include "core/deferred_unmaps.h"
 #include "video_core/cdma_pusher.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/host1x/syncpoint_manager.h"
@@ -168,6 +169,14 @@ public:
         return allocator;
     }
 
+    /// docs/critical-path-study.md 10.23 (E1-A-B2): frees a pin range of the GMMU allocator (nvmap's UnmapHandle). From
+    /// phase 1 to the drain after phase 4 the range is held, so that no pin takes it while its held GMMU unmap keeps the
+    /// old translation for a GPFIFO still being fetched.
+    void FreePinRange(u32 address, u32 size);
+
+    /// Runs the held pin frees, in order and once, after the GMMU's drain; returns how many ran.
+    std::size_t DrainDeferredPinFrees();
+
     void StartDevice(s32 fd, ChannelType type, u32 syncpt);
     void StopDevice(s32 fd, ChannelType type);
 
@@ -184,6 +193,12 @@ public:
     Tegra::MaxwellDeviceMemoryManager memory_manager;
     Tegra::MemoryManager gmmu_manager;
     Common::FlatAllocator<u32, 0, 32> allocator;
+    struct PinFree {
+        u32 address;
+        u32 size;
+    };
+    /// 10.23: the held pin frees (FreePinRange), under the queue's own leaf mutex.
+    Core::DeferredUnmapQueue<PinFree> deferred_pin_frees;
     FrameQueue frame_queue;
     std::array<std::variant<
         std::monostate,

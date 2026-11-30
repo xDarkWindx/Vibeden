@@ -120,6 +120,11 @@ namespace Vulkan {
         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
                                 VkDeviceSize min_alignment) const;
 
+        /// Lote A (docs/architecture-plan.md 14, A3): like CreateBuffer without the budget bit, for a guest buffer whose
+        /// within-budget attempt ran out of memory after the staging pool released its idle buffers. Logs (thinned).
+        vk::Buffer CreateBufferOverBudget(const VkBufferCreateInfo &ci, MemoryUsage usage,
+                                          VkDeviceSize min_alignment = 1) const;
+
         /**
          * Commits a memory with the specified requirements.
          *
@@ -146,6 +151,11 @@ namespace Vulkan {
         [[nodiscard]] BlockStatistics GetBlockStatistics() const;
 
     private:
+        /// The body of CreateBuffer and CreateBufferOverBudget: min_alignment <= 1 plain, above it with that alignment;
+        /// within_budget adds VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT.
+        vk::Buffer CreateAlignedBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage, VkDeviceSize min_alignment,
+                                       bool within_budget) const;
+
         static bool IsAutoUsage(VmaMemoryUsage u) noexcept {
             switch (u) {
                 case VMA_MEMORY_USAGE_AUTO:

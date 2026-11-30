@@ -74,8 +74,6 @@
 
 // Policy native_table_pointers reaches the translator by value (PipelineCache constructor).
 static_assert(static_cast<u8>(Core::Policy::NativeTablePointers::Off) == static_cast<u8>(Shader::NativeTablePointers::Off));
-static_assert(static_cast<u8>(Core::Policy::NativeTablePointers::Direct) ==
-              static_cast<u8>(Shader::NativeTablePointers::Direct));
 static_assert(static_cast<u8>(Core::Policy::NativeTablePointers::Bind) == static_cast<u8>(Shader::NativeTablePointers::Bind));
 
 // The Vulkan values host_shader_caps.h compares with, written there as numbers so the header stays free of Vulkan.
@@ -446,11 +444,13 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       descriptor_buffer_ring{descriptor_buffer_ring_},
       render_pass_cache{render_pass_cache_}, buffer_cache{buffer_cache_},
       texture_cache{texture_cache_}, shader_notify{shader_notify_},
-      use_asynchronous_shaders{Settings::values.use_asynchronous_shaders.GetValue()},
+      use_asynchronous_shaders{!Core::Policy::Session().capture_compat &&
+                               Settings::values.use_asynchronous_shaders.GetValue()},
       // docs/speed-round.md V3.1 item 4 (policy vk_pipeline_cache; our port of Frizti/Fritchii 70b39fe1): "app" keeps
-      // what this line was before (the setting alone); "driver", and "auto" on the NVIDIA and AMD proprietary drivers,
-      // leave the cache of built pipelines to the driver: no VkPipelineCache is created, loaded or saved.
+      // what this line was before (the setting alone); "auto" on the NVIDIA and AMD proprietary drivers leaves the cache of
+      // built pipelines to the driver: no VkPipelineCache is created, loaded or saved.
       use_vulkan_pipeline_cache{
+          !Core::Policy::Session().capture_compat &&
           PipelineCacheOwner::Decide(PipelineCacheOwner::FromPolicy(Core::Policy::Session().vk_pipeline_cache),
                                      static_cast<u32>(device_.GetDriverID()),
                                      Settings::values.use_vulkan_driver_pipeline_cache.GetValue())
@@ -467,8 +467,6 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                            Common::ThreadPlacement::Background),
       translation_workers(num_translation_threads, "VkPipelineTranslator", {},
                           Common::ThreadPlacement::Background) {
-    // docs/draw-path-plan.md 18.2 (policy draw_shortcuts), read once; the effective line of [Policy] says it.
-    draw_shortcuts_on = Core::Policy::Session().draw_shortcuts_on;
     // The pure header's driver ids are Vulkan's.
     // Cast: the enum is signed for MSVC, and the build turns C4388/C4389 (signed/unsigned mismatch) into errors.
     static_assert(PipelineCacheOwner::DriverIdAmdProprietary == static_cast<u32>(VK_DRIVER_ID_AMD_PROPRIETARY));
@@ -652,16 +650,13 @@ PipelineCache::~PipelineCache() {
     }
 }
 
+size_t PipelineCache::StopWorkers() {
+    return workers.StopAndJoin() + translation_workers.StopAndJoin() + serialization_thread.StopAndJoin();
+}
+
 GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
     if (num_translated.load(std::memory_order_acquire) != 0) {
         AdoptTranslatedGraphicsPipelines();
-    }
-    if (!draw_shortcuts_on) {
-        if (!RefreshStages(graphics_key.unique_hashes)) {
-            current_pipeline = nullptr;
-            return nullptr;
-        }
-        return LookupCurrentKey();
     }
     // docs/draw-path-plan.md 18.2 item 1: the key is refreshed and looked up only when something it reads may have
     // changed. RefreshStages still runs (it is cheap while Dirty::Shaders is clean) and tells whether the programs moved.
@@ -673,7 +668,6 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
         return nullptr;
     }
     const DrawShortcuts::PipelineKeyReuse reuse{
-        .policy_on = true,
         .pipeline_valid = key_reusable && current_pipeline != nullptr,
         .same_channel = key_engine == maxwell3d,
         .registers_clean = !maxwell3d->dirty.flags[Dirty::PipelineKey],
@@ -701,7 +695,7 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
             LOG_ERROR(Render_Vulkan,
                       "[DrawShortcuts] pipeline key: the shortcut kept pipeline {} and the full refresh gave {} (a "
                       "register the key reads is missing from pipeline_key_registers.h, or an input is not compared); "
-                      "the full result was used; {} so far; back with EDEN_POLICY=draw_shortcuts=off",
+                      "the full result was used; {} so far",
                       static_cast<const void*>(held), static_cast<const void*>(old_result), note.total);
         }
     }
@@ -709,23 +703,21 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
 }
 
 GraphicsPipeline* PipelineCache::LookupCurrentKey() {
-    if (draw_shortcuts_on) {
-        // What the shortcut compares from now on: cleared before Refresh reads the registers, so a write after it
-        // (none on this thread between here and the next draw) would set it again.
-        key_reusable = false;
-        maxwell3d->dirty.flags[Dirty::PipelineKey] = false;
-        key_engine = maxwell3d;
-        key_topology = static_cast<u32>(maxwell3d->draw_manager.draw_state.topology);
-        key_engine_state = static_cast<u32>(maxwell3d->engine_state);
-        key_squashed_blend = Settings::values.use_squashed_iterated_blend;
-    }
+    // What the shortcut compares from now on: cleared before Refresh reads the registers, so a write after it (none on
+    // this thread between here and the next draw) would set it again.
+    key_reusable = false;
+    maxwell3d->dirty.flags[Dirty::PipelineKey] = false;
+    key_engine = maxwell3d;
+    key_topology = static_cast<u32>(maxwell3d->draw_manager.draw_state.topology);
+    key_engine_state = static_cast<u32>(maxwell3d->engine_state);
+    key_squashed_blend = Settings::values.use_squashed_iterated_blend;
     graphics_key.state.Refresh(*maxwell3d, dynamic_features);
 
     if (current_pipeline) {
         GraphicsPipeline* const next{current_pipeline->Next(graphics_key)};
         if (next) {
             current_pipeline = next;
-            key_reusable = draw_shortcuts_on;
+            key_reusable = true;
             return BuiltPipeline(current_pipeline);
         }
     }
@@ -1131,7 +1123,7 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
         current_pipeline->AddTransition(pipeline.get());
     }
     current_pipeline = pipeline.get();
-    key_reusable = draw_shortcuts_on;
+    key_reusable = true;
     return BuiltPipeline(current_pipeline);
 }
 
@@ -1393,7 +1385,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     return std::make_unique<GraphicsPipeline>(
         scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify, device,
         descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring, thread_worker, statistics,
-        render_pass_cache, draw_side_worker, key, std::make_shared<GraphicsShaderModules>(std::move(modules)), infos);
+        render_pass_cache, key, std::make_shared<GraphicsShaderModules>(std::move(modules)), infos);
 
 } catch (const Shader::Exception& exception) {
     auto hash = key.Hash();

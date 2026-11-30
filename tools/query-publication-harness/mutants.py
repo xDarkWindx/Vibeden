@@ -100,6 +100,27 @@ FENCE_MUTATIONS = {
         "                pending_operations.pop_front();\n",
         "                pending_operations.pop_front();\n                fences_in_flight.fetch_sub(1, std::memory_order_release);\n").replace(
         "            fences_in_flight.fetch_sub(1, std::memory_order_release);\n        }\n", "        }\n")),
+    # QC-1 (docs/draw-path-plan.md 32.96 item 1): the operation lists are recycled through a bounded pool.
+    "qc1-never-recycled": ("        if (list.capacity() == 0 || list.capacity() > kMaxRetainedCapacity || num_spare_operations >= kMaxSpareLists) {\n            return;",
+                           "        if (true) {\n            return;"),
+    "qc1-never-pulled": ("        if (num_spare_operations != 0) {", "        if (false) {"),
+    "qc1-pool-over-cap": ("static constexpr size_t kMaxSpareLists = 16;", "static constexpr size_t kMaxSpareLists = 32;"),
+    "qc1-burst-retained": ("list.capacity() > kMaxRetainedCapacity || num_spare_operations >= kMaxSpareLists", "num_spare_operations >= kMaxSpareLists"),
+    "qc1-cap-off-by-one": ("static constexpr size_t kMaxSpareLists = 16;", "static constexpr size_t kMaxSpareLists = 17;"),
+    "qc1-thread-list-not-cleared": ("            current_operations.clear(); // the callables die here, outside `guard`\n", ""),
+    "qc1-sync-list-not-cleared": ("            operations.clear();\n            RecycleOperations(std::move(operations));", "            RecycleOperations(std::move(operations));"),
+    "qc1-pulled-list-not-taken": ("        TakeSpareOperations();", "        uncommitted_operations.clear();"),
+    # BC4-B5 (32.111): the take constructs no list under `guard` (MSVC debug proxies), in the hot path or the cold one.
+    "bc4b5-hot-take-by-exchange": ("            uncommitted_operations.swap(spare_operations[--num_spare_operations]);",
+                                   "            uncommitted_operations = std::exchange(spare_operations[--num_spare_operations], OperationList{});"),
+    "bc4b5-cold-take-fresh-list": ("        uncommitted_operations.clear(); // moved from", "        uncommitted_operations = OperationList{}; // moved from"),
+    "qc1-cold-reserve-propagates": ("                // The next append can grow the list on demand.", "                throw;"),
+    "qc1-recycle-allocates": ("        spare_operations[num_spare_operations++] = std::move(list);",
+                             "        std::vector<OperationList> staged;\n        staged.push_back(std::move(list));\n"
+                             "        spare_operations[num_spare_operations++] = std::move(staged.back());"),
+    # BC3-B7 (32.104): the texture download delivered at a fence is told to the buffer cache.
+    "bc3-fence-texture-write-not-noted": ("                buffer_cache.NoteGuestWrite(addr, size);\n", ""),
+    "bc3-fence-texture-write-wrong-extent": ("                buffer_cache.NoteGuestWrite(addr, size);", "                buffer_cache.NoteGuestWrite(addr, size + 1);"),
     "in-flight-not-read": (".fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,", ".fences_in_flight = false,"),
 }
 if __name__ == "__main__":

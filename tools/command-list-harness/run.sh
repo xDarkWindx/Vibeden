@@ -31,12 +31,24 @@ for build in o2 tsan asan; do
     esac
     echo "== build $build (recipe + actual pusher/puller/ring)"
     rm -f "$out/cmd-$build" "$out/integration-$build"
-    $CXX $common $flags -I "$root/src" "$root/src/tests/video_core/command_list_diag.cpp" $libs -o "$out/cmd-$build"
-    $CXX $common $flags -I "$here/fakes" -I "$root/src" "$root/src/video_core/dma_pusher.cpp" "$root/src/video_core/gpu_split.cpp" "$out/puller.cpp" "$here/integration.cpp" $libs -Wl,--gc-sections -o "$out/integration-$build"
+    $CXX $common $flags -I "$root/src" "$root/src/tests/video_core/command_list_diag.cpp" "$root/src/tests/video_core/list_page_copies.cpp" $libs -o "$out/cmd-$build"
+    $CXX $common $flags -I "$here/fakes" -I "$out" -I "$root/src" "$root/src/video_core/dma_pusher.cpp" "$root/src/video_core/gpu_split.cpp" "$root/src/video_core/gpu_thread_placement.cpp" "$out/puller.cpp" "$here/integration.cpp" $libs -Wl,--gc-sections -o "$out/integration-$build"
+    $CXX $common $flags -I "$root/src" "$here/memory_read_view.cpp" -o "$out/memory-read-view-$build"
     echo "== run $build"
+    "$out/memory-read-view-$build"
     for binary in "$out/cmd-$build" "$out/integration-$build"; do
         "$binary" --order lex
         "$binary" --order rand --rng-seed 11
         "$binary" --order rand --rng-seed 12
+    done
+    # The cases of native_acquire_fences=idle are hidden from the runs above and run alone here with their policies named
+    # (read once; idle and native_read_back=trap-early are the defaults since draw-path-plan.md 32.215, but the cases do
+    # not lean on them): with native_read_back=trap-early (idle in effect on native channels, 32.202) and with read back at
+    # fence (idle in effect as quiet).
+    for order in "--order lex" "--order rand --rng-seed 11" "--order rand --rng-seed 12"; do
+        # shellcheck disable=SC2086
+        EDEN_POLICY=native_acquire_fences=idle,native_read_back=trap-early "$out/integration-$build" "[fences-idle]" $order
+        # shellcheck disable=SC2086
+        EDEN_POLICY=native_acquire_fences=idle,native_read_back=fence "$out/integration-$build" "[fences-idle-fence]" $order
     done
 done

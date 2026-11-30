@@ -32,6 +32,8 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/surface.h"
+#include "video_core/vulkan_common/oom_fallback.h"
+#include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/texture_cache/bc_transcode.h"
 #include "video_core/texture_cache/depth_color_conversion.h"
 #include "video_core/texture_cache/formatter.h"
@@ -1830,7 +1832,7 @@ u64 TextureCacheRuntime::GetDeviceLocalMemory() const {
 }
 
 u64 TextureCacheRuntime::GetDeviceMemoryUsage() const {
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) { // item (7) of the full P8 line (docs/back-thread-split-plan.md 3.38)
         // docs/speed-round.md V4.3 item 6 (statistics only): the heap budget of the same query, for item (7) of the
         // View resolution (P8) line. Called once per frame by TickFrame; the usage returned is the same.
         u64 budget{};
@@ -1911,7 +1913,7 @@ bool TextureCacheRuntime::TakesAstcTranscodeRoute(const ImageInfo& info, bool& b
     }
     namespace BackStats = VideoCommon::BackStats;
     if (info.type != ImageType::e2D || info.size.depth != 1) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) { // the full upload path line (3.38)
             BackStats::Add(BackStats::shared.astc_route_refused[0], 1);
         }
         return false;
@@ -1922,7 +1924,7 @@ bool TextureCacheRuntime::TakesAstcTranscodeRoute(const ImageInfo& info, bool& b
     const bool is_bc3 = format == VK_FORMAT_BC3_UNORM_BLOCK || format == VK_FORMAT_BC3_SRGB_BLOCK;
     const bool is_bc1 = format == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || format == VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
     if (!bc_encoder_pass || (is_bc3 ? !astc_transcode_bc3 : !is_bc1 || astc_transcode_bc3)) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) {
             BackStats::Add(BackStats::shared.astc_route_refused[1], 1);
         }
         return false;
@@ -1979,7 +1981,7 @@ TextureCacheRuntime::CreateAstcTranscodeTemporary(u32 width, u32 height, u32 lev
 
 void TextureCacheRuntime::NoteAstcTemporaryBytes() const {
     namespace BackStats = VideoCommon::BackStats;
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) {
         BackStats::Max(BackStats::shared.astc_temporary_in_flight_peak, astc_temporary_in_flight_bytes);
         BackStats::Max(BackStats::shared.astc_temporary_free_peak, astc_temporary_free_bytes);
     }
@@ -2142,7 +2144,7 @@ void TextureCacheRuntime::TranscodeAstcToBc(Image& image, const StagingBufferRef
     retiring_transcodes.push_back(std::move(temporary));
 
     namespace BackStats = VideoCommon::BackStats;
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) {
         BackStats::Add(BackStats::shared.astc_gpu_transcodes, 1);
         BackStats::Add(BackStats::shared.astc_gpu_transcode_bytes, image.guest_size_bytes);
     }
@@ -2189,7 +2191,7 @@ void TextureCacheRuntime::TickFrame() {
         return scheduler.IsFree(pending.first);
     });
     namespace BackStats = VideoCommon::BackStats;
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) { // item (12) of the full P8 line (3.38)
         // Statistics (docs/perf-ledger.md 6.2, docs/gpu-contract-inventory.md 7.10.19): what the allocator holds,
         // read once per report interval (the report advances the interval), not per frame. The report prints the
         // reading taken at the first frame of the interval it closes.
@@ -3121,6 +3123,10 @@ vk::ImageView ImageView::MakeView(VkFormat vk_format, VkImageAspectFlags aspect_
     });
 }
 
+static_assert(OomFallback::ErrorOutOfHostMemory == VK_ERROR_OUT_OF_HOST_MEMORY &&
+              OomFallback::ErrorOutOfDeviceMemory == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+              OomFallback::ErrorTooManyObjects == VK_ERROR_TOO_MANY_OBJECTS);
+
 CustomBorderColorBudget::~CustomBorderColorBudget() {
     Release();
 }
@@ -3147,6 +3153,13 @@ bool CustomBorderColorBudget::TryAcquire(const Device& device, size_t count) {
     return true;
 }
 
+void CustomBorderColorBudget::GiveBack(size_t count) noexcept {
+    if (device_ptr != nullptr && held >= count) {
+        device_ptr->ReleaseCustomBorderColorSamplers(count);
+        held -= count;
+    }
+}
+
 void CustomBorderColorBudget::Release() noexcept {
     if (device_ptr != nullptr) {
         device_ptr->ReleaseCustomBorderColorSamplers(held);
@@ -3155,9 +3168,22 @@ void CustomBorderColorBudget::Release() noexcept {
     held = 0;
 }
 
+Sampler::~Sampler() {
+    // A sampler this one owned must not be lent to a later one once it is gone.
+    if (spare_sampler != nullptr) {
+        for (const Variant& variant : variants) {
+            if (*variant.sampler != VK_NULL_HANDLE) {
+                VkSampler expected = *variant.sampler;
+                spare_sampler->compare_exchange_strong(expected, VK_NULL_HANDLE);
+            }
+        }
+    }
+}
+
 Sampler::Sampler(TextureCacheRuntime& runtime, const Tegra::Texture::TSCEntry& tsc) {
     const auto& device = runtime.device;
     device_ptr = &device;
+    spare_sampler = &runtime.spare_sampler;
     border_color = tsc.BorderColor();
     srgb_border_color = tsc.SrgbBorderColor();
 
@@ -3252,7 +3278,7 @@ VkSampler Sampler::Find(const VariantKey& key) const noexcept {
     if (it == variants.end()) {
         return VK_NULL_HANDLE;
     }
-    return *it->sampler;
+    return it->handle;
 }
 
 VkSampler Sampler::Emplace(VariantKey key) {
@@ -3317,11 +3343,34 @@ VkSampler Sampler::Emplace(VariantKey key) {
     if (!custom_border) {
         create_info.borderColor = ConvertBorderColor(color);
     }
-    variants.push_back(Variant{
-        .key = key,
-        .sampler = device_ptr->GetLogical().CreateSampler(create_info),
-    });
-    return *variants.back().sampler;
+    namespace Fallback = OomFallback;
+    try {
+        vk::Sampler created = device_ptr->GetLogical().CreateSampler(create_info);
+        const VkSampler handle = *created;
+        variants.push_back(Variant{.key = key, .sampler = std::move(created), .handle = handle});
+        VkSampler expected = VK_NULL_HANDLE;
+        spare_sampler->compare_exchange_strong(expected, handle);
+        return handle;
+    } catch (const vk::Exception& exception) {
+        // A4-B1: with no variant yet (the constructor's first Emplace) only the spare can serve, never variants.front().
+        const VkSampler borrowed = Fallback::SelectFallbackSampler(
+            static_cast<Fallback::Result>(exception.GetResult()), !variants.empty(),
+            variants.empty() ? VkSampler{VK_NULL_HANDLE} : variants.front().handle,
+            spare_sampler->load(std::memory_order_acquire));
+        if (custom_border) {
+            custom_border_color_budget.GiveBack(1); // no sampler of this variant was created: the slot is not held
+        }
+        if (borrowed == VK_NULL_HANDLE) {
+            throw;
+        }
+        static std::atomic<u64> borrows{};
+        if (const u64 count = ++borrows; count <= 8 || std::has_single_bit(count)) {
+            LOG_ERROR(Render_Vulkan, "Sampler creation failed with {} (driver limit {}): borrowing an existing sampler ({} so far)",
+                      string_VkResult(exception.GetResult()), device_ptr->GetMaxSamplerAllocationCount(), count);
+        }
+        variants.push_back(Variant{.key = key, .sampler = {}, .handle = borrowed});
+        return borrowed;
+    }
 }
 
 VkSampler Sampler::HandleFor(const ImageView& image_view, bool is_depth) {

@@ -1,8 +1,8 @@
 # AGENTS.md: regras para agentes no Vibeden
 
-Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/roles/<seu papel>.md`** (`planner.md`,
-`reviewer.md`, `coder.md`), `docs/plan.md` (a ordem) e o handoff do papel; do resto, só a linha da tarefa em
-`docs/README.md`. O porquê de cada regra: `docs/history/agents-record.md`. Os números de seção daqui não mudam.
+Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/roles/<seu papel>.md`**, `docs/plan.md`
+(a ordem) e o handoff do papel; do resto, só a linha da tarefa em `docs/README.md`. O porquê de cada regra:
+`docs/history/agents-record.md`. Os números de seção daqui não mudam.
 
 ## 1. Projeto
 
@@ -13,7 +13,7 @@ Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/role
   (Ocarina, `0400486024DEC000`, nativo do Switch 2, cena 3D depois do save).
 - **Prioridade: velocidade e compatibilidade vencem arquitetura rígida.** Mede-se por jogo que abre, mostra a imagem
   certa e roda rápido. No choque, nesta ordem (4.1): imagem certa, velocidade, exatidão e forma; só a
-  imagem certa se paga com velocidade.
+  imagem certa e a fundação (4.2) se pagam com velocidade.
 - **O rigor técnico não é a medida principal.** Serve para o código não sair de controle e para não criar bug que
   depois não se acha, nem efeito que só aparece lá na frente, no jogo. Quando deixa sem saída ou patinando, cede ao
   relaxado sob política.
@@ -21,33 +21,35 @@ Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/role
   `1% low` ≥ 25 FPS; média ≥ 30 FPS como ideal, e ela sozinha não decide; jogo por turnos (FE) tolera mais
   (`docs/perf-ledger.md`, "Meta de jogabilidade").
 - **Ordem do trabalho:** (1) jogo de referência que não abre ou não chega ao jogo; (2) imagem ou som errados;
-  (3) velocidade abaixo da meta; (4) defeito deduzido, sem ocorrência em jogo; (5) limpeza, diagnóstico, estrutura.
-  Item de baixo só passa à frente quando destrava um de cima, e o planejador diz qual.
-- **Estrutura** (`docs/architecture-plan.md` 0 e 5.1): jogo novo ou correção portada entra com mudança localizada,
-  efeito conhecido e testes, de preferência como **política** ou **consumidor** de estrutura existente.
+  (3) velocidade abaixo da meta; (4) defeito deduzido, sem ocorrência em jogo; (5) limpeza e diagnóstico.
+  Item de baixo só passa à frente quando destrava um de cima, e o planejador diz qual; a fundação conta como o
+  item que habilita (4.2).
+- **Estrutura** (`docs/architecture-plan.md` 0 e 5.1): jogo novo ou correção portada entra localizada, com efeito
+  conhecido e testes, de preferência como **política** ou **consumidor** de estrutura existente; mudança de forma
+  entra como fundação (4.2).
 - **Base:** correção não verificada não entra; regressão pequena e medida é aceitável; nada falha em silêncio (5).
 
 ## 2. Papéis e fluxo
 
 Planejador decide o quê e a ordem, fecha desenho, confere e faz o que é mecânico. Revisor revisa desenho e diff, rotula
 **[B]** (bloqueante, com evidência) ou **[D]** (deixa), e só commita documentos. Codador implementa e verifica pelo
-desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de cada um: `docs/roles/`.
+desenho fechado, não decide escopo, e para em lacuna de contrato (em experimento, declara e segue). O fluxo de cada
+um: `docs/roles/`.
 
 - O usuário leva as mensagens e decide divergências. O pedido em aberto de cada papel fica em `docs/inbox/`. Dois
   papéis não editam os mesmos arquivos ao mesmo tempo. Quem implementa também verifica.
 - **Todo desenho e todo código passam pelo revisor pelo menos uma vez**; nada vai ao `main` sem isso. Só [B] volta, e
-  como delta.
+  como delta. Desempenho: 4.1 e 4.2.
 - **Classe pelo efeito, não pelo tamanho; na dúvida, a de cima.** Mecânica (comportamento já definido): implementar e
   verificar, revisão por lote. Localizada (decisão técnica simples): uma revisão do diff. Contrato (contrato,
   sincronização, coerência, kernel, mudança de padrão): desenho em rodada única, revisão do diff, A/B ou validação
   medida. Script de validação, teste e diagnóstico não são mecânicos por serem pequenos.
-- **Subagentes** (usuário, 2026-11-29): o planejador também orquestra e pode passar a um subagente o pedido da caixa
-  de um papel (o subagente lê `docs/roles/<papel>.md` e segue o fluxo dele). **Sonnet, `effort: high`**: tarefa menor
-  ou fácil (código curto, pedido delimitado, mutações, harnesses, `msvc-check`, pesquisa, logs). **Opus, `effort: low`**:
-  a maioria. **Opus, `effort: medium`**: tarefa complexa (desenho, contrato, pedido amplo) ou em que os outros falharam.
-  No máximo um Sonnet e um Opus juntos, em pedidos que não editam os mesmos arquivos; nunca outro Fable. O Fable não
-  roda mutações; no Sonnet, não se abrem subagentes. O que volta é relato: confira e diga o grau (5.4). Não se delega:
-  decidir a ordem, fechar desenho, analisar rodada, conferir entregas.
+- **Subagentes** (usuário, 2026-11-29): o planejador também orquestra e passa a um subagente o pedido da caixa de um
+  papel (ele segue `docs/roles/<papel>.md`). **Sonnet, `effort: high`**: tarefa menor ou fácil (código curto,
+  mutações, harnesses, pesquisa, logs). **Opus, `effort: low`**: a maioria. **Opus, `effort: medium`**: tarefa complexa
+  (desenho, contrato, pedido amplo) ou em que os outros falharam. No máximo um Sonnet e um Opus juntos, sem editar os
+  mesmos arquivos; nunca outro Fable, que não roda mutações; no Sonnet, sem subagentes. O que volta é relato: confira e
+  diga o grau (5.4). Não se delega: decidir a ordem, fechar desenho, analisar rodada, conferir entregas.
 - **Procure antes de construir e de pesquisar**, nesta ordem: `docs/findings.md`, `docs/code-index.md`,
   `tools/README.md`, os casos de teste da área (inclusive tags ocultas `[.…]`), `docs/env-switches.md`, os forks pela
   ponta mais nova (4). Achou parecido: amplie em commit próprio, não crie paralelo. Diga na entrega o que reaproveitou.
@@ -74,7 +76,7 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
 
 ## 4. Regras do projeto
 
-- *Todo plano, desenho e código deve seguir os princípios do projeto (e outros em `docs/architecture-plan.md`:* Uma engine gráfica rápida, segura, estável e maleável nasce da separação estrita entre armazenamento de dados, lógica e orquestração: a velocidade vem de dados contíguos em cache (DOD/ECS), alocadores de memória customizados e paralelismo por tarefas (Job Systems); a segurança é garantida substituindo ponteiros crus por Generational Handles e isolando simulação e renderização via snapshots imutáveis; a estabilidade depende de um Render Graph declarativo, simulação em fixed timestep e recursos de fallback contra falhas de ativos; e a maleabilidade se concretiza com configurações orientadas a dados (data-driven), uma RHI enxuta para abstrair APIs gráficas e sistemas sem estado que viabilizam hot-reloading seguro em tempo real.
+- *Todo plano, desenho e código deve seguir os princípios do projeto (e outros em `docs/architecture-plan.md`:* Uma engine gráfica rápida, segura, estável e maleável nasce da separação estrita entre armazenamento de dados, lógica e orquestração: a velocidade vem de dados contíguos em cache (DOD/ECS), alocadores de memória customizados e paralelismo por tarefas (Job Systems); a segurança é garantida substituindo ponteiros crus por Generational Handles e isolando simulação e renderização via snapshots imutáveis; a estabilidade depende de um Render Graph declarativo, simulação em fixed timestep e recursos de fallback contra falhas de ativos; e a maleabilidade se concretiza com configurações orientadas a dados (data-driven), uma RHI enxuta para abstrair APIs gráficas e sistemas sem estado que viabilizam hot-reloading seguro em tempo real. **São direção, não condição de entrada:** no choque, vale a ordem da seção 1.
 - **Zero `if` por jogo (nome ou ID), nem como mitigação.** Toda descoberta vira regra geral do hardware, no contrato
   responsável, com teste. Permitido fora do código, nesta ordem: (1) sugestão por comportamento observado em execução,
   critério escrito e contado, válida para qualquer jogo; (2) perfil recomendado por título, como dado que o jogador vê,
@@ -83,39 +85,50 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
 - **Padrão muda com A/B medido**; no `dev` pode mudar antes, quando faz um jogo rodar ou cumprir a meta, com o A/B
   devido antes do `main`.
 - **Orçamento** (`docs/perf-ledger.md`): até 3% por item e 10% de saldo, em tempo de quadro, em cada jogo de
-  referência que passa pelo caminho, cumulativo contra uma **âncora fixa** por jogo; item com custo medido lança a
-  linha no ledger no commit da análise. Saldo acima de 10% num jogo: nada que custe nele vai ao `main`. A âncora só
-  sobe; só o usuário a rebaixa. Exato acima do orçamento não é padrão.
+  referência que passa pelo caminho, cumulativo contra uma **âncora fixa** por jogo. Saldo acima de 10% num jogo:
+  nada que custe nele vai ao `main`. A âncora só sobe; só o usuário a rebaixa. Exato acima do orçamento não é padrão.
 - **Cobra-se o saldo, não o pai exato:** o braço antigo é qualquer ancestral já medido, de preferência a âncora
   (árvore pai); uma partida de cada, no mesmo dia. A/B de um item só em bissecção ou quando ele muda um padrão.
-- **Exato primeiro; relaxado sob política ou chave, inclusive em comandos** (listas, macros, indiretos,
+- **Relaxado e rápido sob política ou chave, inclusive em comandos** (listas, macros, indiretos,
   sincronização): exato selecionável, modo no log, contador. **Pode ser o padrão sem colateral grave** (imagem
   errada, travamento, jogo de referência pior); com colateral, só selecionável. Resíduo teórico, sem caso em jogo, é
   deixa declarada e não trava a fila.
-- **Forks primeiro, pela ponta mais nova (última tag ou branch de release)**, depois de `docs/findings.md` e
-  `docs/perf-ledger.md` 6. Porte próprio quando toca contrato, dono, thread ou padrão existente; em bloco quando é
-  praticamente independente; **sempre melhorado** em desempenho e desenho (`docs/roles/coder.md` 2). Só leitura:
-  `zortos293/lichii`, `Djihads80/eglantine`, `Eglantine-Community/Eglantine`, as cópias `xDarkWindx/xFritchx` (`main`)
-  e `xDarkWindx/xLichx` (`nx2`), que pedem `add_repo` (`docs/reference/README.md`). Lichii: generalista, compara
-  primeiro e vence em conflito. Fritchii: referência de imagem do Ocarina; o que só existe nele é conferido antes
-  (pode ser ajuste por título). **Referência não é teto:** remendo por título, fora da arquitetura, acima do orçamento
-  ou inexistente, desenha-se aqui e o doc diz o que a referência faz e por que não foi seguida.
-- Chave nova só como experimento declarado, com destino. Escolha de comportamento é política registrada, não
-  variável solta; `docs/env-switches.md` tem a lista e muda no commit que lê a chave.
+- **Forks primeiro, só na ponta mais nova (`xLichx` `nx2` e `xFritchx` `main` / v6.5; nunca `v5.8.4`)**, após
+  `docs/findings.md` e `docs/perf-ledger.md` 6. Porte próprio em contrato, dono, thread ou padrão; em bloco só se
+  independente; **sempre melhorado** (`docs/roles/coder.md` 2). Só leitura: `zortos293/lichii`, `Djihads80/eglantine`,
+  `Eglantine-Community/Eglantine`, `xDarkWindx/xFritchx` (`main`) e `xDarkWindx/xLichx` (`nx2`), via `add_repo`
+  (`docs/reference/README.md`). Lichii: generalista, compara primeiro e vence em conflito. Fritchii: referência de
+  imagem do Ocarina; o que só existe nele confere-se antes (pode ser ajuste por título). **Referência não é teto:**
+  remendo por título, fora da arquitetura, acima do orçamento ou ausente desenha-se aqui explicando por quê.
+- Escolha de comportamento é política registrada, não variável solta (chave temporária: 5.7); `docs/env-switches.md`
+  tem a lista e muda no commit que lê a chave.
 - Diagnóstico desligado por padrão; nada no caminho quente sem um teste barato de "ligado", e ainda medido.
 
 ### 4.1 Mitigações declaradas
 
 Quando a forma exata ou arquitetada não faz o jogo rodar, ou o faz devagar demais, entra uma mitigação **declarada**:
-cobra-se rastro, não pureza. **Na dúvida entre exato e lento e relaxado e rápido, o rápido.** Não relaxa a seção 5,
-o zero `if` por jogo nem o `main` só com o medido. **Precisa relaxar uma regra ou escolher entre
-jogos? Leia `docs/roles/planner.md` 5**; a mitigação ganha linha em `docs/plan.md` 4.
+cobra-se rastro, não pureza. **Na dúvida entre exato e lento e relaxado e rápido, o rápido.** Não relaxa: nada falha
+em silêncio (5.1), o log diz o que rodou (5.6), o zero `if` por jogo, o `main` só com o medido. **Precisa relaxar uma
+regra ou escolher entre jogos? Leia `docs/roles/planner.md` 5**; a mitigação ganha linha em `docs/plan.md` 4.
+
+**Experimento de desempenho = barato e descartável** (usuário, 2026-11-28). No `tempo` ou atrás de `getenv` (~20 linhas,
+desligado por padrão, 1 linha de log): mínimo → `msvc-check` (0 achados) → 1 build no Windows → mede. Vale para
+contador de medida. **Sem `policy_registry`, harness, mutante, docs/índices nem revisão antes de provar ganho.** Deu < 1 ms:
+`git reset` / apaga. Só com ganho ≥ 1 ms (da chave, ou do menor grupo que somado chega lá) e imagem certa entra a
+**promoção** (política, desenho curto, testes/mutantes, docs, revisão, A/B; salvo fundação, 4.2).
+
+### 4.2 Fundação
+
+Mudança de forma que só rende ao habilitar outra (o plano diz qual) é **fundação**: teto medido
+antes e desenho antes do código, política com o caminho antigo intacto; julga-se pela grandeza direta e pelo orçamento (4),
+não pelo quadro. Sai se a grandeza não mover, a imagem piorar ou o plano largar o que habilita.
 
 ## 5. Contra erros difíceis de rastrear
 
 1. **Nada falha em silêncio.** Opção inválida, estado desconhecido, entrada não achada e descarte viram erro, contador
    ou linha de log; nunca um padrão que finge sucesso.
-2. **Nada funciona por acaso.** Comportamento indefinido que "dá certo no x86" é defeito.
+2. **Nada funciona por acaso.** Comportamento indefinido que "dá certo no x86" é defeito. Leitura sem trava de
+   memória do convidado ou de palavra atômica, com o valor velho tolerado e dito no código, é relaxado declarado (4).
 3. **Todo teste novo falha sem a correção:** mutação temporária, desfeita, resultado dito.
 4. **Toda afirmação tem grau:** verificado (com `arquivo:linha`), medido (de quem, quantas rodadas, que ruído) ou
    hipótese. Conclusão que caiu vira uma linha de **retirada**, com o motivo.

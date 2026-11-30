@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <cstddef>
 #include <mutex>
+#include <vector>
 
 #include "video_core/query_cache/query_base.h"
 
@@ -55,6 +57,15 @@ void PublishEarly(Mutex& mutex, Cache& cached_queries, const Key& page, const Su
     }
     Hook::AfterDecision();
     write();
+}
+
+/// The producer registers a newer report at the word `old_query` held (under the cache mutex): any newer report wins out of
+/// fence order, so the older is rewritten (not written when its operation runs). The fence-marked reports no longer keep
+/// their older ones to land in fence order (SL-2, release_landing=fenced, retired with its policy: docs/critical-path-study.md
+/// 10.7.3).
+template <typename Query>
+void Supersede(Query& old_query) {
+    old_query.flags |= QueryFlagBits::IsRewritten;
 }
 
 enum class Outcome {

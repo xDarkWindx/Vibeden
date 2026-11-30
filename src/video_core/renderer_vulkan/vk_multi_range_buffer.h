@@ -66,6 +66,10 @@ public:
 
     VkDeviceSize block_size{DEFAULT_BLOCK_SIZE};
     bool use_sparse{};
+    /// docs/draw-path-plan.md 29.11 (PD2-E4-B3): set around E's half of a posted draw (render_thread=on). A retirement
+    /// at the queue's limit then waits for no tick (E holds the buffer cache's mutex and publishes no cap while it
+    /// prepares): the entry goes to an overflow list drained with the queue. Counted.
+    bool defer_waits{};
 
 private:
     struct Retired {
@@ -104,6 +108,7 @@ private:
 
     ::Common::unordered_map<u64, Entry> entries;
     boost::container::static_vector<Retired, MAX_RETIRED> retired;
+    std::vector<Retired> overflow; ///< PD2-E4-B3: retirements past the limit made with defer_waits
     VkDeviceSize retired_bytes{};
     u32 sparse_memory_type_bits{};
     VkBufferUsageFlags sparse_usage{};

@@ -30,6 +30,23 @@ nvhost_ctrl::nvhost_ctrl(Core::System& system_, EventInterface& events_interface
       syncpoint_manager{core_.GetSyncpointManager()} {}
 
 nvhost_ctrl::~nvhost_ctrl() {
+    // An event still waiting has a host action registered that captures `this`: it is deregistered here, as
+    // IocCtrlClearEventWait does, before `this` goes, for a session closed while the GPU threads run. At the end of a
+    // game the services are destroyed after shutdown phase 4 (docs/critical-path-study.md 10.16): phase 2 already dropped
+    // every action (ClearPendingActions), so the lists are empty and nothing is compared.
+    {
+        auto lock = NvEventsLock();
+        auto& host1x_syncpoint_manager = system.Host1x().GetSyncpointManager();
+        for (auto& event : events) {
+            if (event.status.exchange(EventState::Cancelling, std::memory_order_acq_rel) == EventState::Waiting) {
+                host1x_syncpoint_manager.DeregisterHostAction(event.assigned_syncpt, event.wait_handle);
+                event.wait_handle = {};
+            }
+        }
+    }
+    // E1-A-B1 (docs/critical-path-study.md 10.12): an action found in Signalling was already out of the list, and may still
+    // signal the event or store Signalled into it: wait for it to return before the events go.
+    system.Host1x().GetSyncpointManager().FlushHostActions();
     for (auto& event : events) {
         if (!event.registered) {
             continue;
@@ -283,12 +300,16 @@ NvResult nvhost_ctrl::IocCtrlClearEventWait(IocCtrlEventClearParams& params) {
     auto lock = NvEventsLock();
 
     auto& event = events[event_id];
-    if (event.status.exchange(EventState::Cancelling, std::memory_order_acq_rel) ==
-        EventState::Waiting) {
+    const EventState previous = event.status.exchange(EventState::Cancelling, std::memory_order_acq_rel);
+    if (previous == EventState::Waiting) {
         auto& host1x_syncpoint_manager = system.Host1x().GetSyncpointManager();
         host1x_syncpoint_manager.DeregisterHostAction(event.assigned_syncpt, event.wait_handle);
         syncpoint_manager.UpdateMin(event.assigned_syncpt);
         event.wait_handle = {};
+    } else if (previous == EventState::Signalling) {
+        // E1-A-B1: the action is running (it left the list): it would signal after the Clear below and store Signalled over
+        // Cancelled, and the slot could then be freed (FreeEvent) or rearmed under it. Wait for it to return first.
+        system.Host1x().GetSyncpointManager().FlushHostActions();
     }
     event.fails++;
     event.status.store(EventState::Cancelled, std::memory_order_release);

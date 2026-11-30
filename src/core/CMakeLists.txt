@@ -21,6 +21,8 @@ add_library(core STATIC
     game_settings.h
     core_timing.cpp
     core_timing.h
+    timing_thread_stop.h
+    service_stop.h
     cpu_manager.cpp
     cpu_manager.h
     launch_params.cpp
@@ -46,11 +48,16 @@ add_library(core STATIC
     debugger/gdbstub.h
     debugger/gdbstub_arch.cpp
     debugger/gdbstub_arch.h
+    debugger/nx2_debug_server.cpp
+    debugger/nx2_debug_server.h
+    debugger/nx2_debug_tools.cpp
+    debugger/nx2_debug_tools.h
     device_memory.cpp
     device_memory.h
     device_memory_manager.h
     held_write_policy.h
     policy_registry.h
+    read_trap_pages.h
     device_memory_manager.inc
     file_sys/bis_factory.cpp
     file_sys/bis_factory.h

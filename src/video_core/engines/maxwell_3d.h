@@ -26,6 +26,7 @@
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/engines/engine_upload.h"
 #include "video_core/gpu.h"
+#include "video_core/gpu_written_list_indirect.h"
 #include "video_core/macro.h"
 #include "video_core/native_root_table.h"
 #include "video_core/ring_shortcuts.h"
@@ -55,6 +56,10 @@ class WrittenWords; // video_core/render_view.h
 
 namespace VideoCore {
 class RasterizerInterface;
+}
+
+namespace VideoCommon::ListIndirect {
+class DrawFront; // video_core/gpu_written_list_indirect_front.h
 }
 
 namespace Tegra::Engines {
@@ -3211,6 +3216,14 @@ public:
                          u32 argument, bool is_last_call);
     void FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                               const u32* base_start, u32 amount, u32 methods_pending);
+    /// docs/critical-path-study.md 8.6, SL-5, the draw kind (gpu_written_lists=indirect): the DmaPusher at a GPU-written
+    /// entry of two words that are all the parameters of the 3D macro call about to run, with `slot` acquired for it.
+    /// FallBack::Count when the front prepared the call (`words`: which word the draw takes as the vertex count and
+    /// which as the first vertex); otherwise why not, and nothing was kept or sent.
+    [[nodiscard]] VideoCommon::ListIndirect::FallBack FrontTakeListDraw(Core::System& system,
+                                                                       VideoCommon::GpuSplit& split, u32 method,
+                                                                       u32 slot,
+                                                                       VideoCommon::ListIndirect::DrawWords& words);
 
     /// The current draws run under host conditional rendering (the host GPU discards them if the
     /// condition fails; they are still prepared).
@@ -3246,6 +3259,19 @@ public:
     /// rasterizer on the bound channel's engine only (null otherwise: one test of a null pointer per register write).
     /// Written and read by the thread that runs this engine.
     VideoCommon::RenderView::WrittenWords<Regs::NUM_REGS>* written_words{};
+    /// PD2-SYNC-DIRTY (BC1-TRAP-5): counts every entry that can change the engine for the render thread's view
+    /// (CallMethod, CallMultiMethod, ApplyQuietMacroWrite, SetConditionState, NoteDirectWrite, NoteHleMacroFields). A
+    /// catch-up that saw the same epoch as the last view sync, with nothing written, has nothing to copy.
+    bool tfb_active_since_wfi{};
+    u64 view_epoch{1};
+    [[nodiscard]] bool TransformFeedbackActiveSinceWfi() const noexcept {
+        return tfb_active_since_wfi;
+    }
+    void ClearTransformFeedbackSinceWfi() noexcept { tfb_active_since_wfi = false; }
+
+    [[nodiscard]] u64 ViewEpoch() const noexcept {
+        return view_epoch;
+    }
     /// The register fields the HLE macros (macro.cpp) write directly, outside the funnel: noted into written_words before
     /// and after an HLE macro runs (its draws happen inside it and a packet sends the words' values at the packet).
     void NoteHleMacroFields();
@@ -3257,6 +3283,7 @@ public:
     void NoteDirectWrite(u32 method);
     /// docs/draw-path-plan.md 29 (PD-2 E4c): the render thread's view engine takes the bound engine's condition state.
     void SetConditionState(bool execute, bool host) noexcept {
+        ++view_epoch;
         execute_on = execute;
         host_conditional = host;
     }
@@ -3389,10 +3416,13 @@ private:
     /// Returns what it did with the write (docs/speed-round.md V10.3 item 5; statistics only).
     VideoCommon::DrawPathStats::WriteOutcome FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
                                                         u32 argument, bool is_last_call, bool from_macro);
-    void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
+    void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state, std::span<const u32> params);
     /// What an executable entry just sent writes in guest memory, for the MD-0 simulation and the MD mechanism
     /// (front_sim_note.h). `values`: the words of const_buffer.buffer writes. Called after the entry was committed.
     void NoteFrontEntry(VideoCommon::GpuSplit& split, const u32* registers, u32 method, const u32* values, u32 words);
+    /// SL-4 (front_release_notes=all): `amount` words of report_semaphore.query were just sent; `registers`: the front's
+    /// copy after them. Notes what ProcessQueryGet writes for the acquire answer.
+    void FrontNoteReport(VideoCommon::GpuSplit& split, const u32* registers, u32 amount);
     /// The split stopped mid-session: macros run here again (on the single GPU thread).
     void LeaveFront();
     /// C-2: the front no longer knows the back's draw mode (front_instance_loop.h, Tracker::Reset).
@@ -3404,7 +3434,8 @@ private:
     struct BackCallHead;
     struct OwnerEnv;
     /// Queues the call to the back when the policy and its plan allow; false: the front runs it as before.
-    bool FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state, u32 start);
+    bool FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state, u32 start,
+                        std::span<const u32> params);
     /// A front read of a register a back-run call may have written: waits for that call and takes the back's value.
     u32 FrontOwnedRegister(VideoCommon::GpuSplit& split, FrontState& state, u32 method);
     /// Before a front write to a register (or its shadow word) a back-run call may have written; true: send it anyway.
@@ -3422,10 +3453,24 @@ private:
                    std::span<const u32> parameters);
     std::unique_ptr<BackMacroState> back_macros;
     std::unique_ptr<FrontState> front;
+    /// SL-5, the draw kind: the carried words the draw parameters hold and the call prepared for an entry (front thread
+    /// only; created at the first draw entry the DmaPusher tries to carry), and the parameters of a call whose carried
+    /// words were read back.
+    std::unique_ptr<VideoCommon::ListIndirect::DrawFront> list_draw_front;
+    std::vector<u32> list_draw_params;
+    /// SL-5: the prepared call, at its last parameter: true when it ran tagged (its writes went out through `emit`);
+    /// false when the caller runs it, on `params` (the words, read back, when they were placeholders).
+    template <typename Emit>
+    bool FrontRunCarriedDraw(VideoCommon::GpuSplit& split, FrontState& state, u32 start, std::span<const u32>& params,
+                             const Emit& emit);
+    /// SL-5: every carried word the draw parameters hold is read back (drains and waits) and written as the register.
+    void FrontConcretizeListDraws(VideoCommon::GpuSplit& split, FrontState& state,
+                                  VideoCommon::ListIndirect::ReadBack reason);
+    /// SL-5: a write of the shadow RAM mode to `mode` while carried words are held: read back first unless it tracks.
+    void FrontListDrawsShadowMode(VideoCommon::GpuSplit& split, FrontState& state, u32 mode);
     bool front_macros{}; ///< The front owns the macro code and bindings (the back skips them)
-    /// docs/draw-path-plan.md 23 (RR1 item 2): policy ring_shortcuts (read once), and the translation of the page the
-    /// constant buffer is being written to. Used only by the thread that applies the engine's commands.
-    bool ring_shortcuts_on{Core::Policy::Session().ring_shortcuts_on};
+    /// docs/draw-path-plan.md 23 (RR1 item 2): the translation of the page the constant buffer is being written to. Used only
+    /// by the thread that applies the engine's commands.
     VideoCommon::RingShortcuts::TranslationMemo cb_memo;
 };
 

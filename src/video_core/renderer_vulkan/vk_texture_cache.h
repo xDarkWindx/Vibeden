@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <span>
 
 #include "video_core/texture_cache/texture_cache_base.h"
@@ -174,6 +175,8 @@ public:
     StagingBufferPool& staging_buffer_pool;
     BlitImageHelper& blit_image_helper;
     RenderPassCache& render_pass_cache;
+    /// Lote A (A4): the first sampler any Sampler created; one that the driver refuses at its object limit borrows it.
+    std::atomic<VkSampler> spare_sampler{VK_NULL_HANDLE};
     std::optional<ASTCDecoderPass> astc_decoder_pass;
     /// Present only when the GPU transcode route exists for this run (inventory 7.11.12, item 8).
     std::optional<BcEncoderPass> bc_encoder_pass;
@@ -592,6 +595,9 @@ public:
 
     bool TryAcquire(const Device& device, size_t count);
 
+    /// Gives back `count` slots TryAcquire took (a sampler that was not created with its custom border colour).
+    void GiveBack(size_t count) noexcept;
+
 private:
     void Release() noexcept;
 
@@ -602,9 +608,12 @@ private:
 class Sampler {
 public:
     explicit Sampler(TextureCacheRuntime&, const Tegra::Texture::TSCEntry&);
+    Sampler(Sampler&&) noexcept = default;
+    Sampler& operator=(Sampler&&) noexcept = default;
+    ~Sampler();
 
     [[nodiscard]] VkSampler Handle() const noexcept {
-        return *variants.front().sampler;
+        return variants.front().handle;
     }
 
     [[nodiscard]] VkSampler HandleFor(const ImageView& image_view, bool is_depth);
@@ -627,7 +636,8 @@ private:
 
     struct Variant {
         VariantKey key;
-        vk::Sampler sampler;
+        vk::Sampler sampler; ///< null when `handle` is borrowed (A4)
+        VkSampler handle{VK_NULL_HANDLE}; ///< resolved in Emplace: the sampler's own, or the one borrowed at the driver's limit
     };
 
     static constexpr size_t MAX_VARIANTS = 32;
@@ -638,6 +648,7 @@ private:
 
     CustomBorderColorBudget custom_border_color_budget;
     std::vector<Variant> variants;
+    std::atomic<VkSampler>* spare_sampler{nullptr}; ///< the runtime's: the first sampler ever created (A4)
 
     const Device* device_ptr{nullptr};
     VkSamplerCreateInfo base_ci{};

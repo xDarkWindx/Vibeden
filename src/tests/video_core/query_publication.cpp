@@ -15,6 +15,7 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/query_cache/query_base.h"
+#include "video_core/front_wake.h"
 #include "video_core/query_cache/query_publication.h"
 
 namespace {
@@ -291,4 +292,28 @@ TEST_CASE("Final absolute sample is not written again by publication", "[query-p
     CHECK(written == 91);
     CHECK(streamer.accumulation == 91);
     CHECK(query.value.writes == 0);
+}
+
+namespace {
+// The registration CounterReportAt does under the cache mutex, with the production decision (QP::Supersede).
+void RegisterOver(World& w, u32 id) {
+    std::scoped_lock lock{w.cache_mutex};
+    auto& sub = w.cache[World::Page];
+    if (const auto it = sub.find(World::Offset); it != sub.end()) {
+        QP::Supersede(w.queries[it->second]);
+    }
+    sub[World::Offset] = id;
+}
+} // namespace
+
+TEST_CASE("At-once: a newer fence-marked report rewrites the older one", "[query-publication][sl2]") {
+    World w;
+    for (const u32 id : {1u, 2u}) {
+        w.queries[id].flags |= QueryFlagBits::IsFence;
+        w.queries[id].value = id;
+        RegisterOver(w, id);
+    }
+    CHECK(True(w.queries[1].flags & QueryFlagBits::IsRewritten));
+    FakeStreamer s;
+    CHECK(w.Finish(false, w.queries[1], s) == Outcome::Suppressed);
 }

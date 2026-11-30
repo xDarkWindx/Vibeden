@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 #include <tuple>
@@ -11,23 +12,30 @@
 
 #include "common/log_budget.h"
 #include "common/logging.h"
+#include "common/thread_budget.h"
+#include "common/thread_budget_view.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "core/policy_registry.h"
 #include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_commands.h"
+#include "video_core/e2_samples_budget.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
+#include "video_core/front_wake.h"
+#include "video_core/engines/front_release_notes.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/texture_cache/alias_cover.h"
+#include "video_core/texture_cache/collector_budget.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/list_diag.h"
 #include "video_core/texture_cache/resolve_stats.h"
 #include "video_core/texture_cache/discard_watch.h"
+#include "video_core/texture_cache/video_memory_census.h"
 
 namespace VideoCommon::BackStats {
 
@@ -48,19 +56,32 @@ u64 Take(std::atomic<u64>& counter) {
     return counter.exchange(0, std::memory_order_relaxed);
 }
 
+/// The rasterizer's write page census (WriteCensusSource), set at its construction and cleared before it is destroyed;
+/// the report reads it. Atomic only so that the pointer itself is never torn: the owner outlives every report.
+std::atomic<const WriteCensusSource*> write_census_source{};
+
 std::chrono::steady_clock::time_point window_time{};
 u64 window_stamp{};
 u64 report_number{}; ///< windowed reports of this session, for the header line
+// VM-0-D3 (7.10.40), read and written by the report only: the request number it made last report (the sample it expects
+// now) and the totals of the last sample it read, for the change between samples.
+u64 census_expected{};
+u64 census_prev_seq{}, census_prev_total{}, census_prev_collector{};
 /// The tick rate the last windowed report measured (TicksPerMicrosecond); 0 before the first one.
 std::atomic<double> last_ticks_per_us{0.0};
+/// docs/back-thread-split-plan.md 3.38: the report's own reader of the thread budget (the "Threads:" line), apart from the
+/// overlay's, so that neither moves the other's window. Draw thread only, like the report.
+Common::ThreadBudget::Reader thread_reader;
 
 constexpr std::array<const char*, DrawCount> DRAW_NAMES{
-    "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "setup",
+    "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "post entry",     "capture handles", "setup",
     "storage bind",   "handles",       "resolve",       "bind stage",     "buffers",
     "stage buffers",  "push images",   "side join",     "post configure", "desc compare",  "desc allocate",
     "desc write",     "desc assign",   "desc record",   "dynamic states", "queries",
     "draw func",      "flush storage", "tail",          "unlock",         "tick work",
 };
+// L4-D13 (docs/draw-path-plan.md 32.57): a bucket without its name would hand fmt a null pointer.
+static_assert(std::ranges::none_of(DRAW_NAMES, [](const char* name) { return name == nullptr; }));
 
 constexpr std::array<const char*, 16> DRAIN_NAMES{
     "other",   "bind",     "native acquire", "semaphore acquire", "acquire",
@@ -82,6 +103,10 @@ double TicksPerMicrosecond() {
     return last_ticks_per_us.load(std::memory_order_relaxed);
 }
 
+void SetWriteCensusSource(const WriteCensusSource* source) {
+    write_census_source.store(source, std::memory_order_release);
+}
+
 void BeginSession() {
     // Smell-D19: the next report opens a new window instead of dividing by the time since the previous game. Called by
     // System before any producer of the game exists (core.cpp, with the ListDiag session), so nothing reads these now.
@@ -89,6 +114,10 @@ void BeginSession() {
     window_stamp = 0;
     draw_thread = DrawThread{};
     report_number = 0;
+    census_expected = 0;
+    census_prev_seq = census_prev_total = census_prev_collector = 0;
+    shared.video_memory_requested.store(0, std::memory_order_relaxed);
+    shared.video_memory_sample.Reset();
     // Smell-D4: every LogBudget starts again with this game.
     Common::BeginLogSession();
     // docs/gpu-produced-data-plan.md 15.25 item 7 (CL-D5): the indicators of the GPU-written command lists are levels,
@@ -117,6 +146,10 @@ void BeginSession() {
                       selection.value, parts, BackStatsSelection::ValidParts());
         }
     }
+    // 3.38: the "Threads:" line reads the spin the GPU threads stamp at the edges of their waits; those edges run while
+    // the statistics are on, as while the overlay shows its rows. The game's first report starts the reader's window.
+    Common::ThreadBudget::SetReportWanted(selection.on);
+    Common::ThreadBudget::Reset(thread_reader);
     // V4.3 (docs/speed-round.md): the shader build totals and the per-session budget of [Shaders] slow lines.
     shared.shader_builds.Reset();
     // V10.3 (docs/speed-round.md) items 5 and 6: the engines of the last game and its ring counts.
@@ -154,11 +187,15 @@ void DiscardLogLine(Args&&...) {}
 } // Anonymous namespace
 
 // Stats-B1 (docs/back-thread-split-plan.md 3.25): the body of the report also serves as the drain of the first report of a
-// session. Every line of it is a STATS_LINE, which evaluates every argument (the Take calls are among them) whether or not
-// it writes, so the drain walks exactly the counters the report reads and no second list of them exists.
+// session. Every line of it is a STATS_LINE, which evaluates every argument (the Take calls are among them) in the drain,
+// so the drain walks exactly the counters the report reads and no second list of them exists.
 // Levels (3.29): each line declares here its group, its level and its alarm (`false` for a line without one); it writes
-// only when the selection asks for it (BackStatsSelection::Prints). A line that does not write still takes its counters,
-// so it leaves no residue for a later window. The alarm is evaluated only when the report writes, and has no effects.
+// only when the selection asks for it (BackStatsSelection::Prints). The alarm is evaluated only when the report writes,
+// and has no effects.
+// 3.38: a line that does not write is not formatted either: its arguments are not evaluated. Its counters are not
+// collected at this selection (every probe asks Probes with the group and level of the cheapest line it feeds, the same
+// question Prints answers without the alarm), so nothing is left behind; a counter that a probe of a cheaper line or an
+// alarm feeds is taken before the line, outside its arguments, every window.
 #define STATS_LINE(group, level, alarm, ...)                                                                           \
     do {                                                                                                               \
         if (!emit) {                                                                                                   \
@@ -167,8 +204,15 @@ void DiscardLogLine(Args&&...) {}
                                               BackStatsSelection::Level::level, (alarm))) {                            \
             ::Common::Log::FmtLogMessage(::Common::Log::Class::Render_Vulkan, ::Common::Log::Level::Info, __FILE__,    \
                                          __LINE__, __func__, __VA_ARGS__);                                             \
-        } else {                                                                                                       \
-            DiscardLogLine(__VA_ARGS__); /* outside the level */                                                       \
+        }                                                                                                              \
+    } while (false)
+// 3.38: a line with an alarm whose other fields are measured only at its own level or group: below them, the alarm writes
+// this short form instead, with the alarm's fields only (nothing else of the line was collected; never zeros for it).
+#define STATS_ALARM_ONLY(alarm, ...)                                                                                   \
+    do {                                                                                                               \
+        if (emit && (alarm)) {                                                                                         \
+            ::Common::Log::FmtLogMessage(::Common::Log::Class::Render_Vulkan, ::Common::Log::Level::Info, __FILE__,    \
+                                         __LINE__, __func__, __VA_ARGS__);                                             \
         }                                                                                                              \
     } while (false)
 
@@ -218,21 +262,62 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const auto avg = [](u64 sum, u64 count) {
         return count != 0 ? static_cast<double>(sum) / static_cast<double>(count) : 0.0;
     };
+    // 3.38: whether the full form of a line is formatted (always in the drain, which takes every counter).
+    const auto full_form = [&](BackStatsSelection::Group group, BackStatsSelection::Level level) {
+        return !emit || BackStatsSelection::Prints(selection, group, level, false);
+    };
+    // Said in a line whose rest is not collected at this selection (3.38).
+    constexpr const char* NOT_MEASURED = "the rest of the line is not measured at this level: n/a";
 
     // The first line of every windowed report, at every level: it delimits the block (tools/perf-report), says the level
     // even in a loose piece of the log and carries the real length of the window.
     STATS_LINE(Ungrouped, Basic, false, "Statistics report #{}: window {:.1f} s; level {}; groups {}", report_number, seconds,
                BackStatsSelection::LevelName(selection.level), BackStatsSelection::GroupList(selection));
+    // 3.38: the full level (or a group asked at it) also changes what the emulator does, not only what it measures; said
+    // once per report, right after the header, while any such probe runs (the conditions are those of the call sites:
+    // RasterizerVulkan's posted draw facts).
+    {
+        using G = BackStatsSelection::Group;
+        constexpr auto Full = BackStatsSelection::Level::Full;
+        const bool not_posted = SidesProbes() || Probes(G::Descriptors, Full) || Probes(G::Textures, Full);
+        if (not_posted) {
+            std::string changes;
+            const auto add = [&changes](bool on, const char* text) {
+                if (on) {
+                    changes += changes.empty() ? "" : "; ";
+                    changes += text;
+                }
+            };
+            add(not_posted, "with render_thread=on, draws are prepared on the back instead of being posted");
+            STATS_LINE(Ungrouped, Basic, false, "Statistics change the run at this level: {}", changes);
+        }
+    }
     STATS_LINE(Upload, Full, false, "Download staging: {:.0f} non-coherent invalidations/s",
              per_s(Take(shared.download_invalidations)));
 
     u64 marked{};
-    std::string spans;
     for (u32 bucket = 0; bucket < DrawCount; ++bucket) {
         marked += d.draw[bucket];
-        spans += fmt::format("{}{} {:.1f}%", bucket != 0 ? ", " : "", DRAW_NAMES[bucket],
-                             pct(d.draw[bucket]));
     }
+    // 3.38: the spans are measured only while their medium line (or the full texture split) prints (SpanProbes).
+    const bool spans_measured = SpanProbes();
+    // docs/critical-path-study.md 10.95 item 4: E's spans and R's (the posted halves, RenderSpans), with the same names.
+    // Taken every window, like the other Shared counters.
+    std::array<u64, DrawCount> render_spans{};
+    for (u32 bucket = 0; bucket < DrawCount; ++bucket) {
+        render_spans[bucket] = Take(shared.render_spans[bucket]);
+    }
+    const auto spans = [&] {
+        std::string text{"on E: "};
+        for (u32 bucket = 0; bucket < DrawCount; ++bucket) {
+            text += fmt::format("{}{} {:.1f}%", bucket != 0 ? ", " : "", DRAW_NAMES[bucket], pct(d.draw[bucket]));
+        }
+        text += "; on R: ";
+        for (u32 bucket = 0; bucket < DrawCount; ++bucket) {
+            text += fmt::format("{}{} {:.1f}%", bucket != 0 ? ", " : "", DRAW_NAMES[bucket], pct(render_spans[bucket]));
+        }
+        return text;
+    };
     const u64 busy = d.back_loop ? d.back_busy : 0;
     const u64 composite = Take(shared.composite);
     const u64 clear = Take(shared.clear);
@@ -243,49 +328,56 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 known = d.prepare + composite + clear + compute + dma + inline_upload;
     STATS_LINE(Perf, Basic, false,
              "Back thread: {:.0f} draws/s; busy {}; prepare draw {:.1f}% ({:.2f} us/draw, spans "
-             "{:.1f}%), composite {:.1f}%, clear {:.1f}%, compute {:.1f}%, dma {:.1f}%, inline "
-             "upload {:.1f}%, other busy (all of the above subtracted) {}; draw lock held {:.1f}%",
+             "{}), composite {:.1f}%, clear {:.1f}%, compute {:.1f}%, dma {:.1f}%, inline "
+             "upload {:.1f}%, other busy (outside the lent draws) {}; draw lock held {:.1f}%",
              per_s(d.draws),
              d.back_loop ? fmt::format("{:.1f}% (idle {:.1f}%)", pct(d.back_busy), pct(d.back_idle))
                          : std::string{"n/a (split off)"},
              pct(d.prepare), d.draws != 0 ? static_cast<double>(d.prepare) / ticks_per_us / static_cast<double>(d.draws) : 0.0,
-             pct(marked), pct(composite), pct(clear), pct(compute), pct(dma),
-             pct(inline_upload),
+             spans_measured ? fmt::format("{:.1f}%", pct(marked)) : std::string{"n/a"}, pct(composite), pct(clear),
+             pct(compute), pct(dma), pct(inline_upload),
              d.back_loop ? fmt::format("{:.1f}%", busy > known ? pct(busy - known) : 0.0)
                          : std::string{"n/a"},
              pct(d.lock_hold));
+    // 3.38: how busy each thread that sets the frame rate was over the window, from the thread budget (one reading per
+    // report, with the report's own reader; docs/measurement.md 2.1). The drain takes the reader's baselines.
+    STATS_LINE(Perf, Basic, false, "{}",
+               Common::ThreadBudgetView::ReportLine(Common::ThreadBudget::Take(thread_reader)));
     STATS_LINE(Work, Medium, WorkOutcomes::Alarm(d.work_outcomes), "{}", WorkOutcomes::Report(d.work_outcomes, seconds));
-    STATS_LINE(Work, Medium, DrawEndOutcomes::Alarm(d.draw_end), "{}", DrawEndOutcomes::Report(d.draw_end, Take(shared.draw_end_not_sent), seconds));
+    // 3.38: the front's draw.end not sent (C-2) is counted at the medium level only; below it the alarm says its field.
+    if (full_form(BackStatsSelection::Group::Work, BackStatsSelection::Level::Medium)) {
+        STATS_LINE(Work, Medium, false, "{}",
+                   DrawEndOutcomes::Report(d.draw_end, Take(shared.draw_end_not_sent), seconds));
+    } else {
+        STATS_ALARM_ONLY(DrawEndOutcomes::Alarm(d.draw_end), "Draw ends (D4): execution failed {:.0f}/s (alarm; {})",
+                         per_s(d.draw_end.ends[static_cast<size_t>(DrawEndOutcomes::Outcome::ExecutionFailed)]),
+                         NOT_MEASURED);
+    }
     // Inventory 7.8: both are guards (Composite off the TickWork thread, and before any TickWork); zero in every report
     // of the runs read (3.30), so a window with either prints the line at every level.
     const u64 composite_off_owner = Take(shared.composite_off_owner);
     const u64 composite_no_owner = Take(shared.composite_no_owner);
     STATS_LINE(Split, Full, composite_off_owner != 0 || composite_no_owner != 0,
                "Composite off-owner: {} (before any TickWork: {})", composite_off_owner, composite_no_owner);
-    STATS_LINE(Perf, Basic, false, "Back thread draw spans (% of wall time): {}", spans);
-    // V10.3 item 3 (docs/speed-round.md): three of those spans split by whether the draw had a compact table.
+    STATS_LINE(Perf, Medium, false, "Back thread draw spans (% of wall time): {}", spans());
+    // V10.3 item 3 (docs/speed-round.md): three of those spans split by whether the draw had a compact table. E's spans
+    // only (10.95 item 4): R's half does not measure it, and with this line's probe on draws are not posted anyway.
     STATS_LINE(Textures, Full, false, "{}", DrawPathStats::FormatTableSplit(d.table_split, ticks_per_us, seconds));
     // docs/draw-path-plan.md 24 (PD-0): whether the draw splits into a texture side and a buffer side. The tracker is the draw
     // thread's own; taken every window, like the counters above. Interference with the line on: a time stamp at each change of
     // side and a load and compare in each probe (draw_sides.h).
     STATS_LINE(Perf, Full, false, "{}", DrawSides::FormatLine(DrawSides::tracker.Take(), ticks_per_us, seconds));
-    // docs/draw-path-plan.md 26 (PD-1b): draw_sides=parallel, the texture side on the helper thread. The counters are the back
-    // thread's own (written after each Join), taken every window. All zero with another draw_sides mode.
-    STATS_LINE(Perf, Basic, false, "{}",
-               DrawSideWorker::FormatLine(DrawSideWorker::parallel_stats.Take(), ticks_per_us, seconds));
-    // docs/draw-path-plan.md 29 (PD-2 E1, buffer_commands): the buffer side's packets. The counters are the back thread's own
-    // (the buffer cache runtime's stager), taken every window; printed at every level while the policy is not direct or was
-    // refused by draw_sides=parallel (a verify difference is also logged as an error when it happens).
+    // docs/draw-path-plan.md 29 (PD-2 E1): the buffer side's packets. The counters are the back thread's own (the buffer cache
+    // runtime's stager), taken every window; printed at every level while the runtime stages (render_thread=on).
     if (const BufferCommands::Stats commands = BufferCommands::stats.Take();
-        commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel) {
+        commands.mode != BufferCommands::Mode::Direct) {
         STATS_LINE(Perf, Basic, false, "{}", BufferCommands::FormatLine(commands, seconds));
     }
     // docs/draw-path-plan.md 29 (PD-2 E2, render_thread): the render thread and the hop of each lent draw. Relaxed counters
-    // of both threads, taken every window; printed at every level while the policy is not off (or was refused by
-    // draw_sides=parallel). Its owner checks are process totals: any at all is the alarm.
-    // E3 (render_thread=verify): the view's checks (process totals, must be 0) and the E4 forecast on the same line.
+    // of both threads, taken every window; printed at every level while the render thread runs. Its owner checks are process
+    // totals: any at all is the alarm.
     if (const RenderThread::Counters::Snapshot render = RenderThread::stats.Take();
-        render.mode != RenderThread::Mode::Off || render.refused_parallel) {
+        render.mode != RenderThread::Mode::Off) {
         const RenderView::CheckSnapshot view = RenderView::checks.Take();
         const bool view_alarm = view.word_diffs + view.flag_diffs + view.behind_at_entry + view.out_of_range +
                                     view.handle_misses + view.handle_diffs + view.e_wait_holding_lock !=
@@ -294,16 +386,37 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const std::uint64_t guard_catch_ups = RenderPages::counters.guard_catch_ups.exchange(0, std::memory_order_relaxed);
         const std::uint64_t run_ahead_writes =
             RenderPages::counters.run_ahead_writes.exchange(0, std::memory_order_relaxed);
-        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}",
+        // L4-1: a samples seal on R other than a crossing breaks the budget's contract (must be 0): the line's alarm.
+        // docs/critical-path-study.md 10.37.2: with e2_samples_budget=e2-2 in effect, full, slices and reset were paid.
+        const bool seals_paid = E2SamplesBudget::seals_paid.load(std::memory_order_relaxed);
+        bool seal_alarm = false;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(RenderView::SealCause::Count); ++i) {
+            seal_alarm = seal_alarm ||
+                         (RenderView::SealOnRenderIsDefect(static_cast<RenderView::SealCause>(i), false, seals_paid) &&
+                          view.samples_seals_posted[i] != 0);
+        }
+        // docs/critical-path-study.md 10.40: E's zpass bit against R's register (must be 0) is an alarm of the line too.
+        const E2SamplesBudget::Snapshot e2_samples = E2SamplesBudget::counters.Take();
+        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm || seal_alarm || e2_samples.divergences != 0,
+                   "{}{}{}{}{}{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
-                   render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds)
-                   : render.mode == RenderThread::Mode::On
+                   render.mode == RenderThread::Mode::On
                        ? RenderView::FormatPosting(view, guard_catch_ups, run_ahead_writes,
                                                    RenderPages::counters.read_ahead.load(std::memory_order_relaxed),
                                                    RenderPages::counters.pool_unmapped.load(std::memory_order_relaxed),
                                                    RenderPages::counters.pool_evicted.load(std::memory_order_relaxed),
-                                                   seconds)
-                       : std::string{});
+                                                   seconds, ticks_per_us)
+                       : std::string{},
+                   RenderView::FormatAcr(view, seconds, render.mode == RenderThread::Mode::On),
+                   RenderView::FormatWaits(view, seconds, ticks_per_us, render.mode == RenderThread::Mode::On),
+                   RenderView::FormatSamplesSeals(view, seconds, render.mode == RenderThread::Mode::On, seals_paid),
+                   RenderView::FormatMacroQueryReads(view, seconds, Core::Policy::Session().macro_query_reads_stale,
+                                                     render.mode == RenderThread::Mode::On),
+                   // docs/critical-path-study.md 10.37.2: empty with e2_samples_budget=off.
+                   E2SamplesBudget::FormatLine(
+                       e2_samples, seconds,
+                       static_cast<E2SamplesBudget::Mode>(Core::Policy::Session().e2_samples_budget),
+                       render.mode == RenderThread::Mode::On, seals_paid));
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
@@ -314,13 +427,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 list_end = Take(shared.list_end);
     STATS_LINE(Engine, Full, false,
              "Back thread ring (% of wall time, entries/s): methods {:.1f}% {:.0f}/s, macro writes "
-             "{:.1f}% {:.0f}/s, multi-word {:.1f}% {:.0f}/s, calls {:.1f}% {:.0f}/s, other {:.1f}%; "
+             "{:.1f}% {:.0f}/s, multi-word {:.1f}% {:.0f}/s, calls {:.1f}% {:.0f}/s, other {:.1f}% {:.0f}/s; "
              "methods minus draws/clears/compute/DMA/inline {:.1f}% (method sink {:.1f}%); calls: "
              "list start (held guest writes) {:.1f}%, list end (fences, batched flush) {:.1f}%, rest "
              "{:.1f}%",
              pct(d.ring_ticks[0]), per_s(d.ring_count[0]), pct(d.ring_ticks[1]), per_s(d.ring_count[1]),
              pct(d.ring_ticks[2]), per_s(d.ring_count[2]), pct(d.ring_ticks[3]), per_s(d.ring_count[3]),
-             pct(d.ring_ticks[4]),
+             pct(d.ring_ticks[4]), per_s(d.ring_count[4]),
              method_like > inside_methods ? pct(method_like - inside_methods) : 0.0, pct(d.sink_ticks),
              pct(list_start), pct(list_end),
              d.ring_ticks[3] > list_start + list_end ? pct(d.ring_ticks[3] - list_start - list_end)
@@ -370,8 +483,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              "null table elements decoded (S13d): outside the buffer {:.0f}/s, excluded by tag {:.0f}/s, "
              "handle past the TIC or TSC table {:.0f}/s; "
              "null views of buffer-backed records (S13.47): integer format {:.0f}/s, no view of the type {:.0f}/s, "
-             "aspect is not depth {:.0f}/s, no depth comparison {:.0f}/s, bound colour under depth compare {:.0f}/s, "
-             "depth compare off by policy (S16.37) {:.0f}/s; "
+             "aspect is not depth {:.0f}/s, no depth comparison {:.0f}/s; "
              "IsRegionGpuModified {:.0f}/s, true {:.1f}%, within one page {:.1f}%, answered by the page map {:.1f}%",
              per_s(d.table_downloads), avg(d.table_download_ticks, d.table_downloads) / ticks_per_us,
              avg(d.table_draws_since_compute, d.table_downloads),
@@ -387,8 +499,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.table_element_excluded)), per_s(Take(shared.table_element_handle_limits)),
              per_s(Take(shared.buffer_view_null_integer)), per_s(Take(shared.buffer_view_null_no_handle)),
              per_s(Take(shared.buffer_view_null_not_depth)), per_s(Take(shared.buffer_view_null_no_depth_compare)),
-             per_s(Take(shared.buffer_view_color_under_depth)),
-             per_s(Take(shared.buffer_view_null_depth_compare_policy)),
              per_s(gm_queries),
              gm_queries != 0 ? static_cast<double>(Take(shared.gpu_modified_true)) * 100.0 /
                                    static_cast<double>(gm_queries)
@@ -582,6 +692,119 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(images_deleted_n), per_s(deleted_by[1] + deleted_by[2] + deleted_by[3]), per_s(deleted_by[8]),
                    mib_per_s(superseded_bytes));
 
+        // VM-1 (7.10.43, VM-1-D2 7.10.46): how far the collector's passes reach: the passes, those cut by each cap while
+        // deletions were left (the next image of the right age was denied), the images looked at and walked, the images
+        // skipped by reason, and the clock of each real pass with what that pass walked and downloaded. One window of
+        // passes taken whole, every window.
+        const VideoCommon::CollectorBudget::ReachTotals reach = shared.collector_reach.Take();
+        const auto reach_pct = [&reach](u64 part) {
+            return reach.passes != 0 ? 100.0 * static_cast<double>(part) / static_cast<double>(reach.passes) : 0.0;
+        };
+        const auto reach_per_pass = [&reach](u64 sum) {
+            return reach.passes != 0 ? static_cast<double>(sum) / static_cast<double>(reach.passes) : 0.0;
+        };
+        STATS_LINE(Textures, Medium, false,
+                   "Collector reach (VM-1): passes {:.0f}/s, cut with deletions left by the cap of {} images looked at "
+                   "{:.0f}/s ({:.0f}% of the passes), by the cap of {} images walked (skip-free only) {:.0f}/s "
+                   "({:.0f}%); images looked at {:.1f} per pass, walked {:.1f} per pass; skipped: costly to load "
+                   "{:.0f}/s, must be downloaded {:.0f}/s, decoding {:.0f}/s; pass clock: mean {:.0f} us, max {:.0f} us "
+                   "(walked {}, downloads {}), above {} us {:.0f}/s ({:.0f}%{}), downloads {:.2f} per pass",
+                   per_s(reach.passes), VideoCommon::CollectorBudget::MaxExamined, per_s(reach.cut_examined),
+                   reach_pct(reach.cut_examined), VideoCommon::CollectorBudget::MaxWalked, per_s(reach.cut_walked),
+                   reach_pct(reach.cut_walked), reach_per_pass(reach.examined), reach_per_pass(reach.walked),
+                   per_s(reach.skipped[0]), per_s(reach.skipped[1]), per_s(reach.skipped[2]),
+                   reach_per_pass(reach.ticks_sum) / ticks_per_us,
+                   static_cast<double>(reach.ticks_max) / ticks_per_us, reach.max_walked, reach.max_downloads,
+                   VideoCommon::CollectorBudget::SlowPassMicros, per_s(reach.slow), reach_pct(reach.slow),
+                   reach.unrated != 0 ? fmt::format("; {} passes not judged, the clock rate was not known yet", reach.unrated)
+                                      : std::string{},
+                   reach_per_pass(reach.downloads));
+
+        // VM-0 (docs/gpu-contract-inventory.md 7.10.38, 7.10.40): what the live images are, by class and by age since their
+        // last use (images/MiB; frames: up to 50, 51 to 600, above 600), from a sample taken on request: this report asks
+        // for the next one, the cache's thread takes it in its next frame, and the line says which sample it reads (new:
+        // the one asked for in the previous report; reused: an older one; absent; in progress), when it was taken, and
+        // the totals of that same sample: the census (accounted bytes of the registered images), the scaled copies apart,
+        // and the total the collector used in that frame, from the driver's heaps or the estimate, with the change of
+        // each since the previous new sample. The flows (created and deleted MiB per class) are of this report's window,
+        // not of the sample. The pass is the cost in the line; the strings are built only when the line is written.
+        const bool census_line = emit && BackStatsSelection::Prints(selection, BackStatsSelection::Group::Textures,
+                                                                    BackStatsSelection::Level::Medium, false);
+        std::array<u64, VideoMemoryCensus::ClassCount> flow_created{}, flow_deleted{};
+        for (size_t cls = 0; cls < VideoMemoryCensus::ClassCount; ++cls) {
+            flow_created[cls] = Take(shared.video_memory_created_bytes[cls]);
+            flow_deleted[cls] = Take(shared.video_memory_deleted_bytes[cls]);
+        }
+        if (census_line) {
+            // One coherent copy of the sample or none (VideoMemoryCensus::SampleBox): every field printed, the history and
+            // the comparison below are of the generation named in the line, reused or new.
+            VideoMemoryCensus::Sample sample;
+            const bool coherent = shared.video_memory_sample.Read(sample);
+            const auto state = VideoMemoryCensus::Judge(coherent, sample.request, census_expected);
+            const char* const state_name = state == VideoMemoryCensus::SampleState::New          ? "new"
+                                           : state == VideoMemoryCensus::SampleState::Reused     ? "reused"
+                                           : state == VideoMemoryCensus::SampleState::InProgress ? "in progress"
+                                                                                                 : "absent";
+            std::string body = "no cells";
+            if (state == VideoMemoryCensus::SampleState::New || state == VideoMemoryCensus::SampleState::Reused) {
+                constexpr std::array<const char*, VideoMemoryCensus::ClassCount> class_names{
+                    "costly-load", "needs-download", "bad-overlap", "other"};
+                u64 census_total = 0;
+                std::string classes;
+                for (size_t cls = 0; cls < VideoMemoryCensus::ClassCount; ++cls) {
+                    std::string ages;
+                    u64 images_total = 0, bytes_total = 0;
+                    for (size_t age = 0; age < VideoMemoryCensus::AgeCount; ++age) {
+                        const size_t cell = cls * VideoMemoryCensus::AgeCount + age;
+                        const u64 n = sample.images[cell];
+                        const u64 b = sample.bytes[cell];
+                        images_total += n;
+                        bytes_total += b;
+                        ages += fmt::format("{}{}/{}", age == 0 ? "" : " ", n, b >> 20);
+                    }
+                    census_total += bytes_total;
+                    classes += fmt::format("{}{} {}/{} MiB (age {}; flow in this window: created {} MiB, deleted {} MiB)",
+                                           cls == 0 ? "" : "; ", class_names[cls], images_total, bytes_total >> 20, ages,
+                                           flow_created[cls] >> 20, flow_deleted[cls] >> 20);
+                }
+                std::string change = "no earlier sample to compare";
+                if (census_prev_seq != 0 && census_prev_seq != sample.request) {
+                    const s64 census_change = VideoMemoryCensus::Change(census_prev_total, census_total);
+                    const s64 collector_change = VideoMemoryCensus::Change(census_prev_collector, sample.collector_total);
+                    const auto explained = VideoMemoryCensus::ExplainedPercent(census_change, collector_change);
+                    change = fmt::format("since sample {}: census {:+d} MiB, collector total {:+d} MiB, {}", census_prev_seq,
+                                         census_change >> 20, collector_change >> 20,
+                                         explained ? fmt::format("census explains {}% of the growth", *explained)
+                                                   : std::string{"the collector total did not grow: nothing to explain"});
+                }
+                // The history advances only with a coherent sample (this branch), once per generation.
+                census_prev_seq = sample.request;
+                census_prev_total = census_total;
+                census_prev_collector = sample.collector_total;
+                const double age_s = static_cast<double>(VideoMemoryCensus::AgeTicks(now_stamp, sample.stamp)) /
+                                     (ticks_per_us * 1e6);
+                body = fmt::format("{}; census total {} MiB, scaled copies apart {} MiB, collector total {} MiB (taken in "
+                                   "the sample's frame after the superseded target sweep and before the collector's pass; {}); "
+                                   "{}; last pass {:.0f} us; taken {:.1f} s before this report; census passes {}",
+                                   classes, census_total >> 20, sample.scaled_bytes >> 20, sample.collector_total >> 20,
+                                   sample.collector_from_driver ? "from the driver's heaps, less the sentenced images"
+                                                                : "estimate",
+                                   change, static_cast<double>(sample.pass_ticks) / ticks_per_us, age_s, sample.passes);
+            }
+            ::Common::Log::FmtLogMessage(::Common::Log::Class::Render_Vulkan, ::Common::Log::Level::Info, __FILE__, __LINE__,
+                                         __func__,
+                                         "Video memory by class (VM-0, accounted bytes as the collector sums them, images/MiB "
+                                         "by age <=50, 51-600, >600 frames since the last use): sample {} ({}; the previous "
+                                         "report asked for sample {}): {}",
+                                         sample.request, state_name, census_expected, body);
+        }
+        // The request for the next report's sample, from the report that reads this one: a drain asks too, so that the
+        // first window has one. 3.38: only while the line prints (a selection without it asks for no pass at all).
+        if (BackStatsSelection::Prints(selection, BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium,
+                                       false)) {
+            census_expected = shared.video_memory_requested.fetch_add(1, std::memory_order_acq_rel) + 1;
+        }
+
         // perf-ledger.md 4, P8, metric 13: the upload path by step. Only uploads that read and convert guest bytes on the
         // CPU are timed (the async decode and unswizzle and MSAA are not); the acquisition of the staging buffer and the
         // barrier around it are in no step. The hash is the diagnostic's own cost, inside the path it measures.
@@ -611,7 +834,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         astc_failures_reported = astc_failures;
         const char* const top_path_name = VideoCommon::ResolveStats::CreatePathName(
             top_valid ? shared.image_upload_top_path.load(std::memory_order_relaxed) : 0);
-        STATS_LINE(Upload, Full, astc_failures_rose,
+        if (!full_form(BackStatsSelection::Group::Upload, BackStatsSelection::Level::Full)) {
+            STATS_ALARM_ONLY(astc_failures_rose,
+                             "Upload path (P8, metric 13): ASTC transcode temporary allocation failures so far {} (alarm; "
+                             "{})",
+                             astc_failures, NOT_MEASURED);
+        }
+        STATS_LINE(Upload, Full, false,
                  "Upload path (P8, metric 13): {:.0f} uploads/s timed; us/s by step: guest memory read {:.0f}, "
                  "unswizzle {:.0f}, format conversion {:.0f}, recording the command {:.0f} (the accelerated upload "
                  "unswizzles on the GPU: its dispatch is in the command), the diagnostic's own hash {:.0f}. "
@@ -684,25 +913,28 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         // D3 (docs/ocarina-walk-design.md 9.3): 3D register writes as applied, and those that repeat the value. The
         // table is the draw thread's, and this report runs on it. Interference: a compare and a counter per applied
         // write with the statistics on.
-        const auto most = register_write_repeats.MostRepeated();
-        std::string most_text;
-        for (const auto& entry : most) {
-            if (entry.repeats == 0) {
-                break;
+        const auto most_text = [&] {
+            std::string text;
+            for (const auto& entry : register_write_repeats.MostRepeated()) {
+                if (entry.repeats == 0) {
+                    break;
+                }
+                text += fmt::format("{}{:#x}: {:.0f}", text.empty() ? "" : ", ", entry.method, per_s(entry.repeats));
             }
-            most_text += fmt::format("{}{:#x}: {:.0f}", most_text.empty() ? "" : ", ", entry.method,
-                                     per_s(entry.repeats));
-        }
-        const u64 outside = register_write_repeats.Outside();
-        register_write_repeats.Reset();
+            return text.empty() ? std::string{"none"} : text;
+        };
+        const auto outside_text = [&] {
+            const u64 outside = register_write_repeats.Outside();
+            return outside != 0 ? fmt::format(" (and {} outside the table)", outside) : std::string{};
+        };
         STATS_LINE(Engine, Full, false,
                  "Register writes applied to the 3D engine (D3): direct {:.0f}/s, of which repeating the register's "
                  "value {:.0f}/s; from macros {:.0f}/s, of which repeating {:.0f}/s. Methods repeated most, per s: "
                  "{}{}. A repeat is not proof that the write has no effect",
                  per_s(Take(shared.register_writes_applied[0])), per_s(Take(shared.register_writes_repeated[0])),
                  per_s(Take(shared.register_writes_applied[1])), per_s(Take(shared.register_writes_repeated[1])),
-                 most_text.empty() ? "none" : most_text,
-                 outside != 0 ? fmt::format(" (and {} outside the table)", outside) : std::string{});
+                 most_text(), outside_text());
+        register_write_repeats.Reset();
         // V10.3 item 5 (docs/speed-round.md): the same macros' writes as the split's front sent them, and the runs of
         // not-executable writes a block would carry. Zeros without the split's front macros.
         STATS_LINE(Engine, Full, false, "{}",
@@ -731,7 +963,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
             const u64 faults = on_back.escapes_total + on_back.demotions_total + on_back.differences_total;
             const bool faults_rose = faults > on_back_faults_reported;
             on_back_faults_reported = faults;
-            STATS_LINE(Engine, Full, faults_rose, "{}", MacroOnBack::FormatMacroOnBack(on_back, ticks_per_us, seconds));
+            if (full_form(BackStatsSelection::Group::Engine, BackStatsSelection::Level::Full)) {
+                STATS_LINE(Engine, Full, false, "{}", MacroOnBack::FormatMacroOnBack(on_back, ticks_per_us, seconds));
+            } else {
+                STATS_ALARM_ONLY(faults_rose,
+                                 "Macros run on the back (macro_on_back={}): escapes so far {}, demotions so far {}, "
+                                 "verify differences so far {} (all must be 0; alarm; {})",
+                                 MacroOnBack::ModeName(on_back.mode), on_back.escapes_total, on_back.demotions_total,
+                                 on_back.differences_total, NOT_MEASURED);
+            }
         }
     }
 
@@ -776,9 +1016,17 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         static u64 mismatches_reported{};
         const bool mismatches_rose = mismatch_native + mismatch_resolution + mismatch_uniform > mismatches_reported;
         mismatches_reported = mismatch_native + mismatch_resolution + mismatch_uniform;
-        STATS_LINE(Storage, Medium, mismatches_rose,
-                 "Native storage bindings (7.9.2): {:.0f}/s ({:.0f}/s written, {:.0f}/s read), written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
-                 "read {:.2f} MiB/s; clipped so far {}; null so far: unmapped {}, no contiguous run {}, empty range {}, "
+        if (!full_form(BackStatsSelection::Group::Storage, BackStatsSelection::Level::Medium)) {
+            STATS_ALARM_ONLY(mismatches_rose,
+                             "Native storage bindings (7.9.2): memo mismatches so far (every hit checked): native "
+                             "storage {}, storage resolution {}, uniform {} (alarm; {})",
+                             mismatch_native, mismatch_resolution, mismatch_uniform, NOT_MEASURED);
+        }
+        // "bound range written/read" is the SIZE of the bound range added at every use (the same buffer bound twice counts
+        // twice), not traffic: nothing here says a byte was transferred (that is the "buffer downloads queued" figure).
+        STATS_LINE(Storage, Medium, false,
+                 "Native storage bindings (7.9.2): {:.0f}/s ({:.0f}/s written, {:.0f}/s read), bound range written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
+                 "bound range read {:.2f} MiB/s; clipped so far {}; null so far: unmapped {}, no contiguous run {}, empty range {}, "
                  "table holder null {}, table entry unmapped {}, table entry null {}, slot unmapped {}; "
                  "table entries (7.9.42) {:.0f}/s, of them in GPU-written memory {:.0f}/s; "
                  "dispatches with more than 32 storage buffers (7.9.50) {:.0f}/s, their storage bindings {:.0f}/s, "
@@ -847,7 +1095,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     {
         // The guard of the line ("expected 0"): native bindings through several physical ranges in the window.
         const u64 multi_range = Take(shared.native_ssbo_multi_range);
-        STATS_LINE(Storage, Full, multi_range != 0,
+        if (!full_form(BackStatsSelection::Group::Storage, BackStatsSelection::Level::Full)) {
+            STATS_ALARM_ONLY(multi_range != 0,
+                             "Native storage windows (7.9.19): native bindings through several physical ranges, where no "
+                             "window applies (guard, expected 0) {:.0f}/s (alarm; {})",
+                             per_s(multi_range), NOT_MEASURED);
+        }
+        STATS_LINE(Storage, Full, false,
                  "Native storage windows (7.9.19): written bindings mark {:.2f} MiB/s (bound and not marked is "
                  "'written' of the line above minus this); synchronizations of the part past the window {:.0f}/s (at "
                  "most one per buffer range and frame); skipped because that part was not synchronized on the use "
@@ -928,41 +1182,46 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                           : 0.0,
              static_cast<double>(submit_latency_max) / ticks_per_us, per_s(flushes_skipped));
 
+    // 3.38: the cache lock timers run while the medium "Cache locks" line prints (or the full line by guest core); the
+    // texts are made, and the counters taken, with the line that prints them.
     const auto lock_text = [&](const char* name, LockCounters& counters) {
         const u64 count = Take(counters.count);
         const u64 ticks = Take(counters.ticks);
         return fmt::format("{} {:.0f}/s waiting {:.0f} us/s", name, per_s(count), us_per_s(ticks));
     };
-    const std::string cpu_write = lock_text("OnCPUWrite", shared.cpu_write);
-    const std::string cached_writes = lock_text("cached writes", shared.cached_writes);
-    const std::string other_locks = lock_text("other", shared.other_locks);
-    const std::string draw_thread_locks = lock_text("draw thread outside draws", shared.draw_thread_locks);
     // docs/draw-path-plan.md 11.1: the same two buckets by guest core, in the order of the cores and then the threads that
-    // are not one. Taken every window, printed only with the line.
-    std::string core_locks;
-    for (size_t core = 0; core < shared.core_locks.size(); ++core) {
-        const u64 write_count = Take(shared.core_locks[core][0].count);
-        const u64 write_ticks = Take(shared.core_locks[core][0].ticks);
-        const u64 other_count = Take(shared.core_locks[core][1].count);
-        const u64 other_ticks = Take(shared.core_locks[core][1].ticks);
-        core_locks += fmt::format("{}{} {:.0f}/s {:.0f} us/s | {:.0f}/s {:.0f} us/s", core_locks.empty() ? "" : "; ",
-                                  core < Core::Hardware::NUM_CPU_CORES ? fmt::format("core {}", core)
-                                                                       : std::string{"other threads"},
-                                  per_s(write_count), us_per_s(write_ticks), per_s(other_count), us_per_s(other_ticks));
-    }
+    // are not one.
+    const auto core_locks = [&] {
+        std::string text;
+        for (size_t core = 0; core < shared.core_locks.size(); ++core) {
+            const u64 write_count = Take(shared.core_locks[core][0].count);
+            const u64 write_ticks = Take(shared.core_locks[core][0].ticks);
+            const u64 other_count = Take(shared.core_locks[core][1].count);
+            const u64 other_ticks = Take(shared.core_locks[core][1].ticks);
+            text += fmt::format("{}{} {:.0f}/s {:.0f} us/s | {:.0f}/s {:.0f} us/s", text.empty() ? "" : "; ",
+                                core < Core::Hardware::NUM_CPU_CORES ? fmt::format("core {}", core)
+                                                                     : std::string{"other threads"},
+                                per_s(write_count), us_per_s(write_ticks), per_s(other_count), us_per_s(other_ticks));
+        }
+        return text;
+    };
     // docs/draw-path-plan.md 11.3: taken every window, printed only with the line.
     const u64 mirror_hits = Take(shared.held_mirror_hits);
     const u64 verify_checks = Take(shared.held_verify_checks);
     const u64 verify_disagree = Take(shared.held_verify_disagree);
-    std::string drain_sites;
-    for (size_t site = 0; site < DRAIN_NAMES.size(); ++site) {
-        const u64 count = Take(shared.drain_sites[site].count);
-        const u64 ticks = Take(shared.drain_sites[site].ticks);
-        if (count != 0) {
-            drain_sites += fmt::format("{}{} {:.0f}/s {:.0f} us/s", drain_sites.empty() ? "" : ", ",
-                                       DRAIN_NAMES[site], per_s(count), us_per_s(ticks));
+    // 3.38: counted by caller while the medium line prints; made and taken with it.
+    const auto drain_sites = [&] {
+        std::string text;
+        for (size_t site = 0; site < DRAIN_NAMES.size(); ++site) {
+            const u64 count = Take(shared.drain_sites[site].count);
+            const u64 ticks = Take(shared.drain_sites[site].ticks);
+            if (count != 0) {
+                text += fmt::format("{}{} {:.0f}/s {:.0f} us/s", text.empty() ? "" : ", ", DRAIN_NAMES[site],
+                                    per_s(count), us_per_s(ticks));
+            }
         }
-    }
+        return text.empty() ? std::string{"none"} : text;
+    };
     const u64 acquire_ready = Take(shared.acquire_ready);
     const u64 acquire_after_fences = Take(shared.acquire_ready_after_fences);
     const u64 acquire_suspended = Take(shared.acquire_suspended);
@@ -972,14 +1231,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 op_mask = Take(shared.acquire_ops[2]);
     const u64 acquire_idle_forced = Take(shared.acquire_idle_forced);
     const u64 acquire_idle_force_ticks = Take(shared.acquire_idle_force_ticks);
+    const u64 acquire_idle_as_quiet = Take(shared.acquire_idle_as_quiet);
     STATS_LINE(Split, Medium, false,
              "Split drains by caller (count/s, front waiting): {}. Native acquires: ready {:.0f}/s, "
              "ready after releasing fences {:.0f}/s, suspended {:.0f}/s; releasing fences {:.0f} us/s; ops equal "
              "{:.0f}/s, gequal {:.0f}/s, mask {:.0f}/s. Acquires ready after the drain, by the last "
              "release there: puller {:.0f}/s, DMA {:.0f}/s, compute QMD {:.0f}/s, compute QMD add "
              "{:.0f}/s, 3D report {:.0f}/s, unknown {:.0f}/s. Suspended native acquires on an idle turn "
-             "(V1.2): forced fence waits {:.0f}/s, {:.0f} us/s",
-             drain_sites.empty() ? std::string{"none"} : drain_sites, per_s(acquire_ready),
+             "(V1.2): forced fence waits {:.0f}/s, {:.0f} us/s; unmet acquires with idle in effect as quiet (no read "
+             "traps on the channel, 32.202) {:.0f}/s",
+             drain_sites(), per_s(acquire_ready),
              per_s(acquire_after_fences), per_s(acquire_suspended), us_per_s(acquire_fence_ticks),
              per_s(op_equal), per_s(op_gequal),
              per_s(op_mask),
@@ -989,14 +1250,224 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.acquire_release_source[ReleaseQmdAdd])),
              per_s(Take(shared.acquire_release_source[Release3D])),
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])), per_s(acquire_idle_forced),
-             us_per_s(acquire_idle_force_ticks));
+             us_per_s(acquire_idle_force_ticks), per_s(acquire_idle_as_quiet));
+    // SL-1 (docs/critical-path-study.md 8.6): only front_wake=event moves these.
+    const u64 front_wake_slices_woken = Take(shared.front_wake_poll_woken);
+    const u64 front_wake_slices = Take(shared.front_wake_poll_slices) + front_wake_slices_woken;
+    const u64 front_wake_sleeps_woken = Take(shared.front_wake_sleep_woken);
+    const u64 front_wake_sleeps = Take(shared.front_wake_sleep_timeouts) + front_wake_sleeps_woken;
+    // Counted by FrontWake in any mode and at any level: taken every window.
+    const u64 notified_command =
+        VideoCommon::FrontWake::SessionEvent().TakeNotified(VideoCommon::FrontWake::Origin::Command);
+    const u64 notified_latch = VideoCommon::FrontWake::SessionEvent().TakeNotified(VideoCommon::FrontWake::Origin::Latch);
+    STATS_LINE(Split, Medium, false,
+               "Front wake (SL-1, front_wake={}): poll slices {:.0f}/s ({:.0f}/s woken), sleeps {:.0f}/s ({:.0f}/s "
+               "woken); notified by a new command {:.0f}/s, by a landed write on a waited word {:.0f}/s",
+               "event",
+               per_s(front_wake_slices), per_s(front_wake_slices_woken), per_s(front_wake_sleeps),
+               per_s(front_wake_sleeps_woken),
+               per_s(notified_command), per_s(notified_latch));
+    // SL-2 (docs/critical-path-study.md 8.6; release_landing=at-once, always since E1-B): the reports a deferred publication
+    // dropped.
+    STATS_LINE(Split, Medium, false,
+               "Release landing (SL-2, release_landing=at-once): deferred reports dropped by the publication: address "
+               "invalidated {:.0f}/s, a newer report won {:.0f}/s",
+               per_s(Take(shared.report_dropped_invalidated)), per_s(Take(shared.report_dropped_suppressed)));
+    // docs/draw-path-plan.md 32.182 (native_read_back=trap and the modes after it): printed only with a trap mode;
+    // taken every window. The fence downloads count in any mode, for the control arm too (printed with the policy).
     {
-        // docs/gpu-produced-data-plan.md 15.13 step 8 (with 15.9 and 15.17): basic, the first numbers of the acceptance.
+        const auto mib = [seconds](u64 bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0) / seconds; };
+        const u64 parts = Take(shared.read_trap_parts_armed);
+        const u64 armed_bytes = Take(shared.read_trap_bytes_armed);
+        const u64 core_arms = Take(shared.read_trap_core_arms);
+        const u64 protected_pages = Take(shared.read_trap_pages_protected);
+        const u64 disarmed = Take(shared.read_trap_pages_disarmed);
+        const u64 area_drops = Take(shared.read_trap_area_drops);
+        const u64 outside = Take(shared.read_trap_arm_outside);
+        const u64 reads = Take(shared.read_back_reads);
+        const u64 wait_ticks = Take(shared.read_back_wait_ticks);
+        const u64 downloads = Take(shared.read_back_downloads);
+        const u64 read_bytes = Take(shared.read_back_bytes);
+        const u64 batch_bytes = Take(shared.read_back_batch_bytes);
+        const u64 fence_batches = Take(shared.fence_download_batches);
+        const u64 fence_bytes = Take(shared.fence_download_bytes);
+        if (const auto read_back = Core::Policy::Session().native_read_back;
+            read_back != Core::Policy::NativeReadBack::Fence) {
+            STATS_LINE(Storage, Medium, false,
+                       "Read back (native_read_back={}): traps armed {:.0f}/s ({:.2f} MiB/s of pages), core arms {:.0f}/s "
+                       "(read areas dropped {:.0f}/s, outside the address space {:.0f}/s), pages protected {:.0f}/s and "
+                       "disarmed {:.0f}/s; guest reads that flushed {:.0f}/s, waiting {:.0f} us each on average ({:.1f} "
+                       "ms/s); downloads for reads {:.0f}/s, {:.2f} MiB/s, with the pages read before {:.2f} MiB/s; "
+                       "downloads at fences {:.0f}/s, {:.2f} MiB/s",
+                       Core::Policy::NativeReadBackName(read_back), per_s(parts), mib(armed_bytes), per_s(core_arms),
+                       per_s(area_drops), per_s(outside), per_s(protected_pages), per_s(disarmed), per_s(reads),
+                       reads != 0 ? static_cast<double>(wait_ticks) / ticks_per_us / static_cast<double>(reads) : 0.0,
+                       static_cast<double>(wait_ticks) / ticks_per_us / 1000.0 / seconds, per_s(downloads),
+                       mib(read_bytes), mib(batch_bytes), per_s(fence_batches), mib(fence_bytes));
+        }
+        // docs/draw-path-plan.md 32.186: where a read's wait goes, on average per read that flushed.
+        const u64 queue_ticks = Take(shared.read_back_queue_ticks);
+        const u64 op_ticks = Take(shared.read_back_op_ticks);
+        const u64 host_ticks = Take(shared.read_back_host_ticks);
+        const u64 wake_ticks = Take(shared.read_back_wake_ticks);
+        const u64 flushes = Take(shared.read_back_flushes);
+        const u64 finishes = Take(shared.read_back_finishes);
+        const u64 buffer_groups = Take(shared.read_back_buffer_groups);
+        const u64 async_reads = Take(shared.read_back_async_reads);
+        const u64 landed_bytes = Take(shared.read_back_landed_bytes);
+        const u64 replaced_bytes = Take(shared.read_back_replaced_bytes);
+        const u64 over_held = Take(shared.read_back_landed_over_held);
+        const u64 over_held_bytes = Take(shared.read_back_landed_over_held_bytes);
+        const u64 pending_landed = Take(shared.read_back_landed_pending_apply);
+        const u64 pending_landed_bytes = Take(shared.read_back_landed_pending_apply_bytes);
+        const u64 raced = Take(shared.read_back_raced_after_check);
+        const u64 raced_bytes = Take(shared.read_back_raced_after_check_bytes);
+        const u64 gather_during = Take(shared.read_back_gather_during);
+        const u64 gather_during_bytes = Take(shared.read_back_gather_during_bytes);
+        if (const auto read_back = Core::Policy::Session().native_read_back;
+            read_back != Core::Policy::NativeReadBack::Fence) {
+            const auto per_read = [&](u64 ticks) {
+                return reads != 0 ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(reads) : 0.0;
+            };
+            STATS_LINE(Storage, Medium, false,
+                       "Read back wait (native_read_back={}): per read that flushed, queue to the sync operation {:.0f} "
+                       "us, operation without the host GPU {:.0f} us, host GPU {:.0f} us, wake {:.0f} us; read downloads "
+                       "{:.0f}/s with {:.2f} Finish and {:.2f} buffer copies each; reads served in flight {:.0f}/s, landed "
+                       "by the reader {:.2f} MiB/s, replaced before landing {:.2f} MiB/s; landings over held CPU writes "
+                       "{} ({} bytes); landings over writes a Gather took and the caches did not apply {} ({} bytes); raced "
+                       "after check {} ({} bytes); gather during landing {} ({} bytes)",
+                       Core::Policy::NativeReadBackName(read_back), per_read(queue_ticks), per_read(op_ticks),
+                       per_read(host_ticks), per_read(wake_ticks), per_s(flushes),
+                       flushes != 0 ? static_cast<double>(finishes) / static_cast<double>(flushes) : 0.0,
+                       flushes != 0 ? static_cast<double>(buffer_groups) / static_cast<double>(flushes) : 0.0,
+                       per_s(async_reads), mib(landed_bytes), mib(replaced_bytes), over_held, over_held_bytes,
+                       pending_landed, pending_landed_bytes, raced, raced_bytes, gather_during, gather_during_bytes);
+        }
+        // docs/draw-path-plan.md 32.188 (trap-early): what the early copies did, and the staging they held.
+        const u64 early_entries = Take(shared.read_early_entries);
+        const u64 early_bytes = Take(shared.read_early_bytes);
+        const u64 early_dropped = Take(shared.read_early_dropped);
+        const u64 early_dropped_bytes = Take(shared.read_early_dropped_bytes);
+        const u64 landed_now = Take(shared.read_early_served_landed_now);
+        const u64 landed_before = Take(shared.read_early_served_landed_before);
+        const u64 in_flight = Take(shared.read_early_served_in_flight);
+        const u64 read_entry = Take(shared.read_early_served_read_entry);
+        const u64 missed = Take(shared.read_early_missed);
+        const u64 late_submits = Take(shared.read_early_late_submits);
+        const u64 early_landed_bytes = Take(shared.read_early_landed_bytes);
+        const u64 staging_max = Take(shared.read_back_staging_max);
+        const u64 entries_max = Take(shared.read_back_entries_max);
+        const u64 checked = Take(shared.read_early_checked);
+        const u64 checked_bytes = Take(shared.read_early_checked_bytes);
+        const u64 differ_bytes = Take(shared.read_early_check_differ_bytes);
+        const u64 differ_reads = Take(shared.read_early_check_differ_reads);
+        const u64 flush_skipped = Take(shared.read_early_flush_skipped);
+        const u64 dropped_over_held = Take(shared.read_early_dropped_over_held);
+        const u64 dropped_over_held_bytes = Take(shared.read_early_dropped_over_held_bytes);
+        const u64 dropped_pending = Take(shared.read_early_dropped_pending_apply);
+        const u64 dropped_pending_bytes = Take(shared.read_early_dropped_pending_apply_bytes);
+        if (const auto read_back = Core::Policy::Session().native_read_back;
+            Core::Policy::NativeReadBackEarly(read_back)) {
+            STATS_LINE(Storage, Medium, false,
+                       "Read back early (native_read_back={}): early copies {:.0f}/s, {:.2f} MiB/s, dropped by the bound "
+                       "{:.0f}/s ({:.2f} MiB/s), landed {:.2f} MiB/s; reads served by bytes landed at the read {:.0f}/s, "
+                       "landed before {:.0f}/s, an early copy in flight {:.0f}/s, an earlier read's download in flight "
+                       "{:.0f}/s, missed (a copy of their own) {:.0f}/s, early ticks submitted by a read {:.0f}/s; staging "
+                       "in flight high-water {:.2f} MiB in {} entries; checked reads {:.0f}/s ({:.2f} MiB/s), differing "
+                       "{} reads, {} bytes; early-copy flushes skipped by diag_ceiling {:.0f}/s; early copies dropped "
+                       "over held CPU writes {} ({} bytes), over writes a Gather took and the caches did not apply {} "
+                       "({} bytes)",
+                       Core::Policy::NativeReadBackName(read_back), per_s(early_entries), mib(early_bytes),
+                       per_s(early_dropped), mib(early_dropped_bytes), mib(early_landed_bytes), per_s(landed_now),
+                       per_s(landed_before), per_s(in_flight), per_s(read_entry), per_s(missed), per_s(late_submits),
+                       static_cast<double>(staging_max) / (1024.0 * 1024.0), entries_max, per_s(checked),
+                       mib(checked_bytes), differ_reads, differ_bytes, per_s(flush_skipped), dropped_over_held,
+                       dropped_over_held_bytes, dropped_pending, dropped_pending_bytes);
+        }
+    }
+    // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.
+    STATS_LINE(Split, Medium, false,
+               "Acquire equal (SL-3, acquire_equal={}): polls resumed by the latch {:.0f}/s, polls that waited {:.0f}/s, "
+               "valve drains {:.0f}/s; fresh acquires answered by the published word and memory {:.0f}/s, fresh ones where "
+               "memory disagreed {:.0f}/s",
+               Core::Policy::Session().acquire_equal_latched ? "latched" : "drain",
+               per_s(Take(shared.acquire_equal_latch_resumed)), per_s(Take(shared.acquire_equal_poll_waits)),
+               per_s(Take(shared.acquire_equal_valve_drains)), per_s(Take(shared.acquire_equal_fresh_answered)),
+               per_s(Take(shared.acquire_equal_fresh_memory_differs)));
+    {
+        // SL-4 (docs/critical-path-study.md 8.6): front_release_notes=all moves the notes; the acquires met by a queued
+        // release count in any mode. Taken every window.
+        const std::string front_release_notes = Tegra::Engines::FrontReleaseNotes::Format(true, seconds);
+        STATS_LINE(Split, Medium, false, "{}", front_release_notes);
+    }
+    // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these. The capture's stream reads are
+    // counted by the render view at any level: taken every window.
+    const u64 capture_hits = VideoCommon::RenderView::capture_stream_hits.exchange(0, std::memory_order_relaxed);
+    const u64 capture_sorts = VideoCommon::RenderView::capture_stream_sorts.exchange(0, std::memory_order_relaxed);
+    STATS_LINE(Split, Medium, false,
+               "Render thread packets (XP-3, render_thread={}): view updates with the shader stages whole {:.0f}/s, as "
+               "changed constant buffer bindings {:.0f}/s ({:.0f} bindings/s); handle words read in stream order {:.0f}/s, "
+               "captures sorted on R for a read out of order {:.0f}/s; inline uploads without a catch-up {:.0f}/s, caught "
+               "up {:.0f}/s; dispatches posted {:.0f}/s, on E {:.0f}/s",
+               Core::Policy::Session().render_thread == Core::Policy::RenderThread::On ? "on" : "other",
+               per_s(Take(shared.xp3_view_stages_whole)), per_s(Take(shared.xp3_view_stages_delta)),
+               per_s(Take(shared.xp3_view_cbuf_changes)),
+               per_s(capture_hits), per_s(capture_sorts),
+               per_s(Take(shared.xp3_inline_without_catch_up)), per_s(Take(shared.xp3_inline_caught_up)),
+               per_s(Take(shared.xp3_dispatch_posted)), per_s(Take(shared.xp3_dispatch_on_e)));
+    // docs/draw-path-plan.md 32.199 (inline_upload_runs): its alarm is a run over two pages or held words a new upload
+    // dropped (must be 0).
+    {
+        const InlineUploadRuns::Totals runs = InlineUploadRuns::Take(shared.inline_upload_runs);
+        STATS_LINE(Split, Medium, runs.Alarm(), "{}", InlineUploadRuns::Format(runs, seconds, InlineUploadRuns::Mode::Run));
+    }
+    {
+        const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
+        // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:
+        // the emission (until the marker is queued: the coalesced fence and the flush of commands), the fences queued ahead
+        // of the marker, what is left up to the marker's operation (the part that exists only because the marker closes a
+        // new batch at the end of the queue), and the front's wake. Per second, in ms/s: divide by the frame rate for ms per
+        // frame. Interference: three stamps per forced wait, one per fence finished.
+        const ForcedWaitSlice::TailTotals::Taken naf = shared.forced_wait_tail.Take();
+        const auto naf_mean_us = [&](u64 ticks) {
+            return naf.waits != 0 ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(naf.waits) : 0.0;
+        };
+        STATS_LINE(Split, Medium, false,
+                   "Forced fence wait tail (NAF-M): {:.0f} waits/s (marker fence real {:.0f}/s, stub {:.0f}/s; nothing "
+                   "ahead of it {:.0f}% of the waits); per wait: total {:.0f} us = emission {:.0f} + fences ahead {:.0f} + "
+                   "tail after them {:.0f} (p95 {} us) + wake {:.0f}; per second: total {:.2f} ms/s, emission {:.2f}, "
+                   "ahead {:.2f}, tail {:.2f}, wake {:.2f} ms/s",
+                   per_s(naf.waits), per_s(naf.waits - naf.stubs), per_s(naf.stubs),
+                   naf.waits != 0 ? 100.0 * static_cast<double>(naf.queue_empty) / static_cast<double>(naf.waits) : 0.0,
+                   naf_mean_us(naf.total), naf_mean_us(naf.emission), naf_mean_us(naf.ahead), naf_mean_us(naf.tail),
+                   ForcedWaitSlice::PercentileUs(naf.tail_buckets, 95), naf_mean_us(naf.rest), ms_per_s(naf.total),
+                   ms_per_s(naf.emission), ms_per_s(naf.ahead), ms_per_s(naf.tail), ms_per_s(naf.rest));
+    }
+    {
+        // docs/draw-path-plan.md 27 (C-3 relaxed): taken every window, printed at every level while the split runs with
+        // acquire_answer other than drain; verify's disagreements must stay zero for noted to be trusted.
+        namespace AA = Tegra::Engines::AcquireAnswer;
+        const AA::Totals totals = AA::Take(shared.acquire_answer);
+        if (const auto answer_mode = static_cast<AA::Mode>(shared.acquire_answer.mode.load(std::memory_order_relaxed));
+            answer_mode != AA::Mode::Drain) {
+            STATS_LINE(Split, Basic, false, "{}", AA::Format(totals, seconds, answer_mode));
+        }
+    }
+    // docs/gpu-produced-data-plan.md 15.13 step 8 (with 15.9 and 15.17): basic, the first numbers of the acceptance; 3.38:
+    // only with the policy gpu_written_lists (cut or indirect), which is what moves its counters (always in the drain).
+    if (!emit || Core::Policy::Session().gpu_written_lists_cut) {
         auto& lists = shared.gpu_lists;
         const u64 snapshots_first = Take(lists.snapshots_first);
         const u64 snapshots_epoch = Take(lists.snapshots_epoch);
         const u64 snapshots_outside = Take(lists.snapshots_outside);
         const u64 snapshots_cpu = Take(lists.snapshots_cpu);
+        // LW-2 (32.42, LW2-D5): the stale fallbacks by the kind of the mutation that made them stale.
+        std::array<u64, 7> stale{};
+        u64 stale_total = 0;
+        for (size_t kind = 0; kind < stale.size(); ++kind) {
+            stale[kind] = Take(lists.copy_fallbacks_stale[kind]);
+            stale_total += stale[kind];
+        }
         // 15.65: the decider's gauges, doubles stored as their bits (the ticks converted like every counter here).
         const auto gauge = [](const std::atomic<u64>& bits) {
             return std::bit_cast<double>(bits.load(std::memory_order_relaxed));
@@ -1020,7 +1491,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "{:.0f} B/s, snapshot reads outside its ranges (an error) {:.0f}/s; verify: entries compared "
                    "{:.0f}/s, with different bytes {:.0f}/s; auto (15.65): n_hat {:.1f} entries per cut, S {:.2f} us, "
                    "E {:.2f} us, C {:.2f} us, b {:.1f}; cuts bought at the first entry {:.0f}/s, bought mid-cut "
-                   "{:.0f}/s, rented only {:.0f}/s, refreshes {:.0f}/s, retakes {:.0f}/s",
+                   "{:.0f}/s, rented only {:.0f}/s, refreshes {:.0f}/s, retakes {:.0f}/s; producer copies (LW-2, "
+                   "draw-path-plan 32.42): producers that copied {:.0f}/s ({:.0f} pages/s), skipped inside a posted packet "
+                   "or a draw scope (must be 0) {:.0f}/s, snapshot pages read from a "
+                   "copy {:.0f}/s (after CPU writes {:.0f}/s), downloaded instead: no copy {:.0f}/s, copy short of the GPU words {:.0f}/s, changed "
+                   "since the producer {:.0f}/s (draw {:.0f}/s, inline {:.0f}/s, clear {:.0f}/s, upload {:.0f}/s, CPU "
+                   "{:.0f}/s, delete {:.0f}/s), tick not submitted (an error) {:.0f}/s; waits for copy ticks with the "
+                   "cache's lock held {:.0f} us/s",
                    per_s(Take(lists.positive)), per_s(Take(lists.unavailable)), per_s(Take(lists.resumed)),
                    per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), us_per_s(Take(lists.apply_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
@@ -1038,7 +1515,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    gauge(lists.auto_entry_ticks) / ticks_per_us, gauge(lists.auto_compose_ticks) / ticks_per_us,
                    gauge(lists.auto_break_even), per_s(Take(lists.auto_bought_first)),
                    per_s(Take(lists.auto_bought_mid)), per_s(Take(lists.auto_rented_only)),
-                   per_s(Take(lists.auto_refreshes)), per_s(Take(lists.auto_retakes)));
+                   per_s(Take(lists.auto_refreshes)), per_s(Take(lists.auto_retakes)), per_s(Take(lists.copy_flushes)),
+                   per_s(Take(lists.copy_pages)), per_s(Take(lists.copy_skipped_unordered)), per_s(Take(lists.copy_hits)),
+                   per_s(Take(lists.copy_hits_after_cpu)), per_s(Take(lists.copy_fallbacks_new)),
+                   per_s(Take(lists.copy_fallbacks_incomplete)), per_s(stale_total), per_s(stale[1]), per_s(stale[2]),
+                   per_s(stale[3]), per_s(stale[4]), per_s(stale[5]), per_s(stale[6]),
+                   per_s(Take(lists.copy_fallbacks_tick)), us_per_s(Take(lists.copy_wait_ticks)));
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "
@@ -1051,6 +1533,53 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(lists.reach_marks_saved)), per_s(Take(lists.reach_words)),
                    per_s(Take(lists.retire_searches)), per_s(Take(lists.retire_removed)),
                    us_per_s(Take(lists.retire_ticks)));
+    }
+    {
+        // docs/critical-path-study.md 8.6, SL-5: medium, as the other SL lines; all zero unless gpu_written_lists=indirect.
+        auto& indirect = shared.list_indirect;
+        const auto named = [&](auto& counters, const auto& names) {
+            std::string text;
+            u64 total = 0;
+            for (size_t i = 0; i < counters.size(); ++i) {
+                const u64 value = Take(counters[i]);
+                total += value;
+                text += fmt::format("{}{} {:.0f}/s", i == 0 ? "" : ", ", names[i], per_s(value));
+            }
+            return std::pair{total, text};
+        };
+        static_assert(std::tuple_size_v<decltype(indirect.carried)> == ListIndirect::kind_names.size());
+        static_assert(std::tuple_size_v<decltype(indirect.fell_back)> == ListIndirect::fall_back_names.size());
+        static_assert(std::tuple_size_v<decltype(indirect.read_back)> == ListIndirect::read_back_names.size());
+        static_assert(std::tuple_size_v<decltype(indirect.draw_read_back)> ==
+                      ListIndirect::draw_read_back_names.size());
+        if (!full_form(BackStatsSelection::Group::Split, BackStatsSelection::Level::Medium)) {
+            // 3.38: counted only while the line prints (nothing to take otherwise); the texts are not made.
+        } else {
+        const auto [candidates, candidates_text] = named(indirect.candidates, ListIndirect::kind_names);
+        const auto [carried, carried_text] = named(indirect.carried, ListIndirect::kind_names);
+        const auto [fell_back, fell_back_text] = named(indirect.fell_back, ListIndirect::fall_back_names);
+        const auto [read_back, read_back_text] = named(indirect.read_back, ListIndirect::read_back_names);
+        const auto [draw_read_back, draw_read_back_text] =
+            named(indirect.draw_read_back, ListIndirect::draw_read_back_names);
+        STATS_LINE(Split, Medium, false,
+                   "Indirect lists (SL-5): {}; GPU-written entries of a kind {:.0f}/s ({}); carried {:.0f}/s ({}), "
+                   "without the cut wait {:.0f}/s, words placed {:.0f}/s; fell back to cut {:.0f}/s ({}); read back "
+                   "after all {:.0f}/s ({}), slots read {:.0f}/s, {:.0f} us/s; back: snapshots {:.0f}/s (read from "
+                   "guest memory instead {:.0f}/s), indirect dispatches {:.0f}/s, indirect draws {:.0f}/s (lent to "
+                   "the render thread {:.0f}/s), draws that read their words back {:.0f}/s ({}), uploaded words "
+                   "landed from the slot {:.0f}/s (read back and written instead {:.0f}/s); verify: carried entries "
+                   "compared {:.0f}/s, different from cut {:.0f}/s",
+                   Core::Policy::Session().gpu_written_lists_indirect ? "gpu_written_lists=indirect"
+                                                                      : "off (nothing carried)",
+                   per_s(candidates), candidates_text, per_s(carried), carried_text,
+                   per_s(Take(indirect.cut_waits_skipped)), per_s(Take(indirect.words_placed)), per_s(fell_back),
+                   fell_back_text, per_s(read_back), read_back_text, per_s(Take(indirect.slots_read)),
+                   us_per_s(Take(indirect.read_ticks)), per_s(Take(indirect.snapshots)),
+                   per_s(Take(indirect.snapshots_read)), per_s(Take(indirect.indirect_dispatches)),
+                   per_s(Take(indirect.indirect_draws)), per_s(Take(indirect.indirect_draws_lent)),
+                   per_s(draw_read_back), draw_read_back_text, per_s(Take(indirect.owed_landed)), per_s(Take(indirect.owed_written)),
+                   per_s(Take(indirect.verify_compared)), per_s(Take(indirect.verify_different)));
+        }
     }
     {
         FenceWaitStats::Totals fence_waits{};
@@ -1070,13 +1599,28 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         fence_waits.pending_wait_us = static_cast<double>(Take(shared.fence_wait_pending_ticks)) / ticks_per_us;
         fence_waits.quiet_wait_us = static_cast<double>(Take(shared.fence_wait_quiet_ticks)) / ticks_per_us;
         fence_waits.quiet_skipped = Take(shared.fence_wait_quiet_skipped);
-        STATS_LINE(Split, Full, FenceWaitStats::Alarm(fence_waits), "{}", FenceWaitStats::Report(fence_waits, seconds));
+        STATS_LINE(Split, Medium, FenceWaitStats::Alarm(fence_waits), "{}", FenceWaitStats::Report(fence_waits, seconds));
         // B4 step 8 (docs/native-shader-gaps.md S15.44): task and mesh pipelines and draws; zeros on a game without them.
-        std::uint64_t mesh_refusals{};
-        const std::string mesh_line = MeshStats::Report(MeshStats::Get(), seconds, &mesh_refusals);
-        STATS_LINE(Mesh, Medium, mesh_refusals != 0, "{}", mesh_line);
+        // 3.38: the refusals (the alarm) are counted at every level; the rest while the line prints.
+        if (full_form(BackStatsSelection::Group::Mesh, BackStatsSelection::Level::Medium)) {
+            STATS_LINE(Mesh, Medium, false, "{}", MeshStats::Report(MeshStats::Get(), seconds));
+        } else {
+            u64 refusals = 0;
+            for (size_t i = 1; i < MeshStats::Get().pipeline_refusals.size(); ++i) {
+                refusals += Take(MeshStats::Get().pipeline_refusals[i]);
+            }
+            for (size_t i = 1; i < MeshStats::Get().draw_refusals.size(); ++i) {
+                refusals += Take(MeshStats::Get().draw_refusals[i]);
+            }
+            STATS_ALARM_ONLY(refusals != 0, "[Mesh] pipelines: {} task or mesh pipelines or draws refused (alarm; {})",
+                             refusals, NOT_MEASURED);
+        }
     }
-    const u64 drains_seen = shared.drains.load(std::memory_order_relaxed);
+    // The split front's waits for the back (full drains) and for ring space: basic counters, printed on the basic line
+    // below (docs/back-thread-split-plan.md 3.38/3.39; before, on the medium "Cache locks" line).
+    const u64 drains = Take(shared.drains);
+    const u64 drain_ticks = Take(shared.drain_ticks);
+    const u64 space_ticks = Take(shared.space_ticks);
     const u64 front_slept = Take(shared.front_slept);
     const u64 front_wake = Take(shared.front_wake);
     const u64 front_wake_count = Take(shared.front_wake_count);
@@ -1085,11 +1629,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 front_guest_waits = Take(shared.front_guest_waits);
     const u64 front_guest_wait = Take(shared.front_guest_wait);
     const u64 front_pending_sleep = Take(shared.front_pending_sleep);
+    // front_publish (ring_publish.h): taken every window.
+    const u64 publishes_batch = Take(shared.ring_publish.batch);
+    const u64 publishes_idle = Take(shared.ring_publish.back_idle);
+    const u64 publishes_explicit = Take(shared.ring_publish.explicit_publishes);
+    const u64 publish_words = Take(shared.ring_publish.words);
     // The front's wall time minus its waits (drains, ring space, guest submissions, suspended
     // channels): parsing command lists, running macros and sending to the back.
-    const u64 front_waits = shared.drain_ticks.load(std::memory_order_relaxed) +
-                            shared.space_ticks.load(std::memory_order_relaxed) + front_guest_wait +
-                            front_pending_sleep;
+    const u64 front_waits = drain_ticks + space_ticks + front_guest_wait + front_pending_sleep;
     const std::string front_busy =
         d.back_loop ? fmt::format("{:.1f}%", static_cast<double>(front_waits) < wall_ticks
                                                  ? 100.0 - pct(front_waits)
@@ -1102,17 +1649,26 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Perf, Basic, false,
              "Split handoffs: front slept {:.2f} times per drain, woke {:.1f} us after the back's call; "
              "drain end to next publish {:.1f} us; back idle {:.0f} times/s ({:.1f} us each), slept "
-             "{:.0f}% of them, woke {:.1f} us after the front's call; front waiting for guest "
+             "{:.0f}% of them ({:.1f} ms/s asleep), woke {:.1f} us after the front's call; front waiting for guest "
              "submissions {:.0f} times/s, {:.0f} us/s, sleeping on suspended channels {:.0f} us/s; "
-             "front otherwise busy {}",
-             drains_seen != 0 ? static_cast<double>(front_slept) / static_cast<double>(drains_seen) : 0.0,
+             "front otherwise busy {}; publishes {:.0f}/s ({:.1f} words each): batch {:.0f}/s, back idle {:.0f}/s, "
+             "explicit {:.0f}/s. Split front: {:.0f} drains/s waiting {:.0f} us/s, ring space {:.0f} us/s",
+             drains != 0 ? static_cast<double>(front_slept) / static_cast<double>(drains) : 0.0,
              avg_us(front_wake, front_wake_count), avg_us(drain_to_publish, drain_to_publish_count),
              per_s(d.back_idle_episodes), avg_us(d.back_idle, d.back_idle_episodes),
              d.back_idle_episodes != 0 ? static_cast<double>(d.back_slept) * 100.0 /
                                              static_cast<double>(d.back_idle_episodes)
                                        : 0.0,
+             us_per_s(d.back_sleep_ticks) / 1000.0,
              avg_us(d.back_wake, d.back_wake_count), per_s(front_guest_waits),
-             us_per_s(front_guest_wait), us_per_s(front_pending_sleep), front_busy);
+             us_per_s(front_guest_wait), us_per_s(front_pending_sleep), front_busy,
+             per_s(publishes_batch + publishes_idle + publishes_explicit),
+             publishes_batch + publishes_idle + publishes_explicit != 0
+                 ? static_cast<double>(publish_words) /
+                       static_cast<double>(publishes_batch + publishes_idle + publishes_explicit)
+                 : 0.0,
+             per_s(publishes_batch), per_s(publishes_idle), per_s(publishes_explicit), per_s(drains),
+             us_per_s(drain_ticks), us_per_s(space_ticks));
     const auto invalidation_text = [&](const char* name, InvalidationCounters& counters) {
         const u64 batches = Take(counters.batches);
         const u64 ranges = Take(counters.ranges);
@@ -1123,22 +1679,26 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                            name, per_s(batches), avg(ranges, batches), avg(merged, batches),
                            avg(pages, batches));
     };
-    const std::string held_text = invalidation_text("held guest writes", shared.held_writes);
-    const std::string flush_text = invalidation_text("flush caching", shared.flush_caching);
-    STATS_LINE(Held, Full, false, "Invalidation batches: {}; {}", held_text, flush_text);
+    STATS_LINE(Held, Full, false, "Invalidation batches: {}; {}", invalidation_text("held guest writes", shared.held_writes),
+               invalidation_text("flush caching", shared.flush_caching));
     // V10.3 item 4 (docs/speed-round.md): the flush caching batches above by origin and by what they changed.
     STATS_LINE(Held, Full, false, "{}", DrawPathStats::FormatFlush(DrawPathStats::TakeFlush(shared.flush_batches), seconds));
     // docs/draw-path-plan.md 18.2: the cuts of the draw path (policy draw_shortcuts) and the differences their self-check found.
     STATS_LINE(Descriptors, Full, false, "{}", DrawShortcuts::Format(DrawShortcuts::Take(shared.draw_shortcuts), seconds));
     // docs/draw-path-plan.md 18.2 item 5 (ID-0): the batches above that would have changed nothing in any cache.
     STATS_LINE(Held, Full, false, "{}", DrawShortcuts::FormatQuiet(TakeQuietTotals(), seconds));
-    // docs/draw-path-plan.md 23 (RR1): the cuts in the register writes of the back thread (policy ring_shortcuts).
-    STATS_LINE(Held, Full, false, "{}",
-               RingShortcuts::Format(RingShortcuts::Take(shared.ring_shortcuts, Core::Policy::Session().ring_shortcuts_on),
-                                     seconds));
-    const u64 drains = Take(shared.drains);
-    const u64 drain_ticks = Take(shared.drain_ticks);
-    const u64 space_ticks = Take(shared.space_ticks);
+    // docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos.
+    {
+        const GeometryBindingMemo::Totals memo = GeometryBindingMemo::Take(shared.geometry_bind_memo);
+        STATS_LINE(Perf, Basic, false, "{}", GeometryBindingMemo::Format(memo, seconds));
+    }
+    // Experiment QR-1 (qmd_read=inline, always on): the QMD reads by scope (video_core/qmd_read.h).
+    {
+        const QmdRead::Totals qmd = QmdRead::Take(shared.qmd_read);
+        STATS_LINE(Perf, Basic, false, "{}", QmdRead::Format(qmd, seconds));
+    }
+    // docs/draw-path-plan.md 23 (RR1): the cuts in the register writes of the back thread.
+    STATS_LINE(Held, Full, false, "{}", RingShortcuts::Format(RingShortcuts::Take(shared.ring_shortcuts), seconds));
     const u64 unregistered = Take(shared.cpu_write_unregistered);
     const u64 held = Take(shared.cpu_write_held);
     const u64 written = Take(shared.cpu_write_written);
@@ -1261,25 +1821,46 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     for (const std::string& line : ListDiag::ReportLines(seconds)) {
         STATS_LINE(Ungrouped, Basic, false, "{}", line);
     }
-    STATS_LINE(Perf, Basic, false,
-             "Cache locks: {}; {}; {}; {}. Split front: {:.0f} drains/s waiting {:.0f} us/s, ring "
-             "space {:.0f} us/s",
-             cpu_write, cached_writes, other_locks, draw_thread_locks, per_s(drains),
-             us_per_s(drain_ticks), us_per_s(space_ticks));
+    STATS_LINE(Perf, Medium, false,
+             "Cache locks: {}; {}; {}; {}", lock_text("OnCPUWrite", shared.cpu_write),
+             lock_text("cached writes", shared.cached_writes), lock_text("other", shared.other_locks),
+             lock_text("draw thread outside draws", shared.draw_thread_locks));
     // docs/draw-path-plan.md 11.1: per guest core, acquisitions per second and microseconds waiting per second of the
     // OnCPUWrite bucket | the `other` bucket of the line above; the draw thread is in neither.
-    STATS_LINE(Held, Full, false, "Lock waits by guest core (11.1; OnCPUWrite | other): {}", core_locks);
+    STATS_LINE(Held, Full, false, "Lock waits by guest core (11.1; OnCPUWrite | other): {}", core_locks());
     // docs/draw-path-plan.md 11.3 (E2a): what the held-write mirror answered without the lock, and what `verify` found.
     STATS_LINE(Held, Full, false,
                "Held write answers (11.3; held_write_answer=mirror): held by the mirror without the lock {:.0f}/s; verify: "
                "{:.0f} checks/s under the lock, {} disagreements in this window, {} in the process",
                per_s(mirror_hits), per_s(verify_checks), verify_disagree,
                shared.held_verify_disagree_total.load(std::memory_order_relaxed));
-    // docs/draw-path-plan.md 19.1: what the guest threads ask through the JIT's callbacks, by guest core. Taken every window.
-    STATS_LINE(Perf, Basic, false, "{}", GuestCallbacks::Format(GuestCallbacks::Take(shared.guest_callbacks), seconds));
-    // V4.3 item 4 (docs/speed-round.md): shader builds of the window, after every older line of the report.
-    STATS_LINE(Shaders, Medium, false, "{}",
-               ShaderBuildStats::FormatPeriodic(ShaderBuildStats::Take(shared.shader_builds)));
+    // docs/draw-path-plan.md 19.1: what the guest threads ask through the JIT's callbacks, by guest core. 3.38: counted while
+    // the line prints (medium level).
+    STATS_LINE(Perf, Medium, false, "{}", GuestCallbacks::Format(GuestCallbacks::Take(shared.guest_callbacks), seconds));
+    // docs/critical-path-study.md 10.110: do the guest writes of OnCPUWrite land on the same pages batch after batch? Taken
+    // (and so emptied) whenever the probes ran, printed or not, like every line above; the owner takes its buffer cache lock.
+    {
+        WritePageCensus::Summary census;
+        u64 census_batches = 0;
+        const WriteCensusSource* const source = write_census_source.load(std::memory_order_acquire);
+        if (source != nullptr && source->take != nullptr &&
+            Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium) &&
+            source->take(source->context, census, census_batches)) {
+            const u64 all_calls = census.calls + census.overflow_calls;
+            STATS_LINE(Perf, Medium, false,
+                       "Write page census: {:.0f} OnCPUWrite calls/s on {} distinct pages; {} pages written in >={}% of {} "
+                       "batches take {:.1f}% of the calls; {} calls past the table",
+                       per_s(all_calls), census.distinct_pages, census.steady_pages, WritePageCensus::SteadyPercent,
+                       census_batches,
+                       all_calls != 0 ? static_cast<double>(census.calls_on_steady) * 100.0 / static_cast<double>(all_calls)
+                                      : 0.0,
+                       census.overflow_calls);
+        }
+    }
+    // V4.3 item 4 (docs/speed-round.md): shader builds of the window, after every older line of the report. The builds are
+    // measured at every level (the [Shaders] slow lines): taken every window.
+    const auto shader_builds = ShaderBuildStats::Take(shared.shader_builds);
+    STATS_LINE(Shaders, Medium, false, "{}", ShaderBuildStats::FormatPeriodic(shader_builds));
 }
 #undef STATS_LINE
 

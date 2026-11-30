@@ -16,6 +16,7 @@
 #include "common/common_types.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/engines/engine_upload.h"
+#include "video_core/gpu_written_list_indirect.h"
 #include "video_core/macro.h"
 #include "video_core/native_qmd.h"
 #include "video_core/textures/texture.h"
@@ -30,6 +31,10 @@ class MemoryManager;
 
 namespace VideoCommon {
 class GpuSplit;
+}
+
+namespace VideoCommon::ListIndirect {
+class ComputeFront;
 }
 
 namespace VideoCore {
@@ -235,9 +240,31 @@ public:
     /// Write multiple values to the register identified by method.
     void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) override;
 
+    /// inline_upload_runs=run (docs/draw-path-plan.md 32.199): a macro's data_upload word the next ring entry continues.
+    /// CallMethod takes such a word as ProcessData(word, false), which only fills the upload's buffer.
+    VideoCommon::InlineUploadRuns::Hold HoldMacroWord(u32 method) override {
+        return method == KEPLER_COMPUTE_REG_INDEX(data_upload) ? upload_state.TryHoldWord()
+                                                               : VideoCommon::InlineUploadRuns::Hold::NotPort;
+    }
+
     std::optional<GPUVAddr> GetIndirectComputeAddress() const {
         return indirect_compute;
     }
+    /// docs/critical-path-study.md 8.6, SL-5: the slot the host GPU takes the dispatch being made's grid from (its QMD's
+    /// grid is the slot's placeholders), during DispatchNativeCompute only. The grid is then unknown to the CPU, as an
+    /// indirect dispatch's.
+    std::optional<u32> GetIndirectListSlot() const {
+        return indirect_list_slot;
+    }
+
+    /// SL-5, the DmaPusher at a GPU-written entry of `count` words that are all the parameters of the call of `method`
+    /// about to run: whether the front takes them as `slot`'s placeholders (a dry run of the call leaves them only where
+    /// the back takes them over). FallBack::Count when it does; otherwise why not, and nothing was kept.
+    [[nodiscard]] VideoCommon::ListIndirect::FallBack FrontTakeListWords(VideoCommon::GpuSplit& split, u32 method,
+                                                                       u32 count, u32 slot);
+    /// SL-5, the back right after an inline upload data word that is `placeholder`: the slot word lands where the word
+    /// went (an owed word).
+    void LandListWord(u32 placeholder);
 
     bool IsNativeMode() const { return native_mode; }
 
@@ -273,8 +300,65 @@ private:
     MacroEngine& FrontMacroEngine(FrontState& state);
     std::span<u32> FrontMacroPositions(FrontState& state);
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
+    /// SL-5: the call FrontRunMacro is about to run, while carried words are about (list_front): true when it ran tagged
+    /// (its writes went out through `emit`); false when the caller runs it as before (its carried words read back first
+    /// if it would use them otherwise than moving them).
+    template <typename Macro, typename Emit>
+    bool FrontRunCarried(VideoCommon::GpuSplit& split, FrontState& state, u32 start, Macro& macro, const Emit& emit);
     void FrontModeChanged(bool context_changed);
     void LeaveFront();
+    /// C3-E2 (docs/draw-path-plan.md 32.20 item 2): the front's notes of an inline QMD's releases. `Prepare` runs before
+    /// the 0x107 write is sent (it queues the bound device targets for the back, ahead of it) and `Commit` right after:
+    /// the releases are noted at the position after the entry. Nothing happens without the notes, or for a QMD the
+    /// scheduler would not run and release at once.
+    struct InlineQmdTargets {
+        std::array<u64, 3> gpu_address{}; ///< the release's GPU address, as the scheduler names it
+        std::array<u64, 3> device{};      ///< the device address the front translated it to
+        u32 count{};
+    };
+    struct InlineQmdPlan {
+        InlineQmdTargets targets;
+        std::array<u32, 3> payload{};
+        std::array<bool, 3> is_add{};
+        u64 space{};
+        u64 generation{};
+        bool active{};
+    };
+    [[nodiscard]] InlineQmdPlan FrontPrepareInlineQmd(VideoCommon::GpuSplit& split, FrontState& state);
+    void FrontCommitInlineQmd(VideoCommon::GpuSplit& split, const InlineQmdPlan& plan);
+    /// The targets the front bound for the 0x107 write the back runs next (set by a deferred call, taken by
+    /// ProcessNativeMethod at 0x107), and the ones in force while that QMD's releases run. Back thread only.
+    InlineQmdTargets next_inline_qmd_targets{};
+    InlineQmdTargets inline_release_targets{};
+    /// QR-1 (qmd_read=inline|direct|verify): the GPU address of the QMD the 0x107 launch running now has just written
+    /// from native_registers + 0xc8, set only for the length of that launch (a scope guard clears it, early returns
+    /// included). A QMD read at this address in that launch is the "inline" scope of video_core/qmd_read.h. Back thread only.
+    std::optional<u64> inline_qmd_address{};
+    /// SL-4 (front_release_notes=all): what the front predicted for the next QMD signal the back runs (a PCAS method, or
+    /// the launch of an inline QMD): the first releases in order, each bound to the device word the front noted
+    /// (C3-B2), and how many releases in all. Set by a deferred call right before the signal's entry, taken by
+    /// ProcessNativeMethod there; the back counts where it releases otherwise. Back thread only.
+    struct QmdSignalTargets {
+        static constexpr u32 Capacity = 8;
+        std::array<u64, Capacity> gpu_address{};
+        std::array<u64, Capacity> device{};
+        std::array<u32, Capacity> payload{};
+        std::array<bool, Capacity> bound{};
+        u32 count{};    ///< slots filled
+        u32 releases{}; ///< releases predicted in all
+        bool sent{};
+    };
+    QmdSignalTargets next_signal_targets{};
+    /// SL-4: the front's side of a compute entry with front_release_notes=all (kepler_compute.cpp): what it writes is
+    /// placed for the front's QMD view, a QMD signal is valued on the view's table and its releases noted. `send` sends
+    /// the entry. FrontNoteFlush: a deferred partial upload flush (`send` defers it).
+    template <class Send>
+    void FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& state, u32 method, std::span<const u32> words,
+                        Send&& send);
+    template <class Send>
+    void FrontNoteFlush(VideoCommon::GpuSplit& split, FrontState& state, Send&& send);
+    struct FrontQmd;
+    FrontQmd& FrontQmdOf(VideoCommon::GpuSplit& split, FrontState& state);
     std::unique_ptr<FrontState> front;
     bool front_macros{}; ///< The front owns the macro code and bindings (the back skips them)
 
@@ -302,6 +386,10 @@ private:
     };
     std::vector<UploadInfo> uploads;
     std::optional<GPUVAddr> indirect_compute{};
+    /// SL-5: the carried words the front's macros hold (front thread only; created at the first carried entry), and the
+    /// slot of the dispatch being made (back).
+    std::unique_ptr<VideoCommon::ListIndirect::ComputeFront> list_front;
+    std::optional<u32> indirect_list_slot{};
 };
 
 #define ASSERT_REG_POSITION(field_name, position)                                                  \

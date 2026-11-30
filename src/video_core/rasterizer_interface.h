@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+#include <algorithm>
 #include <memory>
 
 #include <functional>
@@ -19,6 +20,7 @@
 #include "video_core/fence_wait_stats.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_written_list.h"
+#include "video_core/gpu_written_list_indirect.h"
 #include "video_core/held_write_answer.h"
 #include "video_core/query_cache/types.h"
 #include "video_core/rasterizer_download_area.h"
@@ -71,6 +73,15 @@ public:
     virtual void Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
                        VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) = 0;
 
+    /// docs/draw-path-plan.md 30.3 (C3-B2): Query at a device address the caller translated (a puller release the split's
+    /// front noted, bound to that translation). Returns false when the backend cannot: the caller queries by GPU address.
+    [[nodiscard]] virtual bool QueryAtDevice([[maybe_unused]] DAddr device_addr,
+                                             [[maybe_unused]] VideoCommon::QueryType type,
+                                             [[maybe_unused]] VideoCommon::QueryPropertiesFlags flags,
+                                             [[maybe_unused]] u32 payload, [[maybe_unused]] u32 subreport) {
+        return false;
+    }
+
     /// Signal an uniform buffer binding
     virtual void BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr,
                                            u32 size) = 0;
@@ -102,6 +113,12 @@ public:
     /// relaxed fence behaviour the backend keeps it until a fence covers it (a list end, GPU thread
     /// idleness or any later fence) instead of running it at once. For reports whose value only exists
     /// after the GPU is done. Without a backend that coalesces, it is a plain fence.
+    /// SL-2 (release_landing=fenced): a fence of its own whose operation runs only after the host GPU passed it and its
+    /// downloads landed, never at once. Without a backend that delays, a plain fence.
+    virtual void SignalFenceBehind(std::function<void()>&& func) {
+        SignalFence(std::move(func));
+    }
+
     virtual void SignalFenceCoalescedDeferred(std::function<void()>&& func) {
         SignalFence(std::move(func));
     }
@@ -138,7 +155,26 @@ public:
 
     virtual RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) = 0;
 
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap): FlushRegion for a guest CPU read (GPU::Impl::OnCPURead). A
+    /// backend whose caches keep read traps also takes the GPU writes over the pages the guest read before.
+    virtual void FlushRegionForRead(DAddr addr, u64 size) {
+        FlushRegion(addr, size);
+    }
+
+    /// docs/draw-path-plan.md 32.186 step 2 (native_read_back=trap-async): by the sync operation right after
+    /// FlushRegionForRead, the tick of the read download it left in flight (0: none, the bytes are in guest memory).
+    [[nodiscard]] virtual u64 TakeReadDownloadTick() {
+        return 0;
+    }
+
+    /// By the reading guest thread after that operation: waits for the tick and writes the downloads up to it to guest
+    /// memory.
+    virtual void FinishRead(u64 tick) {}
+
     /// Notify rasterizer that any caches of the specified region should be invalidated
+    /// Guest write at a device address which bypassed ordinary cache invalidation.
+    virtual void NoteDirectGuestWrite(DAddr addr, u64 size) {}
+
     virtual void InvalidateRegion(DAddr addr, u64 size,
                                   VideoCommon::CacheType which = VideoCommon::CacheType::All) = 0;
 
@@ -265,6 +301,33 @@ public:
         [[maybe_unused]] std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, [[maybe_unused]] u64 epoch,
         [[maybe_unused]] VideoCommon::GpuWrittenList::ListSnapshot& snapshot) {
         return std::nullopt;
+    }
+
+    /// docs/critical-path-study.md 8.6, SL-5 (gpu_written_lists=indirect): the slots the back keeps carried command list
+    /// words in (video_core/gpu_written_list_indirect.h). nullptr: the backend has none, and no entry is carried.
+    [[nodiscard]] virtual VideoCommon::ListIndirect::SlotTable* ListSlots() {
+        return nullptr;
+    }
+    /// SL-5, the back at a carried entry's place (after the work the front sent before it): the host GPU copies the
+    /// `count` words at `gpu_addr` into `slot`.
+    virtual void SnapshotListWords([[maybe_unused]] GPUVAddr gpu_addr, [[maybe_unused]] u32 count,
+                                   [[maybe_unused]] u32 slot) {}
+    /// SL-5, the draw kind: as SnapshotListWords for an entry of two words, and the host GPU also builds `slot`'s draw
+    /// command from them (`words`: which is the vertex count and which the first vertex), for the array draws whose
+    /// parameters are the slot's placeholders.
+    virtual void SnapshotListDraw([[maybe_unused]] GPUVAddr gpu_addr, [[maybe_unused]] u32 slot,
+                                  [[maybe_unused]] VideoCommon::ListIndirect::DrawWords words) {}
+    /// SL-5, the back right after an inline upload wrote word `word` of `slot`'s placeholders at `gpu_addr`: the host GPU
+    /// copies the slot word over it in the buffer cache, which then holds it as GPU-written (a download brings it to
+    /// guest memory). False: not done (no buffer, or no order); the caller writes the word itself.
+    [[nodiscard]] virtual bool LandListWord([[maybe_unused]] GPUVAddr gpu_addr, [[maybe_unused]] u32 slot,
+                                            [[maybe_unused]] u32 word) {
+        return false;
+    }
+    /// SL-5: the words of `slot_ids`, three a slot, once the host GPU wrote them (submits and waits). Called by the back, by
+    /// the front with the back drained, or with the split stopped.
+    virtual void ReadListSlots([[maybe_unused]] std::span<const u32> slot_ids, std::span<u32> words) {
+        std::fill(words.begin(), words.end(), 0U);
     }
 
     virtual bool SupportsCommandCapture() const { return false; }

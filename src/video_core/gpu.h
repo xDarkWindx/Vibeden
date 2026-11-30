@@ -7,6 +7,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 
 #include "common/bit_field.h"
 #include "common/common_types.h"
@@ -246,8 +247,22 @@ public:
     /// core timing events.
     void Start();
 
-    /// Performs any additional necessary steps to shutdown GPU emulation.
-    void NotifyShutdown();
+    // The session's shutdown, in the phases of docs/critical-path-study.md 10.7.2 (System::Impl::ShutdownMainProcess).
+
+    /// Phase 1: no sync operation runs any more (its waiters go on) and the front is woken; the GPU, back and Vulkan
+    /// worker threads stay alive, so that the guest's producers still make progress while they are stopped.
+    void BeginShutdown();
+
+    /// Phase 2, with no producer left: joins the GPU thread (front), which joins the split's back at the end of its
+    /// loop, and drops the sync operations queued after it.
+    void StopFrontAndBack();
+
+    /// Phase 3: the renderer's consumer threads (render, fence, pipeline workers), then the session's frame statistics,
+    /// with the title and ID the caller read while the loader was alive.
+    void StopRenderAndFences(u64 program_id, const std::string& title, bool title_known);
+
+    /// Phase 4: the device's queue and presentation drained and idle, with channels and caches alive.
+    void DrainWorker();
 
     /// Obtain the CPU Context
     void ObtainContext();

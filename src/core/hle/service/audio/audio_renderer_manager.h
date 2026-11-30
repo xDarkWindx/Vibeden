@@ -20,6 +20,10 @@ public:
     explicit IAudioRendererManager(Core::System& system_);
     ~IAudioRendererManager() override;
 
+    /// Shutdown phase 1 (docs/critical-path-study.md 10.16): stops the render manager's thread and the ADSP renderer
+    /// for good, while the sessions stay alive until after phase 4.
+    void Stop();
+
 private:
     Result OpenAudioRenderer(Out<SharedPointer<IAudioRenderer>> out_audio_renderer,
                              AudioCore::AudioRendererParameterInternal parameter,

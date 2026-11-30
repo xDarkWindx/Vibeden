@@ -21,11 +21,28 @@ def function(name):
         depth += (s[end]=='{')-(s[end]=='}')
         end+=1
     return s[start:end]
-functions=[function(n) for n in ('bool Puller::CanResumeNativeAcquire(', 'bool Puller::ResumeNativeAcquire(', 'void Puller::CallPullerMethod(', 'void Puller::CallMultiMethod(', '[[nodiscard]] bool Puller::ExecuteMethodOnEngine(')]
-Path(sys.argv[1]).write_text('''#include <atomic>
+functions=[function(n) for n in ('void Puller::BeginSuspension(', 'void Puller::CheckSuspensionAlarm(', 'bool Puller::CanResumeNativeAcquire(', 'bool Puller::LookAtNativeAcquire(', 'bool Puller::ResumeNativeAcquire(', 'void Puller::CallPullerMethod(', 'void Puller::CallMultiMethod(', '[[nodiscard]] bool Puller::ExecuteMethodOnEngine(')]
+# The register file of the real Maxwell3D names two enums that live in the heavy gpu.h (RenderTargetFormat, DepthFormat),
+# which the fixture replaces: they are copied from it, unmodified, next to the extracted puller.
+gpu=read('video_core/gpu.h')
+def enum_of(name):
+    start=gpu.index('enum class '+name)
+    return gpu[start:gpu.index('};',start)+2]
+Path(sys.argv[1]).with_name('gpu_enums.h').write_text('#pragma once\n#include "common/common_types.h"\nnamespace Tegra {\n'+enum_of('RenderTargetFormat')+'\n'+enum_of('DepthFormat')+'\n}\n')
+def anonymous_namespace():
+    # The whole helper namespace of puller.cpp, unmodified: the front helpers grow with the policies (acquire_answer, the
+    # release notes, the fence modes) and a list of the ones the Puller bodies need went stale every time (CLH-FIX).
+    start=s.index('namespace {\n')
+    end=s.index('} // Anonymous namespace')+len('} // Anonymous namespace')
+    return s[start:end]
+Path(sys.argv[1]).write_text('''#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <optional>
 #include "common/assert.h"
 #include "common/logging.h"
+#include "core/core.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/gpu_split.h"
 #include "video_core/rasterizer_interface.h"
@@ -36,11 +53,13 @@ Path(sys.argv[1]).write_text('''#include <atomic>
 #include "core/policy_registry.h"
 #include "common/log_budget.h"
 #include "video_core/macro_read_md_memory.h"
+#include "common/settings.h"
+#include "video_core/accuracy_parts.h"
+#include "video_core/gpu_written_pages.h"
+#include "video_core/engines/acquire_answer.h"
+#include "video_core/video_core.h"
 namespace Tegra::Engines {
-namespace {
-'''+function('u32 ReadNativeSemaphoreWord(')+'\n'+function('template <typename Func>\nvoid OnBack(')+'\n'+function('void DrainBack(')+'\n'+function('NativeAcquireFences::Mode AcquireFencesMode(')+'\n'+function('u32 ForceFencesForAcquire(')+'''
-}
-'''+ '\n'.join(functions)+ '\n}\n')
+'''+anonymous_namespace()+'\n'+'\n'.join(functions)+'\n}\n')
 # The full real front consumers and runners, including all non-macro branches. Only their
 # storage/hardware collaborators are supplied by the fixture headers. JIT is not enabled here.
 front = []
@@ -48,6 +67,12 @@ for engine, filename in [('Maxwell3D','maxwell_3d'), ('KeplerCompute','kepler_co
     s=read(f'video_core/engines/{filename}.cpp')
     for method in ['FrontCallMethod', 'FrontCallMultiMethod', 'FrontRunMacro']:
         front.append(function(f'void {engine}::{method}('))
+    if engine == 'Maxwell3D':
+        front.append(function('bool Maxwell3D::FrontRunOnBack('))
+        front.append(function('void Maxwell3D::RunOnBackThunk('))
+    if engine == 'KeplerCompute':
+        front.append(function('KeplerCompute::InlineQmdPlan KeplerCompute::FrontPrepareInlineQmd('))
+        front.append(function('void KeplerCompute::FrontCommitInlineQmd('))
     s=read(f'video_core/engines/{filename}.h')
     if engine == 'Maxwell3D':
         body=function('[[nodiscard]] bool FrontRunsMacros()')
@@ -59,6 +84,7 @@ with Path(sys.argv[1]).open('a') as output:
     output.write('''
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
+#include "video_core/native_qmd.h"
 namespace Tegra::Engines::FrontSimNote {
 // MD-0: the fixture's Maxwell3D has no register layout; the real front_sim_note.h is tested by tools/cq-harness.
 inline void NoteSentMethod(VideoCommon::MacroReadSim::Simulation&, const u32*, u32, u32, u64) {}

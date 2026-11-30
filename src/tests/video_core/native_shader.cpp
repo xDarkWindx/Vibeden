@@ -3,6 +3,7 @@
 
 #include <bit>
 #include <algorithm>
+#include <random>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +12,7 @@
 #include <optional>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <span>
 #include <set>
@@ -27,6 +29,7 @@
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/texture_cache/buffer_texture_view.h"
 #include "video_core/texture_cache/buffer_texture_record.h"
+#include "video_core/texture_cache/handle_table_cache.h"
 #include "video_core/shader_environment.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "shader_recompiler/environment.h"
@@ -5854,7 +5857,7 @@ TEST_CASE("Native IPA centroid preserves the varying and reciprocal W sampling l
                 REQUIRE(inst.Flags<IR::AttributeSample>() == (centroid ? IR::AttributeSample::Centroid : IR::AttributeSample::Default));
                 ++reads;
             }
-            REQUIRE(reads == (attribute == 84 && imap == Shader::PixelImap::Perspective ? 2 : 1));
+            REQUIRE(reads == (attribute == 84 && imap == Shader::PixelImap::Perspective ? 2u : 1u));
         }
 }
 
@@ -10330,9 +10333,8 @@ TEST_CASE("The view of a buffer-backed record follows the descriptor's depth and
     using VideoCommon::BufferTextureView;
     using VideoCommon::ViewAspect;
     // Named cases of S13.11 and S13.15 first, then the whole matrix against the rule written out.
-    const auto select = [](bool depth, bool handle, bool integer, ViewAspect aspect, bool compare, bool empty = false,
-                           bool bind = false) {
-        return VideoCommon::SelectBufferTextureView({depth, empty, handle, integer, aspect, compare, bind});
+    const auto select = [](bool depth, bool handle, bool integer, ViewAspect aspect, bool compare, bool empty = false) {
+        return VideoCommon::SelectBufferTextureView({depth, empty, handle, integer, aspect, compare});
     };
     // An empty record binds the null view without counting as a refusal.
     REQUIRE(select(false, false, false, ViewAspect::None, false, true) == BufferTextureView::NullEmpty);
@@ -10352,75 +10354,22 @@ TEST_CASE("The view of a buffer-backed record follows the descriptor's depth and
     REQUIRE(select(false, true, false, ViewAspect::Color, false) == BufferTextureView::Use);
     REQUIRE(select(false, true, false, ViewAspect::Depth, false) == BufferTextureView::Use);
     REQUIRE(select(false, true, true, ViewAspect::Color, false) == BufferTextureView::NullInteger);
-    // S13.47, policy buffer_table_depth_on_color: with bind, a colour view in a depth descriptor is bound as it is;
-    // stencil, combined, aspect-less and integer views stay null, and without bind the colour view does too.
-    REQUIRE(select(true, true, false, ViewAspect::Color, false, false, true) == BufferTextureView::UseColorUnderDepth);
-    REQUIRE(select(true, true, false, ViewAspect::Stencil, true, false, true) == BufferTextureView::NullNotDepth);
-    REQUIRE(select(true, true, false, ViewAspect::DepthStencil, true, false, true) == BufferTextureView::NullNotDepth);
-    REQUIRE(select(true, true, false, ViewAspect::None, true, false, true) == BufferTextureView::NullNotDepth);
-    REQUIRE(select(true, true, true, ViewAspect::Color, false, false, true) == BufferTextureView::NullInteger);
-    REQUIRE(select(true, false, false, ViewAspect::Color, false, false, true) == BufferTextureView::NullNoHandle);
-    REQUIRE(select(true, true, false, ViewAspect::Color, false, false, false) == BufferTextureView::NullNotDepth);
-    // A colour descriptor is the same in both modes.
-    REQUIRE(select(false, true, false, ViewAspect::Color, false, false, true) == BufferTextureView::Use);
-
     constexpr std::array aspects{ViewAspect::None, ViewAspect::Color, ViewAspect::Depth, ViewAspect::Stencil,
                                  ViewAspect::DepthStencil};
     u32 cases{};
     for (const bool empty : {false, true}) for (const bool depth : {false, true}) for (const bool handle : {false, true})
     for (const bool integer : {false, true}) for (const ViewAspect aspect : aspects) for (const bool compare : {false, true})
-    for (const bool bind : {false, true}) {
+    {
         const bool use = !empty && handle && !integer && (!depth || (aspect == ViewAspect::Depth && compare));
-        const bool colour_under_depth = !empty && handle && !integer && depth && aspect == ViewAspect::Color && bind;
-        const auto chosen = select(depth, handle, integer, aspect, compare, empty, bind);
+        const auto chosen = select(depth, handle, integer, aspect, compare, empty);
         INFO("empty " << empty << " depth " << depth << " handle " << handle << " integer " << integer << " aspect "
-             << static_cast<int>(aspect) << " compare " << compare << " bind " << bind);
+             << static_cast<int>(aspect) << " compare " << compare);
         REQUIRE((chosen == BufferTextureView::Use) == use);
-        REQUIRE((chosen == BufferTextureView::UseColorUnderDepth) == colour_under_depth);
         REQUIRE((chosen == BufferTextureView::NullEmpty) == empty);
         REQUIRE(std::string_view{VideoCommon::BufferTextureViewName(chosen)} != "unknown");
         ++cases;
     }
-    REQUIRE(cases == 320);
-}
-
-TEST_CASE("With buffer_table_depth_compare=null a depth descriptor binds no record of a buffer-backed table",
-          "[native-shader][buffer-texture-view]") {
-    // docs/native-shader-gaps.md S16.37: the policy turns into the null view what a depth descriptor would have bound,
-    // and only that; colour descriptors and records null for their own reason are as in the bind mode.
-    using VideoCommon::BufferTextureView;
-    using VideoCommon::ViewAspect;
-    const auto select = [](bool depth, bool handle, bool integer, ViewAspect aspect, bool compare, bool empty,
-                           bool bind, bool null) {
-        return VideoCommon::SelectBufferTextureView({depth, empty, handle, integer, aspect, compare, bind, null});
-    };
-    REQUIRE(select(true, true, false, ViewAspect::Depth, true, false, false, false) == BufferTextureView::Use);
-    REQUIRE(select(true, true, false, ViewAspect::Depth, true, false, false, true) ==
-            BufferTextureView::NullDepthComparePolicy);
-    REQUIRE(select(true, true, false, ViewAspect::Color, false, false, true, true) ==
-            BufferTextureView::NullDepthComparePolicy);
-    REQUIRE(select(true, true, false, ViewAspect::Depth, false, false, false, true) ==
-            BufferTextureView::NullNoDepthCompare);
-    REQUIRE(select(true, true, false, ViewAspect::Depth, true, true, false, true) == BufferTextureView::NullEmpty);
-    REQUIRE(select(false, true, false, ViewAspect::Depth, true, false, false, true) == BufferTextureView::Use);
-    REQUIRE(std::string_view{VideoCommon::BufferTextureViewName(BufferTextureView::NullDepthComparePolicy)} ==
-            "depth compare off by policy");
-    constexpr std::array aspects{ViewAspect::None, ViewAspect::Color, ViewAspect::Depth, ViewAspect::Stencil,
-                                 ViewAspect::DepthStencil};
-    u32 cases{};
-    for (const bool empty : {false, true}) for (const bool depth : {false, true}) for (const bool handle : {false, true})
-    for (const bool integer : {false, true}) for (const ViewAspect aspect : aspects) for (const bool compare : {false, true})
-    for (const bool bind : {false, true}) {
-        const auto off = select(depth, handle, integer, aspect, compare, empty, bind, false);
-        const auto on = select(depth, handle, integer, aspect, compare, empty, bind, true);
-        const bool bound = off == BufferTextureView::Use || off == BufferTextureView::UseColorUnderDepth;
-        INFO("empty " << empty << " depth " << depth << " handle " << handle << " integer " << integer << " aspect "
-             << static_cast<int>(aspect) << " compare " << compare << " bind " << bind);
-        REQUIRE(on == (depth && bound ? BufferTextureView::NullDepthComparePolicy : off));
-        REQUIRE(off != BufferTextureView::NullDepthComparePolicy);
-        ++cases;
-    }
-    REQUIRE(cases == 320);
+    REQUIRE(cases == 160);
 }
 
 // S13.47: one warning per distinct combination of (choice, format, descriptor type, depth), up to 32, then one line for
@@ -17717,7 +17666,7 @@ TEST_CASE("Resolution scaling preserves repeated shuffles of shared and independ
     }
     REQUIRE(shuffles == 2);
     REQUIRE(up_scales == 2);
-    REQUIRE(marked == (shared ? 1 : 2));
+    REQUIRE(marked == (shared ? 1u : 2u));
 }
 
 TEST_CASE("Native compact HMMA is bit equal to inline expansion for both depths and accumulators", "[native-shader]") {
@@ -19160,4 +19109,657 @@ TEST_CASE("Native S19 guarded warp reduction counts only the lanes its guard hol
         for (u32 lane = 0; lane < 32; ++lane)
             REQUIRE(registers[lane][221] == ((active & (1U << lane)) && taking_part ? sum : 0xcafebeef));
     }
+}
+
+// ---- TC-M1 (docs/draw-path-plan.md 32.96 item 2, 32.100 BC4-D2): the decode of a buffer-backed table lifted out of its
+// loop, the four-way cache of the decoded tables and the compact table with 8-byte memos.
+
+namespace {
+struct TcSplit {
+    std::pair<u32, u32> operator()(u32 raw) const { return {raw & 0xfffffU, raw >> 20}; }
+};
+// A table of `size` bytes whose bytes are random; the words past the bytes the bind holds read as a function of the offset,
+// so that a read through the fallback is told from one inside the bytes.
+u32 TcFallbackWord(u64 offset) {
+    return static_cast<u32>(offset * 2654435761ULL) ^ 0x5bd1e995U;
+}
+} // namespace
+
+TEST_CASE("TC-M1 decode: DecodeTableElementsFromBytes gives what ClassifyTableElement gives, element by element",
+          "[native-shader][buffer-texture-record][handle-table-cache]") {
+    using Outcome = VideoCommon::TableElementOutcome;
+    std::mt19937 rng{20261122};
+    const auto pick = [&rng](u32 bound) { return static_cast<u32>(rng() % bound); };
+    u64 cases = 0;
+    std::array<u64, VideoCommon::TABLE_ELEMENT_OUTCOMES> seen{};
+    u64 invalid = 0;
+    for (u32 round = 0; round < 6000; ++round) {
+        Shader::BufferTextureSource source{};
+        source.enabled = true;
+        source.stride = round % 11 == 0 ? pick(8) : (round % 13 == 0 ? 0xfffffff0U + pick(16) : 4 + pick(10) * 4);
+        source.offset = round % 17 == 0 ? pick(0x100) : (source.stride > 4 ? pick(source.stride - 3) & ~3U : 0);
+        const u32 exclusions = pick(5);
+        for (u32 i = 0; i < exclusions; ++i) {
+            auto& field = source.exclusions[i];
+            field.offset = round % 7 == 0 ? pick((std::min)(source.stride, 0x1000U) + 8) : (source.stride > 4 ? pick(source.stride - 3) & ~3U : 0);
+            field.mask = pick(5) == 0 ? 0U : 0xffU << (pick(3) * 4);
+            field.value = pick(3) == 0 ? 0U : (pick(16) << 4);
+            field.not_equal = pick(2) != 0;
+        }
+        const u32 count = round % 19 == 0 ? 0 : (round % 5 == 0 ? 1 + pick(3) : pick(70));
+        const u64 element_bound = u64{source.stride} * (count ? count - 1 : 0) + 64;
+        source.size = static_cast<u32>((std::min<u64>)(0xffffffffULL, pick(3) == 0 ? pick(64) : element_bound - pick(48)));
+        const u64 held = pick(4) == 0 ? pick(200) : (std::min<u64>)(source.size, 4096);
+        std::vector<u8> bytes(held);
+        for (auto& b : bytes) b = static_cast<u8>(rng());
+        // Mostly handles that pass the limits, some that do not.
+        u32 tic_limit = pick(4) == 0 ? 3 : 0xfffff;
+        u32 tsc_limit = pick(4) == 0 ? 1 : 0xfff;
+        if (bytes.size() >= size_t{source.offset} + 4 && pick(3) == 0) {
+            // A limit exactly at a handle of the table: the limits are inclusive.
+            u32 word;
+            std::memcpy(&word, bytes.data() + source.offset, sizeof(word));
+            tic_limit = word & 0xfffffU;
+            tsc_limit = word >> 20;
+        }
+        const auto read = [&](u64 offset) -> u32 {
+            if (offset + sizeof(u32) <= bytes.size()) {
+                u32 word;
+                std::memcpy(&word, bytes.data() + offset, sizeof(word));
+                return word;
+            }
+            return TcFallbackWord(offset);
+        };
+        std::vector<std::pair<u32, u32>> oracle_handles{{1U, 1U}};
+        std::vector<u8> oracle_excluded{9U};
+        std::vector<std::pair<u32, Outcome>> oracle_nulls;
+        const auto oracle = VideoCommon::DecodeTableElements(count, source, source.size, tic_limit, tsc_limit, read, TcSplit{},
+                                                             oracle_handles, oracle_excluded,
+                                                             [&](u32 i, Outcome o) { oracle_nulls.emplace_back(i, o); });
+        std::vector<std::pair<u32, u32>> handles{{2U, 2U}};
+        std::vector<u8> excluded{8U};
+        std::vector<std::pair<u32, Outcome>> nulls;
+        const auto fast = VideoCommon::DecodeTableElementsFromBytes(
+            count, source, source.size, tic_limit, tsc_limit, std::span<const u8>{bytes}, read, TcSplit{}, handles, excluded,
+            [&](u32 i, Outcome o) { nulls.emplace_back(i, o); });
+        INFO("round " << round << " count " << count << " stride " << source.stride << " offset " << source.offset << " size "
+                      << source.size << " held " << held);
+        REQUIRE(fast.invalid_exclusion == oracle.invalid_exclusion);
+        ++cases;
+        if (oracle.invalid_exclusion) {
+            ++invalid;
+            continue;
+        }
+        REQUIRE(handles == oracle_handles);
+        REQUIRE(excluded == oracle_excluded);
+        REQUIRE(nulls == oracle_nulls);
+        REQUIRE(fast.outcomes == oracle.outcomes);
+        for (size_t i = 0; i < seen.size(); ++i) seen[i] += oracle.outcomes[i];
+    }
+    CHECK(cases == 6000);
+    CHECK(invalid > 100); // an exclusion field outside the record
+    for (size_t i = 0; i < seen.size(); ++i) {
+        if (i == static_cast<size_t>(Outcome::InvalidExclusion)) continue; // reported as the flag
+        INFO("outcome " << i);
+        CHECK(seen[i] > 200);
+    }
+}
+
+TEST_CASE("TC-M1 decode: a table of no elements never sees an invalid exclusion; a table with one throws before any element",
+          "[native-shader][buffer-texture-record][handle-table-cache]") {
+    Shader::BufferTextureSource source{};
+    source.enabled = true;
+    source.stride = 16;
+    source.offset = 4;
+    source.size = 160;
+    source.exclusions[0] = {14, 0xff, 1, false}; // 14 + 4 > 16: outside the record
+    std::vector<std::pair<u32, u32>> handles;
+    std::vector<u8> excluded;
+    const std::vector<u8> bytes(160, 0);
+    u32 told = 0;
+    const auto none = VideoCommon::DecodeTableElementsFromBytes(
+        0, source, source.size, 0xfffff, 0xfff, std::span<const u8>{bytes}, [](u64) { return 0U; }, TcSplit{}, handles, excluded,
+        [&](u32, VideoCommon::TableElementOutcome) { ++told; });
+    CHECK_FALSE(none.invalid_exclusion);
+    const auto some = VideoCommon::DecodeTableElementsFromBytes(
+        3, source, source.size, 0xfffff, 0xfff, std::span<const u8>{bytes}, [](u64) { return 0U; }, TcSplit{}, handles, excluded,
+        [&](u32, VideoCommon::TableElementOutcome) { ++told; });
+    CHECK(some.invalid_exclusion);
+    CHECK(told == 0);
+    CHECK(handles.empty());
+}
+
+TEST_CASE("TC-M1 cacheable: the table is reusable when the bytes held are all it reads, saturating, whatever the buffer size",
+          "[native-shader][buffer-texture-record][handle-table-cache]") {
+    Shader::BufferTextureSource source{};
+    source.enabled = true;
+    source.offset = 8;
+    source.stride = 32;
+    source.size = 40; // a buffer smaller than the shader's array: 4 elements of a 32-byte stride
+    const auto layout = VideoCommon::PrepareTableLayout(4, source, source.size);
+    REQUIRE_FALSE(layout.invalid_exclusion);
+    CHECK(layout.element_end == 12);
+    // The bytes the bind holds are min(size, widest reading) = 40, and no element reads past 40: reusable. The reading the
+    // shader could make, count * stride + max(offset, stride) + 8 = 168, is what the old rule asked for.
+    CHECK(VideoCommon::TableBytesNeeded(4, source, layout.element_end) == 40);
+    CHECK(VideoCommon::TableBytesNeeded(4, source, layout.element_end) <= 40);
+    // A buffer that holds the whole array: the last record's end.
+    source.size = 4096;
+    CHECK(VideoCommon::TableBytesNeeded(4, source, layout.element_end) == 3 * 32 + 12);
+    CHECK(VideoCommon::TableBytesNeeded(0, source, layout.element_end) == 0);
+    // An exclusion past the handle word widens the record.
+    source.exclusions[0] = {28, 0xff, 1, false};
+    const auto wide = VideoCommon::PrepareTableLayout(4, source, source.size);
+    CHECK(wide.element_end == 32);
+    CHECK(VideoCommon::TableBytesNeeded(4, source, wide.element_end) == 3 * 32 + 32);
+    // No wrap: the largest count and stride, and a table the sum of which would pass 2^64.
+    Shader::BufferTextureSource huge{};
+    huge.enabled = true;
+    huge.stride = 0xffffffffU;
+    huge.offset = 0xfffffff0U;
+    huge.size = 0xffffffffU;
+    CHECK(VideoCommon::TableBytesNeeded(0xffffffffU, huge, 0xfffffff4ULL) == 0xffffffffULL);
+    CHECK(VideoCommon::TableBytesNeeded(0xffffffffU, huge, ~u64{0}) == 0xffffffffULL); // the sum saturates, the size bounds it
+    Shader::BufferTextureSource unit{};
+    unit.enabled = true;
+    unit.stride = 1;
+    unit.size = 100;
+    CHECK(VideoCommon::TableBytesNeeded(2, unit, ~u64{0}) == 100); // 1 + (2^64 - 1) would wrap to 0
+    // Elements past the table are decided without reading, wherever the stride puts them.
+    const auto far = VideoCommon::PrepareTableLayout(0xffffffffU, huge, 0xffffffffU);
+    CHECK(far.in_bounds_count == 1);
+}
+
+namespace {
+using TcCache = VideoCommon::HandleTableCache<4>;
+// What the pipeline does with the cache at one draw: look the table up, decode on a miss (a defect of the program throws
+// before the cache is touched) and fill the entry in place. Returns the entry's compact table and whether it was reused.
+struct TcResolved {
+    VideoCommon::CompactTextureTable* table{};
+    bool reused{};
+};
+TcResolved TcResolve(TcCache& cache, const void* desc, const Shader::BufferTextureSource& source, u32 count,
+                     std::span<const u8> view) {
+    const VideoCommon::HandleTableKey key{source, count, false, 0xfffff, 0xfff};
+    auto& group = cache.GroupOf(desc);
+    const auto probe = cache.Find(group, key, view);
+    if (probe.hit != nullptr) {
+        return {&probe.hit->compact, true};
+    }
+    static thread_local std::vector<std::pair<u32, u32>> handles;
+    static thread_local std::vector<u8> excluded;
+    const auto decode = VideoCommon::DecodeTableElementsFromBytes(
+        count, source, source.size, 0xfffff, 0xfff, view, [](u64) { return 0U; }, TcSplit{}, handles, excluded,
+        [](u32, VideoCommon::TableElementOutcome) {});
+    if (decode.invalid_exclusion) {
+        throw std::runtime_error("invalid exclusion");
+    }
+    const auto layout = VideoCommon::PrepareTableLayout(count, source, source.size);
+    const bool cacheable = VideoCommon::TableBytesNeeded(count, source, layout.element_end) <= view.size();
+    auto& entry = cache.Fill(group, key, cacheable, view, probe.hash,
+                             [&](VideoCommon::CompactTextureTable& compact) { compact.Build(handles, excluded); });
+    return {&entry.compact, false};
+}
+std::vector<u8> TcTable(u32 count, u32 seed, u32 stride = 16) {
+    std::vector<u8> bytes(size_t{count} * stride, 0);
+    for (u32 i = 0; i < count; ++i) {
+        const u32 handle = (seed * 31 + i % 5) | ((seed + i % 3) << 20);
+        std::memcpy(bytes.data() + size_t{i} * stride + 4, &handle, sizeof(handle));
+    }
+    return bytes;
+}
+Shader::BufferTextureSource TcSource(u32 count, u32 stride = 16) {
+    Shader::BufferTextureSource source{};
+    source.enabled = true;
+    source.offset = 4;
+    source.stride = stride;
+    source.size = count * stride;
+    return source;
+}
+} // namespace
+
+TEST_CASE("TC-M1 cache: four tables alternate with four hits each, the last one without hashing, descriptors kept",
+          "[native-shader][handle-table-cache]") {
+    TcCache cache;
+    const int desc = 0;
+    constexpr u32 count = 64;
+    const auto source = TcSource(count);
+    std::array<std::vector<u8>, 5> tables;
+    for (u32 i = 0; i < 5; ++i) tables[i] = TcTable(count, 100 + i);
+    VideoCommon::CompactTextureTable* first[4]{};
+    for (u32 i = 0; i < 4; ++i) {
+        const auto resolved = TcResolve(cache, &desc, source, count, tables[i]);
+        CHECK_FALSE(resolved.reused);
+        first[i] = resolved.table;
+        // A table that has been drawn: its descriptors are written and current.
+        resolved.table->descriptor_cache.current = true;
+        resolved.table->descriptor_cache.words.assign(count * 2, 1000 + i);
+        resolved.table->descriptor_cache.keys.assign(count, i);
+    }
+    CHECK(cache.GroupCount() == 1);
+    const auto hashes_before = cache.Stats().hashes;
+    // The same table again and again: the most recent way, no hash.
+    for (int again = 0; again < 3; ++again) {
+        const auto resolved = TcResolve(cache, &desc, source, count, tables[3]);
+        CHECK(resolved.reused);
+        CHECK(resolved.table == first[3]);
+    }
+    CHECK(cache.Stats().hashes == hashes_before);
+    CHECK(cache.Stats().mru_hits == 3);
+    // The other three, each an older way: found by hash, 4 of 4 hits over the round, descriptors current and untouched.
+    for (u32 round = 0; round < 3; ++round) {
+        for (u32 i = 0; i < 4; ++i) {
+            const auto resolved = TcResolve(cache, &desc, source, count, tables[i]);
+            CHECK(resolved.reused);
+            CHECK(resolved.table == first[i]);
+            CHECK(resolved.table->descriptor_cache.current);
+            CHECK(resolved.table->descriptor_cache.words.size() == count * 2);
+        }
+    }
+    CHECK(cache.Stats().misses == 4);
+    CHECK(cache.Stats().other_hits > 0);
+    // The oldest way is hit again (found by hash, now the most recent): the least recently used is the next one.
+    CHECK(TcResolve(cache, &desc, source, count, tables[0]).reused);
+    // A fifth table evicts the least recently used way in place: its table object stays, its descriptors are kept for
+    // patching (not current), and the entry's storage is reused.
+    const auto resolved = TcResolve(cache, &desc, source, count, tables[4]);
+    CHECK_FALSE(resolved.reused);
+    CHECK(resolved.table == first[1]);
+    CHECK_FALSE(resolved.table->descriptor_cache.current);
+    CHECK(resolved.table->descriptor_cache.words.size() == count * 2); // kept
+    CHECK(resolved.table->descriptor_cache.keys.size() == count);
+    // The evicted one is a miss again; the survivors still hit.
+    CHECK(TcResolve(cache, &desc, source, count, tables[0]).reused);
+    CHECK(TcResolve(cache, &desc, source, count, tables[2]).reused);
+    CHECK(TcResolve(cache, &desc, source, count, tables[3]).reused);
+}
+
+TEST_CASE("TC-M1 cache: refills allocate nothing after warmup", "[native-shader][handle-table-cache]") {
+    TcCache cache;
+    const int desc = 0;
+    constexpr u32 count = 128;
+    const auto source = TcSource(count);
+    std::vector<std::vector<u8>> tables;
+    for (u32 i = 0; i < 12; ++i) tables.push_back(TcTable(count, 7 + i));
+    for (u32 i = 0; i < 8; ++i) (void)TcResolve(cache, &desc, source, count, tables[i]); // warmup: every way refilled once
+    std::array<const void*, 4> addresses{};
+    std::array<size_t, 4> capacities{};
+    // Four distinct tables are resident; remember where their storage is.
+    for (u32 i = 4; i < 8; ++i) {
+        const auto resolved = TcResolve(cache, &desc, source, count, tables[i]);
+        REQUIRE(resolved.reused);
+        addresses[i - 4] = resolved.table->element_pairs.data();
+        capacities[i - 4] = resolved.table->element_pairs.capacity();
+    }
+    for (u32 round = 0; round < 20; ++round) {
+        for (u32 i = 0; i < 12; ++i) {
+            const auto resolved = TcResolve(cache, &desc, source, count, tables[i]);
+            for (size_t way = 0; way < 4; ++way) {
+                if (resolved.table->element_pairs.data() == addresses[way]) {
+                    CHECK(resolved.table->element_pairs.capacity() == capacities[way]);
+                }
+            }
+        }
+    }
+    // Every table of the rounds went through the four ways without moving their storage.
+    for (size_t way = 0; way < 4; ++way) {
+        bool found = false;
+        for (u32 i = 0; i < 12 && !found; ++i) {
+            found = TcResolve(cache, &desc, source, count, tables[i]).table->element_pairs.data() == addresses[way];
+        }
+        CHECK(found);
+    }
+}
+
+TEST_CASE("TC-M1 cache: a table over a buffer smaller than the shader's array is reused on the next draw",
+          "[native-shader][handle-table-cache]") {
+    TcCache cache;
+    const int desc = 0;
+    // 4 elements of a 32-byte stride over a 40-byte buffer: the bytes held are all the table reads.
+    Shader::BufferTextureSource source{};
+    source.enabled = true;
+    source.offset = 8;
+    source.stride = 32;
+    source.size = 40;
+    std::vector<u8> bytes(40, 0);
+    const u32 handle = 5 | (2U << 20);
+    std::memcpy(bytes.data() + 8, &handle, sizeof(handle));
+    CHECK_FALSE(TcResolve(cache, &desc, source, 4, bytes).reused);
+    CHECK(TcResolve(cache, &desc, source, 4, bytes).reused);
+    // The same table over fewer bytes than were cached (a prefix of them) is another table.
+    CHECK_FALSE(TcResolve(cache, &desc, source, 4, std::span<const u8>{bytes}.first(32)).reused);
+    CHECK(TcResolve(cache, &desc, source, 4, bytes).reused); // the full table is still in its way
+    // The buffer's bytes change: decoded again. A table that reads past its bytes is never reused.
+    bytes[8] = 6;
+    CHECK_FALSE(TcResolve(cache, &desc, source, 4, bytes).reused);
+    Shader::BufferTextureSource open = source;
+    open.size = 4096; // the table claims more than the bytes the bind holds
+    const std::span<const u8> held{bytes};
+    CHECK_FALSE(TcResolve(cache, &desc, open, 4, held).reused);
+    CHECK_FALSE(TcResolve(cache, &desc, open, 4, held).reused);
+}
+
+TEST_CASE("TC-M1 cache: a table over 64 KiB uses one way, and a defect of the program leaves the cache intact",
+          "[native-shader][handle-table-cache]") {
+    TcCache cache;
+    const int desc = 0;
+    constexpr u32 big_count = 5000; // 5000 * 16 = 80,000 bytes
+    const auto big_source = TcSource(big_count);
+    const auto big_a = TcTable(big_count, 1);
+    const auto big_b = TcTable(big_count, 2);
+    CHECK_FALSE(TcResolve(cache, &desc, big_source, big_count, big_a).reused);
+    CHECK(TcResolve(cache, &desc, big_source, big_count, big_a).reused);
+    CHECK_FALSE(TcResolve(cache, &desc, big_source, big_count, big_b).reused);
+    CHECK_FALSE(TcResolve(cache, &desc, big_source, big_count, big_a).reused); // b replaced a: one way
+    CHECK(cache.Stats().hashes == 0);                                        // large views are never hashed
+    // Small tables of the same descriptor keep their four ways around the large one.
+    constexpr u32 count = 16;
+    const auto source = TcSource(count);
+    std::array<std::vector<u8>, 3> small;
+    for (u32 i = 0; i < 3; ++i) {
+        small[i] = TcTable(count, 50 + i);
+        (void)TcResolve(cache, &desc, source, count, small[i]);
+    }
+    for (u32 i = 0; i < 3; ++i) CHECK(TcResolve(cache, &desc, source, count, small[i]).reused);
+    // An invalid exclusion throws before the cache is touched: the resident tables still hit and nothing was evicted.
+    Shader::BufferTextureSource bad = source;
+    bad.exclusions[0] = {14, 0xff, 1, false};
+    const auto resident_misses = cache.Stats().misses;
+    CHECK_THROWS(TcResolve(cache, &desc, bad, count, small[0]));
+    CHECK(cache.Stats().misses == resident_misses + 1); // the lookup missed, the throw came before Fill
+    for (u32 i = 0; i < 3; ++i) CHECK(TcResolve(cache, &desc, source, count, small[i]).reused);
+}
+
+TEST_CASE("TC-M1 compact table: the 8-byte memos give the table every element asks for, across 65,536 builds and past 32,767 elements",
+          "[native-shader][handle-table-cache]") {
+    const auto check = [](const VideoCommon::CompactTextureTable& table, std::span<const std::pair<u32, u32>> handles,
+                          std::span<const u8> excluded) {
+        REQUIRE(table.element_tics.size() == handles.size());
+        REQUIRE(table.element_pairs.size() == handles.size());
+        for (size_t i = 0; i < handles.size(); ++i) {
+            REQUIRE(table.element_pairs[i] < table.pairs.size()); // a stale slot is a failure, not a wild index
+            const auto& pair = table.pairs[table.element_pairs[i]];
+            REQUIRE(pair.tic_slot < table.unique_tics.size());
+            REQUIRE(pair.tsc_slot < table.unique_tscs.size());
+            REQUIRE(table.element_tics[i] == handles[i].first);
+            REQUIRE(table.unique_tics[pair.tic_slot] == handles[i].first);
+            REQUIRE(table.unique_tscs[pair.tsc_slot] == handles[i].second);
+            REQUIRE(pair.excluded == (excluded[i] != 0));
+        }
+    };
+    std::mt19937 rng{7};
+    for (const size_t size : {0, 1, 7, 100, 1024, 2500, 40000, 140000}) {
+        std::vector<std::pair<u32, u32>> handles(size);
+        std::vector<u8> excluded(size);
+        for (size_t i = 0; i < size; ++i) {
+            // Past 65,535 elements the samplers are more than 16 bits of slots, each twice in a row (a hit on the memo).
+            handles[i] = {static_cast<u32>(rng() % (size < 200 ? 6 : 900)),
+                          size > 65535 ? static_cast<u32>(i / 2) : static_cast<u32>(rng() % 40)};
+            excluded[i] = rng() % 9 == 0 ? 1 : 0;
+        }
+        VideoCommon::CompactTextureTable table;
+        table.Build(handles, excluded);
+        INFO("elements " << size);
+        check(table, handles, excluded);
+    }
+    // Few distinct values: nothing is listed twice and the lists are in first-occurrence order.
+    {
+        std::vector<std::pair<u32, u32>> handles{{9, 1}, {4, 1}, {9, 2}, {4, 1}, {7, 2}};
+        std::vector<u8> excluded{0, 0, 0, 1, 0};
+        VideoCommon::CompactTextureTable table;
+        table.Build(handles, excluded);
+        CHECK(table.unique_tics == std::vector<u32>{9, 4, 7});
+        CHECK(table.unique_tscs == std::vector<u32>{1, 2});
+        CHECK(table.pairs.size() == 5); // (9,1) (4,1) (9,2) (4,1 excluded) (7,2)
+        CHECK(table.has_excluded);
+    }
+    // The generation of a memo wraps at 16 bits: a table built right after 65,535 others, with the keys and the slots of
+    // the first, must not match what the first left behind.
+    {
+        std::vector<std::pair<u32, u32>> a{{10, 1}, {11, 2}, {12, 3}};
+        std::vector<u8> a_ex{0, 0, 0};
+        VideoCommon::CompactTextureTable first;
+        first.Build(a, a_ex);
+        std::vector<std::pair<u32, u32>> filler{{1, 1}};
+        std::vector<u8> filler_ex{0};
+        VideoCommon::CompactTextureTable other;
+        // The generation skips 0, so the period is 65,535 builds: the build after 65,534 others is the one that meets the
+        // generation `first` was built in, once the memos were cleared at the wrap.
+        for (u32 i = 0; i < 65534; ++i) {
+            other.Build(filler, filler_ex);
+        }
+        // Same keys as `first`, in another order: a stale entry would hand back a slot of the first build.
+        std::vector<std::pair<u32, u32>> b{{12, 3}, {10, 1}, {11, 2}};
+        VideoCommon::CompactTextureTable second;
+        second.Build(b, a_ex);
+        check(second, b, a_ex);
+        CHECK(second.unique_tics == std::vector<u32>{12, 10, 11});
+        // Keys of zero (TIC 0, TSC 0) next to others, built over and over through the wrap (wherever the generation of
+        // this thread's memos stands): a cleared entry holds key 0, and it must never answer for a new build.
+        const std::vector<std::pair<u32, u32>> zeros{{5, 1}, {0, 0}, {7, 0}, {0, 1}};
+        const std::vector<u8> zeros_ex{0, 0, 0, 0};
+        for (u32 i = 0; i < 140000; ++i) {
+            second.Build(zeros, zeros_ex);
+            check(second, zeros, zeros_ex);
+            REQUIRE(second.unique_tics == std::vector<u32>{5, 0, 7});
+        }
+    }
+}
+
+TEST_CASE("TC-M1 cache BC4-B1: a group keeps the storage of at most one large table, whatever order small and large come in",
+          "[native-shader][handle-table-cache]") {
+    TcCache cache;
+    const int desc = 0;
+    constexpr u32 small_count = 16;
+    constexpr u32 big_count = 5000; // 80,000 bytes: over the 64 KiB cap
+    const auto small_source = TcSource(small_count);
+    const auto big_source = TcSource(big_count);
+    std::vector<std::vector<u8>> smalls, bigs;
+    for (u32 i = 0; i < 6; ++i) smalls.push_back(TcTable(small_count, 10 + i));
+    for (u32 i = 0; i < 4; ++i) bigs.push_back(TcTable(big_count, 100 + i));
+    const auto large_ways = [&] { return TcCache::LargeStorageWays(cache.GroupOf(&desc)); };
+    // Large between small, in alternation, with every kind of hit and miss in between: never two ways with large storage.
+    const std::array<std::pair<bool, u32>, 24> sequence{{{false, 0}, {false, 1}, {true, 0}, {false, 2}, {true, 1}, {false, 3},
+                                                         {true, 1}, {false, 4}, {false, 0}, {true, 2}, {true, 0}, {false, 5},
+                                                         {false, 1}, {true, 3}, {false, 2}, {true, 3}, {true, 1}, {false, 3},
+                                                         {false, 4}, {false, 5}, {false, 0}, {true, 0}, {false, 1}, {false, 2}}};
+    for (const auto& [large, index] : sequence) {
+        (void)(large ? TcResolve(cache, &desc, big_source, big_count, bigs[index])
+                     : TcResolve(cache, &desc, small_source, small_count, smalls[index]));
+        REQUIRE(large_ways() <= 1);
+    }
+    // After small tables only, the storage of the large one is given back once its way is taken by a small table.
+    for (int round = 0; round < 3; ++round) {
+        for (u32 i = 0; i < 6; ++i) (void)TcResolve(cache, &desc, small_source, small_count, smalls[i]);
+    }
+    CHECK(large_ways() == 0);
+    // A large table found again after small ones went in between is a hit (its way is known), and stays alone.
+    (void)TcResolve(cache, &desc, big_source, big_count, bigs[0]);
+    (void)TcResolve(cache, &desc, small_source, small_count, smalls[0]);
+    (void)TcResolve(cache, &desc, small_source, small_count, smalls[1]);
+    CHECK(TcResolve(cache, &desc, big_source, big_count, bigs[0]).reused);
+    CHECK(large_ways() == 1);
+    // A second large table replaces the first in the same way.
+    CHECK_FALSE(TcResolve(cache, &desc, big_source, big_count, bigs[1]).reused);
+    CHECK(large_ways() == 1);
+    CHECK_FALSE(TcResolve(cache, &desc, big_source, big_count, bigs[0]).reused);
+    // Small tables take the large way back, and a large one then comes: it evicts the least recently used way, not the small
+    // table that most recently took the old large way.
+    TcCache fresh;
+    const int other_desc = 1;
+    (void)TcResolve(fresh, &other_desc, big_source, big_count, bigs[0]); // the large way
+    for (u32 i = 0; i < 4; ++i) (void)TcResolve(fresh, &other_desc, small_source, small_count, smalls[i]); // 4th takes it
+    CHECK(TcCache::LargeStorageWays(fresh.GroupOf(&other_desc)) == 0);
+    (void)TcResolve(fresh, &other_desc, small_source, small_count, smalls[3]); // the most recent, in the old large way
+    (void)TcResolve(fresh, &other_desc, big_source, big_count, bigs[1]);
+    CHECK(TcResolve(fresh, &other_desc, small_source, small_count, smalls[3]).reused);
+    CHECK(TcResolve(fresh, &other_desc, small_source, small_count, smalls[2]).reused);
+}
+
+namespace {
+/// std::vector<u8> with the growth of the VS 2022 17.14 STL (BC4-B1, 32.109): assign over the capacity clears and takes
+/// max(size, capacity + capacity / 2) (_Assign_counted_range, _Calculate_growth); reserve takes exactly what it is asked.
+/// libstdc++'s assign allocates exactly, so the cap of the small ways is checked against MSVC's policy through this.
+class MsvcGrowthBytes {
+public:
+    template <class It>
+    void assign(It first, It last) {
+        const size_t count = static_cast<size_t>(last - first);
+        if (count > capacity_) {
+            size_ = 0;
+            Reallocate(std::max(count, capacity_ + capacity_ / 2));
+        }
+        std::copy(first, last, storage.get());
+        size_ = count;
+    }
+    void reserve(size_t count) {
+        if (count > capacity_) {
+            Reallocate(count);
+        }
+    }
+    void clear() noexcept {
+        size_ = 0;
+    }
+    void swap(MsvcGrowthBytes& other) noexcept {
+        std::swap(storage, other.storage);
+        std::swap(size_, other.size_);
+        std::swap(capacity_, other.capacity_);
+    }
+    [[nodiscard]] size_t size() const noexcept {
+        return size_;
+    }
+    [[nodiscard]] size_t capacity() const noexcept {
+        return capacity_;
+    }
+    [[nodiscard]] const u8* data() const noexcept {
+        return storage.get();
+    }
+
+private:
+    void Reallocate(size_t count) {
+        auto fresh = std::make_unique<u8[]>(count);
+        std::copy_n(storage.get(), size_, fresh.get());
+        storage = std::move(fresh);
+        capacity_ = count;
+    }
+    std::unique_ptr<u8[]> storage;
+    size_t size_{};
+    size_t capacity_{};
+};
+} // namespace
+
+TEST_CASE("TC-M1 cache BC4-B1: a small table never leaves more than 64 KiB in its way, even where assign grows geometrically",
+          "[native-shader][handle-table-cache]") {
+    // The model grows as the reviewer's counterexample says: 48 KiB, then 56 KiB, keeps 72 KiB.
+    MsvcGrowthBytes model;
+    const std::vector<u8> kib48(48 * 1024), kib56(56 * 1024);
+    model.assign(kib48.begin(), kib48.end());
+    model.assign(kib56.begin(), kib56.end());
+    REQUIRE(model.capacity() == 72 * 1024);
+
+    using Cache = VideoCommon::HandleTableCache<4, MsvcGrowthBytes>;
+    Cache cache;
+    const int desc = 0;
+    auto& group = cache.GroupOf(&desc);
+    const VideoCommon::HandleTableKey key{TcSource(16), 16, false, 0xfffff, 0xfff};
+    u8 seed = 0;
+    const auto fill = [&](size_t size) {
+        const std::vector<u8> view(size, ++seed); // distinct bytes each time: always a miss
+        const auto probe = cache.Find(group, key, view);
+        REQUIRE(probe.hit == nullptr);
+        const auto& entry = cache.Fill(group, key, true, view, probe.hash, [](VideoCommon::CompactTextureTable&) {});
+        CHECK(entry.bytes.size() == size);
+        for (size_t way = 0; way < group.ways.size(); ++way) {
+            if (way != group.large_way) { // the one way a table over the cap may keep (BC4-B1)
+                REQUIRE(group.ways[way].bytes.capacity() <= Cache::kMaxMultiWayBytes);
+            }
+        }
+        REQUIRE(Cache::LargeStorageWays(group) <= (group.large_way == Cache::kNoWay ? 0u : 1u));
+    };
+    // Four ways of 48 KiB, then the least recently used of each replaced by 56 KiB (geometric: 72 KiB), then 64 KiB on
+    // ways of 44 KiB (geometric: 66 KiB), and growth that stays under the cap either way.
+    for (int i = 0; i < 4; ++i) fill(48 * 1024);
+    for (int i = 0; i < 4; ++i) fill(56 * 1024);
+    for (int i = 0; i < 4; ++i) fill(44 * 1024);
+    for (int i = 0; i < 4; ++i) fill(Cache::kMaxMultiWayBytes);
+    for (int i = 0; i < 4; ++i) fill(16 * 1024);
+    for (int i = 0; i < 4; ++i) fill(20 * 1024);
+    // A large table still takes the large way, and a small table taking it back gives its storage first.
+    fill(8 * 1024);
+    const std::vector<u8> large(80 * 1024, 0xee);
+    const auto probe = cache.Find(group, key, large);
+    (void)cache.Fill(group, key, true, large, probe.hash, [](VideoCommon::CompactTextureTable&) {});
+    CHECK(Cache::LargeStorageWays(group) == 1);
+    for (int i = 0; i < 4; ++i) fill(56 * 1024); // the fourth takes the large way
+    CHECK(group.large_way == Cache::kNoWay);
+    CHECK(Cache::LargeStorageWays(group) == 0);
+}
+
+TEST_CASE("TC-M1 cache BC4-B2: a table that fails to build is never found, and a build that succeeds keeps the descriptors",
+          "[native-shader][handle-table-cache]") {
+    TcCache cache;
+    const int desc = 0;
+    constexpr u32 count = 32;
+    const auto source = TcSource(count);
+    const auto bytes = TcTable(count, 3);
+    const VideoCommon::HandleTableKey key{source, count, false, 0xfffff, 0xfff};
+    auto& group = cache.GroupOf(&desc);
+    // A first table, built, with descriptors written.
+    const auto first = cache.Find(group, key, bytes);
+    REQUIRE(first.hit == nullptr);
+    auto& built = cache.Fill(group, key, true, bytes, first.hash, [&](VideoCommon::CompactTextureTable& compact) {
+        const std::vector<std::pair<u32, u32>> handles(count, {1, 1});
+        const std::vector<u8> excluded(count, 0);
+        compact.Build(handles, excluded);
+    });
+    built.compact.descriptor_cache.current = true;
+    built.compact.descriptor_cache.words.assign(count * 2, 77);
+    CHECK(cache.Find(group, key, bytes).hit == &built);
+    // The same bytes in another way (a different key), whose build fails half way: the lookup of that key finds nothing.
+    const auto other = TcTable(count, 9);
+    const VideoCommon::HandleTableKey other_key{source, count, true, 0xfffff, 0xfff};
+    const auto miss = cache.Find(group, other_key, other);
+    REQUIRE(miss.hit == nullptr);
+    CHECK_THROWS_AS(cache.Fill(group, other_key, true, other, miss.hash,
+                               [&](VideoCommon::CompactTextureTable& compact) {
+                                   compact.element_tics.assign(3, 5); // what a build leaves when it dies after some work
+                                   throw std::bad_alloc{};
+                               }),
+                    std::bad_alloc);
+    CHECK(cache.Find(group, other_key, other).hit == nullptr); // a miss, not a hit on an empty table
+    CHECK(cache.Find(group, other_key, other).hit == nullptr);
+    // The way the failure left is taken again by the next build, which then works and is found.
+    const auto again = cache.Find(group, other_key, other);
+    auto& ok = cache.Fill(group, other_key, true, other, again.hash, [&](VideoCommon::CompactTextureTable& compact) {
+        const std::vector<std::pair<u32, u32>> handles(count, {2, 2});
+        const std::vector<u8> excluded(count, 0);
+        compact.Build(handles, excluded);
+    });
+    CHECK(ok.compact.element_tics.size() == count);
+    CHECK(cache.Find(group, other_key, other).hit == &ok);
+    CHECK(cache.Find(group, key, bytes).hit == &built); // the first table was not disturbed
+    // A refill of a table that had descriptors keeps them (not current) when the build succeeds: the patch path.
+    const auto changed = TcTable(count, 4);
+    const auto probe = cache.Find(group, key, changed);
+    REQUIRE(probe.hit == nullptr);
+    // Fill the three other ways so that the first table is the least recently used, then change it.
+    for (u32 i = 0; i < 3; ++i) {
+        const auto filler = TcTable(count, 20 + i);
+        const VideoCommon::HandleTableKey filler_key{source, count, false, 0xfffff, 0xfff - i};
+        const auto filler_probe = cache.Find(group, filler_key, filler);
+        (void)cache.Fill(group, filler_key, true, filler, filler_probe.hash, [&](VideoCommon::CompactTextureTable& compact) {
+            const std::vector<std::pair<u32, u32>> handles(count, {3 + i, 3});
+            const std::vector<u8> excluded(count, 0);
+            compact.Build(handles, excluded);
+        });
+    }
+    const auto last = cache.Find(group, key, changed);
+    auto& refilled = cache.Fill(group, key, true, changed, last.hash, [&](VideoCommon::CompactTextureTable& compact) {
+        const std::vector<std::pair<u32, u32>> handles(count, {9, 9});
+        const std::vector<u8> excluded(count, 0);
+        compact.Build(handles, excluded);
+    });
+    CHECK(&refilled == &built);                                  // in place
+    CHECK_FALSE(refilled.compact.descriptor_cache.current);       // built again
+    CHECK(refilled.compact.descriptor_cache.words.size() == count * 2); // and kept for PatchCompactElements
 }

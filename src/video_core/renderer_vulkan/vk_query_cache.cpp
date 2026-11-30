@@ -30,7 +30,9 @@
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
+#include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
+#include "video_core/render_pages.h"
 #include "video_core/renderer_vulkan/vk_resource_pool.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
@@ -82,6 +84,10 @@ public:
         next_bank = 0;
     }
 
+    /// PD2-E5-B2: the slots Reserve still gives before the bank is closed.
+    size_t FreeSlots() const {
+        return IsClosed() ? 0 : bank_size - current_slot;
+    }
     void AddReference(size_t how_many = 1) {
         BankBase::AddReference(how_many);
         last_used_tick = scheduler.CurrentTick();
@@ -95,7 +101,8 @@ public:
     }
 
     [[nodiscard]] bool IsDead() const {
-        return BankBase::IsDead() && scheduler.IsFree(last_used_tick);
+        // Stamped when recorded: the device's completion, not render_thread=on's cap (Scheduler::IsFreeOnDevice).
+        return BankBase::IsDead() && scheduler.IsFreeOnDevice(last_used_tick);
     }
 
     void Sync(size_t start, size_t size) {
@@ -149,6 +156,17 @@ struct HostSyncValues {
 
     static constexpr bool GeneratesBaseBuffer = false;
 };
+
+// An empty span still identifies a posted WFI, for which a destination miss is terminal.
+thread_local const std::span<const WfiSyncTarget>* t_wfi_sync_targets{};
+
+void ReportMissingWfiTarget(DAddr address, std::size_t size) {
+    auto& misses = VideoCommon::RenderView::checks.wfi_sync_target_misses;
+    if (misses.fetch_add(1, std::memory_order_relaxed) < 8) {
+        LOG_ERROR(Render_Vulkan, "[RenderThread] WFI sync target missing for {:#x}, {} bytes",
+                  address, size);
+    }
+}
 
 class SamplesStreamer : public BaseStreamer {
     using Ledger = VideoCommon::Samples::Ledger;
@@ -208,6 +226,60 @@ public:
         }
     }
 
+    /// PD2-E5-B2 (docs/draw-path-plan.md 32.3): the room before each limit this counter drains at, for E with R caught
+    /// up (render_view.h SamplesPostBudget). Only the next bank is counted, and only when it is already free.
+    /// L4-1 (32.53, L4-D6, L4-D11): retires first (R stopped; the fence thread only touches atomics of this path), and with
+    /// `with_regions` copies the regions of the tail's reports (the first MaxSampleRegions; more marks the overflow).
+    VideoCommon::RenderView::SamplesPressure Pressure(bool with_regions) {
+        namespace S = VideoCommon::Samples;
+        ledger.Retire();
+        VideoCommon::RenderView::SamplesPressure pressure;
+        pressure.unbudgeted_mutations = UnbudgetedLedgerMutations(); // BC1-B3: read with the ledger state it describes
+        pressure.tail_has_report = ledger.TailHasReport();           // BC1-TRAP-4: a reset's outcome is predicted
+        pressure.last_is_zeroing = ledger.LastStepIsZeroing();
+        pressure.packets = S::MaxPackets - ledger.InFlight();
+        pressure.slices = S::MaxSlices - ledger.Slices();
+        pressure.reports = S::MaxReports - ledger.TailReports();
+        // EDEN_SAMPLES_UNIFORM_ALIGN=1 (experiment): with 64 or more free slots in the current bank the next one is not
+        // asked (IsDead reads the device's timeline): fewer slots than the real room only makes the budget stricter.
+        static const bool uniform_fast = [] {
+            const char* v = std::getenv("EDEN_SAMPLES_UNIFORM_ALIGN");
+            return v != nullptr && v[0] == '1';
+        }();
+        pressure.bank_slots = current_bank != nullptr ? current_bank->FreeSlots() : 0;
+        if ((!uniform_fast || pressure.bank_slots < 64) && bank_pool[next_bank]->IsDead()) {
+            pressure.bank_slots += SamplesQueryBank::BANK_SIZE;
+        }
+        if (with_regions) {
+            pressure.regions_known = true;
+            pressure.uniform_from_notes = true;
+            if (uniform_fast && ledger.TailUniformAligned()) {
+                // O(1): no walk of the tail. The regions are not copied, so they count as overflowed: a report that is
+                // not of the tail's aligned width then takes the conservative answer (MaySeal true).
+                pressure.uniform_aligned = true;
+                pressure.uniform_width = ledger.TailUniformWidth();
+                pressure.regions_overflow = ledger.TailHasReport();
+            } else {
+                ledger.ForEachTailRegion([&pressure](std::uint64_t address, std::size_t width) {
+                    pressure.NoteRegion(address, width); // L4-D15: a region once, and the uniform alignment facts
+                });
+            }
+        }
+        return pressure;
+    }
+
+    /// BC1-B3 (docs/draw-path-plan.md 32.67): ledger mutations made outside a posted packet (E, the front under a fence, a lent
+    /// body), which no SamplesPostBudget reservation paid for. Inside a posted packet the budget already counted them, so
+    /// they are not counted (one branch). The budget re-reads the counter when it differs from the one its room was taken at.
+    void NoteUnbudgetedMutation() {
+        if (VideoCommon::RenderPages::playing_packet == 0) {
+            unbudgeted_ledger_mutations.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    [[nodiscard]] std::uint64_t UnbudgetedLedgerMutations() const {
+        return unbudgeted_ledger_mutations.load(std::memory_order_relaxed);
+    }
+
     // Called by draw entry points BEFORE taking either cache lock. No wait is allowed in StartCounter.
     void PrepareCounter() override {
         namespace BackStats = VideoCommon::BackStats;
@@ -218,7 +290,7 @@ public:
             [this, &sealed_by_limit] {
                 sealed_by_limit = true;
                 Count(BackStats::shared.sample_packets_pressure);
-                Checkpoint();
+                CheckpointFor(VideoCommon::RenderView::SealCause::Slices);
             },
             [this, &sealed_by_limit] {
                 Count(sealed_by_limit ? BackStats::shared.sample_drains_after_seal
@@ -230,7 +302,7 @@ public:
             PauseCounter();
             if (ledger.Slices()) {
                 Count(BackStats::shared.sample_packets_banks);
-                Checkpoint();
+                CheckpointFor(VideoCommon::RenderView::SealCause::Other);
             }
             Count(BackStats::shared.sample_drains_banks);
             Drain();
@@ -253,6 +325,7 @@ public:
         const auto [reserved, slot] = current_bank->Reserve();
         if (!reserved) throw std::runtime_error("sample query slot reservation failed");
         ledger.Begin(current_bank_id, current_bank->Generation(), slot);
+        NoteUnbudgetedMutation();
         current_bank->AddReference();
         active_slot = slot;
         scheduler.Record([pool = current_bank->GetInnerPool(), slot](vk::CommandBuffer cmdbuf) {
@@ -279,12 +352,16 @@ public:
         // this tail itself, so the helper looks at the tail again after it); both change the epoch below.
         namespace BackStats = VideoCommon::BackStats;
         switch (VideoCommon::Samples::ResetTail(
-            ledger, [this] { PauseCounter(); }, [this] { Count(BackStats::shared.sample_packets_reset); Checkpoint(); },
+            ledger, [this] { PauseCounter(); }, [this] {
+                Count(BackStats::shared.sample_packets_reset);
+                CheckpointFor(VideoCommon::RenderView::SealCause::Reset);
+            },
             [this] {
                 Count(BackStats::shared.sample_drains_report);
                 Drain();
             })) {
         case VideoCommon::Samples::ResetOutcome::Zeroed:
+            NoteUnbudgetedMutation(); // ResetTail's AddZeroing
             Count(BackStats::shared.sample_resets_zeroed);
             return;
         case VideoCommon::Samples::ResetOutcome::AlreadyZero:
@@ -296,6 +373,7 @@ public:
         }
         for (const auto& span : ledger.Tail()) CheckedBank(span).CloseReference(span.count);
         ledger.Reset();
+        NoteUnbudgetedMutation();
     }
 
     size_t WriteCounter(DAddr address, bool has_timestamp, [[maybe_unused]] u32 value,
@@ -312,9 +390,10 @@ public:
         VideoCommon::Samples::PrepareReport(
             ledger, address, width, [this] { PauseCounter(); },
             [this] {
-                Count(ledger.ReportsFull() ? VideoCommon::BackStats::shared.sample_packets_reports_full
-                                           : VideoCommon::BackStats::shared.sample_packets_overlap);
-                Checkpoint();
+                const bool full = ledger.ReportsFull();
+                Count(full ? VideoCommon::BackStats::shared.sample_packets_reports_full
+                           : VideoCommon::BackStats::shared.sample_packets_overlap);
+                CheckpointFor(full ? VideoCommon::RenderView::SealCause::Full : VideoCommon::RenderView::SealCause::Cross);
             },
             [this] {
                 Count(VideoCommon::BackStats::shared.sample_drains_report);
@@ -327,6 +406,7 @@ public:
         query->flags &= ~VideoCommon::QueryFlagBits::IsOrphan;
         if (has_timestamp) query->flags |= VideoCommon::QueryFlagBits::HasTimestamp;
         ledger.AddReport(index, address, width);
+        NoteUnbudgetedMutation();
         // The report is not final at creation: the synchronization that seals the tail gives it its position
         // in a packet, and Pop publishes its value, with no mutable global amend (BaseStreamer's amend stays zero).
         return index;
@@ -335,6 +415,8 @@ public:
     bool HasPendingSync() const override {
         return VideoCommon::Samples::SyncPending(ledger, !pending_sync.empty());
     }
+    [[nodiscard]] bool CpuOnly() const noexcept { return cpu_only; }
+    [[nodiscard]] bool DiagnoseValues() const noexcept { return diagnose_values; }
     void PresyncWrites() override {
         // A synchronization seals the tail if, and only if, it has a report (inventory 7.5.32, which replaces
         // 7.5.23's "no synchronization seals"): a tail without one is left open. HasUnsyncedQueries said so
@@ -342,7 +424,8 @@ public:
         // (WriteCounter reserved the slot); if it does, Presync throws instead of skipping the seal (7.5-B7).
         VideoCommon::Samples::Presync(ledger, [this] { PauseCounter(); }, [this] {
             Count(VideoCommon::BackStats::shared.sample_packets_sync);
-            Checkpoint();
+            using VideoCommon::RenderView::SealCause;
+            CheckpointFor(t_wfi_sync_targets ? SealCause::Sync : SealCause::Other);
         });
         if (cpu_only && !pending_sync.empty()) {
             // Query results are requested only after EndQuery has actually been submitted.
@@ -361,6 +444,16 @@ public:
                     return True(GetQuery(report.query)->flags & (VideoCommon::QueryFlagBits::IsRewritten |
                                                                  VideoCommon::QueryFlagBits::IsInvalidated));
                 });
+            if (t_wfi_sync_targets != nullptr) {
+                namespace RV = VideoCommon::RenderView;
+                for (const auto& [report, write] : selected) {
+                    if (write) {
+                        RV::RequireWfiTarget(*t_wfi_sync_targets, *packet, report->address, report->width, [&] {
+                            ReportMissingWfiTarget(report->address, report->width);
+                        });
+                    }
+                }
+            }
             std::vector<HostSyncValues> host_values;
             std::vector<CpuValue> cpu_values;
             for (const auto& [report, write] : selected) {
@@ -409,9 +502,9 @@ public:
     }
 
 private:
-    /// One event of the sample statistics (off unless EDEN_BACK_THREAD_STATS).
+    /// One event of the sample statistics (the medium sample segments line, docs/back-thread-split-plan.md 3.38).
     static void Count(std::atomic<u64>& counter) {
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
             VideoCommon::BackStats::Add(counter, 1);
         }
     }
@@ -434,8 +527,27 @@ private:
         VideoCommon::Samples::ValidateGeneration(span, bank.Generation());
         return bank;
     }
+    /// L4-1 (32.53, L4-D10): a seal inside a posted packet (on R) is counted by cause; any cause but a crossing breaks the
+    /// samples budget's contract and is logged (the first 8), as Drain does.
+    void CheckpointFor(VideoCommon::RenderView::SealCause cause) {
+        if (VideoCommon::RenderPages::playing_packet != 0) [[unlikely]] {
+            namespace RV = VideoCommon::RenderView;
+            const u64 seen = RV::checks.samples_seals_posted[static_cast<std::size_t>(cause)].fetch_add(
+                1, std::memory_order_relaxed);
+            if (RV::SealOnRenderIsDefect(cause, t_wfi_sync_targets != nullptr,
+                                         VideoCommon::E2SamplesBudget::seals_paid.load(std::memory_order_relaxed)) &&
+                seen < 8) {
+                LOG_ERROR(Render_Vulkan,
+                          "[RenderThread] the samples counter sealed ({}) inside posted packet {} (render_thread=on): "
+                          "the samples budget should have kept it on E",
+                          RV::SealCauseNames[static_cast<std::size_t>(cause)], VideoCommon::RenderPages::playing_packet);
+            }
+        }
+        Checkpoint();
+    }
     void Checkpoint() {
         auto packet = ledger.Seal();
+        NoteUnbudgetedMutation(); // BC1-D10: with the Seal itself, so no direct caller of Checkpoint escapes the count
         if (!cpu_only) {
             const auto src = *buffers[packet->buffer].samples;
             scheduler.RequestOutsideRenderPassOperationContext();
@@ -532,6 +644,16 @@ private:
         packet.cpu_done.store(true, std::memory_order_release);
     }
     void Drain() {
+        // PD2-E5-B2 alarm (must be 0): a drain signals a fence, which commits on the buffer cache: E's, with R stopped.
+        // Inside a posted packet R would do it with E running (SamplesPostBudget should have prevented it).
+        if (VideoCommon::RenderPages::playing_packet != 0) [[unlikely]] {
+            namespace RV = VideoCommon::RenderView;
+            if (RV::checks.samples_drains_posted.fetch_add(1, std::memory_order_relaxed) < 8) {
+                LOG_ERROR(Render_Vulkan, "[RenderThread] the samples counter drained inside posted packet {} "
+                                         "(render_thread=on): its fence commits on the buffer cache with E running",
+                          VideoCommon::RenderPages::playing_packet);
+            }
+        }
         VideoCommon::Samples::DrainPackets(ledger,
             [this] { rasterizer->SignalFence([] {}); },
             [](Packet& last) { last.published.wait(false, std::memory_order_acquire); });
@@ -548,6 +670,7 @@ private:
     size_t current_bank_id{};
     size_t active_slot{};
     Ledger ledger;
+    std::atomic<std::uint64_t> unbudgeted_ledger_mutations{0}; ///< NoteUnbudgetedMutation
     VideoCommon::Samples::Totals totals;
     StagingBufferPool& staging_pool;
     bool diagnose_values{};
@@ -598,7 +721,8 @@ public:
     }
 
     [[nodiscard]] bool IsDead() const {
-        return BankBase::IsDead() && scheduler.IsFree(last_used_tick);
+        // Stamped when recorded: the device's completion, not render_thread=on's cap (Scheduler::IsFreeOnDevice).
+        return BankBase::IsDead() && scheduler.IsFreeOnDevice(last_used_tick);
     }
 
     void Sync(StagingBufferRef& stagging_buffer, size_t extra_offset, size_t start, size_t size) {
@@ -1321,6 +1445,41 @@ QueryCacheRuntime::QueryCacheRuntime(VideoCore::RasterizerInterface* rasterizer,
         staging_pool_, compute_pass_descriptor_queue, descriptor_pool, texture_cache_);
 }
 
+VideoCommon::RenderView::SamplesPressure QueryCacheRuntime::SamplesPressure(bool with_regions) {
+    return impl->sample_streamer.Pressure(with_regions);
+}
+
+std::uint64_t QueryCacheRuntime::UnbudgetedLedgerMutations() const {
+    return impl->sample_streamer.UnbudgetedLedgerMutations();
+}
+
+bool QueryCacheRuntime::SamplesDiagnoseValues() const noexcept {
+    return impl->sample_streamer.DiagnoseValues();
+}
+
+bool QueryCacheRuntime::SamplesCpuOnly() const noexcept {
+    return impl->sample_streamer.CpuOnly();
+}
+
+bool QueryCacheRuntime::OtherStreamersHavePendingSync() const {
+    return impl->guest_streamer.HasPendingSync() || impl->tfb_streamer.HasPendingSync() ||
+           impl->primitives_succeeded_streamer.HasPendingSync() ||
+           impl->primitives_needed_minus_succeeded_streamer.HasPendingSync();
+}
+
+void QueryCacheRuntime::NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets) {
+    auto& samples = impl->sample_streamer;
+    if (!samples.HasPendingSync()) {
+        return;
+    }
+    t_wfi_sync_targets = &targets;
+    SCOPE_EXIT { t_wfi_sync_targets = nullptr; };
+    samples.PresyncWrites();
+    Barriers(true);
+    samples.SyncWrites();
+    Barriers(false);
+}
+
 void QueryCacheRuntime::Bind3DEngine(Maxwell3D* maxwell3d) {
     impl->maxwell3d = maxwell3d;
 }
@@ -1572,6 +1731,39 @@ template <typename SyncValuesType>
 void QueryCacheRuntime::SyncValues(std::span<SyncValuesType> values, VkBuffer base_src_buffer) {
     if (values.size() == 0) {
         return;
+    }
+    if constexpr (!SyncValuesType::GeneratesBaseBuffer) {
+        if (t_wfi_sync_targets) {
+            // SamplesStreamer validated all writes before marking them host-synced.
+            std::vector<std::pair<VkBuffer, VkDeviceSize>> destinations;
+            std::vector<std::vector<VkBufferCopy>> copies;
+            const WfiSyncTarget* previous = nullptr;
+            for (const auto& value : values) {
+                const auto* target = VideoCommon::RenderView::FindWfiSyncTarget(
+                    *t_wfi_sync_targets, value.address, value.size);
+                if (target == nullptr) {
+                    VideoCommon::RenderThread::PublishFatalHalt();
+                    ReportMissingWfiTarget(value.address, value.size);
+                    VideoCommon::RenderThread::ThrowIfFatalHalt();
+                }
+                if (target != previous) {
+                    destinations.emplace_back(target->handle, target->offset);
+                    copies.emplace_back();
+                    previous = target;
+                }
+                copies.back().push_back({
+                    .srcOffset = value.offset,
+                    .dstOffset = target->offset + value.address - target->first,
+                    .size = value.size,
+                });
+            }
+            impl->scheduler.RequestOutsideRenderPassOperationContext();
+            impl->scheduler.Record([base_src_buffer, destinations = std::move(destinations),
+                                    copies = std::move(copies)](vk::CommandBuffer cmdbuf) {
+                RecordQueryValueCopies(cmdbuf, base_src_buffer, destinations, copies);
+            });
+            return;
+        }
     }
     impl->redirect_cache.clear();
     impl->little_cache.clear();

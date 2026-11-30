@@ -559,6 +559,44 @@ void A64EmitX64::EmitA64GetCNTFRQ(A64EmitContext& ctx, IR::Inst* inst) {
 }
 
 void A64EmitX64::EmitA64GetCNTPCT(A64EmitContext& ctx, IR::Inst* inst) {
+    if (conf.wall_clock_cntpct && conf.inline_cntpct_fallback != nullptr) {
+        // The read in the block (UserConfig::inline_cntpct_fallback): rdtsc and the host's fixed-point scale, with no call
+        // while the fallback word is zero. rdtsc, mul and div use RAX and RDX; the value ends in RAX.
+        const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code, HostLoc::RAX);
+        const Xbyak::Reg64 high = ctx.reg_alloc.ScratchGpr(code, HostLoc::RDX);
+        const Xbyak::Reg64 tmp = ctx.reg_alloc.ScratchGpr(code);
+        const SharedLabel slow = ctx.GenSharedLabel(), end = ctx.GenSharedLabel(), call = ctx.GenSharedLabel();
+        code.mov(tmp, reinterpret_cast<u64>(conf.inline_cntpct_fallback));
+        code.cmp(code.qword[tmp], 0);
+        code.jne(*slow, code.T_NEAR);
+        code.rdtsc();
+        code.shl(high, 32);
+        code.or_(result, high);
+        code.mov(tmp, conf.inline_cntpct_factor);
+        code.mul(tmp); // high:result = tsc * factor
+        code.mov(result, high);
+        if (conf.inline_cntpct_multiplier != 0) {
+            code.mov(tmp, conf.inline_cntpct_multiplier);
+            code.mul(tmp); // high:result = value * multiplier
+            code.mov(tmp, conf.inline_cntpct_divisor);
+            code.div(tmp); // result = floor(value * multiplier / divisor)
+        }
+        code.L(*end);
+        ctx.deferred_emits.emplace_back([this, slow, end, call] {
+            // The fallback: a call to a thunk, so that the stack is aligned as for the memory fallbacks (called from the
+            // block), which saves every caller-saved register but RAX, the value.
+            code.L(*slow);
+            code.call(*call);
+            code.jmp(*end, code.T_NEAR);
+            code.L(*call);
+            ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLoc::RAX);
+            Devirtualize<&A64::UserCallbacks::GetCNTPCT>(conf.callbacks).EmitCall(code);
+            ABI_PopCallerSaveRegistersAndAdjustStackExcept(code, HostLoc::RAX);
+            code.ret();
+        });
+        ctx.reg_alloc.DefineValue(code, inst, result);
+        return;
+    }
     ctx.reg_alloc.HostCall(code, inst);
     if (!conf.wall_clock_cntpct) {
         code.UpdateTicks();

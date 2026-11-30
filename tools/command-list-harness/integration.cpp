@@ -20,7 +20,7 @@ namespace Core { Tegra::GPU& System::GPU() { static Tegra::GPU gpu; return gpu; 
 namespace Common::Log { void FmtLogMessageImpl(Class,Level,const char*,unsigned,const char*,fmt::string_view,const fmt::format_args&) {} }
 void AssertFailSoftImpl() { throw std::runtime_error("unexpected production assertion"); }
 [[noreturn]] void AssertFatalImpl() { throw std::runtime_error("unexpected production fatal"); }
-namespace VideoCommon::BackStats { const int mode=0; std::uint64_t probe_lines=0; Shared shared; DrawThread draw_thread; }
+namespace VideoCommon::BackStats { const int mode=0; std::uint64_t probe_lines=0; Shared shared; DrawThread draw_thread; double TicksPerMicrosecond() { return 0.0; } }
 namespace Tegra::Engines {
 // Hardware branches not exercised by this fixture must fail loudly, never fake success.
 void Puller::ProcessBindMethod(DmaPusher&,const MethodCall&) { throw std::runtime_error("hardware bind"); }
@@ -33,6 +33,7 @@ void Puller::CallEngineMultiMethod(DmaPusher&,u32,u32,const u32*,u32,u32) { thro
 namespace Tegra {
 struct CommandListDiagnosticHarness {
     static bool Step(DmaPusher& p) { return p.Step(); }
+    static void EnableListCuts(DmaPusher& p) { p.lists_cut = true; }
     static void Acquire(DmaPusher& p,u64 address,u32 value) {
         p.puller.native_acquire = NativeSemaphoreWait{address,value,1};
     }
@@ -41,6 +42,9 @@ struct CommandListDiagnosticHarness {
     static void Suspend(DmaPusher& p,u64 address,u32 value) {
         p.puller.native_acquire = NativeSemaphoreWait{address,value,1};
         p.puller.acquire_fences.Begin();
+        // As Puller::BeginSuspension: a new suspension drops the met answer of the last one (ResumeMemo). It is held only
+        // with acquire_equal=latched or release_landing=fenced; latched is the default since draw-path-plan.md 32.215.
+        p.puller.resume_memo.Clear();
     }
     static u32 Payload(DmaPusher& p) { return p.puller.regs.semaphore_sequence; }
     static size_t Parse(DmaPusher& p,std::span<const CommandHeader> w,size_t offset=0) { return p.ProcessCommands(w,offset); }
@@ -59,14 +63,26 @@ namespace VideoCommon {
 struct CommandListDiagnosticHarness {
     static void Init(GpuSplit& s,Core::System& sys,bool front=false) {
         s.active=true; s.front_macros=front; s.system=&sys; s.ring=std::make_unique<u64[]>(s.RingWords);
-        s.write_position=s.published_local=s.consumed_cache=0;
+        s.write_position=s.published_local=s.consumed_cache=s.cut_target=0;
         s.consumed=0; s.published=0; s.front_engine=s.back_engine=nullptr;
     }
     static void Start(GpuSplit& s) { s.back_thread=std::jthread([&s](std::stop_token token) { s.BackLoop(token); }); }
     static void End(GpuSplit& s) { if (s.back_thread.joinable()) { s.Stop(false); return; } s.active=false; s.ring.reset(); s.front_engine=s.back_engine=nullptr; }
+    static void CutPosition(GpuSplit& split, u64 target, u64 consumed) {
+        split.write_position = split.cut_target = target;
+        split.consumed.store(consumed, std::memory_order_relaxed);
+    }
+    static void StoreConsumed(GpuSplit& split, u64 position) { split.StoreConsumed(position); }
+    static void WaitFlags(GpuSplit& split, bool space, bool drain) {
+        split.front_waiting.store(space, std::memory_order_relaxed);
+        split.front_waiting_drain.store(drain, std::memory_order_relaxed);
+    }
     static void Full(GpuSplit& s) { s.write_position=s.RingWords; s.consumed=0; }
     static void NearWrap(GpuSplit& s) { s.write_position=s.RingWords-1; s.consumed=s.RingWords-1; }
     static u64 Published(GpuSplit& s) { return s.published.load(); }
+    /// Runs the entry at ring position `at` as the back does; returns its size in words.
+    static size_t ExecuteAt(GpuSplit& s,u64 at) { return s.Execute(s.ring.get()+(at & s.RingMask)); }
+    static u64 WritePosition(GpuSplit& s) { return s.write_position; }
     static void ConsumeCall(GpuSplit& s) {
         const auto pos=s.published.load()-4;
         s.Execute(s.ring.get()+(pos & s.RingMask));
@@ -135,6 +151,30 @@ TEST_CASE("cmd real ring publishes tiny Call immediately and checks wrap capacit
     REQUIRE(f.split.TryCommandCapture(callback,&calls));
     REQUIRE(VideoCommon::CommandListDiagnosticHarness::Published(f.split)==(u64{1}<<20)+4);
     VideoCommon::CommandListDiagnosticHarness::ConsumeCall(f.split); REQUIRE(calls==2);
+}
+TEST_CASE("cmd real ring MacroEnd clears the failure flags at its position", "[cmd-integration]") {
+    using H=VideoCommon::CommandListDiagnosticHarness;
+    Fixture f; Engine engine; bool a=false,b=false;
+    engine.native_failure_flags={&a,&b};
+    int calls=0;
+    auto callback=+[](void* pointer) { ++*static_cast<int*>(pointer); };
+    // Ring order: call, MacroEnd, call, MacroEnd (the layout of the macros the front ends with no draw).
+    std::vector<u64> at; at.push_back(H::WritePosition(f.split));
+    REQUIRE(f.split.TryCommandCapture(callback,&calls)); at.push_back(H::WritePosition(f.split));
+    f.split.MacroEnd(&engine); at.push_back(H::WritePosition(f.split));
+    REQUIRE(f.split.TryCommandCapture(callback,&calls)); at.push_back(H::WritePosition(f.split));
+    f.split.MacroEnd(&engine); at.push_back(H::WritePosition(f.split));
+    REQUIRE(at[2]-at[1]==2); REQUIRE(at[4]-at[3]==2);
+    // Round trip: the sizes the back reads are the sizes the front wrote, and the entries run in order.
+    a=true; b=true; // a failure set by the entries before
+    REQUIRE(H::ExecuteAt(f.split,at[0])==at[1]-at[0]); REQUIRE(calls==1); REQUIRE(a); REQUIRE(b); // a call leaves it
+    REQUIRE(H::ExecuteAt(f.split,at[1])==2); REQUIRE_FALSE(a); REQUIRE_FALSE(b);                    // MacroEnd clears
+    a=true; // a failure set after it survives until the next MacroEnd
+    REQUIRE(H::ExecuteAt(f.split,at[2])==at[3]-at[2]); REQUIRE(calls==2); REQUIRE(a);
+    REQUIRE(H::ExecuteAt(f.split,at[3])==2); REQUIRE_FALSE(a); REQUIRE_FALSE(b);
+    // A null flag slot (an engine without a compute twin) is skipped, as ClearNativeFailures has it.
+    engine.native_failure_flags={&a,nullptr}; a=true;
+    f.split.MacroEnd(&engine); REQUIRE(H::ExecuteAt(f.split,at[4])==2); REQUIRE_FALSE(a);
 }
 namespace {
 struct ReferenceBackend : VideoCore::RasterizerInterface {
@@ -291,6 +331,31 @@ void CheckRealFrontMacro(Tegra::Engines::EngineTypes type) {
 TEST_CASE("cmd real Maxwell front macro ends in a batch across entries with a changing span", "[cmd-integration]") {
     CheckRealFrontMacro<Tegra::Engines::Maxwell3D>(Tegra::Engines::EngineTypes::Maxwell3D);
 }
+TEST_CASE("cmd one-shot Maxwell front macro passes the input span in both macro_on_back modes",
+          "[cmd-integration]") {
+    using Mode = VideoCommon::MacroOnBack::Mode;
+    for (const auto mode : {Mode::On, Mode::Verify}) {
+        Fixture f;
+        Tegra::Engines::Maxwell3D engine;
+        engine.state.on_back = mode;
+        const std::array<u32, 3> input{17, 23, 31};
+        (void)engine.state.plans.Find(0, engine.macro.native_code_generation, [] {
+            VideoCommon::MacroOnBack::Plan eligible;
+            eligible.eligibility = Tegra::MacroEffects::Eligibility::Eligible;
+            return eligible;
+        });
+        using H = VideoCommon::CommandListDiagnosticHarness;
+        const u64 start = H::WritePosition(f.split);
+        engine.FrontCallMultiMethod(f.system, f.split, 0xe00, input.data(), input.size(), input.size());
+        const u64 end = H::WritePosition(f.split);
+        REQUIRE(end > start);
+        CHECK(H::ExecuteAt(f.split, start) == end - start);
+        CHECK(engine.back_parameters == std::vector<u32>{17, 23, 31});
+        CHECK(engine.verify_parameters == (mode == Mode::Verify ? engine.back_parameters : std::vector<u32>{}));
+        CHECK(engine.state.parameters.capacity() == 0);
+    }
+}
+
 TEST_CASE("cmd real Kepler front macro ends in a batch across entries with a changing span", "[cmd-integration]") {
     CheckRealFrontMacro<Tegra::Engines::KeplerCompute>(Tegra::Engines::EngineTypes::KeplerCompute);
 }
@@ -303,8 +368,12 @@ struct FenceBackend : VideoCore::RasterizerInterface {
 };
 void SetWord(Fixture& f,u32 value) { std::memcpy(f.channel->memory_manager_owner->data.data()+8192,&value,4); }
 }
-TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; first idle check forces, later ones release", "[cmd-integration]") {
+// The [.fences-idle] cases run with native_acquire_fences=idle and native_read_back=trap-early (idle in effect on a native
+// channel, 32.202); the [.fences-idle-fence] case with idle and native_read_back=fence (named: trap-early is the default
+// since draw-path-plan.md 32.215).
+TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; first idle check forces, later ones release", "[cmd-integration][.fences-idle]") {
     REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
+    REQUIRE(Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back));
     Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
     FenceBackend b; f.p.BindRasterizer(&b);
     SetWord(f,1);
@@ -322,8 +391,9 @@ TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; 
     CHECK_FALSE(f.p.CanResumeNativeAcquire(true));
     CHECK(b.forced==2); CHECK(b.released==1);
 }
-TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the forced wait or the release resumes the channel", "[cmd-integration]") {
+TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the forced wait or the release resumes the channel", "[cmd-integration][.fences-idle]") {
     REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
+    REQUIRE(Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back));
     Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
     FenceBackend b; f.p.BindRasterizer(&b);
     SetWord(f,1);
@@ -339,4 +409,151 @@ TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the 
     CHECK(b.forced==2);
     CHECK(f.p.CanResumeNativeAcquire(true)); // the later release is read again too
     CHECK(b.released==1);
+}
+// 32.202: a channel that is not native arms no read traps; idle is in effect as quiet there (checks neither wait nor
+// release), while a native channel of the same process keeps idle.
+void CheckIdleAsQuiet(Fixture& f) {
+    FenceBackend b; f.p.BindRasterizer(&b);
+    SetWord(f,1);
+    Tegra::CommandListDiagnosticHarness::Suspend(f.p,8192,7);
+    for (const bool idle : {true, false, true}) {
+        CHECK_FALSE(f.p.CanResumeNativeAcquire(idle));
+        CHECK(b.forced==0); CHECK(b.released==0);
+    }
+}
+TEST_CASE("cmd real native acquire fences (V1.2), idle on a channel that is not native: in effect as quiet (32.202)", "[cmd-integration][.fences-idle]") {
+    REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
+    REQUIRE(Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back));
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
+    f.channel->memory_manager_owner->native_tiling=false;
+    CheckIdleAsQuiet(f);
+}
+TEST_CASE("cmd real native acquire fences (32.202), idle without read traps: in effect as quiet on a native channel", "[cmd-integration][.fences-idle-fence]") {
+    REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
+    REQUIRE_FALSE(Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back));
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
+    REQUIRE(f.channel->memory_manager_owner->native_tiling);
+    CheckIdleAsQuiet(f);
+}
+
+namespace {
+namespace RT = VideoCommon::RenderThread;
+using SplitHarness = VideoCommon::CommandListDiagnosticHarness;
+
+struct CutHooks {
+    unsigned waits{};
+    unsigned flushes{};
+    RT::CarriedFlush reason{};
+    std::atomic<bool> pending{};
+
+    CutHooks() {
+        VideoCommon::SessionLifecycle::Current().Hooks().front_drain.context.store(this, std::memory_order_relaxed);
+        VideoCommon::SessionLifecycle::Current().Hooks().front_drain.function.store([](void* context) {
+            auto& hooks = *static_cast<CutHooks*>(context);
+            ++hooks.waits;
+            return RT::WaitForPostedAndCarried(hooks.pending, [] { return false; }, [](auto) {});
+        }, std::memory_order_release);
+        VideoCommon::SessionLifecycle::Current().Hooks().flush_carried.context.store(this, std::memory_order_relaxed);
+        VideoCommon::SessionLifecycle::Current().Hooks().flush_carried.function.store([](void* context, RT::CarriedFlush reason) {
+            auto& hooks = *static_cast<CutHooks*>(context);
+            if (hooks.pending.exchange(false, std::memory_order_acq_rel)) {
+                ++hooks.flushes;
+                hooks.reason = reason;
+            }
+        }, std::memory_order_release);
+    }
+    ~CutHooks() {
+        VideoCommon::SessionLifecycle::Current().Hooks().front_drain.function.store(nullptr, std::memory_order_release);
+        VideoCommon::SessionLifecycle::Current().Hooks().flush_carried.function.store(nullptr, std::memory_order_release);
+        RT::front_asks_carried.store(false, std::memory_order_release);
+        RT::fatal_halt.store(false, std::memory_order_relaxed);
+    }
+};
+} // namespace
+
+TEST_CASE("BC1-B5: the three command-list cut paths observe a render halt before reading",
+          "[cmd-integration][bc1-b5]") {
+    Fixture fixture;
+    CutHooks hooks;
+    Cancel(true);
+    ReferenceBackend backend;
+    fixture.p.BindRasterizer(&backend);
+    Engine engine;
+    fixture.p.BindSubchannel(&engine, 0, Tegra::Engines::EngineTypes::Fermi2D);
+    Tegra::CommandListDiagnosticHarness::EnableListCuts(fixture.p);
+    Push(fixture, Increasing(), false);
+
+    const auto check_cut = [&](bool waits, bool halted) {
+        auto& reads = fixture.channel->memory_manager_owner->guest_reads;
+        if (halted) {
+            CHECK_THROWS_AS(Tegra::CommandListDiagnosticHarness::Step(fixture.p), std::runtime_error);
+            CHECK(reads == 0);
+        } else {
+            CHECK(Tegra::CommandListDiagnosticHarness::Step(fixture.p));
+            CHECK(reads == 1);
+        }
+        CHECK(hooks.waits == (waits ? 1u : 0u));
+        CHECK(hooks.flushes == 0);
+    };
+    for (const bool halted : {false, true}) {
+        DYNAMIC_SECTION("cached cut, halt " << halted) {
+            if (halted) {
+                RT::PublishFatalHalt();
+            }
+            SplitHarness::CutPosition(fixture.split, 0, 0);
+            check_cut(false, halted);
+        }
+        DYNAMIC_SECTION("already consumed when the slow path loads, halt " << halted) {
+            if (halted) {
+                RT::PublishFatalHalt();
+            }
+            SplitHarness::CutPosition(fixture.split, 1, 1);
+            check_cut(false, halted);
+        }
+        DYNAMIC_SECTION("waits for E and R, halt " << halted) {
+            SplitHarness::CutPosition(fixture.split, 1, 0);
+            std::jthread back{[&] {
+                while (SplitHarness::Published(fixture.split) == 0) {
+                    std::this_thread::yield();
+                }
+                if (halted) {
+                    RT::PublishFatalHalt();
+                }
+                // This cut may ask E to flush once it starts waiting. No carry is pending.
+                SplitHarness::StoreConsumed(fixture.split, 1);
+            }};
+            check_cut(true, halted);
+            back.join();
+        }
+    }
+}
+
+TEST_CASE("BC1-D11: handing back GPU ring space flushes carry only for a drain",
+          "[cmd-integration][bc1-d11]") {
+    Fixture fixture;
+    CutHooks hooks;
+    hooks.pending.store(true, std::memory_order_relaxed);
+
+    SplitHarness::WaitFlags(fixture.split, true, false);
+    SplitHarness::StoreConsumed(fixture.split, 1);
+    CHECK(hooks.flushes == 0);
+    CHECK(hooks.pending.load(std::memory_order_acquire));
+
+    SplitHarness::WaitFlags(fixture.split, false, true);
+    SplitHarness::StoreConsumed(fixture.split, 2);
+    CHECK(hooks.flushes == 1);
+    CHECK(hooks.reason == RT::CarriedFlush::Drain);
+    CHECK_FALSE(hooks.pending.load(std::memory_order_acquire));
+
+    SplitHarness::WaitFlags(fixture.split, false, false);
+    SplitHarness::CutPosition(fixture.split, 2, 2);
+    CHECK_FALSE(fixture.split.Drain());
+    CHECK(hooks.waits == 1);
+    CHECK(hooks.flushes == 1);
+
+    RT::front_asks_carried.store(true, std::memory_order_release);
+    hooks.pending.store(true, std::memory_order_relaxed);
+    SplitHarness::StoreConsumed(fixture.split, 3);
+    CHECK(hooks.flushes == 2);
+    CHECK_FALSE(hooks.pending.load(std::memory_order_acquire));
 }

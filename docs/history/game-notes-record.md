@@ -118,3 +118,42 @@ sanitizer, MSVC, jogo ou A/B rodou nesta revisão documental; `git diff --check`
 (duas operações no controle, duas intercaladas). **Não rodou:** Windows nativo e jogo na nuvem.
 Os cinco casos, seis mutantes e msvc-check da entrega já estão registrados em G1.6.
 
+
+<!-- moved from docs/game-notes.md -->
+
+### G1.4 Parecer do diff SparseLargeVector sobre `dbbc07c6` (revisor, 2026-11-15; `cdce9b5d`)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+- **[D] G1-D1:** a correlação do aviso com a trava do Mario Tennis não prova a causa; o aviso vem depois
+  do primeiro acesso nulo. Alternativa: manter as partidas alternadas e a primeira SVC divergente como critério
+  caso a trava persista; não encerrar o defeito do jogo por aprovação deste diff.
+- **Fora do diff:** nenhum bloqueante novo encontrado. Leitura do tratador Windows não substitui execução dele.
+
+**Rodou:** só leitura; conferidos os três casos ASan+UBSan, quatro mutações e MSVC sem achados relatados em G1
+rodada 6. **Não rodou:** harness repetido; ramo `_WIN32` e jogo indisponíveis na nuvem.
+
+### G1.5 Parecer da varredura de código sobre `ad8b5436` (revisor, 2026-11-18)
+
+**Veredito** — bloqueado. [B] abertos em G1: G1-B2 (tardio).
+
+- **[B] G1-B2** — uma leitura perto da borda de uma página reservada pode tirar a permissão de escrita da página
+  vizinha já gravável. Evidência em `src/common/sparse_large_vector.cpp`, `FakePageFaultHandler` e
+  `CommitVectorPage`: a sondagem da página seguinte chama `VirtualProtect(PAGE_READONLY)` mesmo quando a página
+  já estava gravável. O bit de página gravável mantido por `SparseLargeVector` continua ligado. Em `cdce9b5d`,
+  `ZeroRegion` passou a gravar zero também em páginas inteiras. Após a leitura simulada, limpar uma página inteira
+  funciona no pai e dá SIGSEGV na árvore revisada. `Memory::MapPages` chama esse caminho ao limpar entradas da
+  tabela de páginas, que o Dynarmic também lê diretamente.
+- **Fora do diff** — `Set` já falhava no pai após a mesma perda de permissão. O vínculo com a trava do Mario Tennis
+  segue em aberto.
+
+**Fecha quando** a resolução da falta de leitura preserva a permissão de páginas graváveis e um teste dirigido
+confirma que a escrita e a limpeza posterior funcionam. A sonda passou nas duas operações com uma cópia temporária
+que evita rebaixar a proteção de uma página já comprometida.
+
+**Rodou** — triagem automatizada dos 345 diffs `[EMULATOR CODE]` em `dev` (148 depois de `main`), leitura dirigida
+dos caminhos de risco e seis execuções da sonda C++ (pai, atual e correção temporária × limpeza e escrita).
+A sonda chamou o tratador compilado com `_WIN32` e usou `mprotect` para aplicar as permissões da API simulada.
+Os 148 commits à frente passaram no `git diff --check` acumulado de `src/` com CRLF aceito.
+**Não rodou** — Windows nativo, build completo ou jogo. PD2-E3-B1 permanece aberto em `draw-path-plan.md` 29.5.
+

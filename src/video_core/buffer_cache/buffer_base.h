@@ -120,6 +120,15 @@ public:
 
     void setLRUID(size_t lru_id_) {
         lru_id = lru_id_;
+        lru_touched_tick = ~u64{0};
+    }
+
+    [[nodiscard]] u64 LruTouchedTick() const noexcept {
+        return lru_touched_tick;
+    }
+
+    void SetLruTouchedTick(u64 tick) noexcept {
+        lru_touched_tick = tick;
     }
 
     size_t SizeBytes() const {
@@ -139,6 +148,7 @@ private:
     BufferFlagBits flags{};
     int stream_score = 0;
     size_t lru_id = SIZE_MAX;
+    u64 lru_touched_tick = ~u64{0};
     size_t size_bytes = 0;
     u64 write_tick = 0;
 };

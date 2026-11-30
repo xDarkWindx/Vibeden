@@ -78,6 +78,9 @@ struct Engine {
              u32 const_buffer_enable_mask=0; std::array<Cbuf,8> const_buffer_config{}; } launch_description;
     std::optional<GPUVAddr> indirect;
     std::optional<GPUVAddr> GetIndirectComputeAddress() const { return indirect; }
+    // docs/critical-path-study.md 8.6, SL-5: a grid a list slot holds is unknown, as an indirect one.
+    std::optional<u32> list_slot;
+    std::optional<u32> GetIndirectListSlot() const { return list_slot; }
 };
 using GLintptr = long long;
 inline int gl_calls=0;
@@ -302,4 +305,16 @@ struct FakeMemoryManager {
     GPUVAddr Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages);
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
+    // docs/critical-path-study.md 10.19 and 10.23: the real held-unmap queue; outside a shutdown Unmap and MapSparse run
+    // their bodies at once.
+    void UnmapNow(GPUVAddr gpu_addr, std::size_t size);
+    GPUVAddr MapSparseNow(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages);
+    struct DeferredUnmap {
+        enum class Kind : u8 { Unmap, MapSparse };
+        Kind kind;
+        GPUVAddr gpu_addr;
+        std::size_t size;
+        bool is_big_pages;
+    };
+    Core::DeferredUnmapQueue<DeferredUnmap> deferred_unmaps;
 };

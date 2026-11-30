@@ -18,6 +18,10 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I does not add the script directory
+import lexical  # noqa: E402
+
 # clang flag -> the MSVC warning it stands in for. -Wshadow-uncaptured-local (a lambda parameter or local that hides
 # an outer local the lambda does not capture) is left out: MSVC accepts it, and lower_to_maxwell.h has such lines. Only diagnostics carrying one of these flags (or a plain error on a
 # changed line) are findings; other clang warnings are not part of the MSVC build and are ignored on purpose.
@@ -194,6 +198,19 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
         results = sorted(pool.map(job, files))
 
+    def wanted_of(path):
+        return None if (a.all_lines or path in untracked) else changed_lines(a.root, a.base, path)
+
+    # Lexical rules (lexical.py): what a compile without Qt and without MSVC's name lookup cannot see. A crash of either
+    # is a tool failure, never an empty result.
+    lex = {"qt": {"roots": [], "scanned": 0, "findings": [], "notes": [], "failures": []},
+           "tpl": {"examined": 0, "findings": [], "notes": [], "failures": []}}
+    try:
+        lex["qt"] = lexical.qt_step(a.root, a.base, lambda p: changed_lines(a.root, a.base, p), a.all_lines)
+        lex["tpl"] = lexical.template_step(lexical.Tree(a.root, None), files, wanted_of)
+    except Exception as e:  # noqa: BLE001
+        lex["tpl"]["failures"].append(f"[failed] lexical rules crashed: {type(e).__name__}: {e}")
+
     counts = {"checked": 0, "partial": 0, "not checked": len(skipped), "failed": 0}
     total = 0
     infos = 0
@@ -211,11 +228,23 @@ def main():
             print(f"info (C4244 is not an error in this target) {f}")
     for f in skipped:
         print(f"[not checked] {f}: compiles only inside its includer; check the includer")
+    qt, tpl = lex["qt"], lex["tpl"]
+    if qt["roots"]:
+        print(f"msvc-check: Qt roots (CMakeLists.txt links Qt6::): {', '.join(qt['roots'])}")
+    lex_failed = len(qt["failures"]) + len(tpl["failures"])
+    lex_notchecked = sum(n.startswith("[not checked]") for n in qt["notes"] + tpl["notes"])
+    for line in qt["failures"] + tpl["failures"] + qt["notes"] + tpl["notes"]:
+        print(line)
+    for f in qt["findings"] + tpl["findings"]:
+        print(f"FINDING {f}")
+    total += len(qt["findings"]) + len(tpl["findings"])
     print(f"msvc-check: {len(results) + len(skipped)} file(s): {counts['checked']} checked, {counts['partial']} "
           f"partial, {counts['not checked']} not checked, {counts['failed']} failed; {total} finding(s); {len(ignored)} non-C++ file(s) out of scope; {infos} informational C4244 line(s)"
-          f"{'' if a.verbose or not infos else ' (--verbose lists them)'}")
-    if counts["failed"]:
-        print(f"msvc-check: TOOL FAILURE in {counts['failed']} file(s): no verdict, this is not a clean run", file=sys.stderr)
+          f"{'' if a.verbose or not infos else ' (--verbose lists them)'}; "
+          f"lexical rules: {qt['scanned']} Qt-reachable file(s) scanned, {tpl['examined']} template definition(s) "
+          f"examined, {lex_notchecked} not checked, {lex_failed} failed")
+    if counts["failed"] or lex_failed:
+        print(f"msvc-check: TOOL FAILURE in {counts['failed'] + lex_failed} file(s)/rule(s): no verdict, this is not a clean run", file=sys.stderr)
         return 3
     return 1 if total else 0
 

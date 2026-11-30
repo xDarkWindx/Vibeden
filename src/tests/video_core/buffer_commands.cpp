@@ -657,15 +657,8 @@ TEST_CASE("buffer commands: the comparator names every kind of difference, and v
     }
 }
 
-TEST_CASE("buffer commands: staged and verify refuse draw_sides=parallel; the line says the mode and the counts",
+TEST_CASE("buffer commands: the line says the mode and the counts",
           "[buffer-commands]") {
-    CHECK(B::EffectiveMode(B::Mode::Direct, false) == B::Mode::Direct);
-    CHECK(B::EffectiveMode(B::Mode::Staged, false) == B::Mode::Staged);
-    CHECK(B::EffectiveMode(B::Mode::Verify, false) == B::Mode::Verify);
-    CHECK(B::EffectiveMode(B::Mode::Staged, true) == B::Mode::Direct);
-    CHECK(B::EffectiveMode(B::Mode::Verify, true) == B::Mode::Direct);
-    CHECK(B::EffectiveMode(B::Mode::Direct, true) == B::Mode::Direct);
-
     B::Stats s;
     s.mode = B::Mode::Staged;
     s.scopes = 2000;
@@ -687,9 +680,7 @@ TEST_CASE("buffer commands: staged and verify refuse draw_sides=parallel; the li
                   "packet grows so far 3, dropped after a failed replay 0; verify: commands 3/s, differences 2/s, so far 7 "
                   "(must be 0)");
     s.mode = B::Mode::Direct;
-    s.refused_parallel = true;
-    CHECK(B::FormatLine(s, 10.0).starts_with(
-        "Buffer commands (PD-2 E1, draw-path-plan 29, buffer_commands=direct, refused with draw_sides=parallel: ran direct): "));
+    CHECK(B::FormatLine(s, 10.0).starts_with("Buffer commands (PD-2 E1, draw-path-plan 29, buffer_commands=direct): "));
     B::Stats taken = s.Take();
     CHECK(taken.scopes == 2000);
     CHECK(s.scopes == 0);
@@ -698,7 +689,6 @@ TEST_CASE("buffer commands: staged and verify refuse draw_sides=parallel; the li
     CHECK(s.verify_differences_total == 7);
     CHECK(s.grows_total == 3);
     CHECK(s.mode == B::Mode::Direct);
-    CHECK(s.refused_parallel);
     for (std::size_t kind = 0; kind < B::KindCount; ++kind) {
         CHECK(std::string{B::KindName(static_cast<B::Kind>(kind))} != "?");
     }

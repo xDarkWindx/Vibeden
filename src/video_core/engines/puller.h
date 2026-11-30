@@ -13,6 +13,7 @@
 #include "common/bit_field.h"
 #include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/engines/native_acquire_fences.h"
 #include "video_core/native_semaphore.h"
@@ -144,6 +145,25 @@ private:
     std::optional<NativeSemaphoreWait> native_acquire;
     /// docs/speed-round.md V1.2: whether the pending acquire's suspension already had its forced fence wait.
     NativeAcquireFences::Suspension acquire_fences;
+    /// docs/draw-path-plan.md 27 (C-3 relaxed, acquire_answer=noted): when the pending acquire last drained (the 1 ms
+    /// valve of its busy polls), and the word or queued payload its last check saw (the resume log reads it from here,
+    /// not from memory).
+    AcquireAnswer::Valve acquire_valve;
+    u32 acquire_observed{};
+    /// docs/draw-path-plan.md 32.143 (the 2 s alarm, every mode): when the pending acquire suspended, and whether its
+    /// suspension already logged the alarm.
+    u64 suspended_since_ns{};
+    bool suspension_alarmed{};
+    /// SL-3 (acquire_equal=latched): the word of this suspension is in the latch table, at this device address.
+    bool latch_registered{};
+    u64 latch_device{};
+    /// release_landing=fenced, acquire_equal=latched: the met answer of this suspension, held until the step resumes the
+    /// channel (AcquireAnswer::ResumeMemo).
+    AcquireAnswer::ResumeMemo resume_memo;
+    void BeginSuspension(DmaPusher& dma_pusher);
+    /// One look at the pending acquire (CanResumeNativeAcquire without the memo).
+    [[nodiscard]] bool LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle);
+    void CheckSuspensionAlarm(DmaPusher& dma_pusher, u64 now_ns);
 
     /// Mapping of command subchannels to their bound engine ids
     std::array<EngineID, 8> bound_engines{};

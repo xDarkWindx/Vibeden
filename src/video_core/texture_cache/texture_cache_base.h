@@ -29,6 +29,7 @@
 #include "common/scratch_buffer.h"
 #include "common/slot_vector.h"
 #include "video_core/texture_cache/pending_download.h"
+#include "video_core/texture_cache/pending_framebuffer_removals.h"
 #include "video_core/texture_cache/resolve_stats.h"
 #include "common/thread_worker.h"
 #include "core/policy_registry.h"
@@ -47,6 +48,7 @@
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/render_targets.h"
 #include "video_core/texture_cache/superseded_target.h"
+#include "video_core/texture_cache/video_memory_census.h"
 #include "video_core/texture_cache/texture_bank_reuse.h"
 #include "video_core/texture_cache/types.h"
 #include "video_core/texture_cache/view_descriptor_index.h"
@@ -240,7 +242,7 @@ public:
     /// would mark an image, that is, an image lies there that is not CPU-modified yet. Changes nothing.
     [[nodiscard]] bool WriteMemoryWouldMark(DAddr cpu_addr, size_t size);
 
-    /// docs/draw-path-plan.md 20.1 (quiet_invalidations), under the cache lock: the pages the image occupies (its map views,
+    /// docs/draw-path-plan.md 20.1 (quiet invalidations), under the cache lock: the pages the image occupies (its map views,
     /// the segments of a sparse one) stop being quiet. Called BEFORE the image loses CpuModified (RefreshContents reads guest
     /// memory right after) and when it is registered. Nothing with the policy off.
     void ArmQuietPages(ImageId image_id, const ImageBase& image);
@@ -275,7 +277,8 @@ public:
     void CommitAsyncFlushes();
 
     /// Pop asynchronous downloads
-    void PopAsyncFlushes();
+    template <class NoteGuestWrite>
+    void PopAsyncFlushes(NoteGuestWrite&& note_guest_write);
 
     [[nodiscard]] ImageId DmaImageId(const Tegra::DMA::ImageOperand& operand, bool is_upload);
 
@@ -371,6 +374,11 @@ private:
     /// superseded (docs/gpu-contract-inventory.md 7.10.37, policy superseded_targets=sweep): each range goes to
     /// `discarded_ranges` first, and a refused record keeps the image.
     void SweepSupersededTargets();
+    /// VM-0 (7.10.38), statistics only: the census of the live images by class and age, once per report interval.
+    void MaybeRunVideoMemoryCensus();
+    /// The size of an image in the collector's total (RegisterImage, DeleteImage) and in the census.
+    [[nodiscard]] u64 AccountedImageSize(const ImageBase& image) const noexcept;
+    [[nodiscard]] VideoMemoryCensus::Class ClassOfImage(const ImageBase& image) const noexcept;
 
     /// Find or create an image view in the guest descriptor table
     ImageViewId VisitImageView(u32 index, bool compute);
@@ -502,7 +510,9 @@ private:
     void UntrackImage(ImageBase& image, ImageId image_id);
 
     /// Delete image from the cache
-    void DeleteImage(ImageId image, bool immediate_delete = false);
+    /// fb_removal: Defer only from UnmapMemory (a thread that does not own the scheduler, docs/draw-path-plan.md 32.13).
+    void DeleteImage(ImageId image, bool immediate_delete = false,
+                     FramebufferRemoval fb_removal = FramebufferRemoval::Flush);
 
     /// Remove image views references from the cache
     void RemoveImageViewReferences(std::span<const ImageViewId> removed_views);
@@ -513,7 +523,13 @@ private:
     ViewDescriptorIndex<ImageViewId, TICEntry> image_view_descriptors;
 
     /// Remove framebuffers using the given image views from the cache
-    void RemoveFramebuffers(std::span<const ImageViewId> removed_views);
+    void RemoveFramebuffers(std::span<const ImageViewId> removed_views,
+                            FramebufferRemoval fb_removal = FramebufferRemoval::Flush);
+
+    /// PD2-E5-T1: sentences the framebuffers UnmapMemory deferred (flushing the scheduler's deferred clear first). Called
+    /// under the mutex on the thread that owns the scheduler: GetFramebufferId, TickFrame (before the rings tick) and
+    /// every flushing RemoveFramebuffers. One check when there is nothing pending.
+    void DrainPendingFramebufferRemovals();
 
     /// Mark an image as modified from the GPU
     void MarkModification(ImageBase& image) noexcept;
@@ -568,6 +584,7 @@ private:
     bool last_feedback_loop_result = false;
     FramebufferId last_framebuffer_id{};
     u64 last_framebuffer_serial = 0;
+    PendingRemovalPlan<FramebufferId> pending_framebuffer_removals; ///< PD2-E5-T1; guarded by `mutex`
 
     ::Common::unordered_map<RenderTargets, FramebufferId> framebuffers;
     ::Common::unordered_map<u64, std::vector<ImageMapId>, Common::IdentityHash<u64>> page_table;
@@ -582,6 +599,9 @@ private:
     /// The superseded target sweep (7.10.37): the next image slot it visits, kept from frame to frame so that every
     /// image is visited once per pass, and the superseded images alive seen so far in this pass (statistics only).
     u32 superseded_cursor = 0;
+    /// VM-0: the last request of the report that a census pass answered, and the passes made.
+    u64 video_memory_census_taken = 0;
+    u64 video_memory_census_passes = 0;
     u64 superseded_alive_pass = 0;
     u64 superseded_alive_pass_bytes = 0;
     /// The first sweep refused because the record of discarded ranges was full has logged.
@@ -600,11 +620,6 @@ private:
     size_t join_clear_reason_stats{0};
     FrameStats::Recorder* frame_stats_recorder{};
     AliasCover::RecreatedSizes recreated_sizes_stats;
-    /// Policy alias_copy_upload (docs/native-shader-gaps.md S16.37), read once when the cache is built: whether
-    /// JoinImages may skip the upload of an image an alias copy writes whole (P-2a).
-    const AliasCover::AliasCopyUpload alias_copy_upload = Core::Policy::Session().alias_copy_upload_skip
-                                                              ? AliasCover::AliasCopyUpload::Skip
-                                                              : AliasCover::AliasCopyUpload::Upload;
     /// The path that created each image and the path in progress (statistics only; P8, metric 13). Callers that create
     /// images name it with a ResolveStats::CreatePathScope; a render target names its own (RenderTargetRequest).
     ResolveStats::CreatedTable created_stats;
@@ -696,7 +711,7 @@ private:
     std::vector<std::unique_ptr<AsyncDecodeContext>> async_decodes;
 
     std::deque<PendingUnswizzle> unswizzle_queue;
-    u8 current_unswizzle_frame;
+    u8 current_unswizzle_frame{}; // read and decremented before the first unswizzle sets it
 
     // Join caching
     boost::container::small_vector<ImageId, 4> join_overlap_ids;

@@ -9,6 +9,9 @@
 #include <memory>
 #include <vector>
 
+#include "video_core/map_generation.h"
+#include "video_core/session_lifecycle.h"
+
 // docs/draw-path-plan.md 29.4 (PD-2 E4d, render_thread=on): the guest pages the render thread may read ahead of E. Port of the
 // stream-write guard of xDarkWindx/xFritchx c36d853 (one_follower_view.cpp GuardStreamWrite, Check::TextureReadAhead), as a
 // declared relaxed rule:
@@ -18,7 +21,8 @@
 //    page is written at once and stamped with the first packet posted after the write (StampWrite).
 //  - R, when it registers an image while playing packet p: a page stamped after p was written by E ahead of R's place, and
 //    the image takes E's later bytes. That leftover is counted and logged (ReadAhead), not prevented.
-// Pure (standard library only); the tests are src/tests/video_core/render_view.cpp ([render-pages]).
+// Pure (standard library, video_core/map_generation.h and video_core/session_lifecycle.h only); the tests are
+// src/tests/video_core/render_view.cpp ([render-pages]).
 namespace VideoCommon::RenderPages {
 
 inline constexpr std::size_t kPageBits = 12;
@@ -29,7 +33,7 @@ class Marks {
 public:
     explicit Marks(std::size_t address_bits = kAddressBits)
         : pages{std::size_t{1} << (address_bits - kPageBits)}, image_words(pages / 64 + 1), pool_words(pages / 64 + 1),
-          stamps(pages) {}
+          query_words(pages / 64 + 1), render_target_words(pages / 64 + 1), stamps(pages) {}
 
     /// R (the texture cache, under its lock): the pages of an image registered at [address, address + size).
     void MarkImage(std::uint64_t address, std::uint64_t size) {
@@ -57,6 +61,41 @@ public:
         return ForEachPage(address, size, [&](std::size_t page) {
             return ((pool_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
         });
+    }
+    /// PD2-E5-B1 (docs/draw-path-plan.md 32.3), E at a post: the words a posted counter report registers and writes when R
+    /// plays it. Sticky, by device page: E's later write there catches R up first, so the report is registered (and the
+    /// write invalidates it) before the write lands, never after.
+    void MarkQuery(std::uint64_t address, std::uint64_t size) {
+        ForEachPage(address, size, [&](std::size_t page) {
+            query_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            return false;
+        });
+    }
+    /// E: whether a page of the range holds or held a posted counter report.
+    [[nodiscard]] bool AnyQuery(std::uint64_t address, std::uint64_t size) const {
+        return ForEachPage(address, size, [&](std::size_t page) {
+            return ((query_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
+        });
+    }
+    /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22), E at a post with macro_query_reads=stale: the device pages
+    /// of a render target (color or zeta) a posted draw or clear writes. Sticky, by device page, so a page that ever held
+    /// one always asks R to be caught up before a macro reads it stale (32.21 M1-D2).
+    void MarkRenderTarget(std::uint64_t address, std::uint64_t size) {
+        ForEachPage(address, size, [&](std::size_t page) {
+            render_target_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            return false;
+        });
+    }
+    /// E: whether a page of the range holds or held a render target of a posted draw or clear.
+    [[nodiscard]] bool AnyRenderTarget(std::uint64_t address, std::uint64_t size) const {
+        return ForEachPage(address, size, [&](std::size_t page) {
+            return ((render_target_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
+        });
+    }
+    /// E, the stream-write guard: whether R may still read or write the range for a packet already posted (an image, a
+    /// descriptor pool, a counter report). The shader pages are the pipeline cache's (asked apart).
+    [[nodiscard]] bool AnyPostedUse(std::uint64_t address, std::uint64_t size) const {
+        return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);
     }
     /// E: the range was written ahead of R; `packet` is the first packet posted after the write.
     void StampWrite(std::uint64_t address, std::uint64_t size, std::uint64_t packet) {
@@ -95,24 +134,110 @@ private:
     std::size_t pages;
     mutable std::vector<std::atomic<std::uint64_t>> image_words;
     std::vector<std::atomic<std::uint64_t>> pool_words;
+    std::vector<std::atomic<std::uint64_t>> query_words;
+    std::vector<std::atomic<std::uint64_t>> render_target_words;
     std::vector<std::atomic<std::uint32_t>> stamps;
 };
 
-/// The session's marks: made by the Vulkan rasterizer under render_thread=on, read by the texture cache's registration.
-inline std::atomic<Marks*> session{nullptr};
+/// PD2-E4-B5: the translation that decided the guard (the pools' refresh and the write's page lookup) is the one of
+/// mapping generation `before` only if `after`, read after the lookup, is the same and names no change in progress (the
+/// producer's rule, MapGeneration::Stable). Otherwise E catches the render thread up before the write. A remap that
+/// starts after the second read is the declared leftover PD2-E4-D3.
+[[nodiscard]] constexpr bool GuardStable(std::uint64_t before, std::uint64_t after) noexcept {
+    return before == after && MapGeneration::Stable(before);
+}
+
+/// PD2-E5-G1: whether E's stream-write guard must still ask the pipeline cache about the write's pages. A page whose
+/// quiet bit is set holds no shader entry (docs/draw-path-plan.md 20.1), unless an entry waits for its removal: the
+/// bits cannot see those. Without the quiet map (`all_quiet` false) the cache is asked, as before.
+[[nodiscard]] constexpr bool NeedShaderPageCheck(bool all_quiet, bool has_pending_removals) noexcept {
+    return !all_quiet || has_pending_removals;
+}
+
+/// PD2-RT-MEMO (docs/draw-path-plan.md 32.65 2.3, BC1-D6): the render target ranges E already translated and marked in the
+/// current mapping generation. The marks are sticky, so a (memory ID, GPU address, size) tuple marked in generation g needs no
+/// second GetSubmappedRange and MarkRenderTarget until the generation moves: Prepare drops every entry then. Direct mapped,
+/// 64 entries of 24 bytes (1.5 KiB); an entry with size 0 is empty (E never marks an empty range). E's only.
+class MarkedRangeCache {
+public:
+    static constexpr std::size_t kSlots = 64;
+    enum class LookupOutcome : std::uint8_t {
+        Hit,           ///< this tuple was inserted in this generation
+        MissCold,      ///< its slot is empty
+        MissCollision, ///< its slot holds another tuple
+    };
+
+    /// E, before the lookups of a marking: starts a new generation when `generation` is not the current one (every entry
+    /// goes). Returns whether it did (counted as a generation reset).
+    [[nodiscard]] bool Prepare(std::uint64_t generation) noexcept {
+        if (generation == current_generation) {
+            return false;
+        }
+        entries = {};
+        current_generation = generation;
+        return true;
+    }
+    [[nodiscard]] LookupOutcome Lookup(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) const noexcept {
+        const Entry& entry = entries[SlotOf(memory_id, gpu_addr, size)];
+        if (entry.size == 0) {
+            return LookupOutcome::MissCold;
+        }
+        return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size
+                   ? LookupOutcome::Hit
+                   : LookupOutcome::MissCollision;
+    }
+    void Insert(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
+        if (size == 0) {
+            return;
+        }
+        entries[SlotOf(memory_id, gpu_addr, size)] = Entry{memory_id, gpu_addr, size};
+    }
+    struct Range {
+        std::uint64_t gpu_addr{};
+        std::uint64_t size{};
+    };
+    /// The ranges one marking named in full, inserted only when it named every page (`certain`) and the mapping generation
+    /// read after the translations (`after`) is the one before them and names no change in progress (GuardStable): an
+    /// uncertain or unstable marking inserts nothing, so a later one translates again.
+    void InsertStable(std::uint64_t memory_id, const Range* ranges, std::size_t count, bool certain, std::uint64_t before,
+                      std::uint64_t after) noexcept {
+        if (!certain || !GuardStable(before, after)) {
+            return;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            Insert(memory_id, ranges[i].gpu_addr, ranges[i].size);
+        }
+    }
+
+private:
+    struct Entry {
+        std::uint64_t memory_id{};
+        std::uint64_t gpu_addr{};
+        std::uint64_t size{};
+    };
+    [[nodiscard]] static std::size_t SlotOf(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
+        std::uint64_t hash = memory_id;
+        hash = hash * 0x9E3779B97F4A7C15ull + (gpu_addr >> 8);
+        hash = hash * 0x9E3779B97F4A7C15ull + (size >> 4);
+        hash ^= hash >> 29;
+        return static_cast<std::size_t>(hash * 0xBF58476D1CE4E5B9ull >> 58) % kSlots; // the top 6 bits
+    }
+    std::array<Entry, kSlots> entries{};
+    std::uint64_t current_generation{~std::uint64_t{0}}; ///< none yet
+};
+
+// The session's marks: made by the Vulkan rasterizer under render_thread=on and armed in the session's registry
+// (SessionLifecycle::Current().Hooks().render_pages), read by the texture cache's registration until shutdown phase 3.
 /// The packet the calling thread (R) plays; 0 outside a posted packet (nothing is checked then).
 inline thread_local std::uint64_t playing_packet{0};
 
 /// E's stream writes (the memory manager calls this before every write it makes): the rasterizer's guard under
-/// render_thread=on (null otherwise: one relaxed load per write). `memory` is the writing Tegra::MemoryManager.
-struct StreamWriteHook {
-    std::atomic<void (*)(void* context, void* memory, std::uint64_t gpu_address, std::uint64_t size)> function{};
-    std::atomic<void*> context{};
-};
-inline StreamWriteHook stream_write_hook;
+/// render_thread=on, armed in the session's registry (null otherwise: one acquire load per write). `memory` is the
+/// writing Tegra::MemoryManager.
 inline void NoteStreamWrite(void* memory, std::uint64_t gpu_address, std::uint64_t size) {
-    if (const auto function = stream_write_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
-        function(stream_write_hook.context.load(std::memory_order_relaxed), memory, gpu_address, size);
+    const auto& hook = SessionLifecycle::Current().Hooks().stream_write;
+    if (const auto function = hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
+        function(hook.context.load(std::memory_order_relaxed), memory, gpu_address, size);
     }
 }
 
@@ -184,7 +309,7 @@ private:
 
 /// R, at an image registration: counts the leftover; returns true when it applies (the caller logs within a budget).
 [[nodiscard]] inline bool ImageRegistered(std::uint64_t address, std::uint64_t size) {
-    Marks* const marks = session.load(std::memory_order_acquire);
+    Marks* const marks = SessionLifecycle::Current().Hooks().render_pages.load(std::memory_order_acquire);
     if (marks == nullptr) {
         return false;
     }

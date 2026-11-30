@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/inline_upload_runs.h"
 
 namespace Core {
 class System;
@@ -37,6 +38,14 @@ public:
 
     /// Write multiple values to the register identified by method.
     virtual void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) = 0;
+
+    /// inline_upload_runs=run (docs/draw-path-plan.md 32.199), the back thread with the GPU thread split: a macro write of
+    /// `method` whose next ring entry is the same engine's macro write of the same method, asked right before the call.
+    /// Hold: the engine's upload keeps the word, and the call is made as a non-last one; anything else, as before.
+    virtual VideoCommon::InlineUploadRuns::Hold HoldMacroWord(u32 method) {
+        (void)method;
+        return VideoCommon::InlineUploadRuns::Hold::NotPort;
+    }
 
     void ConsumeSink(Core::System& system) {
         if (!method_sink.empty()) {

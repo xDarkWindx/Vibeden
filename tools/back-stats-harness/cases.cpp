@@ -31,6 +31,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
+#include "common/thread_budget.cpp"
 #include "video_core/back_thread_stats.cpp"
 
 namespace {
@@ -286,16 +287,16 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 54> LINES{{
+const std::array<ExpectedLine, 69> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
+    {"Threads: ", Level::Basic, Group::Perf}, // 3.38: from Common::ThreadBudget, the report's own reader
     {"Work outcomes:", Level::Medium, Group::Work},
     {"Draw ends (D4):", Level::Medium, Group::Work},
     {"Composite off-owner:", Level::Full, Group::Split},
-    {"Back thread draw spans", Level::Basic, Group::Perf},
+    {"Back thread draw spans", Level::Medium, Group::Perf}, // 3.38: the spans are measured from the medium level
     {"Texture spans by compact table (V10.3 item 3", Level::Full, Group::Textures},
     {"Draw sides (PD-0, draw-path-plan 24)", Level::Full, Group::Perf},
-    {"Draw sides parallel (PD-1b, draw-path-plan 26)", Level::Basic, Group::Perf},
     {"Back thread ring", Level::Full, Group::Engine},
     {"Back thread ring by engine (V10.3", Level::Full, Group::Engine},
     {"Fences:", Level::Medium, Group::Queries},
@@ -306,6 +307,8 @@ const std::array<ExpectedLine, 54> LINES{{
     {"Single records (S13c):", Level::Medium, Group::Textures},
     {"View resolution (P8):", Level::Full, Group::Textures},
     {"Video memory:", Level::Basic, Group::Textures},
+    {"Collector reach (VM-1):", Level::Medium, Group::Textures},
+    {"Video memory by class (VM-0,", Level::Medium, Group::Textures},
     {"Upload path (P8, metric 13):", Level::Full, Group::Upload},
     {"New images from a join", Level::Full, Group::Upload},
     {"Register writes applied", Level::Full, Group::Engine},
@@ -321,25 +324,40 @@ const std::array<ExpectedLine, 54> LINES{{
     {"GPU waits off the back thread by origin (GW,", Level::Full, Group::Held},
     {"Vulkan worker:", Level::Basic, Group::Perf},
     {"Split drains by caller", Level::Medium, Group::Split},
+    {"Front wake (SL-1,", Level::Medium, Group::Split},
+    {"Release landing (SL-2,", Level::Medium, Group::Split},
+    // The read back lines print with native_read_back other than fence (early: trap-early and trap-early-check);
+    // trap-early is the default since docs/draw-path-plan.md 32.215.
+    {"Read back (native_read_back=", Level::Medium, Group::Storage},
+    {"Read back wait (native_read_back=", Level::Medium, Group::Storage},
+    {"Read back early (native_read_back=", Level::Medium, Group::Storage},
+    {"Acquire equal (SL-3,", Level::Medium, Group::Split},
+    {"Front release notes (SL-4,", Level::Medium, Group::Split},
+    {"Render thread packets (XP-3,", Level::Medium, Group::Split},
+    {"Inline upload runs (inline_upload_runs=", Level::Medium, Group::Split},
+    {"Forced fence wait tail (NAF-M):", Level::Medium, Group::Split},
     {"GPU-written command lists (15.13):", Level::Basic, Group::Split},
     {"GPU-written command lists, registry (15.9, 15.15):", Level::Full, Group::Split},
-    {"Acquire fence waits (D5):", Level::Full, Group::Split},
+    {"Indirect lists (SL-5):", Level::Medium, Group::Split},
+    {"Acquire fence waits (D5):", Level::Medium, Group::Split},
     {"[Mesh] pipelines:", Level::Medium, Group::Mesh},
     {"Split handoffs:", Level::Basic, Group::Perf},
     {"Invalidation batches:", Level::Full, Group::Held},
     {"Flush caching batches by origin (V10.3", Level::Full, Group::Held},
     {"Draw shortcuts (draw-path-plan 18.2):", Level::Full, Group::Descriptors},
     {"Quiet invalidations (ID-0):", Level::Full, Group::Held},
+    {"Geometry bind memo (BC-G1", Level::Basic, Group::Perf},
+    {"QMD reads (qmd_read, QR-1)", Level::Basic, Group::Perf},
     {"Ring shortcuts (draw-path-plan 23):", Level::Full, Group::Held},
     {"Guest CPU writes to cached pages:", Level::Full, Group::Held},
     {"Upload reordering.", Level::Full, Group::Upload},
     {"Dirty 2 KiB crossings:", Level::Full, Group::Held},
     {"held_write_grain", Level::Full, Group::Held},
     {"Held pieces by size and alignment", Level::Full, Group::Held},
-    {"Cache locks:", Level::Basic, Group::Perf},
+    {"Cache locks:", Level::Medium, Group::Perf}, // 3.38: the lock timers run from the medium level
     {"Lock waits by guest core (11.1;", Level::Full, Group::Held},
     {"Held write answers (11.3;", Level::Full, Group::Held},
-    {"Guest callbacks by core (draw-path-plan 19):", Level::Basic, Group::Perf},
+    {"Guest callbacks by core (draw-path-plan 19):", Level::Medium, Group::Perf}, // 3.38
     {"Shader builds:", Level::Medium, Group::Shaders},
 }};
 
@@ -357,10 +375,14 @@ std::vector<std::string> Window() {
     return RunReport();
 }
 
-/// The head of the table each report line starts with ("?" for a line the table does not know), the header excluded.
+/// The head of the table each report line starts with ("?" for a line the table does not know), the header excluded, and
+/// the line right after it that says how the selection changes the run (3.38; its own case below).
 std::vector<std::string> Heads(const std::vector<std::string>& lines) {
     std::vector<std::string> heads;
     for (size_t i = 1; i < lines.size(); ++i) {
+        if (i == 1 && lines[i].rfind("Statistics change the run at this level:", 0) == 0) {
+            continue;
+        }
         std::string head = "?";
         for (const ExpectedLine& line : LINES) {
             if (lines[i].rfind(line.head, 0) == 0) {
@@ -474,20 +496,21 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 10}, {"2", Level::Medium, 21}, {"3", Level::Full, 54}}}) {
+             {{"1", Level::Basic, 9}, {"2", Level::Medium, 37}, {"3", Level::Full, 69}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
         const auto expected = ExpectedHeads([level](const ExpectedLine& line) { return line.level <= level; });
         CHECK(expected.size() == count);
         CHECK(Heads(lines) == expected);
-        CHECK(lines.size() == count + 1); // the header and the lines
+        // The header and the lines, and at the full level the line of what the statistics change.
+        CHECK(lines.size() == count + (level == Level::Full ? 2 : 1));
     }
     // A group adds all of its lines, of any level, to the level asked.
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 15);
+    CHECK(expected.size() == 17);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {
@@ -570,8 +593,11 @@ TEST_CASE("BackStats levels: the per-pipeline Mesh program line follows the grou
     CHECK_FALSE(LinePrints(Group::Mesh, Level::Medium));
 }
 
-TEST_CASE("BackStats levels: a line out of the level still takes its counters, so no residue reaches a later window",
+TEST_CASE("BackStats levels: a line out of the level is not formatted and leaves its counters; the drain takes them",
           "[back-stats]") {
+    // 3.38: the probes of a line run only while it prints (Probes, the same question as Prints), so out of the level its
+    // counters stay at zero in a run; the report does not evaluate the line's arguments (its Takes among them). Set here
+    // by hand, they stay until a drain or a report that prints the line takes them.
     NewGame("1");
     Add(shared.download_invalidations, 40);  // full level
     Add(shared.fences_signaled, 70);         // medium level
@@ -579,11 +605,37 @@ TEST_CASE("BackStats levels: a line out of the level still takes its counters, s
     const std::vector<std::string> basic = Window();
     CHECK_FALSE(Has(basic, "Download staging:"));
     CHECK_FALSE(Has(basic, "Fences:"));
-    UseSelection("3");
+    CHECK(shared.download_invalidations.load() == 40);
+    CHECK(shared.fences_signaled.load() == 70);
+    CHECK(shared.native_ssbo_extent_unproven.load() == 90);
+    NewGame("3"); // the drain of the new game takes every counter of every line
+    CHECK(shared.download_invalidations.load() == 0);
+    CHECK(shared.fences_signaled.load() == 0);
+    CHECK(shared.native_ssbo_extent_unproven.load() == 0);
     const std::vector<std::string> full = Window();
     CHECK(Find(full, "Download staging:") == "Download staging: 0 non-coherent invalidations/s");
     CHECK(Contains(Find(full, "Fences:"), "; fences 0/s;"));
-    CHECK(Contains(Find(full, "Native storage windows (7.9.19):"), "no proven extent 0/s"));
+}
+
+TEST_CASE("BackStats levels: the line after the header says what the statistics change in the run, only when they do",
+          "[back-stats]") {
+    // 3.38: the probes of the full level of perf, descriptors, textures and storage change what the emulator does.
+    const auto second = [](const char* value) {
+        NewGame(value);
+        const std::vector<std::string> lines = Window();
+        return lines.size() > 1 ? lines[1] : std::string{};
+    };
+    for (const char* value : {"1", "2", "1,held,engine,upload,split,queries,work,mesh,shaders"}) {
+        INFO(value);
+        CHECK(second(value).rfind("Statistics change the run", 0) == std::string::npos);
+    }
+    const std::string full = second("3");
+    CHECK(full == "Statistics change the run at this level: with render_thread=on, draws are prepared on the back instead "
+                  "of being posted");
+    CHECK(second("1,storage").rfind("Statistics change the run", 0) == std::string::npos);
+    CHECK(second("1,textures") == "Statistics change the run at this level: with render_thread=on, draws are prepared on "
+                                  "the back instead of being posted");
+    NewGame("3");
 }
 
 TEST_CASE("BackStats levels: every windowed report opens with its header and the drain writes nothing", "[back-stats]") {
@@ -662,18 +714,23 @@ TEST_CASE("BackStats levels: a basic report written as a log gives tools/perf-re
     }
     std::filesystem::remove(path);
     INFO(output);
-    CHECK(Contains(output, "window 0..20 s of the log, 5 reports"));
+    CHECK(Contains(output, "window 0..100 s of the log (given by --from/--to; frames, p95 and tail use this interval), 5 reports"));
     // 50000 draws/s over a window of ten seconds and the few microseconds the test itself takes.
-    CHECK(std::regex_search(output, std::regex{R"(back thread: busy [0-9.]+%, (49[0-9]{3}|50000) draws/s, )"}));
+    CHECK(std::regex_search(output, std::regex{R"(back thread: busy [0-9.]+%, (49[0-9]{3}|50000) draws/s on E \(lent\), )"}));
     // The figures of the basic lines, with a value (not "not in this log").
-    for (const char* figure : {"Vulkan worker busy: [0-9.]+%", "front waiting on the back \\(split drains\\): [0-9.]+% of a second",
-                               "front waiting for guest submissions: [0-9.]+% of a second",
-                               "other threads in Wait\\(tick\\): [0-9.]+% of a second", "query prepare span: [0-9.]+%",
-                               "guest threads waiting for the cache locks \\(OnCPUWrite, all threads\\): [0-9.]+% of a second"}) {
+    for (const char* figure : {"Vulkan worker busy: [0-9.]+%", "front waiting for guest submissions: [0-9.]+% of a second",
+                               "front waiting on the back \\(split drains\\): [0-9.]+% of a second",
+                               "other threads in Wait\\(tick\\): [0-9.]+% of a second"}) {
         INFO(figure);
         CHECK(std::regex_search(output, std::regex{figure}));
     }
-    CHECK(Contains(output, "PrepareCounter (occlusion segments): not in this log (level basic"));
+    // 3.38: the spans and the cache locks are of the medium level (the front's drain waits are on Split handoffs, 3.39).
+    for (const char* figure : {"PrepareCounter (occlusion segments): not in this log (level basic",
+                               "query prepare span: not in this log (level basic",
+                               "guest threads waiting for the cache locks (OnCPUWrite, all threads): not in this log (level basic"}) {
+        INFO(figure);
+        CHECK(Contains(output, figure));
+    }
 }
 
 TEST_CASE("BackStats levels: the basic GPU-written list line says the cost path counters and takes them (15.48, 15.51)",
@@ -830,6 +887,38 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the one-read-p
                          "0/s"));
 }
 
+TEST_CASE("BackStats levels: the basic GPU-written list line says the producer copies and takes them (LW-2, 32.42)",
+          "[back-stats]") {
+    // docs/draw-path-plan.md 32.42 (LW2-D1, D4, D5): each counter in its place, the stale fallbacks as the sum of the
+    // kinds and by kind, the wait in microseconds, nothing left for the next window.
+    NewGame("1");
+    auto& lists = shared.gpu_lists;
+    Add(lists.copy_flushes, 10);
+    Add(lists.copy_pages, 30);
+    Add(lists.copy_skipped_unordered, 20);
+    Add(lists.copy_hits, 500);
+    Add(lists.copy_hits_after_cpu, 60);
+    Add(lists.copy_fallbacks_new, 20);
+    Add(lists.copy_fallbacks_incomplete, 40);
+    for (size_t kind = 1; kind < 7; ++kind) {
+        Add(lists.copy_fallbacks_stale[kind], 10 * kind);
+    }
+    Add(lists.copy_fallbacks_tick, 90);
+    const std::string line = Find(Window(), "GPU-written command lists (15.13):");
+    REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, "producer copies (LW-2, draw-path-plan 32.42): producers that copied 1/s (3 pages/s), "
+                         "skipped inside a posted packet or a draw scope (must be 0) 2/s, snapshot pages read from a copy 50/s (after CPU writes 6/s), downloaded instead: no copy 2/s, copy short of the GPU "
+                         "words 4/s, changed since the producer 21/s (draw 1/s, inline 2/s, clear 3/s, upload 4/s, CPU "
+                         "5/s, delete 6/s), tick not submitted (an error) 9/s; waits for copy ticks with the cache's "
+                         "lock held "));
+    const std::string next = Find(Window(), "GPU-written command lists (15.13):");
+    CHECK(Contains(next, "producers that copied 0/s (0 pages/s), skipped inside a posted packet or a draw scope (must "
+                         "be 0) 0/s, snapshot pages read from a copy 0/s (after CPU writes 0/s), downloaded "
+                         "instead: no copy 0/s, copy short of the GPU words 0/s, changed since the producer 0/s (draw "
+                         "0/s, inline 0/s, clear 0/s, upload 0/s, CPU 0/s, delete 0/s), tick not submitted (an error) "
+                         "0/s; waits for copy ticks with the cache's lock held 0 us/s"));
+}
+
 TEST_CASE("BackStats levels: the auto fragment of the GPU-written list line says the decider's gauges in the report's "
           "microseconds and takes its counters (15.65)",
           "[back-stats]") {
@@ -940,8 +1029,10 @@ TEST_CASE("BackStats levels: the cache lock waits by guest core count by bucket 
     // A thread that never noted a core is not a guest core.
     std::thread{[&]() { timed(shared.cpu_write); }}.join();
     CHECK(row(Core::Hardware::NUM_CPU_CORES, 0).count.load() == 1);
-    // Without the line (levels 1 and 2, or off) the note and the accounting do not run, and the bucket still counts.
-    for (const char* value : {"1", "2", "1,descriptors", "0"}) {
+    // Without the line (levels 1 and 2, or off) the note and the accounting by core do not run; the bucket of the
+    // "Cache locks" line counts from the medium level only (3.38), at level 1 the timer does not run at all.
+    for (const auto& [value, bucket_counts] : std::array<std::pair<const char*, bool>, 4>{
+             {{"1", false}, {"2", true}, {"1,descriptors", false}, {"0", false}}}) {
         INFO(value);
         UseSelection(value);
         guest_core = Core::Hardware::NUM_CPU_CORES;
@@ -952,13 +1043,15 @@ TEST_CASE("BackStats levels: the cache lock waits by guest core count by bucket 
         const u64 bucket = shared.cpu_write.count.load();
         timed(shared.cpu_write);
         CHECK(total() == sum);
-        CHECK(shared.cpu_write.count.load() == bucket + 1); // mode is the one of the process
+        CHECK(shared.cpu_write.count.load() == bucket + (bucket_counts ? 1 : 0));
     }
-    // With the group alone at level 1 the line prints, so the accounting runs.
+    // With the group alone at level 1 the line by core prints, so its accounting runs; the medium bucket does not.
     UseSelection("1,held");
     guest_core = 4;
+    const u64 other_before = shared.other_locks.count.load();
     timed(shared.other_locks);
     CHECK(row(4, 1).count.load() == 1);
+    CHECK(shared.other_locks.count.load() == other_before);
     NewGame("3"); // drains
     guest_core = Core::Hardware::NUM_CPU_CORES;
 }
@@ -1013,16 +1106,17 @@ TEST_CASE("BackStats levels: the lock waits by guest core line prints per second
     CHECK(close_to(rest[2], 500));
     CHECK(rest[3] == "13");
     CHECK(close_to(rest[4], 3000));
-    // The window took them: the next one is empty. Out of the level the line is not printed but the counters are taken.
+    // Out of the level the line is not printed and its counters are not taken (3.38: nothing counts them there).
     NewGame("1");
     shared.core_locks[1][0].count.store(5);
     const std::vector<std::string> basic = Window();
     CHECK_FALSE(Has(basic, "Lock waits by guest core"));
-    CHECK(shared.core_locks[1][0].count.load() == 0);
+    CHECK(shared.core_locks[1][0].count.load() == 5);
     NewGame("3");
+    CHECK(shared.core_locks[1][0].count.load() == 0); // the drain
 }
 
-TEST_CASE("BackStats levels: the guest callbacks line prints per second figures by core, at the basic level, and takes its "
+TEST_CASE("BackStats levels: the guest callbacks line prints per second figures by core, at the medium level, and takes its "
           "counters (draw-path-plan 19.1)",
           "[back-stats][guest-callbacks]") {
     namespace G = GuestCallbacks;
@@ -1068,7 +1162,7 @@ TEST_CASE("BackStats levels: the guest callbacks line prints per second figures 
           "0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 0/s; other threads: "
           "counter reads 0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 2/s");
     CHECK(G::Format(totals, 0.0).find("counter reads 0/s") != std::string::npos); // no division by an empty window
-    // In the report: one line at the basic level, after the lines of 11.3, with the cells of the window taken.
+    // In the report: one line at the medium level (3.38), after the lines of 11.3, with the cells of the window taken.
     NewGame("3");
     G::Take(shared.guest_callbacks);
     shared.guest_callbacks.rows[1].cell[at(G::Kind::CounterRead)].store(5'000'000);
@@ -1104,12 +1198,16 @@ TEST_CASE("BackStats levels: the guest callbacks line prints per second figures 
                     "0/s, SVCs 0/s; core 1:") != std::string::npos);
     CHECK(line.rfind("other threads: counter reads 0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow "
                      "writes 0/s, SVCs 50/s") != std::string::npos);
-    // The window took them; the line prints at the basic level too (and the counters are taken whichever the level).
-    NewGame("1");
+    // The window took them; the line prints at the medium level and with the group perf, not at the basic level.
+    NewGame("2");
     shared.guest_callbacks.rows[4].cell[at(G::Kind::SlowRead)].store(100'000);
     lines = Window();
     CHECK(Has(lines, "Guest callbacks by core (draw-path-plan 19):"));
     CHECK(shared.guest_callbacks.rows[4].cell[at(G::Kind::SlowRead)].load() == 0);
+    NewGame("1,perf");
+    CHECK(Has(Window(), "Guest callbacks by core (draw-path-plan 19):"));
+    NewGame("1");
+    CHECK_FALSE(Has(Window(), "Guest callbacks by core (draw-path-plan 19):"));
     NewGame("3");
 }
 
@@ -1123,7 +1221,11 @@ TEST_CASE("BackStats levels: the guest callback notes count by core, mark the th
     G::Take(shared.guest_callbacks);
     guest_read_core = no_guest_read;
     if (mode == 0) {
-        // Statistics off: nothing is counted, no thread is marked, and the notes made out of a scope count nothing.
+        // Statistics off: nothing is counted, no thread is marked, and the notes made out of a scope count nothing. The
+        // same at the basic level (3.38: the line is of the medium level).
+        for (const char* value : {"0", "1"}) {
+        INFO(value);
+        UseSelection(value);
         {
             const GuestReadScope scope{2, 1};
             CHECK(guest_read_core == no_guest_read);
@@ -1137,9 +1239,12 @@ TEST_CASE("BackStats levels: the guest callback notes count by core, mark the th
                 CHECK(cell(core, kind) == 0);
             }
         }
+        }
+        UseSelection("3");
         RunWithStatsOn("[guest-callbacks-scope]");
         return;
     }
+    UseSelection("2");
     // A slow read counts its reads on the core and marks the thread until the scope ends; what it causes counts there.
     {
         const GuestReadScope scope{3, 1};
@@ -1271,13 +1376,14 @@ TEST_CASE("BackStats levels: the macro memory read simulation line follows the f
     CHECK(shared.macro_reads.pages.load() == 12);
     line = Find(Window(), "Macro memory read simulation (MD-0,");
     CHECK(Contains(line, "reads 0/s, 0.0 words each; pages with a snapshot 12 "));
-    // Outside the selection the line is not printed (levels 1 and 2), and the counters are taken all the same.
+    // Outside the selection the line is not printed (levels 1 and 2), and its counters are not taken (3.38: the front
+    // publishes them only while the line prints, Probes; set here by hand, they wait for the drain).
     for (const char* value : {"1", "2"}) {
         INFO(value);
         NewGame(value);
         shared.macro_reads.reads.store(10);
         CHECK_FALSE(Has(Window(), "Macro memory read simulation"));
-        CHECK(shared.macro_reads.reads.load() == 0);
+        CHECK(shared.macro_reads.reads.load() == 10);
     }
     NewGame("1,engine");
     CHECK(Has(Window(), "Macro memory read simulation (MD-0,"));
@@ -1504,8 +1610,8 @@ TEST_CASE("BackStats levels: the macro_on_back line prints while a front state r
     NewGame("3");
 }
 
-TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every level while buffer_commands is not direct, "
-          "right after the draw sides parallel line; taken every window",
+TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every level while the runtime stages (not direct); "
+          "taken every window",
           "[back-stats][buffer-commands]") {
     namespace BC = VideoCommon::BufferCommands;
     NewGame("1");
@@ -1534,9 +1640,9 @@ TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every 
     CHECK(std::abs(std::stoi(rates[2]) - 1'000) <= 2);
     CHECK(Contains(line, "replayed early by caller: scheduler record 0/s, render pass 200/s"));
     CHECK(Contains(line, "verify: commands 0/s, differences 0/s, so far 0 (must be 0)"));
-    { // Right after the draw sides parallel line.
+    { // Right after the Threads line at this level (3.38: the lines between are of higher levels).
         size_t position = 0;
-        while (position < lines.size() && lines[position].rfind("Draw sides parallel (PD-1b,", 0) != 0) {
+        while (position < lines.size() && lines[position].rfind("Threads: ", 0) != 0) {
             ++position;
         }
         REQUIRE(position + 1 < lines.size());
@@ -1545,17 +1651,13 @@ TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every 
     CHECK(BC::stats.scopes == 0);
     CHECK(BC::stats.forced == std::array<std::uint64_t, BC::FlushReasonCount>{});
     CHECK(Contains(Find(Window(), "Buffer commands"), "draws 0/s"));
-    // Refused by draw_sides=parallel: the mode is direct and the line says why.
-    BC::stats.mode = BC::Mode::Direct;
-    BC::stats.refused_parallel = true;
-    CHECK(Contains(Find(Window(), "Buffer commands"), "buffer_commands=direct, refused with draw_sides=parallel: ran direct"));
     BC::stats = {};
     CHECK_FALSE(Has(Window(), "Buffer commands"));
     NewGame("3");
 }
 
 TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every level while render_thread is not off, right "
-          "after the buffer commands line; taken every window, its owner checks kept; verify adds the view's checks (E3)",
+          "after the buffer commands line; taken every window, its owner checks kept",
           "[back-stats][render-thread]") {
     namespace RT = VideoCommon::RenderThread;
     namespace BC = VideoCommon::BufferCommands;
@@ -1564,18 +1666,18 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     RT::stats.lent.store(7);
     CHECK_FALSE(Has(Window(), "Render thread"));
     CHECK(RT::stats.lent.load() == 0);
-    // Lent, one window of about ten seconds, with the buffer commands line before it.
+    // On, one window of about ten seconds, with the buffer commands line before it.
     BC::stats.mode = BC::Mode::Staged;
-    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
+    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::On));
     RT::stats.lent.store(20'000);
     RT::stats.high_water.store(1);
     std::vector<std::string> lines = Window();
-    const std::string line = Find(lines, "Render thread (PD-2 E2, draw-path-plan 29, render_thread=lent): ");
+    const std::string line = Find(lines, "Render thread (PD-2 E2, draw-path-plan 29, render_thread=on): ");
     REQUIRE_FALSE(line.empty());
     INFO(line);
     CHECK(line.find('\n') == std::string::npos);
     std::smatch rates; // the window is about ten seconds of the wall clock
-    REQUIRE(std::regex_search(line, rates, std::regex{"draws lent ([0-9]+)/s, posted 0/s, run in place 0/s;"}));
+    REQUIRE(std::regex_search(line, rates, std::regex{"packets lent ([0-9]+)/s, packets posted 0/s, run in place 0/s;"}));
     CHECK(std::abs(std::stoi(rates[1]) - 2'000) <= 4);
     CHECK(Contains(line, "ring high-water 1 of 64"));
     CHECK(Contains(line, "owner checks (must be 0, process): on E 0, on R 0, third thread 0, draws off R 0"));
@@ -1589,31 +1691,13 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     }
     CHECK(RT::stats.lent.load() == 0);
     CHECK(RT::stats.high_water.load() == 0);
-    CHECK(Contains(Find(Window(), "Render thread"), "draws lent 0/s"));
+    CHECK(Contains(Find(Window(), "Render thread"), "packets lent 0/s"));
     // An owner check failed: kept across windows.
     RT::stats.owner_third.store(3);
     CHECK(Contains(Find(Window(), "Render thread"), "third thread 3"));
     CHECK(Contains(Find(Window(), "Render thread"), "third thread 3"));
     RT::stats.owner_third.store(0);
-    // Verify (E3): the view's checks and the E4 forecast on the same line; a check that failed is the alarm, kept across
-    // windows; the window counts are taken.
     namespace RV = VideoCommon::RenderView;
-    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Verify));
-    RV::checks.compared.store(10'000);
-    RV::checks.forecast[0].store(5'000);
-    const std::string verify_line = Find(Window(), "Render thread");
-    INFO(verify_line);
-    CHECK(Contains(verify_line, "render_thread=verify"));
-    CHECK(Contains(verify_line, "; view (E3): compared "));
-    CHECK(Contains(verify_line, "view checks (must be 0, process): words 0, R flags 0, R behind at an entry 0"));
-    CHECK(Contains(verify_line, "E4 forecast per second: posted "));
-    CHECK(RV::checks.compared.load() == 0);
-    RV::checks.word_diffs.store(2);
-    CHECK(Contains(Find(Window(), "Render thread"), "words 2,"));
-    CHECK(Contains(Find(Window(), "Render thread"), "words 2,"));
-    RV::checks.word_diffs.store(0);
-    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
-    CHECK_FALSE(Contains(Find(Window(), "Render thread"), "view (E3)"));
     // On (E4): posted and lent draws by reason, the stream-write guard and the declared read-ahead leftover (process).
     namespace RP = VideoCommon::RenderPages;
     RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::On));
@@ -1633,14 +1717,95 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     CHECK(RP::counters.guard_catch_ups.load() == 0);
     CHECK(Contains(Find(Window(), "Render thread"), "lent by reason: none"));
     RP::counters.read_ahead.store(0);
-    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
-    // Refused by draw_sides=parallel: the line says why.
     RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Off));
-    RT::stats.refused_parallel.store(true);
-    CHECK(Contains(Find(Window(), "Render thread"), "render_thread=off, refused with draw_sides=parallel: ran off"));
-    RT::stats.refused_parallel.store(false);
     BC::stats = {};
     CHECK_FALSE(Has(Window(), "Render thread"));
+    NewGame("3");
+}
+
+TEST_CASE("BackStats levels: the split drains line says the acquires where native_acquire_fences=idle was in effect as "
+          "quiet (32.202) and takes them",
+          "[back-stats]") {
+    NewGame("full");
+    Add(shared.acquire_idle_as_quiet, 30);
+    const std::string line = Find(Window(), "Split drains by caller");
+    REQUIRE_FALSE(line.empty());
+    INFO(line);
+    std::smatch rate; // the window is about ten seconds of the wall clock
+    REQUIRE(std::regex_search(line, rate, std::regex{"; unmet acquires with idle in effect as quiet \\(no read traps on "
+                                                     "the channel, 32\\.202\\) ([0-9]+)/s$"}));
+    CHECK(std::abs(std::stoi(rate[1]) - 3) <= 1);
+    CHECK(shared.acquire_idle_as_quiet.load() == 0);
+    CHECK(Contains(Find(Window(), "Split drains by caller"), "idle in effect as quiet (no read traps on the channel, "
+                                                             "32.202) 0/s"));
+}
+
+TEST_CASE("BackStats levels: the split handoffs line says the front's publishes by cause (front_publish); taken every "
+          "window",
+          "[back-stats][ring-publish]") {
+    auto& counters = VideoCommon::BackStats::shared.ring_publish;
+    NewGame("1");
+    counters.batch.store(10'000);
+    counters.back_idle.store(30'000);
+    counters.explicit_publishes.store(10'000);
+    counters.words.store(500'000);
+    const std::string line = Find(Window(), "Split handoffs:");
+    REQUIRE_FALSE(line.empty());
+    INFO(line);
+    std::smatch rates; // the window is about ten seconds of the wall clock
+    REQUIRE(std::regex_search(line, rates, std::regex{"; publishes ([0-9]+)/s \\(([0-9.]+) words each\\): batch ([0-9]+)/s, "
+                                                      "back idle ([0-9]+)/s, explicit ([0-9]+)/s\\. Split front: "}));
+    CHECK(std::abs(std::stoi(rates[1]) - 5'000) <= 10);
+    CHECK(rates[2] == "10.0");
+    CHECK(std::abs(std::stoi(rates[3]) - 1'000) <= 2);
+    CHECK(std::abs(std::stoi(rates[4]) - 3'000) <= 6);
+    CHECK(std::abs(std::stoi(rates[5]) - 1'000) <= 2);
+    CHECK(counters.back_idle.load() == 0);
+    CHECK(counters.words.load() == 0);
+    CHECK(Contains(Find(Window(), "Split handoffs:"), "; publishes 0/s (0.0 words each): batch 0/s, back idle 0/s"));
+    NewGame("3");
+}
+
+TEST_CASE("BackStats levels: the acquire answer line (C-3 relaxed) prints at every level while acquire_answer is not "
+          "drain; taken every window",
+          "[back-stats][acquire-answer]") {
+    namespace AA = Tegra::Engines::AcquireAnswer;
+    auto& counters = VideoCommon::BackStats::shared.acquire_answer;
+    NewGame("1");
+    // Drain (no notes): the window is taken, nothing is printed.
+    counters.fresh.by_queued.store(7);
+    CHECK_FALSE(Has(Window(), "Acquire answer"));
+    CHECK(counters.fresh.by_queued.load() == 0);
+    // Noted, one window of about ten seconds.
+    counters.mode.store(static_cast<std::uint8_t>(AA::Mode::Noted));
+    counters.fresh.seen.store(30'000);
+    counters.fresh.by_queued.store(20'000);
+    counters.fresh.drained[static_cast<std::size_t>(AA::Reason::UnsupportedOp)].store(10'000);
+    counters.poll_waits.store(5'000);
+    counters.fresh.by_published[static_cast<std::size_t>(AA::Producer::QmdAdd)].store(10'000);
+    const std::string line = Find(Window(), "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; ");
+    REQUIRE_FALSE(line.empty());
+    INFO(line);
+    CHECK(line.find('\n') == std::string::npos);
+    std::smatch rates; // the window is about ten seconds of the wall clock
+    REQUIRE(std::regex_search(line, rates, std::regex{"fresh [0-9]+/s: met by a queued release ([0-9]+)/s, met by a "
+                                                      "published release: puller 0/s, QMD 0/s, QMD add ([0-9]+)/s"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 2'000) <= 4);
+    CHECK(std::abs(std::stoi(rates[2]) - 1'000) <= 2);
+    REQUIRE(std::regex_search(line, rates, std::regex{"waits without a drain ([0-9]+)/s"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 500) <= 2);
+    CHECK(Contains(line, "verify: late 0, unlanded (an error) 0, wrong (an error) 0, decreased (the monotone "
+                         "assumption broke) 0 in the window"));
+    CHECK(counters.fresh.seen.load() == 0);
+    CHECK(Contains(Find(Window(), "Acquire answer"), "fresh 0/s"));
+    // Verify: the disagreements of the window, by kind.
+    counters.mode.store(static_cast<std::uint8_t>(AA::Mode::Verify));
+    counters.disagreements[static_cast<std::size_t>(AA::Disagreement::Unlanded)].store(2);
+    const std::string verify_line = Find(Window(), "Acquire answer");
+    CHECK(Contains(verify_line, "acquire_answer=verify (what noted would do; every acquire still drains)"));
+    CHECK(Contains(verify_line, "unlanded (an error) 2, wrong"));
+    counters.mode.store(0);
+    CHECK_FALSE(Has(Window(), "Acquire answer"));
     NewGame("3");
 }
 
@@ -1691,7 +1856,8 @@ TEST_CASE("BackStats levels: the GPU waits by origin line follows the back threa
     REQUIRE(std::regex_search(line, rows, std::regex{"other threads ([0-9.]+)/s ([0-9]+) us/s \\| ([0-9.]+)/s ([0-9]+) us/s"}));
     CHECK(std::abs(std::stod(rows[3]) - 7.0) <= 0.2);
     CHECK(close_to(rows[4], 3000));
-    // The window took them: the next one is empty. Out of the level the line is not printed but the counters are taken.
+    // The window took them: the next one is empty. Out of the level the line is not printed and its counters are not
+    // taken (3.38: its timers run only while it prints; set here by hand, they wait for the drain).
     CHECK(origin(W::Origin::Fence).count.load() == 0);
     CHECK(shared.gpu_waits.sync[2][0].ticks.load() == 0);
     for (const char* value : {"1", "2"}) {
@@ -1699,7 +1865,7 @@ TEST_CASE("BackStats levels: the GPU waits by origin line follows the back threa
         NewGame(value);
         origin(W::Origin::Present).count.store(5);
         CHECK_FALSE(Has(Window(), "GPU waits off the back thread by origin"));
-        CHECK(origin(W::Origin::Present).count.load() == 0);
+        CHECK(origin(W::Origin::Present).count.load() == 5);
     }
     NewGame("1,held");
     CHECK(Has(Window(), "GPU waits off the back thread by origin (GW,"));
@@ -1842,4 +2008,277 @@ TEST_CASE("BackStats levels: Describe says off, or the level, groups and verify"
     CHECK(BackStatsSelection::Describe(read("1")) == "basic");
     CHECK(BackStatsSelection::Describe(read("3,mesh,storage,verify")) == "full +storage,mesh +verify");
     CHECK(BackStatsSelection::Describe(read("perf")) == "basic +perf");
+}
+
+// L4-0 (docs/draw-path-plan.md 32.49, 32.53, L4-D13): the post entry span of a posted draw has its name on the spans line,
+// between the lock wait and the setup.
+TEST_CASE("BackStats spans: the post entry bucket is named on the draw spans line", "[back-stats]") {
+    NewGame("2");
+    (void)Window();
+    draw_thread.draw[BackStats::PostEntry] += 1000;
+    const std::string line = Find(Window(), "Back thread draw spans");
+    REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, ", lock wait "));
+    CHECK(Contains(line, ", post entry "));
+    CHECK(line.find(", lock wait ") < line.find(", post entry "));
+    CHECK(line.find(", post entry ") < line.find(", capture handles "));
+    CHECK(line.find(", capture handles ") < line.find(", setup "));
+    CHECK_FALSE(Contains(line, "(null)"));
+}
+
+// docs/critical-path-study.md 10.95: with render_thread=on, E stamps the start of a posted draw and may then wait (a slot,
+// a lock) while R plays an earlier packet. R's Mark must measure from its own start (RenderSpans), not from E's stamp,
+// and must leave E's spans alone; the report prints both segments with the same names.
+TEST_CASE("BackStats spans: R's half of a posted draw has spans of its own, apart from E's wait", "[back-stats]") {
+    NewGame("2");
+    (void)Window();
+    draw_thread = DrawThread{};
+    std::atomic<int> step{0};
+    std::thread e{[&] {
+        draw_thread.last = Stamp(); // as TryPostDraw
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        step.store(1, std::memory_order_release); // R plays while E is still inside its span
+        while (step.load(std::memory_order_acquire) != 2) {
+            std::this_thread::yield();
+        }
+        Mark(BackStats::PostEntry);
+    }};
+    std::thread r{[&] {
+        while (step.load(std::memory_order_acquire) != 1) {
+            std::this_thread::yield();
+        }
+        {
+            const RenderSpans spans; // as PlayDraw
+            Mark(BackStats::Handles);
+        }
+        step.store(2, std::memory_order_release);
+    }};
+    e.join();
+    r.join();
+    const u64 e_wait = draw_thread.draw[BackStats::PostEntry];
+    const u64 r_handles = shared.render_spans[BackStats::Handles].load();
+    INFO("E post entry " << e_wait << " ticks, R handles " << r_handles << " ticks");
+    CHECK(r_handles > 0);
+    CHECK(r_handles * 10 < e_wait); // R's span is below a tenth of E's 50 ms wait: below 5 ms
+    CHECK(draw_thread.draw[BackStats::Handles] == 0);
+    CHECK(draw_thread.draw[BackStats::Tail] == 0);
+    CHECK(span_collector == &draw_thread); // this thread was never redirected
+    const std::string line = Find(Window(), "Back thread draw spans");
+    REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, ": on E: flush work "));
+    CHECK(Contains(line, "; on R: flush work "));
+    CHECK(shared.render_spans[BackStats::Handles].load() == 0); // the report took it
+    draw_thread = DrawThread{};
+}
+
+// ---- docs/back-thread-split-plan.md 3.38: what each level measures ----------------------------------------------------
+
+TEST_CASE("BackStats cost: an alarm below its line's level prints the alarm's field only, never zeros for the rest",
+          "[back-stats]") {
+    // The rest of these lines is measured at their own level or group only: the short form says n/a instead.
+    struct Short {
+        const char* head;
+        std::function<void()> trip;
+        const char* field;
+        const char* not_there; ///< a field of the full line that must not print as a number
+    };
+    namespace O = MacroOnBack;
+    const std::vector<Short> shorts{
+        {"Draw ends (D4):",
+         [] { ++draw_thread.draw_end.ends[static_cast<size_t>(DrawEndOutcomes::Outcome::ExecutionFailed)]; },
+         "Draw ends (D4): execution failed 0/s (alarm; ", "not sent by the front"},
+        {"Upload path (P8, metric 13):", [] { Add(shared.astc_transcode_allocation_failures, 1); },
+         "temporary allocation failures so far ", "uploads/s timed"},
+        {"Native storage bindings (7.9.2):", [] { NoteBindingMemoMismatch(BindingMemoKind::Uniform); },
+         "memo mismatches so far (every hit checked): native storage ", "per draw"},
+        {"Native storage windows (7.9.19):", [] { Add(shared.native_ssbo_multi_range, 10); },
+         "(guard, expected 0) 1/s (alarm; ", "written bindings mark"},
+        {"[Mesh] pipelines:", [] { MeshStats::Add(MeshStats::Get().draw_refusals[1]); },
+         "[Mesh] pipelines: 1 task or mesh pipelines or draws refused (alarm; ", "task 0, mesh 0"},
+        {"Macros run on the back",
+         [] {
+             shared.macro_on_back.mode.store(static_cast<std::uint8_t>(O::Mode::On));
+             (void)Window(); // the report's memory of the process totals catches up with what earlier cases left
+             shared.macro_on_back.mode.store(static_cast<std::uint8_t>(O::Mode::On));
+             shared.macro_on_back.escapes_total.fetch_add(1);
+         },
+         "Macros run on the back (macro_on_back=on): escapes so far ", "calls "},
+    };
+    for (const Short& alarm : shorts) {
+        INFO(alarm.head);
+        NewGame("1");
+        alarm.trip();
+        const std::string line = Find(Window(), alarm.head);
+        INFO(line);
+        CHECK(Contains(line, alarm.field));
+        CHECK(Contains(line, "the rest of the line is not measured at this level: n/a)"));
+        CHECK_FALSE(Contains(line, alarm.not_there));
+        shared.macro_on_back.mode.store(0);
+    }
+    // The process total of the escapes goes back to what the other cases expect, and the report's memory of it with it.
+    shared.macro_on_back.escapes_total.fetch_sub(1);
+    shared.macro_on_back.mode.store(static_cast<std::uint8_t>(O::Mode::On));
+    (void)Window();
+    shared.macro_on_back.mode.store(0);
+    // At its own level the line is the full one, without the note.
+    NewGame("3");
+    ++draw_thread.draw_end.ends[static_cast<size_t>(DrawEndOutcomes::Outcome::ExecutionFailed)];
+    const std::string full = Find(Window(), "Draw ends (D4):");
+    CHECK(Contains(full, "not sent by the front"));
+    CHECK_FALSE(Contains(full, "not measured"));
+}
+
+TEST_CASE("BackStats cost: the spans field of the basic line is n/a unless the spans are measured", "[back-stats]") {
+    for (const auto& [value, measured] : std::array<std::pair<const char*, bool>, 4>{
+             {{"1", false}, {"1,textures", true}, {"2", true}, {"1,storage", false}}}) {
+        INFO(value);
+        NewGame(value);
+        draw_thread.draw[BackStats::Pipeline] += 3'000'000;
+        const std::string line = Find(Window(), "Back thread: ");
+        CHECK(Contains(line, "us/draw, spans n/a)") == !measured);
+        CHECK(SpanProbes() == measured);
+    }
+    NewGame("3");
+}
+
+TEST_CASE("BackStats cost: the census of the images is asked only while its line prints", "[back-stats]") {
+    // 3.38: the request makes the texture cache's thread walk every image at its next frame.
+    NewGame("1");
+    const u64 asked = shared.video_memory_requested.load();
+    (void)Window();
+    (void)Window();
+    CHECK(shared.video_memory_requested.load() == asked);
+    NewGame("1,textures");
+    const u64 asked_textures = shared.video_memory_requested.load();
+    (void)Window();
+    CHECK(shared.video_memory_requested.load() == asked_textures + 1);
+    NewGame("3");
+}
+
+TEST_CASE("BackStats cost: the probes of the header gates answer as the lines they feed", "[back-stats]") {
+    UseSelection("1");
+    CHECK_FALSE(SpanProbes());
+    CHECK_FALSE(LockProbes());
+    CHECK_FALSE(GuestCallbackProbes());
+    UseSelection("2");
+    CHECK(SpanProbes());
+    CHECK(LockProbes());
+    CHECK(GuestCallbackProbes());
+    UseSelection("1,held");
+    CHECK_FALSE(SpanProbes());
+    CHECK(LockProbes());
+    UseSelection("1,textures");
+    CHECK(SpanProbes());
+    CHECK_FALSE(LockProbes());
+    UseSelection("0");
+    CHECK_FALSE(SpanProbes());
+    CHECK_FALSE(LockProbes());
+    CHECK_FALSE(GuestCallbackProbes());
+    UseSelection("3");
+}
+
+TEST_CASE("BackStats cost: the policy lines print only with their policy", "[back-stats][policy-lines]") {
+    // 3.38: the GPU-written list line prints with gpu_written_lists cut or indirect only, the read back lines with
+    // native_read_back other than fence only. The policies are read once per process: the other cases run in children (1:
+    // gpu_written_lists off; 2: native_read_back fence).
+    const char* const child = std::getenv("BSH_POLICY_CHILD");
+    if (child == nullptr) {
+        NewGame("2");
+        const std::vector<std::string> lines = Window();
+        CHECK(Has(lines, "QMD reads (qmd_read")); // always on (E1-B)
+        CHECK(Has(lines, "GPU-written command lists (15.13):")); // gpu_written_lists=indirect by default (32.215)
+        CHECK(Has(lines, "Read back (native_read_back=trap-early)")); // trap-early by default (32.215)
+        CHECK(Has(lines, "Read back early (native_read_back=trap-early)"));
+        CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // always on (E1-B)
+        const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
+        for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence"}) {
+            INFO(arm);
+            const std::filesystem::path log =
+                std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
+            const int status = std::system(
+                fmt::format("BSH_POLICY_CHILD={} '{}' '[policy-lines]' > '{}' 2>&1", arm, exe.string(), log.string())
+                    .c_str());
+            std::ifstream in{log};
+            const std::string output{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+            std::filesystem::remove(log);
+            INFO(output);
+            CHECK(status == 0);
+            CHECK(Contains(output, "All tests passed"));
+        }
+        NewGame("3");
+        return;
+    }
+    if (std::string_view{child} == "2") {
+        REQUIRE(Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Fence);
+        NewGame("2");
+        const std::vector<std::string> lines = Window();
+        CHECK_FALSE(Has(lines, "Read back (native_read_back="));
+        CHECK_FALSE(Has(lines, "Read back wait (native_read_back="));
+        CHECK_FALSE(Has(lines, "Read back early (native_read_back="));
+        CHECK(Has(lines, "GPU-written command lists (15.13):"));
+        return;
+    }
+    REQUIRE_FALSE(Core::Policy::Session().gpu_written_lists_cut);
+    NewGame("1");
+    const std::vector<std::string> lines = Window();
+    CHECK_FALSE(Has(lines, "GPU-written command lists (15.13):"));
+}
+
+TEST_CASE("BackStats cost: the draw spans and the end of a prepared draw follow the spans' lines", "[back-stats][span-gate]") {
+    // 3.38: Mark stamps only while a line of the spans prints (SpanProbes, not the process mode); PrepareDraw then ends
+    // on its own stamp.
+    UseSelection("1");
+    draw_thread = DrawThread{};
+    draw_thread.last = 1;
+    Mark(BackStats::Pipeline);
+    CHECK(draw_thread.draw[BackStats::Pipeline] == 0);
+    CHECK(draw_thread.last == 1);
+    CHECK(PrepareEndStamp() > 1); // a stamp of its own
+    UseSelection("2");
+    Mark(BackStats::Pipeline);
+    CHECK(draw_thread.draw[BackStats::Pipeline] != 0);
+    const u64 last = draw_thread.last;
+    CHECK(last > 1);
+    CHECK(PrepareEndStamp() == last); // the last span's end
+    UseSelection("1,textures"); // the full texture split reads the spans too
+    Mark(BackStats::Handles);
+    CHECK(draw_thread.draw[BackStats::Handles] != 0);
+    draw_thread = DrawThread{};
+    UseSelection("3");
+}
+
+TEST_CASE("BackStats cost: a game with the statistics on asks the thread budget for the spin edges", "[back-stats]") {
+    // 3.38: the Threads line reads the spin the GPU threads stamp; the overlay's wish is its own (common/thread_budget.h).
+    Common::ThreadBudget::SetWanted(false);
+    NewGame("1");
+    CHECK(Common::ThreadBudget::Wanted());
+    NewGame("0");
+    CHECK_FALSE(Common::ThreadBudget::Wanted());
+    NewGame("3");
+    CHECK(Common::ThreadBudget::Wanted());
+}
+
+TEST_CASE("BackStats cost: the split front's drain waits print on the basic Split handoffs line, not on Cache locks",
+          "[back-stats]") {
+    // docs/back-thread-split-plan.md 3.39: the counters were basic, their text was on the medium "Cache locks" line.
+    for (const char* value : {"1", "2"}) {
+        INFO(value);
+        NewGame(value);
+        Add(shared.drains, 30);
+        Add(shared.drain_ticks, 3'000'000'000ULL); // 1000 us/s at 3000 ticks per us over ten seconds
+        Add(shared.space_ticks, 600'000'000ULL);
+        const std::vector<std::string> lines = Window();
+        const std::string handoffs = Find(lines, "Split handoffs:");
+        INFO(handoffs);
+        std::smatch front;
+        REQUIRE(std::regex_search(handoffs, front,
+                                  std::regex{R"(\. Split front: 3 drains/s waiting ([0-9]+) us/s, ring space ([0-9]+) us/s$)"}));
+        // The two times over the same window and clock: their ratio is the ticks' (5 to 1).
+        CHECK(std::stod(front[1]) == Catch::Approx(5.0 * std::stod(front[2])).epsilon(0.01));
+        CHECK(std::stod(front[1]) > 0.0);
+        CHECK_FALSE(Contains(Find(lines, "Cache locks:"), "Split front"));
+        CHECK(shared.drains.load() == 0); // taken with the basic line
+        CHECK(shared.drain_ticks.load() == 0);
+    }
+    NewGame("3");
 }

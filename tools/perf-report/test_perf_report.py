@@ -6,6 +6,7 @@
 Run: python3 -I tools/perf-report/test_perf_report.py
 """
 import os
+import re
 import sys
 import tempfile
 import types
@@ -150,11 +151,10 @@ def work_line(t, draws_rej=(0, 0, 0), disp_rej=(0, 0, 0, 0)):
             f'{disp_rej[0]}/s, configure {disp_rej[1]}/s, grid limit {disp_rej[2]}/s, exception {disp_rej[3]}/s)')
 
 
-def views_line(t, aspect=0, policy=None):
-    extra = '' if policy is None else f', depth compare off by policy (S16.37) {policy}/s'
+def views_line(t, aspect=0):
     return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Back thread tables and ranges: null views of buffer-backed '
             f'records (S13.47): integer format 0/s, no view of the type 0/s, aspect is not depth {aspect}/s, no depth '
-            f'comparison 0/s, bound colour under depth compare 0/s{extra}; IsRegionGpuModified 5/s')
+            f'comparison 0/s; IsRegionGpuModified 5/s')
 
 
 def untracked(t, program, in_game, tail=''):
@@ -227,18 +227,15 @@ class HealthSigns(unittest.TestCase):
     def test_absent_is_not_zero(self):
         # Statistics on. A report that has the 7.9.50 fields at zero: not shown, not "absent". One that lacks them:
         # "not in this log".
-        with_fields = health([rep(5), storage_line(6, wide=0), views_line(7, policy=0)])
+        with_fields = health([rep(5), storage_line(6, wide=0), views_line(7)])
         self.assertNotIn('7.9.50', with_fields)
-        self.assertNotIn('S16.37', with_fields)
         without = health([rep(5), storage_line(6), views_line(7)])
         self.assertIn('not in this log: dispatches with more than 32 storage buffers (7.9.50)', without)
-        self.assertIn('not in this log: null view, depth compare off by policy (S16.37)', without)
-        shown = health([rep(5), storage_line(6, wide=12), views_line(7, policy=77)])
+        shown = health([rep(5), storage_line(6, wide=12), views_line(7)])
         self.assertIn('dispatches with more than 32 storage buffers (7.9.50): 12 to 12/s in 1 of 1 reports', shown)
-        self.assertIn('depth compare off by policy (S16.37): up to 77/s', shown)
 
     def test_a_clean_run_says_none_per_group(self):
-        text = health([rep(5), storage_line(6, wide=0), work_line(7), views_line(8, policy=0)])
+        text = health([rep(5), storage_line(6, wide=0), work_line(7), views_line(8)])
         for group in ('shaders', 'storage', 'textures'):
             self.assertIn(f'health {group}: none', text)
 
@@ -297,7 +294,12 @@ class HealthSigns(unittest.TestCase):
                 'experimental: y; boundary: process), native_table_pointers=off (origin: per-game; z)')
         text = health([rep(5), line])
         self.assertIn('contained_images=keep (origin EDEN_POLICY), native_table_pointers=off (origin per-game)', text)
-        self.assertNotIn('held_write_grain', text)
+        self.assertNotIn('held_write_grain', text.split('not at their default origin: ')[1].split('\n')[0])
+        # the values of all of them, so two builds with other defaults differ even with every origin "default"
+        self.assertIn('effective values: held_write_grain=grain-4, contained_images=keep, native_table_pointers=off', text)
+        other = health([rep(5), line.replace('held_write_grain=grain-4', 'held_write_grain=grain-8')])
+        self.assertIn('held_write_grain=grain-8', other)
+        self.assertNotIn('held_write_grain=grain-4', other)
         self.assertIn('no "[Policy] effective" line', health([rep(5)]))
         self.assertIn('not at their default origin: none', health([rep(5), line.replace('EDEN_POLICY', 'default').replace('per-game', 'default')]))
 
@@ -328,9 +330,8 @@ def basic_report(t, n, level='basic', filler=0):
               'threads 1.0/s 3000 us/s (in draw lock 0 us/s)',
               f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Vulkan worker: busy 20.0% (idle 80.0%)',
               f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Split handoffs: front waiting for guest submissions 1 times/s, '
-              '2000 us/s, sleeping',
-              f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Cache locks: OnCPUWrite 5/s waiting 1000 us/s; x. Split '
-              'front: 10 drains/s waiting 4000 us/s, ring space 0 us/s']
+              '2000 us/s, sleeping; publishes 0/s. Split front: 10 drains/s waiting 4000 us/s, ring space 0 us/s',
+              f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Cache locks: OnCPUWrite 5/s waiting 1000 us/s; x']
     return lines
 
 
@@ -407,8 +408,10 @@ class Levels(unittest.TestCase):
         self.assertIn('guest threads waiting for the cache locks (OnCPUWrite, all threads): 0.1% of a second', text)
         self.assertIn('Vulkan worker busy: 20.0%', text)
         self.assertIn('query prepare span: 2.0%', text)
-        # The line of PrepareCounter (Sample segments) is not in the basic level: said, not dropped.
-        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups none)', text)
+        # The line of PrepareCounter (Sample segments) is not in the basic level: said, not dropped, with the level that
+        # prints it (back-thread-split-plan.md 3.38).
+        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups none; ask for level medium)',
+                      text)
 
     def test_a_block_does_not_borrow_from_the_next_report(self):
         # The Cache locks line of each report is missing; at level full the figure is simply absent (as before the
@@ -419,7 +422,7 @@ class Levels(unittest.TestCase):
         lines += [header(40.0, 8, 'full')] + [line for line in basic_report(40.0, 8, level='full') if 'Statistics' not in line]
         text, ok = analyse_lines(lines)
         self.assertTrue(ok, text)
-        self.assertNotIn('front waiting on the back (split drains)', text)
+        self.assertNotIn('guest threads waiting for the cache locks', text)
         self.assertNotIn('not in this log (level', text)
 
     def test_a_log_before_the_levels_keeps_the_32_line_window(self):
@@ -451,7 +454,69 @@ class Levels(unittest.TestCase):
         self.assertNotIn('outside the level', text)
         report = analyse_lines([line for n in range(1, 8) for line in
                                 [header(4.0 * n, n, 'basic', groups='storage')] + basic_report(4.0 * n, n)[1:]])[0]
-        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups storage)', report)
+        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups storage; ask for level '
+                      'medium)', report)
+
+    def test_the_basic_report_of_3_38_says_which_figures_need_the_medium_level(self):
+        # docs/back-thread-split-plan.md 3.38: the spans and the cache locks (with the split front's drain waits) left the
+        # basic level; the figures they gave say so and name the level, the basic ones keep their value.
+        lines = []
+        for n in range(1, 8):
+            lines += [line for line in basic_report(4.0 * n, n)
+                      if 'Back thread draw spans' not in line and 'Cache locks' not in line]
+        text, ok = analyse_lines(lines)
+        self.assertTrue(ok, text)
+        for label in ('guest threads waiting for the cache locks (OnCPUWrite, all threads)', 'query prepare span',
+                      'lock wait span'):
+            self.assertIn(f'{label}: not in this log (level basic, groups none; ask for level medium)', text)
+        self.assertIn('front waiting for guest submissions: 0.2% of a second', text)
+        # 3.39: the split front's drain waits are on the basic Split handoffs line, not on Cache locks.
+        self.assertIn('front waiting on the back (split drains): 0.4% of a second', text)
+        self.assertIn('Vulkan worker busy: 20.0%', text)
+        # A medium report has them: no level asked; the full level says nothing about an absent figure, as before.
+        medium = []
+        for n in range(1, 8):
+            medium += basic_report(4.0 * n, n, level='medium')
+        self.assertIn('query prepare span: 2.0%', analyse_lines(medium)[0])
+        self.assertNotIn('span on R', analyse_lines(medium)[0])  # the old format has no R segment: nothing said
+        self.assertIn('PrepareCounter (occlusion segments): not in this log (level medium, groups none)',
+                      analyse_lines(medium)[0])
+
+    def test_the_spans_line_of_10_95_gives_e_and_r_apart(self):
+        # docs/critical-path-study.md 10.95: "on E: ...; on R: ..." with the same names; E's figures as before.
+        lines = []
+        for n in range(1, 8):
+            lines += [line.replace('(% of wall time): flush work 0.1%, query prepare 2.0%, lock wait 1.0%',
+                                   '(% of wall time): on E: flush work 0.1%, query prepare 2.0%, lock wait 1.0%; '
+                                   'on R: flush work 0.0%, query prepare 0.5%, lock wait 3.0%')
+                      for line in basic_report(4.0 * n, n, level='medium')]
+        self.assertTrue(any('; on R: ' in line for line in lines))
+        text = analyse_lines(lines)[0]
+        self.assertIn('query prepare span: 2.0%', text)
+        self.assertIn('lock wait span: 1.0%', text)
+        self.assertIn('query prepare span on R: 0.5%', text)
+        self.assertIn('lock wait span on R: 3.0%', text)
+
+    def test_the_threads_line_gives_each_group_over_the_window(self):
+        # 3.38: the basic "Threads:" line, from the thread budget; a report whose reader had no data yet is left out.
+        def threads(t, front, back):
+            return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Threads: front {front:.1f}% (+10.0% spin), back '
+                    f'{back:.1f}% (+5.0% spin), worker 20.0%, game 80.0%; busiest thread of each group, % of the window, '
+                    'work = CPU - spin')
+        lines = []
+        for n in range(1, 8):
+            block = basic_report(4.0 * n, n)
+            block.insert(2, threads(4.0 * n, 40.0 + n, 60.0) if n != 4 else
+                         f'[{4.0 * n:12.6f}] Render.Vulkan <Info> x: Report: Threads: no data yet (this window sets the '
+                         'baselines)')
+            lines += block
+        text, ok = analyse_lines(lines)
+        self.assertTrue(ok, text)
+        # The window is the reports 2, 3, 5 and 6 with data (4 had none; 1 and 7 are outside the scene window).
+        self.assertRegex(text, r'threads, busiest of each group, % of the window over [0-9] reports: front 4[0-9]\.[0-9]% '
+                               r'\(\+10\.0% spin\), back 60\.0% \(\+5\.0% spin\), worker 20\.0%, game 80\.0%')
+        self.assertIn('threads: not in this log', analyse_lines([line for n in range(1, 8)
+                                                                  for line in basic_report(4.0 * n, n)])[0])
 
     def test_summary_says_the_level(self):
         def summary_of(lines):
@@ -492,6 +557,166 @@ def with_reports(lines, reports):
 
 
 GOOD = [(3.5, 100), (7.5, 100)] + [(11.5 + 4 * k, 50000) for k in range(5)]  # scene 7.5..27.5 s
+
+
+class PostedDraws(unittest.TestCase):
+    """The draws per frame add the draws posted to the render thread to the lent ones (render_thread=on)."""
+
+    def run_analyse(self, with_posted, lent=50000):
+        lines, intervals = play_pair()
+        reports = [(11.5 + 4 * k, lent) for k in range(5)]
+        lines = with_reports(lines, reports)
+        if with_posted:
+            lines += [f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Render thread: verify off; posting (E4): draws posted '
+                      f'60000/s, clears posted 5/s' for t, _ in reports]
+            lines.sort(key=lambda line: float(line[1:13]))
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            return perf_report.analyse(log, types.SimpleNamespace(start=None, end=None, threshold=40000))[0]
+
+    def test_lent_and_posted_are_summed(self):
+        text = self.run_analyse(True)
+        m = re.search(r'draws per frame (\d+) \(lent (\d+) on E, posted (\d+) to the render thread', text)
+        self.assertIsNotNone(m, text)
+        total, lent, posted = (int(g) for g in m.groups())
+        self.assertGreater(posted, 1000)
+        self.assertAlmostEqual(total, lent + posted, delta=1)
+        self.assertIn('draws/s on E (lent)', text)
+
+    def test_the_scene_is_found_by_lent_plus_posted(self):
+        # render_thread=on: few lent draws on E, most posted. The lent count alone is under the threshold.
+        text = self.run_analyse(True, lent=600)
+        self.assertNotIn('no report above', text)
+        self.assertRegex(text, r'draws per frame \d+ \(lent \d+ on E, posted \d+ to the render thread')
+
+    def test_back_time_per_draw_counts_lent_plus_posted(self):
+        # busy 50.0% of a second over 600 + 60000 draws: 500000 us / 60600 = 8.25 us per draw.
+        text = self.run_analyse(True, lent=600)
+        m = re.search(r'back busy per draw ([\d.]+) us \(lent plus posted; includes compute, macros and waits inside the batch', text)
+        self.assertIsNotNone(m, text)
+        self.assertAlmostEqual(float(m[1]), 500000 / 60600, delta=0.01)
+        self.assertNotIn(' us per draw', text)  # the old label read as a pure draw cost
+        self.assertIn('can include preparing posted draws', text)
+
+    def test_no_render_thread_line_keeps_the_lent_count_and_says_so(self):
+        text = self.run_analyse(False)
+        self.assertRegex(text, r'draws per frame \d+ \(lent on E only; posted: not in this log')
+        self.assertNotIn('to the render thread', text)
+
+
+class ExitCode(unittest.TestCase):
+    """--summary exits non-zero whenever SELF-CHECK FAILED is printed, as the normal mode does."""
+
+    def main_status(self, lines, intervals, extra):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            saved, out = sys.argv, io.StringIO()
+            sys.argv = ['perf_report.py', log] + extra
+            try:
+                with contextlib.redirect_stdout(out):
+                    status = perf_report.main()
+            finally:
+                sys.argv = saved
+        return status, out.getvalue()
+
+    def test_summary_fails_when_the_self_check_fails(self):
+        lines, intervals = reviewer_counterexample()
+        for extra in (['--summary', '--from', '4', '--to', '33'], ['--from', '4', '--to', '33']):
+            status, text = self.main_status(lines, intervals, extra)
+            self.assertIn('SELF-CHECK FAILED', text)
+            self.assertEqual(status, 1, extra)
+
+    def test_summary_of_a_good_run_exits_zero(self):
+        lines, intervals = play_pair()
+        status, text = self.main_status(with_reports(lines, GOOD), intervals, ['--summary'])
+        self.assertNotIn('SELF-CHECK FAILED', text)
+        self.assertEqual(status, 0, text)
+
+
+class GivenWindow(unittest.TestCase):
+    """With --from/--to the mean, the p95 and the tail describe the same frames: the interval asked."""
+
+    def test_the_frames_of_the_mean_are_the_frames_of_the_tail(self):
+        lines, intervals = play_pair()
+        lines = with_reports(lines, GOOD)
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            # 12..26 s: the reports inside are 15.5, 19.5 and 23.5, whose own frames would be 11.5..23.5 s.
+            args = types.SimpleNamespace(start=12.0, end=26.0, threshold=40000)
+            text, ok = perf_report.analyse(log, args)
+            tail = perf_report.tail_report(log, lines, args)
+        self.assertTrue(ok, text)
+        taken = int(tail.split(' frames taken')[0].split()[-1])
+        self.assertIn('window 12..26 s of the log (given by --from/--to', text)
+        self.assertRegex(text, rf'frames {taken - 1}: ')  # n frames give n - 1 intervals
+
+    def test_without_from_to_the_frames_are_those_of_the_reports(self):
+        lines, intervals = play_pair()
+        lines = with_reports(lines, GOOD)
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            text, _ = perf_report.analyse(log, types.SimpleNamespace(start=None, end=None, threshold=40000))
+        self.assertNotIn('given by --from/--to', text)
+
+
+def posted_line(t, posted):
+    return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Render thread: verify off; posting (E4): draws posted '
+            f'{posted}/s, clears posted 5/s')
+
+
+class AutomaticTailScene(unittest.TestCase):
+    """The automatic tail finds its stretch by lent plus posted draws, and not where the main window found no scene."""
+
+    def tail(self, lent, posted):
+        lines, intervals = play_pair()
+        reports = [(3.5, 100), (7.5, 100)] + [(11.5 + 4 * k, lent) for k in range(5)]
+        lines = with_reports(lines, reports)
+        lines += [builds_line(11.6, graphics=(2, 30.0, 20.0))]
+        if posted:
+            lines += [posted_line(t, 100 if k < 2 else posted) for k, (t, _) in enumerate(reports)]
+        if True:
+            lines.sort(key=lambda line: float(line[1:13]))
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            args = types.SimpleNamespace(start=None, end=None, threshold=40000)
+            return (perf_report.tail_report(log, lines, args),
+                    '\n'.join(perf_report.shader_lines(log, lines, args)), perf_report.analyse(log, args)[0])
+
+    def test_posted_draws_make_the_scene(self):
+        # render_thread=on: 600 lent and 60000 posted a second. The lent ones alone are the load of a menu.
+        tail, _, _ = self.tail(600, 60000)
+        self.assertIn('1% low', tail)
+        self.assertIn('automatic, 7.5..27.5 s of the log', tail)
+
+    def test_a_run_that_never_reaches_the_threshold_has_no_scene_and_no_tail(self):
+        # a game stopped at a menu: 20000 draws/s all along, the 75th-percentile rule alone would call it a stretch
+        tail, shaders, analysis = self.tail(20000, 0)
+        self.assertIn('no tail, no scene found: no report above 40000 draws/s', tail)
+        self.assertNotIn('1% low', tail)
+        self.assertIn('no played stretch: no scene found', shaders)
+        self.assertIn('no report above 40000 draws/s', analysis)
 
 
 class Tail(unittest.TestCase):

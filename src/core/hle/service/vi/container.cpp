@@ -42,6 +42,12 @@ Container::~Container() {
 }
 
 void Container::OnTerminate() {
+    // docs/critical-path-study.md 10.14: the VSyncThread joins first, in shutdown phase 1 (this runs from the stop
+    // request), with the GPU thread still consuming its compositions. Outside m_lock: ComposeOnDisplay takes it.
+    if (m_conductor) {
+        m_conductor->Stop();
+    }
+
     std::scoped_lock lk{m_lock};
 
     m_is_shut_down = true;

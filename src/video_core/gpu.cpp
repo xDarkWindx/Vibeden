@@ -23,6 +23,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
+#include "common/thread.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/frontend/emu_window.h"
@@ -44,17 +45,19 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/frame_stats_session.h"
+#include "video_core/front_wake.h"
 #include "video_core/gpu.h"
 #include "video_core/render_thread.h"
 #include "video_core/gpu_thread.h"
 #include "video_core/gpu_timestamp.h"
 #include "video_core/host1x/host1x.h"
-#include "video_core/held_write_merge.h"
 #include "video_core/host1x/syncpoint_manager.h"
 #include "video_core/list_diag.h"
 #include "video_core/memory_manager.h"
 #include "video_core/renderer_base.h"
 #include "video_core/shader_notify.h"
+#include "video_core/sync_requests.h"
+#include "video_core/video_core.h"
 
 namespace Tegra {
 
@@ -104,6 +107,15 @@ struct GPU::Impl {
             LOG_WARNING(HW_GPU, "Composite ran outside the TickWork thread {} times; before any TickWork {} times",
                         off, none);
         }
+        // docs/draw-path-plan.md 32.210: the session's total of sync operations dropped at shutdown (the guest cores
+        // are joined by now, so it is final).
+        if (const u64 dropped = sync_ops.Abandoned(); dropped != 0) {
+            LOG_WARNING(HW_GPU, "[SyncOps] shutdown: {} sync operation(s) dropped without running, {} of them guest "
+                                "reads (OnCPURead) that went on with guest memory as it was",
+                        dropped, sync_dropped_reads.load(std::memory_order_relaxed));
+        }
+        // `renderer` is the last member, so it is destroyed first, while channels, shader_notify and the scheduler it
+        // points into are alive (docs/draw-path-plan.md 32.209); the shutdown phases stopped and drained its threads.
     }
 
     std::shared_ptr<Control::ChannelState> CreateChannel(s32 channel_id) {
@@ -190,11 +202,17 @@ struct GPU::Impl {
 
     /// Synchronizes CPU writes with Host GPU memory.
     void InvalidateGPUCache() {
+        // docs/back-thread-split-plan.md 3.38: the full ring line reads this time, the full held lines these counts.
         const VideoCommon::BackStats::ScopedSharedTime list_start{
-            VideoCommon::BackStats::shared.list_start};
-        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::shared.list_start, VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)};
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.invalidate_total, 1);
         }
+        // docs/critical-path-study.md 10.47 and 10.50 (D1): until the caches applied what the Gathers below take out, a landing
+        // of the buffer cache cannot see those writes (ForEachHeld does not); it reads this count instead. The one place a
+        // Gather happens (System::GatherGPUDirtyMemory and the diagnostic's GatherAll are called only here), held to the end,
+        // the early return included.
+        const auto apply_guard = Core::SessionDirtyGuardRegistry().BeginGatherApply();
         // Collected first and applied as one batch: every region used to lock the texture and
         // buffer caches on its own, and each unlock woke a guest CPU thread waiting for them.
         // Per thread: fences can also apply them (fence_manager.h).
@@ -219,7 +237,7 @@ struct GPU::Impl {
             system.GatherGPUDirtyMemory(callback_writes);
         }
         if (cached_writes.empty()) {
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.invalidate_empty, 1);
             }
             if (diag) {
@@ -231,10 +249,8 @@ struct GPU::Impl {
         // Fortune's Weave's batches had ~400 ranges that joined to ~38, and each range went through
         // the texture, buffer and shader caches on its own. Joining stays an exact union (the same
         // bytes, copied from guest memory), and within a page, so a range never spans two buffer
-        // cache buffers (created on page boundaries). EDEN_HELD_WRITE_MERGE=0 turns it off.
-        // One function decides it, and the diagnostic's session records the same value (video_core/held_write_merge.h).
-        const bool merge = VideoCommon::SessionHeldWriteMerge();
-        if (merge && cached_writes.size() > 1) {
+        // cache buffers (created on page boundaries). Always on; the diagnostic's session is told so (core.cpp).
+        if (cached_writes.size() > 1) {
             std::ranges::sort(cached_writes);
             size_t out = 0;
             for (size_t in = 1; in < cached_writes.size(); ++in) {
@@ -249,7 +265,7 @@ struct GPU::Impl {
             }
             cached_writes.resize(out + 1);
         }
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.invalidate_data, 1);
         }
         if (diag) {
@@ -273,24 +289,48 @@ struct GPU::Impl {
     /// Request a host GPU memory flush from the CPU.
     template <typename Func>
     [[nodiscard]] u64 RequestSyncOperation(Func&& action) {
-        std::unique_lock lck{sync_request_mutex};
-        const u64 fence = ++last_sync_fence;
-        sync_requests.emplace_back(std::forward<Func>(action));
-        // V3.1 item 2: set under the lock, with the request already queued (see TickWork).
-        // PD2-E4-B2: sequentially consistent, before the tick that serves it (ExclusiveServer::ServeUntilEmpty).
-        has_sync_requests.store(true, std::memory_order_seq_cst);
-        return fence;
+        // V3.1 item 2: the flag is set under the lock, with the request already queued (see TickWork).
+        return sync_ops.Push(std::forward<Func>(action));
     }
 
     /// Obtains current flush request fence id.
     [[nodiscard]] u64 CurrentSyncRequestFence() const {
-        return current_sync_fence.load(std::memory_order_relaxed);
+        return sync_ops.CurrentFence();
+    }
+
+    /// One serve of the sync requests through the one-at-a-time server (PD2-E4-B2); after shutdown it drops them.
+    void ServeSyncRequests() {
+        sync_server.ServeUntilEmpty([this] { NoteDroppedSyncRequests(sync_ops.ServeQueued()); },
+                                    [this] { return sync_ops.Pending(); });
+    }
+
+    /// docs/draw-path-plan.md 32.210: requests dropped because no thread serves them any more (after BeginShutdown).
+    /// Never silent: the first drop is logged at once, the total when the GPU goes (~Impl).
+    void NoteDroppedSyncRequests(u64 dropped) {
+        if (dropped != 0 && !sync_drop_logged.exchange(true, std::memory_order_relaxed)) {
+            LOG_WARNING(HW_GPU,
+                        "[SyncOps] shutdown: the GPU thread is stopped, so {} sync operation(s) queued after it are "
+                        "dropped without running and their threads go on (a guest read gets guest memory as it is, "
+                        "which may be older than the GPU's bytes); the total is logged when the GPU goes",
+                        dropped);
+        }
     }
 
     void WaitForSyncOperation(const u64 fence) {
         const VideoCommon::BackStats::SyncWaitTimer sync_timer; // GW: by guest core and caller, only with its line
-        std::unique_lock lck{sync_request_mutex};
-        sync_request_cv.wait(lck, [this, fence] { return CurrentSyncRequestFence() >= fence; });
+        // docs/draw-path-plan.md 32.210: after BeginShutdown the waiter drops the queue itself (no thread serves it);
+        // a wait that passes 2 s says who waits on what, once per wait (the diagnostic of a hang this does not cover).
+        sync_ops.Wait(
+            fence, [this] { ServeSyncRequests(); },
+            [this](u64 wait_fence, u64 current, std::chrono::steady_clock::duration waited) {
+                LOG_WARNING(HW_GPU,
+                            "[SyncOps] thread '{}' has waited {} ms for sync operation {} (served up to {}, queued up "
+                            "to {}; GPU thread stopped: {})",
+                            Common::GetCurrentThreadName(),
+                            std::chrono::duration_cast<std::chrono::milliseconds>(waited).count(), wait_fence,
+                            current, sync_ops.LastFence(), sync_ops.Stopped());
+            },
+            std::chrono::seconds{2});
     }
 
     void WaitForIdle() {
@@ -313,27 +353,14 @@ struct GPU::Impl {
         //  - A caller that queues and then makes this thread tick (TickGPU: the GPU thread's queue, and under the split
         //    the deferral to the back) has its release store ordered before that tick by those queues, so the tick it
         //    asked for sees the flag set (or a later clear, which happens only after that request was served).
-        if (!has_sync_requests.load(std::memory_order_acquire)) {
+        if (!sync_ops.MaybePending()) {
             return;
         }
         // docs/draw-path-plan.md 29.9 (PD2-E4-B2): one thread serves at a time, so that the completions (the fence count)
         // follow the queue's order even when several threads tick; a thread that finds the server busy goes on, and the
         // server looks at the queue again after it lets go, so no request waits for a later tick.
-        sync_server.ServeUntilEmpty([this] {
-            std::unique_lock lck{sync_request_mutex};
-            while (!sync_requests.empty()) {
-                auto request = std::move(sync_requests.front());
-                sync_requests.pop_front();
-                sync_request_mutex.unlock();
-                request();
-                current_sync_fence.fetch_add(1, std::memory_order_release);
-                sync_request_mutex.lock();
-                sync_request_cv.notify_all();
-            }
-            // Under the lock with the queue empty: no request can be queued between the loop's last check and this store.
-            has_sync_requests.store(false, std::memory_order_relaxed);
-        },
-        [this] { return has_sync_requests.load(std::memory_order_seq_cst); });
+        // Under the lock with the queue empty the flag is cleared (VideoCommon::SyncRequests::ServeQueued).
+        ServeSyncRequests();
     }
 
     [[nodiscard]] u64 GetTicks() const {
@@ -367,17 +394,47 @@ struct GPU::Impl {
         gpu_thread.StartThread(*renderer, renderer->Context(), scheduler);
     }
 
-    void NotifyShutdown() {
-        gpu_thread.NotifyShutdown();
-        if (VideoCommon::BackStats::Enabled()) {
-            // The GPU thread is joined; the application process and its loader are still alive here.
-            std::string title;
-            const bool title_known = system.GetGameName(title) == Loader::ResultStatus::Success;
-            frame_stats.End(system.GetApplicationProcessProgramID(), title, title_known);
-        }
-        std::unique_lock lk{sync_mutex};
+    void BeginShutdown() {
         shutting_down.store(true, std::memory_order::relaxed);
-        sync_cv.notify_all();
+        // docs/draw-path-plan.md 32.210 and E1-B1 (docs/critical-path-study.md 10.7.1): the guest cores still run until
+        // Kernel::ShutdownCores joins them, and their waits on a sync operation (OnCPURead, WaitForComposite,
+        // WaitForSyncOperation) must return: from here on a request is dropped without running and its waiter goes on.
+        // The GPU thread stays alive and keeps consuming command lists (DmaPusher, PushCommand).
+        sync_ops.Stop();
+        ServeSyncRequests();
+        VideoCommon::CmdDiag::Cancel(true);
+        WakeFront();
+    }
+
+    void StopFrontAndBack() {
+        WakeFront();
+        // Joins the GPU thread; the end of its loop joins the split's back (GpuSplit::Stop with session_end).
+        gpu_thread.NotifyShutdown();
+        // What was queued after the GPU thread's last serve is dropped here (its waiters are gone or went on).
+        ServeSyncRequests();
+    }
+
+    void StopRenderAndFences(u64 program_id, const std::string& title, bool title_known) {
+        if (renderer) {
+            renderer->StopThreads();
+        }
+        if (VideoCommon::BackStats::Enabled()) {
+            // E1-B2: after the last producers of statistics and pipeline refusals (render thread, pipeline workers).
+            frame_stats.End(program_id, title, title_known);
+        }
+    }
+
+    void DrainWorker() {
+        if (renderer) {
+            renderer->DrainWorker();
+        }
+    }
+
+    /// A front waiting with a channel suspended looks at its stop request at once.
+    static void WakeFront() {
+        if (VideoCommon::FrontWake::enabled.load(std::memory_order_relaxed)) {
+            VideoCommon::FrontWake::SessionEvent().Notify(VideoCommon::FrontWake::Origin::Command);
+        }
     }
 
     /// Obtain the CPU Context
@@ -410,16 +467,78 @@ struct GPU::Impl {
         }
         raster_area.preemtive = true;
         VideoCommon::BackStats::NoteGuestGpuModifiedRead(); // draw-path-plan 19.1: this read found bytes to flush
-        const u64 fence = RequestSyncOperation([this, raster_area]() {
+        // docs/draw-path-plan.md 32.182 (native_read_back=trap): the flush for a read also takes the GPU writes over the
+        // pages read before, and the reading thread's wait is counted.
+        const bool read_traps = read_traps_policy;
+        namespace BackStats = VideoCommon::BackStats;
+        const bool read_stats = read_traps && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                                VideoCommon::BackStatsSelection::Level::Medium);
+        // docs/draw-path-plan.md 32.186: the split of the wait (queue, operation, host GPU, wake), only with the line.
+        BackStats::ReadOpStamps stamps{};
+        BackStats::ReadOpStamps* const op_stamps = read_stats ? &stamps : nullptr;
+        const u64 request = read_stats ? BackStats::Stamp() : 0;
+        // docs/draw-path-plan.md 32.186 step 2 (trap-async): the tick of the read download the operation left in flight,
+        // written by the serving thread and read here after the wait (ordered by the sync requests' mutex).
+        u64 read_tick = 0;
+        u64* const read_tick_out = &read_tick;
+        // docs/draw-path-plan.md 32.210: false after the wait when the operation was dropped at shutdown.
+        bool served = false;
+        bool* const served_out = &served;
+        const u64 fence = RequestSyncOperation([this, raster_area, read_traps, op_stamps, read_tick_out, served_out]() {
+            *served_out = true;
+            const u64 op_start = op_stamps != nullptr ? BackStats::Stamp() : 0;
             // Guest writes still held for the caches go in first: the download would otherwise
             // put the GPU's older copy over them (from PokeDinner).
             InvalidateGPUCache();
-            renderer->ReadRasterizer()->FlushRegion(raster_area.start_address, raster_area.end_address - raster_area.start_address);
+            const u64 area_size = raster_area.end_address - raster_area.start_address;
+            if (read_traps) {
+                u64* const outer = BackStats::read_host_ticks;
+                BackStats::read_host_ticks = op_stamps != nullptr ? &op_stamps->host : nullptr;
+                renderer->ReadRasterizer()->FlushRegionForRead(raster_area.start_address, area_size);
+                if (read_back_async_policy) {
+                    *read_tick_out = renderer->ReadRasterizer()->TakeReadDownloadTick();
+                }
+                BackStats::read_host_ticks = outer;
+            } else {
+                renderer->ReadRasterizer()->FlushRegion(raster_area.start_address, area_size);
+            }
+            if (op_stamps != nullptr) {
+                op_stamps->start = op_start;
+                op_stamps->end = BackStats::Stamp();
+            }
         });
         gpu_thread.TickGPU(is_async);
+        const u64 wait_start = read_stats ? BackStats::Stamp() : 0;
         {
-            const VideoCommon::BackStats::SyncReadScope read_scope; // GW: the read path, apart from the other callers
+            const BackStats::SyncReadScope read_scope; // GW: the read path, apart from the other callers
             WaitForSyncOperation(fence);
+        }
+        const u64 op_wait_end = read_stats ? BackStats::Stamp() : 0;
+        if (!served) [[unlikely]] {
+            // Dropped at shutdown (no thread serves the queue): the read goes on with guest memory as it is. Counted;
+            // the first drop and the total are logged (NoteDroppedSyncRequests, ~Impl).
+            sync_dropped_reads.fetch_add(1, std::memory_order_relaxed);
+            return raster_area;
+        }
+        if (read_tick != 0) {
+            // The GPU side went on: this thread waits for the host GPU and lands the bytes in guest memory.
+            renderer->ReadRasterizer()->FinishRead(read_tick);
+        }
+        if (read_stats) {
+            const u64 wait_end = read_tick != 0 ? BackStats::Stamp() : op_wait_end;
+            BackStats::Add(BackStats::shared.read_back_reads, 1);
+            BackStats::Add(BackStats::shared.read_back_wait_ticks, wait_end - wait_start);
+            // Stamps of two threads on one clock: a difference that runs backwards counts as zero.
+            const auto span = [](u64 from, u64 to) { return to > from ? to - from : u64{0}; };
+            const u64 op = span(stamps.start, stamps.end);
+            BackStats::Add(BackStats::shared.read_back_queue_ticks, span(request, stamps.start));
+            BackStats::Add(BackStats::shared.read_back_op_ticks, op > stamps.host ? op - stamps.host : u64{0});
+            // trap: the serving thread's Finish; trap-async: this thread's wait and landing (FinishRead).
+            BackStats::Add(BackStats::shared.read_back_host_ticks, stamps.host + (wait_end - op_wait_end));
+            BackStats::Add(BackStats::shared.read_back_wake_ticks, span(stamps.end, op_wait_end));
+            if (read_tick != 0) {
+                BackStats::Add(BackStats::shared.read_back_async_reads, 1);
+            }
         }
         return raster_area;
     }
@@ -561,7 +680,6 @@ struct GPU::Impl {
     // previous members has been destroyed
     VideoCommon::GPUThread::ThreadManager gpu_thread;
 
-    std::unique_ptr<VideoCore::RendererBase> renderer;
     const bool use_nvdec;
 
     s32 new_channel_id{1};
@@ -574,23 +692,23 @@ struct GPU::Impl {
 
     std::array<std::list<u32>, Service::Nvidia::MaxSyncPoints> syncpt_interrupts;
 
-    std::mutex sync_mutex;
     std::mutex device_mutex;
 
-    std::condition_variable sync_cv;
-
-    std::list<std::function<void()>> sync_requests;
-    /// V3.1 item 2: set with each request queued, cleared under sync_request_mutex once TickWork emptied the queue;
-    /// TickWork reads it without the lock.
-    std::atomic<bool> has_sync_requests{};
-    std::atomic<u64> current_sync_fence{};
+    /// The sync operations' queue, its fences and its end at shutdown (docs/draw-path-plan.md 32.210).
+    VideoCommon::SyncRequests sync_ops;
+    std::atomic<bool> sync_drop_logged{};
+    /// Guest reads (OnCPURead) whose operation was dropped at shutdown.
+    std::atomic<u64> sync_dropped_reads{};
     /// The report timestamp's session state (docs/ocarina-walk-design.md 9.1, P-1); the policy is frozen per process.
     GpuTimestampSession timestamp_session{Core::Policy::Session().native_gpu_nanoseconds};
-    u64 last_sync_fence{};
-    std::mutex sync_request_mutex;
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap); the policy is frozen per process, and runs as fence outside
+    /// Vulkan (32.216, D6).
+    const bool read_traps_policy{Core::Policy::NativeReadBackTraps(VideoCore::EffectiveNativeReadBack())};
+    /// docs/draw-path-plan.md 32.186 step 2: native_read_back=trap-async and the early modes of 32.188 (the read's
+    /// download may be left in flight).
+    const bool read_back_async_policy{Core::Policy::NativeReadBackAsync(VideoCore::EffectiveNativeReadBack())};
     /// PD2-E4-B2: the one thread that serves the sync requests at a time.
     VideoCommon::RenderThread::ExclusiveServer sync_server;
-    std::condition_variable sync_request_cv;
 
     const bool is_async;
 
@@ -605,6 +723,11 @@ struct GPU::Impl {
     std::deque<size_t> request_swap_counters;
     std::mutex request_swap_mutex;
     u64 pending_composite_fence{};
+
+    // Last on purpose: members are destroyed in reverse order of declaration, so the renderer goes first, while channels
+    // (Maxwell3D's dirty flags), shader_notify (its pipeline workers) and the scheduler are alive
+    // (docs/draw-path-plan.md 32.209, docs/critical-path-study.md 10.7.2).
+    std::unique_ptr<VideoCore::RendererBase> renderer;
 };
 
 GPU::GPU(Core::System& system, bool is_async, bool use_nvdec)
@@ -762,8 +885,20 @@ void GPU::Start() {
     impl->Start();
 }
 
-void GPU::NotifyShutdown() {
-    impl->NotifyShutdown();
+void GPU::BeginShutdown() {
+    impl->BeginShutdown();
+}
+
+void GPU::StopFrontAndBack() {
+    impl->StopFrontAndBack();
+}
+
+void GPU::StopRenderAndFences(u64 program_id, const std::string& title, bool title_known) {
+    impl->StopRenderAndFences(program_id, title, title_known);
+}
+
+void GPU::DrainWorker() {
+    impl->DrainWorker();
 }
 
 void GPU::WaitForIdle() {

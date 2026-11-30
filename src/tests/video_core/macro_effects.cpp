@@ -85,16 +85,16 @@ struct Macro {
     [[nodiscard]] std::set<Word> Run(std::vector<Word> parameters, bool* success = nullptr) const {
         TuringMacroInterpreter interpreter;
         std::set<Word> emitted;
+        const auto memory_read = [](std::uint64_t, std::span<Word> words) {
+            std::ranges::fill(words, 7U);
+            return true;
+        };
         const auto result = interpreter.Execute(
             raw, 0, parameters, [](Word) { return 0U; },
             [&](Word method, Word) {
                 emitted.insert(method);
                 return true;
-            },
-            [](std::uint64_t, std::span<Word> words) {
-                std::ranges::fill(words, 7U);
-                return true;
-            });
+            }, memory_read);
         if (success != nullptr) {
             *success = result.success;
         }
@@ -328,12 +328,12 @@ TEST_CASE("macro effects: eligibility, the first reason in order", "[macro-effec
     fifo_code.push_back(Nop(true));
     fifo_code.push_back(Nop());
     const Macro fifo_macro(fifo_code);
+    const auto memory_read = [&](std::uint64_t, std::span<Word>) {
+        read = true;
+        return true;
+    };
     const auto result = interpreter.Execute(
-        fifo_macro.raw, 0, parameters, [](Word) { return 0U; }, [](Word, Word) { return true; },
-        [&](std::uint64_t, std::span<Word>) {
-            read = true;
-            return true;
-        });
+        fifo_macro.raw, 0, parameters, [](Word) { return 0U; }, [](Word, Word) { return true; }, memory_read);
     CHECK(result.success);
     CHECK(read);
 }
@@ -406,6 +406,11 @@ TEST_CASE("macro effects: random macros, every method a real run emits is in the
             std::set<Word> emitted;
             std::set<Word> registers;
             bool memory = false;
+            const auto memory_read = [&](std::uint64_t, std::span<Word> words) {
+                memory = true;
+                std::ranges::fill(words, 1U);
+                return true;
+            };
             interpreter.Execute(
                 macro.raw, 0, parameters,
                 [&](Word address) {
@@ -415,12 +420,7 @@ TEST_CASE("macro effects: random macros, every method a real run emits is in the
                 [&](Word method, Word) {
                     emitted.insert(method);
                     return true;
-                },
-                [&](std::uint64_t, std::span<Word> words) {
-                    memory = true;
-                    std::ranges::fill(words, 1U);
-                    return true;
-                });
+                }, memory_read);
             if (memory && effects.methods_known) {
                 // The read came through MME_DMA_READ_FIFOED, which the interpreter consumes itself.
                 CHECK(std::ranges::binary_search(effects.methods, ME::MmeDmaReadFifoed));

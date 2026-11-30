@@ -584,7 +584,7 @@ inline Announcement AnnounceConfig(const Config& config, u32 serial) {
     return {{Level::Info, std::move(text)}};
 }
 
-/// core.cpp: the production door of BeginSession. `merge_on` is the value the upload uses (video_core/held_write_merge.h) and `grain` the
+/// core.cpp: the production door of BeginSession. `merge_on` is the value the upload uses (always true in production) and `grain` the
 /// name of the held_write_grain policy; both are per process and handed here so that the session records them and does not read them.
 inline BeginStatus BeginSessionFromEnvironment(bool merge_on, const char* grain) {
     return BeginSession(ResolveConfig([](const char* name) { return std::getenv(name); }, merge_on, grain != nullptr ? grain : ""));

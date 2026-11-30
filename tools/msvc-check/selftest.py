@@ -104,5 +104,93 @@ with tempfile.TemporaryDirectory() as tmp:
     else:
         expect("real clang available", False, "clang++ not found")
 
+
+# ---- Lexical rules (lexical.py): each case builds its own repository; a fake clang that accepts everything isolates them.
+QT_CMAKE = "target_link_libraries(yuzu PRIVATE Qt6::Widgets)\n"
+TPL_CLASS = "struct Rast {\n    void Draw(int a);\n    int Body;\n    template <typename T> void InClass(T&& t);\n};\n"
+LEX_COUNTER = [0]
+
+
+def lex_case(name, base_files, work_files, rc, present=(), absent=(), links=None):
+    """Commit base_files, apply work_files (a None value deletes), run main(); check the exit code and output."""
+    LEX_COUNTER[0] += 1
+    repo = os.path.join(tmp, f"lex{LEX_COUNTER[0]}")
+    bindir = os.path.join(tmp, f"lexbin{LEX_COUNTER[0]}")
+    os.makedirs(bindir)
+    fake_clang(bindir, "exit 0")
+    subprocess.run(["git", "init", "-q", repo], check=True)
+
+    def put(files):
+        for path, text in files.items():
+            full = os.path.join(repo, path)
+            if text is None:
+                os.unlink(full)
+                continue
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w") as f:
+                f.write(text)
+    put(base_files)
+    subprocess.run(["git", "-C", repo, "add", "-A"], check=True)
+    subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"], check=True)
+    put(work_files)
+    for link, target in (links or {}).items():
+        os.symlink(target, os.path.join(repo, link))
+    run = subprocess.run([sys.executable, "-I", CHECK, "--root", repo, "--include", tmp, "HEAD"], capture_output=True,
+                         text=True, env={**os.environ, "PATH": bindir + os.pathsep + old_path})
+    ok = run.returncode == rc and all(x in run.stdout for x in present) and not any(x in run.stdout for x in absent)
+    expect(name, ok, f"rc={run.returncode} out={run.stdout!r}")
+
+
+QT_BASE = {"src/yuzu/CMakeLists.txt": QT_CMAKE, "src/yuzu/main.cpp": '#include "common/h.h"\n',
+           "src/common/h.h": "int x;\n", "src/other/o.h": "int y;\n"}
+lex_case("Qt: changed line `int slots;` in a reachable header -> finding", QT_BASE,
+         {"src/common/h.h": "int x;\nint slots;\n"}, 1, ["FINDING src/common/h.h:2: Qt keyword macro 'slots'",
+                                                         "reached from src/yuzu/main.cpp"])
+lex_case("Qt: the same in a header no root reaches -> none", QT_BASE, {"src/other/o.h": "int y;\nint slots;\n"}, 0,
+         ["0 finding(s)"], ["Qt keyword"])
+lex_case("Qt: angle-bracket project include is followed", {**QT_BASE, "src/yuzu/main.cpp": "#include <common/h.h>\n"},
+         {"src/common/h.h": "int x;\nint slots;\n"}, 1, ["Qt keyword macro 'slots'"])
+lex_case("Qt: a new include makes an unchanged header with emit(x) reachable -> finding on it",
+         {**QT_BASE, "src/yuzu/main.cpp": "int m;\n", "src/common/mid.h": '#include "leaf.h"\n',
+          "src/common/leaf.h": "bool f() { return !emit(1); }\n"},
+         {"src/yuzu/main.cpp": '#include "common/mid.h"\n'}, 1,
+         ["FINDING src/common/leaf.h:1: Qt keyword macro 'emit'", "via src/common/mid.h"])
+lex_case("Qt: the words in a comment, a string and a raw string -> none", QT_BASE,
+         {"src/common/h.h": 'int x;\n// emit signals\n/* slots\n foreach */\nconst char* a = "forever emit";\n'
+                            'const char* b = R"x(slots\nsignals)x";\n'}, 0, ["0 finding(s)"], ["Qt keyword"])
+lex_case("Qt: a file inside a Qt root using emit -> none", QT_BASE, {"src/yuzu/main.cpp": '#include "common/h.h"\nvoid g() { emit f(); }\n'},
+         0, ["0 finding(s)"], ["Qt keyword"])
+lex_case("Qt: an old hit on an unchanged line of a file reachable at base -> a count, not a finding",
+         {**QT_BASE, "src/common/h.h": "int slots;\n"}, {"src/common/h.h": "int slots;\nint z;\n"}, 0,
+         ["1 hit(s) already present"], ["FINDING"])
+lex_case("Qt: an unreadable reachable file -> failed, exit 3", QT_BASE,
+         {"src/yuzu/main.cpp": '#include "common/h.h"\n#include "common/bad.h"\n'}, 3,
+         ["[failed] src/common/bad.h", "1 failed"],
+         links={"src/common/bad.h": os.path.join(tmp, "does-not-exist")})
+
+TPL_BASE = {"src/yuzu/CMakeLists.txt": QT_CMAKE, "src/v/r.h": TPL_CLASS, "src/v/r.cpp": '#include "v/r.h"\n'}
+TPL_HEAD = '#include "v/r.h"\n'
+lex_case("template: the 9f23055 shape (member Draw hides parameter Draw) -> finding", TPL_BASE,
+         {"src/v/r.cpp": TPL_HEAD + "template <typename Draw>\nvoid Rast::LendDraw(Draw&& draw) {}\n"}, 1,
+         ["FINDING src/v/r.cpp:3: template parameter 'Draw' is hidden by member Rast::Draw"])
+lex_case("template: a data member of that name hides it too", TPL_BASE,
+         {"src/v/r.cpp": TPL_HEAD + "template <class Body>\nvoid Rast::Lend(Body&& b) {}\n"}, 1,
+         ["template parameter 'Body' is hidden by member Rast::Body"])
+lex_case("template: the parameter renamed -> none", TPL_BASE,
+         {"src/v/r.cpp": TPL_HEAD + "template <typename Fn>\nvoid Rast::LendDraw(Fn&& draw) {}\n"}, 0,
+         ["0 finding(s)", "1 template definition(s) examined"], ["FINDING"])
+lex_case("template: an in-class member template with that name -> none (only out-of-class definitions)",
+         {**TPL_BASE, "src/v/r.h": TPL_CLASS.replace("};", "};\n")},
+         {"src/v/r.h": TPL_CLASS.replace("int Body;", "").replace("template <typename T> void InClass(T&& t);",
+                                                                     "template <typename Draw> void In(Draw&& d) { Draw x; }")},
+         0, ["0 finding(s)", "0 template definition(s)"], ["FINDING"])
+lex_case("template: the class body is not found -> a `not checked` line, not a silent pass", TPL_BASE,
+         {"src/v/r.cpp": TPL_HEAD + "template <typename T>\nvoid Missing::F(T&& t) {}\n"}, 0,
+         ["[not checked] src/v/r.cpp:3: template definition Missing::F", "1 not checked"], ["FINDING"])
+lex_case("template: only changed lines count (an old definition is not re-reported)",
+         {**TPL_BASE, "src/v/r.cpp": TPL_HEAD + "template <typename Draw>\nvoid Rast::LendDraw(Draw&& draw) {}\n"},
+         {"src/v/r.cpp": TPL_HEAD + "template <typename Draw>\nvoid Rast::LendDraw(Draw&& draw) {}\nint z;\n"}, 0,
+         ["0 finding(s)"], ["FINDING"])
+
 print("msvc-check selftest:", "FAILED " + str(len(failures)) if failures else "all passed")
 sys.exit(1 if failures else 0)

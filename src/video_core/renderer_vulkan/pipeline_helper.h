@@ -388,7 +388,6 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                                  const Shader::Info& info, RescalingPushConstant& rescaling,
                                  const VideoCommon::SamplerId*& samplers,
                                  const VideoCommon::ImageViewInOut*& views,
-                                 bool null_depth_compare_tables,
                                  CompactTextureBinding* compact = nullptr) {
     const u32 num_texture_buffers = Shader::NumDescriptors(info.texture_buffer_descriptors);
     const u32 num_image_buffers = Shader::NumDescriptors(info.image_buffer_descriptors);
@@ -423,25 +422,17 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                     .integer_format = VideoCore::Surface::IsPixelFormatInteger(image_view.format),
                     .aspect = ToViewAspect(image_view.ViewAspectMask()),
                     .supports_depth_compare = image_view.SupportsDepthComparison(),
-                    .bind_color_under_depth = Core::Policy::Session().buffer_table_depth_on_color_bind,
-                    // Policy buffer_table_depth_compare (S16.37), kept by the pipeline from its creation.
-                    .null_depth_compare = null_depth_compare_tables,
                 });
-                if (choice == VideoCommon::BufferTextureView::UseColorUnderDepth && VideoCommon::BackStats::Enabled()) {
-                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_view_color_under_depth, 1);
-                }
+                // docs/back-thread-split-plan.md 3.38: the medium tables and ranges line.
                 if (choice != VideoCommon::BufferTextureView::Use &&
-                    choice != VideoCommon::BufferTextureView::UseColorUnderDepth &&
                     choice != VideoCommon::BufferTextureView::NullEmpty) {
                     namespace BackStats = VideoCommon::BackStats;
-                    if (BackStats::Enabled()) {
+                    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                         auto& shared = BackStats::shared;
                         BackStats::Add(choice == VideoCommon::BufferTextureView::NullInteger ? shared.buffer_view_null_integer
                                        : choice == VideoCommon::BufferTextureView::NullNoHandle ? shared.buffer_view_null_no_handle
                                        : choice == VideoCommon::BufferTextureView::NullNotDepth ? shared.buffer_view_null_not_depth
-                                       : choice == VideoCommon::BufferTextureView::NullDepthComparePolicy
-                                           ? shared.buffer_view_null_depth_compare_policy
-                                           : shared.buffer_view_null_no_depth_compare,
+                                       : shared.buffer_view_null_no_depth_compare,
                                        1);
                     }
                     // One line per distinct (choice, format, type, depth), up to 32, then one line for the limit
@@ -467,8 +458,7 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                             VideoCommon::BufferTextureViewWarnings::LIMIT);
                     }
                 }
-                if (choice != VideoCommon::BufferTextureView::Use &&
-                    choice != VideoCommon::BufferTextureView::UseColorUnderDepth)
+                if (choice != VideoCommon::BufferTextureView::Use)
                     vk_image_view = VK_NULL_HANDLE;
             }
             if (vk_image_view == VK_NULL_HANDLE) {
@@ -499,7 +489,8 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
             // the table did not change and the banks are the same.
             const bool patchable = cache.generation == generation &&
                                    cache.words.size() == size_t{desc.count} * words_per_entry &&
-                                   cache.keys.size() == desc.count;
+                                   cache.keys.size() == desc.count &&
+                                   cache.rescaled_elements.size() == desc.count; // TC-M1: kept across rebuilds in place
             const bool same_banks = patchable && cache.current && reusable &&
                                     cache.view_stamp == block.view_stamp &&
                                     cache.sampler_stamp == block.sampler_stamp;
@@ -544,7 +535,7 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
             if (same_banks || patched) {
                 guest_descriptor_queue.AddEntries(cache.words.data(), desc.count);
                 // Not on the helper thread of draw_sides=parallel: draw_thread is the back's (draw-path-plan 26).
-                if (VideoCommon::BackStats::Enabled() && !VideoCommon::DrawSideWorker::OnHelper()) {
+                if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors, VideoCommon::BackStatsSelection::Level::Full)) {
                     VideoCommon::BackStats::draw_thread.copied_bytes +=
                         u64{desc.count} * sizeof(DescriptorUpdateEntry);
                 }

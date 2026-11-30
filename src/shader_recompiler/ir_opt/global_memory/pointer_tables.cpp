@@ -184,7 +184,10 @@ void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<Storag
                          std::unordered_set<const IR::Inst*>& visited, DynamicLeaf& declared, u32 indirect) {
     const auto add = [&](u64 slot) {
         const StorageBufferAddr pointer{.index = index, .offset = static_cast<u32>(slot)};
-        if (IsPointerSlot(slot) && std::ranges::find(slots, pointer) == slots.end()) {
+        // A predicate, not std::ranges::find: with clang-cl the MSVC STL takes its vectorized find for this 12-byte
+        // trivially comparable struct and stops the build ("unexpected size").
+        if (IsPointerSlot(slot) &&
+            std::ranges::none_of(slots, [&](const StorageBufferAddr& other) { return other == pointer; })) {
             slots.push_back(pointer);
         }
     };
@@ -202,7 +205,8 @@ void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<Storag
                 add(u64{form.array->base} + u64{slot} * form.array->stride);
             }
             const DynamicLeaf::Array array{index, form.array->base, form.array->stride};
-            if (std::ranges::find(declared.arrays, array) == declared.arrays.end()) {
+            if (std::ranges::none_of(declared.arrays, // as for the slots above
+                                     [&](const DynamicLeaf::Array& other) { return other == array; })) {
                 declared.arrays.push_back(array);
             }
         }
@@ -292,7 +296,8 @@ void DynamicTableEntries(const IR::Inst& load, u32& dropped, DynamicLeaf& declar
         const u32 index{holder->Arg(0).U32()};
         const auto add = [&](const StorageBufferAddr& slot) {
             const StorageBufferAddr entry{.index = slot.index, .offset = slot.offset, .indirect = indirect};
-            if (std::ranges::find(entries, entry) == entries.end()) {
+            if (std::ranges::none_of(entries, // a predicate: see CollectPointerSlots
+                                     [&](const StorageBufferAddr& other) { return other == entry; })) {
                 entries.push_back(entry);
             }
         };
@@ -372,7 +377,9 @@ void ResolvePhiBases(StorageInfo& info) {
                     .index = phi_base.index, .offset = static_cast<u32>(offset), .indirect = phi_base.indirect};
                 auto& candidates{phi_base.indirect == ~0U ? declared.array_slots : declared.table_entries};
                 const auto& known{phi_base.indirect == ~0U ? declared_slots : declared_entries};
-                if (known.contains(candidate) && std::ranges::find(candidates, candidate) == candidates.end()) {
+                if (known.contains(candidate) && // a predicate: see CollectPointerSlots
+                    std::ranges::none_of(candidates,
+                                         [&](const StorageBufferAddr& other) { return other == candidate; })) {
                     candidates.push_back(candidate);
                 }
             }

@@ -25,6 +25,7 @@
 #include "video_core/list_diag/cmd.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
+#include "video_core/session_lifecycle.h"
 #include "video_core/texture_cache/util.h"
 
 namespace Tegra {
@@ -36,6 +37,15 @@ bool MemoryManager::IsShuttingDown() const {
 using Tegra::Memory::GuestMemoryFlags;
 
 std::atomic<size_t> MemoryManager::unique_identifier_generator{};
+
+namespace {
+/// docs/critical-path-study.md 10.19: every live manager, so that the drain reaches an address space bound to no channel
+/// too. Never destroyed: a manager may outlive the static destructors' order (it is owned by the System).
+Core::DeferredUnmapOwners<MemoryManager>& DeferredOwners() {
+    static auto* const owners = new Core::DeferredUnmapOwners<MemoryManager>();
+    return *owners;
+}
+} // namespace
 
 MemoryManager::MemoryManager(Core::System& system_, MaxwellDeviceMemoryManager& memory_, u64 address_space_bits_, GPUVAddr split_address_, u64 big_page_bits_, u64 page_bits_)
     : system{system_}, memory{memory_}, address_space_bits{address_space_bits_}
@@ -63,6 +73,7 @@ MemoryManager::MemoryManager(Core::System& system_, MaxwellDeviceMemoryManager& 
     big_entries.resize(big_page_table_size / 32, 0);
     big_page_continuous.resize(big_page_table_size / continuous_bits, 0);
     entries.resize(page_table_size / 32, 0);
+    DeferredOwners().Add(this);
 }
 
 MemoryManager::MemoryManager(Core::System& system_, u64 address_space_bits_, GPUVAddr split_address_, u64 big_page_bits_, u64 page_bits_)
@@ -73,7 +84,26 @@ void MemoryManager::SetNativeSyncpointShim(GPUVAddr address) {
     native_syncpoint_shim.store(address, std::memory_order_release);
 }
 
-MemoryManager::~MemoryManager() = default;
+MemoryManager::~MemoryManager() {
+    // An address space destroyed before the drain takes its held requests with it (counted by the queue): nothing reads
+    // its tables any more.
+    DeferredOwners().Remove(this);
+}
+
+std::size_t MemoryManager::DrainDeferredUnmaps() {
+    return DeferredOwners().DrainAll([](MemoryManager& manager) {
+        return manager.deferred_unmaps.Drain([&manager](const DeferredUnmap& request) {
+            switch (request.kind) {
+            case DeferredUnmap::Kind::Unmap:
+                manager.UnmapNow(request.gpu_addr, request.size);
+                break;
+            case DeferredUnmap::Kind::MapSparse:
+                manager.MapSparseNow(request.gpu_addr, request.size, request.is_big_pages);
+                break;
+            }
+        });
+    });
+}
 
 MemoryManager::EntryType MemoryManager::GetEntry(size_t position, bool is_big_page) const {
     if (is_big_page) {
@@ -232,14 +262,14 @@ public:
     ContiguousChange(MemoryManager& manager_, GPUVAddr gpu_addr_, std::size_t size_)
         : manager{manager_}, gpu_addr{gpu_addr_}, size{size_} {
         const std::size_t dropped = manager.contiguous_runs.BeginChange(gpu_addr, size, manager.big_page_size);
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (docs/back-thread-split-plan.md 3.38)
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.contiguous_mapping_changes, 1);
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.contiguous_runs_dropped, dropped);
         }
     }
     ~ContiguousChange() {
         const std::size_t dropped = manager.contiguous_runs.EndChange(gpu_addr, size, manager.big_page_size);
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.contiguous_runs_dropped, dropped);
         }
     }
@@ -252,7 +282,19 @@ private:
     std::size_t size;
 };
 
+bool MemoryManager::RefusesRemap(GPUVAddr gpu_addr, std::size_t size, const Core::RequestReleases* released) {
+    return deferred_unmaps.RefuseOverlap(
+        [gpu_addr, size](const DeferredUnmap& held) {
+            return Core::RangesOverlap(held.gpu_addr, held.size, gpu_addr, size);
+        },
+        released == nullptr ? "GPU VA map" : "GPU VA map batch", gpu_addr, size, released);
+}
+
 GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages) {
+    // 10.32: the held request would erase this mapping at the drain; refused, the table stays as the GPU reads it.
+    if (RefusesRemap(gpu_addr, size)) [[unlikely]] {
+        return 0;
+    }
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
@@ -265,6 +307,16 @@ GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size,
 }
 
 GPUVAddr MemoryManager::MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages) {
+    // 10.23 (E1-A-B2): a sparse mapping's release (nvhost_as_gpu FreeMappingLocked, UnmapBuffer, Remap, NativeRemap)
+    // turns Mapped entries into Reserved ones; from phase 1 to the drain it is held with Unmap, in one FIFO.
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredUnmap::Kind::MapSparse, gpu_addr, size, is_big_pages});
+    if (!body) {
+        return gpu_addr;
+    }
+    return MapSparseNow(gpu_addr, size, is_big_pages);
+}
+
+GPUVAddr MemoryManager::MapSparseNow(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages) {
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
@@ -279,6 +331,16 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
     if (size == 0) {
         return;
     }
+    // 10.19 (E1-A-B2): from phase 1 to the drain after phase 4 the translation stays, for a GPFIFO still being fetched.
+    // 10.23: counted in flight until the body ends, so that phase 1's entry waits for it.
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredUnmap::Kind::Unmap, gpu_addr, size, false});
+    if (!body) {
+        return;
+    }
+    UnmapNow(gpu_addr, size);
+}
+
+void MemoryManager::UnmapNow(GPUVAddr gpu_addr, std::size_t size) {
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
@@ -370,6 +432,12 @@ void MemoryManager::Write(GPUVAddr addr, T data) {
     }
 
     ASSERT(false);
+}
+
+u32 MemoryManager::AddU32AtDevice(DAddr device_addr, u32 delta) {
+    const u32 value = memory.Read<u32>(device_addr) + delta;
+    memory.Write<u32>(device_addr, value);
+    return value;
 }
 
 template std::optional<u8> MemoryManager::TryRead<u8>(GPUVAddr addr) const;
@@ -485,6 +553,14 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
             rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
         }
         u8* physical = memory.GetPointer<u8>(dev_addr_base);
+        // docs/critical-path-study.md 10.23 item 3: a device page unmapped just before the shutdown's window opened
+        // reads as zeros while the window is open (counted); outside it the copy is what it always was.
+        if (physical == nullptr) [[unlikely]] {
+            if (VideoCommon::SessionLifecycle::Current().AbsorbNullRead(dest_buffer, copy_amount)) {
+                dest_buffer = static_cast<u8*>(dest_buffer) + copy_amount;
+                return;
+            }
+        }
         std::memcpy(dest_buffer, physical, copy_amount);
         dest_buffer = static_cast<u8*>(dest_buffer) + copy_amount;
     };
@@ -497,7 +573,11 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
             memory.ReadBlockUnsafe(dev_addr_base, dest_buffer, copy_amount);
         } else {
             u8* physical = memory.GetPointer<u8>(dev_addr_base);
-            std::memcpy(dest_buffer, physical, copy_amount);
+            // 10.23 item 3, as in mapped_normal: zeros only inside the window.
+            if (physical != nullptr ||
+                !VideoCommon::SessionLifecycle::Current().AbsorbNullRead(dest_buffer, copy_amount)) [[likely]] {
+                std::memcpy(dest_buffer, physical, copy_amount);
+            }
         }
         dest_buffer = static_cast<u8*>(dest_buffer) + copy_amount;
     };
@@ -528,6 +608,14 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
             rasterizer->InvalidateRegion(dev_addr_base, copy_amount, which);
         }
         u8* physical = memory.GetPointer<u8>(dev_addr_base);
+        // 10.23 item 3: inside the shutdown's window a write to an unmapped device page is skipped (counted); outside
+        // it the copy is what it always was.
+        if (physical == nullptr) [[unlikely]] {
+            if (VideoCommon::SessionLifecycle::Current().AbsorbNullWrite()) {
+                src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
+                return;
+            }
+        }
         std::memcpy(physical, src_buffer, copy_amount);
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
@@ -540,7 +628,10 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
             memory.WriteBlockUnsafe(dev_addr_base, src_buffer, copy_amount);
         } else {
             u8* physical = memory.GetPointer<u8>(dev_addr_base);
-        std::memcpy(physical, src_buffer, copy_amount);
+            // 10.23 item 3, as in mapped_normal: skipped only inside the window.
+            if (physical != nullptr || !VideoCommon::SessionLifecycle::Current().AbsorbNullWrite()) [[likely]] {
+                std::memcpy(physical, src_buffer, copy_amount);
+            }
         }
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
@@ -879,7 +970,7 @@ std::size_t MemoryManager::DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t m
         return static_cast<std::size_t>(found.size);
     }
     // Inventory 7.9.37 (7.9-D23): how many calls still walk the table; decides P5 (per-thread caches).
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(BackStats::shared.device_contiguous_walks, 1);
     }
     // Walk past the request so bindings that slide forward through the same run hit the cache.
@@ -887,7 +978,7 @@ std::size_t MemoryManager::DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t m
     const std::size_t result = static_cast<std::size_t>((std::min<u64>)(run.size, max_size));
     using Store = VideoCommon::ContiguousRunCache<128>::StoreResult;
     const Store stored = contiguous_runs.Store(found.ticket, run);
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         if (stored == Store::KeptEvictingValid) {
             BackStats::Add(BackStats::shared.contiguous_valid_evicted, 1);
         } else if (stored == Store::NotKeptChange) {

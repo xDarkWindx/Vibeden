@@ -23,22 +23,31 @@
 #endif
 #endif
 
-#include "video_core/draw_side_worker.h"
 #include "common/common_types.h"
 #include "core/hardware_properties.h"
 #include "video_core/back_stats_selection.h"
+#include "video_core/buffer_cache/write_page_census.h"
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/draw_path_stats.h"
 #include "video_core/draw_sides.h"
 #include "video_core/draw_shortcuts.h"
+#include "video_core/engines/acquire_answer.h"
+#include "video_core/ring_publish.h"
 #include "video_core/ring_shortcuts.h"
+#include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/fence_wait_stats.h"
+#include "video_core/forced_wait_slice.h"
+#include "video_core/texture_cache/collector_budget.h"
+#include "video_core/texture_cache/video_memory_census.h"
 #include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
+#include "video_core/gpu_written_list_indirect.h"
 #include "video_core/guest_callback_stats.h"
 #include "video_core/held_shape.h"
 #include "video_core/macro_on_back.h"
 #include "video_core/macro_read_md.h"
+#include "video_core/qmd_read.h"
+#include "video_core/inline_upload_runs.h"
 #include "video_core/macro_read_sim.h"
 #include "video_core/register_write_stats.h"
 #include "video_core/shader_build_stats.h"
@@ -53,6 +62,8 @@
 // Ownership: DrawThread is touched only by the thread that prepares draws (one at a time: the
 // split hands it over with a join or a drain). Everything other threads write is in Shared, as
 // relaxed atomics: each value is atomic by itself and a report a chunk late does not matter.
+// The draw spans (Mark) are the one exception (docs/critical-path-study.md 10.95): they go to the calling thread's
+// collector (span_collector), which is draw_thread's on every thread but the render thread inside a posted draw (RenderSpans).
 namespace VideoCommon::BackStats {
 
 /// 0 off, 1 on, 2 on with the verification (the part `verify`: serialized stamps, binding memos checked). The level and
@@ -68,10 +79,24 @@ extern const int mode;
 extern std::uint64_t probe_lines;
 
 /// Whether a probe that only feeds a report line of `group` and `level` runs: the line prints with the selection (its
-/// level asked, or its group). Enabled() is for what the basic performance lines use; a measure that hashes or walks
-/// per draw asks this instead, so the basic level pays only for what it prints.
+/// level asked, or its group). docs/back-thread-split-plan.md 3.38: every probe asks this with the group and level of the
+/// cheapest line it feeds; Enabled() is left for the counters of the basic lines and the alarms (the sites and their
+/// reasons: tools/stats-sites/enabled-sites.tsv, kept by tools/stats-sites/stats_sites.py).
 [[nodiscard]] inline bool Probes(BackStatsSelection::Group group, BackStatsSelection::Level level) {
     return BackStatsSelection::ProbeBit(probe_lines, group, level);
+}
+
+/// 3.38: the draw spans (Mark) feed the medium spans line and, through draw_thread.draw, the full texture split of V10.3
+/// item 3; the basic level times a draw with its two PrepareDraw stamps only.
+[[nodiscard]] inline bool SpanProbes() {
+    return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium) ||
+           Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Full);
+}
+
+/// 3.38: the cache lock timers (LockTimer) feed the medium "Cache locks" line and the full "Lock waits by guest core".
+[[nodiscard]] inline bool LockProbes() {
+    return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium) ||
+           Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full);
 }
 
 /// Inventory 7.9.37 (7.9-D24): with mode 2 (the part `verify`), every hit of a binding memo is computed again and compared; a difference is
@@ -112,6 +137,10 @@ enum Draw : u32 {
     Pipeline,      ///< pipeline_cache.CurrentGraphicsPipeline
     QueryPrepare,  ///< query_cache.PrepareCounter: sample pressure (seal, drain) before the cache locks
     LockWait,      ///< Acquiring buffer_cache.mutex + texture_cache.mutex
+    PostEntry,     ///< L4-0 (32.53): a posted draw from TryPostDraw's entry to its Configure (slot and descriptor-room
+                   ///< waits, the pipeline lookup), without CaptureHandles and the lock (10.95); also counted by the
+                   ///< wait line. On R (10.95): PlayDraw's entry, the view update and the carried operations
+    CaptureHandles, ///< 10.95 item 5: GraphicsPipeline::CaptureHandles of a posted draw (TryPostDraw)
     Setup,         ///< ConfigureImpl: VPRS, SynchronizeDescriptors, uniform buffer state
     StorageBind,   ///< ConfigureImpl: binding storage buffers
     Handles,       ///< ConfigureImpl: texture handles, compact tables
@@ -137,10 +166,14 @@ enum Draw : u32 {
     DrawCount,
 };
 
-/// The draw-preparing thread's own counters (see the ownership note above).
-struct DrawThread {
+/// docs/critical-path-study.md 10.95: the draw spans of one thread: the end of its last span and the time of each bucket.
+struct SpanCollector {
     u64 last{};
     std::array<u64, DrawCount> draw{};
+};
+
+/// The draw-preparing thread's own counters (see the ownership note above). Its spans (the base) are E's collector.
+struct DrawThread : SpanCollector {
     u64 draws{};
     WorkOutcomes::Counters work_outcomes{};
     u64 prepare{};   ///< Whole PrepareDraw calls
@@ -150,6 +183,7 @@ struct DrawThread {
     bool back_loop{}; ///< BackLoop ran in this window
     u64 back_idle_episodes{}; ///< Times BackLoop found the ring empty
     u64 back_slept{};         ///< ... and went to sleep after spinning
+    u64 back_sleep_ticks{};   ///< PD2-E5-D1: ticks spent inside that sleep (the wait on the ring's wake word)
     u64 back_wake{};          ///< From the front's wake-up call to the back running again
     u64 back_wake_count{};
     // Descriptors of graphics draws.
@@ -288,6 +322,18 @@ struct GpuWrittenListCounters {
     std::atomic<u64> auto_rented_only{};  ///< ... that only rented (read per entry)
     std::atomic<u64> auto_refreshes{};    ///< Epochs whose plan a refresh turned around (every 256 or 512)
     std::atomic<u64> auto_retakes{};      ///< Snapshots taken again in a bought epoch (page outside, CPU generation)
+    // docs/draw-path-plan.md 32.42 (LW-2 step a, LW2-D1, D4, D5): the producer copies of the list pages.
+    std::atomic<u64> copy_flushes{};              ///< Producers (compute, DMA) that recorded copies and flushed
+    std::atomic<u64> copy_pages{};                ///< ... the pages they copied
+    std::atomic<u64> copy_skipped_unordered{};    ///< AUD-D1: producers inside a posted packet or a draw scope (no copy)
+    std::atomic<u64> copy_hits{};                 ///< Snapshot pages read from a copy (no download)
+    std::atomic<u64> copy_hits_after_cpu{};       ///< Served copies whose coverage was trimmed by the CPU
+    std::atomic<u64> copy_fallbacks_new{};        ///< ... downloaded: no copy of the page yet
+    std::atomic<u64> copy_fallbacks_incomplete{}; ///< ... downloaded: the copy does not hold every GPU word
+    /// ... downloaded: a mutation since the producer, by video_core/buffer_cache/list_page_copies.h MutationKind.
+    std::array<std::atomic<u64>, 7> copy_fallbacks_stale{};
+    std::atomic<u64> copy_fallbacks_tick{};       ///< ... downloaded: the copy's tick was not submitted (an error)
+    std::atomic<u64> copy_wait_ticks{};           ///< Time waiting for copy ticks, with the cache's lock held (LW2-D4)
     // Gauges (last writer), doubles stored as their bits: n_hat, then S, E and C in ticks, then b in entries.
     std::atomic<u64> auto_entries_per_epoch{};
     std::atomic<u64> auto_snapshot_ticks{};
@@ -311,9 +357,35 @@ struct GpuWrittenListCounters {
     std::atomic<u64> retire_ticks{};    ///< Time in those searches
 };
 
+/// docs/critical-path-study.md 8.6, SL-5 (gpu_written_lists=indirect): the GPU-written entries carried without a read
+/// back, and those that fell back to cut. Written by the front (entries, read backs, verify) and the back (snapshots,
+/// dispatches). The line `Indirect lists (SL-5)`.
+struct ListIndirectCounters {
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::Kind::Count)> candidates{}; ///< GPU-written, by kind
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::Kind::Count)> carried{};    ///< ... carried
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::FallBack::Count)> fell_back{}; ///< GPU-written, read as cut
+    std::atomic<u64> words_placed{};       ///< Placeholders the front parsed in place of GPU-written words
+    std::atomic<u64> cut_waits_skipped{};  ///< Carried entries that did not wait for the last cut
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::ReadBack::Count)> read_back{}; ///< Concretized
+    std::atomic<u64> slots_read{};         ///< Slots read back (front and back), and the time it took
+    std::atomic<u64> read_ticks{};
+    std::atomic<u64> snapshots{};          ///< The back copied a carried entry's words into its slot on the host GPU
+    std::atomic<u64> snapshots_read{};     ///< ... the back read them from guest memory instead (no buffer: waits)
+    std::atomic<u64> indirect_dispatches{}; ///< Dispatches whose grid the host GPU took from a slot
+    std::atomic<u64> indirect_draws{};      ///< Array draws drawn from a slot's draw command (the draw kind)
+    std::atomic<u64> indirect_draws_lent{}; ///< ... of them lent to the render thread
+    /// Array draws whose carried words the back read back at the draw, by reason
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::DrawReadBack::Count)> draw_read_back{};
+    std::atomic<u64> owed_landed{};  ///< Carried words an inline upload took, copied from the slot in the buffer cache
+    std::atomic<u64> owed_written{}; ///< ... the back read the slot and wrote them itself instead (waits)
+    std::atomic<u64> verify_compared{};    ///< gpu_list_reads=verify: carried entries read back both ways and compared
+    std::atomic<u64> verify_different{};   ///< ... whose slot words differ from the words "cut" reads
+};
+
 /// Written by other threads (worker, guest CPU threads, the split's front).
 struct Shared {
     GpuWrittenListCounters gpu_lists;
+    ListIndirectCounters list_indirect;
     std::atomic<u64> download_invalidations{}; ///< Non-coherent completed staging reads.
     std::atomic<u64> frame{}; ///< TickFrame count of the draw thread
     std::atomic<u64> composite{}; ///< RendererVulkan::Composite (may run on a syncpoint action)
@@ -354,6 +426,18 @@ struct Shared {
     /// (once per suspension, native_acquire_fences=idle), and their time. Their D5 notes go to the fence_wait_* below.
     std::atomic<u64> acquire_idle_forced{};
     std::atomic<u64> acquire_idle_force_ticks{};
+    /// docs/draw-path-plan.md 32.202: unmet native acquires where native_acquire_fences=idle was in effect as quiet (no
+    /// read traps on the channel: native_read_back=fence, or not a native channel).
+    std::atomic<u64> acquire_idle_as_quiet{};
+    /// XP-3 (draw-path-plan.md 32.136, 32.140; render_thread=on): C2-2, view updates whose shader stages went whole (a
+    /// seed) or as changed constant buffer bindings, and those bindings.
+    std::atomic<u64> xp3_view_stages_whole{}, xp3_view_stages_delta{}, xp3_view_cbuf_changes{};
+    /// C2-4: inline uploads E wrote without catching the render thread up (every page quiet), and those that caught up.
+    std::atomic<u64> xp3_inline_without_catch_up{}, xp3_inline_caught_up{};
+    /// C2-5: dispatches posted to the render thread, and those run on E after a catch-up.
+    std::atomic<u64> xp3_dispatch_posted{}, xp3_dispatch_on_e{};
+    /// NAF-M (draw-path-plan.md 32.131): the forced wait of the front split by where its time goes (FenceManager).
+    ForcedWaitSlice::TailTotals forced_wait_tail;
     /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force and
     /// quiet, on the idle turn with idle) by the fence manager's state at the call (FenceWaitStats::Totals, field by field), and
     /// what they delivered.
@@ -376,6 +460,11 @@ struct Shared {
     /// Acquires the drained word satisfies at once, by the source of the last release the back executed at that
     /// address (ReleaseSource).
     std::array<std::atomic<u64>, 6> acquire_release_source{};
+    /// docs/draw-path-plan.md 27 (C-3 relaxed, policy acquire_answer): the front's answers to native acquires without
+    /// the drain, the polls of suspended ones, the drains by reason and verify's disagreements ("Acquire answer" line).
+    Tegra::Engines::AcquireAnswer::Counters acquire_answer;
+    /// front_publish (video_core/ring_publish.h): the front's publishes by cause and their words ("Split handoffs").
+    VideoCommon::RingPublish::Counters ring_publish;
     // Cache locks taken outside draws: by other threads, and by the draw thread itself.
     LockCounters cpu_write;
     LockCounters cached_writes;
@@ -395,6 +484,68 @@ struct Shared {
     std::atomic<u64> front_guest_wait{};   ///< The GPU thread (front) waiting for guest submissions
     std::atomic<u64> front_guest_waits{};
     std::atomic<u64> front_pending_sleep{}; ///< ... sleeping 1 ms with a native channel suspended
+    /// SL-1 (front_wake=event): the front's waits with a channel suspended: 20 us poll slices that ran out or were woken,
+    /// and 500 us sleeps that ran out or were woken. The wakes by origin are FrontWake's own counters.
+    std::atomic<u64> front_wake_poll_slices{}, front_wake_poll_woken{}, front_wake_sleep_timeouts{},
+        front_wake_sleep_woken{};
+    /// SL-2 (release_landing=at-once): deferred reports the publication dropped.
+    std::atomic<u64> report_dropped_invalidated{}, report_dropped_suppressed{};
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment): by the buffer cache, the parts and bytes a GPU write
+    /// armed (not armed yet); by the core, its arms, the pages it protected and disarmed (selective protection only), the
+    /// arms that dropped the cores' read areas, the arms outside the address space; by the reading guest thread, the reads
+    /// that flushed on demand and the ticks they waited; by the back, the flushes for a read that downloaded buffer bytes,
+    /// those bytes, and the bytes of the pages read before taken with them (cpu_read_ranges); by the back, the fences that
+    /// committed buffer downloads and their bytes (any mode, any channel).
+    std::atomic<u64> read_trap_parts_armed{}, read_trap_bytes_armed{}, read_trap_core_arms{}, read_trap_pages_protected{},
+        read_trap_pages_disarmed{}, read_trap_area_drops{}, read_trap_arm_outside{}, read_back_reads{},
+        read_back_wait_ticks{}, read_back_downloads{}, read_back_bytes{}, read_back_batch_bytes{},
+        fence_download_batches{}, fence_download_bytes{};
+    /// docs/draw-path-plan.md 32.186: by the reading guest thread, its wait split (ReadOpStamps): from the request to the
+    /// start of the sync operation on the serving thread (its queue), the operation without the host GPU waits, those
+    /// waits, and from the end of the operation to the reader's wake.
+    std::atomic<u64> read_back_queue_ticks{}, read_back_op_ticks{}, read_back_host_ticks{}, read_back_wake_ticks{};
+    /// docs/draw-path-plan.md 32.186 (a): by the back, the read downloads (BufferCache::DownloadMemoryForRead with memory
+    /// maps), their Finish calls (one at most each) and their CopyBuffer runs (one per buffer run: the Finish count of the
+    /// download per range and buffer before).
+    std::atomic<u64> read_back_flushes{}, read_back_finishes{}, read_back_buffer_groups{};
+    /// docs/draw-path-plan.md 32.186 step 2 (trap-async): by the reading guest thread, its reads served by a read download
+    /// in flight (the rest were served synchronously) and the bytes it landed; by the cache, the bytes of downloads in
+    /// flight that newer guest bytes replaced before they landed.
+    std::atomic<u64> read_back_async_reads{}, read_back_landed_bytes{}, read_back_replaced_bytes{};
+    /// docs/draw-path-plan.md 32.216 (D1): by whoever lands a read download (BufferCache::LandReadDownload: the reader, the
+    /// back at TickFrame, the sync operation), the landings that wrote over CPU writes still held (not applied by
+    /// InvalidateGPUCache yet; GPUDirtyMemoryManager::ForEachHeld, a floor) and those bytes: the landing may have put the
+    /// GPU's older bytes over the guest's newer ones.
+    std::atomic<u64> read_back_landed_over_held{}, read_back_landed_over_held_bytes{};
+    /// docs/draw-path-plan.md 32.188 (trap-early): by the back, the early entries recorded and their bytes, the batches
+    /// the staging bound dropped and their bytes; by the reading guest thread, the reads served by bytes landed at the
+    /// read (by the read's landing of what the device ran) or before it (early bytes landed earlier); by the back, the
+    /// reads served by an early entry in flight, by an earlier read's entry in flight, those that needed a copy of their
+    /// own, and the early ticks a read had to submit; the early bytes landed (any thread); the high-water marks of the
+    /// staging bytes and entries in flight (the window's max at a record, any mode with read downloads in flight);
+    /// trap-early-check: the reads compared, the bytes compared and those that differed, and the reads with a difference.
+    std::atomic<u64> read_early_entries{}, read_early_bytes{}, read_early_dropped{}, read_early_dropped_bytes{},
+        read_early_served_landed_now{}, read_early_served_landed_before{}, read_early_served_in_flight{},
+        read_early_served_read_entry{}, read_early_missed{}, read_early_late_submits{}, read_early_landed_bytes{},
+        read_back_staging_max{}, read_back_entries_max{}, read_early_checked{}, read_early_checked_bytes{},
+        read_early_check_differ_bytes{}, read_early_check_differ_reads{};
+    /// docs/critical-path-study.md 10.3 (diag_ceiling=early-no-flush): the submits the early copies asked for and did not get.
+    std::atomic<u64> read_early_flush_skipped{};
+    /// docs/critical-path-study.md 10.42 (D1): by whoever lands a read download, the early entries dropped whole because a
+    /// byte of them lay over a CPU write still held (always counted), and their bytes; they stay GPU-modified.
+    std::atomic<u64> read_early_dropped_over_held{}, read_early_dropped_over_held_bytes{};
+    /// docs/critical-path-study.md 10.47 and 10.50 (D1), always counted, by whoever lands a read download: the early entries
+    /// dropped whole because a Gather had taken writes the caches had not applied (and their bytes); the other landings that
+    /// went on in that state (and the bytes written); the landings after which a written piece lay over a CPU write held
+    /// (`raced after check`, and the bytes over it); the landings during which a Gather began (`gather during landing`, and
+    /// the bytes written: a write may have been taken in the window, crossed or not).
+    std::atomic<u64> read_early_dropped_pending_apply{}, read_early_dropped_pending_apply_bytes{},
+        read_back_landed_pending_apply{}, read_back_landed_pending_apply_bytes{}, read_back_raced_after_check{},
+        read_back_raced_after_check_bytes{}, read_back_gather_during{}, read_back_gather_during_bytes{};
+    /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
+    /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
+    std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},
+        acquire_equal_fresh_answered{}, acquire_equal_fresh_memory_differs{};
     /// C-2 (docs/ocarina-walk-design.md 38): draw.end in an instance loop the front left out (Maxwell3D::FrontWrite);
     /// each would have been an instance accumulated on the back (DrawEndOutcomes, the D4 line).
     std::atomic<u64> draw_end_not_sent{};
@@ -443,7 +594,8 @@ struct Shared {
     /// T4.3 M2: begin barriers really recorded into an upload command buffer (counted on the worker, not at the claim of the producer).
     std::atomic<u64> upload_begin_barriers{};
     /// Inventory 7.9.2: native storage bindings (count, and final bound bytes split by written/read; the written bytes are what
-    /// MarkWrittenBuffer marks BEFORE the CPU-read filter, not transferred bytes).
+    /// MarkWrittenBuffer marks BEFORE the CPU-read filter, not transferred bytes; the line prints them as "bound range", the
+    /// size of each use added up, not traffic).
     std::atomic<u64> native_ssbo_bindings{}, native_ssbo_written_bytes{}, native_ssbo_read_bytes{};
     /// Inventory 7.9.19: bytes written native bindings mark (their window), and once-per-frame synchronizations
     /// of what native bindings bind past their window.
@@ -494,9 +646,15 @@ struct Shared {
     /// docs/draw-path-plan.md 18.2 item 5 (ID-0): invalidation batches and inline-upload invalidations that change nothing
     /// in any cache, and the first cache with something in the rest.
     DrawShortcuts::QuietCounters quiet_invalidations;
-    /// docs/draw-path-plan.md 23 (RR1, policy ring_shortcuts): how often each cut of the register writes acted, and the
+    /// docs/draw-path-plan.md 23 (RR1, ring_shortcuts): how often each cut of the register writes acted, and the
     /// self-check of the quiet skip of the constant buffer words.
     RingShortcuts::Counters ring_shortcuts;
+    /// docs/draw-path-plan.md 32.30 item 2 (BC-G1, geometry_bind_memo): the geometry bindings kept and syncs skipped.
+    GeometryBindingMemo::Counters geometry_bind_memo;
+    /// Experiment QR-1 (policy qmd_read): the QMD reads of the compute engine, counted only with the policy off "flush".
+    QmdRead::Counters qmd_read;
+    /// docs/draw-path-plan.md 32.199 (inline_upload_runs): only touched with the policy on run.
+    InlineUploadRuns::Counters inline_upload_runs;
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.
@@ -621,6 +779,19 @@ struct Shared {
     /// before deleting), the time inside them, and the images it downloaded.
     std::atomic<u64> collector_gpu_waits{}, collector_gpu_wait_ticks{}, collector_downloads{};
     std::atomic<u64> image_memory_used{}, image_memory_expected{}, image_memory_critical{};
+    /// VM-1 (docs/gpu-contract-inventory.md 7.10.43, VM-1-D2 7.10.46; medium level of the textures group): the collector's
+    /// passes of the window as units (the images looked at and walked, the cuts by each cap, the images skipped by
+    /// reason, the downloads and the clock of each pass); see VideoCommon::CollectorBudget::ReachWindow.
+    VideoCommon::CollectorBudget::ReachWindow collector_reach;
+    /// VM-0 (7.10.38; medium level of the textures group): the live images and their accounted bytes by class and by age
+    /// since the last use, [class * 3 + age] (video_memory_census.h), as of the last census pass (a gauge); the
+    /// bytes created and deleted per class in the window; the ticks the last pass took and the passes made.
+    std::array<std::atomic<u64>, 4> video_memory_created_bytes{}, video_memory_deleted_bytes{};
+    /// VM-0-D3 and D4 (7.10.40, 7.10.42): the sample is taken on request. `requested` counts the report's requests; the
+    /// cache's thread publishes the sample whole in `video_memory_sample` (cells, scaled copies, the collector's total and
+    /// its source, the stamp, the pass's cost and count), which the report reads as one coherent copy or not at all.
+    std::atomic<u64> video_memory_requested{};
+    VideoMemoryCensus::SampleBox video_memory_sample;
     /// docs/speed-round.md V4.3 item 6: the heapBudget sum of the same heaps at the last frame (Vulkan texture runtime;
     /// 0 when nothing stored it: another backend, or a driver without VK_EXT_memory_budget).
     std::atomic<u64> image_memory_budget{};
@@ -661,11 +832,6 @@ struct Shared {
     /// sampled image is made for one (per distinct pair of a compact table, per element otherwise).
     std::atomic<u64> buffer_view_null_integer{}, buffer_view_null_no_handle{}, buffer_view_null_not_depth{};
     std::atomic<u64> buffer_view_null_no_depth_compare{};
-    /// S16.37: records a depth-compare descriptor would have bound and binds as the null view because of the policy
-    /// buffer_table_depth_compare=null.
-    std::atomic<u64> buffer_view_null_depth_compare_policy{};
-    /// ... and records whose colour view is bound under a depth comparison (policy buffer_table_depth_on_color=bind).
-    std::atomic<u64> buffer_view_color_under_depth{};
     /// Inventory 7.9.11 (E1-C): the same bindings split by side.
     std::atomic<u64> native_ssbo_written_bindings{}, native_ssbo_read_bindings{};
     /// Actual queued spans after the CPU-read filter (before coalescing, repeated requests count again), and guest copies
@@ -682,6 +848,8 @@ struct Shared {
     std::atomic<u64> gpu_modified_by_map{};   ///< CQ4: queries the page map answered without the range tree
     std::atomic<u64> drain_ticks{};
     std::atomic<u64> space_ticks{};
+    /// docs/critical-path-study.md 10.95 item 3: R's draw spans by bucket (RenderSpans), taken by E's report.
+    std::array<std::atomic<u64>, DrawCount> render_spans{};
 };
 extern Shared shared;
 
@@ -699,6 +867,12 @@ inline void StoreAutoGauges(double entries_per_epoch, double snapshot_ticks, dou
 /// Ticks of Stamp() per microsecond as the last report measured them over its window (the conversion of every tick
 /// counter of the report); 0 before the first report of the process (always with the statistics off).
 [[nodiscard]] double TicksPerMicrosecond();
+
+/// Whether the NAF-M probes run (the split group at the medium level): the forced waits and the fence thread note
+/// themselves. One relaxed load when the statistics are off.
+[[nodiscard]] inline bool ForcedWaitSliceProbe() {
+    return Probes(BackStatsSelection::Group::Split, BackStatsSelection::Level::Medium);
+}
 
 /// Callers of GpuSplit::Drain (the front waits for the back and the back then runs dry).
 enum DrainSite : u32 {
@@ -741,7 +915,8 @@ struct ReleaseNote {
 extern std::array<ReleaseNote, 1024> release_notes;
 
 inline void NoteRelease(u64 gpu_address, ReleaseSource source) {
-    if (Enabled()) {
+    // 3.38: read only for the acquire sources of the medium "Split drains by caller" line.
+    if (Probes(BackStatsSelection::Group::Split, BackStatsSelection::Level::Medium)) {
         release_notes[(gpu_address >> 2) & (release_notes.size() - 1)] = {gpu_address, source};
     }
 }
@@ -766,10 +941,19 @@ inline void NoteGuestCore(size_t host_thread_id) {
         guest_core = static_cast<u32>((std::min)(host_thread_id, size_t{Core::Hardware::NUM_CPU_CORES}));
     }
 }
-/// docs/draw-path-plan.md 19.1: counts one JIT callback of the guest core `core` (ArmDynarmic64::m_core_index). One load and
-/// a branch when statistics are off.
+/// docs/draw-path-plan.md 19.1: whether the guest callbacks are counted: while their line prints (medium level of the perf
+/// group, 3.38). One load and a branch otherwise.
+[[nodiscard]] inline bool GuestCallbackProbes() {
+    return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);
+}
+/// docs/critical-path-study.md 10.110: whether the write page census runs: while its line prints (medium level of the perf
+/// group, next to the "Cache locks" line it explains). One load and a branch otherwise.
+[[nodiscard]] inline bool WritePageCensusProbes() {
+    return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);
+}
+/// Counts one JIT callback of the guest core `core` (ArmDynarmic64::m_core_index).
 inline void NoteGuestCallback(size_t core, GuestCallbacks::Kind kind, u64 n = 1) {
-    if (Enabled()) {
+    if (GuestCallbackProbes()) {
         shared.guest_callbacks.Add(core, kind, n);
     }
 }
@@ -781,7 +965,7 @@ inline thread_local u32 guest_read_core{no_guest_read};
 /// calls made by the HLE services (ReadBlock) are not counted as the guest's.
 class GuestReadScope {
 public:
-    GuestReadScope(size_t core, u64 reads) : active{Enabled()} {
+    GuestReadScope(size_t core, u64 reads) : active{GuestCallbackProbes()} {
         if (active) {
             previous = guest_read_core;
             shared.guest_callbacks.Add(core, GuestCallbacks::Kind::SlowRead, reads);
@@ -857,10 +1041,11 @@ inline void NoteUnifiedMemoryWrite(u64 device_addr, u64 size) {
            shared.inline_upload.load(std::memory_order_relaxed);
 }
 
-/// Marks the writes applied in its scope as a macro's, with the statistics on.
+/// Marks the writes applied in its scope as a macro's, while the D3 line (full level of the engine group) prints.
 class MacroWriteScope {
 public:
-    MacroWriteScope() : active{Enabled() && !applying_macro_write} {
+    MacroWriteScope()
+        : active{Probes(BackStatsSelection::Group::Engine, BackStatsSelection::Level::Full) && !applying_macro_write} {
         if (active) {
             applying_macro_write = true;
         }
@@ -925,10 +1110,11 @@ inline void Max(std::atomic<u64>& counter, u64 value) {
     }
 }
 
-/// Counts a batch of (address, size) ranges into `counters` (statistics only; sorts a copy).
+/// Counts a batch of (address, size) ranges into `counters` (statistics only; sorts a copy), while the "Invalidation
+/// batches" line (full level of the held group) prints.
 template <typename Address, typename Size>
 void CountInvalidations(InvalidationCounters& counters, std::span<const std::pair<Address, Size>> batch) {
-    if (!Enabled() || batch.empty()) {
+    if (!Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full) || batch.empty()) {
         return;
     }
     static thread_local std::vector<std::pair<u64, u64>> ranges;
@@ -963,21 +1149,71 @@ void CountInvalidations(InvalidationCounters& counters, std::span<const std::pai
     Add(counters.pages, pages);
 }
 
-/// Ends the current draw span in `bucket` and starts the next. On the helper thread of draw_sides=parallel it does nothing:
-/// the spans are the back thread's (docs/draw-path-plan.md 26, item 6; the texture side's time is inside the back's
-/// buffer side and side join spans).
+/// docs/critical-path-study.md 10.95 item 1: where this thread's Mark writes. draw_thread (E's spans) on every thread,
+/// including R while it runs a lent draw (E is parked then, render_thread.h LentIdentity); R's own collector while it
+/// plays a posted draw (RenderSpans), so E and R never write the same span state.
+inline thread_local SpanCollector* span_collector{&draw_thread};
+
+/// Ends the current draw span in `bucket` and starts the next. Only while a line of the spans prints (SpanProbes, 3.38).
 inline void Mark(Draw bucket) {
-    if (Enabled() && !DrawSideWorker::OnHelper()) {
+    if (SpanProbes()) {
+        SpanCollector& spans = *span_collector;
         const u64 now = Stamp();
-        draw_thread.draw[bucket] += now - draw_thread.last;
-        draw_thread.last = now;
+        spans.draw[bucket] += now - spans.last;
+        spans.last = now;
     }
 }
 
-/// Adds the time of a scope to a draw-thread counter.
+/// The end of a PrepareDraw whose start stamp is not zero: the last span's end while the spans are measured (the last
+/// Mark left it in draw_thread.last), one stamp of its own otherwise (3.38: two stamps per draw at the basic level).
+[[nodiscard]] inline u64 PrepareEndStamp() {
+    return SpanProbes() ? span_collector->last : Stamp();
+}
+
+/// docs/critical-path-study.md 10.95 items 2 and 3: the spans of R's half of one posted draw (RasterizerVulkan::PlayDraw),
+/// for the scope (on E only when RenderThread::Post runs the packet in place, R not running: still R's half, and serial).
+/// While SpanProbes(): points R's span_collector at a collector of its own, stamps the start of the half,
+/// and at the end marks the rest as Tail and adds every bucket it touched to shared.render_spans (relaxed), which E's
+/// report takes. Cost with SpanProbes() on, per posted draw: two stamps, two thread-local writes and one relaxed
+/// fetch_add per touched bucket (a line only R writes and the report exchanges); off: one load and compare of
+/// probe_lines.
+class RenderSpans {
+public:
+    RenderSpans() : active{SpanProbes()} {
+        if (active) {
+            previous = std::exchange(span_collector, &spans);
+            spans.last = Stamp();
+        }
+    }
+    ~RenderSpans();
+    RenderSpans(const RenderSpans&) = delete;
+    RenderSpans& operator=(const RenderSpans&) = delete;
+
+private:
+    bool active;
+    SpanCollector* previous{};
+    SpanCollector spans;
+};
+
+inline RenderSpans::~RenderSpans() {
+    if (!active) {
+        return;
+    }
+    Mark(Tail); // the half's rest: the dynamic states up to the unlock and the submission after the play
+    span_collector = previous;
+    for (u32 bucket = 0; bucket < DrawCount; ++bucket) {
+        if (spans.draw[bucket] != 0) {
+            Add(shared.render_spans[bucket], spans.draw[bucket]);
+        }
+    }
+}
+
+/// Adds the time of a scope to a draw-thread counter: with the statistics on (a counter of a basic line), or with
+/// `active` (3.38: Probes of the cheapest line the counter feeds).
 class ScopedTime {
 public:
-    explicit ScopedTime(u64& counter_) : counter{counter_}, start{Enabled() ? Stamp() : 0} {}
+    explicit ScopedTime(u64& counter_) : ScopedTime{counter_, Enabled()} {}
+    ScopedTime(u64& counter_, bool active) : counter{counter_}, start{active ? Stamp() : 0} {}
     ~ScopedTime() {
         if (start != 0) {
             counter += Stamp() - start;
@@ -991,11 +1227,11 @@ private:
     u64 start;
 };
 
-/// Adds the time of a scope to a shared counter (any thread).
+/// Adds the time of a scope to a shared counter (any thread): with the statistics on, or with `active` (see ScopedTime).
 class ScopedSharedTime {
 public:
-    explicit ScopedSharedTime(std::atomic<u64>& counter_)
-        : counter{counter_}, start{Enabled() ? Stamp() : 0} {}
+    explicit ScopedSharedTime(std::atomic<u64>& counter_) : ScopedSharedTime{counter_, Enabled()} {}
+    ScopedSharedTime(std::atomic<u64>& counter_, bool active) : counter{counter_}, start{active ? Stamp() : 0} {}
     ~ScopedSharedTime() {
         if (start != 0) {
             Add(counter, Stamp() - start);
@@ -1043,12 +1279,13 @@ inline void NoteAcquireFenceWait(const FenceWaitStats::WaitNote& note, u64 bytes
     }
 }
 
-/// Times a cache lock acquisition outside draws: construct before the lock, call Acquired after it.
+/// Times a cache lock acquisition outside draws: construct before the lock, call Acquired after it. Only while its lines
+/// print (LockProbes, 3.38): the medium "Cache locks" line takes `counters`, the full line by guest core `by_core`.
 class LockTimer {
 public:
     explicit LockTimer(LockCounters& counters_)
         : counters{is_draw_thread ? shared.draw_thread_locks : counters_},
-          start{Enabled() ? Stamp() : 0} {
+          start{LockProbes() ? Stamp() : 0} {
         // docs/draw-path-plan.md 11.1: also by guest core, only for the two buckets of that line, not for the draw
         // thread (it has its own bucket), and only when the line prints.
         if (start != 0 && !is_draw_thread &&
@@ -1063,8 +1300,10 @@ public:
     void Acquired() const {
         if (start != 0) {
             const u64 ticks = Stamp() - start;
-            Add(counters.count, 1);
-            Add(counters.ticks, ticks);
+            if (Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium)) {
+                Add(counters.count, 1);
+                Add(counters.ticks, ticks);
+            }
             if (by_core != nullptr) {
                 Add(by_core->count, 1);
                 Add(by_core->ticks, ticks);
@@ -1126,6 +1365,20 @@ private:
     u64 start;
     GpuWaitOrigins::Origin origin;
 };
+
+/// docs/draw-path-plan.md 32.186 (native_read_back, the split of a read's wait): the stamps of one guest read's sync
+/// operation. Written by the thread that serves it (GPU::Impl::TickWork) and read by the reading thread after
+/// WaitForSyncOperation returned (ordered by sync_request_mutex). `host`: the ticks the serving thread waited for the host
+/// GPU inside the read's buffer downloads (the Finish of BufferCache::DownloadBufferMemory), through `read_host_ticks`.
+struct ReadOpStamps {
+    u64 start{};
+    u64 end{};
+    u64 host{};
+};
+
+/// The serving thread's accumulator of host GPU waits for the read whose operation it runs; null otherwise (one test of a
+/// pointer per synchronous buffer download).
+inline thread_local u64* read_host_ticks{};
 
 /// Whether this thread is inside GPU::Impl::OnCPURead's wait (the read path) and not another caller of
 /// WaitForSyncOperation; own to the thread.
@@ -1289,6 +1542,16 @@ private:
 /// could (RendererBase::QueryVideoMemory, one read-only driver query, no lock); null means no source (the `Video memory`
 /// line then says "not available"). Called once per report, from the draw thread, only when that line prints.
 using VideoMemoryQuery = bool (*)(void* context, u64& used, u64& budget);
+
+/// Where the report takes the write page census of the buffer cache (RasterizerVulkan). `take` fills the summary of the
+/// period and the number of batches (epochs) it had, and empties the census for the next one; it runs under the buffer
+/// cache lock of its owner, which the writers of the census hold too. The object is owned by the rasterizer, registered at
+/// its construction and unregistered (null) before it goes; the report asks for it only while its line prints.
+struct WriteCensusSource {
+    bool (*take)(void* context, WritePageCensus::Summary& summary, u64& batches) = nullptr;
+    void* context = nullptr;
+};
+void SetWriteCensusSource(const WriteCensusSource* source);
 
 /// Logs and resets the counters every 4 s (draw thread only).
 void Report(VideoMemoryQuery query = nullptr, void* context = nullptr);

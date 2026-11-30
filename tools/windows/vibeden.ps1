@@ -6,9 +6,11 @@
     Configure, build, deploy and run Vibeden on Windows, and collect the logs of each run.
 
 .DESCRIPTION
-    One entry point for the local workflow. Paths, CMake options and the environment profiles of
-    the runs live in a local config file (vibeden.local.psd1, next to this script, not committed);
-    it is created from vibeden.local.example.psd1 on the first use.
+    One entry point for the local workflow. Paths and CMake options live in a local config file
+    (vibeden.local.psd1, next to this script, not committed), created from vibeden.local.example.psd1
+    on the first use. The environment profiles of the runs are tracked: vibeden.profiles.psd1, read
+    from the main tree on every use, so a pull brings the new ones; the local file may add its own
+    under LocalProfiles.
 
     Actions:
       menu       (default) an interactive menu
@@ -20,7 +22,8 @@
       all        update, build and deploy
       pai        fetch, check out a chosen commit in the Pai tree (-Commit, or asked), build and deploy it
       run        start the deployed executable with a profile; save the log of the run when it closes. -Profile
-                 takes a name, several composed ('base keep'), NAME=value pairs, or a mix (README, "Profiles")
+                 takes a name, several composed ('medio combo'), NAME=value pairs, or a mix (README, "Profiles");
+                 without it, the profile 'play' (no variables)
       logs       list the saved logs, pack them into a zip to send (-Pack), or push them to the logs branch of
                  origin for the planner to fetch (-Push)
       tests      configure and build the Catch2 'tests' target in its own build folder (TestBuildDir), run it
@@ -34,15 +37,28 @@
     .\vibeden.ps1 all
     .\vibeden.ps1 build -Tree Pai
     .\vibeden.ps1 pai -Commit 9657d6d
-    .\vibeden.ps1 run -Profile legacy64
+    .\vibeden.ps1 run
+    .\vibeden.ps1 run -Profile combo
     .\vibeden.ps1 run -Profile base -Tree Pai
-    .\vibeden.ps1 run -Profile 'base keep'
+    .\vibeden.ps1 run -Profile 'medio combo'
     .\vibeden.ps1 run -Profile 'base EDEN_POLICY=contained_images=keep,native_table_pointers=off'
     .\vibeden.ps1 logs -Pack
     .\vibeden.ps1 logs -Push
     .\vibeden.ps1 tests
     .\vibeden.ps1 tests -Filter '[upload-reorder]'
     .\vibeden.ps1 tests -Scenarios
+    .\vibeden.ps1 build -Pgo Generate; .\vibeden.ps1 deploy -Pgo Generate
+    .\vibeden.ps1 run -Pgo Generate -Profile base
+    .\vibeden.ps1 build -Pgo Use; .\vibeden.ps1 deploy -Pgo Use
+
+    -Game <path>: run opens that game at once (the emulator's -g), for a run an agent drives through the debug server
+    (docs/debug-server.md); without it the game list opens, as before.
+    -DebugServer: run also sets EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545, so the log keeps the profile's name (as a variable
+    typed into the profile it would be 'custom').
+    -Clang: the main tree built with clang-cl instead of cl (README, "Clang build"); own build folder (<BuildDir>-clang)
+    and executable (<ExeBase>-clang.exe).
+    -Pgo Generate / Use: MSVC profile-guided optimization of the main tree (README, "PGO build"). Own build folders
+    and own executable names (<ExeBase>-pgogen.exe, <ExeBase>-pgo.exe); the normal build and deploy are not touched.
 #>
 [CmdletBinding()]
 param(
@@ -59,7 +75,13 @@ param(
     [switch]$Pack,
     [switch]$Push,
     [switch]$NoWait,
-    [switch]$Scenarios
+    [switch]$Scenarios,
+    [ValidateSet('Off', 'Generate', 'Use')]
+    [string]$Pgo = 'Off',
+    [switch]$Clang,
+    [switch]$KeepGoing,
+    [string]$Game = '',
+    [switch]$DebugServer
 )
 
 $ErrorActionPreference = 'Stop'
@@ -76,8 +98,33 @@ function Get-Config {
         exit 0
     }
     $cfg = Import-PowerShellDataFile $path
-    foreach ($key in 'Source', 'Install', 'BuildDir', 'BuildType', 'Generator', 'ExeBase', 'Branch', 'Profiles') {
+    foreach ($key in 'Source', 'Install', 'BuildDir', 'BuildType', 'Generator', 'ExeBase', 'Branch') {
         if (-not $cfg.ContainsKey($key)) { throw "Config $path has no '$key'." }
+    }
+    # The profiles: the local ones (LocalProfiles; optional), then the ones the repository tracks, read from the main
+    # tree (so a pull brings them), else from next to this script. A local profile with a tracked name is replaced. A
+    # "Profiles" block left in the local config by an older version of this script is not read (it held a copy of the
+    # example's profiles, removed ones included); a name that is not found says so (Get-UnknownProfileHint).
+    $cfg['IgnoredLocalProfiles'] = 0
+    if ($cfg.ContainsKey('Profiles') -and $null -ne $cfg['Profiles']) { $cfg['IgnoredLocalProfiles'] = @($cfg['Profiles'].Keys).Count }
+    $cfg['Profiles'] = @{ }
+    if ($cfg.ContainsKey('LocalProfiles') -and $null -ne $cfg['LocalProfiles']) {
+        foreach ($name in @($cfg['LocalProfiles'].Keys)) { $cfg['Profiles'][$name] = $cfg['LocalProfiles'][$name] }
+    }
+    $tracked = Join-Path $cfg['Source'] 'tools\windows\vibeden.profiles.psd1'
+    if (-not (Test-Path $tracked)) { $tracked = Join-Path $PSScriptRoot 'vibeden.profiles.psd1' }
+    $cfg['TrackedProfilesPath'] = '(none)'
+    if (Test-Path $tracked) {
+        # A tracked file that does not parse must not lock every action (update is what brings the fixed one).
+        try {
+            $trackedProfiles = (Import-PowerShellDataFile $tracked)['Profiles']
+            foreach ($name in @($trackedProfiles.Keys)) { $cfg['Profiles'][$name] = $trackedProfiles[$name] }
+            $cfg['TrackedProfilesPath'] = $tracked
+        } catch {
+            Write-Host "WARNING: cannot read $tracked ($($_.Exception.Message)): only the local profiles." -ForegroundColor Red
+        }
+    } else {
+        Write-Host "NOTE: no vibeden.profiles.psd1 in $($cfg['Source'])\tools\windows nor next to this script: only the local profiles." -ForegroundColor Yellow
     }
     $cfg['Path'] = $path
     return $cfg
@@ -102,7 +149,26 @@ function Get-CacheValue($build, $name) {
 
 function Get-DeployedName($cfg, $tree) {
     if ($tree -eq 'Pai') { return "$($cfg.ExeBase)-pai" }
-    return $cfg.ExeBase
+    return "$($cfg.ExeBase)$(Get-PgoSuffix)"
+}
+
+# PGO modes (-Pgo) keep their own build folder and executable names, so the normal build tree is never invalidated.
+# Generate and Use share ONE folder: the /GL objects are the same in both, so Use only links again.
+function Get-PgoSuffix {
+    # -Clang (clang-cl instead of cl, the compiler the reference forks ship with): its own folder and executable too.
+    if ($Clang) { return '-clang' }
+    switch ($Pgo) { 'Generate' { return '-pgogen' } 'Use' { return '-pgo' } default { return '' } }
+}
+
+function Get-BuildDirName($cfg) {
+    if ($Clang) { return "$($cfg.BuildDir)-clang" }
+    if ($Pgo -ne 'Off') { return "$($cfg.BuildDir)-pgo" }
+    return $cfg.BuildDir
+}
+
+function Get-PgoDir($cfg) {
+    if ($cfg.PgoDir) { return $cfg.PgoDir }
+    return (Join-Path $cfg.Install 'pgo')
 }
 
 function Get-GitInfo($dir) {
@@ -118,8 +184,22 @@ function Get-GitInfo($dir) {
     return $info
 }
 
+# What to add to "not a profile" when the local config still has the block this script no longer reads.
+function Get-UnknownProfileHint($cfg) {
+    if ($cfg['IgnoredLocalProfiles'] -gt 0) {
+        return " (The Profiles block of $($cfg.Path) is no longer read: rename it to LocalProfiles to keep its profiles.)"
+    }
+    return ''
+}
+
+# The profile a run gets when nothing is typed: no variables at all.
+$DefaultProfile = 'play'
+
+# The list order (and the numbers of the list): the default profile first, then by name.
 function Get-ProfileNames($cfg) {
-    return @($cfg.Profiles.Keys | Sort-Object)
+    $names = @($cfg.Profiles.Keys | Where-Object { $_ -ne $DefaultProfile } | Sort-Object)
+    if ($cfg.Profiles.ContainsKey($DefaultProfile)) { $names = @($DefaultProfile) + $names }
+    return $names
 }
 
 # Variables whose value is a comma list: composing two profiles joins their items instead of conflicting. The parts of
@@ -243,7 +323,7 @@ function Resolve-ProfileSpec($cfg, $spec) {
             $profileName = $names[$n - 1]
         }
         if (-not $profileName) {
-            throw "'$token' is neither a profile nor NAME=value. Profiles: $($names -join ', ')"
+            throw "'$token' is neither a profile nor NAME=value. Profiles: $($names -join ', ')$(Get-UnknownProfileHint $cfg)"
         }
         Merge-ProfileVars $vars $cfg.Profiles[$profileName] "profile '$profileName'"
         $labels += $profileName
@@ -354,14 +434,67 @@ function Invoke-Configure($cfg, $tree, $buildDir = $null, $extraArgs = @()) {
     if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)." }
 }
 
-function Invoke-Build($cfg, $tree) {
-    Invoke-Configure $cfg $tree
+# The CMake arguments of a PGO build (src/CMakeLists.txt, CMakeModules/VibedenPgo.cmake). Generate: the linker writes the
+# .pgd of the instrumented build. Use: the .pgc files the instrumented run left are merged into a copy of that .pgd
+# (the original stays, so the merge can be repeated), and the optimized build reads the copy. Stops, never falls back to
+# an ordinary build, when there is nothing to use.
+function Get-PgoArgs($cfg, $tree) {
     $dir = Get-TreeDir $cfg $tree
-    $build = Join-Path $dir $cfg.BuildDir
+    $pgoDir = Get-PgoDir $cfg
+    $pgd = Join-Path $pgoDir 'vibeden.pgd'
+    Enter-Msvc $dir
+    if ($Pgo -eq 'Generate') {
+        New-Item -ItemType Directory -Force $pgoDir | Out-Null
+        Write-Host "PGO mode: GENERATE (instrumented build; slow, never measure with it). Profile database written to $pgd" -ForegroundColor Yellow
+        return @('-DVIBEDEN_PGO=GENERATE', "-DVIBEDEN_PGO_PGD=$pgd")
+    }
+    if (-not (Test-Path $pgd)) { throw "PGO Use: $pgd not found. Build with -Pgo Generate, deploy, play and exit the emulator first." }
+    $genBin = Join-Path (Join-Path $dir (Get-BuildDirName $cfg)) 'bin'
+    # The run writes its .pgc next to the .pgd it was linked with or next to the executable, depending on the toolset.
+    $found = @(@($pgoDir, $cfg.Install, $genBin, (Join-Path $pgoDir 'runs')) | Where-Object { Test-Path $_ } |
+        ForEach-Object { Get-ChildItem $_ -Filter '*.pgc' -File } |
+        Where-Object { $_.LastWriteTime -gt (Get-Item $pgd).LastWriteTime })
+    if ($found.Count -eq 0) { throw "PGO Use: no .pgc file newer than $pgd in $pgoDir, $($cfg.Install), $genBin or $pgoDir\runs. Run the instrumented executable ($($cfg.ExeBase)-pgogen.exe) and exit it normally." }
+    $pgomgr = Get-Command pgomgr.exe -ErrorAction SilentlyContinue
+    if (-not $pgomgr) { throw 'PGO Use: pgomgr.exe not found in the MSVC environment.' }
+    $runs = Join-Path $pgoDir 'runs'
+    New-Item -ItemType Directory -Force $runs | Out-Null
+    $copies = @($found | ForEach-Object {
+            $to = Join-Path $runs $_.Name
+            if ($_.FullName -ne $to) { Copy-Item $_.FullName $to -Force }
+            $to } | Select-Object -Unique)
+    $merged = Join-Path $pgoDir 'vibeden-merged.pgd'
+    Copy-Item $pgd $merged -Force
+    & $pgomgr.Source /merge @copies $merged
+    if ($LASTEXITCODE -ne 0) { throw "pgomgr /merge failed ($LASTEXITCODE)." }
+    Write-Host "PGO mode: USE. Profile data read from $merged (merged from $($copies.Count) .pgc file(s): $(($found | ForEach-Object { '{0} {1:n1} MB' -f $_.Name, ($_.Length / 1MB) }) -join ', '))" -ForegroundColor Yellow
+    return @('-DVIBEDEN_PGO=USE', "-DVIBEDEN_PGO_PGD=$merged")
+}
+
+function Invoke-Build($cfg, $tree) {
+    $buildDirName = Get-BuildDirName $cfg
+    $extra = @()
+    if ($Pgo -ne 'Off') { $extra = Get-PgoArgs $cfg $tree }
+    if ($Clang) {
+        # Later -D options win in CMake: these replace the cl of the config. clang-cl comes with Visual Studio's
+        # "C++ Clang tools for Windows" component and is on the PATH of the MSVC environment once installed.
+        if (-not (Get-Command clang-cl.exe -ErrorAction SilentlyContinue)) {
+            throw 'clang-cl.exe not found. Install the "C++ Clang tools for Windows" component in the Visual Studio Installer.'
+        }
+        Write-Host 'Compiler: clang-cl (-Clang). Own build folder and executable; the normal build is not touched.' -ForegroundColor Yellow
+        $extra = @('-DCMAKE_C_COMPILER=clang-cl', '-DCMAKE_CXX_COMPILER=clang-cl')
+    }
+    Invoke-Configure $cfg $tree $buildDirName $extra
+    $dir = Get-TreeDir $cfg $tree
+    $build = Join-Path $dir $buildDirName
     $targets = @('yuzu', 'yuzu-cmd')
     if ($cfg.Targets) { $targets = $cfg.Targets }
+    # PGO profiles the main executable only (one .pgd, one image); nothing else is built in that folder.
+    if ($Pgo -ne 'Off') { $targets = @('yuzu') }
     $start = Get-Date
-    & cmake --build $build --target @targets
+    # -KeepGoing: Ninja goes on after a failed file (-k 0), so one build lists every error of a first port.
+    if ($KeepGoing) { & cmake --build $build --target @targets -- -k 0 }
+    else { & cmake --build $build --target @targets }
     if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
     Write-Host ("Build of {0} done in {1:n1} min" -f $tree, ((Get-Date) - $start).TotalMinutes) -ForegroundColor Green
 }
@@ -464,7 +597,8 @@ function Find-BuiltExe($bin, $names) {
 
 function Invoke-Deploy($cfg, $tree) {
     $dir = Get-TreeDir $cfg $tree
-    $bin = Join-Path (Join-Path $dir $cfg.BuildDir) 'bin'
+    $buildDirName = Get-BuildDirName $cfg
+    $bin = Join-Path (Join-Path $dir $buildDirName) 'bin'
     if (-not (Test-Path $bin)) { throw "No build output at $bin; run build first." }
     $install = $cfg.Install
     New-Item -ItemType Directory -Force $install | Out-Null
@@ -498,11 +632,11 @@ function Invoke-Deploy($cfg, $tree) {
     if ($cli) { Copy-Item $cli (Join-Path $install "$name-cli.exe") -Force }
 
     # Symbols keep their original names (the executable records the PDB name); one folder per tree.
-    $sym = Join-Path $install "symbols\$tree"
+    $sym = Join-Path $install "symbols\$tree$(Get-PgoSuffix)"
     New-Item -ItemType Directory -Force $sym | Out-Null
     $pdbs = @(Get-ChildItem $bin -Filter '*.pdb' | Where-Object { $_.Name -match '^(eden|vibeden)(-cli)?\.pdb$' })
     $pdbs | ForEach-Object { Copy-Item $_.FullName $sym -Force }
-    if ($tree -eq 'Main') {
+    if ($tree -eq 'Main' -and $Pgo -eq 'Off') {
         # Also next to the executable, where a profiler or debugger looks first: a PDB left there by an older deploy
         # is otherwise picked instead of the current one. Only the main tree, since both trees build the same PDB
         # name and the second one would overwrite it.
@@ -518,19 +652,46 @@ function Invoke-Deploy($cfg, $tree) {
         "Subject:   $($git.Subject)"
         "Built:     $((Get-Item $gui).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))"
         "Deployed:  $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) as $name.exe"
-        "BuildType: $(Get-CacheValue (Join-Path $dir $cfg.BuildDir) 'CMAKE_BUILD_TYPE')"
-        "DebugInfo: $(Get-CacheValue (Join-Path $dir $cfg.BuildDir) 'CMAKE_MSVC_DEBUG_INFORMATION_FORMAT')"
+        "BuildType: $(Get-CacheValue (Join-Path $dir $buildDirName) 'CMAKE_BUILD_TYPE')"
+        "DebugInfo: $(Get-CacheValue (Join-Path $dir $buildDirName) 'CMAKE_MSVC_DEBUG_INFORMATION_FORMAT')"
+        "Pgo:       $(Get-CacheValue (Join-Path $dir $buildDirName) 'VIBEDEN_PGO')"
     ) | Set-Content $infoFile -Encoding UTF8
+    if ($Pgo -eq 'Generate') {
+        # The instrumented executable loads the PGO runtime; without it next to the executable it does not start.
+        $rt = if ($env:VCToolsInstallDir) { Get-ChildItem $env:VCToolsInstallDir -Recurse -Filter 'pgort140.dll' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1 }
+        if ($rt) { Copy-Item $rt.FullName $install -Force }
+        else { Write-Host "WARNING: pgort140.dll not found (load the MSVC environment); copy it next to $name.exe from the MSVC bin\Hostx64\x64 folder." -ForegroundColor Red }
+        Write-Host "PGO mode: GENERATE. Play, then exit the emulator normally; the .pgc files land next to $name.exe (or beside the .pgd)." -ForegroundColor Yellow
+    }
     Write-Host "Deployed $tree ($($git.Short)) as $install\$name.exe" -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------------------------- run
 
 function Invoke-Run($cfg, $tree, $spec) {
-    if (-not "$spec".Trim()) { throw "run needs -Profile <name, composition or NAME=value list>. Profiles: $((Get-ProfileNames $cfg) -join ', ')" }
+    if (-not "$spec".Trim()) {
+        if (-not $cfg.Profiles.ContainsKey($DefaultProfile)) {
+            throw "run needs -Profile <name, composition or NAME=value list>. Profiles: $((Get-ProfileNames $cfg) -join ', ')"
+        }
+        Write-Host "No profile given: running '$DefaultProfile'." -ForegroundColor Yellow
+        $spec = $DefaultProfile
+    }
+    # A measured round once mixed a Release control with RelWithDebInfo arms: say it at every run, not only at configure.
+    if ($cfg.BuildType -ne 'Release') {
+        Write-Host "WARNING: BuildType in $($cfg.Path) is '$($cfg.BuildType)', not Release: slower code, do not compare this run with a Release one." -ForegroundColor Red
+    }
     $resolved = Resolve-ProfileSpec $cfg $spec
     $profileName = $resolved.Label
     $vars = $resolved.Vars
+    # -DebugServer adds the variable to a copy of the profile's variables, not to the profile, and keeps its label.
+    if ($DebugServer) {
+        $vars = $vars.Clone()
+        if ($vars.ContainsKey('EDEN_NX2_DEBUG_SERVER')) {
+            Write-Host "-DebugServer: the profile already sets EDEN_NX2_DEBUG_SERVER=$($vars['EDEN_NX2_DEBUG_SERVER']); kept." -ForegroundColor Yellow
+        } else {
+            $vars['EDEN_NX2_DEBUG_SERVER'] = '127.0.0.1:6545'
+        }
+    }
     $install = $cfg.Install
     $name = Get-DeployedName $cfg $tree
     $exe = Join-Path $install "$name.exe"
@@ -581,11 +742,17 @@ function Invoke-Run($cfg, $tree, $spec) {
         }
     }
     foreach ($n in $notes) { Write-Host "  WARNING: $n" -ForegroundColor Yellow }
+    # -Game boots that game directly (the emulator's -g); quoted, since game paths have spaces.
+    $launch = @{ FilePath = $exe; WorkingDirectory = $install }
+    if ($Game) {
+        if (-not (Test-Path -LiteralPath $Game)) { throw "-Game: $Game not found." }
+        $launch.ArgumentList = @('-g', "`"$Game`"")
+    }
     try {
         if ($NoWait) {
-            Start-Process -FilePath $exe -WorkingDirectory $install | Out-Null
+            Start-Process @launch | Out-Null
         } else {
-            Start-Process -FilePath $exe -WorkingDirectory $install -Wait | Out-Null
+            Start-Process @launch -Wait | Out-Null
         }
     } finally {
         foreach ($k in $vars.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
@@ -644,7 +811,7 @@ function Save-RunLog($cfg, $tree, $profileName, $vars, $log, $start, $notes = @(
     } else {
         $header += '# WARNING: no [Policy] line in this log'
     }
-    # The frame-pacing CSVs this run wrote (EDEN_BACK_THREAD_STATS; one per game session), next to the log.
+    # The frame-pacing CSVs this run wrote (EDEN_BACK_THREAD_STATS; one per game session), moved next to the saved log.
     $csvs = @()
     if ($start) {
         $csvs = @(Get-ChildItem (Split-Path $log) -Filter 'frametimes_*.csv' -ErrorAction SilentlyContinue |
@@ -654,7 +821,8 @@ function Save-RunLog($cfg, $tree, $profileName, $vars, $log, $start, $notes = @(
     foreach ($c in $csvs) {
         $i++
         $dest = "$file.frametimes$i.csv"
-        Copy-Item $c.FullName $dest
+        # Moved, not copied: the emulator's log folder would otherwise keep every CSV forever (the saved run has it).
+        Move-Item $c.FullName $dest -Force
         $header += "# frametimes CSV: $($c.Name) -> $(Split-Path $dest -Leaf)"
     }
     if ($vars.ContainsKey('EDEN_BACK_THREAD_STATS') -and $csvs.Count -eq 0) {
@@ -820,7 +988,7 @@ function Show-Status($cfg) {
         if ($stale) { Write-Host "WARNING: $stale" -ForegroundColor Red }
     }
     Write-Host "Install: $($cfg.Install)"
-    Write-Host 'Profiles:'
+    Write-Host "Profiles (tracked: $($cfg['TrackedProfilesPath'])):"
     $i = 0
     foreach ($p in (Get-ProfileNames $cfg)) {
         $i++
@@ -832,8 +1000,8 @@ function Show-Status($cfg) {
     Show-Staleness $cfg
 }
 
-# This script and the local config usually live outside the tree (a copy that survives checkouts), so they do not
-# follow the repository by themselves: say when the tree has a newer script or profiles the local config lacks.
+# This script usually lives outside the tree (a copy that survives checkouts), so it does not follow the repository
+# by itself: say when the tree has a different one. The profiles need no such note: Get-Config reads them from the tree.
 function Show-Staleness($cfg) {
     $treeTools = Join-Path $cfg.Source 'tools\windows'
     $treeScript = Join-Path $treeTools 'vibeden.ps1'
@@ -841,20 +1009,6 @@ function Show-Staleness($cfg) {
         ((Get-Item $treeScript).FullName -ne (Get-Item $PSCommandPath).FullName) -and
         ((Get-FileHash $treeScript).Hash -ne (Get-FileHash $PSCommandPath).Hash)) {
         Write-Host "NOTE: this script differs from $treeScript; copy it over $PSCommandPath to get the current one." -ForegroundColor Yellow
-    }
-    $example = Join-Path $treeTools 'vibeden.local.example.psd1'
-    if (-not (Test-Path $example)) { $example = Join-Path $PSScriptRoot 'vibeden.local.example.psd1' }
-    if (-not (Test-Path $example)) { return }
-    try {
-        $exampleProfiles = (Import-PowerShellDataFile $example).Profiles
-    } catch {
-        Write-Host "NOTE: cannot read $example ($($_.Exception.Message)); profiles not compared." -ForegroundColor Yellow
-        return
-    }
-    if (-not $exampleProfiles) { return }
-    $missing = @($exampleProfiles.Keys | Where-Object { -not $cfg.Profiles.ContainsKey($_) } | Sort-Object)
-    if ($missing.Count -gt 0) {
-        Write-Host "NOTE: profiles of $example that $($cfg.Path) lacks: $($missing -join ', ')" -ForegroundColor Yellow
     }
 }
 
@@ -865,7 +1019,7 @@ function Read-ProfileChoice($cfg) {
         Write-Host 'Recent custom runs:'
         for ($i = 0; $i -lt $recent.Count; $i++) { Write-Host ("  r{0}) {1}" -f ($i + 1), $recent[$i]) }
     }
-    Write-Host 'Profile: a number or name; several to compose (base keep); NAME=value pairs (base EDEN_POLICY=x=y); r<n>.'
+    Write-Host "Profile: a number or name; several to compose (medio combo); NAME=value pairs (base EDEN_POLICY=x=y); r<n>. Enter = $DefaultProfile."
     $answer = "$(Read-Host 'Profile')".Trim()
     if ($answer -match '^r(\d{1,2})$') {
         $n = [int]$Matches[1]
@@ -895,7 +1049,7 @@ function Show-Menu($cfg) {
         Show-Status $cfg
         Write-Host ''
         Write-Host ' 1) all (update + build + deploy)   2) build + deploy   3) build + deploy Pai'
-        Write-Host ' 4) run a profile                   5) run a profile on Pai'
+        Write-Host ' 4) run a profile                   4p) run a profile on Pai (the old build)'
         Write-Host ' c) custom run (NAME=value;...)     cp) custom run on Pai'
         Write-Host ' 6) list logs                       7) pack logs to send     p) push logs to origin (no zip)'
         Write-Host ' 8) build and run the tests (filter: Enter for the default)'
@@ -907,7 +1061,9 @@ function Show-Menu($cfg) {
                 '2' { Invoke-Build $cfg 'Main'; Invoke-Deploy $cfg 'Main' }
                 '3' { Invoke-Build $cfg 'Pai'; Invoke-Deploy $cfg 'Pai' }
                 '4' { Invoke-Run $cfg 'Main' (Read-ProfileChoice $cfg) }
-                '5' { Invoke-Run $cfg 'Pai' (Read-ProfileChoice $cfg) }
+                '4p' { Invoke-Run $cfg 'Pai' (Read-ProfileChoice $cfg) }
+                # 5 ran the Pai tree and was typed by mistake for 4: it only says where that went.
+                '5' { Write-Host 'Nothing run: the Pai tree is 4p now (4 runs the main tree).' -ForegroundColor Yellow }
                 'c' { Invoke-Run $cfg 'Main' (Read-CustomSpec $cfg) }
                 'cp' { Invoke-Run $cfg 'Pai' (Read-CustomSpec $cfg) }
                 '6' { $script:Pack = $false; Invoke-Logs $cfg }
@@ -929,6 +1085,16 @@ function Show-Menu($cfg) {
 # ---------------------------------------------------------------------------------------------- main
 
 $cfg = Get-Config
+if ($Clang) {
+    if ($Action -notin 'build', 'deploy', 'run') { throw "-Clang works with build, deploy and run only (not '$Action')." }
+    if ($Tree -ne 'Main') { throw '-Clang works on the main tree only.' }
+    if ($Pgo -ne 'Off') { throw '-Clang and -Pgo do not combine: the PGO build is MSVC only.' }
+}
+if ($DebugServer -and $Action -ne 'run') { throw "-DebugServer works with run only (not '$Action')." }
+if ($Pgo -ne 'Off') {
+    if ($Action -notin 'build', 'deploy', 'run') { throw "-Pgo works with build, deploy and run only (not '$Action')." }
+    if ($Tree -ne 'Main') { throw '-Pgo works on the main tree only.' }
+}
 switch ($Action) {
     'menu' { Show-Menu $cfg }
     'status' { Show-Status $cfg }

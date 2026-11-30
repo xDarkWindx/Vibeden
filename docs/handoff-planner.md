@@ -1,60 +1,43 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-17 · `dev` no commit deste handoff · `main` em `85beb24`
-
-A ordem, o que se espera de cada papel, as decisões vigentes e o que foi retirado estão em `plan.md`. Aqui fica só o
-que a sessão seguinte do planejador precisa para continuar.
+Atualizado: 2026-11-29 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-
-- **Um planejador só** (usuário, 2026-11-16): desempenho, command lists, shaders e o caminho ao `main` são deste papel
-  (`plan.md` 4; `draw-path-plan.md` 25.2).
-- **Leia `performance-roadmap.md` 0 antes de qualquer coisa** (estado e decisão de 2026-11-17). C-3 fechado (27.1);
-  a memória de vídeo e a criação de imagens estão encerradas como alavanca de FPS (`keep` medido, `discard` fica).
-  Em curso: MD, as leituras de macro que drenam (causas lidas; levantamento de código em `.git/md-survey.md`, não
-  versionado). **Nada pedido ao usuário; não peça partida sem motivo novo** (usuário, 2026-11-17).
-- Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
-  remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
-- **Temas Qt** (branch `ui/temas-v1`, não é avanço direto do `dev`): entregas 1–3 (`3d.16`) e `4a` (`4a.12`, `8c7d168`)
-  encerradas na nuvem; desenho `4b.3` (Estúdio, Sala `lounge` e Vitrine) fechado e com o codador (relato `4b.4`).
-  Windows: `windows-pending.md`, "Temas Qt".
-- Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
+- **Papel por ora (usuário, 2026-11-26):** orquestrador e pré-revisor. O Neon faz os desenhos; eu despacho subagentes
+  para codificar (`AGENTS.md` 2), pré-reviso a entrega no código e no branch juntado, e passo ao revisor final.
+- **Ordem** em `plan.md` 1. Duas chaves das notas de patch vão à promoção (desenho curto do Neon); três pequenas estão
+  na rodada de grupo do testador (`critical-path-study.md` 10.108).
+- **Direção de longo prazo em medida** (`10.109`): o Fortune's Eden roda a praça do FE mais rápido sem thread de
+  render. Pedidos: A/B `render_thread=off` × `on` e as chaves do binário deles. Só depois se decide o que portar.
+- **Mod `60 FPS` do FE** entregue como dado (`tools/windows/mods/04007EF01F8AE000/`), taxa fixa; não rodou no jogo.
+  Com ele ligado o FE ganha base nova. Taxa medida pelo emulador (como na origem) pediria um mecanismo geral
+  dirigido por dado do mod: classe contrato, sem desenho.
+- **`EDEN_SPECULATIVE_HANDLES=1`** (`afa2b149`, experimento 4.1): braço C do FE na rodada de grupo; teto direto ~0,5 ms.
+  **Páginas voláteis:** modo 2 recuperou o quadro, sem ganho frente ao controle histórico (10.116). Três [B] em 10.113.
+- **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia).
+- **Temas Qt** (`ui/temas-v1`, com o `dev` juntado em 2026-11-30): entregas 1 a 4b fechadas na nuvem; `4b` e o
+  `tools/qt-check` na última rodada de revisão (decisão do usuário, 2026-11-30: sem nova rodada; [B] residual se corrige
+  e confere por harness). Falta o Windows (`windows-pending.md`, "Temas Qt"). Depois: entrega 5 (Aparência).
 
 ## 2. Leia antes de agir
-
-- `plan.md`: a ordem e quem espera o quê.
-- `perf-ledger.md` M.1 e M.2: onde o tempo vai e a fila de desempenho.
-- `findings.md`: o que já foi pesquisado e medido, antes de pesquisar de novo.
+- `critical-path-study.md` 10.108 e 10.109; `plan.md`.
 
 ## 3. Aguardando validação
-
-`windows-pending.md` (lugar único do lote do Windows).
+`windows-pending.md`: grupo das notas de patch, a render e o Fortune's Eden, mod `60 FPS`, D1, PGO, jogos secundários.
 
 ## 4. Passagens em aberto
+- Testador: `handoff-tester.md` 1 e 1b. Revisor: `inbox/reviewer.md` (retirada das quatro chaves, mod `60 FPS`, páginas voláteis).
+  Neon: desenho curto da promoção das duas chaves.
 
-`plan.md` 3.
-
-## 5. Decisões vigentes
-
-`plan.md` 4.
-
-## 6. Aberto
-
-`backlog.md`.
-
-## 7. Retirado
-
-`plan.md` 5.
-
-## 8. Armadilhas desta tarefa
-
-- Antes de concluir a causa de um custo, ache o caminho no código e a regra que recusa (`gpu-contract-inventory.md`
-  7.10.31; `native-shader-gaps.md` S13.39).
-- Opção do emulador muda o que o jogo faz (`GPU Clocks`, 7.10.32; configuração por jogo, 7.11.15): confira o `.info`
-  antes de comparar duas partidas.
-- Travada que se repete a cada partida é pipeline recusado, não shader novo (`perf-ledger.md` 2).
-- Dump de compute começa em `0x50` (S15-B7): carregue no endereço gravado.
-- A primeira partida de uma build nova compila shaders: compare a segunda.
-- Para o `msvc-check` instanciar os gabaritos do cache, passe as unidades do Vulkan com `--all-lines -- <arquivos>`.
-
-O handoff como estava até 2026-11-14 (o diário da seção 1 e as passagens): `history/handoff-planner-record.md`.
+## 5. Armadilhas desta tarefa
+- Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,
+  `tools/qt-library-harness/`).
+- Preservar CRLF em `src/video_core/texture_cache/texture_cache.h`.
+- Ocarina: só se compara embaixo da sacada com embaixo da sacada (desde `191f87a1`). Conferir `BuildType` no `.info`.
+- Não ligar `EDEN_TEXTURE_TABLE_STATS=1` em medidas de `render_thread=on` (aciona `LendReason::Diagnostic`).
+- `diag_skip` zera as queries e corta ~27% dos draws: é teto, não previsão.
+- As referências ativas são só as últimas versões (`xFritchx` `main` / `fritchii-v6.5`, `xLichx` `nx2`; nunca `v5.8.4`), via `add_repo`.
+- Não pedir bateria de abrir e fechar jogos (usuário, 2026-11-26): confere-se no log das partidas normais.
+- Script de edição que pode falhar não se encadeia com `;` antes do commit: um passo por vez.
+- Pré-revisão: rodar no branch juntado `stats_sites.py --check` além dos harnesses (o E2-2 passou com 1 problema).
+- Subagente que adiciona mutante: o mutante não pode tirar o uso de um parâmetro (`-Werror`); conferir que compila.

@@ -843,3 +843,224 @@ caso), controle sem mutação 0 casos. Vazamento não medido.
 aparecem como `Unknown / unimplemented ... port='auddmg:u'` ou `'audsmx:u'`; com áudio se tocar; FE e Bananza
 abrindo (o `aud:u` deles não muda). Se o jogo parar no `auddmg:u` de novo, o log diz o comando.
 
+
+<!-- moved from docs/ocarina-plan.md -->
+
+### O0.13.9 Lista de eventos do quadro #819 e a causa provável: teto de 8 MiB do ponteiro nativo (planejador, 2026-11-09)
+
+Fonte: `events.csv` exportado do Nsight (295 eventos). Verificado na lista:
+- **Entrada do vídeo inteira:** eventos 31 e 34 são `vkCmdCopyBufferToImage` do NV12 (luma 1920 × 1080 e croma 960 × 540, uma região
+  cada, imagem toda). O serviço de vídeo entrega o quadro completo; E1 (layout NV12) e a gravação da CPU ficam sem evidência contra.
+- **Cadeia de compute** (eventos 44–129): `60×270`, **`900`** (= 60 × 15 tiles: é o `bd700`, como no S7.1), `720`, `97`, `70`, `60`,
+  `60`, `85`, `8100`, `720`, `5400`, `80×180` (2560 × 1440 em grupos 32 × 8, a escala para 1440p). Depois os draws 161 e 184; o 184
+  amostra a imagem `…a06d0` (2560 × 1440, `B10G11R11_UFLOAT`). O render pass 25 limpa o framebuffer 2560 × 1440 (`…541d0`).
+
+**Causa provável (cálculo, fecha com três números independentes):**
+- O `bd700` grava por `STG` com passo de linha **`0x3c00` = 15.360 = 1920 × 8 B** (RGBA16F) e **`0x10E000` por linha de tiles** (= 72 × 0x3c00;
+  medido pelo codador no IR, S7.1). O buffer de saída tem 1080 × 15.360 = **15,8 MiB**.
+- O binding de ponteiro nativo é limitado a **8 MiB** (`storage_buffer_size.h:17`; `buffer_cache.h:2426-2432`). Gravações além do
+  binding são descartadas pelo Vulkan sem erro. 8 MiB / 15.360 = **546 linhas** de 1080 = **50,6%** gravadas, 49,4% perdidas.
+- A borda medida fica em ~51% (±1%) e **dentro** da linha 7 de tiles (504–576) que o S7.1 apontou: 546 cai nela. A metade perdida
+  aparece em cima porque o vídeo é desenhado com o eixo vertical invertido (hipótese; a conta independe do lado).
+- Com os três programas recusados (`85d624a`) nada gravava nesse buffer e a imagem ficava certa (por outro caminho do jogo, não
+  investigado).
+O estudo já tinha apontado o mesmo teto (`ocarina-lichii-adaptation-study.md` 3, Lichii `b7219542`, "alcance de pools").
+Também é falha silenciosa (AGENTS 5.1): o recorte do binding não deixa linha nem contador.
+
+**Experimento para confirmar (usuário, braço `Pai`, só local):** trocar `8 * 1024 * 1024` por `32 * 1024 * 1024` em
+`storage_buffer_size.h:17`, compilar e abrir a tela de título. Faixa some: causa confirmada. Não vai ao `dev`: o conserto é
+**contrato de cache** (dimensionar o binding nativo pela faixa mapeada e pelo limite do dispositivo, com custo de faixa marcada como
+escrita, downloads e rastreio), desenho próprio a seguir, com linha de log quando o recorte acontecer.
+
+### O0.13.10 Confirmado: o teto de 8 MiB é a causa da faixa (usuário, 2026-11-09)
+
+Braço `Pai` local = `dev` com `storage_buffer_size.h:17` a 32 MiB: **a faixa preta sumiu** na tela de título (relato do usuário,
+uma rodada; build local, fora do git). Causa da metade preta: o binding de ponteiro nativo recortado a 8 MiB descarta as gravações do
+`bd700` além da linha 546 (O0.13.9). **S7 fechado quanto à causa**; o tradutor (S5, `0x4a4`) estava certo e só tornou o defeito
+visível ao deixar os programas rodarem. **O1h sem destino** (a chave não é mais necessária; não implementar).
+
+**Por que só apareceu depois do S5:** o teto existia antes; nenhum programa que rodava gravava mais de 8 MiB por ponteiro nesse
+caminho, porque os três eram recusados e o dispatch pulado. Com eles pulados a imagem ficava inteira por um caminho do jogo que não
+depende do buffer do `bd700` (**hipótese**: o jogo cai na exibição direta do quadro quando a cadeia não produz resultado; não
+verificado). Defeito latente exposto por uma correção correta, como prevê AGENTS 8 (primeira divergência).
+
+**Próximo:** desenho de contrato do binding de ponteiro nativo (planejador escreve o rascunho em `gpu-contract-inventory.md`):
+tamanho pela faixa mapeada e contígua e pelo limite do dispositivo, custo de faixa marcada como escrita, linha de log/contador quando
+houver recorte (hoje silencioso, AGENTS 5.1), testes e A/B (FE, Bananza, Ocarina).
+
+### O0.13.11 Grau do S7.1 corrigido (planejador, 2026-11-09; parecer `7c008dc`, S7-B1)
+
+O "128/128" do `c2f00` e a conferência de ponteiros de S7.1 **não valem como evidência**: o comparador da sonda
+(`tools/native-s7-probe/s7_probe.cpp:258-285`) não confere destino nem cardinalidade (o revisor reproduziu permutação e store extra
+passando). Retirado como prova de tradução correta. A causa da faixa (O0.13.10) tem evidência independente e não muda. A sonda só
+volta a ser usada depois de corrigida (destino e valor por saída, cardinalidade, mutações de permutar/omitir/duplicar store).
+
+### O0.14 Rodada em `3151150`: fechamento ao carregar o save da floresta (usuário roda, planejador analisa; 2026-11-09)
+
+Build `3151150` (S10.1 + 7.9.3 + C1/C2; **sem** o S10.2, que entrou depois em `6363d85`). Log `20261109-075805_Main_ocarina_3151150`.
+- **Encerramento abrupto** em ~76 s, ao carregar o autosave da Kokiri Forest: o log para no meio da carga, sem `Critical` nem
+  mensagem de saída, e sem CSV de quadros (verificado). É queda do processo (provável violação de acesso); o log não diz onde.
+- Antes da queda, já registrado (verificado): `Native graphics draw failed; refusing submission completion` (1024 até 74,9 s),
+  `CreateComputePipeline: Failed to track indirect branch is not implemented` (72,7 s), `Unmapped Device ReadBlock` em faixas de 17 e
+  5 páginas (73,0 s; o mesmo aberto de `handoff-planner.md` 6, preexistente), 401 avisos `Storage buffer failed to track`, e um shader
+  de compute ainda recusado por sombra `0x827` (resolvido no S10.2). Nenhum desses é causa demonstrada da queda.
+- **7.9 em uso (medido, uma rodada):** recortes 0; na abertura com vídeo, ~4 mil bindings nativos/s, ~19 MiB cada, "escritos" ~14,5 GiB/s
+  marcados; **downloads postos e copiados 0,00 MiB/s** (o filtro de `cpu_read_ranges` do caminho de Switch 2 segurou tudo). A tela de
+  título rodou a 53–60 FPS. Custo da marcação ainda não isolado: o A/B do 7.9 continua pendente.
+- **Próxima rodada:** no `6363d85` (S10.2), com captura de queda do Windows (minidump via WER `LocalDumps`) para ter a pilha.
+
+### O0.16 Rodada em `b7453ec` (S10.2 completo; usuário, 2026-11-09; `20261109-082455_Main_ocarina_b7453ec`)
+
+Verificado: 58 FPS até o save; depois quadros de **2 a 17 s** (0,2 FPS) e 21 `Native compute pipeline unavailable`, coerente com a compilação
+do compute gigante (O0.15). Recusas restantes: barreira com cancelamento (2), amostragem bindless 2D (1, vai ao S12), ISBERD de task/mesh (1).
+Também: `format_lookup_table.cpp:279` assert para formato 0 com componentes 2/2/2/2 (3 vezes) e `IGeneralService` comando 101 sem
+implementação (porta `IGeneralService`, cmd_buf `…0x49434653`). Não analisados ainda.
+
+### O0.17 Rodada em `fc6d5b8` (lote completo; usuário, 2026-11-09; `20261109-170923_Main_base_fc6d5b8`)
+
+Verificado nos dois logs (`20261109-170923` e `20261109-171301`, ambos `fc6d5b8`, Release, NVIDIA 610.88): o jogo lê o cache de
+pipelines em disco (905 entradas) e emite **exatamente 401** avisos `Storage buffer failed to track` no primeiro segundo da carga; depois
+o log fica em silêncio até o usuário fechar (sem `[Policy]`, sem CSV). **Não é queda: é travamento na carga de shaders** (relato do
+usuário: na primeira vez a barra parou em 904/905; na segunda, no meio). A carga é paralela (7 workers, `vk_pipeline_cache.cpp:388`),
+então a barra para onde os outros terminam e um pipeline não termina.
+
+**Hipóteses (não verificadas):** (a) compilação muito lenta no driver de um programa pesado; com o S11 o HMMA vira uma função chamada
+372 vezes, mas `DontInline` é só dica (`hmma-design.md` 3) e o driver pode inlinar de volta, dando os minutos de antes; (b) laço infinito ou
+espera eterna no nosso tradutor ou numa espera nova do lote; (c) o compute gigante ainda é gerado inline por algum caminho.
+**Para separar:** uso de CPU no Gerenciador de Tarefas enquanto trava (um núcleo cheio = compilando; perto de zero = espera ou
+deadlock); esperar 10 minutos; uma partida sem o cache em disco; se precisar, o braço pai antes do S11 (`91e8ebc`, já previsto no A/B do S11).
+
+### O0.18 Palpite para a queda do driver: centroid sobre componente (planejador, 2026-11-09; leitura rápida do código sobre `d94477a`, **hipótese**, nada rodado)
+
+- **Palpite:** em `EmitGetAttribute` (`emit_spirv_context_get_set.cpp`, lambda `load`), o `OpInterpolateAtCentroid` recebe o
+  ponteiro de **um componente** do atributo (o `AccessChain` de `AttrPointer` até o escalar). O `spirv-val` aceita; o GLSL não
+  permite `interpolateAt*` sobre componente nem sobre builtin (O0.14.1 diz que o caminho alcança `FragCoord.w`). Um compilador
+  de driver que assume as regras do GLSL pode cair em ponteiro nulo assim. Os 8 SPIR-V sem centroid de O0.15 eram uma amostra
+  e não descartam isto.
+- **Derruba:** a queda continuar com o centroid trocado por carga normal; ou o pipeline do dump não ter programa com centroid.
+- **Teste rápido (braço local, não vai ao `dev`):** na lambda `load`, devolver sempre `OpLoad`; abrir o jogo com o cache de
+  pipelines em disco apagado. Uma rodada isola a causa sem depender do dump.
+- **Conserto elegante (se confirmar; classe localizada com desenho, muda a geração de código):** não usar a função. Quando
+  todas as leituras de um atributo são centroid, decorar a variável de entrada com `Centroid`; com leitura mista, interpolar o
+  vetor inteiro e extrair o componente; para builtin, recusar com motivo. Teste: o caso de `native-interpolation-harness`
+  passa a conferir que não há `InterpolateAtCentroid` com ponteiro de componente.
+
+### O0.18.1 Conferência e pedido do experimento (planejador, 2026-11-09)
+
+**Conferido (verificado por leitura):** `emit_spirv_context_get_set.cpp:311-317` (lambda `load`) e `:347-355`: com `AttributeSample::Centroid`
+num fragment shader, a leitura de `PositionX..W` passa ao `OpInterpolateAtCentroid` um ponteiro de componente de `input_position`, que no
+fragment é o builtin `FragCoord`. Ajuste ao raciocínio de O0.18 (hipótese, de memória da especificação): o GLSL aceita seleção de
+componente em `interpolateAt*` desde a 4.40, mas não aceita builtin como `gl_FragCoord`; o caminho mais estranho para um compilador de
+driver é o **builtin**, não o componente.
+
+**Pedido ao codador (experimento, fora do `dev`; classe: diagnóstico descartável, sem revisão, não é entrega):** no branch `tempo`, criado a
+partir do `dev` atual, dois commits em sequência:
+1. **Braço P:** só no caso `PositionX..W` de `EmitGetAttribute`, carga normal (`OpLoad`) mesmo com centroid; os genéricos ficam como estão.
+   Uma linha de log `Warning`, limitada a uma vez por processo, dizendo que o experimento está ativo (para o log da rodada provar o braço).
+2. **Braço G**, sobre o P: a lambda `load` devolve sempre `OpLoad` (nenhum `OpInterpolateAtCentroid`), com a mesma linha de log.
+Cada commit compila (`msvc-check` sobre o diff) e diz no relato o hash. Sem teste novo (é um braço de rodada); não mexer em mais nada.
+Relato curto aqui em O0.18.2 (no `dev`, só o doc): hashes do `tempo`, e o roteiro da rodada abaixo.
+
+**Rodada do usuário:** `vibeden.ps1 pai -Commit <hash do braço P>`; apagar o cache de shaders do Ocarina (`user\shader\0400486024DEC000`,
+guardando uma cópia); `run -Profile base -Tree Pai` até a cena 3D e o save. Se não cair: a causa é o builtin (o conserto vai com desenho
+curto: posição centroid sem `InterpolateAt*`, genéricos com a decoração `Centroid` ou o vetor inteiro). Se cair: repetir com o braço G;
+se G não cair, é o centroid nos genéricos; se G também cair, O0.18 fica retirado e o caminho volta ao dump (`key.unique_hashes`).
+
+### O0.18.2 Relato do experimento (codador, 2026-11-09; branch `tempo` sobre `5762f71`; **não é entrega**, não vai ao `dev`)
+
+**Publicado no branch `tempo-o018`** (autorizado pelo usuário para este experimento; o `origin/tempo`, com o braço A/B `ccbfeed`, não foi tocado): `aa6cfdb` (P) e `a61beda` (G) estão no remoto. Na rodada, `-Commit <hash>` aponta para esses hashes.
+
+- **Braço P: `aa6cfdb`.** Só o caso `PositionX..W` de `EmitGetAttribute` usa `OpLoad` mesmo com centroid; os genéricos seguem com `OpInterpolateAtCentroid`.
+- **Braço G: `a61beda`** (sobre P). A lambda `load` devolve sempre `OpLoad`: nenhum `OpInterpolateAtCentroid` sai.
+- Os dois emitem, uma vez por processo, `O0.18.1 experiment ACTIVE (arm P|G): ...` em `Warning` (`Shader_SPIRV`): a linha do log da rodada prova o braço. Mexe em
+  `emit_spirv_context_get_set.cpp` e em mais nada; sem teste novo. `msvc-check` sobre cada diff: `1 file(s): 1 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s)`.
+  Nada foi compilado nem executado além disso (sem build do emulador, sem jogo).
+- **Roteiro da rodada:** o de O0.18.1 acima (`vibeden.ps1 pai -Commit aa6cfdb`, apagar `user\shader\0400486024DEC000` guardando cópia, `run -Profile base -Tree Pai` até a cena 3D e o save;
+  se cair, repetir com `a61beda`).
+
+### O0.18.3 Rodada do braço P (usuário, 2026-11-09; `20261109-184610_Pai_base_aa6cfdb`, zip `vibeden-logs-20261109-185452`)
+
+- **Medido (duas partidas no braço P, uma rodada cada):** o log confirma o braço (`O0.18.1 experiment ACTIVE (arm P)`, 13,37 s). Com o
+  cache de shaders apagado, a abertura compilou tudo sem a queda do driver; na segunda partida, com o cache feito, a abertura foi normal
+  (relato do usuário). A queda de O5 não se repetiu em duas partidas que antes caíam sempre na carga: **evidência forte, não prova**, de
+  que a causa é o `OpInterpolateAtCentroid` sobre o builtin `FragCoord`. O braço G não foi preciso.
+- **Novo: travamento total depois do save (verificado no log).** Até 127,4 s o jogo roda a 58-59 FPS (FrameStats #21). Aos 128,9-129,7 s:
+  quatro `Native compute pipeline unavailable`, uma recusa por barreira com cancelamento e o ISBERD; o último log útil é de 129,76 s.
+  Depois disso **nada** até o usuário fechar aos 208 s: nem o relatório de 4 s da thread de trás, nem FrameStats, nem SVC da CPU. Toda a
+  emulação parou; o pânico de 208 s é efeito do fechamento forçado (`SetTerminateResult` no `ForceStop`). Em O0.16, antes do lote, o
+  jogo seguia depois do save com quadros de 2 a 17 s. **Hipótese:** uma espera que nunca volta, introduzida pelo lote; a candidata é a
+  espera forçada que agora espera de verdade (`3599d2e`, 7.5.18: alcance global) diante de trabalho recusado. **Para decidir:** um dump
+  do processo travado (Gerenciador de Tarefas, "Criar arquivo de despejo") mostra onde cada thread está parada.
+- O braço `a99d42c` (pai do lote 7.5, sem o braço P) caiu na carga dos shaders, como esperado: não serve para isolar o 7.5 no Ocarina.
+
+### O0.19 Rascunho do conserto do O5: leitura centroid de builtin sem `InterpolateAt*` (planejador, 2026-11-10; sobre `8af284e`; classe localizada com desenho; espera revisão)
+
+Desenho curto antes do codador (`AGENTS.md` 2): muda o SPIR-V gerado para todo programa nativo de fragmento com varying
+centroid, em qualquer jogo.
+
+- **Problema (verificado em `emit_spirv_context_get_set.cpp`, `EmitGetAttribute`, lambda `load`):** com
+  `IR::AttributeSample::Centroid` o backend SPIR-V emite `OpInterpolateAtCentroid` sobre um ponteiro de componente. Para
+  `PositionX..W` esse ponteiro é uma cadeia de acesso em `ctx.input_position`, que no estágio de fragmento é a variável do
+  builtin `FragCoord` (`spirv_emit_context.cpp`, `DefineInputs`); para `PointSpriteS/T`, em `ctx.point_coord` (builtin
+  `PointCoord`). Toda leitura centroid de um varying com perspectiva lê também `PositionW` com a mesma amostragem
+  (`load_store_attribute.cpp`, `IPA`, "Cancelling perspective"), então quase todo programa com varying centroid chega aqui.
+- **Por que é defeito nosso e não só do driver (verificado na fonte da especificação do Vulkan, `Vulkan-Docs`
+  `chapters/interfaces.adoc`, `FragCoord`):** "The Centroid interpolation decoration is ignored, but allowed, on FragCoord"; o
+  `FragCoord` só existe no centro do fragmento, ou na amostra com sample shading. Não há `FragCoord` centroid no Vulkan, e o
+  `spirv-val` não recusa a forma (confere só ponteiro, classe `Input` e tipo: `SPIRV-Tools`, `validate_extensions.cpp`,
+  `GLSLstd450InterpolateAtCentroid`). O backend GLSL já recusa os dois builtins (`emit_glsl_context_get_set.cpp`).
+- **Evidência de que é a causa da queda (medido, O0.18.3):** com a leitura de posição trocada por `OpLoad` (braço P,
+  `aa6cfdb`) a queda do driver na carga não se repetiu em duas partidas que antes caíam sempre. Forte, não prova.
+- **Mecanismo:**
+  1. Em `EmitGetAttribute`, `OpInterpolateAtCentroid` só se aplica a entrada **genérica** (varying do usuário). Leitura
+     centroid de entrada builtin (`PositionX..W` no fragmento, `PointSpriteS/T`) emite `OpLoad`, como a leitura `Default`.
+     A capacidade `InterpolationFunction` só entra quando alguma função de interpolação é de fato emitida.
+  2. **Aproximação declarada, não silenciosa (`AGENTS.md` 5.1):** o valor lido é o do centro do fragmento, não o do
+     centroid. Só difere com rasterização multisample, em fragmento parcialmente coberto. `EmitContext` ganha um contador
+     das leituras centroid de builtin baixadas para `OpLoad`; `EmitSPIRV` (`emit_spirv.cpp`), depois de montar o módulo,
+     soma num total do processo os módulos com contador não zero e emite `LOG_WARNING(Shader_SPIRV, ...)` nos 8 primeiros
+     e depois um a cada 256, com o total e o estágio. O log fica em `EmitSPIRV` e não em `EmitGetAttribute` porque o
+     `native-interpolation-harness` compila `emit_spirv_context_get_set.cpp` sem o logger.
+  3. Nada muda no IR, no frontend, no lowering nem nos backends GLSL e GLASM (continuam recusando).
+- **Dono, thread e lifetime:** o contador do `EmitContext` vive com o contexto (uma tradução); o total do processo é um
+  `std::atomic<u64>` de leitura só para o log, incrementado pelas threads que traduzem (os workers da carga e a de
+  compilação). Nenhum outro estado.
+- **Não muda:** leitura centroid de genérico (ponteiro de componente com `OpInterpolateAtCentroid`: rodou no braço P sem
+  queda); leituras `Default`; a recusa de `RescalingPass` para posição centroid por shuffle (S10-B1); a interface entre
+  estágios; a chave e a versão do cache de pipelines (o SPIR-V é regerado a cada carga a partir do programa do jogo).
+- **Testes (`tools/native-interpolation-harness`, caso "Native centroid SPIRV preserves generic and reciprocal W locations
+  and flat inputs" de `native_interpolation.cpp`, ampliado, sem caso novo):**
+  - centroid e não flat: exatamente um `InterpolateAtCentroid`, sobre o genérico; centroid e flat: nenhum, e a capacidade
+    `InterpolationFunction` ausente;
+  - em nenhuma combinação o interpolante de um `InterpolateAt*` chega, pelas cadeias de acesso, a uma variável decorada
+    `BuiltIn` (conferido pelas decorações do módulo, não pelo id do contexto);
+  - a leitura de `PositionW` existe como `OpLoad` de uma cadeia em `input_position` nas quatro combinações;
+  - o contador do contexto vale 1 com centroid e 0 sem;
+  - `PointSpriteS` centroid, se o contexto do harness definir `point_coord` sem alcançar código não ligado; senão a
+    lacuna vai no relato.
+  - **Mutações (cada uma derruba o caso por asserção; controle 0):** devolver a função de interpolação para a posição;
+    não incrementar o contador; declarar a capacidade sempre que a flag for centroid.
+  - Os quatro módulos continuam passando no `spirv-val --target-env vulkan1.0` quando `SPIRV_VAL` estiver definido.
+- **Medidas e validação:** harness acima e `msvc-check`. Windows: `tests.exe "[native-interpolation]"`; Ocarina com o cache
+  de pipelines em disco passa da carga em duas partidas seguidas (a segunda com o cache feito), chega ao título e à cena
+  3D, e o log traz a linha da aproximação com o total; FE, Bananza e Pokopia abrindo (o tradutor é comum). Sem A/B: sai uma
+  instrução de shaders de fragmento, fora do caminho quente da CPU; entra na próxima medição que já for acontecer.
+- **Riscos declarados:** (a) valor de posição no centro em vez do centroid sob MSAA (hipótese de efeito: nenhum visível;
+  o que derrubaria: borda de geometria diferente só em alvo multisample); (b) `OpInterpolateAtCentroid` sobre componente
+  de genérico segue como está, aceito pelo `spirv-val` e pelo driver 610.88 da NVIDIA no braço P; outros drivers não foram
+  testados; (c) o travamento depois do save (O0.18.3) é outro defeito e continua (candidato: 7.5-B2).
+- **Pare se:** o conserto pedir mudança na interface entre estágios, no IR ou em outro arquivo de produção além de
+  `emit_spirv_context_get_set.cpp`, `spirv_emit_context.h` e `emit_spirv.cpp`.
+
+<!-- moved from docs/ocarina-plan.md (unlabelled sections, cleanup of 2026-11-23) -->
+
+## Evidência em uso: causa da metade preta (O0.13.9 a O0.13.11)
+
+### Parecer do delta S7-B1 de O0.13.11 (revisor, 2026-11-09; `8afad4f`)
+
+**Aprovada a retirada da evidência, sem [B] novo nesse delta.** O texto invalida
+explicitamente tanto 128/128 quanto a conferência de ponteiros; conserva a causa da
+faixa somente pela evidência independente e impede reutilizar a sonda antes do reparo.
+Isso resolve o grau do relato, não corrige nem aprova s7_probe.cpp: destino, cardinalidade
+e sensibilidade continuam requisitos para voltar a usá-lo. Só leitura, sem repetir
+sonda/dumps/testes. Nenhuma nova prova de tradução correta foi produzida.

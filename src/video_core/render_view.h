@@ -8,11 +8,27 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
+#include <limits>
+#include <iterator>
+#include <mutex>
+#include <optional>
+#include <memory>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "common/scope_exit.h"
+#include "video_core/e2_samples_budget.h"
+#include "video_core/map_generation.h"
+#include "video_core/mesh_draw.h"
+#include "video_core/query_cache/sample_segments.h"
+#include "video_core/render_thread.h"
 #include "video_core/shader_build_stats.h"
 
 // docs/draw-path-plan.md 29 (PD-2 E3, policy render_thread=verify): the render thread's own view of the 3D engine's
@@ -208,9 +224,17 @@ struct Delta {
 /// E: the delta of the words written since the last packet, with the flags their writes raised through the engine's dirty
 /// tables (`tables[t][index]` is a flag; 0 is the engine's null entry and raises nothing). Clears `written`. `seed`: the
 /// caller asks for a seed (an overflow asks for one too).
-template <std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table>
+template <bool ComputeRaised = true, std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table>
 void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Table, Tables>& tables, bool seed,
           Delta<MaxPairs>& out) {
+    // PD2-SYNC-DIRTY: no written word and no seed asked: nothing to scan or clear (`written` has no bit set).
+    if (!seed && written.Count() == 0) {
+        out.count = 0;
+        out.overflow = false;
+        out.seed = false;
+        out.raised = {};
+        return;
+    }
     out.count = 0;
     out.overflow = written.Count() > MaxPairs;
     out.raised = {};
@@ -218,9 +242,11 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
         if (!out.overflow) {
             out.pairs[out.count++] = WordPair{index, words[index]};
         }
-        for (const Table& table : tables) {
-            if (const std::size_t flag = table[index]; flag != 0) {
-                out.raised.Set(flag);
+        if constexpr (ComputeRaised) {
+            for (const Table& table : tables) {
+                if (const std::size_t flag = table[index]; flag != 0) {
+                    out.raised.Set(flag);
+                }
             }
         }
     });
@@ -243,13 +269,26 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
 /// still running re-noted first (an HLE program draws several times and assigns its fields directly between the draws: a
 /// note made only when it starts would be consumed by its first draw). `note_open_writer(written)` notes that producer's
 /// field set; it is called only while `open_writer` holds.
-template <std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table, class NoteFields>
+template <bool ComputeRaised = true, std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table,
+          class NoteFields>
 void PackAtDraw(WrittenWords<Words>& written, const Word* words, const std::array<Table, Tables>& tables, bool seed,
                 bool open_writer, NoteFields&& note_open_writer, Delta<MaxPairs>& out) {
     if (open_writer) {
         note_open_writer(written);
     }
-    Pack(written, words, tables, seed, out);
+    Pack<ComputeRaised>(written, words, tables, seed, out);
+}
+
+/// PD2-SYNC-DIRTY (docs/draw-path-plan.md 32.65 2.2): whether a catch-up entry must copy the engine into the view
+/// (SyncViewEngine). It may be skipped only when every input says nothing moved since the last sync: R was already caught
+/// up, the last sync ran at a catch-up entry of this same bound engine and epoch (`same_epoch`: no register write outside
+/// `written`'s funnel since), no seed is asked, no HLE producer is writing, no word was written and no forwarded flag
+/// is set on the engine.
+[[nodiscard]] constexpr bool ShouldSyncView(bool r_was_caught_up, bool synced_at_catchup, bool same_bound,
+                                            bool same_epoch, bool need_seed, bool hle_writing,
+                                            std::size_t written_count, bool any_forwarded_flag) noexcept {
+    return !(r_was_caught_up && synced_at_catchup && same_bound && same_epoch && !need_seed && !hle_writing &&
+             written_count == 0 && !any_forwarded_flag);
 }
 
 /// Where a view and the engine first differ.
@@ -355,12 +394,15 @@ enum class LendReason : std::uint8_t {
     PipelineNotReady, ///< no built pipeline (lookup misses, asynchronous builds, translation)
     Mesh,             ///< a task or mesh pipeline
     TexelBuffers,     ///< texture or image buffer descriptors (the buffer cache fills them while it binds)
-    HandleTables,     ///< a handle path E does not capture (constant buffer array block, buffer-backed table or record)
+    HandleTables,     ///< a handle path E does not capture (an array past 32-bit offsets or over the syncpoint shim, an
+                      ///< invalid table root or mapping, a record with an invalid exclusion field)
+    HandleTableGpuModified, ///< E4e: a buffer-backed table or record over bytes the GPU wrote (R must not download them)
     IndexConversion,  ///< quads or 8-bit indices without device support: E would run a compute pass (PD2-E4-B1)
     Condition,        ///< conditional rendering E's engine decides (not Always)
     TransformFeedback,///< transform feedback on (the buffer side's state)
     GuestRead,        ///< the texture side would read guest memory E may write ahead (see the E4 note in the plan)
     Diagnostic,       ///< a command list capture, a frame dump or a diagnostic skip reads E's state
+    BufferSync,       ///< PD2-E4-B2: GPU fence behavior Accurate: the buffer side waits for buffer writes in E's half
     Count,
 };
 
@@ -388,6 +430,8 @@ enum class LendReason : std::uint8_t {
         return "texel buffers";
     case LendReason::HandleTables:
         return "handle tables";
+    case LendReason::HandleTableGpuModified:
+        return "handle table GPU-modified";
     case LendReason::IndexConversion:
         return "index conversion";
     case LendReason::Condition:
@@ -398,6 +442,8 @@ enum class LendReason : std::uint8_t {
         return "guest read";
     case LendReason::Diagnostic:
         return "diagnostic";
+    case LendReason::BufferSync:
+        return "accurate buffer sync";
     case LendReason::Count:
         break;
     }
@@ -417,7 +463,9 @@ struct DrawFacts {
     bool mesh{};
     bool texel_buffers{};
     bool handle_tables{};
+    bool handle_table_gpu_modified{}; ///< E4e: a table or record E could capture but for bytes the GPU wrote
     bool index_conversion{};
+    bool buffer_sync{};   ///< PD2-E4-B2: FindBuffer would wait for a buffer's writes (SynchronizeBufferWrites) in E's half
     bool condition{};
     bool transform_feedback{};
     bool guest_read{};
@@ -441,17 +489,20 @@ struct DrawFacts {
     if (!f.pipeline_ready) {
         return LendReason::PipelineNotReady;
     }
-    if (f.mesh) {
-        return LendReason::Mesh;
-    }
     if (f.texel_buffers) {
         return LendReason::TexelBuffers;
     }
     if (f.handle_tables) {
         return LendReason::HandleTables;
     }
+    if (f.handle_table_gpu_modified) {
+        return LendReason::HandleTableGpuModified;
+    }
     if (f.index_conversion) {
         return LendReason::IndexConversion;
+    }
+    if (f.buffer_sync) {
+        return LendReason::BufferSync;
     }
     if (f.condition) {
         return LendReason::Condition;
@@ -477,6 +528,21 @@ struct DrawFacts {
         return LendReason::Verify;
     }
     return ClassifyKind(f);
+}
+
+/// RT-M1: vertex index conversion is meaningful only once the pipeline kind is known.
+[[nodiscard]] constexpr LendReason ClassifyTwoStage(DrawFacts facts, bool raw_index_conversion,
+                                                    bool pipeline_resolved) {
+    facts.index_conversion = pipeline_resolved && !facts.mesh && raw_index_conversion;
+    return Classify(facts);
+}
+
+[[nodiscard]] constexpr LendReason CheckPostedMesh(const MeshDraw::Limits& limits, bool has_task,
+                                                   MeshDraw::Launch launch) {
+    return MeshDraw::CheckDraw(limits, {.has_task = has_task, .groups = launch.groups}) ==
+                   MeshDraw::DrawRefusal::None
+               ? LendReason::Posted
+               : LendReason::Mesh;
 }
 
 /// The life of what a posted packet references (a buffer, a staging region): stamped by E with the packet's number, it may
@@ -564,11 +630,159 @@ private:
 // address, offset, index stride and the secondary bank); R's handle reads look them up. A read with no captured word is a
 // miss: under verify counted (must be 0), under posting counted and read from memory (a read ahead of E, declared).
 
+/// docs/draw-path-plan.md 31 (PD-2 E4e): which texture descriptor a block or a record belongs to, the stage and the
+/// descriptor's index among that stage's texture descriptors (E and R walk them in the same order).
+[[nodiscard]] constexpr std::uint32_t DescriptorKey(std::size_t stage, std::size_t index) {
+    return static_cast<std::uint32_t>(stage << 16 | (index & 0xffff));
+}
+
+/// E4e: the bytes R's texture side would read in one block for a descriptor: a constant buffer array (the words, the
+/// secondary bank's after the primary's) or a buffer-backed table (the records' span from the validated base).
+/// Stored as an offset/size into HandleCapture's contiguous arena (PD2-E5-H1).
+struct BlockCapture {
+    std::uint32_t key{};
+    std::uint64_t base{};             ///< a table: its validated base; an array: 0
+    std::uint64_t past_bound_bytes{}; ///< an array: bytes past the bound buffer, read as zero (the statistic)
+    std::size_t offset{};
+    std::size_t size{};
+};
+
+/// E4e: the one record of a one-element descriptor as E resolved it (SingleRecord with the index and its cbuf words).
+/// Outcomes and word sources are the integers of buffer_texture_record.h's enums: this header stays pure.
+struct RecordCapture {
+    std::uint32_t key{};
+    std::uint8_t outcome{};
+    std::uint32_t tic{};
+    std::uint32_t tsc{};
+    bool unbound{};
+    std::uint32_t unbound_bank{};
+    std::uint8_t unbound_source{};
+    bool has_index{};
+    std::uint32_t index{};
+    std::uint64_t base{};
+    std::uint64_t size{};
+
+    [[nodiscard]] bool SameResult(const RecordCapture& other) const {
+        return outcome == other.outcome && tic == other.tic && tsc == other.tsc && unbound == other.unbound &&
+               unbound_bank == other.unbound_bank && unbound_source == other.unbound_source &&
+               has_index == other.has_index && index == other.index && base == other.base && size == other.size;
+    }
+};
+
+/// XP-3 C2-3 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on): the captured words stay in the order E read them
+/// (the descriptor order) instead of being sorted by address on E; R reads them in the same order, so its lookup is the
+/// next word of the stream, and only a read out of that order sorts a copy, on R, once per draw. Set at the rasterizer's
+/// construction from the policy, before any capture; the counters are R's (relaxed).
+inline bool capture_stream_order{false};
+inline std::atomic<std::uint64_t> capture_stream_hits{}, capture_stream_sorts{};
+
 class HandleCapture {
 public:
     void Clear() {
         words.clear();
+        blocks_used = 0;
+        records_used = 0;
+        arena_used = 0;
         sealed = true;
+    }
+    /// E: a block for descriptor `key`, its bytes empty. The slot's storage and arena are reused between draws (no
+    /// allocation or zero-init per draw once the ring's slots have grown to the draws' sizes).
+    BlockCapture& AddBlock(std::uint32_t key) {
+        if (blocks_used == blocks.size()) {
+            blocks.emplace_back();
+        }
+        BlockCapture& block = blocks[blocks_used++];
+        block.key = key;
+        block.base = 0;
+        block.past_bound_bytes = 0;
+        block.offset = arena_used;
+        block.size = 0;
+        sealed = false;
+        return block;
+    }
+    /// E: allocates `size` uninitialized bytes in the contiguous arena for `block`.
+    /// Contract (H1-D1): the returned span is invalidated by the next call to AllocateBlockBytes (the arena may grow
+    /// and reallocate); the caller must fill `block` before allocating the next one and never retain spans across calls.
+    std::span<std::uint8_t> AllocateBlockBytes(BlockCapture& block, std::size_t size) {
+        if (size == 0) {
+            block.offset = arena_used;
+            block.size = 0;
+            return {};
+        }
+        if (size > (std::numeric_limits<std::size_t>::max)() - arena_used) {
+            throw std::length_error("HandleCapture arena overflow");
+        }
+        const std::size_t needed = arena_used + size;
+        if (needed > arena_capacity) {
+            const std::size_t doubled = arena_capacity <= (std::numeric_limits<std::size_t>::max)() / 2
+                                            ? arena_capacity * 2
+                                            : (std::numeric_limits<std::size_t>::max)();
+            const std::size_t new_cap = (std::max)(needed, doubled);
+            auto next = std::make_unique_for_overwrite<std::uint8_t[]>(new_cap);
+            if (arena_used > 0) {
+                std::memcpy(next.get(), arena.get(), arena_used);
+            }
+            arena = std::move(next);
+            arena_capacity = new_cap;
+        }
+        block.offset = arena_used;
+        block.size = size;
+        arena_used = needed;
+        return {arena.get() + block.offset, block.size};
+    }
+    /// R: read-only view of `block`'s bytes in the arena; empty when `block.size == 0`.
+    [[nodiscard]] std::span<const std::uint8_t> BlockBytes(const BlockCapture& block) const noexcept {
+        if (block.size == 0) {
+            return {};
+        }
+        return {arena.get() + block.offset, block.size};
+    }
+    [[nodiscard]] const std::uint8_t* ArenaData() const noexcept {
+        return arena.get();
+    }
+    [[nodiscard]] std::size_t ArenaCapacity() const noexcept {
+        return arena_capacity;
+    }
+    /// E: the record of descriptor `key`.
+    RecordCapture& AddRecord(std::uint32_t key) {
+        if (records_used == records.size()) {
+            records.emplace_back();
+        }
+        RecordCapture& record = records[records_used++];
+        record = RecordCapture{};
+        record.key = key;
+        sealed = false;
+        return record;
+    }
+    /// R: the block of descriptor `key`; null when none (or not sealed).
+    [[nodiscard]] const BlockCapture* FindBlock(std::uint32_t key) const {
+        if (!sealed) {
+            return nullptr;
+        }
+        for (std::size_t i = 0; i < blocks_used; ++i) {
+            if (blocks[i].key == key) {
+                return &blocks[i];
+            }
+        }
+        return nullptr;
+    }
+    /// R: the record of descriptor `key`; null when none (or not sealed).
+    [[nodiscard]] const RecordCapture* FindRecord(std::uint32_t key) const {
+        if (!sealed) {
+            return nullptr;
+        }
+        for (std::size_t i = 0; i < records_used; ++i) {
+            if (records[i].key == key) {
+                return &records[i];
+            }
+        }
+        return nullptr;
+    }
+    [[nodiscard]] std::size_t Blocks() const {
+        return blocks_used;
+    }
+    [[nodiscard]] std::size_t Records() const {
+        return records_used;
     }
     /// E: one word at a guest address.
     void Add(std::uint64_t address, std::uint32_t value) {
@@ -577,6 +791,12 @@ public:
     }
     /// E, after the last Add: sorts for the lookups (a duplicate address keeps its first value: the same word read twice).
     void Seal() {
+        if (capture_stream_order) {
+            cursor = 0;
+            sorted_ready = false;
+            sealed = true;
+            return;
+        }
         std::stable_sort(words.begin(), words.end(),
                          [](const auto& a, const auto& b) { return a.first < b.first; });
         words.erase(std::unique(words.begin(), words.end(),
@@ -589,9 +809,29 @@ public:
         if (!sealed) {
             return false;
         }
-        const auto it = std::lower_bound(words.begin(), words.end(), address,
+        const std::vector<std::pair<std::uint64_t, std::uint32_t>>* table = &words;
+        if (capture_stream_order) {
+            if (!sorted_ready) {
+                if (cursor < words.size() && words[cursor].first == address) {
+                    value = words[cursor++].second;
+                    capture_stream_hits.fetch_add(1, std::memory_order_relaxed);
+                    return true;
+                }
+                // Out of the stream's order: the sorted copy Seal used to make, made here once for this draw.
+                sorted = words;
+                std::stable_sort(sorted.begin(), sorted.end(),
+                                 [](const auto& a, const auto& b) { return a.first < b.first; });
+                sorted.erase(std::unique(sorted.begin(), sorted.end(),
+                                         [](const auto& a, const auto& b) { return a.first == b.first; }),
+                             sorted.end());
+                sorted_ready = true;
+                capture_stream_sorts.fetch_add(1, std::memory_order_relaxed);
+            }
+            table = &sorted;
+        }
+        const auto it = std::lower_bound(table->begin(), table->end(), address,
                                           [](const auto& entry, std::uint64_t key) { return entry.first < key; });
-        if (it == words.end() || it->first != address) {
+        if (it == table->end() || it->first != address) {
             return false;
         }
         value = it->second;
@@ -603,6 +843,17 @@ public:
 
 private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> words;
+    /// C2-3, R only: the position of the next word of the stream, and the sorted copy made at the first read out of order.
+    mutable std::size_t cursor{};
+    mutable bool sorted_ready{};
+    mutable std::vector<std::pair<std::uint64_t, std::uint32_t>> sorted;
+    std::vector<BlockCapture> blocks;
+    std::vector<RecordCapture> records;
+    std::unique_ptr<std::uint8_t[]> arena;
+    std::size_t arena_capacity{};
+    std::size_t arena_used{};
+    std::size_t blocks_used{};
+    std::size_t records_used{};
     bool sealed{true};
 };
 
@@ -631,12 +882,1035 @@ template <class ReadMemory>
     return memory;
 }
 
+/// PD2-E4e-B1 (docs/draw-path-plan.md 31.3): E captures a table's or a record's bytes only through one translation. The
+/// page table's generation is read before (`read_generation`); a change in progress lends. `check_clean` proves the
+/// bytes clean through that translation (Posted), or answers HandleTables (unmapped, invalid) or HandleTableGpuModified;
+/// only a clean range is read (`read`: Posted, or the reason it could not be captured; PD2-E4e-D1: a GPU-modified range
+/// is never read). The generation is read again after an acquire fence: any change of the table since the first read
+/// lends (a remap of a clean page A to a GPU-modified B between the proof and the copy would post B's stale bytes).
+template <class ReadGeneration, class CheckClean, class Read>
+[[nodiscard]] LendReason CaptureCleanRange(ReadGeneration&& read_generation, CheckClean&& check_clean, Read&& read) {
+    const std::uint64_t before = read_generation();
+    if (!MapGeneration::Stable(before)) {
+        return LendReason::HandleTables;
+    }
+    if (const LendReason checked = check_clean(); checked != LendReason::Posted) {
+        return checked;
+    }
+    const LendReason captured = read();
+    // The copy's loads before the second read of the generation. GCC's ThreadSanitizer does not model
+    // atomic_thread_fence (-Wtsan, an error under -Werror): a seq_cst read-modify-write stands in, as in quiet_pages.h.
+#if defined(__SANITIZE_THREAD__)
+    thread_local std::atomic<int> fence_stand_in{0};
+    fence_stand_in.fetch_add(0, std::memory_order_seq_cst);
+#else
+    std::atomic_thread_fence(std::memory_order_acquire);
+#endif
+    if (read_generation() != before) {
+        return LendReason::HandleTables;
+    }
+    return captured;
+}
+
+/// E4e: a block R read from memory (verify, lent draws) against the one E captured: a miss without a capture, a
+/// difference when the base, the bytes past the bound buffer or any byte differs.
+[[nodiscard]] inline CaptureResult CompareBlock(const HandleCapture& capture, const BlockCapture* captured,
+                                                std::uint64_t base, std::uint64_t past_bound_bytes,
+                                                std::span<const std::uint8_t> bytes) {
+    if (captured == nullptr) {
+        return CaptureResult::Miss;
+    }
+    const auto captured_bytes = capture.BlockBytes(*captured);
+    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes &&
+                      std::equal(bytes.begin(), bytes.end(), captured_bytes.begin(), captured_bytes.end());
+    return same ? CaptureResult::Hit : CaptureResult::Differs;
+}
+
+/// E4e: a record R resolved (verify, lent draws) against the one E captured.
+[[nodiscard]] inline CaptureResult CompareRecord(const RecordCapture* captured, const RecordCapture& resolved) {
+    if (captured == nullptr) {
+        return CaptureResult::Miss;
+    }
+    return captured->SameResult(resolved) ? CaptureResult::Hit : CaptureResult::Differs;
+}
+
 /// The capture the calling thread's handle reads consult (R, during a draw's texture side); null: none.
 struct ActiveCapture {
     const HandleCapture* capture{};
     CaptureUse use{CaptureUse::Compare};
 };
 inline thread_local ActiveCapture active_capture{};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// E5: where E catches R up (docs/draw-path-plan.md 32, step 4a).
+
+/// The rasterizer entry that made E wait for R to play everything it posted. Counted only when R was behind (a real
+/// wait), per entry kind, so the line says which entries still stop E's run-ahead.
+enum class CatchUpSite : std::uint8_t {
+    Clear,
+    WaitForIdle,
+    Query,           ///< counter reports and resets, conditional rendering
+    SignalFence,     ///< fences, sync points, sync operations
+    ReleaseFences,   ///< releasing pending fences, asking for their work
+    DispatchCompute,
+    BlitCopy,        ///< surface copies, DMA, inline-to-memory
+    MemoryInvalidate,///< CPU writes, unmaps, GPU cache invalidation, remaps
+    MemoryFlush,     ///< flushes and reads of what the GPU wrote (download areas, written lists, held mirrors)
+    Submit,          ///< submissions and frame ticks
+    BindChannel,     ///< channel initialization, bind and release
+    LendDraw,        ///< a draw lent instead of posted
+    DescriptorRoom,  ///< PD2-E4-B2: descriptor room before E's half
+    StorageScatter,  ///< PD2-E4-B2: the storage scatter after a post
+    Other,           ///< pipeline removals, barriers, command list capture, presentation, the cap
+    Count,
+};
+
+[[nodiscard]] constexpr const char* CatchUpSiteName(CatchUpSite site) {
+    switch (site) {
+    case CatchUpSite::Clear:
+        return "clear";
+    case CatchUpSite::WaitForIdle:
+        return "wait for idle";
+    case CatchUpSite::Query:
+        return "query";
+    case CatchUpSite::SignalFence:
+        return "signal fence";
+    case CatchUpSite::ReleaseFences:
+        return "release fences";
+    case CatchUpSite::DispatchCompute:
+        return "dispatch compute";
+    case CatchUpSite::BlitCopy:
+        return "blit or copy";
+    case CatchUpSite::MemoryInvalidate:
+        return "memory invalidate";
+    case CatchUpSite::MemoryFlush:
+        return "memory flush";
+    case CatchUpSite::Submit:
+        return "submit";
+    case CatchUpSite::BindChannel:
+        return "bind channel";
+    case CatchUpSite::LendDraw:
+        return "lend draw";
+    case CatchUpSite::DescriptorRoom:
+        return "descriptor room";
+    case CatchUpSite::StorageScatter:
+        return "storage scatter";
+    case CatchUpSite::Other:
+        return "other";
+    case CatchUpSite::Count:
+        break;
+    }
+    return "?";
+}
+
+/// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
+/// R plays them in the order E posted them.
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle };
+
+/// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): a samples-counter reset or report E accepted for R that rides in the
+/// next packet E posts, instead of a packet of its own. R plays them first, in the order E accepted them. The values are the
+/// raw ones of the engine's types (this header knows none of them): `type` is VideoCommon::QueryType, `flags`
+/// VideoCommon::QueryPropertiesFlags.
+enum class CarriedKind : std::uint8_t { ResetCounter, Query };
+struct CarriedQueryArgs {
+    std::uint64_t address{};
+    std::uint32_t type{};
+    std::uint32_t flags{};
+    std::uint32_t payload{};
+    std::uint32_t subreport{};
+};
+struct CarriedOp {
+    CarriedKind kind{CarriedKind::ResetCounter};
+    CarriedQueryArgs query{};
+};
+
+/// The carried operations of one packet, or of E's pending list (BC1-D5: 8 of 32 bytes, 256 B plus the count). E's only
+/// before it is moved into a slot; R's afterwards (the packet's release order makes the move visible).
+template <std::size_t Capacity = 8>
+class CarriedQueue {
+public:
+    [[nodiscard]] bool Empty() const noexcept {
+        return count == 0;
+    }
+    [[nodiscard]] bool Full() const noexcept {
+        return count == Capacity;
+    }
+    [[nodiscard]] std::size_t Size() const noexcept {
+        return count;
+    }
+    [[nodiscard]] bool TryPush(const CarriedOp& op) noexcept {
+        if (Full()) {
+            return false;
+        }
+        ops[count++] = op;
+        return true;
+    }
+    [[nodiscard]] const CarriedOp& At(std::size_t index) const noexcept {
+        return ops[index];
+    }
+    /// Moves the operations to `out` (replacing what it held) and empties this queue before returning.
+    void TakeAll(CarriedQueue& out) noexcept {
+        out.count = count;
+        for (std::size_t i = 0; i < count; ++i) {
+            out.ops[i] = ops[i];
+        }
+        count = 0;
+    }
+    void Clear() noexcept {
+        count = 0;
+    }
+    /// BC1-B2, BC1-TRAP-2: runs every operation in order through `execute(op)`. An operation runs exactly once even when it
+    /// re-enters this function (a report's synchronization catches R up, which drains): the whole queue leaves for a local
+    /// copy before the first runs, and `draining_guard` makes a nested call return 0 at once (counted in `reentry_counter`).
+    /// Returns how many operations this call ran.
+    template <class Execute>
+    std::size_t Drain(bool& draining_guard, std::atomic<std::uint64_t>& reentry_counter, Execute&& execute) {
+        if (draining_guard) {
+            reentry_counter.fetch_add(1, std::memory_order_relaxed);
+            return 0;
+        }
+        if (Empty()) {
+            return 0;
+        }
+        struct Guard {
+            bool& flag;
+            explicit Guard(bool& f) : flag{f} {
+                flag = true;
+            }
+            ~Guard() {
+                flag = false;
+            }
+        } guard{draining_guard};
+        CarriedQueue local;
+        TakeAll(local);
+        for (std::size_t i = 0; i < local.count; ++i) {
+            execute(local.ops[i]);
+        }
+        return local.count;
+    }
+
+private:
+    std::array<CarriedOp, Capacity> ops{};
+    std::size_t count{};
+};
+
+
+/// E keeps the pending signal up until the drain completes or the terminal failure is visible to the front.
+template <std::size_t Capacity, class Execute>
+std::size_t DrainPendingCarried(CarriedQueue<Capacity>& queue, bool& draining, std::atomic<bool>& pending,
+                                std::atomic<std::uint64_t>& reentries, Execute&& execute) {
+    struct PendingFlag {
+        CarriedQueue<Capacity>& queue;
+        bool& draining;
+        std::atomic<bool>& pending;
+        ~PendingFlag() {
+            if (!draining && queue.Empty()) {
+                pending.store(false, std::memory_order_release);
+            }
+        }
+    } flag{queue, draining, pending};
+    return RenderThread::PublishHaltOnFailure([&] {
+        return queue.Drain(draining, reentries, std::forward<Execute>(execute));
+    });
+}
+
+/// PD2-CARRY (BC1-D2): whether E has work R has not seen: a posted packet R has not played, or a carried operation no packet
+/// has yet. Every `caught_up` the samples budget and the stream-write guard are given is `!HasUnplayedWork`.
+[[nodiscard]] constexpr bool HasUnplayedWork(bool r_caught_up, bool carried_pending_empty) noexcept {
+    return !r_caught_up || !carried_pending_empty;
+}
+
+/// PD2-CARRY (BC1-B1): what a catch-up entry of E does with render_thread=on, in order: waits for R when it was behind, then
+/// runs the carried operations (whatever R's state was: they are E's, a caught-up R never saw them), then syncs the view,
+/// then marks the budget for a re-read. The drain is not inside the wait: with R already caught up and a carried report
+/// pending, a caller that skipped it would reserve against a counter the report has not reached.
+template <class Wait, class Drain, class Sync, class Mark>
+void CatchUpSteps(bool r_was_caught_up, bool carried_pending, Wait&& wait, Drain&& drain, Sync&& sync, Mark&& mark) {
+    if (!r_was_caught_up) {
+        wait();
+    }
+    if (carried_pending) {
+        drain();
+    }
+    sync();
+    mark();
+}
+
+/// E5: whether E posts a counter report to R instead of catching R up. Only the samples counter: its streamer takes no
+/// buffer cache lock and publishes no word for the split's front (the Payload streamer publishes acquire answers from E's
+/// producer scope, a single-writer table; the transform feedback streamers reach the buffer cache). A fence report only
+/// when fences are not delayed: a delayed one signals a real fence, whose commit takes the buffer cache's mutex.
+[[nodiscard]] constexpr bool PostsQuery(bool samples_counter, bool is_fence, bool fences_delayed) {
+    return samples_counter && !(is_fence && fences_delayed);
+}
+
+/// Reports are tracked by device page across posted and legacy admissions until a WFI takes the window.
+class WfiSyncPages {
+public:
+    static constexpr std::uint64_t PageSize = 4096;
+    static constexpr std::size_t MaxPages = 256;
+    using Range = std::pair<std::uint64_t, std::uint64_t>;
+
+    /// True when this call exceeded the number of distinct pages the window can hold.
+    bool Note(std::optional<std::uint64_t> address, std::size_t width) {
+        if (uncertain) {
+            return false;
+        }
+        if (!address || *address == 0 || width == 0 || width > 8 ||
+            *address > UINT64_MAX - width - PageSize) {
+            uncertain = true;
+            return false;
+        }
+        const auto first = *address & ~(PageSize - 1);
+        const auto last = (*address + width - 1) & ~(PageSize - 1);
+        if (first == last && first == last_page) [[likely]] {
+            return false; // the page of the previous call (WFIs repeat a handful of pages)
+        }
+        for (auto page = first; page <= last; page += PageSize) {
+            if (std::find(pages.begin(), pages.begin() + count, page) != pages.begin() + count) {
+                continue;
+            }
+            if (count == MaxPages) {
+                uncertain = true;
+                return true;
+            }
+            pages[count++] = page;
+        }
+        last_page = first;
+        return false;
+    }
+    [[nodiscard]] bool Uncertain() const noexcept { return uncertain; }
+    [[nodiscard]] bool Empty() const noexcept { return count == 0; }
+    [[nodiscard]] std::size_t Size() const noexcept { return count; }
+    [[nodiscard]] std::vector<Range> Coalesce() const {
+        std::vector<std::uint64_t> sorted(pages.begin(), pages.begin() + count);
+        std::ranges::sort(sorted);
+        std::vector<Range> ranges;
+        for (const auto page : sorted) {
+            if (!ranges.empty() && ranges.back().second == page) {
+                ranges.back().second += PageSize;
+            } else {
+                ranges.emplace_back(page, page + PageSize);
+            }
+        }
+        return ranges;
+    }
+    void Clear() {
+        count = 0;
+        last_page = ~std::uint64_t{0};
+        uncertain = false;
+    }
+
+private:
+    // A flat array: a window holds a few pages, and a hash set cost a node and a hash per note.
+    std::array<std::uint64_t, MaxPages> pages{};
+    std::size_t count{};
+    std::uint64_t last_page{~std::uint64_t{0}};
+    bool uncertain{};
+};
+
+/// WFI obtains pages to copy query values into. Like the legacy query path, it leaves write ownership alone.
+template <class Operation>
+inline constexpr auto WfiDestinationOperation = Operation::DoNothing;
+
+template <class Handle>
+struct WfiSyncTarget {
+    std::uint64_t first{}, end{};
+    Handle handle{};
+    std::uint64_t offset{};
+};
+
+template <class Handle>
+[[nodiscard]] const WfiSyncTarget<Handle>* FindWfiSyncTarget(
+    std::span<const WfiSyncTarget<Handle>> targets, std::uint64_t address, std::uint64_t size) {
+    const auto it = std::ranges::upper_bound(targets, address, {}, &WfiSyncTarget<Handle>::first);
+    if (it == targets.begin()) {
+        return nullptr;
+    }
+    const auto& target = *std::prev(it);
+    return address < target.end && size <= target.end - address ? &target : nullptr;
+}
+
+/// E pins prepared destinations and transfers removed buffers. R stamps actual uses after recording.
+template <class Handle, class Buffer>
+class WfiTargetRetention {
+public:
+    void Pin(std::span<const WfiSyncTarget<Handle>> targets) {
+        std::scoped_lock lock{retention_mutex};
+        for (const auto& target : targets) {
+            ++entries[target.handle].active_wfi_refs;
+        }
+        has_entries.store(!entries.empty(), std::memory_order_release);
+    }
+
+    template <class IsFree>
+    bool Retain(Handle handle, Buffer& buffer, std::uint64_t tick, std::uint64_t packet,
+                std::vector<Handle>* joins, IsFree&& is_free) {
+        if (!has_entries.load(std::memory_order_acquire)) {
+            return false;
+        }
+        std::scoped_lock lock{retention_mutex};
+        const auto it = entries.find(handle);
+        if (it == entries.end()) {
+            return false;
+        }
+        auto& entry = it->second;
+        if (entry.active_wfi_refs == 0 && entry.pending_delete_packet == 0 && is_free(entry.max_gpu_tick)) {
+            entries.erase(it);
+            has_entries.store(!entries.empty(), std::memory_order_release);
+            return false;
+        }
+        if (joins) {
+            joins->push_back(handle);
+        }
+        entry.deleted_buffer.emplace(std::move(buffer));
+        entry.pending_delete_packet = packet;
+        entry.max_gpu_tick = (std::max)(entry.max_gpu_tick, tick);
+        return true;
+    }
+
+    void RecordedTargets(std::span<const WfiSyncTarget<Handle>> targets, std::uint64_t tick) {
+        if (targets.empty()) {
+            return;
+        }
+        std::scoped_lock lock{retention_mutex};
+        for (const auto& target : targets) {
+            auto& entry = entries.at(target.handle);
+            --entry.active_wfi_refs;
+            entry.max_gpu_tick = (std::max)(entry.max_gpu_tick, tick);
+        }
+    }
+
+    void RecordedJoins(std::span<const Handle> joins, std::uint64_t packet, std::uint64_t tick) {
+        if (joins.empty()) {
+            return;
+        }
+        std::scoped_lock lock{retention_mutex};
+        for (const auto handle : joins) {
+            auto& entry = entries.at(handle);
+            if (entry.pending_delete_packet == packet) {
+                entry.pending_delete_packet = 0;
+                entry.max_gpu_tick = (std::max)(entry.max_gpu_tick, tick);
+            }
+        }
+    }
+
+    template <class IsFree>
+    void Collect(IsFree&& is_free) {
+        if (!has_entries.load(std::memory_order_acquire)) {
+            return;
+        }
+        std::scoped_lock lock{retention_mutex};
+        std::erase_if(entries, [&](const auto& pair) {
+            const auto& entry = pair.second;
+            return entry.active_wfi_refs == 0 && entry.pending_delete_packet == 0 && is_free(entry.max_gpu_tick);
+        });
+        has_entries.store(!entries.empty(), std::memory_order_release);
+    }
+
+private:
+    struct Entry {
+        std::uint32_t active_wfi_refs{};
+        std::uint64_t pending_delete_packet{};
+        std::uint64_t max_gpu_tick{};
+        std::optional<Buffer> deleted_buffer;
+    };
+    std::mutex retention_mutex;
+    std::unordered_map<Handle, Entry> entries;
+    std::atomic<bool> has_entries{};
+};
+
+/// A WFI can open or close a render pass while replaying its uploads and synchronizing samples.
+class PostedWfiScope {
+public:
+    PostedWfiScope() noexcept : previous{active} { active = true; }
+    ~PostedWfiScope() { active = previous; }
+    PostedWfiScope(const PostedWfiScope&) = delete;
+    PostedWfiScope& operator=(const PostedWfiScope&) = delete;
+    [[nodiscard]] static bool Active() noexcept { return active; }
+
+private:
+    bool previous;
+    static inline thread_local bool active{};
+};
+
+template <class Prepare, class Detach>
+void PreparePostedWfi(Prepare&& prepare, Detach&& detach) {
+    SCOPE_EXIT { detach(); };
+    prepare();
+}
+
+template <class Handle, class Miss>
+void RequireWfiTarget(std::span<const WfiSyncTarget<Handle>> targets, Samples::Packet& packet,
+                      std::uint64_t address, std::size_t width, Miss&& miss) {
+    if (!FindWfiSyncTarget(targets, address, width)) {
+        packet.sync_missed_pin = true;
+        RenderThread::PublishFatalHalt();
+        miss();
+        RenderThread::ThrowIfFatalHalt();
+    }
+}
+
+/// The packet cap becomes visible only after the WFI's last command.
+template <class Carry, class Replay, class Sync, class Barrier, class Done>
+void PlayPostedWfi(Carry&& carry, Replay&& replay, Sync&& sync, Barrier&& barrier, Done&& done) {
+    const PostedWfiScope wfi;
+    carry();
+    replay();
+    sync();
+    barrier();
+    done();
+}
+
+enum class WfiRefusal : std::uint8_t { Context, Accurate, CpuSamples, TransformFeedback, OtherSync, Uncertain, Budget, Count };
+
+template <class OtherSync>
+[[nodiscard]] std::optional<WfiRefusal> WfiReason(bool accurate, bool samples_cpu_only, bool tfb_enabled,
+                                                 bool tfb_active_since_wfi, bool uncertain, OtherSync&& other_sync) {
+    if (accurate) {
+        return WfiRefusal::Accurate;
+    }
+    if (samples_cpu_only) {
+        return WfiRefusal::CpuSamples;
+    }
+    if (tfb_enabled || tfb_active_since_wfi) {
+        return WfiRefusal::TransformFeedback;
+    }
+    if (uncertain) {
+        return WfiRefusal::Uncertain;
+    }
+    if (other_sync()) {
+        return WfiRefusal::OtherSync;
+    }
+    return {};
+}
+
+/// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, policy macro_query_reads=stale): armed by Maxwell3D::ReadMacroMemory
+/// around its read of guest memory, so that only that read (not a CPU read, the shader cache's or any other flush) may be
+/// answered stale. The calling thread's, restored on exit (nests; exception safe).
+class MacroQueryReadScope {
+public:
+    MacroQueryReadScope() noexcept : saved{armed} {
+        armed = true;
+    }
+    ~MacroQueryReadScope() {
+        armed = saved;
+    }
+    MacroQueryReadScope(const MacroQueryReadScope&) = delete;
+    MacroQueryReadScope& operator=(const MacroQueryReadScope&) = delete;
+    [[nodiscard]] static bool Active() noexcept {
+        return armed;
+    }
+
+private:
+    static inline thread_local bool armed{false};
+    bool saved;
+};
+
+/// What a flush of a range does for a macro's read of a counter report (the rasterizer's FlushRegion).
+enum class MacroQueryReadVerdict : std::uint8_t {
+    CatchUp, ///< the exact flush: R caught up, the caches downloaded, the query cache's fences released
+    StaleHit ///< nothing is waited for; the read takes the value in memory (reports R has not played yet may lag)
+};
+struct MacroQueryReadInputs {
+    bool render_thread_on{};
+    bool stale_policy{};           ///< macro_query_reads=stale
+    bool in_macro_read{};          ///< MacroQueryReadScope::Active()
+    bool on_lender{};              ///< the thread that runs E's methods (the render thread's lender)
+    bool lists_fed{};              ///< gpu_written_lists=cut: the GPU-written page bits are fed, a clean bit says something
+    bool rt_marking_uncertain{};   ///< a posted target's pages could not all be named
+    bool any_query{};              ///< a page of the range holds a counter report of a posted packet
+    bool any_image{};              ///< ... an image of the texture cache
+    bool any_pool{};               ///< ... a descriptor pool of a posted draw
+    bool any_render_target{};      ///< ... a render target of a posted draw or clear
+    bool any_buffer_gpu_written{}; ///< ... bytes the GPU wrote through the buffer cache (SessionGpuWrittenPages)
+    bool fatal_halt{false};        ///< a failed carry prevents the read even on an eligible report page
+};
+/// Stale only for a range that is a report's page and nothing else R or the caches could be writing or holding newer.
+[[nodiscard]] constexpr MacroQueryReadVerdict DecideMacroQueryRead(const MacroQueryReadInputs& in) noexcept {
+    const bool stale = in.render_thread_on && in.stale_policy && in.in_macro_read && in.on_lender && in.lists_fed &&
+                       !in.rt_marking_uncertain && in.any_query && !in.any_image && !in.any_pool &&
+                       !in.any_render_target && !in.any_buffer_gpu_written;
+    return stale && !in.fatal_halt ? MacroQueryReadVerdict::StaleHit : MacroQueryReadVerdict::CatchUp;
+}
+
+/// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
+/// writes no color and whose fragment stage has no other effect (the pipeline's IsFragmentOcclLeanEligible): an occlusion
+/// pass. `rt_active[i]`: target i is bound and has a format; `color_masks[i]`: its R, G, B, A write bits (bit 0..3); with
+/// `color_mask_common` target 0's mask applies to all. No alpha-to-coverage and no alpha test, which read the shader's
+/// alpha. Counted to decide whether a lean variant is worth building; no behavior depends on it.
+[[nodiscard]] constexpr bool IsOcclLeanDraw(bool fragment_eligible, bool alpha_to_coverage, bool alpha_test,
+                                            bool color_mask_common, std::uint32_t rt_count,
+                                            const std::array<bool, 8>& rt_active,
+                                            const std::array<std::uint8_t, 8>& color_masks) noexcept {
+    if (!fragment_eligible || alpha_to_coverage || alpha_test) {
+        return false;
+    }
+    const std::uint32_t count = rt_count < 8 ? rt_count : 8;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (!rt_active[i]) {
+            continue;
+        }
+        if ((color_mask_common ? color_masks[0] : color_masks[i]) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// PD2-E5-B2 (docs/draw-path-plan.md 32.3): the samples counter's room as E saw it with R caught up (the Vulkan query
+/// cache's SamplesStreamer: its ledger and its banks). Its Drain signals a fence, which commits on the buffer cache: that
+/// stays E's, with R stopped. Room left before each limit the counter drains at.
+/// L4-1 (docs/draw-path-plan.md 32.49, 32.53): the guest region a report's value is written to.
+struct SampleRegion {
+    std::uint64_t address{};
+    std::uint64_t width{};
+};
+inline constexpr std::size_t MaxSampleRegions = 64;
+struct SamplesPressure {
+    std::size_t packets{};   ///< packets the ring can still seal (MaxPackets - in flight, retired ones not counted)
+    std::size_t slices{};    ///< steps the open tail can still take (MaxSlices - its steps)
+    std::size_t reports{};   ///< reports the open tail can still register (MaxReports - its reports)
+    std::size_t bank_slots{};///< query slots before a bank that is not free yet (the drain of PrepareCounter)
+    /// L4-1: the regions of the open tail's reports (the first MaxSampleRegions), when asked for (`regions_known`);
+    /// `regions_overflow`: the tail had more.
+    std::array<SampleRegion, MaxSampleRegions> regions{};
+    std::size_t region_count{};
+    bool regions_known{};
+    bool regions_overflow{};
+    /// EDEN_SAMPLES_UNIFORM_ALIGN (experiment): every region of the tail (all of them, past MaxSampleRegions too) is
+    /// naturally aligned to one power-of-two width. Such intervals are either identical or disjoint, so none crosses.
+    /// `uniform_from_notes`: computed by NoteRegion over the whole tail; otherwise Refresh derives it from `regions`.
+    bool uniform_from_notes{};
+    bool uniform_aligned{true};
+    std::uint64_t uniform_width{};
+    /// PD2-SYNC-DIRTY (BC1-TRAP-4): the open tail holds a report / its last step is a zeroing (the Ledger's own answers), so
+    /// a reset's outcome (Discard, AlreadyZero, Zeroed) is predicted exactly.
+    bool tail_has_report{};
+    bool last_is_zeroing{};
+    /// PD2-SYNC-DIRTY (BC1-B3, 32.67): the streamer's count of ledger mutations made outside a posted packet, as read when
+    /// this room was taken. A different count later means something moved the ledger behind the budget's back.
+    std::uint64_t unbudgeted_mutations{};
+
+    [[nodiscard]] static constexpr bool NaturallyAligned(std::uint64_t address, std::uint64_t width) noexcept {
+        return width != 0 && std::has_single_bit(width) && (address & (width - 1)) == 0 &&
+               address <= (std::numeric_limits<std::uint64_t>::max)() - width;
+    }
+    /// Adds [address, address + width) to the superset once (L4-D15) and keeps the uniform alignment facts.
+    void NoteRegion(std::uint64_t address, std::uint64_t width) noexcept {
+        if (uniform_aligned) {
+            if (!NaturallyAligned(address, width)) {
+                uniform_aligned = false;
+            } else if (uniform_width == 0) {
+                uniform_width = width;
+            } else if (width != uniform_width) {
+                uniform_aligned = false;
+            }
+        }
+        if (regions_overflow) {
+            return; // the kept regions are already a partial list: nothing to add
+        }
+        for (std::size_t i = 0; i < region_count; ++i) {
+            if (regions[i].address == address && regions[i].width == width) {
+                return;
+            }
+        }
+        if (region_count < MaxSampleRegions) {
+            regions[region_count++] = {address, width};
+        } else {
+            regions_overflow = true;
+        }
+    }
+};
+
+/// PD2-E5-B2/B3/B4': what E may still post that reaches the samples counter on R without it ever draining or sealing
+/// there. Refreshed at each catch-up (R stopped: the counter's real room); every packet posted after takes its worst case
+/// off it. A posted draw or clear takes one step and one slot (it may start a slice); a report one packet (a seal when
+/// the tail crosses or is full) and one report; a reset one step (its zeroing). Every kind is posted only with strict
+/// room (more than Margin left of each thing it takes, a draw and a clear also of packets): R's PrepareCounter then
+/// never drains for a full ring and never seals for a full tail, so no draw or clear spends a packet a report reserved.
+/// Otherwise false and the caller catches R up and runs it on E (a draw is lent). Conservative: retirements and seals
+/// while R plays are not given back until the next refresh.
+///
+/// L4-1 (docs/draw-path-plan.md 32.49, 32.53, 32.57): the invariant of 32.7 stays (slices, reports and bank slots are
+/// spent and refused as before, so draw, clear and reset never seal on R and the tail never fills there). What changes is
+/// when a report spends a packet: only when it may cross, without being identical, a region of the SUPERSET of the tail
+/// (the regions of the tail at the refresh plus every report posted since; nothing is taken out at a seal). Crossing the
+/// real tail implies crossing the superset, so every real seal was paid for. Regions not known (a refresh without them),
+/// or more than MaxSampleRegions: every report spends a packet, as before. And the room is refreshed whenever R is caught
+/// up (RefreshIfCaughtUp), not only at a catch-up.
+class SamplesPostBudget {
+public:
+    static constexpr std::size_t Margin = 1;
+
+    void Refresh(const SamplesPressure& pressure) {
+        room = pressure; // without the regions, region_count is 0 and regions_known false: every report spends a packet
+        if (!room.uniform_from_notes) {
+            // A room built without NoteRegion (tests, older callers): derive the facts from the kept regions; with an
+            // overflow the unkept ones are unknown, so no uniformity is claimed.
+            room.uniform_aligned = room.regions_known && !room.regions_overflow;
+            room.uniform_width = 0;
+            for (std::size_t i = 0; i < room.region_count && room.uniform_aligned; ++i) {
+                const SampleRegion& region = room.regions[i];
+                if (!SamplesPressure::NaturallyAligned(region.address, region.width) ||
+                    (room.uniform_width != 0 && region.width != room.uniform_width)) {
+                    room.uniform_aligned = false;
+                } else {
+                    room.uniform_width = region.width;
+                }
+            }
+        }
+        valid = true;
+        needs_refresh = false;
+    }
+    /// PD2-SYNC-DIRTY: R was just caught up (a catch-up entry, a carried drain): the next reservation re-reads the counter.
+    void MarkCaughtUp() noexcept {
+        valid = true;
+        needs_refresh = true;
+    }
+    [[nodiscard]] bool NeedsRefresh() const noexcept {
+        return needs_refresh;
+    }
+    /// PD2-SYNC-DIRTY (BC1-TRAP-3, BC1-B3, BC1-D9): the one place the room is re-read. Only when the budget is valid (a
+    /// startup or a bind keeps it invalid until a catch-up). With R caught up: when a catch-up asked for it, or when the
+    /// streamer's count of ledger mutations made outside a posted packet is not the one the room was taken with (the front's
+    /// fence, a drain on E, a lent body: nothing the budget paid for). With R behind that second case cannot be read: it
+    /// raises `needs_refresh`, so every reservation refuses (conservatively) until the next catch-up. `pressure(true)`
+    /// reads the counter with R idle and with the regions.
+    template <class Pressure>
+    void RefreshIfNeeded(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        if (!valid) {
+            return;
+        }
+        const bool foreign = unbudgeted_mutations != room.unbudgeted_mutations;
+        if (!caught_up) {
+            needs_refresh = needs_refresh || foreign;
+            return;
+        }
+        if (needs_refresh || foreign) {
+            Refresh(pressure(true));
+        }
+    }
+    /// The forms the rasterizer uses. The room is re-read only on demand (RefreshIfNeeded), or when the reservation would
+    /// fail (a limit R retired may have given back) or, for a report, would spend a packet: `room` stays a strict lower
+    /// bound of the Ledger's real room because every mutation the budget did not pay for raises the count above.
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveClear(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        return TryReserveStepWith(caught_up, unbudgeted_mutations, pressure);
+    }
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveDraw(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        return TryReserveStepWith(caught_up, unbudgeted_mutations, pressure);
+    }
+    /// BC1-TRAP-4, BC1-D8: a reset is predicted by what the Ledger will do with it (ResetTail): `!tail_has_report` discards
+    /// the tail (slices back to 0, so `room.slices` goes UP to MaxSlices: the only place a limit grows, exact because
+    /// `tail_has_report` is a superset of the real one while the unbudgeted count holds), `last_is_zeroing` is a no-op and
+    /// costs no step, anything else takes one step. `last_is_zeroing` falls to false at a report and a step in the room
+    /// while the real one does not at a report (Ledger::AddReport leaves it): conservative, the next refresh corrects it.
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveReset(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
+        if (ResetWouldFail() && valid && caught_up) {
+            Refresh(pressure(true));
+        }
+        return TryReserveReset();
+    }
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveQuery(std::uint64_t address, std::uint64_t width, bool caught_up,
+                                       std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
+        if ((QueryWouldFail() || MaySeal(address, width)) && valid && caught_up) {
+            Refresh(pressure(true));
+        }
+        return TryReserveQuery(address, width);
+    }
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveWfi(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
+        if (!TryReserveWfi() && valid && caught_up) {
+            Refresh(pressure(true));
+        }
+        return TryReserveWfi();
+    }
+
+    [[nodiscard]] bool TryReserveWfi() const noexcept {
+        return valid && !needs_refresh && room.packets > Margin;
+    }
+
+    /// Debt from this WFI is visible to later admissions only after its slot is published.
+    void CommitWfi() noexcept {
+        if (room.tail_has_report) {
+            --room.packets;
+            room.tail_has_report = false;
+        }
+    }
+
+    /// A path that cannot see the counter (startup, a channel bind): nothing is posted until the next refresh.
+    void Invalidate() {
+        valid = false;
+    }
+    /// docs/critical-path-study.md 10.37.2 item 2 (E2-2b, e2_samples_budget=e2-2, never with EDEN_QUERY_SEGMENT_VALUES=1):
+    /// at a tail's limit of steps (a step or a reset's zeroing) or of reports, instead of refusing, the budget pays one
+    /// packet and gives the limit back whole; R then seals there (SealOnRenderIsDefect lets slices, reset and full). It
+    /// keeps the reports, the regions and `tail_has_report` (a superset). The real tail seals one step (one report) after
+    /// the budget paid at the latest, and each later one at most every MaxSlices (MaxReports) while the budget pays every
+    /// MaxSlices - 1 (MaxReports - 1): the seals on R never outnumber the packets paid, so the ring keeps a free slot and
+    /// R never drains. Set once, before anything is posted. Off: every limit refuses as before.
+    void SetRecharge(bool on) noexcept {
+        recharge = on;
+    }
+    /// EDEN_SAMPLES_UNIFORM_ALIGN (experiment): a naturally aligned report of the tail's one power-of-two width never
+    /// seals, even past MaxSampleRegions. Set once, before anything is posted.
+    void SetUniformAlign(bool on) noexcept {
+        uniform_align = on;
+    }
+    [[nodiscard]] bool Recharging() const noexcept {
+        return recharge;
+    }
+    /// The packets paid by a recharge so far (E's; the statistics count them in E2SamplesBudget::counters).
+    [[nodiscard]] std::uint64_t RechargedSlices() const noexcept {
+        return recharged_slices;
+    }
+    [[nodiscard]] std::uint64_t RechargedReports() const noexcept {
+        return recharged_reports;
+    }
+    [[nodiscard]] bool TryReserveClear() {
+        return TryReserveStep();
+    }
+    /// A draw's PrepareCounter on R (PD2-E5-B3/B4'): same room as a clear.
+    [[nodiscard]] bool TryReserveDraw() {
+        return TryReserveStep();
+    }
+    /// A report of [address, address + width): a packet only when it may seal (it may cross the superset, or the regions
+    /// are not known); one report always. The region is added to the superset once (L4-D15).
+    [[nodiscard]] bool TryReserveQuery(std::uint64_t address, std::uint64_t width) {
+        RechargeReports();
+        if (QueryWouldFail()) {
+            return false;
+        }
+        last_query_spent_packet = MaySeal(address, width);
+        if (last_query_spent_packet) {
+            --room.packets;
+        }
+        --room.reports;
+        room.tail_has_report = true;
+        room.last_is_zeroing = false;
+        room.NoteRegion(address, width);
+        return true;
+    }
+    [[nodiscard]] bool TryReserveReset() {
+        if (!valid || needs_refresh || room.packets <= Margin) {
+            return false;
+        }
+        if (!room.tail_has_report) {
+            room.slices = Samples::MaxSlices; // Discard: the Ledger starts its tail again
+            room.last_is_zeroing = false;
+            return true;
+        }
+        if (room.last_is_zeroing) {
+            return true; // AlreadyZero: no step
+        }
+        RechargeSlices(); // E2-2b: a zeroing on a full tail seals it on R (ResetTail), paid here
+        if (room.slices <= Margin) {
+            return false;
+        }
+        --room.slices;
+        room.last_is_zeroing = true;
+        return true;
+    }
+    [[nodiscard]] const SamplesPressure& Room() const {
+        return room;
+    }
+    /// Whether the last accepted report spent a packet (it may seal); counted otherwise as `samples_reports_no_packet`.
+    [[nodiscard]] bool LastQuerySpentPacket() const noexcept {
+        return last_query_spent_packet;
+    }
+
+private:
+    [[nodiscard]] bool HasStepRoom() const {
+        return valid && !needs_refresh && room.packets > Margin && room.slices > Margin && room.bank_slots > Margin;
+    }
+    [[nodiscard]] bool ResetWouldFail() const {
+        return !valid || needs_refresh || room.packets <= Margin ||
+               (room.tail_has_report && !room.last_is_zeroing && room.slices <= Margin);
+    }
+    [[nodiscard]] bool QueryWouldFail() const {
+        return !valid || needs_refresh || room.packets <= Margin || room.reports <= Margin;
+    }
+    /// Whether a report here may seal the tail: regions unknown, more than kept, or one that crosses without being
+    /// identical (the superset).
+    [[nodiscard]] bool MaySeal(std::uint64_t address, std::uint64_t width) const {
+        if (!room.regions_known) {
+            return true;
+        }
+        if (uniform_align && room.uniform_aligned && (room.uniform_width == 0 || room.uniform_width == width) &&
+            SamplesPressure::NaturallyAligned(address, width)) {
+            return false; // naturally aligned intervals of one power-of-two width are identical or disjoint
+        }
+        return room.regions_overflow || MayCross(address, width);
+    }
+    [[nodiscard]] bool HasRegion(std::uint64_t address, std::uint64_t width) const {
+        for (std::size_t i = 0; i < room.region_count; ++i) {
+            if (room.regions[i].address == address && room.regions[i].width == width) {
+                return true;
+            }
+        }
+        return false;
+    }
+    [[nodiscard]] bool MayCross(std::uint64_t address, std::uint64_t width) const {
+        for (std::size_t i = 0; i < room.region_count; ++i) {
+            const SampleRegion& region = room.regions[i];
+            const bool overlaps = region.address < address + width && address < region.address + region.width;
+            const bool same = region.address == address && region.width == width;
+            if (overlaps && !same) {
+                return true;
+            }
+        }
+        return false;
+    }
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveStepWith(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
+        if (!HasStepRoom() && valid && caught_up) {
+            Refresh(pressure(true)); // R retired packets or banks since: the limit may have grown back
+        }
+        return TryReserveStep();
+    }
+    [[nodiscard]] bool TryReserveStep() {
+        RechargeSlices();
+        if (!HasStepRoom()) {
+            return false;
+        }
+        --room.slices;
+        --room.bank_slots;
+        room.last_is_zeroing = false;
+        return true;
+    }
+    /// E2-2b: one packet for a whole tail of steps, with strict room left for the step itself (more than Margin packets
+    /// after the payment) and a bank slot for it.
+    void RechargeSlices() {
+        if (!recharge || !valid || needs_refresh || room.slices > Margin || room.packets <= Margin + 1 ||
+            room.bank_slots <= Margin) {
+            return;
+        }
+        --room.packets;
+        room.slices = Samples::MaxSlices;
+        ++recharged_slices;
+        E2SamplesBudget::Counters::Add(E2SamplesBudget::counters.recharged_slices, 1);
+    }
+    /// E2-2b: one packet for a whole tail of reports (a report takes no bank slot); the report may still spend its own
+    /// packet for a crossing after it.
+    void RechargeReports() {
+        if (!recharge || !valid || needs_refresh || room.reports > Margin || room.packets <= Margin + 1) {
+            return;
+        }
+        --room.packets;
+        room.reports = Samples::MaxReports;
+        ++recharged_reports;
+        E2SamplesBudget::Counters::Add(E2SamplesBudget::counters.recharged_reports, 1);
+    }
+    SamplesPressure room{};
+    bool valid{};
+    bool needs_refresh{};
+    bool last_query_spent_packet{true};
+    bool recharge{};
+    bool uniform_align{};
+    std::uint64_t recharged_slices{};
+    std::uint64_t recharged_reports{};
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Conditional rendering (docs/draw-path-plan.md 32.11, PD2-E5-A1/A2).
+
+/// What the render-enable registers ask of AccelerateConditionalRendering. The raw register values (Maxwell3D's
+/// RenderEnable::Override, and Mode / the query cache's ComparisonMode): this header knows no engine.
+enum class AcrKind : std::uint8_t { Override, True, False, Conditional, CompareValues, Unknown };
+
+inline constexpr std::uint32_t AcrUseRenderEnable = 0; ///< RenderEnable::Override::UseRenderEnable
+inline constexpr std::uint32_t AcrModeFalse = 0;
+inline constexpr std::uint32_t AcrModeTrue = 1;
+inline constexpr std::uint32_t AcrModeConditional = 2;
+inline constexpr std::uint32_t AcrModeIfEqual = 3;
+inline constexpr std::uint32_t AcrModeIfNotEqual = 4;
+
+[[nodiscard]] constexpr AcrKind ClassifyAcrKind(std::uint32_t override_mode, std::uint32_t render_mode) {
+    if (override_mode != AcrUseRenderEnable) {
+        return AcrKind::Override;
+    }
+    switch (render_mode) {
+    case AcrModeTrue:
+        return AcrKind::True;
+    case AcrModeFalse:
+        return AcrKind::False;
+    case AcrModeConditional:
+        return AcrKind::Conditional;
+    case AcrModeIfEqual:
+    case AcrModeIfNotEqual:
+        return AcrKind::CompareValues;
+    default:
+        return AcrKind::Unknown;
+    }
+}
+
+/// PD2-E5-A2: how AccelerateConditionalRendering answers. A register state that is not conditional (an override, or the
+/// True and False modes) only ends a conditional-rendering region the host may have open and answers false: it reads no
+/// query and no guest memory, so E need not wait for R. SlowCatchUp: the conditional modes and any mode this header does
+/// not know (the slow path's own default answers false without ending, so `hcr_may_be_active` stays set for it).
+/// FastSkipNoOp: nothing can be open, return false at once. FastPostEnd: an open region is possible, post its End to R in
+/// stream order (hcr_may_be_active can be true with nothing open: the End is then harmless).
+enum class AcrPath : std::uint8_t { SlowCatchUp, FastSkipNoOp, FastPostEnd };
+
+[[nodiscard]] constexpr AcrPath ClassifyAcr(std::uint32_t override_mode, std::uint32_t render_mode,
+                                            bool hcr_may_be_active) {
+    switch (ClassifyAcrKind(override_mode, render_mode)) {
+    case AcrKind::Override:
+    case AcrKind::True:
+    case AcrKind::False:
+        return hcr_may_be_active ? AcrPath::FastPostEnd : AcrPath::FastSkipNoOp;
+    case AcrKind::Conditional:
+    case AcrKind::CompareValues:
+    case AcrKind::Unknown:
+        break;
+    }
+    return AcrPath::SlowCatchUp;
+}
+
+/// The conservative `hcr_may_be_active` after the slow path ran: what it answered, or an unknown mode (which answers false
+/// without ending a region that may be open).
+[[nodiscard]] constexpr bool HcrMayBeActiveAfterSlow(std::uint32_t override_mode, std::uint32_t render_mode,
+                                                     bool answered_active) {
+    return answered_active || ClassifyAcrKind(override_mode, render_mode) == AcrKind::Unknown;
+}
+
+/// L4-1 (docs/draw-path-plan.md 32.53, 32.57 L4-D10): why the samples counter sealed its tail (the streamer's Checkpoint
+/// sites): a report crossing a region of the tail, the tail's reports full, its steps full (PrepareCounter), a reset with
+/// a full tail, and the rest (a synchronization's Presync, a bank's seal). On R, only `cross` is possible; the others are
+/// 0 by the budget's contract and are logged when they happen.
+enum class SealCause : std::uint8_t { Cross, Full, Slices, Reset, Other, Sync, Count };
+inline constexpr std::array<const char*, 6> SealCauseNames{"cross", "full", "slices", "reset", "other", "sync"};
+static_assert(SealCauseNames.size() == static_cast<std::size_t>(SealCause::Count));
+/// Whether a seal of this cause inside a posted packet breaks the contract (it is logged). `seals_paid`: E2-2b in effect
+/// (E2SamplesBudget::seals_paid, docs/critical-path-study.md 10.37.2): a seal at a tail's limit of steps (a step or a
+/// reset) or of reports was paid by the budget; any other cause still breaks it.
+[[nodiscard]] constexpr bool SealOnRenderIsDefect(SealCause cause, bool posted_wfi = false,
+                                                  bool seals_paid = false) noexcept {
+    if (seals_paid && (cause == SealCause::Slices || cause == SealCause::Reset || cause == SealCause::Full)) {
+        return false;
+    }
+    return cause != SealCause::Cross && !(posted_wfi && cause == SealCause::Sync);
+}
+/// L4-0 (docs/draw-path-plan.md 32.49 item 2, 32.53): the places E waits for R besides a catch-up entry.
+enum class OtherWait : std::uint8_t {
+    PacketSlot,   ///< BeginPostedPacket: a free slot of the packet ring
+    DrawSlot,     ///< TryPostDraw: a free slot for the draw's packet
+    EngineGate,   ///< GateOnEngine: E reached the scheduler with R behind
+    StreamGuard,  ///< GuardStreamWrite: a write over a page R may still use, or a remap during the check
+    LentBody,     ///< LendDraw: parked while R runs the lent body (the body's time included)
+    Count,
+};
+inline constexpr std::array<const char*, 5> OtherWaitNames{"packet slot", "draw slot", "engine gate", "stream guard",
+                                                           "parked for lent body"};
+static_assert(OtherWaitNames.size() == static_cast<std::size_t>(OtherWait::Count));
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Statistics (render_thread=verify).
@@ -662,8 +1936,55 @@ struct CheckSnapshot {
     std::array<std::uint64_t, static_cast<std::size_t>(LendReason::Count)> lends{}; ///< draws lent, by reason
     std::uint64_t played_failed{};   ///< posted draws R could not configure (not drawn; logged)
     std::uint64_t flushes_held{};    ///< R's periodic submissions held while E prepared or R was behind
-    std::uint64_t e_wait_holding_lock{}; ///< PD2-E4-B2 alarm: E waited for R inside its half (buffer mutex held)
+    std::uint64_t e_wait_holding_lock{}; ///< PD2-E4-B2 alarm: E waited for R holding a cache lock (CacheLockMark)
     std::uint64_t room_catch_ups{};      ///< PD2-E4-B2: E caught R up before its half for descriptor room
+    std::uint64_t scatter_catch_ups{};   ///< PD2-E4-B2: E caught R up, unlocked, before a storage scatter
+    std::uint64_t waits_without_cap{};   ///< PD2-E4-B3 alarm: a wait past the cap that could not move it (process)
+    std::uint64_t retire_deferred{};     ///< PD2-E4-B3: multi-range retirements at the limit deferred in E's half
+    std::uint64_t guard_remap_retries{}; ///< PD2-E4-B5: guarded writes that caught R up after a remap during the check
+    std::uint64_t front_catch_ups{};     ///< the split's front waited for R at a rasterizer entry (R still playing)
+    std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{}; ///< E5: E waited for R, by entry
+    std::uint64_t posted_clears{};       ///< E5: clears posted
+    std::uint64_t posted_queries{};      ///< E5: counter reports posted
+    std::uint64_t posted_resets{};       ///< E5: counter resets posted
+    std::uint64_t posted_fragment_barriers{}; ///< PD2-E5-B5: fragment barriers posted instead of catching R up
+    /// PD2-E5-D1 (only with BackStats::Enabled()): ticks E slept inside the catch-up that `catch_up_sites` counts, by entry,
+    /// and inside the wait for a free packet slot.
+    std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
+    std::uint64_t slot_wait_sleep_ticks{};
+    /// L4-0 (docs/draw-path-plan.md 32.49, 32.53): ticks E spent waiting for R, spin and sleep, by catch-up entry and by
+    /// the other places E waits (only with BackStats::Enabled()).
+    std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
+    std::array<std::uint64_t, static_cast<std::size_t>(OtherWait::Count)> other_wait_ticks{}; ///< by OtherWait
+    /// L4-1 (32.53, L4-D10): the samples counter sealed inside a posted packet (on R), by SealCause. Only `cross` may
+    /// be above 0; the others are 0 by contract.
+    std::array<std::uint64_t, static_cast<std::size_t>(SealCause::Count)> samples_seals_posted{};
+    std::uint64_t samples_budget_refused{}; ///< PD2-E5-B2: clears, reports and resets run on E for lack of room
+    std::uint64_t samples_drains_posted{};  ///< PD2-E5-B2 alarm: the samples counter drained in a posted packet (process)
+    // PD2-E5-A1: AccelerateConditionalRendering by what the registers asked (window counts; only with BackStats::Enabled()).
+    std::uint64_t acr_override{}, acr_true{}, acr_false{}, acr_conditional{}, acr_compare_values{};
+    std::uint64_t acr_fast_posted{};  ///< PD2-E5-A2: an End posted instead of catching R up
+    std::uint64_t acr_fast_skipped{}; ///< PD2-E5-A2: nothing to end, returned at once
+    // PD2-E5-M1 (macro_query_reads=stale; window counts, only with BackStats::Enabled()).
+    std::uint64_t macro_query_reads_stale{}; ///< macro reads of a counter report answered without catching R up
+    std::uint64_t rt_mark_calls{};           ///< render target markings run (a changed target or generation)
+    std::uint64_t rt_mark_segments{};        ///< contiguous device segments translated by those markings
+    std::uint64_t rt_mark_uncertain{};       ///< markings that could not name every page (macro reads then catch R up)
+    std::uint64_t rt_mark_range_hits{};      ///< PD2-RT-MEMO: target ranges already marked in this generation (not translated again)
+    std::uint64_t rt_mark_range_collisions{}; ///< PD2-RT-MEMO: ranges whose cache slot held another range (calibrates the 64 entries)
+    std::uint64_t rt_mark_range_gen_resets{}; ///< PD2-RT-MEMO: the cache dropped its entries for a new mapping generation
+    /// PD2-CARRY (only with BackStats::Enabled(), except the drains and the alone packets): the carried operations by where they
+    /// went (the draw, the clear, any other packet that took them; a packet of their own; run on E by a drain), and the
+    /// drains a catch-up skipped because one was running.
+    std::uint64_t posted_wfis{}, wfi_sync_pages{}, wfi_page_budget_exceeded{}, wfi_seals_charged{};
+    std::uint64_t wfi_sync_target_misses{}; ///< process alarm
+    std::array<std::uint64_t, static_cast<std::size_t>(WfiRefusal::Count)> wfi_refusals{};
+    std::uint64_t mesh_posted_after_index_lookup{}, vertex_lent_after_index_lookup{};
+    std::uint64_t carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{}, carried_drained_on_e{},
+        carried_drain_reentries{};
+    std::array<std::uint64_t, static_cast<std::size_t>(RenderThread::CarriedFlush::Count)> carried_packets{};
+    std::uint64_t sync_view_skipped{};       ///< PD2-SYNC-DIRTY: catch-up entries that skipped SyncViewEngine (nothing moved)
+    std::uint64_t samples_reports_no_packet{}; ///< PD2-SYNC-DIRTY: counter reports posted without spending a packet
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -672,8 +1993,30 @@ struct CheckCounters {
         handle_diffs{};
     std::atomic<std::uint64_t> compared{}, seeds{}, resyncs{}, pairs{}, handle_words{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> forecast{};
-    std::atomic<std::uint64_t> posted{}, played_failed{}, flushes_held{}, e_wait_holding_lock{}, room_catch_ups{};
+    std::atomic<std::uint64_t> posted{}, played_failed{}, flushes_held{}, e_wait_holding_lock{}, room_catch_ups{},
+        scatter_catch_ups{}, waits_without_cap{}, retire_deferred{}, guard_remap_retries{},
+        front_catch_ups{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{};
+    std::atomic<std::uint64_t> posted_clears{}, posted_queries{}, posted_resets{}, posted_fragment_barriers{}, samples_budget_refused{},
+        samples_drains_posted{};
+    std::atomic<std::uint64_t> acr_override{}, acr_true{}, acr_false{}, acr_conditional{}, acr_compare_values{},
+        acr_fast_posted{}, acr_fast_skipped{};
+    std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
+    std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
+    std::atomic<std::uint64_t> posted_wfis{}, wfi_sync_pages{}, wfi_page_budget_exceeded{}, wfi_seals_charged{};
+    std::atomic<std::uint64_t> wfi_sync_target_misses{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(WfiRefusal::Count)> wfi_refusals{};
+    std::atomic<std::uint64_t> mesh_posted_after_index_lookup{}, vertex_lent_after_index_lookup{};
+    std::atomic<std::uint64_t> carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{},
+        carried_drained_on_e{}, carried_drain_reentries{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(RenderThread::CarriedFlush::Count)> carried_packets{};
+    std::atomic<std::uint64_t> rt_mark_range_hits{}, rt_mark_range_collisions{}, rt_mark_range_gen_resets{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
+    std::atomic<std::uint64_t> slot_wait_sleep_ticks{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(OtherWait::Count)> other_wait_ticks{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(SealCause::Count)> samples_seals_posted{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -702,6 +2045,68 @@ struct CheckCounters {
         s.flushes_held = take(flushes_held);
         s.e_wait_holding_lock = e_wait_holding_lock.load(std::memory_order_relaxed);
         s.room_catch_ups = take(room_catch_ups);
+        s.scatter_catch_ups = take(scatter_catch_ups);
+        s.waits_without_cap = waits_without_cap.load(std::memory_order_relaxed);
+        s.retire_deferred = take(retire_deferred);
+        s.guard_remap_retries = take(guard_remap_retries);
+        s.front_catch_ups = take(front_catch_ups);
+        for (std::size_t i = 0; i < catch_up_sites.size(); ++i) {
+            s.catch_up_sites[i] = take(catch_up_sites[i]);
+        }
+        s.posted_clears = take(posted_clears);
+        s.posted_queries = take(posted_queries);
+        s.posted_resets = take(posted_resets);
+        s.posted_fragment_barriers = take(posted_fragment_barriers);
+        s.samples_budget_refused = take(samples_budget_refused);
+        s.samples_drains_posted = samples_drains_posted.load(std::memory_order_relaxed);
+        s.acr_override = take(acr_override);
+        s.acr_true = take(acr_true);
+        s.acr_false = take(acr_false);
+        s.acr_conditional = take(acr_conditional);
+        s.acr_compare_values = take(acr_compare_values);
+        s.acr_fast_posted = take(acr_fast_posted);
+        s.acr_fast_skipped = take(acr_fast_skipped);
+        for (std::size_t i = 0; i < catch_up_sleep_ticks.size(); ++i) {
+            s.catch_up_sleep_ticks[i] = take(catch_up_sleep_ticks[i]);
+        }
+        s.slot_wait_sleep_ticks = take(slot_wait_sleep_ticks);
+        for (std::size_t i = 0; i < catch_up_wait_ticks.size(); ++i) {
+            s.catch_up_wait_ticks[i] = take(catch_up_wait_ticks[i]);
+        }
+        for (std::size_t i = 0; i < other_wait_ticks.size(); ++i) {
+            s.other_wait_ticks[i] = take(other_wait_ticks[i]);
+        }
+        for (std::size_t i = 0; i < samples_seals_posted.size(); ++i) {
+            s.samples_seals_posted[i] = take(samples_seals_posted[i]);
+        }
+        s.macro_query_reads_stale = take(macro_query_reads_stale);
+        s.rt_mark_calls = take(rt_mark_calls);
+        s.rt_mark_segments = take(rt_mark_segments);
+        s.rt_mark_uncertain = take(rt_mark_uncertain);
+        s.rt_mark_range_hits = take(rt_mark_range_hits);
+        s.rt_mark_range_collisions = take(rt_mark_range_collisions);
+        s.rt_mark_range_gen_resets = take(rt_mark_range_gen_resets);
+        s.posted_wfis = take(posted_wfis);
+        for (std::size_t i = 0; i < wfi_refusals.size(); ++i) {
+            s.wfi_refusals[i] = take(wfi_refusals[i]);
+        }
+        s.wfi_page_budget_exceeded = take(wfi_page_budget_exceeded);
+        s.wfi_sync_pages = take(wfi_sync_pages);
+        s.wfi_seals_charged = take(wfi_seals_charged);
+        s.wfi_sync_target_misses = wfi_sync_target_misses.load(std::memory_order_relaxed);
+        s.mesh_posted_after_index_lookup = take(mesh_posted_after_index_lookup);
+        s.vertex_lent_after_index_lookup = take(vertex_lent_after_index_lookup);
+        s.carried_in_draws = take(carried_in_draws);
+        s.carried_in_clears = take(carried_in_clears);
+        s.carried_in_other = take(carried_in_other);
+        s.carried_alone = take(carried_alone);
+        for (std::size_t i = 0; i < carried_packets.size(); ++i) {
+            s.carried_packets[i] = take(carried_packets[i]);
+        }
+        s.carried_drained_on_e = take(carried_drained_on_e);
+        s.carried_drain_reentries = take(carried_drain_reentries);
+        s.sync_view_skipped = take(sync_view_skipped);
+        s.samples_reports_no_packet = take(samples_reports_no_packet);
         return s;
     }
 };
@@ -734,12 +2139,28 @@ inline CheckCounters checks;
 [[nodiscard]] inline std::string FormatPosting(const CheckSnapshot& c, std::uint64_t guard_catch_ups,
                                                std::uint64_t run_ahead_writes, std::uint64_t read_ahead,
                                                std::uint64_t pool_unmapped, std::uint64_t pool_evicted,
-                                               double seconds) {
+                                               double seconds, double ticks_per_us = 0.0) {
     using ShaderBuildStats::Fixed;
     const auto per_second = [&](std::uint64_t value) {
         return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
     };
-    std::string line = "; posting (E4): draws posted " + per_second(c.posted) + ", lent by reason:";
+    const auto carried_packets = [&](RenderThread::CarriedFlush reason) {
+        return per_second(c.carried_packets[static_cast<std::size_t>(reason)]);
+    };
+    std::string line = "; posting (E4): draws posted " + per_second(c.posted) + ", clears posted " +
+                       per_second(c.posted_clears) + ", counter reports posted " + per_second(c.posted_queries) +
+                       ", counter resets posted " + per_second(c.posted_resets) + ", fragment barriers posted " +
+                       per_second(c.posted_fragment_barriers) + ", run on E for samples room " +
+                       per_second(c.samples_budget_refused) + ", sync view skipped " + per_second(c.sync_view_skipped) +
+                       ", carried ops in draws " + per_second(c.carried_in_draws) + ", in clears " +
+                       per_second(c.carried_in_clears) + ", in other packets " + per_second(c.carried_in_other) +
+                       ", alone " + per_second(c.carried_alone) + ", run on E " + per_second(c.carried_drained_on_e) +
+                       ", drain re-entries " + per_second(c.carried_drain_reentries) +
+                       ", CarriedOnly packets full " + carried_packets(RenderThread::CarriedFlush::Full) +
+                       ", idle " + carried_packets(RenderThread::CarriedFlush::Idle) +
+                       ", drain " + carried_packets(RenderThread::CarriedFlush::Drain) +
+                       ", samples drains in a posted packet (must be 0, process) " +
+                       std::to_string(c.samples_drains_posted) + ", lent by reason:";
     bool any = false;
     for (std::size_t i = 0; i < c.lends.size(); ++i) {
         if (c.lends[i] != 0) {
@@ -751,15 +2172,209 @@ inline CheckCounters checks;
     if (!any) {
         line += " none";
     }
+    line += "; E caught R up by entry:";
+    any = false;
+    for (std::size_t i = 0; i < c.catch_up_sites.size(); ++i) {
+        if (c.catch_up_sites[i] != 0) {
+            line += std::string{any ? ", " : " "} + CatchUpSiteName(static_cast<CatchUpSite>(i)) + " " +
+                    per_second(c.catch_up_sites[i]);
+            any = true;
+        }
+    }
+    if (!any) {
+        line += " none";
+    }
+    // PD2-E5-D1: where E slept inside those waits (only sites with a sleep; empty without the statistics clock).
+    {
+        const auto ms_per_second = [&](std::uint64_t ticks) {
+            return Fixed(ticks_per_us > 0.0 && seconds > 0.0 ? static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds
+                                                             : 0.0,
+                         1);
+        };
+        line += "; E park sleep by site (ms/s):";
+        any = false;
+        for (std::size_t i = 0; i < c.catch_up_sleep_ticks.size(); ++i) {
+            if (c.catch_up_sleep_ticks[i] != 0) {
+                line += std::string{any ? ", " : " "} + CatchUpSiteName(static_cast<CatchUpSite>(i)) + " " +
+                        ms_per_second(c.catch_up_sleep_ticks[i]);
+                any = true;
+            }
+        }
+        if (c.slot_wait_sleep_ticks != 0) {
+            line += std::string{any ? ", " : " "} + "slot wait " + ms_per_second(c.slot_wait_sleep_ticks);
+            any = true;
+        }
+        if (!any) {
+            line += " none";
+        }
+    }
     line += "; stream writes: caught R up " + per_second(guard_catch_ups) + ", ahead of R " + per_second(run_ahead_writes) +
+            ", guard retried after a remap " + per_second(c.guard_remap_retries) +
+            "; front caught R up at an entry " + per_second(c.front_catch_ups) +
             "; R submissions held " + per_second(c.flushes_held) + "; caught R up for descriptor room " +
-            per_second(c.room_catch_ups) + "; E waited for R holding a cache lock (must be 0, process) " +
-            std::to_string(c.e_wait_holding_lock) + "; posted draws not drawn " +
+            per_second(c.room_catch_ups) + ", for a storage scatter " + per_second(c.scatter_catch_ups) +
+            "; E waited for R holding a cache lock (must be 0, process) " +
+            std::to_string(c.e_wait_holding_lock) + ", waits that could not move the cap (process) " +
+            std::to_string(c.waits_without_cap) + "; storage retirements deferred " + per_second(c.retire_deferred) +
+            "; posted draws not drawn " +
             per_second(c.played_failed) + "; read ahead (declared leftover, process) " + std::to_string(read_ahead) +
             ", pool pages unmapped when guarded (process) " + std::to_string(pool_unmapped) + ", pools dropped (process) " +
             std::to_string(pool_evicted) + "; handle misses " +
             std::to_string(c.handle_misses);
+    if (c.mesh_posted_after_index_lookup != 0 || c.vertex_lent_after_index_lookup != 0) {
+        line += "; index conversion candidates after lookup: mesh posted " +
+                per_second(c.mesh_posted_after_index_lookup) + ", vertex lent " +
+                per_second(c.vertex_lent_after_index_lookup);
+    }
+    if (c.posted_wfis != 0 || c.wfi_page_budget_exceeded != 0 || c.wfi_sync_target_misses != 0 ||
+        std::ranges::any_of(c.wfi_refusals, [](auto count) { return count != 0; })) {
+        static constexpr std::array names{"context", "accurate", "CPU samples", "TFB", "other sync", "uncertain", "budget"};
+        static_assert(names.size() == static_cast<std::size_t>(WfiRefusal::Count));
+        line += "; WFI posted " + per_second(c.posted_wfis) + ", refused";
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            line += std::string{" "} + names[i] + " " + per_second(c.wfi_refusals[i]) + ",";
+        }
+        line += " distinct pages " + per_second(c.wfi_sync_pages) + ", page budget exceeded " +
+                per_second(c.wfi_page_budget_exceeded) + ", seals charged " + per_second(c.wfi_seals_charged) +
+                ", seals recorded " + per_second(c.samples_seals_posted[static_cast<std::size_t>(SealCause::Sync)]) +
+                ", target misses (must be 0, process) " + std::to_string(c.wfi_sync_target_misses);
+    }
     return line;
+}
+
+/// PD2-E5-M1: the macro_query_reads part of the "Render thread" line, only while the policy is stale (a missing segment is
+/// then never read as none; with render_thread other than on it only says it is inactive): reads answered without catching R up, and the render target markings behind them.
+[[nodiscard]] inline std::string FormatMacroQueryReads(const CheckSnapshot& c, double seconds, bool stale,
+                                                       bool render_thread_on) {
+    if (!stale) {
+        return {};
+    }
+    if (!render_thread_on) {
+        return "; macro_query_reads=stale: inactive (render_thread is not on)";
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_second = [&](std::uint64_t value) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
+    };
+    return "; macro_query_reads=stale: reads answered without catching R up " + per_second(c.macro_query_reads_stale) +
+           ", render target markings " + per_second(c.rt_mark_calls) + " (segments translated " +
+           per_second(c.rt_mark_segments) + ", uncertain " + per_second(c.rt_mark_uncertain) + "; ranges already marked " +
+           per_second(c.rt_mark_range_hits) + ", cache collisions " + per_second(c.rt_mark_range_collisions) +
+           ", generation resets " + per_second(c.rt_mark_range_gen_resets) + ")";
+}
+
+/// The samples seals part of the "Render thread" line: cross per second, the others as counts (must be 0). Empty with
+/// none in the window and the policy not on.
+/// `seals_paid` (E2-2b in effect): full, slices and reset are said as paid, and only other must be 0.
+[[nodiscard]] inline std::string FormatSamplesSeals(const CheckSnapshot& c, double seconds, bool always,
+                                                    bool seals_paid = false) {
+    std::uint64_t total = c.samples_reports_no_packet;
+    for (const std::uint64_t value : c.samples_seals_posted) {
+        total += value;
+    }
+    if (total == 0 && !always) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto at = [&](SealCause cause) { return c.samples_seals_posted[static_cast<std::size_t>(cause)]; };
+    if (seals_paid) {
+        return "; samples seals in a posted packet: cross " +
+               Fixed(seconds > 0.0 ? static_cast<double>(at(SealCause::Cross)) / seconds : 0.0, 0) +
+               "/s; paid by e2_samples_budget: full " + std::to_string(at(SealCause::Full)) + ", slices " +
+               std::to_string(at(SealCause::Slices)) + ", reset " + std::to_string(at(SealCause::Reset)) +
+               "; must be 0: other " + std::to_string(at(SealCause::Other)) + "; reports without packet " +
+               Fixed(seconds > 0.0 ? static_cast<double>(c.samples_reports_no_packet) / seconds : 0.0, 0) + "/s";
+    }
+    return "; samples seals in a posted packet: cross " +
+           Fixed(seconds > 0.0 ? static_cast<double>(at(SealCause::Cross)) / seconds : 0.0, 0) +
+           "/s; must be 0: full " + std::to_string(at(SealCause::Full)) + ", slices " +
+           std::to_string(at(SealCause::Slices)) + ", reset " + std::to_string(at(SealCause::Reset)) + ", other " +
+           std::to_string(at(SealCause::Other)) + "; reports without packet " +
+           Fixed(seconds > 0.0 ? static_cast<double>(c.samples_reports_no_packet) / seconds : 0.0, 0) + "/s";
+}
+
+/// L4-0: one wait of E for R, timed spin and sleep included, into `counter` (null: statistics off, no stamp taken).
+/// Interference: two clock reads per wait, only with the statistics.
+template <class Clock>
+class WaitSpan {
+public:
+    WaitSpan(std::atomic<std::uint64_t>* counter_, Clock clock_) : counter{counter_}, clock{clock_} {
+        if (counter != nullptr) {
+            start = clock();
+        }
+    }
+    ~WaitSpan() {
+        if (counter != nullptr) {
+            const std::uint64_t end = clock();
+            counter->fetch_add(end > start ? end - start : 0, std::memory_order_relaxed);
+        }
+    }
+    WaitSpan(const WaitSpan&) = delete;
+    WaitSpan& operator=(const WaitSpan&) = delete;
+
+private:
+    std::atomic<std::uint64_t>* counter;
+    Clock clock;
+    std::uint64_t start{};
+};
+
+/// L4-0: the waits of E for R, spin and sleep, in ms per second: by catch-up entry and by the other places, with the total.
+/// Empty with no wait in the window and the policy not on.
+[[nodiscard]] inline std::string FormatWaits(const CheckSnapshot& c, double seconds, double ticks_per_us, bool always) {
+    std::uint64_t total = 0;
+    for (const std::uint64_t ticks : c.catch_up_wait_ticks) {
+        total += ticks;
+    }
+    for (const std::uint64_t ticks : c.other_wait_ticks) {
+        total += ticks;
+    }
+    if (total == 0 && !always) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto ms_per_second = [&](std::uint64_t ticks) {
+        return Fixed(ticks_per_us > 0.0 && seconds > 0.0 ? static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds
+                                                         : 0.0,
+                     1);
+    };
+    std::string line = "; E waited for R (spin + sleep, ms/s) by site:";
+    bool any = false;
+    for (std::size_t i = 0; i < c.catch_up_wait_ticks.size(); ++i) {
+        if (c.catch_up_wait_ticks[i] != 0) {
+            line += std::string{any ? ", " : " "} + CatchUpSiteName(static_cast<CatchUpSite>(i)) + " " +
+                    ms_per_second(c.catch_up_wait_ticks[i]);
+            any = true;
+        }
+    }
+    for (std::size_t i = 0; i < c.other_wait_ticks.size(); ++i) {
+        if (c.other_wait_ticks[i] != 0) {
+            line += std::string{any ? ", " : " "} + OtherWaitNames[i] + " " + ms_per_second(c.other_wait_ticks[i]);
+            any = true;
+        }
+    }
+    if (!any) {
+        line += " none";
+    }
+    line += "; total " + ms_per_second(total) +
+            " (two clock reads per wait; a wait inside a posted draw's entry counts in the post entry span too)";
+    return line;
+}
+
+/// PD2-E5-A1: the conditional-rendering part of the "Render thread" line. Empty when nothing was asked in the window and
+/// the policy is not `on`; with `on` it always says (zeros included), so a missing segment is never read as "none".
+[[nodiscard]] inline std::string FormatAcr(const CheckSnapshot& c, double seconds, bool always) {
+    const std::uint64_t total = c.acr_override + c.acr_true + c.acr_false + c.acr_conditional + c.acr_compare_values;
+    if (total == 0 && !always) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_second = [&](std::uint64_t value) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
+    };
+    return "; conditional rendering asked: override " + per_second(c.acr_override) + ", true " + per_second(c.acr_true) +
+           ", false " + per_second(c.acr_false) + ", conditional " + per_second(c.acr_conditional) +
+           ", compare values " + per_second(c.acr_compare_values) + ", fast end posted " +
+           per_second(c.acr_fast_posted) + ", fast skipped " + per_second(c.acr_fast_skipped);
 }
 
 } // namespace VideoCommon::RenderView

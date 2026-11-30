@@ -17,8 +17,8 @@
 # or test always stops the script with a non-zero status instead of reaching the success line.
 set -e
 
-# Historical grain runs must not inherit a registry override or a merge alias.
-unset EDEN_POLICY EDEN_HELD_WRITE_MERGE
+# Historical grain runs must not inherit a registry override.
+unset EDEN_POLICY
 
 here=$(cd "$(dirname "$0")" && pwd)
 out=${LIST_DIAG_OUT:-"${TMPDIR:-/tmp}/list-diag-harness"}

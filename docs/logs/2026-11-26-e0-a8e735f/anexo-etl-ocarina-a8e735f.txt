@@ -1,0 +1,55 @@
+capture 2320.9 ms, process vibeden.exe (11424); times in ms per second
+GPU               on the CPU 590.41 (59.0%), waiting 407.41 in 1006.9 waits
+GPUBack           on the CPU 851.91 (85.2%), waiting 143.04 in 1674.4 waits
+GPURender         on the CPU 703.92 (70.4%), waiting 294.93 in  362.8 waits
+GPUFencingThread  on the CPU  32.14 ( 3.2%), waiting 961.02 in  299.0 waits
+VulkanWorker      on the CPU 462.83 (46.3%), waiting 536.68 in 2356.4 waits
+VulkanPresent     on the CPU  19.59 ( 2.0%), waiting 968.24 in   75.8 waits
+CPUCore_0         on the CPU 853.11 (85.3%), waiting 139.31 in 3603.4 waits
+-- GPU: waits by who woke it (count, total, ms each)
+   GPUBack              921.2  365.39   0.397
+   CPUCore_3             47.4   28.33   0.598
+   idle                   5.6    3.80   0.678
+   GPUFencingThread       1.3    2.83   2.191
+   CPUCore_4              4.3    2.36   0.548
+   CPUCore_5              3.4    1.87   0.542
+-- GPUBack: waits by who woke it (count, total, ms each)
+   GPU                  116.8   67.28   0.576
+   GPURender            116.8   20.42   0.175
+   other                  3.0    9.49   3.146
+   CPUCore_4            166.7    6.70   0.040
+   CPUCore_5            160.7    6.66   0.041
+   CPUCore_1            187.9    6.45   0.034
+-- GPURender: waits by who woke it (count, total, ms each)
+   GPUBack              267.6  283.81   1.061
+   idle                  20.3    3.37   0.167
+   CPUCore_0              9.5    1.46   0.154
+   GPUFencingThread      12.5    0.92   0.074
+   CPUCore_5              9.5    0.89   0.094
+   CPUCore_3              6.5    0.81   0.126
+== while GPUBack waited (by who woke it), GPU was:
+   woken by GPU                 67.28: on the CPU 31.53, waiting for CPUCore_3 22.66, waiting for idle 3.70, waiting for GPUFencingThread 2.78
+   woken by GPURender           20.42: on the CPU 13.09, waiting for GPUBack 7.33
+   woken by other                9.49: waiting for GPUBack 9.14, on the CPU 0.25, waiting for CPUCore_3 0.11
+   woken by CPUCore_4            6.70: on the CPU 3.65, waiting for GPUBack 2.54, waiting for CPUCore_3 0.51
+   woken by CPUCore_5            6.66: on the CPU 4.10, waiting for GPUBack 2.47, waiting for CPUCore_3 0.08
+   woken by CPUCore_1            6.45: on the CPU 4.29, waiting for GPUBack 2.09, waiting for CPUCore_3 0.08
+   woken by CPUCore_2            5.82: on the CPU 4.23, waiting for GPUBack 1.59
+   woken by CPUCore_0            5.55: on the CPU 3.15, waiting for GPUBack 2.33, waiting for CPUCore_3 0.08
+   woken by CPUCore_3            5.44: on the CPU 3.68, waiting for GPUBack 1.66, waiting for CPUCore_3 0.10
+   woken by preempted            4.86: on the CPU 3.01, waiting for GPUBack 1.84
+   woken by idle                 4.77: waiting for GPUBack 2.94, on the CPU 1.36, waiting for CPUCore_3 0.47
+   woken by GPUFencingThread     2.72: on the CPU 1.51, waiting for GPUBack 1.21
+   woken by HostTiming           1.00: waiting for GPUBack 0.70, on the CPU 0.30
+   woken by VulkanWorker         0.37: on the CPU 0.34
+== while GPU waited (by who woke it), GPUBack was:
+   woken by GPUBack            365.39: on the CPU 329.46, waiting for other 9.14, waiting for GPURender 7.33, waiting for idle 2.94
+   woken by CPUCore_3           28.33: waiting for GPU 22.66, on the CPU 4.24, waiting for CPUCore_4 0.51, waiting for idle 0.47
+   woken by idle                 3.80: waiting for GPU 3.70, on the CPU 0.10
+   woken by GPUFencingThread     2.83: waiting for GPU 2.78
+   woken by CPUCore_4            2.36: waiting for GPU 2.27, on the CPU 0.09
+   woken by CPUCore_5            1.87: waiting for GPU 1.81, on the CPU 0.06
+   woken by CPUCore_1            1.53: waiting for GPU 1.45, on the CPU 0.08
+   woken by CPUCore_0            0.66: waiting for GPU 0.47, on the CPU 0.20
+   woken by CPUCore_2            0.57: waiting for GPU 0.36, on the CPU 0.21
+   woken by preempted            0.42: waiting for GPU 0.22, on the CPU 0.19

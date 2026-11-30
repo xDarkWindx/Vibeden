@@ -29,7 +29,7 @@ No Switch 2 o vídeo não é um bloco só. Cada elo é nosso, escrito ou adaptad
 | V-b | Metade de cima preta | Ocarina | 5 | `encerrado`; binding de 8 MiB, conserto no 7.9 | `ocarina-plan.md` O0.13.9, O0.13.10 |
 | V-c | Metade de cima um pouco mais clara em cenas escuras | Ocarina | 5 (hipótese) | `aberto`; palpite: segundo teto de 8 MiB no ramo não nativo do binding de storage, com teste de uma rodada | `ocarina-plan.md` O0.15.1, O0.15.3 |
 | V-d | Vídeo do tutorial (painel do soco) toca uma vez só em vez de repetir | Bananza | 1 | `aberto`; entra no item "fim de stream" | seção 4 |
-| V-e | Tela preta "viva" no fim do vídeo de abertura | Ocarina | 1 | `aberto`; contornado pela chave opt-in `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`; entra no item "fim de stream" | seção 4 |
+| V-e | Tela preta "viva" no fim do vídeo de abertura | Ocarina | 1 | `aberto`; contornado pela chave opt-in `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` (perfil `eosnow`), que só faz falta em jogo novo: carregando um save o vídeo não toca (usuário, 2026-11-23); entra no item "fim de stream" | seção 4 |
 | V-f | Imagem ociosa devolvida ~41 mil vezes/s depois do vídeo | Bananza | 1 | `aberto` (desempenho); entra no item "fim de stream" | seção 4 |
 | V-g | `Configure` recusa o nome do codec e o jogo entra em pânico | Mario Tennis, Kirby | 1 | tratado pelo V1 | seção 5 |
 | V-h | Decodificação AV1 lenta (13 a 29 ms por quadro com o gav1), congeladas na abertura | Ocarina | 2 | tratado pelo O1g | seção 6 |
@@ -39,7 +39,7 @@ No Switch 2 o vídeo não é um bloco só. Cada elo é nosso, escrito ou adaptad
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
 | V1 | `Configure` (101) lê o nome real do codec e loga toda recusa | `aprovado`; falta o jogo (Mario Tennis, Kirby) | seção 5: V1 (pedido), V1.1, V1.3 (relatos), V1.2, V1.4 (pareceres) |
-| O1g | AV1 pelo FFmpeg (dav1d, ou hardware com `nvdec_emulation = Gpu`), escolhido por `EDEN_NX2_AV1_DECODER` | `aprovado`; falta o A/B gav1 × ffmpeg, que decide o padrão e apaga a chave | seção 6: O1g, O1g.0 (pedido), O1g.1 (relato); delta O1g-B1 em `native-shader-gaps.md` S9.2 |
+| O1g | AV1 pelo FFmpeg (dav1d, ou hardware com `nvdec_emulation = Gpu`), escolhido por `EDEN_NX2_AV1_DECODER` | `aprovado`; falta o A/B gav1 × ffmpeg, que decide o padrão e apaga a chave | seção 6: O1g.0 (pedido), O1g.1 (relato); delta O1g-B1 em `native-shader-gaps.md` S9.2 |
 | O1e | Threads do libgav1 | `parado`; plano B se o O1g não resolver | seção 6: O1e |
 | Fim de stream e reinício | V-d, V-e e V-f num desenho só | `aberto`; espera a rodada do Bananza no tutorial | seções 3 e 4 |
 | Banco de prova do serviço na nuvem | teste que conduz o protocolo inteiro com um vídeo real pequeno | `aberto` | seção 3, passo 4 |
@@ -166,24 +166,6 @@ relato V1.3 ("conferido por leitura") não o pegou. Conferido só um trecho equi
 
 ## 6. Decodificação AV1 (O0.12, O1e, O1g)
 
-### O0.12 Vídeo: metade preta e stuttering nos forks (planejador, 2026-11-08, só leitura)
-
-**Stuttering do vídeo (hipótese forte, por leitura):** o Vibeden decodifica o AV1 dos vídeos do Switch 2 com o libgav1
-em software, 4 threads (`native_video_decoder.cpp:998-999,1136-1137`), e o log mostra 15–29 ms por quadro em ciclos
-(O0.6). Eglantine `78743f3` e Fritchii `f66ea63` decodificam pelo **FFmpeg com libdav1d**
-(`video_core/host1x/nx2_video_decoder.cpp`, 258/282 linhas) e, com `nvdec_emulation = Gpu`, pela **decodificação em
-hardware** do FFmpeg (`HardwareContext`). Para isso trocam o pacote FFmpeg do Windows por um com AV1
-(`externals/ffmpeg/CMakeLists.txt:181-188` de lá: `ffmpeg-ci-av1`, `Takoroka/ffmpeg-av1` versão `9.0.2-av1-1` no
-`cpmfile.json`); o nosso FFmpeg só habilita h264/vp8/vp9 (`externals/ffmpeg/CMakeLists.txt:268-270`). O dav1d é bem mais
-rápido que o libgav1, e o hardware tira a decodificação da CPU: é a diferença mais provável para o vídeo travar aqui e
-não lá. O pedido O1e (threads do libgav1) fica como plano B; o caminho dos forks vira O1g.
-
-**Metade preta do vídeo:** os forks não ajudam por leitura, porque a causa (S7) está em três shaders cujos programas
-ainda não temos (só o `9657d6d` os grava). O PR #87 (S8.1, S9) tem formas que tocam o mesmo tipo de código (IMAD uniforme
-com imediato no somando, sombras de registradores altos), mas não há como afirmar que resolve sem os programas. Evidência
-barata: rodar o mesmo vídeo num build do Fritchii ou do Eglantine e ver se a metade de cima aparece; se aparecer, a
-tradução deles desses três shaders serve de referência direta.
-
 ### O1e. Pedido: decodificador AV1 do vídeo de abertura (planejador, 2026-11-08; classe localizada, com A/B)
 
 O log já imprime o tempo por quadro (`Native video 1920x1080: ... decode N ms`, a cada 60 quadros); é a métrica do A/B.
@@ -197,14 +179,6 @@ O log já imprime o tempo por quadro (`Native video 1920x1080: ... decode N ms`,
    alternadas (padrão, 8 threads, modo paralelo se houver) na mesma cena e o planejador compara "decode ms" por janela e o FrameStats.
 4. **Não fazer:** mexer em `MaximumDecodedAhead`, no caminho H.264/VP9 ou no convertedor; parar e reportar se a decodificação
    rodar na thread do convidado de um jeito que a chave não alcance.
-
-### O1g. Proposta: AV1 pelo FFmpeg com dav1d (e hardware opcional), como nos forks
-
-Classe localizada, com A/B de "decode ms" e do FrameStats no vídeo de abertura do Ocarina, mais o Bananza (que também
-toca vídeo). Partes: pacote FFmpeg com AV1 (porte do bloco de build do Eglantine: pacote independente, só o decodificador
-de vídeo o usa, cabe na exceção de porte em bloco do AGENTS 4), e o decodificador AV1 do serviço nativo usando o FFmpeg em
-vez do libgav1, com o libgav1 como alternativa por chave declarada até o A/B decidir. **Aprovado pelo usuário
-(2026-11-08), para um segundo codador em paralelo com o S9.**
 
 ### O1g.0 Pedido (planejador, 2026-11-08; classe localizada, com A/B)
 

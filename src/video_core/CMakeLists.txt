@@ -21,6 +21,8 @@ add_library(video_core STATIC
     buffer_cache/buffer_cache.h
     buffer_cache/gpu_written_registry.h
     buffer_cache/memory_tracker_base.h
+    buffer_cache/read_downloads.h
+    buffer_cache/read_traps.h
     buffer_cache/usage_tracker.h
     buffer_cache/virtual_range_cache.h
     buffer_cache/word_manager.h
@@ -57,6 +59,7 @@ add_library(video_core STATIC
     engines/macro_back_writable.h
     engines/kepler_compute.cpp
     engines/kepler_compute.h
+    engines/list_indirect_engine.h
     engines/kepler_memory.cpp
     engines/kepler_memory.h
     engines/maxwell_3d.cpp
@@ -69,7 +72,6 @@ add_library(video_core STATIC
     framebuffer_config.h
     fsr.cpp
     fsr.h
-    held_write_merge.h
     host1x/codecs/decoder.cpp
     host1x/codecs/decoder.h
     host1x/codecs/h264.cpp
@@ -130,9 +132,13 @@ add_library(video_core STATIC
     gpu_split.cpp
     gpu_split.h
     gpu_thread.cpp
+    gpu_thread_placement.cpp
+    gpu_thread_placement.h
     gpu_thread.h
     gpu_timestamp.h
     gpu_written_list.h
+    gpu_written_list_indirect.h
+    gpu_written_list_indirect_front.h
     gpu_written_pages.h
     guest_memory.h
     health.cpp
@@ -184,9 +190,6 @@ add_library(video_core STATIC
     renderer_vulkan/blit_image.h
     renderer_vulkan/fixed_pipeline_state.cpp
     renderer_vulkan/fixed_pipeline_state.h
-    renderer_vulkan/guest_memory_import.h
-    renderer_vulkan/guest_memory_import_probe.cpp
-    renderer_vulkan/guest_memory_import_probe.h
     renderer_vulkan/maxwell_to_vk.cpp
     renderer_vulkan/maxwell_to_vk.h
     renderer_vulkan/pipeline_helper.h
@@ -216,6 +219,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_graphics_pipeline.h
     renderer_vulkan/vk_multi_range_buffer.cpp
     renderer_vulkan/vk_multi_range_buffer.h
+    renderer_vulkan/vk_list_slots.cpp
+    renderer_vulkan/vk_list_slots.h
     renderer_vulkan/vk_master_semaphore.cpp
     renderer_vulkan/vk_master_semaphore.h
     renderer_vulkan/vk_pipeline_cache.cpp
@@ -272,7 +277,9 @@ add_library(video_core STATIC
     shader_environment.h
     pipeline_cache_compaction.h
     shader_notify.cpp
+    session_lifecycle.h
     shader_notify.h
+    sync_requests.h
     smaa_area_tex.h
     smaa_search_tex.h
     surface.cpp
@@ -307,6 +314,7 @@ add_library(video_core STATIC
     texture_cache/cbuf_array_read.h
     texture_cache/clear_cover.h
     texture_cache/collector_budget.h
+    texture_cache/video_memory_census.h
     texture_cache/discard_watch.h
     texture_cache/discarded_ranges.h
     texture_cache/resolve_stats.h

@@ -463,3 +463,80 @@ As anteriores: `history/handoff-planner-record.md`.
 - Para o `msvc-check` instanciar os gabaritos do cache, passar as unidades do Vulkan com `--all-lines -- <arquivos>`.
 
 As demais (Windows, `vibeden.ps1`, regras que já estão no `AGENTS.md`): `history/handoff-planner-record.md`.
+
+## Retirado do plano em 2026-11-23 (linhas tiradas de `plan.md` 5 na limpeza; a fonte de cada uma continua valendo)
+
+| Conclusão | Por que caiu |
+| --- | --- |
+| "A reversão do 7.9 tirou uma correção de que o Ocarina dependia" | a reversão não toca o tradutor; a queda era o O5 (`ocarina-plan.md` O0.18.4) |
+| "Vulkan emite `OpInterpolateAtCentroid` para FragCoord.w" como certo | o Vulkan não tem `FragCoord` centroid e o driver cai com a forma (O0.19.2) |
+| "No FE cada binding nativo escrito tem 210 a 254 MiB" | o rótulo é a média de todos; o escrito é ~34 MiB por dispatch (`gpu-contract-inventory.md` 7.9.9) |
+| "`C3-E1` corta ~985 polls/s de `AcquireEqual` via válvula e `C3-E2` (QMD inline) corta os ~1.650/s `fresh not met` no Ocarina" | `Wait` de 1 ms em `AcquireEqual` perde contador `N→N+1` e trava o boot (`Lote1-B1`); os ~1.650/s `fresh not met` vêm de **report 3D**, não de QMD (`draw-path-plan.md` 32.27) |
+| "`C3-E4` no Bloco Crítico 3 publica `Report3D` e reativa a válvula para `AcquireGequal`" | `ProcessQueryGet` já publica `Report3D` e `OnPoll` já usa a válvula em `AcquireGequal`; os `1.052 polls/s` em `103726` são `OpAcquireEqual`, proibido por `C3-E1-B1`/`Lote1-B1` (`draw-path-plan.md` 32.89) |
+| "`WaitSubmittedListCopyTick` congela F, E, R e o worker 9,26 ms por quadro" | era uma seleção de CvTrace no Combo, não uma medida por quadro; na Base essa espera é ~0,9 ms por quadro, e a fome do E é quase toda a espera forçada de fence (`PlanoCompartilhado.md`, Astra, "Opinião do planejador" 1 e "Vetor" 1) |
+| "A espera forçada do acquire como tíquete (SP-T) recupera até 3,5 ms" | com as guardas de leitura e de publicação que a segurança exige, o E não recebe trabalho antes da entrega; fatia medida de 0,05 ms por quadro (`draw-path-plan.md` 32.130 e 32.131) |
+| "O que enche a memória de vídeo andando é textura ASTC recomprimida" | o censo mostra `BadOverlap`; `CostlyLoad` fica estável (`gpu-contract-inventory.md` 7.10.43) |
+| "A espera forçada do acquire existe por fechar um lote novo no fim da fila" | o marcador é stub em 100% das esperas e a cauda é 1 µs de 0,99 ms; a espera é de fences reais já enfileirados (`draw-path-plan.md` 32.139) |
+
+## Retirado do plano em 2026-11-26 (o plano novo do programa estrutural; a fonte de cada linha continua valendo)
+
+A ordem antiga (`plan.md` 1 até 2026-11-25), com o destino de cada linha: 32.115, imagem do Ocarina e lote A foram para
+`plan.md` 3 (Windows); VM-1 e a revisão em lote ficaram para trás com a base nova no `main` (`draw-path-plan.md` 32.221);
+o desempenho do Ocarina virou o programa estrutural (`critical-path-study.md` 10). O bloco de Carbon que estava em
+`plan.md` 2 é cópia de `draw-path-plan.md` 32.184 (no registro dele).
+
+| # | O quê | Estado e próximo passo | Com quem | Onde |
+| --- | --- | --- | --- | --- |
+| 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
+| 2 | **Desempenho do Ocarina** (base nova no `dev` e no `main` desde 2026-11-26: ~31 ms embaixo da sacada, contra 41,5 do padrão antigo; FE −5, Bananza −3, Pokopia igual; 32.221) | **Aguarda o usuário** para o novo planejamento: o estudo 3 (`critical-path-study.md` 9, hipóteses H1 a H5), sem cortes isolados antes dele | planejador | `draw-path-plan.md` 32.215 a 32.221; `critical-path-study.md` 9 |
+| 3 | **Memória de vídeo andando no Ocarina (VM-1)** | **Resolvido no `dev`, medido num par** (7.10.47): com `collector_reach=skip-free` o cache fica em 5,1 a 6,1 GB andando; em `legacy` vai a 10,5 GB. VM-1-D2 `entregue` (7.10.48). Falta antes do `main`: uma partida por modo, para o custo da passada e a imagem igual | usuário | `gpu-contract-inventory.md` 7.10.47 e 7.10.48 |
+| 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
+| 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
+| 6 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
+
+Decisões tiradas de `plan.md` 4 (vencidas pela base nova no `main` ou trocadas pelo marco novo):
+
+| Decisão | Fonte |
+| --- | --- |
+| **Desempenho começa por experimento** (usuário, 2026-11-22): política desligada por padrão no `dev`, sem rodada de desenho nem revisão prévia, podendo seguir a referência; com ganho medido e imagem certa promove-se (desenho curto, testes, revisão do diff em lote, A/B); sem ganho apaga-se. [B] pede o caminho até o efeito | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/reviewer.md` 1 e 2; `history/agents-record.md` 5 |
+| **Custo do diagnóstico por camada** (usuário, 2026-11-23): o overlay praticamente sem impacto no FPS; `EDEN_BACK_THREAD_STATS=1` com o mínimo de custo e ainda útil; `medio`, custo médio; `full`, todo o diagnóstico sem se preocupar com desempenho. Hoje os níveis só escolhem o que se imprime: 276 sondas atrás de `BackStats::Enabled()` rodam em qualquer nível, contra 35 atrás de `BackStats::Probes`. `entregue` no `dev` (3.39), sem build do Windows | `back-thread-split-plan.md` 3.38, 3.39 |
+| **Meta de desempenho no Ocarina (sacada): ~60 FPS (~16,7 ms)** — 20% acima do Fritchii `v6.0` (`c36d853`, 50 FPS), **sem caminho por jogo**; reescrita do draw em paralelo passa à frente de cortes pequenos (<3 ms/quadro não se inicia) | `draw-path-plan.md` 16; `performance-roadmap.md` 1 |
+| Clang medido sem ganho, **descartado**; **PGO (SL-0) fica por último**, depois de todos os itens de desempenho, e não se propõe antes disso (usuário, 2026-11-24) | `windows-pending.md` (última linha); `critical-path-study.md` 8.6 |
+| Orçamento cumulativo contra âncora fixa (`AGENTS.md` 4); FE mira 30 FPS no console; medir em `Release`; custo no Bananza pede resolução de 5% em draws/s; conferir commit no título da janela | `perf-ledger.md` 2, 7; `src/CMakeLists.txt` |
+| `gpu_written_lists=cut` padrão (sem ele Bananza e Ocarina perdem imagem); escrita além da marca do binding não entra na lista (`EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` para exato) | `gpu-produced-data-plan.md` 15.25, 15.58 |
+| `macro_memory_reads=snapshot` padrão **só no `dev`** (mitigação MD-D2; para o `main` o padrão de promoção é `drain`) | `draw-path-plan.md` 28.2, 29.5 |
+| `render_thread=on` (PD-2 E4–E5) é **mitigação declarada, padrão `off`** até imagem/FPS validados no Windows (exato selecionável: `lent`/`off`) | `draw-path-plan.md` 29.6–29.12, 31, 32 |
+| `acquire_answer=noted`, `native_acquire_fences=quiet` e `front_publish=back-idle` são **padrões no `dev` desde `66f9a9b`** (`draw-path-plan.md` 30.7; exatos selecionáveis: `drain`, `force`, `batch`); A/B no FE/DK e revisão de `30.6` devidos antes do `main` | `draw-path-plan.md` 30.2–30.7; `speed-round.md` V9 |
+| `uniform_stream_reuse=keep` (`BC-U2`) é mitigação relaxada declarada, padrão `off`, **sem ganho medido** na Base (37,2 contra 36,9 ms); a retirada está no `backlog.md` | `draw-path-plan.md` 32.92, 32.148 |
+| Item de desempenho do Ocarina diz qual grandeza move (**fome do E** ou **maior estágio**, ms por quadro), a faixa prevista e o que o derruba, e ganha "previsto X, medido Y" depois da build; contador por sítio não decide | `draw-path-plan.md` 32.116; `PlanoCompartilhado.md` "Vetor" |
+| `collector_reach=skip-free` (VM-1) é **mitigação declarada, padrão no `dev`**: a imagem que o coletor não pode tomar não gasta o teto de exame (exato selecionável: `legacy`); A/B contra `legacy` devido antes do `main` | `gpu-contract-inventory.md` 7.10.43 |
+
+Retiradas que saíram de `plan.md` 5 (não enganam mais o trabalho de hoje):
+
+| Conclusão | Por que caiu |
+| --- | --- |
+| "Não se sabe de que são feitos os 8 ms por leitura em `native_read_back=trap`" (32.183) | verificado no código e medido em `083231` (32.184): `DownloadMemoryForRead` pré-baixa `25,66 MiB/s` de `cpu_read_ranges` chamando ~25 `Scheduler::Finish` por leitura (`1.458/s = 333,5 ms/s`), os 6 cores do jogo enfileiram no `ExclusiveServer`, `DispatchCompute`/`AccelerateInlineToMemory` não chamam `TickWork()` e `FlushRegionForRead` chama `CatchUpRender` sem imagem nem query na faixa |
+| "`native_acquire_fences=deliver`, `report_fences` ou `list_draw_on_back=owner` bastam para destravar os 31 ms com brilho certo" (32.178–32.180) | medido em `191f87a1` (`073024.zip`): `dlv` pulou `0%` (`112/s` forçadas, sempre há buffer assíncrono em voo), `rfb` moveu `245 ms/s` para `nvdrv channel suspended` e `ldo` caiu a `19–20 FPS` porque `778/818` (`95%`) dos draws de lista do Ocarina são Mesh Shaders recusados em `DrawCarried` (`317,7 ms/s` de readback síncrono) |
+| "O Combo perde porque a Frente espera o R em todo dreno" (BAL, 32.160); "o BAL piorou o quadro ~3 ms" (32.164) | no mesmo build o BAL empata: 37,6 contra 37,7 ms (32.166); a piora de 32.164 era `Release` contra `RelWithDebInfo` (32.165) |
+| "O plano SL leva a Base a ~28 ms e o Combo a 24 a 26 ms" (`critical-path-study.md` 8.6) | medido: Base 34,7 a 36,0 ms e Combo 37,2 ms com as cinco políticas, contra controles de 36,2 a 37,7 e 37,4 ms (`draw-path-plan.md` 32.156) |
+| "`uniform_stream_reuse=keep` rende na Base" | par sem stats: 37,2 ms com, 36,9 ms sem (`draw-path-plan.md` 32.148) |
+| "Na Base cortar trabalho do E quase não reduz o quadro", "o Combo chega a 42 a 48 e a 55 a 60 FPS com os Blocos Críticos" e "o escalonador de QMD na Frente é o último item" | `critical-path-study.md` 8.8: na Base o quadro acompanha o E; a distância para as referências é tempo morto, medido no kernel |
+| "O lote XP leva o Combo a 27 a 31 ms" e "a forma da referência para a espera de fence e o acquire cabe numa política" | `direct` custou +15 ms e quebrou a imagem; `posted` trava antes do jogo (32.146); a camada 2 rendeu 1,3 a 2,5 ms; a referência usa um mecanismo maior (`draw-path-plan.md` 32.145) |
+| "A camada 2 leva o quadro a 18 a 22 ms" | o teto de 10,6 ms da Etapa 0 supunha tirar do E toda a gravação de draw; o lado de buffers, a busca de pipeline e os handles ficam no E, como no Fritchii; sobram ~5 ms (`draw-path-plan.md` 32.136) |
+
+Tirado de `windows-pending.md` no mesmo dia (o `main` recebeu o `dev` em `76f1eb3b` por decisão do usuário, `draw-path-plan.md` 32.221; o FE
+ficou 5 ms mais rápido com a base nova, então o saldo contra a âncora não pesa; o próximo marco do `main` traz o seu portão):
+
+| Item | Falta mostrar | Relato |
+| --- | --- | --- |
+| **Portão do `main`: saldo FE contra âncora `c95aa82` e A/Bs devidos** (`perf-ledger.md` 2; `env-switches.md`) | Antes de promover o `dev` ao `main`: **(1) FE na praça**, mesmo dia, `Main` vs árvore `Pai` em `c95aa82`, `base` (imagem igual, draws ±0,2%, saldo ≤10% de tempo de quadro, 0 recusas); **(2) A/Bs pendentes dos padrões virados no `dev`** (`compute_write_order`, `native_table_pointers`, `alias_copy_upload`, `front_instance_loop`, `vk_pipeline_cache`, `gpu_written_lists`, `held_write_answer`, `ring_shortcuts`, `draw_sides`, `draw_shortcuts`, `quiet_invalidations`, `guest_counter_read`, `macro_on_back`, `native_acquire_fences`, `front_publish`, `native_gpu_time`) + `gpu_list_reads=verify` (0 diferenças nos jogos com listas) e `EDEN_BACK_THREAD_STATS=1,verify` (0 `memo mismatches` CQ2). **(3) Opcional AMD:** FE na RX 9070 XT sem `Software HMMA requires`. | `perf-ledger.md` 2; `env-switches.md` |
+
+Tirado de `windows-pending.md` em 2026-11-26 a pedido do usuário (itens velhos que as partidas de hoje já respondem):
+
+| Item tirado | Por quê |
+| --- | --- |
+| **Custo novo do `stats=1`** (`back-thread-split-plan.md` 3.39) | o usuário já vê nas partidas `play` e `medio` da mesma cena que o custo não aparece depois dos primeiros 5 s (2026-11-24 e 26); fechado por observação dele |
+| **VM-1 por modo** (`gpu-contract-inventory.md` 7.10.47) | `collector_reach=skip-free` foi ao `main` com a base nova (32.221) e a memória de vídeo ficou estável nas partidas de 25 e 26/11; a comparação por modo não muda decisão |
+| **Políticas novas no FE e no Bananza** (`draw-path-plan.md` 30.7–34; Ocarina já validado em `824fb44e`, `critical-path-study.md` 1) | coberto pelas rodadas da base nova: FE −5 ms e Bananza −3 ms com imagem certa (`draw-path-plan.md` 32.219, 32.221); `acquire_answer=verify` fica como ferramenta, sem rodada própria |
+| **Lote A de estabilidade (A1–A6, `153f33f`)** (`architecture-plan.md` 14.6) | 0 linhas das cinco vigiadas em 38 partidas de 2026-11-25 guardadas em `docs/logs/` (30 Ocarina, 6 Bananza, 2 FE), todas com o lote A no build |
+| **Stats-B1 (segunda partida no mesmo processo)** (`back-thread-split-plan.md` 3.26) | entra na bateria de abrir e fechar do E1 (`critical-path-study.md` 10.7.4) |

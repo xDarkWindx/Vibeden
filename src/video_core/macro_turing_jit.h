@@ -27,7 +27,7 @@ class TuringMacroJit {
 public:
     using Word = std::uint32_t;
     using Result = TuringMacroInterpreter::Result;
-    using MemoryRead = TuringMacroInterpreter::MemoryRead;
+    using MemoryRead = MemoryReadView;
 
     // One instruction's fields, with the lane/output enable masks for a non-zero and a zero
     // predicate register (same bit layout as TuringMacroInterpreter::Decode).

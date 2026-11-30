@@ -14,14 +14,20 @@
 #include <boost/container/static_vector.hpp>
 
 #include "common/common_types.h"
+#include "core/policy_registry.h"
+#include "video_core/back_thread_stats.h"
+#include "video_core/buffer_cache/write_page_census.h"
 #include "video_core/control/channel_state_cache.h"
+#include "video_core/diag_ceiling.h"
 #include "video_core/diag_skip.h"
+#include "video_core/e2_samples_budget.h"
 #include "video_core/render_thread.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
+#include "video_core/renderer_vulkan/vk_list_slots.h"
 #include "video_core/renderer_vulkan/vk_descriptor_buffer.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_fence_manager.h"
@@ -91,6 +97,11 @@ public:
                               StateTracker& state_tracker_, Scheduler& scheduler_);
     ~RasterizerVulkan() override;
 
+    /// Shutdown phase 3 (docs/critical-path-study.md 10.7.2), after the GPU and back threads are joined: joins the
+    /// render thread, disarms the render hook, joins the fence thread, stops the pipeline workers and retires a command
+    /// capture. Idempotent; the destructor runs it as a fallback, with a warning, when the phases did not.
+    void StopThreads();
+
     void Draw(bool is_indexed, u32 instance_count) override;
     void DrawIndirect() override;
     void DrawTexture() override;
@@ -99,6 +110,8 @@ public:
     void ResetCounter(VideoCommon::QueryType type) override;
     void Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
                VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) override;
+    bool QueryAtDevice(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
+                       u32 payload, u32 subreport) override;
     void BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr, u32 size) override;
     void DisableGraphicsUniformBuffer(size_t stage, u32 index) override;
     void FlushAll() override;
@@ -107,6 +120,10 @@ public:
     bool MustFlushRegion(DAddr addr, u64 size,
                          VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     VideoCore::RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) override;
+    void FlushRegionForRead(DAddr addr, u64 size) override;
+    [[nodiscard]] u64 TakeReadDownloadTick() override;
+    void FinishRead(u64 tick) override;
+    void NoteDirectGuestWrite(DAddr addr, u64 size) override;
     void InvalidateRegion(DAddr addr, u64 size,
                           VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     void InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>> sequences) override;
@@ -123,6 +140,7 @@ public:
     void SignalFence(std::function<void()>&& func) override;
     void SignalFenceCoalesced(std::function<void()>&& func) override;
     void SignalFenceCoalescedDeferred(std::function<void()>&& func) override;
+    void SignalFenceBehind(std::function<void()>&& func) override;
     void FlushCommandsBatched() override;
     void OnGpuThreadIdle() override;
     void SyncOperation(std::function<void()>&& func) override;
@@ -162,6 +180,12 @@ public:
     std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> TakeGpuWrittenListSnapshot(
         std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, u64 epoch,
         VideoCommon::GpuWrittenList::ListSnapshot& snapshot) override;
+    /// docs/critical-path-study.md 8.6, SL-5: the slots exist only with gpu_written_lists=indirect (vk_list_slots.h).
+    VideoCommon::ListIndirect::SlotTable* ListSlots() override;
+    void SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot) override;
+    void SnapshotListDraw(GPUVAddr gpu_addr, u32 slot, VideoCommon::ListIndirect::DrawWords words) override;
+    bool LandListWord(GPUVAddr gpu_addr, u32 slot, u32 word) override;
+    void ReadListSlots(std::span<const u32> slot_ids, std::span<u32> words) override;
     bool SupportsCommandCapture() const override { return true; }
     void CaptureCommandList(const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,
         const std::shared_ptr<VideoCommon::CmdDiag::Request>& request,
@@ -191,15 +215,18 @@ private:
     static constexpr size_t MAX_IMAGE_VIEWS = MAX_TEXTURES + MAX_IMAGES;
 
     static constexpr VkDeviceSize DEFAULT_BUFFER_SIZE = 4 * sizeof(float);
+    struct DrawLookup;
 
     template <typename Func>
     /// `indirect`: a mesh pipeline refuses the draw (B4, S15.37 contract 3); `instances`: a mesh draw launches its
     /// groups once (counted in [Mesh]). Arguments, not members, so no caller inherits the previous draw's (Smell-D6).
-    void PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&&);
+    void PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&&, const DrawLookup* lookup = nullptr);
 
     /// docs/draw-path-plan.md 16.1 (policy diag_skip): the bookkeeping a skipped Draw, DrawIndirect or DispatchCompute
     /// still does, so that the statistics report and the work ticks go on without the draw.
     void NoteDiagSkipped(bool is_draw);
+    /// docs/critical-path-study.md 10.3 (policy diag_ceiling): counts an early-copy flush that was not made.
+    void NoteDiagCeilingSkipped(bool skipped);
 
     /// docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): runs `draw` (the entry that called it, called again) on
     /// the render thread with this thread's identity while this thread is parked; returns when it ran, rethrows what it
@@ -208,12 +235,12 @@ private:
     template <typename Body>
     void LendDraw(Body&& draw);
     /// render_thread=verify: the owner check of the hand-off (`draw`: a draw body entered), its alarm logged.
-    void CheckRenderOwner(bool draw);
     /// docs/draw-path-plan.md 29 (PD-2 E3): the first statement of every entry that touches what the render thread owns
     /// (scheduler, texture, pipeline and query caches, fences, state tracker), on the thread that lends draws (E): R plays
     /// everything E posted before E goes on (a catch-up; never waits while every draw is lent, counted when it would), and
     /// the view takes the engine's flags at the next draw. A no-op on R, on other threads and with render_thread=off.
-    void CatchUpRender();
+    /// `site`: the entry, counted when R was behind (render_thread=on, docs/draw-path-plan.md 32 step 4a).
+    void CatchUpRender(VideoCommon::RenderView::CatchUpSite site);
     /// render_thread=verify, E, before lending a draw: the delta of the bound engine's written words (render_view.h Pack).
     void PackRenderView();
     /// render_thread=verify, R inside the lent packet (E parked): applies the delta, compares the view with the engine
@@ -221,7 +248,9 @@ private:
     void ApplyRenderView();
     void AfterRenderViewDraw();
     /// render_thread=verify, R in the draw body: the E4 forecast of this draw (render_view.h ClassifyKind), counted.
-    void ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline, bool handle_tables);
+    /// `capture`: CaptureHandles' answer for the draw (Posted when nothing was refused, or no pipeline).
+    void ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline,
+                      VideoCommon::RenderView::LendReason capture);
     /// docs/draw-path-plan.md 29 (PD-2 E4c, render_thread=on): the engine the render thread's code reads (the bound
     /// channel's view engine; the bound engine with any other mode).
     [[nodiscard]] Tegra::Engines::Maxwell3D* RenderEngine() const noexcept;
@@ -233,11 +262,24 @@ private:
     /// E4c: the scheduler's gate under render_thread=on: on E, the render thread is caught up first and E's pending buffer
     /// commands are replayed (E records only with the render thread idle).
     void GateOnEngine();
+    /// Logs an owner check failure with the thread's name and the scheduler entry (rate-limited).
+    void NoteOwnerViolation(const char* who);
     /// E4d: one posted draw by value, and the slots (vk_rasterizer.cpp).
     struct PostedSlot;
     struct PostedDraws;
     /// E4d, E: posts a plain draw (render_thread=on) or returns false with its lend reason counted.
-    bool TryPostDraw(bool is_indexed, u32 instance_count);
+    bool TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup);
+    void DrawDirect(bool is_indexed, u32 instance_count, const DrawLookup* lookup);
+    /// docs/critical-path-study.md 8.6, SL-5, the draw kind: a non-indexed draw whose parameters name a slot (only with
+    /// the slots). True: drawn indirectly from the slot's draw command (lent to the render thread when it runs); false:
+    /// the words were read back into the draw state (counted by reason), and the caller draws as before.
+    bool DrawCarried(u32 instance_count);
+    /// The indirect draw from `slot`'s draw command, on the thread that owns the draw (`lookup`: E's, reused).
+    void DrawCarriedDirect(u32 slot, const DrawLookup* lookup);
+    /// Replaces the draw state's placeholders by their words, read back from the slots (waits for the host GPU).
+    void ReadCarriedDraw(VideoCommon::ListIndirect::DrawReadBack reason);
+    /// SnapshotListWords and SnapshotListDraw (`draw`: the draw kind's command words).
+    void SnapshotList(GPUVAddr gpu_addr, u32 count, u32 slot, std::optional<VideoCommon::ListIndirect::DrawWords> draw);
     /// E4d, R: plays a posted draw from its slot.
     static void PlayPosted(void* slot);
     /// PD2-E4-B3, R at the end of a posted draw: the periodic submission, only when nothing was posted after `number`
@@ -246,6 +288,50 @@ private:
     /// PD2-E4-B4, E: the render thread's native failures reach the shared context.
     void TakeNativeFailures();
     void PlayDraw(PostedSlot& slot);
+    /// docs/draw-path-plan.md 32 (PD-2 E5), E: the next slot for a packet outside draws (waits for room like a draw), or
+    /// null when E cannot post here (not E, no view engine); then EndPostedPacket fills the view update and posts it.
+    PostedSlot* BeginPostedPacket();
+    void EndPostedPacket(PostedSlot& slot);
+    /// E5, R: plays a clear or a counter report from its slot, in stream order, with the draws' cap and submission rules.
+    void PlayOutsideDraw(PostedSlot& slot);
+    /// E5, E: posts a clear (render_thread=on); false: the caller catches R up and clears.
+    bool TryPostClear(u32 layer_count);
+    /// E5, E: posts a counter report when render_view.h PostsQuery allows it; false: the caller catches R up.
+    bool TryPostQuery(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
+                      u32 payload, u32 subreport);
+    /// E5 (32.3), E: posts the samples counter's reset when SamplesPostBudget has room; false: the caller catches R up.
+    /// PD2-CARRY: the reset (and a report) is carried in the next packet, not posted alone.
+    bool TryPostReset(VideoCommon::QueryType type);
+    /// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4), E: whether E can post a packet here (the test BeginPostedPacket makes).
+    [[nodiscard]] bool CanPostPacket() const noexcept;
+    /// PD2-CARRY, E: work R has not seen yet: a posted packet it has not played, or a carried operation not yet in a packet.
+    [[nodiscard]] bool HasUnplayedWork() const noexcept;
+    /// PD2-CARRY, E: puts an operation the budget accepted in the pending list (a full list leaves first as a packet of its own).
+    /// Returns false when it had to run the operation on E at once (the unreachable full-list fallback).
+    bool CarryOp(const VideoCommon::RenderView::CarriedOp& op);
+    /// PD2-CARRY, E: the pending operations as a packet of their own (PacketKind::CarriedOnly); false when E cannot post.
+    bool FlushPendingCarriedAsPacket(VideoCommon::RenderThread::CarriedFlush reason);
+    /// PD2-CARRY, E with R caught up: runs the pending operations on E, in order (BC1-B1, BC1-B2).
+    void DrainCarriedOnEngine();
+    /// PD2-CARRY: runs one carried operation (E drained, or R playing a packet).
+    void RunCarried(const VideoCommon::RenderView::CarriedOp& op);
+    /// PD2-CARRY, R at the start of a packet: plays the packet's carried operations in order.
+    void PlayCarried(PostedSlot& slot);
+    /// PD2-CARRY (BC1-TRAP-1), E, from the split's back: pending operations leave when its ring runs dry, or when the front waits.
+    void FlushCarriedOnBack(VideoCommon::RenderThread::CarriedFlush reason);
+    /// PD2-CARRY (BC1-D7), the split's front at a drain or a rasterizer entry: R plays every posted packet, and E's pending
+    /// carried operations are gone (flushed by E) before the front goes on. Returns whether it waited.
+    bool WaitRenderAtFrontDrain();
+    bool TryPostWaitForIdle();
+    void RecordWfiBarrier();
+    void NoteSamplesSyncRange(std::optional<DAddr> address, std::size_t width);
+    bool TryPostFragmentBarrier();
+    /// The body of Clear on `engine` (E caught up, or R playing a posted clear). `posted_charged`: a posted clear's slot
+    /// bit (e2_samples_budget, docs/critical-path-study.md 10.40); empty on the synchronous path (it always prepares).
+    void ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count, std::optional<bool> posted_charged = std::nullopt);
+    /// docs/critical-path-study.md 10.40, R: whether a posted draw or clear runs PrepareCounter, by E's bit in its slot;
+    /// a bit that disagrees with the register R's CounterEnable reads is counted and logged (and prepared anyway).
+    [[nodiscard]] bool PreparesZpass(bool slot_bit, bool register_enabled, std::uint64_t packet);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
     void GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
     /// The invalidation entries: under render_thread=on the stream-write guard already caught the render thread up where
@@ -253,6 +339,8 @@ private:
     void CatchUpRenderUnlessGuarded();
     /// PD2-E4-B2: counts and logs a wait for the render thread made inside E's half (must never happen).
     void NoteWaitInsideHalf();
+    /// PD2-E4-B3: the scheduler's hook for a wait past the cap: moves the cap where the calling thread can.
+    void ProgressCap();
     /// E4d: a lent draw, counted by reason (render_thread=on).
     void NoteLend(VideoCommon::RenderView::LendReason reason);
 
@@ -317,16 +405,31 @@ private:
     TextureCache texture_cache;
     BufferCacheRuntime buffer_cache_runtime;
     BufferCache buffer_cache;
+    /// PD2-E5-B2 (render_view.h): E's only; refreshed at each catch-up of render_thread=on.
+    VideoCommon::RenderView::SamplesPostBudget samples_budget;
     QueryCacheRuntime query_cache_runtime;
     QueryCache query_cache;
     PipelineCache pipeline_cache;
     AccelerateDMA accelerate_dma;
     FenceManager fence_manager;
+    /// SL-5 (gpu_written_lists=indirect): created by the constructor with the policy only; null otherwise.
+    std::unique_ptr<ListSlotBuffer> list_slots;
+
+    /// docs/critical-path-study.md 10.110, statistics only (BackStats::WritePageCensusProbes): the 4 KiB pages the guest
+    /// writes of OnCPUWrite touch, by batch. `write_census` and `write_census_mark` are guarded by buffer_cache.mutex:
+    /// OnCPUWrite (guest threads) notes under it and TakeWriteCensus (the thread that reports) summarises and clears under
+    /// it. `write_census_epoch` counts the OnCachedWrites calls: written only by the thread that calls OnCachedWrites (E,
+    /// or E drained), read relaxed by the writers under the lock and by the report; a stale read only moves a write to the
+    /// neighbouring batch.
+    VideoCommon::WritePageCensus write_census;
+    std::atomic<u64> write_census_epoch{0};
+    u64 write_census_mark{0}; ///< The epoch at the start of the report period
+    VideoCommon::BackStats::WriteCensusSource write_census_source;
+    static bool TakeWriteCensus(void* self, VideoCommon::WritePageCensus::Summary& summary, u64& batches);
 
     void CollectCommandCapture();
     struct CommandCapture;
     std::unique_ptr<CommandCapture> command_capture;
-    vk::Event wfi_event;
 
     boost::container::static_vector<u32, MAX_IMAGE_VIEWS> image_view_indices;
     std::array<VideoCommon::ImageViewId, MAX_IMAGE_VIEWS> image_view_ids;
@@ -335,6 +438,11 @@ private:
     u32 draw_counter = 0;
     /// Policy diag_skip, read once by the constructor (docs/draw-path-plan.md 16.1). Off: nothing below changes.
     VideoCommon::DiagSkip::Mode diag_skip{VideoCommon::DiagSkip::Mode::Off};
+    /// Policy diag_ceiling, read once by the constructor (docs/critical-path-study.md 10.3). Off: nothing below changes.
+    VideoCommon::DiagCeiling::Mode diag_ceiling{VideoCommon::DiagCeiling::Mode::Off};
+    /// Policy e2_samples_budget as in effect (docs/critical-path-study.md 10.37.2, 10.40): the selection when
+    /// render_thread=on runs, off otherwise. Read once by the constructor; off: every path runs as before.
+    VideoCommon::E2SamplesBudget::Mode e2_samples_budget{VideoCommon::E2SamplesBudget::Mode::Off};
     std::chrono::steady_clock::time_point last_list_flush{};
     u32 last_written_color_targets = 0xff;
 
@@ -342,13 +450,42 @@ private:
     /// (or refused), so that a draw entry tests one pointer. Stopped first by the destructor, before any cache goes.
     std::unique_ptr<VideoCommon::RenderThread::Channel<>> render_thread;
     /// render_thread=verify: the owner checks run (the scheduler's gate and each draw body).
-    bool render_thread_verify{};
     /// docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): R's register view, fed by a delta per lent draw and
     /// compared with the engine at each one (render_view.h). Null unless verify.
     struct RenderViewState;
     std::unique_ptr<RenderViewState> render_view;
     /// render_thread=on (E4): posted draws and the view engine.
     bool render_thread_on{};
+    /// StopThreads ran (phase 3, or the destructor's fallback).
+    bool threads_stopped{};
+    /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): macro_query_reads=stale and render_thread=on (inactive, said in the
+    /// log, otherwise).
+    bool macro_query_reads_stale{};
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; read once, the policy is frozen per process): guest
+    /// reads of native channels take the buffer cache's read traps (GetFlushArea, FlushRegionForRead).
+    const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
+    /// FlushRegion of a macro's read of a counter report: whether the range is only a report's page, so it may be read
+    /// without catching R up (render_view.h DecideMacroQueryRead).
+    [[nodiscard]] bool MacroQueryReadIsStale(DAddr addr, u64 size);
+    /// EDEN_EXACT_QUERY_FLUSH (experiment, docs/env-switches.md): FlushRegion returns without catching R up when the range
+    /// is clean in every cache asked (On), or runs in full and checks that prediction against guest memory (Verify).
+    enum class ExactQueryFlushMode : u8 { Off, On, Verify };
+    ExactQueryFlushMode exact_query_flush{ExactQueryFlushMode::Off};
+    [[nodiscard]] bool ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::CacheType which);
+    /// EDEN_PAYLOAD_QUERY_NO_CATCHUP (experiment): runs a Payload report on E without catching R up when R cannot touch
+    /// its bytes; false when it did not run it.
+    bool TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
+                                 u32 payload, u32 subreport);
+    /// L4-1 (32.53): the samples counter's room for SamplesPostBudget::RefreshIfCaughtUp, read with R idle.
+    [[nodiscard]] auto SamplesPressureSource() {
+        return [this](bool with_regions) { return query_cache_runtime.SamplesPressure(with_regions); };
+    }
+    /// PD2-E5-D1, statistics only: counts the draw if it is an OCCL_LEAN candidate (render_view.h IsOcclLeanDraw).
+    void NoteOcclLeanCandidate(const GraphicsPipeline& pipeline);
+    /// PD2-E5-A2: whether a conditional-rendering region may be open on R (set by the slow ACR path when it answered true or
+    /// met a mode it does not know; cleared when an End is posted). Owner: whoever runs the methods (E, or the front after
+    /// AdoptLender): the order is the stream's, not a thread's.
+    bool hcr_may_be_active{false};
     /// E4d: the slots of the posted draws (one per ring place), the pools seen and the page marks.
     std::unique_ptr<PostedDraws> posted_draws;
     /// PD2-E4-B3: E prepares a posted draw (stamps ticks) or R submits, never both.

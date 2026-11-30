@@ -14,6 +14,7 @@
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
 #include "core/hle/result.h"
+#include "core/service_stop.h"
 #include "core/hle/service/hle_ipc.h"
 #include "core/hle/service/os/multi_wait.h"
 #include "core/hle/service/os/mutex.h"
@@ -52,6 +53,15 @@ public:
 
     Result LoopProcess();
     void StartAdditionalHostThreads(const char* name, size_t num_threads);
+
+    /// Stops and joins this server's threads, once (docs/critical-path-study.md 10.14). Ports and sessions stay alive,
+    /// with the mappings and devices their handlers own; the destructor frees them. Called by
+    /// Kernel::KernelCore::StopServiceThreads in shutdown phase 1 and again, as a no-op, by the destructor.
+    void Stop();
+
+    /// The kernel refused to run this server (it arrived after the services were stopped): LoopProcess never runs, so
+    /// Stop must not wait for it to end.
+    void MarkRefused();
 
     static void RunServer(std::unique_ptr<ServerManager>&& server);
 
@@ -95,6 +105,8 @@ private:
     Common::Event m_stopped{};
     std::vector<std::jthread> m_threads{};
     std::stop_source m_stop_source{};
+    Core::StopOnce m_stop_once{};
+    bool m_refused{};
 };
 
 } // namespace Service

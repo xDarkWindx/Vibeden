@@ -21,6 +21,18 @@ Host1x::Host1x(Core::System& system_)
 
 Host1x::~Host1x() = default;
 
+void Host1x::FreePinRange(u32 address, u32 size) {
+    const auto body = deferred_pin_frees.DeferOrEnter({address, size});
+    if (!body) {
+        return;
+    }
+    allocator.Free(address, size);
+}
+
+std::size_t Host1x::DrainDeferredPinFrees() {
+    return deferred_pin_frees.Drain([this](const PinFree& request) { allocator.Free(request.address, request.size); });
+}
+
 void Host1x::StartDevice(s32 fd, ChannelType type, u32 syncpt) {
     switch (type) {
     case ChannelType::NvDec:

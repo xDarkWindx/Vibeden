@@ -42,8 +42,9 @@ public:
         Pop<PopMode::Wait>(t);
     }
 
-    void PopWait(T& t, const std::stop_token stop_token) noexcept {
-        Pop<PopMode::WaitWithStopToken>(t, stop_token);
+    /// Whether it popped: false when the stop was requested first (`t` is left as it was).
+    bool PopWait(T& t, const std::stop_token stop_token) noexcept {
+        return Pop<PopMode::WaitWithStopToken>(t, stop_token);
     }
 
     T PopWait() noexcept {

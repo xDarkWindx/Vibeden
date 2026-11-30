@@ -37,7 +37,6 @@
 #include "common/range_sets.inc"
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/held_shape.h"
-#include "video_core/held_write_merge.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/list_diag.h"
 #include "video_core/list_diag/protocol.h"
@@ -367,6 +366,45 @@ TEST_CASE("list diag: Collect and Gather, Diag=false and Diag=true, equal the ma
     CHECK(lots.lot_started.load() == lots.lot_done.load());
     CHECK(lots.gather_active.load() == 0);
     CHECK(lots.gather_overlapped.load() == 0);
+}
+
+TEST_CASE("list diag: ForEachHeld sees what the next Gather delivers, and nothing after it", "[list-diag]") {
+    // docs/draw-path-plan.md 32.216 (D1): the read back's landing counts its bytes over these. Bytes, not runs: a run that
+    // crosses a transformation is two runs in both. Both grains, writes that cross a transformation included.
+    using Bytes = std::set<u64>;
+    const auto add = [](Bytes& bytes, u64 address, u64 size) {
+        for (u64 b = address; b < address + size; ++b) {
+            bytes.insert(b);
+        }
+    };
+    for (const auto grain : {k4, k64}) {
+        INFO((grain == k4 ? "grain 4 B" : "grain 64 B"));
+        Manager manager{grain};
+        std::mt19937 rng{77};
+        int compared = 0;
+        int non_empty = 0;
+        for (int step = 0; step < 6000; ++step) {
+            if (rng() % 9 == 0) {
+                Bytes held;
+                manager.ForEachHeld([&](PAddr x, size_t y) { add(held, x, y); });
+                Bytes gathered;
+                std::function<void(PAddr, size_t)> take = [&](PAddr x, size_t y) { add(gathered, x, y); };
+                manager.Gather(take);
+                CHECK(held == gathered);
+                Bytes after;
+                manager.ForEachHeld([&](PAddr x, size_t y) { add(after, x, y); });
+                CHECK(after.empty());
+                ++compared;
+                non_empty += held.empty() ? 0 : 1;
+            } else {
+                const u64 addr = 0x10000 + rng() % (3 * 4096);
+                const u64 size = 1 + rng() % 300;
+                manager.Collect(addr, size);
+            }
+        }
+        CHECK(compared > 100);
+        CHECK(non_empty > 100);
+    }
 }
 
 TEST_CASE("list diag: the lot state lives outside the manager, one cache line per core", "[list-diag]") {
@@ -3415,6 +3453,41 @@ TEST_CASE("O1: the report reads during an increment, and no count is lost or com
     registry.Unregister(serial);
 }
 
+// docs/critical-path-study.md 10.47 and 10.50 (D1): the count a landing reads for the writes a Gather took and the caches did not
+// apply yet, which ForEachHeld cannot see.
+TEST_CASE("D1: the pending-apply count covers the window between a Gather and the end of its apply", "[list-diag][d1]") {
+    Core::DirtyGuardRegistry registry;
+    Manager m{k4, true};
+    constexpr u64 kBase = 0x900000;
+    m.Collect(kBase, 4);
+    const auto held_runs = [&] {
+        size_t runs = 0;
+        m.ForEachHeld([&](PAddr, size_t) { ++runs; });
+        return runs;
+    };
+    CHECK(registry.PendingApplies() == 0);
+    CHECK(held_runs() == 1);
+    const u64 epoch_before = m.GatherEpoch();
+    {
+        const auto outer = registry.BeginGatherApply();
+        CHECK(registry.PendingApplies() == 1);
+        std::vector<std::pair<PAddr, size_t>> got;
+        std::function<void(PAddr, size_t)> cb = [&](PAddr a, size_t s) { got.emplace_back(a, s); };
+        m.Gather(cb);
+        // The window: the write is out of the manager (ForEachHeld no longer sees it) and not applied yet.
+        CHECK(held_runs() == 0);
+        CHECK(registry.PendingApplies() == 1);
+        CHECK(m.GatherEpoch() != epoch_before);
+        REQUIRE_FALSE(got.empty());
+        {
+            const auto inner = registry.BeginGatherApply(); // another thread's operation, nested in time
+            CHECK(registry.PendingApplies() == 2);
+        }
+        CHECK(registry.PendingApplies() == 1);
+    }
+    CHECK(registry.PendingApplies() == 0);
+}
+
 TEST_CASE("O1: managers created and destroyed with an older one alive do not mix the counts", "[list-diag][o1]") {
     Core::DirtyGuardRegistry registry;
     Core::DirtyGuardReader reader;
@@ -4990,23 +5063,8 @@ TEST_CASE("config: a snapshot per session; the environment after the Begin chang
     CHECK(a->impl->merge_on == true);
 }
 
-TEST_CASE("config: held_write_merge is one function, and the session records the value it is given", "[list-diag][config]") {
-    CHECK(VideoCommon::ResolveHeldWriteMerge(nullptr));
-    CHECK(VideoCommon::ResolveHeldWriteMerge("1"));
-    CHECK(VideoCommon::ResolveHeldWriteMerge(""));
-    CHECK(VideoCommon::ResolveHeldWriteMerge("off")); // invalid alias: on fallback, now with an error
-    CHECK(!VideoCommon::ResolveHeldWriteMerge("0"));
-    CHECK(VideoCommon::ResolveHeldWriteMerge("00")); // D1: strict alias, on fallback
-    CHECK(Core::ResolveHeldWriteMerge("00").invalid);
-    CHECK(Core::ResolveHeldWriteMerge("").invalid);
-    CHECK(Core::ResolveHeldWriteMerge("off").invalid);
-    CHECK(!Core::ResolveHeldWriteMerge("0").invalid);
-    CHECK(VideoCommon::SessionHeldWriteMerge() == Core::Policy::Session().held_write_merge);
-    // The diagnostic receives the production wrapper's selected value, without re-reading either input.
+TEST_CASE("config: the session records the merge flag it is given", "[list-diag][config]") {
     ManualSessions guard;
-    Session* selected = ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "pop"}}), VideoCommon::SessionHeldWriteMerge()));
-    CHECK(selected->config.merge_on == VideoCommon::SessionHeldWriteMerge());
-    (void)EndSession(0);
     // The diagnostic's merge_on is whatever the caller passes: the line prints that value.
     ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "pop"}}), false));
     LogStartup();

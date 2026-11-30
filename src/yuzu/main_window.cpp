@@ -138,6 +138,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "common/scm_rev.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
+#include "common/thread_budget.h"
 
 #ifdef ARCHITECTURE_x86_64
 #include "common/cpu_features.h"
@@ -1624,6 +1625,10 @@ void MainWindow::RestoreUIState() {
         UISettings::values.show_perf_overlay.GetValue());
     if (perf_overlay)
         perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
+    ui->action_Show_Policies_Overlay->setChecked(
+        UISettings::values.show_policies_overlay.GetValue());
+    if (policies_overlay)
+        policies_overlay->setVisible(ui->action_Show_Policies_Overlay->isChecked());
     Debugger::ToggleConsole();
 }
 
@@ -1733,6 +1738,7 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Show_Filter_Bar, &MainWindow::OnToggleFilterBar);
     connect_menu(ui->action_Show_Status_Bar, &MainWindow::OnToggleStatusBar);
     connect_menu(ui->action_Show_Performance_Overlay, &MainWindow::OnTogglePerfOverlay);
+    connect_menu(ui->action_Show_Policies_Overlay, &MainWindow::OnTogglePoliciesOverlay);
 #ifdef HAS_RESHADE
     connect_menu(ui->action_Post_Processing_Shaders, &MainWindow::OnPostProcessingShaders);
 #else
@@ -2316,6 +2322,11 @@ bool MainWindow::OnShutdownBegin() {
         perf_overlay->hide();
         perf_overlay->deleteLater();
         perf_overlay = nullptr;
+    }
+    if (policies_overlay) {
+        policies_overlay->hide();
+        policies_overlay->deleteLater();
+        policies_overlay = nullptr;
     }
 
     frontend_return.BeginStopping();
@@ -3501,6 +3512,9 @@ void MainWindow::OnLoadComplete() {
 
     connect(perf_overlay, &PerformanceOverlay::closed, perf_overlay,
             [this]() { ui->action_Show_Performance_Overlay->setChecked(false); });
+
+    policies_overlay = new PoliciesOverlay(this, render_window);
+    policies_overlay->setVisible(ui->action_Show_Policies_Overlay->isChecked());
 }
 
 void MainWindow::OnExecuteProgram(std::size_t program_index) {
@@ -4317,6 +4331,11 @@ void MainWindow::OnTogglePerfOverlay() {
         perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
 }
 
+void MainWindow::OnTogglePoliciesOverlay() {
+    if (policies_overlay)
+        policies_overlay->setVisible(ui->action_Show_Policies_Overlay->isChecked());
+}
+
 #ifdef HAS_RESHADE
 void MainWindow::OnPostProcessingShaders() {
     if (post_processing_dialog == nullptr) {
@@ -4611,6 +4630,8 @@ void MainWindow::UpdateStatusBar() {
     const bool overlay_visible = perf_overlay != nullptr && perf_overlay->isVisible();
     auto& frame_capture = QtCommon::system->GetPerfStats().GameFrameCapture();
     frame_capture.Enable(overlay_visible);
+    // The overlay's thread rows (common/thread_budget.h): the GPU threads stamp their spin only while it is visible.
+    Common::ThreadBudget::SetWanted(overlay_visible);
     if (overlay_visible) {
         perf_overlay->setFrameTimes(frame_capture.Take());
         u64 vram_used{};
@@ -4618,6 +4639,10 @@ void MainWindow::UpdateStatusBar() {
         const bool vram_known = QtCommon::system->GPU().Renderer().QueryVideoMemory(vram_used, vram_budget);
         perf_overlay->setHostContext(shaders_building, vram_known, vram_used, vram_budget);
         emit statsUpdated(results, shader_notify);
+    }
+    // The policies panel has its own action: it updates whenever it is visible, whatever the performance overlay does.
+    if (policies_overlay != nullptr && policies_overlay->isVisible()) {
+        policies_overlay->updatePolicies();
     }
 
     if (shaders_building > 0) {
@@ -4746,6 +4771,7 @@ void MainWindow::UpdateUISettings() {
     UISettings::values.show_filter_bar = ui->action_Show_Filter_Bar->isChecked();
     UISettings::values.show_status_bar = ui->action_Show_Status_Bar->isChecked();
     UISettings::values.show_perf_overlay = ui->action_Show_Performance_Overlay->isChecked();
+    UISettings::values.show_policies_overlay = ui->action_Show_Policies_Overlay->isChecked();
 
     UISettings::values.first_start = false;
 

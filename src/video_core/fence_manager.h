@@ -7,15 +7,20 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
-#include <thread>
+#include <new>
 #include <queue>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include "video_core/fence_shutdown.h"
 #include "video_core/back_thread_stats.h"
@@ -41,6 +46,18 @@ public:
 
 protected:
     bool is_stubbed;
+};
+
+/// The allocator of the operation lists: std::allocator, or Traits::OperationAllocator where a test counts what the lists
+/// construct (BC4-B5, docs/draw-path-plan.md 32.111: under MSVC's debug iterators every list constructed allocates a proxy).
+template <typename Traits>
+struct FenceOperationAllocator {
+    using type = std::allocator<std::function<void()>>;
+};
+template <typename Traits>
+    requires requires { typename Traits::OperationAllocator; }
+struct FenceOperationAllocator<Traits> {
+    using type = typename Traits::OperationAllocator;
 };
 
 template <typename Traits>
@@ -83,13 +100,13 @@ public:
     void SignalFenceCoalesced(std::function<void()>&& func) {
         const bool delay_fence = Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh() : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
         if (delay_fence) {
-            if (BackStats::Enabled()) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium fences line (3.38)
                 BackStats::Add(BackStats::shared.coalesced_delayed, 1);
             }
             SignalFence(std::move(func));
             return;
         }
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.coalesced_now, 1);
         }
         func();
@@ -123,7 +140,7 @@ public:
     }
 
     void SignalFence(std::function<void()>&& func, bool force_delay = false) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.fences_signaled, 1);
         }
         // This fence is created after every coalesced signal, so it covers them.
@@ -132,18 +149,21 @@ public:
         last_coalesced_fence = std::chrono::steady_clock::now();
         const bool delay_fence = force_delay || (Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh() : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate());
         const bool should_flush = ShouldFlush();
+        last_signal_stubbed = !should_flush; // NAF-M: read by the same thread right after, in WaitPendingFences
         if constexpr (!can_async_check) {
             TryReleasePendingFences<false>();
         }
         CommitAsyncFlushes();
         TFence new_fence = CreateFence(!should_flush);
+        std::unique_lock lock{guard, std::defer_lock};
         if constexpr (can_async_check) {
-            guard.lock();
+            lock.lock();
         }
         if (delay_fence) {
             uncommitted_operations.emplace_back(std::move(func));
         }
         pending_operations.emplace_back(std::move(uncommitted_operations));
+        TakeSpareOperations();
         QueueFence(new_fence);
         if (!delay_fence) {
             func();
@@ -157,8 +177,16 @@ public:
             rasterizer.FlushCommands();
         }
         if constexpr (can_async_check) {
-            guard.unlock();
+            lock.unlock();
             cv.notify_all();
+        }
+        // Only the producer uses this list. Prewarming an empty one is optional and cannot abort a fence.
+        if (uncommitted_operations.capacity() == 0) {
+            try {
+                uncommitted_operations.reserve(kInitialReserve);
+            } catch (const std::bad_alloc&) {
+                // The next append can grow the list on demand.
+            }
         }
         rasterizer.InvalidateGPUCache();
     }
@@ -184,18 +212,39 @@ public:
             if (!force) {
                 return;
             }
+            // NAF-M (draw-path-plan.md 32.131), statistics only: where the time of this wait goes. The marker's
+            // operation runs on the fence thread and writes `tail` before it raises the flag the front waits on.
+            const bool tail_probe = BackStats::ForcedWaitSliceProbe();
+            ForcedWaitSlice::Tail tail;
+            if (tail_probe) {
+                tail.start = BackStats::Stamp();
+            }
             std::mutex wait_mutex;
             std::condition_variable wait_cv;
             std::atomic<bool> wait_finished{};
             std::function<void()> func([&] {
+                if (tail_probe) {
+                    tail.done = BackStats::Stamp();
+                    tail.prev_finished = last_finished_stamp.load(std::memory_order_relaxed);
+                }
                 std::scoped_lock lk(wait_mutex);
                 wait_finished.store(true, std::memory_order_relaxed);
                 wait_cv.notify_all();
             });
             SignalFence(std::move(func), true);
+            if (tail_probe) {
+                // The front's own fields only: the fence thread may be writing `done` and `prev_finished` now, and its
+                // writes are ordered before the front's read of the flag below.
+                tail.stubbed = last_signal_stubbed;
+                tail.queued = BackStats::Stamp();
+            }
             std::unique_lock lk(wait_mutex);
             wait_cv.wait(
                 lk, [&wait_finished] { return wait_finished.load(std::memory_order_relaxed); });
+            if (tail_probe) {
+                tail.end = BackStats::Stamp();
+                BackStats::shared.forced_wait_tail.Note(tail, BackStats::TicksPerMicrosecond());
+            }
         }
     }
 
@@ -204,6 +253,40 @@ public:
     /// split, the one that then calls WaitPendingFences); every field is kept with the statistics off. A fence leaves
     /// the count only after its downloads and operations ran; the acquire load pairs with that release, so a zero
     /// count means what they wrote to guest memory is visible to this thread.
+    /// QC-1, for the tests: the recycled operation lists (count and the largest capacity). Quiescent manager only.
+    struct SpareOperationStats {
+        size_t lists{};
+        size_t max_capacity{};
+    };
+    [[nodiscard]] SpareOperationStats SpareOperations() const {
+        SpareOperationStats stats{num_spare_operations, 0};
+        for (size_t i = 0; i < num_spare_operations; ++i) {
+            stats.max_capacity = (std::max)(stats.max_capacity, spare_operations[i].capacity());
+        }
+        return stats;
+    }
+
+    /// Shutdown phase 3 (docs/critical-path-study.md 10.7.2), with no producer of fences left: joins the fence thread
+    /// (it leaves without running what is still queued) and drops the fences still queued without running their
+    /// operations. Returns how many were dropped. Idempotent; the destructor only joins.
+    u64 Stop() {
+        if constexpr (can_async_check) {
+            if (fence_thread.joinable()) {
+                StopFenceThread(fence_thread, guard, cv);
+            }
+        }
+        std::queue<TFence> dropped_fences;
+        std::deque<OperationList> dropped_operations;
+        {
+            std::scoped_lock lock{guard};
+            dropped_fences.swap(fences);
+            dropped_operations.swap(pending_operations);
+            fences_in_flight.store(0, std::memory_order_release);
+        }
+        // The fences and the callables die here, outside `guard`.
+        return static_cast<u64>(dropped_fences.size());
+    }
+
     FenceWaitStats::FenceWork PendingFenceWork() const {
         return {
             .fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,
@@ -228,7 +311,10 @@ protected:
 
     virtual ~FenceManager() {
         if constexpr (can_async_check) {
-            StopFenceThread(fence_thread, guard, cv);
+            // Joined already when Stop ran (shutdown phase 3).
+            if (fence_thread.joinable()) {
+                StopFenceThread(fence_thread, guard, cv);
+            }
         }
     }
 
@@ -267,6 +353,8 @@ private:
             for (auto& operation : operations) {
                 operation();
             }
+            operations.clear();
+            RecycleOperations(std::move(operations)); // one thread here: no guard
             {
                 std::unique_lock lock(ring_guard);
                 delayed_destruction_ring.Push(std::move(current_fence));
@@ -282,10 +370,13 @@ private:
         Common::SetCurrentThreadToPerformanceCores();
 
         TFence current_fence;
-        std::deque<std::function<void()>> current_operations;
+        OperationList current_operations;
         while (!stop_token.stop_requested()) {
             {
                 std::unique_lock lock(guard);
+                // QC-1: the list the last fence ran (cleared outside the lock below) goes back to the pool under the lock
+                // this loop takes anyway: no mutex is added.
+                RecycleOperations(std::move(current_operations));
                 cv.wait(lock, [&] { return stop_token.stop_requested() || !fences.empty(); });
                 if (stop_token.stop_requested()) [[unlikely]] {
                     return;
@@ -302,6 +393,7 @@ private:
             for (auto& operation : current_operations) {
                 operation();
             }
+            current_operations.clear(); // the callables die here, outside `guard`
             {
                 std::unique_lock lock(ring_guard);
                 delayed_destruction_ring.Push(std::move(current_fence));
@@ -309,6 +401,9 @@ private:
             // After its downloads and operations: until then the fence still has work to deliver. Release: they
             // happen before a reader's acquire load that sees the count drop (PendingFenceWork).
             fences_in_flight.fetch_sub(1, std::memory_order_release);
+            if (BackStats::ForcedWaitSliceProbe()) {
+                last_finished_stamp.store(BackStats::Stamp(), std::memory_order_relaxed); // NAF-M
+            }
         }
     }
 
@@ -327,7 +422,9 @@ private:
     void PopAsyncFlushes() {
         {
             std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
-            texture_cache.PopAsyncFlushes();
+            texture_cache.PopAsyncFlushes([this](DAddr addr, u64 size) {
+                buffer_cache.NoteGuestWrite(addr, size);
+            });
             buffer_cache.PopAsyncFlushes();
         }
         query_cache.PopAsyncFlushes();
@@ -347,11 +444,43 @@ private:
     /// Queued fences whose downloads and operations have not run yet (SignalFence adds, TryReleasePendingFences and
     /// ReleaseThreadFunc remove; docs/speed-round.md V9.1). Always kept, read by PendingFenceWork.
     std::atomic<u32> fences_in_flight{};
+    /// NAF-M (draw-path-plan.md 32.131), statistics only: when the fence thread finished its last fence (written there),
+    /// and whether the fence the owner signalled last was a stub (the owner thread only).
+    std::atomic<u64> last_finished_stamp{};
+    bool last_signal_stubbed{};
 
     std::chrono::steady_clock::time_point last_coalesced_fence{std::chrono::steady_clock::now()};
     std::queue<TFence> fences;
-    std::deque<std::function<void()>> uncommitted_operations;
-    std::deque<std::deque<std::function<void()>>> pending_operations;
+    /// QC-1 (docs/draw-path-plan.md 32.96 item 1): vectors, not deques (an MSVC deque of 32-byte elements allocates a block
+    /// per element), recycled through `spare_operations`.
+    using OperationList = std::vector<std::function<void()>, typename FenceOperationAllocator<Traits>::type>;
+    static constexpr size_t kMaxSpareLists = 16;
+    static constexpr size_t kMaxRetainedCapacity = 4096;
+    static constexpr size_t kInitialReserve = 64;
+    OperationList uncommitted_operations;
+    std::deque<OperationList> pending_operations;
+    /// Emptied lists with their capacity, taken by SignalFence for the next uncommitted list. Under `guard` with the fence
+    /// thread (SignalFence holds it where it pulls, the thread where it pushes); one thread without it.
+    std::array<OperationList, kMaxSpareLists> spare_operations;
+    size_t num_spare_operations{};
+
+    /// Makes `uncommitted_operations` (just moved into pending_operations) a warm list from the pool, or leaves it empty
+    /// for the producer to prewarm after releasing `guard`. No list is constructed here, under `guard` (BC4-B5, 32.111):
+    /// with MSVC's debug iterators a construction allocates a proxy inside a noexcept constructor, and a failure there
+    /// terminates. swap and clear allocate nothing; the slot keeps the empty list until RecycleOperations assigns it.
+    void TakeSpareOperations() noexcept {
+        uncommitted_operations.clear(); // moved from: empty in practice, cleared so it is by contract
+        if (num_spare_operations != 0) {
+            uncommitted_operations.swap(spare_operations[--num_spare_operations]);
+        }
+    }
+    /// Returns an already emptied list to the fixed pool if its capacity fits and there is a slot.
+    void RecycleOperations(OperationList&& list) noexcept {
+        if (list.capacity() == 0 || list.capacity() > kMaxRetainedCapacity || num_spare_operations >= kMaxSpareLists) {
+            return;
+        }
+        spare_operations[num_spare_operations++] = std::move(list);
+    }
 
     std::mutex guard;
     std::mutex ring_guard;

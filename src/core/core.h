@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <deque>
 #include <functional>
@@ -114,6 +116,19 @@ class RenderdocAPI;
 }
 
 namespace Core {
+
+/// Guest frames: vi2 presents (Switch 2), or else a newly acquired, visible game buffer reaching
+/// composition. The debug server's input replay is locked to it (core/debugger/nx2_debug_tools.h).
+extern std::atomic<u64> g_nx2_present_count;
+/// Steady-clock time of each guest present, by present count, for the debug server's frame_times.
+extern std::array<std::atomic<u64>, 4096> g_nx2_present_times_ns;
+enum class GuestPresentSource { Composer, Vi2 };
+/// Counts one guest frame. Composition stops counting once the boot has made a vi2 present: those
+/// are the game's own presents, not paced by the compositor's vsync, and its images also reach a
+/// layer, so counting both would count each frame twice.
+void RecordGuestPresent(GuestPresentSource source);
+/// A new boot: composition counts again until its first vi2 present.
+void ResetGuestPresentSource();
 
 class CpuManager;
 class Debugger;
@@ -439,8 +454,9 @@ public:
      */
     void RegisterExitCallback(ExitCallback&& callback);
 
-    /// Instructs the frontend to exit the application.
-    void Exit();
+    /// Instructs the frontend to exit the application. Returns false, after logging it, when no
+    /// frontend registered an exit callback (the debug server's quit reports that as an error).
+    bool Exit();
 
     using ApplicationChangedCallback = std::function<void(u64 program_id)>;
     void RegisterApplicationChangedCallback(ApplicationChangedCallback&& callback);

@@ -17,6 +17,7 @@
 
 #include "common/settings.h"
 #include "core/core_timing.h"
+#include "core/timing_thread_stop.h"
 #include "core/policy_registry.h"
 #include "core/hardware_properties.h"
 
@@ -317,12 +318,8 @@ std::optional<s64> CoreTiming::Advance() {
 
 void CoreTiming::Reset() {
     paused = true;
-    pause_event.Set();
-    event.Set();
-    if (timer_thread.joinable()) {
-        timer_thread.request_stop();
-        timer_thread.join();
-    }
+    // Stop requested before the wake (timing_thread_stop.h): the old Set-then-stop order could leave HostTiming parked.
+    StopAndJoin(timer_thread, pause_event, event);
     has_started = false;
 }
 

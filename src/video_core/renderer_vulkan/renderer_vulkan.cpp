@@ -21,12 +21,12 @@
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/frontend/graphics_context.h"
+#include "core/policy_registry.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/capture.h"
 #include "video_core/frame_stats_session.h"
 #include "video_core/gpu.h"
 #include "video_core/present.h"
-#include "video_core/renderer_vulkan/guest_memory_import_probe.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #ifdef HAS_RESHADE
 #include "video_core/post_processing/fx_chain.h"
@@ -139,10 +139,12 @@ try
                             dld,
                             VK_API_VERSION_1_1,
                             render_window.GetWindowInfo().type,
-                            Settings::values.renderer_debug.GetValue()))
+                            !Core::Policy::Session().capture_compat &&
+                                Settings::values.renderer_debug.GetValue()))
     // Create debug messenger if debug is enabled
-    , debug_messenger(Settings::values.renderer_debug ? CreateDebugUtilsCallback(instance)
-                                                    : vk::DebugUtilsMessenger{})
+    , debug_messenger(!Core::Policy::Session().capture_compat && Settings::values.renderer_debug
+                          ? CreateDebugUtilsCallback(instance)
+                          : vk::DebugUtilsMessenger{})
     // Create surface
     , surface(CreateSurface(instance, render_window.GetWindowInfo()))
     , device(CreateDevice(instance, dld, *surface))
@@ -200,11 +202,32 @@ try
     throw std::runtime_error{fmt::format("Vulkan initialization error {}", exception.what())};
 }
 
-void RendererVulkan::ProbeGuestMemoryImport(const u8* backing, size_t backing_size) noexcept {
-    RunGuestMemoryImportProbe(device, memory_allocator, scheduler, backing, backing_size);
+RendererVulkan::~RendererVulkan() {
+    // The shutdown phases drained everything before the GPU is reset (docs/critical-path-study.md 10.7.2). Without them
+    // the destructor does it here, said, before any member (rasterizer, present manager, scheduler) goes.
+    if (!worker_drained) {
+        LOG_WARNING(Render_Vulkan, "[SessionLifecycle] the renderer is destroyed before shutdown phase 4: its "
+                                   "destructor stops and drains its threads");
+        StopThreads();
+        DrainWorker();
+    }
 }
 
-RendererVulkan::~RendererVulkan() {
+void RendererVulkan::StopThreads() {
+    rasterizer.StopThreads();
+}
+
+void RendererVulkan::DrainWorker() {
+    if (std::exchange(worker_drained, true)) {
+        return;
+    }
+    // E1-B3: the last Composite may have left in the worker the callback that queues its frame for presentation; the
+    // worker runs it first, then the present thread presents what is queued and goes, then the last submission completes
+    // and the device idles, while channels, Maxwell3D, shader_notify and the caches are all alive.
+    scheduler.WaitWorker();
+    present_manager.WaitPresent();
+    present_manager.Stop();
+    scheduler.Finish();
     scheduler.RegisterOnSubmit([] {});
     void(device.GetLogical().WaitIdle());
 }

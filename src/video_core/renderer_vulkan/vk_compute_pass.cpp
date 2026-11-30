@@ -30,7 +30,6 @@
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/surface.h"
-#include "video_core/draw_side_worker.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
@@ -330,7 +329,6 @@ Uint8Pass::~Uint8Pass() = default;
 
 std::pair<VkBuffer, VkDeviceSize> Uint8Pass::Assemble(u32 num_vertices, VkBuffer src_buffer,
                                                       u32 src_offset) {
-    DRAW_SIDE_BACK_ONLY(ComputePass, Assemble(num_vertices, src_buffer, src_offset));
     const u32 staging_size = static_cast<u32>(num_vertices * sizeof(u16));
     const auto staging = staging_buffer_pool.Request(staging_size, MemoryUsage::DeviceLocal);
 
@@ -374,7 +372,6 @@ QuadIndexedPass::~QuadIndexedPass() = default;
 std::pair<VkBuffer, VkDeviceSize> QuadIndexedPass::Assemble(
     Tegra::Engines::Maxwell3D::Regs::IndexFormat index_format, u32 num_vertices, u32 base_vertex,
     VkBuffer src_buffer, u32 src_offset, bool is_strip) {
-    DRAW_SIDE_BACK_ONLY(ComputePass, Assemble(index_format, num_vertices, base_vertex, src_buffer, src_offset, is_strip));
     const u32 index_shift = [index_format] {
         switch (index_format) {
         case Tegra::Engines::Maxwell3D::Regs::IndexFormat::UnsignedByte:
@@ -614,7 +611,6 @@ ASTCDecoderPass::~ASTCDecoderPass() = default;
 
 void ASTCDecoderPass::Assemble(Image& image, const StagingBufferRef& map,
                                std::span<const VideoCommon::SwizzleParameters> swizzles) {
-    DRAW_SIDE_BACK_ONLY(ComputePass, Assemble(image, map, swizzles));
     const Target target{
         .image = image.Handle(),
         .aspect_mask = image.AspectMask(),
@@ -631,7 +627,6 @@ void ASTCDecoderPass::Assemble(Image& image, const StagingBufferRef& map,
 void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, size_t guest_size_bytes,
                                    const Target& target, const StagingBufferRef& map,
                                    std::span<const VideoCommon::SwizzleParameters> swizzles) {
-    DRAW_SIDE_BACK_ONLY(ComputePass, AssembleInto(info, guest_size_bytes, target, map, swizzles));
     using namespace VideoCommon::Accelerated;
     const std::array<u32, 2> block_dims{
         VideoCore::Surface::DefaultBlockWidth(info.format),
@@ -741,7 +736,6 @@ BcEncoderPass::~BcEncoderPass() = default;
 void BcEncoderPass::Encode(VkImageView source, u32 width, u32 height, u32 layers, bool bc3,
                            VkBuffer buffer, VkDeviceSize buffer_offset, VkDeviceSize buffer_size,
                            VkDeviceSize out_offset) {
-    DRAW_SIDE_BACK_ONLY(ComputePass, Encode(source, width, height, layers, bc3, buffer, buffer_offset, buffer_size, out_offset));
     // The level's blocks start out_offset bytes into the bound range, given to the shader in
     // 8-byte units; the bound range itself starts at the buffer's (aligned) offset.
     ASSERT(out_offset % 8 == 0 && out_offset / 8 <= (std::numeric_limits<u32>::max)());
@@ -852,7 +846,6 @@ void BlockLinearUnswizzle3DPass::Unswizzle(
     std::span<const VideoCommon::SwizzleParameters> swizzles,
     u32 z_start, u32 z_count)
 {
-    DRAW_SIDE_BACK_ONLY(ComputePass, Unswizzle(image, swizzled, swizzles, z_start, z_count));
     using namespace VideoCommon::Accelerated;
 
     const u32 MAX_BATCH_SLICES = (std::min)(z_count, image.info.size.depth);
@@ -885,7 +878,6 @@ void BlockLinearUnswizzle3DPass::UnswizzleChunk(
     u32 blocks_x, u32 blocks_y,
     u32 z_start, u32 z_count)
 {
-    DRAW_SIDE_BACK_ONLY(ComputePass, UnswizzleChunk(image, swizzled, sw, params, blocks_x, blocks_y, z_start, z_count));
     BlockLinearUnswizzle3DPushConstants pc{};
     pc.origin[0] = params.origin[0];
     pc.origin[1] = params.origin[1];

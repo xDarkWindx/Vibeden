@@ -347,24 +347,26 @@ Perguntas abertas:
 
 ### 7.0 Estado dos achados 7.1 a 7.9
 
-Estados: `handoff-template.md` 2. O que falta rodar no Windows: `handoff-planner.md` 3. Em 7.5, 7.7, 7.8 e 7.9 ficaram aqui o
+Estados: `handoff-template.md` 2. O que falta rodar no Windows: `handoff-planner.md` 3. Em 7.5, 7.8, 7.9 e 7.10 ficaram aqui o
 problema, o desenho fechado, o último relato e o último parecer; os rascunhos, as investigações e as revisões que eles
-substituíram estão, com os mesmos números, em `history/gpu-contract-inventory-record.md`. Os títulos ("possível bug") são os da
+substituíram, e os itens encerrados inteiros (7.2, 7.3, 7.4, 7.6, 7.7), estão, com os mesmos números, em
+`history/gpu-contract-inventory-record.md` (limpeza de 2026-11-23: também 7.5.25, 7.5.26, 7.5.51, 7.9.8, 7.9.17, 7.9.44,
+7.9.45, 7.9.49 e as rodadas 7.10.5, 7.10.15, 7.10.19, 7.10.22, 7.10.23, 7.10.25, 7.10.29, 7.10.30 e 7.10.32). Os títulos ("possível bug") são os da
 abertura de cada achado.
 
 | # | Achado | Estado | Onde |
 | --- | --- | --- | --- |
 | 7.1 | escrita segurada contra download assíncrono pendente (problema A) | `aberto`; contrato; reproduzido no harness, sem ocorrência medida em jogo | 7.1; `t4-coherence-fix-plan.md` 2; `list-diag-design.md` 4 |
-| 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
-| 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`architecture-plan.md` 2.1) | 7.3 |
-| 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
+| 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | registro; `t4-coherence-fix-plan.md`, resumo do topo |
+| 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`architecture-plan.md` 2.1) | registro |
+| 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | registro |
 | 7.5 | contador de oclusão zerado a cada submissão | `aprovado` no diff do passo 3 (parecer 7.5.50, sem [B]; falta Windows e medida de custo/ganho); os dois passos anteriores de 7.5-D2 mantêm o parecer `aprovado` (anel de 64 pacotes, 7.5.36; muitos reports por pacote com as correções B7 a B10, 7.5.43); deixas fechadas em 7.5.44; **falta o Windows** (três braços no Ocarina, FE contra a âncora); 7.5-B11 é item aberto à parte | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17); 7.5.45 (**medida no Ocarina com o S13c**: o jogo zera o contador a cada report e cada `Reset` sela um pacote, 12 a 27 mil por segundo; rascunho do passo 3), 7.5.46 (parecer do desenho: B12; D18 a D21; volta só o delta de B12), 7.5.47 (**passo 3, `desenho fechado`**: a zeragem ocupa uma posição do pacote; D18 a D21 incorporadas; aprovado no delta), 7.5.48 (delta aprovado; B12 fechado no desenho), 7.5.49 (**relato do passo 3**: a zeragem ocupa uma posição do pacote), 7.5.50 (parecer do diff do passo 3: aprovado; D22/D23), 7.5.51 (fechamento das deixas e rodada pedida), 7.5.52 (**rodada do Windows do passo 3**: ~300 pacotes/s no lugar de 12 a 27 mil; o limite passa ao span `resolve`; A/B do FE devido antes do `main`) |
-| 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`architecture-plan.md` 2.1) | 7.6 |
-| 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
+| 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`architecture-plan.md` 2.1) | registro |
+| 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | registro |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado; **fase 2 de M17 no Windows: a primeira carga com o cache do driver frio para ~27 s por compute (7.9.57); com o cache quente o Ocarina carrega e chega à cena (7.9.58); a correção das leituras de slot não mapeado está `aprovado` (7.9.62; build MSVC feito, conferência no Ocarina dispensada pelo usuário neste marco); imagem certa pelo relato do usuário, fora a sombra que pisca (`native-shader-gaps.md` S16.56)** | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4. **7.10.37** (alvo substituído): diff `aprovado`, 7.10.40 no registro | 7.10.1 a 7.10.37 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4. **7.10.37** (alvo substituído): diff `aprovado`, 7.10.40 no registro. **VM-0-D4** `bloqueado` pela porcentagem de crescimento (7.10.44); retrato coerente aprovado. **VM-1** `bloqueado` no diff (7.10.45) | 7.10.1 a 7.10.45 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -408,273 +410,6 @@ janela abrir depende de tempo (latência da fence do host contra o intervalo at�
 **Direção, como pendência do T4 (sem correção agora):** (1) o pop respeita os avisos segurados ainda não
 aplicados (o caso `held_write_vs_pending_download_protected` do harness); ou (2) as escritas seguradas são
 aplicadas antes do pop. A declaração da seção 2.2 de cada uma está em `docs/gpu-produced-data-plan.md`, seção 12.
-
-### 7.2 Segunda hipótese: avisos segurados em granularidade de 64 bytes
-
-O `Gather` entrega as faixas em blocos de 64 bytes alinhados (`core/gpu_dirty_memory_manager.h:66-79`,
-`align_bits = 6`, `:94-96`; `BuildTransform` arredonda para fora, `:113-121`), e a aplicação copia o trecho
-arredondado do guest (`buffer_cache.h:153-156`, `InlineMemoryImplementation`, que também subtrai o trecho
-inteiro de `gpu_modified_ranges`, `:2107-2108`). **Hipótese (lida, não executada):** bytes vizinhos da GPU,
-dentro do mesmo bloco de 64 bytes que a escrita da CPU e ainda não baixados, seriam cobertos pelos bytes
-antigos do guest. **Modelada no harness (T3, item 4):** `held_write_block_clobbers_gpu_bytes` reproduz a perda
-com avisos em blocos de 64 bytes (falha com `WordMismatch` em todas as rodadas) e `held_write_block_exact_notices`
-(avisos exatos) passa; **problema separado da janela do pop** (7.1), sem download no roteiro. No emulador
-continua sendo caminho plausível por leitura, sem ocorrência nem frequência medidas; o build de diagnóstico
-(`docs/list-diag-design.md`, 5) conta os bytes da GPU cobertos por bloco aplicado. Em Switch 2 só se baixa o que a
-CPU leu (`buffer_cache_base.h:541-562`), então os vizinhos que a CPU nunca leu **só existem no host**: o upload do
-bloco os troca pelos bytes antigos do guest e a subtração em `gpu_modified_ranges` impede que alguma coisa os
-devolva.
-
-### 7.3 Chamadores de `InvalidateGPUCache` e `Gather`: exclusão entre `Gather` do mesmo gerenciador
-
-Pedido pela revisão do desenho do T3 (`docs/list-diag-design.md`, 3.3). **Fato do código (verificado):** o `guard`
-do `GPUDirtyMemoryManager::Gather` protege só a troca dos buffers (`core/gpu_dirty_memory_manager.h:59-64`); a
-iteração e o `clear()` do `front_buffer` ficam **fora** dele (`:66-81`). Dois `Gather` concorrentes no mesmo
-gerenciador seriam uma corrida sobre o `front_buffer`, **preexistente** e independente do livro-razão do T3. O
-único chamador de `System::GatherGPUDirtyMemory` é `gpu.cpp:134`, dentro de `InvalidateGPUCache`
-(`grep` em `src/`); o único chamador de `OnCachedWrites` é `gpu.cpp:162`.
-
-| # | Chamador | Thread com split | Thread sem split | Como confirmei |
-| --- | --- | --- | --- | --- |
-| 1 | `gpu_thread.cpp:79`, `Defer(InvalidateGPUCache)` no `SubmitList` | trás | (item 2) | lido |
-| 2 | `gpu_thread.cpp:106` | n/a | thread única | lido |
-| 3 | `gpu_thread.cpp:82`, `Defer(TickWork)` (a leitura do planejador dizia `:81`), que roda os pedidos síncronos (`gpu.cpp:197-208`), entre eles o do `OnCPURead` (`gpu.cpp:264-266`: `InvalidateGPUCache` e `FlushRegion`) | trás | `gpu_thread.cpp:109`, thread única | lido |
-| 4 | `TickWork` no fim de `PrepareDraw` (`vk_rasterizer.cpp:348`) e de `DrawTexture` (`:505`) | thread que prepara os draws (trás) | única | lido o trecho; que a frente não chama o rasterizador sem `Drain` é do plano (`docs/architecture-plan.md`, 3.3), não reaberto |
-| 5 | `fence_manager.h:139`, fim de `SignalFence`: roda na thread de **quem chama** `SignalFence`. Chamadores: `SignalSyncPoint` por `puller.cpp:133-138` (`OnBack`) e `maxwell_3d.cpp:682`; `SignalReference` por `puller.cpp:317` (`OnBack`); `WaitPendingFences` e `FlushCoalesced` por `ReleaseFences` via `OnBack` (`puller.cpp:131`), `OnCommandListEnd` (`dma_pusher.cpp:45-52`, `Defer`) e `OnGpuThreadIdle` (`gpu_thread.cpp:58`, `Defer`); `SignalFenceCoalesced` adiado (`kepler_compute.cpp:171`, `query_cache.h:296`) só com fences adiadas | trás | única | lido. `query_cache.h:586` (`RequestGuestHostSync` chama `ReleaseFences`): thread de quem chama o query cache; **não abri o chamador** |
-| 6a | **Frente, depois de `Drain`:** `dma_pusher.cpp:176-183`, `Drain` e `rasterizer->SignalFence` (só com "Sync Memory Operations") | **frente** | n/a | lido (a leitura do planejador já a tinha) |
-| 6b | **Frente, depois de `DrainBack`:** `puller.cpp:225` (`ReleaseFences(true)`), `:252`, `:259`, `:264` (`ReleaseFences()`, cujo padrão é `force = true`, `rasterizer_interface.h:104`), depois do `DrainBack` de `:186`; e `:291`, depois do de `:285`. `ReleaseFences` chama `WaitPendingFences(force)` (`vk_rasterizer.cpp:1113-1114`), que com `force` faz `SignalFence` (`fence_manager.h:148-172`) e portanto `InvalidateGPUCache` **na frente** | **frente** | n/a | lido. **Estes cinco não estavam na leitura do planejador** |
-| 7 | `puller.cpp:339` (`MemOpB`, `OnBack`) e `maxwell_3d.cpp:435` (`invalidate_texture_data_cache`, método do engine) | trás | única | lido o ponto de chamada; que o método do engine roda na trás (inclusive com as macros na frente, que mandam as escritas por `MacroWrite`, `gpu_split.h`) é **hipótese** |
-| 8 | **Thread de fences (`ReleaseThreadFunc`, `fence_manager.h:241-272`)** | **não chama** | n/a | lido: espera a fence, `PopAsyncFlushes` e executa as operações guardadas; nenhum chamador de `SignalFence` acima passa `InvalidateGPUCache` como operação (as que vi: `IncrementHost`, `[]{}`, a do bit de sync, a de espera de `WaitPendingFences`, escritas de query e de release de QMD) |
-| 9 | Threads da CPU do jogo e de HLE | não chamam | n/a | lido: `OnCPURead` só enfileira (`RequestSyncOperation`, `TickGPU`, `WaitForSyncOperation`, `gpu.cpp:261-270`) |
-
-**Por que a exclusão vale nos caminhos lidos, e por que só por convenção:**
-
-- **Com split**, a trás só executa o ring, e as chamadas diretas da frente (6a, 6b) vêm depois de um `Drain`. O
-  `Drain` volta quando `consumed == write_position` (`gpu_split.cpp:243-268`), e a trás grava `consumed` com
-  `seq_cst` **depois** de executar as entradas (`StoreConsumed`, `:211-218`, chamado de `:430` e `:434`); a frente
-  não envia nada entre o `Drain` e a chamada. O comentário de `puller.cpp:178-181` diz isso: "From here on the
-  back is idle, and the front may use the rasterizer until it sends more". Logo, o `InvalidateGPUCache` da frente
-  e o da trás **não se sobrepõem**. **Sem split**, é uma thread só.
-- **Nada impõe isso por trava.** É uma convenção do `Drain`; o `Gather` não a verifica. O `static thread_local`
-  de `gpu.cpp:129` e o comentário "Per thread: fences can also apply them" mostram que **mais de uma thread**
-  chama, não que sejam concorrentes.
-- **Não abri:** `GpuSplit::MaybeStart` e `Stop` (a transição do split no meio da sessão), o chamador de
-  `query_cache.h:586`, quem chama `PrepareDraw` e `DrawTexture`, e o dispatch de `maxwell_3d.cpp:435`. Se algum
-  deles violasse a exclusão, seria uma **possível falha preexistente** (corrida sobre o `front_buffer`), registrada
-  aqui e separada do livro-razão.
-- **Conclusão (leitura, não execução):** nenhuma violação encontrada nos caminhos lidos. Vira **precondição P0**
-  do protocolo do T3 (`docs/list-diag-design.md`, 3.3: um `Gather` por vez por gerenciador, aplicações na ordem
-  das retiradas). O diagnóstico **não** a corrige nem a esconde: conta `gather_overlapped` (`gather_active` não
-  nulo na entrada) e `apply_out_of_order`, e trata como ambíguos os lotes até ali.
-
-### 7.4 Bug preexistente: um `Collect` que cruza o limite de 2 KiB perde bytes (verificado em GCC)
-
-Achado do desenho do T3a.1 (`docs/list-diag-design.md` 3.7.1) e confirmado pelo planejador com um programa pequeno
-contra o `gpu_dirty_memory_manager.h` real (stub de página do harness, `g++ -std=c++20`).
-
-- **Código (verificado).** A transformação cobre 2 KiB, com uma máscara `u32` de blocos de 64 B (`page_bits =
-  DEVICE_PAGEBITS - 1`, `align_bits = 6`, `gpu_dirty_memory_manager.h:181-186`). `BuildTransform` calcula
-  `top_bit = (minor + size + 63) >> 6` (`:204-212`), sem cortar no fim da transformação. Se a escrita passa de 2 KiB,
-  `top_bit > 32` e `CreateMask` desloca por `32 - top_bit`, que dá a volta em `size_t` (`:195-202`): comportamento
-  indefinido.
-- **Medido (planejador, GCC 13, x86-64, `-O2`):**
-
-  | `Collect` | O `Gather` devolve |
-  | --- | --- |
-  | `[0x10000,+4096)` | `[0x10000,+2048)`: **a segunda metade some** |
-  | `[0x10400,+2048)` | **nada** |
-  | `[0x107c0,+128)` | **nada** |
-  | `[0x10000,+3000)` | `[0x10000,+960)` |
-  | `[0x10000,+2048)` e `[0x10040,+64)` | certos |
-
-  Com `-fsanitize=undefined`: `gpu_dirty_memory_manager.h:197: shift exponent 18446744073709551584 is too large for
-  32-bit type 'unsigned int'`.
-- **Quem chega lá (verificado).** `HandleRasterizerWrite` (`core/memory.cpp:704`) recebe pedaços de `WalkBlock`, de
-  até uma página de 4 KiB: `WriteBlock` (`:322`, `:337`, escritas de HLE e kernel), `ZeroBlock` e
-  `StoreDataCache`/`FlushDataCache` (`:384`, `:393`, a limpeza de cache que o jogo faz antes de entregar memória
-  à GPU). Uma escrita `Write<T>` desalinhada que cruze `0x800` também chega (até 16 B, rara).
-- **Efeito (hipótese).** A escrita segurada nunca chega ao `Gather`. A GPU continua com os bytes velhos daquela
-  parte da página até outro aviso cobri-la: incoerência silenciosa, em qualquer jogo. **No MSVC** o resultado é
-  outro comportamento indefinido; o deslocamento de hardware em x86 usa os 5 bits baixos e daria o mesmo padrão,
-  mas isso não foi conferido no binário. Não se sabe com que frequência acontece no FE ou no Bananza.
-- **Origem:** o gerenciador veio do yuzu; não foi introduzido por este fork (**hipótese**, histórico não aberto).
-- **Interação com o diagnóstico:** o aviso é registrado com o tamanho inteiro, mas a aplicação só cobre parte. O
-  registro fica pendente e expira, ou aparece como `apply_partial`. Parte de `notice_expired` pode vir daqui
-  (**hipótese**).
-- **O que é garantido:** o comportamento indefinido, não o resultado. A tabela acima é o que o GCC produziu e não
-  vale como previsão para o MSVC (revisão).
-- **Plano:** item D1 (`docs/history/planner-2026-11.md`, Anexo A, 7.1): contar as ocorrências no `BackStats`; recortar dentro do
-  `CollectT`, nas duas variantes, com a correção ligada por padrão; uma chave temporária só para o A/B.
-
-### 7.4.1 D1: desenho da correção e da contagem (sem código)
-
-**Estado: implementado em `dee6963`; A/B feito (resultado abaixo); chave removida em `7addd24`** (o revisor vê o diff antes de o usuário compilar). O texto
-abaixo é o desenho; os três ajustes do revisor (marcados **AJUSTE**) já estão incorporados. Números de linha: os de `72e41f1`.
-
-**Recorte, dentro de `CollectT` (`core/gpu_dirty_memory_manager.h:60-85`), nas duas variantes.** O corpo atual
-(`:65-84`: `BuildTransform` e o laço de CAS) vira `CollectOne<Diag, Hooks>(address, size)`, sem mudança alguma (mesmas
-ordens). `CollectT` passa a ser:
-
-```
-size == 0:  retorna SEMPRE, antes de tudo (sem ler a chave, sem máscara)                  // AJUSTE 1
-size <= page_size - (address & page_mask):  CollectOne(address, size)   // o caminho de hoje, sem laço e sem ler a chave // AJUSTE 2
-senão, chave desligada:  CollectOne(address, size)   // o código de hoje, com comportamento indefinido: só referência experimental
-senão:  repete  n = min(size, page_size - (address & page_mask));  CollectOne(address, n);  address += n;  size -= n;
-        entre dois pedaços: Hooks::At("c.between_pieces")
-```
-
-- 2048 é `page_size` (`:182`, `1 << page_bits`); a conta usa a constante, não o literal. Cada pedaço cabe numa
-  transformação (`top_bit <= 32`), então `CreateMask` (`:195-202`) nunca recebe deslocamento negativo.
-- A chave é lida **só** quando a faixa cruza 2 KiB: o caso comum (cabe) não paga nem uma carga. Com a chave em 0 o
-  tamanho zero também segue o código de hoje (a saída idêntica do teste).
-- As ordens de memória de cada pedaço são as da variante (`CollectOne` as calcula como hoje). Nenhuma trava nova: o
-  laço chama `CollectOne` em sequência, cada chamada com o seu `guard`/CAS próprio.
-- O hook de teste `Hooks::At` ganha um ponto `c.between_pieces` entre dois pedaços (vazio em produção), para o teste
-  determinístico.
-
-**A chave, lida uma vez, num header de `core/`.** Em `gpu_dirty_memory_manager.h`, antes da classe, no estilo de
-`g_parts` (`video_core/list_diag.h`):
-
-```
-inline std::atomic<u8> g_dirty_split_2k{ParseSplitKey(std::getenv("EDEN_DIRTY_SPLIT_2K"))};  // 0 só se o texto for "0"
-inline bool DirtySplit2K() { return g_dirty_split_2k.load(std::memory_order_relaxed) != 0; }
-```
-
-`ParseSplitKey` é `constexpr`-amigável: ausente ou qualquer valor diferente de `"0"` → 1. É inicializada na carga do
-programa (uma vez), e a leitura é uma carga relaxada, só no caminho que cruza. **O teste a liga e desliga** com
-`g_dirty_split_2k.store(1/0)` com o sistema parado (como os testes fazem com `g_parts`); o harness não precisa
-de variável de ambiente. **Comentário no código e neste doc: a chave é TEMPORÁRIA, existe só para o A/B do usuário
-e será apagada depois dele (o comportamento correto fica fixo); não é uma opção permanente.**
-
-**Com `EDEN_LIST_DIAG` ligado.** `CollectObserved` (`protocol.h:99-`) chama `CollectT<true>` entre as leituras `s`
-e `s2`; o laço fica **dentro** dessa chamada, então todos os pedaços ficam entre `s` e `s2`, com as mesmas ordens
-`seq_cst`. A suficiência de `s == d && s2 == s` vale para **cada** pedaço pelo argumento da 3.7.3 (caminho efetivo
-`A_p` de cada pedaço, antes de `s2` na ordem do programa): sem incremento de `lot_started` entre `s` e `s2`, nenhuma
-retirada começou entre os dois, e todos os pedaços são do lote `d + 1`. Um `Gather` que comece **entre** os pedaços
-incrementa `lot_started` antes de retirar e, como o incremento precede a retirada e ela precede o segundo pedaço
-ou o segue, `s2 != s`: o aviso sai **ambíguo**, com `hi = s2 + 1` (3.7.3, passo 3). **Um aviso dividido entre
-lotes nunca recebe um lote só**: só o caso inequívoco atribui `d + 1`. O registro é um só (o aviso inteiro, com o
-tamanho original); o que a aplicação cobre de cada lote é decidido pelo `exact`/`Suspect` como hoje.
-
-**Contagem (só com `EDEN_BACK_THREAD_STATS=1`).** Sem as estatísticas **nenhum contador é atualizado**. O que o fonte não
-elimina: a checagem de `BackStats::Enabled()` (uma carga e um desvio) e a passagem de `Src` a `HandleRasterizerWrite`; o custo
-disso depende do código gerado e **não foi medido nem conferido no binário**.
-
-1. *Pedaços que cruzam 2 KiB.* Em `core/memory.cpp`, no lambda de `HandleRasterizerWrite`, **imediatamente antes** da
-   chamada `CollectNotice` (`:768`), dentro de `if (BackStats::Enabled())`:
-   `if (GPUDirtyMemoryManager::CrossesTransform(address, size)) {   // size > page_size - (address & page_mask), a mesma função de CollectT Add(shared.dirty_cross_calls, 1); Add(shared.dirty_cross_bytes, size);
-   Add(shared.dirty_cross_by_source[src], 1); }`. Só passam por ali os pedaços **segurados** (o lambda retorna antes
-   se `OnCPUWrite` não segura, `:752-755`); é o conjunto que o `Collect` vê. Também `dirty_held_calls` (o denominador).
-   **Fonte:** `HandleRasterizerWrite(v_address, size, src = Src::Other)` ganha um parâmetro `enum class Src : u8`,
-   constante em cada chamador (`WriteBlockImpl` `:322` = `WriteBlock`; `ZeroBlock` `:337`; `StoreDataCache` `:384` e
-   `FlushDataCache` `:393` = `CacheOp`; `Write<T>` `:652`; `WriteExclusive*` `:665`, `:679` = `Exclusive`). O parâmetro
-   só é lido dentro do `if (Enabled())`: o compilador o dobra, sem custo fora das estatísticas (a conferir no binário).
-2. *`InvalidateGPUCache`.* Em `video_core/gpu.cpp`, no `Impl::InvalidateGPUCache`: `invalidate_total` na entrada
-   (`:124`, ao lado do `ScopedSharedTime`), `invalidate_empty` no `cached_writes.empty()` (`:147`), e `invalidate_data`
-   logo depois da junção, antes de `OnCachedWrites` (o contador `held_writes.batches` já existe, `vk_rasterizer.cpp:959`,
-   e deve bater com `invalidate_data`: serve de conferência). Todos atrás de `BackStats::Enabled()`.
-3. *Estrutura.* `struct Shared` (`back_thread_stats.h:168-240`) ganha: `dirty_held_calls`, `dirty_cross_calls`,
-   `dirty_cross_bytes`, `dirty_cross_by_source[6]`, `invalidate_total`, `invalidate_empty`, `invalidate_data`, todos
-   `std::atomic<u64>` com `Add` relaxado como os vizinhos. (Linha compartilhada entre os seis núcleos: aceitável porque
-   só existe com as estatísticas ligadas, que já pagam isso nos `cpu_write_*`.)
-
-**Linha do Report** (`back_thread_stats.cpp`, depois de "Guest CPU writes to cached pages", `:335`):
-
-```
-Dirty 2 KiB crossings (EDEN_DIRTY_SPLIT_2K={on|off}): held pieces {held:.0f}/s, crossing 2 KiB {n:.1f}/s ({b:.0f} B/s,
-{pct:.2f}% of held); by source: Write<T> {a:.1f}/s, WriteBlock {b:.1f}/s, ZeroBlock {c:.1f}/s, cache op {d:.1f}/s,
-exclusive {e:.1f}/s; InvalidateGPUCache {t:.0f}/s: empty {z:.0f}/s, with data {w:.0f}/s
-```
-
-`on|off` vem de `DirtySplit2K()`. O texto "temporary switch, removed after the A/B" entra no `LOG_INFO` quando a chave está
-em `off`, para um log antigo não ser lido como configuração permanente.
-
-**Testes** (`tools/list-diag-harness/`, header real, variantes `<false>` e `<true>`, builds `-O2`, TSan e
-ASan+UBSan **com zero erro de UBSan**: o `shift exponent` do 7.4 não pode aparecer com a chave ligada):
-
-| # | Teste | Confere |
-| --- | --- | --- |
-| 1 | Faixa exata de 2 KiB (`[0x10000,+2048)`, `[0x10800,+2048)`) | um pedaço; devolve a faixa inteira |
-| 2 | Página inteira de 4 KiB (`[0x10000,+4096)`) | dois pedaços; `Gather` devolve `[0x10000,+4096)` (pode vir em duas faixas contíguas) |
-| 3 | Início desalinhado (`[0x10033,+3000)`, `[0x107ff,+2)`) | cobre todo byte, arredondado a 64 B |
-| 4 | Cruzamento curto `[0x107c0,+128)` | duas faixas de 64 B: `[0x107c0,+64)` e `[0x10800,+64)` |
-| 5 | Tamanho zero não muda nada | **AJUSTE 3:** com a chave ligada e desligada, nas duas variantes, `Gather` vazio e sem UB |
-| 6 | Os casos da tabela do 7.4 | `[0x10000,+4096)`, `[0x10400,+2048)`, `[0x107c0,+128)`, `[0x10000,+3000)`, `[0x10000,+2048)`+`[0x10040,+64)`: faixas inteiras, arredondadas a 64 B |
-| 7 | Equivalência aleatória | para `(endereço, tamanho)` dentro de uma página de 4 KiB, a união do `Gather` cobre **todo byte escrito** e não passa do arredondamento de 64 B; nas duas variantes |
-| 8 | Equivalência com o legado | **AJUSTE 3:** com a chave em 0, saída idêntica à do legado (`list_diag_legacy_manager.h`) **só** em entradas válidas, que não cruzam 2 KiB. A tabela do 7.4 com a chave em 0 **não é teste** (comportamento indefinido, sem saída garantida); a correção é validada contra a união esperada, arredondada a 64 B, com UBSan limpo |
-| 9 | Determinístico: `Gather` entre os dois pedaços de um aviso, diagnóstico ligado | parada em `c.between_pieces`; o `Gather` retira; o aviso sai **ambíguo**, nenhum dos dois lotes o afirma (`blk_affirmed = 0`), os dois pedaços aparecem em lotes diferentes na saída do `Gather` |
-| 10 | Pedaços sem `Gather` no meio | aviso inequívoco, os dois pedaços no lote `d + 1` |
-| 11 | Chave lida uma vez | `DirtySplit2K()` só muda com `store` explícito do teste |
-
-**Resultado dos harnesses (`dee6963`).** `tools/list-diag-harness/run.sh`, 32 casos de teste (8 novos, `[d1]`; os testes 5/8 já com o
-AJUSTE 3): `-O2`, TSan e ASan+UBSan, cada um **All tests passed (77312 assertions in 32 test cases)**; o UBSan
-(`-fno-sanitize-recover`) não acusa nada com a chave ligada. Sensibilidade: com o recorte forçado a desligado, 5 dos 8 casos
-`[d1]` falham (7029 asserções). O harness dos contratos (`tools/gpu-contract-harness`) não inclui o gerenciador real e não foi
-rodado de novo. **Não compilado aqui:** `core/memory.cpp` e `video_core/gpu.cpp` (faltam os cabeçalhos do ffmpeg); a
-`back_thread_stats.cpp` só dá os erros de versão do `fmt` que o arquivo sem a mudança já dá.
-
-**Conferência do planejador (`de5bc3d`).** Os três builds do harness foram reproduzidos na nuvem (GCC 13): os mesmos
-77 312 asserções em 32 casos, sem falha nem erro de UBSan. A sensibilidade também: forçando o recorte a desligado
-(edição temporária, revertida), 5 de 8 casos `[d1]` e 7 029 asserções falham. O diff foi lido.
-`memory.cpp` e `gpu.cpp` continuam sem compilação na nuvem; o build do usuário no MSVC é o primeiro.
-
-**Medição do A/B (decisão do planejador).** O custo é medido em **draws/s das estatísticas, ligadas nos dois braços**
-(`EDEN_BACK_THREAD_STATS=1`), e não pelo FPS da barra do Eden. Motivos:
-- É a única métrica que já foi validada: ruído de ~1% entre as rodadas iguais a e c (`docs/list-diag-design.md` 8.4).
-- O FPS anda em degraus (30/24/22/20) e não resolve diferenças de 5%, que é o orçamento.
-- O código das estatísticas, inclusive a contagem nova do D1, é o mesmo nos dois braços, e a mesma rodada dá a
-  contagem dos cruzamentos. **Interpretação (correção do revisor):** o A/B mede o efeito de habilitar o D1 **nesta
-  configuração instrumentada**, incluindo o trabalho de invalidação recuperado e as interações com a instrumentação. A
-  frequência, a contenção e a divisão entre chamadas vazias e com dados podem mudar entre os braços, então o custo da
-  instrumentação não se cancela necessariamente.
-
-O que isso não mede: o custo absoluto e o efeito relativo sem as estatísticas. Isso fica declarado como limitação; não é preciso para
-decidir o D1. Se a diferença ficar acima do ruído, o `other busy` e a linha `Invalidation batches` dizem se o custo
-novo é aplicação de escritas que antes se perdiam.
-
-Protocolo: FE no mesmo lugar das rodadas a–d (25 s depois de carregar o save, parado), quatro rodadas alternadas,
-com `EDEN_DIRTY_SPLIT_2K=0` e sem ele, sem `EDEN_LIST_DIAG`. Bananza: duas rodadas, uma de cada, no mesmo ponto
-depois de carregar o save.
-
-**Resultado do A/B (medido pelo usuário, 2026-11-06; logs `2a` a `2d` do FE e `banana2a`/`banana2b`).** Build com o
-D1, conferido pela linha `Dirty 2 KiB crossings` em todos os logs. A string de versão continua velha, como antes. A
-chave em cada log foi lida da própria linha (`on` em 2a, 2c e banana2a; `off` em 2b, 2d e banana2b). Lugar e
-configuração do protocolo acima: o FE parado no ponto de sempre, só `EDEN_BACK_THREAD_STATS=1`, sem diagnóstico.
-
-| Rodada FE | Chave | draws/s (média, amostras com a trás ≥ 85%) | `other busy` |
-| --- | --- | --- | --- |
-| 2a | on | 78 996 (5, 40-56 s) | 15,2% |
-| 2b | off | 79 412 (5, 41-57 s) | 15,2% |
-| 2c | on | 78 981 (5, 42-58 s) | 15,1% |
-| 2d | off | 78 612 (4, 43-55 s) | 15,2% |
-
-- **Custo:** ligada 78 989, desligada 79 012: **−0,03%**. Nas repetições novas o ruído entre rodadas iguais foi de 0,02%
-  (2a/2c) e de 1,0% (2b/2d), o que confirma a referência de ~1%. Não há custo mensurável nesta configuração.
-- **Leitura dos contadores:** `dirty_cross_bytes` soma o tamanho **inteiro** dos avisos que cruzam, não só os bytes além
-  da fronteira nem os que se perdiam. Os contadores do `InvalidateGPUCache` são lidos um por um no relatório, então
-  `total = vazias + com dados` pode diferir um pouco numa janela, por chamadas que atravessam o instante da leitura; isso
-  não é perda de chamadas.
-- **Cruzamentos de 2 KiB segurados: zero** em todas as amostras dos seis logs, nos dois jogos, com ~1 milhão de
-  pedaços segurados por segundo no FE e até ~2 milhões no Bananza. Nessas cenas, o bug não acontece. As escritas
-  grandes (`WriteBlock`) em páginas da GPU devem ser escritas na hora pelo cache (`written`), e não seguradas
-  (**hipótese**; o contador só vê as seguradas). O contador é confiável: o `with data` do `InvalidateGPUCache` é igual,
-  amostra por amostra, aos lotes de `held_writes` que já existiam (`vk_rasterizer.cpp:959`), e `CrossesTransform` é a
-  mesma função que o harness testa.
-- **Bananza:** as duas rodadas não chegam a um trecho estável (o log acaba em ~52 s, ainda subindo), então não há
-  custo comparável.
-- **Taxa de `InvalidateGPUCache` sem diagnóstico (nova):** no FE estável, ~1 800 chamadas/s, ~77% vazias, ~400/s com
-  dados. Com o diagnóstico (8.4 do `list-diag-design.md`), os totais da sessão davam ~1 240/s e 48% vazias, com os lotes
-  de escritas em ~1 040/s. Os números não são do mesmo trecho, então só sugerem que o diagnóstico faz **menos**
-  chamadas e **mais** chamadas com dados, a hipótese 2 da 3.7.8 (**hipótese**). A rodada do T3a.1 mede as duas coisas
-  no mesmo log.
-
-**Decisão:** a correção fica, ligada sempre: ela remove um comportamento indefinido, sem custo medido. A chave
-`EDEN_DIRTY_SPLIT_2K` sai, como prometido. A contagem continua só nas estatísticas, para que outros jogos e cenas
-possam mostrar cruzamentos. O D1 não explica nada medido até agora no FE ou no Bananza.
-
-**Interação com o T3a.1 e o resto.** O D1 vem antes do T3a.1 (o bug contamina o que ele mede). A aplicação de um
-aviso recortado cobre as duas metades, e o `apply_partial` que o bug produzia deve cair (hipótese). Uma queda de
-desempenho no A/B seria custo de invalidações antes perdidas: investigar, não restaurar a perda.
 
 ### 7.5 Possível bug preexistente: o contador de oclusão é zerado a cada submissão
 
@@ -918,123 +653,6 @@ codador sem nova rodada (7.5.22, "Uma forma que cumpre"). Classe: contrato.
   do diff: os dois `vkQueueSubmit` por fence real viram item aberto em `handoff-planner.md` 6.
 - **Pare se:** o conserto pedir mudança em `fence_manager.h` ou em `query_stream.h`; ou aparecer consumidor de pacote sem
   report.
-
-#### 7.5.25 Parecer do diff sobre `12089f7`
-
-Revisor, 2026-11-10. Faixa `70fb303..12089f7`; delta de 7.5-B2 e 7.5-B3, classe contrato, contra o fechamento 7.5.23.
-Leitura trazida pelo `dev`, que contém `c2dde0a`; conclusões de código abaixo sobre `12089f7` (verificadas por leitura).
-
-**Veredito:** aprovado. [B] abertos: nenhum. **7.5-B2 (tardio) e 7.5-B3 fechados.** O delta adota 7.5-D3: não existe mais
-motivo de sincronização a propagar nem selo de WFI a testar. Não reabre o restante da entrega; 7.5-D2 e a validação do Windows
-continuam pendentes nos lugares já indicados.
-
-1. **Quem chama `Checkpoint` (verificado):** em `src/video_core/renderer_vulkan/vk_query_cache.cpp`,
-   `SamplesStreamer::PrepareCounter` fornece o callback de selo a `Samples::Prepare` (pressão por 256 fatias) e chama
-   diretamente no bloco dos bancos; `SamplesStreamer::WriteCounter` chama com o índice do report. Há ainda uma referência
-   sintática em `SamplesStreamer::PresyncWrites`, no callback passado a `Samples::Presync`, mas esse helper
-   (`src/video_core/query_cache/sample_segments.h`, `Presync`) só executa `pause()` e nunca invoca o callback de selo.
-   **Nenhum chamador que executa `Checkpoint` é alcançável dentro de `QueryCacheBase::CommitAsyncFlushes`**
-   (`src/video_core/query_cache/query_cache.h`): `NotifyWFI` alcança o presync, as barreiras e os `SyncWrites`; os demais
-   passos publicam/empurram o lote existente. Pausar/encerrar o render pass e o `Finish` do ramo só-CPU não preparam draw
-   nem escrevem report. Portanto o pacote já está em `pending_flush` quando `FenceManager::SignalFence`
-   (`src/video_core/fence_manager.h`) decide se vai submeter, fechando o ciclo de 7.5.19.
-2. **Mesmas duas funções (verificado): sim.** `SamplesStreamer::HasPendingSync` chama `Samples::SyncPending`, e
-   `SamplesStreamer::PresyncWrites` chama `Samples::Presync` (`vk_query_cache.cpp`); o segundo preserva depois o ramo
-   só-CPU. Em `tools/query-segments-harness/progress.cpp`, `Query::Sync` chama os mesmos `SyncPending` e `Presync`
-   reais de `sample_segments.h`. `Query::CommitAsyncFlushes` chama `Sync` antes de mover o lote, e outro streamer
-   pendente faz o presync rodar mesmo sem sync pendente nas amostras, como `QueryCacheBase::NotifyWFI`.
-   `Query::PopAsyncFlushes` espera a posição submetida por `Query::Flush`, que `Manager::QueueFence` só chama para fence
-   real. O substituto ainda modela caches e GPU; já não redefine as duas regras que o delta corrige.
-3. **As duas mutações são de produção (verificado): sim, cada uma.** Em
-   `tools/query-segments-harness/mutants.py`, `SYNC_MUTATIONS['sync-seals-open-tail']` altera `Samples::Presync` para
-   executar `seal()` quando há fatias; `SYNC_MUTATIONS['open-tail-counts-as-pending-sync']` altera `Samples::SyncPending`
-   para contar a cauda. `HEADER` aponta a `src/video_core/query_cache/sample_segments.h`, passado a
-   `tools/common/header_mutants.py`, `main`/`build`: uma cópia mutada desse cabeçalho precede `src` no include path.
-   `progress.cpp` é a unidade compilada contra ela, não o alvo da substituição. O executor exige casamento único e
-   falha normal de asserção. As contagens de 7.5.24 batem com a linha de 2026-11-10 do `validation-log.md`:
-   duas novas mutações derrubadas, respectivamente 2 de 7 e 1 de 7 casos, controle 0 de 7. Isso fecha 7.5-B3.
-4. **Três desvios de 7.5.24:**
-   - **(1) Sim.** `progress.cpp`, caso `A fence over an open tail leaves nothing for a later drain to wait on`, põe
-     `Query::other_streamer_pending` antes do fence. É a precondição que faz `Query::Sync` executar o presync; sem ela,
-     a mutação isolada do selo fica inalcançável. O fence continua stub (outro streamer tem sync, não pacote de amostra
-     para flush), e a sequência fatia → fence → `Rig::Drain` continua reproduzindo o ciclo. O caso de espera forçada
-     sem outro pendente permanece separado e derruba a mutação de `SyncPending`.
-   - **(2) Sim.** `query_cache.h`, `QueryCacheBase::CommitAsyncFlushes`, mantém `total` atômico e emite `LOG_ERROR`
-     nos primeiros 32 eventos e depois a cada 1024, com máscara e total acumulado, independentemente de BackStats.
-     Falta o contador no relatório de `back_thread_stats.cpp`, `Report`, mas o critério de ausência de eventos continua
-     verificável por zero linhas de erro num log completo. Não mascara violação nem muda o fence. Não é prova já medida:
-     a conferência do log real continua devida no Windows.
-   - **(3) Sim.** `src/tests/video_core/query_segments.cpp`, casos `Sample reports freeze before tail and one slice adds carry`
-     e `Sample old epochs complete after reset without changing snapshots`, exercitam `Ledger::Seal` e `Totals::Complete`
-     diretamente; não afirmam que WFI sela. Logo não havia asserção antiga a reescrever. Os casos novos de `progress.cpp`
-     protegem a regra de sync; a triagem CPU/GPU de reports em WFI/condicional continua no Windows, conforme 7.5.23.
-5. **Falso alarme nos outros streamers (verificado): não nos caminhos atuais.** A guarda de `query_cache.h`,
-   `QueryCacheBase::CommitAsyncFlushes`, testa `mask & ~before`, ambos obtidos por `HasUnsyncedQueries`; não testa
-   `HasPendingSync` nem escrita de comandos em geral.
-   - Em `vk_query_cache.cpp`, `TFBCounterStreamer::SyncWrites` fecha o contador, copia os valores dos reports e limpa
-     `pending_sync`; `CloseCounter`/`FlushEndTFB` não acrescentam `pending_flush_queries`. Quem acrescenta é
-     `TFBCounterStreamer::WriteCounter`, antes do commit. A fila que `HasUnsyncedQueries` consulta já era visível.
-   - Em `vk_query_cache.cpp`, `PrimitivesSucceededStreamer` herda o `SyncWrites` vazio de
-     `src/video_core/query_cache/query_stream.h`, `StreamerInterface::SyncWrites`. Sua fila de flush é preenchida por
-     `PrimitivesSucceededStreamer::WriteCounter`, inclusive a eventual dependência de TFB, antes do commit.
-   - Em `query_cache.h`, `GuestStreamer::SyncWrites` envia os valores e esvazia `pending_sync`; herda
-     `StreamerInterface::HasUnsyncedQueries`, que retorna falso. Payload pendente pode disparar `NotifyWFI`, mas não
-     acende um bit novo de flush. `vk_query_cache.cpp`, `QueryCacheRuntime::SyncValues`/`Barriers`, grava cópias e
-     barreiras sem criar reports nos streamers.
-
-**Fidelidade restante (verificado):** `vk_query_cache.cpp`, `SamplesStreamer::Count`, guarda as contagens por
-`BackStats::Enabled`; `vk_rasterizer.cpp`, `PrepareDraw`, `Clear` e `DrawTexture`, usam `ScopedSharedTime` para o preparo,
-e `PrepareDraw` separa o trecho `QueryPrepare` do `LockWait`. `back_thread_stats.cpp`, `Report`, apresenta origens e
-drenagens. Com estatísticas desligadas permanecem as verificações de habilitação e a guarda de máscara por fence;
-o A/B segue devido, sem inferir custo zero. `tools/msvc-check/run.sh`, laço dos cabeçalhos Vulkan, só amplia os includes
-fixados à mesma versão. Nenhuma mudança em dono, thread, lifetime, limites, `fence_manager.h` ou `query_stream.h`.
-
-- **[D] novos:** nenhum; próximos ids preservados: 7.5-B4 e 7.5-D7.
-- **Fora do diff:** nada novo. Os dois submits por fence real de 7.5.22 continuam com o planejador.
-
-**Rodou:** só leitura do diff, fechamento, relato, registro, chamadores e caminhos vizinhos; `git diff --check` dos documentos.
-**Não rodou:** harnesses, mutações, sanitizers e `msvc-check` já relatados em 7.5.24 e no registro (contagens coerentes,
-sem suspeita que justifique repetição); `gpu.sh`, mutações do shader, `cloud_compile.sh` e `query-publication-harness`
-pelos motivos já declarados em 7.5.24; build MSVC, jogo, triagem de valores e A/B dependem do Windows
-(`handoff-planner.md` 3). Esta aprovação não declara cumprida essa validação.
-
-#### 7.5.26 Ocarina: um pacote de segmentos por draw satura a thread de trás (planejador, 2026-11-10; build `8dc7044`; partida `20261110-092024`; zip `vibeden-logs-20261110-092030`)
-
-Relato do usuário: os ~30 FPS do Ocarina parado na cena 3D caem para ~7 ao andar. **Medido, uma partida** (os números da
-partida de 7.9.30, `20261110-084219`, são do mesmo tamanho no trecho parado: 29,5% em `query prepare`, 8.321 pacotes/s).
-
-| Momento | FPS | draws/s | `busy` da trás | `query prepare` | pacotes de reports | `PrepareCounter` | fences/s | submits/s | drenos de `macro memory` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 60 s, parado | ~21 | 15.534 | 83% | 26,6% | 8.426/s | 266 ms/s | 2.542 | 2.469 | 4.589/s |
-| 100 s | ~20 | 19.361 | 87% | 33,8% | 11.273/s | 338 ms/s | 2.953 | 3.126 | 6.024/s |
-| 124 s, andando | ~10 | 19.239 | 94% | 39,8% | 16.563/s | 397 ms/s | 2.641 | 4.258 | 7.926/s |
-| 148 s, andando | 6,8 | 19.411 | 96% | 44,4% | 19.149/s | 444 ms/s | 2.814 | 4.840 | 9.288/s |
-
-- **O que acontece (medido):** a thread de trás satura em ~19 mil draws/s. Ao andar, os draws por quadro sobem de ~650
-  para ~2.800 e o FPS cai na mesma proporção. O maior consumidor é o span `query prepare`: até 44% do tempo de parede,
-  ~23 µs por pacote, com **um pacote de segmentos por report e praticamente um report por draw** (19.149 pacotes/s para
-  14.153 draws gravados/s). No FE o mesmo contador dá 77 a 85 pacotes/s e ~1,5 ms/s (7.9.30).
-- **Em volta disso, na mesma partida:** ~2.800 fences/s e até 4.840 submits/s; `Drain` com 8 pacotes em voo 1.250/s e antes
-  de um report 1.128/s; a frente espera a trás em 9.288 drenos/s de `macro memory` (~410 ms/s). `other busy` 35% (métodos
-  do anel). E 5.257 draws/s recusados por falta de pipeline (27% dos draws; S13 e as outras recusas de `ocarina-plan.md`
-  O0.20).
-- **7.5-D2 muda de tamanho:** era uma deixa de custo de ~5% medida no FE (7.5.20). Num jogo que pede um report de
-  oclusão por draw, o desenho de 7.5.23 (o report sela o pacote) custa quase metade da thread que limita o jogo. **Passa
-  a item de prioridade alta**, classe contrato, com desenho e revisão antes do codador.
-- **O que a diretriz de 2026-11-10 muda aqui (`AGENTS.md` 4 e 4.1):** o custo está muito acima do orçamento num jogo
-  de referência, então a forma exata de hoje não fica como padrão a esse custo. O desenho pode propor uma forma mais
-  barata como padrão (por exemplo, agrupar reports num pacote, ou responder de forma aproximada quando o jogo pede um
-  report por draw), declarada como mitigação, com o exato selecionável.
-- **O que não se sabe (hipóteses):** quanto dos 23 µs é o selo em si, o `Drain`, ou submits e fences que o pacote força;
-  se o jogo lê cada report antes do draw seguinte (então o custo tem piso) ou só no fim do quadro (então os pacotes podem
-  ser agrupados); quanto do FPS volta com esse custo zerado, já que `other busy` e os drenos da frente continuam.
-- **Sem braço de comparação limpo:** o pai `c95aa82` não chega à cena 3D do Ocarina (binding cortado). O braço que
-  isola os segmentos é um commit do `tempo` sem `f4f46c9`, e só vale depois de ler o caminho.
-- **Próximo passo (planejador, leitura, antes de qualquer desenho):** seguir um report de `ZPassPixelCount64` desde o
-  `WriteCounter` até o fence, em `query_cache.h`, `sample_segments.h` e `vk_query_cache.cpp`, e dizer por pacote o que é
-  selado, submetido e esperado. O rascunho sai dessa leitura.
-- **O que derrubaria:** o custo estar em outro lugar do span (por exemplo o lock) e não nos pacotes; o FPS ao andar não
-  mudar com `query prepare` reduzido.
 
 #### 7.5.29 Desenho fechado do passo 1: anel de 64 pacotes (planejador, 2026-11-10; sobre `e824966`)
 
@@ -1335,24 +953,6 @@ GPU **6 / 69.659**, 82 mutações por asserção com controle 0 de 36, publicaç
 **Não rodou:** nenhum harness, mutação, sanitizer, Vulkan ou análise de compilação repetido sem suspeita;
 sem MSVC, `tests.exe`, jogo ou A/B nesta sessão. Aprovação do diff não declara o marco nem o orçamento medido.
 
-#### 7.5.51 Fechamento do passo 3 e rodada do Windows (planejador, 2026-11-11; sobre `7a578ba`)
-
-Passo 3 aprovado no diff (7.5.50), sem [B]. Deixas:
-
-- **7.5-D22: aceita, sem mudar o relato.** O parecer é a correção das contagens (base com 61 mutações, 14 novas na lista
-  principal, total 82 conferido). `back_thread_stats.cpp` **não** foi compilado na nuvem: o build do usuário é a
-  primeira compilação da linha `Sample segments` nova, e entra na lista do que só o Windows mostra.
-- **7.5-D23: incorporada na rodada abaixo.** Nenhum ganho nem custo do passo 3 está medido.
-
-**Rodada do Windows (um build do `dev` em `bb16eaa` ou depois; pai fica em `8dc7044`, sem recompilar: o A/B de
-2026-11-11 mostrou `42b3a6b` igual a ele no FE, então a diferença que aparecer é do passo 3 e do delta do S13c, e o FE
-não passa pelo código do S13c):**
-
-| Partida | O que precisa mostrar |
-| --- | --- |
-| Ocarina, `base`, andando e girando a câmera na cabana ~40 s | FPS contra 14,6 a 15,2 (`42b3a6b`); linha `Sample segments`: reports por pacote, zeragens que viraram passo, `Reset` que selou por 256 passos, pacotes "from a reset" perto de zero, drenos; `query prepare`, `other busy`, `PrepareCounter`; imagem sem objeto sumindo ou piscando; **zero** `program refused: joining two vertex programs` (senão o remapeamento da junção vira obrigatório, S13.35); linha `Single records (S13c)` com os casos de erro em zero; nenhuma linha `constant buffer ... of the record index` |
-| FE na praça, `base`: pai, `dev`, pai, `dev` | A/B do custo do passo 3: FPS e tempo de quadro com draws por quadro iguais; teto de 1% para o passo ficar (7.5.47); saldo em `perf-ledger.md` |
-
 #### 7.5.52 Rodada do Windows do passo 3: os pacotes por reset somem; o limite do Ocarina passa a ser a resolução de views (planejador, 2026-11-11; build `f2c2daf`; zip `vibeden-logs-20261111-053734`)
 
 Partidas em `docs/logs/2026-11-11-passo3-f2c2daf/`: Ocarina `053437` (`base`, cabana, andando e girando a câmera, cena
@@ -1389,128 +989,6 @@ de 60 a 139 s do log) e FE `053719` (`base`, praça). O usuário não refez o br
   18,62 e 18,81. **Não foi demonstrada regressão; não é o A/B que 7.5.47 pede** (o nível do dia varia ~3,5%). O teto de
   1% do passo fica devido antes do `main`, na próxima medição alternada que acontecer.
 - **Próximo passo:** medir dentro de `FillImageViews` antes de desenhar qualquer coisa (`perf-ledger.md` 4, P8).
-
-### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
-
-- **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz
-  `back_buffer.emplace_back(tmp)` com o valor lido **antes** e depois `current.exchange(t)`, sem comparar. Se outro
-  escritor fizer CAS em `current` entre essa leitura e o `exchange`, os bits que ele pôs se perdem. O codador viu isso
-  num programa de teste com dois escritores: o gerenciador antigo perdeu cobertura em 3 de 20 rodadas.
-- **Hoje (verificado):** cada núcleo tem o seu gerenciador. As threads que não são de CPU do jogo caem em `sys_core` e
-  são serializadas pelo `sys_core_guard` (`core/memory.cpp:713-720`). O `Gather` toma o `guard` e não sofre a perda.
-  Então a corrida não acontece no emulador como ele é.
-- **Vira precondição W1**, como a P0: um escritor por gerenciador, **inclusive sem o diagnóstico**. É condição de
-  funcionamento do gerenciador, não só da prova dos lotes: o `guard` sozinho não basta para dois escritores. O T4 não
-  passa a suportar vários escritores. Se um dia precisar, não basta trocar o `exchange` por CAS; a inserção em
-  `back_buffer` de uma tentativa que falhou também tem de ser tratada (revisão 2 do T4).
-
-### 7.7 Possível bug latente: downloads lidos sem invalidar memória não coerente
-
-**Estado consolidado (2026-11-09): `encerrado`.** Conserto em duas partes, ambas aprovadas: descritor imutável do staging, com a
-invalidação fora da thread de fencing (desenho em 7.7.4, citado no código), e executor comum dos harnesses de mutação (B2).
-Validado no Windows em 7.7.11: compila, `tests.exe "[invalidate]"` passa e não foi demonstrada regressão no A/B. **Continua
-valendo:** o ramo não coerente nunca rodou em jogo (a RTX é coerente); a restrição de lifetime das refs síncronas só está
-justificada com `Composite` e preparação na mesma thread, o que liga este achado ao 7.8. Pedido, implementação, revisões e a
-contestação do B1 (7.7.1 a 7.7.3, 7.7.5 a 7.7.10) estão no registro. Os bullets abaixo são a abertura do achado.
-
-- **Código (verificado pelo planejador, a partir de um apontamento do revisor).** A memória de download só *prefere*
-  `HOST_CACHED | HOST_COHERENT` (`vulkan_common/vulkan_memory_allocator.cpp:96-99`); a alocação usa `requiredFlags = 0`
-  (`:289-293`). Então o tipo escolhido pode ser cacheado e **não** coerente. Nesse caso, ler o mapeamento depois de a GPU
-  terminar exige `vmaInvalidateAllocation`, que `vk::Buffer::Invalidate()` faz só quando precisa
-  (`vulkan_wrapper.cpp:534-538`).
-- **Quem invalida hoje:** só a apresentação (`renderer_vulkan.cpp:311`, `:354`; `present/frame_gen.cpp:327`). Os
-  downloads do cache de buffers (`DownloadBufferMemory`, `PopAsyncBuffers`), os do cache de texturas e o `blkcmp` leem
-  o `mapped_span` do staging **sem** invalidar, e o `StagingBufferRef` nem expõe a operação.
-- **Efeito (hipótese):** numa GPU cujo tipo de download seja cacheado sem coerência, um download pode entregar ao guest
-  bytes velhos. Em placas NVIDIA de desktop costuma existir um tipo cacheado **e** coerente, que satisfaz a preferência;
-  não foi conferido qual tipo a RTX 5060 Ti do usuário recebe. É mais provável em Android, Intel e alguns drivers de AMD.
-- **Para o `blkcmp`:** o resultado síncrono da rodada 4 (8.6) supõe staging coerente. O planejador não conferiu isso na
-  máquina do usuário, e o log não diz. Daqui para a frente, o `blkcmp` invalida antes de comparar e registra se a memória
-  era coerente.
-- **Contrato:** é o contrato de memória (GPU → CPU) do `architecture-plan.md` 2.2. É candidato a item próprio (invalidar
-  no pool depois da conclusão, em todos os downloads), com A/B, separado do T4.
-
-#### 7.7.4 Conferência do planejador e desenho do conserto (2026-11-08, árvore `ef087b9`)
-
-**R7.7-1 e R7.7-2 conferidos por leitura.** Antes de `a625ee8`, o vetor do pool só era tocado pela thread de
-preparação: `FreeDeferred` (TFB, sob `flush_guard`, `vk_query_cache.cpp:878-881`; buffers e texturas pelo
-`async_buffers_death_ring` no `TickFrame`, `buffer_cache.h:121-124`, `texture_cache.h:193-196`). `a625ee8` acrescentou a
-busca na thread de fencing (`vk_staging_buffer_pool.cpp:139-142`), que concorre com `CreateStagingBuffer`
-(`emplace_back`, `:284`) e com `ReleaseLevel` (`erase/remove`, `:310`), este chamado pelo `TickFrame` sem trava de cache
-(`vk_rasterizer.cpp:1231`). A trava de cache que os pops de buffers e texturas tomam não cobre o TFB nem o `TickFrame`.
-
-**Ponto novo (verificado):** o alocador VMA é criado com `VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT`
-(`vulkan_device.cpp:744`), e `Buffer::Invalidate` chama `vmaInvalidateAllocation` (`vulkan_wrapper.cpp:534-537`). Mesmo
-sem a busca, invalidar pela VMA na thread de fencing viola o contrato declarado do alocador enquanto a preparação cria
-ou destrói buffers. Que a implementação atual da VMA não trave nada nesse caminho é hipótese (a VMA não está no
-repositório) e não basta (`AGENTS.md` 5.2). O conserto sugerido em 7.7.3 ("identidade estável com lifetime retido")
-precisa, portanto, também tirar a VMA da thread de fencing.
-
-**Lifetime (verificado):** uma ref deferred tem `tick = max` e `deferred = true`; `ReleaseLevel` só apaga entradas com
-`IsFree(tick)`, e `TryGetReservedBuffer` só reusa `!deferred`. A ref só volta ao pool por `FreeDeferred`, chamado depois
-do pop: o pop a põe no `async_buffers_death_ring` (`buffer_cache.h:742`, `texture_cache.h:975`) ou no `free_queue` (TFB).
-A alocação (`VkDeviceMemory` e faixa) é estável enquanto isso; só o elemento do vetor se move.
-
-**Desenho proposto (classe contrato: sincronização entre threads):**
-1. Na criação (`CreateStagingBuffer`, thread de preparação), o pool registra na entrada, e `Ref()` copia para o
-   `StagingBufferRef`, um descritor de invalidação imutável: `coherent`, o tipo de memória (para o log) e, se não
-   coerente, `VkDeviceMemory`, deslocamento e tamanho já alinhados a `nonCoherentAtomSize` dentro da alocação, obtidos
-   de `vmaGetAllocationInfo` na mesma thread que cria. O codador confirma, com `arquivo:linha` no código da VMA buscado
-   pelo CMake, que a faixa alinhada não alcança outra alocação do mesmo bloco (a VMA alinha tipos não coerentes ao átomo;
-   hipótese até conferir). Se não puder garantir, usar alocação dedicada para `Download` não coerente e dizer o custo.
-2. `Invalidate(ref)` não busca nem toca a VMA: se `coherent`, nada; senão `vkInvalidateMappedMemoryRanges` com a faixa
-   da ref (sem sincronização externa exigida pelo Vulkan para essa chamada; o codador cita a especificação). `Coherence`
-   (blkcmp) lê o campo da ref. Some `NotFound` desse caminho, e com ele o `throw` (R7.7-2 resolvido por construção, não
-   por captura).
-3. Ref sem descritor (por exemplo, a do stream buffer, que tem `usage{}`/`index{}`) chegando a `Invalidate`: falha
-   fechada, `ASSERT_MSG` mais `std::abort` com log `Critical` (invariante interna; nunca ler nem anunciar download).
-   Não há recuperação nova (`architecture-plan.md` 12.2 b continua separado).
-4. Os contadores `download_search_*` deixam de existir; ficam a linha de coerência/tipo de memória por sessão e
-   `download_invalidations`. A linha `Download staging` do BackStats muda de forma: o codador ajusta
-   `back_thread_stats.cpp:89-96` e o FrameStats/harness que dependerem dela.
-5. Testes: um caso que falha no código atual. Opção barata: um modelo do pool no harness (vetor real de entradas,
-   `Ref()` real) com uma thread que cria/coleta e outra que invalida uma ref deferred válida, sob TSan; com a busca
-   antiga, TSan acusa; com o descritor, não. Mais o caso da ref sem descritor (morte esperada, sem leitura). Mutações:
-   voltar a buscar no vetor; invalidar faixa sem alinhar; tratar "sem descritor" como coerente.
-
-**Alternativas recusadas:** trava no pool (não cobre a VMA nem o `vmaCreateBuffer` de outros caches no mesmo alocador);
-tirar `EXTERNALLY_SYNCHRONIZED` (muda padrão global, exige A/B e não resolve a busca); mover a invalidação para a
-preparação (obrigaria a esperar a fence lá).
-
-**O que derrubaria o desenho:** a VMA não alinhar tipos não coerentes ao átomo e a alocação dedicada custar acima do
-orçamento; ou existir outro chamador de `Invalidate` com ref não deferred cujo lifetime não seja retido.
-
-#### 7.7.11 Validação no Windows (usuário roda, planejador analisa; 2026-11-08)
-
-Builds `Release` + `Embedded`, `EDEN_BACK_THREAD_STATS=1`, perfil `base`; política efetiva igual nos dois braços
-(`held_write_grain=grain-4`, `held_write_merge=on`, conferida no log). Main = `3165974` (`dev`); Pai = `2028d03`
-(`temp/ab-7.7-pai`: produção = `a625ee8^` + A2.1, conferida por diff). Zip `vibeden-logs-20261107-232922`.
-
-- **Compilação e testes (verificado):** primeira compilação das unidades Vulkan/templates sem erro; MSVC
-  `tests.exe "[invalidate]"`: 9 casos / 4044 asserções passam (12 no Linux menos as 3 mortes POSIX).
-- **Log (verificado):** `download staging: host-coherent=sim (memory type 3)` no FE e no Pokopia; `Download staging:
-  0 non-coherent invalidations/s` em todos os relatórios; nenhuma linha "pool search"; nenhum `UNREACHABLE` do staging.
-  A RTX é coerente: **o ramo não coerente não foi exercitado** no jogo, só no teste do helper real.
-- **Críticos fora do item:** `memory_manager.cpp:296` (4×) num Main do FE, 3 ms depois do `ForceStop`; `Userspace
-  PANIC` do Pokopia nos dois Pai, no instante do `ForceStop`. Ambos no encerramento, fora do caminho de download;
-  não atribuídos ao 7.7 (hipótese, não investigada).
-- **A/B (medido, usuário, alinhamento de AGENTS 7):**
-
-  | Rodada | jogo | draws/s | busy | µs/draw | FPS (FrameStats, janela) |
-  | --- | --- | --- | --- | --- | --- |
-  | Main 1 | FE | 75.924 | 82,7% | 10,907 | 25,4 / 22,0 / 19,1 / 20,1 |
-  | Pai 1 | FE | 72.394 | 83,1% | 11,483 | 24,1 / 19,8 / 19,2 / 18,6 |
-  | Main 2 | FE | 73.717 | 83,1% | 11,283 | 23,3 / 18,5 / 19,7 / 19,9 |
-  | Main | Pokopia | 175.751 | 52,2% | 2,972 | 57,6 / 57,4 / 58,0 / 59,6 |
-  | Pai 2 | Pokopia | 174.639 | 50,9% | 2,917 | 52,8 / 57,2 / 57,2 / 57,2 |
-
-  FE: Main −1,7% e −5,0% em µs/draw contra o Pai; a diferença entre as duas rodadas Main (3,4%) passa do ruído
-  habitual (0,3–0,5%), então a leitura é só "**não foi demonstrada regressão**", não ganho. Pokopia: +1,9% numa rodada
-  por braço (o Pai 1 do Pokopia ficou fora: a janela alinhada caiu noutra cena, 95 mil draws/s, aos 200 s). Para o
-  custo passar de 5% no FE, o Pai teria de ficar abaixo de 10,57 µs, fora de tudo o que se observou; o item cabe no
-  orçamento nesta janela. p99 e 1% low variam rodada a rodada nos dois braços, sem padrão por braço.
-- **Conclusão:** 7.7 validado no Windows dentro dos limites acima. Fica aberto: ramo não coerente sem GPU que o use;
-  restrição de lifetime (7.7.6/7.7.9) e o item Dono do `Composite`.
 
 ### 7.8 Dono do `Composite`: ações de syncpoint podem rodá-lo fora da thread da GPU
 
@@ -1627,42 +1105,6 @@ recorte. Mutações: tirar o prefixo da comparação; voltar o teto de 8 MiB; so
 
 **Windows:** Ocarina tela de título inteira e contagem de recortes; A/B contra o `dev` anterior com `EDEN_BACK_THREAD_STATS=1`:
 FE e Bananza (tempo da trás por draw, por dispatch, bytes marcados) e Ocarina (mesmo + imagem); orçamento AGENTS 4.
-
-#### 7.9.8 Regressão no FE (planejador, 2026-11-09; `20261109-185446_Main_base_dd4242c`, zip `vibeden-logs-20261109-185452`)
-
-**Medido (uma partida, `EDEN_BACK_THREAD_STATS=1`, praça do FE, relatórios de 46 a 58 s):** draws/s caem de 43,4 mil para 33,6 mil
-enquanto a thread de trás fica em ~77% ocupada; o custo por draw do `prepare draw` sobe de 10,95 para 17,59 µs em 12 s (referência
-antes do lote: 10,85 µs de **toda** a trás por draw; agora 17,4 a 23,2 µs). O trecho que cresce é `stage buffers` (12,7% → 25,0% do
-tempo); `queries` fica em 0,1% (o 7.5 não aparece aqui). A linha `Native storage bindings (7.9.2)` mostra o motivo: ~24 mil bindings
-nativos/s, **210 a 254 MiB por binding escrito**, crescendo com o tempo, "read" de 4,6 a 6,1 TB/s em tamanho de binding e a fila de
-downloads em 4,4·10¹² MiB/s. Junto, a espera no lock do `OnCPUWrite` dobra (0,54 → 1,08 s/s): cada binding escrito marca centenas de MiB
-como modificados pela GPU, e as escritas da CPU do jogo nessa faixa passam a ser seguradas.
-
-**Perfil de CPU do usuário (Visual Studio, mesma build e jogo, só capturas de tela):** `Memory::Impl::HandleRasterizerWrite`
-(lambda interna) com 36,5% do total e 28,8% de CPU própria, chamado por `Write32` (34,5%); `RtlBackoff` entre as principais (espera
-ativa de lock); `WordManager::ForEachModifiedRange` dentro de `BufferCache::SynchronizeBuffer` com 4%. Coerente com o acima: as
-escritas da CPU do jogo caem em páginas marcadas como modificadas pela GPU e disputam o lock com a thread de trás, que varre faixas
-enormes por draw.
-
-**Conclusão (medida, uma rodada; a causa aponta o 7.9 pelo nome da linha, não por A/B):** "o alcance contíguo inteiro" do 7.9.2 cobre,
-no FE, a alocação inteira (heap) do jogo, e o custo por draw escala com ela. É o "o que derrubaria" da decisão do 7.9 (memória e custo
-fora do orçamento). O risco declarado em 7.9.2 (o tamanho inferido cobre o pool vizinho) se confirmou como custo. **Próximo:** desenho
-(planejador) para limitar o binding nativo ao que o programa alcança, sem voltar a cortar o caso do Ocarina (15,8 MiB); um braço de
-confirmação barato é o mesmo `dev` com o binding nativo limitado a 32 MiB e contador de corte.
-
-**A/B (usuário, 2026-11-09; zip `vibeden-logs-20261109-193644`; FE na praça, perfil `base`, uma rodada por braço, medido):**
-`c95aa82` (pai do 7.9, sem 7.9/7.5/S11/`eb1ebc0`) contra `dd4242c`.
-
-| Braço | draws/s (estável) | busy | busy ÷ draw | `stage buffers` | FPS (FrameStats) |
-| --- | --- | --- | --- | --- | --- |
-| `c95aa82` (pai) | 75–79 mil | 83% | ~10,8 µs | 6,4–6,5%, estável | 19,7–20,9 |
-| `dd4242c` | 29–40 mil, caindo | 79–81% | 20–27 µs, subindo | 9,6% → 27,8%, subindo | 7,5–9,5 |
-
-O pai reproduz a referência antiga (10,85 µs por draw, ~20,5 FPS). A diferença está entre os dois commits; o trecho que cresce é o
-`stage buffers`, que no 7.9.9 se mostrou proporcional ao tamanho lido do binding nativo. O A/B cobre o lote todo entre os dois
-commits; a atribuição ao 7.9 vem do trecho e da linha `Native storage bindings`, não de um braço só com o 7.9. Perfil do Visual
-Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRange` em `SynchronizeBuffer`, `memset`, `RtlBackoff`,
-`CollectOne`). As partidas com o perfil `play` não geram FrameStats; ficam sem número.
 
 #### 7.9.11 Desenho fechado: o custo do binding nativo deixa de crescer com o tamanho ligado (planejador, 2026-11-10; sobre `6fb0804`)
 
@@ -1850,27 +1292,6 @@ alcance escrito).
 **Não compilam:** `buffer_cache.h` (templates), `vk_*`, `core/memory.cpp`.
 **Pare se (todas as etapas):** aparecer leitura ou escrita do estado novo fora das funções listadas, acesso entre threads novo,
 ou um ponto que ligue bit de `CPU`/`Untracked` fora dos dois citados na E1-A.
-
-#### 7.9.17 Bisect do usuário (2026-11-10)
-
-O usuário testou cerca de dez commits no FE e fechou o par: `c95aa82` limpo, `4eb1959` sujo. `4eb1959` é o commit do 7.9.2 e
-`c95aa82` é o pai direto dele (verificado no git). **Medido pelo usuário, relato sem logs.** Fecha por A/B a atribuição que 7.9.8
-fazia pelo nome da linha: a regressão do FE entra inteira nesse commit. O revisor tinha desviado para o custo do 7.5 (7.5.20),
-que é secundário (~1 FPS, não provado) e não deve disputar prioridade com este item.
-
-**Branch de teste `tempo-revert-79` (pedido do usuário, 2026-11-10; não é entrega):** `dev` `bcff4e5` mais quatro reversões, na
-ordem `4963cde`, `3d253c7`, `398ccca`, `4eb1959`. As três primeiras só saem porque `4eb1959` não reverte sozinho (conflito em
-`buffer_cache.h` e `storage_buffer_size.h`). E1-A e E1-B ficam. O cache de buffers volta ao de `c95aa82` mais a E1. Rodou:
-`msvc-check` contra o `dev` (7 verificados, 5 não verificados por Vulkan/glad, 0 achados) e `ir_suite.sh '[storage-ranges]'`
-(3 casos / 35 asserções). Não rodou: build do Windows e jogo. Efeito esperado: FE perto do pai; vídeo do Ocarina de novo com a
-metade preta (hipótese). O `tools/storage-cache-harness` some no branch e o `AGENTS.md` 6 ainda o cita lá.
-
-**Rodada do branch (usuário, 2026-11-10; `20261109-233815_Pai_base_45dca14`, log, `.info` e CSV enviados soltos; uma partida, medido):**
-compila no MSVC e roda. FE na praça, perfil `base`: 19,0–19,6 FPS (pai `c95aa82` 19,4–20,1; dois tetos 18,4–19,1; `dev` base
-11,6–11,9). Peças seguradas 937 mil/s (nível do pai). A trás fica em 12,6 µs por draw contra 11,1 do pai, com a mesma assinatura
-dos braços que têm os segmentos do 7.5 (7.5.20): `lock wait` 17,2%, `clear` 3,4%, 439 fences/s e 1.114 submits/s (22,6 e 57 por
-quadro). Leitura: revertido o 7.9 o FPS volta ao do pai dentro de ~0,5 FPS, diferença que uma partida por braço não resolve; a
-trás continua ~13% mais cara por draw, fora do 7.9. Ocarina não foi rodado neste branch.
 
 #### 7.9.18 Análise das rodadas e rascunho: o alcance do binding nativo passa a vir do programa (planejador, 2026-11-10; sobre `1025807`; classe contrato; **rascunho incompleto de propósito: faltam dois fatos, pedidos na rodada do fim**)
 
@@ -2330,59 +1751,6 @@ mesmos bytes por segundo de antes (prova de resultado igual).
 **Classe:** localizada (muda como se chega ao resultado, não o resultado; uma thread só, a do bind). Se a leitura mostrar
 que a posição é escrita por mais de uma thread, vira contrato e o codador para.
 
-#### 7.9.36 Parecer do desenho CQ2 sobre `7c84528` (revisor, 2026-11-12)
-
-**Veredito:** bloqueado. [B] abertos: 7.9-B7, 7.9-B8. Peça: 7.9.35. Volta só o delta dos dois pontos.
-
-- **[B] 7.9-B7: a condição de exatidão que o rascunho manda o codador conferir já é falsa no código.** O rascunho pede
-  que a geração suba **depois** de a tabela de páginas mudar. Evidência (verificado, lido em `7c84528`):
-  `memory_manager.cpp`, `Map`, `MapSparse` e `Unmap` fazem `++mapping_generation` **antes** de `PageTableOp`,
-  `BigPageTableOp` e do corpo do `Unmap`. `Map` roda em thread de serviço e o binding na thread de trás, sem o
-  `command_map_mutex`. Sequência que guarda resultado velho com geração nova: a thread de serviço sobe a geração; a
-  trás lê a geração nova e calcula com a tabela ainda antiga; a tabela muda; no draw seguinte a chave bate e o binding
-  antigo é reaproveitado para sempre. O `contiguous_runs` de hoje tem a mesma janela (preexistente), mas o memo a
-  estende de um trecho a todo o binding. O codador pararia aqui, e a correção mexe em contrato do `MemoryManager`
-  (quem mais lê `CommandMapGeneration`), que não é dele decidir.
-  Fecha quando: o desenho diz o mecanismo. O da referência serve: Fritchii `fritchii-v5.8.4` (`4f5c531`),
-  `memory_manager.cpp`, `map_serial.fetch_add` no **fim** de `PageTableOp` e `BigPageTableOp` ("Bumped after each page
-  table change"), e o leitor lê o serial **antes** da consulta ("a map in between makes the memo miss next time").
-  Aqui caberia subir também depois (mantendo a subida de antes para quem já a usa), com o leitor lendo a geração antes
-  de calcular. Teste do protocolo num cabeçalho puro: mapa entre a leitura da geração e o fim do cálculo faz o memo
-  errar na consulta seguinte; a mutação "ler a geração depois do cálculo" derruba uma asserção.
-- **[B] 7.9-B8: o desenho não parte da referência (`AGENTS.md` 4 e 11), como a própria nota de 7.9.35 admite.** Fecha
-  quando o desenho diz o que porta, o que muda e por quê. Leitura feita nesta revisão, para o planejador conferir
-  (verificado por leitura de `4f5c531`; nada do Fritchii rodou):
-  1. **Memo de uniform** (`buffer_cache.h`, `BindGraphicsUniformBuffer`, `UniformBindMemo`): chave `binding_epoch`,
-     `map_serial`, id do espaço de endereços, canal, endereço e tamanho; guarda o endereço de dispositivo e mantém o
-     `buffer_id`. É o CQ2b.
-  2. **Memo de storage** (`ResolveStorageBinding`, `StorageBindingMemo`): guarda **outro passo**, o `FindBuffer` mais
-     `ResolveMultiRangeStorage`, com a mesma chave e `binding_epoch` (sobe quando um buffer é criado, unido ou
-     apagado). É justamente o passo que 7.9.35 diz que "não muda". O que 7.9.35 propõe guardar (layout, trecho
-     contíguo, tradução) a referência **não** guarda no binding.
-  3. **Camada de memória:** `GpuToCpuAddress` tem um cache de tradução por thread, validado pelo serial (comentário:
-     Eglantine `b1e650849e`, trás de 13,64 para 13,25 ms por quadro, medida deles); `MaxContinuousRange` tem um cache por
-     thread de 1.024 entradas com hash, sem mutex, no lugar dos nossos 32 com busca linear sob mutex.
-  4. Os dois memos da referência ficam atrás de `EDEN_NX2_EXP18` e desligam com fences exatas.
-  O desenho precisa decidir entre (a) o memo por binding de 7.9.35, (b) os caches da camada de memória, que cobrem CQ2
-  e CQ2b num lugar só, sem chave por consumidor, e (c) os dois. O contador de acertos do `contiguous_runs` que 7.9.35
-  já propõe decide: sem ele, a hipótese "o cache de 32 se descarta sozinho" continua hipótese.
-- **[D] 7.9-D18: entradas do cálculo que a chave não lista.** `NativeStorageBinding` lê `native_storage_caps` (as
-  janelas de marca e de sincronização, que vêm de política) e `runtime.GetStorageBufferAlignment()` (verificado).
-  Alternativa: o desenho diz que são constantes na sessão, com o ponto onde são fixadas, ou entram na chave.
-  O espaço de endereços também: a posição é por canal, e a referência põe o id do `MemoryManager` na chave; custa um
-  inteiro.
-- **[D] 7.9-D19: efeitos por draw que o reaproveitamento precisa repetir, além dos que 7.9.35 lista.** O cálculo de
-  hoje também soma `native_ssbo_marked_bytes`, `native_ssbo_extent_marks`, `native_ssbo_extent_unproven` e
-  `native_ssbo_extent_unresolved`, e escreve o aviso limitado de faixa cortada (verificado, `NativeStorageBinding`).
-  Alternativa: o memo guarda o registro pronto desses efeitos e um único ponto os aplica nos dois caminhos, com o
-  teste "linha `Native storage bindings` igual com e sem memo" sobre a mesma sequência de bindings.
-- **[D] 7.9-D20: classe.** Com 7.9-B7 a mudança toca a ordem de publicação da geração entre threads. O memo continua
-  localizado; a parte do `MemoryManager` é contrato e merece commit e teste próprios.
-
-**Rodou:** só leitura (`buffer_cache.h`, `memory_manager.cpp`, `memory_manager.h` em `7c84528`; `buffer_cache.h`,
-`buffer_cache_base.h` e `memory_manager.cpp` do Fritchii `4f5c531`). **Não rodou:** nenhum harness nem medida; é
-desenho sem código. Próximos ids: 7.9-B9 e 7.9-D21.
-
 #### 7.9.36 CQ2: os pareceres 7.9-B7 e 7.9-B8 aceitos; o desenho volta para ser refeito a partir da referência (planejador, 2026-11-12)
 
 - **7.9-B7 aceito:** `Map`, `MapSparse` e `Unmap` sobem `mapping_generation` **antes** de mudar a tabela, e `Map` roda
@@ -2545,30 +1913,6 @@ O desenho é 7.9.37, aprovado em 7.9.38 e 7.9.39, com estas decisões sobre as d
 - **7.9-D25 aceita:** contador de acertos de P4 separado dos de P2 e P3; o FE é o controle.
 - **Ordem dos commits:** P1, P2, P3, P4, cada um com o seu teste. Classe: P1 contrato, P2 a P4 localizadas.
 
-#### 7.9.41 Relato: CQ2 implementado (subagente codador, conferido só pelo planejador; 2026-11-13; `bbf5e420`, `68b2dd9c`, `85ca0973`, `15edb3fc`)
-
-**Sem revisão do revisor (autorização do usuário, `native-shader-gaps.md` S15.69): pendente antes do `main`.**
-
-- **P1 `bbf5e420`:** `video_core/map_generation.h` (contador e escopo de mudança); `Map`, `MapSparse` e `Unmap` abrem o escopo
-  depois do lock; os leitores leem por `Read()`. Sem desvio do desenho.
-- **P2 e D24 `68b2dd9c`:** memo do binding nativo de storage por posição; o cálculo virou `ComputeNativeStorageBinding`, sem
-  efeitos, e `ApplyNativeStorageEffects` é o ponto único (estatísticas, corte, nulo) nos dois caminhos. Contadores por draw
-  novos na linha `Native storage bindings`. `EDEN_BACK_THREAD_STATS=2` recalcula cada acerto, compara, conta e avisa o
-  primeiro. Dois desvios pequenos: `GetMemoryLayoutSize` foi para dentro do caminho nativo (o acerto o pula), e o `ASSERT`
-  do endereço desalinhado nomeia o `gpu_addr` em vez do `cbuf_index`.
-- **P3 `85ca0973`:** memo da resolução de storage (porte do Fritchii `4f5c531`), `binding_epoch` em `ChangeRegister`.
-- **P4 `15edb3fc`:** memo de uniform (porte), com a mudança declarada do uniform não mapeado (nulo, contador, aviso).
-- **Rodou (subagente):** `storage-cache-harness`, 20 casos: 421, 467 e 474 asserções (estatísticas desligadas, ligadas e
-  conferência), opt e ASan+UBSan, sementes 1, 11 e 12; 131 mutações, todas derrubadas por asserção; `msvc-check` 0 achados
-  em 8 arquivos; os gabaritos de `buffer_cache.h` instanciados à mão num `clang -fsyntax-only` (o `msvc-check` não vê corpo
-  de gabarito). **Conferência do planejador:** leitura do diff de `map_generation.h`, `memory_manager.cpp` e dos três
-  caminhos de acerto em `buffer_cache.h` contra 7.9.37 e 7.9.40.
-- **Fora do harness (dito pelo subagente):** o campo canal da chave de P3, o contador de percursos em `memory_manager.cpp`, e
-  a ordem "subida de saída antes de soltar o lock" (só leitura).
-- **Não compila na nuvem:** gabaritos de `buffer_cache.h`/`buffer_cache_base.h`, `memory_manager.cpp`,
-  `back_thread_stats.cpp`, `gl_buffer_cache.cpp`.
-- **Rodada:** `windows-pending.md`, linha "CQ2".
-
 #### 7.9.54 7.9-B9: fechamento do planejador, identidade completa do candidato (planejador, 2026-11-14; sobre `c6fb0b1`)
 
 - **Problema (verificado):** `ir_opt/global_memory_to_storage_buffer_pass.cpp`, `Track`, lambda `add_candidate`: `same`
@@ -2607,105 +1951,6 @@ O desenho é 7.9.37, aprovado em 7.9.38 e 7.9.39, com estas decisões sobre as d
   limitações continuam declaradas em 7.9.46.
 - **Pare se:** a medida no zip mostrar programa que perde binding por orçamento depois da correção, ou se a correção
   pedir mudança no backend além da identidade.
-
-#### 7.9.55 Relato: identidade completa do candidato de storage, 7.9-B9 (codador, 2026-11-14; `c8b4e9f..c6a54c8`)
-
-Um commit (`c6a54c8`), pelo fechamento 7.9.54. Classe localizada; nenhuma lacuna de contrato.
-
-- **O que mudou (verificado):** `ir_opt/global_memory_to_storage_buffer_pass.cpp`, `Track`, lambda `add_candidate`: `same`
-  passou a ser `o == result`, a igualdade do próprio `StorageBufferAddr` (índice, deslocamento e `indirect`), para ponteiro
-  direto e para entrada de tabela; o comentário acima da lambda foi reescrito. `CACHE_VERSION` do Vulkan 46 para 47
-  (`vk_pipeline_cache.cpp`, com a linha de histórico) e do OpenGL 24 para 25 (`gl_shader_cache.cpp`; o comentário que
-  espelha o número do Vulkan dizia 45, atrasado desde o 46, e agora diz 47). Nada mais foi tocado.
-- **Os outros pontos de identidade (verificado, por leitura, nomes de símbolo):** já usam o banco: `StorageBufferAddr` com
-  `operator<=>` padrão (ordem e igualdade do `info.set`, `info.writes`, `info.set.contains/find/index_of`);
-  `CollectPointerSlots` (`std::ranges::find(slots, pointer)` e o teste de `phi_bases`, que compara `other.index`);
-  `DynamicTableEntries` (`std::ranges::find(entries, entry)`, entrada com `.index`); `ResolvePhiBases`
-  (`array.index == phi_base.index`, `declared_slots`/`declared_entries` por valor inteiro); `BindPhaseTwoCandidates`
-  (`info.set.contains`, o holder montado com `.index = entry.index`); `CollectStorageBuffers` (o holder inserido em
-  `info.set` com `.index = candidate.index`); `MeetsBias` (`storage_buffer.index == bias.index`); `JoinStorageInfo`
-  (compara `cbuf_index`, `cbuf_offset`, `count` e `indirect_offset`); no backend, `spirv_emit_context.cpp`,
-  `table_entry_address` acha o holder por `cbuf_index`, `cbuf_offset` e `indirect_offset == ~0U`. Nenhum omitia o banco;
-  o único era o `add_candidate`. O roteamento por acesso no backend lê os descritores do `info`, que já os traz com o banco.
-  Backend GLSL: só vi que `glsl_emit_context.cpp` itera `storage_buffers_descriptors`; GLASM não li (hipótese: não deduplica por conta própria).
-- **Harness:** `sh tools/native-shader-harness/ir_suite.sh`, GCC, `-O0`, Catch2 3.4.0. Filtro `[storage-table],[storage-array]`:
-  base `c8b4e9f` 12 casos / 197 asserções, entrega 14 / 267, tudo passa. Filtro completo de armazenamento
-  (`[storage-table],[storage-array],[storage-ranges],[storage-untracked],[storage-write-extent]`): base 25 casos / 1069
-  asserções, entrega 27 / 1139, tudo passa (os 2 casos novos e 70 asserções são a única diferença; nenhum caso existente
-  mudou de resultado).
-- **Casos novos** (`native_shader.cpp`, junto de `LoadTableEntry`/`TABLE_HOLDER`; helper `LoadTableEntryIn` com o banco):
-  "Candidates of two constant buffers at the same offset are two candidates, table entries" (`Select` entre a entrada `+8`
-  do holder de cb0 e a de cb1, leitura e escrita: 4 descritores na ordem entrada/holder por banco, escrita só nas entradas,
-  nenhum acesso não rastreado, o acesso continua global, 2 `LoadStorage64` dos holders) e "... direct pointers" (`Select`
-  entre `cb0[0x120]` e `cb1[0x120]`: 2 descritores, escrita marcada nos dois, acesso global, nenhuma troca por `LoadStorage32`).
-- **Mutação (verificada):** voltar a comparação a `offset` e `indirect` derruba os dois casos por **asserção**: o de tabelas
-  em `REQUIRE(descriptors.size() == 4)` (3 == 4) e o de ponteiros diretos em `REQUIRE(descriptors.size() == 2)` (1 == 2);
-  2 de 2 derrubadas, 71 asserções no filtro `[storage-table]`, 2 falhas. Sem a mutação, 0 falhas. Mutação desfeita (o arquivo
-  do passe foi comparado byte a byte com a cópia boa).
-- **Medida no corpus (medido, uma execução por braço, determinística):** `docs/dumps/shaders.zip` extraído fora do
-  repositório (8524 arquivos), caso oculto `[.native-shader-captured]` (`NATIVE_IR_TEST=native_shader_captured.cpp`,
-  `EDEN_NATIVE_SHADER_FIXTURES`, `EDEN_NATIVE_INFO_REPORT`), no `c8b4e9f` e na entrega. O relatório de informação não traz os
-  descritores de storage; acrescentei **só em cópias de trabalho dos dois braços, fora do commit**, ao fim de cada linha, a
-  contagem e a lista `índice:offset:indirect:count:is_written` de `storage_buffers_descriptors`. Resultado: **1766 programas
-  traduzidos em cada braço (894 sem storage, 872 com), relatórios idênticos byte a byte depois de ordenados: 0 programas
-  mudam o conjunto de storage** (nem a lista, nem `untracked_global`, nem `dropped`). Nenhum programa perde binding por
-  orçamento, então a condição "Pare se" não vale. Hipótese do planejador confirmada neste corpus. O caso oculto termina com
-  1 de 3 casos falhando **nos dois braços, com a mesma saída** (14 de 206 computes recusam com "constant read the emulator did
-  not make", antes de chegar ao relatório; o fragmento/vértice terminam com 833 e 713 traduzidos): é defeito herdado do
-  caso oculto neste ambiente, não da entrega; não investiguei a causa.
-- **msvc-check:** `sh tools/msvc-check/run.sh c8b4e9f` sobre a entrega inteira (3 commits, incluindo o commit de ferramenta):
-  `msvc-check: 4 file(s): 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
-- **Não compilou na nuvem:** `vk_pipeline_cache.cpp` e `gl_shader_cache.cpp` (só uma constante e comentário; passaram pelo
-  `msvc-check` como `checked`, que analisa a sintaxe, não o link). O passe e o teste compilam e rodam no harness.
-- **Só o Windows confirma:** que o cache de shaders refeito (versão 47) abre e que os jogos de referência traduzem como antes
-  (no corpus do Ocarina nenhum programa mudou; Pokopia/FE/Bananza não têm dumps neste zip). Sem partida própria, como o
-  fechamento manda: entra no build da primeira linha de `windows-pending.md`.
-- **Custo esperado:** nenhum caminho por draw, report ou dispatch tocado; é uma comparação a mais por candidato na tradução
-  (uma vez por programa).
-- **Lacunas locais decididas:** o comentário de espelho do GL passou a citar 47 e o `CACHE_VERSION` do GL subiu 1 (24 para
-  25), não para o número do Vulkan, porque as sequências são independentes; o helper `LoadTableEntryIn` fica no namespace
-  anônimo dos casos novos, em vez de ampliar `LoadTableEntry` (que tem muitos chamadores); o caso das tabelas escolhe pelo
-  endereço baixo por `Select` e usa a palavra alta da primeira entrada, como o caso vizinho "an address from either of two entries".
-- **Parei por:** fim da entrega.
-
-#### 7.9.56 7.9-B9: leitura do planejador, rebase sobre `07c6dae` e integração no `dev` (planejador, 2026-11-14)
-
-- **Leitura (verificado):** o diff de 7.9.55 faz o que 7.9.54 fechou: `add_candidate` compara o `StorageBufferAddr`
-  inteiro; os outros pontos de identidade já usavam o banco (lista do relato, não refeita pelo planejador).
-- **Rebase.** Entre o fechamento e a integração o `dev` recebeu a refatoração R1 a R7 (`07c6dae`): `Track` mudou para
-  `ir_opt/global_memory/address_tracking.cpp` e os dois `CACHE_VERSION` passaram a ser base mais
-  `Shader::TRANSLATION_REVISION` (`shader_recompiler/translation_revision.h`). O planejador rebaseou a entrega e
-  resolveu o conflito de forma mecânica: a mesma linha no arquivo novo, e a revisão da tradução de 7 para 8 no lugar
-  dos dois números (dá os mesmos 47 e 25 que o relato cita). **Os SHAs de 7.9.55 são os de antes do rebase;**
-  correspondência: `c8b4e9f` → `1fff621`, `c6a54c8` → `4a07a34` (7.9-B9), `5f52e5a` → `f3b3b80` (S16-B1), `e767b8f` →
-  `bd9b10c`. Com isso o reparo que 7.9.54 deixava devido na branch da refatoração está feito aqui.
-- **Refeito na árvore rebaseada (relato de subagente, contagens conferidas contra 7.9.55):** `ir_suite.sh` com
-  `[storage-table],[storage-array]`, 14 casos / 267 asserções; os cinco tags de storage, 27 / 1139; os dois casos novos,
-  2 / 70; a mutação em `address_tracking.cpp` derruba os dois por asserção (`descriptors.size() == 4` e `== 2`);
-  `msvc-check` sobre `07c6dae`: 3 de 3 conferidos, 0 achados. **Impressão digital da tradução**
-  (`fingerprint.sh check`): revisão 7 → 8, cache do Vulkan 46 → 47, **0 programas com outra saída** em 1.766 módulos;
-  o arquivo `docs/dumps/translation.fingerprint` foi regenerado (`a95d044`, só as duas linhas de cabeçalho mudam).
-  Isso confirma, com o backend real, a medida de 7.9.55 feita com remendo local.
-- **Os 14 computes que o caso oculto recusa** ("constant read the emulator did not make") são os de 7.9.47, já
-  conhecidos e parte da impressão digital; não são achado novo.
-- **Não rodou:** MSVC, jogo, A/B. **Sem parecer do papel revisor:** delta pedido em `inbox/reviewer.md`, item 25.
-
-#### 7.9.57 Parecer do delta da identidade dos candidatos integrado (revisor, 2026-11-14; `9fb206d`)
-
-**Veredito:** **7.9-B9 fechado**, M17 fases 1/2 `aprovado`, com Windows/custo ainda pendentes. CQ2 conserva seu aceite.
-(Verificado por leitura) `global_memory/address_tracking.cpp`, `Track::add_candidate`, usa `o == result`: o tipo compara
-índice, offset e indirect. O reparo também vale para ponteiros diretos; não ficou uma segunda comparação antiga no
-arquivo movido pelo R7. `JoinStorageInfo`, conjuntos e ligação de holder mantêm o banco. Revisão compartilhada 8 dá
-Vulkan 47/OpenGL 25; o fingerprint guardado foi atualizado na árvore integrada.
-
-Relatos 7.9.55/56 conferidos contra implementação e casos novos: tabelas e ponteiros diretos entre bancos, leitura e
-escrita, globais preservados e mutação sem banco; 27 casos/1.139 asserções e mutação dos dois casos no rebase, relato do
-planejador/subagente; fingerprint com 0 programas alterados no corpus. Não repetidos. **7.9-B6 continua crítico
-independente** e as deixas D26/D27 continuam como em 7.9.53.
-
-**Rodou:** só leitura do delta integrado, testes e relatos. **Não rodou:** harness/corpus/mutações já relatados, MSVC,
-GPU, jogo ou A/B. A revisão estrutural está em `history/reviewer-structure-2026-11-14.md`, G06/G09; a falha nova do
-cache de objetos R1-B2 não invalida retroativamente um relato que usou pastas separadas. Próximos ids: 7.9-B10/D28.
 
 #### 7.9.57 Ocarina não passa da carga do save em `d1930fc`: análise da partida `093557` (planejador, 2026-11-14)
 
@@ -2816,86 +2061,6 @@ lugar (o que a `093557` deixou). O usuário relata que "agora carregou".
   aparecendo no lugar.
 - **Pare se:** `TryRead` não puder compartilhar o corpo de `Read` sem mudar o caminho rápido de `Read`; ou se o motivo
   novo exigir mexer na chave ou no conteúdo do memo de binding.
-
-#### 7.9.60 Relato: slot de storage não mapeado vira nulo com motivo próprio (codador, 2026-11-14; `bd8bf40..` este commit e os três anteriores)
-
-```text
-Item: slot de storage em memória não mapeada (7.9.59). Commits: `9c4dfa6`, `3578648`, `e7d4b6a` e este (4 commits). Relato: `gpu-contract-inventory.md` 7.9.60.
-Harnesses: storage-cache-harness: 29 casos (28 antes), opt e ASan+UBSan × estatísticas off/on/verify × sementes 1, 11 e 12 = 18 execuções, todas passam (1402 asserções off, 1409 on, 1356 verify); back-stats-harness: 13 casos / 368 asserções, 6 execuções (opt e ASan, ordem declarada e sementes 11 e 12); casos [health] (`NATIVE_IR_TEST=health.cpp ir_suite.sh`): 11 casos / 489 asserções; test_perf_report.py: 34 testes OK (33 antes).
-Mutações: storage-cache-harness `mutants.py` inteiro: 180 de 180 derrubadas por asserção, controle 0 de 29 em cada um dos 9 grupos; das novas, 9 de 9 (`slot-unmapped-read-as-zero`, a pedida, derruba o caso novo; `slot-unmapped-as-holder-null`, `slot-unmapped-named-as-holder`, `slot-unmapped-sign-of-holder`, `slot-read-with-assert`, `slot-null-not-counted`, `size-word-read-with-assert`, `size-word-not-counted`, `report-slot-unmapped-omitted`). À mão, desfeitas: `HealthSignOf(SlotUnmapped)` trocado para o sinal do holder derruba `health.cpp:261` (1 de 11 casos); no `perf_report.py`, tirar o sinal novo ou lê-lo como `unmapped` derruba o teste novo (controle 34 OK).
-msvc-check: msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s).
-Não compilou na nuvem: `memory_manager.cpp` (inteiro; o `msvc-check` só analisa a sintaxe, com as instanciações explícitas) e os gabaritos de `buffer_cache.h` no `BufferCache` real. Os corpos reais de `StorageBufferBinding` e vizinhos foram instanciados sobre o `FakeGpu` (harness, g++ `-Wall -Wextra -Werror`) e, à mão, com `clang++ -fsyntax-only` e as advertências que fazem as vezes do `/we` do MSVC (`-Wshadow`, `-Wshorten-64-to-32`, `-Wsign-compare`, `-Wswitch`, `-Wunused-*`) sobre o `cases.cpp` do harness: 0 diagnósticos.
-Só o Windows confirma: Ocarina `base medio` na cena: zero `memory_manager.cpp: assert false`; `table holder null` caindo e `slot unmapped` aparecendo na linha `Native storage bindings` e como `native_null_slot_unmapped` no `[Health]`; o build MSVC de `memory_manager.cpp` e de `buffer_cache.h`.
-Custo esperado: caminho por binding de storage de todo jogo (FE, Bananza, Pokopia, Ocarina). Nenhuma consulta a mais por binding (motivo abaixo); a diferença é o retorno `std::optional<u64>` de `TryRead` no lugar de `u64`, e um teste do motivo. Sem medida; cabe na próxima rodada de saldo que já for acontecer.
-Lacunas locais decididas: (1) motivo novo por último em todas as listas; (2) slot não mapeado conta e avisa em todos os caminhos, inclusive NVN sem tabela, onde antes era nulo silencioso; (3) a palavra de tamanho NVN não mapeada conta no motivo, com aviso próprio (o binding não é nulo); (4) `FakeGpu::TryRead` só obedece a `unmapped_at`; (5) a explicação de cada uma vem abaixo.
-Parei por: fim da entrega.
-```
-
-- **As linhas que mudaram em `StorageBufferBinding` (`buffer_cache.h`):** a primeira leitura passou de
-  `const GPUVAddr gpu_addr = gpu_memory->Read<u64>(ssbo_addr);` para
-  `const VideoCommon::SlotWord slot = VideoCommon::ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr));`, seguida de
-  `if (slot.null_reason) { NativeStorageEffects{.gpu_addr = ssbo_addr, .is_written, .reach_state, .is_null = true,
-  .null_reason = *slot.null_reason}; ApplyNativeStorageEffects(...); return NULL_BINDING; }` e de
-  `const GPUVAddr gpu_addr = slot.value;`. No ramo NVN, `gpu_memory->Read<u64>(ssbo_addr + 8)` passou a
-  `ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr + 8))`; sem valor, `NoteNativeStorageNull` e `NoteHealth` no
-  motivo do slot e o aviso `NVN storage size word not mapped (slot unmapped, total N): ... read as zero` com o orçamento
-  dos motivos; o valor usado continua zero. O resto da função não mudou.
-- **Por que não há consulta a mais por binding (verificado no código):** `MemoryManager::TryRead`
-  (`memory_manager.cpp`) é o corpo que `MemoryManager::Read` tinha, ramo do shim do syncpoint incluído: uma chamada a
-  `GetPointer`, que faz a única tradução (`GpuToCpuAddress`), e o `memcpy`. `StorageBufferBinding` trocou uma chamada
-  por outra, sem `GpuToCpuAddress` antes da leitura. `ResolveSlotWord` (`table_entry.h`) é `constexpr` e só testa o
-  `optional`. `Read` passou a ser `TryRead` mais o `ASSERT(false)` e o mesmo `return {}`; `TryRead` está definido antes
-  de `Read` no mesmo arquivo para poder ser expandido nele. **Medido num modelo, não no MSVC:** um arquivo com o mesmo
-  formato (`TryRead` e `Read` como gabaritos com instanciação explícita no mesmo `.cpp`) compilado com `clang++ -O2` e
-  `g++ -O2`: o `Read<u64>` gerado chama só `GetPointer` e a função do assert, sem chamar `TryRead`. O MSVC não foi
-  conferido; se ele não expandir, o custo é uma chamada a mais em `Read` (o caminho de todos os outros chamadores), e
-  aí a forma seria trocar para uma função auxiliar com `__forceinline`, que não existe no projeto hoje.
-- **Lacunas locais, com o motivo:**
-  1. `SlotUnmapped` entra por último em `NativeStorageNull`, em `Name`, em `HealthSignOf`, no sinal
-     `native_null_slot_unmapped` (depois dos três de tabela, antes de `native_clipped`) e em `null so far`
-     (`..., table entry null N, slot unmapped N;`). Por último porque é o que menos quebra leitores: o padrão
-     `null, unmapped` do `perf_report.py` pega o primeiro `unmapped N` depois de `null so far:`, que continua sendo o
-     primeiro motivo (o teste novo confere). O retorno de `HealthSignOf` para `Count` passou ao último motivo, como o
-     comentário dele já dizia.
-  2. O desenho pede o motivo novo "contado e avisado pelo caminho que os outros motivos usam". Apliquei aos três
-     caminhos que leem o slot (tabela, ponteiro nativo, NVN) e ao compute, que passa por `StorageBufferBinding`. No
-     caminho NVN sem tabela, um slot não mapeado era nulo **silencioso** (zero lido, `return NULL_BINDING`); agora sai
-     como `native storage binding is null (slot unmapped, ...)`, com o nome "native" no aviso mesmo para um programa
-     NVN, porque o aviso é o de `ApplyNativeStorageEffects`.
-  3. A palavra de tamanho NVN não mapeada "conta no mesmo motivo" (7.9.59, passo 3), mas o binding não é nulo: o
-     tamanho cai no recurso de sempre. Contei em `native_storage_null[SlotUnmapped]` e no sinal de saúde, cuja descrição
-     diz isso, e não passei por `ApplyNativeStorageEffects`, cujo aviso diria "binding is null". O contador da linha
-     `null so far` passa a incluir esses casos; com o descritor NVN alinhado a 16 bytes, a palavra seguinte cai na
-     mesma página do slot, então isso é raro (hipótese, sem medida).
-  4. `FakeGpu::TryRead` (harness) é vazio só para endereços de `unmapped_at`; a chave `unmapped`, que desmapeia tudo,
-     continua valendo só para a tradução dos ponteiros, para que os casos antigos dos motivos do ponteiro (`Unmapped`,
-     `NvnNullUnmapped`) continuem lendo o slot e medindo o que mediam. O fake conta as leituras (`try_reads`): o caso
-     novo confere uma por palavra.
-- **Não feito, como pede 7.9.59:** nada confere o deslocamento do slot contra o tamanho do constant buffer; a chave e o
-  conteúdo do memo de CQ2 não mudaram (o nulo retorna antes de `NativeStorageBindingAt`; o caso novo confere que, ao
-  remapear, a posição volta ao mesmo binding). `Read` não muda para nenhum outro chamador; a leitura da entrada da
-  tabela continua com `Read`, depois da tradução de `ResolveTableEntry`.
-- **Texto de referência que acompanha:** `docs/env-switches.md` (os nulos da linha `Native storage bindings`),
-  `docs/architecture-plan.md` 12.6.6 (a lista de sinais) e os README do `perf-report` e do `storage-cache-harness`.
-
-#### 7.9.61 Slot não mapeado: leitura do planejador e integração no `dev` (planejador, 2026-11-14)
-
-- **SHAs no `dev`** (rebaseados sobre `9fb5ec8`; os de 7.9.60 são os de antes): `c04c456` `TryRead`, `ed81ee8` o motivo
-  novo em todas as listas, `f8a5b2f` a ligação e o harness, `fe4daab` o relato.
-- **Leitura (verificado no diff):** `MemoryManager::TryRead` é o corpo antigo de `Read` e `Read` é `TryRead` mais o
-  `ASSERT`; `StorageBufferBinding` troca a leitura do slot por `TryRead` e devolve nulo com `SlotUnmapped` antes de
-  qualquer outra coisa, sem tocar o memo; a decisão é `ResolveSlotWord`, pura, em `table_entry.h`. **Rodado pelo
-  planejador:** `storage-cache-harness/run.sh` (29 casos, todas as execuções passam; precisa de `FMT_INCLUDE` com um
-  fmt 10 ou mais novo, o do sistema é o 9) e `test_perf_report.py` (34). As 180 mutações, o `[health]`, o `back-stats` e
-  o `msvc-check` (8 de 8, 0 achados): do relato.
-- **Lacunas do codador, aceitas:** o motivo novo por último em todas as listas; o slot não mapeado passa a contar e a
-  avisar também no caminho NVN sem tabela (antes era nulo calado); a palavra de tamanho NVN não mapeada conta no mesmo
-  motivo com aviso próprio, embora o binding não fique nulo (o contador `slot unmapped` pode então incluir bindings que
-  não são nulos: dito no texto do sinal).
-- **Risco declarado, sem medida:** `Read` agora passa por `TryRead`. No GCC e no Clang a chamada é expandida no lugar
-  (relato); **no MSVC não foi conferido**. Se não for, todo chamador de `Read` paga uma chamada a mais. Entra na medida
-  de saldo do FE da próxima rodada; se o saldo piorar além do ruído, este é um suspeito a bissectar.
-- **Não rodou:** MSVC, jogo. **Sem parecer do papel revisor**, nem do desenho nem do diff: `inbox/reviewer.md`, item 31.
 
 #### 7.9.63 Decisão sobre 7.9-D28 (planejador, 2026-11-14; sobre `fc573c7`)
 
@@ -3025,325 +2190,6 @@ para sempre aqui (`IsCbufStorageBufferPointer`; a referência reconstrói o pipe
 possível, não medida; (b) a referência marca como escrito só até o alcance e, antes de confiar na prova, compara o resto
 contra um instantâneo (`115e2dbbe1`): comparar com 7.9.26.
 
-#### 7.9.43 Relato: M17 fase 1 implementada (codador; 2026-11-13; `cf922880..047d9535` e o commit deste relato)
-
-```text
-Item: M17 fase 1. Commits: `cf922880..047d9535` (4 commits) e o deste relato. Relato: `gpu-contract-inventory.md` 7.9.43.
-Harnesses: storage-cache-harness: 23 casos (3 novos), opt e ASan+UBSan, estatísticas off/on/verify, sementes 1, 11, 12, todos verdes (510/517/464 asserções); ir_suite [storage-table],[storage-untracked]: 5 casos / 66 asserções; [native-shader],[native-gpu],[store-extent] caso a caso: 459 passam, as mesmas 3 falhas de `cf922880`; policy-harness: 49 casos / 502 asserções, scenarios.py verde; caso oculto [.native-shader-captured] sobre o zip: tabela abaixo.
-Mutações: storage-cache, rodada completa do mutants.py: 149 de 149 derrubadas por asserção (18 novas), controle 0; IR 9 de 9 derrubadas, desfeitas; policy 5 de 5 novas, 64 de 64 no total; controles 0.
-msvc-check: 24 file(s): 21 checked, 0 partial, 3 not checked, 0 failed; 0 finding(s).
-Não compilou na nuvem: buffer_cache.h (templates), vk_compute_pipeline.cpp, vk_graphics_pipeline.cpp, vk_pipeline_cache.cpp, back_thread_stats.cpp (os quatro com sintaxe conferida pelo msvc-check); gl_compute_pipeline.cpp, gl_graphics_pipeline.cpp, gl_shader_cache.cpp (not checked: glad).
-Só o Windows confirma: folhagem e grama fora da cabana; as linhas abaixo; o custo contra o braço off.
-Custo esperado: por draw dos programas afetados, 2 Read<u64> e uma tradução de endereço por entrada (10 por draw nos de vértice e fragmento) e 5 ligações nativas a mais; com estatísticas, uma consulta a gpu_modified_ranges por entrada. Medida que falta: A/B no Ocarina andando.
-Lacunas locais decididas: lista em "Decisões locais".
-Parei por: fim da entrega.
-```
-
-**O que mudou, por commit.**
-- `a31d5ec1` (ligação): `shader_info.h` `StorageBufferDescriptor::indirect_offset` (`~0U`, último campo, nas comparações
-  padrão); `buffer_cache_base.h`/`buffer_cache.h` `BindGraphicsStorageBuffer`, `BindComputeStorageBuffer`,
-  `ComputeStorageBufferBinding` e `StorageBufferBinding` recebem o deslocamento; em `StorageBufferBinding`, com
-  deslocamento, a palavra do cbuf é o holder, `VideoCommon::ResolveTableEntry` (cabeçalho puro novo
-  `buffer_cache/table_entry.h`) decide a entrada e o ponteiro, e o ponteiro segue por `NativeStorageBindingAt` (memo,
-  janelas, alcance escrito), como ponteiro nativo mesmo se o chamador diz que o programa não é nativo; os nulos passam por
-  `ApplyNativeStorageEffects` com os motivos novos de `NativeStorageNull` (`TableHolderNull`, `TableEntryUnmapped`,
-  `TableEntryNull`, em `storage_buffer_size.h`); `back_thread_stats.h`/`.cpp`: contadores `native_table_entry_bindings` e
-  `native_table_entry_gpu_written` e a linha; as quatro chamadas dos pipelines passam `desc.indirect_offset`.
-- `3f6249e1` (tradutor): `global_memory_to_storage_buffer_pass.cpp`: `StorageBufferAddr::indirect`,
-  `TableEntryCandidate` (forma de holder imediato), caso `LoadGlobal64` no `Track` nativo, candidatos distintos por
-  deslocamento e entrada, acesso com candidato de tabela fica global (`native_runtime_bounds`, `global_write_left` na
-  escrita) com o holder inserido, recusa acima de 32 (`RuntimeError` "Storage buffer limit: ..."), `JoinStorageInfo`
-  compara `indirect_offset` e recusa a soma acima de 32; `translate_program.cpp` (busca do buffer do driver NVN) e
-  `buffer_texture.h` (leitor de registro) não tomam uma entrada pela palavra do cbuf; `spirv_emit_context.cpp`
-  `DefineGlobalMemoryFunctions`: base de entrada lida pelo SSBO do holder; `glsl_emit_context.cpp` e
-  `glasm_emit_context.cpp` recusam o descritor; `host_translate_info.h` `native_table_pointers`; `CACHE_VERSION` 41
-  (Vulkan) e 20 (OpenGL); testes em `native_shader.cpp` e o host do caso oculto.
-- `b7ef48d6` (política): `policy_registry.h` entrada `native_table_pointers` (`bind` experimental padrão, `off` compat,
-  sem apelido), `Snapshot::native_table_pointers_bind`, lida em `vk_pipeline_cache.cpp` e, só com SPIR-V, em
-  `gl_shader_cache.cpp`; o caso oculto lê o mesmo snapshot; `env-switches.md`; testes e mutações da L4.
-- `047d9535` (diagnóstico): `tools/native-ir-diff/drv.cpp` imprime `indirect` nas linhas `ssbo` dos dois lados.
-
-**Reaproveitado.** O caminho nativo inteiro de 7.9 (`NativeStorageBindingAt`, `ComputeNativeStorageBinding`, os
-contadores e o log limitado de nulos de Smell-D2), o memo de CQ2 (a chave já é o ponteiro resolvido), o caminho de vários
-candidatos de `CollectStorageBuffers`, o `storage-cache-harness` (que já extrai o `StorageBufferBinding` real: os casos novos
-passam por ele), o caso `[storage-untracked]` como modelo, o caso oculto e o `native-ir-diff` como estavam.
-
-**Conferências que o prompt pediu (verificado).**
-- `MemoryManager::Read` num endereço não mapeado (`memory_manager.cpp`, `Read`): `ASSERT(false)` e devolve `{}` (0). O
-  `ASSERT` é o suave (`common/assert.h`: `LOG_CRITICAL` e `AssertFailSoftImpl`, que só para o processo com
-  `use_debug_asserts`). Não lança nem lê lixo, então não parei; mas o 0 seria contado como "entrada nula" e cada ligação
-  faria uma linha crítica, por isso a entrada só é lida depois de `GpuToCpuAddress` dizer que está mapeada. A leitura do
-  holder é a de hoje (endereço do cbuf).
-- `Shader::Info` não vai para o cache em disco: `SerializePipeline` (`shader_environment.cpp`) grava o número mágico, a
-  versão, os ambientes (`GenericEnvironment::Serialize`: código, tipos de textura, valores de cbuf, classificação de
-  ponteiros, tamanhos) e a chave; o programa é traduzido de novo na carga. O registro de ambiente não mudou.
-
-**Zip (caso oculto, `EDEN_NATIVE_INFO_REPORT`, `EDEN_NATIVE_SPIRV_CHECK`; uma execução de cada braço; medido).**
-
-| Estágio | Programas com acesso não rastreado: antes → depois | Acessos não rastreados: antes → depois |
-| --- | --- | --- |
-| vértice | 17 → 0 | 1.208 → 0 |
-| fragmento | 12 → 0 | 904 → 0 |
-| compute | 14 → 5 | 870 → 203 |
-| **total** | **43 → 5** | **2.982 → 203** |
-
-Os 5 que ficam: os 4 computes da fase 2 (`46ead977825609d9`, `81ae3d1dcfd15a60`, `c98a0371caf8c2c2`, `e28a0a96482ffe9c`,
-8 → 64 na referência) e `a4a5ce9a34962bfd` (a referência não declara nenhum buffer nele; S16.23). Nenhum outro campo das
-997 linhas mudou; as mesmas falhas de tradução e emissão (14 computes, 1 fragmento) nos dois braços; os 997 módulos
-passam no `spirv-val --target-env vulkan1.3 --scalar-block-layout`; 38 módulos diferem de `cf922880`, exatamente os 38
-programas. Com `EDEN_POLICY=native_table_pointers=off`: o relatório e os 997 módulos iguais aos de `cf922880` byte a byte.
-
-Emissão (`02dbdd4796ce1704_vs`, um dos 17): a base da entrada é lida pelo SSBO do holder (`ssbo6`, o último descritor):
-
-```text
-%114 = OpAccessChain %_ptr_Uniform_u32 %c0 %u32_0 %u32_72      ; cb0 byte 288, a palavra baixa do holder
-%115 = OpLoad %u32 %114
-%117 = OpBitwiseAnd %u32 %115 %u32_15                          ; holder & (alinhamento - 1)
-%118 = OpIAdd %u32 %117 %u32_0                                 ; + indirect_offset (entrada 0)
-%120 = OpShiftRightLogical %u32 %118 %u32_2
-%123 = OpAccessChain %_ptr_StorageBuffer_u32 %ssbo6 %u32_0 %122 ; palavra + 1
-%125 = OpAccessChain %_ptr_StorageBuffer_u32 %ssbo6 %u32_0 %120
-%127 = OpCompositeConstruct %u32x2 %126 %124
-%129 = OpBitwiseAnd %u64 (OpBitcast %128) %u64_18446744073709551600
-```
-
-**Descritores contra a referência (`native-ir-diff` contra o Fritchii `fritchii-v5.8.4` `4f5c531`, com `indirect`
-impresso dos dois lados; uma execução de cada árvore; medido).**
-
-| | `cf922880` | `047d9535` |
-| --- | --- | --- |
-| programas com linhas `ssbo` diferentes | 53 | 16 |
-| programas em que a referência liga mais | 44 (17 vs 2→7, 11 fs 2→7, 1 fs 4→9, 7 cs 5→10, 2 cs 3→8, 1 cs 2→3, 1 cs 1→2, 4 cs 8→64) | 6 (4 cs 8→64, 1 cs 2→3, 1 cs 1→2) |
-
-Dos 38 programas que foram a zero, 37 têm os descritores da referência linha a linha, entradas e `indirect` inclusive. O
-38º, `2fc477c1ee510edb_cs`, difere só no `written` de `0:80` (nós escrito, ela não), igual em `cf922880`: anterior a esta
-entrega. A ferramenta responde "mapeado" para toda pergunta da referência, então nada foi podado por mapeamento nesta
-comparação; em jogo a referência pode ligar menos.
-
-**Decisões locais.**
-- Nome e lugar: `video_core/buffer_cache/table_entry.h` (`ResolveTableEntry`, `TableEntry`, `NO_TABLE_ENTRY`); motivos
-  novos no enum que já existia; `TableEntryCandidate` no passe.
-- A entrada liga como ponteiro nativo também quando o chamador passa `native_pointer = false` (no gráfico ele vem de
-  `native_turing`): a entrada não tem palavra de tamanho NVN.
-- O holder também é declarado sem perguntar ao ambiente se está mapeado (a referência pergunta com
-  `IsCbufStorageBufferPointer`). É o que torna contável o "holder nulo" do desenho; o `LoadGlobal64` da própria tabela
-  continua dependendo da pergunta de hoje (caso "the holder is declared with its entry, without asking whether it is
-  mapped").
-- O contador de entrada em memória escrita pela GPU usa `gpu_modified_ranges.Intersects` direto, não
-  `IsRegionGpuModified`: este não é `const` e soma os próprios contadores de consulta, que a medida mudaria.
-- Recusa como `Shader::RuntimeError` ("Storage buffer limit: N storage buffers, at most 32"), também na junção dos dois
-  estágios de vértice.
-- Candidatos distintos por deslocamento **e** entrada; o índice do cbuf continua fora da comparação, como antes.
-- O mutante existente `depth-on-color-bind-classified-compat` da L4 passou a casar só o seu `bind` (o novo modo também
-  começa com `{"bind", "experimental",`).
-
-**Onde me afastei de 7.9.42.**
-- **38 programas, não 40.** Dois dos 11 computes que o desenho contou (`5bb08b77bba6d1d1`, 2→3, e `b8f58972561fa477`,
-  1→2) não têm tabela: o buffer a mais da referência é direto (`indirect` ~0: `cb0+192` e `cb0+32`) e os dois não tinham
-  acesso não rastreado. Ficam fora da fase 1 (observação abaixo).
-- **OpenGL:** o desenho fala em GLASM recusar. Os dois backends de texto (GLSL e GLASM) recusam o descritor com
-  `NotImplementedException`, e o cache do OpenGL só pede a forma com o backend SPIR-V; com GLSL e GLASM os programas ficam
-  como hoje (acesso global sem buffer, que lê zero), sem linha própria. Se o planejador preferir a recusa visível também
-  nesses dois, basta tirar a condição do backend em `gl_shader_cache.cpp`.
-- **Contador de holder escrito pela GPU:** feito pela entrada (`holder + indirect`, 8 bytes) e não pela faixa inteira do
-  holder: é a palavra que a ligação e o shader leem.
-
-**Não feito.** Fase 2 (fora do pedido). Nada parado por lacuna de contrato.
-
-**Windows (o que a rodada precisa mostrar).**
-- Ocarina fora da cabana: folhas e grama onde hoje há só chão verde.
-- Linha `[Policy] effective: ...` terminando em `native_table_pointers=bind (origin: default; experimental: new default;
-  A/B against off owed before main; move the shader disk cache away when changing the mode; boundary: process)`.
-- Linha `Native storage bindings (7.9.2): ...; null so far: unmapped N, no contiguous run N, empty range N, table holder
-  null N, table entry unmapped N, table entry null N; table entries (7.9.42) X/s, of them in GPU-written memory Y/s; ...`
-  (com `EDEN_BACK_THREAD_STATS=1`). Nulos de tabela também como `native storage binding is null (table holder null, total
-  N): ...` (limitado).
-- Nenhum `Storage buffer limit` nem perda de dispositivo, nem erro de descritor nos draws desses programas.
-- A/B: o braço antigo é `EDEN_POLICY=native_table_pointers=off` no mesmo build, **com o cache de shaders tirado do lugar
-  entre os braços** (os dois usam `CACHE_VERSION` 41, que já descarta o cache antigo na primeira partida); Ocarina andando,
-  mesmo dia.
-
-**Observações fora do escopo.**
-- `5bb08b77bba6d1d1_cs` e `b8f58972561fa477_cs`: a referência liga um ponteiro direto (`cb0+192`, `cb0+32`) que nós não
-  ligamos, sem acesso não rastreado aqui; vale olhar para onde vão esses acessos.
-- `2fc477c1ee510edb_cs`: `0:80` escrito aqui e não lá (anterior).
-- A linha `[NativeStorage] no proven write extent` de `vk_pipeline_cache.cpp` imprime `(cbuf, offset)` sem o `indirect`:
-  uma entrada escrita aparece com o endereço do holder.
-- GLSL e GLASM nunca trataram `native_global_bounds` (anterior a esta entrega).
-
-**Adendo: a chegada de 2026-11-13 (`0059d95b`), pedido do planejador.** O caso oculto com `EDEN_NATIVE_INFO_REPORT` e
-`EDEN_NATIVE_SPIRV_CHECK` sobre a pasta extraída da chegada (Ocarina com os `.env` novos, 11 `_ms` novos; Fire Emblem com
-662 `.ash`), em `cf922880` e em `047d9535`, uma execução de cada (medido). A comparação com a referência acima continua no
-zip antigo; esta é separada. Os `_uk.ash` (estágio não resolvido) não entram em nenhum dos três casos.
-
-| Jogo, estágio | Traduzidos e emitidos (antes = depois) | Inválidos no `spirv-val` | Programas com acesso não rastreado: antes → depois | Acessos: antes → depois | Ganham descritor de tabela |
-| --- | --- | --- | --- | --- | --- |
-| FE, vs | 286 | 0 | 0 → 0 | 0 → 0 | 0 |
-| FE, fs | 326 | 1 (antes e depois) | 0 → 0 | 0 → 0 | 0 |
-| FE, cs | 50 | 0 | 0 → 0 | 0 → 0 | 0 |
-| Ocarina, vs | 398 | 0 | 17 → 0 | 1.208 → 0 | 17 |
-| Ocarina, fs | 463 | 0 | 12 → 0 | 904 → 0 | 12 |
-| Ocarina, cs | 96 | 0 | 13 → 4 | 830 → 163 | 9 |
-| Ocarina, ms | 22 | 0 | 4 → 0 | 556 → 0 | 4 (\*) |
-| Ocarina, ts | 2 | 0 | 0 → 0 | 0 → 0 | 0 |
-
-- Nenhuma falha de tradução nem de emissão nos três casos, antes e depois; um fragmento do Ocarina
-  (`d53dc997ea241699_fs`) fica fora por `.env` sem estágio (escrito antes de S15.60). Os 1.643 módulos de `cf922880` e
-  de `047d9535` diferem só nos 42 programas da tabela; nenhum outro campo das linhas do relatório mudou.
-- **Fire Emblem não ganha nenhum descritor de tabela** (confirmado: nenhuma linha `ssbo` com `indirect` diferente de
-  `~0U` nos 662, pelo `drv` do `native-ir-diff` desta árvore; nenhum módulo do FE mudou).
-- **Nota (não corrigido):** `04007ef01f8ae000_2cc7874b7b861059_fs` traduz e emite, mas o módulo é inválido nos dois
-  braços: `OpDecorate %gl_PrimitiveID BuiltIn PrimitiveId` num fragmento sem a capacidade `Geometry` (nem
-  `Tessellation`/`MeshShading*`), que o `spirv-val` exige. Anterior a esta entrega.
-- Os 4 computes que ficam são os mesmos de antes (`46ead977825609d9`, `c98a0371caf8c2c2`, `e28a0a96482ffe9c` da fase 2 e
-  `a4a5ce9a34962bfd`); `81ae3d1dcfd15a60` não está nesta chegada.
-- (\*) Mesh: o `drv` só lê vs, fs, gs e cs; os 4 `_ms` (`24f5348332181930`, `747433b8a99f771c`, `ed667121c65c5bcb`,
-  `f8ecdc33b9ad28c8`, 139 acessos cada) contam pela queda dos acessos não rastreados a zero e pelo módulo que mudou; os
-  descritores deles não foram impressos.
-
-#### 7.9.44 M17, fase 2: array de ponteiros e tabela atrás de slot dinâmico, em compute. **Rascunho** (planejador, 2026-11-13; pontos 1, 3 e os testes reescritos em 2026-11-14 com a medida de 7.9.45; sem revisão)
-
-**Estado:** rascunho, com a medida feita (7.9.45). Não vai ao codador antes de uma rodada de revisão (classe contrato:
-muda o limite de bindings de storage de compute no cache de buffers). A rodada do Windows da fase 1 não precisa vir
-antes do desenho, mas vem antes do código: se a folhagem que falta aparecer só com a fase 1, a prioridade desta cai.
-
-**Problema.** Cinco computes do Ocarina (`46ead977825609d9`, `c98a0371caf8c2c2`, `e28a0a96482ffe9c`,
-`81ae3d1dcfd15a60` e `a4a5ce9a34962bfd`; 7.9.45) ficam com 203 acessos globais não rastreados depois da fase 1 (7.9.43):
-o ponteiro vem de um **array de ponteiros num cbuf, lido em deslocamento calculado** (`base + i * passo`), ou de uma
-**tabela cujo holder está atrás de phi, select ou slot dinâmico**. Sem buffer ligado, a leitura dá zero. A referência
-liga até 64 buffers em quatro deles (o quinto ela não traduz), e o histórico dela atribui a esse passe árvores, folhas, névoa e luz do sol
-(`8262db06fc`); o usuário ainda vê falta de "algumas gramas e heras" depois da fase 1. **Que estes quatro sejam o que
-falta é hipótese** (grau: histórico da referência, não medido aqui).
-
-**O que a referência faz** (Lichii `87d84d5`, `ir_opt/global_memory_to_storage_buffer_pass.cpp`, lido pelo planejador):
-- `DynamicPointerSlots` / `CollectPointerSlots`: reconhece `(i << n) + base` e `i * passo + base` (passo múltiplo de 8),
-  seguindo phi e select do deslocamento; `NativePointerCandidates` declara **até 16 slots por array**, só os que o
-  ambiente diz estarem mapeados **na tradução** (`IsCbufStorageBufferPointer`, `IsCbufIndirectStorageBufferPointer`);
-- holder de tabela atrás de phi/select (até 8) ou de slot dinâmico vira "candidato de tabela": **só em compute** (em
-  gráficos estourou o payload de descritores e perdeu o dispositivo, `749e026c14`), **só nos bindings que os outros
-  buffers deixam livres** (segunda passada com `table_budget`), e o que não cabe fica de fora em silêncio;
-- ponteiro carregado que compete com o par do cbuf (`competing_loaded_bound`): liga os dois; se estourar, volta ao par;
-- `MAX_SSBOS` e `NUM_STORAGE_BUFFERS` em 64 para **todos** os estágios, máscaras `u64` em todo o cache de buffers;
-- a resposta de mapeamento vai para o registro do ambiente no cache em disco, e o pipeline é reconstruído quando um
-  slot que era nulo passa a existir (`NullStoragePointerSlots`, `d1c00f1206`).
-
-**Desenho proposto.**
-
-1. **128 bindings só em compute (nosso; era 64 no primeiro rascunho).** A medida (7.9.45) mostra que 64 não basta:
-   a declaração estrutural dá 82 a 106 descritores nesses programas, e a própria referência, com 64, corta entradas de
-   tabela em silêncio e **não traduz** um dos cinco (`a4a5ce9a34962bfd`, 76 > 64). `Info::MAX_SSBOS` vai a 128
-   (capacidade do `static_vector` e do vetor `ssbos` do backend); o limite conferido pelo passe é por estágio: 32 em
-   gráficos, 128 em compute, cortados pelos limites do dispositivo (nas duas placas do usuário o limite por conjunto é
-   de 1 milhão para cima; `host-facts.txt`). No cache de buffers, só o lado de compute cresce: `compute_storage_buffers`,
-   as duas máscaras de compute (que já são variáveis separadas das de gráficos, verificado em `buffer_cache_base.h`;
-   passam a um par de `u64` ou `std::bitset<128>`, com um `ForEachEnabledBit` próprio), o memo de CQ2 de compute e
-   `compute_storage_write_marks`. **O caminho de gráficos por draw não muda** (máscaras `u32`, 32 posições).
-2. **Reconhecimento (porte).** As duas formas de deslocamento dinâmico, com phi e select do deslocamento; o holder de
-   tabela atrás de phi, select (limite de 8) e slot dinâmico; `ShuffleIndex` e `CompositeExtractU32x2` como passagem.
-   Só em compute. O acesso fica global com `native_runtime_bounds`, como na fase 1.
-3. **Quais slots declarar: estrutural, sem pergunta de mapeamento (decidido pela medida de 7.9.45).**
-   - Cada array declara os slots que o índice **pode** produzir quando isso sai do IR (phi de imediatos: nestes
-     programas, 10 slots por array, e os padrões de base 128 e 288 são os mesmos arrays de base 64 e 224 com o índice
-     deslocado); quando o índice não é limitável, os 16 da referência. É um aperto, não uma condição: com 128
-     posições até a forma de 16 cabe (82 a 106).
-   - **Não se porta o slot fantasma da referência:** folha imediata de uma phi de deslocamento só vira slot se for
-     múltipla de 8 e couber num constant buffer (ela declara `cb4:1120403456`, que é a constante `100.0f`).
-   - A forma que a referência não reconhece (`((i-4)<<4) + Phi(#3,#128)`, uma por programa) entra: base como phi de
-     imediatos.
-   - Orçamento determinístico quando ainda assim não couber: diretos, depois arrays por ordem de slot, depois tabelas;
-     **o que ficar de fora é contado no `Info` e dito no log do pipeline**.
-   - Na ligação, slot nulo ou não mapeado vira binding nulo, contado por motivo (como na fase 1).
-   - **Limitação declarada:** palavra além do fim real do array que seja um endereço de GPU mapeado entra como base e
-     pode roubar um acesso no roteamento pela base mais próxima. A referência tem o mesmo risco na tradução. O que se
-     sabe (7.9.45): nos constant buffers gravados, o que vem depois do último ponteiro é dado não nulo que não parece
-     endereço. As palavras dos arrays de fato não estão gravadas em lugar nenhum, e a declaração estrutural não as lê:
-     para conferir, o dump precisa gravar a palavra de cada descritor de storage (item próprio, já na fila).
-   - Poda por mapeamento na tradução (a da referência) **não entra**: traria resposta dependente do instante, registro
-     novo no cache em disco e reconstrução de pipeline, para economizar posições que deixaram de ser escassas.
-4. **Ponteiro carregado que compete com o par do cbuf:** porte, com a queda para o par **contada** quando estoura.
-5. **Ligação.** Nada novo além do tamanho: cada entrada já passa por `ResolveTableEntry` (fase 1), com os motivos de
-   binding nulo contados. Custo por dispatch: até 128 resoluções e, nas tabelas, duas leituras cada; são poucos
-   dispatches por quadro (medir no log: `Native storage bindings` por segundo antes e depois).
-6. **Política:** `native_table_pointers` ganha o valor `direct` (só a fase 1) entre `off` e `bind`, para bissecção.
-   O caso oculto de compute ganha `EDEN_NATIVE_IR_DUMP` (falta medida em 7.9.45), em commit próprio.
-7. `CACHE_VERSION` novo.
-
-**Aproveitar a obra (seção 4):** E1 de `perf-ledger.md` (o `std::mutex` de `DeviceContiguousSize` por binding nativo)
-pesa mais com até 128 bindings por dispatch: **fica para depois**, decide a medida do ponto 5. O achado lateral (a) de
-7.9.42 (ponteiro direto nulo na tradução excluído para sempre) é da mesma área e **entra junto se 3a for o caminho**:
-a declaração estrutural também dos diretos acaba com a pergunta de mapeamento na tradução; em commit próprio, com a
-contagem de descritores a mais no zip (FE incluído) como medida.
-
-**O que não muda:** gráficos (limite 32, máscaras, custo por draw); programas sem as formas novas; NVN; as janelas de
-7.9.22 e o memo de CQ2.
-
-**Riscos:** mais descritores por pipeline de compute (o AMD tem os mesmos limites grandes de storage por estágio:
-conferir no `host-facts` da RX 9070 XT); base errada por palavra além do array (ponto 3); custo por dispatch.
-
-**Testes de aceite (rascunho):** casos de IR por forma (shift, multiplicação, phi do deslocamento, base em phi de
-imediatos, holder em phi, holder em slot dinâmico, competição com o par, folha imediata que não é slot), cada um falhando
-sem a mudança; limite: 33 descritores em gráficos recusa, em compute passa; 129 em compute segue o orçamento, com o
-contador. **Critério no zip (corrigido por 7.9.45):** não basta "zero acesso não rastreado", porque 15 acessos (3 por
-programa) já contam como rastreados na fase 1 com folhas dinâmicas que nenhum descritor declara; o `Info` ganha a
-contagem de folhas de ponteiro dinâmico não declaradas, e o aceite é zero nela **e** zero não rastreado nos **cinco**
-programas (`a4a5ce9a34962bfd` incluído: os 203 acessos são dos cinco). Nenhum outro campo do relatório muda; módulos
-válidos; `native-ir-diff`: diferenças contra a referência listadas (o fantasma, a forma a mais, os cortes de orçamento
-dela). Windows: a folhagem que falta, a névoa e a sombra do sol; a linha `Native storage bindings` (bindings por segundo
-antes e depois); FPS andando contra `direct`.
-
-#### 7.9.45 Medida para o ponto 3 de 7.9.44 (planejador, 2026-11-14; levantamento de leitura por subagente, `dev` `1b3b73bd`, Lichii `87d84d5`; conferidos pelo planejador: o padrão `true` das duas perguntas de mapeamento em `environment.h` da referência, o resultado `FAIL Binding 76 storage buffers` e as cinco linhas do relatório de informação)
-
-Saídas e scripts em `scratchpad/m17p2/` da sessão (não guardados); os comandos estão no fim.
-
-**Os 203 acessos não rastreados são de cinco programas**, não de quatro: 41, 40, 41, 40 e 41
-(`46ead977825609d9`, `c98a0371caf8c2c2`, `e28a0a96482ffe9c`, `81ae3d1dcfd15a60`, `a4a5ce9a34962bfd`; medido com o caso
-oculto e os fatos da RTX). O `a4a5ce9a34962bfd` tem as mesmas formas dos outros.
-
-| forma do endereço (classificação por script sobre o IR final; soma confere com o relatório) | 46ead | c98a | e28a | 81ae | a4a5 |
-| --- | --- | --- | --- | --- | --- |
-| ponteiro de array de cbuf, deslocamento `i*passo+base` | 17 | 16 | 16 | 16 | 18 |
-| idem, deslocamento por phi ou select | 2 | 1 | 1 | 1 | 1 |
-| leitura dinâmica com base em phi de imediatos (a referência não reconhece) | 1 | 1 | 1 | 1 | 1 |
-| tabela, holder = array de cbuf em deslocamento dinâmico | 19 | 20 | 20 | 20 | 19 |
-| tabela, holder em slot dinâmico por phi ou select | 1 | 0 | 0 | 0 | 0 |
-| ponteiro dinâmico de cbuf competindo com o carregado da tabela dele | 1 | 2 | 3 | 2 | 2 |
-| **não rastreados** | 41 | 40 | 41 | 40 | 41 |
-| contados como rastreados na fase 1, com folha dinâmica não declarada (inferido da contagem) | 3 | 3 | 3 | 3 | 3 |
-
-Nove dos acessos por array, em cada programa, são atômicos (soma e máximo): o passe **escreve** por esses ponteiros.
-Arrays: `cb4`, passo 16, 24 slots efetivos em dois trechos (0 a 208 e 224 a 368); `cb3` a partir de 1616, passo 16, 10
-slots. Holders de tabela: `cb4` 0 a 208 (e mais em dois programas).
-
-| programa | fase 1 hoje | referência no `drv` (tudo mapeado) | estrutural, 16 slots | efetivo (índice limitado pelo IR) |
-| --- | --- | --- | --- | --- |
-| `46ead977825609d9` | 8 | 64: 43 + 21 entradas de tabela, o resto cortado | 82 | 56 |
-| `c98a0371caf8c2c2` | 8 | 64: 59 + 5 de tabela | 82 | 56 |
-| `e28a0a96482ffe9c` | 8 | 64: 59 + 5 de tabela | 98 | 66 |
-| `81ae3d1dcfd15a60` | 8 | 64: 59 + 5 de tabela | 82 | 56 |
-| `a4a5ce9a34962bfd` | 9 | **não traduz**: 76 > 64 | 106 | 57 |
-
-- **O "64 da referência" é teto, não necessidade.** O `drv` do `native-ir-diff` responde "mapeado" a tudo (o padrão de
-  `environment.h` dela); no emulador ela poda pelos ponteiros não nulos e mapeados no instante da tradução, e esse
-  número real não é conhecido. As entradas de tabela que não cabem somem sem aviso.
-- **As palavras dos slots não estão gravadas em lugar nenhum** (`.env` do zip e cache de pipelines: nenhuma palavra de
-  `cb4`, nenhuma de `cb3` de 1616 em diante; uma entrada só por programa no cache). Motivo: o nosso tradutor só lê
-  palavra de deslocamento imediato. "Quantos slots são ponteiros de verdade" não é medível sem uma partida.
-- **Limite do array:** o índice é uma phi com folhas imediatas 0 a 9 mais o id global da thread; os 10 slots saem daí.
-  Não é contador de laço, e o caminho da folha do id da thread não foi resolvido: **o limite de 10 é hipótese**, e por
-  isso o desenho o usa só como aperto, com os 16 por baixo.
-- **Depois do último ponteiro** de um array gravado (`cb0`, os diretos): palavras não nulas que não parecem endereço
-  (`0x19f00384`, `0x19000385`). Analogia, não medida dos arrays dinâmicos.
-
-**Ligação com os sintomas (hipótese, do histórico da referência):** `8262db06fc` diz que sem essa ligação o passe de
-culling "escondia árvores, folhas, névoa e luz do sol". Aqui faltam parte da folhagem e a sombra do sol, e fora há uma
-névoa branca; S16.32 não achou causa para a sombra no tradutor nem na oclusão. Esta fase é a candidata mais forte que
-resta para os três, e sobe na ordem: é imagem errada num jogo de referência (seção 1 de `AGENTS.md`, nível 2).
-
-Comandos: `shader_zip.py extract`; `NATIVE_IR_DIFF_OUT=… sh tools/native-ir-diff/run.sh <dump> /home/user/xlichx/src
-'(46ead977825609d9|c98a0371caf8c2c2|e28a0a96482ffe9c|81ae3d1dcfd15a60|a4a5ce9a34962bfd)_cs\.ash$'`; o caso oculto de
-compute com `EDEN_NATIVE_INFO_REPORT` e `EDEN_NATIVE_HOST_FACTS` da RTX; `pipeline_cache.py list` e `extract --hash …
---variants`. **Não feito:** IR de antes do passe (o caso de compute não tem `EDEN_NATIVE_IR_DUMP`); dispatches por quadro.
-
 #### 7.9.46 M17, fase 2: desenho fechado (planejador, 2026-11-14; pré-revisão própria por ordem do usuário, sem revisão do papel revisor; substitui 7.9.44 para o codador, com a medida de 7.9.45)
 
 **Por que agora e onde.** A medida pôs esta fase como candidata a três defeitos de imagem do Ocarina (folhagem que
@@ -3416,120 +2262,6 @@ entrada de tabela lida da memória do jogo na ligação e do buffer do holder no
 - `native-ir-diff` nos cinco: diferenças contra a referência listadas e explicadas.
 - Harnesses da área, mutações, `msvc-check`, `code-index`.
 
-#### 7.9.47 Relato: M17 fase 2, etapa A, no tradutor; aceite do zip a 128 **não atingido** (codador, 2026-11-14; `a48aef5b..a90ba798` e o commit deste relato)
-
-```text
-Item: M17 fase 2, etapa A (7.9.46, pontos 1 a 9). Commits: `89dabad2`, `426ff4e8`, `a90ba798` (3) e o deste relato. Relato: `gpu-contract-inventory.md` 7.9.47.
-Harnesses: ir_suite [storage-table],[storage-untracked],[storage-array],[store-extent]: 17 casos / 19.959 asserções (7 novos ou ampliados); [native-shader],[native-gpu],[store-extent] caso a caso: 470 passam, as mesmas 3 falhas da base (463 + 7); policy-harness: 50 casos / 547 asserções nos seis builds, scenarios.py verde; caso oculto sobre o zip inteiro: tabelas abaixo.
-Mutações: passe 21 de 21 derrubadas por asserção (nenhuma por crash), desfeitas; policy-harness mutants.sh 72 de 72 (3 novas).
-msvc-check: 10 file(s): 9 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s).
-Não compilou na nuvem: vk_pipeline_cache.cpp (sintaxe pelo msvc-check), gl_shader_cache.cpp (not checked: glad).
-Só o Windows confirma: nada desta etapa sozinha (a etapa B liga os 128); com o limite 32 de hoje, os cinco programas mudam de 8-9 para 32 descritores.
-Custo esperado: por dispatch dos cinco computes, até 32 ligações nativas (hoje 8-9) com o limite 32; com 128, até 128; módulos de 1,2-1,3 MB.
-Lacunas locais decididas: lista em "Decisões locais".
-Parei por: aceite do zip a 128 não atingido pelas regras de 7.9.46 lidas ao pé da letra (7.9.46: "zero descarte ... 82, 82, 98, 82, 106"); a regra é do planejador.
-```
-
-**O que mudou, por commit.**
-- `89dabad2` (ferramenta, do codador anterior; conferido): o caso oculto de compute aceita `EDEN_NATIVE_IR_DUMP` (ponto 9).
-- `426ff4e8` (política, ponto 7): `native_table_pointers` = `bind` | `direct` | `off`; `HostTranslateInfo::native_table_pointers`
-  passa a enum de três níveis (`Shader::NativeTablePointers`, mesmos valores de `Core::Policy::NativeTablePointers`,
-  conferidos por `static_assert` em `vk_pipeline_cache.cpp`); `env-switches.md`, testes e mutações da L4. Neste commit
-  `direct` e `bind` traduzem igual (fase 1); sem `CACHE_VERSION`.
-- `a90ba798` (tradutor, pontos 1 a 6 e 8): em `global_memory_to_storage_buffer_pass.cpp`, `DynamicArrayForms`,
-  `CollectPointerSlots`, `DynamicTableEntries` (porte do Lichii `87d84d5`, com os desvios de 7.9.46), folhas de ponteiro
-  dinâmico registradas no `Track` nativo, acessos com candidato de fase 2 pendentes até o orçamento
-  (`BindPhaseTwoCandidates`), `StorageBufferLimit` por estágio; `Info::MAX_SSBOS` 128, `MAX_GRAPHICS_SSBOS` 32,
-  `storage_candidates_dropped`, `undeclared_dynamic_pointer_leaves`; `HostTranslateInfo::max_compute_storage_buffers`
-  (os dois caches de pipelines passam `VideoCommon::NUM_STORAGE_BUFFERS`, 32); `NoteUntrackedGlobalAccesses` diz os dois
-  campos; a linha do `EDEN_NATIVE_INFO_REPORT` ganha `dropped=` e `undeclared_leaves=` no fim; o caso oculto aceita
-  `EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS` (só teste); `native-ir-diff` traduz com 128; `CACHE_VERSION` 44 (Vulkan) e 23
-  (OpenGL).
-
-**O trabalho herdado (13 arquivos sem commit, do codador anterior).** Lido inteiro antes de usar. Ficou quase todo: o
-reconhecimento, o orçamento, a política, os campos e as réplicas do host seguem 7.9.46. Mudei: `JoinStorageInfo`
-recusa com `>=` em vez de `==` (com a capacidade em 128 o `==` deixava de ser a guarda); o caso existente "More storage
-buffers than a program can have" e a junção dos estágios de vértice usavam `MAX_SSBOS` como limite de gráficos e
-quebravam com 128 (passam a `MAX_GRAPHICS_SSBOS`); dois casos novos tinham a expectativa errada (esqueciam que a leitura
-da tabela pelo slot é ela mesma um acesso global: 3 não rastreados e 3 folhas em vez de 2 e 2; 41 descartes em vez de
-25); o caso "holder behind a phi" ganhou o braço de compute (7.9.46 pede holder atrás de phi; só havia select). Nada foi
-jogado fora. O trabalho foi separado em dois commits (política; tradutor) para a bissecção.
-
-**Zip (caso oculto, fatos da RTX, `EDEN_NATIVE_INFO_REPORT`, `EDEN_NATIVE_SPIRV_CHECK`, `EDEN_NATIVE_SPIRV_OUT`; base
-`89dabad2`; uma execução por braço; medido).**
-- Limite 128 (`EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS=128`), padrão (32) e `direct`: das 1.686 linhas, **só as dos cinco
-  programas mudam** nos campos de antes; dos 1.686 módulos, só os cinco mudam; com `direct`, relatório (campos de antes)
-  e os 1.686 módulos **iguais byte a byte** à base. As mesmas 14 falhas de tradução de compute nos quatro braços.
-- Campos novos fora dos cinco: `undeclared_leaves=1` em três programas do FE (`3184f1ab53f37092_cs`, `543f140dc26e2160_fs`,
-  `b31b1f0be44c6d0e_fs`), em todos os braços: um `LoadGlobal64` cujo endereço não é holder de cbuf (forma não
-  reconhecida); nada mais muda neles (linha e módulo iguais). Com `direct`, os cinco dizem 27-28 folhas não declaradas.
-- `spirv-val --target-env vulkan1.3 --scalar-block-layout`: os módulos que mudaram passam nos braços 32, 128 e sem limite.
-
-| programa | base (fase 1) | limite 32: descritores / não rastreados / descartes / folhas | limite 128: descritores (palavras + entradas) / não rastreados / descartes / folhas | sem limite (regras ao pé da letra): palavras + entradas | módulo: base → 32 → 128 → sem limite |
-| --- | --- | --- | --- | --- | --- |
-| `46ead977825609d9` | 8, 41 não rastreados | 32 / 30 / 110 / 15 | 128 (102 + 26) / 0 / 14 / 0 | 142 (102 + 40) | 332 → 512 → 1.316 → 1.466 KB |
-| `c98a0371caf8c2c2` | 8, 40 | 32 / 36 / 114 / 20 | 128 (106 + 22) / 0 / 18 / 0 | 146 (106 + 40) | 311 → 491 → 1.283 → 1.476 KB |
-| `e28a0a96482ffe9c` | 8, 41 | 32 / 36 / 114 / 20 | 128 (106 + 22) / 0 / 18 / 0 | 146 (106 + 40) | 293 → 473 → 1.265 → 1.458 KB |
-| `81ae3d1dcfd15a60` | 8, 40 | 32 / 36 / 114 / 20 | 128 (106 + 22) / 0 / 18 / 0 | 146 (106 + 40) | 311 → 491 → 1.283 → 1.476 KB |
-| `a4a5ce9a34962bfd` | 9, 41 | 32 / 36 / 132 / 21 | 128 (118 + 10) / **4** / 36 / **3** | 164 (118 + 46) | 317 → 490 → 1.242 → 1.628 KB |
-
-"Palavras" são os pares `(cbuf, deslocamento)` distintos com `indirect = ~0` (ponteiros diretos, slots e holders, que
-coincidem com slots); "entradas" são os descritores de tabela. Sem limite (capacidade aumentada numa cópia de rascunho,
-não commitada), os cinco chegam a **zero não rastreado, zero folha não declarada e zero descarte**: as regras cobrem
-tudo, mas pedem 142 a 164 posições.
-
-**Por que 142-164 e não 82-106 (explicado pelas regras de 7.9.46; medido com sonda temporária no passe).** A diferença
-vem inteira da forma "base em phi/select de imediatos" (ponto 2) aplicada às phis que a busca encontra seguindo o
-deslocamento (o deslocamento de várias leituras de `cb4` é uma phi de registrador que, em outros caminhos, guardava
-outras contas). As bases em phi encontradas, por programa: `Phi(#3, #128)` (a prevista), `Phi(#8, #128)`,
-`Phi(#2048, #224)`, `Phi(#4096, #224)` e, no `46ead`, `Phi(#137, #288)` de passo 64 (vindo de uma conta de deslocamento
-do `cb5`). Cada folha alinhada vira um array de 16: `cb4` 8..248 (passo 16), 2048..2288, 4096..4336 e, no `46ead`,
-288..1248 (passo 64). Com a forma desligada (variante de rascunho), os cinco ficam em 66, 82, 106, 82, 82 descritores
-(42/58/76/58/58 palavras + 24/24/30/24/24 entradas), módulos de 0,84 a 1,14 MB, mas com **2 acessos não rastreados e 2
-folhas não declaradas por programa** (as leituras de `Phi(#3, #128)`, que precisam da forma). Os números de 7.9.45 por
-programa também não batem com essa variante (`46ead` 66 contra 82, `e28a` 82 contra 98): a atribuição da tabela de
-7.9.45 parece trocada ou contada de outro jeito; não investiguei mais.
-
-**`native-ir-diff` contra o Lichii `87d84d5` (drv com 128 do nosso lado; a referência responde "mapeado" a tudo).** Sem
-o nosso limite, os nossos descritores contêm todos os da referência nos quatro que ela traduz, menos o fantasma
-`cb4:1120403456` (excluído pelo ponto 2). Ela para em 64 (43 a 59 diretos + 5 a 21 entradas, o resto cortado em
-silêncio) e não traduz `a4a5ce9a34962bfd` ("Binding 76 storage buffers"). O que temos a mais: as entradas que ela corta,
-os arrays de base em phi e a forma `Phi(#3, #128)`. As outras diferenças de IR (12 hunks `FPClamp32`/`SelectF32` em três
-programas) são anteriores a esta entrega.
-
-**Decisões locais.**
-- A ordem dos descritores continua a do conjunto ordenado (`(cbuf, deslocamento, indirect)`), como antes; a "ordem de
-  entrada" do ponto 5 decide só **quem entra** no orçamento. Programas sem as formas não mudam de índice (medido: módulos
-  iguais).
-- Holders além do oitavo numa leitura de tabela contam em `storage_candidates_dropped` (nada some calado); nos cinco: 0.
-- `IAdd32` da lista "passagens aceitas na busca" (ponto 3) vale para a busca do endereço do acesso (o `Track`, que já
-  a segue), não para a do holder: holder mais um termo não é o holder, e a entrada lida pela palavra do cbuf seria outra.
-  `ShuffleIndex` e `CompositeExtractU32x2` valem nas duas; a do holder também segue `ShuffleIndex` (a referência não).
-- Escrita por candidato de fase 2: marca escrito nos slots e entradas declarados e deixa `global_write_left`, como a
-  fase 1 com vários candidatos (7.9.42). Holder não é marcado escrito.
-- `undeclared_dynamic_pointer_leaves` conta em todo programa nativo, em qualquer estágio e nível (é o que mostra os três
-  do FE e as 27-28 folhas dos cinco com `direct`).
-- O limite do estágio também é cortado por `max_descriptor_set_storage_buffers` (o único limite de storage do host em
-  `HostTranslateInfo`).
-- `EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS` (1 a 128) só no caso oculto; as réplicas do host passam 32, como os caches.
-
-**Onde me afastei de 7.9.46.** Em nada do mecanismo. O aceite do zip a 128 não foi atingido (acima); parei aqui como o
-pedido manda, sem mudar regra.
-
-**Para o planejador decidir (contrato).** Uma das três, ou outra: (a) restringir a base em phi a quando a phi está no
-próprio deslocamento lido (sem passar por outra phi do deslocamento) — a `Phi(#3, #128)` dos cinco chega por
-`Phi(Undef, ...)`, então isso a perderia, a menos que `Undef` seja pulada; (b) aceitar a base em phi só para folhas que
-caiam dentro de um array já reconhecido de base imediata no mesmo cbuf; (c) manter as regras e levar a etapa B a 192 ou
-256. O desenho também precisa conferir o tamanho: 1,2-1,6 MB de SPIR-V por compute (o roteamento cresce ~8 KB por base).
-
-**Para a etapa B.** Dispatches por quadro: 80 a 110 (rodada do usuário de 2026-11-13). Por dispatch dos cinco, com as
-regras de hoje: 102-118 palavras distintas de cbuf (resolução direta) + 10-26 entradas de tabela a 128; 102-118 + 40-46
-sem limite (as palavras incluem os holders das entradas; quantos holders são também lidos como ponteiro direto não foi separado). Um memo de
-ligação por `(cbuf, deslocamento)` resolve as palavras; cada entrada pede as duas leituras de 7.9.42.
-
-**Não feito.** Etapa B (fora do pedido). Nenhuma rodada de jogo. A variante sem base em phi e a capacidade aumentada
-foram só sondas de rascunho (não commitadas).
-
 #### 7.9.48 M17, fase 2: ajuste do desenho fechado depois do relato da etapa A (planejador, 2026-11-14; decisão passada ao codador por mensagem e transcrita por ele)
 
 **Texto do planejador** (passado por mensagem ao codador em 2026-11-14; transcrito em português pelo codador, sem mudar o
@@ -3582,94 +2314,6 @@ demais.
   tirar os casos que afirmavam a regra antiga, dizendo quais.
 - Rodar de novo o que a mudança pode afetar: os casos de storage/IR, o policy-harness só se a política for tocada,
   `msvc-check a48aef5b`, `code-index --check`.
-
-#### 7.9.49 Relato: M17 fase 2, etapa A, ajuste de 7.9.48 (codador, 2026-11-14; `a0cd294e` e o commit deste relato)
-
-```text
-Item: M17 fase 2, etapa A, ajuste de 7.9.48. Commits: `a0cd294e` (1) e o deste relato. Relato: `gpu-contract-inventory.md` 7.9.49.
-Harnesses: ir_suite [storage-table],[storage-untracked],[storage-array],[store-extent]: 18 casos / 19.986 asserções; [native-shader],[native-gpu],[store-extent] caso a caso: 471 passam (463 da base + 8 novos ou ampliados), as mesmas 3 falhas da base; caso oculto sobre o zip inteiro nos braços 128, 32 e `direct`: tabela abaixo. policy-harness não rodou (a política não foi tocada).
-Mutações: 29 de 29 derrubadas por asserção, desfeitas (8 novas para a regra de 7.9.48; as 21 de 7.9.47 de novo, 5 com o padrão atualizado).
-msvc-check: 10 file(s): 9 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s).
-Não compilou na nuvem: vk_pipeline_cache.cpp (sintaxe pelo msvc-check), gl_shader_cache.cpp (not checked: glad).
-Só o Windows confirma: nada desta etapa sozinha (a etapa B liga os 128).
-Custo esperado: com o limite 32 de hoje, até 32 ligações por dispatch nos cinco (hoje 8-9); com 128, 66 a 106; módulos de 0,84 a 1,14 MB.
-Lacunas locais decididas: resolução adiada para o fim da coleta; forma da contagem (abaixo).
-Parei por: fim da entrega.
-```
-
-**O que mudou (`a0cd294e`).** Em `global_memory_to_storage_buffer_pass.cpp`: `DynamicArrayForm` (antes `DynamicArrayForms`)
-só cria array com base imediata; com base em phi/select de imediatos devolve as folhas e o passo. `CollectPointerSlots`
-registra no `DynamicLeaf` os arrays de base imediata que reconhece (`arrays`) e as folhas de base em phi que podem guardar
-ponteiro (`phi_bases`, com o `indirect` da leitura: `~0` para ponteiro lido do array, o deslocamento da entrada quando a
-leitura é de tabela pelo slot); a folha que não pode guardar ponteiro é ignorada ali. `ResolvePhiBases`, chamada no
-começo de `BindPhaseTwoCandidates`, resolve cada folha contra os arrays do programa inteiro. `CACHE_VERSION` 45 (Vulkan) e
-24 (OpenGL).
-
-**Decisões locais.**
-- **Resolução adiada para o fim da coleta**, não uma primeira passada: os arrays e os slots declarados são juntados de
-  todas as folhas antes de resolver qualquer uma, então a ordem dos blocos não muda o resultado (caso de IR nos dois
-  sentidos).
-- "Já declarados": slot com `indirect = ~0` que alguma folha declarou como ponteiro de array; entrada `(slot, indirect)`
-  que alguma leitura de tabela declarou. "Array declarado": qualquer array de base imediata reconhecido no programa,
-  também o de holders de uma leitura de tabela.
-- **Contagem de `undeclared_dynamic_pointer_leaves`:** cada folha de base em phi fora de array conta uma vez (por leitura
-  e por `indirect`); uma leitura sem nada ligado e sem essa folha conta uma vez, como antes. Assim uma leitura de base em
-  phi descoberta não é contada duas vezes.
-- Uma leitura cuja única forma é uma base em phi (folhas que podem guardar ponteiro) já entra como acesso de fase 2 na
-  coleta (fica global, pendente do orçamento); se a resolução não lhe der candidato, fica não rastreada e contada.
-
-**Casos de IR (mudados e novos; cada um derrubado por mutação).**
-- Mudado: "a base that is a phi or select of immediates is one array per leaf..." (afirmava a regra antiga) virou "...
-  declares no array of its own (7.9.48)": `Select(#3, #128)` sozinha não liga nada, 1 não rastreado, 1 folha; e, atrás de
-  um select do deslocamento com um array de base imediata, o acesso é rastreado pelo array e a folha `#2048` ainda conta.
-- Novos: folha num array declarado em outra leitura (`Select(#3, #144)` sobre o array de base 128: nenhum descritor novo,
-  os dois acessos rastreados); independência de ordem (a leitura de base em phi num bloco coletado antes e depois da de
-  base imediata); folha além dos 16 slots, entre dois slots e com outro passo (não coberta, contada); folhas que não podem
-  guardar ponteiro (`#12`, `#0x10000`) ignoradas e não contadas.
-- Mutações novas, todas derrubadas: folha sempre "no array"; folhas não registradas; folha desalinhada contada; resolução
-  não chamada; resolução que acrescenta slots não declarados; folha descoberta não contada; resolução só contra os arrays
-  da própria leitura; resolução na ordem de coleta (arrays acumulados acesso a acesso).
-
-**Zip (caso oculto, fatos da RTX; base `89dabad2`; uma execução por braço; medido).** Em 128, 32 e `direct`, das 1.686
-linhas e 1.686 módulos só os cinco programas mudam (campos de antes e módulo); `direct` igual byte a byte à base; as mesmas
-14 falhas de tradução de compute; os três do FE com `undeclared_leaves=1` em todos os braços, como em 7.9.47. Os módulos
-dos cinco passam no `spirv-val` em 128 e em 32.
-
-| programa | limite 128: descritores (palavras + entradas) / não rastreados / descartes / folhas não declaradas | limite 32: não rastreados / descartes / folhas | módulo: base → 32 → 128 |
-| --- | --- | --- | --- |
-| `46ead977825609d9` | 66 (42 + 24) / 0 / 0 / 5 | 20 / 34 / 11 | 332 → 512 → 844 KB |
-| `c98a0371caf8c2c2` | 82 (58 + 24) / 0 / 0 / 5 | 34 / 50 / 22 | 311 → 491 → 944 KB |
-| `e28a0a96482ffe9c` | 82 (58 + 24) / 0 / 0 / 4 | 34 / 50 / 21 | 293 → 473 → 926 KB |
-| `81ae3d1dcfd15a60` | 82 (58 + 24) / 0 / 0 / 5 | 34 / 50 / 22 | 311 → 491 → 944 KB |
-| `a4a5ce9a34962bfd` | 106 (76 + 30) / 0 / 0 / 4 | 33 / 74 / 21 | 317 → 490 → 1.142 KB |
-
-**Contagens.** As finais (66/82/106/82/82) são as da variante de rascunho sem a forma (7.9.47): as folhas cobertas (`#128`
-e `#224`, passo 16) não acrescentam descritor; a diferença para a variante é a cobertura (lá 2 acessos não rastreados por
-programa, aqui 0). 7.9.45 dizia 82/82/98/82/106 para `46ead`/`c98a`/`e28a`/`81ae`/`a4a5`; não conciliei.
-
-**Folhas de base em phi fora de array declarado** (todas no `cb4`; a que tem "holder" é leitura de tabela pelo slot,
-`indirect` 0):
-
-| programa | folhas |
-| --- | --- |
-| `46ead977825609d9` | 2048 passo 16; 4096 passo 16; 288 passo 64; 8 passo 16; 8 passo 16 (holder) |
-| `c98a0371caf8c2c2` | 2048/16; 4096/16; 8/16 em duas leituras; 8/16 (holder) |
-| `e28a0a96482ffe9c` | 2048/16; 4096/16; 8/16; 8/16 (holder) |
-| `81ae3d1dcfd15a60` | 2048/16; 4096/16; 8/16 em duas leituras; 8/16 (holder) |
-| `a4a5ce9a34962bfd` | 2048/16; 4096/16; 8/16; 8/16 (holder) |
-
-**`native-ir-diff` contra o Lichii `87d84d5`.** Os nossos descritores contêm todos os da referência nos quatro que ela
-traduz, menos o fantasma `cb4:1120403456`; temos a mais 3 (`46ead`) e 19 (os outros três) entradas que ela corta no teto
-de 64; `a4a5ce9a34962bfd` ela não traduz.
-
-**Achado lateral (sem ação).** Os três do FE com `undeclared_leaves=1` têm um `LoadGlobal64` cujo endereço não é holder
-de cbuf. No `3184f1ab53f37092_cs` (lido no IR depois dos passes, sem identificar qual dos `LoadGlobal64` é a folha), os
-endereços de 64 bits são `PackUint2x32(CompositeConstructU32x2(Phi(...), Phi(...)))` em que a palavra baixa é uma phi de
-palavras do `cb0` (`[432]`, `[352]`, `[360]`) somadas a deslocamentos calculados (`(x << 1)`, `IAdd32` de registradores)
-e de valores inteiros (`SMin32(...) << 3`, selects): ponteiro de cbuf mais deslocamento não imediato dentro de uma phi,
-forma que nenhuma das fases reconhece como holder.
-
-**Não rodou.** Windows; policy-harness (política intocada); storage-cache-harness (cache de buffers intocado).
 
 #### 7.9.50 M17, fase 2, etapa B: ligação de até 128 storage buffers em compute. Desenho fechado (planejador, 2026-11-14; pré-revisão própria por ordem do usuário, sem revisão do papel revisor)
 
@@ -4005,29 +2649,6 @@ O usuário pretende distribuir o emulador ("quem tem 8 GB vai sofrer?"). Consequ
   usados incluem tudo o que o processo tem na placa (a medida vem do orçamento de memória do driver, não só das
   texturas): falta a repartição.
 
-#### 7.10.5 Experimento com o teto alto: as travadas caem, a memória enche em 30 s (planejador, 2026-11-11; build `d0ae8a1`; zip `vibeden-logs-20261111-062746`)
-
-Ocarina `062734`, `base`, `vram_usage_mode: Aggressive` (`Available VRAM: 13.92 GiB`; limites 11.800 e 13.438 MiB), cabana,
-girando a câmera de 91 a 148 s do log. Em `docs/logs/2026-11-11-p8-d0ae8a1/`. Uma partida; não é A/B (outro caminho).
-
-- **Quadro:** 28,1 FPS de média de 115 a 148 s, mediana 33,1 ms, p95 54 ms (com o teto baixo, 7.10.3: mediana 37,4 ms,
-  p95 105 ms). Nos 57 s girando, 8 quadros acima de 120 ms somam 3,1 s (eram 24 somando 8,5 s de 53 s); um de 1,58 s.
-- **O coletor some enquanto há memória, e a memória não para de subir:** 4.438 MiB parado (87 s); girando, 5.883, 6.641,
-  8.597, 10.423, 11.976, 12.896, 13.486 MiB em relatórios de 4 s, com **zero deleção** até passar do limite esperado aos
-  107 s. São ~300 MiB/s de imagens novas numa cabana fechada. Depois o coletor entra e o uso oscila entre 9,2 e 11,7 GiB.
-  **A cena não tem um tamanho estável: o que enche a memória é lixo** (medido). A pergunta de 7.10.4 está respondida:
-  o conjunto vivo é o de parado, ~4,4 GiB, e cabe em 8 GB; o resto é gerado.
-- **O gerador:** 18 a 104 imagens criadas por segundo o tempo todo; primeiros envios 56 a 292 MiB/s e reenvios no mesmo
-  endereço 69 a 231 MiB/s, idênticos. Quando o coletor volta a apagar, a origem "outro tamanho no mesmo endereço"
-  aparece a 13 a 37/s e passa da recriação pura (2 a 30/s). **Leitura (hipótese forte):** resolução dinâmica: ao girar,
-  o jogo muda o tamanho dos alvos de render a cada quadro, e cada tamanho novo é uma imagem a mais no cache, enviada da
-  memória do jogo e nunca apagada pela junção.
-- **O que sobra com a memória folgada (relatório de 131 s, 40,7 mil draws/s):** trás ocupada 74,8%: draws 30,7% (dos
-  quais `resolve` 8,0%), métodos fora de draw não atribuídos 22,7%, clear 8,1%, inline upload 6,2%, compute 4,6%,
-  composite 2,4%. A frente drena a trás 22,5 mil vezes por segundo (18,5 mil por `macro memory`) e espera 607 ms/s.
-- **Por que girar custa (medido):** parado o jogo manda 591 draws por quadro (41,6 FPS); girando, 1.366. O custo total da
-  trás por draw é ~21 µs contra ~11 µs no FE: metade do tempo da trás no Ocarina não está nos draws.
-
 #### 7.10.11 Fechamento: passo 1 `desenho fechado` (alvo criado por clear que cobre); passo 2 com a decisão do usuário, espera o delta (planejador, 2026-11-11; sobre `ca64374`)
 
 **Decisão do usuário (2026-11-11) sobre 7.10-B3:** a primeira saída de 7.10.10, **apagar com alarme**. O desenho sai em
@@ -4075,29 +2696,6 @@ delta do revisor só sobre o que é novo aqui).**
 - **Perguntas ao revisor (delta):** (1) `DownloadMemory` alcança todo leitor de comando, ou há leitura de comando
   que não passa por `FlushRegion`; (2) dono, thread e lifetime das entradas; (3) as obrigações de 4.1.
 
-#### 7.10.15 Rodada do Windows do passo 1: os alvos nascem do clear, e o lixo contido é grande; a pressão de memória continua (planejador, 2026-11-11; build `50bbb39`; zip `vibeden-logs-20261111-072301`)
-
-Ocarina `072249`, `base`, `Conservative` (`Available VRAM: 7.00 GiB`), cabana, girando a câmera de 64 a 93 s do log. Em
-`docs/logs/2026-11-11-710-passo1-50bbb39/`. O usuário não rodou o FE ("o Zelda não teve sucesso").
-
-- **O passo 1 age como desenhado (medido, item (9)).** Alvos criados por clear que cobre, sem envio: 18 a 72/s, 71 a 261
-  MiB/s não enviados. Criados por clear que não cobre: por canal ou aspecto 4 a 15/s, por área, amostras ou clear que
-  pode não rodar 3 a 16/s; por camadas ou níveis 0; por cópia ou alias a receber 0. Criados fora de clear: 0. Cerca de
-  dois terços dos alvos novos deixam de ser enviados.
-- **O que o passo 2 alcançaria:** imagens com a faixa inteira dentro de um alvo criado por clear que cobre, 73 a 677 por
-  segundo, 0,1 a 1,2 GiB/s. A conta repete a mesma imagem a cada criação em que ela está contida (nada é apagado), então
-  é teto e não vazão; diz que o lixo contido é muito, não quanto exatamente.
-- **Para o jogador nada mudou (medido):** nos últimos 30 s, mediana 36,7 ms, p95 111 ms, 27 quadros acima de 120 ms
-  somando 7,7 s (em `d0ae8a1`, 7.10.3: mediana 37,4, p95 105). O coletor continua acima dos limites (65 a 170 imagens/s),
-  a recriação com a mesma forma segue em 4 a 79/s, o caminho de envio em 167 a 577 ms/s e o `resolve` em 19 a 59%. O
-  envio que saiu era de ~3,7 MiB por alvo; o que custa é reenviar as texturas vivas que o coletor apaga. **Era o
-  resultado previsto para o passo 1 sozinho no teto de 7 GiB;** quem alivia a pressão é o passo 2.
-- **Dois pontos que o passo 1 não pega:** a imagem `0x8150c61000` (`D32_FLOAT`, lado mudando) continua a mais reenviada
-  em todos os relatórios, logo é criada por um caminho que não é o clear que a cobre (candidatos, sem medida: o motivo
-  "canal ou aspecto", ou criação como textura amostrada antes de ser alvo); e a pior chamada de ~780 ms com 2 envios de
-  34.408 KiB volta a cada ~16 s.
-- **Outros jogos no mesmo zip, build `d0ae8a1`, `base`:** Pokopia `071641` a 60 FPS; Kirby Air Riders `071800` **parado na tela de carga** (usuário; os 60 FPS são da tela de carga: 480 draws/s, `SetTerminateResult` 0x4201 e `Userspace PANIC` aos 35,8 s do log; o estado conhecido de `game-notes.md` G2); Mario Tennis Fever `071937`, uma janela a 59 FPS e 36 leituras e escritas não mapeadas.
-
 #### 7.10.18 Passo 2, `desenho fechado`: apagar a imagem contida, com alarme (planejador, 2026-11-11; sobre `e0da5ad`)
 
 Delta aprovado em 7.10.17 (B5 e B6 fechados), sem [B] nem deixa nova. **O codador lê esta seção, o passo 2 de 7.10.11 e
@@ -4143,117 +2741,6 @@ frente; `DeleteImage` nesse ponto de `JoinImages` invalidar algo que a criação
 120 ms, **zero alarme**, imagem certa (sombras). FE na praça contra os 19,45 de `d0ae8a1`, zero alarme. Bananza e
 Pokopia abrindo.
 
-#### 7.10.19 Pacote da área: o que os forks já fazem aqui e o que entra junto (planejador, 2026-11-11; pedido do usuário)
-
-**Falha minha, dita:** em 7.10.1 li o `texture_cache.h` do Fritchii no branch `nx2` e escrevi que o fork não tratava o
-caso. A tag `fritchii-v5.7` trata, e `perf-ledger.md` 6 já listava os dois commits (itens 14 e 15). Lidos agora (mensagem
-e lista de arquivos; o corpo do diff fica para quem portar):
-- `f93124a6`: sem envio para o alvo de profundidade limpo em seguida, **inclusive quando ele é maior que os alvos de cor**
-  (o caso deles: profundidade 1920x1024 sob cor 1280x720, criada a cada quadro; a regra do clear a recusava pela área
-  dos alvos de cor); e o coletor, no modo de prioridade, faz **no máximo uma espera de GPU por quadro**, salvo falha de
-  alocação (eles mediram um engasgo de 3 s ao cruzar o limite esperado, com um `Finish` por imagem baixada).
-- `8921f9ba`: alvo de render substituído por outro de forma diferente que cobre a sua memória morre depois de 60 quadros
-  sem uso, **sem download**; nunca para formas lidas pela CPU. Medido lá: VRAM de 7,8–10,5 para 5,2–5,7 GB e 42,2 →
-  46,9 FPS no Ocarina.
-O nosso passo 1 é a primeira metade de `f93124a6` com um predicado mais estrito; o passo 2 é o `8921f9ba` com alarme no
-lugar da espera de 60 quadros. Os números deles são a melhor estimativa do que esperar.
-
-**Otimizações documentadas da mesma área, decididas (`AGENTS.md` 4, "aproveitar a obra"):**
-
-| Item (`perf-ledger.md` 6) | Decisão | Motivo e medida que decide |
-| --- | --- | --- |
-| 14, segunda metade: uma espera de GPU por quadro no coletor | **entra, passo 3a**, depois de medir | não relaxa dado, só o momento; ataca engasgo ao cruzar o limite, que é onde a placa de 8 GB vive. Falta o contador: esperas do coletor por segundo e o tempo delas (pedido no adendo abaixo) |
-| 14, primeira metade, no caso que o nosso predicado recusa: profundidade maior que a área dos alvos de cor | **candidato, passo 3b** | no Ocarina 3 a 16 alvos/s caem no motivo "área" e a imagem `D32_FLOAT` campeã continua sendo reenviada (7.10.15). Tratar como coberto relaxa o conteúdo fora da área (dado, não comando): mitigação com política. Falta o contador que separe "profundidade maior que a área" do scissor |
-| 15: alvo substituído e não contido (o maior que sobra quando a resolução diminui) | fica | só se a memória não estabilizar com o passo 2; aí é a regra dos 60 quadros deles, como mitigação |
-| 18: sem envio para imagem que uma cópia sobrescreve inteira | não se aplica agora | medido: "cópia ou alias a receber" 0/s no Ocarina (7.10.15) |
-| 12: `GetDeviceMemoryUsage` reaproveitado por 50 ms | fica | pequeno; sem medida de que pese aqui |
-| 23: coletor limitado pelo commit do sistema e teto | fica | é a conversa do teto proporcional (7.10.4), depois do passo 2 |
-| 17: pool de `VkImage` para alvo recriado | fica | medido: criação de imagem 1 a 4 ms/s (7.10.3); não é o custo |
-| `fefw-recomp` 6 e 7 (`perf-ledger.md` 7): cache em disco de ASTC transcodificado; detalhe reduzido abaixo de 9 GiB | ficam | atacam o custo de recriar e o orçamento de 8 GB; entram se, com o passo 2, o coletor ainda apagar textura viva |
-
-**Acréscimos do segundo levantamento (`perf-ledger.md` 6.1, 2026-11-11; grau: mensagem de commit, não conferido):**
-
-| Item | Decisão | Motivo e medida que decide |
-| --- | --- | --- |
-| Eglantine `dbd9572`: apagar imagem sem percorrer as tabelas de todos os canais (362 → 3,7 µs por imagem) | **entra, passo 3c**, depois de ler o diff | o coletor já apaga 65 a 218 imagens/s no Ocarina e o passo 2 vai apagar mais; a 362 µs seriam 24 a 80 ms/s só de deleção. Falta medir o nosso tempo por deleção (contador na rodada do passo 2, se couber) |
-| Eglantine `446c34a`: liberar a imagem apagada quando a GPU passa dela, não 8 quadros depois | **candidato, passo 3d** | é o que faz a memória liberada pelo passo 2 valer na placa de 8 GB |
-| zortos `27226d2` (#141): o nosso passo 1, versão alvos de cor | já feito | serve de estimativa: lá os envios eram ~15% da trás |
-| Fritchii `05899fd3`: páginas "velhas" | fica | outro caminho para o mesmo envio; lá foi ligado e desligado; o nosso passo 1 mais o 3b cobrem o caso medido |
-| zortos `669751e2`, `78f38e07`: teto proporcional | fica | é o item do teto (7.10.4), agora com referência para portar |
-| zortos `db3fdb29`: swizzle mais rápido; Eglantine `e4a2b2e`: só as camadas escritas de ASTC | ficam, para a frente de custo de envio | atacam o tempo de reenviar o que o coletor apaga; entram se as travadas de ~0,8 s continuarem depois do passo 2 |
-
-**Risco para a leitura da rodada do passo 2 (`perf-ledger.md` 6.2, das notas do Fritchii; não conferido):** o coletor
-decide pelo uso que o driver informa, e lá ~38% desse uso era folga dos blocos do alocador: apagar imagens não baixava o
-número. Se o passo 2 apagar muito e a memória usada não cair, a causa a olhar primeiro é essa, não o desenho.
-
-**Adendo ao passo 2 (só contadores, sob `BackStats::Enabled()`; classe mecânica; commit próprio):** na linha
-`View resolution (P8)`, (a) esperas de GPU do coletor por segundo e o tempo delas, e imagens baixadas pelo coletor;
-(b) o motivo "área" separado em "o alvo de profundidade é maior que a área do framebuffer" e o resto. A rodada do passo 2
-passa a decidir também 3a e 3b.
-
-#### 7.10.22 Rodada do Windows do passo 2: descarta sem alarme, mas a pressão e as travadas continuam (planejador, 2026-11-11; build `4ef53cd`; zip `vibeden-logs-20261111-082241`)
-
-Ocarina `082238`, `base`, `Conservative`, cabana: parado de 76 a 84 s do log, girando de 88 a 112 s. Em
-`docs/logs/2026-11-11-710-passo2-4ef53cd/`. Uma partida. O FE não veio neste zip.
-
-- **O mecanismo age e não alarma (medido).** Linha `[Policy]` com `contained_images=discard`. Imagens descartadas 45 a 93
-  por segundo, 58 a 190 MiB/s; zero descarte recusado; zero imagem mantida por estar ligada como outro alvo; **zero
-  alarme** nas duas observações e zero toque inofensivo.
-- **Para o jogador não melhorou (medido).** Girando, últimos 28 s: mediana 43,4 ms, p95 120 ms, 24 quadros acima de
-  120 ms somando 6,4 s (passo 1 sozinho, 7.10.15: 36,7 ms, 111 ms, 27 quadros em 30 s). Parado: mediana 22,6 ms, nenhum
-  quadro longo. Uma partida de cada, caminhos diferentes: não demonstra piora nem melhora, demonstra que o problema ficou.
-- **A pressão continua.** Girando, memória usada 4.759 a 6.158 MiB contra 4.710 de limite esperado; coletor acima do
-  esperado 5 a 110 imagens/s e acima do crítico 0 a 91/s; primeiros envios 97 a 151 MiB/s, reenvios 86 a 196 MiB/s;
-  caminho de envio 166 a 621 ms/s; `resolve` 19 a 63%. Parado: 4.401 MiB, zero deleção do coletor, zero envio.
-- **A folga do alocador é pequena aqui (medido; o risco de 7.10.19 não se confirma).** Heaps da placa: 3.931 a 5.865 MiB
-  reservados em blocos, 3.549 a 5.604 alocados dentro deles: 260 a 400 MiB de folga, 5 a 10%.
-- **O coletor quase não espera a GPU:** 0 a 87 esperas/s, 0 a 98 ms/s, e na maioria dos relatórios zero. O passo 3a
-  renderia pouco. **Profundidade maior que a área do framebuffer: 0/s** em todos os relatórios: o passo 3b não se aplica.
-- **Efeito novo do descarte, parado:** 84 a 93 imagens criadas por segundo "com a mesma forma num endereço apagado há
-  pouco" e o mesmo número de descartes, com zero envio e `resolve` 2,4%. Antes do passo 2 eram zero criações parado.
-  **Leitura (hipótese):** dois alvos transitórios que o jogo põe na mesma memória e limpa a cada quadro; cada criação
-  apaga o outro. No hardware o conteúdo do primeiro morre mesmo; aqui custa criar e destruir ~3 imagens por quadro.
-  Não aparece no quadro parado; fica contado.
-- **O que os números dizem que sobra (hipóteses, em ordem):**
-  1. **o conjunto vivo ao girar não cabe em 4,7 GiB.** O limite esperado é o orçamento de 7 GiB menos 2,4 GiB: o coletor
-     começa a apagar com um terço do orçamento livre. As imagens que voltam são texturas ("em nenhum endereço apagado
-     nos dois últimos intervalos" 27 a 143/s), não alvos;
-  2. **enviar é lento demais:** a pior chamada tem 2 envios de 34.408 KiB em 700 a 780 ms, e 5 envios de 14.580 KiB em
-     358 ms: ~40 a 90 MiB/s. Nenhum é acelerado nem ASTC (`not hashed` 0). Não sei em que etapa o tempo fica (leitura da
-     memória do jogo com flush, desentrelaçamento, conversão, gravação);
-  3. a imagem `0x8150c61000` (`D32_FLOAT`, lado mudando) continua a mais reenviada: nasce fora do clear que a cobre.
-- **Decisões:** passos 3a e 3b **saem do pacote** (medidos, sem ganho a buscar). Entram, antes de qualquer desenho novo:
-  (a) uma partida com `Aggressive` neste build, para ver se a memória agora estabiliza e em quanto (o tamanho real do
-  conjunto vivo, que decide o limite para a placa de 8 GB); (b) a repartição do tempo de envio por etapa (P8, métrica
-  13) e por que caminho a imagem campeã nasce.
-
-#### 7.10.23 Perfil de CPU do usuário, 7.10-B7 e o que fazer (planejador, 2026-11-11; sobre `9c8bd9f`)
-
-**Numeração:** o parecer do revisor e a análise da rodada saíram os dois como 7.10.21; a análise passou a **7.10.22**
-(as linhas do `validation-log.md` e o commit `9c8bd9f` dizem 7.10.21 para ela).
-
-**Perfil de CPU (usuário, Visual Studio, 22 s; cinco imagens na conversa; o jogo e o build não vieram ditos, leio como
-o Ocarina girando pela presença de `DeleteImage` e de swizzle na trás):**
-- No processo: `Tegra::Texture::ASTC::DecompressBlock` **12,35% de toda a CPU** (18.375 amostras; 5,05% próprias) e
-  `stb_OptimizeColorsBlock` 1,78%: decodificação de ASTC na CPU seguida de recompressão para BC.
-- **Causa (verificado por leitura):** o envio acelerado de ASTC na GPU só vale com `astc_recompression` em
-  `Uncompressed` (`vk_texture_cache.cpp`, a função que decide o envio acelerado). Os logs do usuário têm `M-
-  Renderer.astc_recompression: Bc3` (modificado; o padrão é `Uncompressed`), com `accelerate_astc: Gpu` sem efeito.
-  Cada textura ASTC recriada é decodificada na CPU e recomprimida. É o "envio lento" de 7.10.22, hipótese 2.
-- Na thread de trás (`GpuSplit::BackLoopImpl`, 15.237 amostras): `SwizzleImpl<0,16>` 5,6%, `SwizzleImpl<0,4>` 4,5%,
-  `memcpy` 4,6% e **`TextureCache::DeleteImage` 4,1%**.
-- **Consequências:** (a) experimento do usuário, uma variável: `ASTC Recompression` em `Uncompressed`, `Conservative`,
-  mesmo roteiro: o envio passa à GPU e a textura ocupa mais memória (RGBA8 no lugar de BC3), então a pressão pode
-  subir enquanto o custo por envio cai; o log decide; (b) `DeleteImage` a 4% da trás confirma o **passo 3c**
-  (Eglantine `dbd9572`); (c) o swizzle a ~10% da trás põe o zortos `db3fdb29` na fila do custo de envio; (d) o destino
-  que serve à placa de 8 GB é decodificar **e** recomprimir na GPU, ou guardar em disco o resultado
-  (`perf-ledger.md` 6.2 e 7), não escolher entre CPU lenta e memória.
-
-**7.10-B7 (parecer 7.10.21): aceito, sem contestação.** `DiscardContainedImages` filtra `AsynchronousDecode` e não
-`IsDecoding`; uma imagem na fila de unswizzle assíncrono seria apagada com a fila ainda apontando para o slot. Delta
-pedido ao codador: a seleção de descarte (e o contador do passo 1, que usa a mesma) deixa de fora toda imagem com
-`IsDecoding`; caso que distinga esse estado do ocioso; mutação que tire o filtro. Volta ao revisor só por B7.
-
 #### 7.10.24 A/B da recompressão de ASTC: sem ela as travadas longas somem, e a memória passa do crítico (planejador, 2026-11-11; build `4ef53cd`; zip `vibeden-logs-20261111-083725`)
 
 Duas partidas do Ocarina, `base`, `Conservative`, cabana, girando a câmera; uma variável: `astc_recompression`. Em
@@ -4285,33 +2772,6 @@ Uma partida por braço, caminhos e durações diferentes: vale pelas razões por
 - **Primeiro caso da sugestão por comportamento (`AGENTS.md` 4):** `accelerate_astc=Gpu` com recompressão ligada não
   usa a GPU, e o emulador não avisa. Uma linha de log no começo da partida dizendo que o ASTC será decodificado na CPU
   é mecânica e barata.
-
-#### 7.10.25 O mesmo perfil de CPU em JSON (`tools/diagsession-json`): números por thread e três pistas novas (planejador, 2026-11-11)
-
-O usuário converteu a captura de 7.10.23 com a ferramenta nova (`AGENTS.md` 7). Arquivo:
-`docs/logs/2026-11-11-710-passo2-4ef53cd/perfil-cpu-20261111-082639_Main_base_4ef53cd_bc3.json.gz`. 26,5 s, amostra de 1 ms, 6,2 núcleos
-ocupados em média, nomes de função resolvidos para o `vibeden.exe`. Braço `astc_recompression=Bc3`. **Só CPU amostrada:
-espera e bloqueio não aparecem** (limite dito no README da ferramenta).
-
-- **Substitui as percentagens lidas das imagens em 7.10.23:** a transcodificação de ASTC são **8 threads
-  `ImageTranscode`, 15,6% da CPU do processo** (decodificação ~11%, compressão BC3 4,25%); de 10 a 16 s da captura elas
-  somam quase quatro núcleos a mais (o único desvio de carga que a ferramenta aponta).
-- **Onde a CPU do processo está:** código do jogo no JIT 41% (as threads `CPUCore_0`, `_4` e `_5` usam 81%, 65% e 66% de
-  um núcleo); `GPUBack` 10,2% do processo, **64% de um núcleo**; `GPU` (a frente) 35% de um núcleo.
-- **`GPUBack`, por inclusão na thread:** draws 38%; `Clear` 12,5%, quase todo em `UpdateRenderTargets` →
-  `RescaleRenderTargets` (é onde os alvos são criados e, desde o passo 2, as imagens contidas apagadas); compute 11,6%;
-  upload inline 5,5%. Por tempo próprio: o laço `BackLoopImpl` 15,9% (espera ativa pela frente), `SwizzleImpl` 9,1%,
-  `DeleteImage` 2,9%, `CityHash64` 2,3% (**é o hash do P8: interferência do diagnóstico com as estatísticas ligadas**).
-- **A frente gasta 55% da própria CPU em `GpuSplit::Drain`** (espera ativa pela trás): confirma por outro lado os drenos
-  de 7.10.5.
-- **Pistas novas (hipóteses, sem medida de efeito):**
-  1. `Vulkan::TurboMode::Run` usa **3,2% da CPU do processo**. É a opção `force_max_clock`, ligada na configuração do
-     usuário (`docs/config/README.md`): uma thread que mantém a GPU ocupada de propósito. Compete com o jogo pela GPU e
-     pode explicar parte da leitura de "GPU a 70%" que o usuário faz no gerenciador de tarefas;
-  2. três threads `bsdsocket` a ~8% de um núcleo cada, quase tudo em `KSpinLock::Lock` e na fila de prioridades do
-     kernel emulado, num jogo parado numa cabana;
-  3. **ruído da máquina:** o `TiWorker.exe` (instalador de componentes do Windows) usou o equivalente a um núcleo
-     inteiro durante a captura, e o Visual Studio mais meio. As partidas desse horário têm esse vizinho.
 
 #### 7.10.27 Parecer do delta de 7.10-B7 sobre `ff61062` (revisor, 2026-11-11; commit `8c7d9af`)
 
@@ -4368,155 +2828,6 @@ pelo subagente; **mensagem** = só o texto do commit.
 - **Próximo passo:** porte próprio do item 1 pelo `7795aac2a` (muda `JoinImages`: classe contrato, desenho curto e
   revisor), com o contador que falta (imagens novas cujo alias cobre tudo, por segundo e bytes não enviados), e o 3b
   na mesma obra. Antes do desenho, a partida no modo normal de memória separa o que é do coletor.
-
-#### 7.10.29 Log do Fritchii v5.7 na mesma cabana: eles quase não criam imagem (planejador, 2026-11-11; log do usuário, ~50 s finais)
-
-O log normal do Fritchii já traz contadores a cada 600 quadros (o arquivo recebido cobre os segundos 462 a 512 da
-partida, **todos andando** segundo o usuário; não foi copiado para o repositório, é de outro emulador).
-
-| | Fritchii v5.7 | Vibeden `c572460`, `Bc3` (7.11.15) |
-| --- | --- | --- |
-| Imagens criadas | **30 a 137 por 600 quadros** (0,05 a 0,23 por quadro) | parado 2,0 por quadro (97/s); andando 9,6 por quadro (~200/s) |
-| Famílias mais criadas | formato 105, larguras 1356 a 1375, quadradas, 4 a 10 de cada; formato 16 1280x720 | formato 105 1641x1641 reenviada 7 vezes num relatório |
-| Imagens no cache / memória | ~1.990 imagens; 5.657 a 5.690 MiB (esperado 6.144) | 4.283 a 5.662 MiB (esperado 4.710, `Conservative`) |
-| Apagadas | 62 a 138 por 600 quadros pela varredura fria; 11 a 24 mil "kept as read later" | parado 97/s, todas pelo descarte de contidas (95/s); andando ~230/s (descarte 99/s + coletor 130/s) |
-| Envio em `clear` lento | ~1 por segundo, ~7,5 MiB em ~1,3 ms | `clear` 6,7 ms por quadro andando |
-| Pior quadro em 10 s | 24,5 a 30,9 ms; 0 quadros acima de 33 ms | andando: mediana 45 ms |
-| Frente esperando a trás | ~290 ms/s | ~705 ms/s |
-
-- **Confirmado (log deles):** é resolução dinâmica. O formato 105 aparece em larguras que mudam de 1 em 1 pixel (1356 a
-  1375).
-- **A diferença não está em como eles tratam a troca de tamanho, e sim em quantas imagens criam: 40 a 100 vezes menos.**
-  Lá cada tamanho já criado fica no cache e é reencontrado. Aqui a imagem é apagada e recriada.
-- **Hipótese forte, a decidir com uma partida:** parado, criamos 97 imagens/s, apagamos 97/s, as 97 "com a mesma forma",
-  e o descarte de contidas (`contained_images=discard`, passo 2) apaga 95/s. São 2 por quadro, sem coletor. Isso tem a
-  forma de um pingue-pongue: o alvo A nasce de um clear e descarta a imagem B contida nele; no quadro seguinte o jogo
-  usa B, que renasce e descarta A. A mitigação do passo 2 estaria fabricando a recriação que devia evitar. **Teste:**
-  a mesma partida com `EDEN_POLICY=contained_images=keep`; se as criações parado caírem para perto de zero, é isso.
-  O que derrubaria: criações iguais com `keep` (aí quem apaga é outro, e o contador (7) diz quem).
-- O item 1 de 7.10.28 (sem envio quando a cópia do alias cobre) continua válido para as criações que sobrarem, mas
-  passa a segundo: primeiro parar de apagar o que vai ser usado no quadro seguinte.
-
-#### 7.10.30 Rodada `keep` contra `discard` no modo normal de memória: o pingue-pongue existe e não custa; o custo é o envio da sombra redimensionada (planejador, 2026-11-11; build `e96dfaa`; zip `vibeden-logs-20261111-192158`)
-
-Ocarina, `Bc3`, `accelerate_astc=Gpu`, memória de vídeo em `Aggressive` (esperado 11.800 MiB), `EDEN_BACK_THREAD_STATS=1`,
-~15 s parado e ~18 s andando; uma partida por braço: `191910` com `EDEN_POLICY=contained_images=keep` e `192139` com o
-padrão `discard`. Em `docs/logs/2026-11-11-710-keep-e96dfaa/`. O build já tem a correção de 7.11-B4 (`58d4021`).
-
-| | `keep` | `discard` (padrão) |
-| --- | --- | --- |
-| Parado: imagens criadas / apagadas | **0 / 0** por segundo | 89 a 97 / o mesmo |
-| Parado: quadros (CSV, ~14 s) | 47,6 FPS, mediana 20,8 ms, 0 acima de 40 ms | 46,6 FPS, mediana 21,2 ms, 0 acima de 40 ms |
-| Andando: imagens criadas / apagadas | 110 a 168 / **0** | 142 a 213 / ~120 |
-| Andando: memória de textura | **7,2 → 12,7 GiB em 12 s**, até o coletor entrar (124/s) | 7,3 a 8,4 GiB |
-| Andando: quadros (CSV, 18 s) | 25,7 FPS, mediana 37,6 ms, 647 acima de 40 ms por minuto, 13 acima de 100 | 25,7 FPS, mediana 36,8 ms, 617 por minuto, 7 acima de 100 |
-| Andando: envios | 47 a 57/s; leitura 27 a 35 ms/s, unswizzle 80 a 90 ms/s | 63/s; leitura 37 ms/s, unswizzle 114 ms/s |
-
-- **Confirmado: o pingue-pongue do descarte existe** (parado, 97 → 0 criações por segundo com `keep`). **Custo não
-  demonstrado:** parado os dois braços dão o mesmo quadro (47,6 contra 46,6 FPS, uma partida cada). As imagens que ele
-  recria nascem de clear, sem envio. A hipótese de 7.10.29, de que ele fabricava o custo, fica **retirada** como custo.
-- **`keep` não serve:** andando, cada tamanho novo fica guardado e a memória sobe ~450 MiB por segundo. O descarte (ou
-  uma regra de alvo substituído, como a do Fritchii) é necessário. O padrão `discard` fica.
-- **O custo andando tem nome (medido, linha `Upload path`):** os três envios mais caros de cada relatório são todos do
-  **formato 105, quadrados, de 1.717 a 1.915 de lado, 12 a 14,7 MiB, 8 a 14 ms cada**, no endereço `0x8150c61000`. É a
-  sombra de resolução dinâmica. São ~50 a 60 envios por segundo, 110 a 150 ms por segundo de leitura e unswizzle na CPU,
-  mais 24 a 33 ms/s do hash do diagnóstico. Nenhuma escrita do jogo marca imagem como modificada (contador (5) em zero),
-  e os reenvios têm os mesmos bytes do envio anterior (100%): a memória do jogo não mudou, o envio é inútil.
-  É o caso do item 1 de 7.10.28 (Eglantine `7795aac2a`: "4-7 MiB, two a frame").
-- **O tamanho oscila mais aqui que no Fritchii:** lado de 1.343 a 1.915 nas nossas partidas, 1.356 a 1.375 no log deles
-  (7.10.29). Hipótese: a resolução dinâmica reage ao nosso quadro instável, o que cria mais tamanhos e mais envios.
-- **Modo de memória:** em `Aggressive` o coletor não age andando (com `discard`) e a média sobe de ~22 (7.11.15,
-  `Conservative`) para 25,7 FPS. Partidas de dias e builds diferentes: indício, não medida.
-- **Meta:** andando continuam ~620 quadros por minuto acima de 40 ms. Próximo passo: o desenho do porte do item 1 (sem
-  envio quando a cópia de um alias cobre a imagem nova), com o contador que falta e o 3b.
-
-#### 7.10.31 Revisão de 7.10.28 a 7.10.30: de onde vêm os envios e por que os tamanhos oscilam (planejador, 2026-11-11; sobre `87c023b`)
-
-Revisão pedida pelo usuário antes de desenhar. Lido no código do `dev`, nos logs de 7.10.30 e nos forks.
-
-**Corrigido (retiradas):**
-- **"Os envios caros são o caso do item 1 de 7.10.28" (7.10.30): não demonstrado.** O formato 105 é `D32_FLOAT`
-  (`surface.h`, `PIXEL_FORMAT_LIST`) e a linha `Upload path` diz que a imagem mais reenviada, `0x8150c61000`, foi criada
-  como **"render target in a clear"**: é o alvo de profundidade da sombra, criado num clear que **não o cobre**. Os
-  motivos contados andando são "canal ou aspecto" (9 a 17/s) e "área, amostras ou clear que pode não rodar" (7 a 20/s);
-  "profundidade maior que a área do framebuffer" dá **0/s** (o passo 3b não é este caso). O contador não separa por
-  formato, e não há medida de quantas dessas imagens têm cópia de alias que as cubra. No Fritchii a regra do clear é
-  recusada quando há cópias pendentes (`JoinImages`, `overwritten_by_clear`: "join copies pending") e o envio cai então
-  na regra das cópias (`overwritten_by_copies`, com o comentário "Ocarina of Time creates a D32 image at each new size
-  of a dynamic-resolution target over the same memory, uploading 6-14 MiB of it each time"): o caso deles bate com o
-  nosso em formato e tamanho, mas aqui falta o contador que diga qual regra pegaria.
-- **"A resolução dinâmica reage ao nosso quadro instável" (7.10.30):** substituída pela causa abaixo, que tem
-  referência.
-
-**Achado novo: o relógio de GPU que o jogo lê está errado para título nativo do Switch 2.**
-- **Verificado no `dev`:** todo timestamp de report sai de `GPU::Impl::GetTicks` (`video_core/gpu.cpp`):
-  `CoreTiming::GetGPUTicks()` dividido por 256 em `Boost` (o padrão, e o valor das partidas: `System.fast_gpu_time:
-  Boost`). Usam-no `QueryCacheBase::CounterReport` (`query_cache.h`, os dois `impl->gpu.GetTicks()`) e
-  `Maxwell3D::StampQueryResult`. Não há distinção para canal nativo (`channel_state.native_abi`).
-- **Referência (lida, diffs e mensagens):** zortos `2940d9fab` (#84, "use native nanosecond timestamps for Ampere") e
-  `01ee235c1`, presentes no Fritchii desde a v5.7 (`video_core/gpu_timestamp.h`, `ReadGpuTimestamp`): "Switch 2 titles
-  read report timestamps as nanoseconds and calibrate them against CPU time"; e "**Ocarina of Time sizes its dynamic
-  resolution from GPU marker durations within a frame**". Lá o título nativo recebe nanossegundos do `CoreTiming`, e
-  `Boost` divide por 4 só o tempo desde o último present (`Overclock` por 16). Com tempo exato o Ocarina ficava em
-  854x480; com o divisor 4 subiu a 1920x1080. Não estava na tabela de `perf-ledger.md` 6.
-- **O que isso explica (hipótese, com a medida que a decide):** o jogo espera nanossegundos e recebe um relógio ~417
-  vezes mais lento (0,6144 tick por ns, dividido por 256). As durações que ele calcula não têm relação com o trabalho, e
-  a escala da sombra **varre a faixa inteira**: lado de 1.343 a 1.915 nas nossas partidas (1.343 é 70% de 1.919), contra
-  1.356 a 1.375 no log do Fritchii (7.10.29). Tamanho que não se repete é imagem nova a cada quadro: 140 a 210
-  criações por segundo aqui, 30 a 137 **por 600 quadros** lá. A medida: a partida P-0 e o contador D1 de
-  `perf-ledger.md`, "Plano do quadro andando".
-
-**Achado novo: o `1% low` andando é tradução de shader na thread de trás.** Na partida `192139`, dos 8 quadros acima de
-70 ms andando (72 a 301 ms), 5 coincidem no log com `LowerNativeCode` e `CreateGraphicsPipeline` na mesma janela; o de
-301 ms tem 23 erros de `CreateGraphicsPipeline` e 20 traduções. Dos 51 erros da partida, 40 são "Buffer-backed texture
-array bounds or descriptor limits ... the record index is not the same for the whole draw" e 11 "Unresolved
-buffer-backed texture expression Phi" (as formas do S13d). São também os 57 draws por quadro recusados por falta de
-pipeline. Os outros 3 quadros longos não têm linha no log: falta o diagnóstico D2.
-
-**Fica como está:** o pingue-pongue do descarte existe e não custa (7.10.30); `keep` não serve; o levantamento dos
-forks de 7.10.28 (nenhum aloca no tamanho máximo). **A ordem do trabalho** passa a ser a de `perf-ledger.md`, "Plano
-do quadro andando do Ocarina".
-
-#### 7.10.32 Rodada P-0: GPU Clocks em `Normal` tira um terço das criações e dá +24% andando; a memória cresce até o teto (planejador, 2026-11-11; build `e96dfaa`; zip `vibeden-logs-20261111-200159`)
-
-Ocarina, `Bc3`, memória `Aggressive`, `discard`, perfil `base`, **`System.fast_gpu_time: Normal` na configuração por
-jogo** (única diferença para a partida `192139` de 7.10.30, que tinha `Boost`). Partida `200155`, em
-`docs/logs/2026-11-11-p0-gpuclock-e96dfaa/`: ~14 s parado e **82 s andando** (2.619 quadros). O braço `Boost` é a
-`192139` (18 s andando, 463 quadros). Uma partida por braço, durações diferentes, mesmo build e mesmo dia.
-
-| Andando | `Normal` (`200155`) | `Boost` (`192139`) |
-| --- | --- | --- |
-| Média; mediana do quadro | **31,9 FPS**; 30,5 ms | 25,7 FPS; 36,8 ms |
-| Quadros acima de 40 / 50 / 100 ms, por minuto | **266** / 55 / 3,7 | 617 / 130 / 6,7 |
-| `1% low` | 10,5 FPS (26 quadros); nos últimos 42 s, 17,6 e nenhum quadro acima de 100 ms | 6,7 FPS (4 quadros) |
-| Trás ocupada, por quadro | **24,2 ms** | 31,4 ms |
-| — `clear` / `resolve` / pipeline | 2,0 / 2,2 / 0,9 ms | 5,1 / 4,1 / 2,1 ms |
-| — `other busy` / draws sem `resolve` nem pipeline | 7,7 / 7,0 ms | 8,1 / 7,5 ms |
-| Imagens criadas / envios, por quadro | **1,9** / 1,8 | 6,9 / 2,3 |
-| Draws por quadro | 1.307 | 1.444 |
-| Memória de textura | 7,8 → 11,0 GiB em 16 s; depois 10,4 a 13,2 GiB, no teto (esperado 11.800 MiB), com o coletor apagando até 103/s | 7,3 a 8,4 GiB (partida curta) |
-
-- **Medido: o relógio de GPU comanda a criação de imagens.** Só mudando a opção, as criações caem de 6,9 para 1,9 por
-  quadro, a thread de trás ganha ~7 ms por quadro e a média andando vai de 25,7 a 31,9 FPS. A hipótese de 7.10.31 fica
-  **sustentada** (não "provada": uma partida por braço). Parado não muda (45,6 a 47,8 contra 46,6 FPS).
-- **A sombra ainda varre a faixa, mais devagar.** Os envios caros continuam `D32_FLOAT` no mesmo endereço, de 1.349 a
-  1.915 de lado, mas o lado agora deriva ao longo dos segundos em vez de saltar a cada quadro. `Normal` aqui ainda não é
-  o relógio da referência: são ticks (0,6144 por nanossegundo), sem a âncora no present. P-1 continua necessário.
-- **O motivo dominante dos alvos enviados passa a ser "área, amostras ou clear que pode não rodar"**: 6 a 84/s, contra
-  0 a 17/s de "clear cobre" e 0 a 16/s de "canal ou aspecto". Aparecem tamanhos **não quadrados** entre os envios
-  caros: 1600x1597, 1504x1498, 1408x1402. A largura é a altura arredondada para múltiplo de 16. É o caso que o Fritchii
-  investigou ("per-object depth targets whose width is padded to 16", `overwritten_by_clear`, ramo do cisalhamento): o
-  clear cobre o tamanho real e a imagem tem alguns pixels de largura a mais. **Hipótese** para os quadrados também;
-  D1 decide.
-- **Achado novo: a memória cresce ~200 MiB por segundo ao andar** até o teto do modo `Aggressive`, e aí o coletor entra.
-  Cada tamanho da sombra deixa a sua imagem para trás: o descarte de contidas só alcança o que fica dentro de um alvo
-  criado por clear que cobre, e estes alvos são os que o clear **não** cobre. Numa placa de 8 GB, ou em `Conservative`,
-  isso é o coletor apagando o tempo todo (7.11.15). O Fritchii fica em ~5,7 GiB com a regra do alvo substituído
-  (`perf-ledger.md` 6, item 15; "chain images deleted" no log deles, 7.10.29). Entra no pré-desenho de P-2.
-- **Contorno para o jogador, hoje, sem código:** GPU Clocks em `Normal` na configuração por jogo do Ocarina. O defeito
-  continua aberto (P-1); o contorno fica dito aqui (`AGENTS.md` 4).
-- **Meta:** andando, 266 quadros por minuto ainda passam de 40 ms e a velocidade certa do jogo pede 60 FPS. Com a
-  criação reduzida, as duas maiores parcelas da thread de trás passam a ser `other busy` (7,7 ms) e os draws (7,0 ms).
 
 #### 7.10.33 Rodada do build com P-1 e D1 a D3: os diagnósticos decidem P-2, P-3 e P-4; o relógio novo não estabilizou a sombra (planejador, 2026-11-12; build `2258780`; zip `vibeden-logs-20261111-220303`)
 
@@ -4617,53 +2928,6 @@ depois do `Publish`; testar o bit antes de traduzir (página errada); conferir d
 **Medida no Windows:** Ocarina na saída da cabana, `ObserveGpuRead` fora do perfil ou perto de zero (com uma captura, se o
 usuário fizer outra); alarmes iguais aos de antes (zero nas rodadas de hoje); trabalho próprio da frente por quadro
 contra a partida anterior.
-
-#### 7.10.35 Parecer do desenho CQ1 sobre `7c84528` (revisor, 2026-11-12)
-
-**Veredito:** bloqueado. [B] abertos: 7.10-B8, 7.10-B9. Peça: 7.10.34. Volta só o delta dos dois pontos. As três
-leituras do problema conferem (verificado): `published` é `std::atomic<std::shared_ptr>`, a submissão confere e copia
-(`nvhost_gpu.cpp`, `SubmitGPFIFOImpl`), o `DmaPusher::Step` confere de novo antes de decidir se usa a cópia, e o
-conjunto só perde faixas em `TextureCache::UnmapMemory`.
-
-- **[B] 7.10-B8: CQ1a deixa de ser exato na ordem de hoje.** O rascunho diz que a cópia "foi lida e conferida no mesmo
-  momento". Evidência (verificado): em `SubmitGPFIFOImpl` a ordem é `ObserveGpuRead` e **depois** `ReadBlockUnsafe`. Um
-  `Publish` da thread de trás entre os dois deixa a cópia ler bytes de dentro de uma faixa descartada sem alarme. Hoje
-  a segunda conferência do pusher pega esse caso, porque a faixa continua no conjunto; CQ1a tira exatamente essa
-  conferência. O alarme é a obrigação da mitigação `contained_images=discard` (7.10.18, `AGENTS.md` 4.1), e 7.10.34
-  promete que as leituras que alarmam não mudam.
-  Fecha quando: o desenho fixa a ordem **copiar e depois conferir** na submissão (um descarte publicado antes do fim
-  da cópia é visto; um publicado logo depois dá no máximo um alarme a mais, que é o lado seguro) e o teste cobre a
-  ordem: publicação entre a cópia e a conferência alarma; a mutação "conferir antes de copiar" derruba uma asserção.
-- **[B] 7.10-B9: o tempo de vida do mapa não cobre os três leitores.** O rascunho libera o mapa "depois de `Unpublish`
-  e de a GPU parar". Evidência (verificado): um dos leitores é a thread de serviço do jogo em `SubmitGPFIFOImpl`, que
-  não é parada pela GPU; e o emulador troca de partida no mesmo processo (`AGENTS.md` 7), com `Unpublish` no destrutor
-  do cache. Dado lido sem trava e sem referência por uma thread que o dono não controla é uso depois de liberar.
-  Fecha quando: o desenho diz o dono e o ponto de liberação que valem para os três leitores. A forma que cabe: o mapa
-  é do processo, alocado uma vez e **nunca liberado**; `Unpublish` só zera os bits e o contador. O teste com TSan
-  inclui um leitor rodando durante `Unpublish` e durante uma publicação seguinte.
-- **[D] 7.10-D7: página com mais de uma faixa.** "Bit desligado depois de a faixa sair" apaga o bit de uma página que
-  outra faixa descartada ainda toca, e o alarme dessa outra some (hipótese de implementação; o rascunho não diz).
-  Alternativa: a invariante escrita é "bit ligado ⊇ páginas tocadas pelo conjunto"; depois de `Remove`, o bit de cada
-  página do trecho só apaga se o conjunto restante não a toca. Caso de teste: duas faixas na mesma página, sai uma, o
-  bit fica e a outra ainda alarma. No diff, sem esse caso, vira [B].
-- **[D] 7.10-D8: "carga relaxada" e "ordem release/acquire" na mesma frase.** A garantia que interessa é só a ordem do
-  escritor (liga o bit, depois publica o conjunto; tira do conjunto, publica, depois apaga o bit). O leitor que vê o
-  bit ligado carrega o conjunto com `acquire`, como hoje. Alternativa: o desenho escreve essa regra assim e não promete
-  mais; o teste com TSan e as três mutações de ordem cobrem.
-- **[D] 7.10-D9: tamanho do mapa.** Um bit por página de 4 KiB do espaço de dispositivo: o desenho diz quantos bits tem
-  esse espaço e quantos bytes o mapa ocupa, e o log diz o tamanho quando ele é alocado.
-- **[D] 7.10-D10: classe comum com o CQ4 (pergunta da caixa).** Cabe um cabeçalho puro só, com a invariante de
-  7.10-D7 e o teste dela, e duas formas: a do CQ4 com palavras comuns (uma thread, a de trás, dona de
-  `gpu_modified_ranges`; pode apagar o bit quando a consulta exata dá negativo para a página inteira) e a do CQ1b com
-  palavras atômicas (só o escritor mexe). Forçar um gabarito único esconde que as regras de apagar são diferentes.
-  O CQ4 tem ~10 pontos de `Add`, `Subtract` e `Clear` em `buffer_cache.h` (verificado): o resumo de páginas entra por
-  dentro do conjunto (ou de um invólucro dele), nunca ponto a ponto, para nenhum escritor ficar de fora.
-- **[D] 7.10-D11: ganho.** O perfil dá ~0,2 ms por quadro em cada uma de duas threads, e `perf-ledger.md` 9.1 diz que a
-  frente hoje não espera o jogo. Alternativa: CQ1a e a ordem de 7.10-B8 primeiro (mecânica pequena), e CQ1b junto do
-  CQ4, que tem o volume medido (830 mil consultas/s).
-
-**Rodou:** só leitura (`discard_watch.h`, `nvhost_gpu.cpp`, `dma_pusher.cpp`, `texture_cache.h`, `buffer_cache.h` em
-`7c84528`). **Não rodou:** nenhum harness nem medida; é desenho sem código. Próximos ids: 7.10-B10 e 7.10-D12.
 
 #### 7.10.35 CQ1: delta sobre 7.10-B8 e 7.10-B9, com as deixas decididas (planejador, 2026-11-12; sobre o parecer de `8e5cd7c7`)
 
@@ -5053,3 +3317,151 @@ fora do uso que decide o coletor. **Contadores (linha P8):** apagadas pela varre
 motivo, substituídas ainda vivas (quantas e MiB).
 **O que derrubaria:** o alarme de leitura de faixa descartada acima de zero; sombra ou imagem errada que volta com `keep`.
 **Esperado (hipótese):** andando, a memória para de subir e as deleções do coletor acima do esperado vão a ~0.
+
+#### 7.10.38 Memória de vídeo andando em `99a68c0` e a medida que falta, VM-0 (planejador, 2026-11-22; classe localizada)
+
+- **Medido (`165700`, Base andando ~68 s, `Aggressive`, `Bc3`; `logs/2026-11-22-etapa0-99a68c0/`).** O cache de texturas
+  vai de 5,4 a 10,7 GB (~78 MiB/s). O jogo cria 140 a 420 imagens/s; a varredura apaga 20 a 70/s (100 a 230 MiB/s), o
+  coletor 0 a 26/s; nenhum alarme. É o resultado de 2026-11-17 repetido: a varredura de 7.10.37 funciona e não basta.
+  No trecho jogado: 329 quadros acima de 40 ms por minuto, `1% low` 8,2 FPS.
+- **Verificado (`texture_cache.h`, `RunGarbageCollector`).** Abaixo de `expected_memory` (11,8 GB aqui) o coletor não
+  apaga imagem que precisa de download, e abaixo de `critical_memory` (13,4 GB) não apaga imagem `CostlyLoad`. A
+  memória enche até esses tetos por construção. **Não se sabe de que classe é o que fica vivo.**
+- **Hipótese (não medida).** A maior parte é textura ASTC recomprimida (`CostlyLoad`) que o jogo deixou de usar.
+- **VM-0 (medida; não muda comportamento).** Com as estatísticas em `medium`, uma linha `Video memory by class` por
+  relatório: imagens vivas e MiB por classe (`CostlyLoad`; precisa de download e não é `BadOverlap`; `BadOverlap`;
+  demais) e por idade desde o último uso (até 50 quadros; 51 a 600; acima de 600), mais os MiB criados e apagados por
+  classe na janela. A classificação é função pura, com teste por flag e a mutação que troca duas classes.
+- **Interferência a declarar (`measurement.md` 2):** uma passada pelos slots de imagem a cada relatório de 4 s, sob a
+  trava do cache.
+- **Decide.** `CostlyLoad` com mais de 600 quadros sem uso como maior fatia: política de idade para essa classe (hoje
+  só morre acima do crítico). Alvo escrito pela GPU: o que a varredura exclui. `BadOverlap`: o descarte.
+- **Pare se:** a passada custar mais de 0,2 ms por relatório.
+- **Entregue (codador, 2026-11-22; verificado no código, não medido em jogo).** `video_memory_census.h` (classe e idade, puras),
+  `TextureCache::MaybeRunVideoMemoryCensus` (uma passada por intervalo de 4 s, relógio lido a cada 64 quadros, sob a trava
+  do cache, só com o nível `medium` do grupo `textures`) e a linha `Video memory by class` em `back_thread_stats.cpp`.
+  **Decisões locais:** (retirada pela VM-0-D1: o tamanho em `guest_size_bytes` pesava a classe ASTC 2 a 4 vezes
+  menos; hoje é `AccountedImageSize`, a função única de `RegisterImage`, `DeleteImage` e do censo, sem a cópia escalada); precedência da classe `CostlyLoad`, `BadOverlap`, `NeedsDownload`, `Other` (uma imagem com
+  várias propriedades fica na primeira); criado e apagado contados na classe que a imagem tem ao nascer e ao morrer; a
+  linha traz o custo da última passada em us. Falta medir esse custo em jogo (a nuvem não roda o jogo): acima de 200 us, parar.
+- **Leitura da entrega (planejador, 2026-11-22; `13b66f8a`, por leitura do diff).** Atende a 7.10.38, com uma
+  discordância: o censo soma `guest_size_bytes`, e o que o coletor contabiliza é outro tamanho (o maior entre o do jogo
+  e o desembaralhado, e o transcodificado para ASTC; `RegisterImage` e `UnregisterImage` em `texture_cache.h`). Em
+  bytes do jogo a classe ASTC pesa 2 a 4 vezes menos do que ocupa, as classes não somam o `texture cache` da linha
+  `Video memory`, e a hipótese a decidir é justamente sobre essa classe. **VM-0-D1 (ao codador):** o censo e os MiB
+  criados e apagados usam o tamanho contabilizado, por uma função única com o registro. A partida no Windows espera
+  esse delta.
+
+#### 7.10.43 Leitura do censo na partida `181128` e desenho curto VM-1 (planejador, 2026-11-22; classe localizada)
+
+- **Medido (`181128`, `2a7dfb7b`; `logs/2026-11-22-fatia-censo-2a7dfb7/`).** Andando (de ~105 a 160 s) o total do
+  coletor vai de 4,9 a 8,9 GB. **Quem cresce é `BadOverlap`: 0,5 → 3,7 GB.** `CostlyLoad` fica em ~1,0 a 1,1 GB,
+  `NeedsDownload` em 0,6 GB, o resto em 0,3 GB. O censo explica 82 a 95% do crescimento. A passada custa 82 a 136 µs
+  (limite 200). Parado, 2,5 GB do total do coletor não são imagens registradas e não crescem.
+- **Retirada:** a hipótese de 7.10.38 (textura ASTC recomprimida) caiu.
+- **Idade do que cresce:** metade com até 50 quadros sem uso, metade com 51 a 600, nada acima de 600. O coletor apaga
+  0 a 38 imagens/s nesse trecho, embora `BadOverlap` não precise de download e já possa morrer com 50 quadros.
+- **Hipótese (pelo código, não medida):** a passada do coletor olha no máximo 256 imagens por quadro
+  (`collector_budget.h`, `MaxExamined`) a partir do lado frio do LRU, e ali há ~500 imagens mais velhas que ele não
+  pode tomar abaixo do esperado (`CostlyLoad` e as que precisam de download). O teto de exame acaba antes de ele
+  chegar às `BadOverlap`.
+- **VM-1.** (1) Contador, no nível `medium`: passadas que terminaram pelo teto de exame com deleções sobrando, e
+  quantas imagens puladas por motivo. (2) Política nova `collector_reach=skip-free|legacy`: em `skip-free` a imagem
+  que o modo atual não pode tomar não gasta o teto de exame; um segundo teto, de imagens percorridas por passada
+  (4.096), limita o custo. As regras de quem pode morrer não mudam. Padrão `skip-free` no `dev`, `legacy`
+  selecionável, modo no log.
+- **Testes:** função pura do orçamento com 500 intomáveis à frente de candidatas (em `legacy` nenhuma morre, em
+  `skip-free` morrem as do orçamento); o segundo teto para a passada; mutação que volta a contar a pulada.
+- **Medidas:** uma partida andando ~120 s por modo: `BadOverlap` com 51 a 600 quadros, total do coletor, tempo da
+  passada do coletor e cauda do trecho. **Previsto:** o estoque de 51 a 600 quadros (~1,8 GB) cai para perto de zero e
+  a memória estabiliza abaixo de ~7 GB. **Derruba:** o contador não mostrar passadas cortadas pelo teto; imagem
+  errada ou alarme de leitura de faixa descartada; passada do coletor acima de 0,3 ms.
+
+#### 7.10.45 Parecer do diff VM-1 sobre `06fda9fe` e `6aed018b` (revisor, 2026-11-22; sobre `604db688`)
+
+**Veredito:** bloqueado. [B] abertos: VM-1-B1 e VM-1-B2.
+
+- **[B] VM-1-B1 — O contador pode atribuir ao teto uma passada que esgotou a lista por idade.**
+  `RunGarbageCollector` chama `CutByCap()` depois da iteração. O orçamento sabe que atingiu o número,
+  mas não se o LRU tinha outro item da idade exigida (`texture_cache.h:176–187,241–247`,
+  `collector_budget.h:32–52`, `lru_cache.h:69–86`). A sonda com LRU e orçamento reais deu o mesmo motivo
+  em `legacy` com 256 ou 257 imagens intomáveis. Só com 257 o teto impediu a próxima visita. Deu o mesmo
+  falso corte em 4.096 contra 4.097 em `skip-free`. A linha atribui ambos ao teto de 256 e usa
+  `budget.examined` para “images looked at”. Assim, pode exibir zero imagens olhadas após caminhar
+  4.096 puladas (`back_thread_stats.cpp:613–625`). **Fecha quando** o motivo é registrado ao negar a
+  visita seguinte que passaria pelo filtro de idade, os dois tetos aparecem separados e a linha
+  informa `walked` para o trabalho percorrido. Cobrir lista esgotada, próxima imagem jovem, próxima
+  imagem visitável e orçamento de deleções zerado. Publicar a passada como uma unidade com seus saltos
+  e motivo. Hoje os campos são tomados em separado pelo relatório, que pode concorrer com
+  `Composite` fora do dono (`gpu.cpp:478–493,498–526`, `vk_rasterizer.cpp:1741–1743,4144–4148`).
+  Um teste de troca de janela deve preservar numerador e denominador juntos.
+
+- **[B] VM-1-B2 — A rodada pedida não consegue julgar o teto de custo de 0,3 ms.** O diff registra
+  esperas individuais de download pelo contador existente, mas nenhum relógio engloba a passada
+  real, sob a trava do cache (`texture_cache.h:203–220,241–247`, `vk_rasterizer.cpp:4144–4148`).
+  A sonda citada na entrega mede apenas o orçamento, enquanto `skip-free` pode percorrer até
+  16 vezes mais slots e chegar a deleções com download e `Finish`. **Fecha quando** a rodada por
+  modo tem como medir a duração completa de cada passada real, com dispersão e máximo ou
+  excedências de 0,3 ms, e consegue associar o custo a itens percorridos e downloads. Um relógio
+  por passada com o diagnóstico habilitado cobre esse contrato.
+
+- **[D] VM-1-D1 — A política atua no lugar esperado, condicionado ao motivo dos saltos.** O
+  reembolso permite chegar a candidatas atrás de imagens que o modo atual não pode tomar e
+  conserva os predicados de deleção e o orçamento de deleções. O A/B andando precisa mostrar
+  queda de `BadOverlap` de 51–600 quadros e do total, com imagem, alarme de faixa descartada e
+  cauda estáveis. Se o teto de exames quase nunca negar uma visita no `legacy`, aumentar alcance
+  não explica o estoque observado em `181128`.
+
+**Rodou:** leitura da faixa, política, caminho de coleta e sonda C++ de quatro fronteiras do LRU.
+**Não rodou:** baterias já relatadas, A/B andando e custo real da passada no Windows.
+- **Entregue VM-0-D5 (codador, 2026-11-22; verificado no código e no harness).** `ExplainedPercent` limita o numerador a zero:
+  censo em queda sob total em alta imprime 0% (o caso `VM-0-D5` do harness; dois mutantes novos mortos).
+
+#### 7.10.46 Decisão do parecer 7.10.45 (VM-1) e delta ao codador (planejador, 2026-11-22; sobre `ddc85593`)
+
+Os dois bloqueios procedem; a política em si age onde devia (VM-1-D1). Delta **VM-1-D2**, no lote de diagnósticos:
+
+- **VM-1-B1:** o motivo "cortada pelo teto" é registrado quando a passada nega a visita seguinte que passaria pelo
+  filtro de idade; os dois tetos (exame e percurso) saem separados; a linha mostra `walked`; a passada é publicada
+  como uma unidade (saltos e motivo juntos). Casos: lista esgotada, próxima imagem jovem, próxima visitável,
+  deleções zeradas, e troca de janela preservando numerador e denominador.
+- **VM-1-B2:** um relógio por passada real, com o diagnóstico ligado: média, máximo e passadas acima de 0,3 ms,
+  junto dos itens percorridos e dos downloads daquela passada.
+- **Leitura da partida (VM-1-D1):** `legacy` precisa mostrar passadas com visita negada pelo teto; sem isso, o
+  alcance não explica o estoque de `BadOverlap` e a hipótese de 7.10.43 cai.
+
+#### 7.10.47 Leitura do par `185338` e `185526`: o teto de exame era a causa (planejador, 2026-11-22; `4abf9cdd`)
+
+Ocarina, Base, stats `medium`, mesmo dia, andando; `logs/2026-11-22-coletor-4abf9cd/`. Os diagnósticos são os de antes
+do delta VM-1-D2: o motivo do corte e o custo da passada ainda não são confiáveis; o estoque do censo é.
+
+| | A, `skip-free` (`185338`, 84 a 130 s) | B, `legacy` (`185526`, 50 a 90 s) |
+| --- | ---: | ---: |
+| Cache de texturas | 5,1 a 6,1 GB, estável | 6,9 → 10,5 GB |
+| `BadOverlap`, total | 0,7 a 1,6 GB | 2,0 → 5,5 GB |
+| `BadOverlap` com 51 a 600 quadros | 0 | 0,5 → 4,9 GB |
+| Apagadas pelo coletor | 72 a 181/s | 0 a 37/s |
+| Imagens olhadas por passada | ~5 | 256 (o teto), em 100% das passadas |
+| Quadro andando | 37,3 ms | 37,8 ms |
+| Quadros acima de 40 ms por minuto | 577 | 668 |
+
+- **A hipótese de 7.10.43 está confirmada** (medido, um par): em `legacy` toda passada para no teto de 256 sem apagar;
+  em `skip-free` o estoque parado some e a memória fica onde estava parada.
+- **Previsto e medido:** previsto "estoque de 51 a 600 quadros perto de zero e memória abaixo de ~7 GB"; medido 0 e
+  até 6,1 GB.
+- **O quadro não mudou** (37,3 contra 37,8 ms; cauda igual dentro do ruído de um par): a memória não era o que
+  segurava o quadro andando nestes 40 a 50 s. Andando, as threads do jogo esperam as travas dos caches 7,9 ms por
+  quadro (`OnCPUWrite`), contra 3,3 ms paradas: é a próxima pista da cauda do trecho jogado, sem dono ainda.
+- **Decisão:** `collector_reach=skip-free` segue padrão no `dev`. Antes do `main`: o custo da passada (VM-1-D2) e a
+  imagem conferida pelo usuário nos dois modos.
+
+#### 7.10.48 VM-1-D2 entregue por subagente e junto no `dev` (planejador, 2026-11-23; `9c5abba2`; relato, não medido em jogo)
+
+- **B1:** o corte pelo teto só é registrado quando a passada nega a visita a uma imagem que passou pelo filtro de idade,
+  com deleções sobrando; os dois tetos saem separados (`cut_examined`, `cut_walked`); a linha mostra `walked`; a passada
+  é publicada inteira (`PassRecord`, `ReachWindow`). **B2:** um relógio por passada real, só com o diagnóstico ligado:
+  média, máximo e passadas acima de 0,3 ms.
+- **Relato:** `clear-cover-harness` 126 casos; 33 mutantes `gcb-*` mortos; `msvc-check` 0 achados. Conferido pelo
+  planejador: o commit e o CRLF de `texture_cache.h`. **Não compilado na nuvem:** `RunGarbageCollector`.
+- **Na partida:** `legacy` precisa mostrar `cut_examined` acima de zero; senão a hipótese de 7.10.43 cai.
+- **Junto veio** `f27e28cb`: a tabela do `back-stats-harness` ganhou as sete linhas que faltavam (38 de 38 casos).

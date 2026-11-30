@@ -23,6 +23,7 @@
 #include "common/range_sets.inc"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/storage_write_extent.h"
+#include "core/deferred_unmaps.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
@@ -64,6 +65,9 @@ template<class... Args> void Capture(fmt::format_string<Args...> format,Args&&..
 // A report line of back_thread_stats.cpp (docs/back-thread-split-plan.md 3.29): captured whatever its level; its alarm is
 // compiled and evaluated here too.
 #define STATS_LINE(group, level, alarm, ...) ((void)(alarm), Capture(__VA_ARGS__))
+// docs/back-thread-split-plan.md 3.38: the short form of an alarm below its level; the extracted blocks take the full
+// form here (full_form is true), so this is never reached.
+#define STATS_ALARM_ONLY(alarm, ...) ((void)(alarm))
 #define LOG_ERROR(...) ((void)0)
 #undef LOG_DEBUG
 #undef LOG_WARNING
@@ -288,8 +292,8 @@ TEST_CASE("Storage report takes all byte stages and native dispatches in one win
     BS::shared.native_ssbo_read_bindings=20;
     ReportStorage(4);
     REQUIRE(report.find("(3/s written, 5/s read)")!=std::string::npos);
-    REQUIRE(report.find("written 4.00 MiB/s")!=std::string::npos);
-    REQUIRE(report.find("read 2.00 MiB/s")!=std::string::npos);
+    REQUIRE(report.find("bound range written 4.00 MiB/s")!=std::string::npos);
+    REQUIRE(report.find("bound range read 2.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("native dispatches recorded 8/s")!=std::string::npos);
     REQUIRE(report.find("before coalescing) 1.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("PopAsyncBuffers) 0.50 MiB/s")!=std::string::npos);
