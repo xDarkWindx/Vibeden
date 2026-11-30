@@ -1839,3 +1839,16 @@ O que derrubaria: recriação em dados visivelmente pior que a folha antiga num 
   `qt-library-harness` não têm ícone, então nenhum pedido sai (caso tentado; passou com a mutação e saiu).
 - `qt-library-harness` 10/2572 e 10/2586 (sem mudança), `qt-check` 25 ok, `msvc-check` 0. Não rodou: Windows.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 8.0 Overlay personalizável (rascunho do planejador, 2026-11-30; usuário, 2026-11-23 e 2026-11-30, com maquetes)
+
+Depois de 1 a 6 rodarem 100% no Windows. Vem do `backlog.md` ("blocos plugáveis"). Maquetes do usuário: Neon (borda com brilho), Flat minimalista, Duas colunas compacto, Vidro.
+
+- **Blocos com ID fechado**, cada um uma informação que o overlay já mede: cabeçalho (ativo, tempo), FPS (atual, mín., méd., máx.), tempo de quadro, gráfico, políticas, estatísticas, `1% low`, >40 ms/min, shaders, VRAM (com barra). O widget só desenha; o overlay continua dono das métricas e do significado (seção 2), na cadência de hoje, sem trabalho novo por quadro.
+- **Posição** (usuário, 2026-11-30: "como já é, em cima da janela do jogo, ao lado, embaixo, qualquer lugar"): `over` (sobre o jogo, como hoje: âncora em canto ou borda com margem, ou posição livre arrastada e salva) e `dock` (ao lado, acima ou embaixo da área do jogo, ocupando espaço próprio; a imagem do jogo encolhe mantendo a proporção). O `dock` usa a mesma reserva de espaço da 6b (`gameSurface`, 4.0b).
+- **Composição como dado:** lista ordenada de blocos visíveis, uma ou duas colunas, escala, fonte do pacote. Estilo: fundo com alfa, borda, raio, brilho pré-renderizado, cores por métrica. "Vidro" é translúcido com borda; desfoque em tempo real só como experimento medido (custa por quadro sobre o jogo).
+- **A decidir no desenho fechado:** se o overlay é camada própria em Aparência ("Overlay", com as quatro maquetes como pacotes) ou parte do tema de interface; o que o jogador ajusta direto (liga e desliga bloco, posição) e onde isso fica salvo.
+- **Custo:** desenha sobre o quadro do jogo, então A/B no Windows antes de ser padrão (orçamento de 3%); parte estática em cache, só o texto e o gráfico repintam.
+
