@@ -4331,3 +4331,36 @@ decisão viaja até o último ponto que a usa.** Os padrões continuam no caminh
 **Estado:** os quatro deltas vão ao codador (`inbox/coder.md`), nesta ordem: F1, Q1, B2, T2. É o delta único de cada
 um (`roles/planner.md` 2); um novo [B] no mesmo pacote volta a mim para fatiar, não para um terceiro giro.
 
+### 10.136 Relato do testador: F1, Q1, B2 e T2 depois dos deltas de 10.135 (`bc82e3d7`, 2026-11-30)
+- **Estado:** medido, a pedido do usuário (as linhas de F1, Q1, B2 e T2 de `windows-pending.md`). Logs `c14c4a5`. Build `Release` do `dev` em `bc82e3d7`, `medio`, `render_thread=on` (padrão).
+  - **Ocarina:** embaixo da sacada, 60 s parado, janela do `quit` −61 ao −1.
+  - **FE:** na praça, 35 s parado, janela do `quit` −35 ao −6.
+  - Uma partida por braço, salvo o par T2 do FE.
+- **FE com o mod `60 FPS`** (já instalado; log `Applying IPS patch from mod "60 FPS"` e `Native present swap interval 1`): estas partidas não se comparam com as de antes, sem mod.
+  - **Rota:** a `fe-35.json` travou no título (16,7 ms, abaixo do piso de 25 ms). A partida `181158` ficou fora: tem log, mas não chegou à cena.
+  - **Cópia `tester/routes/fe-35-60fps.json`:** pisos de 12 ms no título e 18 ms na praça, e pausas de 180 quadros nos menus. Com 90 quadros, o A do `Yes` entrou antes do diálogo; na 1ª partida (F1), o A foi mandado pelo servidor.
+- **Sem controle do Ocarina nesta build:** os cinco braços do Ocarina só se comparam entre si.
+- **Imagem:** olhada nos prints da cena; nada errado. Nenhum `page copies skipped as unordered`. Os contadores "must be 0" deram 0 em todas as partidas (`disagree`, `decision not taken by the signal`, `replayed early by caller`).
+
+| Jogo | Braço (`EDEN_POLICY=`) | Quadro | `1% low` | `>40 ms/min` | Linha própria (relatório do meio da janela) |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina | `coalesced_signal_wait=none` | 30,3 ms | 23,7 | 11 | `Coalesced signal`: não alcançou R 6.493/s (R atrás 0/s), alcançou R 0/s |
+| Ocarina | `payload_query_on_engine=fence,coalesced_signal_wait=none` | 30,2 ms | 24,9 | 11 | payload reports on E ~3.080/s, com fence ~2.050/s, `decision not taken by the signal 0`; `Coalesced signal` 6.566/s (R atrás 341/s) |
+| Ocarina | `posted_buffer_ops=staged` | 30,0 ms | 21,9 | 9 | staged 33/s (cópias 0/s); caminho de antes: mapeamento 35/s, o resto 0; `replayed early by caller 0` |
+| Ocarina | `posted_buffer_ops=on` | 30,3 ms | 24,9 | 8 | posted 31/s (cópias 0/s); caminho de antes: mapeamento 33/s; `replayed early by caller 0` |
+| Ocarina | `cpu_write_texture_notice=verify` | 30,4 ms | 24,7 | 9 | compared 6.078/s, not compared 1/s, páginas armadas na escrita 0/s, `disagree 0` |
+| FE | `coalesced_signal_wait=none` | 35,1 ms | 15,9 | 211 | `Coalesced signal`: não alcançou R 6.007/s (R atrás 0/s), alcançou R 0/s |
+| FE | `payload_query_on_engine=fence,coalesced_signal_wait=none` | 36,9 ms | 16,2 | 259 | payload reports on E ~640/s, com fence ~530/s, `decision not taken by the signal 0`; `Coalesced signal` 6.117/s (R atrás 25/s) |
+| FE | `posted_buffer_ops=staged` | 37,0 ms | 16,2 | 277 | staged 0/s, caminho de antes 0/s (nenhuma operação de buffer do DMA na janela) |
+| FE | `posted_buffer_ops=on` | 36,4 ms | 16,6 | 231 | posted 0/s, caminho de antes 0/s |
+| FE | `cpu_write_texture_notice=verify` | 36,6 ms | 16,2 | 230 | compared 30.032/s, not compared 0/s, páginas armadas na escrita 0/s, `disagree 0` |
+| FE | `cpu_write_texture_notice=map` (1, 2) | 36,6 / 36,8 ms | 16,3 / 16,2 | 310 / 355 | noted ~30.570/s, todas quietas depois do store, told after 0/s; `Cache locks: OnCPUWrite` 40.450/s, esperando 590 / 603 ms/s |
+| FE | padrão (`locked`) (1, 2) | 37,1 / 36,9 ms | 16,3 / 15,8 | 273 / 269 | `Cache locks: OnCPUWrite` 68.000 a 68.700/s, esperando 1.070 / 1.012 ms/s |
+
+- **T2 no FE:** `map` contra `locked` (medianas dos pares).
+  - **Quadro:** 36,7 contra 37,0 ms; −0,3 ms, dentro do ruído das partidas do FE (35,1 a 37,1 ms nesta rodada).
+  - **Espera em `OnCPUWrite`:** cai de ~1.040 para ~600 ms/s, e as tomadas de 68.000 para 40.450/s.
+  - **`game`:** sobe de 63,0 / 63,5% para 66,4 / 65,6% na linha `Threads`.
+  - **Não medido:** o tempo total dos núcleos parados antes e depois da escrita, que 10.135 pede. Nenhuma linha do log o mostra além da espera em `OnCPUWrite`.
+- **F1 no FE:** a 1ª partida (35,1 ms) é a mais rápida da rodada no FE. É uma partida só e teve o A manual do `Yes` antes da cena; não dá para separar do ruído sem par.
+- **Não rodado:** a troca da precisão da GPU no meio da partida do F1. O servidor de depuração não tem comando para isso, e clicar na barra de status mexeria na janela de medida. Fica para uma partida com o usuário ou para um método novo do servidor (`debug-server.md`).
