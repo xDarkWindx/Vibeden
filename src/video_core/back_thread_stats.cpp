@@ -59,6 +59,8 @@ u64 Take(std::atomic<u64>& counter) {
 /// The rasterizer's write page census (WriteCensusSource), set at its construction and cleared before it is destroyed;
 /// the report reads it. Atomic only so that the pointer itself is never torn: the owner outlives every report.
 std::atomic<const WriteCensusSource*> write_census_source{};
+/// EDEN_LOCK_HOLD_CENSUS=1 (SetLockHoldCensusReport): null unless that measurement counter is on.
+std::atomic<void (*)(double)> lock_hold_census_report{};
 
 std::chrono::steady_clock::time_point window_time{};
 u64 window_stamp{};
@@ -105,6 +107,10 @@ double TicksPerMicrosecond() {
 
 void SetWriteCensusSource(const WriteCensusSource* source) {
     write_census_source.store(source, std::memory_order_release);
+}
+
+void SetLockHoldCensusReport(void (*report)(double seconds)) {
+    lock_hold_census_report.store(report, std::memory_order_release);
 }
 
 void BeginSession() {
@@ -273,6 +279,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // even in a loose piece of the log and carries the real length of the window.
     STATS_LINE(Ungrouped, Basic, false, "Statistics report #{}: window {:.1f} s; level {}; groups {}", report_number, seconds,
                BackStatsSelection::LevelName(selection.level), BackStatsSelection::GroupList(selection));
+    if (const auto census = lock_hold_census_report.load(std::memory_order_acquire); census != nullptr && emit) {
+        census(seconds); // 10.125 P3: its own [LockHoldCensus] line, right after the header
+    }
     // 3.38: the full level (or a group asked at it) also changes what the emulator does, not only what it measures; said
     // once per report, right after the header, while any such probe runs (the conditions are those of the call sites:
     // RasterizerVulkan's posted draw facts).

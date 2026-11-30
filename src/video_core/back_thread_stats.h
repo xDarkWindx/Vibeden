@@ -1557,6 +1557,11 @@ struct WriteCensusSource {
 };
 void SetWriteCensusSource(const WriteCensusSource* source);
 
+/// EDEN_LOCK_HOLD_CENSUS=1 (docs/critical-path-study.md 10.125 P3, measurement counter): called once per windowed report
+/// with its length in seconds, after the header; it logs its own line and empties its counters. Null (the default): the
+/// report is unchanged.
+void SetLockHoldCensusReport(void (*report)(double seconds));
+
 /// Logs and resets the counters every 4 s (draw thread only).
 void Report(VideoMemoryQuery query = nullptr, void* context = nullptr);
 /// V4.3 (docs/speed-round.md): where a shader build measure ends, from the thread that measured it; `line` is what

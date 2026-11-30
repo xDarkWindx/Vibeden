@@ -319,6 +319,126 @@ using VideoCommon::ImageViewType;
 
 
 namespace {
+/// EDEN_LOCK_HOLD_CENSUS=1 (docs/critical-path-study.md 10.125 P3, measurement counter of AGENTS.md 4.1, removed once
+/// 10.124 item 4 is answered): how long threads that are neither the back nor the render thread hold the buffer or
+/// texture cache mutex, per site. Off: one read of a static bool per site. On: two steady_clock reads per counted take.
+namespace LockHoldCensus {
+enum class Site : u32 {
+    OnCPUWriteBuffer,
+    OnCPUWriteTexture,
+    OnCachedWritesTexture,
+    OnCachedWritesBuffer,
+    OnCacheInvalidationTexture,
+    OnCacheInvalidationBuffer,
+    InvalidateRegionTexture,
+    InvalidateRegionBuffer,
+    FlushRegionTexture,
+    FlushRegionBuffer,
+    FlushRegionForReadTexture,
+    FlushRegionForReadBuffer,
+    GetFlushAreaTrapTexture,
+    GetFlushAreaTrapBuffer,
+    GetFlushAreaBuffer,
+    GetFlushAreaTexture,
+    UnmapMemoryTexture,
+    UnmapMemoryBuffer,
+    ModifyGPUMemoryTexture,
+    Count,
+};
+constexpr std::array<const char*, static_cast<std::size_t>(Site::Count)> NAMES{
+    "OnCPUWrite(buffer)",         "OnCPUWrite(texture)",          "OnCachedWrites(texture)",
+    "OnCachedWrites(buffer)",     "OnCacheInvalidation(texture)", "OnCacheInvalidation(buffer)",
+    "InvalidateRegion(texture)",  "InvalidateRegion(buffer)",     "FlushRegion(texture)",
+    "FlushRegion(buffer)",        "FlushRegionForRead(texture)",  "FlushRegionForRead(buffer)",
+    "GetFlushArea.trap(texture)", "GetFlushArea.trap(buffer)",    "GetFlushArea(buffer)",
+    "GetFlushArea(texture)",      "UnmapMemory(texture)",         "UnmapMemory(buffer)",
+    "ModifyGPUMemory(texture)",
+};
+struct Counters {
+    std::atomic<u64> takes{};
+    std::atomic<u64> hold_ns{};
+    std::atomic<u64> max_ns{};
+    std::atomic<u64> over_100us{};
+};
+std::array<Counters, static_cast<std::size_t>(Site::Count)> counters{};
+
+/// Called by the statistics report (draw thread), once per window: reads and empties the counters.
+void Report(double seconds) {
+    std::string text;
+    for (std::size_t i = 0; i < counters.size(); ++i) {
+        Counters& c = counters[i];
+        const u64 takes = c.takes.exchange(0, std::memory_order_relaxed);
+        const u64 hold = c.hold_ns.exchange(0, std::memory_order_relaxed);
+        const u64 max = c.max_ns.exchange(0, std::memory_order_relaxed);
+        const u64 over = c.over_100us.exchange(0, std::memory_order_relaxed);
+        if (takes == 0) {
+            continue;
+        }
+        text += fmt::format("{}{} {} takes, held {:.1f} us/s (max {:.1f} us, {} over 100 us)", text.empty() ? "" : "; ",
+                            NAMES[i], takes, static_cast<double>(hold) / 1e3 / seconds,
+                            static_cast<double>(max) / 1e3, over);
+    }
+    LOG_INFO(Render_Vulkan, "[LockHoldCensus] window {:.1f} s, takes off the back and render threads: {}", seconds,
+             text.empty() ? std::string{"none"} : text);
+}
+
+bool Enabled() {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_LOCK_HOLD_CENSUS");
+        const bool on = value != nullptr && value[0] == '1';
+        if (on) {
+            LOG_INFO(Render_Vulkan,
+                     "[LockHoldCensus] on (EDEN_LOCK_HOLD_CENSUS=1): per site, takes of the buffer/texture cache mutex "
+                     "by threads that are neither the back nor the render thread, the time held (sum, max) and the "
+                     "takes over 100 us, one line per statistics report (needs the statistics on). Interference: two "
+                     "steady_clock reads per counted take, inside the lock");
+            VideoCommon::BackStats::SetLockHoldCensusReport(&Report);
+        }
+        return on;
+    }();
+    return enabled;
+}
+
+/// Built right after the lock (and its CacheLockMark), so it is destroyed before the unlock: it measures the time held,
+/// not the wait. The back is the statistics' draw thread (BackStats::is_draw_thread, with or without the render thread)
+/// and E (RenderThread::Channel::OnLender) with render_thread=on; R is OnRender.
+class Hold {
+public:
+    Hold(Site site_, const VideoCommon::RenderThread::Channel<>* render_thread) {
+        if (!Enabled()) [[likely]] {
+            return;
+        }
+        if (VideoCommon::BackStats::is_draw_thread ||
+            (render_thread != nullptr && (render_thread->OnLender() || render_thread->OnRender()))) {
+            return;
+        }
+        site = &counters[static_cast<std::size_t>(site_)];
+        start = std::chrono::steady_clock::now();
+    }
+    ~Hold() {
+        if (site == nullptr) [[likely]] {
+            return;
+        }
+        const u64 ns = static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+        site->takes.fetch_add(1, std::memory_order_relaxed);
+        site->hold_ns.fetch_add(ns, std::memory_order_relaxed);
+        if (ns > 100'000) {
+            site->over_100us.fetch_add(1, std::memory_order_relaxed);
+        }
+        u64 max = site->max_ns.load(std::memory_order_relaxed);
+        while (ns > max && !site->max_ns.compare_exchange_weak(max, ns, std::memory_order_relaxed)) {
+        }
+    }
+    Hold(const Hold&) = delete;
+    Hold& operator=(const Hold&) = delete;
+
+private:
+    Counters* site{};
+    std::chrono::steady_clock::time_point start{};
+};
+} // namespace LockHoldCensus
+
 /// The statistics report's source of the device's video memory (the `Video memory` line): the accessor of the performance
 /// overlay, one read-only driver query once per report. The renderer outlives the rasterizer's draws.
 /// L4-0 (docs/draw-path-plan.md 32.49, 32.53): the counter a wait of E for R is timed into, or null with the statistics
@@ -828,6 +948,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     scheduler.SetQueryCache(query_cache);
     write_census_source = {&RasterizerVulkan::TakeWriteCensus, this};
     VideoCommon::BackStats::SetWriteCensusSource(&write_census_source);
+    (void)LockHoldCensus::Enabled(); // EDEN_LOCK_HOLD_CENSUS=1: its log line and report hook before the first take
     VideoCommon::BeginSessionVolatilePages(); // EDEN_VOLATILE_PAGES=1 only (critical-path-study.md 10.113)
     // docs/critical-path-study.md 8.6, SL-5: the slots of carried command list words, with gpu_written_lists=indirect only.
     if (Core::Policy::Session().gpu_written_lists_indirect) {
@@ -3835,6 +3956,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::FlushRegionTexture, render_thread.get()};
         lock_timer.Acquired();
         texture_cache.DownloadMemory(addr, size);
     }
@@ -3842,6 +3964,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::FlushRegionBuffer, render_thread.get()};
         lock_timer.Acquired();
         buffer_downloaded = buffer_cache.DownloadMemory(addr, size);
     }
@@ -4055,12 +4178,14 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
             const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
             std::scoped_lock lock{texture_cache.mutex};
             const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+            const LockHoldCensus::Hold hold{LockHoldCensus::Site::GetFlushAreaTrapTexture, render_thread.get()};
             lock_timer.Acquired();
             texture_area = texture_cache.GetFlushArea(addr, size);
         }
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::GetFlushAreaTrapBuffer, render_thread.get()};
         lock_timer.Acquired();
         if (buffer_cache.ReadTrapsActive()) {
             return buffer_cache.ReadTrapFlushArea(addr, size, texture_area);
@@ -4084,6 +4209,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::GetFlushAreaBuffer, render_thread.get()};
         lock_timer.Acquired();
         buffer_cache.NoteCpuRead(Common::AlignDown(addr, Core::DEVICE_PAGESIZE),
                                  Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE) -
@@ -4093,6 +4219,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::GetFlushAreaTexture, render_thread.get()};
         lock_timer.Acquired();
         auto area = texture_cache.GetFlushArea(addr, size);
         if (area) {
@@ -4122,6 +4249,7 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::FlushRegionForReadTexture, render_thread.get()};
         lock_timer.Acquired();
         texture_cache.DownloadMemory(addr, size);
     }
@@ -4129,6 +4257,7 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::FlushRegionForReadBuffer, render_thread.get()};
         lock_timer.Acquired();
         buffer_cache.DownloadMemoryForRead(addr, size);
     }
@@ -4177,6 +4306,7 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::InvalidateRegionTexture, render_thread.get()};
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
     }
@@ -4184,6 +4314,7 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::InvalidateRegionBuffer, render_thread.get()};
         lock_timer.Acquired();
         buffer_cache.WriteMemory(addr, size);
     }
@@ -4399,6 +4530,7 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCachedWritesTexture, render_thread.get()};
         lock_timer.Acquired();
         for (const auto& [addr, size] : writes) {
             if (addr != 0 && size != 0) {
@@ -4410,6 +4542,7 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCachedWritesBuffer, render_thread.get()};
         lock_timer.Acquired();
         for (const auto& [addr, size] : writes) {
             if (addr != 0 && size != 0) {
@@ -4484,6 +4617,7 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCPUWriteBuffer, render_thread.get()};
         lock_timer.Acquired();
         VideoCommon::t_deferred_page_caching = &deferred;
         SCOPE_EXIT {
@@ -4521,6 +4655,7 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCPUWriteTexture, render_thread.get()};
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
     }
@@ -4551,6 +4686,7 @@ void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCacheInvalidationTexture, render_thread.get()};
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
     }
@@ -4558,6 +4694,7 @@ void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCacheInvalidationBuffer, render_thread.get()};
         lock_timer.Acquired();
         buffer_cache.WriteMemory(addr, size);
     }
@@ -4613,11 +4750,13 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
     {
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::UnmapMemoryTexture, render_thread.get()};
         texture_cache.UnmapMemory(addr, size);
     }
     {
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::UnmapMemoryBuffer, render_thread.get()};
         buffer_cache.WriteMemory(addr, size);
     }
     pipeline_cache.OnCacheInvalidation(addr, size);
@@ -4628,6 +4767,7 @@ void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
     {
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const LockHoldCensus::Hold hold{LockHoldCensus::Site::ModifyGPUMemoryTexture, render_thread.get()};
         texture_cache.UnmapGPUMemory(as_id, addr, size);
     }
     buffer_cache.UnmapGPUMemory(as_id, addr, size);
