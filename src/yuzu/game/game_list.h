@@ -164,6 +164,25 @@ public:
     void SetCollection(CollectionSpec spec);
     // Reduced motion: the carousel jumps to the selection instead of animating towards it.
     void SetReduceMotion(bool reduce);
+
+    // Library while a game runs (design 6): media suspended (requests refused, queue dropped),
+    // scroll and carousel moves jump instead of animating, no icon prefetch. What keeps running:
+    // the views still repaint on Qt's demand (a visible separate-window library, an expose) and
+    // keep their actions; the decode pool only finishes tasks already started, whose results are
+    // discarded. Both calls are idempotent: a repeated suspend or resume does nothing.
+    void SuspendForGame();
+    // Restores the library once and writes the activity seen during the game in one log line.
+    void ResumeAfterGame();
+    [[nodiscard]] bool IsSuspendedForGame() const {
+        return suspended_for_game;
+    }
+    // Counted since the last SuspendForGame: plain integers on the UI thread.
+    struct GameActivity {
+        u64 paints = 0;          // paint events of the shown collection viewport
+        u64 media_requests = 0;  // Request() calls on the provider
+        u64 media_discarded = 0; // requests and results the provider discarded
+    };
+    [[nodiscard]] GameActivity ActivityDuringGame() const;
     // A layout that omits the search node keeps the field hidden; the filter bar toggle still applies.
     void SetSearchPlaced(bool placed);
     // The search field shows the shortcut of `action` (the window's filter command) while it has one.
@@ -263,6 +282,7 @@ private:
     // Emits SelectedEntryChanged when the entry differs from the last one published, or always with
     // `force` (a new composition has new receivers).
     void PublishSelection(bool force = false);
+    GameActivity RawActivity() const;
     void ScheduleLegacyIcons();
     void RequestVisibleLegacyIcons();
     void CancelLegacyIcons();
@@ -272,6 +292,9 @@ private:
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;
     std::unique_ptr<DesktopTheme::MediaProvider> media_provider;
+    bool suspended_for_game = false;
+    u64 library_paints = 0; // every paint of the shown collection viewport
+    GameActivity activity_at_suspend;
     u32 last_legacy_icon_size = 0;
     qreal last_legacy_icon_dpr = 1.0;
     bool legacy_icons_enabled = true;

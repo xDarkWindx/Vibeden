@@ -26,6 +26,7 @@
 #include "yuzu/game/game_list.h"
 #include "yuzu/game/game_list_projection.h"
 #include "yuzu/game/game_tree.h"
+#include "yuzu/theme/media_provider.h"
 #include "yuzu/main_window.h"
 #include "yuzu/util/controller_navigation.h"
 
@@ -52,10 +53,14 @@ std::shared_ptr<FileSys::RealVfsFilesystem> QtCommon::vfs;
 Settings::Values Settings::values;
 UISettings::Values UISettings::values;
 std::vector<std::string> logged_warnings;
+std::vector<std::string> logged_infos;
 void Common::Log::FmtLogMessageImpl(Class, Level level, const char*, unsigned int, const char*,
                                     fmt::string_view format, const fmt::format_args& args) {
     if (level == Level::Warning) {
         logged_warnings.push_back(fmt::vformat(format, args));
+    }
+    if (level == Level::Info) {
+        logged_infos.push_back(fmt::vformat(format, args));
     }
 }
 PlayTime::PlayTimeManager::PlayTimeManager() = default;
@@ -344,6 +349,42 @@ void ExerciseLibrary() {
     CHECK(tree->currentIndex().data(GameListItemPath::FullPathRole) == copy_path);
     Switch(list, Settings::GameListMode::GridView);
     CHECK(grid->currentIndex().data(GameListItemPath::FullPathRole) == copy_path);
+
+    // Design 6: the library during a game. Suspend and resume are idempotent; the carousel jumps,
+    // the provider refuses, icons are not prefetched, and one log line reports the activity.
+    Switch(list, Settings::GameListMode::CarouselView);
+    auto* carousel = list.findChild<GameCarousel*>();
+    carousel->SetDepth({.neighbor_scale = 0.8}); // the depth strip animates its moves
+    carousel->setCurrentIndex(carousel->model()->index(0, 0));
+    CHECK(QTest::qWaitFor([&] { return carousel->Position() == 0.0; }));
+    const auto library_lines = [] {
+        return std::ranges::count_if(logged_infos, [](const std::string& line) {
+            return line.starts_with("Library during game:");
+        });
+    };
+    list.SuspendForGame();
+    const auto requests_at_suspend = list.Media()->RequestCount();
+    list.SuspendForGame();
+    CHECK(list.IsSuspendedForGame() && list.Media()->IsSuspended());
+    carousel->setCurrentIndex(carousel->model()->index(1, 0));
+    CHECK(carousel->Position() == 1.0); // no animation in flight
+    list.resize(1000, 460); // a viewport resize schedules the icons
+    carousel->viewport()->repaint();
+    QApplication::processEvents();
+    CHECK(list.Media()->RequestCount() == requests_at_suspend); // no prefetch
+    CHECK(list.ActivityDuringGame().paints >= 1 && list.ActivityDuringGame().media_requests == 0);
+    int republished = 0;
+    const auto republish = QObject::connect(&list, &GameList::SelectedEntryChanged, &list,
+                                            [&] { ++republished; });
+    list.ResumeAfterGame();
+    list.ResumeAfterGame();
+    QObject::disconnect(republish);
+    CHECK(republished == 1); // the leaves ask again for what was refused
+    CHECK(!list.IsSuspendedForGame() && !list.Media()->IsSuspended() && library_lines() == 1);
+    carousel->setCurrentIndex(carousel->model()->index(0, 0));
+    CHECK(carousel->Position() != 0.0); // animating again
+    carousel->SetDepth({});
+    Switch(list, Settings::GameListMode::GridView);
 
     start_scan();
     source->DonePopulating({});

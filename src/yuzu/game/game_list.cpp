@@ -217,6 +217,50 @@ void GameList::SetReduceMotion(bool reduce) {
     carousel_view->SetReduceMotion(reduce);
 }
 
+GameList::GameActivity GameList::RawActivity() const {
+    return {.paints = library_paints,
+            .media_requests = media_provider->RequestCount(),
+            .media_discarded = media_provider->DiscardedCount()};
+}
+
+GameList::GameActivity GameList::ActivityDuringGame() const {
+    const auto now = RawActivity();
+    return {.paints = now.paints - activity_at_suspend.paints,
+            .media_requests = now.media_requests - activity_at_suspend.media_requests,
+            .media_discarded = now.media_discarded - activity_at_suspend.media_discarded};
+}
+
+void GameList::SuspendForGame() {
+    if (suspended_for_game) {
+        return;
+    }
+    suspended_for_game = true;
+    vertical_scroll->stop();
+    horizontal_scroll->stop();
+    carousel_view->SetSuspended(true);
+    // The list's slots would stay marked in flight after the provider drops their work.
+    CancelLegacyIcons();
+    media_provider->Suspend();
+    activity_at_suspend = RawActivity();
+}
+
+void GameList::ResumeAfterGame() {
+    if (!suspended_for_game) {
+        return;
+    }
+    const auto during = ActivityDuringGame();
+    LOG_INFO(Frontend,
+             "Library during game: paints={} media_requests={} media_discarded={} (requests "
+             "refused while suspended count in both)",
+             during.paints, during.media_requests, during.media_discarded);
+    suspended_for_game = false;
+    carousel_view->SetSuspended(false);
+    media_provider->Resume();
+    // What was refused during the game is asked again: the list's icons and the leaves' art.
+    ScheduleLegacyIcons();
+    PublishSelection(true);
+}
+
 void GameList::SetCollection(CollectionSpec spec) {
     text_list = spec.text_list;
     collection_style = std::move(spec.style);
@@ -909,7 +953,8 @@ void GameList::CancelLegacyIcons() {
 }
 
 void GameList::ScheduleLegacyIcons() {
-    if (legacy_icon_update_queued) {
+    // No prefetch while a game runs; ResumeAfterGame schedules once.
+    if (suspended_for_game || legacy_icon_update_queued) {
         return;
     }
     legacy_icon_update_queued = true;
@@ -1348,6 +1393,9 @@ void GameList::SetupScrollAnimation() {
 }
 
 bool GameList::eventFilter(QObject* obj, QEvent* event) {
+    if (event->type() == QEvent::Paint && m_currentView && obj == m_currentView->viewport()) {
+        ++library_paints;
+    }
     if (m_currentView && obj == m_currentView->viewport() &&
         (event->type() == QEvent::Show || event->type() == QEvent::Resize)) {
         ScheduleLegacyIcons();
@@ -1376,7 +1424,12 @@ bool GameList::eventFilter(QObject* obj, QEvent* event) {
             vertical_scroll->stop();
             vertical_scroll->setStartValue(m_currentView->verticalScrollBar()->value());
             vertical_scroll->setEndValue(vertical_scroll_target);
-            vertical_scroll->start();
+            if (suspended_for_game) {
+                // No animation while a game runs: the final position at once.
+                m_currentView->verticalScrollBar()->setValue(vertical_scroll_target);
+            } else {
+                vertical_scroll->start();
+            }
         }
 
         if (deltaX != 0) {
@@ -1390,7 +1443,12 @@ bool GameList::eventFilter(QObject* obj, QEvent* event) {
             horizontal_scroll->stop();
             horizontal_scroll->setStartValue(m_currentView->horizontalScrollBar()->value());
             horizontal_scroll->setEndValue(horizontal_scroll_target);
-            horizontal_scroll->start();
+            if (suspended_for_game) {
+                // No animation while a game runs: the final position at once.
+                m_currentView->horizontalScrollBar()->setValue(horizontal_scroll_target);
+            } else {
+                horizontal_scroll->start();
+            }
         }
 
         return true;

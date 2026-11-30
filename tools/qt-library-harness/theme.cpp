@@ -3079,6 +3079,22 @@ void ExerciseLeafPackageArt() {
     CHECK(QTest::qWaitFor([&] { return !leaf->Pixmap().isNull(); }));
     CHECK(center_of(leaf->Pixmap()) == QColor(Qt::red));
 
+    // Design 6: a decode in flight when the game starts is dropped; while suspended the leaf asks
+    // nothing, and after the resume the same entry at the same size asks again.
+    leaf->Update(DesktopTheme::EntrySnapshot{}); // an invalid entry clears the leaf
+    leaf->resize(80, 80);
+    leaf->Update(entry); // a new size: not in the cache, decoded on the pool
+    f.base.list->SuspendForGame();
+    const int asked = leaf->Requests();
+    leaf->Update(entry);
+    CHECK(leaf->Requests() == asked);
+    f.base.list->Media()->WaitForDone();
+    QApplication::processEvents();
+    CHECK(leaf->Pixmap().isNull());
+    f.base.list->ResumeAfterGame();
+    leaf->Update(entry);
+    CHECK(QTest::qWaitFor([&] { return !leaf->Pixmap().isNull(); }));
+
     auto package = ParseOrDie(Json::parse(R"json({
       "formatVersion": 1, "id": "popart", "name": "Popup art",
       "ui": {"layout": {"type": "libraryHost"}},
