@@ -153,14 +153,14 @@ MUTATIONS = [
     ("dce-name-wrong", DCE, r'return "early-no-flush";', 'return "early-flush";'),
     ("dce-enum-order-swapped", DCE, r'Off = 0, EarlyNoFlush = 1', 'Off = 1, EarlyNoFlush = 0'),
     # e2_samples_budget (docs/critical-path-study.md 10.37.2, 10.40), the registry entry and the projection.
-    ("e2sb-default-zpass", REGISTRY, r'kE2SamplesBudgetModes, 0,', 'kE2SamplesBudgetModes, 1,'),
+    ("e2sb-default-zpass", REGISTRY, r'kE2SamplesBudgetModes, 2,', 'kE2SamplesBudgetModes, 1,'),
     ("e2sb-zpass-classified-compat", REGISTRY, r'\{"e2-2a", "experimental",', '{"e2-2a", "compat",'),
     ("e2sb-full-named-underscore", REGISTRY, r'\{"e2-2", "experimental",', '{"e2_2", "experimental",'),
-    ("e2sb-full-note-missing", REGISTRY, r'"experiment: e2-2a plus a packet paid at the limit of a tail\'s steps or reports instead of a lend; the samples "\n     "counter then seals on the render thread"', '""'),
+    ("e2sb-full-note-missing", REGISTRY, r'"default since critical-path-study.md 10.125 P2, declared \(10.40\):[^}]*?owed before main"', '""'),
     ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "diag_ceiling").mode)'),
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
     # The retired e2_draw_path (docs/critical-path-study.md 10.55): an entry with its name back makes it a valid policy.
-    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 26> kEntries\{\{', 'Machine::Entry, 27> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
+    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 29> kEntries\{\{', 'Machine::Entry, 30> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
     # diag_skip (docs/draw-path-plan.md 16.1), the registry entry and the pure decisions.
     ("dsk-default-draws", REGISTRY, r'kDiagSkipModes, 0,', 'kDiagSkipModes, 2,'),
     ("dsk-draws-classified-compat", REGISTRY, r'\{"draws", "experimental",', '{"draws", "compat",'),
