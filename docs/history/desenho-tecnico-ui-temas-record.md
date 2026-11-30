@@ -1998,3 +1998,45 @@ Vem logo depois da 8 e da 6b, antes das outras provas. A maquete é inspiração
 - **Papel:** visual nostálgico, inspirado no Winamp (usuário: quase todo mundo joga em tela cheia). O que ele pedir de novo entra sem receio, como peça geral do formato que outros temas reusam (nunca código por tema). O que conta para custo é a tela cheia ficar igual (só o jogo, 6b item 3); em janela, o custo dos painéis é medido uma vez e dito no `THEMES.md`.
 - **Aceite:** passa no `--validate-theme`; print ao lado da maquete; botões por mouse e controle; sem jogo, a biblioteca ocupa o painel da tela.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 8.4 Desenho fechado: peças do EmuAmp (planejador, 2026-11-30)
+
+Peças gerais do formato que o `8.1c` pede; qualquer tema as usa. Classe: **contrato**. O pacote `emuamp` vem depois, em entrega própria.
+
+1. **Comandos** (`commands.h`, mesmo registro, habilitação seguindo a ação da `MainWindow`): `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle` (limite de velocidade), `screenshot`, `mute-toggle`; e `panel-toggle:<id>`, que recolhe e mostra um nó `panel` do layout (estado guardado como ajuste do jogador por pacote, como os blocos do overlay).
+2. **Nó `panel`** em `ui`: filhos, `title` (texto do pacote), `frame` e estilo da barra de título, `collapsible` e `closable` (botões "_" e "×" na barra, que disparam `panel-toggle`). Recolhido mostra só a barra; fechado some e volta por View → Themes → Panels ▸. `maxSize` limita a altura (a faixa de cima do EmuAmp, ~4 barras de status).
+3. **Folha `status`** (a 7c, adiantada): `field` fechado: `gameTitle`, `activeTime`, `buildName`, `backend`, `dockedMode`, `scale`, `resolution`, `fps`, `frameTime`, `speed`, `vram`, `vramFree`, `ram` (memória do processo), `ramFree` (livre no sistema), `cpu` (% do processo), `clock`, `controller`, `battery`, `shaderState`; `label` opcional; sem jogo, "—". Um retrato montado na cadência de 500 ms da barra de status, das mesmas fontes que ela já lê, só com a janela visível; nada por quadro do jogo.
+4. **Métricas da 8b:** amostrador barato na thread da UI a cada 500 ms (Windows: `GetProcessMemoryInfo`, `GlobalMemoryStatusEx`, `GetProcessTimes`; Linux: `/proc/self/statm`, `sysinfo`, `getrusage`); também viram blocos `ram`, `ramFree`, `cpu`, `vramFree` do overlay.
+5. **`shaderState`:** estados `stall`, `compiling`, `cache`, `idle`, com texto e cor por estado vindos do pacote e um LED pintado; `stall` lê um contador novo sempre ligado, posto só no ponto da espera (`GraphicsWait`/`ComputeWait`), relaxado (custo dito, 5.10); `cache` vale durante a carga do cache em disco e alguns segundos depois.
+6. **`controller` e `battery`:** do controle emulado do jogador 1 (`EmulatedController`, tipo e nome; `GetBatteryValues`, por evento do SDL). Bateria em barras; % quando o SDL der número; teclado quando não houver controle.
+7. **Testes:** manifesto (comandos, `panel`, `status`, estados); harness Qt com o retrato do `status` alimentado à mão, `panel-toggle` e persistência, LED por estado; amostrador como função pura sobre leituras injetadas. Visual no Windows.
+
+### 8.5 Relato: peças do EmuAmp (codador, 2026-11-30; `c425a599..3257957a`)
+
+```text
+Item: 8.4 (1 a 7). Commits: `c425a599` (comandos), `49ec0766` (panel), `f87ba5ff` (contador de espera), `a2711bd2` (amostradores e blocos), `3257957a` (status e LED).
+Harnesses: theme-manifest 628 → 719; schema_check 412 → 494; path_lint 43 → 53 arquivos; qt-library 15/3159 e 15/3173 → 16/3254 (100%) e 16/3268 (150%); frame-stats `[shader-build-stats]` O2 e TSan, 12 casos.
+Mutações: 18 derrubadas (manifesto 11, frame-stats 1, Qt 6); 1 sobreviveu (barras da bateria) e o teste foi reforçado até derrubá-la.
+msvc-check `be500b6e`: 31 arquivos, 14 conferidos, 17 Qt não conferidos, 0 achados (os `vk_*_pipeline.cpp` conferidos). qt-check `be500b6e` 35 ok; `--all` 117 ok.
+Só o Windows confirma: visual dos painéis e do LED, bateria do controle, `GetProcessMemoryInfo`/`GetProcessTimes`, custo.
+Parei por: fim da entrega.
+```
+
+- IDs: comandos `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle`, `screenshot`, `mute-toggle`, `panel-toggle:<id>`; nós `panel` e `status`; blocos `ram`, `ramFree`, `cpu`, `vramFree` (fora do `overlay-padrao`); ajuste `theme_panel_states`.
+- Lacunas decididas: `panel` e `status` só na camada UI; `panel-toggle` precisa nomear um `panel` do mesmo layout; painel com "_" ou "×" não guarda `gameSurface` nem `libraryHost`; botões desligados por padrão. Recolhido mostra só a barra (sem barra, some). `activeTime` desde o boot; `resolution` é a base × escala; janela do `stall` = desde a atualização anterior; `cache` acende no estágio Build e fica 5 s.
+- Desvio (contrato, não feito): % da bateria. O SDL dá o número, mas `sdl_driver.cpp:321` o converte em nível antes do `hid_core`; levar o % pede mudar `Common::Input::BatteryStatus`. Fica em barras. `controller` é o tipo do controle emulado ou Keyboard (o `hid_core` não guarda o nome do dispositivo).
+- Linux: livre = `freeram + bufferram` (cache de página conta como usado), abaixo do "disponível" do Windows.
+- Contador de espera: um `fetch_add` relaxado só no caminho em que o worker achou o pipeline por compilar (já trava e espera); pipeline pronto não passa ali.
+- Pacote de teste: `tools/theme-manifest-harness/fixtures/pecas-emuamp.json`.
+- Revisão (2026-11-30, rodada única): aprovado, sem [B]. Contador fora do caminho do pipeline pronto (`vk_graphics_pipeline.cpp:3103`, `vk_compute_pipeline.cpp:318`); `ReadHost` do Windows lido, não compilado. [D] ao `backlog.md`: `find(...)->second` sem conferir o fim e controle lido da UI sem trava (os dois no padrão da barra de status). Retirado: "submenu Panels velho" (é refeito a cada `aboutToShow`, `main_window.cpp:1906`).
+
+### 8.1 Prova "Fritchii" (planejador, 2026-11-30; pedido do usuário, com prints do Fritchii v6.5)
+
+Depois de 1 a 6 rodarem 100% e com a 8 entregue. Teste de flexibilidade do formato: um pacote (`launcher-demo`, nome genérico, sem marca nem logo de terceiros) que refaz a biblioteca do Fritchii só com dados; o que não couber vira lacuna escrita aqui, não código por tema. Referência só de leitura: `xDarkWindx/xFritchx` (`main`), conferida antes (`AGENTS.md` 4).
+
+- **Já cabe:** trilho de ícones à esquerda (`actions` com `presentation: iconButtons`); destaque com capa, título e Jogar (`details` com `image`, `text`, `actions` `play` em `emphasis: primary` e `accentGradient` lilás); faixa de capas com o título embaixo (`collection` `carousel` plano com `rowFields`); barra de status com chips coloridos (`statusChips`).
+- **Lacunas prováveis:** cartões "Todos os jogos" e "Adicionar pasta" no fim da faixa (hoje `add-directory` é comando, mas não cartão dentro da coleção; "todos os jogos" pede comando de trocar a variante); botões de links externos (Discord, doação), fora por não existir comando de abrir URL; barra flutuante de pausa, reiniciar, parar e tela cheia sobre o jogo (pede a 6b, `gameSurface` e `visibleWhen: running`, e comandos de emulação); overlay com RAM, CPU e GPU ocupada (pede a 8 e métricas que o overlay ainda não mede, com custo a medir).
+- **Aceite:** o pacote passa no `--validate-theme`; print lado a lado com o Fritchii; lista final do que coube, do que virou peça do formato e do que ficou fora.
+

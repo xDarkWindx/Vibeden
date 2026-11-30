@@ -195,6 +195,7 @@ Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 | O Lichii espera a GPU no acquire não atendido? | Abaixo de `High`, não: o aviso de `WaitPendingFences` roda na hora (`fence_manager.h:105`, `:136-138`); a ordem vem da liberação marcada como fence atrás de fence próprio (`query_cache.h:399-402`). Aqui `SignalFence(func, true)` espera a fila inteira. | verificado | `critical-path-study.md` 8.4 |
 | Por que `direct` custou 15 ms? | Sem dreno, o canal suspenso cai no `sleep_for(1 ms)` do laço da Frente, 7 vezes por quadro; a referência acorda por evento (`gpu_thread.cpp:102-178`, `nx2.h:485-503`). | verificado no código; efeito medido em 32.145 | `critical-path-study.md` 8.5 |
 | O que o overlay e o launcher do Fritchii v6.5 medem e como? | RAM e CPU % por chamada de SO a cada 500 ms na thread da UI (só Windows); VRAM por DXGI; GPU ms e % ocupada por timestamps por submissão (o único com custo); "low" é o mínimo de 30 médias de 500 ms, não 1% low. Launcher, overlay e barra no jogo em código fixo, com padrões ligados ao Ocarina. | verificado (`15345d1`) | `desenho-tecnico-ui-temas.md` 8, `8b` |
+| O que da tela inicial do Fritchii v6.5 cabe no nosso formato de tema? | Quase tudo (trilho, destaque, faixa de ícones, chips, paleta #111113/#a78bfa); faltam `look` em `text`, comando de variante e raio da imagem; fora: links, saves, menu GRAPHICS, barra sobre o jogo e o destaque padrão pelo ID do Ocarina (`home.cpp:32`). | verificado (`15345d1`) | `desenho-tecnico-ui-temas.md` 8.8 |
 
 ## Desempenho: ideias avaliadas e descartadas
 

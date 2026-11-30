@@ -151,8 +151,8 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
 | 8.4 | Peças do EmuAmp (comandos, `panel`, `status`, métricas, LED de shaders) | aprovado (revisão de 2026-11-30, em 8.5); falta o Windows. |
-| 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | entregue (relato 8.7); falta o Windows. |
-| 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8.1c. |
+| 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | aprovado (revisão de 2026-11-30, `8.6-B1` fechado); ajustes `8.9` em código; falta o Windows. |
+| 8.1 | Prova "launcher" (desenho fechado `8.8`) | depois da `8.9`. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
@@ -220,37 +220,6 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
 
-### 8.4 Desenho fechado: peças do EmuAmp (planejador, 2026-11-30)
-
-Peças gerais do formato que o `8.1c` pede; qualquer tema as usa. Classe: **contrato**. O pacote `emuamp` vem depois, em entrega própria.
-
-1. **Comandos** (`commands.h`, mesmo registro, habilitação seguindo a ação da `MainWindow`): `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle` (limite de velocidade), `screenshot`, `mute-toggle`; e `panel-toggle:<id>`, que recolhe e mostra um nó `panel` do layout (estado guardado como ajuste do jogador por pacote, como os blocos do overlay).
-2. **Nó `panel`** em `ui`: filhos, `title` (texto do pacote), `frame` e estilo da barra de título, `collapsible` e `closable` (botões "_" e "×" na barra, que disparam `panel-toggle`). Recolhido mostra só a barra; fechado some e volta por View → Themes → Panels ▸. `maxSize` limita a altura (a faixa de cima do EmuAmp, ~4 barras de status).
-3. **Folha `status`** (a 7c, adiantada): `field` fechado: `gameTitle`, `activeTime`, `buildName`, `backend`, `dockedMode`, `scale`, `resolution`, `fps`, `frameTime`, `speed`, `vram`, `vramFree`, `ram` (memória do processo), `ramFree` (livre no sistema), `cpu` (% do processo), `clock`, `controller`, `battery`, `shaderState`; `label` opcional; sem jogo, "—". Um retrato montado na cadência de 500 ms da barra de status, das mesmas fontes que ela já lê, só com a janela visível; nada por quadro do jogo.
-4. **Métricas da 8b:** amostrador barato na thread da UI a cada 500 ms (Windows: `GetProcessMemoryInfo`, `GlobalMemoryStatusEx`, `GetProcessTimes`; Linux: `/proc/self/statm`, `sysinfo`, `getrusage`); também viram blocos `ram`, `ramFree`, `cpu`, `vramFree` do overlay.
-5. **`shaderState`:** estados `stall`, `compiling`, `cache`, `idle`, com texto e cor por estado vindos do pacote e um LED pintado; `stall` lê um contador novo sempre ligado, posto só no ponto da espera (`GraphicsWait`/`ComputeWait`), relaxado (custo dito, 5.10); `cache` vale durante a carga do cache em disco e alguns segundos depois.
-6. **`controller` e `battery`:** do controle emulado do jogador 1 (`EmulatedController`, tipo e nome; `GetBatteryValues`, por evento do SDL). Bateria em barras; % quando o SDL der número; teclado quando não houver controle.
-7. **Testes:** manifesto (comandos, `panel`, `status`, estados); harness Qt com o retrato do `status` alimentado à mão, `panel-toggle` e persistência, LED por estado; amostrador como função pura sobre leituras injetadas. Visual no Windows.
-
-### 8.5 Relato: peças do EmuAmp (codador, 2026-11-30; `c425a599..3257957a`)
-
-```text
-Item: 8.4 (1 a 7). Commits: `c425a599` (comandos), `49ec0766` (panel), `f87ba5ff` (contador de espera), `a2711bd2` (amostradores e blocos), `3257957a` (status e LED).
-Harnesses: theme-manifest 628 → 719; schema_check 412 → 494; path_lint 43 → 53 arquivos; qt-library 15/3159 e 15/3173 → 16/3254 (100%) e 16/3268 (150%); frame-stats `[shader-build-stats]` O2 e TSan, 12 casos.
-Mutações: 18 derrubadas (manifesto 11, frame-stats 1, Qt 6); 1 sobreviveu (barras da bateria) e o teste foi reforçado até derrubá-la.
-msvc-check `be500b6e`: 31 arquivos, 14 conferidos, 17 Qt não conferidos, 0 achados (os `vk_*_pipeline.cpp` conferidos). qt-check `be500b6e` 35 ok; `--all` 117 ok.
-Só o Windows confirma: visual dos painéis e do LED, bateria do controle, `GetProcessMemoryInfo`/`GetProcessTimes`, custo.
-Parei por: fim da entrega.
-```
-
-- IDs: comandos `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle`, `screenshot`, `mute-toggle`, `panel-toggle:<id>`; nós `panel` e `status`; blocos `ram`, `ramFree`, `cpu`, `vramFree` (fora do `overlay-padrao`); ajuste `theme_panel_states`.
-- Lacunas decididas: `panel` e `status` só na camada UI; `panel-toggle` precisa nomear um `panel` do mesmo layout; painel com "_" ou "×" não guarda `gameSurface` nem `libraryHost`; botões desligados por padrão. Recolhido mostra só a barra (sem barra, some). `activeTime` desde o boot; `resolution` é a base × escala; janela do `stall` = desde a atualização anterior; `cache` acende no estágio Build e fica 5 s.
-- Desvio (contrato, não feito): % da bateria. O SDL dá o número, mas `sdl_driver.cpp:321` o converte em nível antes do `hid_core`; levar o % pede mudar `Common::Input::BatteryStatus`. Fica em barras. `controller` é o tipo do controle emulado ou Keyboard (o `hid_core` não guarda o nome do dispositivo).
-- Linux: livre = `freeram + bufferram` (cache de página conta como usado), abaixo do "disponível" do Windows.
-- Contador de espera: um `fetch_add` relaxado só no caminho em que o worker achou o pipeline por compilar (já trava e espera); pipeline pronto não passa ali.
-- Pacote de teste: `tools/theme-manifest-harness/fixtures/pecas-emuamp.json`.
-- Revisão (2026-11-30, rodada única): aprovado, sem [B]. Contador fora do caminho do pipeline pronto (`vk_graphics_pipeline.cpp:3103`, `vk_compute_pipeline.cpp:318`); `ReadHost` do Windows lido, não compilado. [D] ao `backlog.md`: `find(...)->second` sem conferir o fim e controle lido da UI sem trava (os dois no padrão da barra de status). Retirado: "submenu Panels velho" (é refeito a cada `aboutToShow`, `main_window.cpp:1906`).
-
 ### 8.6 Desenho fechado: pacote EmuAmp e peças de pele (planejador, 2026-11-30; substitui o rascunho 8.1c)
 
 Classe: **localizada** (peças de estilo no formato e um pacote). Usa a 6b e a 8.4. A maquete do usuário é inspiração (8.1c, no registro): faixa de cima com ~4× a altura da barra de status, o jogo com o resto; tela cheia igual (só o jogo).
@@ -287,14 +256,38 @@ Parei por: fim da entrega.
 - Surpresa (verificado): sob a folha de estilo da aplicação a fonte posta no pai não chega ao `QLabel` filho; o look põe fonte e cor no rótulo também. O mesmo vale para `library.style.font` (fonte de arquivo da camada Biblioteca não chega à lista; a prévia mostra a lista em Sans): não corrigido, fora da 8.6; não coube no `backlog.md` (teto de 16 KiB), fica para o planejador.
 - Não coberto por harness: a ligação no `main_window.cpp` (menu View → Themes com `PickInterface`; `StatusBarGate` no swap, no `RestoreUIState` e no salvar). Só compilado (`qt-check`).
 - Prévia: `THEME_PREVIEW_DIR` no harness Qt (`tools/README.md`).
+- Revisão (2026-11-30, rodada única): `8.6-B1` o emulador caía em toda abertura: `RestoreUIState` (construtor) chamava a `StatusBarGate`, criada só depois, em `InitializeTheme`. Fechado em `49bef61d` (porta criada antes), conferido no código; não há harness da `MainWindow`. Leitura contra a lista `/we` do MSVC sem achado. Dois erros do MSVC escaparam neste lote (C4458 em `87eca18a`, C5233 em `f84a4104`): o `qt-check` passa a pegá-los com clang++ (`bbf58e5c`, mutante de cada um derrubado).
 
-### 8.1 Prova "Fritchii" (planejador, 2026-11-30; pedido do usuário, com prints do Fritchii v6.5)
+### 8.9 Desenho curto: ajustes visuais do EmuAmp (planejador, 2026-11-30; prévia de `a3ae13b`)
 
-Depois de 1 a 6 rodarem 100% e com a 8 entregue. Teste de flexibilidade do formato: um pacote (`launcher-demo`, nome genérico, sem marca nem logo de terceiros) que refaz a biblioteca do Fritchii só com dados; o que não couber vira lacuna escrita aqui, não código por tema. Referência só de leitura: `xDarkWindx/xFritchx` (`main`), conferida antes (`AGENTS.md` 4).
+Classe: **localizada**. O que a prévia mostrou e o formato não dava:
+1. **Rótulo por botão:** item de `actions` pode ser `{"command": …, "label": …}` (texto do pacote, até 24 bytes); a dica mostra o texto da ação. EmuAmp: LOAD, FULL, RESET, CLOSE, SETTINGS.
+2. **Fonte da camada Biblioteca** (`library.style.font`, defeito anterior à 8.6): sob a folha de estilo da aplicação não chega à lista; vai também aos rótulos, como o look. A playlist sai em VT323.
+3. **Campo sem valor recolhe:** a coluna da direita da playlist repete o título quando falta `playTime`; um `rowFields` sem valor fica vazio, nunca mostra outro campo.
+4. **MONITOR sem vão:** o overlay encaixado ocupa a largura que sobra no painel (pacote ou `grow` da folha `overlay`).
 
-- **Já cabe:** trilho de ícones à esquerda (`actions` com `presentation: iconButtons`); destaque com capa, título e Jogar (`details` com `image`, `text`, `actions` `play` em `emphasis: primary` e `accentGradient` lilás); faixa de capas com o título embaixo (`collection` `carousel` plano com `rowFields`); barra de status com chips coloridos (`statusChips`).
-- **Lacunas prováveis:** cartões "Todos os jogos" e "Adicionar pasta" no fim da faixa (hoje `add-directory` é comando, mas não cartão dentro da coleção; "todos os jogos" pede comando de trocar a variante); botões de links externos (Discord, doação), fora por não existir comando de abrir URL; barra flutuante de pausa, reiniciar, parar e tela cheia sobre o jogo (pede a 6b, `gameSurface` e `visibleWhen: running`, e comandos de emulação); overlay com RAM, CPU e GPU ocupada (pede a 8 e métricas que o overlay ainda não mede, com custo a medir).
-- **Aceite:** o pacote passa no `--validate-theme`; print lado a lado com o Fritchii; lista final do que coube, do que virou peça do formato e do que ficou fora.
+Testes: manifesto (`label`, tamanho, item string ou objeto); harness Qt (rótulo e dica; fonte da Biblioteca no rótulo da lista; campo vazio). Prévia nova ao usuário.
+
+### 8.8 Desenho fechado: prova "launcher" (planejador, 2026-11-30; substitui o rascunho 8.1)
+
+Classe: **localizada** (duas peças pequenas do formato e um pacote). Usa a 6b, a 8.4 e a 8.6. Referência: tela inicial do Fritchii v6.5 (`15345d1`, `src/yuzu/fritchii/home.cpp`, `style.qss`, `game_controls.cpp`, `perf_overlay.cpp`), inventário em `findings.md` (tela inicial do Fritchii). Pacote `launcher-demo`: nome genérico, sem marca, logo, ícone ou link do Fritchii; ícones e arte nossos, fonte Inter (OFL) Regular e Medium por `look.font`.
+
+Peças gerais:
+1. **`look` em `text` da biblioteca** (`font`, `size`, `color`, `align`; mesma validação da 8.6): título grande no destaque (30 px, Medium). Vale também para `rowFields` (tamanho e cor do item não selecionado, lacuna da 8.1b).
+2. **Comando `library-variant:<nome>`:** troca a variante ativa da camada `library` (a mesma escolha que Configurar → UI guarda em `libv`). Só em `actions` da camada `library`; o nome tem de existir nas variantes do pacote, senão erro com caminho JSON. Cobre o "Todos os jogos" e a volta.
+3. **Cantos da imagem:** `image` respeita o `radius` do estilo; se hoje não respeita, ganha a chave `radius` (capa do destaque com 18, ícones da faixa com 12).
+
+Pacote:
+- **`ui`:** trilho de 64 px à esquerda (`actions` `iconButtons`: `open-file`, `add-directory`, `settings`), `libraryHost` e `gameSurface`; com o jogo rodando, uma faixa `visibleWhen: running` acima do jogo com `pause-toggle`, `restart`, `stop`, `fullscreen` (no lugar da barra flutuante: nada fica sobre a superfície nativa, 6b item 5). Barra de status nativa mantida.
+- **`library`**, variante `home` (padrão): destaque (capa 200×200, título, Jogar `emphasis: primary` violeta), faixa de até 7 ícones de 72 px com o título embaixo (`carousel` plano, `visibleNeighbors` 7), e `actions` com `library-variant:grid` e `add-directory`. Variante `grid`: grade com detalhes e `library-variant:home`. O destaque segue o foco; nenhum padrão por ID (o Fritchii põe o Ocarina, proibido aqui).
+- **`overlay`:** cartão escuro de cantos 16 com fps, tempo de quadro, gráfico violeta, `tail`, `ram`, `ramFree`, `vram`, `vramFree`.
+- **Cores e medidas** do `style.qss` deles: fundo #111113, trilho #0c0c0e, elevado #1b1b1f, borda #2a2a30, texto #ececf1, apagado #9a9aa8, acento #a78bfa, sobre o acento #1c1433, raio 8.
+
+Fora, com o motivo dito no `THEMES.md`: links externos e doação (marca; não existe comando de URL), janela de saves e "Delete Shader Cache" (recursos do fork), menu GRAPHICS único (mudança de menu, não de tema), barra que some sozinha sobre o jogo (superfície nativa), "low" de 30 amostras (o nosso `1% low` já é melhor), estado "marcado" do ícone do trilho.
+
+Testes: manifesto (`look` em `text` e `rowFields`, `library-variant` válido, inexistente e fora da `library`); harness Qt (troca de variante pelo comando, `look` aplicado, raio da imagem); o pacote passa no `--validate-theme`. Prévia na nuvem pela captura da 8.6 (sem jogo, com jogo simulado, variante `grid`), mandada ao usuário para comparar com os prints do Fritchii.
+
+Aceite: lista final do que coube, do que virou peça e do que ficou fora, no relato.
 
 ### 8.1b Prova "lista com detalhes" (planejador, 2026-11-30; pedido do usuário, com print de um tema do EmulationStation)
 
