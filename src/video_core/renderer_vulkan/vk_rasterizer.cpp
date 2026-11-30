@@ -6014,8 +6014,8 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
     in.mode = posted_buffer_ops;
     in.kind = kind;
     in.can_post = CanPostPacket();
-    // Read once (as F1): the copy's own read of the fence settings decides its Finish the same way unless the accuracy
-    // changes in between, and a Finish inside the scope is a forced replay, counted.
+    // Read once (as F1), and the decision travels into the operation: while it runs (posted or staged) the cache's write
+    // synchronizations follow BeginBufferOpNoGpuWait instead of reading the fence settings again (10.135 B2-B2).
     in.fences_delayed = VideoCommon::FencesDelayed();
     PostedSlot* slot = nullptr;
     bool preparing = false;
@@ -6096,6 +6096,12 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
     }
     const auto run = [&] {
         const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
+        // B2-B2: run only by the posted and staged routes, which decided "no GPU wait" (fences not delayed); set and
+        // cleared under the take of the cache's lock the operation runs in.
+        buffer_cache.BeginBufferOpNoGpuWait();
+        SCOPE_EXIT {
+            buffer_cache.EndBufferOpNoGpuWait();
+        };
         if (!copy) {
             return buffer_cache.DMAClear(dest_address, amount, value);
         }

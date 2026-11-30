@@ -86,6 +86,15 @@ MUTATIONS = {
     "generation-not-bumped-on-retire-without-statistics": ("        if (gpu_written_registry.RetireCpuWrite(device_addr, size).removed) {\n            VideoCommon::GpuWrittenList::NoteCpuOverwrite();\n        }",
                                                            "        gpu_written_registry.RetireCpuWrite(device_addr, size);"),
     "generation-not-bumped-on-retire-with-statistics": ("    if (retired.removed) {\n        VideoCommon::GpuWrittenList::NoteCpuOverwrite();\n    }\n}", "}"),
+    # docs/critical-path-study.md 10.135 B2-B2: the write synchronizations of a buffer operation follow the cache's field.
+    "b2-should-sync-rereads-settings": ("        const bool should_sync = WriteSyncWaits(true);",
+                                        "        const bool should_sync = Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();"),
+    "b2-find-buffer-rereads-settings": ("            const bool should_sync = WriteSyncWaits(false);",
+                                        "            const bool should_sync = Settings::IsGPUFenceBehaviorAccurate();"),
+    "b2-write-sync-ignores-op": ("    if (buffer_op_no_gpu_wait) {\n        return false;\n    }\n    return Settings::",
+                                 "    if (((void)buffer_op_no_gpu_wait, false)) {\n        return false;\n    }\n    return Settings::"),
+    "b2-write-sync-balanced-dropped": ("(balanced_too && Settings::IsGPUFenceBehaviorBalanced())",
+                                       "((void)balanced_too, false)"),
     "snapshot-downloads-only-the-entry": ("        [&](u64 begin, u64 end) { downloaded_bytes += DownloadMemory(begin, end - begin); });",
                                           "        [&](u64 begin, u64 end) { (void)begin; (void)end; });"),
 }

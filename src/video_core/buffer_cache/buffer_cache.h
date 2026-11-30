@@ -1135,7 +1135,7 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     VideoCommon::CmdDiag::Producer(*cpu_dest_address, amount, "buffer-copy", true);
     if (has_new_downloads) {
         memory_tracker.MarkRegionAsGpuModified(*cpu_dest_address, amount);
-        const bool should_sync = Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+        const bool should_sync = WriteSyncWaits(true);
         if (should_sync) {
             runtime.Finish();
         }
@@ -3600,7 +3600,7 @@ BufferId BufferCache<P>::FindBuffer(DAddr device_addr, u32 size, bool sparse_com
     if (buffer_id) {
         Buffer& buffer = slot_buffers[buffer_id];
         if (buffer.IsInBounds(device_addr, size)) {
-            const bool should_sync = Settings::IsGPUFenceBehaviorAccurate();
+            const bool should_sync = WriteSyncWaits(false);
             if (should_sync) {
                 SynchronizeBufferWrites(buffer);
             }
@@ -3616,6 +3616,16 @@ BufferId BufferCache<P>::FindBuffer(DAddr device_addr, u32 size, bool sparse_com
         }
     }
     return CreateBuffer(device_addr, size, sparse_compatible);
+}
+
+template <class P>
+bool BufferCache<P>::WriteSyncWaits(bool balanced_too) const {
+    // docs/critical-path-study.md 10.135 B2-B2: the operation decided once, before its scope opened, that it waits for no
+    // fence; a second read of the settings here could disagree and reach the scheduler from inside the scope.
+    if (buffer_op_no_gpu_wait) {
+        return false;
+    }
+    return Settings::IsGPUFenceBehaviorAccurate() || (balanced_too && Settings::IsGPUFenceBehaviorBalanced());
 }
 
 template <class P>

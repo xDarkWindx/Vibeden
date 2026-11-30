@@ -12,6 +12,7 @@
 // locks and the threads.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -130,11 +131,15 @@ namespace VideoCommon::CmdDiag {
 inline void Producer(std::uint64_t, std::uint64_t, const char*, bool) {}
 } // namespace VideoCommon::CmdDiag
 namespace Settings {
+/// docs/critical-path-study.md 10.135 B2-B2: the fence accuracy the stand-in settings answer; a case changes it, also in
+/// the middle of an extracted body (HookCache::on_uniform_write).
+enum class HookFences { Normal, Balanced, Accurate };
+inline HookFences hook_fences = HookFences::Normal;
 inline bool IsGPUFenceBehaviorBalanced() {
-    return false;
+    return hook_fences == HookFences::Balanced;
 }
 inline bool IsGPUFenceBehaviorAccurate() {
-    return false;
+    return hook_fences == HookFences::Accurate;
 }
 } // namespace Settings
 namespace Tegra::Memory {
@@ -165,7 +170,11 @@ struct QuietPages {
 using GPUVAddr = std::uint64_t;
 struct BufferId {
     std::uint32_t index{};
+    explicit operator bool() const noexcept {
+        return index != 0;
+    }
 };
+constexpr BufferId NULL_BUFFER_ID{0};
 struct BufferCopy {
     std::uint64_t src_offset;
     std::uint64_t dst_offset;
@@ -316,6 +325,10 @@ struct HookCache {
         u64 CpuAddr() const { return Base; }
         u64 SizeBytes() const { return Size; }
         u32 Offset(u64 address) const { return static_cast<u32>(At(address)); }
+        bool IsInBounds(u64 address, u64 size) const { return address >= Base && address + size <= Base + Size; }
+        u64 getWriteTick() const { return 7; } ///< B2-B2: a write the GPU has not finished (Runtime::IsFree)
+        /// FindBuffer's test outside a template is not discarded: the stand-in buffer is usable for every lookup.
+        bool IsSparseCompatible() const { return true; }
         void MarkUsage(u64, u64) {}
         void ImmediateDownload(u64 offset, std::span<u8> out) {
             for (std::size_t i = 0; i < out.size(); ++i) {
@@ -336,7 +349,36 @@ struct HookCache {
     } gpu_memory_storage;
     GpuMemory* gpu_memory = &gpu_memory_storage;
     bool list_copy_producer = false;
-    BufferId FindBuffer(u64, u32, bool) { return {}; }
+    // B2-B2: the members the real FindBuffer, SynchronizeBufferWrites and WriteSyncWaits use. Every page of the stand-in
+    // is the one buffer's (id 1).
+    static constexpr bool IS_OPENGL = false;
+    static constexpr u32 CACHING_PAGEBITS = 16;
+    static constexpr std::size_t FIND_PAGE_MEMO_SIZE = 256;
+    struct FindPageMemoEntry {
+        u64 page{~u64{0}};
+        u64 epoch{};
+        BufferId buffer_id{};
+    };
+    std::array<FindPageMemoEntry, FIND_PAGE_MEMO_SIZE> find_page_memo{};
+    u64 binding_epoch{1};
+    struct PageTable {
+        BufferId operator[](u64 page) const {
+            return page >= (Base >> CACHING_PAGEBITS) && page <= ((Base + Size - 1) >> CACHING_PAGEBITS) ? BufferId{1}
+                                                                                                         : NULL_BUFFER_ID;
+        }
+    } page_table;
+    int buffers_created{};
+    BufferId CreateBuffer(u64, u32, bool) {
+        ++buffers_created;
+        return BufferId{1};
+    }
+    bool buffer_op_no_gpu_wait = false; ///< B2-B2: BufferCache's field (BeginBufferOpNoGpuWait sets it)
+    BufferId FindBuffer(DAddr device_addr, u32 size, bool sparse_compatible);
+    void SynchronizeBufferWrites(Buffer& buffer);
+    [[nodiscard]] bool WriteSyncWaits(bool balanced_too) const;
+    /// B2-B2: runs at NoteUniformWrite, which DMACopy and DMAClear call before FindBuffer: a change of the settings in the
+    /// middle of the operation.
+    std::function<void()> on_uniform_write;
     void SynchronizeBuffer(Buffer&, u64, u32) {}
     std::vector<std::pair<u64, u64>> queued_downloads;
     void QueueDownload(u64 address, u64 size) { queued_downloads.emplace_back(address, size); }
@@ -370,13 +412,22 @@ struct HookCache {
             }
         }
         void ClearBuffer(Buffer&, u32, u64, u32) {}
-        void Finish() {}
+        /// B2-B2: the scheduler calls of a write synchronization (none may run inside a buffer operation's scope).
+        int finishes{};
+        int waits{};
+        void Finish() { ++finishes; }
+        bool IsFree(u64) const { return false; }
+        void Wait(u64) { ++waits; }
     } runtime{this};
 
     std::vector<std::pair<DAddr, u64>> guest_writes;
     void NoteGuestWrite(DAddr addr, u64 size) { guest_writes.emplace_back(addr, size); }
     /// 9126e6a9 (Lote 1): the CPU write hooks tell the keep table about their range; no stand-in for it here.
-    void NoteUniformWrite(DAddr, u64) noexcept {}
+    void NoteUniformWrite(DAddr, u64) {
+        if (on_uniform_write) {
+            on_uniform_write();
+        }
+    }
     void InlineMemoryImplementation(u64 address, std::size_t size, std::span<const u8> bytes) {
         for (std::size_t i = 0; i < size; ++i) {
             host[At(address + i)] = bytes[i];
@@ -1241,6 +1292,47 @@ TEST_CASE("keep writers: DMACopy notes the destination, with the amount it copie
     unregistered.registered = false;
     CHECK_FALSE(unregistered.DMACopy(source, destination, 24));
     CHECK(unregistered.guest_writes.empty());
+}
+
+// docs/critical-path-study.md 10.135 B2-B2: a posted or staged DMA buffer operation decided "no GPU wait" once, before its
+// scope opened; the real DMACopy, DMAClear and FindBuffer follow the cache's field while it is set, whatever the settings
+// say by then, and the settings again once it is cleared.
+TEST_CASE("B2-B2: the accuracy changes during a buffer operation and no write synchronization reaches the scheduler",
+          "[gpu-written-hooks][b2-b2]") {
+    using Settings::HookFences;
+    const u64 source = HookCache::Base + 0x100;
+    const u64 destination = HookCache::Base + 0x520;
+    struct Restore {
+        ~Restore() { Settings::hook_fences = HookFences::Normal; }
+    } restore;
+    for (const HookFences changed_to : {HookFences::Balanced, HookFences::Accurate}) {
+        INFO("accuracy during the operation " << static_cast<int>(changed_to));
+        HookCache c;
+        Settings::hook_fences = HookFences::Normal; // what the decision read
+        c.buffer_op_no_gpu_wait = true;
+        c.on_uniform_write = [changed_to] { Settings::hook_fences = changed_to; };
+        GpuModify(c, source + 4, 8); // GPU-modified source: the copy's destination needs a sync with delayed fences
+        CHECK(c.DMACopy(source, destination, 24));
+        CHECK(Settings::hook_fences == changed_to); // the change landed inside the body
+        CHECK(c.DMAClear(destination, 4, 0));
+        CHECK(c.runtime.finishes == 0);
+        CHECK(c.runtime.waits == 0);
+        // Cleared: the settings again, as before B2 (the path of before reads them).
+        c.buffer_op_no_gpu_wait = false;
+        c.on_uniform_write = nullptr;
+        GpuModify(c, source + 4, 8);
+        CHECK(c.DMACopy(source, destination, 24));
+        CHECK(c.runtime.finishes == 1); // Balanced or Accurate: the copy of GPU-modified bytes finishes
+        // FindBuffer waits for the buffer's writes with Accurate only (one per lookup: source and destination).
+        CHECK(c.runtime.waits == (changed_to == HookFences::Accurate ? 2 : 0));
+    }
+    // Normal fences, field clear: nothing waits (the common path of before).
+    HookCache c;
+    Settings::hook_fences = HookFences::Normal;
+    GpuModify(c, source + 4, 8);
+    CHECK(c.DMACopy(source, destination, 24));
+    CHECK(c.runtime.finishes == 0);
+    CHECK(c.runtime.waits == 0);
 }
 
 TEST_CASE("keep writers: DownloadBufferMemory notes each range it brings to guest memory, in both download branches",

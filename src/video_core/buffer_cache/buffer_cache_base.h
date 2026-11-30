@@ -464,6 +464,17 @@ public:
     /// page, i.e. whether it would leave a page copy for RecordListedPageCopies (the test of NoteListPageBufferMutation).
     /// Changes nothing. Under the cache's lock, by E.
     [[nodiscard]] bool MeetsListPages(DAddr device_addr, u64 size) const;
+    /// docs/critical-path-study.md 10.135 B2-B2: the decision "no GPU wait" of a posted or staged DMA buffer operation,
+    /// valid only while it runs (DMACopy, DMAClear): set and cleared by E under the cache's lock, in the same take. While
+    /// set, the write synchronizations of the body (WriteSyncWaits) follow it instead of the fence settings, so a change
+    /// of accuracy after the decision cannot make the operation reach the scheduler inside its detached scope. Unset: the
+    /// settings, as before.
+    void BeginBufferOpNoGpuWait() noexcept {
+        buffer_op_no_gpu_wait = true;
+    }
+    void EndBufferOpNoGpuWait() noexcept {
+        buffer_op_no_gpu_wait = false;
+    }
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 
@@ -842,6 +853,10 @@ private:
 
     void SynchronizeBufferWrites(Buffer& buffer);
 
+    /// B2-B2: whether a write synchronization waits for the GPU. `balanced_too`: DMACopy's Finish (Balanced or Accurate
+    /// fences); FindBuffer's wait is Accurate only. False while a buffer operation runs with its "no GPU wait" decision.
+    [[nodiscard]] bool WriteSyncWaits(bool balanced_too) const;
+
     [[nodiscard]] OverlapResult ResolveOverlaps(DAddr device_addr, u32 wanted_size);
 
     void JoinOverlap(BufferId new_buffer_id, BufferId overlap_id, bool accumulate_stream_score);
@@ -1009,6 +1024,8 @@ private:
     using ListCopyStaging = std::conditional_t<LIST_PAGE_COPIES, Async_Buffer, int>;
     VideoCommon::ListPageCopies::Table<ListCopyStaging> list_page_copies;
     bool list_copy_producer{};
+    /// B2-B2: BeginBufferOpNoGpuWait to EndBufferOpNoGpuWait, under the cache's lock.
+    bool buffer_op_no_gpu_wait{};
     /// The snapshot pages served by a copy during one SnapshotGpuWrittenLists: (page index, the copy's mapped bytes).
     std::vector<std::pair<u64, const u8*>> list_copy_served;
 

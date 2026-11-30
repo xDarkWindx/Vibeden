@@ -10,6 +10,9 @@ BufferCache's SnapshotGpuWrittenLists and RasterizerVulkan::TakeGpuWrittenListSn
 that cache_hooks.cpp compiles the real bodies as members of stand-ins. The brace matching skips string and character
 literals and comments.
 
+docs/critical-path-study.md 10.135 B2-B2: FindBuffer, SynchronizeBufferWrites and WriteSyncWaits too, so that the write
+synchronizations DMACopy and DMAClear reach are the real ones.
+
 BC3-B7 (docs/draw-path-plan.md 32.109): two blocks the cloud cannot compile inside their own function, copied unchanged next
 to out.inc for cache_hooks.cpp to run in stand-ins: the buffer branch of the asynchronous download of
 TextureCache<P>::PopAsyncFlushes (texture_download_branch.inc: the `else` block of `if (download_info.is_swizzle)`) and the
@@ -21,7 +24,8 @@ import sys
 from pathlib import Path
 
 NAMES = ['WriteMemory', 'CachedWriteMemory', 'OnCPUWrite', 'NoteCpuWriteApplied', 'RegisterGpuWrittenListPages',
-         'ReadGpuWrittenList', 'SnapshotGpuWrittenLists', 'InlineMemory', 'DMAClear', 'DMACopy']
+         'ReadGpuWrittenList', 'SnapshotGpuWrittenLists', 'InlineMemory', 'DMAClear', 'DMACopy', 'FindBuffer',
+         'SynchronizeBufferWrites', 'WriteSyncWaits']
 # BC3-B7 (docs/draw-path-plan.md 32.104): the writers that tell the uniform keep table about a guest write the CPU dirty bits
 # never saw (NoteGuestWrite); the overload with three arguments of DownloadBufferMemory (the other one calls it).
 EXTRA = [('DownloadBufferMemory', r'Buffer& buffer, DAddr device_addr, u64 size\)')]
