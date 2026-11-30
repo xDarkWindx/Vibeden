@@ -1797,3 +1797,45 @@ Parei por: fim da entrega.
 - **(5)** `ExerciseAppearanceDialog`: 3×3 embutidos pelo picker; cada uma aplica, mantém os combos e `Applied`, raiz anterior apagada, sem top-level sem pai; de volta a Clássico/Clássico, mesma contagem de widgets.
 - **Mutações:** sem cancelar no destrutor; sem remover a pasta parcial; Abrir pasta sempre habilitado; sem gravar `LayerRecovery`; `ui_root` sem `deleteLater`; OK igual sem cancelar; nota sem o motivo do catálogo.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 5a Desenho fechado: Aparência e cores sem legado (planejador, 2026-11-30)
+
+Decisão do usuário (2026-11-30): nada legado, tudo novo e adaptável; os estilos antigos viram variações do Clássico. Classe: **contrato**. O formato salvo da escolha que sobrevive ao `.ini` é entrega à parte (`validation-log.md`, 2026-11-30).
+
+1. **Formato:** grupo e escolha de `options` ganham `name` opcional (texto do pacote; sem ele, o ID), que o diálogo mostra (`manifest.h:128-138` não tem); `style.icons`, enumeração fechada dos conjuntos de ícones embarcados (uma tabela só, com teste que a confere contra os recursos). Os papéis de cor que já existem bastam; se faltar papel para algo que as folhas antigas pintavam (seleção, cabeçalho, rolagem, desabilitado), entra papel novo com padrão derivado (seção 10), nunca folha por tema.
+2. **Clássico:** `ui.options.colors` com `system` (padrão: cores e claro/escuro do sistema, ícones `colorful`) e as seis antigas recriadas como dados (`default`, `default-colorful`, `dark`, `dark-colorful`, `midnight-blue`, `midnight-blue-colorful`; IDs com hífen, porque `ValidId` recusa `_`; a migração mapeia os nomes antigos), com as cores tiradas das folhas antigas e o conjunto de ícones de cada uma.
+3. **Aplicação:** o estilo vem só do `StyleApplier` (paleta e folha parametrizada), na janela e nos diálogos; nenhum `dist/qt_themes/*/style.qss` é carregado, e as folhas e seus `.qrc` saem do build (os ícones ficam). "É escuro?" vem do estilo ativo (luminância do `surface`): `IsDarkTheme`, barra de título do Windows, cor de link e o `changeEvent` do Linux leem o tema ativo, não um nome.
+4. **Migração, uma vez:** com `appearance_choice` vazio e o `theme` antigo presente, Clássico com `colors` correspondente, linha de log, e a chave antiga sai do `.ini`; valor desconhecido: log e `system`. `UISettings::values.theme`, `Theme` e `themes` saem.
+5. **Configurar → UI** (o catálogo, a escolha atual e um retorno de aplicação entram pelo construtor de `ConfigureDialog` e `ConfigureUi`; o retorno usa `ChoiceForMode`, `Preview` e `Commit`/`Cancel`): sai o combo "Theme"; entram "Interface theme" e "Library theme", cada um com um combo por grupo de opções do pacote escolhido (rótulo do grupo, nomes das escolhas), refeitos ao trocar o pacote. Variantes da biblioteca ficam no Game List Mode e no menu de filtros. Aplica no OK/Apply por um caminho só no `ThemeHost` (persiste pelo `Committed`); falha mantém a escolha e avisa; Cancel não muda nada.
+6. **Testes:** `icons` válido e inválido; Clássico com as sete escolhas; migração de cada valor antigo e de um inválido; ida e volta com opção; `dark` de cada escolha; diálogo refazendo os grupos; falha preservando; nenhuma folha antiga aberta; 100% e 150%. **Windows:** cada cor do Clássico ao lado da build anterior (aceite visual do usuário, não pixel a pixel).
+
+O que derrubaria: recriação em dados visivelmente pior que a folha antiga num diálogo nativo. Aí entra papel de cor novo; a folha antiga não volta.
+
+### 6.2 Parecer do diff de 5a, 5b e 6 sobre `d05725b` (revisor, 2026-11-30)
+
+**Veredito:** 5b aprovada; 5a e 6 bloqueadas. [B] abertos: 5a-B1, 6-B1.
+
+- **[B] 5a-B1:** a migração perde as cores de quem já tem escolha salva, sem linha de log (`AGENTS.md` 5.1). Evidência (verificado): `main_window.cpp` `ReadThemeChoice` (1038-1039) só migra com `appearance_choice` vazio; `qt_config.cpp` `SaveUIValues` (503-507) apaga `theme` sempre que há escolha. Toda build desde `0df51af` grava a escolha no `Committed`, e até a `4b` o Clássico mostrava a folha antiga por baixo (no Windows, `colorful_dark` por padrão). O `.ini` do usuário passa a Clássico `system` e a chave some calada. Valor v1 corrompido também conta como "não vazio". Fecha quando: escolha que não se lê (vazia ou `ParseChoice` com erro) migra como hoje; escolha lida com a interface no pacote alvo da migração (`ThemeChoice{}.ui_id`) sem `colors` ganha o `colors` mapeado; qualquer outra registra no log que a chave antiga foi descartada. A regra vira função pura em `choice.cpp`, com caso no `theme-manifest-harness` para os três ramos e a mutação que o derruba.
+- **[B] 6-B1:** a guarda da pré-busca de ícones roda no agendamento, não na execução, e o pedido recusado deixa o slot preso. Evidência (verificado): `game_list.cpp` `ScheduleLegacyIcons` (955-964) confere `suspended_for_game` antes do `singleShot(0)`, não dentro dele; `RequestVisibleLegacyIcons` marca o slot (1069) e chama `Request` (1091), que suspenso retorna sem callback (`media_provider.cpp` 416-418); os slots são dois (`game_list.h` 302). Caminho: `OnExecuteProgram` → `ShutdownGame` → `OnEmulationStopped` → `ResumeAfterGame` agenda, e o `BootGame` seguinte suspende antes do timer. Com a biblioteca em janela separada (visível e desabilitada, `BootGame` só a esconde em janela única), os dois slots ficam presos e, depois do jogo, nenhum ícone novo carrega até mudar a demanda. Fecha quando: o lambda (ou `RequestVisibleLegacyIcons`) sai cedo com `suspended_for_game`, ou `ResumeAfterGame` chama `CancelLegacyIcons` antes de agendar. O teste segue a mesma deixa declarada da guarda (coleção do harness sem ícone), salvo se entrar entrada com ícone.
+- **[D] 5a-D1:** no Linux, `default` agora usa o conjunto embutido, não o tema de ícones do sistema (`startup_icon_theme` saiu), e "é escuro?" vem da luminância da paleta, não de `QStyleHints::colorScheme`. Alternativa: se o Windows ou um Linux escuro mostrar folha estrutural clara, usar `colorScheme` quando o Qt souber.
+- **[D] 5a-D2:** quem não tem `.ini` no Windows passa de Escuro colorido (o padrão antigo) a Clássico `system`. Isso segue o desenho, mas vale uma linha no aceite visual.
+- **[D] 5b-D1:** o `Cancel` da prévia roda no destrutor do picker, com o `ConfigureDialog` no meio da destruição. Hoje é seguro (verificado): o `changeEvent` dele só trata `LanguageChange`. Alternativa: cancelar em `OnConfigure` logo depois do `exec` rejeitado.
+- **[D] 5b-D2:** a pasta `.<id>.partial-<n>` que sobra de uma queda aparece como problema em todo início e nunca é limpa. Alternativa: apagar as `.partial-*` antigas ao começar uma cópia.
+- **[D] 6-D1:** as pinturas contam só o viewport da coleção, não as folhas da composição (lacuna declarada). Isso basta para o A/B dizer se a biblioteca parou.
+- **Fora do diff:** nada. Os `.qrc` em `dist/qt_themes/*` só apontam arquivos que existem (verificado, script de leitura). Nenhum leitor de `values.theme`, `IsDarkTheme`, `UISettings::themes` ou `theme_combobox` sobrou em `src/` (verificado, `grep`). Nenhum `if` por ID de tema ou de jogo: `MigrateLegacyTheme` mapeia nomes antigos como dado. Suspender e retomar são simétricos no boot cancelado, no `LoadROM` que falha (`SCOPE_EXIT`), no stop e no `OnExecuteProgram` (verificado).
+
+**Rodou:** só leitura e script de conferência dos `.qrc`. **Não rodou:** harnesses e `msvc-check`, já rodados pelo planejador em `d05725b` (`validation-log.md`, 2026-11-30); sem mutação, porque os dois [B] saem da leitura.
+
+### 6.3 Relato do delta 5a-B1 e 6-B1 (codador, 2026-11-30)
+
+- **5a-B1** (`215b3866`): `DesktopTheme::MigrateAppearance` (`src/yuzu/theme/choice.cpp`), usada por
+  `MainWindow::ReadThemeChoice`: escolha vazia ou ilegível migra (desconhecido vira Clássico, aviso); Clássico sem
+  `colors` ganha as cores; outra escolha legível fica e o log diz que a chave antiga caiu; `theme` vazio não faz nada.
+  Manifesto 503 → 510; mutações (pular o ramo do Clássico; tratar ilegível como legível) caem. Verificado.
+- **6-B1** (`7b6f9133`): `GameList::RequestVisibleLegacyIcons` retorna cedo com `suspended_for_game`; a guarda do agendamento
+  fica; `legacy_icon_update_queued` já era limpo no timer antes da chamada. **Sem teste:** as entradas do
+  `qt-library-harness` não têm ícone, então nenhum pedido sai (caso tentado; passou com a mutação e saiu).
+- `qt-library-harness` 10/2572 e 10/2586 (sem mudança), `qt-check` 25 ok, `msvc-check` 0. Não rodou: Windows.
+
