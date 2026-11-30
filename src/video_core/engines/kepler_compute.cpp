@@ -1333,12 +1333,15 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
             }
         }
 #ifdef ARCHITECTURE_x86_64
-        if (!macro.native_jit) {
-            macro.native_jit = std::make_shared<TuringMacroJit>();
-        }
-        if (macro.native_jit->Prepare(macro.native_code, macro.native_code_generation)) {
-            return macro.native_jit->Execute(start, fs.parameters, native_interpreter.dram, read,
-                                             emit);
+        // EDEN_MME_JIT=0 sends the front's macros to the interpreter too (the back's path asks the same).
+        if (TuringMacroJitEnabled()) {
+            if (!macro.native_jit) {
+                macro.native_jit = std::make_shared<TuringMacroJit>();
+            }
+            if (macro.native_jit->Prepare(macro.native_code, macro.native_code_generation)) {
+                return macro.native_jit->Execute(start, fs.parameters, native_interpreter.dram, read,
+                                                 emit);
+            }
         }
 #endif
         return native_interpreter.ExecuteDecoded(macro.native_decoded_code, start, fs.parameters,
