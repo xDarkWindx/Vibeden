@@ -1041,6 +1041,11 @@ DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery)
         LOG_ERROR(Frontend, "Saved appearance ignored, using Classic: {}", error->message);
     } else {
         choice = std::get<DesktopTheme::ThemeChoice>(saved);
+        if (UISettings::values.appearance_choice.GetValue().starts_with("v2|")) {
+            LOG_INFO(Frontend, "Appearance preference v2 read with the overlay theme '{}'; the next "
+                               "theme change saves it as v3",
+                     choice.overlay_id);
+        }
     }
     return DesktopTheme::ChoiceForMode(choice, GameListModeName(), theme_host->Packages());
 }

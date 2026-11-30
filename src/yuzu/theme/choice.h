@@ -9,10 +9,13 @@
 #include <string_view>
 #include <variant>
 
+#include "yuzu/theme/overlay.h"
+
 namespace DesktopTheme {
 
-// The two layers a window shows. Variants and per-group options are optional; an empty variant
-// means the base layout, and omitted options fall back to each group's default.
+// The three layers: the window, the library and the performance overlay. Variants and per-group
+// options are optional; an empty variant means the base layout, and omitted options fall back to
+// each group's default.
 struct ThemeChoice {
     std::string ui_id = "classic";
     std::string ui_variant;
@@ -20,6 +23,9 @@ struct ThemeChoice {
     std::string library_variant;
     std::map<std::string, std::string> ui_options{};
     std::map<std::string, std::string> library_options{};
+    std::string overlay_id = std::string(DefaultOverlayPackage);
+    std::string overlay_variant{};
+    std::map<std::string, std::string> overlay_options{};
     bool operator==(const ThemeChoice&) const = default;
 };
 
@@ -28,14 +34,15 @@ struct ChoiceError {
 };
 
 // The saved appearance preference is one versioned line of IDs and separators only:
-// v2|ui=studio|uiv=titles|uio=scheme:dark|lib=classic|libv=|libo=
+// v3|ui=studio|uiv=titles|uio=scheme:dark|lib=classic|libv=|libo=|ovl=neon|ovlv=|ovlo=color:pink
 // It holds no '"', '\\' or "//", because frontend_common/config.cpp strips quotes and rewrites
 // backslashes and double slashes on the way through the ini; IDs are [a-z0-9-] so '|', '=', ':'
 // and '+' (between options) never occur inside them.
 [[nodiscard]] std::string FormatChoice(const ThemeChoice& choice);
 
 // An empty text is the default choice (nothing saved yet). Any other text must parse, or the result
-// names why it did not: the caller logs it and uses the default.
+// names why it did not: the caller logs it and uses the default. A v2 line (no overlay fields) reads
+// as the same choice with the default overlay package; the next save writes v3.
 [[nodiscard]] std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text);
 
 // The Qt style name the old `theme` key saved ("default", "colorful", "qdarkstyle", "colorful_dark",

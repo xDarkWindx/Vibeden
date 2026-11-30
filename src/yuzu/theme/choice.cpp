@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <span>
 #include <vector>
 
 namespace DesktopTheme {
@@ -62,9 +63,11 @@ bool ParseOptions(std::string_view text, std::map<std::string, std::string>& out
 } // namespace
 
 std::string FormatChoice(const ThemeChoice& choice) {
-    return "v2|ui=" + choice.ui_id + "|uiv=" + choice.ui_variant +
+    return "v3|ui=" + choice.ui_id + "|uiv=" + choice.ui_variant +
            "|uio=" + FormatOptions(choice.ui_options) + "|lib=" + choice.library_id +
-           "|libv=" + choice.library_variant + "|libo=" + FormatOptions(choice.library_options);
+           "|libv=" + choice.library_variant + "|libo=" + FormatOptions(choice.library_options) +
+           "|ovl=" + choice.overlay_id + "|ovlv=" + choice.overlay_variant +
+           "|ovlo=" + FormatOptions(choice.overlay_options);
 }
 
 std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text) {
@@ -72,8 +75,10 @@ std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text) {
         return ThemeChoice{};
     }
     const auto fields = Split(text, '|');
-    // v1 was JSON, which the ini layer corrupted (quotes stripped), so it is not read back.
-    if (fields.front() != "v2") {
+    // v1 was JSON, which the ini layer corrupted (quotes stripped), so it is not read back. v2 has no
+    // overlay fields: it reads as the default overlay package.
+    const bool v2 = fields.front() == "v2";
+    if (!v2 && fields.front() != "v3") {
         return ChoiceError{"Unsupported appearance preference version"};
     }
     std::map<std::string_view, std::string_view> values;
@@ -84,7 +89,9 @@ std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text) {
             return ChoiceError{"Appearance preference has a malformed or repeated field"};
         }
     }
-    constexpr std::array<std::string_view, 6> keys{"ui", "uiv", "uio", "lib", "libv", "libo"};
+    constexpr std::array<std::string_view, 9> all_keys{"ui",   "uiv", "uio",  "lib", "libv",
+                                                        "libo", "ovl", "ovlv", "ovlo"};
+    const auto keys = std::span(all_keys).first(v2 ? 6 : 9);
     if (values.size() != keys.size() ||
         !std::ranges::all_of(keys, [&](std::string_view k) { return values.contains(k); })) {
         return ChoiceError{"Appearance preference has a missing or unknown field"};
@@ -101,6 +108,15 @@ std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text) {
         !ParseOptions(values["uio"], choice.ui_options) ||
         !ParseOptions(values["libo"], choice.library_options)) {
         return ChoiceError{"Appearance preference has a missing or invalid field"};
+    }
+    if (!v2) {
+        choice.overlay_id = values["ovl"];
+        choice.overlay_variant = values["ovlv"];
+        if (!ValidId(choice.overlay_id) ||
+            (!choice.overlay_variant.empty() && !ValidId(choice.overlay_variant)) ||
+            !ParseOptions(values["ovlo"], choice.overlay_options)) {
+            return ChoiceError{"Appearance preference has a missing or invalid overlay field"};
+        }
     }
     return choice;
 }

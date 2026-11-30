@@ -1576,5 +1576,60 @@ int main() {
               "a variant cannot nest variants");
     }
 
+    // 8.2 item 2: the overlay layer in the saved choice (v3), v2 read as the default overlay package,
+    // both through the ini transforms; v1 stays refused.
+    {
+        const auto through_ini = [](std::string value) {
+            for (const std::string_view from : {"\\", "//", "\"", "//"}) {
+                const std::string_view to = from == "\\" || from == "//" ? "/" : "";
+                for (auto at = value.find(from); at != std::string::npos;
+                     at = value.find(from, at + to.size())) {
+                    value.replace(at, from.size(), to);
+                }
+            }
+            return value;
+        };
+        check(ThemeChoice{}.overlay_id == "overlay-padrao" && ThemeChoice{}.overlay_variant.empty(),
+              "the default choice uses the default overlay package");
+        ThemeChoice rich{"studio", "titles", "lounge", "carousel", {{"scheme", "light"}}, {{"art", "plain"}},
+                         "neon", "minimo", {{"color", "pink"}, {"size", "small"}}};
+        const auto text = FormatChoice(rich);
+        check(text == "v3|ui=studio|uiv=titles|uio=scheme:light|lib=lounge|libv=carousel|libo=art:plain|"
+                      "ovl=neon|ovlv=minimo|ovlo=color:pink+size:small",
+              "v3 line carries the overlay package, variant and options");
+        const auto stored = ParseChoice(through_ini(text));
+        check(std::holds_alternative<ThemeChoice>(stored) && std::get<ThemeChoice>(stored) == rich,
+              "v3 choice with an overlay survives the ini string transforms");
+        const auto v2 = ParseChoice(through_ini("v2|ui=studio|uiv=titles|uio=scheme:light|lib=lounge|"
+                                                "libv=carousel|libo=art:plain"));
+        ThemeChoice want_v2 = rich;
+        want_v2.overlay_id = "overlay-padrao";
+        want_v2.overlay_variant.clear();
+        want_v2.overlay_options.clear();
+        check(std::holds_alternative<ThemeChoice>(v2) && std::get<ThemeChoice>(v2) == want_v2,
+              "v2 choice reads with every field kept and the default overlay package");
+        const auto resaved = ParseChoice(through_ini(FormatChoice(std::get<ThemeChoice>(v2))));
+        check(FormatChoice(want_v2).starts_with("v3|") && std::holds_alternative<ThemeChoice>(resaved) &&
+                  std::get<ThemeChoice>(resaved) == want_v2,
+              "a v2 choice is saved again as v3 without loss");
+        for (const char* bad : {"v3|ui=a|uiv=|uio=|lib=a|libv=|libo=|ovl=|ovlv=|ovlo=",
+                                "v3|ui=a|uiv=|uio=|lib=a|libv=|libo=|ovl=Neon|ovlv=|ovlo=",
+                                "v3|ui=a|uiv=|uio=|lib=a|libv=|libo=|ovl=n|ovlv=A|ovlo=",
+                                "v3|ui=a|uiv=|uio=|lib=a|libv=|libo=|ovl=n|ovlv=|ovlo=c",
+                                "v3|ui=a|uiv=|uio=|lib=a|libv=|libo=|ovl=n|ovlv=",
+                                "v2|ui=a|uiv=|uio=|lib=a|libv=|libo=|ovl=n",
+                                "v4|ui=a|uiv=|uio=|lib=a|libv=|libo=|ovl=n|ovlv=|ovlo=",
+                                "v1|ui=a|uiv=|uio=|lib=a|libv=|libo="}) {
+            check(std::holds_alternative<ChoiceError>(ParseChoice(bad)), bad);
+        }
+        // The old-theme migration over a v2 line keeps working and writes v3.
+        const auto migrated = MigrateAppearance("v2|ui=classic|uiv=|uio=|lib=classic|libv=|libo=", "qdarkstyle");
+        ThemeChoice dark;
+        dark.ui_options = {{"colors", "dark"}};
+        check(migrated.choice_text == FormatChoice(dark) && migrated.choice_text.starts_with("v3|") &&
+                  !migrated.warning,
+              "old theme over a v2 Classic choice adds the colors and saves v3");
+    }
+
     std::cout << checks << " assertions passed\n";
 }
