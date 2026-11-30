@@ -117,6 +117,20 @@ RASTERIZER_MUTATIONS = {
     # 15.59 (LW-1): RasterizerVulkan::TakeGpuWrittenListSnapshot keeps the order of the positive read.
     "snapshot-skips-held-writes": ("    gpu.InvalidateGPUCache();\n    if (apply_begin", "    if (apply_begin"),
     "snapshot-pages-not-registered": ("taken.new_list_pages = buffer_cache.RegisterGpuWrittenListPages(chunks);", "(void)chunks;"),
+    # docs/critical-path-study.md 10.138 (B2a): the operation of a posted or staged buffer operation translating again
+    # (the entry of before, or the device part on a new translation) instead of using the verified device ranges; each
+    # keeps reading the verified range, so only the address changes.
+    "b2a-clear-translates-again": ("return buffer_cache.DMAClearDevice(dest_range->address, amount, value);",
+                                   "return buffer_cache.DMAClear(((void)dest_range->address, dest_address), amount, value);"),
+    "b2a-copy-translates-again": ("buffer_cache.DMACopyDevice(source_range->address, dest_range->address, amount);",
+                                  "buffer_cache.DMACopy(((void)source_range->address, src_address), "
+                                  "((void)dest_range->address, dest_address), amount);"),
+    "b2a-copy-source-translated-again": ("buffer_cache.DMACopyDevice(source_range->address, dest_range->address, amount);",
+                                         "buffer_cache.DMACopyDevice(((void)source_range->address, "
+                                         "*gpu_memory->GpuToCpuAddress(src_address)), dest_range->address, amount);"),
+    "b2a-copy-destination-translated-again": ("buffer_cache.DMACopyDevice(source_range->address, dest_range->address, amount);",
+                                              "buffer_cache.DMACopyDevice(source_range->address, ((void)dest_range->address, "
+                                              "*gpu_memory->GpuToCpuAddress(dest_address)), amount);"),
 }
 # apply-before-register and apply-under-the-lock move the call: the original one goes.
 RASTERIZER_EXTRA = {"apply-before-register": (APPLY + "    if (apply_start", "    if (apply_start"),

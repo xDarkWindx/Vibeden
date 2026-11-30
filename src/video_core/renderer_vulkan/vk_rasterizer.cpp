@@ -6102,8 +6102,11 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
         SCOPE_EXIT {
             buffer_cache.EndBufferOpNoGpuWait();
         };
+        // docs/critical-path-study.md 10.138 (B2a): on the device ranges the guard, the list page test and the stamp
+        // checked, never a new translation: a remap after the last check (the map's lock, not held here) must not move the
+        // operation onto pages nobody checked. Running on the mapping that was verified is one of the two valid orders.
         if (!copy) {
-            return buffer_cache.DMAClear(dest_address, amount, value);
+            return buffer_cache.DMAClearDevice(dest_range->address, amount, value);
         }
         // docs/draw-path-plan.md 32.42 (LW-2 step a), as on the path of before: the copy's destination is a producer. It
         // meets no list page here, so no page copy waits and RecordListedPageCopies records nothing (were one waiting,
@@ -6112,7 +6115,7 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
         SCOPE_EXIT {
             buffer_cache.EndListCopyProducer();
         };
-        const bool copied = buffer_cache.DMACopy(src_address, dest_address, amount);
+        const bool copied = buffer_cache.DMACopyDevice(source_range->address, dest_range->address, amount);
         buffer_cache.EndListCopyProducer();
         (void)buffer_cache.RecordListedPageCopies();
         return copied;

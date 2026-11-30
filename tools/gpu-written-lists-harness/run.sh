@@ -12,7 +12,8 @@
 # copied unchanged by extract_hooks.py) on a stand-in cache, with the
 # real registry, Compose and Core::GPUDirtyMemoryManager at the grains 4 and 64 (15.36 with 15.38; the stub of
 # core/device_memory_manager.h is the list-diag harness's), and the guest write notices of the texture cache's buffer download
-# and of the DMA engine's remap_const store (BC3-B7, their real blocks). It does not cover the split, the DmaPusher, the rasterizer's
+# and of the DMA engine's remap_const store (BC3-B7, their real blocks), and the operation of a posted or staged
+# buffer operation (the run lambda of RasterizerVulkan::AccelerateBufferOp, 10.138 B2a). It does not cover the split, the DmaPusher, the rasterizer's
 # wrappers nor the rest of the buffer cache.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -46,7 +47,7 @@ rm -f -- "${out:?}/cache_hooks_extracted.inc" "${out:?}/hooks" "${out:?}/hooks-a
 hooks_rasterizer=${GPU_WRITTEN_LISTS_RASTERIZER:-"$here/../../src/video_core/renderer_vulkan/vk_rasterizer.cpp"}
 hooks_texture=${GPU_WRITTEN_LISTS_TEXTURE:-"$here/../../src/video_core/texture_cache/texture_cache.h"}
 hooks_dma=${GPU_WRITTEN_LISTS_DMA:-"$here/../../src/video_core/engines/maxwell_dma.cpp"}
-rm -f -- "${out:?}/texture_download_branch.inc" "${out:?}/remap_const_branch.inc"
+rm -f -- "${out:?}/texture_download_branch.inc" "${out:?}/remap_const_branch.inc" "${out:?}/buffer_op_run.inc"
 python3 -I "$here/extract_hooks.py" "$hooks_src" "$hooks_rasterizer" "$out/cache_hooks_extracted.inc" "$hooks_texture" "$hooks_dma"
 hooks_common="-I $here/../list-diag-harness/stub -I $out -pthread $common"
 echo "== build: cache hooks, -O2"

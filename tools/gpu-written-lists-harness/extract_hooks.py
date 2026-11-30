@@ -19,6 +19,10 @@ to out.inc for cache_hooks.cpp to run in stand-ins: the buffer branch of the asy
 TextureCache<P>::PopAsyncFlushes (texture_download_branch.inc: the `else` block of `if (download_info.is_swizzle)`) and the
 remap_const store of MaxwellDMA::Launch (remap_const_branch.inc: from `auto& accelerate` to the end of the remap block).
 
+docs/critical-path-study.md 10.138 (B2a): the operation a posted or staged buffer operation runs, the `run` lambda of
+RasterizerVulkan::AccelerateBufferOp (buffer_op_run.inc: the statement, from `const auto run = [&] {` to its `};`), so
+that the case of the remap after the last check runs the real call with the verified device ranges.
+
 Usage: extract_hooks.py <buffer_cache.h> <vk_rasterizer.cpp> <out.inc> <texture_cache.h> <maxwell_dma.cpp>"""
 import re
 import sys
@@ -101,6 +105,15 @@ def remap_const_branch(dma):
     return body[start:body_end(body, body.index('{', remap)) + 1]
 
 
+def buffer_op_run(rasterizer):
+    body = function_body(rasterizer, 'bool RasterizerVulkan::AccelerateBufferOp(', 'AccelerateBufferOp')
+    start = unique(body, 'const auto run = [&] {', 'AccelerateBufferOp')
+    close = body_end(body, body.index('{', start))
+    if body[close + 1] != ';':
+        raise SystemExit('extract_hooks: AccelerateBufferOp: the run lambda does not end its statement')
+    return body[start:close + 2]
+
+
 def main():
     source = Path(sys.argv[1]).read_text()
     rasterizer = Path(sys.argv[2]).read_text()
@@ -145,7 +158,10 @@ def main():
     (out.parent / 'remap_const_branch.inc').write_text(
         '// ---- extracted unchanged from maxwell_dma.cpp: the remap_const store of Launch\n'
         + remap_const_branch(dma) + '\n')
-    print(f'extract_hooks: {len(chunks)} functions and 2 blocks')
+    (out.parent / 'buffer_op_run.inc').write_text(
+        '// ---- extracted unchanged from vk_rasterizer.cpp: the run lambda of AccelerateBufferOp\n'
+        + buffer_op_run(rasterizer) + '\n')
+    print(f'extract_hooks: {len(chunks)} functions and 3 blocks')
 
 
 main()

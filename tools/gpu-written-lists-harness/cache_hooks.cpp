@@ -30,6 +30,7 @@
 
 #include "common/alignment.h"
 #include "common/log_budget.h"
+#include "common/scope_exit.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/back_stats_selection.h"
 #include "video_core/buffer_cache/guest_write_notice.h"
@@ -42,6 +43,12 @@
 // that has nothing to wait for, and the lock mark whose only job is to be present.
 namespace VideoCommon::RenderView {
 enum class CatchUpSite { MemoryFlush, MemoryInvalidate, Other };
+/// docs/critical-path-study.md 10.138 (B2a): the verified device range the run lambda of AccelerateBufferOp reads (the
+/// fields of render_view.h's).
+struct BufferOpDeviceRange {
+    std::uint64_t address{};
+    std::uint64_t size{};
+};
 } // namespace VideoCommon::RenderView
 namespace VideoCommon::RenderThread {
 struct CacheLockMark {
@@ -83,6 +90,11 @@ struct StubShared {
     std::atomic<u64> cpu_write_held{};
     std::atomic<u64> cpu_write_written{};
     std::atomic<u64> delivered_buffer_bytes_total{}; ///< the texture download's (BC3-B7 site)
+    std::atomic<u64> dma{}; ///< the time of a posted or staged buffer operation (10.138 B2a site)
+};
+/// The run lambda of AccelerateBufferOp times the operation: nothing here.
+struct ScopedSharedTime {
+    explicit ScopedSharedTime(std::atomic<u64>&) {}
 };
 inline StubShared shared;
 /// UM-1 statistics hook of DMACopy and DMAClear: nothing here.
@@ -344,8 +356,15 @@ struct HookCache {
         bool has_deleted_buffers{};
     } channel_state_storage;
     Channel* channel_state = &channel_state_storage;
+    /// Identity, except the page a case remapped (10.138 B2a: the service moves a translation after the last check).
     struct GpuMemory {
-        std::optional<DAddr> GpuToCpuAddress(GPUVAddr address) const { return address; }
+        std::optional<std::pair<GPUVAddr, DAddr>> remapped_page;
+        std::optional<DAddr> GpuToCpuAddress(GPUVAddr address) const {
+            if (remapped_page && address / Page == remapped_page->first / Page) {
+                return remapped_page->second + address % Page;
+            }
+            return address;
+        }
     } gpu_memory_storage;
     GpuMemory* gpu_memory = &gpu_memory_storage;
     bool list_copy_producer = false;
@@ -373,6 +392,16 @@ struct HookCache {
         return BufferId{1};
     }
     bool buffer_op_no_gpu_wait = false; ///< B2-B2: BufferCache's field (BeginBufferOpNoGpuWait sets it)
+    // 10.138 (B2a): what the run lambda of AccelerateBufferOp calls around the operation.
+    void BeginBufferOpNoGpuWait() { buffer_op_no_gpu_wait = true; }
+    void EndBufferOpNoGpuWait() { buffer_op_no_gpu_wait = false; }
+    void BeginListCopyProducer() { list_copy_producer = true; }
+    void EndListCopyProducer() { list_copy_producer = false; }
+    int listed_copy_records{};
+    bool RecordListedPageCopies() {
+        ++listed_copy_records;
+        return false;
+    }
     BufferId FindBuffer(DAddr device_addr, u32 size, bool sparse_compatible);
     void SynchronizeBufferWrites(Buffer& buffer);
     [[nodiscard]] bool WriteSyncWaits(bool balanced_too) const;
@@ -1335,6 +1364,92 @@ TEST_CASE("B2-B2: the accuracy changes during a buffer operation and no write sy
     CHECK(c.DMACopy(source, destination, 24));
     CHECK(c.runtime.finishes == 0);
     CHECK(c.runtime.waits == 0);
+}
+
+// docs/critical-path-study.md 10.138 (B2a): the names the run lambda of RasterizerVulkan::AccelerateBufferOp uses, set as
+// the decision leaves them on the posted and staged routes: the device ranges it verified (the guard, the list page test
+// and the stamp looked at them), and the GPU addresses and the mapping the rasterizer also holds.
+struct BufferOpRunSite {
+    explicit BufferOpRunSite(HookCache& cache) : buffer_cache{cache}, gpu_memory{cache.gpu_memory} {}
+    HookCache& buffer_cache;
+    HookCache::GpuMemory* gpu_memory;
+    bool copy = false;
+    GPUVAddr src_address{};
+    GPUVAddr dest_address{};
+    u64 amount{};
+    u32 value{};
+    std::optional<VideoCommon::RenderView::BufferOpDeviceRange> source_range;
+    std::optional<VideoCommon::RenderView::BufferOpDeviceRange> dest_range;
+
+    /// The checks, translating as AccelerateBufferOp's resolve_ranges does (the stand-in maps every range contiguously).
+    void Verify() {
+        if (copy) {
+            source_range = VideoCommon::RenderView::BufferOpDeviceRange{*gpu_memory->GpuToCpuAddress(src_address), amount};
+        }
+        dest_range = VideoCommon::RenderView::BufferOpDeviceRange{*gpu_memory->GpuToCpuAddress(dest_address),
+                                                                  copy ? amount : amount * sizeof(u32)};
+    }
+    bool Run() {
+#include "buffer_op_run.inc"
+        return run();
+    }
+};
+
+// The reviewer's probe of 10.137: the mapping moves after the last check (the map's service holds its own lock, not the
+// cache's); the operation still touches the device range that was verified, never the new translation.
+TEST_CASE("B2a: a remap after the last check leaves a posted or staged buffer operation on the range it verified",
+          "[gpu-written-hooks][b2a]") {
+    const u64 source = HookCache::Base + 0x100;
+    const u64 destination = HookCache::Base + Page + 0x520;
+    const u64 moved = HookCache::Base + 3 * Page; // where the remapped page now points, inside the stand-in
+    SECTION("clear: the destination moves") {
+        HookCache c;
+        BufferOpRunSite site{c};
+        site.dest_address = destination;
+        site.amount = 4;
+        site.value = 7;
+        site.Verify();
+        c.gpu_memory_storage.remapped_page = {{destination, moved}};
+        REQUIRE(*c.gpu_memory->GpuToCpuAddress(destination) == moved + destination % Page); // the remap is live
+        CHECK(site.Run());
+        CHECK(c.guest_writes == Writes{{destination, 16}});
+        CHECK_FALSE(c.buffer_op_no_gpu_wait); // cleared after the operation
+        // The entry of before translates at the operation, so it follows the remap (the path of before keeps that).
+        HookCache before;
+        before.gpu_memory_storage.remapped_page = {{destination, moved}};
+        CHECK(before.DMAClear(destination, 4, 7));
+        CHECK(before.guest_writes == Writes{{moved + destination % Page, 16}});
+    }
+    SECTION("copy: the destination moves") {
+        HookCache c;
+        BufferOpRunSite site{c};
+        site.copy = true;
+        site.src_address = source;
+        site.dest_address = destination;
+        site.amount = 24;
+        site.Verify();
+        GpuModify(c, source + 4, 8);
+        c.gpu_memory_storage.remapped_page = {{destination, moved}};
+        CHECK(site.Run());
+        CHECK(c.guest_writes == Writes{{destination, 24}});
+        CHECK(c.queued_downloads == Writes{{destination + 4, 8}});
+        CHECK(c.listed_copy_records == 1);
+        CHECK_FALSE(c.list_copy_producer);
+    }
+    SECTION("copy: the source moves") {
+        HookCache c;
+        BufferOpRunSite site{c};
+        site.copy = true;
+        site.src_address = source;
+        site.dest_address = destination;
+        site.amount = 24;
+        site.Verify();
+        GpuModify(c, source + 4, 8); // GPU-modified bytes at the verified source: mirrored to the destination
+        c.gpu_memory_storage.remapped_page = {{source, moved}};
+        CHECK(site.Run());
+        CHECK(c.guest_writes == Writes{{destination, 24}});
+        CHECK(c.queued_downloads == Writes{{destination + 4, 8}});
+    }
 }
 
 TEST_CASE("keep writers: DownloadBufferMemory notes each range it brings to guest memory, in both download branches",
