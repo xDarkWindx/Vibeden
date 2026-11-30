@@ -83,6 +83,11 @@ public:
     [[nodiscard]] std::optional<ApplyProblem> ApplyWithLayerRecovery(const ThemeChoice& choice,
                                                                      QSize ui_size,
                                                                      QSize library_size);
+    // The problem the last ApplyWithLayerRecovery recovered from (a layer now on Classic); empty
+    // when that call applied the choice as it was, or failed.
+    [[nodiscard]] const std::optional<ApplyProblem>& LayerRecovery() const {
+        return layer_recovery;
+    }
 
     // The widget that stands for the whole library surface: show or hide it as one.
     [[nodiscard]] QWidget* HostWidget() const;
@@ -179,6 +184,7 @@ private:
     std::vector<QPointer<HintsBar>> hint_bars;
     std::set<std::string> compression_logged;
     int compression_warnings = 0;
+    std::optional<ApplyProblem> layer_recovery;
 };
 
 } // namespace DesktopTheme

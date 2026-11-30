@@ -780,12 +780,19 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
 
 std::optional<ApplyProblem> ThemeHost::ApplyWithLayerRecovery(const ThemeChoice& choice,
                                                               QSize ui_size, QSize library_size) {
+    layer_recovery.reset();
     auto problem = Apply(choice, ui_size, library_size);
     if (!problem) {
         return std::nullopt;
     }
     LOG_ERROR(Frontend, "Theme '{}' failed ({} {}): attempting per-layer recovery",
               problem->package, problem->json_path, problem->message);
+    const ApplyProblem original = *problem;
+    // Every successful fallback below records what it recovered from, for the settings to show.
+    const auto recovered_from = [&]() -> std::optional<ApplyProblem> {
+        layer_recovery = original;
+        return std::nullopt;
+    };
 
     ThemeChoice recovered = choice;
     const bool ui_failed = problem->json_path.starts_with("$.ui") ||
@@ -797,7 +804,7 @@ std::optional<ApplyProblem> ThemeHost::ApplyWithLayerRecovery(const ThemeChoice&
         if (recovered != choice) {
             auto retry = Apply(recovered, ui_size, library_size);
             if (!retry) {
-                return std::nullopt;
+                return recovered_from();
             }
             problem = std::move(retry);
         }
@@ -811,7 +818,7 @@ std::optional<ApplyProblem> ThemeHost::ApplyWithLayerRecovery(const ThemeChoice&
         lib_recovered.library_options.clear();
         auto retry = Apply(lib_recovered, ui_size, library_size);
         if (!retry) {
-            return std::nullopt;
+            return recovered_from();
         }
         problem = std::move(retry);
     }
@@ -819,7 +826,7 @@ std::optional<ApplyProblem> ThemeHost::ApplyWithLayerRecovery(const ThemeChoice&
     if (recovered.ui_id != "classic" || !recovered.ui_variant.empty() ||
         !recovered.ui_options.empty()) {
         if (auto retry = Apply(ThemeChoice{}, ui_size, library_size); !retry) {
-            return std::nullopt;
+            return recovered_from();
         } else {
             problem = std::move(retry);
         }
