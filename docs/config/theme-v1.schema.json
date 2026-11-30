@@ -1725,18 +1725,18 @@
               },
               "minAspect": {
                 "type": "number",
-                "exclusiveMinimum": 0,
+                "minimum": 0.01,
                 "maximum": 1000,
-                "description": "The breakpoint applies while width divided by height is at least this. Above 0, up to 1000.",
+                "description": "The breakpoint applies while width divided by height is at least this. From 0.01 to 1000.",
                 "examples": [
                   1.5
                 ]
               },
               "maxAspect": {
                 "type": "number",
-                "exclusiveMinimum": 0,
+                "minimum": 0.01,
                 "maximum": 1000,
-                "description": "The breakpoint applies while width divided by height is at most this. Above 0, up to 1000. Not below minAspect.",
+                "description": "The breakpoint applies while width divided by height is at most this. From 0.01 to 1000. Not below minAspect.",
                 "examples": [
                   1.4
                 ]

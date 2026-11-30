@@ -29,7 +29,8 @@ Top level keys (no others): `formatVersion` (must be `1`), `id`, `name`, `ui`, `
 - `library` is the game list layer; its layout must contain exactly one `collection` node.
 
 A layer has these keys (no others): `style`, `layout`, `variants`, `breakpoints`, `options`. `variants`,
-`breakpoints` and `options` need a `layout`.
+`breakpoints` and `options` need a `layout`. A layer may have only `style` and no
+`layout`.
 
 ## 2. Layout nodes
 
@@ -43,7 +44,7 @@ free space), `visible` (boolean), `minSize` and `maxSize` (`[width, height]`, in
 | `actions` | both | `items` (nonempty array of commands), `presentation`, `emphasis` |
 | `hints` | both | none (controller hints bar) |
 | `libraryHost` | ui | none; exactly one |
-| `collection` | library | `view`, `rowFields`, `cardRows`, carousel keys; exactly one |
+| `collection` | library | `view` (required), `rowFields`, `cardRows`, carousel keys; exactly one |
 | `search` | library | none |
 | `details` | library | `children` (optional), `gap`, `padding`. Children may only be `row`, `column`, `stack`, `text`, `image`, `actions`. Without children: title, synopsis, play time, play button |
 | `text` | library | `field` (required) |
@@ -57,7 +58,8 @@ Closed values:
 - `collection.view`: `tree`, `list`, `grid`, `carousel`.
 - Carousel only (refused with another view): `focusAnchor` 0 to 1 (default 0.5), `neighborScale` 0.05 to 1 (default
   1), `overlap` 0 to 0.95 (default 0), `visibleNeighbors` integer 0 to 12 (default 5), `tilt` and `tiltStep`
-  -45 to 45 (default 0). Out of range values are clamped with a warning.
+  -45 to 45 (default 0). Out of range values are clamped with a warning (the validator does not print warnings; only
+  the app logs them).
 - `cardRows`: boolean, draws rows as cards.
 - `rowFields`: up to 16 objects `{field, line, align, size}`. `field`: `title`, `programId`, `fileType`, `size`,
   `playTime`, `icon`, `ordinal`. `line`: 1 or 2. `align`: `start` or `end`. `size`: 16 to 64, only for `icon`.
@@ -77,10 +79,10 @@ A patch is `{"target": "<node id>", "set": {...}}`. `set` takes any key valid on
 
 - `variants`: object of up to 16 names. A value is a list of patches, or `{"layout": <node>}` replacing the layout.
 - `breakpoints`: up to 8 objects `{maxWidth, minAspect, maxAspect, patches}`; at least one of the three conditions.
-  `maxWidth` is an integer 1 to 32767; the aspects are width divided by height, above 0.
-- `options`: up to 16 groups. A group is `{name, default, choices}`; `choices` has 1 to 16 entries, each
-  `{name, patches, style}` (all optional). `default` must name a choice. The player picks one choice per group.
-  Two groups may not change the same property of the same node, or the same style key.
+  `maxWidth` is an integer 1 to 32767; the aspects are width divided by height, 0.01 to 1000.
+- `options`: an object of up to 16 groups keyed by ID. A group is `{name, default, choices}`; `choices` is an object
+  of 1 to 16 entries keyed by ID, each `{name, patches, style}` (all optional). `default` must name a choice. The player picks one
+  choice per group. Two groups may not change the same property of the same node, or the same style key.
 
 Order of application: layout, variant, option groups in declared order, breakpoint.
 
@@ -113,6 +115,11 @@ Order of application: layout, variant, option groups in declared order, breakpoi
 ```text
 vibeden --validate-theme <folder>
 ```
+
+`vibeden.exe` is a GUI program, so the shell does not wait for it. In cmd use `start /wait vibeden --validate-theme
+<folder>`, or pipe it (`vibeden --validate-theme <folder> | more`). In PowerShell use `Start-Process -Wait`, or pipe
+it to `Out-String`. Otherwise the prompt returns before the output and `%ERRORLEVEL%` / `$LASTEXITCODE` are
+unreliable.
 
 It opens no window and uses the same loader as the application. Output is one line per problem, three fields
 separated by a tab: `file<TAB>json-path<TAB>message`. The path looks like `$.library.layout.children[1].sources[0]`;
