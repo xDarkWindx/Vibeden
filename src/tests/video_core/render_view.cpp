@@ -4084,3 +4084,334 @@ TEST_CASE("Q1-B1: a carried report plays with the fence decision of its post, an
     // A reset carries no decision: the bit stays down.
     CHECK_FALSE(V::CarriedReportFencesDelayed(ResetOp().query));
 }
+
+// docs/critical-path-study.md 10.145 HD1: ViewUpdate, ApplyViewUpdate and ViewFeed (E's fill of an update), templated on the
+// engine; here on a stand-in with the nested types and the members of Maxwell3D that they use.
+namespace {
+struct ToyMaxwell {
+    struct Regs {
+        static constexpr std::size_t NUM_REGS = 600;
+        static constexpr std::size_t MaxShaderStage = 5;
+        static constexpr std::size_t MaxConstBuffers = 32;
+        std::array<std::uint32_t, NUM_REGS> reg_array{};
+    };
+    struct ConstBufferInfo {
+        std::uint64_t address;
+        std::uint32_t size;
+        bool enabled;
+        bool operator==(const ConstBufferInfo&) const = default;
+    };
+    struct State {
+        struct ShaderStageInfo {
+            std::array<ConstBufferInfo, Regs::MaxConstBuffers> const_buffers;
+            bool operator==(const ShaderStageInfo&) const = default;
+        };
+        std::array<ShaderStageInfo, Regs::MaxShaderStage> shader_stages{};
+    };
+    struct DirtyState {
+        using Flags = std::bitset<256>;
+        using Tables = std::array<std::array<std::uint8_t, Regs::NUM_REGS>, 3>;
+        Flags flags;
+        Tables tables{};
+    };
+    struct DrawManager {
+        struct State {
+            std::uint32_t topology{};
+            std::uint32_t vertex_count{};
+            bool operator==(const State&) const = default;
+        };
+        State draw_state;
+    };
+    enum class EngineHint : std::uint32_t { None, Hle };
+
+    Regs regs;
+    State state;
+    DirtyState dirty;
+    DrawManager draw_manager;
+    EngineHint engine_state{EngineHint::None};
+    bool execute_on{true};
+    bool host_conditional{};
+    std::uint32_t condition_sets{};
+    bool hle_writing{};
+    std::uint32_t hle_notes{};
+    V::WrittenWords<Regs::NUM_REGS>* written_words{};
+
+    void Write(std::uint32_t method, std::uint32_t value) {
+        regs.reg_array[method] = value;
+        written_words->Note(method);
+    }
+    /// The word an HLE program writes outside the funnel: noted by NoteHleMacroFields.
+    void NoteHleMacroFields() {
+        ++hle_notes;
+        regs.reg_array[599] = 0xabcd0000 + hle_notes;
+        written_words->Note(599);
+    }
+    bool ShouldExecute() const {
+        return execute_on;
+    }
+    bool HostConditionalRendering() const {
+        return host_conditional;
+    }
+    void SetConditionState(bool execute, bool host) noexcept {
+        ++condition_sets;
+        execute_on = execute;
+        host_conditional = host;
+    }
+};
+
+struct ViewStats {
+    static inline int whole = 0;
+    static inline int delta = 0;
+    static inline std::uint64_t changes = 0;
+    static void Reset() {
+        whole = delta = 0;
+        changes = 0;
+    }
+    static void StagesWhole() {
+        ++whole;
+    }
+    static void StagesDelta(std::uint32_t count) {
+        ++delta;
+        changes += count;
+    }
+};
+
+using ToyUpdate = V::ViewUpdate<ToyMaxwell>;
+using ToyFeed = V::ViewFeed<ToyMaxwell, ViewStats>;
+
+/// Flag 1 is R's, 24 is shared, 3 is E's: the forwarded ones are 1 and 24.
+struct FeedFixture {
+    V::WrittenWords<ToyMaxwell::Regs::NUM_REGS> tracker;
+    ToyMaxwell bound;
+    ToyMaxwell view;
+    ToyFeed feed;
+    explicit FeedFixture(bool render_thread_on = true) : feed(tracker, render_thread_on) {
+        ViewStats::Reset();
+        bound.written_words = &tracker;
+        feed.engine = &view;
+        feed.r_only_bits[1] = true;
+        feed.forwarded_bits[1] = true;
+        feed.forwarded_bits[24] = true;
+        feed.both_bits[24] = true;
+        bound.state.shader_stages[1].const_buffers[2] = {0x1000, 0x40, true};
+        bound.draw_manager.draw_state = {7, 300};
+        bound.engine_state = ToyMaxwell::EngineHint::Hle;
+        bound.execute_on = false;
+        bound.host_conditional = true;
+        bound.Write(10, 0x11);
+        bound.Write(20, 0x22);
+        bound.dirty.flags[1] = true;
+        bound.dirty.flags[3] = true;
+        bound.dirty.flags[24] = true;
+    }
+    ToyUpdate Fill() {
+        ToyUpdate update{};
+        feed.Fill(update, bound);
+        return update;
+    }
+};
+} // namespace
+
+TEST_CASE("view feed seed: the first packet carries every word, the stages whole, the flags moved and the state", "[render-view]") {
+    FeedFixture f;
+    REQUIRE(f.feed.need_seed);
+    const ToyUpdate update = f.Fill();
+    CHECK(update.delta.seed);
+    CHECK_FALSE(update.delta.overflow);
+    CHECK(update.words == f.bound.regs.reg_array);
+    CHECK(update.stages_full);
+    CHECK(update.stages == f.bound.state.shader_stages);
+    CHECK(update.draw_state == f.bound.draw_manager.draw_state);
+    CHECK(update.engine_state == ToyMaxwell::EngineHint::Hle);
+    CHECK_FALSE(update.execute_on);
+    CHECK(update.host_conditional);
+    CHECK_FALSE(f.feed.need_seed);
+    CHECK(f.tracker.Count() == 0);
+    CHECK(ViewStats::whole == 1);
+    CHECK(ViewStats::delta == 0);
+    // The R-only flag leaves the bound engine, the shared and E's stay; the update carries the forwarded ones.
+    CHECK(update.moved[1]);
+    CHECK(update.moved[24]);
+    CHECK_FALSE(update.moved[3]);
+    CHECK_FALSE(f.bound.dirty.flags[1]);
+    CHECK(f.bound.dirty.flags[3]);
+    CHECK(f.bound.dirty.flags[24]);
+    // Applied, the view engine is the bound one.
+    V::ApplyViewUpdate(update, f.view);
+    CHECK(f.view.regs.reg_array == f.bound.regs.reg_array);
+    CHECK(f.view.state.shader_stages == f.bound.state.shader_stages);
+    CHECK(f.view.draw_manager.draw_state == f.bound.draw_manager.draw_state);
+    CHECK(f.view.engine_state == ToyMaxwell::EngineHint::Hle);
+    CHECK(f.view.condition_sets == 1);
+    CHECK_FALSE(f.view.execute_on);
+    CHECK(f.view.host_conditional);
+    CHECK(f.view.dirty.flags[1]);
+    CHECK(f.view.dirty.flags[24]);
+    CHECK_FALSE(f.view.dirty.flags[3]);
+}
+
+TEST_CASE("view feed delta: only the written words, no seed, no stage copy, the written set cleared", "[render-view]") {
+    FeedFixture f;
+    const ToyUpdate seed = f.Fill();
+    V::ApplyViewUpdate(seed, f.view);
+    f.bound.Write(30, 0x33);
+    f.bound.Write(5, 0x55);
+    f.bound.Write(30, 0x34); // twice: one pair, the last value
+    f.bound.draw_manager.draw_state = {8, 301};
+    f.bound.engine_state = ToyMaxwell::EngineHint::None;
+    f.bound.dirty.flags[1] = true;
+    const ToyUpdate update = f.Fill();
+    CHECK_FALSE(update.delta.seed);
+    CHECK_FALSE(update.delta.overflow);
+    REQUIRE(update.delta.count == 2);
+    CHECK(update.delta.pairs[0].index == 5);
+    CHECK(update.delta.pairs[0].value == 0x55);
+    CHECK(update.delta.pairs[1].index == 30);
+    CHECK(update.delta.pairs[1].value == 0x34);
+    CHECK_FALSE(update.stages_full);
+    CHECK(update.cbuf_change_count == 0);
+    CHECK(update.draw_state == ToyMaxwell::DrawManager::State{8, 301});
+    CHECK(update.engine_state == ToyMaxwell::EngineHint::None);
+    CHECK(update.moved[1]);
+    CHECK(f.tracker.Count() == 0);
+    CHECK(ViewStats::whole == 1);
+    CHECK(ViewStats::delta == 1);
+    CHECK(ViewStats::changes == 0);
+    V::ApplyViewUpdate(update, f.view);
+    CHECK(f.view.regs.reg_array == f.bound.regs.reg_array);
+    CHECK(f.view.draw_manager.draw_state == f.bound.draw_manager.draw_state);
+    CHECK(f.view.engine_state == ToyMaxwell::EngineHint::None);
+    CHECK(f.view.condition_sets == 2);
+    // A packet with nothing written carries nothing.
+    const ToyUpdate quiet = f.Fill();
+    CHECK(quiet.delta.count == 0);
+    CHECK_FALSE(quiet.delta.seed);
+}
+
+TEST_CASE("view feed delta: a running HLE program's fields are noted again at each packet", "[render-view]") {
+    FeedFixture f;
+    const ToyUpdate seed = f.Fill();
+    V::ApplyViewUpdate(seed, f.view);
+    f.bound.hle_writing = true;
+    const ToyUpdate first = f.Fill();
+    REQUIRE(first.delta.count == 1);
+    CHECK(first.delta.pairs[0].index == 599);
+    CHECK(first.delta.pairs[0].value == f.bound.regs.reg_array[599]);
+    const ToyUpdate second = f.Fill();
+    REQUIRE(second.delta.count == 1);
+    CHECK(second.delta.pairs[0].value == f.bound.regs.reg_array[599]);
+    CHECK(f.bound.hle_notes == 2);
+    f.bound.hle_writing = false;
+    CHECK(f.Fill().delta.count == 0);
+    CHECK(f.bound.hle_notes == 2);
+}
+
+TEST_CASE("view feed overflow: more words than a packet holds ask for a seed, exactly a packet's worth does not", "[render-view]") {
+    constexpr std::uint32_t kPacket = 512; // not read from the header: a changed size is a failure
+    CHECK(ToyUpdate::kPairs == kPacket);
+    FeedFixture f;
+    const ToyUpdate seed = f.Fill();
+    V::ApplyViewUpdate(seed, f.view);
+    for (std::uint32_t i = 0; i < kPacket; ++i) {
+        f.bound.Write(i, 0x1000 + i);
+    }
+    const ToyUpdate full = f.Fill();
+    CHECK_FALSE(full.delta.overflow);
+    CHECK_FALSE(full.delta.seed);
+    CHECK(full.delta.count == kPacket);
+    V::ApplyViewUpdate(full, f.view);
+    CHECK(f.view.regs.reg_array == f.bound.regs.reg_array);
+    for (std::uint32_t i = 0; i < kPacket + 1; ++i) {
+        f.bound.Write(i, 0x2000 + i);
+    }
+    const ToyUpdate over = f.Fill();
+    CHECK(over.delta.overflow);
+    CHECK(over.delta.seed);
+    CHECK(over.words == f.bound.regs.reg_array);
+    CHECK(over.stages_full); // a seed carries the stages whole too
+    CHECK(f.tracker.Count() == 0);
+    CHECK(ViewStats::whole == 2);
+    ToyMaxwell fresh;
+    V::ApplyViewUpdate(over, fresh);
+    CHECK(fresh.regs.reg_array == f.bound.regs.reg_array);
+    CHECK(fresh.state.shader_stages == f.bound.state.shader_stages);
+    // The overflow was not a request: the next packet is a delta again.
+    f.bound.Write(3, 0x77);
+    const ToyUpdate next = f.Fill();
+    CHECK_FALSE(next.delta.seed);
+    CHECK(next.delta.count == 1);
+}
+
+TEST_CASE("view feed bindings: only the constant buffers that differ from the last packet go, each field counts", "[render-view]") {
+    FeedFixture f;
+    const ToyUpdate seed = f.Fill();
+    V::ApplyViewUpdate(seed, f.view);
+    auto& a = f.bound.state.shader_stages[1].const_buffers[2];
+    auto& b = f.bound.state.shader_stages[4].const_buffers[31];
+    // Swapped: b is the old a and a is cleared.
+    b = a;
+    a = {0, 0, false};
+    ToyUpdate update = f.Fill();
+    CHECK_FALSE(update.stages_full);
+    REQUIRE(update.cbuf_change_count == 2);
+    CHECK(update.cbuf_changes[0].stage == 1);
+    CHECK(update.cbuf_changes[0].index == 2);
+    CHECK(update.cbuf_changes[0].info == a);
+    CHECK(update.cbuf_changes[1].stage == 4);
+    CHECK(update.cbuf_changes[1].index == 31);
+    CHECK(update.cbuf_changes[1].info == b);
+    CHECK(ViewStats::delta == 1);
+    CHECK(ViewStats::changes == 2);
+    V::ApplyViewUpdate(update, f.view);
+    CHECK(f.view.state.shader_stages == f.bound.state.shader_stages);
+    // Nothing changed since: no change goes again (the sent copy followed the update).
+    update = f.Fill();
+    CHECK(update.cbuf_change_count == 0);
+    CHECK(ViewStats::changes == 2);
+    // Each field alone is a change.
+    b.address += 4;
+    CHECK(f.Fill().cbuf_change_count == 1);
+    b.size += 4;
+    CHECK(f.Fill().cbuf_change_count == 1);
+    b.enabled = !b.enabled;
+    update = f.Fill();
+    REQUIRE(update.cbuf_change_count == 1);
+    CHECK(update.cbuf_changes[0].info == b);
+    V::ApplyViewUpdate(update, f.view);
+    // A delta update leaves the view's other bindings as they were.
+    CHECK(f.view.state.shader_stages[1].const_buffers[2] == a);
+    CHECK(f.view.state.shader_stages[4].const_buffers[31] == b);
+    CHECK(ViewStats::changes == 5);
+}
+
+TEST_CASE("view feed bindings: a new view engine or a policy that is not on gets the stages whole", "[render-view]") {
+    FeedFixture f;
+    const ToyUpdate seed = f.Fill();
+    V::ApplyViewUpdate(seed, f.view);
+    // Another channel's view engine: the sent copy is not its copy.
+    ToyMaxwell other;
+    f.feed.engine = &other;
+    f.bound.state.shader_stages[2].const_buffers[5] = {0x9000, 0x10, true};
+    const ToyUpdate whole = f.Fill();
+    CHECK_FALSE(whole.delta.seed);
+    CHECK(whole.stages_full);
+    CHECK(whole.stages == f.bound.state.shader_stages);
+    CHECK(ViewStats::whole == 2);
+    V::ApplyViewUpdate(whole, other);
+    CHECK(other.state.shader_stages == f.bound.state.shader_stages);
+    // The same engine again: back to the difference (the whole update recorded what was sent).
+    const ToyUpdate quiet = f.Fill();
+    CHECK_FALSE(quiet.stages_full);
+    CHECK(quiet.cbuf_change_count == 0);
+
+    // Without render_thread=on every update carries the stages whole and counts nothing.
+    FeedFixture off(false);
+    const ToyUpdate first = off.Fill();
+    V::ApplyViewUpdate(first, off.view);
+    ViewStats::Reset();
+    const ToyUpdate again = off.Fill();
+    CHECK(again.stages_full);
+    CHECK(again.stages == off.bound.state.shader_stages);
+    CHECK(ViewStats::whole == 0);
+    CHECK(ViewStats::delta == 0);
+}
