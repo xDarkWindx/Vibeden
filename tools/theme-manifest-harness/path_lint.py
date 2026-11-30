@@ -18,7 +18,8 @@ FORBIDDEN = re.compile(r"(\.|->)(generic_)?string\(\)|(\.|->)native\(\)")
 CTOR = re.compile(r"(?:std::)?(?:filesystem|fs)::path\s*[({]\s*([^)}\s][^)}]*)")
 # `left / right` where `left` looks like a path name; `right` is the operand that follows.
 JOIN = re.compile(r"\b\w*(?:root|dir|path|file|folder)\w*\s*/=?\s*([^;,)\s]+(?:\([^)]*\))?)", re.I)
-SAFE_OPERAND = re.compile(r'^(?:u8|u|L)?"|^PathFromUtf8\(|^std::u8string\(|^u8"')
+# Common::FS::ToU8String returns a std::u8string, so a path built from it is UTF-8 like the others.
+SAFE_OPERAND = re.compile(r'^(?:u8|u|L)?"|^PathFromUtf8\(|^std::u8string\(|^u8"|^Common::FS::ToU8String\(')
 
 
 def operand_is_safe(operand: str) -> bool:
@@ -43,7 +44,7 @@ def problems(line: str):
 def selftest():
     bad = ['auto p = std::filesystem::path(name);', 'return root / name;', 'dir /= text.c_str();',
            'x = canonical_root / std::string("a");', 'auto s = p.string();', 'return fs::path{value};']
-    good = ['return canonical_root / PathFromUtf8(rel);', 'auto p = dir / "media";',
+    good = ['return canonical_root / PathFromUtf8(rel);', 'auto p = std::filesystem::path(Common::FS::ToU8String(text));', 'auto p = dir / "media";',
             'std::filesystem::path(std::u8string(a, n))', 'const int mid = width / 2;',
             'config_dir / u8"x"', 'auto s = Utf8FromPath(p);']
     for line in bad:
