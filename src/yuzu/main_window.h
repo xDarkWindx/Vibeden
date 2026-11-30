@@ -429,12 +429,14 @@ private slots:
     void ResetWindowSize1080();
 
     void SetGameListMode(Settings::GameListMode mode);
-    void SetGridView();
-    void SetTreeView();
-    void SetCarouselView();
-
     void CheckIconSize();
-    void ToggleShowGameName();
+
+    // View -> Themes, rebuilt from the host's catalog each time it opens.
+    void PopulateThemesMenu();
+    // The one theme apply path for the Configure picker and the Themes menu: a preview that builds
+    // is committed (and saved by Committed), one that does not is cancelled and returned as text.
+    std::optional<QString> ApplyThemeChoice(const DesktopTheme::ThemeChoice& picked);
+    void OpenConfigure(bool appearance_tab);
 
     void LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode);
     void OnCreateHomeMenuDesktopShortcut();
@@ -585,8 +587,6 @@ private:
     bool auto_muted = false;
     QTimer mouse_hide_timer;
     QTimer update_input_timer;
-
-    QActionGroup* game_size_actions;
 
     // Debugger panes
     ControllerDialog* controller_dialog = nullptr;

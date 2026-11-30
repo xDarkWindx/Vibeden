@@ -78,6 +78,7 @@
 #endif
 
 #include <QActionGroup>
+#include <QTabWidget>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -338,18 +339,6 @@ const int MainWindow::max_recent_files_item;
 
 namespace {
 
-constexpr std::array<std::pair<u32, const char*>, 5> default_game_icon_sizes{
-    std::make_pair(0, QT_TRANSLATE_NOOP("MainWindow", "None")),
-    std::make_pair(32, QT_TRANSLATE_NOOP("MainWindow", "Small (32x32)")),
-    std::make_pair(64, QT_TRANSLATE_NOOP("MainWindow", "Standard (64x64)")),
-    std::make_pair(128, QT_TRANSLATE_NOOP("MainWindow", "Large (128x128)")),
-    std::make_pair(256, QT_TRANSLATE_NOOP("MainWindow", "Full Size (256x256)")),
-};
-
-QString GetTranslatedGameIconSize(size_t index) {
-    return QCoreApplication::translate("MainWindow", default_game_icon_sizes[index].second);
-}
-
 } // namespace
 
 MainWindow::MainWindow(bool has_broken_vulkan)
@@ -454,7 +443,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     }
     game_list->PopulateAsync(UISettings::values.game_dirs);
 
-    // Set up game list mode checkboxes.
+    // The saved list mode picks the initial view (and the variant of a theme without one).
     SetGameListMode(UISettings::values.game_list_mode.GetValue());
 
     InitializeTheme();
@@ -1779,39 +1768,8 @@ void MainWindow::ConnectMenuEvents() {
                                             ui->action_Reset_Window_Size_900,
                                             ui->action_Reset_Window_Size_1080});
 
-    connect_menu(ui->action_Grid_View, &MainWindow::SetGridView);
-    connect_menu(ui->action_Tree_View, &MainWindow::SetTreeView);
-    connect_menu(ui->action_Carousel_View, &MainWindow::SetCarouselView);
-
-    game_size_actions = new QActionGroup(this);
-    game_size_actions->setExclusive(true);
-
-    for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-        const auto current_size = UISettings::values.game_icon_size.GetValue();
-        const auto size = default_game_icon_sizes[i].first;
-        QAction* action = ui->menuGame_Icon_Size->addAction(GetTranslatedGameIconSize(i));
-        action->setCheckable(true);
-
-        if (current_size == size)
-            action->setChecked(true);
-
-        game_size_actions->addAction(action);
-
-        connect(action, &QAction::triggered, this, [this, size](bool checked) {
-            if (checked) {
-                UISettings::values.game_icon_size.SetValue(size);
-                CheckIconSize();
-
-                game_list->UpdateIconSizes();
-                game_list->RefreshGameDirectory();
-            }
-        });
-    }
-
+    connect(ui->menu_View_Themes, &QMenu::aboutToShow, this, &MainWindow::PopulateThemesMenu);
     CheckIconSize();
-
-    ui->action_Show_Game_Name->setChecked(UISettings::values.show_game_name.GetValue());
-    connect(ui->action_Show_Game_Name, &QAction::triggered, this, &MainWindow::ToggleShowGameName);
 
     // Multiplayer
     connect(ui->action_View_Lobby, &QAction::triggered, multiplayer_state,
@@ -3807,13 +3765,7 @@ void MainWindow::ResetWindowSize1080() {
 }
 
 void MainWindow::SetGameListMode(Settings::GameListMode mode) {
-    ui->action_Grid_View->setChecked(mode == Settings::GameListMode::GridView);
-    ui->action_Tree_View->setChecked(mode == Settings::GameListMode::TreeView);
-    ui->action_Carousel_View->setChecked(mode == Settings::GameListMode::CarouselView);
-
     UISettings::values.game_list_mode = mode;
-    ui->action_Show_Game_Name->setEnabled(mode != Settings::GameListMode::TreeView);
-
     CheckIconSize();
     if (theme_host != nullptr) {
         // The saved mode picks the collection view of a theme without a saved variant.
@@ -3823,58 +3775,171 @@ void MainWindow::SetGameListMode(Settings::GameListMode mode) {
     }
 }
 
-void MainWindow::SetGridView() {
-    SetGameListMode(Settings::GameListMode::GridView);
-}
-
-void MainWindow::SetTreeView() {
-    SetGameListMode(Settings::GameListMode::TreeView);
-}
-
-void MainWindow::SetCarouselView() {
-    SetGameListMode(Settings::GameListMode::CarouselView);
-}
-
 void MainWindow::CheckIconSize() {
-    // When in grid/carousel view mode, with text off
-    // there is no point in having icons turned off
-    auto actions = game_size_actions->actions();
+    // In grid and carousel views without names an entry with no icon shows nothing, so the size
+    // "None" (0) falls back to the standard 64.
     if (UISettings::values.game_list_mode.GetValue() != Settings::GameListMode::TreeView &&
-        !UISettings::values.show_game_name.GetValue()) {
-        u32 newSize = UISettings::values.game_icon_size.GetValue();
-        if (newSize == 0) {
-            newSize = 64;
-            UISettings::values.game_icon_size.SetValue(newSize);
-        }
-
-        // Then disable the "none" action and update that menu.
-        for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-            const auto current_size = newSize;
-            const auto size = default_game_icon_sizes[i].first;
-            if (current_size == size)
-                actions.at(i)->setChecked(true);
-        }
-
-        // Update this if you add anything before None.
-        actions.at(0)->setEnabled(false);
-    } else {
-        actions.at(0)->setEnabled(true);
+        !UISettings::values.show_game_name.GetValue() &&
+        UISettings::values.game_icon_size.GetValue() == 0) {
+        UISettings::values.game_icon_size.SetValue(64);
     }
 }
 
-void MainWindow::ToggleShowGameName() {
-    auto& setting = UISettings::values.show_game_name;
-    const bool newValue = !setting.GetValue();
-    ui->action_Show_Game_Name->setChecked(newValue);
-    setting.SetValue(newValue);
+// The list mode that names the same view as a library variant (the inverse of GameListModeName):
+// "grid" and "carousel" are those modes, the base layout and any other variant are the tree.
+static Settings::GameListMode GameListModeForVariant(std::string_view variant) {
+    if (variant == "grid") {
+        return Settings::GameListMode::GridView;
+    }
+    if (variant == "carousel") {
+        return Settings::GameListMode::CarouselView;
+    }
+    return Settings::GameListMode::TreeView;
+}
 
-    CheckIconSize();
+std::optional<QString> MainWindow::ApplyThemeChoice(const DesktopTheme::ThemeChoice& picked) {
+    const auto choice =
+        DesktopTheme::ChoiceForMode(picked, GameListModeName(), theme_host->Packages());
+    const QSize ui_size = ui->centralwidget->size();
+    const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
+    if (const auto problem = theme_host->Preview(choice, ui_size, library_size)) {
+        theme_host->Cancel();
+        LOG_ERROR(Frontend, "Theme '{}' not applied: {} {}", problem->package, problem->json_path,
+                  problem->message);
+        return tr("The theme \"%1\" could not be applied (%2): %3")
+            .arg(QString::fromStdString(problem->package),
+                 QString::fromStdString(problem->json_path),
+                 QString::fromStdString(problem->message));
+    }
+    theme_host->Commit();
+    LOG_INFO(Frontend, "Theme applied: {}", DesktopTheme::FormatChoice(choice));
+    return std::nullopt;
+}
 
-    game_list->UpdateIconSizes();
-    game_list->RefreshGameDirectory();
+void MainWindow::PopulateThemesMenu() {
+    QMenu* menu = ui->menu_View_Themes;
+    menu->clear();
+    const auto& packages = theme_host->Packages();
+    const DesktopTheme::ThemeChoice current = theme_host->Current();
+    const auto label = [](const std::string& name, const std::string& id) {
+        return QString::fromStdString(name.empty() ? id : name);
+    };
+    const auto apply = [this](const DesktopTheme::ThemeChoice& choice) {
+        if (const auto problem = ApplyThemeChoice(choice)) {
+            QMessageBox::warning(this, tr("Theme"), *problem);
+        }
+    };
+    const auto add_checked = [](QMenu* parent, QActionGroup* group, const QString& text,
+                                bool checked) {
+        QAction* action = parent->addAction(text);
+        action->setCheckable(true);
+        action->setChecked(checked);
+        group->addAction(action);
+        return action;
+    };
+
+    // One submenu per layer: the packages that declare it, then the option groups of the active one.
+    for (const bool library : {false, true}) {
+        QMenu* layer_menu = menu->addMenu(library ? tr("&Library") : tr("&Interface"));
+        auto* packages_group = new QActionGroup(layer_menu);
+        const auto& current_id = library ? current.library_id : current.ui_id;
+        const DesktopTheme::Layer* active_layer = nullptr;
+        for (const auto& package : packages) {
+            const auto& layer = library ? package.library : package.ui;
+            if (!layer) {
+                continue;
+            }
+            if (package.id == current_id) {
+                active_layer = &*layer;
+            }
+            QAction* action = add_checked(layer_menu, packages_group,
+                                          label(package.name, package.id), package.id == current_id);
+            connect(action, &QAction::triggered, this, [this, apply, library, id = package.id] {
+                DesktopTheme::ThemeChoice choice = theme_host->Current();
+                // A newly chosen package starts on its defaults, as in the Configure picker.
+                if (library) {
+                    choice.library_id = id;
+                    choice.library_variant.clear();
+                    choice.library_options.clear();
+                } else {
+                    choice.ui_id = id;
+                    choice.ui_variant.clear();
+                    choice.ui_options.clear();
+                }
+                apply(choice);
+            });
+        }
+        if (active_layer == nullptr) {
+            continue;
+        }
+        if (library && !active_layer->variants.empty()) {
+            QMenu* variants_menu = layer_menu->addMenu(tr("&Layout"));
+            auto* variants_group = new QActionGroup(variants_menu);
+            std::vector<std::string> names{std::string{}};
+            for (const auto& [name, layout] : active_layer->variants) {
+                names.push_back(name);
+            }
+            for (const auto& name : names) {
+                const QString text =
+                    name.empty() ? tr("Base layout") : QString::fromStdString(name);
+                QAction* action = add_checked(variants_menu, variants_group, text,
+                                              current.library_variant == name);
+                connect(action, &QAction::triggered, this, [this, apply, name] {
+                    // The list mode follows, so ChoiceForMode and the code that reads the mode
+                    // agree with the variant picked here.
+                    UISettings::values.game_list_mode = GameListModeForVariant(name);
+                    CheckIconSize();
+                    DesktopTheme::ThemeChoice choice = theme_host->Current();
+                    choice.library_variant = name;
+                    apply(choice);
+                });
+            }
+        }
+        const auto& options = library ? current.library_options : current.ui_options;
+        for (const auto& group : active_layer->options) {
+            QMenu* group_menu = layer_menu->addMenu(label(group.name, group.id));
+            auto* choices_group = new QActionGroup(group_menu);
+            const auto it = options.find(group.id);
+            const std::string& selected = it != options.end() ? it->second : group.default_choice;
+            for (const auto& option : group.choices) {
+                QAction* action = add_checked(group_menu, choices_group,
+                                              label(option.name, option.id), option.id == selected);
+                connect(action, &QAction::triggered, this,
+                        [this, apply, library, group_id = group.id, option_id = option.id] {
+                            DesktopTheme::ThemeChoice choice = theme_host->Current();
+                            (library ? choice.library_options : choice.ui_options)[group_id] =
+                                option_id;
+                            apply(choice);
+                        });
+            }
+        }
+    }
+    menu->addSeparator();
+    menu->addAction(ui->action_Reload_Theme);
+    QAction* settings = menu->addAction(tr("&Appearance settings..."));
+    connect(settings, &QAction::triggered, this, [this] { OpenConfigure(true); });
 }
 
 void MainWindow::OnConfigure() {
+    OpenConfigure(false);
+}
+
+// Shows the page that holds ConfigureUi (General -> UI, the dialog's first section) by walking the
+// dialog's tab widgets, so the dialog needs no tab-selection API of its own.
+static void SelectAppearanceTab(QDialog& dialog) {
+    const auto* page = dialog.findChild<QWidget*>(QStringLiteral("ConfigureUi"));
+    for (auto* tabs : dialog.findChildren<QTabWidget*>()) {
+        for (int i = 0; page != nullptr && i < tabs->count(); ++i) {
+            if (tabs->widget(i)->isAncestorOf(page)) {
+                tabs->setCurrentIndex(i);
+                return;
+            }
+        }
+    }
+    LOG_WARNING(Frontend, "Appearance settings: the UI page was not found in the dialog");
+}
+
+void MainWindow::OpenConfigure(bool appearance_tab) {
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
     const auto old_language_index = Settings::values.language_index.GetValue();
     const bool old_gamemode = UISettings::values.enable_gamemode.GetValue();
@@ -3883,30 +3948,10 @@ void MainWindow::OnConfigure() {
 #endif
 
     Settings::SetConfiguringGlobal(true);
-    // The theme pickers apply each change through the one host path: a preview that builds is
-    // committed (and saved by Committed), one that does not is cancelled and reported.
-    auto apply_theme = [this](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
-        const auto choice =
-            DesktopTheme::ChoiceForMode(picked, GameListModeName(), theme_host->Packages());
-        const QSize ui_size = ui->centralwidget->size();
-        const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
-        if (const auto problem = theme_host->Preview(choice, ui_size, library_size)) {
-            theme_host->Cancel();
-            LOG_ERROR(Frontend, "Theme '{}' not applied from the settings: {} {}", problem->package,
-                      problem->json_path, problem->message);
-            return tr("The theme \"%1\" could not be applied (%2): %3")
-                .arg(QString::fromStdString(problem->package),
-                     QString::fromStdString(problem->json_path),
-                     QString::fromStdString(problem->message));
-        }
-        theme_host->Commit();
-        LOG_INFO(Frontend, "Theme applied from the settings: {}", DesktopTheme::FormatChoice(choice));
-        return std::nullopt;
-    };
     DesktopTheme::AppearancePicker::Context theme;
     theme.packages = {theme_host->Packages(), theme_external_roots};
     theme.current = theme_host->Current();
-    theme.apply = std::move(apply_theme);
+    theme.apply = [this](const DesktopTheme::ThemeChoice& picked) { return ApplyThemeChoice(picked); };
     theme.reload = [this] {
         OnReloadTheme();
         return DesktopTheme::AppearancePicker::Packages{theme_host->Packages(), theme_external_roots};
@@ -3920,6 +3965,11 @@ void MainWindow::OnConfigure() {
             &MainWindow::OnLanguageChanged);
     connect(&configure_dialog, &ConfigureDialog::ExternalContentDirsChanged, this,
             &MainWindow::OnGameListRefresh);
+    if (appearance_tab) {
+        SelectAppearanceTab(configure_dialog);
+    }
+    const auto old_game_icon_size = UISettings::values.game_icon_size.GetValue();
+    const bool old_show_game_name = UISettings::values.show_game_name.GetValue();
 
     const auto result = configure_dialog.exec();
     if (result != QDialog::Accepted && !UISettings::values.configuration_applied &&
@@ -3986,6 +4036,12 @@ void MainWindow::OnConfigure() {
     }
 
     emit UpdateThemedIcons();
+
+    if (UISettings::values.game_icon_size.GetValue() != old_game_icon_size ||
+        UISettings::values.show_game_name.GetValue() != old_show_game_name) {
+        CheckIconSize();
+        game_list->UpdateIconSizes();
+    }
 
     const auto reload = UISettings::values.is_game_list_reload_pending.exchange(false);
     if (reload || Settings::values.language_index.GetValue() != old_language_index) {
@@ -5202,11 +5258,6 @@ void MainWindow::LoadTranslation() {
 void MainWindow::OnLanguageChanged(const QString& locale) {
     if (UISettings::values.language.GetValue() != std::string("en"))
         qApp->removeTranslator(&translator);
-
-    QList<QAction*> actions = game_size_actions->actions();
-    for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-        actions.at(i)->setText(GetTranslatedGameIconSize(i));
-    }
 
     UISettings::values.language = locale.toStdString();
     LoadTranslation();
