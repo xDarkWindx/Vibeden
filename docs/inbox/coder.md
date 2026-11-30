@@ -3,9 +3,7 @@
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
 Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje.
 
-1. **Fatia B2a** de `critical-path-study.md` 10.138: `DMACopy` e `DMAClear` divididos em traduzir e operar no endereço
-   de dispositivo; o caminho postado e o `staged` passam os endereços que verificaram. Fecha o B2-B1 de 10.137.
-   Se voltar com [B], o modo `on` do B2 fica em `off` e o item volta ao planejador para desenho novo; não sai da fila.
+1. Fatia B2a entrou em `ece8a799` (IU1 pode ir agora, pela ordem do planejador).
 
 2. **U1** de `critical-path-study.md` 10.140 (o livro de páginas como dono único das estruturas de hoje; comportamento
    igual). **Não despachar U2 a U5:** esperam o parecer do rascunho 10.140.

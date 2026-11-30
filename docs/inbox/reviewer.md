@@ -39,3 +39,5 @@ postados? Nada foi ao codador.
 
 **Desenho 10.145 (entrega do draw e UBO), a ler:** a conclusão de que não há fonte imutável além da fatia de staging
 se sustenta? UB1 e UB2 esperam; UB0, HD1 e HD2 foram ao codador.
+
+**Fatia B2a (10.138)** no `dev` em `1421d978`, `ece8a799`; pede-se a leitura do diff (fecha o B2-B1 de 10.137).
