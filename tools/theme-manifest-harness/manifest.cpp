@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -1671,6 +1672,94 @@ int main() {
         check(migrated.choice_text == FormatChoice(dark) && migrated.choice_text.starts_with("v3|") &&
                   !migrated.warning,
               "old theme over a v2 Classic choice adds the colors and saves v3");
+    }
+
+    // 6b item 1: the gameSurface and overlay leaves (one each, UI layer only), `visibleWhen` on UI
+    // nodes and patched like `visible`, and no stack that shares the game surface with anything.
+    {
+        const auto ui = [](const Json& layout) {
+            return Json{{"formatVersion", 1}, {"id", "g"}, {"name", "G"}, {"ui", {{"layout", layout}}}};
+        };
+        const auto row = [](Json children) {
+            return Json{{"type", "row"}, {"children", std::move(children)}};
+        };
+        const Json host = {{"type", "libraryHost"}, {"id", "lib"}, {"visibleWhen", "idle"}};
+        const Json game = {{"type", "gameSurface"}, {"id", "game"}, {"grow", 3}, {"visibleWhen", "running"}};
+        const Json meter = {{"type", "overlay"}, {"id", "meter"}};
+        const auto parsed = ParseManifest(ui(row(Json::array({host, game, meter}))).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed), "6b: game surface and overlay parse");
+        const auto& base = std::get<ParsedManifest>(parsed).manifest.ui->layout->base;
+        check(base.children[1].kind == Kind::GameSurface && base.children[1].grow == 3 &&
+                  base.children[2].kind == Kind::Overlay,
+              "6b: the leaves keep their kind and size");
+        check(base.visible_when == VisibleWhen::Always && base.children[0].visible_when == VisibleWhen::Idle &&
+                  base.children[1].visible_when == VisibleWhen::Running &&
+                  base.children[2].visible_when == VisibleWhen::Always,
+              "6b: visibleWhen read, always by default");
+        // Cardinality: a second leaf of either kind is an error at its own type.
+        reject(ui(row(Json::array({host, game, {{"type", "gameSurface"}}}))), "$.ui.layout.children[2].type");
+        reject(ui(row(Json::array({host, meter, row(Json::array({{{"type", "overlay"}}}))}))),
+               "$.ui.layout.children[2].children[0].type");
+        // UI layer only, and only the keys of a leaf.
+        reject(Json{{"formatVersion", 1}, {"id", "g"}, {"name", "G"},
+                    {"library", {{"layout", row(Json::array({{{"type", "collection"}, {"view", "grid"}},
+                                                             {{"type", "gameSurface"}}}))}}}},
+               "$.library.layout.children[1].type");
+        reject(ui(row(Json::array({host, {{"type", "gameSurface"}, {"children", Json::array()}}}))),
+               "$.ui.layout.children[1].children");
+        reject(ui(row(Json::array({host, {{"type", "overlay"}, {"view", "grid"}}}))),
+               "$.ui.layout.children[1].view");
+        // visibleWhen: the closed values, and the UI layer only.
+        reject(ui(row(Json::array({{{"type", "libraryHost"}, {"visibleWhen", "paused"}}}))),
+               "$.ui.layout.children[0].visibleWhen");
+        reject(ui(row(Json::array({{{"type", "libraryHost"}, {"visibleWhen", true}}}))),
+               "$.ui.layout.children[0].visibleWhen");
+        reject(Json{{"formatVersion", 1}, {"id", "g"}, {"name", "G"},
+                    {"library", {{"layout", row(Json::array({{{"type", "collection"}, {"view", "grid"},
+                                                              {"visibleWhen", "idle"}}}))}}}},
+               "$.library.layout.children[0].visibleWhen");
+        // A stack with the game and anything else: refused, also when the game is deeper in a child.
+        const Json bar = {{"type", "hints"}};
+        reject(ui(row(Json::array({host, {{"type", "stack"}, {"children", Json::array({game, bar})}}}))),
+               "$.ui.layout.children[1].children[0]");
+        reject(ui(row(Json::array({host, {{"type", "stack"}, {"children",
+                                         Json::array({bar, row(Json::array({meter, game}))})}}}))),
+               "$.ui.layout.children[1].children[1]");
+        check(std::holds_alternative<ParsedManifest>(
+                  ParseManifest(ui(row(Json::array({host, {{"type", "stack"}, {"children", Json::array({game})}},
+                                                    {{"type", "stack"}, {"children", Json::array({meter, bar})}}})))
+                                    .dump())),
+              "6b: a stack with the game alone, and a stack of Qt leaves, are fine");
+        // Patched like `visible`: by a variant, an option and a breakpoint.
+        auto patched = ui(row(Json::array({host, game, meter})));
+        const auto set_when = [](const char* id, const char* when) {
+            return Json::array({{{"target", id}, {"set", {{"visibleWhen", when}}}}});
+        };
+        patched["ui"]["variants"] = {{"always-game", set_when("game", "always")}};
+        patched["ui"]["options"] = {{"meter", {{"default", "shown"}, {"choices", {
+            {"shown", Json::object()}, {"idle", {{"patches", set_when("meter", "idle")}}}}}}}};
+        patched["ui"]["breakpoints"] = Json::array({{{"maxWidth", 600}, {"patches", set_when("lib", "always")}}});
+        const auto parsed_patch = ParseManifest(patched.dump());
+        check(std::holds_alternative<ParsedManifest>(parsed_patch), "6b: visibleWhen patches parse");
+        const auto& layer = *std::get<ParsedManifest>(parsed_patch).manifest.ui;
+        const auto when = [&](std::string_view variant, const std::map<std::string, std::string>& options,
+                              int width, std::size_t child) {
+            const auto resolved = ResolveLayout(layer, variant, options, width, 600);
+            return resolved.node == nullptr ? std::optional<VisibleWhen>{}
+                                            : std::optional{resolved.node->children[child].visible_when};
+        };
+        check(when("", {}, 900, 1) == VisibleWhen::Running && when("always-game", {}, 900, 1) == VisibleWhen::Always,
+              "6b: a variant patches visibleWhen");
+        check(when("", {}, 900, 2) == VisibleWhen::Always && when("", {{"meter", "idle"}}, 900, 2) == VisibleWhen::Idle,
+              "6b: an option patches visibleWhen");
+        check(when("", {}, 900, 0) == VisibleWhen::Idle && when("", {}, 500, 0) == VisibleWhen::Always,
+              "6b: a breakpoint patches visibleWhen");
+        auto bad_patch = ui(row(Json::array({host, game})));
+        bad_patch["ui"]["variants"] = {{"v", set_when("game", "sometimes")}};
+        const auto parsed_bad = ParseManifest(bad_patch.dump());
+        check(std::holds_alternative<Error>(parsed_bad) &&
+                  std::get<Error>(parsed_bad).path.ends_with(".visibleWhen"),
+              "6b: a patch with an unknown visibleWhen is refused at the field");
     }
 
     std::cout << checks << " assertions passed\n";

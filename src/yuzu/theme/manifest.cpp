@@ -272,9 +272,26 @@ struct LayoutReader {
     std::vector<Warning>* warnings = nullptr;
     int count{};
     int required_nodes{};
+    int game_surfaces{};
+    int overlays{};
     // Above zero while reading the children of a `details` node, which hold only presentation leaves.
     int details_depth{};
     std::set<std::string> ids;
+
+    // `visibleWhen` is read for every node before its kind's keys are checked.
+    static void CheckNodeKeys(const Json& object, std::initializer_list<std::string_view> keys,
+                              const std::string& path) {
+        Require(object.is_object(), path, "Expected an object");
+        for (const auto& [key, _] : object.items()) {
+            Require(key == "visibleWhen" || std::ranges::find(keys, key) != keys.end(),
+                    path + "." + key, "Unknown property");
+        }
+    }
+
+    static bool HoldsGameSurface(const Node& node) {
+        return node.kind == Kind::GameSurface ||
+               std::ranges::any_of(node.children, [](const Node& child) { return HoldsGameSurface(child); });
+    }
 
     Node Read(const Json& object, const std::string& path, int depth) {
         Require(depth <= 16 && ++count <= 256, path, "Layout exceeds the size limit");
@@ -286,7 +303,8 @@ struct LayoutReader {
              {"actions", Kind::Actions}, {"libraryHost", Kind::LibraryHost},
              {"collection", Kind::Collection}, {"search", Kind::Search},
              {"details", Kind::Details}, {"text", Kind::Text}, {"image", Kind::Image},
-             {"hints", Kind::Hints}});
+             {"hints", Kind::Hints}, {"gameSurface", Kind::GameSurface},
+             {"overlay", Kind::Overlay}});
         if (details_depth > 0) {
             // A details panel describes the selected entry; it never hosts the library or a collection.
             static constexpr Kind allowed[] = {Kind::Row,  Kind::Column, Kind::Stack,
@@ -309,6 +327,13 @@ struct LayoutReader {
         if (const auto visible = object.find("visible"); visible != object.end()) {
             Require(visible->is_boolean(), path + ".visible", "Expected a boolean");
             node.visible = visible->get<bool>();
+        }
+        if (object.contains("visibleWhen")) {
+            Require(!library, path + ".visibleWhen", "visibleWhen requires the UI layer");
+            node.visible_when = Choice<VisibleWhen>(object, "visibleWhen", path,
+                                                    {{"always", VisibleWhen::Always},
+                                                     {"idle", VisibleWhen::Idle},
+                                                     {"running", VisibleWhen::Running}});
         }
         if (object.contains("minSize")) {
             node.min_size = ReadSizePair(warnings, object, "minSize", path);
@@ -333,7 +358,7 @@ struct LayoutReader {
         case Kind::Row:
         case Kind::Column:
         case Kind::Stack: {
-            CheckKeys(object,
+            CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "children", "gap",
                        "padding"},
                       path);
@@ -350,18 +375,34 @@ struct LayoutReader {
                 const auto child_path = path + ".children[" + std::to_string(node.children.size()) + "]";
                 node.children.push_back(Read(child, child_path, depth + 1));
             }
+            if (node.kind == Kind::Stack && node.children.size() > 1) {
+                // The game is a native window: it covers whatever a stack would draw over or under it.
+                for (std::size_t i = 0; i < node.children.size(); ++i) {
+                    Require(!HoldsGameSurface(node.children[i]),
+                            path + ".children[" + std::to_string(i) + "]",
+                            "A game surface cannot share a stack with other children (the native game "
+                            "window covers them)");
+                }
+            }
             break;
         }
+        case Kind::GameSurface:
+        case Kind::Overlay:
+            Require(!library, path + ".type", "Component is not allowed in this layer");
+            Require(++(node.kind == Kind::GameSurface ? game_surfaces : overlays) == 1, path + ".type",
+                    node.kind == Kind::GameSurface ? "Duplicate game surface" : "Duplicate overlay");
+            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible"}, path);
+            break;
         case Kind::LibraryHost:
         case Kind::Collection:
             Require(library == (node.kind == Kind::Collection), path + ".type",
                     "Component is not allowed in this layer");
             Require(++required_nodes == 1, path + ".type", "Duplicate required component");
             if (node.kind == Kind::LibraryHost) {
-                CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible"}, path);
+                CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible"}, path);
                 break;
             }
-            CheckKeys(object,
+            CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "view", "focusAnchor",
                        "neighborScale", "overlap", "visibleNeighbors", "rowFields", "cardRows",
                        "tilt", "tiltStep"},
@@ -412,7 +453,7 @@ struct LayoutReader {
             }
             break;
         case Kind::Actions:
-            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "items",
+            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "items",
                                "presentation", "emphasis"}, path);
             node.items = Strings(object, "items", path);
             for (std::size_t i = 0; i < node.items.size(); ++i) {
@@ -436,7 +477,7 @@ struct LayoutReader {
             break;
         case Kind::Text:
             Require(library, path + ".type", "Text requires a library layer");
-            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "field"}, path);
+            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "field"}, path);
             node.field = String(object, "field", path);
             {
                 static constexpr std::string_view fields[] = {
@@ -449,7 +490,7 @@ struct LayoutReader {
             break;
         case Kind::Image:
             Require(library, path + ".type", "Image requires a library layer");
-            CheckKeys(object,
+            CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "fit", "sources",
                        "align", "effects"},
                       path);
@@ -497,7 +538,7 @@ struct LayoutReader {
             break;
         case Kind::Details: {
             Require(library, path + ".type", "Component requires a library layer");
-            CheckKeys(object,
+            CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "children", "gap",
                        "padding"},
                       path);
@@ -525,7 +566,7 @@ struct LayoutReader {
             Require(library, path + ".type", "Component requires a library layer");
             [[fallthrough]];
         case Kind::Hints:
-            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible"}, path);
+            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible"}, path);
             break;
         }
         return node;

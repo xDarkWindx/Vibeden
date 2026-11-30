@@ -26,7 +26,8 @@ of `ui`, `library` and `overlay` is required.
 - `id`: lowercase letters, digits and `-`. Unique among installed themes. Not a built-in ID: `classic`, `studio`,
   `lounge`, `overlay-padrao`, `neon`, `flat`, `compacto`, `vidro`.
 - `name`: nonempty text shown to the player.
-- `ui` is the window layer; its layout must contain exactly one `libraryHost` node.
+- `ui` is the window layer; its layout must contain exactly one `libraryHost` node, and may hold one `gameSurface`
+  and one `overlay`.
 - `library` is the game list layer; its layout must contain exactly one `collection` node.
 - `overlay` is the performance overlay shown over the game (section 8); it has no layout nodes.
 
@@ -39,6 +40,8 @@ A layer has these keys (no others): `style`, `layout`, `variants`, `breakpoints`
 A layout is a tree of nodes, at most 256 nodes and 16 levels. Every node is an object with a `type`. Common keys,
 all optional: `id` (lowercase letters, digits, `-`; unique in the layout), `grow` (integer 0 to 32767, share of the
 free space), `visible` (boolean), `minSize` and `maxSize` (`[width, height]`, integers 0 to 32767, 0 means none).
+UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, in the window or detached) or `always`
+(default); it narrows `visible`, and patches change it like `visible`.
 
 | type | layer | extra keys |
 | --- | --- | --- |
@@ -46,6 +49,8 @@ free space), `visible` (boolean), `minSize` and `maxSize` (`[width, height]`, in
 | `actions` | both | `items` (nonempty array of commands), `presentation`, `emphasis` |
 | `hints` | both | none (controller hints bar) |
 | `libraryHost` | ui | none; exactly one |
+| `gameSurface` | ui | none; at most one. In the single window the running game is drawn here and the rest stays. It is a native window that covers anything on top: a `stack` holding it has no other child. Without it the game takes the whole window, and fullscreen always shows only the game |
+| `overlay` | ui | none; at most one. The performance overlay (section 8, same blocks and style) sits here instead of floating over the game, while a game runs and View → Show Performance Overlay is on |
 | `collection` | library | `view` (required), `rowFields`, `cardRows`, carousel keys; exactly one |
 | `search` | library | none |
 | `details` | library | `children` (optional), `gap`, `padding`. Children may only be `row`, `column`, `stack`, `text`, `image`, `actions`. Without children: title, synopsis, play time, play button |

@@ -17,7 +17,12 @@ namespace DesktopTheme {
 
 enum class Kind {
     Row, Column, Stack, Actions, LibraryHost, Collection, Search, Details, Text, Image, Hints,
+    // UI layer only, at most one each: where the game renders in the single window (6b) and where the
+    // performance overlay sits instead of floating over the game.
+    GameSurface, Overlay,
 };
+// When a UI node shows: with no game, with a game running, or always (6b). It narrows `visible`.
+enum class VisibleWhen { Always, Idle, Running };
 enum class View { Tree, List, Grid, Carousel };
 enum class Presentation { Buttons, Menu, IconButtons };
 enum class Fit { Contain, Cover };
@@ -68,6 +73,7 @@ struct Node {
     std::array<int, 2> max_size{0, 0};
     // False hides the node and its subtree; patches change it to fold a panel away in a narrow window.
     bool visible{true};
+    VisibleWhen visible_when{VisibleWhen::Always};
 };
 
 struct Breakpoint {

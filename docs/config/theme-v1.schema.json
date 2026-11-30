@@ -42,6 +42,18 @@
                 false
               ]
             },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
             "children": {
               "type": "array",
               "items": {
@@ -164,6 +176,18 @@
               "examples": [
                 true,
                 false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
               ]
             },
             "children": {
@@ -290,6 +314,18 @@
                 false
               ]
             },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
             "children": {
               "type": "array",
               "items": {
@@ -412,6 +448,18 @@
               "examples": [
                 true,
                 false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
               ]
             },
             "items": {
@@ -552,6 +600,214 @@
                 false
               ]
             },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "gameSurface",
+              "description": "Node type gameSurface. UI layer only, at most one: in the single window the running game is drawn here and the rest of the composition stays. It is a native window and covers anything on top, so a stack holding it has no other child. Without it the game takes the whole window.",
+              "examples": [
+                "gameSurface"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
+            },
+            "visible": {
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "overlay",
+              "description": "Node type overlay. UI layer only, at most one: the performance overlay, with the blocks and style of the overlay layer, sits here instead of floating over the game. Shown only while a game runs and the overlay is switched on.",
+              "examples": [
+                "overlay"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
+            },
+            "visible": {
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
             "minSize": {
               "type": "array",
               "minItems": 2,
@@ -636,6 +892,18 @@
               "examples": [
                 true,
                 false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
               ]
             },
             "view": {
@@ -879,6 +1147,18 @@
                 false
               ]
             },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
             "minSize": {
               "type": "array",
               "minItems": 2,
@@ -963,6 +1243,18 @@
               "examples": [
                 true,
                 false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
               ]
             },
             "children": {
@@ -1119,6 +1411,18 @@
                 false
               ]
             },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
             "field": {
               "enum": [
                 "title",
@@ -1221,6 +1525,18 @@
               "examples": [
                 true,
                 false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
               ]
             },
             "sources": {
@@ -1531,6 +1847,18 @@
               "examples": [
                 true,
                 false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
               ]
             },
             "minSize": {

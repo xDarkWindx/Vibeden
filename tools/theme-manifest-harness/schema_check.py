@@ -73,6 +73,23 @@ LAYOUT_CASES = [
 for passes, doc, label in LAYOUT_CASES:
     expect(passes, doc, label)
 
+# 6b item 1: the game surface and overlay leaves of the UI layer, and visibleWhen.
+def ui_row(*children):
+    return base(ui={"layout": {"type": "row", "children": [{"type": "libraryHost", "visibleWhen": "idle"},
+                                                            *children]}})
+
+
+GAME_CASES = [
+    (True, ui_row({"type": "gameSurface", "grow": 2, "visibleWhen": "running"}, {"type": "overlay"}),
+     "game surface and overlay"),
+    (False, ui_row({"type": "gameSurface", "children": []}), "game surface with children"),
+    (False, ui_row({"type": "overlay", "view": "grid"}), "overlay with a view"),
+    (False, ui_row({"type": "hints", "visibleWhen": "paused"}), "unknown visibleWhen"),
+    (False, ui_row({"type": "hints", "visibleWhen": True}), "visibleWhen as boolean"),
+]
+for passes, doc, label in GAME_CASES:
+    expect(passes, doc, label)
+
 # 5a item 1: option groups and choices may carry a nonempty name.
 def named_options(group_name, choice_name):
     group = {"choices": {"a": {} if choice_name is None else {"name": choice_name}}}
