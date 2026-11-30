@@ -4893,8 +4893,8 @@ para página de lista), com o tick carimbado dentro do portão; o draw três pac
 render. A trás continua sem esperar.
 
 **O que fica de fora, dito:** a forma exata e sem espera nenhuma é a GPU ler a própria tabela (texturas ligadas num
-arranjo indexado pelo handle no shader). É mudança de forma do pipeline inteiro; vai ao `backlog.md` como direção,
-sem desenho. `EDEN_SPECULATIVE_HANDLES=1` (servir os bytes anteriores e conferir de tempos em tempos) segue como
+arranjo indexado pelo handle no shader). É mudança de forma do pipeline inteiro; fica registrada aqui como direção,
+sem desenho (o `backlog.md` está no teto). `EDEN_SPECULATIVE_HANDLES=1` (servir os bytes anteriores e conferir de tempos em tempos) segue como
 experimento de 4.1: relaxado, com colateral possível de imagem, e este desenho tira a mesma espera sem relaxar.
 
 **Lacunas declaradas:** não reli `list_page_copies.h` nem a regra de mutação dele; a vida do staging referenciado por
