@@ -4,6 +4,11 @@
 // docs/draw-path-plan.md 18.2: the pure decisions and the two statistics lines of video_core/draw_shortcuts.h. Run by
 // tools/frame-stats-harness (the [draw-shortcuts] cases) and by the emulator's test target.
 
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/draw_shortcuts.h"
 
@@ -187,4 +192,152 @@ TEST_CASE("draw shortcuts: the quiet bits part of the Quiet invalidations line a
                          "an arming 1"));
     // The first parts of the line are not touched by the bits part.
     CHECK(line.starts_with("Quiet invalidations (ID-0): flush caching batches 0/s, quiet 0.0%;"));
+}
+
+namespace {
+// docs/critical-path-study.md 10.133 T2: a texture owner whose quiet answer per range the test scripts, and a log of the
+// order of the fence, the tests and the notices.
+struct NoticeWorld {
+    std::vector<std::string> events;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> told;
+    std::vector<std::uint64_t> active; ///< addresses of the ranges whose pages are NOT quiet; every other range is
+
+    bool Quiet(std::uint64_t address, std::uint64_t size) {
+        events.push_back("test " + std::to_string(address));
+        (void)size;
+        for (const std::uint64_t a : active) {
+            if (a == address) {
+                return false;
+            }
+        }
+        return true;
+    }
+    DS::TextureNoticeBefore Before(DS::PendingTextureNotices& pending, std::uint64_t address, std::uint64_t size) {
+        return DS::NoteTextureNotice(pending, address, size,
+                                     [&](std::uint64_t a, std::uint64_t s) { return Quiet(a, s); });
+    }
+    std::uint32_t After(DS::PendingTextureNotices& pending) {
+        return DS::CompleteTextureNotices(
+            pending, [&] { events.push_back("fence"); }, [&](std::uint64_t a, std::uint64_t s) { return Quiet(a, s); },
+            [&](std::uint64_t a, std::uint64_t s) {
+                events.push_back("notify " + std::to_string(a));
+                told.emplace_back(a, s);
+            });
+    }
+};
+} // namespace
+
+TEST_CASE("texture notice: an owner active before the store is told before it, and nothing waits for after",
+          "[draw-shortcuts]") {
+    using B = DS::TextureNoticeBefore;
+    NoticeWorld world;
+    world.active = {0x1000};
+    DS::PendingTextureNotices pending;
+    CHECK(world.Before(pending, 0x1000, 8) == B::LockNow);
+    CHECK(pending.count == 0);
+    world.events.clear();
+    CHECK(world.After(pending) == 0);
+    CHECK(world.events.empty()); // no fence and no test: nothing was noted
+    CHECK(world.told.empty());
+}
+
+TEST_CASE("texture notice: quiet before and quiet after skips the notice; the after-test fences first",
+          "[draw-shortcuts]") {
+    using B = DS::TextureNoticeBefore;
+    NoticeWorld world;
+    DS::PendingTextureNotices pending;
+    CHECK(world.Before(pending, 0x2000, 16) == B::Noted);
+    REQUIRE(pending.count == 1);
+    CHECK(pending.ranges[0].address == 0x2000);
+    CHECK(pending.ranges[0].size == 16);
+    world.events.clear();
+    // ... the store ...
+    CHECK(world.After(pending) == 0);
+    CHECK(world.events == std::vector<std::string>{"fence", "test 8192"});
+    CHECK(world.told.empty());
+    CHECK(pending.count == 0);
+    // A second completion has nothing left.
+    world.events.clear();
+    CHECK(world.After(pending) == 0);
+    CHECK(world.events.empty());
+}
+
+TEST_CASE("texture notice: quiet before and active after (the owner armed in between) is told after the store",
+          "[draw-shortcuts]") {
+    using B = DS::TextureNoticeBefore;
+    NoticeWorld world;
+    DS::PendingTextureNotices pending;
+    CHECK(world.Before(pending, 0x3000, 4) == B::Noted);
+    world.events.clear();
+    world.active = {0x3000}; // the owner arms between the before-test and the after-test
+    CHECK(world.After(pending) == 1);
+    CHECK(world.events == std::vector<std::string>{"fence", "test 12288", "notify 12288"});
+    REQUIRE(world.told.size() == 1);
+    CHECK(world.told[0] == std::pair<std::uint64_t, std::uint64_t>{0x3000, 4});
+    CHECK(pending.count == 0);
+}
+
+TEST_CASE("texture notice: an exclusive store that fails runs the same after-test", "[draw-shortcuts]") {
+    using B = DS::TextureNoticeBefore;
+    // The decision is not told whether a store happened: the same calls and the same answers with and without one.
+    for (const bool arm_between : {false, true}) {
+        INFO(arm_between);
+        NoticeWorld world;
+        DS::PendingTextureNotices pending;
+        CHECK(world.Before(pending, 0x4000, 8) == B::Noted);
+        world.events.clear();
+        // ... the compare-and-swap fails: nothing stored ...
+        if (arm_between) {
+            world.active = {0x4000};
+        }
+        CHECK(world.After(pending) == (arm_between ? 1u : 0u));
+        REQUIRE(world.events.size() >= 2);
+        CHECK(world.events[0] == "fence");
+        CHECK(world.events[1] == "test 16384");
+        CHECK(world.told.size() == (arm_between ? 1u : 0u));
+        CHECK(pending.count == 0); // no range stays pending on the thread
+    }
+}
+
+TEST_CASE("texture notice: several ranges (device aliases) get one decision each", "[draw-shortcuts]") {
+    using B = DS::TextureNoticeBefore;
+    NoticeWorld world;
+    world.active = {0x6000};
+    DS::PendingTextureNotices pending;
+    CHECK(world.Before(pending, 0x5000, 8) == B::Noted);
+    CHECK(world.Before(pending, 0x6000, 8) == B::LockNow);
+    CHECK(world.Before(pending, 0x7000, 8) == B::Noted);
+    CHECK(world.Before(pending, 0x8000, 8) == B::Noted);
+    CHECK(pending.count == 3);
+    world.events.clear();
+    world.active = {0x7000}; // armed in between: only this one is told after
+    CHECK(world.After(pending) == 1);
+    CHECK(world.events == std::vector<std::string>{"fence", "test 20480", "test 28672", "notify 28672", "test 32768"});
+    REQUIRE(world.told.size() == 1);
+    CHECK(world.told[0].first == 0x7000);
+}
+
+TEST_CASE("texture notice: a range that does not fit the note is told before the store", "[draw-shortcuts]") {
+    using B = DS::TextureNoticeBefore;
+    NoticeWorld world;
+    DS::PendingTextureNotices pending;
+    for (std::uint32_t slot = 0; slot < DS::PendingTextureNotices::Slots; ++slot) {
+        CHECK(world.Before(pending, 0x10000 + slot * 0x1000, 8) == B::Noted);
+    }
+    CHECK(pending.count == DS::PendingTextureNotices::Slots);
+    // Past the slots: told now; the noted ones are untouched.
+    CHECK(world.Before(pending, 0x20000, 8) == B::Overflow);
+    CHECK(pending.count == DS::PendingTextureNotices::Slots);
+    CHECK(pending.ranges[DS::PendingTextureNotices::Slots - 1].address == 0x13000);
+    // A size past 32 bits never fits a slot, even with slots free.
+    DS::PendingTextureNotices fresh;
+    CHECK(world.Before(fresh, 0x30000, std::uint64_t{1} << 32) == B::Unfit);
+    CHECK(fresh.count == 0);
+    CHECK(world.Before(fresh, 0x30000, (std::uint64_t{1} << 32) - 1) == B::Noted);
+    CHECK(fresh.ranges[0].size == 0xffffffffu);
+    // An active range is LockNow whatever the slots say.
+    world.active = {0x20000};
+    CHECK(world.Before(pending, 0x20000, 8) == B::LockNow);
+    // The thread's own pending set starts empty.
+    CHECK(DS::ThreadTextureNotices().count == 0);
 }

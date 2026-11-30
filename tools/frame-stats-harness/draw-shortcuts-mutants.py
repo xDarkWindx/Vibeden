@@ -79,7 +79,21 @@ MUTATIONS = {
     "verdict-kind-ignored": ("Detail::Add(counters.bits_quiet[static_cast<std::size_t>(kind)], 1);", "Detail::Add(counters.bits_quiet[static_cast<std::size_t>(kind) * 0], 1);"),
     "take-keeps-raced": ("    totals.raced = Detail::Take(counters.raced);", "    totals.raced = counters.raced.load();"),
     "line-bits-off-ignored": ("    if (!t.bits_on) {\n        return line + \"; quiet bits (draw-path-plan 20.1): off\";\n    }\n", ""),
-    "line-set-and-cleared-swapped": ("\"; bits set \" + rate(t.bits_set) +\n            \", cleared by arming \" + rate(t.bits_cleared)", "\"; bits set \" + rate(t.bits_cleared) +\n            \", cleared by arming \" + rate(t.bits_set)"),
+    # docs/critical-path-study.md 10.133 T2: the texture half of a guest write (cpu_write_texture_notice=map).
+    "tn-skip-with-owner-active-before": ("    if (!quiet(address, size)) {\n        return TextureNoticeBefore::LockNow;",
+                                         "    if (!quiet(address, size) && false) {\n        return TextureNoticeBefore::LockNow;"),
+    "tn-no-retest-after": ("        if (!quiet(range.address, std::uint64_t{range.size})) {",
+                           "        if (false && !quiet(range.address, std::uint64_t{range.size})) {"),
+    "tn-retest-without-fence": ("    pending.count = 0;\n    fence();", "    pending.count = 0;\n    (void)fence;"),
+    "tn-fence-after-first-test": ("    pending.count = 0;\n    fence();\n    std::uint32_t told = 0;\n    for (std::uint32_t index = 0; index < count; ++index) {\n        const NoticeRange range = pending.ranges[index];\n",
+                                  "    pending.count = 0;\n    std::uint32_t told = 0;\n    for (std::uint32_t index = 0; index < count; ++index) {\n        const NoticeRange range = pending.ranges[index];\n        if (index == 1) {\n            fence();\n        }\n"),
+    "tn-overflow-is-lock-now": ("        return TextureNoticeBefore::Overflow;", "        return TextureNoticeBefore::LockNow;"),
+    "tn-unfit-noted": ("    if (size > (std::numeric_limits<std::uint32_t>::max)()) {",
+                       "    if (size > (std::numeric_limits<std::uint64_t>::max)()) {"),
+    "tn-pending-kept": ("    pending.count = 0;\n    fence();", "    fence();"),
+    "tn-one-decision-for-all": ("        const NoticeRange range = pending.ranges[index];",
+                                "        const NoticeRange range = pending.ranges[0];"),
+    "line-set-and-cleared-swapped":("\"; bits set \" + rate(t.bits_set) +\n            \", cleared by arming \" + rate(t.bits_cleared)", "\"; bits set \" + rate(t.bits_cleared) +\n            \", cleared by arming \" + rate(t.bits_set)"),
 }
 
 if __name__ == "__main__":

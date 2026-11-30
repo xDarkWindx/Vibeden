@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 
 #include "video_core/draw_path_stats.h"
@@ -312,6 +313,91 @@ inline void NoteBitsVerdict(QuietCounters& counters, QuietKind kind, BitsVerdict
             "; self-check disagreements " + std::to_string(t.disagreed) + " (must be 0), raced with an arming " +
             std::to_string(t.raced);
     return line;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Item 6 (docs/critical-path-study.md 10.126, G1 consumer 3, and 10.133 T2; policy cpu_write_texture_notice=map): the
+// texture half of a guest CPU write, by the texture owner's quiet bit (video_core/quiet_pages.h, QuietOwner::Texture).
+// Two tests:
+//   BEFORE the store (RasterizerVulkan::OnCPUWrite): a range with a page whose bit is clear takes the texture cache lock
+//   and is told now, in the order of today (T-B2: an owner already active keeps its notice before the store). A range
+//   whose pages are all quiet is noted on the writing thread instead (NoteTextureNotice).
+//   AFTER the store (core/memory.cpp CompleteRasterizerWrite, the hook every write site runs; LW-B1): a full fence, then
+//   each noted range is tested again (CompleteTextureNotices). Still quiet: nothing; the owner clears the bit before it
+//   reads guest memory, so it reads the stored bytes. Not quiet any more (the owner armed in between): the lock and the
+//   notice now, after the store.
+// The decision does not know whether a store happened: an exclusive store that fails runs the same after-test, and the
+// extra notice it may give is harmless. Ranges past the slots (device aliases of one guest page) and a range whose size
+// does not fit a slot are told now, before the store, as today.
+// Threads: the pending ranges belong to the writing thread (ThreadTextureNotices); nothing here is shared.
+
+/// One noted range (a device address; one guest write piece, so a size past 32 bits does not fit and is told now).
+struct NoticeRange {
+    std::uint64_t address{};
+    std::uint32_t size{};
+};
+
+/// The ranges noted by this thread since its last CompleteTextureNotices.
+struct PendingTextureNotices {
+    static constexpr std::uint32_t Slots = 4;
+    std::array<NoticeRange, Slots> ranges{};
+    std::uint32_t count{};
+};
+
+/// What the before-test decided for one range.
+enum class TextureNoticeBefore : std::uint8_t {
+    LockNow,  ///< a page of the range is not quiet: the lock and the notice now, before the store
+    Noted,    ///< quiet: noted for the test after the store, no lock now
+    Overflow, ///< quiet, but every slot is taken (aliases): the lock and the notice now, counted
+    Unfit,    ///< quiet, but the size does not fit a slot: the lock and the notice now, counted
+};
+
+/// The before-test of one range. `quiet(address, size)` answers whether every page of the range has the texture owner's
+/// bit; it needs no fence here, because a stale "quiet" only moves the decision to the after-test, which fences.
+template <class Quiet>
+[[nodiscard]] TextureNoticeBefore NoteTextureNotice(PendingTextureNotices& pending, std::uint64_t address,
+                                                    std::uint64_t size, Quiet&& quiet) {
+    if (!quiet(address, size)) {
+        return TextureNoticeBefore::LockNow;
+    }
+    if (size > (std::numeric_limits<std::uint32_t>::max)()) {
+        return TextureNoticeBefore::Unfit;
+    }
+    if (pending.count >= PendingTextureNotices::Slots) {
+        return TextureNoticeBefore::Overflow;
+    }
+    pending.ranges[pending.count] = {address, static_cast<std::uint32_t>(size)};
+    ++pending.count;
+    return TextureNoticeBefore::Noted;
+}
+
+/// The after-test, once the store is in guest memory (or failed). `fence()` is the full barrier between the store and the
+/// first bit test (the order of quiet_pages.h: without it the store and the test can pass each other); `quiet` is asked
+/// after it, once per noted range, and `notify(address, size)` tells the texture cache (with its lock) the ranges no
+/// longer quiet. The pending ranges are emptied first. Returns the ranges told.
+template <class Fence, class Quiet, class Notify>
+std::uint32_t CompleteTextureNotices(PendingTextureNotices& pending, Fence&& fence, Quiet&& quiet, Notify&& notify) {
+    const std::uint32_t count = pending.count;
+    if (count == 0) {
+        return 0;
+    }
+    pending.count = 0;
+    fence();
+    std::uint32_t told = 0;
+    for (std::uint32_t index = 0; index < count; ++index) {
+        const NoticeRange range = pending.ranges[index];
+        if (!quiet(range.address, std::uint64_t{range.size})) {
+            notify(range.address, std::uint64_t{range.size});
+            ++told;
+        }
+    }
+    return told;
+}
+
+/// The writing thread's pending ranges (one per thread, whatever the rasterizer).
+[[nodiscard]] inline PendingTextureNotices& ThreadTextureNotices() noexcept {
+    thread_local PendingTextureNotices pending;
+    return pending;
 }
 
 } // namespace VideoCommon::DrawShortcuts
