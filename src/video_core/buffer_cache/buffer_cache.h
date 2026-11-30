@@ -233,6 +233,10 @@ void BufferCache<P>::TickFrame() {
         LOG_INFO(HW_GPU, "[UniformKeep] verify stats: frame={} checked={} mismatches={}",
                  frame_tick, ubo_verify_checked, ubo_verify_mismatches);
     }
+    if (KeepPageFilterEnabled() && (frame_tick % 600) == 0 && keep_filter_skips + keep_filter_sweeps > 0) {
+        LOG_INFO(HW_GPU, "[UniformKeep] page filter: frame={} skipped_sweeps={} swept={}", frame_tick, keep_filter_skips,
+                 keep_filter_sweeps);
+    }
 }
 
 template <class P>

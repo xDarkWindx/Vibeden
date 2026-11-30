@@ -607,6 +607,7 @@ public:
             }
         }
         kept_uniform_count = 0;
+        kept_page_filter = 0;
     }
 
     void ClearUniformKeep(size_t stage, u32 slot) noexcept {
@@ -616,8 +617,40 @@ public:
         auto& k = uniform_keeps[stage][slot];
         if (k.kept) {
             k.kept = false;
-            --kept_uniform_count;
+            if (--kept_uniform_count == 0) {
+                kept_page_filter = 0;
+            }
         }
+    }
+
+    /// EDEN_KEEP_PAGE_FILTER=1 (experiment, docs/critical-path-study.md 10.128 E1): a 64-bit filter of the pages that hold a
+    /// live uniform keep lets NoteUniformWrite return without the 160-slot sweep when a write touches none of them. It may
+    /// only err toward sweeping: bits are added in SetUniformKeep and dropped only when kept_uniform_count reaches zero (a
+    /// keep that is replaced or cleared leaves its bits behind, which costs a sweep and never a missed invalidation).
+    /// Guarded by buffer_cache.mutex, like the keeps themselves.
+    [[nodiscard]] static bool KeepPageFilterEnabled() {
+        static const bool on = [] {
+            const char* v = std::getenv("EDEN_KEEP_PAGE_FILTER");
+            const bool enabled = v != nullptr && v[0] == '1';
+            if (enabled) {
+                LOG_INFO(HW_GPU, "[UniformKeep] EDEN_KEEP_PAGE_FILTER=1 (experiment): a write that touches no page of a live "
+                                 "keep skips the keep sweep");
+            }
+            return enabled;
+        }();
+        return on;
+    }
+
+    /// Hash of a byte range to the filter: bit (page & 63) for every 4 KiB page it touches, all ones from 64 pages up (and
+    /// on wrap-around), so a wide range always meets any non-empty filter. A zero-sized range counts as its first page.
+    [[nodiscard]] static u64 KeepPageMask(DAddr addr, u64 size) noexcept {
+        const u64 first = addr >> 12;
+        const u64 last = size == 0 ? first : (addr + size - 1) >> 12;
+        if (last < first || last - first >= 63) {
+            return ~u64{0};
+        }
+        const u64 pages = last - first + 1;
+        return std::rotl((u64{1} << pages) - 1, static_cast<int>(first & 63));
     }
 
     void SetUniformKeep(size_t stage, u32 slot, DAddr addr, u32 size) noexcept {
@@ -631,6 +664,9 @@ public:
         k.addr = addr;
         k.size = size;
         k.kept = true;
+        if (KeepPageFilterEnabled()) {
+            kept_page_filter |= KeepPageMask(addr, size);
+        }
     }
 
     void NoteUniformWrite(DAddr addr, u64 size) noexcept {
@@ -640,6 +676,13 @@ public:
         const DAddr write_end =
             size > (std::numeric_limits<DAddr>::max)() - addr ? (std::numeric_limits<DAddr>::max)()
                                                               : addr + size;
+        if (KeepPageFilterEnabled()) {
+            if ((KeepPageMask(addr, write_end - addr) & kept_page_filter) == 0) {
+                ++keep_filter_skips;
+                return;
+            }
+            ++keep_filter_sweeps;
+        }
         for (auto& stage_slots : uniform_keeps) {
             for (auto& k : stage_slots) {
                 if (!k.kept) {
@@ -649,6 +692,7 @@ public:
                 if (k.addr < write_end && addr < keep_end) {
                     k.kept = false;
                     if (--kept_uniform_count == 0) {
+                        kept_page_filter = 0;
                         return;
                     }
                 }
@@ -1192,6 +1236,9 @@ private:
     std::array<std::array<UniformKeepEntry, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
         uniform_keeps{};
     u32 kept_uniform_count = 0;
+    u64 kept_page_filter = 0; ///< EDEN_KEEP_PAGE_FILTER: superset of the pages of the live keeps
+    u64 keep_filter_skips = 0;
+    u64 keep_filter_sweeps = 0;
     const void* last_ubo_channel_state = nullptr;
     const void* last_ubo_gpu_memory = nullptr;
     u64 last_ubo_map_gen = 0;
