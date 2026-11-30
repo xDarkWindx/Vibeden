@@ -185,12 +185,19 @@ void GameList::SetupViews() {
 
     // The tree's visible order changes with expansion, filtering and any change of the rows.
     const auto stale = [this] { tree_ordinals_stale = true; };
-    connect(tree_view, &QTreeView::expanded, this, stale);
-    connect(tree_view, &QTreeView::collapsed, this, stale);
+    // Expanding, collapsing and reordering keep the selection but move it in the visible order:
+    // publish again, or the `ordinal` leaf keeps the old position until the next selection
+    // (4b-D6). Insertions and removals stay lazy: a scan inserts row by row.
+    const auto reordered = [this] {
+        tree_ordinals_stale = true;
+        PublishSelection();
+    };
+    connect(tree_view, &QTreeView::expanded, this, reordered);
+    connect(tree_view, &QTreeView::collapsed, this, reordered);
     connect(item_model, &QAbstractItemModel::rowsInserted, this, stale);
     connect(item_model, &QAbstractItemModel::rowsRemoved, this, stale);
-    connect(item_model, &QAbstractItemModel::rowsMoved, this, stale);
-    connect(item_model, &QAbstractItemModel::layoutChanged, this, stale);
+    connect(item_model, &QAbstractItemModel::rowsMoved, this, reordered);
+    connect(item_model, &QAbstractItemModel::layoutChanged, this, reordered);
     connect(item_model, &QAbstractItemModel::modelReset, this, stale);
 }
 

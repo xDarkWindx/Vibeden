@@ -2949,6 +2949,61 @@ void ExerciseNarrowLayout() {
     CHECK(!f.host->DetailsHidden());
 }
 
+// 4b-D6: collapsing a folder or sorting the tree moves the selected game in the visible order
+// without a new selection; the `ordinal` leaf follows at once.
+void ExerciseTreeOrdinal() {
+    ThemeFixture f;
+    UISettings::values.game_dirs.append({.path = "/ordinal", .expanded = true});
+    auto* second = new GameListDir(UISettings::values.game_dirs.back());
+    f.base.source->AddDirEntry(second);
+    std::vector<std::unique_ptr<QTemporaryFile>> files;
+    const auto add = [&](const char* title, u64 id, GameListDir* folder) {
+        files.push_back(std::make_unique<QTemporaryFile>());
+        CHECK(files.back()->open());
+        f.base.source->AddEntry(LeafRow(files.back()->fileName(), QLatin1String(title), id, {}, {}),
+                                folder);
+    };
+    add("Ordinal a", kProgram + 0x71, f.base.folder);
+    add("Ordinal b", kProgram + 0x72, f.base.folder);
+    add("Ordinal y", kProgram + 0x74, second);
+    add("Ordinal z", kProgram + 0x73, second);
+    f.base.source->DonePopulating({});
+    QApplication::processEvents();
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "ordinal", "name": "Ordinal",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {"layout": {"type": "row", "children": [
+        {"id": "games", "type": "collection", "view": "tree", "grow": 1},
+        {"type": "details", "children": [{"type": "text", "field": "ordinal"}]}]}}
+    })json"));
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package});
+    CHECK(f.Apply("ordinal"));
+    auto* tree = f.base.list->findChild<GameTree*>();
+    CHECK(tree && f.base.list->CurrentView() == tree);
+    tree->expandAll();
+    tree->sortByColumn(0, Qt::AscendingOrder);
+    const auto find = [&](const QString& title) {
+        const auto hits = tree->model()->match(tree->model()->index(0, 0), Qt::DisplayRole, title, 1,
+                                               Qt::MatchContains | Qt::MatchRecursive);
+        CHECK(hits.size() == 1);
+        return hits.front();
+    };
+    tree->setCurrentIndex(find(QStringLiteral("Ordinal z")));
+    const QString before = TextFor(*f.host, "ordinal")->Text();
+    CHECK(!before.isEmpty() && before == QString::number(f.base.list->CurrentEntry().ordinal));
+    // Folding the first folder takes its games out of the visible order ahead of the selection.
+    tree->collapse(find(QStringLiteral("Ordinal a")).parent());
+    const auto folded = f.base.list->CurrentEntry().ordinal;
+    CHECK(QString::number(folded) != before &&
+          TextFor(*f.host, "ordinal")->Text() == QString::number(folded));
+    tree->expandAll();
+    CHECK(TextFor(*f.host, "ordinal")->Text() == before);
+    // A new order without a new selection: z goes ahead of y.
+    tree->sortByColumn(0, Qt::DescendingOrder);
+    CHECK(TextFor(*f.host, "ordinal")->Text() == QString::number(f.base.list->CurrentEntry().ordinal));
+    CHECK(TextFor(*f.host, "ordinal")->Text() != before);
+}
+
 // 4b-D8, 4b-D7: image leaves hold their own copy of the package files (a reload replaces the host's
 // index while old leaves await deletion), and the details popup builds with the live layer's leaf
 // context, so a `package:` image loads in it and its panel follows the layer's accent rule (art
@@ -3643,6 +3698,7 @@ void ExerciseTheme() {
     ExerciseThemeLeaves();
     ExerciseNarrowLayout();
     ExerciseLeafPackageArt();
+    ExerciseTreeOrdinal();
     ExerciseThemedViews();
     ExerciseDepthCarousel();
     ExercisePrimaryContrast();
