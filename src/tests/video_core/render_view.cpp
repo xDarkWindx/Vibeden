@@ -1794,6 +1794,47 @@ TEST_CASE("DecidePayloadOnEngine Q1: a report with a fence runs on E only in mod
     CHECK(static_cast<int>(V::PayloadOnEngineMode::Fence) == 3);
 }
 
+// docs/critical-path-study.md 10.129 Q1: the answer the decision read travels to the fence manager's wrapper.
+TEST_CASE("HandedFenceDecision: the wrapper takes the handed answer once, else it reads; what is left is dropped",
+          "[render-view][q1]") {
+    V::HandedFenceDecision hand;
+    int reads = 0;
+    const auto read = [&](bool answer) {
+        return [&reads, answer] {
+            ++reads;
+            return answer;
+        };
+    };
+    // Nothing handed (every caller but the decision): the wrapper reads, as before.
+    CHECK(hand.Take(read(true)));
+    CHECK_FALSE(hand.Take(read(false)));
+    CHECK(reads == 2);
+    CHECK_FALSE(hand.Drop());
+    // Handed: the answer is the handed one, whatever the settings say now, and no read happens.
+    for (const bool handed : {false, true}) {
+        INFO(handed);
+        reads = 0;
+        hand.Hand(handed);
+        CHECK(hand.Take(read(!handed)) == handed);
+        CHECK(reads == 0);
+        // Once: the next wrapper reads again.
+        CHECK(hand.Take(read(!handed)) == !handed);
+        CHECK(reads == 1);
+        CHECK_FALSE(hand.Drop()); // taken: nothing is left
+    }
+    // Handed and not taken: Drop says so, once, and the next wrapper reads.
+    reads = 0;
+    hand.Hand(true);
+    CHECK(hand.Drop());
+    CHECK_FALSE(hand.Drop());
+    CHECK_FALSE(hand.Take(read(false)));
+    CHECK(reads == 1);
+    // A newer hand-over replaces an older one.
+    hand.Hand(true);
+    hand.Hand(false);
+    CHECK_FALSE(hand.Take(read(true)));
+}
+
 // docs/critical-path-study.md 10.133 P1-B1.
 TEST_CASE("RoutePayloadOnEngine and ResolvePayloadOnEngine: verify decides as on and runs the path of before",
           "[render-view]") {
@@ -1905,6 +1946,8 @@ TEST_CASE("RenderView query flush counters: the window takes them, the line says
     V::CheckCounters::Add(counters.exact_flush_compared, 10);
     V::CheckCounters::Add(counters.payload_verify_compared, 12);
     V::CheckCounters::Add(counters.payload_verify_disagree, 1);
+    V::CheckCounters::Add(counters.payload_fence_reports_on_e, 2);
+    V::CheckCounters::Add(counters.payload_fence_unhanded, 3);
     const V::CheckSnapshot window = counters.Take();
     CHECK(window.exact_flush_clean == 8);
     CHECK(window.payload_reports_on_e == 4);
@@ -1912,6 +1955,8 @@ TEST_CASE("RenderView query flush counters: the window takes them, the line says
     CHECK(window.exact_flush_compared == 10);
     CHECK(window.payload_verify_compared == 12);
     CHECK(window.payload_verify_disagree == 1);
+    CHECK(window.payload_fence_reports_on_e == 2);
+    CHECK(window.payload_fence_unhanded == 3);
     using PM = V::PayloadOnEngineMode;
     // Both off: nothing, whatever the counters say.
     CHECK(V::FormatQueryFlush(window, 2.0, false, false, PM::Off, true).empty());
@@ -1939,10 +1984,26 @@ TEST_CASE("RenderView query flush counters: the window takes them, the line says
           "; payload_query_on_engine=on: inactive (exact_query_flush=off)");
     CHECK(V::FormatQueryFlush(window, 2.0, false, false, PM::Verify, true) ==
           "; payload_query_on_engine=verify: inactive (exact_query_flush=off)");
+    // 10.129 Q1: mode fence says the reports with a fence and the decisions the signal did not take (must be 0); with
+    // coalesced_signal_wait not none it says the fences keep the catch-up; inactive as on is.
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::Fence, true) ==
+          "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s, payload reports on E 2/s (with a fence 1/s, "
+          "decision not taken by the signal 3, must be 0)");
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::Fence, true, false) ==
+          "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s, payload reports on E 2/s "
+          "(payload_query_on_engine=fence: the reports with a fence catch up, coalesced_signal_wait is not none)");
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::On, true, false) ==
+          "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s, payload reports on E 2/s");
+    CHECK(V::FormatQueryFlush(window, 2.0, false, false, PM::Fence, true) ==
+          "; payload_query_on_engine=fence: inactive (exact_query_flush=off)");
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::Fence, false) ==
+          "; exact_query_flush=on: inactive (render_thread is not on); payload_query_on_engine=fence: inactive "
+          "(render_thread is not on)");
     // Taken: the next window starts at zero.
     const V::CheckSnapshot next = counters.Take();
     CHECK(next.exact_flush_clean + next.payload_reports_on_e + next.exact_flush_uncovered + next.exact_flush_compared +
-              next.payload_verify_compared + next.payload_verify_disagree ==
+              next.payload_verify_compared + next.payload_verify_disagree + next.payload_fence_reports_on_e +
+              next.payload_fence_unhanded ==
           0);
 }
 

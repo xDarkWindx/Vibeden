@@ -1719,6 +1719,39 @@ enum class PayloadRoute : std::uint8_t {
 /// The widest Payload report (with a timeout: 16 bytes), what verify reads around the catch-up.
 inline constexpr std::uint64_t PayloadReportMaxBytes = 16;
 
+/// docs/critical-path-study.md 10.129 Q1: the answer of FencesDelayed() that DecidePayloadOnEngine used for a report with a
+/// fence, on its way to the rasterizer's wrapper of FenceManager::SignalFenceCoalesced*. The report reaches the wrapper
+/// through CounterReportAt and RasterizerInterface, neither of which carries it, in the same call on the same thread: the
+/// decision hands the answer over (Hand) before CounterReportAt, the wrapper takes it (Take) instead of reading the
+/// settings again, and the decision drops what the signal did not take (Drop, counted, must be 0). One per thread; a wrapper
+/// reached with nothing handed (every other caller) reads, as before.
+class HandedFenceDecision {
+public:
+    void Hand(bool fences_delayed) noexcept {
+        value = fences_delayed;
+        handed = true;
+    }
+    /// The wrapper: the handed answer, once; else `read()`.
+    template <class Read>
+    [[nodiscard]] bool Take(Read&& read) {
+        if (handed) {
+            handed = false;
+            return value;
+        }
+        return read();
+    }
+    /// After CounterReportAt: whether the answer was left unused. Cleared either way.
+    [[nodiscard]] bool Drop() noexcept {
+        const bool left = handed;
+        handed = false;
+        return left;
+    }
+
+private:
+    bool value{};
+    bool handed{};
+};
+
 /// posted_blit (docs/critical-path-study.md 10.129 B1): a Fermi2D surface copy whose answer is known before it runs becomes
 /// a packet R plays in stream order (PacketKind::Blit), instead of E catching R up and running it. The texture cache's
 /// BlitImage declines a copy only when GetBlitImages finds no image and the copy is not must_accelerate; a
@@ -2481,6 +2514,8 @@ struct CheckSnapshot {
     /// compared around the catch-up, and those whose bytes R changed in between (must be 0).
     std::uint64_t payload_verify_compared{}, payload_verify_disagree{};
     std::uint64_t payload_reports_on_e{}; ///< payload_query_on_engine=on: Payload reports run on E without a catch-up
+    /// 10.129 Q1 (mode fence): of those, the ones with a fence; and the decisions the signal did not take (must be 0)
+    std::uint64_t payload_fence_reports_on_e{}, payload_fence_unhanded{};
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -2501,6 +2536,7 @@ struct CheckCounters {
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
     std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
     std::atomic<std::uint64_t> exact_flush_clean{}, payload_reports_on_e{};
+    std::atomic<std::uint64_t> payload_fence_reports_on_e{}, payload_fence_unhanded{};
     std::atomic<std::uint64_t> exact_flush_uncovered{}, exact_flush_compared{};
     std::atomic<std::uint64_t> payload_verify_compared{}, payload_verify_disagree{};
     std::atomic<std::uint64_t> posted_wfis{}, wfi_sync_pages{}, wfi_page_budget_exceeded{}, wfi_seals_charged{};
@@ -2612,6 +2648,8 @@ struct CheckCounters {
         s.payload_verify_compared = take(payload_verify_compared);
         s.payload_verify_disagree = take(payload_verify_disagree);
         s.payload_reports_on_e = take(payload_reports_on_e);
+        s.payload_fence_reports_on_e = take(payload_fence_reports_on_e);
+        s.payload_fence_unhanded = take(payload_fence_unhanded);
         return s;
     }
 };
@@ -2772,9 +2810,11 @@ inline CheckCounters checks;
 /// docs/critical-path-study.md 10.125 P1: the exact_query_flush and payload_query_on_engine part of the "Render thread"
 /// line, per second. Empty with both off; each says when it is inactive (render_thread not on; the payload without the
 /// exact flush's report maps). The verify mode's process totals stay in its [ExactQueryFlush] log lines; here its
-/// candidates per second, compared or uncovered (10.133 P1-B1), and the on mode's uncovered ranges.
+/// candidates per second, compared or uncovered (10.133 P1-B1), and the on mode's uncovered ranges. Mode fence (10.129 Q1)
+/// adds the reports with a fence, or says they keep the catch-up while coalesced_signal_wait is not none (`coalesced_none`).
 [[nodiscard]] inline std::string FormatQueryFlush(const CheckSnapshot& c, double seconds, bool exact_on, bool exact_verify,
-                                                  PayloadOnEngineMode payload, bool render_thread_on) {
+                                                  PayloadOnEngineMode payload, bool render_thread_on,
+                                                  bool coalesced_none = true) {
     using ShaderBuildStats::Fixed;
     const auto per_second = [&](std::uint64_t value) {
         return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
@@ -2797,7 +2837,9 @@ inline CheckCounters checks;
     const PayloadOnEngineEffect effect = ResolvePayloadOnEngine(
         payload, render_thread_on,
         exact_verify ? ExactQueryFlushMode::Verify : exact_on ? ExactQueryFlushMode::On : ExactQueryFlushMode::Off);
-    const char* const payload_name = payload == PayloadOnEngineMode::Verify ? "verify" : "on";
+    const char* const payload_name = payload == PayloadOnEngineMode::Verify  ? "verify"
+                                     : payload == PayloadOnEngineMode::Fence ? "fence"
+                                                                             : "on";
     switch (effect.inactive) {
     case PayloadInactive::RenderThread:
         line += std::string{"; payload_query_on_engine="} + payload_name + ": inactive (render_thread is not on)";
@@ -2812,6 +2854,14 @@ inline CheckCounters checks;
     case PayloadInactive::None:
         if (effect.mode == PayloadOnEngineMode::On) {
             line += ", payload reports on E " + per_second(c.payload_reports_on_e);
+        } else if (effect.mode == PayloadOnEngineMode::Fence) {
+            line += ", payload reports on E " + per_second(c.payload_reports_on_e);
+            if (coalesced_none) {
+                line += " (with a fence " + per_second(c.payload_fence_reports_on_e) + ", decision not taken by the signal " +
+                        std::to_string(c.payload_fence_unhanded) + ", must be 0)";
+            } else {
+                line += " (payload_query_on_engine=fence: the reports with a fence catch up, coalesced_signal_wait is not none)";
+            }
         } else if (effect.mode == PayloadOnEngineMode::Verify) {
             line += "; payload_query_on_engine=verify: reports compared " + per_second(c.payload_verify_compared) +
                     ", disagree " + std::to_string(c.payload_verify_disagree) + " (must be 0)";

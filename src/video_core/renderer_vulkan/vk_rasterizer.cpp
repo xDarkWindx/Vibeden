@@ -1356,7 +1356,11 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         namespace RV = VideoCommon::RenderView;
         static_assert(static_cast<int>(Core::Policy::PayloadQueryOnEngine::Verify) ==
                       static_cast<int>(RV::PayloadOnEngineMode::Verify));
-        const char* const name = payload_selected == RV::PayloadOnEngineMode::Verify ? "verify" : "on";
+        static_assert(static_cast<int>(Core::Policy::PayloadQueryOnEngine::Fence) ==
+                      static_cast<int>(RV::PayloadOnEngineMode::Fence));
+        const char* const name = payload_selected == RV::PayloadOnEngineMode::Verify  ? "verify"
+                                 : payload_selected == RV::PayloadOnEngineMode::Fence ? "fence"
+                                                                                      : "on";
         const RV::PayloadOnEngineEffect effect =
             RV::ResolvePayloadOnEngine(payload_selected, render_thread_on, exact_query_flush);
         payload_query_on_engine = effect.mode;
@@ -1368,6 +1372,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                      effect.mode == RV::PayloadOnEngineMode::Verify
                          ? "Payload reports on would run on E catch up as with off, their bytes compared around the "
                            "catch-up (disagree counted and logged)"
+                     : effect.mode == RV::PayloadOnEngineMode::Fence
+                         ? "Payload reports clear of R's work run on E without a catch-up, those with a fence too when "
+                           "the fences are not delayed and coalesced_signal_wait=none"
                          : "Payload reports clear of R's work run on E without a catch-up");
             break;
         case RV::PayloadInactive::ExactVerify:
@@ -4031,6 +4038,13 @@ void RasterizerVulkan::NoteSamplesSyncRange(std::optional<DAddr> address, std::s
     }
 }
 
+namespace {
+/// docs/critical-path-study.md 10.129 Q1: the FencesDelayed() answer of a Payload report with a fence that
+/// TryPayloadQueryOnEngine decided on, for the wrappers of FenceManager::SignalFenceCoalesced* to take (render_view.h
+/// HandedFenceDecision). Per thread: it is set and taken inside one CounterReportAt on E.
+thread_local VideoCommon::RenderView::HandedFenceDecision handed_fence_decision;
+} // namespace
+
 /// What DecideExactFlush and DecidePayloadOnEngine ask of E's bookkeeping, one range, read only when asked (E's only).
 struct RasterizerVulkan::QueryFlushProbe {
     RasterizerVulkan& r;
@@ -4076,6 +4090,12 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
     in.exact_query_flush = exact_query_flush != ExactQueryFlushMode::Off;
     in.payload = type == VideoCommon::QueryType::Payload;
     in.fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
+    // Q1 (10.129): a report with a fence is a candidate only in mode fence, with the fences not delayed and the coalesced
+    // signal not reaching R. The answer is read here, once for this report, and travels on: it is handed to the wrapper of
+    // SignalFenceCoalesced below, which gives it to the fence manager without reading the settings again.
+    in.fence_on_engine = payload_query_on_engine == VideoCommon::RenderView::PayloadOnEngineMode::Fence;
+    in.coalesced_signal_none = coalesced_signal_wait == VideoCommon::RenderView::CoalescedSignalWaitMode::None;
+    in.fences_delayed = in.fence && in.fence_on_engine ? VideoCommon::FencesDelayed() : false;
     in.query_ordering_accurate = VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering);
     in.on_lender = render_thread && render_thread->OnLender();
     in.on_render = render_thread && render_thread->OnRender();
@@ -4098,9 +4118,29 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
         device_memory.ReadBlockUnsafe(device_addr, verify_read->before.data(), bytes);
         return false;
     }
+    if (in.fence) {
+        // CounterReportAt hands a report with a fence to SignalFenceCoalesced (is_synced) or to SignalFenceCoalescedDeferred
+        // (the accuracy changed to delayed since the answer was read); the wrapper takes the handed answer and runs the
+        // report here, on E, as coalesced_signal_wait=none skips R.
+        handed_fence_decision.Hand(in.fences_delayed);
+    }
     query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
+    if (in.fence && handed_fence_decision.Drop()) [[unlikely]] {
+        // Nothing failed silently: the report did not reach a coalesced signal. It ran as CounterReportAt chose.
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_fence_unhanded, 1);
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan,
+                      "[RenderThread] payload_query_on_engine=fence: a report with a fence at {:#x} did not reach a coalesced "
+                      "signal; the decision was not taken ({} so far)",
+                      device_addr, note.total);
+        }
+    }
     if (VideoCommon::BackStats::Enabled()) {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_reports_on_e, 1);
+        if (in.fence) {
+            VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_fence_reports_on_e, 1);
+        }
     }
     // Written ahead of R, as a stream write is (GuardStreamWrite): the first packet posted after it sees the stamp.
     posted_draws->marks.StampWrite(device_addr, bytes, render_thread->Posted() + 1);
@@ -5178,7 +5218,9 @@ void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
     // memory through a pointer must have reached R before (as the QMD release does, through the stream-write guard of the
     // memory manager, and as Query and QueryAtDevice do for a report), or have passed the decision of Q1 (the page checked
     // and stamped). Not reaching R here is only for a signal that touches nothing R owns.
-    const bool fences_delayed = VideoCommon::FencesDelayed();
+    // Q1 (10.129): the decision of a Payload report with a fence arrives handed (TryPayloadQueryOnEngine) and is taken here,
+    // not read again.
+    const bool fences_delayed = handed_fence_decision.Take([] { return VideoCommon::FencesDelayed(); });
     ReachRenderForCoalescedSignal(fences_delayed);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
@@ -5194,7 +5236,9 @@ void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func
     // memory through a pointer must have reached R before (as the QMD release does, through the stream-write guard of the
     // memory manager, and as Query and QueryAtDevice do for a report), or have passed the decision of Q1 (the page checked
     // and stamped). Not reaching R here is only for a signal that touches nothing R owns.
-    const bool fences_delayed = VideoCommon::FencesDelayed();
+    // Q1 (10.129): the decision of a Payload report with a fence arrives handed (TryPayloadQueryOnEngine) and is taken here,
+    // not read again.
+    const bool fences_delayed = handed_fence_decision.Take([] { return VideoCommon::FencesDelayed(); });
     ReachRenderForCoalescedSignal(fences_delayed);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();

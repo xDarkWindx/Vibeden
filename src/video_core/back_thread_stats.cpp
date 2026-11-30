@@ -389,8 +389,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         render.mode != RenderThread::Mode::Off) {
         const RenderView::CheckSnapshot view = RenderView::checks.Take();
         const bool view_alarm = view.word_diffs + view.flag_diffs + view.behind_at_entry + view.out_of_range +
-                                    view.handle_misses + view.handle_diffs + view.e_wait_holding_lock !=
-                                0;
+                                    view.handle_misses + view.handle_diffs + view.e_wait_holding_lock +
+                                    view.payload_fence_unhanded !=
+                                0; // the last: 10.129 Q1, a fence report's decision the signal did not take
         // E4 (render_thread=on): posted and lent draws, the stream-write guard and the declared read-ahead leftover.
         const std::uint64_t guard_catch_ups = RenderPages::counters.guard_catch_ups.exchange(0, std::memory_order_relaxed);
         const std::uint64_t run_ahead_writes =
@@ -430,7 +431,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        view, seconds, Core::Policy::Session().exact_query_flush == Core::Policy::ExactQueryFlush::On,
                        Core::Policy::Session().exact_query_flush == Core::Policy::ExactQueryFlush::Verify,
                        static_cast<RenderView::PayloadOnEngineMode>(Core::Policy::Session().payload_query_on_engine),
-                       render.mode == RenderThread::Mode::On),
+                       render.mode == RenderThread::Mode::On,
+                       Core::Policy::Session().coalesced_signal_wait == Core::Policy::CoalescedSignalWait::None),
                    // docs/critical-path-study.md 10.37.2: empty with e2_samples_budget=off.
                    E2SamplesBudget::FormatLine(
                        e2_samples, seconds,
