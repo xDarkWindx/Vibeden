@@ -31,6 +31,7 @@
 #include <QTreeView>
 #include <QPointer>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <QLineEdit>
 #include <QShortcut>
 #include <QMenu>
@@ -61,6 +62,8 @@
 #include "yuzu/theme/search_keyboard.h"
 #include "yuzu/theme/path_util.h"
 #include "yuzu/theme/appearance_picker.h"
+#include "yuzu/theme/catalog.h"
+#include "yuzu/theme/package.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
@@ -3890,7 +3893,7 @@ void ExerciseAppearancePicker() {
         f.host->Commit();
         return std::nullopt;
     };
-    DesktopTheme::AppearancePicker picker(f.host->Packages(), f.host->Current(), apply);
+    DesktopTheme::AppearancePicker picker({.packages = {f.host->Packages(), {}}, .current = f.host->Current(), .apply = apply});
     auto* interface_theme = picker.findChild<QComboBox*>(QStringLiteral("interfaceTheme"));
     auto* library_theme = picker.findChild<QComboBox*>(QStringLiteral("libraryTheme"));
     const auto colors = [&] { return picker.findChild<QComboBox*>(QStringLiteral("interfaceOption:colors")); };
@@ -3937,6 +3940,246 @@ void ExerciseAppearancePicker() {
     CHECK(f.Apply("classic"));
 }
 
+
+// 5b: the Appearance tab over the three shipped packages (from the compiled resources, as the app
+// reads them) and the user's themes/ folder: Preview never saves and is cancelled when the dialog
+// goes, editable copies, Open folder, the opening recovery line and the nine built-in combinations.
+void ExerciseAppearanceDialog() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir themes(temp.path());
+    const auto themes_dir = std::filesystem::path(temp.path().toStdString());
+    CHECK(themes.mkpath(QStringLiteral("ext-a")));
+    {
+        QFile file(themes.filePath(QStringLiteral("ext-a/theme.json")));
+        CHECK(file.open(QIODevice::WriteOnly));
+        file.write(R"json({"formatVersion": 1, "id": "ext-a", "name": "Ext A",
+          "library": {"layout": {"type": "collection", "id": "games", "view": "grid"}}})json");
+    }
+    CHECK(themes.mkpath(QStringLiteral("bad")));
+    {
+        QFile file(themes.filePath(QStringLiteral("bad/theme.json")));
+        CHECK(file.open(QIODevice::WriteOnly));
+        file.write("{\"formatVersion\": 1, \"id\": ");
+    }
+    const auto build = [&] {
+        std::vector<DesktopTheme::BuiltinSource> builtins;
+        for (const auto id : DesktopTheme::BuiltinIds) {
+            QFile file(QStringLiteral(":/themes/%1/theme.json").arg(QString::fromUtf8(id.data(), id.size())));
+            CHECK(file.open(QIODevice::ReadOnly));
+            builtins.push_back({std::string(id), file.readAll().toStdString()});
+        }
+        return DesktopTheme::BuildCatalog(builtins, themes_dir);
+    };
+    const auto packages_of = [](const DesktopTheme::Catalog& catalog) {
+        DesktopTheme::AppearancePicker::Packages out{catalog.manifests, {}};
+        for (const auto& entry : catalog.externals) {
+            out.external_roots.emplace(entry.manifest.id, entry.root);
+        }
+        return out;
+    };
+    ThemeFixture f;
+    auto catalog = build();
+    CHECK(catalog.builtins.size() == 3 && catalog.externals.size() == 1 && !catalog.problems.empty());
+    f.host->SetPackages(catalog.manifests, DesktopTheme::ResourceIndex(catalog));
+    CHECK(f.Apply("classic"));
+    int commits = 0;
+    QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::Committed, f.host.get(),
+                     [&](const DesktopTheme::ThemeChoice&) { ++commits; });
+    const QSize size(900, 900);
+    const auto settle = [] {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+    };
+    std::vector<QUrl> opened;
+    int reloads = 0;
+    const auto context = [&] {
+        DesktopTheme::AppearancePicker::Context c;
+        c.packages = packages_of(catalog);
+        c.current = f.host->Current();
+        c.apply = [&](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
+            if (const auto problem = f.host->Preview(picked, size, size)) {
+                f.host->Cancel();
+                return QString::fromStdString(problem->message);
+            }
+            f.host->Commit();
+            settle();
+            return std::nullopt;
+        };
+        c.preview = [&](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
+            const auto problem = f.host->Preview(picked, size, size);
+            settle();
+            return problem ? std::optional(QString::fromStdString(problem->message)) : std::nullopt;
+        };
+        c.cancel = [&] { f.host->Cancel(); };
+        c.reload = [&] {
+            ++reloads;
+            catalog = build();
+            CHECK(!f.host->ReloadTransactional(catalog.manifests, DesktopTheme::ResourceIndex(catalog),
+                                               catalog.warning_counts, f.host->Current(), size, size));
+            return packages_of(catalog);
+        };
+        c.themes_dir = themes_dir;
+        c.open_url = [&](const QUrl& url) {
+            opened.push_back(url);
+            return true;
+        };
+        return c;
+    };
+    const auto combo = [](QWidget& picker, const char* name) {
+        return picker.findChild<QComboBox*>(QString::fromLatin1(name));
+    };
+    const auto pick = [&](QWidget& picker, const char* name, const char* id) {
+        auto* box = combo(picker, name);
+        box->setCurrentIndex(box->findData(QString::fromLatin1(id)));
+        return box->currentData().toString() == QString::fromLatin1(id);
+    };
+    const auto button = [](QWidget& picker, const char* name) {
+        return picker.findChild<QPushButton*>(QString::fromLatin1(name));
+    };
+
+    // (1) Preview applies in memory; the dialog closing (the picker going) puts the saved one back.
+    {
+        DesktopTheme::AppearancePicker picker(context());
+        CHECK(pick(picker, "interfaceTheme", "studio") && pick(picker, "libraryTheme", "lounge"));
+        button(picker, "appearancePreview")->click();
+        settle();
+        CHECK(f.host->IsPreviewing() && picker.IsPreviewing() && f.host->Current().ui_id == "studio" &&
+              f.host->Current().library_id == "lounge" && commits == 0);
+    }
+    settle();
+    CHECK(!f.host->IsPreviewing() && f.host->Current().ui_id == "classic" &&
+          f.host->Current().library_id == "classic" && commits == 0);
+    // Previewed, then back on the applied choice and OK: the preview goes, nothing saved.
+    {
+        DesktopTheme::AppearancePicker picker(context());
+        CHECK(pick(picker, "interfaceTheme", "studio") && !picker.Preview());
+        CHECK(pick(picker, "interfaceTheme", "classic") && !picker.Apply());
+        CHECK(!f.host->IsPreviewing() && f.host->Current().ui_id == "classic" && commits == 0);
+        // Previewed and OK: committed once, and closing then changes nothing.
+        CHECK(pick(picker, "libraryTheme", "studio") && !picker.Preview() && !picker.Apply());
+        CHECK(commits == 1 && !picker.IsPreviewing() && f.host->Current().library_id == "studio");
+    }
+    settle();
+    CHECK(!f.host->IsPreviewing() && f.host->Current().library_id == "studio" && commits == 1);
+
+    // (3) Open folder: disabled with a tip on a built-in, the package root on an external one.
+    {
+        DesktopTheme::AppearancePicker picker(context());
+        auto* open_ui = button(picker, "interfaceOpenFolder");
+        auto* open_library = button(picker, "libraryOpenFolder");
+        CHECK(open_ui && !open_ui->isEnabled() && !open_ui->toolTip().isEmpty());
+        CHECK(pick(picker, "libraryTheme", "ext-a") && open_library->isEnabled());
+        open_library->click();
+        CHECK(opened.size() == 1 &&
+              std::filesystem::path(opened[0].toLocalFile().toStdString()) ==
+                  catalog.externals.front().root);
+        CHECK(pick(picker, "libraryTheme", "lounge") && !open_library->isEnabled());
+
+        // (2) Copies: a built-in from the resources, then again (a free ID), then an external one.
+        CHECK(pick(picker, "libraryTheme", "studio"));
+        button(picker, "libraryCopy")->click();
+        CHECK(reloads == 1 && combo(picker, "libraryTheme")->currentData().toString() == QStringLiteral("studio-copy"));
+        CHECK(combo(picker, "libraryTheme")->currentText() == QStringLiteral("Estúdio (copy)"));
+        CHECK(combo(picker, "interfaceTheme")->currentData().toString() == QStringLiteral("classic"));
+        CHECK(button(picker, "libraryOpenFolder")->isEnabled());
+        CHECK(pick(picker, "libraryTheme", "studio"));
+        button(picker, "libraryCopy")->click();
+        CHECK(combo(picker, "libraryTheme")->currentData().toString() == QStringLiteral("studio-copy-2"));
+        CHECK(pick(picker, "libraryTheme", "ext-a"));
+        button(picker, "libraryCopy")->click();
+        CHECK(combo(picker, "libraryTheme")->currentData().toString() == QStringLiteral("ext-a-copy") &&
+              combo(picker, "libraryTheme")->currentText() == QStringLiteral("Ext A (copy)"));
+        // The copy applies like any package.
+        CHECK(!picker.Apply() && f.host->Current().library_id == "ext-a-copy");
+    }
+    settle();
+    const auto entries = [&] {
+        return themes.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
+    };
+    CHECK(entries() == QStringList({QStringLiteral("bad"), QStringLiteral("ext-a"), QStringLiteral("ext-a-copy"),
+                                    QStringLiteral("studio-copy"), QStringLiteral("studio-copy-2")}));
+    // A copy that fails half-way (its manifest is not JSON) says why and leaves no folder.
+    const auto failed = DesktopTheme::CreateEditableCopy(themes.filePath(QStringLiteral("bad")), "bad",
+                                                         QStringLiteral("Bad (copy)"), catalog.manifests,
+                                                         themes_dir);
+    CHECK(std::holds_alternative<QString>(failed) &&
+          std::get<QString>(failed).contains(QStringLiteral("not a JSON object")));
+    CHECK(entries().size() == 5);
+    // In the tab the reason is shown.
+    {
+        auto c = context();
+        c.themes_dir = themes_dir / "ext-a" / "theme.json" / "sub"; // under a file: cannot be created
+        DesktopTheme::AppearancePicker picker(std::move(c));
+        CHECK(pick(picker, "libraryTheme", "studio"));
+        button(picker, "libraryCopy")->click();
+        auto* status = picker.findChild<QLabel*>(QStringLiteral("appearanceStatus"));
+        CHECK(status && !status->isHidden() && status->text().contains(QStringLiteral("not created")));
+    }
+    CHECK(entries().size() == 5);
+
+    // (4) Opening recovery: a saved package that is gone, and one the catalog refused.
+    CHECK(!f.host->ApplyWithLayerRecovery({"gone", "", "classic", ""}, size, size));
+    settle();
+    CHECK(f.host->LayerRecovery() && f.host->LayerRecovery()->package == "gone");
+    const QString gone = DesktopTheme::AppearancePicker::LayerRecoveryNote(*f.host->LayerRecovery(), catalog.problems);
+    CHECK(gone.contains(QStringLiteral("\"gone\"")) && gone.contains(QStringLiteral("not available")) &&
+          gone.contains(QStringLiteral("using Classic")));
+    CHECK(!f.host->ApplyWithLayerRecovery({"classic", "", "bad", ""}, size, size));
+    settle();
+    CHECK(f.host->LayerRecovery() && f.host->LayerRecovery()->package == "bad");
+    const auto refusal = std::ranges::find(catalog.problems, std::string("bad"), &DesktopTheme::PackageProblem::package);
+    CHECK(refusal != catalog.problems.end());
+    const QString bad = DesktopTheme::AppearancePicker::LayerRecoveryNote(*f.host->LayerRecovery(), catalog.problems);
+    CHECK(bad.contains(QString::fromStdString(refusal->message)) && !bad.contains(QStringLiteral("not available")));
+    {
+        auto c = context();
+        c.recovery_note = bad;
+        DesktopTheme::AppearancePicker picker(std::move(c));
+        auto* line = picker.findChild<QLabel*>(QStringLiteral("appearanceRecovery"));
+        CHECK(line && !line->isHidden() && line->text() == bad);
+        DesktopTheme::AppearancePicker plain(context());
+        CHECK(plain.findChild<QLabel*>(QStringLiteral("appearanceRecovery"))->isHidden());
+    }
+    // A choice that applies as it was leaves no recovery behind.
+    CHECK(!f.host->ApplyWithLayerRecovery({"classic", "", "classic", ""}, size, size) && !f.host->LayerRecovery());
+    settle();
+
+    // (5) The nine built-in combinations: each applies, keeps the picked rows, leaves no orphan.
+    {
+        DesktopTheme::AppearancePicker picker(context());
+        const auto baseline = f.WidgetCounts();
+        // Top-levels without a parent (a combo's popup has its combo for parent).
+        const auto orphans = [] {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            return std::ranges::count_if(QApplication::topLevelWidgets(),
+                                         [](const QWidget* w) { return w->parentWidget() == nullptr; });
+        };
+        const auto baseline_orphans = orphans();
+        const auto picker_widgets = picker.findChildren<QComboBox*>().size();
+        for (const auto ui_id : DesktopTheme::BuiltinIds) {
+            for (const auto library_id : DesktopTheme::BuiltinIds) {
+                const std::string ui(ui_id), library(library_id);
+                QPointer<QWidget> previous_root = f.host->HostWidget();
+                CHECK(pick(picker, "interfaceTheme", ui.c_str()) && pick(picker, "libraryTheme", library.c_str()));
+                const auto problem = picker.Apply();
+                settle();
+                CHECK(!problem && f.host->Current().ui_id == ui && f.host->Current().library_id == library);
+                CHECK(combo(picker, "interfaceTheme")->currentData().toString() == QString::fromStdString(ui) &&
+                      combo(picker, "libraryTheme")->currentData().toString() == QString::fromStdString(library) &&
+                      picker.Applied().ui_id == ui && picker.Applied().library_id == library);
+                CHECK(orphans() == baseline_orphans &&
+                      (previous_root.isNull() || previous_root == f.host->HostWidget()));
+            }
+        }
+        CHECK(pick(picker, "interfaceTheme", "classic") && pick(picker, "libraryTheme", "classic") && !picker.Apply());
+        settle();
+        CHECK(f.WidgetCounts().first == baseline.first && orphans() == baseline_orphans);
+        // Option rows are rebuilt, not stacked up.
+        CHECK(picker.findChildren<QComboBox*>().size() == picker_widgets);
+    }
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -3976,4 +4219,5 @@ void ExerciseTheme() {
     ExerciseClassicColors();
     ExerciseLegacyThemeMigration();
     ExerciseAppearancePicker();
+    ExerciseAppearanceDialog();
 }
