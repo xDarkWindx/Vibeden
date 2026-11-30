@@ -928,6 +928,27 @@ int main() {
         const auto rt = ParseChoice(FormatChoice(c));
         check(std::holds_alternative<ThemeChoice>(rt) && std::get<ThemeChoice>(rt) == c,
               "ThemeChoice round-trips uiOptions and libraryOptions");
+        // The ini layer rewrites strings both ways (frontend_common/config.cpp AdjustOutputString:
+        // '\\' -> '/', "//" -> "/"; ReadStringSetting: '"' removed, "//" -> "/"): a saved choice with
+        // a variant and options on both layers must come back equal.
+        const auto through_ini = [](std::string value) {
+            const auto replace_all = [&](std::string_view from, std::string_view to) {
+                for (auto at = value.find(from); at != std::string::npos;
+                     at = value.find(from, at + to.size())) {
+                    value.replace(at, from.size(), to);
+                }
+            };
+            replace_all("\\", "/");
+            replace_all("//", "/");
+            replace_all("\"", "");
+            replace_all("//", "/");
+            return value;
+        };
+        const ThemeChoice rich{"studio", "titles", "lounge", "carousel",
+                               {{"scheme", "light"}}, {{"art", "plain"}, {"scheme", "warm"}}};
+        const auto stored = ParseChoice(through_ini(FormatChoice(rich)));
+        check(std::holds_alternative<ThemeChoice>(stored) && std::get<ThemeChoice>(stored) == rich,
+              "ThemeChoice survives the ini string transforms");
         // v1 JSON never survived the ini (quotes stripped), so it is reported and Classic is used.
         const auto v1 = ParseChoice(R"({"v":1,"ui":"classic","uiVariant":"","library":"classic","libraryVariant":""})");
         check(std::holds_alternative<ChoiceError>(v1), "ThemeChoice reports a v1 JSON value");
