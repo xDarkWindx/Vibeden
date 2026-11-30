@@ -78,6 +78,9 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   delivery that touches a statistics probe.
 - `code-index`: checks that `docs/code-index.md` lists every file of ours (SPDX "Vibeden contributors") in `src/` and
   `tools/` and nothing that is gone (`--check`); `--skeleton` prints the missing rows.
+- `theme-art/emuamp.py`: draws the PNGs of the EmuAmp theme package (`src/yuzu/theme/packages/emuamp/art/`, 9-slice frames at 1x
+  and @2x, glyphs, LEDs, `slices.json` with the cut margins; Pillow only, byte-identical on every run, `--preview FILE` for a
+  1280x720 layout mock); fonts of the package: `src/yuzu/theme/packages/emuamp/fonts/SOURCES.md`.
 - `logs-index`: generates `docs/logs/INDEX.md` (one row per kept run) and checks the rules of `docs/logs/README.md`
   (`python3 -I tools/logs-index/logs_index.py --check`; the script's docstring says what fails and what only warns).
 - `docs-check`: keeps the project docs small and findable (AGENTS.md 10): size and line budgets (`budgets.tsv`), every
