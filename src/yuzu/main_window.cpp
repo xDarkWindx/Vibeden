@@ -3901,14 +3901,20 @@ void MainWindow::PopulateThemesMenu() {
                     name.empty() ? tr("Base layout") : QString::fromStdString(name);
                 QAction* action = add_checked(variants_menu, variants_group, text,
                                               current.library_variant == name);
-                connect(action, &QAction::triggered, this, [this, apply, name] {
+                connect(action, &QAction::triggered, this, [this, name] {
                     // The list mode follows, so ChoiceForMode and the code that reads the mode
                     // agree with the variant picked here.
+                    const auto previous_mode = UISettings::values.game_list_mode.GetValue();
                     UISettings::values.game_list_mode = GameListModeForVariant(name);
-                    CheckIconSize();
                     DesktopTheme::ThemeChoice choice = theme_host->Current();
                     choice.library_variant = name;
-                    apply(choice);
+                    if (const auto problem = ApplyThemeChoice(choice)) {
+                        // The theme kept its old variant, so the list mode goes back with it.
+                        UISettings::values.game_list_mode = previous_mode;
+                        QMessageBox::warning(this, tr("Theme"), *problem);
+                        return;
+                    }
+                    CheckIconSize();
                 });
             }
         }
