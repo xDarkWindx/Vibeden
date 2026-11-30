@@ -30,8 +30,8 @@ StatusLeaf::StatusLeaf(const Node& node, QWidget* parent)
     : SizedWidget(parent), field(StatusFieldFromName(node.field).value_or(StatusField::GameTitle)),
       label_text(QString::fromStdString(node.label)), state_text(node.state_text) {
     for (std::size_t i = 0; i < state_color.size(); ++i) {
-        const auto state = ShaderStateNames[i].first;
-        state_color[i] = DefaultShaderStateColor(state);
+        const auto shader_state = ShaderStateNames[i].first;
+        state_color[i] = DefaultShaderStateColor(shader_state);
         if (const auto& hex = node.state_color[i]) {
             if (const auto rgba = ParseHex(*hex)) {
                 state_color[i] = QColor(rgba->r, rgba->g, rgba->b, rgba->a);

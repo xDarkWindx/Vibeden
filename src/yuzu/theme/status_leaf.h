@@ -55,8 +55,8 @@ public:
     void ApplyLook(const Look& look, const QFont& font, QImage frame);
     // 8.6 item 3: the package image of the light per state (null: the painted light).
     void SetStateImages(std::array<QImage, 4> images);
-    [[nodiscard]] bool HasStateImage(ShaderState state) const {
-        return !state_images[static_cast<std::size_t>(state)].isNull();
+    [[nodiscard]] bool HasStateImage(ShaderState shown) const {
+        return !state_images[static_cast<std::size_t>(shown)].isNull();
     }
     [[nodiscard]] StatusField Field() const {
         return field;
