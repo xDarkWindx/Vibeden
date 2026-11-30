@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | `aberto`, **primeiro na fila** (usuário, 2026-11-30); quatro fundações (F1 a F4), desenho antes do código, implementação à espera do usuário | 10.122, 10.123 |
+| Desserialização (RFC externa) | **primeiro na fila** (usuário, 2026-11-30); quatro fundações (F1 a F4). Leva 1 de F1 (P1 a P3 e a carona): `em desenho`, rascunho com o revisor; F3, F1(b) e F2(a): `aberto`, desenho do planejador. Implementação à espera do usuário | 10.122 a 10.125 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -3535,3 +3535,160 @@ Por fundação, além disso:
 mostrando o núcleo do jogo parado em outra coisa que não a trava (F3 desce na ordem); o ponto de parada sem ganho.
 Não derruba: a idade dos logs. A tabela repete em dois builds e dois dias; um desenho que só fecha com um log novo
 está apoiado em ruído.
+
+### 10.124 Leitura do ETL e dos perfis de CPU de `8584985f` (planejador, 2026-11-30; capturas do usuário com admin)
+
+Padrão (`play`), FE na praça e Ocarina embaixo da sacada, uma captura de cada: ledger do ETL (2,19 e 1,67 s) e perfil
+de CPU com PDB (10,6 e 10,8 s). A captura deixa o jogo mais lento: valem as proporções. Do FE veio só a saída do
+`etl-ledger` (sem os núcleos do jogo); do Ocarina veio o `.etl`, lido aqui por núcleo. Guardado:
+`docs/logs/2026-11-30-etl-8584985/`. Tudo abaixo é medido, uma captura; o que é hipótese está dito.
+
+| Thread | FE (ms/s) | Ocarina (ms/s) |
+| --- | --- | --- |
+| `GPUBack` | 620 na CPU; 376 dormindo: **202 pelo anel seco** (acordada pela frente, que esperava o `CPUCore_3` 162 e o `CPUCore_0` 39; 27,8 vezes/s, 7,3 ms cada), 70 pela render, **95 por núcleos do jogo** (237 esperas/s de 0,25 a 0,56 ms) | 883 na CPU (88%); 114 dormindo (51 pela frente) |
+| `GPU` (frente) | 328 na CPU; 447 esperando a trás; 223 esperando o jogo | 504 na CPU; 469 esperando a trás, que nesse tempo estava na CPU em 428 |
+| `GPURender` | 537 na CPU (giro dentro); 397 esperando a trás | 752 na CPU (giro dentro); 238 esperando a trás |
+| `CPUCore_0` | 600 na CPU; **395 dormindo** em 3.364 esperas/s de 0,12 ms | **875 na CPU**; 118 dormindo em 2.941 esperas, todas abaixo de 2 ms, acordado por outros núcleos do jogo e `bsdsocket` |
+
+Perfil da trás (% da CPU da thread):
+
+| Função | FE (684 ms/s) | Ocarina (887 ms/s) |
+| --- | --- | --- |
+| `Channel<64>::Park` (giro esperando a render) | 12,7% (87 ms/s): `LendDraw` 6,5, `AccelerateSurfaceCopy` 2,8 | 15,0% (133 ms/s): **11,6 em macro → `ReadMacroMemory` → `FlushRegion` → `CatchUpRender`** (o ramo todo, 16,5%: 146 ms/s) |
+| `TryPostDraw` | 44% (com `DrawDeferred`): `ConfigureImpl` 24,8, `Fill` 4,2, `CaptureHandles` 3,2 | 36,9%: `ConfigureImpl` 19,9, `CaptureHandles` 4,3, `Fill` 3,5, orçamento de amostras 3,0 |
+| Compute (`KeplerCompute::CallMethod`) | 10,9% (`DispatchCompute` 7,4) | 10,2% (`DispatchCompute` 5,9) |
+| Próprio, fora disso | `BackLoopImpl` 5,3; `ProcessDirtyRegisters` 5,0; `DrainQuietUniformWrites` 4,5; `Execute` 3,6 | `BackLoopImpl` 6,3; `SamplesStreamer::Pressure` 5,2; `ProcessDirtyRegisters` 3,1 |
+
+Perfil do `CPUCore_0`: no FE (630 ms/s), 81,8% é código do jogo e 8,4% o caminho de escrita lenta (`Write32`/`Write64`
+→ `HandleRasterizerWrite` → `OnCPUWrite`: `VirtualProtect` 2,2, a trava 1,8 na CPU, o corpo 1,1). No Ocarina (888 ms/s),
+70,4% é código do jogo, ~6% leitura de relógio (`GetGuestCNTPCT`, `GetCNTPCT`) e ~6% leitura lenta
+(`HandleRasterizerDownload`, `Read32`, `IsCommittedPage`, `SelectiveReadTraps`). No FE, o `CPUCore_3` gasta ~5% em
+`MergeHeld` e `ForEachHeld` de `LandReadDownload` (o pouso de leitura roda na thread do jogo).
+
+**O que isso decide:**
+1. **Ocarina: 146 ms/s da trás (≈5 ms por quadro) estão no caminho que as duas chaves de query tiram.** Bate com os
+   −3,0 a −3,6 ms de 10.108. É a maior fatia de F1(a), e já está escrita e medida: falta só promover.
+2. **FE: metade do giro em `Park` é `LendDraw`**, e 300 a 340 dos empréstimos/s são orçamento de amostras (10.123),
+   que o `e2-2` corta (10.52). Também já está escrito.
+3. **FE: confirma as duas cadeias.** O anel seca uma vez por quadro, ~7 ms, esperando o `CPUCore_3` enviar; o
+   `CPUCore_0` dorme 40% do tempo. Quem o acorda não está no ledger: falta o `.etl` do FE.
+4. **Novo, FE: a trás espera 95 ms/s por trava que um núcleo do jogo segura por 0,25 a 0,56 ms.** Não é o corpo do
+   `OnCPUWrite` (microssegundos). Candidatos (hipótese): o pouso de leitura (`LandReadDownload`, 27/s) e a aplicação
+   das escritas seguradas a cada lista (`OnCachedWrites`). Sem saber quem segura, o desenho de F3 mira o alvo errado.
+5. **Ocarina: o `CPUCore_0` não dorme em trava nem em GPU.** Lá F3 é custo de CPU (relógio e leitura lenta, ~12% do
+   núcleo), não espera; se os outros 70% são trabalho ou laço de espera do jogo, a captura não diz.
+6. **Nos dois: `ConfigureImpl` (a metade de buffers do draw) é 20 a 25% da trás.** É F1(b), o maior bloco de trabalho.
+
+### 10.125 Desenho da leva 1 de F1, em pacotes para codadores supervisionados (rascunho do planejador, 2026-11-30; sobre `e39332b4`)
+
+**Por que esta leva.** Pela 10.124, duas peças **já escritas e medidas** cobrem a maior parte dos alcances de F1(a):
+no Ocarina, 103 dos 133 ms/s de `Park`; no FE, ~33 dos 87. São promoções, sem contrato novo, e por isso cabem a
+codadores baratos. O contrato novo (F1(b), F3, F2(a)) não está aqui: o desenho de cada um é do planejador e vem depois.
+
+**Papéis.** O **supervisor** (agente intermediário) despacha um pacote por codador, confere pela lista abaixo e junta
+no `dev`. O **codador** (o agente mais barato) implementa um pacote. Nenhum dos dois decide escopo, nome, padrão ou
+contrato: está tudo neste texto. O que este texto não responde volta ao planejador; não se resolve por conta própria.
+
+**Roteiro do supervisor, igual para todo pacote:**
+1. `git fetch origin dev`; branch `coder/<pacote>` criado de `origin/dev`.
+2. Pedido ao codador, só isto: "Leia `AGENTS.md`, `docs/roles/coder.md` e `critical-path-study.md` 10.125, pacote
+   `<id>`. Faça só o pacote, nos commits listados. Relate no modelo de `handoff-template.md` 4.2."
+3. Na volta, o supervisor roda ele mesmo (o relato não vale como prova):
+   - `git diff --stat origin/dev...HEAD`: só os arquivos do pacote;
+   - os comandos de "Verificação" do pacote, lendo a contagem de casos (zero casos não conta);
+   - os mutantes do pacote, por nome: todos mortos por `CHECK`/`REQUIRE`;
+   - `sh tools/msvc-check/run.sh origin/dev`: 0 achados;
+   - `python3 -I tools/stats-sites/stats_sites.py --check`, `tools/docs-check/docs_check.py --check` e
+     `--commits origin/dev..HEAD`, `tools/code-index/code_index.py --check`: sem `PROBLEM`;
+   - o diff contra a lista "Não muda" do pacote.
+4. Tudo certo: `--ff-only` no `dev`, uma linha no `validation-log.md` e a linha do pacote em `windows-pending.md`.
+5. **Para e devolve ao planejador** quando: o codador precisa de arquivo fora da lista; um teste não mata o mutante
+   dele; o `msvc-check` acusa algo que não se resolve nos arquivos do pacote; há dúvida sobre o que o texto quer; o
+   mesmo pacote falha duas vezes com o codador mais barato e uma com o seguinte (`AGENTS.md` 2).
+6. **Ordem:** P1 → P2 → P3 em série (tocam os mesmos arquivos). X2 e X4 podem correr junto com P1. No fim, um build
+   do usuário com tudo.
+
+#### P1. As duas chaves de query viram política, com padrão ligado
+
+Classe contrato (sincronização entre a trás e a render); este é o desenho curto da promoção de `plan.md` item 0.
+
+- **Move:** alcances `memory flush` do Ocarina, de ~20 mil para ~1.400/s; quadro −3,0 a −3,6 ms; FE igual (medido,
+  10.108). **Derruba:** um `VERIFY MISMATCH`; a sombra do Ocarina piscando ao girar a câmera; três pares sem ganho.
+- **Comportamento novo: nenhum.** `on` é o que `EDEN_EXACT_QUERY_FLUSH=1` faz hoje; `verify`, o que `=verify` faz.
+- **Políticas** (`policy_registry.h`, no molde de `macro_query_reads`): `exact_query_flush` = `off` | `on` |
+  `verify`; `payload_query_on_engine` = `off` | `on`, inativa com `exact_query_flush=off` e dito isso no log. As duas
+  `EDEN_*` saem: o `getenv`, a linha de log de experimento e a linha de `env-switches.md`.
+- **Três peças puras saem de `vk_rasterizer.cpp` para `render_view.h`** (nenhum harness compila o `vk_rasterizer.cpp`):
+  1. `PostedQueryWords`: o que hoje são `posted_query_packet`, `MarkPostedQueryWord`, `ClearPostedQueryWord` e
+     `HasPendingPostedQuery` de `PostedDraws`, com os mesmos tamanhos e a mesma regra de faixa larga.
+  2. `DecideExactFlush(entradas)`: as checagens de `ExactFlushIsClean` na mesma ordem (pré-condições de thread e de
+     halt; texturas; queries; buffers). Devolve `CatchUp`, `Clean` ou `AskBuffer`; com `AskBuffer` quem chama faz a
+     consulta sob `buffer_cache.mutex`, como hoje. Devolve também o motivo, para os contadores de `verify`.
+  3. `DecidePayloadOnEngine(entradas)`: as condições de `TryPayloadQueryOnEngine`.
+- **Contadores** (hoje `on` não conta quando age): `exact flush clean` e `payload reports on E`, por segundo, na linha
+  `Render thread`; os de `verify` ficam. A linha nova entra em `tools/stats-sites/enabled-sites.tsv`.
+- **Testes** (`src/tests/video_core/render_view.cpp`): em `DecideExactFlush`, cada entrada sozinha vira `CatchUp` e
+  `AskBuffer` só sai quando os bits de página não garantem limpo; em `PostedQueryWords`, pendente até `played`
+  alcançar o número, limpar tira, colisão responde pendente, faixa de 64 palavras ou mais responde pendente, tamanho 0
+  não; em `DecidePayloadOnEngine`, cada condição. Em `src/tests/common/policy.cpp`, os casos das duas políticas no
+  molde de `macro_query_reads` (padrão, seleção, sem alias, texto encadeado dos padrões).
+- **Mutantes** (`tools/frame-stats-harness/render-view-mutants.py`, um por checagem): a decisão ignorando imagem,
+  alvo de render, marcação incerta, query postada, query ativa e thread; `AskBuffer` trocado por `Clean`; `>` trocado
+  por `>=` na comparação com `played`; faixa larga respondendo "não"; payload ignorando fence e ignorando pendência.
+- **Não muda:** a ordem das checagens; `MarkPostedQueryWord` depois de `CarryOp`; a limpeza das palavras só depois de
+  todo `RunCarried` do lote; o `StampWrite` do payload; `SetTrackActiveQueries` uma vez, antes de qualquer report;
+  `macro_query_reads`.
+- **Arquivos:** `src/core/policy_registry.h`; `src/video_core/render_view.h`; `renderer_vulkan/vk_rasterizer.h` e
+  `.cpp`; `back_thread_stats.h` e `.cpp`; os dois arquivos de teste; o script de mutantes; `enabled-sites.tsv`;
+  `docs/env-switches.md`.
+- **Commits, um efeito cada:** (1) as três peças puras com testes e mutantes, comportamento igual e as `EDEN_*` ainda
+  valendo; (2) as políticas no lugar das `EDEN_*`, padrão `off`; (3) os contadores; (4) padrão `on` nas duas.
+- **Verificação:** `sh tools/frame-stats-harness/run.sh`; `python3 tools/frame-stats-harness/render-view-mutants.py`
+  com os nomes novos; `sh tools/policy-harness/run.sh` e os mutantes de política que cobrem as duas.
+- **Windows (A/B devido antes do `main`):** Ocarina e FE, três pares `exact_query_flush=off` contra o padrão; uma
+  partida `verify` de cada jogo com 0 `VERIFY MISMATCH`; imagem do Ocarina girando a câmera.
+
+#### P2. `e2_samples_budget=e2-2` vira o padrão
+
+Classe: mudança de padrão. O código existe e tem testes e mutantes (10.45); nunca passou pelo revisor.
+
+- **Move:** `lend draw` do FE, de ~280 para ~70/s (10.52), que é metade do giro em `Park`; no Ocarina, emprestados
+  de 560 para 4/s e os 960 a 1.390 draws/s rodados em E por orçamento. O quadro ficou no ruído em 10.52: entra como
+  fundação, julgada pelos emprestados e pelo `Park`. **Derruba:** um dos três contadores de 10.52 que têm de dar 0
+  (`other`, `zpass bit against R's register`, `samples drains in a posted packet`); emprestados sem cair; imagem.
+- **O que fazer:** o índice do padrão de `e2_samples_budget` em `policy_registry.h`; o comentário e a classe dos
+  modos, que deixam de dizer "experimento"; o texto encadeado dos padrões em `policy.cpp`; `env-switches.md`.
+  Nenhuma outra linha de código.
+- **Verificação:** `sh tools/frame-stats-harness/run.sh`; `python3 tools/frame-stats-harness/e2-samples-budget-mutants.py`
+  inteiro (muda padrão, `AGENTS.md` 6); `sh tools/policy-harness/run.sh`.
+- **Windows:** três pares `off` contra o padrão nos dois jogos, com os três contadores; imagem (objetos que somem
+  atrás de outros).
+
+#### P3. Quem segura as travas dos caches fora da trás
+
+Contador de medida (`AGENTS.md` 4.1): `getenv`, desligado, sem política, sem teste, apagado depois de responder.
+
+- **Pergunta:** item 4 de 10.124. A resposta decide a forma de F3.
+- **`EDEN_LOCK_HOLD_CENSUS=1`:** em cada entrada de `RasterizerVulkan` que toma `buffer_cache.mutex` ou
+  `texture_cache.mutex` e pode rodar numa thread que não é a trás nem a render (`OnCPUWrite`, `OnCachedWrites`,
+  `OnCacheInvalidation`, `InvalidateRegion`, `FlushRegion`, `FlushRegionForRead`, `GetFlushArea`, `UnmapMemory`,
+  `ModifyGPUMemory`, `ReleaseFences`), por sítio: tomadas, tempo segurando (soma e máximo) e quantas passaram de 100 µs,
+  numa linha `[LockHoldCensus]` por relatório de estatísticas. Só conta quando quem toma não é a trás nem a render.
+- **Interferência (5.9):** ligado, dois carimbos de relógio por tomada; desligado, a leitura de um `bool` por sítio.
+- **Arquivos:** `renderer_vulkan/vk_rasterizer.cpp` (e `.h` se precisar do membro); `back_thread_stats.cpp` só se a
+  linha sair por lá. **Verificação:** `msvc-check`. **Windows:** uma partida `medio` do FE com a chave.
+
+#### Carona (experimentos de 4.1, uma chave cada, desligados)
+
+- **X2, `EDEN_EARLY_LAND_FIRST=1`:** em `BufferCache::RecordEarlyDownloads`, pousar as cópias prontas
+  (`LandDoneReadDownloads`) antes do teste do orçamento, e contar à parte o descarte por fila cheia e por bytes. Alvo:
+  `dropped by the bound` (FE 134/s) e a espera das leituras do jogo (FE ~50 ms/s). Cai com menos de 1 ms.
+- **X4, `EDEN_LIST_DRAW_FRONT=1`:** em `Maxwell3D::FrontTakeListDraw`, cair em `MacroOnBack` só com `fs.owner.Any()`.
+  Alvo, no Ocarina: `macro_on_back` da linha `Indirect lists` e as esperas `gpu-written list` (137 a 250 ms/s).
+  Imagem: a geometria das listas escritas pela GPU. Cai com imagem errada ou sem queda.
+
+**Fora desta leva, por ordem (desenho do planejador, um por vez):** F3 no lado da escrita, depois da resposta de P3;
+F1(b), a metade de buffers do draw; o blit postado do FE e o dispatch; F2(a).
+
+**Estado:** `em desenho`. O rascunho vai ao revisor (`inbox/reviewer.md`), junto com o diff do E2-2, que P2 promove.
+Código só depois do parecer e do "vai" do usuário.
