@@ -231,14 +231,13 @@ void ExercisePresets() {
         builtins.push_back({std::string(id), file.readAll().toStdString()});
     }
     QTemporaryDir themes;
-    // The production decoder and font reader, and the shipped packages of dist/themes/ (EmuAmp, with
+    // The production decoder and the shipped packages of dist/themes/ (EmuAmp, with
     // art, fonts and an overlay layer): the catalog the app builds.
     const auto catalog = DesktopTheme::BuildCatalog(
         builtins, DesktopTheme::PathFromUtf8(themes.path().toStdString()), "dist/themes",
         +[](const std::filesystem::path& path, std::string& error) {
             return !DesktopTheme::ReadPackageImage(path, error).isNull();
-        },
-        &DesktopTheme::ReadResourceHead);
+        });
     CHECK(!catalog.builtin_error && catalog.problems.empty() && catalog.warnings.empty());
     const std::vector<std::string> overlays{"overlay-padrao", "neon", "flat", "compacto", "vidro"};
     for (const auto& id : overlays) {

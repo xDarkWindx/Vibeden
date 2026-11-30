@@ -686,23 +686,9 @@ int main() {
             }
             return true;
         };
-        // Font files of the built-ins (EmuAmp): this reader gives the first bytes of the source file.
-        const FontHeadReader fonts = +[](const std::filesystem::path& file, std::string& head, std::string& error) {
-            auto source = Utf8FromPath(file);
-            source.replace(0, std::string(":/themes/").size(), "src/yuzu/theme/packages/");
-            std::ifstream in(source, std::ios::binary);
-            char bytes[4]{};
-            in.read(bytes, 4);
-            if (in.gcount() != 4) {
-                error = "cannot read " + source;
-                return false;
-            }
-            head.assign(bytes, 4);
-            return true;
-        };
         // 8.12: the built-ins from the resources, then the packages of dist/themes/ (what the build copies
         // next to the executable) through the external loader.
-        const auto with_builtins = BuildCatalog(shipped, themes_dir, "dist/themes", decoder, fonts);
+        const auto with_builtins = BuildCatalog(shipped, themes_dir, "dist/themes", decoder);
         check(!with_builtins.builtin_error && with_builtins.builtins.size() == BuiltinIds.size() &&
                   with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "overlay-padrao" &&
                   with_builtins.shipped.size() == 3 && with_builtins.overrides.empty() &&
@@ -793,7 +779,7 @@ int main() {
         // A broken later built-in is left out with a problem; Classic and the rest stay.
         auto with_broken = shipped;
         with_broken.push_back({"art-builtin", art.dump()});
-        const auto partial = BuildCatalog(with_broken, themes_dir, {}, decoder, fonts);
+        const auto partial = BuildCatalog(with_broken, themes_dir, {}, decoder);
         check(!partial.builtin_error && partial.builtins.size() == BuiltinIds.size() &&
                   std::ranges::any_of(partial.problems, [](const PackageProblem& p) {
                       return p.package == "art-builtin";
@@ -2401,42 +2387,29 @@ int main() {
         check(problem && problem->json_path == "$.ui.layout.children[0].titleBar.glyphs.close",
               "8.6: a missing glyph image is refused with its path");
 
-        // Built-in: the font file is a resource, checked by the signature the reader gives.
+        // 8.12 item 5: a built-in carries no font files; naming one (style or look) is refused with its
+        // path, a family name is fine.
         const ImageDecodeValidator decoder = +[](const std::filesystem::path&, std::string&) { return true; };
-        const FontHeadReader reader = +[](const std::filesystem::path& file, std::string& head, std::string& error) {
-            const auto text = Utf8FromPath(file);
-            if (text.find("missing") != std::string::npos) {
-                error = "no such resource";
-                return false;
-            }
-            head = text.find("fake") != std::string::npos ? std::string("<htm") : std::string("\x00\x01\x00\x00", 4);
-            return true;
-        };
         auto builtin = doc;
         builtin["id"] = "skin-builtin";
         builtin["ui"]["style"] = {{"font", "fonts/label.otf"}};
-        const auto good = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder, reader);
-        const auto* good_entry = std::get_if<PackageEntry>(&good);
-        check(good_entry && Utf8FromPath(good_entry->resources.at("font:fonts/lcd.ttf")) == ":/themes/skin-builtin/fonts/lcd.ttf" &&
-                  Utf8FromPath(good_entry->resources.at("$.ui.style.font")) == ":/themes/skin-builtin/fonts/label.otf",
-              "8.6: a built-in package carries font files from its resources");
-        const auto unread = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder, nullptr);
-        const auto* unread_problem = std::get_if<PackageProblem>(&unread);
-        check(unread_problem && unread_problem->json_path == "$.ui.style.font",
-              "8.6: without a reader a built-in font file is not taken on trust");
-        builtin["ui"]["style"]["font"] = "fonts/fake.ttf";
-        const auto fake = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder, reader);
-        const auto* fake_problem = std::get_if<PackageProblem>(&fake);
-        check(fake_problem && fake_problem->json_path == "$.ui.style.font" &&
-                  fake_problem->message.find("signature") != std::string::npos,
-              "8.6: a built-in font resource without a font signature is refused");
+        const auto styled = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder);
+        const auto* styled_problem = std::get_if<PackageProblem>(&styled);
+        check(styled_problem && styled_problem->json_path == "$.ui.style.font" &&
+                  styled_problem->message.find("no font files") != std::string::npos,
+              "8.12: a built-in style naming a font file is refused");
         builtin["ui"]["style"]["font"] = "Sans";
-        builtin["ui"]["layout"]["children"][0]["children"][0]["look"]["font"] = "fonts/missing.ttf";
-        const auto absent = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder, reader);
-        const auto* absent_problem = std::get_if<PackageProblem>(&absent);
-        check(absent_problem && absent_problem->json_path == "$.ui.layout.children[0].children[0].look.font" &&
-                  absent_problem->message.find("missing") != std::string::npos,
-              "8.6: a missing built-in look font is refused with its path");
+        const auto looked = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder);
+        const auto* looked_problem = std::get_if<PackageProblem>(&looked);
+        check(looked_problem && looked_problem->json_path == "$.ui.layout.children[0].children[0].look.font",
+              "8.12: a built-in look naming a font file is refused with its path");
+        builtin["ui"]["layout"]["children"][0]["children"][0]["look"]["font"] = "Sans";
+        const auto family = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder);
+        const auto* family_problem = std::get_if<PackageProblem>(&family);
+        if (family_problem) {
+            std::cerr << family_problem->json_path << " " << family_problem->message << '\n';
+        }
+        check(!family_problem, "8.12: a built-in naming font families only loads");
     }
 
     {

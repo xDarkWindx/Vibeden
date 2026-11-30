@@ -58,12 +58,10 @@ struct BuiltinSource {
 // is left out with a problem. 8.12 item 3: packages are looked up in `themes_dir` (the player's
 // themes/ folder in the configuration) first, then in `shipped_dir` (<exe dir>/themes/); both go
 // through LoadPackage, either may be missing, and on the same ID the player's wins (`overrides`).
-// `font_reader` reads the font files of the built-ins (LoadBuiltinPackage).
 [[nodiscard]] Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
                                    const std::filesystem::path& themes_dir,
                                    const std::filesystem::path& shipped_dir,
-                                   ImageDecodeValidator image_validator = nullptr,
-                                   FontHeadReader font_reader = nullptr);
+                                   ImageDecodeValidator image_validator = nullptr);
 // The built-in Classic alone (its theme.json bytes) and the player's folder, for callers without the
 // other built-ins and no shipped folder.
 [[nodiscard]] Catalog BuildCatalog(std::string_view classic_bytes,

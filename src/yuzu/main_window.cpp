@@ -1136,7 +1136,7 @@ void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
             DesktopTheme::PathFromUtf8(QCoreApplication::applicationDirPath().toStdString()) / "themes";
         auto catalog = DesktopTheme::BuildCatalog(
             builtins, Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes", shipped_dir,
-            image_validator, &DesktopTheme::ReadResourceHead);
+            image_validator);
         for (const auto& over : catalog.overrides) {
             LOG_INFO(Frontend, "Theme package '{}' from {} overrides the shipped one at {}", over.id,
                      Common::FS::PathToUTF8String(over.player_manifest),

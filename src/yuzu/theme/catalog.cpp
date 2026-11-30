@@ -23,11 +23,10 @@ void AddWarnings(Catalog& catalog, const PackageEntry& entry) {
 
 Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
                      const std::filesystem::path& themes_dir, const std::filesystem::path& shipped_dir,
-                     ImageDecodeValidator image_validator, FontHeadReader font_reader) {
+                     ImageDecodeValidator image_validator) {
     Catalog catalog;
     for (std::size_t i = 0; i < builtins.size(); ++i) {
-        auto loaded = LoadBuiltinPackage(builtins[i].bytes, builtins[i].id, image_validator,
-                                         font_reader);
+        auto loaded = LoadBuiltinPackage(builtins[i].bytes, builtins[i].id, image_validator);
         if (auto* problem = std::get_if<PackageProblem>(&loaded)) {
             if (i == 0) {
                 catalog.builtin_error = Error{problem->json_path, problem->message};

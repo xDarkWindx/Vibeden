@@ -4102,8 +4102,7 @@ void ExerciseAppearanceDialog() {
             builtins, themes_dir, "dist/themes",
             +[](const std::filesystem::path& path, std::string& error) {
                 return !DesktopTheme::ReadPackageImage(path, error).isNull();
-            },
-            &DesktopTheme::ReadResourceHead);
+            });
     };
     const auto packages_of = [](const DesktopTheme::Catalog& catalog) {
         DesktopTheme::AppearancePicker::Packages out{catalog.manifests, {}};
@@ -4986,8 +4985,7 @@ void CaptureEmuAmpPreview() {
         builtins, std::filesystem::path(none.path().toStdString()) / "themes", "dist/themes",
         +[](const std::filesystem::path& path, std::string& error) {
             return !DesktopTheme::ReadPackageImage(path, error).isNull();
-        },
-        &DesktopTheme::ReadResourceHead);
+        });
     CHECK(catalog.problems.empty());
     f.host->SetPackages(catalog.manifests, DesktopTheme::ResourceIndex(catalog));
     f.before.hide();

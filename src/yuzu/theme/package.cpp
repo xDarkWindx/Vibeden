@@ -210,8 +210,7 @@ bool LooksLikeSvg(const std::filesystem::path& file_path) {
                              rest.front() == '>' || rest.front() == '/');
 }
 
-// One rule for an external file and a built-in resource: a font extension and the signature in the
-// first four bytes.
+// A font extension and the signature in the first four bytes.
 bool IsFontSignature(const std::filesystem::path& file_path, std::string_view head) {
     const auto ext = LowerAscii(Utf8FromPath(file_path.extension()));
     if (ext != ".ttf" && ext != ".otf" && ext != ".ttc" && ext != ".woff" && ext != ".woff2") {
@@ -436,40 +435,21 @@ std::optional<PackageProblem> ValidateBuiltinImage(const std::string& id, const 
     return std::nullopt;
 }
 
-// A font file of a built-in package is a resource ":/themes/<id>/<rel>" (8.6 item 6): the same
-// extension and signature rule as an external file, read from the resource by `font_reader`.
-std::optional<PackageProblem> ValidateBuiltinFont(const std::string& id, const std::string& font,
-                                                  const std::string& json_path, const std::string& key,
-                                                  ResourceMap& resources, FontHeadReader font_reader) {
+// 8.12 item 5: no built-in package carries font files; a package that needs one is data in
+// dist/themes/. A family name is fine; a font file named by a built-in is a build defect, refused.
+std::optional<PackageProblem> RefuseBuiltinFontFile(const std::string& id, const std::string& font,
+                                                    const std::string& json_path) {
     if (!LooksLikeFontPath(font)) {
         return std::nullopt; // a family name
     }
-    const auto file = PathFromUtf8(":/themes/" + id + "/" + font);
-    if (!IsSafeRelativePath(font)) {
-        return PackageProblem{id, file, json_path, "Font path must stay inside the package directory"};
-    }
-    if (font_reader == nullptr) {
-        return PackageProblem{id, file, json_path,
-                              "Built-in font files need a resource reader to be validated"};
-    }
-    std::string head;
-    std::string error;
-    if (!font_reader(file, head, error)) {
-        return PackageProblem{id, file, json_path, "Built-in font file is missing: " + error};
-    }
-    if (!IsFontSignature(file, head)) {
-        return PackageProblem{id, file, json_path,
-                              "Font needs a ttf, otf, ttc, woff or woff2 extension and signature"};
-    }
-    resources.emplace(key, file);
-    return std::nullopt;
+    return PackageProblem{id, PathFromUtf8(":/themes/" + id + "/" + font), json_path,
+                          "Built-in packages carry no font files; ship this package in dist/themes"};
 }
 
 std::optional<PackageProblem> ValidateBuiltinStyle(const Style& style, const std::string& id,
                                                    const std::string& layer_path,
                                                    ResourceMap& resources,
-                                                   ImageDecodeValidator image_validator,
-                                                   FontHeadReader font_reader) {
+                                                   ImageDecodeValidator image_validator) {
     for (const auto& [icon_id, rel] : style.icons) {
         const auto json_path = layer_path + ".style.icons." + icon_id;
         if (auto problem =
@@ -492,8 +472,7 @@ std::optional<PackageProblem> ValidateBuiltinStyle(const Style& style, const std
         }
     }
     if (!style.font.empty()) {
-        const auto json_path = layer_path + ".style.font";
-        return ValidateBuiltinFont(id, style.font, json_path, json_path, resources, font_reader);
+        return RefuseBuiltinFontFile(id, style.font, layer_path + ".style.font");
     }
     return std::nullopt;
 }
@@ -502,8 +481,7 @@ std::optional<PackageProblem> ValidateBuiltinStyle(const Style& style, const std
 
 std::variant<PackageEntry, PackageProblem> LoadBuiltinPackage(std::string_view bytes,
                                                               std::string_view expected_id,
-                                                              ImageDecodeValidator image_validator,
-                                                              FontHeadReader font_reader) {
+                                                              ImageDecodeValidator image_validator) {
     const std::string id(expected_id);
     const auto manifest_path = PathFromUtf8(":/themes/" + id + "/theme.json");
     auto parsed = ParseManifest(bytes);
@@ -518,8 +496,8 @@ std::variant<PackageEntry, PackageProblem> LoadBuiltinPackage(std::string_view b
     ResourceMap resources;
     const auto validate_layer = [&](const Layer& layer,
                                     const std::string& layer_path) -> std::optional<PackageProblem> {
-        if (auto problem = ValidateBuiltinStyle(layer.style, id, layer_path, resources, image_validator,
-                                                font_reader)) {
+        if (auto problem =
+                ValidateBuiltinStyle(layer.style, id, layer_path, resources, image_validator)) {
             return problem;
         }
         for (const auto& group : layer.options) {
@@ -529,15 +507,14 @@ std::variant<PackageEntry, PackageProblem> LoadBuiltinPackage(std::string_view b
                 }
                 const auto opt_path = layer_path + ".options." + group.id + ".choices." + choice.id;
                 if (auto problem = ValidateBuiltinStyle(*choice.style, id, opt_path, resources,
-                                                        image_validator, font_reader)) {
+                                                        image_validator)) {
                     return problem;
                 }
             }
         }
         for (const auto& [json_path, rel, font] : layer.package_sources) {
             if (font) {
-                if (auto problem = ValidateBuiltinFont(id, rel, json_path, "font:" + rel, resources,
-                                                       font_reader)) {
+                if (auto problem = RefuseBuiltinFontFile(id, rel, json_path)) {
                     return problem;
                 }
                 continue;

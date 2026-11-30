@@ -3,7 +3,6 @@
 
 #include "yuzu/theme/image.h"
 
-#include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QString>
@@ -36,16 +35,6 @@ QImage ReadPackageImage(const std::filesystem::path& canonical_file, std::string
         error = reader.errorString().toStdString();
     }
     return image;
-}
-
-bool ReadResourceHead(const std::filesystem::path& resource, std::string& head, std::string& error) {
-    QFile file(QStringFromPath(resource));
-    if (!file.open(QIODevice::ReadOnly)) {
-        error = file.errorString().toStdString();
-        return false;
-    }
-    head = file.read(4).toStdString();
-    return true;
 }
 
 } // namespace DesktopTheme
