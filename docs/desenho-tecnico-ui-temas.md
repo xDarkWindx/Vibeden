@@ -148,7 +148,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 5d | Menu Themes e editor de metadados | entregue (validation-log.md) |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
-| 8 | Overlay personalizável | desenho fechado (`8.2`); `dock` com a 6b; métricas novas na 8b (rascunho). |
+| 8 | Overlay personalizável | entregue (relato 8.3); `dock` com a 6b; métricas novas na 8b (rascunho). |
 | 8.1c | Prova principal "EmuAmp" (rascunho `8.1c`) | em desenho; depois da 8 e da 6b. |
 | 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8.1c. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
@@ -228,6 +228,28 @@ Pedido do usuário (2026-11-23 e 2026-11-30, quatro maquetes). Classe: **contrat
 4. **Desenho:** um `OverlayView` monta os blocos a partir dos dados; cada bloco pinta de um retrato imutável montado na cadência de hoje (o que o overlay já recebe: `setHostContext`, `setFrameTimes`, `PerfStatsResults`, linhas de thread), sem trabalho novo por quadro do jogo. O gráfico passa a ser polilinha pintada à mão (sai o Qt Charts do overlay). Parte estática (fundo, borda, brilho, rótulos) em cache por tamanho; só texto e gráfico repintam. Arrastar continua: a posição arrastada vira deslocamento relativo à âncora, salvo por pacote. O painel de políticas do canto usa o mesmo estilo do overlay ativo.
 5. **O overlay continua dono das métricas** e do significado delas (seção 2); o pacote só escolhe quais mostrar e como.
 6. **Testes:** manifesto (camada, blocos, faixas, erros), escolha v3 e migração da v2, harness Qt com a ordem dos blocos, as duas colunas, as âncoras, os blocos ocultos pelo jogador e os cinco embutidos válidos; o visual é do usuário. **Custo:** A/B no Windows de `overlay-padrao` contra a build anterior com o overlay ligado (orçamento de 3%), por trocar o Qt Charts e a pintura.
+
+### 8.3 Relato: overlay personalizável (codador, 2026-11-30; `e77e87dd..22c2dc9a`)
+
+```text
+Item: 8. Commits: `e77e87dd..22c2dc9a` (7 commits do codador; os de docs do planejador no meio). Relato: `desenho-tecnico-ui-temas.md` 8.3.
+Harnesses: theme-manifest: 531 → 595 asserções; schema_check 302 → 380 casos (240 campos anotados, 80 valores no THEMES.md); qt-library: 13/2982 e 13/2996 → 14/3069 (100%) e 14/3083 (150%).
+Mutações: 28 de 28 derrubadas por asserção (camada 6, escolha 5, SameWindowLayers 1, Qt 16 em overlay.cpp, overlay_view.cpp, appearance_picker.cpp e catalog.cpp); 2 tentativas inválidas refeitas (uma sem efeito, uma que não compilava).
+msvc-check: 20 arquivos, 9 conferidos, 11 Qt não conferidos, 0 achados. qt-check `e77e87dd` 29 ok; `--all` 111 ok.
+Não compilou na nuvem: nenhum (qt-check cobre `main_window.cpp`, `performance_overlay.cpp`, `overlay_view.cpp`).
+Só o Windows confirma: visual dos cinco pacotes, menus Blocks e Position, arrasto e Reset position, painel de políticas no estilo; A/B de `overlay-padrao` contra `e77e87dd` com o overlay ligado.
+Custo esperado: só a thread da UI na cadência das estatísticas (sem trabalho por quadro do jogo); falta o A/B (3%).
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- Formato salvo: `v3|ui=…|uiv=|uio=|lib=…|libv=|libo=|ovl=overlay-padrao|ovlv=|ovlo=`; v2 lido com `overlay-padrao` e uma linha de log; v1 recusado.
+- Ajustes do jogador: `UISettings::overlay_hidden_blocks` (`neon=vram|overlay-padrao=graph+threads`) e `overlay_positions` (`neon=topRight,12,-30`; âncora vazia = a do pacote); entrada ilegível sai do ajuste com uma linha de log na abertura.
+- Vocabulário acrescentado: cor `graph` (fundo do gráfico, padrão `#000000` como o Qt Charts); `header` é o tempo ligado ("up mm:ss") e `stats` a seleção de estatísticas (a linha "stats | up" de antes virou dois blocos); variantes e grupos de opções do overlay como nas outras camadas, sem dois grupos no mesmo campo.
+- Níveis `good`/`warn`/`bad` (o overlay decide): cauda ruim com `1% low` < 25, aviso com >40 ms/min ≥ 1; `settled` bom, o resto aviso; VRAM aviso a 75% e ruim a 90%.
+- Troca só do overlay não reconstrói a janela (`ThemeHost::SetOverlay`); pacote de overlay que não resolve na abertura cai no `overlay-padrao` sem salvar, com log; se o próprio falhar, todos os blocos.
+- Sai `performance_overlay.ui` e o Qt Charts do build (`CMakeLists.txt` e o link do `yuzu`); a largura de 225 px vira 300 px com duas colunas; o texto quebra na largura e a altura só cresce enquanto aparece.
+- `path_lint` do `theme-manifest-harness` já falhava antes (`library_metadata.cpp`, da `5d`); não é desta entrega.
 
 ### 8b Rascunho: métricas novas no overlay (planejador, 2026-11-30; pesquisa no Fritchii v6.5 `15345d1`)
 
