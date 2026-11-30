@@ -1666,6 +1666,7 @@ enum class PayloadInactive : std::uint8_t {
     None,
     RenderThread, ///< render_thread is not running posted draws
     ExactOff,     ///< exact_query_flush=off: the report maps DecidePayloadOnEngine reads are not fed
+    ExactVerify,  ///< exact_query_flush=verify: the control keeps the order of before (10.133 P1-B1)
 };
 struct PayloadOnEngineEffect {
     PayloadOnEngineMode mode{PayloadOnEngineMode::Off};
@@ -1682,6 +1683,11 @@ struct PayloadOnEngineEffect {
     }
     if (exact == ExactQueryFlushMode::Off) {
         return {PayloadOnEngineMode::Off, PayloadInactive::ExactOff};
+    }
+    // A verify run of the exact flush is the control of the promotion: a Payload report run early on E would publish
+    // it in an order the run of before never had, unchecked by the flush comparison.
+    if (exact == ExactQueryFlushMode::Verify) {
+        return {PayloadOnEngineMode::Off, PayloadInactive::ExactVerify};
     }
     return {selected, PayloadInactive::None};
 }
@@ -2727,6 +2733,10 @@ inline CheckCounters checks;
         break;
     case PayloadInactive::ExactOff:
         line += std::string{"; payload_query_on_engine="} + payload_name + ": inactive (exact_query_flush=off)";
+        break;
+    case PayloadInactive::ExactVerify:
+        line += std::string{"; payload_query_on_engine="} + payload_name +
+                ": inactive (exact_query_flush=verify keeps the order of before)";
         break;
     case PayloadInactive::None:
         if (effect.mode == PayloadOnEngineMode::On) {

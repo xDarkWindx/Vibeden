@@ -1726,6 +1726,13 @@ TEST_CASE("RoutePayloadOnEngine and ResolvePayloadOnEngine: verify decides as on
         CHECK(exact_off.mode == PM::Off);
         CHECK(exact_off.inactive == V::PayloadInactive::ExactOff);
     }
+    // 10.133 P1-B1: exact_query_flush=verify is the control; Payload reports keep the order of before there.
+    for (const PM mode : {PM::On, PM::Verify}) {
+        INFO(static_cast<int>(mode));
+        const auto exact_verify = V::ResolvePayloadOnEngine(mode, true, EM::Verify);
+        CHECK(exact_verify.mode == PM::Off);
+        CHECK(exact_verify.inactive == V::PayloadInactive::ExactVerify);
+    }
     const auto off = V::ResolvePayloadOnEngine(PM::Off, true, EM::On);
     CHECK(off.mode == PM::Off);
     CHECK(off.inactive == V::PayloadInactive::None); // off by selection is not "inactive"
@@ -1815,9 +1822,13 @@ TEST_CASE("RenderView query flush counters: the window takes them, the line says
           "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s, payload reports on E 2/s");
     CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::Off, true) ==
           "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s");
+    // 10.133 P1-B1: under exact_query_flush=verify the payload acts as off, said so.
     CHECK(V::FormatQueryFlush(window, 2.0, false, true, PM::On, true) ==
           "; exact_query_flush=verify: full flushes, candidates 8/s (compared 5/s, uncovered 3/s), mismatches in the "
-          "log, payload reports on E 2/s");
+          "log; payload_query_on_engine=on: inactive (exact_query_flush=verify keeps the order of before)");
+    CHECK(V::FormatQueryFlush(window, 2.0, false, true, PM::Verify, true) ==
+          "; exact_query_flush=verify: full flushes, candidates 8/s (compared 5/s, uncovered 3/s), mismatches in the "
+          "log; payload_query_on_engine=verify: inactive (exact_query_flush=verify keeps the order of before)");
     // 10.133 P1-B1: the payload's verify mode says what it compared and the disagreements (a count, must be 0).
     CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::Verify, true) ==
           "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s; payload_query_on_engine=verify: reports "

@@ -1370,6 +1370,13 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                            "catch-up (disagree counted and logged)"
                          : "Payload reports clear of R's work run on E without a catch-up");
             break;
+        case RV::PayloadInactive::ExactVerify:
+            LOG_WARNING(Render_Vulkan,
+                        "[RenderThread] payload_query_on_engine={} is inactive under exact_query_flush=verify "
+                        "(docs/critical-path-study.md 10.133): the control keeps the order of before; Payload reports "
+                        "catch up as with off",
+                        name);
+            break;
         case RV::PayloadInactive::RenderThread:
         case RV::PayloadInactive::ExactOff:
             LOG_WARNING(Render_Vulkan,

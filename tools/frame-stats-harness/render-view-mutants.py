@@ -389,6 +389,8 @@ MUTATIONS = {
                                       "    if (((void)exact, false)) {\n        return {PayloadOnEngineMode::Off, PayloadInactive::ExactOff};"),
     "poe-resolve-ignores-render-thread": ("    if (!render_thread_on) {\n        return {PayloadOnEngineMode::Off, PayloadInactive::RenderThread};",
                                           "    if (((void)render_thread_on, false)) {\n        return {PayloadOnEngineMode::Off, PayloadInactive::RenderThread};"),
+    "poe-active-under-exact-verify": ("    if (exact == ExactQueryFlushMode::Verify) {\n        return {PayloadOnEngineMode::Off, PayloadInactive::ExactVerify};",
+                                      "    if (false) {\n        return {PayloadOnEngineMode::Off, PayloadInactive::ExactVerify};"),
     "qf-take-keeps-payload-disagree": ("s.payload_verify_disagree = take(payload_verify_disagree);",
                                        "s.payload_verify_disagree = payload_verify_disagree.load(std::memory_order_relaxed);"),
     "qf-line-payload-verify-as-on": ('", disagree " + std::to_string(c.payload_verify_disagree)', '", disagree " + std::to_string(c.payload_reports_on_e)'),

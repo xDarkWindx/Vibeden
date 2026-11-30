@@ -424,7 +424,8 @@ inline constexpr std::array<Machine::Mode, 3> kExactQueryFlushModes{{
 // catch-up, when the render thread cannot still write or read its bytes (no report it has not run or that has not
 // landed there, no image, pool or render target of a posted packet). "verify": decided as on, run as off, the report's
 // bytes read before the catch-up compared with the ones after it, before the report writes (a difference: the render
-// thread wrote there in between). Read once when the Vulkan rasterizer is created. No alias.
+// thread wrote there in between). With exact_query_flush=verify either acts as off, said in the log: the control keeps
+// the order of before (10.133 P1-B1). Read once when the Vulkan rasterizer is created. No alias.
 inline constexpr std::array<Machine::Mode, 3> kPayloadQueryOnEngineModes{{
     {"off", "compat", ""},
     {"on", "experimental",
