@@ -1073,51 +1073,56 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     if (!cpu_src_address || !cpu_dest_address) {
         return false;
     }
+    return DMACopyDevice(*cpu_src_address, *cpu_dest_address, amount);
+}
+
+template <class P>
+bool BufferCache<P>::DMACopyDevice(DAddr cpu_src_address, DAddr cpu_dest_address, u64 amount) {
     // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: a write by command, whether or not the cache copies it.
-    VideoCommon::BackStats::NoteUnifiedMemoryWrite(*cpu_dest_address, amount);
-    const bool source_dirty = IsRegionRegistered(*cpu_src_address, amount);
-    const bool dest_dirty = IsRegionRegistered(*cpu_dest_address, amount);
+    VideoCommon::BackStats::NoteUnifiedMemoryWrite(cpu_dest_address, amount);
+    const bool source_dirty = IsRegionRegistered(cpu_src_address, amount);
+    const bool dest_dirty = IsRegionRegistered(cpu_dest_address, amount);
     if (!source_dirty && !dest_dirty) {
         return false;
     }
 
-    ClearDownload(*cpu_dest_address, amount);
-    NoteUniformWrite(*cpu_dest_address, amount);
+    ClearDownload(cpu_dest_address, amount);
+    NoteUniformWrite(cpu_dest_address, amount);
 
     BufferId buffer_a;
     BufferId buffer_b;
     do {
         channel_state->has_deleted_buffers = false;
-        buffer_a = FindBuffer(*cpu_src_address, static_cast<u32>(amount), false);
-        buffer_b = FindBuffer(*cpu_dest_address, static_cast<u32>(amount), false);
+        buffer_a = FindBuffer(cpu_src_address, static_cast<u32>(amount), false);
+        buffer_b = FindBuffer(cpu_dest_address, static_cast<u32>(amount), false);
     } while (channel_state->has_deleted_buffers);
     auto& src_buffer = slot_buffers[buffer_a];
     auto& dest_buffer = slot_buffers[buffer_b];
-    SynchronizeBuffer(src_buffer, *cpu_src_address, static_cast<u32>(amount));
-    SynchronizeBuffer(dest_buffer, *cpu_dest_address, static_cast<u32>(amount));
+    SynchronizeBuffer(src_buffer, cpu_src_address, static_cast<u32>(amount));
+    SynchronizeBuffer(dest_buffer, cpu_dest_address, static_cast<u32>(amount));
     std::array copies{BufferCopy{
-        .src_offset = src_buffer.Offset(*cpu_src_address),
-        .dst_offset = dest_buffer.Offset(*cpu_dest_address),
+        .src_offset = src_buffer.Offset(cpu_src_address),
+        .dst_offset = dest_buffer.Offset(cpu_dest_address),
         .size = amount,
     }};
 
     boost::container::small_vector<std::pair<DAddr, size_t>, 4> tmp_intervals;
     auto mirror = [&](DAddr base_address, DAddr base_address_end) {
         const u64 size = base_address_end - base_address;
-        const DAddr diff = base_address - *cpu_src_address;
-        const DAddr new_base_address = *cpu_dest_address + diff;
+        const DAddr diff = base_address - cpu_src_address;
+        const DAddr new_base_address = cpu_dest_address + diff;
         tmp_intervals.push_back({new_base_address, size});
         QueueDownload(new_base_address, size);
     };
-    gpu_modified_ranges.ForEachInRange(*cpu_src_address, amount, mirror);
+    gpu_modified_ranges.ForEachInRange(cpu_src_address, amount, mirror);
     // This subtraction in this order is important for overlapping copies.
-    gpu_modified_ranges.Subtract(*cpu_dest_address, amount);
+    gpu_modified_ranges.Subtract(cpu_dest_address, amount);
     const bool has_new_downloads = tmp_intervals.size() != 0;
     if (!tmp_intervals.empty()) {
         // docs/draw-path-plan.md 20.1: pages that become GPU-modified stop being quiet (WriteMemory over them does work);
         // before the Add, under the cache lock, the whole destination for simplicity.
         if (QuietPages* const quiet = SessionQuietPages()) {
-            quiet->Arm(*cpu_dest_address, amount);
+            quiet->Arm(cpu_dest_address, amount);
         }
     }
     for (const auto& pair : tmp_intervals) {
@@ -1129,12 +1134,12 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     dest_buffer.MarkUsage(copy.dst_offset, copy.size);
     runtime.CopyBuffer(dest_buffer, src_buffer, copies, true);
     // LW-2 (32.42): CopyBuffer writes the whole destination, whatever the source was.
-    NoteListPageBufferMutation(*cpu_dest_address, amount,
+    NoteListPageBufferMutation(cpu_dest_address, amount,
                                list_copy_producer ? VideoCommon::ListPageCopies::MutationKind::ProducerCopy
                                                   : VideoCommon::ListPageCopies::MutationKind::Draw);
-    VideoCommon::CmdDiag::Producer(*cpu_dest_address, amount, "buffer-copy", true);
+    VideoCommon::CmdDiag::Producer(cpu_dest_address, amount, "buffer-copy", true);
     if (has_new_downloads) {
-        memory_tracker.MarkRegionAsGpuModified(*cpu_dest_address, amount);
+        memory_tracker.MarkRegionAsGpuModified(cpu_dest_address, amount);
         const bool should_sync = WriteSyncWaits(true);
         if (should_sync) {
             runtime.Finish();
@@ -1142,9 +1147,9 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     }
 
     Tegra::Memory::DeviceGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::UnsafeReadWrite>
-        tmp(device_memory, *cpu_src_address, amount, &tmp_buffer);
-    tmp.SetAddressAndSize(*cpu_dest_address, amount);
-    NoteGuestWrite(*cpu_dest_address, amount);
+        tmp(device_memory, cpu_src_address, amount, &tmp_buffer);
+    tmp.SetAddressAndSize(cpu_dest_address, amount);
+    NoteGuestWrite(cpu_dest_address, amount);
     return true;
 }
 
@@ -1154,25 +1159,30 @@ bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
     if (!cpu_dst_address) {
         return false;
     }
+    return DMAClearDevice(*cpu_dst_address, amount, value);
+}
+
+template <class P>
+bool BufferCache<P>::DMAClearDevice(DAddr cpu_dst_address, u64 amount, u32 value) {
     // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: a write by command (amount is in words here).
-    VideoCommon::BackStats::NoteUnifiedMemoryWrite(*cpu_dst_address, amount * sizeof(u32));
-    const bool dest_dirty = IsRegionRegistered(*cpu_dst_address, amount);
+    VideoCommon::BackStats::NoteUnifiedMemoryWrite(cpu_dst_address, amount * sizeof(u32));
+    const bool dest_dirty = IsRegionRegistered(cpu_dst_address, amount);
     if (!dest_dirty) {
         return false;
     }
 
     const size_t size = amount * sizeof(u32);
-    NoteUniformWrite(*cpu_dst_address, size);
-    ClearDownload(*cpu_dst_address, size);
-    gpu_modified_ranges.Subtract(*cpu_dst_address, size);
+    NoteUniformWrite(cpu_dst_address, size);
+    ClearDownload(cpu_dst_address, size);
+    gpu_modified_ranges.Subtract(cpu_dst_address, size);
 
-    const BufferId buffer = FindBuffer(*cpu_dst_address, static_cast<u32>(size), false);
+    const BufferId buffer = FindBuffer(cpu_dst_address, static_cast<u32>(size), false);
     Buffer& dest_buffer = slot_buffers[buffer];
-    const u32 offset = dest_buffer.Offset(*cpu_dst_address);
+    const u32 offset = dest_buffer.Offset(cpu_dst_address);
     runtime.ClearBuffer(dest_buffer, offset, size, value);
-    NoteGuestWrite(*cpu_dst_address, size);
-    NoteListPageBufferMutation(*cpu_dst_address, size, VideoCommon::ListPageCopies::MutationKind::Clear); // LW-2
-    VideoCommon::CmdDiag::Producer(*cpu_dst_address, size, "buffer-clear", true);
+    NoteGuestWrite(cpu_dst_address, size);
+    NoteListPageBufferMutation(cpu_dst_address, size, VideoCommon::ListPageCopies::MutationKind::Clear); // LW-2
+    VideoCommon::CmdDiag::Producer(cpu_dst_address, size, "buffer-clear", true);
     dest_buffer.MarkUsage(offset, size);
     return true;
 }

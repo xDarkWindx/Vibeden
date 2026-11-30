@@ -458,6 +458,8 @@ struct HookCache {
     bool InlineMemory(DAddr dest_address, std::size_t copy_size, std::span<const u8> inlined_buffer);
     bool DMAClear(GPUVAddr dst_address, u64 amount, u32 value);
     bool DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount);
+    bool DMAClearDevice(DAddr cpu_dst_address, u64 amount, u32 value);
+    bool DMACopyDevice(DAddr cpu_src_address, DAddr cpu_dest_address, u64 amount);
     u64 DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 size);
     bool OnCPUWrite(DAddr device_addr, u64 size);
     void NoteCpuWriteApplied(DAddr device_addr, u64 size);

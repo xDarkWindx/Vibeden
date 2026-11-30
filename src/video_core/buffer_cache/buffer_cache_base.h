@@ -549,9 +549,18 @@ public:
     void PopAsyncFlushes();
     void PopAsyncBuffers();
 
+    /// Translate the GPU addresses (false when one is unmapped), then DMACopyDevice / DMAClearDevice.
     bool DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount);
 
     bool DMAClear(GPUVAddr src_address, u64 amount, u32 value);
+
+    /// docs/critical-path-study.md 10.138 (B2a): the operation on device addresses already translated, with no
+    /// translation of its own: a caller that verified a device range (a posted or staged buffer operation) passes that
+    /// range, so the operation touches the pages it checked even if the GPU mapping moved after the check. A clear's
+    /// `amount` is in words, as DMAClear's. Under the cache's lock.
+    bool DMACopyDevice(DAddr cpu_src_address, DAddr cpu_dest_address, u64 amount);
+
+    bool DMAClearDevice(DAddr cpu_dst_address, u64 amount, u32 value);
 
     /// Return true when a CPU region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(DAddr addr, size_t size);
