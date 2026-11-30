@@ -106,6 +106,7 @@ static int checks = 0;
 
 void ExerciseProperties();
 void ExerciseScrollPages();
+void ExerciseScrollPageFit();
 void ExerciseTheme();
 void ExerciseValidateThemeCli();
 
@@ -743,6 +744,7 @@ int main(int argc, char** argv) {
     ExerciseEmptyFolder();
     ExerciseProperties();
     ExerciseScrollPages();
+    ExerciseScrollPageFit();
     ExercisePokopiaMetadata();
     ExerciseZeroId();
     ExerciseIdFilterMinimum();
@@ -750,5 +752,5 @@ int main(int argc, char** argv) {
     ExerciseFilterUsesFileName();
     ExerciseTheme();
     ExerciseValidateThemeCli();
-    std::printf("Qt library: 11 cases / %d assertions passed\n", checks);
+    std::printf("Qt library: 12 cases / %d assertions passed\n", checks);
 }

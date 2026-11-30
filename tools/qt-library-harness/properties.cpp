@@ -11,6 +11,7 @@
 #include <QCheckBox>
 #include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QTabWidget>
 #include <QVBoxLayout>
 #include <QGraphicsScene>
@@ -212,4 +213,59 @@ void ExerciseScrollPages() {
     // Pages owned elsewhere die first, as with the dialogs' unique_ptr tabs.
     pages.clear();
     CHECK(qobject_cast<QScrollArea*>(first)->widget() == nullptr);
+}
+
+namespace {
+
+struct FitResult {
+    bool scrollbar_visible = false;
+    int viewport_height = 0;
+    bool frame_on_screen = false;
+    bool has_frame = false;
+};
+
+// Opens a clamped dialog whose only page keeps `page_height` as its minimum height, and reads the
+// scrollbar right after show with no further resize.
+FitResult ShowClampedDialog(int page_height) {
+    QDialog dialog;
+    auto* const layout = new QVBoxLayout(&dialog);
+    auto* const tabs = new QTabWidget;
+    layout->addWidget(tabs);
+    auto page = std::make_unique<QWidget>();
+    page->setAccessibleName(QStringLiteral("Tall page"));
+    page->setMinimumHeight(page_height);
+    auto* const area = Util::ScrollPage(page.get());
+    tabs->addTab(area, page->accessibleName());
+    // Like the dialogs: sized and clamped while hidden, then shown.
+    dialog.resize(900, 5000);
+    Util::ClampToScreen(&dialog, nullptr);
+    dialog.show();
+    QApplication::processEvents();
+    FitResult result;
+    result.scrollbar_visible = area->verticalScrollBar()->isVisible();
+    result.viewport_height = area->viewport()->height();
+    const QRect available = dialog.screen()->availableGeometry();
+    const QRect frame = dialog.frameGeometry();
+    result.has_frame = frame.height() > dialog.height();
+    result.frame_on_screen = frame.top() >= available.top() && frame.bottom() <= available.bottom();
+    return result;
+}
+
+} // namespace
+
+// The title bar exists only once the native window does, so a dialog clamped while hidden used to
+// keep the whole screen as its height: its bottom fell below the screen and the scroll area, sized
+// for a viewport reaching down there, showed no scrollbar until the user resized the dialog.
+// The offscreen platform draws a frame once the window exists, which reproduces the geometry; the
+// Windows symptom itself (no scrollbar) was reported at 300% on a 4K screen and is not run here.
+void ExerciseScrollPageFit() {
+    const FitResult tall = ShowClampedDialog(5000);
+    CHECK(tall.has_frame);
+    CHECK(tall.frame_on_screen);
+    CHECK(tall.scrollbar_visible);
+    // A page one pixel taller than the viewport that fits the screen needs a scrollbar; a viewport
+    // that reaches below the screen is taller than that page and shows none.
+    const FitResult borderline = ShowClampedDialog(tall.viewport_height + 1);
+    CHECK(borderline.frame_on_screen);
+    CHECK(borderline.scrollbar_visible);
 }
