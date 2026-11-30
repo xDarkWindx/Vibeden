@@ -56,11 +56,24 @@ static int RunValidateTheme(int argc, char* argv[]) {
     }
 #ifdef _WIN32
     // vibeden.exe is a GUI-subsystem program: take the console of the shell that started it, unless
-    // the output is already redirected to a file or a pipe.
-    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-        const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-        if (out == nullptr || out == INVALID_HANDLE_VALUE) {
-            std::freopen("CONOUT$", "w", stdout);
+    // the output is already redirected to a file or a pipe. The check must happen BEFORE
+    // AttachConsole: on Windows 8+ the attach fills in the standard handles itself, so looking
+    // afterwards always finds a valid handle and std::cout would stay silent in an unredirected
+    // cmd/PowerShell window.
+    const auto std_handle_unusable = [](DWORD which) {
+        const HANDLE handle = GetStdHandle(which);
+        return handle == nullptr || handle == INVALID_HANDLE_VALUE ||
+               GetFileType(handle) == FILE_TYPE_UNKNOWN;
+    };
+    const bool out_unusable = std_handle_unusable(STD_OUTPUT_HANDLE);
+    const bool err_unusable = std_handle_unusable(STD_ERROR_HANDLE);
+    if ((out_unusable || err_unusable) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        // The CRT FILE objects still point at the dead handles, so reopen them on the console.
+        if (out_unusable && std::freopen("CONOUT$", "w", stdout) != nullptr) {
+            std::cout.clear();
+        }
+        if (err_unusable && std::freopen("CONOUT$", "w", stderr) != nullptr) {
+            std::cerr.clear();
         }
     }
 #endif
