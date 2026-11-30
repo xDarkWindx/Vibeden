@@ -14,8 +14,9 @@
 // (gpu_modified_ranges) and the provenance of the words (15.15). False positives are expected and harmless.
 //
 // One writer, the back (the buffer cache), with relaxed atomics; the front reads them without a lock after the wait of
-// the cut (15.13 step 1), which orders what the back marked before it. Clear runs at the start of a session, with no
-// back thread (core.cpp, where the health session begins).
+// the cut (15.13 step 1), which orders what the back marked before it. The session's two sets are parts of the page
+// ledger (video_core/page_ledger.h, critical-path-study.md 10.140 U1), cleared when the session lifecycle resets, with no
+// back thread.
 
 #include <algorithm>
 #include <array>
@@ -263,19 +264,8 @@ private:
     std::array<Slot, Slots> table{};
 };
 
-/// The bits of this emulation session. Written by the back (BufferCache), read by the front (DmaPusher).
-[[nodiscard]] inline GpuWrittenPages& SessionGpuWrittenPages() {
-    static GpuWrittenPages pages;
-    return pages;
-}
-
-/// docs/gpu-produced-data-plan.md 15.25 item 3: the pages the whole reach of a written binding covers, past its mark
-/// too. Only to observe the limit the user accepted (GPU bytes past a binding's mark never reach a command list): an
-/// entry with no page in the set above and a page here is counted and logged, never consumed. Same owner, publication
-/// and session reset as the set above.
-[[nodiscard]] inline GpuWrittenPages& SessionGpuReachPages() {
-    static GpuWrittenPages pages;
-    return pages;
-}
-
 } // namespace VideoCommon
+
+// The session sets (SessionGpuWrittenPages, SessionGpuReachPages) belong to the page ledger, which needs GpuWrittenPages
+// complete: included at the end, so every file that reads them through this header keeps finding them here.
+#include "video_core/page_ledger.h"

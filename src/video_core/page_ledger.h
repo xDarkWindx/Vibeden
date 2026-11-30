@@ -24,9 +24,11 @@
 // renderer's construction); the parts keep their own protocols for the threads that use them. Pure (standard library and
 // the part headers); the tests are src/tests/video_core/page_ledger.cpp (frame-stats-harness).
 //
-// Include order: this header never includes held_write_mirror.h (the class is only needed by the caller that creates
-// the mirror): the ledger holds the mirror by pointer, AttachHeldWriteMirror is a template instantiated only by its
-// caller, which has the whole class, and it leaves BeginSession the clear to run.
+// Include order: gpu_written_pages.h includes this header at its END, so that every file that reads its session
+// accessors keeps compiling unchanged. This header therefore never includes held_write_mirror.h (reached
+// from gpu_written_list.h -> gpu_written_pages.h -> here, it would be read before gpu_written_list.h is complete): the
+// ledger holds the mirror by pointer, AttachHeldWriteMirror is a template instantiated only by its caller, which has the
+// whole class, and it leaves BeginSession the clear to run.
 
 #include <array>
 #include <atomic>
@@ -190,6 +192,19 @@ private:
 
 /// The process's ledger; constant-initialised (no guard on the accessors, like the function statics it replaces).
 inline constinit PageLedger session_page_ledger{};
+
+/// The bits of this emulation session. Written by the back (BufferCache), read by the front (DmaPusher).
+[[nodiscard]] inline GpuWrittenPages& SessionGpuWrittenPages() {
+    return session_page_ledger.GpuWritten();
+}
+
+/// docs/gpu-produced-data-plan.md 15.25 item 3: the pages the whole reach of a written binding covers, past its mark
+/// too. Only to observe the limit the user accepted (GPU bytes past a binding's mark never reach a command list): an
+/// entry with no page in the set above and a page here is counted and logged, never consumed. Same owner, publication
+/// and session reset as the set above.
+[[nodiscard]] inline GpuWrittenPages& SessionGpuReachPages() {
+    return session_page_ledger.GpuReach();
+}
 
 /// The emulator, before the first Reset (core.cpp): Reset begins this ledger from then on.
 inline void AttachSessionPageLedger(SessionLifecycle& lifecycle) {

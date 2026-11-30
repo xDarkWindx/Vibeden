@@ -69,7 +69,6 @@
 #include "hid_core/hid_core.h"
 #include "network/network.h"
 #include "video_core/back_thread_stats.h"
-#include "video_core/gpu_written_pages.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/health.h"
 #include "video_core/list_diag.h"
@@ -367,10 +366,6 @@ struct System::Impl {
         }
         // The back thread statistics open their first window with this game, not at the previous one (Smell-D19).
         VideoCommon::BackStats::BeginSession();
-        // docs/gpu-produced-data-plan.md 15.13 step 2: the pages the GPU wrote are sticky for a session; a new one starts
-        // with none. Here no GPU (and no back thread) exists yet.
-        VideoCommon::SessionGpuWrittenPages().Clear();
-        VideoCommon::SessionGpuReachPages().Clear();
         host1x_core.emplace(system);
         VideoCore::CreateGPU(gpu_core, emu_window, system);
         if (!gpu_core)
@@ -399,7 +394,8 @@ struct System::Impl {
         // hooks in Idle. A Load over a running session is a counted violation, said in the log.
         auto& lifecycle = VideoCommon::SessionLifecycle::Current();
         lifecycle.SetSink(&LogSessionLifecycle);
-        // 10.140 (U1): Reset begins the page ledger (its parts cleared, the render marks dropped).
+        // 10.140 (U1): Reset begins the page ledger (the quiet maps, the held-write mirror and the render marks cleared or
+        // dropped; the pages the GPU wrote, sticky for a session, cleared: gpu-produced-data-plan.md 15.13 step 2).
         VideoCommon::AttachSessionPageLedger(lifecycle);
         lifecycle.Reset();
         terminal_suspend.store(false, std::memory_order_release);
