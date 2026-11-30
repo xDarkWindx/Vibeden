@@ -4101,151 +4101,153 @@ void MainWindow::PopulateThemesMenu() {
         return action;
     };
 
-    // One submenu per layer: the packages that declare it, then the option groups of the active one.
+    // One submenu per layer, one entry per package that declares it. A package with variants or
+    // option groups opens its own submenu with them, in the same tree (user, 2026-11-30): picking one
+    // there chooses that package with that setting. A single group without variants is listed flat.
+    using OptionMap = std::map<std::string, std::string>;
+    const auto add_package = [&](QMenu* layer_menu, QActionGroup* packages_group,
+                                 const DesktopTheme::Manifest& package, bool active,
+                                 const std::vector<std::string>& variant_names,
+                                 const QString& variants_title, const QString& base_variant,
+                                 const std::string& active_variant,
+                                 const auto& groups,
+                                 const OptionMap& active_options,
+                                 std::function<DesktopTheme::ThemeChoice()> pick,
+                                 std::function<void(DesktopTheme::ThemeChoice, std::string)> apply_variant,
+                                 std::function<void(DesktopTheme::ThemeChoice&, const std::string&,
+                                                    const std::string&)>
+                                     set_option) {
+        const QString name = label(package.name, package.id);
+        if (variant_names.empty() && groups.empty()) {
+            QAction* action = add_checked(layer_menu, packages_group, name, active);
+            connect(action, &QAction::triggered, this, [apply, pick] { apply(pick()); });
+            return;
+        }
+        QMenu* package_menu = layer_menu->addMenu(name);
+        package_menu->menuAction()->setCheckable(true);
+        package_menu->menuAction()->setChecked(active);
+        packages_group->addAction(package_menu->menuAction());
+        // The current settings of the active package; another package starts on its defaults.
+        const auto base = [this, active, pick] { return active ? theme_host->Current() : pick(); };
+        const bool flat = variant_names.empty() || groups.empty();
+        if (!variant_names.empty()) {
+            QMenu* variants_menu = flat ? package_menu : package_menu->addMenu(variants_title);
+            auto* variants_group = new QActionGroup(variants_menu);
+            for (const auto& variant : variant_names) {
+                QAction* action = add_checked(
+                    variants_menu, variants_group,
+                    variant.empty() ? base_variant : QString::fromStdString(variant),
+                    active && active_variant == variant);
+                connect(action, &QAction::triggered, this,
+                        [base, apply_variant, variant] { apply_variant(base(), variant); });
+            }
+        }
+        for (const auto& group : groups) {
+            QMenu* group_menu = flat && groups.size() == 1 ? package_menu
+                                                           : package_menu->addMenu(label(group.name, group.id));
+            auto* choices_group = new QActionGroup(group_menu);
+            const auto it = active_options.find(group.id);
+            const std::string& selected = it != active_options.end() ? it->second : group.default_choice;
+            for (const auto& option : group.choices) {
+                QAction* action = add_checked(group_menu, choices_group, label(option.name, option.id),
+                                              active && option.id == selected);
+                connect(action, &QAction::triggered, this,
+                        [apply, base, set_option, group_id = group.id, option_id = option.id] {
+                            DesktopTheme::ThemeChoice choice = base();
+                            set_option(choice, group_id, option_id);
+                            apply(choice);
+                        });
+            }
+        }
+    };
+    const auto variant_names_of = [](const auto& variants) {
+        std::vector<std::string> names;
+        if (!variants.empty()) {
+            names.emplace_back(); // the base layout comes first
+            for (const auto& [name, unused] : variants) {
+                names.push_back(name);
+            }
+        }
+        return names;
+    };
+
     for (const bool library : {false, true}) {
         QMenu* layer_menu = menu->addMenu(library ? tr("&Library") : tr("&Interface"));
         auto* packages_group = new QActionGroup(layer_menu);
         const auto& current_id = library ? current.library_id : current.ui_id;
-        const DesktopTheme::Layer* active_layer = nullptr;
         for (const auto& package : packages) {
             const auto& layer = library ? package.library : package.ui;
             if (!layer) {
                 continue;
             }
-            if (package.id == current_id) {
-                active_layer = &*layer;
-            }
-            QAction* action = add_checked(layer_menu, packages_group,
-                                          label(package.name, package.id), package.id == current_id);
-            connect(action, &QAction::triggered, this, [this, apply, library, id = package.id] {
+            const auto pick = [this, library, id = package.id] {
                 DesktopTheme::ThemeChoice choice = theme_host->Current();
                 // A newly chosen package starts on its defaults, as in the Configure picker.
                 if (library) {
                     choice.library_id = id;
                     choice.library_variant.clear();
                     choice.library_options.clear();
-                } else {
-                    // A package's own library and overlay come along with its interface (8.6 item 5).
-                    const auto pick = DesktopTheme::PickInterface(choice, id, theme_host->Packages());
-                    choice = pick.choice;
-                    if (const auto note = DesktopTheme::JoinedLayersNote(pick); !note.empty()) {
-                        LOG_INFO(Frontend, "{}", note);
-                    }
+                    return choice;
                 }
-                apply(choice);
-            });
-        }
-        if (active_layer == nullptr) {
-            continue;
-        }
-        if (library && !active_layer->variants.empty()) {
-            QMenu* variants_menu = layer_menu->addMenu(tr("&Layout"));
-            auto* variants_group = new QActionGroup(variants_menu);
-            std::vector<std::string> names{std::string{}};
-            for (const auto& [name, layout] : active_layer->variants) {
-                names.push_back(name);
-            }
-            for (const auto& name : names) {
-                const QString text =
-                    name.empty() ? tr("Base layout") : QString::fromStdString(name);
-                QAction* action = add_checked(variants_menu, variants_group, text,
-                                              current.library_variant == name);
-                connect(action, &QAction::triggered, this, [this, name] {
-                    // The list mode follows, so ChoiceForMode and the code that reads the mode
-                    // agree with the variant picked here.
-                    const auto previous_mode = UISettings::values.game_list_mode.GetValue();
-                    UISettings::values.game_list_mode = GameListModeForVariant(name);
-                    DesktopTheme::ThemeChoice choice = theme_host->Current();
-                    choice.library_variant = name;
-                    if (const auto problem = ApplyThemeChoice(choice)) {
-                        // The theme kept its old variant, so the list mode goes back with it.
-                        UISettings::values.game_list_mode = previous_mode;
-                        QMessageBox::warning(this, tr("Theme"), *problem);
-                        return;
-                    }
-                    CheckIconSize();
-                });
-            }
-        }
-        const auto& options = library ? current.library_options : current.ui_options;
-        for (const auto& group : active_layer->options) {
-            QMenu* group_menu = layer_menu->addMenu(label(group.name, group.id));
-            auto* choices_group = new QActionGroup(group_menu);
-            const auto it = options.find(group.id);
-            const std::string& selected = it != options.end() ? it->second : group.default_choice;
-            for (const auto& option : group.choices) {
-                QAction* action = add_checked(group_menu, choices_group,
-                                              label(option.name, option.id), option.id == selected);
-                connect(action, &QAction::triggered, this,
-                        [this, apply, library, group_id = group.id, option_id = option.id] {
-                            DesktopTheme::ThemeChoice choice = theme_host->Current();
-                            (library ? choice.library_options : choice.ui_options)[group_id] =
-                                option_id;
-                            apply(choice);
+                // A package's own library and overlay come along with its interface (8.6 item 5).
+                const auto picked = DesktopTheme::PickInterface(choice, id, theme_host->Packages());
+                if (const auto note = DesktopTheme::JoinedLayersNote(picked); !note.empty()) {
+                    LOG_INFO(Frontend, "{}", note);
+                }
+                return picked.choice;
+            };
+            const auto apply_library_variant = [this](DesktopTheme::ThemeChoice choice, std::string name) {
+                // The list mode follows, so ChoiceForMode and the code that reads the mode agree
+                // with the variant picked here.
+                const auto previous_mode = UISettings::values.game_list_mode.GetValue();
+                UISettings::values.game_list_mode = GameListModeForVariant(name);
+                choice.library_variant = std::move(name);
+                if (const auto problem = ApplyThemeChoice(choice)) {
+                    // The theme kept its old variant, so the list mode goes back with it.
+                    UISettings::values.game_list_mode = previous_mode;
+                    QMessageBox::warning(this, tr("Theme"), *problem);
+                    return;
+                }
+                CheckIconSize();
+            };
+            add_package(layer_menu, packages_group, package, package.id == current_id,
+                        library ? variant_names_of(layer->variants) : std::vector<std::string>{},
+                        tr("&Layout"), tr("Base layout"), current.library_variant, layer->options,
+                        library ? current.library_options : current.ui_options, pick,
+                        apply_library_variant,
+                        [library](DesktopTheme::ThemeChoice& choice, const std::string& group,
+                                  const std::string& option) {
+                            (library ? choice.library_options : choice.ui_options)[group] = option;
                         });
-            }
         }
     }
 
-    // Overlay: the packages that declare the layer, the active one's variants and option groups,
-    // then the player's blocks and position for it.
+    // Overlay: the packages that declare the layer (with their variants and option groups), then the
+    // player's blocks and position for it.
     QMenu* overlay_menu = menu->addMenu(tr("&Overlay"));
     auto* overlay_packages = new QActionGroup(overlay_menu);
-    const DesktopTheme::OverlayLayer* active_overlay = nullptr;
     for (const auto& package : packages) {
         if (!package.overlay) {
             continue;
         }
-        if (package.id == current.overlay_id) {
-            active_overlay = &*package.overlay;
-        }
-        QAction* action = add_checked(overlay_menu, overlay_packages, label(package.name, package.id),
-                                      package.id == current.overlay_id);
-        connect(action, &QAction::triggered, this, [this, apply, id = package.id] {
-            DesktopTheme::ThemeChoice choice = theme_host->Current();
-            choice.overlay_id = id;
-            choice.overlay_variant.clear();
-            choice.overlay_options.clear();
-            apply(choice);
-        });
-    }
-    if (active_overlay != nullptr) {
-        if (!active_overlay->variants.empty()) {
-            QMenu* variants_menu = overlay_menu->addMenu(tr("&Variant"));
-            auto* variants_group = new QActionGroup(variants_menu);
-            std::vector<std::string> names{std::string{}};
-            for (const auto& [name, patch] : active_overlay->variants) {
-                names.push_back(name);
-            }
-            for (const auto& name : names) {
-                QAction* action = add_checked(
-                    variants_menu, variants_group,
-                    name.empty() ? tr("Base") : QString::fromStdString(name),
-                    current.overlay_variant == name);
-                connect(action, &QAction::triggered, this, [this, apply, name] {
-                    DesktopTheme::ThemeChoice choice = theme_host->Current();
-                    choice.overlay_variant = name;
-                    apply(choice);
-                });
-            }
-        }
-        for (const auto& group : active_overlay->options) {
-            QMenu* group_menu = overlay_menu->addMenu(label(group.name, group.id));
-            auto* choices_group = new QActionGroup(group_menu);
-            const auto it = current.overlay_options.find(group.id);
-            const std::string& selected =
-                it != current.overlay_options.end() ? it->second : group.default_choice;
-            for (const auto& option : group.choices) {
-                QAction* action = add_checked(group_menu, choices_group,
-                                              label(option.name, option.id), option.id == selected);
-                connect(action, &QAction::triggered, this,
-                        [this, apply, group_id = group.id, option_id = option.id] {
-                            DesktopTheme::ThemeChoice choice = theme_host->Current();
-                            choice.overlay_options[group_id] = option_id;
-                            apply(choice);
-                        });
-            }
-        }
+        add_package(
+            overlay_menu, overlay_packages, package, package.id == current.overlay_id,
+            variant_names_of(package.overlay->variants), tr("&Variant"), tr("Base"),
+            current.overlay_variant, package.overlay->options, current.overlay_options,
+            [this, id = package.id] {
+                DesktopTheme::ThemeChoice choice = theme_host->Current();
+                choice.overlay_id = id;
+                choice.overlay_variant.clear();
+                choice.overlay_options.clear();
+                return choice;
+            },
+            [apply](DesktopTheme::ThemeChoice choice, std::string name) {
+                choice.overlay_variant = std::move(name);
+                apply(choice);
+            },
+            [](DesktopTheme::ThemeChoice& choice, const std::string& group, const std::string& option) {
+                choice.overlay_options[group] = option;
+            });
     }
     overlay_menu->addSeparator();
     AddOverlayPlayerMenus(overlay_menu);
