@@ -59,4 +59,9 @@ struct BuiltinSource {
 [[nodiscard]] ThemeChoice ChoiceForMode(ThemeChoice choice, std::string_view mode_name,
                                         const std::vector<Manifest>& manifests);
 
+// The overlay layer the choice names, resolved (base, variant, options); an error when the package is
+// not listed, has no overlay layer, or the variant or an option is not declared.
+[[nodiscard]] std::variant<OverlaySettings, OverlayResolveError> ResolveOverlayChoice(
+    const std::vector<Manifest>& manifests, const ThemeChoice& choice);
+
 } // namespace DesktopTheme

@@ -39,7 +39,9 @@ def expect(passes, doc, label):
 SHIPPED = ["src/yuzu/theme/packages/classic/theme.json",
            "src/yuzu/theme/packages/studio/theme.json",
            "src/yuzu/theme/packages/lounge/theme.json",
-           "tools/theme-manifest-harness/fixtures/vitrine.json"]
+           "tools/theme-manifest-harness/fixtures/vitrine.json"] + [
+    f"src/yuzu/theme/packages/{name}/theme.json"
+    for name in ("overlay-padrao", "neon", "flat", "compacto", "vidro")]
 for path in SHIPPED:
     expect(True, json.load(open(path)), path)
 

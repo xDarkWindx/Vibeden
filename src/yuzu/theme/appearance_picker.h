@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -37,10 +38,11 @@ namespace DesktopTheme {
     const QString& source_dir, const std::string& source_id, const QString& name,
     const std::vector<Manifest>& listed, const std::filesystem::path& themes_dir);
 
-// The theme part of Configure -> UI: "Interface theme" and "Library theme", each a combo of the
-// packages that have that layer, followed by one combo per option group of the chosen package (the
-// group's name, its choices' names), rebuilt when the package changes. Library variants stay with
-// the game list mode and the filter menu, so a package keeps its variant only while it stays chosen.
+// The theme part of Configure -> UI: "Interface theme", "Library theme" and "Overlay theme", each a
+// combo of the packages that have that layer, followed by one combo per option group of the chosen
+// package (the group's name, its choices' names), rebuilt when the package changes. Library variants
+// stay with the game list mode and the filter menu, and overlay variants with the Themes menu, so a
+// package keeps its variant only while it stays chosen.
 class AppearancePicker : public QWidget {
     Q_OBJECT
 
@@ -95,8 +97,17 @@ protected:
     void changeEvent(QEvent* event) override;
 
 private:
+    enum class Which { Ui, Library, Overlay };
+    // A layer's option groups as the rows show them: IDs and labels only.
+    struct GroupView {
+        std::string id;
+        std::string name;
+        std::string default_choice;
+        std::vector<std::pair<std::string, std::string>> choices; // ID, label
+    };
+
     struct Row {
-        bool library = false;
+        Which which = Which::Ui;
         QLabel* label = nullptr;
         QComboBox* package = nullptr;
         QWidget* actions = nullptr; // the row under the combo with the two buttons
@@ -108,7 +119,11 @@ private:
 
     void FillPackages(Row& row, const std::string& selected);
     void RebuildGroups(Row& row);
-    const Layer* LayerOf(const Row& row, const std::string& package_id) const;
+    // Nullopt when the package does not declare the row's layer.
+    std::optional<std::vector<GroupView>> GroupsOf(const Row& row, const std::string& package_id) const;
+    std::array<Row*, 3> Rows() {
+        return {&ui_row, &library_row, &overlay_row};
+    }
     // The choice with every declared group present (defaults filled) and unknown groups dropped.
     ThemeChoice Normalized(ThemeChoice choice) const;
     void Retranslate();
@@ -127,6 +142,7 @@ private:
     QLabel* recovery = nullptr;
     Row ui_row;
     Row library_row;
+    Row overlay_row;
 };
 
 } // namespace DesktopTheme

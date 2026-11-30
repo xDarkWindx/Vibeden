@@ -8,6 +8,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <file alias="classic/theme.json">packages/classic/theme.json</file>
         <file alias="studio/theme.json">packages/studio/theme.json</file>
         <file alias="lounge/theme.json">packages/lounge/theme.json</file>
+        <file alias="overlay-padrao/theme.json">packages/overlay-padrao/theme.json</file>
+        <file alias="neon/theme.json">packages/neon/theme.json</file>
+        <file alias="flat/theme.json">packages/flat/theme.json</file>
+        <file alias="compacto/theme.json">packages/compacto/theme.json</file>
+        <file alias="vidro/theme.json">packages/vidro/theme.json</file>
         <file alias="structure.qss">structure.qss</file>
     </qresource>
 </RCC>

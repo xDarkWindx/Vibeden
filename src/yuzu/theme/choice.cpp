@@ -62,6 +62,12 @@ bool ParseOptions(std::string_view text, std::map<std::string, std::string>& out
 
 } // namespace
 
+bool SameWindowLayers(const ThemeChoice& a, const ThemeChoice& b) {
+    return a.ui_id == b.ui_id && a.ui_variant == b.ui_variant && a.ui_options == b.ui_options &&
+           a.library_id == b.library_id && a.library_variant == b.library_variant &&
+           a.library_options == b.library_options;
+}
+
 std::string FormatChoice(const ThemeChoice& choice) {
     return "v3|ui=" + choice.ui_id + "|uiv=" + choice.ui_variant +
            "|uio=" + FormatOptions(choice.ui_options) + "|lib=" + choice.library_id +

@@ -29,6 +29,10 @@ struct ThemeChoice {
     bool operator==(const ThemeChoice&) const = default;
 };
 
+// True when both choices name the same interface and library layers (package, variant, options):
+// a change of the overlay alone rebuilds nothing in the window.
+[[nodiscard]] bool SameWindowLayers(const ThemeChoice& a, const ThemeChoice& b);
+
 struct ChoiceError {
     std::string message;
 };

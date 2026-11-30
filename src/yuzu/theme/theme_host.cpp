@@ -304,6 +304,21 @@ bool ThemeHost::Commit() {
     return true;
 }
 
+bool ThemeHost::SetOverlay(const ThemeChoice& choice, bool announce) {
+    if (preview_active || applying) {
+        LOG_ERROR(Frontend, "Overlay theme '{}' not taken: a theme preview or change is running",
+                  choice.overlay_id);
+        return false;
+    }
+    current.overlay_id = choice.overlay_id;
+    current.overlay_variant = choice.overlay_variant;
+    current.overlay_options = choice.overlay_options;
+    if (announce) {
+        emit Committed(current);
+    }
+    return true;
+}
+
 void ThemeHost::Reapply() {
     if (applied_ui_key.empty()) {
         return;

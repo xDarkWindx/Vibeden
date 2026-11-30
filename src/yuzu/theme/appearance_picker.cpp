@@ -37,8 +37,34 @@ std::string CurrentId(const QComboBox* combo) {
     return combo->currentData().toString().toStdString();
 }
 
-bool HasChoice(const OptionGroup& group, const std::string& id) {
-    return std::ranges::find(group.choices, id, &OptionChoice::id) != group.choices.end();
+template <typename Group>
+bool HasChoice(const Group& group, const std::string& id) {
+    return std::ranges::any_of(group.choices, [&](const auto& choice) { return choice.first == id; });
+}
+
+// The fields of one layer in a choice, by row.
+template <typename Choice, typename Which>
+auto& IdOf(Which which, Choice& choice) {
+    return which == Which::Ui ? choice.ui_id : which == Which::Library ? choice.library_id : choice.overlay_id;
+}
+template <typename Choice, typename Which>
+auto& VariantOf(Which which, Choice& choice) {
+    return which == Which::Ui        ? choice.ui_variant
+           : which == Which::Library ? choice.library_variant
+                                     : choice.overlay_variant;
+}
+template <typename Choice, typename Which>
+auto& OptionsOf(Which which, Choice& choice) {
+    return which == Which::Ui        ? choice.ui_options
+           : which == Which::Library ? choice.library_options
+                                     : choice.overlay_options;
+}
+
+template <typename Which>
+QString Prefix(Which which) {
+    return which == Which::Ui        ? QStringLiteral("interface")
+           : which == Which::Library ? QStringLiteral("library")
+                                     : QStringLiteral("overlay");
 }
 
 bool DecodesAsImage(const std::filesystem::path& path, std::string& error) {
@@ -157,9 +183,10 @@ AppearancePicker::AppearancePicker(Context context_, QWidget* parent)
     recovery->setWordWrap(true);
     recovery->setVisible(!context.recovery_note.isEmpty());
     form->addRow(recovery);
-    library_row.library = true;
-    for (auto* row : {&ui_row, &library_row}) {
-        const QString prefix = row->library ? QStringLiteral("library") : QStringLiteral("interface");
+    library_row.which = Which::Library;
+    overlay_row.which = Which::Overlay;
+    for (auto* row : Rows()) {
+        const QString prefix = Prefix(row->which);
         row->label = new QLabel(this);
         row->package = new QComboBox(this);
         row->package->setObjectName(prefix + QStringLiteral("Theme"));
@@ -175,7 +202,7 @@ AppearancePicker::AppearancePicker(Context context_, QWidget* parent)
         buttons->addStretch();
         form->addRow(row->label, row->package);
         form->addRow(QString{}, row->actions);
-        FillPackages(*row, row->library ? applied.library_id : applied.ui_id);
+        FillPackages(*row, IdOf(row->which, applied));
         RebuildGroups(*row);
         connect(row->package, &QComboBox::currentIndexChanged, this, [this, row] {
             RebuildGroups(*row);
@@ -248,11 +275,15 @@ void AppearancePicker::CreateCopy(Row& row) {
     auto reloaded = context.reload();
     packages = std::move(reloaded.manifests);
     external_roots = std::move(reloaded.external_roots);
-    const std::string other_id = CurrentId(row.library ? ui_row.package : library_row.package);
-    for (auto* each : {&ui_row, &library_row}) {
-        // The copy is selected where its source was; the other row keeps what it showed.
-        const bool here = each == &row || other_id == id;
-        FillPackages(*each, here ? new_id : CurrentId(each->package));
+    std::array<std::string, 3> shown;
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+        shown[i] = CurrentId(Rows()[i]->package);
+    }
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+        Row* each = Rows()[i];
+        // The copy is selected where its source was; the other rows keep what they showed.
+        const bool here = each == &row || shown[i] == id;
+        FillPackages(*each, here ? new_id : shown[i]);
         RebuildGroups(*each);
         UpdateButtons(*each);
     }
@@ -280,20 +311,42 @@ void AppearancePicker::OpenFolder(const Row& row) {
     }
 }
 
-const Layer* AppearancePicker::LayerOf(const Row& row, const std::string& package_id) const {
+std::optional<std::vector<AppearancePicker::GroupView>> AppearancePicker::GroupsOf(
+    const Row& row, const std::string& package_id) const {
     const auto it = std::ranges::find(packages, package_id, &Manifest::id);
     if (it == packages.end()) {
-        return nullptr;
+        return std::nullopt;
     }
-    const auto& layer = row.library ? it->library : it->ui;
-    return layer ? &*layer : nullptr;
+    std::vector<GroupView> out;
+    const auto add = [&out](const auto& groups) {
+        for (const auto& group : groups) {
+            GroupView view{group.id, group.name, group.default_choice, {}};
+            for (const auto& choice : group.choices) {
+                view.choices.emplace_back(choice.id, choice.name);
+            }
+            out.push_back(std::move(view));
+        }
+    };
+    if (row.which == Which::Overlay) {
+        if (!it->overlay) {
+            return std::nullopt;
+        }
+        add(it->overlay->options);
+        return out;
+    }
+    const auto& layer = row.which == Which::Library ? it->library : it->ui;
+    if (!layer) {
+        return std::nullopt;
+    }
+    add(layer->options);
+    return out;
 }
 
 void AppearancePicker::FillPackages(Row& row, const std::string& selected) {
     const QSignalBlocker blocker(row.package);
     row.package->clear();
     for (const auto& manifest : packages) {
-        if (LayerOf(row, manifest.id) != nullptr) {
+        if (GroupsOf(row, manifest.id)) {
             row.package->addItem(Text(manifest.name, manifest.id), QString::fromStdString(manifest.id));
         }
     }
@@ -323,24 +376,23 @@ void AppearancePicker::RebuildGroups(Row& row) {
     }
     row.groups.clear();
     const std::string package_id = CurrentId(row.package);
-    const Layer* layer = LayerOf(row, package_id);
-    if (layer == nullptr) {
+    const auto groups = GroupsOf(row, package_id);
+    if (!groups) {
         return;
     }
     // The applied values while the applied package stays chosen; a newly chosen package starts on
     // its defaults.
-    const auto& applied_id = row.library ? applied.library_id : applied.ui_id;
-    const auto& applied_options = row.library ? applied.library_options : applied.ui_options;
+    const auto& applied_id = IdOf(row.which, applied);
+    const auto& applied_options = OptionsOf(row.which, applied);
     int position = 0;
     QFormLayout::ItemRole role{};
     form->getWidgetPosition(row.actions, &position, &role);
-    for (const auto& group : layer->options) {
+    for (const auto& group : *groups) {
         auto* combo = new QComboBox(this);
         combo->setObjectName(QStringLiteral("%1Option:%2")
-                                 .arg(row.library ? QStringLiteral("library") : QStringLiteral("interface"),
-                                      QString::fromStdString(group.id)));
-        for (const auto& choice : group.choices) {
-            combo->addItem(Text(choice.name, choice.id), QString::fromStdString(choice.id));
+                                 .arg(Prefix(row.which), QString::fromStdString(group.id)));
+        for (const auto& [choice_id, choice_name] : group.choices) {
+            combo->addItem(Text(choice_name, choice_id), QString::fromStdString(choice_id));
         }
         std::string wanted = group.default_choice;
         if (package_id == applied_id) {
@@ -359,36 +411,45 @@ void AppearancePicker::RebuildGroups(Row& row) {
 
 ThemeChoice AppearancePicker::Choice() const {
     ThemeChoice choice;
-    choice.ui_id = CurrentId(ui_row.package);
-    choice.library_id = CurrentId(library_row.package);
-    choice.ui_variant = choice.ui_id == applied.ui_id ? applied.ui_variant : std::string{};
-    choice.library_variant =
-        choice.library_id == applied.library_id ? applied.library_variant : std::string{};
-    for (const auto& [id, combo] : ui_row.groups) {
-        choice.ui_options[id] = CurrentId(combo);
-    }
-    for (const auto& [id, combo] : library_row.groups) {
-        choice.library_options[id] = CurrentId(combo);
+    for (const Row* row : {&ui_row, &library_row, &overlay_row}) {
+        if (row->which == Which::Overlay && row->package->count() == 0) {
+            // No listed package has an overlay layer (a catalog without the built-ins): the picker
+            // leaves the overlay as it was applied.
+            choice.overlay_id = applied.overlay_id;
+            choice.overlay_variant = applied.overlay_variant;
+            choice.overlay_options = applied.overlay_options;
+            continue;
+        }
+        auto& id = IdOf(row->which, choice);
+        id = CurrentId(row->package);
+        VariantOf(row->which, choice) =
+            id == IdOf(row->which, applied) ? VariantOf(row->which, applied) : std::string{};
+        auto& options = OptionsOf(row->which, choice);
+        options.clear();
+        for (const auto& [group, combo] : row->groups) {
+            options[group] = CurrentId(combo);
+        }
     }
     return choice;
 }
 
 ThemeChoice AppearancePicker::Normalized(ThemeChoice choice) const {
-    const auto fill = [&](const Row& row, const std::string& id,
-                          std::map<std::string, std::string>& options) {
+    for (const Row* row : {&ui_row, &library_row, &overlay_row}) {
+        auto& options = OptionsOf(row->which, choice);
         std::map<std::string, std::string> out;
-        if (const Layer* layer = LayerOf(row, id)) {
-            for (const auto& group : layer->options) {
+        if (const auto groups = GroupsOf(*row, IdOf(row->which, choice))) {
+            for (const auto& group : *groups) {
                 const auto it = options.find(group.id);
                 out[group.id] = it != options.end() && HasChoice(group, it->second)
                                     ? it->second
                                     : group.default_choice;
             }
+        } else if (row->which == Which::Overlay) {
+            // Not listed: compared as saved, like the overlay Choice() keeps.
+            continue;
         }
         options = std::move(out);
-    };
-    fill(ui_row, choice.ui_id, choice.ui_options);
-    fill(library_row, choice.library_id, choice.library_options);
+    }
     return choice;
 }
 
@@ -402,8 +463,8 @@ std::optional<QString> AppearancePicker::Apply() {
     }
     if (auto problem = context.apply(picked)) {
         // The host is back on the applied choice; the combos follow it.
-        for (auto* row : {&ui_row, &library_row}) {
-            FillPackages(*row, row->library ? applied.library_id : applied.ui_id);
+        for (auto* row : Rows()) {
+            FillPackages(*row, IdOf(row->which, applied));
             RebuildGroups(*row);
             UpdateButtons(*row);
         }
@@ -423,7 +484,8 @@ void AppearancePicker::ApplyPicked() {
 void AppearancePicker::Retranslate() {
     ui_row.label->setText(tr("Interface theme:"));
     library_row.label->setText(tr("Library theme:"));
-    for (auto* row : {&ui_row, &library_row}) {
+    overlay_row.label->setText(tr("Overlay theme:"));
+    for (auto* row : Rows()) {
         row->copy->setText(tr("Create editable copy"));
         row->open_folder->setText(tr("Open folder"));
         UpdateButtons(*row);

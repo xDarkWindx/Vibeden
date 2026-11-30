@@ -4098,7 +4098,7 @@ void ExerciseAppearanceDialog() {
     };
     ThemeFixture f;
     auto catalog = build();
-    CHECK(catalog.builtins.size() == 3 && catalog.externals.size() == 1 && !catalog.problems.empty());
+    CHECK(catalog.builtins.size() == DesktopTheme::BuiltinIds.size() && catalog.externals.size() == 1 && !catalog.problems.empty());
     f.host->SetPackages(catalog.manifests, DesktopTheme::ResourceIndex(catalog));
     CHECK(f.Apply("classic"));
     int commits = 0;
@@ -4268,9 +4268,20 @@ void ExerciseAppearanceDialog() {
         };
         const auto baseline_orphans = orphans();
         const auto picker_widgets = picker.findChildren<QComboBox*>().size();
-        for (const auto ui_id : DesktopTheme::BuiltinIds) {
-            for (const auto library_id : DesktopTheme::BuiltinIds) {
-                const std::string ui(ui_id), library(library_id);
+        // The built-ins that declare each layer (the overlay packages declare neither).
+        const auto with_layer = [&](bool library_layer) {
+            std::vector<std::string> ids;
+            for (const auto& manifest : catalog.manifests) {
+                if (DesktopTheme::IsBuiltinId(manifest.id) &&
+                    (library_layer ? manifest.library.has_value() : manifest.ui.has_value())) {
+                    ids.push_back(manifest.id);
+                }
+            }
+            return ids;
+        };
+        CHECK(with_layer(false).size() == 3 && with_layer(true).size() == 3);
+        for (const auto& ui : with_layer(false)) {
+            for (const auto& library : with_layer(true)) {
                 QPointer<QWidget> previous_root = f.host->HostWidget();
                 CHECK(pick(picker, "interfaceTheme", ui.c_str()) && pick(picker, "libraryTheme", library.c_str()));
                 const auto problem = picker.Apply();

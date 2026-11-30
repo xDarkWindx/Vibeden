@@ -150,6 +150,15 @@ std::variant<OverlaySettings, OverlayResolveError> ResolveOverlay(
     return settings;
 }
 
+OverlaySettings FallbackOverlaySettings() {
+    OverlaySettings settings;
+    settings.blocks = {OverlayBlock::Frametime, OverlayBlock::Fps,      OverlayBlock::Graph,
+                       OverlayBlock::Threads,   OverlayBlock::Policies, OverlayBlock::Stats,
+                       OverlayBlock::Header,    OverlayBlock::Tail,     OverlayBlock::Settling,
+                       OverlayBlock::Shaders,   OverlayBlock::Vram};
+    return settings;
+}
+
 std::vector<OverlayRow> LayoutOverlayRows(const std::vector<OverlayBlock>& blocks, int columns,
                                           const std::vector<OverlayBlock>& hidden) {
     std::vector<OverlayBlock> shown;

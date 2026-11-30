@@ -632,10 +632,45 @@ int main() {
             return true;
         };
         const auto with_builtins = BuildCatalog(shipped, themes_dir, decoder);
-        check(!with_builtins.builtin_error && with_builtins.builtins.size() == 3 &&
+        check(!with_builtins.builtin_error && with_builtins.builtins.size() == BuiltinIds.size() &&
                   with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "studio" &&
-                  with_builtins.manifests[2].id == "lounge" && with_builtins.warning_counts.empty(),
-              "the three shipped packages load first, without warnings");
+                  with_builtins.manifests[2].id == "lounge" && with_builtins.warning_counts.empty() &&
+                  with_builtins.problems.size() == discovered.problems.size(),
+              "the shipped packages load first, without warnings or problems");
+        // 8.2 item 3: the five overlay packages are overlay-only, load with no warning and resolve with
+        // their defaults; overlay-padrao keeps today's blocks (every block but none new).
+        for (const auto id : {"overlay-padrao", "neon", "flat", "compacto", "vidro"}) {
+            const auto it = std::ranges::find(with_builtins.manifests, std::string(id), &Manifest::id);
+            check(it != with_builtins.manifests.end() && it->overlay && !it->ui && !it->library &&
+                      !it->name.empty(),
+                  std::string("built-in overlay ") + id + " is listed with only an overlay layer");
+            if (it == with_builtins.manifests.end()) {
+                continue;
+            }
+            const auto resolved = ResolveOverlay(id, *it->overlay, "", {});
+            check(std::holds_alternative<OverlaySettings>(resolved),
+                  std::string("built-in overlay ") + id + " resolves with its defaults");
+            for (const auto& group : it->overlay->options) {
+                for (const auto& choice : group.choices) {
+                    check(std::holds_alternative<OverlaySettings>(
+                              ResolveOverlay(id, *it->overlay, "", {{group.id, choice.id}})),
+                          std::string("built-in overlay ") + id + " resolves option " + choice.id);
+                }
+            }
+        }
+        {
+            const auto padrao = std::ranges::find(with_builtins.manifests, std::string("overlay-padrao"),
+                                                  &Manifest::id);
+            const auto settings = std::get<OverlaySettings>(ResolveOverlay("overlay-padrao", *padrao->overlay, "", {}));
+            check(settings.blocks.size() == OverlayBlockNames.size() && settings.columns == 1 &&
+                      settings.anchor == OverlayAnchor::TopLeft && settings.scale == 1.0 &&
+                      !settings.style.background && settings.style.colors.at("fps") == "#ff0000" &&
+                      settings.style.colors.at("frametime") == "#0000ff",
+                  "overlay-padrao shows every block on the window colors with today's labels");
+            const auto compact = std::ranges::find(with_builtins.manifests, std::string("compacto"), &Manifest::id);
+            check(std::get<OverlaySettings>(ResolveOverlay("compacto", *compact->overlay, "", {})).columns == 2,
+                  "compacto has two columns");
+        }
         const auto index = ResourceIndex(with_builtins);
         check(index.contains("studio") && index.contains("lounge") && index.contains("my-theme"),
               "the resource index lists built-in and external packages");
@@ -668,7 +703,7 @@ int main() {
         auto with_broken = shipped;
         with_broken.push_back({"art-builtin", art.dump()});
         const auto partial = BuildCatalog(with_broken, themes_dir, decoder);
-        check(!partial.builtin_error && partial.builtins.size() == 3 &&
+        check(!partial.builtin_error && partial.builtins.size() == BuiltinIds.size() &&
                   std::ranges::any_of(partial.problems, [](const PackageProblem& p) {
                       return p.package == "art-builtin";
                   }),
@@ -1622,6 +1657,13 @@ int main() {
                                 "v1|ui=a|uiv=|uio=|lib=a|libv=|libo="}) {
             check(std::holds_alternative<ChoiceError>(ParseChoice(bad)), bad);
         }
+        // A change of the overlay alone leaves the window layers the same (no rebuild of the window).
+        ThemeChoice other_overlay = rich;
+        other_overlay.overlay_id = "vidro";
+        ThemeChoice other_library = rich;
+        other_library.library_options = {{"art", "rich"}};
+        check(SameWindowLayers(rich, other_overlay) && !SameWindowLayers(rich, other_library),
+              "only the interface and library fields decide whether the window is rebuilt");
         // The old-theme migration over a v2 line keeps working and writes v3.
         const auto migrated = MigrateAppearance("v2|ui=classic|uiv=|uio=|lib=classic|libv=|libo=", "qdarkstyle");
         ThemeChoice dark;

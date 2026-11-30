@@ -63,6 +63,19 @@ std::map<std::string, ResourceMap> ResourceIndex(const Catalog& catalog) {
     return index;
 }
 
+std::variant<OverlaySettings, OverlayResolveError> ResolveOverlayChoice(
+    const std::vector<Manifest>& manifests, const ThemeChoice& choice) {
+    const auto package = std::ranges::find(manifests, choice.overlay_id, &Manifest::id);
+    if (package == manifests.end()) {
+        return OverlayResolveError{choice.overlay_id, "$", "Theme package is not available"};
+    }
+    if (!package->overlay) {
+        return OverlayResolveError{choice.overlay_id, "$.overlay", "Package has no overlay layer"};
+    }
+    return ResolveOverlay(choice.overlay_id, *package->overlay, choice.overlay_variant,
+                          choice.overlay_options);
+}
+
 ThemeChoice ChoiceForMode(ThemeChoice choice, std::string_view mode_name,
                           const std::vector<Manifest>& manifests) {
     if (!choice.library_variant.empty() || (mode_name != "grid" && mode_name != "carousel")) {

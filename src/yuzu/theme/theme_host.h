@@ -118,6 +118,10 @@ public:
     }
     void Cancel();
     bool Commit();
+    // Takes the overlay layer of `choice` (package, variant, options) into the current choice without
+    // rebuilding the window, and announces it as Committed when `announce` (an opening-time fallback
+    // does not, so the saved choice stays). False, logged, while a preview or an apply is running.
+    bool SetOverlay(const ThemeChoice& choice, bool announce);
 
     // Builds the current choice again with the objects it already has (the collection, its selection
     // and the search text stay): a language change does this so labels and names are the new ones.

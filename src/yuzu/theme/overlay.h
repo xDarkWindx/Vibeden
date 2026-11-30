@@ -124,6 +124,10 @@ struct OverlaySettings {
 // The built-in overlay package every saved choice without one uses, and the fallback of the layer.
 inline constexpr std::string_view DefaultOverlayPackage = "overlay-padrao";
 
+// What the overlay shows when even the default package did not load (a build defect, logged by the
+// caller): every block, in the order of the overlay before the themes, on the window colors.
+[[nodiscard]] OverlaySettings FallbackOverlaySettings();
+
 struct OverlayResolveError {
     std::string package;
     std::string json_path;

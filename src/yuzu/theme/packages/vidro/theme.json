@@ -1,0 +1,21 @@
+{
+  "formatVersion": 1,
+  "id": "vidro",
+  "name": "Vidro",
+  "overlay": {
+    "blocks": ["fps", "frametime", "graph", "tail", "settling", "vram"],
+    "anchor": "topLeft",
+    "margin": 14,
+    "style": {"radius": 14, "padding": 12, "gap": 6, "text": "#ffffff", "label": "#dce9ff",
+              "graph": "#ffffff14", "fps": "#ffffff", "frametime": "#a8c8ff", "good": "#b9f6ca",
+              "warn": "#ffe57f", "bad": "#ff8a80"},
+    "options": {
+      "tom": {"name": "Tom", "default": "claro", "choices": {
+        "claro": {"name": "Claro", "style": {"background": "#ffffff26",
+          "border": {"color": "#ffffff73", "width": 1}}},
+        "escuro": {"name": "Escuro", "style": {"background": "#00000059",
+          "border": {"color": "#ffffff40", "width": 1}}}
+      }}
+    }
+  }
+}
