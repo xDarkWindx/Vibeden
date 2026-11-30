@@ -169,7 +169,7 @@ add_executable(yuzu
     theme/host.cpp theme/host.h
     theme/look.cpp theme/look.h
     theme/panel.cpp theme/panel.h theme/panel_state.cpp theme/panel_state.h
-    theme/status.cpp theme/status.h theme/status_leaf.cpp theme/status_leaf.h
+    theme/status.cpp theme/status.h theme/status_bar_gate.cpp theme/status_bar_gate.h theme/status_leaf.cpp theme/status_leaf.h
     theme/host_metrics.cpp theme/host_metrics.h
     theme/leaves.cpp theme/leaves.h theme/entry_snapshot.h
     theme/image.cpp theme/image.h

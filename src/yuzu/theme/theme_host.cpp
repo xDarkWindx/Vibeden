@@ -841,6 +841,7 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     current = choice;
     // The previous composition's look fonts go now; its widgets are already hidden for deletion.
     look_fonts = std::move(ui_fonts);
+    native_status_bar = ui_package->ui->native_status_bar;
     applied_ui_key = ui_res.key;
     applied_library_key = library_res.key;
     library_node = library_res.node;

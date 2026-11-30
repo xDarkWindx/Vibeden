@@ -47,6 +47,7 @@
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/status_bar_gate.h"
 #include "yuzu/theme/search_keyboard.h"
 #include "yuzu/theme/status.h"
 #include "yuzu/theme/status_chips.h"
@@ -972,6 +973,8 @@ void MainWindow::InitializeTheme() {
         nullptr, std::move(structure));
     theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands,
                                              style_applier.get(), this);
+    status_bar_gate = std::make_unique<DesktopTheme::StatusBarGate>(
+        ui->action_Show_Status_Bar, statusBar(), [this] { return !game_fullscreen; });
     // Applying a previewed choice saves both layers together.
     connect(theme_host, &DesktopTheme::ThemeHost::Committed, this,
             [this](const DesktopTheme::ThemeChoice& choice) {
@@ -981,7 +984,11 @@ void MainWindow::InitializeTheme() {
     // A new composition takes the running game (and the embedded overlay) before the old one goes.
     connect(
         theme_host, &DesktopTheme::ThemeHost::CompositionSwapped, this,
-        [this] { PlaceGameSurface(theme_host->GameRunning()); }, Qt::DirectConnection);
+        [this] {
+            PlaceGameSurface(theme_host->GameRunning());
+            status_bar_gate->SetThemeAllows(theme_host->NativeStatusBar());
+        },
+        Qt::DirectConnection);
     connect(theme_host, &DesktopTheme::ThemeHost::VariantApplyFailed, this,
             [this](const DesktopTheme::ApplyProblem& problem) {
                 QMessageBox::warning(
@@ -1767,8 +1774,8 @@ void MainWindow::RestoreUIState() {
     ui->action_Show_Filter_Bar->setChecked(UISettings::values.show_filter_bar.GetValue());
     game_list->SetFilterVisible(ui->action_Show_Filter_Bar->isChecked());
 
-    ui->action_Show_Status_Bar->setChecked(UISettings::values.show_status_bar.GetValue());
-    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+    // Through the gate: an interface with its own status bar keeps the window's hidden (8.6 item 4).
+    status_bar_gate->SetPlayerChoice(UISettings::values.show_status_bar.GetValue());
 
     ui->action_Show_Performance_Overlay->setChecked(
         UISettings::values.show_perf_overlay.GetValue());
@@ -5500,7 +5507,7 @@ void MainWindow::UpdateUISettings() {
     UISettings::values.single_window_mode = ui->action_Single_Window_Mode->isChecked();
     UISettings::values.fullscreen = ui->action_Fullscreen->isChecked();
     UISettings::values.show_filter_bar = ui->action_Show_Filter_Bar->isChecked();
-    UISettings::values.show_status_bar = ui->action_Show_Status_Bar->isChecked();
+    UISettings::values.show_status_bar = status_bar_gate->PlayerChoice();
     UISettings::values.show_perf_overlay = ui->action_Show_Performance_Overlay->isChecked();
     UISettings::values.show_policies_overlay = ui->action_Show_Policies_Overlay->isChecked();
 

@@ -104,6 +104,10 @@ public:
     [[nodiscard]] QWidget* OverlaySlot() const {
         return overlay_slot.data();
     }
+    // False while the live interface brings its own status bar (8.6 item 4, `nativeStatusBar`).
+    [[nodiscard]] bool NativeStatusBar() const {
+        return native_status_bar;
+    }
     // Shows the `visibleWhen` nodes for the run state, now and in every composition built after.
     void SetGameRunning(bool running);
     [[nodiscard]] bool GameRunning() const {
@@ -254,6 +258,7 @@ private:
     std::vector<QPointer<StatusLeaf>> status_leaves;
     StatusSnapshot last_status;
     LookFonts look_fonts;
+    bool native_status_bar = true;
 };
 
 } // namespace DesktopTheme

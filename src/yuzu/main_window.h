@@ -58,6 +58,7 @@ class ThemeHost;
 struct ThemeChoice;
 class StyleApplier;
 class ControllerRouter;
+class StatusBarGate;
 } // namespace DesktopTheme
 class GImageInfo;
 class GRenderWindow;
@@ -555,6 +556,8 @@ private:
     std::map<std::string, std::filesystem::path> theme_external_roots;
     QString theme_recovery_note;
     std::unique_ptr<DesktopTheme::StyleApplier> style_applier;
+    // The window's status bar under an interface that brings its own (8.6 item 4).
+    std::unique_ptr<DesktopTheme::StatusBarGate> status_bar_gate;
     DesktopTheme::ControllerRouter* controller_router = nullptr;
     DesktopTheme::FrontendReturnMachine frontend_return;
     QPointer<QMenu> frontend_return_menu;

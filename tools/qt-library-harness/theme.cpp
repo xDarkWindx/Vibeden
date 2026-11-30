@@ -75,6 +75,7 @@
 #include "yuzu/theme/panel.h"
 #include "yuzu/theme/status_leaf.h"
 #include "yuzu/theme/status_chips.h"
+#include "yuzu/theme/status_bar_gate.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
 #include "yuzu/theme/manifest.h"
@@ -4809,6 +4810,51 @@ void ExerciseSkinLooks() {
     CHECK(f.Apply("classic"));
 }
 
+// 8.6 item 4: an interface with `nativeStatusBar: false` hides the window's status bar and greys
+// "Show Status Bar" out unchecked; the player's choice is saved as it was and comes back with the
+// next theme, also when the setting is read while the theme hides the bar.
+void ExerciseStatusBarGate() {
+    QWidget window;
+    QWidget bar(&window);
+    QAction toggle(QStringLiteral("Show Status Bar"));
+    toggle.setCheckable(true);
+    bool fullscreen = false;
+    DesktopTheme::StatusBarGate gate(&toggle, &bar, [&] { return !fullscreen; });
+    window.show();
+    gate.SetPlayerChoice(true);
+    CHECK(toggle.isChecked() && bar.isVisible() && gate.PlayerChoice());
+
+    ThemeFixture f;
+    auto packages = f.host->Packages();
+    Json own = Json::parse(kPanels);
+    own["id"] = "own-bar";
+    own["ui"]["nativeStatusBar"] = false;
+    packages.push_back(ParseOrDie(own));
+    f.host->SetPackages(std::move(packages));
+    QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::CompositionSwapped, f.host.get(),
+                     [&] { gate.SetThemeAllows(f.host->NativeStatusBar()); });
+    CHECK(f.Apply("own-bar") && !f.host->NativeStatusBar());
+    CHECK(bar.isHidden() && !toggle.isChecked() && !toggle.isEnabled() && toggle.toolTip().contains(QStringLiteral("own status bar")) &&
+          gate.HiddenByTheme() && gate.PlayerChoice());
+    // The setting read at startup does not bring the bar back under the theme, and is what is saved.
+    gate.SetPlayerChoice(false);
+    CHECK(bar.isHidden() && !toggle.isChecked() && !gate.PlayerChoice());
+    gate.SetPlayerChoice(true);
+    CHECK(bar.isHidden() && !toggle.isChecked() && gate.PlayerChoice());
+    // Another theme gives the bar and the menu entry back, as the player had them.
+    CHECK(f.Apply("classic") && f.host->NativeStatusBar());
+    CHECK(bar.isVisible() && toggle.isChecked() && toggle.isEnabled() && !toggle.toolTip().contains(QStringLiteral("own status bar")) &&
+          !gate.HiddenByTheme() && gate.PlayerChoice());
+    // In fullscreen the bar stays hidden when it comes back; unchecked it stays hidden too.
+    CHECK(f.Apply("own-bar"));
+    fullscreen = true;
+    CHECK(f.Apply("classic") && bar.isHidden() && toggle.isChecked());
+    fullscreen = false;
+    toggle.setChecked(false);
+    CHECK(f.Apply("own-bar") && !gate.PlayerChoice());
+    CHECK(f.Apply("classic") && bar.isHidden() && !toggle.isChecked() && toggle.isEnabled());
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -4853,4 +4899,5 @@ void ExerciseTheme() {
     ExercisePanels();
     ExerciseStatusHost();
     ExerciseSkinLooks();
+    ExerciseStatusBarGate();
 }
