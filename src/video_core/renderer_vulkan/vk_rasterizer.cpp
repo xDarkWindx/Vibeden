@@ -782,6 +782,8 @@ struct RasterizerVulkan::PostedSlot {
 };
 
 struct RasterizerVulkan::PostedDraws {
+    explicit PostedDraws(VideoCommon::RenderPages::Marks& marks_) : marks{marks_} {}
+
     std::array<PostedSlot, VideoCommon::RenderThread::RingCapacity> slots;
     /// PD2-CARRY: the resets and reports E accepted that no packet carries yet (E's only), and whether any is pending, for
     /// the split's front (release on every change to or from empty). `draining_carried`: E is running them (BC1-B2).
@@ -790,7 +792,9 @@ struct RasterizerVulkan::PostedDraws {
     bool tfb_active_since_wfi{}; ///< TFB activity follows the stream across channel switches.
     bool draining_carried{false};
     std::atomic<bool> has_pending_carried{false};
-    VideoCommon::RenderPages::Marks marks;
+    /// The session's render marks, owned by the page ledger (critical-path-study.md 10.140 U1), which keeps them past this
+    /// object until the next session begins.
+    VideoCommon::RenderPages::Marks& marks;
     /// PD2-E4-B5: the pools posted draws read (TIC and TSC as SynchronizeDescriptors reads them: the TSC takes the TIC's
     /// limit when bound through the header), followed through the memory manager's mapping generation. E's only.
     VideoCommon::RenderPages::PoolSet pools;
@@ -1142,7 +1146,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 // docs/draw-path-plan.md 29 (PD-2 E4): the view engine and posted draws. The buffer runtime records on E
                 // without touching the scheduler's gate; the gate catches the render thread up when E reaches it.
                 render_view = std::make_unique<RenderViewState>();
-                posted_draws = std::make_unique<PostedDraws>();
+                posted_draws = std::make_unique<PostedDraws>(VideoCommon::session_page_ledger.CreateRenderMarks());
                 lifecycle.ArmRenderPages(&posted_draws->marks, this);
                 lifecycle.ArmStreamWrite(
                     [](void* self, void* memory, std::uint64_t address, std::uint64_t size) {
