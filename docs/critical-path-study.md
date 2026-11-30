@@ -4281,3 +4281,53 @@ B2-B1/B2 e T2-B1.
 **Rodou:** sonda C++ com dois produtores e os corpos do gerenciador de fences, concorrente e serial
 sob ThreadSanitizer. Li os caminhos de integração dos quatro diffs. **Não rodou:** Vulkan integrado,
 jogo ou A/B. A sonda modela as operações entregues e confirma a corrida no estado compartilhado.
+
+### 10.135 Decisões sobre o parecer 10.134: seis [B] aceitos, deltas de F1, Q1, B2 e T2 (planejador, 2026-11-30; sobre `5cf140f2`)
+
+Nenhum [B] contestado: não há contraprova, e dois foram conferidos no código (abaixo). Todos têm a mesma raiz do
+lado do desenho: tirei a espera sem dizer quem passa a ser dono do estado que a espera protegia, e deixei uma decisão
+ser tomada duas vezes. Os deltas seguem duas regras, que valem daqui em diante para todo consumidor:
+**(1) todo estado que a espera serializava ganha dono único ou ordem escrita; (2) cada operação decide uma vez, e a
+decisão viaja até o último ponto que a usa.** Os padrões continuam no caminho de hoje.
+
+- **F1-B1, aceito.** Sem o alcance, a render (num report de amostras com fence, postado, que cai em
+  `SignalFenceCoalescedDeferred`) e a trás (na release de compute, em `SignalFenceCoalesced`) mexem juntas em
+  `coalesced_pending` e `coalesced_count`. **Delta:** os dois campos viram atômicos (a marca só precisa ficar ligada;
+  a contagem soma). `uncommitted_operations` ganha a regra escrita no header: só anexa quem tem a render parada ou é
+  a própria render tocando, e só o fence de verdade a esvazia, com a render alcançada. Teste em
+  `fence_manager_deferred.cpp`, com o header real: os dois sinais em paralelo sob ThreadSanitizer, e cada operação
+  entregue uma vez, na ordem de quem anexou.
+- **F1-B2, aceito** (verificado, `kepler_compute.cpp`, `add_release`): a forma vinculada chama a guarda antes de
+  `AddU32AtDevice`; a não vinculada lê, soma e só chega à guarda na gravação. **Delta:** a forma não vinculada chama
+  `RenderPages::NoteStreamWrite` antes da leitura, como a vinculada. Teste: uma escrita anterior da render muda a base
+  da soma, e o valor publicado é a base nova mais o incremento.
+- **Q1-B1, aceito.** `CounterReportAt` relê a precisão para escolher entre publicar na hora e a fila adiada.
+  **Delta:** a escolha passa a ser parâmetro de `CounterReportAt`, dada por quem chama. O caminho do Q1 passa a
+  decisão que já leu; o report postado leva no próprio pacote a decisão tomada no post (um bit em
+  `CarriedQueryArgs`), e a render usa esse bit em vez de reler. O contador de "rodou na trás" só soma quando a
+  publicação imediata de fato ocorreu. Teste: a precisão muda entre a decisão e a publicação; o valor fica visível
+  na hora e o contador confere.
+- **B2-B1, aceito** (verificado, `BufferCache::DMACopy`: traduz só o começo e usa a faixa linear). **Delta:** o B2 só
+  posta quando origem e destino são contíguos na memória do dispositivo pela faixa inteira e a geração do mapa é a
+  mesma antes e depois de preparar; senão, o caminho de hoje, contado. A guarda, o teste de página de lista e o
+  carimbo passam a usar exatamente essa faixa de dispositivo. O teste de página de lista roda na **mesma tomada** da
+  trava que roda a operação, também em `staged`.
+- **B2-B2, aceito** (verificado: `DMACopy` relê `Balanced`/`Accurate` dentro do corpo). **Delta:** a decisão "sem
+  espera de GPU" entra no cache de buffers como um campo válido só durante a operação (posto e tirado sob a trava), e
+  a sincronização de escritas o consulta em vez da configuração. Teste: a precisão muda durante a operação e nada
+  chama o scheduler dentro do escopo.
+- **T2-B1, aceito.** A decisão pura passa nos testes mesmo que o aviso de depois do store não chegue pelo caminho
+  real, e o `verify` nunca vê a rechecagem. **Delta:** (a) o fluxo inteiro (anotar a faixa, concluir, barreira,
+  retestar, avisar) sai de `vk_rasterizer.cpp` para um componente em header, com o aviso e o mapa como parâmetros,
+  usado pelo rasterizador e testado com um dono falso que arma e lê a memória entre o primeiro teste e a conclusão:
+  o caso passa se o dono acaba com os bytes novos ou recebe o aviso. Casos também para a escrita exclusiva que falha
+  e para apelidos. (b) O `verify` passa a rodar a rechecagem em sombra depois do store e conta quantas páginas
+  armaram durante a escrita; se o bit diz quieto depois do store e a classificação sob a trava acha imagem, é
+  `disagree`.
+- **Medida (o parágrafo "Gargalo" do parecer):** entra em `windows-pending.md` com cada pacote: sinais entregues sem
+  alcançar e quanto da espera reaparece na guarda (F1, Q1); preparo e retenção do pacote na trás contra o replay
+  (B2); tempo total dos núcleos parados antes e depois da escrita (T2).
+
+**Estado:** os quatro deltas vão ao codador (`inbox/coder.md`), nesta ordem: F1, Q1, B2, T2. É o delta único de cada
+um (`roles/planner.md` 2); um novo [B] no mesmo pacote volta a mim para fatiar, não para um terceiro giro.
+

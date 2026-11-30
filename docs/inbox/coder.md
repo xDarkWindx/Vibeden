@@ -3,16 +3,20 @@
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor"), um pacote por codador.
 Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje.
 
-As decisões de `critical-path-study.md` 10.133 fecham as lacunas de 10.131 e 10.132 e os [B] de 10.130. Em ordem:
+Deltas de `critical-path-study.md` 10.135, que aceita os seis [B] do parecer 10.134. Em ordem, um por vez:
 
-1. Delta de P1-B1 entrou em `da0381dd`.
-2. F1 entrou em `dd7bce5d`; Q1 em `73473151`.
-3. B2 entrou em `de6a804a` (padrão `off`).
-4. T2 entrou em `7a68be61` (padrão `locked`).
+1. **Delta do F1** (F1-B1 e F1-B2): `coalesced_pending` e `coalesced_count` atômicos, a regra de quem anexa escrita no
+   header, a guarda antes da leitura na release que soma; o teste dos dois sinais em paralelo sob ThreadSanitizer.
+2. **Delta do Q1** (Q1-B1): a escolha entre publicar e adiar vira parâmetro de `CounterReportAt`; o report postado
+   leva a decisão no pacote. Depois do delta do F1.
+3. **Delta do B2** (B2-B1 e B2-B2): só posta com faixas contíguas e mapa da mesma geração; o teste de página de lista
+   na mesma tomada da trava; a decisão "sem espera de GPU" válida durante a operação.
+4. **Delta do T2** (T2-B1): o fluxo vira componente em header, testado com um dono que arma no meio da escrita; o
+   `verify` roda a rechecagem em sombra.
 
-**Fila vazia para o codador:** tudo de 10.133 está no `dev`; os commits de padrão esperam o `verify` no Windows.
+É o delta único de cada pacote. Um [B] novo no mesmo pacote volta ao planejador; não se abre terceiro giro.
 
-Já no `dev`: T1 `39539ecd`, N1 `edc89889`, N2 `71a0d1e7`, B1 `86d0cc54`, W1 `b33b1ae1`, E1 a E3.
+Já no `dev`, padrão no caminho de hoje: leva 1, T1, T2, N1, N2, B1, B2, F1, Q1, W1, E1 a E3, delta de P1-B1.
 
-**Não despachar:** os commits que viram padrão (T3, e os de N1, N2, B1, B2, F1, Q1 e W1). Esperam uma partida
-`verify` de cada jogo com `disagree` em zero. O supervisor não desenha: a fila de 10.129 é do planejador.
+**Não despachar:** os commits que viram padrão. Esperam os deltas acima, o parecer deles e uma partida `verify` de
+cada jogo com `disagree` em zero. O supervisor não desenha: a fila de 10.129 é do planejador.
