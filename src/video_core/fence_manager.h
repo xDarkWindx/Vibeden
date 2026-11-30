@@ -36,6 +36,15 @@
 
 namespace VideoCommon {
 
+/// Whether the fences are delayed: every fence is then a regular one and its operation runs after the fence completed
+/// (the relaxed default coalesces them instead). The two settings it reads are runtime modifiable (the status bar changes
+/// the accuracy while the game runs), so a caller that decides something with it and hands the work to the fence manager
+/// reads it once and passes the answer (SignalFenceCoalesced*), or the two could disagree.
+[[nodiscard]] inline bool FencesDelayed() {
+    return Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh()
+                                                 : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+}
+
 class FenceBase {
 public:
     explicit FenceBase(bool is_stubbed_) : is_stubbed{is_stubbed_} {}
@@ -98,7 +107,7 @@ public:
     /// semaphore after every tiny dispatch then spends its frame in vkQueueSubmit, so the fence is
     /// deferred to the end of the command list (or to the next regular fence) instead.
     void SignalFenceCoalesced(std::function<void()>&& func) {
-        const bool delay_fence = Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh() : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+        const bool delay_fence = FencesDelayed();
         if (delay_fence) {
             if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium fences line (3.38)
                 BackStats::Add(BackStats::shared.coalesced_delayed, 1);
@@ -122,7 +131,7 @@ public:
     /// Nothing waits here and no lock is taken: same owner and thread as SignalFenceCoalesced. With
     /// the delayed behaviour every fence is already regular and the operation rides on its own.
     void SignalFenceCoalescedDeferred(std::function<void()>&& func) {
-        const bool delay_fence = Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh() : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+        const bool delay_fence = FencesDelayed();
         if (delay_fence) {
             SignalFence(std::move(func));
             return;
@@ -147,7 +156,7 @@ public:
         coalesced_pending = false;
         coalesced_count = 0;
         last_coalesced_fence = std::chrono::steady_clock::now();
-        const bool delay_fence = force_delay || (Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh() : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate());
+        const bool delay_fence = force_delay || FencesDelayed();
         const bool should_flush = ShouldFlush();
         last_signal_stubbed = !should_flush; // NAF-M: read by the same thread right after, in WaitPendingFences
         if constexpr (!can_async_check) {
