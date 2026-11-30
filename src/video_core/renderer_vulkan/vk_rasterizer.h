@@ -61,15 +61,22 @@ namespace Vulkan {
 struct FramebufferTextureInfo;
 
 class StateTracker;
+class RasterizerVulkan;
 
 class AccelerateDMA : public Tegra::Engines::AccelerateDMAInterface {
 public:
-    explicit AccelerateDMA(BufferCache& buffer_cache, TextureCache& texture_cache,
+    explicit AccelerateDMA(RasterizerVulkan& rasterizer, BufferCache& buffer_cache, TextureCache& texture_cache,
                            Scheduler& scheduler);
 
+    /// posted_buffer_ops other than off (docs/critical-path-study.md 10.133 B2): the rasterizer decides
+    /// (RasterizerVulkan::AccelerateBufferOp); off: the body of before, R caught up by AccessAccelerateDMA.
     bool BufferCopy(GPUVAddr start_address, GPUVAddr end_address, u64 amount) override;
 
     bool BufferClear(GPUVAddr src_address, u64 amount, u32 value) override;
+
+    /// The bodies of before, with R caught up (by AccessAccelerateDMA, or by AccelerateBufferOp on the path of before).
+    bool BufferCopyCaughtUp(GPUVAddr src_address, GPUVAddr dest_address, u64 amount);
+    bool BufferClearCaughtUp(GPUVAddr src_address, u64 amount, u32 value);
 
     bool ImageToBuffer(const Tegra::DMA::ImageCopy& copy_info, const Tegra::DMA::ImageOperand& src,
                        const Tegra::DMA::BufferOperand& dst) override;
@@ -83,6 +90,7 @@ private:
                             const Tegra::DMA::BufferOperand& src,
                             const Tegra::DMA::ImageOperand& dst);
 
+    RasterizerVulkan& rasterizer;
     BufferCache& buffer_cache;
     TextureCache& texture_cache;
     Scheduler& scheduler;
@@ -90,6 +98,10 @@ private:
 
 class RasterizerVulkan final : public VideoCore::RasterizerInterface,
                                protected VideoCommon::ChannelSetupCaches<VideoCommon::ChannelInfo> {
+    /// docs/critical-path-study.md 10.133 B2: the DMA accelerator asks the rasterizer to decide a buffer operation and, for
+    /// the copies with an image, to catch R up (posted_buffer_ops other than off).
+    friend class AccelerateDMA;
+
 public:
     explicit RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra::GPU& gpu_,
                               Tegra::MaxwellDeviceMemoryManager& device_memory_,
@@ -538,6 +550,19 @@ private:
     /// catchup otherwise (said in the log). Read once by the constructor; catchup: every coalesced signal catches R up.
     VideoCommon::RenderView::CoalescedSignalWaitMode coalesced_signal_wait{
         VideoCommon::RenderView::CoalescedSignalWaitMode::Catchup};
+    /// posted_buffer_ops (policy, docs/critical-path-study.md 10.133 B2) as in effect: the selection with render_thread=on,
+    /// off otherwise (said in the log). Read once by the constructor; off: AccessAccelerateDMA catches R up as before.
+    VideoCommon::RenderView::PostedBufferOpsMode posted_buffer_ops{VideoCommon::RenderView::PostedBufferOpsMode::Off};
+    /// posted_buffer_ops, E: a DMA buffer copy (`src_address` read) or clear (`value`; `amount` in words) by the decision
+    /// of render_view.h DecidePostedBufferOp: posted (on), staged and replayed on E after the catch-up (staged), or the
+    /// path of before with the catch-up. Returns what the operation returned to the DMA engine.
+    bool AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind kind, GPUVAddr src_address, GPUVAddr dest_address,
+                            u64 amount, u32 value);
+    /// posted_buffer_ops, E, under the cache's lock: runs the operation in a detached command scope whose commands go to
+    /// `out`, and counts a replay a caller forced before the scope ended (statistics on). `slot`: the posted slot (on: its
+    /// E half, as a posted WFI's), null (staged).
+    template <class Operation>
+    bool RunBufferOpDetached(VideoCommon::BufferCommands::Packet& out, PostedSlot* slot, Operation&& operation);
     /// wfi_guest_sync (policy, docs/critical-path-study.md 10.129 W1) as in effect: the selection with render_thread=on,
     /// refuse otherwise (said in the log). Read once by the constructor; refuse: the WFI path of before.
     VideoCommon::RenderView::WfiGuestSyncMode wfi_guest_sync{VideoCommon::RenderView::WfiGuestSyncMode::Refuse};

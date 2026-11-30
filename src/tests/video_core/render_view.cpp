@@ -1544,6 +1544,40 @@ TEST_CASE("render view B2: a buffer operation leaves the path of before only whe
     CHECK(static_cast<int>(M::On) == 2);
 }
 
+TEST_CASE("render view B2: the posted buffer ops line, by mode; the counters are a window's", "[render-view][b2]") {
+    using F = V::BufferOpFallback;
+    V::PostedBufferOpCounters counters;
+    V::PostedBufferOpCounters::Add(counters.taken, 40);
+    V::PostedBufferOpCounters::Add(counters.copies, 30);
+    V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Fence)], 2);
+    V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Guard)], 4);
+    V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::ListPage)], 6);
+    V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Context)], 8);
+    V::PostedBufferOpCounters::Add(counters.replayed_early, 10);
+    const V::PostedBufferOpCounters::Snapshot s = counters.Take();
+    CHECK(s.taken == 40);
+    CHECK(s.copies == 30);
+    CHECK(s.fallbacks[static_cast<std::size_t>(F::Fence)] == 2);
+    CHECK(s.fallbacks[static_cast<std::size_t>(F::Guard)] == 4);
+    CHECK(s.fallbacks[static_cast<std::size_t>(F::ListPage)] == 6);
+    CHECK(s.fallbacks[static_cast<std::size_t>(F::Context)] == 8);
+    CHECK(s.replayed_early == 10);
+    const V::PostedBufferOpCounters::Snapshot empty = counters.Take();
+    std::uint64_t left = empty.taken + empty.copies + empty.replayed_early;
+    for (const std::uint64_t count : empty.fallbacks) {
+        left += count;
+    }
+    CHECK(left == 0);
+    // off: nothing is counted and nothing printed.
+    CHECK(V::FormatPostedBufferOps(s, V::PostedBufferOpsMode::Off, 2.0).empty());
+    CHECK(V::FormatPostedBufferOps(s, V::PostedBufferOpsMode::On, 2.0) ==
+          "Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=on): posted 20/s (copies 15/s); path "
+          "of before: fence 1/s, guard 2/s, list page 3/s, context 4/s; replayed early by caller 5/s (must be 0)");
+    CHECK(V::FormatPostedBufferOps(s, V::PostedBufferOpsMode::Staged, 2.0) ==
+          "Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=staged): staged 20/s (copies 15/s); "
+          "path of before: fence 1/s, guard 2/s, list page 3/s, context 4/s; replayed early by caller 5/s (must be 0)");
+}
+
 // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.
 TEST_CASE("MacroQueryRead decision: stale only when every condition holds, each field alone changes the verdict",
           "[render-view]") {

@@ -485,6 +485,17 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        seconds));
     }
 
+    // docs/critical-path-study.md 10.133 B2: printed at every level while posted_buffer_ops is not off (inactive without the
+    // render thread: zeros, said at start as [PostedBufferOps]); a replay a caller forced inside a buffer operation's scope
+    // (must be 0) is the line's alarm. Taken every window.
+    if (const RenderView::PostedBufferOpCounters::Snapshot buffer_ops = RenderView::posted_buffer_op_counters.Take();
+        Core::Policy::Session().posted_buffer_ops != Core::Policy::PostedBufferOps::Off) {
+        STATS_LINE(Perf, Basic, buffer_ops.replayed_early != 0, "{}",
+                   RenderView::FormatPostedBufferOps(
+                       buffer_ops, static_cast<RenderView::PostedBufferOpsMode>(Core::Policy::Session().posted_buffer_ops),
+                       seconds));
+    }
+
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
     const u64 method_like = d.ring_ticks[0] + d.ring_ticks[1] + d.ring_ticks[2];

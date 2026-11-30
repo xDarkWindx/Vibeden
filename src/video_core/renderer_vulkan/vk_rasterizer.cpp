@@ -1137,7 +1137,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
       pipeline_cache(device_memory, device, scheduler, descriptor_pool, guest_descriptor_queue,
                      descriptor_buffer_ring, render_pass_cache, buffer_cache, texture_cache,
                      gpu.ShaderNotify()),
-      accelerate_dma(buffer_cache, texture_cache, scheduler),
+      accelerate_dma(*this, buffer_cache, texture_cache, scheduler),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler) {
     scheduler.SetQueryCache(query_cache);
     write_census_source = {&RasterizerVulkan::TakeWriteCensus, this};
@@ -1446,6 +1446,29 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             LOG_WARNING(Render_Vulkan,
                         "[CoalescedSignalWait] coalesced_signal_wait=none is inactive: it acts only with render_thread=on "
                         "(here render_thread is not running posted draws); every coalesced signal catches up as with catchup");
+        }
+    }
+    // docs/critical-path-study.md 10.133 B2: posted_buffer_ops acts only on the posted path (render_thread=on); said once
+    // either way when not off. Off: nothing is said and every DMA catches R up when it asks for the accelerator.
+    if (const auto ops_selected = Core::Policy::Session().posted_buffer_ops;
+        ops_selected != Core::Policy::PostedBufferOps::Off) {
+        const bool staged = ops_selected == Core::Policy::PostedBufferOps::Staged;
+        if (render_thread_on) {
+            posted_buffer_ops = staged ? VideoCommon::RenderView::PostedBufferOpsMode::Staged
+                                       : VideoCommon::RenderView::PostedBufferOpsMode::On;
+            LOG_INFO(Render_Vulkan, "[PostedBufferOps] posted_buffer_ops={} (docs/critical-path-study.md 10.133 B2): {}",
+                     staged ? "staged" : "on",
+                     staged ? "a DMA buffer copy or clear that could be posted catches the render thread up and runs in "
+                              "a detached command scope replayed on the back thread; the copies with an image catch up "
+                              "themselves"
+                            : "a DMA buffer copy or clear with the fences not delayed, no range the stream-write guard "
+                              "holds and no list page at its destination is posted to the render thread; the copies with "
+                              "an image catch up themselves");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[PostedBufferOps] posted_buffer_ops={} is inactive: it acts only with render_thread=on (here "
+                        "render_thread is not running posted draws); every DMA catches up as with off",
+                        staged ? "staged" : "on");
         }
     }
 }
@@ -2864,7 +2887,8 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     namespace RP = VideoCommon::RenderPages;
     Tegra::Engines::Maxwell3D& engine = *render_view->engine;
     Scheduler::MarkCappedThread(); // the render thread records: its waits follow the cap
-    if (slot.kind != RV::PacketKind::CarriedOnly && slot.kind != RV::PacketKind::WaitForIdle) {
+    if (slot.kind != RV::PacketKind::CarriedOnly && slot.kind != RV::PacketKind::WaitForIdle &&
+        slot.kind != RV::PacketKind::BufferOp) {
         ApplyViewUpdate(slot.update, engine);
     }
     RP::playing_packet = slot.number;
@@ -2889,6 +2913,18 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
                 },
                 [&] { RecordWfiBarrier(); },
                 [&] { played.Done(); });
+        });
+        MaybeSubmitAfterPlay(slot.number);
+        return;
+    }
+    if (slot.kind == RV::PacketKind::BufferOp) {
+        // docs/critical-path-study.md 10.133 B2: E's commands of a DMA buffer copy or clear, at the packet's place; as a
+        // WFI's, the cap becomes visible only after them.
+        VideoCommon::RenderThread::PublishHaltOnFailure([&] {
+            PlayCarried(slot);
+            buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number), slot.cont.retained_wfi_joins,
+                                                slot.number);
+            played.Done();
         });
         MaybeSubmitAfterPlay(slot.number);
         return;
@@ -2940,7 +2976,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     }
     case RV::PacketKind::WaitForIdle:
     case RV::PacketKind::Draw:
-    case RV::PacketKind::BufferOp: // not posted yet (critical-path-study.md 10.133 B2 wires it)
+    case RV::PacketKind::BufferOp: // played above
         break;
     }
 }
@@ -5796,8 +5832,198 @@ Tegra::Engines::AccelerateDMAInterface& RasterizerVulkan::AccessAccelerateDMA() 
     // docs/draw-path-plan.md 29 (PD-2 E3): the DMA engine reaches the buffer cache, the texture cache and the scheduler through
     // this object right after it asks for it.
     CatchUpCensus::NoteBlit(CatchUpCensus::Blit::Dma, render_thread_on, render_thread.get(), false);
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
+    // docs/critical-path-study.md 10.133 B2: with posted_buffer_ops other than off the catch-up moves into the operations:
+    // a buffer copy or clear decides (AccelerateBufferOp), a copy with an image catches up first (DmaBufferImageCopy).
+    // What the engine does by itself after asking (its software copies) goes through the memory manager, whose reads flush
+    // (and catch up) and whose writes pass the stream-write guard.
+    if (posted_buffer_ops == VideoCommon::RenderView::PostedBufferOpsMode::Off) {
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
+    }
     return accelerate_dma;
+}
+
+template <class Operation>
+bool RasterizerVulkan::RunBufferOpDetached(VideoCommon::BufferCommands::Packet& out, PostedSlot* slot,
+                                           Operation&& operation) {
+    namespace RV = VideoCommon::RenderView;
+    namespace BC = VideoCommon::BufferCommands;
+    // The forced replays of the scope (FlushReason) are the runtime's statistics: counted only with them on.
+    const bool counting = VideoCommon::BackStats::Enabled();
+    const auto forced = [] {
+        u64 total = 0;
+        for (const u64 count : BC::stats.forced) {
+            total += count;
+        }
+        return total;
+    };
+    const u64 forced_before = counting ? forced() : 0;
+    if (slot != nullptr) {
+        // As a posted WFI's E half: the deleted buffers the commands use stay until R records them.
+        RenderHalves::phase = RenderHalves::Phase::EHalf;
+        RenderHalves::continuation = &slot->cont;
+        buffer_cache.runtime.SetDeferRetireWaits(true);
+    }
+    SCOPE_EXIT {
+        if (slot != nullptr) {
+            buffer_cache.runtime.SetDeferRetireWaits(false);
+            RenderHalves::continuation = nullptr;
+            RenderHalves::phase = RenderHalves::Phase::Whole;
+        }
+    };
+    bool result = false;
+    {
+        BufferCacheRuntime::DrawCommandsScope commands{buffer_cache.runtime};
+        SCOPE_EXIT {
+            commands.Detach(out);
+        };
+        result = operation();
+    }
+    if (counting) {
+        // A caller that reached the scheduler inside the scope replayed the commands early, on E (the gate caught R up
+        // first): a buffer operation must record nothing direct, so this is the line's alarm.
+        RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.replayed_early, forced() - forced_before);
+    }
+    return result;
+}
+
+bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind kind, GPUVAddr src_address,
+                                          GPUVAddr dest_address, u64 amount, u32 value) {
+    namespace RV = VideoCommon::RenderView;
+    namespace RT = VideoCommon::RenderThread;
+    const bool copy = kind == RV::BufferOpKind::Copy;
+    const u64 dest_size = copy ? amount : amount * sizeof(u32); // a clear's amount is in words (BufferCache::DMAClear)
+    RV::BufferOpInputs in;
+    in.mode = posted_buffer_ops;
+    in.kind = kind;
+    in.can_post = CanPostPacket();
+    // Read once (as F1): the copy's own read of the fence settings decides its Finish the same way unless the accuracy
+    // changes in between, and a Finish inside the scope is a forced replay, counted.
+    in.fences_delayed = VideoCommon::FencesDelayed();
+    PostedSlot* slot = nullptr;
+    bool preparing = false;
+    if (in.mode == RV::PostedBufferOpsMode::On && in.can_post && !in.fences_delayed) {
+        // Before the cache's lock: the wait for a free slot may wait for R. An operation that then takes the path of
+        // before leaves the slot unposted (as a refused WFI does).
+        slot = BeginPostedPacket();
+        in.can_post = slot != nullptr;
+        if (slot != nullptr) {
+            if (render_thread->CaughtUp()) {
+                capped_ticks.Arm(scheduler.CurrentTick());
+            }
+            submit_gate.BeginPrepare();
+            preparing = true;
+        }
+    }
+    auto end_prepare = SCOPE_GUARD {
+        if (preparing) {
+            submit_gate.EndPrepare();
+        }
+    };
+    std::unique_lock lock{buffer_cache.mutex, std::defer_lock};
+    std::optional<RT::CacheLockMark> lock_mark; // PD2-E4-B2: waits for R check it
+    StreamGuardProbe dest_probe;
+    const RV::BufferOpDecision decision = RV::DecidePostedBufferOp(
+        in,
+        [&](RV::BufferOpRange range) {
+            // The stream-write guard's test, nothing waited for and no lock held: R must play first if either range holds
+            // a page it may still use for a posted packet (or the mapping moved meanwhile).
+            if (range == RV::BufferOpRange::Source) {
+                return StreamWriteNeedsRender(ProbeStreamWrite(*gpu_memory, src_address, amount).answer);
+            }
+            dest_probe = ProbeStreamWrite(*gpu_memory, dest_address, dest_size);
+            return StreamWriteNeedsRender(dest_probe.answer);
+        },
+        [&] {
+            // Under the lock the operation takes next, held through it: no list page is registered in between.
+            lock.lock();
+            lock_mark.emplace();
+            const std::optional<DAddr> dest_device = gpu_memory->GpuToCpuAddress(dest_address);
+            return dest_device && buffer_cache.MeetsListPages(*dest_device, dest_size);
+        },
+        [&] {
+            // As the guard stamps a stream write: the destination is written ahead of R, and the BufferOp packet is the
+            // first posted after it (its slot is Posted() + 1).
+            StampStreamWrite(*gpu_memory, dest_address, dest_size, dest_probe, render_thread->Posted() + 1);
+        });
+    if (decision.route != RV::BufferOpRoute::Post && lock.owns_lock()) {
+        lock_mark.reset();
+        lock.unlock();
+    }
+    const auto run = [&] {
+        const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
+        if (!copy) {
+            return buffer_cache.DMAClear(dest_address, amount, value);
+        }
+        // docs/draw-path-plan.md 32.42 (LW-2 step a), as on the path of before: the copy's destination is a producer. It
+        // meets no list page here, so no page copy waits and RecordListedPageCopies records nothing (were one waiting,
+        // the open scope makes it refuse and log, never record out of order).
+        buffer_cache.BeginListCopyProducer();
+        SCOPE_EXIT {
+            buffer_cache.EndListCopyProducer();
+        };
+        const bool copied = buffer_cache.DMACopy(src_address, dest_address, amount);
+        buffer_cache.EndListCopyProducer();
+        (void)buffer_cache.RecordListedPageCopies();
+        return copied;
+    };
+    switch (decision.route) {
+    case RV::BufferOpRoute::Post: {
+        bool result = false;
+        try {
+            result = RunBufferOpDetached(slot->cont.commands.Target(), slot, run);
+        } catch (...) {
+            RT::PublishFatalHalt();
+            slot->cont.commands.Begin(slot->number);
+            LOG_CRITICAL(Render_Vulkan, "[PostedBufferOps] a buffer operation failed after opening its command scope");
+            throw;
+        }
+        lock_mark.reset();
+        lock.unlock();
+        slot->kind = RV::PacketKind::BufferOp;
+        auto& posted = *posted_draws;
+        const bool took_carried = !posted.pending_carried.Empty();
+        if (took_carried) {
+            posted.pending_carried.TakeAll(slot->carried);
+            RV::CheckCounters::Add(RV::checks.carried_in_other, slot->carried.Size());
+        } else {
+            slot->carried.Clear();
+        }
+        (void)render_thread->Post(&RasterizerVulkan::PlayPosted, slot);
+        if (took_carried) {
+            posted.has_pending_carried.store(false, std::memory_order_release); // after the post (see TryPostDraw)
+        }
+        RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.taken, 1);
+        RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.copies, copy ? 1 : 0);
+        return result;
+    }
+    case RV::BufferOpRoute::Staged: {
+        // After the catch-up of before, on E: the scope is detached and replayed here, in the same order.
+        CatchUpRender(RV::CatchUpSite::BlitCopy);
+        VideoCommon::BufferCommands::Packet packet;
+        bool result = false;
+        {
+            std::scoped_lock staged_lock{buffer_cache.mutex};
+            const RT::CacheLockMark staged_mark;
+            result = RunBufferOpDetached(packet, nullptr, run);
+            buffer_cache.runtime.ReplayDetached(packet, {}, 0);
+        }
+        RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.taken, 1);
+        RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.copies, copy ? 1 : 0);
+        return result;
+    }
+    case RV::BufferOpRoute::CatchUp:
+        break;
+    }
+    // The path of before: R caught up, the body of before (unposted slot left as it is).
+    if (preparing) {
+        submit_gate.EndPrepare();
+        preparing = false;
+    }
+    RV::PostedBufferOpCounters::Add(
+        RV::posted_buffer_op_counters.fallbacks[static_cast<std::size_t>(decision.fallback)], 1);
+    CatchUpRender(RV::CatchUpSite::BlitCopy);
+    return copy ? accelerate_dma.BufferCopyCaughtUp(src_address, dest_address, amount)
+                : accelerate_dma.BufferClearCaughtUp(dest_address, amount, value);
 }
 
 namespace {
@@ -6055,18 +6281,33 @@ void RasterizerVulkan::FlushWork() {
     draw_counter = 0;
 }
 
-AccelerateDMA::AccelerateDMA(BufferCache& buffer_cache_, TextureCache& texture_cache_,
+AccelerateDMA::AccelerateDMA(RasterizerVulkan& rasterizer_, BufferCache& buffer_cache_, TextureCache& texture_cache_,
                              Scheduler& scheduler_)
-    : buffer_cache{buffer_cache_}, texture_cache{texture_cache_}, scheduler{scheduler_} {}
+    : rasterizer{rasterizer_}, buffer_cache{buffer_cache_}, texture_cache{texture_cache_}, scheduler{scheduler_} {}
 
 bool AccelerateDMA::BufferClear(GPUVAddr src_address, u64 amount, u32 value) {
+    if (rasterizer.posted_buffer_ops != VideoCommon::RenderView::PostedBufferOpsMode::Off) [[unlikely]] {
+        return rasterizer.AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind::Clear, 0, src_address, amount, value);
+    }
+    return BufferClearCaughtUp(src_address, amount, value);
+}
+
+bool AccelerateDMA::BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount) {
+    if (rasterizer.posted_buffer_ops != VideoCommon::RenderView::PostedBufferOpsMode::Off) [[unlikely]] {
+        return rasterizer.AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind::Copy, src_address, dest_address,
+                                             amount, 0);
+    }
+    return BufferCopyCaughtUp(src_address, dest_address, amount);
+}
+
+bool AccelerateDMA::BufferClearCaughtUp(GPUVAddr src_address, u64 amount, u32 value) {
     const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
     std::scoped_lock lock{buffer_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     return buffer_cache.DMAClear(src_address, amount, value);
 }
 
-bool AccelerateDMA::BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount) {
+bool AccelerateDMA::BufferCopyCaughtUp(GPUVAddr src_address, GPUVAddr dest_address, u64 amount) {
     const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
     bool copied = false;
     bool flush_list_copies = false;
@@ -6093,6 +6334,11 @@ template <bool IS_IMAGE_UPLOAD>
 bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
                                        const Tegra::DMA::BufferOperand& buffer_operand,
                                        const Tegra::DMA::ImageOperand& image_operand) {
+    if (rasterizer.posted_buffer_ops != VideoCommon::RenderView::PostedBufferOpsMode::Off) [[unlikely]] {
+        // docs/critical-path-study.md 10.133 B2: AccessAccelerateDMA left the catch-up to the operation; a copy with an
+        // image catches up as before, before its locks (the engine's software fallback after a false runs caught up too).
+        rasterizer.CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
+    }
     const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
     std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it

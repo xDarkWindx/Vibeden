@@ -43,9 +43,9 @@ src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	1	frame-stats	if (frame_sta
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr, RT::DefaultSpins,	render thread: the clock of E sleeps and the counts (per packet from medium)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime clear_time{VideoCommon::BackStats::shared.clear};	Back thread: clear (per command)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	basic-wait	const VideoCommon::BackStats::ScopedSharedTime compute_time{VideoCommon::BackStats::shared.compute};	Back thread: compute (per command)
-src/video_core/renderer_vulkan/vk_rasterizer.cpp	3	basic-wait	const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};	Back thread: dma (per command)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	4	basic-wait	const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};	Back thread: dma (per command)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};	Back thread: inline upload (per command)
-src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const bool counting = VideoCommon::BackStats::Enabled();	render thread: marks
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	policy-line	const bool counting = VideoCommon::BackStats::Enabled();	render thread: marks; posted buffer ops: replayed early
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_begin = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	basic-line	const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	Back thread: draws and prepare (two stamps per draw)

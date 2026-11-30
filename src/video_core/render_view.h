@@ -2020,6 +2020,58 @@ template <class GuardNeedsRender, class MeetsListPage, class StampDestination>
     return {BufferOpRoute::Post, BufferOpFallback::None};
 }
 
+/// posted_buffer_ops, the counters of the "Posted buffer ops" line (printed while the mode is not off). Written by E at its
+/// DMA buffer operations (relaxed), taken by the report.
+struct PostedBufferOpCounters {
+    std::atomic<std::uint64_t> taken{};  ///< on: operations posted; staged: operations replayed from a detached scope on E
+    std::atomic<std::uint64_t> copies{}; ///< ... of them, copies (the rest are clears)
+    /// operations that took the path of before, by BufferOpFallback (None is never counted)
+    std::array<std::atomic<std::uint64_t>, BufferOpFallbackCount> fallbacks{};
+    /// taken operations' commands a caller replayed before the scope ended (the runtime's forced replays, counted only
+    /// with statistics on); must be 0
+    std::atomic<std::uint64_t> replayed_early{};
+
+    struct Snapshot {
+        std::uint64_t taken{}, copies{}, replayed_early{};
+        std::array<std::uint64_t, BufferOpFallbackCount> fallbacks{};
+    };
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.taken = take(taken);
+        s.copies = take(copies);
+        for (std::size_t i = 0; i < BufferOpFallbackCount; ++i) {
+            s.fallbacks[i] = take(fallbacks[i]);
+        }
+        s.replayed_early = take(replayed_early);
+        return s;
+    }
+    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.fetch_add(value, std::memory_order_relaxed);
+    }
+};
+inline PostedBufferOpCounters posted_buffer_op_counters;
+
+/// The "Posted buffer ops" line: empty with the mode off (nothing is counted then). Its alarm (the caller's) is an early
+/// replay.
+[[nodiscard]] inline std::string FormatPostedBufferOps(const PostedBufferOpCounters::Snapshot& s, PostedBufferOpsMode mode,
+                                                       double seconds) {
+    if (mode == PostedBufferOpsMode::Off) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_s = [seconds](std::uint64_t count) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    const auto fallback = [&](BufferOpFallback reason) { return per_s(s.fallbacks[static_cast<std::size_t>(reason)]); };
+    const bool on = mode == PostedBufferOpsMode::On;
+    return std::string{"Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops="} +
+           (on ? "on): posted " : "staged): staged ") + per_s(s.taken) + " (copies " + per_s(s.copies) +
+           "); path of before: fence " + fallback(BufferOpFallback::Fence) + ", guard " + fallback(BufferOpFallback::Guard) +
+           ", list page " + fallback(BufferOpFallback::ListPage) + ", context " + fallback(BufferOpFallback::Context) +
+           "; replayed early by caller " + per_s(s.replayed_early) + " (must be 0)";
+}
+
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
 /// writes no color and whose fragment stage has no other effect (the pipeline's IsFragmentOcclLeanEligible): an occlusion
 /// pass. `rt_active[i]`: target i is bound and has a format; `color_masks[i]`: its R, G, B, A write bits (bit 0..3); with
