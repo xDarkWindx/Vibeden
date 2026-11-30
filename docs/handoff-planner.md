@@ -18,7 +18,7 @@ Atualizado: 2026-11-29 · `dev` no commit deste handoff · todas as frentes fora
 - **Temas Qt** (`ui/temas-v1`, com o `dev` de 2026-11-30): entregas 1 a 6 aprovadas na nuvem (`desenho-tecnico-ui-temas.md`
   8, quadro). Falta o Windows: linhas "Temas Qt" e "Temas Qt `6`" de `windows-pending.md` (visual das cores do Clássico,
   Configurar → UI, `--validate-theme` no console, `tests.exe` do injetor, A/B da suspensão). O `dev` avança por
-  `--ff-only` quando o usuário liberar o push lá. Depois: 6b (`gameSurface`), 7 (painéis), 4.1/4.2 (metadados).
+  `--ff-only` quando o usuário liberar o push lá. Depois: 8 (overlay personalizável, rascunho `8.0`), 6b (`gameSurface`), 7 (painéis), 4.1/4.2 (metadados).
 - `critical-path-study.md` 10.108 e 10.109; `plan.md`.
 
 ## 3. Aguardando validação

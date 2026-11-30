@@ -147,6 +147,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5c | Autoria por agentes | aprovado (`validation-log.md`, 2026-11-30) |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
+| 8 | Overlay personalizável (rascunho `8.0`) | em desenho; depois da validação de 1 a 6 no Windows. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -293,6 +294,15 @@ Pedido do usuário (2026-11-30): fazer a 5 e a 6 até onde der. Vêm depois da `
   fica; `legacy_icon_update_queued` já era limpo no timer antes da chamada. **Sem teste:** as entradas do
   `qt-library-harness` não têm ícone, então nenhum pedido sai (caso tentado; passou com a mutação e saiu).
 - `qt-library-harness` 10/2572 e 10/2586 (sem mudança), `qt-check` 25 ok, `msvc-check` 0. Não rodou: Windows.
+
+### 8.0 Overlay personalizável (rascunho do planejador, 2026-11-30; usuário, 2026-11-23 e 2026-11-30, com maquetes)
+
+Depois de 1 a 6 rodarem 100% no Windows. Vem do `backlog.md` ("blocos plugáveis"). Maquetes do usuário: Neon (borda com brilho), Flat minimalista, Duas colunas compacto, Vidro.
+
+- **Blocos com ID fechado**, cada um uma informação que o overlay já mede: cabeçalho (ativo, tempo), FPS (atual, mín., méd., máx.), tempo de quadro, gráfico, políticas, estatísticas, `1% low`, >40 ms/min, shaders, VRAM (com barra). O widget só desenha; o overlay continua dono das métricas e do significado (seção 2), na cadência de hoje, sem trabalho novo por quadro.
+- **Composição como dado:** lista ordenada de blocos visíveis, uma ou duas colunas, âncora (cantos e bordas) com margem, escala, fonte do pacote. Estilo: fundo com alfa, borda, raio, brilho pré-renderizado, cores por métrica. "Vidro" é translúcido com borda; desfoque em tempo real só como experimento medido (custa por quadro sobre o jogo).
+- **A decidir no desenho fechado:** se o overlay é camada própria em Aparência ("Overlay", com as quatro maquetes como pacotes) ou parte do tema de interface; o que o jogador ajusta direto (liga e desliga bloco, posição) e onde isso fica salvo.
+- **Custo:** desenha sobre o quadro do jogo, então A/B no Windows antes de ser padrão (orçamento de 3%); parte estática em cache, só o texto e o gráfico repintam.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
