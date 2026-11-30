@@ -411,6 +411,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     InitializeHotkeys();
 
     SetDefaultUIGeometry();
+    // Before RestoreUIState: it hands the gate the player's status bar choice.
+    status_bar_gate = std::make_unique<DesktopTheme::StatusBarGate>(
+        ui->action_Show_Status_Bar, statusBar(), [this] { return !game_fullscreen; });
     RestoreUIState();
 
     ConnectMenuEvents();
@@ -973,8 +976,6 @@ void MainWindow::InitializeTheme() {
         nullptr, std::move(structure));
     theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands,
                                              style_applier.get(), this);
-    status_bar_gate = std::make_unique<DesktopTheme::StatusBarGate>(
-        ui->action_Show_Status_Bar, statusBar(), [this] { return !game_fullscreen; });
     // Applying a previewed choice saves both layers together.
     connect(theme_host, &DesktopTheme::ThemeHost::Committed, this,
             [this](const DesktopTheme::ThemeChoice& choice) {
