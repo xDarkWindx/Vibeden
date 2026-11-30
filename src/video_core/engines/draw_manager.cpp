@@ -8,6 +8,7 @@
 #include <fstream>
 #include <cstdlib>
 #include <set>
+#include <utility>
 
 #include "common/settings.h"
 #include "video_core/back_thread_stats.h"
@@ -99,6 +100,10 @@ void Maxwell3D::DrawManager::DrawDeferred(Maxwell3D& maxwell3d) {
     if (draw_state.draw_mode != DrawMode::Instance || draw_state.instance_count == 0) {
         return;
     }
+    if (std::exchange(instances_drawn, false)) {
+        draw_state.instance_count = 0; // DrawArrayInstanced drew each one already
+        return;
+    }
     if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium D4 line (docs/back-thread-split-plan.md 3.38)
         VideoCommon::DrawEndOutcomes::NoteDeferred(VideoCommon::BackStats::draw_thread.draw_end,
                                                    draw_state.instance_count + 1);
@@ -130,6 +135,10 @@ void Maxwell3D::DrawManager::DrawArrayInstanced(Maxwell3D& maxwell3d, Maxwell3D:
     draw_state.base_instance = draw_state.instance_count - 1;
     draw_state.draw_mode = DrawMode::Instance;
     draw_state.instance_count++;
+    // Each instance is drawn here, at once. The mode stays Instance (the front's instance loop belief relies on it), so
+    // the loop's end must not draw them again: DrawDeferred drew regs.vertex_buffer with instance_count + 1 instances
+    // after them (inherited; docs/critical-path-study.md 10.121).
+    instances_drawn = true;
     ProcessDraw(maxwell3d, false, 1);
 }
 
@@ -212,6 +221,7 @@ void Maxwell3D::DrawManager::DrawBegin(Maxwell3D& maxwell3d) {
     } else if (increment_instance_count) {
         draw_state.instance_count++;
         draw_state.draw_mode = DrawMode::Instance;
+        instances_drawn = false; // this loop's instances wait to be drawn together
     }
     draw_state.topology = maxwell3d.regs.draw.topology;
 }

@@ -3136,6 +3136,9 @@ public:
         VideoCommon::DrawEndOutcomes::Outcome ProcessDraw(Maxwell3D& maxwell3d, bool draw_indexed, u32 instance_count);
         void ProcessDrawIndirect(Maxwell3D& maxwell3d);
         State draw_state{};
+        /// The pending instances of the loop were drawn as they came (DrawArrayInstanced): DrawDeferred ends the loop
+        /// without drawing them again. A draw.begin clears it (its instances wait to be drawn together).
+        bool instances_drawn{};
         DrawTextureState draw_texture_state{};
         IndirectParams indirect_state{};
     };

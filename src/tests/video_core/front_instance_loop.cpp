@@ -23,6 +23,7 @@
 
 #include <cstdint>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -93,6 +94,7 @@ struct Back {
     // DrawManager::draw_state
     Mode mode{Mode::General};
     u32 instance_count{};
+    bool instances_drawn{};
     bool draw_indexed{};
     u32 inline_bytes{};
     u32 topology{};
@@ -165,6 +167,10 @@ struct Back {
         if (mode != Mode::Instance || instance_count == 0) {
             return;
         }
+        if (std::exchange(instances_drawn, false)) {
+            instance_count = 0;
+            return;
+        }
         DrawEndImpl(instance_count + 1, true);
         instance_count = 0;
     }
@@ -176,6 +182,7 @@ struct Back {
         } else if (regs.draw.instance_id == Regs::Draw::InstanceId::Subsequent) {
             ++instance_count;
             mode = Mode::Instance;
+            instances_drawn = false;
         }
         topology = static_cast<u32>(regs.draw.topology.Value());
     }
@@ -195,6 +202,7 @@ struct Back {
         }
         mode = Mode::Instance;
         ++instance_count;
+        instances_drawn = true; // each instance drawn at once: the loop's end draws nothing (critical-path-study.md 10.121)
         Draw(false, false, 1, array.start, array.count);
     }
     void ProcessMethodCall(u32 method, u32 nonshadow_argument, u32 argument) {
