@@ -3789,12 +3789,12 @@ O P1 de 10.125 já tem essa forma (é o primeiro consumidor de G2); o P2 é o pr
 | 1 | leitura de memória de macro | G2 | pronto: P1 (10.125) |
 | 2 | draw sem orçamento de amostras | G3 | pronto: P2 (10.125) |
 | 3 | escrita do jogo, metade de texturas | G1 | pronto: T1 a T3, abaixo |
-| 4 | leitura do jogo e `GetFlushArea` | G1 | adiado: pequeno (10.128) |
-| 5 | escrita do jogo, metade de buffers | G1 | espera o censo P3; mapa de estado em 10.128 |
-| 6 | os outros alcances da trás | G2 | censo de recusas primeiro (E2, 10.128) |
-| 7 | dispatch, blit e fence postados | G3 | adiado: até 1 ms por quadro (10.128) |
-| 8 | metade de buffers do draw | G3 | adiado: a referência também copia na trás; no lugar, a entrega do draw (10.128) |
-| 9 | esperas da frente | G2 | adiado: só aparece com a trás mais curta |
+| 4 | leitura do jogo e `GetFlushArea` | G1 | na fila de desenho (10.129) |
+| 5 | escrita do jogo, metade de buffers | G1 | na fila de desenho; mapa de estado em 10.128 |
+| 6 | os outros alcances da trás | G2 | na fila de desenho; o censo E2 corre junto |
+| 7 | dispatch, blit e fence postados | G3 | blit pronto: B1 (10.129); o resto na fila |
+| 8 | metade de buffers do draw | G3 | não é espera entre threads: fica depois da desserialização (10.128) |
+| 9 | esperas da frente | G2 | pronto: N1 e N2 (10.129); N3 na fila |
 | — | colocação das threads (C2) | — | experimento, em paralelo |
 
 #### G1, consumidor 3: a metade de texturas da escrita do jogo
@@ -3862,8 +3862,9 @@ O código entrou antes do parecer do revisor; o parecer pedido em `inbox/reviewe
 ### 10.128 Disposição dos consumidores 4 a 9 e o que vai aos codadores (planejador, 2026-11-30; sobre `95b026a6`)
 
 Três levantamentos de código (subagentes, só leitura, um para cada um dos consumidores 5, 7 e 8, com amostra minha), a
-releitura dos dois `.etl` por núcleo e a comparação com a referência. **Nenhum dos seis ganha pacote de contrato
-agora:** três são pequenos, um vai além da referência sem fonte segura, e dois dependem de uma medida que ainda não
+releitura dos dois `.etl` por núcleo e a comparação com a referência. **As disposições "adiado" desta seção caíram em
+10.129** (usuário: desserializar independente do ganho); o que se achou continua valendo. Na leitura de então, **nenhum
+dos seis ganhava pacote de contrato:** três são pequenos, um vai além da referência sem fonte segura, e dois dependem de uma medida que ainda não
 rodou. O que segue diz o porquê de cada um, o que os codadores fazem já e a ordem dos desenhos que faltam.
 
 | # | Consumidor | O que se achou | Disposição |
@@ -3907,3 +3908,79 @@ consumidor 6, com o censo E2 e os números do P1 no Windows; (3) o consumidor 5,
   escrita pela GPU ou lista (10.65.1); a página que fica protegida até o lote cai no caminho lento (10.110).
 - Seguram a trava por muito tempo em thread que não é a trás: o pouso de leitura (`FinishRead`, cresce com os bytes),
   `OnCachedWrites` com lote grande, e `FlushRegion`, que espera a GPU com a trava na mão.
+
+### 10.129 Desserializar independente do ganho: pacotes dos consumidores 9 e 7 e a fila dos demais (rascunho do planejador, 2026-11-30; sobre `ca172416`)
+
+**Decisão do usuário (2026-11-30):** "só desserializa, independente do ganho". Tirar a espera entre threads é o
+objetivo em si; nenhum consumidor de 10.126 se adia por ser pequeno. Continua valendo só o que protege a imagem:
+caminho antigo intacto atrás de política, `verify` com zero divergência antes de virar padrão, nada falhando em
+silêncio. O consumidor 8 não é espera entre threads (é trabalho da trás) e vem depois.
+
+**Todos os pacotes entram com o padrão no caminho de hoje**, então podem ir ao codador sem esperar medida; só o
+commit que vira o padrão espera uma partida `verify` de cada jogo com `disagree` em zero.
+
+#### Consumidor 9: a frente espera só o que pode mudar a lista (G2)
+
+Hoje (verificado): `GpuSplit::WaitListCutSlow` espera a trás consumir até `cut_target` e depois chama
+`RenderThread::WaitForRenderAtDrain`, que espera **tudo** o que foi postado à render. `NoteListCut` põe o alvo em
+`write_position` a cada entrada com bit de sync. Na referência (10.123) a espera termina na posição da trás mais o
+report mais novo da render, e o alvo é o último escritor.
+
+- **N1, a render só até a marca.** O que a render grava na memória do jogo sem empréstimo são os reports e a
+  sincronização do `WaitForIdle` postado. A trás publica num atômico `guest_write_mark` o número do pacote que leva
+  cada um deles (em `TryPostQuery`, depois do `CarryOp`, e em `TryPostWaitForIdle`: `Posted() + 1`; só cresce). No
+  corte, depois de `consumed` alcançar o alvo, a frente lê a marca e espera `Played()` chegar nela, em vez de esperar
+  tudo. O pedido de dreno (`front_waiting_drain`) fica: é ele que faz a trás soltar as operações carregadas.
+  - *Por que é correto:* a marca é lida depois de `consumed`, então cobre todo report das entradas que a trás já
+    rodou; um report mais novo só faz esperar mais. Os bits de página que classificam a entrada são postos pela trás.
+  - *Política:* `list_cut_render_wait` = `all` | `mark` | `verify`. Em `verify`, depois da espera curta a frente
+    guarda um resumo das palavras da entrada que vai ler, faz a espera inteira de hoje e compara: diferença é
+    `disagree`.
+  - *Contadores:* cortes que terminaram com a render ainda atrás; `disagree`.
+  - *Decisão pura e testes:* o alvo da espera em função do modo, da marca e de `Played()`, no header do render thread,
+    com casos em `src/tests/video_core/render_thread.cpp`; mutantes: marca ignorada, `>=` trocado por `>`, marca lida
+    antes de `consumed`.
+  - *Não muda:* a espera pela trás; `ThrowIfFatalHalt` no fim; `Drain` e `WaitUntil`, que seguem esperando tudo.
+  - *Arquivos:* `gpu_split.h` e `.cpp`, `dma_pusher.cpp` (o resumo do `verify`), `render_thread.h`,
+    `vk_rasterizer.cpp` (publicar a marca), `policy_registry.h`, os testes, `back_thread_stats`.
+- **N2, o alvo é o último escritor.** A frente anota `last_writer_position` a cada entrada que pode escrever memória
+  pela GPU: toda entrada a um motor que não é o 3D (`NoteOtherEngineEntry`) e todo método do 3D com `execution_mask`.
+  Escrita pura de registrador não conta. No bit de sync, `cut_target` vira o menor entre `write_position` e
+  `last_writer_position`. `NoteQueuedRelease` não muda. É conservador de propósito: draw conta, porque draw com
+  storage escrito também marca página.
+  - *Política:* `list_cut_target` = `sync` | `writer` | `verify`. Em `verify` a frente classifica a entrada depois
+    da espera até o escritor, espera até o alvo de hoje, classifica de novo e compara.
+  - *Mutantes:* escrita de registrador contando como escritor (equivalente, fica de fora); entrada de outro motor não
+    contando; `min` trocado por `max`.
+- **N3, entrada entre métodos não espera** (o `LIST_WAIT_SKIP` da referência). Na fila: pede a conferência na trás,
+  no lugar da entrada, que ainda não li na referência.
+
+#### Consumidor 7, primeiro pacote: o blit com retorno conhecido vira pacote (G3)
+
+Hoje (verificado): `Fermi2D::Blit` chama `RasterizerVulkan::AccelerateSurfaceCopy`, que alcança a render e roda
+`texture_cache.BlitImage` na trás; se devolve falso, o chamador faz o blit por software. O retorno só é falso quando
+`GetBlitImages` não acha imagens **e** `config.must_accelerate` é falso (verificado até a busca das imagens).
+
+- **B1.** Com `must_accelerate` verdadeiro o retorno é conhecido: a trás posta `PacketKind::Blit` com as duas
+  `Surface` e a `Config` por valor, e a render roda `BlitImage` no lugar do pacote. Antes de postar, a trás marca as
+  páginas das duas superfícies como alvo de pacote postado (no molde de `PostedDraws::NoteRenderTargets`), para que a
+  escrita de stream e o flush exato vejam trabalho pendente ali. Sem `must_accelerate`, o caminho de hoje.
+  - *Política:* `posted_blit` = `off` | `on` | `verify`. Em `verify` o blit roda como hoje e confere que todo blit
+    que seria postado devolveu verdadeiro; o contrário é `disagree`. Com `on`, um `BlitImage` falso na render é erro
+    contado e logado (tem de dar 0).
+  - *Molde:* `TryPostClear`, `BeginPostedPacket`, `EndPostedPacket` e `PlayOutsideDraw`.
+  - *Arquivos:* `render_view.h` (o tipo de pacote e a decisão pura: posta ou não), `vk_rasterizer.h` e `.cpp`,
+    `policy_registry.h`, os testes de `render_view`, `back_thread_stats`.
+
+#### A fila, na ordem, sem filtro de ganho
+
+| Ordem | O quê | O que falta eu ler para fechar |
+| --- | --- | --- |
+| 1 | consumidor 7: operações de buffer do DMA como pacote de comandos destacados (o que o draw já faz com `ReplayDetached`) | o que `DrawCommandsScope` aceita fora de um draw e quem carimba o tick |
+| 2 | consumidor 6: `wait for idle` postado com os valores de sincronização por valor (D1); queries com fence | `WfiReason`, `GuestStreamer` e o `fence_manager.h` |
+| 3 | consumidor 7: fence postado e dispatch postado | o `fence_manager.h`; a metade de imagens de `ComputePipeline::Configure` |
+| 4 | consumidor 4: leitura só com armadilha em página com dono de GPU | `RasterizerMarkRegionCached` e onde uma imagem vira escrita pela GPU |
+| 5 | consumidor 5: metade de buffers da escrita sem a trava | `word_manager.h` inteiro; o censo P3 ajuda, não segura |
+| 6 | consumidor 9, N3 | a conferência na trás da referência |
+
+**Estado:** `em desenho`. N1, N2 e B1 vão à caixa do codador com T1 e T2; os commits de padrão esperam o `verify`.

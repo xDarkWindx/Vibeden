@@ -1,13 +1,12 @@
 # Pedido em aberto ao codador
 
-Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor"), um pacote por codador:
+Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor"), um pacote por codador.
+Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje.
 
-1. **T1** de `critical-path-study.md` 10.126 (o índice de donos de página e quem arma; comportamento igual). **Não
-   despachar T2 nem T3:** T2 espera o parecer do revisor ou uma partida `verify` sem divergência.
-2. **E1, E2 e E3** de `critical-path-study.md` 10.128 (um experimento e dois contadores de `AGENTS.md` 4.1: `getenv`,
-   desligados, uma linha de log, sem política nem teste). E1 toca `buffer_cache.h` e `buffer_cache_base.h`; E2,
-   `vk_rasterizer.cpp` e `back_thread_stats`; E3, a thread `HostTiming` em `core_timing.cpp`. T1 e E1 podem correr
-   juntos; E2 depois de T1 (mesmo arquivo).
+1. **T1 e T2** de `critical-path-study.md` 10.126 (donos de página; aviso de texturas depois do store, padrão `locked`).
+2. **N1 e N2** de 10.129 (esperas da frente; padrões `all` e `sync`). Depois de T2: tocam `vk_rasterizer.cpp`.
+3. **B1** de 10.129 (blit postado; padrão `off`). Depois de N1.
+4. **E1, E2 e E3** de 10.128 (um experimento e dois contadores de `AGENTS.md` 4.1). E1 pode correr junto de T1.
 
-O supervisor não desenha: os consumidores 4 a 9 têm disposição em 10.128 e os desenhos que faltam são do planejador.
-Dúvida que o texto não responde volta ao planejador.
+**Não despachar:** os commits que viram padrão (T3, e os de N1, N2 e B1). Esperam uma partida `verify` de cada jogo
+com `disagree` em zero. O supervisor não desenha: a fila de desenhos de 10.129 é do planejador.
