@@ -50,11 +50,10 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
 | Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D1, D2, D4, D7, D9 e D12 entram pelas fundações de 10.123; D10 e D16 caem pelo log de hoje | `critical-path-study.md` 10.121, 10.123 |
-| Supervisor e codadores | Os deltas decididos em 10.133: P1-B1, F1 e Q1, B2, T2 (nessa ordem); padrões só depois do `verify` | `inbox/coder.md`; `critical-path-study.md` 10.133 |
 | Revisor | Parecer do delta 10.133 (as decisões sobre T-B1, T-B2, P1-B1 e as lacunas do B2 e do F1); P2-B1 em `f6fbfa55` | `inbox/reviewer.md` |
 | Planejador | A fila de desenho de 10.129 (recusas restantes de WFI e query, fence de verdade postado, dispatch e upload inline, leitura do jogo, metade de buffers da escrita, N3) e o T4 (dono de shaders armado antes da leitura) | `critical-path-study.md` 10.129, 10.133 |
 | Testador / usuário | Confirmações, sem segurar desenho nem código: M5 e M6 pelo testador; o ETL e os perfis de `8584985f` já foram lidos (10.124) | `critical-path-study.md` 10.123, 10.124; `handoff-tester.md` 1b |
-| Usuário (Windows) | Build do `dev` com a leva 1 (primeira compilação dos `vk_*`); as partidas de P1, P2, P3, X2 e X4 | `windows-pending.md` |
+| Usuário (Windows) | Build do `dev` (primeira compilação dos `vk_*`, `memory.cpp`, `gpu.cpp` de tudo desde a leva 1) e as partidas `verify` e de chave de cada pacote (10.125 a 10.133) | `windows-pending.md` |
 | Usuário | O "vai" para T1 a T3 e cada consumidor que ganhar desenho fechado | `critical-path-study.md` 10.126 |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
