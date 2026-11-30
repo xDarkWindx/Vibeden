@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <tuple>
@@ -15,13 +16,55 @@
 #include "common/windows/timer_resolution.h"
 #endif
 
+#include "common/error.h"
+#include "common/logging.h"
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/timing_thread_stop.h"
 #include "core/policy_registry.h"
 #include "core/hardware_properties.h"
 
+#ifdef _WIN32
+// Last, after every project header: <windows.h> defines CreateEvent as CreateEventW, which would rename
+// Core::Timing::CreateEvent in this translation unit only and break the link with its callers.
+#include <windows.h>
+#undef CreateEvent
+#endif
+
 namespace Core::Timing {
+
+namespace {
+
+// Experiment (docs/critical-path-study.md 10.128 E3): EDEN_HOST_TIMING_CPU=N pins the calling thread to logical CPU N
+// (processor group 0, as gpu_thread_placement=pin does). It must run inside the HostTiming thread itself, at its start:
+// the process-wide CPU sets of EDEN_GPU_CPU_SETS (10.117) never reached this thread because it exists first.
+void PinHostTimingFromEnv() {
+    const char* const text = std::getenv("EDEN_HOST_TIMING_CPU");
+    if (text == nullptr) {
+        return;
+    }
+    char* end = nullptr;
+    const long cpu = std::strtol(text, &end, 10);
+    // Plain decimal only: strtol alone would take blanks and signs, and "3x" as 3.
+    if (text[0] < '0' || text[0] > '9' || end == text || *end != '\0' || cpu < 0 || cpu > 63) {
+        LOG_ERROR(Core, "EDEN_HOST_TIMING_CPU=\"{}\" is not an integer from 0 to 63: HostTiming not pinned", text);
+        return;
+    }
+#ifdef _WIN32
+    GROUP_AFFINITY affinity{};
+    affinity.Mask = static_cast<KAFFINITY>(1ULL << cpu);
+    affinity.Group = 0;
+    if (!SetThreadGroupAffinity(GetCurrentThread(), &affinity, nullptr)) {
+        LOG_WARNING(Core, "EDEN_HOST_TIMING_CPU={}: HostTiming not pinned: {}", cpu, Common::GetLastErrorMsg());
+        return;
+    }
+    LOG_INFO(Core, "EDEN_HOST_TIMING_CPU={}: HostTiming pinned to logical CPU {} (group 0)", cpu, cpu);
+#else
+    LOG_WARNING(Core, "EDEN_HOST_TIMING_CPU={}: not supported here, only Windows pins HostTiming", cpu);
+#endif
+}
+
+} // namespace
 
 constexpr s64 MAX_SLICE_LENGTH = 10000;
 
@@ -77,6 +120,7 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
             Common::SetCurrentThreadName("HostTiming");
             Common::SetCurrentThreadPriority(Common::ThreadPriority::VeryHigh);
             Common::SetCurrentThreadToPerformanceCores();
+            PinHostTimingFromEnv();
             on_thread_init();
             has_started = true;
 
