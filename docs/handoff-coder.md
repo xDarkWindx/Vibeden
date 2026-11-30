@@ -1,6 +1,6 @@
 # Handoff: codador
 
-Atualizado: 2026-11-29 · branch `dev`
+Atualizado: 2026-11-30 · branch `ui/temas-v1`
 
 ## 1. Agora
 
@@ -16,7 +16,7 @@ Atualizado: 2026-11-29 · branch `dev`
 - **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).
 - Micro-delta final **BC4-B5** (QC-1) entregue em `0991ef8` (`draw-path-plan.md` 32.112); aguarda revisão do diff. BC3-B7 e BC4-B1 aprovados (32.113).
 - Próximo na fila: Bloco Crítico 4 (32.100).
-- **Temas Qt** (`ui/temas-v1`): delta `4b` entregue (relato `4b.8`).
+- **Temas Qt** (`ui/temas-v1`): `5a` entregue (relato `5a.1`, `desenho-tecnico-ui-temas.md` 8); aguarda o revisor e o aceite visual no Windows.
 
 ## 2. Leia antes de agir
 
@@ -37,5 +37,4 @@ Entregas ainda sem revisão do diff: Bloco Crítico 3 (32.97); `PD2-E5-S1` (`66c
 
 Em `render-view-mutants.py`, rode os mutantes por nome. O `ir_suite.sh` só compila em O0: O2 e ASan/UBSan do TU de teste à mão (32.110; UBSan pelo clang, com `libclang-rt-18-dev` e `-no-pie`). frame-stats pede fmt 10 (`CXX="g++ -isystem /tmp/native-ir/fmtinc -DFMT_HEADER_ONLY"`). `block-bytes-kept` segue com padrão antigo. As entregas anteriores, com branch e faixa de commits: `history/handoff-coder-record.md`.
 - Harness Qt: CHECK falho sai por `std::exit` (o SIGSEGV depois não conta); visibilidade só depois do laço de eventos.
-
-As entregas anteriores, com branch e faixa de commits: `history/handoff-coder-record.md`.
+- Harness Qt: `Json::parse` lá ordena as chaves (o app usa `ordered_json`): ache escolhas por ID, não por índice.

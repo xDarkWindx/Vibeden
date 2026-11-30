@@ -142,7 +142,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | aprovado (parecer 4a.11). |
 | 4b | Widgets visuais, Estúdio, Sala e Vitrine | aprovado (parecer 4b.9) |
-| 5a | Aparência e cores do Clássico sem legado | desenho fechado (`5a`). |
+| 5a | Aparência e cores do Clássico sem legado | entregue (relato 5a.1) |
 | 5b, 5c | Diálogo de Aparência; autoria por agentes | desenho fechado (`5b`, `5c`). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
@@ -266,6 +266,28 @@ Pedido do usuário (2026-11-30): fazer a 5 e a 6 até onde der. Vêm depois da `
 **5c, autoria por agentes** (seção 7, "Autoria por agentes"): (1) `vibeden --validate-theme <pasta>` tratado em `main.cpp` antes da janela, com `QCoreApplication` se o validador de imagem precisar; usa o mesmo leitor e a mesma validação de pacote do catálogo; uma linha por problema (`arquivo<TAB>caminho JSON<TAB>mensagem`), saída 0 sem problema, 1 com problema, 2 sem poder ler a pasta; mensagens dizem o valor aceito. (2) `description` e `examples` em cada campo de `docs/config/theme-v1.schema.json`, com o `schema_check` conferindo que nenhum campo fica sem. (3) `dist/themes/THEMES.md`, em inglês, curto, feito para colar num agente: vocabulário fechado, regras de recursos, o validador e três exemplos completos (a demonstração da seção 1, uma Vitrine, um Clássico com cores próprias), que o `theme-manifest-harness` extrai e valida. (4) O build instala `THEMES.md` e o esquema ao lado do executável.
 
 **6, suspensão** (seção 6): (1) Em `BootGame`, antes da carga: `MediaProvider::Suspend` (existe, `media_provider.cpp:651`, sem chamador), parar as animações da rolagem e do carrossel (`game_list.cpp:1331`, `carousel.cpp:39`) e qualquer timer visual da biblioteca. (2) Em `OnEmulationStopped` e em falha ou cancelamento do boot: restaurar uma vez, mesmo com chamada repetida. (3) Janela separada com a biblioteca visível: a coleção fica estática e com as ações, sem animação nem pré-busca durante o jogo. (4) Contadores baratos (pinturas da biblioteca, pedidos de mídia aceitos e descartados), escritos numa linha de log ao parar o jogo, para o Windows confirmar que param de subir. Fora desta rodada: `gameSurface` (jogo dentro da composição, 4.0b), que fica como 6b depois do A/B. **Windows:** A/B no mesmo build e save entre Clássico, Estúdio e Sala e a build anterior (mediana do quadro, `1% low`, >40 ms/min, memória parada), pelo método de `docs/measurement.md`.
+
+### 5a.1 Relato: Aparência e cores sem legado (codador, 2026-11-30; `988fcf0..HEAD`)
+
+```text
+Item: 5a. Commits: `988fcf0..HEAD` (6; um por item 1–5, mais este). Relato: este.
+Harnesses: theme-manifest-harness 265 → 459 asserções, schema_check 31 → 37; qt-library-harness 9 casos, 2292 → 2396 (100%) e 2306 → 2410 (150%); qt-check `988fcf0` 23 ok e `--all` 106 ok (breakpad pulado).
+Mutações: 20 de 20 derrubadas por asserção (manifesto 9, schema 2, Qt 9: ícones, `IsDark`, tokens, migração, diálogo); cada uma desfeita.
+msvc-check: 20 arquivos, 6 checados, 0 achados (os Qt saem "not checked").
+Não compilou na nuvem: ramos `_WIN32` de `main_window.cpp` (barra de título).
+Só o Windows confirma: as sete cores ao lado da build anterior (aceite visual), barra de título clara/escura, teclado na tela e applet de controle em tema escuro, troca de ícones.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **`iconSet`, não `style.icons`:** `icons` já é o objeto de ícones por comando (`manifest.cpp`, `ReadStyle`); a enumeração fechada entrou como `iconSet` (só na camada UI), tabela `IconSets` em `manifest.h`.
+- **Folha estrutural única** (`src/yuzu/theme/structure.qss`, de `default/style.qss`): as folhas antigas traziam, em todo estilo, as regras da barra de status, do applet de controle, do teclado na tela e do diálogo de overlay. Viraram uma folha só, com `palette(...)` no lugar das cores neutras e três tokens de status (claro/escuro pelo `IsDark`), sempre por baixo do QSS gerado. Saíram as imagens `qss_icons` dos indicadores do `QGroupBox` (vale o nativo). As teclas do teclado na tela mantêm as cores claras da folha padrão: primeiro candidato a papel novo se o aceite visual reprovar.
+- **Cores do Clássico** (das folhas antigas; `textMuted` derivado): `default`/`default-colorful` surface `#f0f0f0`, text `#000000`, accent/focus `#314fef`, surfaceAlt `#f5f5f5`, border `#828790`, raio 4; `dark`/`dark-colorful` `#31363b`, `#eff0f1`, `#3daee9`/`#3daee9`, `#2c2f32`, `#54575b`, raio 2; `midnight-blue`/`-colorful` `#19232d`, `#f0f0f0`, `#1464a0`/`#148cd2`, `#1f2933`, `#32414b`, raio 4. `system` só nomeia `iconSet: colorful`. Nomes do pacote em português, como o nome "Clássico".
+- **Link:** `AdjustLinkColor` saiu; com cores, o link é o `accent` (`MakePalette`); em `system`, o do sistema. Risco: `#1464a0` sobre `#19232d` tem contraste baixo.
+- **Migração:** `UISettings::values.legacy_theme` (texto cru, sem a flag `\default`) é lido pelo `QtConfig`; `ReadThemeChoice` migra e salva a escolha; a chave sai do ini no primeiro save com escolha. `default` no Linux deixou de seguir o tema de ícones do sistema.
+- **Diálogo:** `DesktopTheme::AppearancePicker` (`src/yuzu/theme/appearance_picker.*`), para o harness exercitar o diálogo; `GameListModeName` saiu de `ReadThemeChoice` e o `run.sh` o extrai junto.
+- Os `.qrc` de `dist/qt_themes` só registram ícones; `style.qss` e `rc/` apagados (`.reuse/dep5` acompanha).
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 

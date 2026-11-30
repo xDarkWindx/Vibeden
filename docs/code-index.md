@@ -409,10 +409,11 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/yuzu/theme/catalog.cpp`, `src/yuzu/theme/catalog.h` | Catálogo: Clássico embutido, pacotes externos e variante pelo modo da lista. |
 | `src/yuzu/theme/image.cpp`, `src/yuzu/theme/image.h` | Leitura de imagem de pacote com o decodificador fixado pela extensão. |
 | `src/yuzu/theme/media_provider.cpp`, `src/yuzu/theme/media_provider.h` | Provedor assíncrono de mídia por cadeia, com limites de entrada/saída/fila/LRU, efeitos estáticos e contraste `accentFrom`. |
-| `src/yuzu/theme/themes.qrc` | Recurso Qt dos pacotes embutidos `classic`, `studio` e `lounge` (`packages/<id>/theme.json`), validados por `LoadBuiltinPackage`. |
+| `src/yuzu/theme/themes.qrc`, `src/yuzu/theme/structure.qss` | Recurso Qt dos pacotes embutidos `classic`, `studio` e `lounge` (`packages/<id>/theme.json`), validados por `LoadBuiltinPackage`, e a folha estrutural única (cores por `palette()`, tokens de status por `StyleApplier::StructureSheet`). |
+| `src/yuzu/theme/appearance_picker.cpp`, `src/yuzu/theme/appearance_picker.h` | Configurar → UI: tema da interface e da biblioteca e um combo por grupo de opções, aplicados pela prévia e confirmação do `ThemeHost`. |
 | `src/yuzu/theme/manifest.cpp`, `src/yuzu/theme/manifest.h` | Leitor tipado de manifestos e resolução dos layouts por variante e largura. |
 | `src/yuzu/theme/style.cpp`, `src/yuzu/theme/style.h` | Resolução do estilo (papéis, derivados, luminância, contraste), sem Qt. |
-| `src/yuzu/theme/style_apply.cpp`, `src/yuzu/theme/style_apply.h` | Aplica o estilo resolvido: paleta, QSS gerado, estilo de widgets, fonte, fundo da janela e moldura. |
+| `src/yuzu/theme/style_apply.cpp`, `src/yuzu/theme/style_apply.h` | Aplica o estilo resolvido: paleta, folha estrutural e QSS gerado, conjunto de ícones, estilo de widgets, fonte, fundo da janela e moldura; "é escuro?" do tema ativo. |
 | `src/yuzu/theme/controller_router.cpp`, `src/yuzu/theme/controller_router.h`, `src/yuzu/theme/pad.h` | Botões do controle encaminhados ao widget focado, com repetição e regiões de foco (L e R). |
 | `src/yuzu/theme/path_util.h` | Caminhos de recurso construídos e lidos como UTF-8 (nunca `path::string()`). |
 | `src/yuzu/theme/status_chips.h` | IDs públicos dos indicadores da barra de status e a propriedade que os marca. |
