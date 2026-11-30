@@ -88,6 +88,10 @@ const std::string payload_query_on_engine_on_text =
 const std::string payload_query_on_engine_verify_text =
     "experimental: diagnostic: the path of off, each report on would run on the engine's thread compared around the "
     "catch-up; a difference is counted (disagree) and logged; boundary: process)";
+const std::string payload_query_on_engine_fence_text =
+    "experimental: relaxed, declared (critical-path-study.md 10.129 Q1): on, and a Payload report with a fence runs on "
+    "the engine's thread without a catch-up too, with the fences not delayed and coalesced_signal_wait=none (needs what "
+    "on needs; inactive for the fences otherwise, said in the log); counted; boundary: process)";
 const std::string payload_query_on_engine_default =
     ", payload_query_on_engine=on (origin: default; " + payload_query_on_engine_on_text + list_cut_render_wait_default;
 // exact_query_flush (docs/critical-path-study.md 10.125 P1) at its default (on since 10.125, off before) comes before it.
@@ -2153,8 +2157,8 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
     CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 7);
 }
 
-TEST_CASE("policy payload_query_on_engine: on by default (10.125), off and verify selectable (10.133), said in the "
-          "effective line; no alias",
+TEST_CASE("policy payload_query_on_engine: on by default (10.125), off, verify (10.133) and fence (10.129 Q1) "
+          "selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/critical-path-study.md 10.125 P1: the experiment key EDEN_PAYLOAD_QUERY_NO_CATCHUP became this policy, then
     // the default; 10.133 P1-B1 gave it a verify mode.
@@ -2189,6 +2193,19 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off and verif
                                                              list_cut_render_wait_default));
     }
     {
+        // docs/critical-path-study.md 10.129 Q1: the reports with a fence, selectable only; it moves no other policy.
+        const auto s = Resolve({{"EDEN_POLICY", "payload_query_on_engine=fence"}});
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::Fence);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "payload_query_on_engine").mode == 3);
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
+        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::Catchup); // it does not select the signal's mode
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", payload_query_on_engine=fence (origin: EDEN_POLICY; " +
+                                                             payload_query_on_engine_fence_text +
+                                                             list_cut_render_wait_default));
+    }
+    {
         const auto s = Resolve({{"EDEN_POLICY", "payload_query_on_engine=off"}});
         CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::Off);
         CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Policy);
@@ -2202,7 +2219,8 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off and verif
         CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Default);
     }
     for (const char* raw : {"payload_query_on_engine=0", "payload_query_on_engine=OFF", "payload_query_on_engine=",
-                            "payload_query_on_engine=Verify", "payload_query_on_engine=off,payload_query_on_engine=on"}) {
+                            "payload_query_on_engine=Verify", "payload_query_on_engine=Fence",
+                            "payload_query_on_engine=off,payload_query_on_engine=on"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
         // An invalid value keeps the default (on), with an error.
@@ -2212,13 +2230,15 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off and verif
     }
     const auto& entry = P::kEntries[P::IndexOf("payload_query_on_engine")];
     CHECK(entry.name == "payload_query_on_engine");
-    REQUIRE(entry.modes.size() == 3);
+    REQUIRE(entry.modes.size() == 4);
     CHECK(entry.modes[0].name == "off");
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.modes[1].name == "on");
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "verify");
     CHECK(entry.modes[2].classification == "experimental");
+    CHECK(entry.modes[3].name == "fence"); // last in the list (10.129 Q1): the earlier modes keep their indices
+    CHECK(entry.modes[3].classification == "experimental");
     CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
@@ -2226,6 +2246,7 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off and verif
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::Off) == 0);
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::On) == 1);
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::Verify) == 2);
+    CHECK(static_cast<int>(P::PayloadQueryOnEngine::Fence) == 3);
     CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 6);
 }
 

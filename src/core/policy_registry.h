@@ -425,8 +425,11 @@ inline constexpr std::array<Machine::Mode, 3> kExactQueryFlushModes{{
 // landed there, no image, pool or render target of a posted packet). "verify": decided as on, run as off, the report's
 // bytes read before the catch-up compared with the ones after it, before the report writes (a difference: the render
 // thread wrote there in between). With exact_query_flush=verify either acts as off, said in the log: the control keeps
-// the order of before (10.133 P1-B1). Read once when the Vulkan rasterizer is created. No alias.
-inline constexpr std::array<Machine::Mode, 3> kPayloadQueryOnEngineModes{{
+// the order of before (10.133 P1-B1). "fence" (10.129 Q1), last in the list: on, and a Payload report with a fence runs
+// on the engine's thread too, when the fences are not delayed (the relaxed default) and coalesced_signal_wait=none (else
+// the report catches up as with on); verify and on leave the reports with a fence on the path of before. Read once when
+// the Vulkan rasterizer is created. No alias.
+inline constexpr std::array<Machine::Mode, 4> kPayloadQueryOnEngineModes{{
     {"off", "compat", ""},
     {"on", "experimental",
      "default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a Payload report clear of the render "
@@ -435,6 +438,10 @@ inline constexpr std::array<Machine::Mode, 3> kPayloadQueryOnEngineModes{{
     {"verify", "experimental",
      "diagnostic: the path of off, each report on would run on the engine's thread compared around the catch-up; a "
      "difference is counted (disagree) and logged"},
+    {"fence", "experimental",
+     "relaxed, declared (critical-path-study.md 10.129 Q1): on, and a Payload report with a fence runs on the engine's "
+     "thread without a catch-up too, with the fences not delayed and coalesced_signal_wait=none (needs what on needs; "
+     "inactive for the fences otherwise, said in the log); counted"},
 }};
 // list_cut_render_wait (docs/critical-path-study.md 10.129 N1; video_core/render_thread.h PlanCutRenderWait, same values),
 // only with render_thread=on (inactive, said in the log, otherwise): how far the split's front waits for the render
@@ -628,7 +635,7 @@ enum class ExactQueryFlush : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 
 /// Projection of payload_query_on_engine, in the order of its modes (docs/critical-path-study.md 10.133 P1-B1;
 /// video_core/render_view.h PayloadOnEngineMode has the same values).
-enum class PayloadQueryOnEngine : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+enum class PayloadQueryOnEngine : std::uint8_t { Off = 0, On = 1, Verify = 2, Fence = 3 };
 
 /// Projection of list_cut_render_wait, in the order of its modes (docs/critical-path-study.md 10.129 N1;
 /// video_core/render_thread.h CutRenderWait has the same values).

@@ -244,7 +244,12 @@ MUTATIONS = [
     # docs/critical-path-study.md 10.133 P1-B1: payload_query_on_engine's verify mode.
     ("poe-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of off, each report on would run', '{"verify", "compat",\n     "diagnostic: the path of off, each report on would run'),
     ("poe-verify-named-check", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of off, each report on would run', '{"check", "experimental",\n     "diagnostic: the path of off, each report on would run'),
-    ("poe-enum-order-swapped", REGISTRY, r'PayloadQueryOnEngine : std::uint8_t \{ Off = 0, On = 1, Verify = 2 \}', 'PayloadQueryOnEngine : std::uint8_t { Off = 0, On = 2, Verify = 1 }'),
+    ("poe-enum-order-swapped", REGISTRY, r'PayloadQueryOnEngine : std::uint8_t \{ Off = 0, On = 1, Verify = 2, Fence = 3 \}', 'PayloadQueryOnEngine : std::uint8_t { Off = 0, On = 2, Verify = 1, Fence = 3 }'),
+    # docs/critical-path-study.md 10.129 Q1: payload_query_on_engine's fence mode, last in the list.
+    ("poe-fence-classified-compat", REGISTRY, r'\{"fence", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.129 Q1\)', '{"fence", "compat",\n     "relaxed, declared (critical-path-study.md 10.129 Q1)'),
+    ("poe-fence-named-check", REGISTRY, r'\{"fence", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.129 Q1\)', '{"check", "experimental",\n     "relaxed, declared (critical-path-study.md 10.129 Q1)'),
+    ("poe-fence-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 Q1\): on, and a Payload report with a fence runs on the engine\'s "\n     "thread without a catch-up too, with the fences not delayed and coalesced_signal_wait=none \(needs what on needs; "\n     "inactive for the fences otherwise, said in the log\); counted"', '""'),
+    ("poe-fence-enum-value", REGISTRY, r'PayloadQueryOnEngine : std::uint8_t \{ Off = 0, On = 1, Verify = 2, Fence = 3 \}', 'PayloadQueryOnEngine : std::uint8_t { Off = 0, On = 1, Verify = 2, Fence = 4 }'),
     # list_cut_render_wait (docs/critical-path-study.md 10.129 N1), the registry entry and the projection.
     ("lcrw-default-mark", REGISTRY, r'kListCutRenderWaitModes, 0,', 'kListCutRenderWaitModes, 1,'),
     ("lcrw-mark-classified-compat", REGISTRY, r'\{"mark", "experimental",', '{"mark", "compat",'),
