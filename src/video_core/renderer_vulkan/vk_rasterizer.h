@@ -347,6 +347,31 @@ private:
     [[nodiscard]] bool PreparesZpass(bool slot_bit, bool register_enabled, std::uint64_t packet);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
     void GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
+    /// The stream-write guard's answer for a write of [address, + size) by E (docs/critical-path-study.md 10.133 B2: the
+    /// guard and a DMA buffer operation ask the same test).
+    enum class StreamGuardAnswer : u8 {
+        Idle,      ///< not E, or nothing R has not played: no test made, nothing to stamp
+        RunAhead,  ///< no page R may still use: the write may run ahead of R (stamped)
+        PostedUse, ///< a page with a posted use (image, pool, counter report) or a shader entry: R must play first
+        Remapped,  ///< the mapping changed during the test: R must play first
+    };
+    struct StreamGuardProbe {
+        StreamGuardAnswer answer{StreamGuardAnswer::Idle};
+        bool contained{};                ///< the range lies in one device page
+        std::optional<DAddr> single_page; ///< contained: its device address (unset when unmapped), kept for the stamp
+    };
+    /// E: the guard's test alone. It waits for nothing, stamps nothing and counts nothing; it marks the pool pages of a
+    /// remap made since the last post (RefreshPools), as the guard always did before testing (marks only make later tests
+    /// stricter).
+    [[nodiscard]] StreamGuardProbe ProbeStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
+    /// Whether an answer means R must play everything before the write lands.
+    [[nodiscard]] static constexpr bool StreamWriteNeedsRender(StreamGuardAnswer answer) noexcept {
+        return answer == StreamGuardAnswer::PostedUse || answer == StreamGuardAnswer::Remapped;
+    }
+    /// E, after a RunAhead answer: the range's mapped pages were written ahead of R; `first_after` is the first packet
+    /// posted after the write (render_pages.h StampWrite).
+    void StampStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size, const StreamGuardProbe& probe,
+                          std::uint64_t first_after);
     /// The invalidation entries: under render_thread=on the stream-write guard already caught the render thread up where
     /// it had to, so they run ahead of it (the caches they touch take their own locks); CatchUpRender otherwise.
     void CatchUpRenderUnlessGuarded();

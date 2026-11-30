@@ -2216,10 +2216,31 @@ void RasterizerVulkan::NoteLend(VideoCommon::RenderView::LendReason reason) {
     RV::CheckCounters::Add(RV::checks.lends[static_cast<std::size_t>(reason)], 1);
 }
 
-void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
+namespace {
+// The device ranges of [address, + size), page by page (an unmapped page is skipped: no cache holds it); stops when `visit`
+// answers true and answers whether it did.
+template <class Visit>
+bool ForEachStreamWriteRange(Tegra::MemoryManager& memory, GPUVAddr address, u64 size, Visit&& visit) {
+    const GPUVAddr end = address + size;
+    for (GPUVAddr page = address & ~GPUVAddr{Core::DEVICE_PAGEMASK}; page < end; page += Core::DEVICE_PAGESIZE) {
+        const GPUVAddr from = (std::max)(page, address);
+        const u64 length = (std::min)(page + Core::DEVICE_PAGESIZE, end) - from;
+        if (const auto device_address = memory.GpuToCpuAddress(from)) {
+            if (visit(*device_address, length)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+} // namespace
+
+RasterizerVulkan::StreamGuardProbe RasterizerVulkan::ProbeStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address,
+                                                                      u64 size) {
     namespace RP = VideoCommon::RenderPages;
+    StreamGuardProbe probe;
     if (size == 0 || !render_thread->OnLender() || render_thread->OnRender() || !HasUnplayedWork()) {
-        return; // not E, or nothing R could still read before this write (a carried report counts: it registers when played)
+        return probe; // not E, or nothing R could still read before this write (a carried report counts: it registers when played)
     }
     auto& posted = *posted_draws;
     // PD2-E4-B5: a remap made since the last post (any thread) moved pool pages: E marks the new ones first. The mapping
@@ -2238,8 +2259,52 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         const std::array<std::pair<DAddr, std::size_t>, 1> range{{{device_address, length}}};
         return pipeline_cache.AnyEntryOnPages(range);
     };
-    const auto note_run_ahead = [&] { RP::counters.run_ahead_writes.fetch_add(1, std::memory_order_relaxed); };
-    const auto remap_retry = [&] {
+    // PD2-E5-B1: a posted counter report's page too (R registers the report when it plays it).
+    const auto posted_use = [&](DAddr device_address, u64 length) {
+        return posted.marks.AnyPostedUse(device_address, length) || shader_hit(device_address, length);
+    };
+    bool hit = false;
+    if ((address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
+        // Contained in one device page (the common stream write): one translation, kept for the stamp.
+        probe.contained = true;
+        probe.single_page = memory.GpuToCpuAddress(address); // an unmapped page is skipped: no cache holds it
+        hit = probe.single_page && posted_use(*probe.single_page, size);
+    } else {
+        hit = ForEachStreamWriteRange(memory, address, size, posted_use);
+    }
+    if (!RP::GuardStable(generation_before, memory.CommandMapGeneration())) [[unlikely]] {
+        probe.answer = StreamGuardAnswer::Remapped;
+    } else {
+        probe.answer = hit ? StreamGuardAnswer::PostedUse : StreamGuardAnswer::RunAhead;
+    }
+    return probe;
+}
+
+void RasterizerVulkan::StampStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                                        const StreamGuardProbe& probe, std::uint64_t first_after) {
+    auto& marks = posted_draws->marks;
+    if (probe.contained) {
+        if (probe.single_page) {
+            marks.StampWrite(*probe.single_page, size, first_after);
+        }
+        return;
+    }
+    (void)ForEachStreamWriteRange(memory, address, size, [&](DAddr device_address, u64 length) {
+        marks.StampWrite(device_address, length, first_after);
+        return false;
+    });
+}
+
+void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
+    namespace RP = VideoCommon::RenderPages;
+    // The test is ProbeStreamWrite's (docs/critical-path-study.md 10.133 B2 asks it too, for a DMA buffer operation); what
+    // follows from each answer is the guard's.
+    const StreamGuardProbe probe = ProbeStreamWrite(memory, address, size);
+    if (probe.answer == StreamGuardAnswer::Idle) {
+        return;
+    }
+    auto& posted = *posted_draws;
+    if (probe.answer == StreamGuardAnswer::Remapped) [[unlikely]] {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.guard_remap_retries, 1);
         NoteWaitInsideHalf();
         const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::StreamGuard),
@@ -2249,8 +2314,9 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         if (!posted.pending_carried.Empty()) { // PD2-E5-B1 (PD2-CARRY): the carried reports register before the write lands
             DrainCarriedOnEngine();
         }
-    };
-    const auto catch_up = [&] {
+        return;
+    }
+    if (probe.answer == StreamGuardAnswer::PostedUse) {
         // A page R may still read for an earlier draw (an image, a shader, a pool, a counter report it registers): R plays everything first.
         NoteWaitInsideHalf();
         RP::counters.guard_catch_ups.fetch_add(1, std::memory_order_relaxed);
@@ -2261,59 +2327,11 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         if (!posted.pending_carried.Empty()) { // PD2-CARRY: the carried reports register before the write lands
             DrainCarriedOnEngine();
         }
-    };
-    if ((address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
-        const u64 posted_now = render_thread->Posted();
-        // Contained in one device page (the common stream write): one translation, reused for the stamp.
-        const auto device_address = memory.GpuToCpuAddress(address); // an unmapped page is skipped: no cache holds it
-        // PD2-E5-B1: a posted counter report's page too (R registers the report when it plays it).
-        const bool hit = device_address &&
-                         (posted.marks.AnyPostedUse(*device_address, size) || shader_hit(*device_address, size));
-        if (!RP::GuardStable(generation_before, memory.CommandMapGeneration())) [[unlikely]] {
-            remap_retry();
-            return;
-        }
-        if (hit) {
-            catch_up();
-            return;
-        }
-        note_run_ahead();
-        if (device_address) {
-            posted.marks.StampWrite(*device_address, size, posted_now + 1);
-        }
         return;
     }
-    const GPUVAddr end = address + size;
-    // The write's device ranges, page by page (an unmapped page is skipped: no cache holds it).
-    const auto for_each_range = [&](auto&& visit) {
-        for (GPUVAddr page = address & ~GPUVAddr{Core::DEVICE_PAGEMASK}; page < end; page += Core::DEVICE_PAGESIZE) {
-            const GPUVAddr from = (std::max)(page, address);
-            const u64 length = (std::min)(page + Core::DEVICE_PAGESIZE, end) - from;
-            if (const auto device_address = memory.GpuToCpuAddress(from)) {
-                if (visit(*device_address, length)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    };
-    const bool hit = for_each_range([&](DAddr device_address, u64 length) {
-        return posted.marks.AnyPostedUse(device_address, length) || shader_hit(device_address, length);
-    });
-    if (!RP::GuardStable(generation_before, memory.CommandMapGeneration())) [[unlikely]] {
-        remap_retry();
-        return;
-    }
-    if (hit) {
-        catch_up();
-        return;
-    }
-    note_run_ahead();
-    const std::uint64_t first_after = render_thread->Posted() + 1;
-    (void)for_each_range([&](DAddr device_address, u64 length) {
-        posted.marks.StampWrite(device_address, length, first_after);
-        return false;
-    });
+    RP::counters.run_ahead_writes.fetch_add(1, std::memory_order_relaxed);
+    // Only E posts, so Posted() here is the one before the test.
+    StampStreamWrite(memory, address, size, probe, render_thread->Posted() + 1);
 }
 
 void RasterizerVulkan::TakeNativeFailures() {
