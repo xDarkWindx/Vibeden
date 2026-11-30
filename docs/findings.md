@@ -194,6 +194,7 @@ Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 | A camada 2 (XP-3, C2-1 a C2-4) alivia o Combo? | Pouco: 40,7 → 38,2 ms com a imagem certa; o Combo segue mais lento que a Base (35,3 ms). | medido, 1 partida, overlay | `draw-path-plan.md` 32.145 |
 | O Lichii espera a GPU no acquire não atendido? | Abaixo de `High`, não: o aviso de `WaitPendingFences` roda na hora (`fence_manager.h:105`, `:136-138`); a ordem vem da liberação marcada como fence atrás de fence próprio (`query_cache.h:399-402`). Aqui `SignalFence(func, true)` espera a fila inteira. | verificado | `critical-path-study.md` 8.4 |
 | Por que `direct` custou 15 ms? | Sem dreno, o canal suspenso cai no `sleep_for(1 ms)` do laço da Frente, 7 vezes por quadro; a referência acorda por evento (`gpu_thread.cpp:102-178`, `nx2.h:485-503`). | verificado no código; efeito medido em 32.145 | `critical-path-study.md` 8.5 |
+| O que o overlay e o launcher do Fritchii v6.5 medem e como? | RAM e CPU % por chamada de SO a cada 500 ms na thread da UI (só Windows); VRAM por DXGI; GPU ms e % ocupada por timestamps por submissão (o único com custo); "low" é o mínimo de 30 médias de 500 ms, não 1% low. Launcher, overlay e barra no jogo em código fixo, com padrões ligados ao Ocarina. | verificado (`15345d1`) | `desenho-tecnico-ui-temas.md` 8, `8b` |
 
 ## Desempenho: ideias avaliadas e descartadas
 

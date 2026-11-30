@@ -148,7 +148,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 5d | Menu Themes e editor de metadados | entregue (validation-log.md) |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
-| 8 | Overlay personalizável | desenho fechado (`8.2`); `dock` com a 6b; métricas novas na 8b. |
+| 8 | Overlay personalizável | desenho fechado (`8.2`); `dock` com a 6b; métricas novas na 8b (rascunho). |
 | 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
@@ -268,6 +268,15 @@ Pedido do usuário (2026-11-23 e 2026-11-30, quatro maquetes). Classe: **contrat
 4. **Desenho:** um `OverlayView` monta os blocos a partir dos dados; cada bloco pinta de um retrato imutável montado na cadência de hoje (o que o overlay já recebe: `setHostContext`, `setFrameTimes`, `PerfStatsResults`, linhas de thread), sem trabalho novo por quadro do jogo. O gráfico passa a ser polilinha pintada à mão (sai o Qt Charts do overlay). Parte estática (fundo, borda, brilho, rótulos) em cache por tamanho; só texto e gráfico repintam. Arrastar continua: a posição arrastada vira deslocamento relativo à âncora, salvo por pacote. O painel de políticas do canto usa o mesmo estilo do overlay ativo.
 5. **O overlay continua dono das métricas** e do significado delas (seção 2); o pacote só escolhe quais mostrar e como.
 6. **Testes:** manifesto (camada, blocos, faixas, erros), escolha v3 e migração da v2, harness Qt com a ordem dos blocos, as duas colunas, as âncoras, os blocos ocultos pelo jogador e os cinco embutidos válidos; o visual é do usuário. **Custo:** A/B no Windows de `overlay-padrao` contra a build anterior com o overlay ligado (orçamento de 3%), por trocar o Qt Charts e a pintura.
+
+### 8b Rascunho: métricas novas no overlay (planejador, 2026-11-30; pesquisa no Fritchii v6.5 `15345d1`)
+
+O que o overlay do Fritchii mostra e nós não: RAM usada e livre (`GetProcessMemoryInfo` e `GlobalMemoryStatusEx`; nós já chamamos o segundo em `common/memory_detect.cpp`), CPU % do processo (tempo de CPU sobre tempo de parede vezes núcleos lógicos), VRAM livre (orçamento menos uso; nós já temos os dois por `VK_EXT_memory_budget`, em qualquer plataforma), GPU ms e % ocupada (dois timestamps por submissão num anel de 256, lidos sem espera; é o único com custo por submissão) e "Capped / Limited by" (aritmética sobre as parcelas). O nosso já é melhor em `1% low` e >40 ms/min (o "low" dele é o mínimo de 30 médias de 500 ms) e nas linhas de thread com o giro descontado.
+
+- **Entram como blocos novos (`ram`, `cpu`, `vramFree`)**, lidos na cadência de 500 ms na thread da UI, com Linux por `/proc` e `getrusage`; custo: uma chamada de SO cada.
+- **GPU ocupada:** experimento barato (4.1, "Experimento de desempenho"), atrás de chave, desligado; só vira bloco se o A/B mostrar custo dentro do orçamento com o overlay ligado e zero com ele desligado.
+- **"Limitado por":** depois da GPU ocupada; o alvo vem do limite de velocidade e da taxa do jogo, nunca de ajuste por título (o do Fritchii usa o `oot_30fps`, do Ocarina).
+- **Fora:** os padrões do Fritchii ligados ao ID do Ocarina (herói da biblioteca, cache de shaders, alvo do gráfico): proibidos aqui (`AGENTS.md` 4).
 
 ### 8.1 Prova "Fritchii" (planejador, 2026-11-30; pedido do usuário, com prints do Fritchii v6.5)
 
