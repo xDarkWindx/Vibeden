@@ -72,7 +72,7 @@ done
     src/yuzu/game/carousel.cpp src/yuzu/game/game_row.cpp src/yuzu/game/search_field.cpp \
     src/qt_common/game_list/library_metadata.cpp src/qt_common/game_list/model.cpp \
     src/common/settings_common.cpp src/common/fs/fs_util.cpp \
-    src/yuzu/theme/appearance_picker.cpp src/yuzu/theme/commands.cpp src/yuzu/theme/controller_router.cpp src/yuzu/theme/media_provider.cpp src/yuzu/theme/search_keyboard.cpp src/yuzu/theme/host.cpp src/yuzu/theme/leaves.cpp src/yuzu/theme/image.cpp src/yuzu/theme/style.cpp src/yuzu/theme/style_apply.cpp src/yuzu/theme/theme_host.cpp src/yuzu/theme/catalog.cpp src/yuzu/theme/choice.cpp src/yuzu/theme/package.cpp src/yuzu/theme/manifest.cpp src/yuzu/theme/validate_cli.cpp \
+    src/yuzu/theme/appearance_picker.cpp src/yuzu/theme/commands.cpp src/yuzu/theme/controller_router.cpp src/yuzu/theme/media_provider.cpp src/yuzu/theme/search_keyboard.cpp src/yuzu/theme/host.cpp src/yuzu/theme/leaves.cpp src/yuzu/theme/image.cpp src/yuzu/theme/style.cpp src/yuzu/theme/style_apply.cpp src/yuzu/theme/theme_host.cpp src/yuzu/theme/catalog.cpp src/yuzu/theme/choice.cpp src/yuzu/theme/package.cpp src/yuzu/theme/manifest.cpp src/yuzu/theme/validate_cli.cpp src/yuzu/util/scroll_page.cpp \
     "$here/library.cpp" "$here/properties.cpp" "$here/theme.cpp" "$here/validate_cli.cpp" "$out"/moc_*.cpp "$out/qrc_themes.cpp" $QT_LIBS -o "$out/library"
 QT_QPA_PLATFORM=offscreen "$out/library" "$@"
 # The same cases at a 150% screen scale: breakpoints, frames and backgrounds are in logical pixels.

@@ -16,6 +16,7 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QString>
 #include <QTimer>
 
@@ -45,6 +46,7 @@
 #include "yuzu/configuration/configure_per_game.h"
 #include "yuzu/configuration/configure_per_game_addons.h"
 #include "yuzu/configuration/configure_system.h"
+#include "yuzu/util/scroll_page.h"
 #include "yuzu/util/util.h"
 
 ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::string& file_name,
@@ -75,16 +77,16 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
 
     ui->setupUi(this);
 
-    ui->tabWidget->addTab(addons_tab.get(), tr("Add-Ons"));
-    ui->tabWidget->addTab(system_tab.get(), tr("System"));
-    ui->tabWidget->addTab(cpu_tab.get(), tr("CPU"));
-    ui->tabWidget->addTab(graphics_tab.get(), tr("Graphics"));
-    ui->tabWidget->addTab(graphics_advanced_tab.get(), tr("Adv. Graphics"));
-    ui->tabWidget->addTab(graphics_extensions_tab.get(), tr("Ext. Graphics"));
-    ui->tabWidget->addTab(audio_tab.get(), tr("Audio"));
-    ui->tabWidget->addTab(input_tab.get(), tr("Input Profiles"));
-    ui->tabWidget->addTab(network_tab.get(), tr("Network"));
-    ui->tabWidget->addTab(applets_tab.get(), tr("Applets"));
+    ui->tabWidget->addTab(Util::ScrollPage(addons_tab.get()), tr("Add-Ons"));
+    ui->tabWidget->addTab(Util::ScrollPage(system_tab.get()), tr("System"));
+    ui->tabWidget->addTab(Util::ScrollPage(cpu_tab.get()), tr("CPU"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_tab.get()), tr("Graphics"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_advanced_tab.get()), tr("Adv. Graphics"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_extensions_tab.get()), tr("Ext. Graphics"));
+    ui->tabWidget->addTab(Util::ScrollPage(audio_tab.get()), tr("Audio"));
+    ui->tabWidget->addTab(Util::ScrollPage(input_tab.get()), tr("Input Profiles"));
+    ui->tabWidget->addTab(Util::ScrollPage(network_tab.get()), tr("Network"));
+    ui->tabWidget->addTab(Util::ScrollPage(applets_tab.get()), tr("Applets"));
 
     setFocusPolicy(Qt::ClickFocus);
     setWindowTitle(tr("Properties"));
@@ -101,6 +103,7 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     }
 
     LoadConfiguration();
+    Util::ClampToScreen(this, parentWidget());
 }
 
 ConfigurePerGame::~ConfigurePerGame() = default;

@@ -105,6 +105,7 @@ void GameListWorker::ProcessEvents(GameListModel*) { std::abort(); }
 static int checks = 0;
 
 void ExerciseProperties();
+void ExerciseScrollPages();
 void ExerciseTheme();
 void ExerciseValidateThemeCli();
 
@@ -741,6 +742,7 @@ int main(int argc, char** argv) {
     ExerciseLibrary();
     ExerciseEmptyFolder();
     ExerciseProperties();
+    ExerciseScrollPages();
     ExercisePokopiaMetadata();
     ExerciseZeroId();
     ExerciseIdFilterMinimum();
@@ -748,5 +750,5 @@ int main(int argc, char** argv) {
     ExerciseFilterUsesFileName();
     ExerciseTheme();
     ExerciseValidateThemeCli();
-    std::printf("Qt library: 10 cases / %d assertions passed\n", checks);
+    std::printf("Qt library: 11 cases / %d assertions passed\n", checks);
 }

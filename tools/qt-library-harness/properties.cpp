@@ -8,6 +8,11 @@
 #include <vector>
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QScreen>
+#include <QScrollArea>
+#include <QTabWidget>
+#include <QVBoxLayout>
 #include <QGraphicsScene>
 #include <QMessageBox>
 #include <QPushButton>
@@ -15,6 +20,7 @@
 #include <QTimer>
 
 #include "ui_configure_per_game.h"
+#include "yuzu/util/scroll_page.h"
 
 void Check(bool passed, const char* expression, const char* file, int line);
 #define CHECK(condition) Check((condition), #condition, __FILE__, __LINE__)
@@ -166,4 +172,44 @@ void ExerciseProperties() {
         window.OnGameListOpenPerGameProperties("entry.nsp", id);
         CHECK(window.dialog_result == QDialog::Accepted);
     }
+}
+
+// Configure and Properties wrap each settings page in Util::ScrollPage: a dialog holding pages
+// taller than a 1280x720 logical screen (4K at 300%) must still shrink to fit it.
+void ExerciseScrollPages() {
+    QDialog dialog;
+    auto* const layout = new QVBoxLayout(&dialog);
+    auto* const tabs = new QTabWidget;
+    layout->addWidget(tabs);
+    std::vector<std::unique_ptr<QWidget>> pages;
+    for (int index = 0; index < 2; ++index) {
+        auto page = std::make_unique<QWidget>();
+        page->setAccessibleName(QStringLiteral("Page %1").arg(index));
+        auto* const rows = new QVBoxLayout(page.get());
+        for (int row = 0; row < 60; ++row) {
+            rows->addWidget(new QCheckBox(QStringLiteral("Option %1").arg(row)));
+        }
+        pages.push_back(std::move(page));
+    }
+    CHECK(pages[0]->minimumSizeHint().height() > 720);
+    for (const auto& page : pages) {
+        tabs->addTab(Util::ScrollPage(page.get()), page->accessibleName());
+    }
+    CHECK(dialog.minimumSizeHint().height() < 720);
+    CHECK(dialog.minimumSizeHint().width() < 1280);
+    // The selector re-adds the same pages: the wrapper is reused, not stacked.
+    auto* const first = tabs->widget(0);
+    tabs->clear();
+    tabs->addTab(Util::ScrollPage(pages[0].get()), pages[0]->accessibleName());
+    CHECK(tabs->widget(0) == first);
+    CHECK(tabs->count() == 1);
+
+    dialog.resize(5000, 5000);
+    Util::ClampToScreen(&dialog, nullptr);
+    const QRect available = dialog.screen()->availableGeometry();
+    CHECK(dialog.width() <= available.width());
+    CHECK(dialog.height() <= available.height());
+    // Pages owned elsewhere die first, as with the dialogs' unique_ptr tabs.
+    pages.clear();
+    CHECK(qobject_cast<QScrollArea*>(first)->widget() == nullptr);
 }
