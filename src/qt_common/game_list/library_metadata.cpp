@@ -23,6 +23,12 @@ namespace QtCommon::GameList {
 
 namespace {
 
+// The per-ID folder name: 16 upper-case hex digits, ASCII, built as UTF-8 like every other path.
+std::u8string IdFolderName(u64 program_id) {
+    const std::string hex = fmt::format("{:016X}", program_id);
+    return std::u8string(hex.begin(), hex.end());
+}
+
 constexpr qint64 max_metadata_bytes = 16 * 1024;
 constexpr qint64 max_image_bytes = 16 * 1024 * 1024;
 constexpr int max_image_side = 4096;
@@ -170,7 +176,7 @@ std::optional<std::filesystem::path> LibraryMetadataPath(const std::string& path
     if (program_id == 0) {
         return std::nullopt;
     }
-    return config_dir / "library-metadata" / fmt::format("{:016X}", program_id) / "metadata.json";
+    return config_dir / "library-metadata" / std::u8string(IdFolderName(program_id)) / "metadata.json";
 }
 
 LibraryMetadata FindLibraryMetadata(const std::string& path, u64 program_id,
@@ -262,7 +268,7 @@ QString FindLibraryCover(const std::filesystem::path& media_dir, u64 program_id)
     if (program_id == 0) {
         return {};
     }
-    const QDir folder(FromPath(media_dir / fmt::format("{:016X}", program_id)));
+    const QDir folder(FromPath(media_dir / std::u8string(IdFolderName(program_id))));
     for (const auto* name : {"cover.png", "cover.jpg"}) {
         const QString candidate = folder.filePath(QString::fromLatin1(name));
         if (QFileInfo(candidate).isFile()) {
@@ -285,7 +291,7 @@ std::optional<QString> WriteLibraryCover(const std::filesystem::path& media_dir,
     if (!source.isEmpty() && !IsLibraryImage(source)) {
         return Translate("The cover must be a PNG or JPEG file up to 4096x4096 and 16 MiB.");
     }
-    const QString folder = FromPath(media_dir / fmt::format("{:016X}", program_id));
+    const QString folder = FromPath(media_dir / std::u8string(IdFolderName(program_id)));
     if (!source.isEmpty()) {
         if (!QDir().mkpath(folder)) {
             return Translate("Could not create the folder %1.").arg(folder);
