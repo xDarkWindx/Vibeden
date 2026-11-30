@@ -3319,3 +3319,36 @@ vertex input nem blending a cada draw, e `EDEN_VIEW_SHARED_FLAGS` só destrava o
 | Retomadas do QMD por `data_upload`, trava do staging, `FrontTakeListDraw` | adiados | mexem na simulação da frente ou em sincronização |
 
 `upload-staging-harness` já quebrava antes (`guard` não declarado no `FreeDeferred` extraído): não cobre esta entrega.
+
+### 10.121 Consertos de bug viram padrão; o que espera desenho (2026-11-30, sobre `362d3c94`)
+
+Usuário, 2026-11-30: "se é correção de bug não importam os ganhos"; tudo se mede junto. Viraram padrão, sem chave:
+`014b1226` (versão da NVIDIA lida no formato dela: VIDS volta a 610.88), `8fa081dd` (flags compartilhadas limpas em E
+após o pacote do draw postado), `afb8165d` (alpha-to-coverage com flag própria), `eaf78ce0` (pontilhado de linha no
+hash da chave, `depth_bounds` mortos fora; cache de pipelines 39 → 40), `2957e1e7` (`RETURNS_BOOL` com
+`invoke_result_t`; `FlushRegion` continua visitando todas), `f2f538ee` (`IsGranularRange`, sem chamador), `db6cd540` (a
+frente respeita `EDEN_MME_JIT=0`) e `8dcbeb8d` (o fim de um laço de `DrawArrayInstanced` não redesenha
+`regs.vertex_buffer`). Na primeira partida, o cache de pipelines (versão nova, e o VIDS muda a chave) é refeito. O
+`pipeline_cache.py` já recusava versões acima de 43; a chave gráfica agora tem 1.048 bytes (6 × 8 + 1.000).
+
+**Esperam desenho** (mexem em coerência, sincronização ou na simulação da frente; nenhum tem dono):
+
+| # | Item | Alvo / evidência | Fonte |
+| --- | --- | --- | --- |
+| D1 | O WFI postado leva o `SyncValues` do `GuestStreamer` (`pending_sync` por valor) | WFIs recusados por "other sync" | 10.118 |
+| D2 | `FrontTakeListDraw` sob `macro_on_back`: cair só quando a macro toca registrador em posse da trás | draws de lista caindo em corte | 10.118 |
+| D3 | Gather coerente: um tick de dados também no upload da CPU, depois `needs_gather` no caminho agrupado (o não agrupado já confia nele) | cópias e barreiras por draw | 10.118, 10.119 |
+| D4 | `LandReadDownload` copia fora do `buffer_cache.mutex` | espera nas travas dos caches | 10.119 |
+| D5 | `FenceManager`: `ShouldFlush` e `CommitAsyncFlushes` numa aquisição; `PopAsyncFlushes` sem trava quando não há o que baixar | idem | 10.119 |
+| D6 | `WordManager` sem heap nem `sort` sob a trava | idem | 10.119 |
+| D7 | `WaitListCutSlow` sem `WaitForRenderAtDrain` quando a lista não precisa da R | espera da frente no corte | 10.119 |
+| D8 | `occl-lean`: pular o estágio de fragmento quando nada dele é observável | 37–40% dos draws | 10.119 |
+| D9 | Upload inline sem `AllQuiet` global (e a checagem de página única) | catch-ups por upload inline | 10.119 |
+| D10 | Retomadas do QMD por `data_upload`: espelhar o upload pequeno na frente; tabela plana no `NativeQmdScheduler` | tempo da frente | 10.120 |
+| D11 | `StagingBufferPool`: destruir buffers fora da trava, tick fotografado, stream próprio da R | disputa da trava do staging | 10.120 |
+| D12 | Memo de UBO: revalidar o `buffer_id` pela faixa em vez do `binding_epoch` global | ~86% de falha do memo | 10.119 |
+| D13 | `SendOwed` com a divisão parada (`LeaveFront`): o `LandListWord` não tem trás que o rode | lacuna de contrato, caminho raro | 10.120 |
+| D14 | `VulkanWorker`: `condition_variable` simples e notify só com espera; upload sob demanda; barreira de XFB só com XFB | tempo do worker | 10.120 |
+| D15 | Leituras lentas do núcleo do jogo: armadilhas seletivas sob `trap-early`; geração por página | `CPUCore_0` lendo páginas em cache | 10.119 |
+| D16 | `RingCapacity` 64 → 128 (também dimensiona os `PostedSlot`), depois da medida do `e2-2` | anel cheio no FE | 10.119 |
+| D17 | Checagem de VIDS da Intel: mesmo erro de formato, limiar no formato da Intel a definir | sem placa para conferir | 10.120 |

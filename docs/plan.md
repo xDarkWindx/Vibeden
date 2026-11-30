@@ -44,6 +44,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Neon | (1) Recuperar os ~5 ms do `exact` sem piscar (`10.84`; a versão por grânulo não serviu, `10.104`); (2) D1-B1 (`10.69`); (3) reuso de fast-UBO | `critical-path-study.md` 10.69, 10.84 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
+| Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); os consertos de bug já entraram | `critical-path-study.md` 10.121 |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
