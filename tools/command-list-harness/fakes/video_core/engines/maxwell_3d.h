@@ -63,6 +63,8 @@ public:
     // carried path (DrawFront) is tested by tools/gpu-written-lists-harness.
     struct NoDrawFront {
         bool Holds(u32, u32) const { return false; }
+        // f6dfbe1a (EDEN_LIST_DRAW_FRONT): FrontRunMacro asks whether a carried call is prepared; never in the fixture.
+        bool Pending() const { return false; }
     };
     std::unique_ptr<NoDrawFront> list_draw_front;
     VideoCommon::ListIndirect::FallBack FrontTakeListDraw(Core::System&, VideoCommon::GpuSplit&, u32, u32,
