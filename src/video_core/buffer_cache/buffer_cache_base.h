@@ -460,6 +460,10 @@ public:
     /// recorded one: the caller flushes the scheduler right after releasing the cache's lock (PD2-E4-B2), so the copy's
     /// tick is submitted before the front can wait for it. Under the cache's lock, by E.
     [[nodiscard]] bool RecordListedPageCopies();
+    /// docs/critical-path-study.md 10.133 B2: whether a buffer operation's write over [device_addr, + size) meets a list
+    /// page, i.e. whether it would leave a page copy for RecordListedPageCopies (the test of NoteListPageBufferMutation).
+    /// Changes nothing. Under the cache's lock, by E.
+    [[nodiscard]] bool MeetsListPages(DAddr device_addr, u64 size) const;
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 

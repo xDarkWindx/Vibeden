@@ -3543,6 +3543,17 @@ bool BufferCache<P>::RecordListedPageCopies() {
 }
 
 template <class P>
+bool BufferCache<P>::MeetsListPages(DAddr device_addr, u64 size) const {
+    if constexpr (LIST_PAGE_COPIES) {
+        return gpu_written_lists && gpu_written_registry.MeetsListPages(device_addr, size);
+    } else {
+        (void)device_addr;
+        (void)size;
+        return false;
+    }
+}
+
+template <class P>
 void BufferCache<P>::NoteListPageBufferMutation(DAddr device_addr, u64 size,
                                                 VideoCommon::ListPageCopies::MutationKind kind) {
     if constexpr (LIST_PAGE_COPIES) {
