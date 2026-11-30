@@ -70,22 +70,22 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     ui->setupUi(this);
 
-    ui->tabWidget->addTab(applets_tab.get(), tr("Applets"));
-    ui->tabWidget->addTab(audio_tab.get(), tr("Audio"));
-    ui->tabWidget->addTab(cpu_tab.get(), tr("CPU"));
-    ui->tabWidget->addTab(debug_tab_tab.get(), tr("Debug"));
-    ui->tabWidget->addTab(filesystem_tab.get(), tr("Filesystem"));
-    ui->tabWidget->addTab(general_tab.get(), tr("General"));
-    ui->tabWidget->addTab(graphics_tab.get(), tr("Graphics"));
-    ui->tabWidget->addTab(graphics_advanced_tab.get(), tr("GraphicsAdvanced"));
-    ui->tabWidget->addTab(graphics_extensions_tab.get(), tr("GraphicsExtra"));
-    ui->tabWidget->addTab(hotkeys_tab.get(), tr("Hotkeys"));
-    ui->tabWidget->addTab(input_tab.get(), tr("Controls"));
-    ui->tabWidget->addTab(profile_tab.get(), tr("Profiles"));
-    ui->tabWidget->addTab(network_tab.get(), tr("Network"));
-    ui->tabWidget->addTab(system_tab.get(), tr("System"));
-    ui->tabWidget->addTab(ui_tab.get(), tr("Game List"));
-    ui->tabWidget->addTab(web_tab.get(), tr("Web"));
+    ui->tabWidget->addTab(Util::ScrollPage(applets_tab.get()), tr("Applets"));
+    ui->tabWidget->addTab(Util::ScrollPage(audio_tab.get()), tr("Audio"));
+    ui->tabWidget->addTab(Util::ScrollPage(cpu_tab.get()), tr("CPU"));
+    ui->tabWidget->addTab(Util::ScrollPage(debug_tab_tab.get()), tr("Debug"));
+    ui->tabWidget->addTab(Util::ScrollPage(filesystem_tab.get()), tr("Filesystem"));
+    ui->tabWidget->addTab(Util::ScrollPage(general_tab.get()), tr("General"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_tab.get()), tr("Graphics"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_advanced_tab.get()), tr("GraphicsAdvanced"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_extensions_tab.get()), tr("GraphicsExtra"));
+    ui->tabWidget->addTab(Util::ScrollPage(hotkeys_tab.get()), tr("Hotkeys"));
+    ui->tabWidget->addTab(Util::ScrollPage(input_tab.get()), tr("Controls"));
+    ui->tabWidget->addTab(Util::ScrollPage(profile_tab.get()), tr("Profiles"));
+    ui->tabWidget->addTab(Util::ScrollPage(network_tab.get()), tr("Network"));
+    ui->tabWidget->addTab(Util::ScrollPage(system_tab.get()), tr("System"));
+    ui->tabWidget->addTab(Util::ScrollPage(ui_tab.get()), tr("Game List"));
+    ui->tabWidget->addTab(Util::ScrollPage(web_tab.get()), tr("Web"));
 
     web_tab->SetWebServiceConfigEnabled(enable_web_config);
     hotkeys_tab->Populate(registry);
@@ -114,9 +114,11 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                 &ConfigureDialog::HandleApplyButtonClicked);
     }
 
+    // Select the first group before sizing: the dialog's size follows the pages it shows, all of
+    // them wrapped in scroll areas, not the full set of unwrapped pages added above.
+    ui->selectorList->setCurrentRow(0);
     adjustSize();
     Util::ClampToScreen(this, parentWidget());
-    ui->selectorList->setCurrentRow(0);
 
     // Selects the leftmost button on the bottom bar (Cancel as of writing)
     ui->buttonBox->setFocus();
