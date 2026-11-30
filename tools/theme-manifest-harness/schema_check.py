@@ -86,7 +86,61 @@ OPTION_CASES = [
 for passes, doc, label in OPTION_CASES:
     expect(passes, doc, label)
 
+# 5c item 2: an agent reads the schema without the code, so every field says what it is and shows a value.
+def property_schemas(node, path="$"):
+    """Yields (path, schema) for each field: every entry of a `properties` object and every schema
+    that types the values of a map (`additionalProperties`)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "properties" and isinstance(value, dict):
+                for name, sub in value.items():
+                    if isinstance(sub, dict):
+                        yield f"{path}.properties.{name}", sub
+            elif key == "additionalProperties" and isinstance(value, dict):
+                yield f"{path}.additionalProperties", value
+            yield from property_schemas(value, f"{path}.{key}")
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from property_schemas(value, f"{path}[{index}]")
+
+
+def unannotated(doc):
+    """Paths of the fields without a nonempty `description` or without a nonempty `examples` list."""
+    bad = []
+    for path, sub in property_schemas(doc):
+        description, examples = sub.get("description"), sub.get("examples")
+        if not (isinstance(description, str) and description.strip()):
+            bad.append(path + " (description)")
+        if not (isinstance(examples, list) and examples):
+            bad.append(path + " (examples)")
+    return bad
+
+
+FIELDS = list(property_schemas(schema))
+missing = unannotated(schema)
+if missing:
+    failures.append(f"{len(missing)} fields lack description or examples, first: {missing[0]}")
+for path, sub in FIELDS:
+    own = jsonschema.Draft202012Validator({"$defs": schema["$defs"], **sub})
+    for example in sub.get("examples", []):
+        if list(own.iter_errors(example)):
+            failures.append(f"example {json.dumps(example)} breaks its own field {path}")
+
+SYNTHETIC = [
+    ({"properties": {"a": {"type": "string", "examples": ["x"]}}}, 1, "field without description"),
+    ({"properties": {"a": {"type": "string", "description": "A."}}}, 1, "field without examples"),
+    ({"properties": {"a": {"type": "string", "description": "A.", "examples": []}}}, 1, "empty examples"),
+    ({"properties": {"a": {"description": " ", "examples": ["x"]}}}, 1, "blank description"),
+    ({"additionalProperties": {"type": "string"}}, 2, "map value without both"),
+    ({"properties": {"a": {"description": "A.", "examples": ["x"]}}}, 0, "annotated field"),
+]
+for fragment, expected, label in SYNTHETIC:
+    if len(unannotated(fragment)) != expected:
+        failures.append("annotation check misses: " + label)
+
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
-print(f"schema_check: {len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(SHIPPED)} cases passed")
+total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(SHIPPED) + len(FIELDS) +
+         len(SYNTHETIC))
+print(f"schema_check: {total} cases passed ({len(FIELDS)} fields annotated)")

@@ -8,19 +8,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "row"
+              "const": "row",
+              "description": "Node type row. Lays its children out left to right.",
+              "examples": [
+                "row"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "children": {
               "type": "array",
@@ -28,17 +48,36 @@
                 "$ref": "#/$defs/node"
               },
               "minItems": 1,
-              "maxItems": 256
+              "maxItems": 256,
+              "description": "Children laid out left to right. Nonempty, up to 256 nodes in the whole layout and 16 levels.",
+              "examples": [
+                [
+                  {
+                    "type": "libraryHost",
+                    "grow": 1
+                  }
+                ]
+              ]
             },
             "gap": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Space in pixels between the children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                8
+              ]
             },
             "padding": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Space in pixels between the node's edge and its children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                12
+              ]
             },
             "minSize": {
               "type": "array",
@@ -48,7 +87,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -58,7 +108,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             }
           },
           "required": [
@@ -71,19 +132,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "column"
+              "const": "column",
+              "description": "Node type column. Lays its children out top to bottom.",
+              "examples": [
+                "column"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "children": {
               "type": "array",
@@ -91,17 +172,36 @@
                 "$ref": "#/$defs/node"
               },
               "minItems": 1,
-              "maxItems": 256
+              "maxItems": 256,
+              "description": "Children laid out top to bottom. Nonempty, up to 256 nodes in the whole layout and 16 levels.",
+              "examples": [
+                [
+                  {
+                    "type": "libraryHost",
+                    "grow": 1
+                  }
+                ]
+              ]
             },
             "gap": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Space in pixels between the children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                8
+              ]
             },
             "padding": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Space in pixels between the node's edge and its children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                12
+              ]
             },
             "minSize": {
               "type": "array",
@@ -111,7 +211,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -121,7 +232,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             }
           },
           "required": [
@@ -134,19 +256,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "stack"
+              "const": "stack",
+              "description": "Node type stack. Draws its children on top of each other, the first at the bottom.",
+              "examples": [
+                "stack"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "children": {
               "type": "array",
@@ -154,17 +296,36 @@
                 "$ref": "#/$defs/node"
               },
               "minItems": 1,
-              "maxItems": 256
+              "maxItems": 256,
+              "description": "Children drawn on top of each other, the first at the bottom. Nonempty, up to 256 nodes in the whole layout and 16 levels.",
+              "examples": [
+                [
+                  {
+                    "type": "libraryHost",
+                    "grow": 1
+                  }
+                ]
+              ]
             },
             "gap": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Space in pixels between the children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                8
+              ]
             },
             "padding": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Space in pixels between the node's edge and its children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                12
+              ]
             },
             "minSize": {
               "type": "array",
@@ -174,7 +335,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -184,7 +356,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             }
           },
           "required": [
@@ -197,19 +380,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "actions"
+              "const": "actions",
+              "description": "Node type actions. A group of commands (buttons, icon buttons or one menu). Allowed in both layers.",
+              "examples": [
+                "actions"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "items": {
               "type": "array",
@@ -225,10 +428,27 @@
                   "sort-playtime"
                 ]
               },
-              "minItems": 1
+              "minItems": 1,
+              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime.",
+              "examples": [
+                [
+                  "open-file",
+                  "add-directory",
+                  "settings"
+                ],
+                [
+                  "play"
+                ]
+              ]
             },
             "presentation": {
               "enum": [
+                "buttons",
+                "menu",
+                "iconButtons"
+              ],
+              "description": "How the commands appear: buttons (labelled), iconButtons (icons only) or menu (one drop-down holding all of them). Default buttons.",
+              "examples": [
                 "buttons",
                 "menu",
                 "iconButtons"
@@ -242,7 +462,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -252,10 +483,26 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             },
             "emphasis": {
               "enum": [
+                "normal",
+                "primary"
+              ],
+              "description": "primary draws the commands with the accent color; normal is the default.",
+              "examples": [
                 "normal",
                 "primary"
               ]
@@ -271,19 +518,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "libraryHost"
+              "const": "libraryHost",
+              "description": "Node type libraryHost. UI layer only: the place where the library layer is hosted. Exactly one per UI layout, and the UI layout needs it.",
+              "examples": [
+                "libraryHost"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "minSize": {
               "type": "array",
@@ -293,7 +560,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -303,7 +581,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             }
           },
           "required": [
@@ -315,19 +604,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "collection"
+              "const": "collection",
+              "description": "Node type collection. Library layer only: the game list. Exactly one per library layout, and the library layout needs it.",
+              "examples": [
+                "collection"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "view": {
               "enum": [
@@ -335,27 +644,52 @@
                 "list",
                 "grid",
                 "carousel"
+              ],
+              "description": "How the game list is drawn: tree, list, grid or carousel.",
+              "examples": [
+                "grid",
+                "carousel"
               ]
             },
             "focusAnchor": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "description": "Carousel only: where the focused card rests across the strip, 0 (start) to 1 (end); 0.5 centres it. Default 0.5.",
+              "examples": [
+                0.5,
+                0.2
+              ]
             },
             "neighborScale": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "description": "Carousel only: size of each card relative to the one before it, going away from the focused card. 1 keeps all equal. Accepted 0.05 to 1 (the reader clamps lower values). Default 1.",
+              "examples": [
+                1,
+                0.8
+              ]
             },
             "overlap": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "description": "Carousel only: fraction of a card covered by its neighbor. Accepted 0 to 0.95 (the reader clamps higher values). Default 0.",
+              "examples": [
+                0,
+                0.3
+              ]
             },
             "visibleNeighbors": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 12
+              "maximum": 12,
+              "description": "Carousel only: how many cards are drawn on each side of the focused one. Integer, 0 to 12. Default 5.",
+              "examples": [
+                4,
+                2
+              ]
             },
             "minSize": {
               "type": "array",
@@ -365,7 +699,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -375,20 +720,46 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             },
             "tilt": {
               "type": "number",
               "minimum": -45,
-              "maximum": 45
+              "maximum": 45,
+              "description": "Carousel only: rotation in degrees, around the vertical axis, of every card. -45 to 45. Default 0.",
+              "examples": [
+                0,
+                -12.5
+              ]
             },
             "tiltStep": {
               "type": "number",
               "minimum": -45,
-              "maximum": 45
+              "maximum": 45,
+              "description": "Carousel only: extra rotation in degrees per card of distance from the focused one. -45 to 45. Default 0.",
+              "examples": [
+                0,
+                5
+              ]
             },
             "cardRows": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "true draws each row or card as a rounded card in the theme colors instead of the system item style. Default false.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "rowFields": {
               "type": "array",
@@ -405,15 +776,31 @@
                       "playTime",
                       "icon",
                       "ordinal"
+                    ],
+                    "description": "Entry field of the row: title, programId, fileType, size, playTime, icon or ordinal.",
+                    "examples": [
+                      "title",
+                      "playTime",
+                      "icon"
                     ]
                   },
                   "line": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 2
+                    "maximum": 2,
+                    "description": "Line of the row the field is drawn on: 1 or 2. Default 1.",
+                    "examples": [
+                      1,
+                      2
+                    ]
                   },
                   "align": {
                     "enum": [
+                      "start",
+                      "end"
+                    ],
+                    "description": "start or end: side of the row the field is aligned to. Default start.",
+                    "examples": [
                       "start",
                       "end"
                     ]
@@ -421,14 +808,31 @@
                   "size": {
                     "type": "integer",
                     "minimum": 16,
-                    "maximum": 64
+                    "maximum": 64,
+                    "description": "Icon edge in pixels, 16 to 64. Only valid when field is icon.",
+                    "examples": [
+                      32,
+                      48
+                    ]
                   }
                 },
                 "required": [
                   "field"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "Entry fields shown in each row or card, in order (up to 16 entries).",
+              "examples": [
+                [
+                  {
+                    "field": "title"
+                  },
+                  {
+                    "field": "playTime",
+                    "line": 2
+                  }
+                ]
+              ]
             }
           },
           "required": [
@@ -441,19 +845,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "search"
+              "const": "search",
+              "description": "Node type search. Library layer only: the search box of the library.",
+              "examples": [
+                "search"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "minSize": {
               "type": "array",
@@ -463,7 +887,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -473,7 +908,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             }
           },
           "required": [
@@ -485,19 +931,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "details"
+              "const": "details",
+              "description": "Node type details. Library layer only: the panel describing the selected game. Without children it shows title, synopsis, play time and a play button; with children, only the listed leaves.",
+              "examples": [
+                "details"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "children": {
               "type": "array",
@@ -516,6 +982,12 @@
                           "text",
                           "image",
                           "actions"
+                        ],
+                        "description": "Node types allowed inside details: row, column, stack, text, image and actions. The details node never hosts the library or a collection.",
+                        "examples": [
+                          "text",
+                          "image",
+                          "actions"
                         ]
                       }
                     }
@@ -523,17 +995,43 @@
                 ]
               },
               "minItems": 1,
-              "maxItems": 256
+              "maxItems": 256,
+              "description": "Presentation leaves of the panel; only row, column, stack, text, image and actions are allowed inside. Omit for the default panel. Nonempty when present.",
+              "examples": [
+                [
+                  {
+                    "type": "text",
+                    "field": "title"
+                  },
+                  {
+                    "type": "actions",
+                    "items": [
+                      "play"
+                    ],
+                    "emphasis": "primary"
+                  }
+                ]
+              ]
             },
             "gap": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Space in pixels between the children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                8
+              ]
             },
             "padding": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Space in pixels between the node's edge and its children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                12
+              ]
             },
             "minSize": {
               "type": "array",
@@ -543,7 +1041,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -553,7 +1062,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             }
           },
           "required": [
@@ -565,19 +1085,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "text"
+              "const": "text",
+              "description": "Node type text. Library layer only: one line of the selected game's metadata, chosen by field.",
+              "examples": [
+                "text"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "field": {
               "enum": [
@@ -588,6 +1128,12 @@
                 "fileType",
                 "size",
                 "ordinal"
+              ],
+              "description": "Which field of the selected game the text shows: title, description, playTime, programId, fileType, size or ordinal. description comes from the local metadata files and the node collapses when the game has none.",
+              "examples": [
+                "title",
+                "description",
+                "playTime"
               ]
             },
             "minSize": {
@@ -598,7 +1144,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -608,7 +1165,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             }
           },
           "required": [
@@ -621,19 +1189,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "image"
+              "const": "image",
+              "description": "Node type image. Library layer only: art of the selected game; the first of sources that exists is drawn.",
+              "examples": [
+                "image"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "sources": {
               "type": "array",
@@ -642,10 +1230,29 @@
                 "minLength": 1,
                 "pattern": "^(cover|screenshot|logo|icon|package:.+)$"
               },
-              "minItems": 1
+              "minItems": 1,
+              "description": "Image sources in priority order; the first one that exists for the game is drawn. cover, screenshot, logo and icon are the game's own media; package:<relative path> is a PNG or JPEG file inside the package folder.",
+              "examples": [
+                [
+                  "logo"
+                ],
+                [
+                  "screenshot",
+                  "cover"
+                ],
+                [
+                  "cover",
+                  "package:art/placeholder.png"
+                ]
+              ]
             },
             "fit": {
               "enum": [
+                "contain",
+                "cover"
+              ],
+              "description": "contain keeps the whole image visible; cover fills the box and crops. Default contain.",
+              "examples": [
                 "contain",
                 "cover"
               ]
@@ -658,7 +1265,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -668,7 +1286,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             },
             "align": {
               "oneOf": [
@@ -691,6 +1320,14 @@
                     ]
                   }
                 }
+              ],
+              "description": "start, center or end; one value for both axes or [horizontal, vertical]. Default center. Only meaningful with fit contain.",
+              "examples": [
+                "start",
+                [
+                  "start",
+                  "center"
+                ]
               ]
             },
             "effects": {
@@ -702,7 +1339,11 @@
                     "type": "object",
                     "properties": {
                       "type": {
-                        "const": "fade"
+                        "const": "fade",
+                        "description": "Effect type fade. Fades the chosen sides of the image into the background with a gradient.",
+                        "examples": [
+                          "fade"
+                        ]
                       },
                       "sides": {
                         "type": "array",
@@ -714,12 +1355,27 @@
                             "top",
                             "bottom"
                           ]
-                        }
+                        },
+                        "description": "Sides of the image that fade, any of left, right, top, bottom.",
+                        "examples": [
+                          [
+                            "left",
+                            "bottom"
+                          ],
+                          [
+                            "right"
+                          ]
+                        ]
                       },
                       "width": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 512
+                        "maximum": 512,
+                        "description": "Width in pixels of the faded band. Integer, 0 to 512.",
+                        "examples": [
+                          160,
+                          64
+                        ]
                       }
                     },
                     "required": [
@@ -733,11 +1389,20 @@
                     "type": "object",
                     "properties": {
                       "type": {
-                        "const": "fog"
+                        "const": "fog",
+                        "description": "Effect type fog. Fades the chosen sides of the image into a solid color.",
+                        "examples": [
+                          "fog"
+                        ]
                       },
                       "color": {
                         "type": "string",
-                        "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                        "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                        "description": "Color the edges fade into: #RRGGBB or #RRGGBBAA.",
+                        "examples": [
+                          "#000000",
+                          "#101820cc"
+                        ]
                       },
                       "sides": {
                         "type": "array",
@@ -749,12 +1414,27 @@
                             "top",
                             "bottom"
                           ]
-                        }
+                        },
+                        "description": "Sides of the image that fade, any of left, right, top, bottom.",
+                        "examples": [
+                          [
+                            "left",
+                            "bottom"
+                          ],
+                          [
+                            "right"
+                          ]
+                        ]
                       },
                       "width": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 512
+                        "maximum": 512,
+                        "description": "Width in pixels of the faded band. Integer, 0 to 512.",
+                        "examples": [
+                          160,
+                          64
+                        ]
                       }
                     },
                     "required": [
@@ -769,12 +1449,21 @@
                     "type": "object",
                     "properties": {
                       "type": {
-                        "const": "dim"
+                        "const": "dim",
+                        "description": "Effect type dim. Darkens the whole image.",
+                        "examples": [
+                          "dim"
+                        ]
                       },
                       "amount": {
                         "type": "number",
                         "minimum": 0,
-                        "maximum": 1
+                        "maximum": 1,
+                        "description": "How much the image is darkened: 0 (not at all) to 1 (black).",
+                        "examples": [
+                          0.3,
+                          0.6
+                        ]
                       }
                     },
                     "required": [
@@ -784,7 +1473,20 @@
                     "additionalProperties": false
                   }
                 ]
-              }
+              },
+              "description": "Effects applied once when the image is decoded (up to 8): fade, fog and dim.",
+              "examples": [
+                [
+                  {
+                    "type": "fade",
+                    "sides": [
+                      "left",
+                      "bottom"
+                    ],
+                    "width": 160
+                  }
+                ]
+              ]
             }
           },
           "required": [
@@ -797,19 +1499,39 @@
           "type": "object",
           "properties": {
             "type": {
-              "const": "hints"
+              "const": "hints",
+              "description": "Node type hints. The controller hints bar. Allowed in both layers.",
+              "examples": [
+                "hints"
+              ]
             },
             "id": {
               "type": "string",
-              "pattern": "^[a-z0-9-]+$"
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
             },
             "grow": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 32767
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
             },
             "visible": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
             },
             "minSize": {
               "type": "array",
@@ -819,7 +1541,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
             },
             "maxSize": {
               "type": "array",
@@ -829,7 +1562,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 32767
-              }
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
             }
           },
           "required": [
@@ -843,10 +1587,38 @@
       "type": "object",
       "properties": {
         "style": {
-          "$ref": "#/$defs/style"
+          "$ref": "#/$defs/style",
+          "description": "Colors, shape and resources of this layer; applies on top of the application's base theme.",
+          "examples": [
+            {
+              "surface": "#16181d",
+              "text": "#e8eaf0",
+              "accent": "#5b8cff"
+            }
+          ]
         },
         "layout": {
-          "$ref": "#/$defs/node"
+          "$ref": "#/$defs/node",
+          "description": "Root node of the layer. The UI layer must contain exactly one libraryHost, the library layer exactly one collection. Required for variants, breakpoints and options.",
+          "examples": [
+            {
+              "type": "libraryHost"
+            },
+            {
+              "type": "column",
+              "children": [
+                {
+                  "id": "games",
+                  "type": "collection",
+                  "view": "grid",
+                  "grow": 1
+                },
+                {
+                  "type": "search"
+                }
+              ]
+            }
+          ]
         },
         "variants": {
           "type": "object",
@@ -864,7 +1636,19 @@
                 "type": "object",
                 "properties": {
                   "layout": {
-                    "$ref": "#/$defs/node"
+                    "$ref": "#/$defs/node",
+                    "description": "Complete replacement layout for this variant; same rules as the layer's layout.",
+                    "examples": [
+                      {
+                        "type": "column",
+                        "children": [
+                          {
+                            "type": "collection",
+                            "view": "list"
+                          }
+                        ]
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -872,8 +1656,43 @@
                 ],
                 "additionalProperties": false
               }
+            ],
+            "description": "A list of patches applied to the layout, or an object holding a complete replacement layout.",
+            "examples": [
+              [
+                {
+                  "target": "games",
+                  "set": {
+                    "view": "carousel"
+                  }
+                }
+              ],
+              {
+                "layout": {
+                  "type": "column",
+                  "children": [
+                    {
+                      "type": "collection",
+                      "view": "tree"
+                    }
+                  ]
+                }
+              }
             ]
-          }
+          },
+          "description": "Named alternatives of the layout (up to 16, keys lowercase letters, digits and hyphens). A value is either a list of patches applied to layout or {\"layout\": <node>} replacing it. The player picks one.",
+          "examples": [
+            {
+              "carousel": [
+                {
+                  "target": "games",
+                  "set": {
+                    "view": "carousel"
+                  }
+                }
+              ]
+            }
+          ]
         },
         "breakpoints": {
           "type": "array",
@@ -883,20 +1702,44 @@
               "maxWidth": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 32767
+                "maximum": 32767,
+                "description": "The breakpoint applies while the window is at most this many pixels wide. Integer, 1 to 32767.",
+                "examples": [
+                  760,
+                  1200
+                ]
               },
               "patches": {
-                "$ref": "#/$defs/patches"
+                "$ref": "#/$defs/patches",
+                "description": "Patches applied to the layout while the breakpoint matches: a list of {target, set}.",
+                "examples": [
+                  [
+                    {
+                      "target": "panel",
+                      "set": {
+                        "visible": false
+                      }
+                    }
+                  ]
+                ]
               },
               "minAspect": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "maximum": 1000
+                "maximum": 1000,
+                "description": "The breakpoint applies while width divided by height is at least this. Above 0, up to 1000.",
+                "examples": [
+                  1.5
+                ]
               },
               "maxAspect": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "maximum": 1000
+                "maximum": 1000,
+                "description": "The breakpoint applies while width divided by height is at most this. Above 0, up to 1000. Not below minAspect.",
+                "examples": [
+                  1.4
+                ]
               }
             },
             "required": [
@@ -921,7 +1764,23 @@
               }
             ]
           },
-          "maxItems": 8
+          "maxItems": 8,
+          "description": "Patches applied when the window matches (up to 8). Each needs maxWidth, minAspect or maxAspect. The tightest match wins.",
+          "examples": [
+            [
+              {
+                "maxWidth": 760,
+                "patches": [
+                  {
+                    "target": "panel",
+                    "set": {
+                      "visible": false
+                    }
+                  }
+                ]
+              }
+            ]
+          ]
         },
         "options": {
           "type": "object",
@@ -936,11 +1795,19 @@
               "name": {
                 "type": "string",
                 "minLength": 1,
-                "description": "The package's label for the dialog; without it the ID is shown."
+                "description": "Label the Appearance dialog shows for this group; without it the group ID is shown.",
+                "examples": [
+                  "Colors",
+                  "Scheme"
+                ]
               },
               "default": {
                 "type": "string",
-                "pattern": "^[a-z0-9-]+$"
+                "pattern": "^[a-z0-9-]+$",
+                "description": "ID of the choice used until the player picks one; must exist in choices. Without it the first choice is the default.",
+                "examples": [
+                  "dark"
+                ]
               },
               "choices": {
                 "type": "object",
@@ -956,24 +1823,100 @@
                     "name": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "The package's label for the dialog; without it the ID is shown."
+                      "description": "Label the Appearance dialog shows for this choice; without it the choice ID is shown.",
+                      "examples": [
+                        "Night",
+                        "Light"
+                      ]
                     },
                     "patches": {
-                      "$ref": "#/$defs/patches"
+                      "$ref": "#/$defs/patches",
+                      "description": "Layout patches applied while this choice is selected: a list of {target, set}.",
+                      "examples": [
+                        [
+                          {
+                            "target": "games",
+                            "set": {
+                              "view": "list"
+                            }
+                          }
+                        ]
+                      ]
                     },
                     "style": {
-                      "$ref": "#/$defs/style"
+                      "$ref": "#/$defs/style",
+                      "description": "Partial style merged over the layer style while this choice is selected. Only the keys it lists change.",
+                      "examples": [
+                        {
+                          "surface": "#f3f4f7",
+                          "text": "#15171c",
+                          "accent": "#2f5fd0"
+                        }
+                      ]
                     }
                   },
-                  "additionalProperties": false
-                }
+                  "additionalProperties": false,
+                  "description": "One alternative of the group: an optional name and the patches and/or style it applies.",
+                  "examples": [
+                    {
+                      "name": "Light",
+                      "style": {
+                        "surface": "#f3f4f7",
+                        "text": "#15171c"
+                      }
+                    }
+                  ]
+                },
+                "description": "The alternatives of the group (1 to 16), keyed by ID (lowercase letters, digits and hyphens). The player picks exactly one.",
+                "examples": [
+                  {
+                    "dark": {},
+                    "light": {
+                      "style": {
+                        "surface": "#f3f4f7",
+                        "text": "#15171c"
+                      }
+                    }
+                  }
+                ]
               }
             },
             "required": [
               "choices"
             ],
-            "additionalProperties": false
-          }
+            "additionalProperties": false,
+            "description": "One option group: an optional name, an optional default choice and its choices.",
+            "examples": [
+              {
+                "default": "dark",
+                "choices": {
+                  "dark": {},
+                  "light": {
+                    "style": {
+                      "surface": "#f3f4f7"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "description": "Independent player choices (up to 16 groups), each a set of alternatives with patches and/or a partial style. Resolved after the variant, in declared order. Two groups may not change the same property of the same node or the same style key.",
+          "examples": [
+            {
+              "scheme": {
+                "default": "dark",
+                "choices": {
+                  "dark": {},
+                  "light": {
+                    "style": {
+                      "surface": "#f3f4f7",
+                      "text": "#15171c"
+                    }
+                  }
+                }
+              }
+            }
+          ]
         }
       },
       "required": [],
@@ -995,47 +1938,97 @@
       "properties": {
         "surface": {
           "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Background color of the layer: #RRGGBB or #RRGGBBAA (alpha makes it translucent).",
+          "examples": [
+            "#16181d",
+            "#10203080"
+          ]
         },
         "text": {
           "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Main text color, #RRGGBB (no alpha).",
+          "examples": [
+            "#e8eaf0"
+          ]
         },
         "accent": {
           "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Accent color for selection and emphasis, #RRGGBB.",
+          "examples": [
+            "#5b8cff"
+          ]
         },
         "focus": {
           "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Color of the keyboard and controller focus ring, #RRGGBB.",
+          "examples": [
+            "#8fb0ff"
+          ]
         },
         "surfaceAlt": {
           "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Alternate surface color for rows and panels: #RRGGBB or #RRGGBBAA.",
+          "examples": [
+            "#1b1e24"
+          ]
         },
         "border": {
           "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Border and separator color: #RRGGBB or #RRGGBBAA.",
+          "examples": [
+            "#54575b",
+            "#ffffff40"
+          ]
         },
         "textMuted": {
           "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Secondary text color, #RRGGBB.",
+          "examples": [
+            "#9aa0ad"
+          ]
         },
         "scrim": {
           "type": "string",
-          "pattern": "^#[0-9a-fA-F]{8}$"
+          "pattern": "^#[0-9a-fA-F]{8}$",
+          "description": "Overlay color drawn over art to keep text readable; always #RRGGBBAA with its alpha.",
+          "examples": [
+            "#00000099"
+          ]
         },
         "radius": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 64
+          "maximum": 64,
+          "description": "Corner radius in pixels. Integer, 0 to 64.",
+          "examples": [
+            4,
+            10
+          ]
         },
         "font": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Font family installed on the system, or a font file inside the package: a relative path ending in .ttf, .otf, .ttc, .woff or .woff2 (up to 32 MiB).",
+          "examples": [
+            "Segoe UI",
+            "fonts/custom.ttf"
+          ]
         },
         "density": {
           "enum": [
+            "compact",
+            "normal",
+            "large"
+          ],
+          "description": "Spacing of the layer: compact, normal or large.",
+          "examples": [
             "compact",
             "normal",
             "large"
@@ -1049,8 +2042,18 @@
           },
           "additionalProperties": {
             "type": "string",
-            "minLength": 1
-          }
+            "minLength": 1,
+            "description": "Relative path inside the package of the replacement icon for this command ID.",
+            "examples": [
+              "icons/play.png"
+            ]
+          },
+          "description": "Replacement icons by command ID. Each value is a relative path inside the package to a PNG, JPEG (up to 4096 pixels per axis, 16 MiB) or plain SVG file; no package: prefix here.",
+          "examples": [
+            {
+              "play": "icons/play.png"
+            }
+          ]
         },
         "widgetStyle": {
           "enum": [
@@ -1058,18 +2061,31 @@
             "fusion",
             "windows"
           ],
-          "description": "UI layer only: Qt widget style of the whole application; native keeps the platform one."
+          "description": "UI layer only: Qt widget style of the whole application; native keeps the platform one.",
+          "examples": [
+            "native",
+            "fusion",
+            "windows"
+          ]
         },
         "fontAntialias": {
           "type": "boolean",
-          "description": "UI layer only: false asks for non-antialiased text (bitmap fonts)."
+          "description": "UI layer only: false asks for non-antialiased text (bitmap fonts).",
+          "examples": [
+            false,
+            true
+          ]
         },
         "frame": {
           "type": "object",
           "properties": {
             "image": {
               "type": "string",
-              "pattern": "^package:.+"
+              "pattern": "^package:.+",
+              "description": "Image inside the package, as package:<relative path>: PNG or JPEG, up to 4096 pixels per axis and 16 MiB.",
+              "examples": [
+                "package:art/frame.png"
+              ]
             },
             "slice": {
               "type": "array",
@@ -1079,7 +2095,22 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 4096
-              }
+              },
+              "description": "Four cuts in pixels, 0 to 4096: top, right, bottom, left.",
+              "examples": [
+                [
+                  4,
+                  4,
+                  4,
+                  4
+                ],
+                [
+                  8,
+                  6,
+                  8,
+                  6
+                ]
+              ]
             }
           },
           "required": [
@@ -1087,19 +2118,39 @@
             "slice"
           ],
           "additionalProperties": false,
-          "description": "Nine-slice frame for menus, buttons and tooltips: the image and the top, right, bottom and left cuts."
+          "description": "Nine-slice frame for menus, buttons and tooltips: the image and the top, right, bottom and left cuts.",
+          "examples": [
+            {
+              "image": "package:art/frame.png",
+              "slice": [
+                4,
+                4,
+                4,
+                4
+              ]
+            }
+          ]
         },
         "background": {
           "type": "object",
           "properties": {
             "image": {
               "type": "string",
-              "pattern": "^package:.+"
+              "pattern": "^package:.+",
+              "description": "Image inside the package, as package:<relative path>: PNG or JPEG, up to 4096 pixels per axis and 16 MiB.",
+              "examples": [
+                "package:art/background.png"
+              ]
             },
             "fit": {
               "enum": [
                 "contain",
                 "cover"
+              ],
+              "description": "contain keeps the whole image visible; cover fills the window and crops. Default contain.",
+              "examples": [
+                "cover",
+                "contain"
               ]
             }
           },
@@ -1107,7 +2158,13 @@
             "image"
           ],
           "additionalProperties": false,
-          "description": "UI layer only: image painted behind the window."
+          "description": "UI layer only: image painted behind the window.",
+          "examples": [
+            {
+              "image": "package:art/background.png",
+              "fit": "cover"
+            }
+          ]
         },
         "statusChips": {
           "type": "object",
@@ -1126,17 +2183,42 @@
             "properties": {
               "border": {
                 "type": "string",
-                "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                "description": "Border color of the indicator: #RRGGBB or #RRGGBBAA.",
+                "examples": [
+                  "#5b8cff"
+                ]
               },
               "text": {
                 "type": "string",
-                "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                "description": "Text color of the indicator: #RRGGBB or #RRGGBBAA.",
+                "examples": [
+                  "#e8eaf0"
+                ]
               }
             },
             "minProperties": 1,
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "Colors of one status bar indicator; at least one of border and text.",
+            "examples": [
+              {
+                "border": "#5b8cff"
+              },
+              {
+                "text": "#e8eaf0"
+              }
+            ]
           },
-          "description": "UI layer only: colors of the status bar indicators, by their public IDs."
+          "description": "UI layer only: colors of the status bar indicators, by their public IDs: renderer, gpu-accuracy, dock-mode, filter, aa, volume.",
+          "examples": [
+            {
+              "renderer": {
+                "border": "#5b8cff",
+                "text": "#e8eaf0"
+              }
+            }
+          ]
         },
         "accentGradient": {
           "type": "array",
@@ -1145,15 +2227,31 @@
           "items": {
             "type": "string",
             "pattern": "^#[0-9a-fA-F]{6}$"
-          }
+          },
+          "description": "Two colors, start and end, for a gradient accent: #RRGGBB each.",
+          "examples": [
+            [
+              "#2d4fb8",
+              "#5a2fb0"
+            ]
+          ]
         },
         "focusGlow": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 64
+          "maximum": 64,
+          "description": "Radius in pixels of the glow around the focused item. Integer, 0 to 64.",
+          "examples": [
+            6,
+            0
+          ]
         },
         "accentFrom": {
-          "const": "cover"
+          "const": "cover",
+          "description": "cover derives the accent from the selected game's cover instead of the accent color.",
+          "examples": [
+            "cover"
+          ]
         },
         "iconSet": {
           "enum": [
@@ -1164,7 +2262,11 @@
             "midnight-blue",
             "colorful-midnight-blue"
           ],
-          "description": "UI layer only: one of the icon sets the build embeds (DesktopTheme::IconSets)."
+          "description": "UI layer only: one of the icon sets the build embeds: default, colorful, dark, colorful-dark, midnight-blue, colorful-midnight-blue.",
+          "examples": [
+            "colorful",
+            "dark"
+          ]
         }
       },
       "required": [],
@@ -1177,7 +2279,12 @@
         "properties": {
           "target": {
             "type": "string",
-            "pattern": "^[a-z0-9-]+$"
+            "pattern": "^[a-z0-9-]+$",
+            "description": "ID of the layout node to change; it must exist in the layout the patch applies to.",
+            "examples": [
+              "games",
+              "panel"
+            ]
           },
           "set": {
             "type": "object",
@@ -1189,22 +2296,49 @@
                   "pattern": "^[a-z0-9-]+$"
                 },
                 "minItems": 1,
-                "uniqueItems": true
+                "uniqueItems": true,
+                "description": "Patch: reorders the target container's children. Lists the children's IDs, every child exactly once, so each child needs an id. The target must be a container.",
+                "examples": [
+                  [
+                    "find",
+                    "games"
+                  ],
+                  [
+                    "body",
+                    "top"
+                  ]
+                ]
               },
               "grow": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 32767
+                "maximum": 32767,
+                "description": "Patch: replaces the target node's grow. Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+                "examples": [
+                  0,
+                  1,
+                  3
+                ]
               },
               "gap": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 32767
+                "maximum": 32767,
+                "description": "Patch: replaces the target node's gap. Space in pixels between the children. Integer, 0 to 32767.",
+                "examples": [
+                  0,
+                  8
+                ]
               },
               "padding": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 32767
+                "maximum": 32767,
+                "description": "Patch: replaces the target node's padding. Space in pixels between the node's edge and its children. Integer, 0 to 32767.",
+                "examples": [
+                  0,
+                  12
+                ]
               },
               "items": {
                 "type": "array",
@@ -1220,10 +2354,27 @@
                     "sort-playtime"
                   ]
                 },
-                "minItems": 1
+                "minItems": 1,
+                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime.",
+                "examples": [
+                  [
+                    "open-file",
+                    "add-directory",
+                    "settings"
+                  ],
+                  [
+                    "play"
+                  ]
+                ]
               },
               "presentation": {
                 "enum": [
+                  "buttons",
+                  "menu",
+                  "iconButtons"
+                ],
+                "description": "Patch: replaces the target node's presentation. How the commands appear: buttons (labelled), iconButtons (icons only) or menu (one drop-down holding all of them). Default buttons.",
+                "examples": [
                   "buttons",
                   "menu",
                   "iconButtons"
@@ -1235,27 +2386,52 @@
                   "list",
                   "grid",
                   "carousel"
+                ],
+                "description": "Patch: replaces the target node's view. How the game list is drawn: tree, list, grid or carousel.",
+                "examples": [
+                  "grid",
+                  "carousel"
                 ]
               },
               "focusAnchor": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "description": "Patch: replaces the target node's focusAnchor. Carousel only: where the focused card rests across the strip, 0 (start) to 1 (end); 0.5 centres it. Default 0.5.",
+                "examples": [
+                  0.5,
+                  0.2
+                ]
               },
               "neighborScale": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "description": "Patch: replaces the target node's neighborScale. Carousel only: size of each card relative to the one before it, going away from the focused card. 1 keeps all equal. Accepted 0.05 to 1 (the reader clamps lower values). Default 1.",
+                "examples": [
+                  1,
+                  0.8
+                ]
               },
               "overlap": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "description": "Patch: replaces the target node's overlap. Carousel only: fraction of a card covered by its neighbor. Accepted 0 to 0.95 (the reader clamps higher values). Default 0.",
+                "examples": [
+                  0,
+                  0.3
+                ]
               },
               "visibleNeighbors": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 12
+                "maximum": 12,
+                "description": "Patch: replaces the target node's visibleNeighbors. Carousel only: how many cards are drawn on each side of the focused one. Integer, 0 to 12. Default 5.",
+                "examples": [
+                  4,
+                  2
+                ]
               },
               "field": {
                 "enum": [
@@ -1266,6 +2442,10 @@
                   "fileType",
                   "size",
                   "ordinal"
+                ],
+                "description": "Patch: replaces the target text node's field (title, description, playTime, programId, fileType, size or ordinal).",
+                "examples": [
+                  "description"
                 ]
               },
               "sources": {
@@ -1275,10 +2455,29 @@
                   "minLength": 1,
                   "pattern": "^(cover|screenshot|logo|icon|package:.+)$"
                 },
-                "minItems": 1
+                "minItems": 1,
+                "description": "Patch: replaces the target node's sources. Image sources in priority order; the first one that exists for the game is drawn. cover, screenshot, logo and icon are the game's own media; package:<relative path> is a PNG or JPEG file inside the package folder.",
+                "examples": [
+                  [
+                    "logo"
+                  ],
+                  [
+                    "screenshot",
+                    "cover"
+                  ],
+                  [
+                    "cover",
+                    "package:art/placeholder.png"
+                  ]
+                ]
               },
               "fit": {
                 "enum": [
+                  "contain",
+                  "cover"
+                ],
+                "description": "Patch: replaces the target node's fit. contain keeps the whole image visible; cover fills the box and crops. Default contain.",
+                "examples": [
                   "contain",
                   "cover"
                 ]
@@ -1287,20 +2486,40 @@
                 "enum": [
                   "normal",
                   "primary"
+                ],
+                "description": "Patch: replaces the target node's emphasis. primary draws the commands with the accent color; normal is the default.",
+                "examples": [
+                  "normal",
+                  "primary"
                 ]
               },
               "tilt": {
                 "type": "number",
                 "minimum": -45,
-                "maximum": 45
+                "maximum": 45,
+                "description": "Patch: replaces the target node's tilt. Carousel only: rotation in degrees, around the vertical axis, of every card. -45 to 45. Default 0.",
+                "examples": [
+                  0,
+                  -12.5
+                ]
               },
               "tiltStep": {
                 "type": "number",
                 "minimum": -45,
-                "maximum": 45
+                "maximum": 45,
+                "description": "Patch: replaces the target node's tiltStep. Carousel only: extra rotation in degrees per card of distance from the focused one. -45 to 45. Default 0.",
+                "examples": [
+                  0,
+                  5
+                ]
               },
               "cardRows": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Patch: replaces the target node's cardRows. true draws each row or card as a rounded card in the theme colors instead of the system item style. Default false.",
+                "examples": [
+                  true,
+                  false
+                ]
               },
               "minSize": {
                 "type": "array",
@@ -1310,7 +2529,18 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 32767
-                }
+                },
+                "description": "Patch: replaces the target node's minSize. [width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+                "examples": [
+                  [
+                    200,
+                    0
+                  ],
+                  [
+                    0,
+                    240
+                  ]
+                ]
               },
               "maxSize": {
                 "type": "array",
@@ -1320,10 +2550,26 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 32767
-                }
+                },
+                "description": "Patch: replaces the target node's maxSize. [width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+                "examples": [
+                  [
+                    400,
+                    0
+                  ],
+                  [
+                    0,
+                    300
+                  ]
+                ]
               },
               "visible": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Patch: replaces the target node's visible. false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+                "examples": [
+                  true,
+                  false
+                ]
               },
               "rowFields": {
                 "type": "array",
@@ -1340,15 +2586,31 @@
                         "playTime",
                         "icon",
                         "ordinal"
+                      ],
+                      "description": "Entry field of the row: title, programId, fileType, size, playTime, icon or ordinal.",
+                      "examples": [
+                        "title",
+                        "playTime",
+                        "icon"
                       ]
                     },
                     "line": {
                       "type": "integer",
                       "minimum": 1,
-                      "maximum": 2
+                      "maximum": 2,
+                      "description": "Line of the row the field is drawn on: 1 or 2. Default 1.",
+                      "examples": [
+                        1,
+                        2
+                      ]
                     },
                     "align": {
                       "enum": [
+                        "start",
+                        "end"
+                      ],
+                      "description": "start or end: side of the row the field is aligned to. Default start.",
+                      "examples": [
                         "start",
                         "end"
                       ]
@@ -1356,18 +2618,50 @@
                     "size": {
                       "type": "integer",
                       "minimum": 16,
-                      "maximum": 64
+                      "maximum": 64,
+                      "description": "Icon edge in pixels, 16 to 64. Only valid when field is icon.",
+                      "examples": [
+                        32,
+                        48
+                      ]
                     }
                   },
                   "required": [
                     "field"
                   ],
                   "additionalProperties": false
-                }
+                },
+                "description": "Patch: replaces the target node's rowFields. Entry fields shown in each row or card, in order (up to 16 entries).",
+                "examples": [
+                  [
+                    {
+                      "field": "title"
+                    },
+                    {
+                      "field": "playTime",
+                      "line": 2
+                    }
+                  ]
+                ]
               }
             },
             "required": [],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "Properties to change on the target. Cannot change id, type or children; every other key is checked as if written on the node.",
+            "examples": [
+              {
+                "view": "grid"
+              },
+              {
+                "visible": false
+              },
+              {
+                "order": [
+                  "find",
+                  "games"
+                ]
+              }
+            ]
           }
         },
         "required": [
@@ -1381,18 +2675,39 @@
   "type": "object",
   "properties": {
     "formatVersion": {
-      "const": 1
+      "const": 1,
+      "description": "Manifest format version. Must be 1.",
+      "examples": [
+        1
+      ]
     },
     "id": {
       "type": "string",
-      "pattern": "^[a-z0-9-]+$"
+      "pattern": "^[a-z0-9-]+$",
+      "description": "Package ID: lowercase letters, digits and hyphens. Must be unique among the installed themes and must not be classic, studio or lounge (built in). The folder name does not matter.",
+      "examples": [
+        "night-vitrine",
+        "my-theme"
+      ]
     },
     "name": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "Display name of the package in the Appearance dialog. Nonempty.",
+      "examples": [
+        "Night Vitrine"
+      ]
     },
     "ui": {
-      "$ref": "#/$defs/layer"
+      "$ref": "#/$defs/layer",
+      "description": "Window layer: toolbars, status bar styling and where the library sits. Its layout must contain one libraryHost. At least one of ui and library is required.",
+      "examples": [
+        {
+          "layout": {
+            "type": "libraryHost"
+          }
+        }
+      ]
     },
     "library": {
       "allOf": [
@@ -1430,8 +2745,30 @@
                     ]
                   }
                 ]
-              }
+              },
+              "description": "Library layer styles may not use the UI-only keys widgetStyle, fontAntialias, background, statusChips or iconSet.",
+              "examples": [
+                {
+                  "surface": "#1b1e24",
+                  "accent": "#5b8cff"
+                }
+              ]
             }
+          }
+        }
+      ],
+      "description": "Library layer: the game list, search, details and art. Its layout must contain one collection. Layer styles may not use widgetStyle, fontAntialias, background, statusChips or iconSet. At least one of ui and library is required.",
+      "examples": [
+        {
+          "layout": {
+            "type": "column",
+            "children": [
+              {
+                "type": "collection",
+                "view": "grid",
+                "grow": 1
+              }
+            ]
           }
         }
       ]
