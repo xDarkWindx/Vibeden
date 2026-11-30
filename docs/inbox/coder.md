@@ -5,7 +5,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 
 1. **Fatia B2a** de `critical-path-study.md` 10.138: `DMACopy` e `DMAClear` divididos em traduzir e operar no endereço
    de dispositivo; o caminho postado e o `staged` passam os endereços que verificaram. Fecha o B2-B1 de 10.137.
-   Se voltar com [B], o modo `on` do B2 fica em `off` e o item sai da fila; não há outro giro.
+   Se voltar com [B], o modo `on` do B2 fica em `off` e o item volta ao planejador para desenho novo; não sai da fila.
 
 Já no `dev`, padrão no caminho de hoje: leva 1, T1, T2, N1, N2, B1, B2, F1, Q1, W1, E1 a E3 e os deltas de 10.135.
 F1, Q1 e T2 aprovados no diff (10.137).

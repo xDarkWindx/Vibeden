@@ -4424,8 +4424,8 @@ novo Windows ou A/B. Harnesses do codador constam no registro.
   - *Teste:* o da sonda do revisor: remapear depois da última checagem e conferir que a operação tocou o endereço
     verificado. *Mutante:* a segunda parte traduzindo de novo.
   - *Arquivos:* `buffer_cache_base.h`, `buffer_cache.h`, `vk_rasterizer.cpp`, o teste que já cobre a decisão do B2.
-  - Se a fatia ganhar outro [B], o modo `on` do B2 fica parado em `off` e o item sai da fila: são 31 a 35 operações
-    por segundo no Ocarina, todas limpezas, e nenhuma no FE (10.136).
+  - Se a fatia ganhar outro [B], o item **não sai da fila** (usuário, 2026-11-30: o que melhora a arquitetura não se
+    descarta por falta de ganho): o modo `on` fica em `off` e o B2 volta ao planejador para um desenho novo.
 - **F1, Q1 e T2 aprovados no diff (10.137).** Falta, para os commits de padrão:
   1. **F1 e Q1:** a troca de precisão no meio da partida (o testador não tem como; fica para uma partida com o
      usuário) e um par isolado de cada um no FE.
