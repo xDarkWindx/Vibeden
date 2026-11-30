@@ -11,8 +11,7 @@ Deltas de `critical-path-study.md` 10.135, que aceita os seis [B] do parecer 10.
    leva a decisão no pacote. Depois do delta do F1.
 3. **Delta do B2** (B2-B1 e B2-B2): só posta com faixas contíguas e mapa da mesma geração; o teste de página de lista
    na mesma tomada da trava; a decisão "sem espera de GPU" válida durante a operação.
-4. **Delta do T2** (T2-B1): o fluxo vira componente em header, testado com um dono que arma no meio da escrita; o
-   `verify` roda a rechecagem em sombra.
+4. Delta do T2 entrou em `b0a76816`.
 
 É o delta único de cada pacote. Um [B] novo no mesmo pacote volta ao planejador; não se abre terceiro giro.
 
