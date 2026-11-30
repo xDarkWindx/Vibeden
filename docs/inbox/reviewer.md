@@ -13,5 +13,7 @@ no mutante `n2-3d-macro-write-pure`. Com macros na frente, o ganho de `writer` f
 
 **Delta de P1-B1 (10.133)** no `dev` em `ed7602cc..da0381dd`; pede-se a leitura do diff.
 
-**Deltas de F1, Q1, B2 e T2:** parecer em `critical-path-study.md` 10.137.
+**Deltas de F1, Q1, B2 e T2:** parecer em `critical-path-study.md` 10.137. **B2-B1:** respondido em 10.138 com uma fatia (B2a: o corpo opera no endereço de
+dispositivo que o B2 verificou, sem traduzir de novo); a reserva do mapa não foi adotada, com o motivo lá. Pede-se a
+leitura do diff quando entrar.
 F1, Q1 e T2 aprovados no diff. B2-B1 volta ao planejador. A promoção dos modos depende da validação descrita no parecer.

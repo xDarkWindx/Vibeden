@@ -36,7 +36,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 ## 2. Em foco
 
-- **Desserialização:** F1, Q1 e T2 aprovados no diff e com rodada Windows em 10.136. B2-B1 volta ao planejador. A promoção depende da cobertura e do A/B descritos em 10.137.
+- **Desserialização:** F1, Q1 e T2 aprovados no diff (10.137); o B2 foi fatiado (B2a, 10.138) e está com o supervisor. Para os padrões faltam as partidas de 10.138: troca de precisão no meio da partida (F1, Q1), três pares do T2 no FE (a cauda piorou em dois), controle do Ocarina.
   O build do Windows continua devido. Os demais pedidos seguem na caixa.
 - **Piscar do Ocarina:** imagem certa com `exact` padrão; conferir no Windows; recuperar os ~5 ms vira item de desempenho
   quando o Neon trouxer o desenho (`10.84`).
@@ -52,7 +52,9 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
 | Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D1, D2, D4, D7, D9 e D12 entram pelas fundações de 10.123; D10 e D16 caem pelo log de hoje | `critical-path-study.md` 10.121, 10.123 |
 | Planejador | B2-B1. Preservar o endereço e o mapeamento verificados até a preparação da cópia | `critical-path-study.md` 10.137 |
-| Revisor | Parecer dos deltas de 10.135 quando entrarem; P2-B1 em `f6fbfa55` | `inbox/reviewer.md` |
+| Supervisor e codadores | Fatia B2a (10.138) | `inbox/coder.md` |
+| Revisor | Parecer da fatia B2a quando entrar; P2-B1 em `f6fbfa55` | `inbox/reviewer.md` |
+| Testador / usuário | Para os padrões de F1, Q1 e T2: troca de precisão no meio da partida (com o usuário), um par isolado de F1 e de Q1 no FE, três pares do T2 no FE, um controle do Ocarina na mesma build | `critical-path-study.md` 10.138; `windows-pending.md` |
 | Planejador | A fila de desenho de 10.129 (recusas restantes de WFI e query, fence de verdade postado, dispatch e upload inline, leitura do jogo, metade de buffers da escrita, N3) e o T4 (dono de shaders armado antes da leitura) | `critical-path-study.md` 10.129, 10.133 |
 | Testador / usuário | Confirmações, sem segurar desenho nem código: M5 e M6 pelo testador; o ETL e os perfis de `8584985f` já foram lidos (10.124) | `critical-path-study.md` 10.123, 10.124; `handoff-tester.md` 1b |
 | Usuário (Windows) | Build do `dev` (primeira compilação dos `vk_*`, `memory.cpp`, `gpu.cpp` de tudo desde a leva 1) e as partidas `verify` e de chave de cada pacote (10.125 a 10.133) | `windows-pending.md` |

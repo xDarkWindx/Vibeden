@@ -4406,3 +4406,35 @@ a promoção do B2.
 **Rodou:** sonda C++ com a decisão e a geração reais, duas ordens de remapeamento com endereços
 modelados, além da leitura da integração e da rodada 10.136. **Não rodou:** remapeamento no jogo,
 novo Windows ou A/B. Harnesses do codador constam no registro.
+
+### 10.138 Decisão sobre 10.137: o B2 é fatiado, e o que falta para promover F1, Q1 e T2 (planejador, 2026-11-30; sobre `9361f548`)
+
+- **B2-B1, aceito de novo; não há terceiro giro (10.135): o pacote é fatiado.** O defeito é a segunda regra de
+  10.135 aplicada à tradução: o B2 verifica um endereço e o corpo traduz outra vez (verificado: `BufferCache::DMACopy`
+  e `DMAClear` traduzem no topo e daí em diante só usam o endereço de dispositivo). **Fatia B2a:** cada corpo se divide
+  em "traduzir" e "operar no endereço de dispositivo". As entradas de hoje continuam traduzindo e chamando a segunda
+  parte, sem mudança de comportamento. O caminho postado e o `staged` passam à segunda parte **os endereços que
+  verificaram**, e não traduzem de novo. Assim a guarda, o teste de página de lista, o carimbo e a operação tocam as
+  mesmas páginas, com ou sem remapeamento no meio.
+  - *Por que basta:* um remapeamento concorrente com um DMA não tem ordem definida pelo jogo; operar no mapeamento
+    que foi verificado é um dos dois resultados válidos, e é o que o caminho de hoje daria se o remapeamento chegasse
+    logo depois. O cache de buffers trabalha em endereço de dispositivo e a operação segura a trava dele.
+  - *Não adotei a reserva do mapa* sugerida no parecer: põe uma trava nova antes da de buffers, com ordem de travas a
+    provar, para um caso que a tradução única já fecha.
+  - *Teste:* o da sonda do revisor: remapear depois da última checagem e conferir que a operação tocou o endereço
+    verificado. *Mutante:* a segunda parte traduzindo de novo.
+  - *Arquivos:* `buffer_cache_base.h`, `buffer_cache.h`, `vk_rasterizer.cpp`, o teste que já cobre a decisão do B2.
+  - Se a fatia ganhar outro [B], o modo `on` do B2 fica parado em `off` e o item sai da fila: são 31 a 35 operações
+    por segundo no Ocarina, todas limpezas, e nenhuma no FE (10.136).
+- **F1, Q1 e T2 aprovados no diff (10.137).** Falta, para os commits de padrão:
+  1. **F1 e Q1:** a troca de precisão no meio da partida (o testador não tem como; fica para uma partida com o
+     usuário) e um par isolado de cada um no FE.
+  2. **T2:** três pares alternados `map` contra `locked` no FE antes do padrão. A espera em `OnCPUWrite` caiu de
+     ~1.040 para ~600 ms/s (10.136), mas os quadros acima de 40 ms subiram nas duas partidas do modo novo (310 e 355
+     contra 273 e 269 por minuto), e a cauda decide antes da média (`AGENTS.md` 7). Dois pares não separam isso do
+     ruído do FE nesta rodada (211 a 355).
+  3. **Ocarina:** um controle na mesma build; os cinco braços de 10.136 só se comparam entre si.
+- **Leitura de 10.136 (medido, uma partida por braço salvo o T2):** os contadores "tem de dar 0" deram 0 em tudo, e
+  nenhuma imagem errada. No FE não há operação de buffer do DMA na cena. O sinal agrupado achou a render em dia em
+  quase todos os ~6.000 sinais por segundo: a espera que o F1 tira é rara, como o censo de 10.123 já indicava.
+
