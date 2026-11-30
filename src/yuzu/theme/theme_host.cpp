@@ -84,6 +84,27 @@ std::vector<ThemeHost::PanelInfo> ThemeHost::Panels() const {
     return out;
 }
 
+std::vector<StatusField> ThemeHost::ShownStatusFields() const {
+    std::vector<StatusField> fields;
+    for (const auto& leaf : status_leaves) {
+        // isVisible: shown on screen, so a folded panel, a hidden layer or a minimized window
+        // asks for nothing.
+        if (leaf && leaf->isVisible() && std::ranges::find(fields, leaf->Field()) == fields.end()) {
+            fields.push_back(leaf->Field());
+        }
+    }
+    return fields;
+}
+
+void ThemeHost::SetStatus(const StatusSnapshot& snapshot) {
+    last_status = snapshot;
+    for (const auto& leaf : status_leaves) {
+        if (leaf) {
+            leaf->Update(last_status);
+        }
+    }
+}
+
 bool ThemeHost::ChangePanel(std::string_view id, PanelEvent event) {
     const auto it = std::ranges::find_if(
         panels, [id](const QPointer<PanelWidget>& panel) { return panel && panel->Id() == id; });
@@ -748,6 +769,11 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
         connect(panel, &PanelWidget::CloseClicked, this,
                 [this, id = panel->Id()] { ChangePanel(id, PanelEvent::Close); });
         panels.emplace_back(panel);
+    }
+    status_leaves.clear();
+    for (auto* leaf : ui_layer.statuses) {
+        leaf->Update(last_status);
+        status_leaves.emplace_back(leaf);
     }
 
     // Reparented widgets are shown again from the event loop, so focus is restored after that: the

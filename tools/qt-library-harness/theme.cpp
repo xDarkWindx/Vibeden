@@ -72,6 +72,7 @@
 #include "yuzu/theme/catalog.h"
 #include "yuzu/theme/package.h"
 #include "yuzu/theme/panel.h"
+#include "yuzu/theme/status_leaf.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
@@ -4605,6 +4606,49 @@ void ExercisePanels() {
     CHECK(side && side->State() == PanelState::Collapsed && side->isVisible() && side->Body()->isHidden());
 }
 
+// 8.4 item 3: the window reads only the fields of the status leaves on screen, and a new composition
+// starts from the last snapshot.
+const char* kStatus = R"json({"formatVersion": 1, "id": "status", "name": "Status",
+  "ui": {"layout": {"type": "column", "children": [
+      {"type": "row", "children": [
+          {"type": "status", "id": "fps", "field": "fps", "label": "FPS"},
+          {"type": "status", "id": "fps-again", "field": "fps"},
+          {"type": "status", "id": "light", "field": "shaderState"}]},
+      {"type": "panel", "id": "bottom", "closable": true, "children": [
+          {"type": "status", "id": "clock", "field": "clock"}]},
+      {"type": "status", "id": "ram", "field": "ram", "visible": false},
+      {"type": "libraryHost", "grow": 1}]}},
+  "library": {"layout": {"type": "column", "children": [{"type": "collection", "view": "grid"}]}}})json";
+
+void ExerciseStatusHost() {
+    using DesktopTheme::StatusField;
+    ThemeFixture f;
+    auto packages = f.host->Packages();
+    packages.push_back(ParseOrDie(Json::parse(kStatus)));
+    f.host->SetPackages(std::move(packages));
+    DesktopTheme::StatusSnapshot snap;
+    snap[StatusField::Fps] = QStringLiteral("59 FPS");
+    f.host->SetStatus(snap); // before the composition: kept for it
+    CHECK(f.Apply("status"));
+    const auto fields = f.host->ShownStatusFields();
+    CHECK((fields == std::vector<StatusField>{StatusField::Fps, StatusField::ShaderState, StatusField::Clock}));
+    auto* fps = f.host->HostWidget()->findChild<DesktopTheme::StatusLeaf*>(QStringLiteral("fps"));
+    CHECK(fps && fps->Text() == QStringLiteral("FPS 59 FPS"));
+    // A closed panel's leaves are not read.
+    CHECK(f.host->ChangePanel("bottom", DesktopTheme::PanelEvent::Close));
+    CHECK((f.host->ShownStatusFields() == std::vector<StatusField>{StatusField::Fps, StatusField::ShaderState}));
+    snap[StatusField::Fps] = QStringLiteral("30 FPS");
+    snap.shader = DesktopTheme::ShaderState::Stall;
+    f.host->SetStatus(snap);
+    auto* light = f.host->HostWidget()->findChild<DesktopTheme::StatusLeaf*>(QStringLiteral("light"));
+    CHECK(fps->Text() == QStringLiteral("FPS 30 FPS") && light && light->State() == DesktopTheme::ShaderState::Stall);
+    // Without a window on screen nothing is read.
+    f.base.window.hide();
+    CHECK(f.host->ShownStatusFields().empty());
+    f.base.window.show();
+    f.host->ChangePanel("bottom", DesktopTheme::PanelEvent::Show);
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -4647,4 +4691,5 @@ void ExerciseTheme() {
     ExerciseAppearancePicker();
     ExerciseAppearanceDialog();
     ExercisePanels();
+    ExerciseStatusHost();
 }

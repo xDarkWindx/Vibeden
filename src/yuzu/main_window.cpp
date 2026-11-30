@@ -48,7 +48,9 @@
 #include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/search_keyboard.h"
+#include "yuzu/theme/status.h"
 #include "yuzu/theme/status_chips.h"
+#include "yuzu/theme/status_leaf.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/game/metadata_dialog.h"
 #include "yuzu/theme/theme_host.h"
@@ -96,6 +98,7 @@
 #include <QScreen>
 #include <QShortcut>
 #include <QStatusBar>
+#include <QTime>
 #include <QtConcurrentRun>
 
 // Qt Common //
@@ -139,6 +142,8 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "common/logging.h"
 #include "common/memory_detect.h"
 #include "common/scm_rev.h"
+#include "core/frontend/framebuffer_layout.h"
+#include "video_core/shader_build_stats.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
 #include "common/thread_budget.h"
@@ -1005,6 +1010,13 @@ void MainWindow::InitializeTheme() {
             DesktopTheme::FormatPanelStates(theme_host->GetPanelStates());
     });
     ApplyTheme(true);
+    // Without a game the status bar timer is off; the clock and the controller still change.
+    connect(&theme_status_timer, &QTimer::timeout, this, [this] {
+        if (!emulation_running) {
+            PublishThemeStatus(nullptr, 0);
+        }
+    });
+    theme_status_timer.start(500);
 
     // Controller buttons go to the widget that has the focus (a dialog, an open menu, the library).
     DesktopTheme::ControllerRouter::Env env;
@@ -2336,6 +2348,22 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     connect(QtCommon::emu_thread.get(), &EmuThread::LoadProgress, loading_screen,
             &LoadingScreen::OnLoadProgress, Qt::QueuedConnection);
+    // The shader light's `cache` state: while the disk cache builds, and for a moment after.
+    connect(
+        QtCommon::emu_thread.get(), &EmuThread::LoadProgress, this,
+        [this](VideoCore::LoadCallbackStage stage, std::size_t value, std::size_t) {
+            if (stage == VideoCore::LoadCallbackStage::Build) {
+                shader_cache_loading = true;
+                shader_cache_loaded = value;
+            } else if (stage == VideoCore::LoadCallbackStage::Complete && shader_cache_loading) {
+                shader_cache_loading = false;
+                shader_cache_finished_ns = static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count());
+            }
+        },
+        Qt::QueuedConnection);
 
     connect(
         QtCommon::emu_thread.get(), &EmuThread::ShaderCacheReloadStarted, this,
@@ -2405,6 +2433,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     LOG_INFO(Frontend, "Booting game: {:016X} | {} | {}", title_id, title_name, title_version);
     const auto gpu_vendor = QtCommon::system->GPU().Renderer().GetDeviceVendor();
     UpdateWindowTitle(title_name, title_version, gpu_vendor);
+    theme_game_title = QString::fromStdString(title_name);
+    theme_game_started = std::chrono::steady_clock::now();
 
     loading_screen->Prepare(QtCommon::system->GetAppLoader());
     loading_screen->show();
@@ -2539,6 +2569,9 @@ void MainWindow::OnEmulationStopped() {
 
     // The emulation is stopped, so closing the window or not does not matter anymore
     disconnect(render_window, &GRenderWindow::Closed, this, &MainWindow::OnStopGame);
+    theme_game_title.clear();
+    shader_cache_loading = false;
+    shader_cache_finished_ns.reset();
 
     // Update the GUI
     UpdateMenuState();
@@ -5182,6 +5215,7 @@ void MainWindow::UpdateStatusBar() {
         }
         emit statsUpdated(results, shader_notify);
     }
+    PublishThemeStatus(&results, shaders_building);
     // The policies panel has its own action: it updates whenever it is visible, whatever the performance overlay does.
     if (policies_overlay != nullptr && policies_overlay->isVisible()) {
         policies_overlay->updatePolicies();
@@ -5226,7 +5260,7 @@ std::optional<DesktopTheme::HostMetrics> MainWindow::SampleHostMetrics(bool want
     if (!wanted) {
         return std::nullopt;
     }
-    // One sample per update for every consumer.
+    // One sample per update for every consumer: the overlay asks first and the status leaves reuse it.
     const auto now = std::chrono::steady_clock::now();
     if (!host_last || now - host_last_at > std::chrono::milliseconds{250}) {
         if (now - host_last_at > std::chrono::seconds{2}) {
@@ -5236,6 +5270,142 @@ std::optional<DesktopTheme::HostMetrics> MainWindow::SampleHostMetrics(bool want
         host_last_at = now;
     }
     return host_last;
+}
+
+// The status leaf mirrors the input layer's battery levels; the order is the contract of the cast.
+static_assert(static_cast<u32>(DesktopTheme::BatteryLevel::None) == static_cast<u32>(Common::Input::BatteryLevel::None) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Empty) == static_cast<u32>(Common::Input::BatteryLevel::Empty) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Critical) == static_cast<u32>(Common::Input::BatteryLevel::Critical) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Low) == static_cast<u32>(Common::Input::BatteryLevel::Low) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Medium) == static_cast<u32>(Common::Input::BatteryLevel::Medium) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Full) == static_cast<u32>(Common::Input::BatteryLevel::Full) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Charging) == static_cast<u32>(Common::Input::BatteryLevel::Charging));
+
+void MainWindow::PublishThemeStatus(const Core::PerfStatsResults* results, int shaders_building) {
+    using DesktopTheme::StatusField;
+    if (theme_host == nullptr || isMinimized()) {
+        return;
+    }
+    const auto fields = theme_host->ShownStatusFields();
+    if (fields.empty()) {
+        return; // no leaf on screen: nothing is read
+    }
+    const auto wants = [&](StatusField field) { return std::ranges::find(fields, field) != fields.end(); };
+    const bool running = results != nullptr && QtCommon::system->IsPoweredOn();
+    DesktopTheme::StatusSnapshot snap;
+    constexpr double MIB = 1024.0 * 1024.0;
+    const auto mib = [](std::uint64_t bytes) { return static_cast<double>(bytes) / MIB; };
+
+    // Fields of the running game; without one they stay empty and show a dash.
+    if (running) {
+        snap[StatusField::GameTitle] = theme_game_title;
+        const auto up = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() -
+                                                                          theme_game_started)
+                            .count();
+        snap[StatusField::ActiveTime] = up >= 3600 ? QStringLiteral("%1:%2:%3")
+                                                         .arg(up / 3600)
+                                                         .arg((up / 60) % 60, 2, 10, QLatin1Char('0'))
+                                                         .arg(up % 60, 2, 10, QLatin1Char('0'))
+                                                   : QStringLiteral("%1:%2")
+                                                         .arg(up / 60, 2, 10, QLatin1Char('0'))
+                                                         .arg(up % 60, 2, 10, QLatin1Char('0'));
+        snap[StatusField::Fps] = tr("%1 FPS").arg(std::round(results->average_game_fps), 0, 'f', 0);
+        snap[StatusField::FrameTime] = tr("%1 ms").arg(results->frametime * 1000.0, 0, 'f', 2);
+        snap[StatusField::Speed] = tr("%1%").arg(results->emulation_speed * 100.0, 0, 'f', 0);
+        const float factor = Settings::values.resolution_info.up_factor;
+        snap[StatusField::Scale] = tr("%1x").arg(factor);
+        const bool docked = Settings::IsDockedMode();
+        const u32 width = docked ? Layout::ScreenDocked::Width : Layout::ScreenUndocked::Width;
+        const u32 height = docked ? Layout::ScreenDocked::Height : Layout::ScreenUndocked::Height;
+        snap[StatusField::Resolution] = QStringLiteral("%1x%2")
+                                            .arg(static_cast<u32>(std::lround(width * factor)))
+                                            .arg(static_cast<u32>(std::lround(height * factor)));
+        if (wants(StatusField::Vram) || wants(StatusField::VramFree)) {
+            u64 used{};
+            u64 budget{};
+            if (QtCommon::system->GPU().Renderer().QueryVideoMemory(used, budget) && budget != 0) {
+                snap[StatusField::Vram] = tr("%1 / %2 MiB").arg(mib(used), 0, 'f', 0).arg(mib(budget), 0, 'f', 0);
+                snap[StatusField::VramFree] = tr("%1 MiB").arg(mib(budget > used ? budget - used : 0), 0, 'f', 0);
+            }
+        }
+    }
+    // Settings and the host: known with or without a game.
+    snap[StatusField::BuildName] = QString::fromUtf8(Common::g_build_fullname);
+    snap[StatusField::Backend] =
+        ConfigurationShared::renderer_backend_texts_map.find(Settings::values.renderer_backend.GetValue())
+            ->second;
+    snap[StatusField::DockedMode] = Settings::IsDockedMode() ? tr("Docked") : tr("Handheld");
+    snap[StatusField::Clock] = QTime::currentTime().toString(QStringLiteral("HH:mm"));
+    if (const auto host = SampleHostMetrics(wants(StatusField::Ram) || wants(StatusField::RamFree) ||
+                                            wants(StatusField::Cpu))) {
+        if (host->process_bytes) {
+            snap[StatusField::Ram] = tr("%1 MiB").arg(mib(*host->process_bytes), 0, 'f', 0);
+        }
+        if (host->free_bytes) {
+            snap[StatusField::RamFree] = tr("%1 MiB").arg(mib(*host->free_bytes), 0, 'f', 0);
+        }
+        if (host->cpu_percent) {
+            snap[StatusField::Cpu] = tr("%1%").arg(*host->cpu_percent, 0, 'f', 0);
+        }
+    }
+
+    // Player 1's controller (the handheld one when player 1 is not connected): its type, or the
+    // keyboard, and the battery level the input driver reported (levels, no number).
+    if (wants(StatusField::Controller) || wants(StatusField::Battery)) {
+        auto& hid = QtCommon::system->HIDCore();
+        auto* pad = hid.GetEmulatedController(Core::HID::NpadIdType::Player1);
+        if (pad != nullptr && !pad->IsConnected()) {
+            pad = hid.GetEmulatedController(Core::HID::NpadIdType::Handheld);
+        }
+        if (pad != nullptr && pad->IsConnected()) {
+            const auto devices = pad->GetMappedDevices();
+            const bool keyboard = !devices.empty() && devices.front().Get("engine", "") == "keyboard";
+            QString type;
+            switch (pad->GetNpadStyleIndex()) {
+            case Core::HID::NpadStyleIndex::Handheld:
+                type = tr("Handheld");
+                break;
+            case Core::HID::NpadStyleIndex::JoyconDual:
+                type = tr("Dual Joy-Cons");
+                break;
+            case Core::HID::NpadStyleIndex::JoyconLeft:
+                type = tr("Left Joy-Con");
+                break;
+            case Core::HID::NpadStyleIndex::JoyconRight:
+                type = tr("Right Joy-Con");
+                break;
+            case Core::HID::NpadStyleIndex::GameCube:
+                type = tr("GameCube Controller");
+                break;
+            default:
+                type = tr("Pro Controller");
+                break;
+            }
+            snap[StatusField::Controller] = keyboard ? tr("Keyboard") : type;
+            const auto index = pad->GetNpadStyleIndex() == Core::HID::NpadStyleIndex::JoyconRight
+                                   ? Core::HID::RightIndex
+                                   : Core::HID::LeftIndex;
+            const auto level = pad->GetBatteryValues()[index];
+            snap.battery = DesktopTheme::MakeBatteryIndicator(
+                keyboard, static_cast<DesktopTheme::BatteryLevel>(static_cast<u32>(level)));
+        }
+    }
+
+    // The shader light: a wait since the last update, pipelines building, or the disk cache window.
+    const std::uint64_t waits = VideoCommon::ShaderBuildStats::PipelineWaits();
+    const std::uint64_t stalls = waits - theme_pipeline_waits;
+    theme_pipeline_waits = waits;
+    if (running) {
+        const auto now_ns = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+        const bool cache = DesktopTheme::InCacheWindow(shader_cache_loading, shader_cache_finished_ns, now_ns);
+        snap.shader = DesktopTheme::ClassifyShaderState(stalls, shaders_building, cache);
+        snap.shader_count = snap.shader == DesktopTheme::ShaderState::Compiling
+                                ? static_cast<std::uint64_t>(shaders_building)
+                                : snap.shader == DesktopTheme::ShaderState::Cache ? shader_cache_loaded : 0;
+    }
+    theme_host->SetStatus(snap);
 }
 
 void MainWindow::UpdateGPUAccuracyButton() {

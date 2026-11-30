@@ -117,6 +117,7 @@ void ExerciseTheme();
 void ExerciseValidateThemeCli();
 void ExerciseOverlay();
 void ExerciseGameSurface();
+void ExerciseStatus();
 
 void Check(bool passed, const char* expression, const char* file, int line) {
     ++checks;
@@ -869,5 +870,6 @@ int main(int argc, char** argv) {
     ExerciseValidateThemeCli();
     ExerciseOverlay();
     ExerciseGameSurface();
-    std::printf("Qt library: 15 cases / %d assertions passed\n", checks);
+    ExerciseStatus();
+    std::printf("Qt library: 16 cases / %d assertions passed\n", checks);
 }

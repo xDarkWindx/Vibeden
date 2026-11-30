@@ -22,6 +22,8 @@ enum class Kind {
     GameSurface, Overlay,
     // UI layer only: a titled container the player collapses, closes and shows again (8.4 item 2).
     Panel,
+    // UI layer only: one figure of the running game or the host (8.4 item 3), in `field`.
+    Status,
 };
 // When a UI node shows: with no game, with a game running, or always (6b). It narrows `visible`.
 enum class VisibleWhen { Always, Idle, Running };
@@ -95,6 +97,11 @@ struct Node {
     PanelTitleBar title_bar;
     bool collapsible{false};
     bool closable{false};
+    // `status` only (its field name is in `field`): the label before the value and, for
+    // shaderState, the package's text ("{n}" is the count) and color per ShaderState, in its order.
+    std::string label;
+    std::array<std::optional<std::string>, 4> state_text;
+    std::array<std::optional<std::string>, 4> state_color;
 };
 
 struct Breakpoint {

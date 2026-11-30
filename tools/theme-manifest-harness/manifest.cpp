@@ -22,6 +22,7 @@
 #include "yuzu/theme/host_metrics.h"
 #include "yuzu/theme/overlay.h"
 #include "yuzu/theme/panel_state.h"
+#include "yuzu/theme/status.h"
 #include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style.h"
@@ -2025,5 +2026,92 @@ int main() {
                   FormatOverlayHiddenBlocks(hidden) == "o=ram+ramFree+cpu+vramFree",
               "8.4: the new blocks can be hidden by the player");
     }
+    {
+        // 8.4 items 3, 5 and 6: the status vocabulary and the rules of its indicators.
+        for (const auto& [field, name] : StatusFieldNames) {
+            check(StatusFieldFromName(name) == field && StatusFieldName(field) == name, "8.4: status field names");
+        }
+        check(!StatusFieldFromName("gpu"), "8.4: an unknown status field has no value");
+        check(ClassifyShaderState(1, 5, true) == ShaderState::Stall &&
+                  ClassifyShaderState(0, 5, true) == ShaderState::Compiling &&
+                  ClassifyShaderState(0, 0, true) == ShaderState::Cache &&
+                  ClassifyShaderState(0, 0, false) == ShaderState::Idle,
+              "8.4: stall over compiling over cache over idle");
+        constexpr std::uint64_t s = 1'000'000'000ULL;
+        check(InCacheWindow(true, std::nullopt, 0) && !InCacheWindow(false, std::nullopt, 10 * s) &&
+                  InCacheWindow(false, 10 * s, 14 * s) && !InCacheWindow(false, 10 * s, 15 * s) &&
+                  !InCacheWindow(false, 10 * s, 9 * s),
+              "8.4: the cache light holds while loading and 5 s after the load");
+        check(ExpandCount("CACHE {n}", 42) == "CACHE 42" && ExpandCount("{n}/{n}", 3) == "3/3" &&
+                  ExpandCount("IDLE", 7) == "IDLE" && ExpandCount("{n", 7) == "{n",
+              "8.4: {n} in a state text is the count");
+        using K = BatteryIndicator::Kind;
+        check(MakeBatteryIndicator(true, BatteryLevel::Full) == BatteryIndicator{K::Keyboard, 0, false} &&
+                  MakeBatteryIndicator(false, BatteryLevel::None) == BatteryIndicator{K::Unknown, 0, false} &&
+                  MakeBatteryIndicator(false, BatteryLevel::Empty) == BatteryIndicator{K::Bars, 0, false} &&
+                  MakeBatteryIndicator(false, BatteryLevel::Critical) == BatteryIndicator{K::Bars, 1, false} &&
+                  MakeBatteryIndicator(false, BatteryLevel::Low) == BatteryIndicator{K::Bars, 2, false} &&
+                  MakeBatteryIndicator(false, BatteryLevel::Medium) == BatteryIndicator{K::Bars, 3, false} &&
+                  MakeBatteryIndicator(false, BatteryLevel::Full) == BatteryIndicator{K::Bars, 4, false} &&
+                  MakeBatteryIndicator(false, BatteryLevel::Charging) == BatteryIndicator{K::Bars, 4, true},
+              "8.4: the keyboard, an unreported level and the bars per level");
+
+
+        // The `status` node.
+        const auto ui_with = [](const Json& node) {
+            return Json{{"formatVersion", 1}, {"id", "st"}, {"name", "St"},
+                        {"ui", {{"layout", {{"type", "row"}, {"children", Json::array({node, {{"type", "libraryHost"}}})}}}}}};
+        };
+        const Json light = {{"type", "status"}, {"field", "shaderState"}, {"label", "SHD"},
+                            {"states", {{"stall", {{"text", "STALL"}, {"color", "#ff0000"}}},
+                                        {"cache", {{"text", "CACHE {n}"}}}, {"idle", {{"color", "#20202080"}}}}}};
+        const auto parsed = ParseManifest(ui_with(light).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed), "8.4: a status light parses");
+        const auto& node = std::get<ParsedManifest>(parsed).manifest.ui->layout->base.children[0];
+        check(node.kind == Kind::Status && node.field == "shaderState" && node.label == "SHD" &&
+                  node.state_text[0] == "STALL" && node.state_color[0] == "#ff0000" && !node.state_text[1] &&
+                  node.state_text[2] == "CACHE {n}" && node.state_color[3] == "#20202080" && !node.state_text[3],
+              "8.4: the status node keeps its label and the text and color per state");
+        for (const auto& [unused, name] : StatusFieldNames) {
+            (void)unused;
+            check(std::holds_alternative<ParsedManifest>(
+                      ParseManifest(ui_with(Json{{"type", "status"}, {"field", std::string(name)}}).dump())),
+                  "8.4: every status field is accepted");
+        }
+        const auto refused = [&](const Json& doc, std::string_view path, std::string_view label) {
+            const auto result = ParseManifest(doc.dump());
+            check(std::holds_alternative<Error>(result) && std::get<Error>(result).path == path,
+                  std::string(label).c_str());
+        };
+        const auto unknown = ParseManifest(ui_with(Json{{"type", "status"}, {"field", "gpu"}}).dump());
+        check(std::holds_alternative<Error>(unknown) &&
+                  std::get<Error>(unknown).path == "$.ui.layout.children[0].field" &&
+                  std::get<Error>(unknown).message.find("shaderState") != std::string::npos,
+              "8.4: an unknown status field is refused, naming the accepted ones");
+        refused(ui_with(Json{{"type", "status"}, {"field", "fps"}, {"states", {{"idle", {{"text", "x"}}}}}}),
+                "$.ui.layout.children[0].states", "8.4: states need the shaderState field");
+        refused(ui_with(Json{{"type", "status"}, {"field", "shaderState"}, {"states", {{"busy", Json::object()}}}}),
+                "$.ui.layout.children[0].states.busy", "8.4: an unknown shader state is refused");
+        refused(ui_with(Json{{"type", "status"}, {"field", "shaderState"}, {"states", {{"idle", {{"color", "red"}}}}}}),
+                "$.ui.layout.children[0].states.idle.color", "8.4: a state color must be hexadecimal");
+        refused(ui_with(Json{{"type", "status"}}), "$.ui.layout.children[0].field", "8.4: a status node needs a field");
+        refused(ui_with(Json{{"type", "status"}, {"field", "fps"}, {"label", std::string(65, 'x')}}),
+                "$.ui.layout.children[0].label", "8.4: a status label is at most 64 bytes");
+        const Json library_status = {{"formatVersion", 1}, {"id", "ls"}, {"name", "Ls"},
+                                     {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                                         {{"type", "status"}, {"field", "fps"}},
+                                         {{"type", "collection"}, {"view", "grid"}}})}}}}}};
+        refused(library_status, "$.library.layout.children[0].type", "8.4: a status leaf in the library layer is refused");
+    }
+
+    {
+        // The fixture of the Windows round of 8.4 (windows-pending.md): no error, no warning.
+        std::ifstream file("tools/theme-manifest-harness/fixtures/pecas-emuamp.json");
+        const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        const auto fixture = ParseManifest(bytes);
+        check(std::holds_alternative<ParsedManifest>(fixture) && std::get<ParsedManifest>(fixture).warnings.empty(),
+              "8.4: pecas-emuamp fixture parses without warnings");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

@@ -40,7 +40,8 @@ SHIPPED = ["src/yuzu/theme/packages/classic/theme.json",
            "src/yuzu/theme/packages/studio/theme.json",
            "src/yuzu/theme/packages/lounge/theme.json",
            "tools/theme-manifest-harness/fixtures/vitrine.json",
-           "tools/theme-manifest-harness/fixtures/painel-jogo.json"] + [
+           "tools/theme-manifest-harness/fixtures/painel-jogo.json",
+           "tools/theme-manifest-harness/fixtures/pecas-emuamp.json"] + [
     f"src/yuzu/theme/packages/{name}/theme.json"
     for name in ("overlay-padrao", "neon", "flat", "compacto", "vidro")]
 for path in SHIPPED:
@@ -109,6 +110,21 @@ PANEL_CASES = [
     (False, ui_row({"type": "actions", "items": ["pause"]}), "unknown emulation command"),
 ]
 for passes, doc, label in PANEL_CASES:
+    expect(passes, doc, label)
+
+# 8.4 items 3 to 5: the status leaf and the host blocks of the overlay.
+STATUS_CASES = [
+    (True, ui_row({"type": "status", "field": "shaderState", "label": "SHD",
+                   "states": {"stall": {"text": "STALL", "color": "#ff0000"}, "cache": {"text": "CACHE {n}"}}}),
+     "status light with states"),
+    (True, ui_row({"type": "status", "field": "battery"}), "status battery"),
+    (False, ui_row({"type": "status", "field": "gpu"}), "unknown status field"),
+    (False, ui_row({"type": "status"}), "status without field"),
+    (False, ui_row({"type": "status", "field": "shaderState", "states": {"busy": {}}}), "unknown shader state"),
+    (False, ui_row({"type": "status", "field": "shaderState", "states": {"idle": {"color": "grey"}}}),
+     "state color not hexadecimal"),
+]
+for passes, doc, label in STATUS_CASES:
     expect(passes, doc, label)
 
 # 5a item 1: option groups and choices may carry a nonempty name.
@@ -230,7 +246,7 @@ for index, block in enumerate(GUIDE_BLOCKS):
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
-total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(OVERLAY_CASES) + len(PANEL_CASES) + len(SHIPPED) + len(FIELDS) +
+total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(OVERLAY_CASES) + len(PANEL_CASES) + len(STATUS_CASES) + len(SHIPPED) + len(FIELDS) +
          len(SYNTHETIC) + GUIDE_CHECKS + len(GUIDE_BLOCKS))
 print(f"schema_check: {total} cases passed ({len(FIELDS)} fields annotated, "
       f"{GUIDE_CHECKS} schema values named in THEMES.md)")

@@ -1,0 +1,36 @@
+{
+  "formatVersion": 1,
+  "id": "pecas-emuamp",
+  "name": "Peças EmuAmp (teste)",
+  "ui": {
+    "layout": {"type": "column", "children": [
+      {"type": "row", "id": "top", "maxSize": [0, 120], "gap": 4, "children": [
+        {"type": "panel", "id": "controls", "title": "CONTROLS", "collapsible": true, "closable": true,
+         "titleBar": {"background": "#1b2a3a", "text": "#e0f0ff", "height": 18}, "grow": 1,
+         "children": [
+           {"type": "status", "field": "gameTitle", "label": "GAME"},
+           {"type": "status", "field": "activeTime", "label": "TIME"},
+           {"type": "actions", "items": ["open-file", "fullscreen", "pause-toggle", "restart", "stop",
+                                         "speed-toggle", "mute-toggle", "screenshot"]}]},
+        {"type": "panel", "id": "perf", "title": "PERFORMANCE", "collapsible": true, "closable": true,
+         "titleBar": {"background": "#1b2a3a", "text": "#e0f0ff", "height": 18}, "grow": 1,
+         "children": [
+           {"type": "status", "field": "fps", "label": "FPS"},
+           {"type": "status", "field": "frameTime", "label": "FRAME"},
+           {"type": "status", "field": "ram", "label": "MEM"},
+           {"type": "status", "field": "ramFree", "label": "RAM"},
+           {"type": "status", "field": "cpu", "label": "CPU"}]}]},
+      {"type": "panel", "id": "screen", "title": "SCREEN", "grow": 1, "children": [
+        {"type": "libraryHost", "grow": 1, "visibleWhen": "idle"},
+        {"type": "gameSurface", "grow": 1}]},
+      {"type": "row", "id": "bottom", "gap": 12, "children": [
+        {"type": "actions", "items": ["settings", "panel-toggle:perf", "panel-toggle:controls"]},
+        {"type": "status", "field": "controller", "label": "INPUT"},
+        {"type": "status", "field": "battery"},
+        {"type": "status", "field": "vram", "label": "VRAM"},
+        {"type": "status", "field": "shaderState", "label": "SHADERS",
+         "states": {"stall": {"text": "STALL"}, "compiling": {"text": "COMPILING {n}"},
+                    "cache": {"text": "CACHE {n}"}, "idle": {"text": "IDLE"}}},
+        {"type": "status", "field": "clock"}]}]}
+  }
+}

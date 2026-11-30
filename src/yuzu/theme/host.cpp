@@ -18,6 +18,7 @@
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/panel.h"
+#include "yuzu/theme/status_leaf.h"
 
 namespace DesktopTheme {
 namespace {
@@ -85,6 +86,13 @@ public:
         case Kind::Panel:
             widget = BuildPanel(node, path);
             break;
+        case Kind::Status: {
+            // ThemeHost feeds it the window's status snapshot after the swap.
+            auto* status = new StatusLeaf(node);
+            out.statuses.push_back(status);
+            widget = status;
+            break;
+        }
         case Kind::Hints: {
             // The router is bound by ThemeHost after the swap; until then the bar is empty.
             auto* hints = new HintsBar;

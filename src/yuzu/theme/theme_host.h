@@ -24,6 +24,7 @@
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
 #include "yuzu/theme/panel_state.h"
+#include "yuzu/theme/status_leaf.h"
 
 class GameList;
 class QBoxLayout;
@@ -156,6 +157,15 @@ public:
     // when the composition has no such panel.
     bool ChangePanel(std::string_view id, PanelEvent event);
 
+    // The `status` leaves of the live composition (8.4 item 3). The window asks which fields a shown
+    // leaf needs, reads only those at the status bar cadence, and hands the snapshot over; a
+    // composition built later starts from the last one.
+    [[nodiscard]] std::vector<StatusField> ShownStatusFields() const;
+    void SetStatus(const StatusSnapshot& snapshot);
+    [[nodiscard]] const StatusSnapshot& LastStatus() const {
+        return last_status;
+    }
+
     // Builds the current choice again with the objects it already has (the collection, its selection
     // and the search text stay): a language change does this so labels and names are the new ones.
     void Reapply();
@@ -233,6 +243,8 @@ private:
     bool game_running = false;
     std::vector<QPointer<PanelWidget>> panels;
     PanelStates panel_states;
+    std::vector<QPointer<StatusLeaf>> status_leaves;
+    StatusSnapshot last_status;
 };
 
 } // namespace DesktopTheme

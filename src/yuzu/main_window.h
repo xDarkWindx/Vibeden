@@ -493,7 +493,10 @@ private:
     void UpdatePostShaderText();
     void UpdateVolumeUI();
     void UpdateStatusBar();
-    // Host figures for the overlay blocks, sampled once per update.
+    // The theme's `status` leaves (8.4 item 3): the fields a shown leaf names, read from the same
+    // sources as the status bar. `results` is null without a game (the idle timer's call).
+    void PublishThemeStatus(const Core::PerfStatsResults* results, int shaders_building);
+    // Host figures for the overlay blocks and the status leaves, sampled once per update.
     std::optional<DesktopTheme::HostMetrics> SampleHostMetrics(bool wanted);
     void UpdateGPUAccuracyButton();
     void UpdateStatusButtons();
@@ -601,9 +604,18 @@ private:
     QWidget* volume_popup = nullptr;
     QSlider* volume_slider = nullptr;
     QTimer status_bar_update_timer;
+    // Theme status leaves without a game (clock, controller): 500 ms, only while a leaf shows.
+    QTimer theme_status_timer;
     DesktopTheme::HostSampler host_sampler;
     std::optional<DesktopTheme::HostMetrics> host_last;
     std::chrono::steady_clock::time_point host_last_at{};
+    std::uint64_t theme_pipeline_waits = 0; // the stall counter at the previous status update
+    // The disk shader cache load (LoadingScreen's progress): loading now, pipelines loaded, end.
+    bool shader_cache_loading = false;
+    std::uint64_t shader_cache_loaded = 0;
+    std::optional<std::uint64_t> shader_cache_finished_ns;
+    QString theme_game_title;
+    std::chrono::steady_clock::time_point theme_game_started{};
 
     // Stores what suffix to add to the FPS counter, e.g. Unlocked.
     QString m_fpsSuffix{};

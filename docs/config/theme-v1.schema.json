@@ -2179,6 +2179,281 @@
             "children"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "status",
+              "description": "Node type status. UI layer only: one figure of the running game or of the computer, read at the status bar's pace (500 ms) while the leaf is on screen. Without a value (no game) it shows a dash.",
+              "examples": [
+                "status"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
+            },
+            "visible": {
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
+            },
+            "field": {
+              "enum": [
+                "gameTitle",
+                "activeTime",
+                "buildName",
+                "backend",
+                "dockedMode",
+                "scale",
+                "resolution",
+                "fps",
+                "frameTime",
+                "speed",
+                "vram",
+                "vramFree",
+                "ram",
+                "ramFree",
+                "cpu",
+                "clock",
+                "controller",
+                "battery",
+                "shaderState"
+              ],
+              "description": "Which figure: gameTitle, activeTime (time since the game started), buildName, backend, dockedMode, scale, resolution (the rendered size), fps, frameTime, speed, vram (used / budget), vramFree, ram (the emulator's memory), ramFree (free in the system), cpu (the emulator's share of all processors), clock, controller (player 1's type, or Keyboard), battery (bars; Keyboard without a controller) or shaderState (a light: stall, compiling, cache, idle).",
+              "examples": [
+                "fps",
+                "shaderState",
+                "battery"
+              ]
+            },
+            "label": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "Text before the value, as written (not translated). Up to 64 bytes.",
+              "examples": [
+                "FPS",
+                "MEM"
+              ]
+            },
+            "states": {
+              "type": "object",
+              "properties": {
+                "stall": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "description": "Text of the state, as written; {n} is the count (pipelines building, or loaded from the disk cache). Up to 64 bytes. Omitted: a built-in, translated text.",
+                      "examples": [
+                        "COMPILING {n}",
+                        "CACHE {n}"
+                      ]
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+                      "description": "Color of the light in this state, #RRGGBB or #RRGGBBAA. Omitted: red, orange, green or dark gray.",
+                      "examples": [
+                        "#ff3030"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "The Vulkan worker waited for a pipeline to compile before a draw or dispatch in the last half second. Its text and color.",
+                  "examples": [
+                    {
+                      "text": "STALL",
+                      "color": "#ff3030"
+                    }
+                  ]
+                },
+                "compiling": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "description": "Text of the state, as written; {n} is the count (pipelines building, or loaded from the disk cache). Up to 64 bytes. Omitted: a built-in, translated text.",
+                      "examples": [
+                        "COMPILING {n}",
+                        "CACHE {n}"
+                      ]
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+                      "description": "Color of the light in this state, #RRGGBB or #RRGGBBAA. Omitted: red, orange, green or dark gray.",
+                      "examples": [
+                        "#ff3030"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "Pipelines are being built now. Its text and color.",
+                  "examples": [
+                    {
+                      "text": "COMPILING",
+                      "color": "#ff3030"
+                    }
+                  ]
+                },
+                "cache": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "description": "Text of the state, as written; {n} is the count (pipelines building, or loaded from the disk cache). Up to 64 bytes. Omitted: a built-in, translated text.",
+                      "examples": [
+                        "COMPILING {n}",
+                        "CACHE {n}"
+                      ]
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+                      "description": "Color of the light in this state, #RRGGBB or #RRGGBBAA. Omitted: red, orange, green or dark gray.",
+                      "examples": [
+                        "#ff3030"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "The disk shader cache is loading, or loaded less than 5 s ago. Its text and color.",
+                  "examples": [
+                    {
+                      "text": "CACHE",
+                      "color": "#ff3030"
+                    }
+                  ]
+                },
+                "idle": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "description": "Text of the state, as written; {n} is the count (pipelines building, or loaded from the disk cache). Up to 64 bytes. Omitted: a built-in, translated text.",
+                      "examples": [
+                        "COMPILING {n}",
+                        "CACHE {n}"
+                      ]
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+                      "description": "Color of the light in this state, #RRGGBB or #RRGGBBAA. Omitted: red, orange, green or dark gray.",
+                      "examples": [
+                        "#ff3030"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "None of the above. Its text and color.",
+                  "examples": [
+                    {
+                      "text": "IDLE",
+                      "color": "#ff3030"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "description": "shaderState only: text and color per state, in priority order stall, compiling, cache, idle.",
+              "examples": [
+                {
+                  "stall": {
+                    "text": "STALL",
+                    "color": "#ff3030"
+                  },
+                  "cache": {
+                    "text": "CACHE {n}"
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "field"
+          ],
+          "additionalProperties": false
         }
       ]
     },

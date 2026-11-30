@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include "yuzu/theme/command_ids.h"
+#include "yuzu/theme/status.h"
 #include "yuzu/theme/status_chips.h"
 
 namespace DesktopTheme {
@@ -350,7 +351,7 @@ struct LayoutReader {
              {"collection", Kind::Collection}, {"search", Kind::Search},
              {"details", Kind::Details}, {"text", Kind::Text}, {"image", Kind::Image},
              {"hints", Kind::Hints}, {"gameSurface", Kind::GameSurface},
-             {"overlay", Kind::Overlay}, {"panel", Kind::Panel}});
+             {"overlay", Kind::Overlay}, {"panel", Kind::Panel}, {"status", Kind::Status}});
         if (details_depth > 0) {
             // A details panel describes the selected entry; it never hosts the library or a collection.
             static constexpr Kind allowed[] = {Kind::Row,  Kind::Column, Kind::Stack,
@@ -676,6 +677,46 @@ struct LayoutReader {
                             !std::ranges::any_of(node.children, HoldsLibraryHost),
                         path + ".children",
                         "A collapsible or closable panel cannot hold the game surface or the library host");
+            }
+            break;
+        }
+        case Kind::Status: {
+            Require(!library, path + ".type", "Component is not allowed in this layer");
+            CheckNodeKeys(object,
+                          {"type", "id", "grow", "minSize", "maxSize", "visible", "field", "label", "states"},
+                          path);
+            node.field = String(object, "field", path);
+            if (!StatusFieldFromName(node.field)) {
+                std::string message = "Unknown status field; accepted: ";
+                for (const auto& [_, name] : StatusFieldNames) {
+                    message += std::string(name) + ", ";
+                }
+                message.resize(message.size() - 2);
+                Fail(path + ".field", std::move(message));
+            }
+            if (object.contains("label")) {
+                node.label = String(object, "label", path);
+                Require(node.label.size() <= 64, path + ".label", "Label longer than 64 bytes");
+            }
+            if (const auto states = object.find("states"); states != object.end()) {
+                const auto where = path + ".states";
+                Require(node.field == "shaderState", where, "states requires the shaderState field");
+                CheckKeys(*states, {"stall", "compiling", "cache", "idle"}, where);
+                for (const auto& [name, value] : states->items()) {
+                    const auto state_path = where + "." + name;
+                    const auto index = static_cast<std::size_t>(*ShaderStateFromName(name));
+                    CheckKeys(value, {"text", "color"}, state_path);
+                    if (value.contains("text")) {
+                        node.state_text[index] = String(value, "text", state_path);
+                        Require(node.state_text[index]->size() <= 64, state_path + ".text",
+                                "Text longer than 64 bytes");
+                    }
+                    if (value.contains("color")) {
+                        node.state_color[index] = String(value, "color", state_path);
+                        Require(ValidHexColor(*node.state_color[index], true), state_path + ".color",
+                                "Invalid hexadecimal color");
+                    }
+                }
             }
             break;
         }

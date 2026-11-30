@@ -134,6 +134,29 @@ void ExerciseValidateTheme() {
     CHECK(undecodable.code == DesktopTheme::ValidateProblems && undecodable.lines.size() == 1);
     CHECK(undecodable.lines[0][1] == "$.ui.style.icons.play");
 
+    // 8.4: a panel's frame is a package file checked like the others; status leaves and panel
+    // toggles go through the same reader, so a toggle naming no panel is one line at its item.
+    const auto panels = make("panels");
+    const std::string panel_manifest = R"({"formatVersion": 1, "id": "panels", "name": "P", "ui": {"layout":
+        {"type": "column", "children": [
+          {"type": "panel", "id": "perf", "collapsible": true,
+           "frame": {"image": "package:frame.png", "slice": [2, 2, 2, 2]},
+           "children": [{"type": "status", "field": "shaderState"}]},
+          {"type": "actions", "items": ["panel-toggle:perf"]},
+          {"type": "libraryHost"}]}}})";
+    WriteManifest(panels, panel_manifest);
+    const auto no_frame = Validate(PathOf(panels.absolutePath()));
+    CHECK(no_frame.code == DesktopTheme::ValidateProblems && no_frame.lines.size() == 1 &&
+          no_frame.lines[0][1] == "$.ui.layout.children[0].frame.image");
+    write_image(panels, "frame.png", "PNG");
+    CHECK(Validate(PathOf(panels.absolutePath())).code == DesktopTheme::ValidateOk);
+    std::string wrong_toggle = panel_manifest;
+    wrong_toggle.replace(wrong_toggle.find("panel-toggle:perf"), 17, "panel-toggle:fps");
+    WriteManifest(panels, wrong_toggle);
+    const auto toggle = Validate(PathOf(panels.absolutePath()));
+    CHECK(toggle.code == DesktopTheme::ValidateProblems && toggle.lines.size() == 1 &&
+          toggle.lines[0][1] == "$.ui.layout.children[1].items[0]");
+
     // A folder without theme.json is a package problem (the folder itself is readable).
     const auto empty = make("empty");
     const auto no_manifest = Validate(PathOf(empty.absolutePath()));
