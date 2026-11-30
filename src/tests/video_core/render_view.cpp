@@ -1619,6 +1619,34 @@ TEST_CASE("RenderView macro_query_reads counters: the window takes them and the 
           0);
 }
 
+// docs/critical-path-study.md 10.125 P1.
+TEST_CASE("RenderView query flush counters: the window takes them, the line says each policy only when not off",
+          "[render-view]") {
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.exact_flush_clean, 8);
+    V::CheckCounters::Add(counters.payload_reports_on_e, 4);
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.exact_flush_clean == 8);
+    CHECK(window.payload_reports_on_e == 4);
+    // Both off: nothing, whatever the counters say.
+    CHECK(V::FormatQueryFlush(window, 2.0, false, false, false, true).empty());
+    CHECK(V::FormatQueryFlush(window, 2.0, false, false, false, false).empty());
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, true, true) ==
+          "; exact_query_flush=on: exact flush clean 4/s, payload reports on E 2/s");
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, false, true) == "; exact_query_flush=on: exact flush clean 4/s");
+    CHECK(V::FormatQueryFlush(window, 2.0, false, true, true, true) ==
+          "; exact_query_flush=verify: full flushes, predictions checked in the log, payload reports on E 2/s");
+    // Inactive: without render_thread=on, and the payload without the exact flush.
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, true, false) ==
+          "; exact_query_flush=on: inactive (render_thread is not on); payload_query_on_engine=on: inactive "
+          "(render_thread is not on)");
+    CHECK(V::FormatQueryFlush(window, 2.0, false, false, true, true) ==
+          "; payload_query_on_engine=on: inactive (exact_query_flush=off)");
+    // Taken: the next window starts at zero.
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.exact_flush_clean + next.payload_reports_on_e == 0);
+}
+
 // PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5).
 TEST_CASE("render view posting line: E's park sleep by site and for a packet slot, in ms per second", "[render-view]") {
     V::CheckCounters counters;

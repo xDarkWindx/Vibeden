@@ -3635,6 +3635,9 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
         return false;
     }
     query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_reports_on_e, 1);
+    }
     // Written ahead of R, as a stream write is (GuardStreamWrite): the first packet posted after it sees the stamp.
     posted_draws->marks.StampWrite(device_addr, bytes, render_thread->Posted() + 1);
     return true;
@@ -3812,6 +3815,9 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     if (exact_query_flush != ExactQueryFlushMode::Off && addr != 0 && size != 0) [[unlikely]] {
         const bool clean = ExactFlushIsClean(addr, size, which);
         if (clean && exact_query_flush == ExactQueryFlushMode::On) {
+            if (VideoCommon::BackStats::Enabled()) {
+                VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.exact_flush_clean, 1);
+            }
             VideoCommon::RenderThread::ThrowIfFatalHalt();
             return;
         }

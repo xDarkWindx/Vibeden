@@ -2103,6 +2103,9 @@ struct CheckSnapshot {
     std::array<std::uint64_t, static_cast<std::size_t>(RenderThread::CarriedFlush::Count)> carried_packets{};
     std::uint64_t sync_view_skipped{};       ///< PD2-SYNC-DIRTY: catch-up entries that skipped SyncViewEngine (nothing moved)
     std::uint64_t samples_reports_no_packet{}; ///< PD2-SYNC-DIRTY: counter reports posted without spending a packet
+    // docs/critical-path-study.md 10.125 P1 (window counts, only with BackStats::Enabled()).
+    std::uint64_t exact_flush_clean{};    ///< exact_query_flush=on: flushes that returned without catching R up
+    std::uint64_t payload_reports_on_e{}; ///< payload_query_on_engine=on: Payload reports run on E without a catch-up
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -2122,6 +2125,7 @@ struct CheckCounters {
         acr_fast_posted{}, acr_fast_skipped{};
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
     std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
+    std::atomic<std::uint64_t> exact_flush_clean{}, payload_reports_on_e{};
     std::atomic<std::uint64_t> posted_wfis{}, wfi_sync_pages{}, wfi_page_budget_exceeded{}, wfi_seals_charged{};
     std::atomic<std::uint64_t> wfi_sync_target_misses{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(WfiRefusal::Count)> wfi_refusals{};
@@ -2225,6 +2229,8 @@ struct CheckCounters {
         s.carried_drain_reentries = take(carried_drain_reentries);
         s.sync_view_skipped = take(sync_view_skipped);
         s.samples_reports_no_packet = take(samples_reports_no_packet);
+        s.exact_flush_clean = take(exact_flush_clean);
+        s.payload_reports_on_e = take(payload_reports_on_e);
         return s;
     }
 };
@@ -2379,6 +2385,38 @@ inline CheckCounters checks;
            per_second(c.rt_mark_segments) + ", uncertain " + per_second(c.rt_mark_uncertain) + "; ranges already marked " +
            per_second(c.rt_mark_range_hits) + ", cache collisions " + per_second(c.rt_mark_range_collisions) +
            ", generation resets " + per_second(c.rt_mark_range_gen_resets) + ")";
+}
+
+/// docs/critical-path-study.md 10.125 P1: the exact_query_flush and payload_query_on_engine part of the "Render thread"
+/// line, per second. Empty with both off; each says when it is inactive (render_thread not on; the payload without the
+/// exact flush's report maps). The verify mode's own counts stay in its [ExactQueryFlush] log lines.
+[[nodiscard]] inline std::string FormatQueryFlush(const CheckSnapshot& c, double seconds, bool exact_on, bool exact_verify,
+                                                  bool payload_on, bool render_thread_on) {
+    using ShaderBuildStats::Fixed;
+    const auto per_second = [&](std::uint64_t value) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
+    };
+    std::string line;
+    const bool exact_any = exact_on || exact_verify;
+    if (exact_any) {
+        line = std::string{"; exact_query_flush="} + (exact_verify ? "verify" : "on");
+        if (!render_thread_on) {
+            line += ": inactive (render_thread is not on)";
+        } else if (exact_verify) {
+            line += ": full flushes, predictions checked in the log";
+        } else {
+            line += ": exact flush clean " + per_second(c.exact_flush_clean);
+        }
+    }
+    if (payload_on) {
+        if (!render_thread_on || !exact_any) {
+            line += std::string{"; payload_query_on_engine=on: inactive ("} +
+                    (render_thread_on ? "exact_query_flush=off" : "render_thread is not on") + ")";
+        } else {
+            line += ", payload reports on E " + per_second(c.payload_reports_on_e);
+        }
+    }
+    return line;
 }
 
 /// The samples seals part of the "Render thread" line: cross per second, the others as counts (must be 0). Empty with
