@@ -20,6 +20,7 @@
 
 #include "yuzu/game/game_list.h"
 #include "yuzu/theme/host.h"
+#include "yuzu/theme/look.h"
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
@@ -165,6 +166,13 @@ public:
     [[nodiscard]] const StatusSnapshot& LastStatus() const {
         return last_status;
     }
+    // Font files the live composition's looks registered (8.6 item 1), released at the next swap.
+    [[nodiscard]] std::size_t LookFontCount() const {
+        return look_fonts.Count();
+    }
+    [[nodiscard]] const std::map<std::string, QString, std::less<>>& LookFamilies() const {
+        return look_fonts.Families();
+    }
 
     // Builds the current choice again with the objects it already has (the collection, its selection
     // and the search text stay): a language change does this so labels and names are the new ones.
@@ -245,6 +253,7 @@ private:
     PanelStates panel_states;
     std::vector<QPointer<StatusLeaf>> status_leaves;
     StatusSnapshot last_status;
+    LookFonts look_fonts;
 };
 
 } // namespace DesktopTheme

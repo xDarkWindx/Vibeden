@@ -3,32 +3,68 @@
 
 #include "yuzu/theme/panel.h"
 
+#include <algorithm>
+
 #include <QBoxLayout>
 #include <QEvent>
+#include <QIcon>
 #include <QLabel>
 #include <QPainter>
 #include <QToolButton>
 #include <qdrawutil.h>
 
+#include "yuzu/theme/look.h"
 #include "yuzu/theme/style.h"
 
 namespace DesktopTheme {
 namespace {
 
 std::optional<QColor> Color(const std::optional<std::string>& hex) {
-    if (!hex) {
-        return std::nullopt;
-    }
-    const auto rgba = ParseHex(*hex);
-    if (!rgba) {
-        return std::nullopt;
-    }
-    return QColor(rgba->r, rgba->g, rgba->b, rgba->a);
+    return LookColor(hex);
 }
+
+// A plain widget that paints a nine-slice image under its children: the title bar's art (8.6 item 2)
+// and the title's own look frame.
+class SlicedWidget : public QWidget {
+public:
+    SlicedWidget(QImage image_, std::array<int, 4> slice_, QWidget* parent)
+        : QWidget(parent), image(std::move(image_)), slice(slice_) {}
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        PaintNineSlice(painter, rect(), image, slice);
+    }
+
+private:
+    QImage image;
+    std::array<int, 4> slice;
+};
+
+// The title label with an optional fill and nine-slice frame behind its text.
+class TitleText : public QLabel {
+public:
+    TitleText(const QString& text, QWidget* parent) : QLabel(text, parent) {}
+
+    std::optional<QColor> fill;
+    QImage frame;
+    std::array<int, 4> slice{};
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        QPainter painter(this);
+        if (fill) {
+            painter.fillRect(rect(), *fill);
+        }
+        PaintNineSlice(painter, rect(), frame, slice);
+        painter.end();
+        QLabel::paintEvent(event);
+    }
+};
 
 } // namespace
 
-PanelWidget::PanelWidget(const Node& node, QImage frame_, QWidget* parent)
+PanelWidget::PanelWidget(const Node& node, QImage frame_, PanelArt art, QWidget* parent)
     : SizedWidget(parent), id(node.id), frame(QPixmap::fromImage(frame_)) {
     setProperty("themePanel", true);
     if (!frame.isNull() && node.frame) {
@@ -40,18 +76,26 @@ PanelWidget::PanelWidget(const Node& node, QImage frame_, QWidget* parent)
     outer->setSpacing(0);
 
     const bool bar = !node.title.empty() || node.collapsible || node.closable ||
-                     node.title_bar.background || node.title_bar.text || node.title_bar.height > 0;
+                     node.title_bar.background || node.title_bar.text || node.title_bar.height > 0 ||
+                     node.title_bar.frame || node.title_bar.look;
+    const auto& look = node.title_bar.look;
+    const bool bar_art = !art.title_frame.isNull() && node.title_bar.frame;
     if (bar) {
-        title_bar = new QWidget(this);
+        title_bar = bar_art ? new SlicedWidget(art.title_frame, node.title_bar.frame->slice, this)
+                            : new QWidget(this);
         title_bar->setObjectName(QStringLiteral("themePanelTitle"));
         auto* row = new QHBoxLayout(title_bar);
-        row->setContentsMargins(4, 0, 2, 0);
+        // The buttons and the title sit inside the art's cuts.
+        const auto& cut = bar_art ? node.title_bar.frame->slice : std::array<int, 4>{0, 0, 0, 0};
+        row->setContentsMargins(std::max(4, cut[3]), cut[0] > 2 ? cut[0] - 2 : 0, std::max(2, cut[1]),
+                                cut[2] > 2 ? cut[2] - 2 : 0);
         row->setSpacing(2);
-        title_label = new QLabel(QString::fromStdString(node.title), title_bar);
+        auto* label = new TitleText(QString::fromStdString(node.title), title_bar);
+        title_label = label;
         title_label->setTextFormat(Qt::PlainText);
-        row->addWidget(title_label, 1);
         QPalette palette = title_bar->palette();
-        if (const auto background = Color(node.title_bar.background)) {
+        const auto background = Color(node.title_bar.background);
+        if (background && !bar_art) {
             palette.setColor(QPalette::Window, *background);
             title_bar->setAutoFillBackground(true);
         }
@@ -60,20 +104,68 @@ PanelWidget::PanelWidget(const Node& node, QImage frame_, QWidget* parent)
             palette.setColor(QPalette::ButtonText, *text);
         }
         title_bar->setPalette(palette);
-        const auto make_button = [&](const QString& name, const QString& glyph) {
+        // With art the bar's color fills only behind the title, so the art's stripes stop at the
+        // text; the title's own look may give its fill and frame instead.
+        label->fill = look && look->background ? Color(look->background)
+                      : bar_art                ? background
+                                               : std::nullopt;
+        if (look) {
+            if (art.title_font) {
+                title_label->setFont(*art.title_font);
+            }
+            if (const auto color = Color(look->color)) {
+                QPalette text = title_label->palette();
+                text.setColor(QPalette::WindowText, *color);
+                title_label->setPalette(text);
+            }
+            if (!art.title_look_frame.isNull() && look->frame) {
+                label->frame = art.title_look_frame;
+                label->slice = look->frame->slice;
+            }
+            // A filled title keeps a little air on its sides unless the look says otherwise.
+            const int pad = look->padding.value_or(label->fill ? 4 : 0);
+            const auto& lc = label->slice;
+            title_label->setContentsMargins(lc[3] + pad, lc[0], lc[1] + pad, lc[2]);
+        } else if (label->fill) {
+            title_label->setContentsMargins(4, 0, 4, 0);
+        }
+        // A title with its own fill or alignment takes only its text's width, placed by the alignment;
+        // otherwise it takes the bar's free width, as before 8.6.
+        const auto align = look && look->align ? look->align : std::nullopt;
+        if (align || label->fill) {
+            if (align == TextAlign::Center || align == TextAlign::Right) {
+                row->addStretch(1);
+            }
+            row->addWidget(title_label);
+            if (align != TextAlign::Right) {
+                row->addStretch(1);
+            }
+        } else {
+            row->addWidget(title_label, 1);
+        }
+        const auto make_button = [&](const QString& name, const QString& glyph, const QImage& image) {
             auto* button = new QToolButton(title_bar);
             button->setObjectName(name);
-            button->setText(glyph);
+            if (image.isNull()) {
+                button->setText(glyph);
+            } else {
+                button->setIcon(QIcon(QPixmap::fromImage(image)));
+                button->setIconSize(image.size());
+                // The art is the whole button: no bevel or padding of the widget style around it.
+                button->setStyleSheet(QStringLiteral("QToolButton { border: none; padding: 0px; background: transparent; }"));
+            }
             button->setAutoRaise(true);
             row->addWidget(button);
             return button;
         };
         if (node.collapsible) {
-            collapse_button = make_button(QStringLiteral("themePanelCollapse"), QStringLiteral("_"));
+            collapse_button = make_button(QStringLiteral("themePanelCollapse"), QStringLiteral("_"),
+                                          art.collapse_glyph);
             connect(collapse_button, &QToolButton::clicked, this, &PanelWidget::CollapseClicked);
         }
         if (node.closable) {
-            close_button = make_button(QStringLiteral("themePanelClose"), QStringLiteral("×"));
+            close_button = make_button(QStringLiteral("themePanelClose"), QStringLiteral("×"),
+                                       art.close_glyph);
             connect(close_button, &QToolButton::clicked, this, &PanelWidget::CloseClicked);
         }
         if (node.title_bar.height > 0) {

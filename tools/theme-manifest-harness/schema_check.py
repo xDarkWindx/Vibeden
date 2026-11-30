@@ -132,8 +132,9 @@ FRAME = {"image": "package:art/b.png", "slice": [4, 4, 4, 4]}
 SKIN_CASES = [
     (True, ui_row({"type": "actions", "items": ["settings"],
                    "look": {"font": "fonts/a.ttf", "size": 12, "color": "#58ff74", "background": "#000000",
-                            "frame": FRAME, "pressedFrame": FRAME, "padding": 2, "align": "center"}}),
+                            "frame": FRAME, "pressedFrame": FRAME, "padding": 2}}),
      "actions look with pressedFrame"),
+    (False, ui_row({"type": "actions", "items": ["settings"], "look": {"align": "center"}}), "align on buttons"),
     (True, ui_row({"type": "status", "field": "fps", "look": {"font": "VT323", "frame": FRAME, "align": "right"}}),
      "status look"),
     (False, ui_row({"type": "status", "field": "fps", "look": {"pressedFrame": FRAME}}), "pressedFrame on status"),

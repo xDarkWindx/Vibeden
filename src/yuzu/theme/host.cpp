@@ -3,6 +3,7 @@
 
 #include "yuzu/theme/host.h"
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -17,6 +18,7 @@
 
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/look.h"
 #include "yuzu/theme/panel.h"
 #include "yuzu/theme/status_leaf.h"
 
@@ -89,6 +91,24 @@ public:
         case Kind::Status: {
             // ThemeHost feeds it the window's status snapshot after the swap.
             auto* status = new StatusLeaf(node);
+            if (node.look) {
+                QImage frame;
+                if (node.look->frame) {
+                    frame = LookImage(node.look->frame->image, leaves, path + ".look.frame", out.notes);
+                }
+                status->ApplyLook(*node.look, LookFont(*node.look, status->font(), leaves), std::move(frame));
+            }
+            if (std::ranges::any_of(node.state_image, [](const std::string& image) { return !image.empty(); })) {
+                std::array<QImage, 4> images;
+                for (std::size_t i = 0; i < images.size(); ++i) {
+                    if (!node.state_image[i].empty()) {
+                        images[i] = LookImage(node.state_image[i], leaves,
+                                              path + ".states." + std::string(ShaderStateNames[i].second) + ".image",
+                                              out.notes);
+                    }
+                }
+                status->SetStateImages(std::move(images));
+            }
             out.statuses.push_back(status);
             widget = status;
             break;
@@ -210,7 +230,27 @@ private:
                 out.notes.push_back(path + ".frame: not drawn (" + error + ")");
             }
         }
-        auto* panel = new PanelWidget(node, std::move(frame));
+        PanelArt art;
+        const auto& bar = node.title_bar;
+        if (bar.frame) {
+            art.title_frame = LookImage(bar.frame->image, leaves, path + ".titleBar.frame", out.notes);
+        }
+        if (!bar.collapse_glyph.empty()) {
+            art.collapse_glyph = LookImage(bar.collapse_glyph, leaves, path + ".titleBar.glyphs.collapse", out.notes);
+        }
+        if (!bar.close_glyph.empty()) {
+            art.close_glyph = LookImage(bar.close_glyph, leaves, path + ".titleBar.glyphs.close", out.notes);
+        }
+        if (bar.look) {
+            if (bar.look->frame) {
+                art.title_look_frame =
+                    LookImage(bar.look->frame->image, leaves, path + ".titleBar.look.frame", out.notes);
+            }
+            if (!bar.look->font.empty() || bar.look->size > 0) {
+                art.title_font = LookFont(*bar.look, QFont(), leaves);
+            }
+        }
+        auto* panel = new PanelWidget(node, std::move(frame), std::move(art));
         AddChildren(panel, panel->BodyLayout(), node, path);
         out.panels.push_back(panel);
         return panel;
@@ -301,6 +341,15 @@ private:
             layout->addWidget(button);
             return holder;
         }
+        if (node.look) {
+            // 8.6 item 1: the buttons' frame, pressed frame, colors and padding, scoped to this group.
+            holder->setStyleSheet(ActionsLookSheet(*node.look, leaves));
+            for (const auto* frame : {&node.look->frame, &node.look->pressed_frame}) {
+                if (*frame && !leaves.resources.contains("package:" + (*frame)->image)) {
+                    out.notes.push_back(path + ".look: frame " + (*frame)->image + " not drawn (not among the package's validated files)");
+                }
+            }
+        }
         for (const auto& id : node.items) {
             auto* action = commands.Resolve(id);
             if (action == nullptr) {
@@ -310,6 +359,13 @@ private:
             NoteUnbound(id);
             auto* button = new QToolButton(holder);
             button->setDefaultAction(action);
+            if (node.look) {
+                button->setFont(LookFont(*node.look, button->font(), leaves));
+                if (node.look->frame) {
+                    // Skinned buttons share the group's width, like a row of hardware keys.
+                    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+                }
+            }
             if (node.emphasis == Emphasis::Primary) {
                 // The style sheet paints the primary button with the accent (style_apply.cpp).
                 button->setProperty("themeEmphasis", QStringLiteral("primary"));

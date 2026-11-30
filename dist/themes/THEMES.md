@@ -64,7 +64,8 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 font file of the package, as `style.font`; the file is registered once per applied interface and released on the next
 change, and one that does not load is logged while the layer's font stays), `size` (points, 6 to 48), `color` and
 `background` (`#RRGGBB[AA]`), `frame` (nine-slice drawn behind; the text sits inside its cuts), `padding` (0 to 64),
-`align` (`left`, `center`, `right`); `actions` also take `pressedFrame` (a pressed or checked button).
+`align` (`left`, `center`, `right`); `actions` also take `pressedFrame` (a pressed or checked button) and refuse
+`align` (buttons center their text).
 
 Closed values:
 

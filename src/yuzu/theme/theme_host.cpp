@@ -643,8 +643,12 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     leaf_context.accent = qcolor(library_resolved.accent);
     // The UI layer's leaves only read the package's files (a panel's frame).
     LeafContext ui_leaves;
+    // The looks' font files, registered for this composition; released with it if it does not build.
+    LookFonts ui_fonts;
     if (ui_files != resources.end()) {
         ui_leaves.resources = ui_files->second;
+        ui_fonts.Register(*ui_res.node, "$.ui.layout", ui_files->second, choice.ui_id);
+        ui_leaves.look_families = ui_fonts.Families();
     }
     auto ui_built = BuildHost(*ui_res.node, "$.ui.layout", commands, ui_icons, ui_leaves);
     if (auto* failure = std::get_if<BuildProblem>(&ui_built)) {
@@ -835,6 +839,8 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     }
 
     current = choice;
+    // The previous composition's look fonts go now; its widgets are already hidden for deletion.
+    look_fonts = std::move(ui_fonts);
     applied_ui_key = ui_res.key;
     applied_library_key = library_res.key;
     library_node = library_res.node;

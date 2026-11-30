@@ -167,6 +167,7 @@ add_executable(yuzu
     theme/search_keyboard.cpp theme/search_keyboard.h
     theme/game_surface.cpp theme/game_surface.h
     theme/host.cpp theme/host.h
+    theme/look.cpp theme/look.h
     theme/panel.cpp theme/panel.h theme/panel_state.cpp theme/panel_state.h
     theme/status.cpp theme/status.h theme/status_leaf.cpp theme/status_leaf.h
     theme/host_metrics.cpp theme/host_metrics.h

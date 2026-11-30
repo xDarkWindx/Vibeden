@@ -13,6 +13,7 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QSize>
+#include <QString>
 #include <QWidget>
 
 #include "common/common_types.h"
@@ -62,6 +63,9 @@ struct LeafContext {
     bool accent_from_cover = false;
     QColor text;   // the text color the cover accent must keep AA contrast with
     QColor accent; // the layer's accent, used when the cover gives none
+    // UI layer (8.6 item 1): the family of each look font file registered for this composition
+    // (LookFonts), keyed by the look's `font` text.
+    std::map<std::string, QString, std::less<>> look_families;
 };
 
 // One `text` node: the field of the selected entry, collapsed (hidden, with its spacing) when empty.

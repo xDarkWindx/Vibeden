@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QPainter>
 
+#include "yuzu/theme/look.h"
 #include "yuzu/theme/style.h"
 
 namespace DesktopTheme {
@@ -38,7 +39,6 @@ StatusLeaf::StatusLeaf(const Node& node, QWidget* parent)
         }
     }
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(IndicatorWidth(), 0, 0, 0);
     layout->setSpacing(0);
     label = new QLabel(this);
     label->setObjectName(QStringLiteral("themeStatus"));
@@ -47,7 +47,43 @@ StatusLeaf::StatusLeaf(const Node& node, QWidget* parent)
     setAttribute(Qt::WA_TransparentForMouseEvents);
     label->setAttribute(Qt::WA_TransparentForMouseEvents);
     setFocusPolicy(Qt::NoFocus);
+    UpdateMargins();
     Update(StatusSnapshot{});
+}
+
+void StatusLeaf::UpdateMargins() {
+    // The text sits inside the frame's cuts and the padding, after the light or the bars.
+    layout()->setContentsMargins(slice[3] + padding + IndicatorWidth(), slice[0] + padding,
+                                 slice[1] + padding, slice[2] + padding);
+}
+
+void StatusLeaf::ApplyLook(const Look& look, const QFont& font, QImage frame_) {
+    setFont(font);
+    if (const auto color = LookColor(look.color)) {
+        // On the leaf (the battery bars read it) and on the label, which may carry its own palette.
+        for (QWidget* widget : {static_cast<QWidget*>(this), static_cast<QWidget*>(label)}) {
+            QPalette colors = widget->palette();
+            colors.setColor(QPalette::WindowText, *color);
+            widget->setPalette(colors);
+        }
+    }
+    background = LookColor(look.background);
+    frame = std::move(frame_);
+    slice = !frame.isNull() && look.frame ? look.frame->slice : std::array<int, 4>{};
+    padding = look.padding.value_or(0);
+    if (look.align) {
+        const Qt::Alignment horizontal = *look.align == TextAlign::Center ? Qt::AlignHCenter
+                                         : *look.align == TextAlign::Right ? Qt::AlignRight
+                                                                           : Qt::AlignLeft;
+        label->setAlignment(horizontal | Qt::AlignVCenter);
+    }
+    UpdateMargins();
+    update();
+}
+
+void StatusLeaf::SetStateImages(std::array<QImage, 4> images) {
+    state_images = std::move(images);
+    update();
 }
 
 int StatusLeaf::IndicatorWidth() const {
@@ -120,14 +156,27 @@ QString StatusLeaf::Text() const {
 
 void StatusLeaf::paintEvent(QPaintEvent* event) {
     SizedWidget::paintEvent(event);
+    QPainter painter(this);
+    if (background) {
+        painter.fillRect(rect(), *background);
+    }
+    PaintNineSlice(painter, rect(), frame, slice);
     if (field != StatusField::ShaderState && field != StatusField::Battery) {
         return;
     }
-    QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const int line = fontMetrics().height();
     const int top = (height() - line) / 2;
+    // The indicator starts inside the frame's cut and the padding.
+    painter.translate(slice[3] + padding, 0);
     if (field == StatusField::ShaderState) {
+        if (const auto& image = state_images[static_cast<std::size_t>(state)]; !image.isNull()) {
+            // The package's light, scaled to about the text's height.
+            const int side = static_cast<int>(line * 0.8);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.drawImage(QRect(static_cast<int>(line * 0.05), top + (line - side) / 2, side, side), image);
+            return;
+        }
         // The light: a disc in the state's color, with a soft halo when lit.
         const QRectF disc(line * 0.15, top + line * 0.15, line * 0.6, line * 0.6);
         if (state != ShaderState::Idle) {

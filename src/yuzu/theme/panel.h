@@ -3,8 +3,10 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 
+#include <QFont>
 #include <QImage>
 #include <QPixmap>
 
@@ -22,12 +24,22 @@ namespace DesktopTheme {
 // node's children, inside the node's nine-slice frame. It does not decide its state: the buttons
 // ask (CollapseClicked, CloseClicked) and ThemeHost answers with SetState, so the command, the
 // buttons and the menu go through one place that also saves it.
+// The title bar's art (8.6 items 1 and 2), decoded from the package's files: null images are not
+// drawn (the buttons keep "_" and "x"), no font keeps the window's.
+struct PanelArt {
+    QImage title_frame;
+    QImage collapse_glyph;
+    QImage close_glyph;
+    QImage title_look_frame;
+    std::optional<QFont> title_font;
+};
+
 class PanelWidget : public SizedWidget {
     Q_OBJECT
 
 public:
     // `frame` is the decoded frame image (null: no frame).
-    PanelWidget(const Node& node, QImage frame, QWidget* parent = nullptr);
+    PanelWidget(const Node& node, QImage frame, PanelArt art = {}, QWidget* parent = nullptr);
 
     [[nodiscard]] const std::string& Id() const {
         return id;
@@ -42,6 +54,9 @@ public:
     // Null when the node declares no title, no title bar style and no button.
     [[nodiscard]] QWidget* TitleBar() const {
         return title_bar;
+    }
+    [[nodiscard]] QLabel* TitleLabel() const {
+        return title_label;
     }
     [[nodiscard]] QToolButton* CollapseButton() const {
         return collapse_button;

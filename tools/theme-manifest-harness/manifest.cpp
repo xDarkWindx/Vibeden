@@ -2125,7 +2125,7 @@ int main() {
                               {"look", {{"font", "fonts/VT323-Regular.ttf"}, {"size", 11}, {"color", "#58ff74"},
                                         {"background", "#000000"}, {"frame", frame},
                                         {"pressedFrame", {{"image", "package:art/button-pressed.png"}, {"slice", {4, 4, 4, 4}}}},
-                                        {"padding", 3}, {"align", "center"}}}};
+                                        {"padding", 3}}}};
         auto parsed = ParseManifest(ui_row(buttons).dump());
         check(std::holds_alternative<ParsedManifest>(parsed), "8.6: an actions look parses");
         if (const auto* ok = std::get_if<ParsedManifest>(&parsed)) {
@@ -2133,7 +2133,7 @@ int main() {
             check(look && look->font == "fonts/VT323-Regular.ttf" && look->size == 11 && look->color == "#58ff74" &&
                       look->background == "#000000" && look->frame && look->frame->image == "art/button.png" &&
                       look->pressed_frame && look->pressed_frame->image == "art/button-pressed.png" &&
-                      look->padding == 3 && look->align == TextAlign::Center,
+                      look->padding == 3 && !look->align,
                   "8.6: the look keeps every field");
             const auto& sources = ok->manifest.ui->package_sources;
             const auto has = [&](std::string_view path, std::string_view rel, bool font) {
@@ -2158,6 +2158,8 @@ int main() {
         };
         refused(ui_row({{"type", "status"}, {"field", "fps"}, {"look", {{"pressedFrame", frame}}}}),
                 "$.ui.layout.children[0].look.pressedFrame", "8.6: pressedFrame is for actions only");
+        refused(ui_row({{"type", "actions"}, {"items", {"settings"}}, {"look", {{"align", "left"}}}}),
+                "$.ui.layout.children[0].look.align", "8.6: buttons center their text, align is refused");
         refused(ui_row({{"type", "status"}, {"field", "fps"}, {"look", {{"align", "justify"}}}}),
                 "$.ui.layout.children[0].look.align", "8.6: an unknown alignment is refused");
         refused(ui_row({{"type", "status"}, {"field", "fps"}, {"look", {{"color", "green"}}}}),

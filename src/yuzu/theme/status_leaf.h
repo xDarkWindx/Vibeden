@@ -9,6 +9,8 @@
 #include <string>
 
 #include <QColor>
+#include <QFont>
+#include <QImage>
 #include <QString>
 
 #include "yuzu/theme/leaves.h"
@@ -49,6 +51,13 @@ public:
     explicit StatusLeaf(const Node& node, QWidget* parent = nullptr);
 
     void Update(const StatusSnapshot& snapshot);
+    // 8.6 item 1: the node's look, its font already resolved and its frame decoded (null: none).
+    void ApplyLook(const Look& look, const QFont& font, QImage frame);
+    // 8.6 item 3: the package image of the light per state (null: the painted light).
+    void SetStateImages(std::array<QImage, 4> images);
+    [[nodiscard]] bool HasStateImage(ShaderState state) const {
+        return !state_images[static_cast<std::size_t>(state)].isNull();
+    }
     [[nodiscard]] StatusField Field() const {
         return field;
     }
@@ -70,6 +79,7 @@ protected:
 private:
     [[nodiscard]] QString StateText(ShaderState shown, std::uint64_t count) const;
     [[nodiscard]] int IndicatorWidth() const;
+    void UpdateMargins();
 
     StatusField field;
     QString label_text;
@@ -79,6 +89,12 @@ private:
     QColor light;
     BatteryIndicator battery;
     ShaderState state{ShaderState::Idle};
+    std::array<QImage, 4> state_images;
+    // The look's frame and fill, and the inset of the content (frame cuts plus padding).
+    QImage frame;
+    std::array<int, 4> slice{};
+    std::optional<QColor> background;
+    int padding{0};
 };
 
 } // namespace DesktopTheme

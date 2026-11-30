@@ -298,8 +298,8 @@ Frame ReadFrame(const Json& frame, const std::string& where) {
 Look ReadLook(std::vector<Warning>* warnings, std::vector<PackageSource>& sources, const Json& object,
               const std::string& where, bool pressed_frame) {
     if (pressed_frame) {
-        CheckKeys(object, {"font", "size", "color", "background", "frame", "pressedFrame", "padding", "align"},
-                  where);
+        // Buttons center their text: an `align` there would be ignored, so it is refused.
+        CheckKeys(object, {"font", "size", "color", "background", "frame", "pressedFrame", "padding"}, where);
     } else {
         CheckKeys(object, {"font", "size", "color", "background", "frame", "padding", "align"}, where);
     }

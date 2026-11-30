@@ -4473,7 +4473,7 @@
             "center",
             "right"
           ],
-          "description": "Horizontal alignment of the text: left, center or right. Omitted: left (centered for buttons).",
+          "description": "Horizontal alignment of the text: left, center or right. Omitted: left.",
           "examples": [
             "center"
           ]
@@ -4602,18 +4602,6 @@
             4
           ]
         },
-        "align": {
-          "type": "string",
-          "enum": [
-            "left",
-            "center",
-            "right"
-          ],
-          "description": "Horizontal alignment of the text: left, center or right. Omitted: left (centered for buttons).",
-          "examples": [
-            "center"
-          ]
-        },
         "pressedFrame": {
           "type": "object",
           "properties": {
@@ -4671,7 +4659,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Look of the group's buttons (8.6): as a status look, plus pressedFrame.",
+      "description": "Look of the group's buttons (8.6): as a status look, plus pressedFrame and without align (buttons center their text).",
       "examples": [
         {
           "font": "fonts/VT323-Regular.ttf",

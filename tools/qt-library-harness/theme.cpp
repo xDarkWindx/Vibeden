@@ -17,6 +17,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QFontDatabase>
 #include <QIcon>
@@ -4649,6 +4650,165 @@ void ExerciseStatusHost() {
     f.host->ChangePanel("bottom", DesktopTheme::PanelEvent::Show);
 }
 
+// 8.6 items 1 to 3: the look of status, actions and the panel title (font from a package file, loaded
+// once per composition and released at the next swap), the title bar's art and glyphs, the pressed
+// frame and the light's images per state.
+QImage Solid(QSize size, QColor color) {
+    QImage image(size, QImage::Format_ARGB32);
+    image.fill(color);
+    return image;
+}
+
+const char* kSkin = R"json({"formatVersion": 1, "id": "skin", "name": "Skin",
+  "ui": {"layout": {"type": "column", "children": [
+      {"type": "panel", "id": "top", "title": "SKIN", "collapsible": true, "closable": true,
+       "titleBar": {"background": "#2a2c33", "height": 20,
+                    "frame": {"image": "package:art/bar.png", "slice": [3, 6, 3, 6]},
+                    "glyphs": {"collapse": "package:art/min.png", "close": "package:art/close.png"},
+                    "look": {"font": "fonts/lcd.ttf", "size": 9, "color": "#d6b45a", "align": "center"}},
+       "children": [
+          {"type": "status", "id": "fps", "field": "fps", "label": "FPS",
+           "look": {"font": "fonts/lcd.ttf", "size": 14, "color": "#58ff74", "align": "right", "padding": 2,
+                    "frame": {"image": "package:art/lcd.png", "slice": [3, 3, 3, 3]}}},
+          {"type": "status", "id": "light", "field": "shaderState",
+           "states": {"compiling": {"image": "package:art/led-orange.png"}}},
+          {"type": "actions", "id": "keys", "items": ["settings"],
+           "look": {"font": "Sans", "color": "#101010", "padding": 1,
+                    "frame": {"image": "package:art/key.png", "slice": [4, 4, 4, 4]},
+                    "pressedFrame": {"image": "package:art/key-down.png", "slice": [4, 4, 4, 4]}}}]},
+      {"type": "libraryHost", "grow": 1}]}},
+  "library": {"layout": {"type": "column", "children": [{"type": "collection", "view": "grid"}]}}})json";
+
+void ExerciseSkinLooks() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir dir(temp.path());
+    CHECK(dir.mkpath(QStringLiteral("skin/art")) && dir.mkpath(QStringLiteral("skin/fonts")));
+    const auto put = [&](const char* name, QSize size, QColor color) {
+        CHECK(Solid(size, color).save(dir.filePath(QStringLiteral("skin/art/") + QLatin1String(name)), "PNG"));
+    };
+    put("bar.png", QSize(24, 16), QColor(0, 0, 0xff));
+    put("min.png", QSize(12, 12), QColor(0xff, 0xff, 0));
+    put("close.png", QSize(12, 12), QColor(0xff, 0, 0xff));
+    put("lcd.png", QSize(16, 16), QColor(0xff, 0, 0));
+    put("led-orange.png", QSize(12, 12), QColor(0xff, 0x80, 0));
+    put("key.png", QSize(16, 16), QColor(0, 0x80, 0));
+    put("key-down.png", QSize(16, 16), QColor(0x80, 0, 0x80));
+    // A real font of the shipped EmuAmp package, so registering it gives a family.
+    CHECK(QFile::copy(QStringLiteral("src/yuzu/theme/packages/emuamp/fonts/VT323-Regular.ttf"),
+                      dir.filePath(QStringLiteral("skin/fonts/lcd.ttf"))));
+    {
+        QFile manifest(dir.filePath(QStringLiteral("skin/theme.json")));
+        CHECK(manifest.open(QIODevice::WriteOnly));
+        manifest.write(kSkin);
+    }
+    const auto decode = +[](const std::filesystem::path& path, std::string& error) {
+        return !DesktopTheme::ReadPackageImage(path, error).isNull();
+    };
+    auto loaded = DesktopTheme::LoadPackage(std::filesystem::path(dir.filePath(QStringLiteral("skin")).toStdString()), decode);
+    CHECK(std::holds_alternative<DesktopTheme::PackageEntry>(loaded));
+    if (!std::holds_alternative<DesktopTheme::PackageEntry>(loaded)) {
+        return;
+    }
+    auto entry = std::get<DesktopTheme::PackageEntry>(std::move(loaded));
+    ThemeFixture f;
+    auto packages = f.host->Packages();
+    packages.push_back(entry.manifest);
+    f.host->SetPackages(std::move(packages), {{"skin", entry.resources}});
+    CHECK(!QFontDatabase::families().contains(QStringLiteral("VT323")));
+    CHECK(f.Apply("skin"));
+    f.base.window.resize(900, 400);
+    QApplication::processEvents();
+
+    // One registration for the two looks that name the file; the family is the file's.
+    CHECK(f.host->LookFontCount() == 1 && f.host->LookFamilies().at("fonts/lcd.ttf") == QStringLiteral("VT323"));
+    CHECK(QFontDatabase::families().contains(QStringLiteral("VT323")));
+    auto* fps = f.host->HostWidget()->findChild<DesktopTheme::StatusLeaf*>(QStringLiteral("fps"));
+    CHECK(fps && fps->font().family() == QStringLiteral("VT323") && fps->font().pointSize() == 14);
+    auto* fps_label = fps ? fps->findChild<QLabel*>() : nullptr;
+    CHECK(fps_label && fps_label->palette().color(QPalette::WindowText) == QColor(0x58, 0xff, 0x74) &&
+          (fps_label->alignment() & Qt::AlignRight));
+    if (fps != nullptr) {
+        // The look's frame is drawn behind the text: its color at the corner.
+        const QImage shot = fps->grab().toImage();
+        CHECK(shot.pixelColor(1, 1) == QColor(0xff, 0, 0));
+        // The text starts inside the cut and the padding.
+        CHECK(fps->layout()->contentsMargins().left() == 3 + 2 && fps->layout()->contentsMargins().top() == 3 + 2);
+    }
+
+    // The title bar: its art, the title over a patch of the bar color, centered, and image glyphs.
+    auto* top = f.host->HostWidget()->findChild<DesktopTheme::PanelWidget*>(QStringLiteral("top"));
+    CHECK(top && top->TitleBar() && top->TitleLabel());
+    if (top != nullptr && top->TitleBar() != nullptr) {
+        const QImage bar = top->TitleBar()->grab().toImage();
+        CHECK(bar.pixelColor(1, bar.height() / 2) == QColor(0, 0, 0xff));
+        auto* label = top->TitleLabel();
+        CHECK(label->font().family() == QStringLiteral("VT323") && label->font().pointSize() == 9 &&
+              label->palette().color(QPalette::WindowText) == QColor(0xd6, 0xb4, 0x5a));
+        // Centered: as wide as its text, with the art on both sides.
+        const int middle = label->geometry().center().x();
+        CHECK(label->width() < top->TitleBar()->width() / 2 && std::abs(middle - top->TitleBar()->width() / 2) < 40);
+        CHECK(label->contentsMargins().left() == 4); // air around the text on the patch
+        const QImage patch = label->grab().toImage();
+        CHECK(patch.pixelColor(0, patch.height() / 2) == QColor(0x2a, 0x2c, 0x33));
+        CHECK(top->CollapseButton()->text().isEmpty() && !top->CollapseButton()->icon().isNull() &&
+              top->CollapseButton()->iconSize() == QSize(12, 12) && top->CloseButton()->text().isEmpty());
+        const QImage close = top->CloseButton()->grab().toImage();
+        CHECK(close.pixelColor(close.width() / 2, close.height() / 2) == QColor(0xff, 0, 0xff));
+    }
+
+    // The buttons: the frame, and the pressed frame while held down.
+    auto* keys = f.host->HostWidget()->findChild<QWidget*>(QStringLiteral("keys"));
+    auto* key = keys ? keys->findChild<QToolButton*>() : nullptr;
+    CHECK(key && key->font().family() == QStringLiteral("Sans"));
+    if (key != nullptr) {
+        QImage up = key->grab().toImage();
+        // Inside the outline the widget style may draw, away from the centered text.
+        CHECK(up.pixelColor(8, up.height() / 2) == QColor(0, 0x80, 0));
+        key->setDown(true);
+        QImage down = key->grab().toImage();
+        CHECK(down.pixelColor(8, down.height() / 2) == QColor(0x80, 0, 0x80));
+        key->setDown(false);
+    }
+
+    // The light: the package's image in the compiling state, the painted light where it gave none.
+    auto* light = f.host->HostWidget()->findChild<DesktopTheme::StatusLeaf*>(QStringLiteral("light"));
+    CHECK(light && light->HasStateImage(DesktopTheme::ShaderState::Compiling) &&
+          !light->HasStateImage(DesktopTheme::ShaderState::Stall));
+    if (light != nullptr) {
+        DesktopTheme::StatusSnapshot snap;
+        snap.shader = DesktopTheme::ShaderState::Compiling;
+        f.host->SetStatus(snap);
+        const int line = light->fontMetrics().height();
+        QImage lit = light->grab().toImage();
+        CHECK(lit.pixelColor(static_cast<int>(line * 0.45), light->height() / 2) == QColor(0xff, 0x80, 0));
+        snap.shader = DesktopTheme::ShaderState::Stall;
+        f.host->SetStatus(snap);
+        lit = light->grab().toImage();
+        CHECK(lit.pixelColor(static_cast<int>(line * 0.45), light->height() / 2) ==
+              DesktopTheme::DefaultShaderStateColor(DesktopTheme::ShaderState::Stall));
+    }
+
+    // The next theme releases the file.
+    CHECK(f.Apply("classic"));
+    CHECK(f.host->LookFontCount() == 0 && !QFontDatabase::families().contains(QStringLiteral("VT323")));
+
+    // A file that does not load as a font (right signature, no font inside) is logged with its path and
+    // the element keeps the layer's font.
+    {
+        QFile broken(dir.filePath(QStringLiteral("skin/fonts/lcd.ttf")));
+        CHECK(broken.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        broken.write(QByteArray("\x00\x01\x00\x00", 4) + QByteArray(64, 'x'));
+    }
+    logged_errors_cleared();
+    CHECK(f.Apply("skin"));
+    CHECK(f.host->LookFontCount() == 0 &&
+          ErroredAbout("Theme 'skin' $.ui.layout.children[0].children[0].look.font: the font file"));
+    fps = f.host->HostWidget()->findChild<DesktopTheme::StatusLeaf*>(QStringLiteral("fps"));
+    CHECK(fps && fps->font().family() == QApplication::font().family() && fps->font().pointSize() == 14);
+    CHECK(f.Apply("classic"));
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -4692,4 +4852,5 @@ void ExerciseTheme() {
     ExerciseAppearanceDialog();
     ExercisePanels();
     ExerciseStatusHost();
+    ExerciseSkinLooks();
 }
