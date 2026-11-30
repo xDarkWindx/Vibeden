@@ -1006,7 +1006,9 @@ enum class CatchUpSite : std::uint8_t {
 /// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
 /// R plays them in the order E posted them.
 /// Blit (docs/critical-path-study.md 10.129 B1, posted_blit=on): a Fermi2D surface copy whose answer E knows before it runs.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit };
+/// BufferOp (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=on): a DMA buffer copy or clear E ran in a detached
+/// command scope; R replays its commands.
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit, BufferOp };
 
 /// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): a samples-counter reset or report E accepted for R that rides in the
 /// next packet E posts, instead of a packet of its own. R plays them first, in the order E accepted them. The values are the
@@ -1952,6 +1954,70 @@ inline CoalescedSignalCounters coalesced_signal_counters;
     return std::string{"Coalesced signal (docs/critical-path-study.md 10.129 F1, coalesced_signal_wait=none): did not reach R "} +
            per_s(s.skipped) + " (R behind or carrying for " + per_s(s.skipped_behind) + "), reached R " + per_s(s.kept) +
            " (fences delayed, or a thread that is not E)";
+}
+
+/// posted_buffer_ops (docs/critical-path-study.md 10.133 B2): a DMA buffer copy or clear (AccelerateDMA::BufferCopy and
+/// BufferClear) uses only the buffer cache, which is E's; it needs R only because it records into the scheduler. "on" runs
+/// it on E inside a detached command scope and posts the commands as a BufferOp packet R replays in stream order; "staged"
+/// runs the same scope on E after the catch-up of before and replays it there (same thread: it exercises the detachment).
+/// The values are core/policy_registry.h PostedBufferOps'.
+enum class PostedBufferOpsMode : std::uint8_t { Off = 0, Staged = 1, On = 2 };
+enum class BufferOpKind : std::uint8_t { Copy, Clear };
+/// The guest range the stream-write guard is asked about: a copy's source, or the destination of either kind.
+enum class BufferOpRange : std::uint8_t { Source, Destination };
+/// What E does with one buffer operation.
+enum class BufferOpRoute : std::uint8_t {
+    CatchUp, ///< the path of before: R caught up, the operation recorded on E
+    Staged,  ///< staged: R caught up, the operation in a detached scope replayed on E
+    Post,    ///< on: the operation in a detached scope, its commands posted to R
+};
+/// Why an operation took the path of before (counted by reason; None: it did not, or the mode is off).
+enum class BufferOpFallback : std::uint8_t { None, Context, Fence, Guard, ListPage, Count };
+inline constexpr std::size_t BufferOpFallbackCount = static_cast<std::size_t>(BufferOpFallback::Count);
+struct BufferOpDecision {
+    BufferOpRoute route{BufferOpRoute::CatchUp};
+    BufferOpFallback fallback{BufferOpFallback::None};
+};
+struct BufferOpInputs {
+    PostedBufferOpsMode mode{PostedBufferOpsMode::Off};
+    BufferOpKind kind{BufferOpKind::Copy};
+    bool can_post{};       ///< E with R's view attached and, for on, a packet slot begun
+    bool fences_delayed{}; ///< VideoCommon::FencesDelayed(), read once: a delayed fence (Balanced, Accurate) makes the copy
+                           ///< Finish the scheduler, which only the path of before may do
+};
+/// The three conditions of 10.133, in order of cost. `guard_needs_render(range)`: the stream-write guard's test for that
+/// range, true when R must play first (a page with a posted use, a shader entry, or a mapping that moved). A copy asks it for
+/// the source and the destination, a clear for the destination only. `meets_list_page()`: the destination meets a list page
+/// (its page copy is recorded only in scheduler order); asked under the cache's lock, which stays held through the
+/// operation. `stamp_destination()`: on, before the operation runs ahead of R, the destination's pages are stamped with the
+/// packet's number, as the guard stamps a stream write. Staged stamps nothing: R is caught up before it runs.
+template <class GuardNeedsRender, class MeetsListPage, class StampDestination>
+[[nodiscard]] constexpr BufferOpDecision DecidePostedBufferOp(const BufferOpInputs& in, GuardNeedsRender&& guard_needs_render,
+                                                              MeetsListPage&& meets_list_page,
+                                                              StampDestination&& stamp_destination) {
+    if (in.mode == PostedBufferOpsMode::Off) {
+        return {};
+    }
+    if (!in.can_post) {
+        return {BufferOpRoute::CatchUp, BufferOpFallback::Context};
+    }
+    if (in.fences_delayed) {
+        return {BufferOpRoute::CatchUp, BufferOpFallback::Fence};
+    }
+    if (in.kind == BufferOpKind::Copy && guard_needs_render(BufferOpRange::Source)) {
+        return {BufferOpRoute::CatchUp, BufferOpFallback::Guard};
+    }
+    if (guard_needs_render(BufferOpRange::Destination)) {
+        return {BufferOpRoute::CatchUp, BufferOpFallback::Guard};
+    }
+    if (meets_list_page()) {
+        return {BufferOpRoute::CatchUp, BufferOpFallback::ListPage};
+    }
+    if (in.mode == PostedBufferOpsMode::Staged) {
+        return {BufferOpRoute::Staged, BufferOpFallback::None};
+    }
+    stamp_destination();
+    return {BufferOpRoute::Post, BufferOpFallback::None};
 }
 
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that

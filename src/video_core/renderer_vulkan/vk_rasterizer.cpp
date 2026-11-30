@@ -2940,6 +2940,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     }
     case RV::PacketKind::WaitForIdle:
     case RV::PacketKind::Draw:
+    case RV::PacketKind::BufferOp: // not posted yet (critical-path-study.md 10.133 B2 wires it)
         break;
     }
 }

@@ -1445,6 +1445,105 @@ TEST_CASE("render view F1: the coalesced signal line, by mode; the counters are 
           "(R behind or carrying for 4/s), reached R 2/s (fences delayed, or a thread that is not E)");
 }
 
+// docs/critical-path-study.md 10.133 B2 (posted_buffer_ops): the BufferOp packet and the decision to post a DMA buffer
+// copy or clear.
+TEST_CASE("render view B2: the BufferOp packet is a kind of its own", "[render-view][b2]") {
+    for (const auto other : {V::PacketKind::Draw, V::PacketKind::Clear, V::PacketKind::Query, V::PacketKind::ResetCounter,
+                             V::PacketKind::EndConditionalRendering, V::PacketKind::FragmentBarrier,
+                             V::PacketKind::CarriedOnly, V::PacketKind::WaitForIdle, V::PacketKind::Blit}) {
+        CHECK(V::PacketKind::BufferOp != other);
+    }
+}
+
+TEST_CASE("render view B2: a buffer operation leaves the path of before only when the fence, the guard and the list page "
+          "all allow it; on stamps the destination",
+          "[render-view][b2]") {
+    using M = V::PostedBufferOpsMode;
+    using K = V::BufferOpKind;
+    using R = V::BufferOpRoute;
+    using F = V::BufferOpFallback;
+    struct Row {
+        M mode;
+        K kind;
+        bool can_post;
+        bool fences_delayed;
+        bool source_needs;      ///< what the guard answers for the source
+        bool destination_needs; ///< ... for the destination
+        bool list_page;         ///< what the list page test answers
+        R route;
+        F fallback;
+        int asked_source;
+        int asked_destination;
+        int asked_list_page;
+        int stamped;
+    };
+    const Row rows[] = {
+        // off: the path of before, nothing asked, nothing stamped.
+        {M::Off, K::Copy, true, false, false, false, false, R::CatchUp, F::None, 0, 0, 0, 0},
+        {M::Off, K::Clear, true, false, false, false, false, R::CatchUp, F::None, 0, 0, 0, 0},
+        // on, a copy: posted only when every condition holds; each condition alone sends it to the path of before.
+        {M::On, K::Copy, true, false, false, false, false, R::Post, F::None, 1, 1, 1, 1},
+        {M::On, K::Copy, false, false, false, false, false, R::CatchUp, F::Context, 0, 0, 0, 0},
+        {M::On, K::Copy, true, true, false, false, false, R::CatchUp, F::Fence, 0, 0, 0, 0},
+        {M::On, K::Copy, true, false, true, false, false, R::CatchUp, F::Guard, 1, 0, 0, 0},
+        {M::On, K::Copy, true, false, false, true, false, R::CatchUp, F::Guard, 1, 1, 0, 0},
+        {M::On, K::Copy, true, false, false, false, true, R::CatchUp, F::ListPage, 1, 1, 1, 0},
+        // on, a clear: the destination only (a source that would need R does not count: there is none).
+        {M::On, K::Clear, true, false, false, false, false, R::Post, F::None, 0, 1, 1, 1},
+        {M::On, K::Clear, true, false, true, false, false, R::Post, F::None, 0, 1, 1, 1},
+        {M::On, K::Clear, true, true, false, false, false, R::CatchUp, F::Fence, 0, 0, 0, 0},
+        {M::On, K::Clear, true, false, false, true, false, R::CatchUp, F::Guard, 0, 1, 0, 0},
+        {M::On, K::Clear, true, false, false, false, true, R::CatchUp, F::ListPage, 0, 1, 1, 0},
+        // staged: the same conditions, never a stamp (R is caught up before it runs).
+        {M::Staged, K::Copy, true, false, false, false, false, R::Staged, F::None, 1, 1, 1, 0},
+        {M::Staged, K::Clear, true, false, false, false, false, R::Staged, F::None, 0, 1, 1, 0},
+        {M::Staged, K::Copy, true, true, false, false, false, R::CatchUp, F::Fence, 0, 0, 0, 0},
+        {M::Staged, K::Copy, true, false, true, false, false, R::CatchUp, F::Guard, 1, 0, 0, 0},
+        {M::Staged, K::Copy, true, false, false, true, false, R::CatchUp, F::Guard, 1, 1, 0, 0},
+        {M::Staged, K::Copy, true, false, false, false, true, R::CatchUp, F::ListPage, 1, 1, 1, 0},
+        {M::Staged, K::Copy, false, false, false, false, false, R::CatchUp, F::Context, 0, 0, 0, 0},
+    };
+    for (const Row& row : rows) {
+        INFO("mode " << static_cast<int>(row.mode) << " kind " << static_cast<int>(row.kind) << " can_post "
+                     << row.can_post << " fences_delayed " << row.fences_delayed << " source " << row.source_needs
+                     << " destination " << row.destination_needs << " list page " << row.list_page);
+        V::BufferOpInputs in;
+        in.mode = row.mode;
+        in.kind = row.kind;
+        in.can_post = row.can_post;
+        in.fences_delayed = row.fences_delayed;
+        int asked_source = 0;
+        int asked_destination = 0;
+        int asked_list_page = 0;
+        int stamped = 0;
+        const V::BufferOpDecision decision = V::DecidePostedBufferOp(
+            in,
+            [&](V::BufferOpRange range) {
+                if (range == V::BufferOpRange::Source) {
+                    ++asked_source;
+                    return row.source_needs;
+                }
+                ++asked_destination;
+                return row.destination_needs;
+            },
+            [&] {
+                ++asked_list_page;
+                return row.list_page;
+            },
+            [&] { ++stamped; });
+        CHECK(decision.route == row.route);
+        CHECK(decision.fallback == row.fallback);
+        CHECK(asked_source == row.asked_source);
+        CHECK(asked_destination == row.asked_destination);
+        CHECK(asked_list_page == row.asked_list_page);
+        CHECK(stamped == row.stamped);
+    }
+    // The mode's values are the policy's (core/policy_registry.h PostedBufferOps).
+    CHECK(static_cast<int>(M::Off) == 0);
+    CHECK(static_cast<int>(M::Staged) == 1);
+    CHECK(static_cast<int>(M::On) == 2);
+}
+
 // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.
 TEST_CASE("MacroQueryRead decision: stale only when every condition holds, each field alone changes the verdict",
           "[render-view]") {
