@@ -846,6 +846,9 @@ struct RasterizerVulkan::PostedSlot {
     /// with off); R runs its PrepareCounter by this bit (E2SamplesBudget::RenderPrepares).
     bool zpass_charged{true};
     std::vector<WfiSyncTarget> wfi_targets;
+    /// WaitForIdle with wfi_guest_sync=carry (docs/critical-path-study.md 10.129 W1): the guest streamer's values E took,
+    /// in its order; R copies them into `wfi_targets` (their pages were noted before E obtained the targets).
+    std::vector<VideoCommon::RenderView::WfiGuestValue> wfi_guest_values;
     struct QueryArgs {
         DAddr address{};
         VideoCommon::QueryType type{};
@@ -1357,6 +1360,26 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "[RenderThread] payload_query_on_engine=on is inactive: it needs render_thread=on and "
                         "exact_query_flush other than off (here {}); Payload reports catch up as with off",
                         render_thread_on ? "exact_query_flush=off" : "render_thread is not running posted draws");
+        }
+    }
+    // docs/critical-path-study.md 10.129 W1: wfi_guest_sync acts only on the posted path (render_thread=on); said once
+    // either way when not refuse. Refuse: nothing is said and a WFI with guest values catches R up as before.
+    if (const auto guest_selected = Core::Policy::Session().wfi_guest_sync;
+        guest_selected != Core::Policy::WfiGuestSync::Refuse) {
+        const bool verify = guest_selected == Core::Policy::WfiGuestSync::Verify;
+        if (render_thread_on) {
+            wfi_guest_sync = verify ? VideoCommon::RenderView::WfiGuestSyncMode::Verify
+                                    : VideoCommon::RenderView::WfiGuestSyncMode::Carry;
+            LOG_INFO(Render_Vulkan, "[WfiGuestSync] wfi_guest_sync={} (docs/critical-path-study.md 10.129 W1): {}",
+                     verify ? "verify" : "carry",
+                     verify ? "a WFI with guest values catches the render thread up as with refuse; the values carry "
+                              "would take are compared with the ones synchronized after the catch-up"
+                            : "a posted WFI carries the guest streamer's pending values, copied by the render thread");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[WfiGuestSync] wfi_guest_sync={} is inactive: it acts only with render_thread=on (here "
+                        "render_thread is not running posted draws); a WFI synchronizes as with refuse",
+                        verify ? "verify" : "carry");
         }
     }
     // docs/critical-path-study.md 10.129 B1: posted_blit acts only on the posted path (render_thread=on); said once either
@@ -2796,7 +2819,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
                 [&] { buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number),
                                                            slot.cont.retained_wfi_joins, slot.number); },
                 [&] {
-                    query_cache_runtime.NotifyWFISamplesOnly(slot.wfi_targets);
+                    query_cache_runtime.NotifyWFISamplesOnly(slot.wfi_targets, slot.wfi_guest_values);
                     buffer_cache.runtime.RecordWfiTargets(slot.wfi_targets);
                 },
                 [&] { RecordWfiBarrier(); },
@@ -5132,10 +5155,33 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
             Settings::IsGPUFenceBehaviorAccurate(), query_cache_runtime.SamplesCpuOnly(),
             maxwell3d->regs.transform_feedback_enabled != 0,
             posted.tfb_active_since_wfi || maxwell3d->TransformFeedbackActiveSinceWfi(),
-            pages.Uncertain(), RV::WfiGuestSyncMode::Refuse,
-            [this] { return query_cache_runtime.CounterStreamersHavePendingSync(); },
+            pages.Uncertain(), wfi_guest_sync, [this] { return query_cache_runtime.CounterStreamersHavePendingSync(); },
             [this] { return query_cache_runtime.GuestStreamerHasPendingSync(); })) {
+        if (*reason == RV::WfiRefusal::GuestSync && wfi_guest_sync == RV::WfiGuestSyncMode::Verify) {
+            // docs/critical-path-study.md 10.129 W1, verify: what carry would take here, compared after the catch-up
+            // (WaitForIdle, NotifyWfiWithGuestVerify) with what SyncWrites writes then; the effect runs once, there.
+            wfi_guest_peek.clear();
+            wfi_guest_peek_ids.clear();
+            query_cache_runtime.PeekGuestSync(wfi_guest_peek, wfi_guest_peek_ids);
+            wfi_guest_verify_armed = true;
+        }
         return refuse(*reason);
+    }
+    const bool carry_guest = wfi_guest_sync == RV::WfiGuestSyncMode::Carry;
+    if (carry_guest) {
+        // docs/critical-path-study.md 10.129 W1, carry: the pages of the guest values join the window before the targets
+        // are obtained, so a target covers each. Peeked only: nothing is taken before the last refusal below (a refused WFI
+        // leaves them to SyncWrites after the catch-up, and the window is cleared there). The take after it can only
+        // drop a value a guest CPU write invalidated meanwhile, whose page stays covered.
+        wfi_guest_peek.clear();
+        wfi_guest_peek_ids.clear();
+        query_cache_runtime.PeekGuestSync(wfi_guest_peek, wfi_guest_peek_ids);
+        for (const auto& value : wfi_guest_peek) {
+            NoteSamplesSyncRange(static_cast<DAddr>(value.address), static_cast<std::size_t>(value.size));
+        }
+        if (pages.Uncertain()) {
+            return refuse(RV::WfiRefusal::Uncertain);
+        }
     }
     PostedSlot* const slot = BeginPostedPacket();
     if (slot == nullptr) {
@@ -5148,6 +5194,16 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
 
     slot->kind = RV::PacketKind::WaitForIdle;
     slot->wfi_targets.clear();
+    slot->wfi_guest_values.clear();
+    if (carry_guest) {
+        // Taken with SyncWrites' filter and marked synchronized, as SyncWrites does; nothing reads IsHostSynced, and the
+        // values reach the host buffers in this packet, before anything E posts or records after it.
+        query_cache_runtime.TakeGuestSync(slot->wfi_guest_values);
+        if (!slot->wfi_guest_values.empty()) {
+            RV::WfiGuestSyncCounters::Add(RV::wfi_guest_sync_counters.carried_wfis, 1);
+            RV::WfiGuestSyncCounters::Add(RV::wfi_guest_sync_counters.carried_values, slot->wfi_guest_values.size());
+        }
+    }
     const auto ranges = pages.Empty() ? std::vector<RV::WfiSyncPages::Range>{} : pages.Coalesce();
     if (render_thread->CaughtUp()) {
         capped_ticks.Arm(scheduler.CurrentTick());
@@ -5193,6 +5249,7 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
         RT::PublishFatalHalt();
         slot->cont.commands.Begin(slot->number);
         slot->wfi_targets.clear();
+        slot->wfi_guest_values.clear();
         LOG_CRITICAL(Render_Vulkan, "[RenderThread] WFI preparation failed after opening the buffer command scope");
         throw;
     }
@@ -5239,7 +5296,11 @@ void RasterizerVulkan::WaitForIdle() {
         return;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::WaitForIdle);
-    query_cache.NotifyWFI();
+    if (wfi_guest_sync == VideoCommon::RenderView::WfiGuestSyncMode::Verify) [[unlikely]] {
+        NotifyWfiWithGuestVerify();
+    } else {
+        query_cache.NotifyWFI();
+    }
     RecordWfiBarrier();
     fence_manager.SignalOrdering();
     if (render_thread_on) {
@@ -5247,6 +5308,46 @@ void RasterizerVulkan::WaitForIdle() {
         posted_draws->tfb_active_since_wfi = false;
         if (maxwell3d) {
             maxwell3d->ClearTransformFeedbackSinceWfi();
+        }
+    }
+}
+
+void RasterizerVulkan::NotifyWfiWithGuestVerify() {
+    namespace RV = VideoCommon::RenderView;
+    // The same thread as NotifyWFI, after the catch-up: R is idle and never touches the guest streamer anyway.
+    const bool armed = std::exchange(wfi_guest_verify_armed, false);
+    if (!armed) {
+        // Refused before the guest values were asked (or WaitForIdle without the posted path): not compared.
+        if (query_cache_runtime.GuestStreamerHasPendingSync()) {
+            RV::WfiGuestSyncCounters::Add(RV::wfi_guest_sync_counters.uncompared, 1);
+        }
+        query_cache.NotifyWFI();
+        return;
+    }
+    wfi_guest_written.clear();
+    query_cache_runtime.BeginGuestSyncCapture();
+    {
+        SCOPE_EXIT {
+            query_cache_runtime.EndGuestSyncCapture(wfi_guest_written);
+        };
+        query_cache.NotifyWFI(); // the effect, once: the path of refuse
+    }
+    const RV::WfiGuestComparison result = RV::CompareWfiGuestValues(
+        wfi_guest_peek, [this](std::size_t i) { return query_cache_runtime.GuestQueryStillSyncs(wfi_guest_peek_ids[i]); },
+        wfi_guest_written);
+    RV::WfiGuestSyncCounters::Add(RV::wfi_guest_sync_counters.compared, 1);
+    RV::WfiGuestSyncCounters::Add(RV::wfi_guest_sync_counters.changed_in_window, result.changed_in_window);
+    if (result.disagree) [[unlikely]] {
+        RV::WfiGuestSyncCounters::Add(RV::wfi_guest_sync_counters.disagree, 1);
+        static std::atomic<u64> seen{};
+        if (const u64 count = seen.fetch_add(1, std::memory_order_relaxed) + 1;
+            count <= 8 || std::has_single_bit(count)) {
+            LOG_ERROR(Render_Vulkan,
+                      "[WfiGuestSync] disagree: carry would have taken {} guest values ({} invalidated since), "
+                      "SyncWrites wrote {} after the catch-up (first taken {:#x}, first written {:#x}; {} so far)",
+                      wfi_guest_peek.size(), result.changed_in_window, wfi_guest_written.size(),
+                      wfi_guest_peek.empty() ? u64{0} : wfi_guest_peek.front().address,
+                      wfi_guest_written.empty() ? u64{0} : wfi_guest_written.front().address, count);
         }
     }
 }

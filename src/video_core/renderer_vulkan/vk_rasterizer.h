@@ -328,6 +328,10 @@ private:
     /// carried operations are gone (flushed by E) before the front goes on. Returns whether it waited.
     bool WaitRenderAtFrontDrain();
     bool TryPostWaitForIdle();
+    /// docs/critical-path-study.md 10.129 W1 (wfi_guest_sync=verify), E after a refused WFI caught R up: synchronizes every
+    /// streamer as before (QueryCache::NotifyWFI) and, when the refusal peeked the guest values, compares them with what
+    /// the guest streamer's SyncWrites wrote; otherwise counts a WFI with guest values as not compared.
+    void NotifyWfiWithGuestVerify();
     void RecordWfiBarrier();
     void NoteSamplesSyncRange(std::optional<DAddr> address, std::size_t width);
     bool TryPostFragmentBarrier();
@@ -489,6 +493,15 @@ private:
     /// posted_blit (policy, docs/critical-path-study.md 10.129 B1) as in effect: the selection with render_thread=on, off
     /// otherwise (said in the log). Read once by the constructor; off: every surface copy runs as before.
     VideoCommon::RenderView::PostedBlitMode posted_blit{VideoCommon::RenderView::PostedBlitMode::Off};
+    /// wfi_guest_sync (policy, docs/critical-path-study.md 10.129 W1) as in effect: the selection with render_thread=on,
+    /// refuse otherwise (said in the log). Read once by the constructor; refuse: the WFI path of before.
+    VideoCommon::RenderView::WfiGuestSyncMode wfi_guest_sync{VideoCommon::RenderView::WfiGuestSyncMode::Refuse};
+    /// wfi_guest_sync, E's: the guest values (and, for verify, their report ids) peeked by the last TryPostWaitForIdle;
+    /// `wfi_guest_verify_armed`: verify peeked them at a refusal for the guest values, NotifyWfiWithGuestVerify compares.
+    std::vector<VideoCommon::RenderView::WfiGuestValue> wfi_guest_peek;
+    std::vector<std::size_t> wfi_guest_peek_ids;
+    std::vector<VideoCommon::RenderView::WfiGuestValue> wfi_guest_written;
+    bool wfi_guest_verify_armed{};
     /// L4-1 (32.53): the samples counter's room for SamplesPostBudget::RefreshIfCaughtUp, read with R idle.
     [[nodiscard]] auto SamplesPressureSource() {
         return [this](bool with_regions) { return query_cache_runtime.SamplesPressure(with_regions); };

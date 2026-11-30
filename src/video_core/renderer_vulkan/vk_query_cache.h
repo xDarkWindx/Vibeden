@@ -46,9 +46,18 @@ public:
     /// PD2-WFI: the transform feedback and primitives streamers have values to synchronize (a posted WFI is refused).
     [[nodiscard]] bool CounterStreamersHavePendingSync() const;
     /// docs/critical-path-study.md 10.129 W1 (wfi_guest_sync), E only: the guest (Payload) streamer has values to
-    /// synchronize.
+    /// synchronize; Peek appends what SyncWrites would write now, with each report's id, changing nothing; Take appends
+    /// it and marks it synchronized (the streamer's TakePendingSync); StillSyncs says whether a peeked report is still
+    /// to be written; between Begin and End a capture holds what SyncWrites wrote.
     [[nodiscard]] bool GuestStreamerHasPendingSync() const;
-    void NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets);
+    void PeekGuestSync(std::vector<VideoCommon::RenderView::WfiGuestValue>& values, std::vector<std::size_t>& ids) const;
+    void TakeGuestSync(std::vector<VideoCommon::RenderView::WfiGuestValue>& values);
+    [[nodiscard]] bool GuestQueryStillSyncs(std::size_t query_id) const;
+    void BeginGuestSyncCapture();
+    void EndGuestSyncCapture(std::vector<VideoCommon::RenderView::WfiGuestValue>& written);
+    /// PD2-WFI, R: the samples streamer's values and (W1) the guest values a posted WFI carries, into `targets`.
+    void NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets,
+                              std::span<const VideoCommon::RenderView::WfiGuestValue> guest_values);
 
     void EndHostConditionalRendering();
 

@@ -460,6 +460,17 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        blit, static_cast<RenderView::PostedBlitMode>(Core::Policy::Session().posted_blit), seconds));
     }
 
+    // docs/critical-path-study.md 10.129 W1: printed at every level while wfi_guest_sync is not refuse (inactive without the
+    // render thread: zeros, said at start as [WfiGuestSync]); verify's disagreement (must be 0) is the line's alarm. Taken
+    // every window.
+    if (const RenderView::WfiGuestSyncCounters::Snapshot guest = RenderView::wfi_guest_sync_counters.Take();
+        Core::Policy::Session().wfi_guest_sync != Core::Policy::WfiGuestSync::Refuse) {
+        STATS_LINE(Perf, Basic, guest.disagree != 0, "{}",
+                   RenderView::FormatWfiGuestSync(
+                       guest, static_cast<RenderView::WfiGuestSyncMode>(Core::Policy::Session().wfi_guest_sync),
+                       seconds));
+    }
+
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
     const u64 method_like = d.ring_ticks[0] + d.ring_ticks[1] + d.ring_ticks[2];

@@ -77,27 +77,69 @@ public:
         }
         std::vector<SyncValuesStruct> sync_values;
         sync_values.reserve(pending_sync.size());
-        for (size_t pending_id : pending_sync) {
-            auto& query = slot_queries[pending_id];
-            if (True(query.flags & QueryFlagBits::IsRewritten) ||
-                True(query.flags & QueryFlagBits::IsInvalidated)) {
-                continue;
-            }
-            query.flags |= QueryFlagBits::IsHostSynced;
-            sync_values.emplace_back(SyncValuesStruct{
-                .address = query.guest_address,
-                .value = query.value,
-                .size = static_cast<u64>(True(query.flags & QueryFlagBits::HasTimestamp) ? 8 : 4)});
+        TakePendingSync([&](const SyncValuesStruct& value) { sync_values.push_back(value); });
+        if (sync_capture != nullptr) [[unlikely]] {
+            sync_capture->insert(sync_capture->end(), sync_values.begin(), sync_values.end());
         }
-        pending_sync.clear();
         if (sync_values.size() > 0) {
             runtime.template SyncValues<SyncValuesStruct>(sync_values);
         }
     }
 
+    /// docs/critical-path-study.md 10.129 W1 (wfi_guest_sync). Every member below is E's, as SyncWrites and WriteCounter
+    /// are: the guest streamer is written only by Payload reports, which run on E (or on the thread holding E's methods);
+    /// the render thread plays samples reports only.
+    ///
+    /// carry: takes what SyncWrites would write now, in its order and with its filter (a rewritten or invalidated report is
+    /// left out), marks each one taken host-synced and empties the pending list, as SyncWrites does; `visit(value)` gets
+    /// each value instead of the copy SyncWrites records (a posted WFI carries them to the render thread).
+    template <typename Visit>
+    void TakePendingSync(Visit&& visit) {
+        for (size_t pending_id : pending_sync) {
+            auto& query = slot_queries[pending_id];
+            if (SkipsSync(query)) {
+                continue;
+            }
+            query.flags |= QueryFlagBits::IsHostSynced;
+            visit(SyncValueOf(query));
+        }
+        pending_sync.clear();
+    }
+    /// verify: what TakePendingSync would take now, with the id of each, changing nothing.
+    template <typename Visit>
+    void PeekPendingSync(Visit&& visit) const {
+        for (size_t pending_id : pending_sync) {
+            const auto& query = slot_queries[pending_id];
+            if (!SkipsSync(query)) {
+                visit(pending_id, SyncValueOf(query));
+            }
+        }
+    }
+    /// verify: whether the report a peek returned is still one SyncWrites writes (a guest CPU write may have invalidated it
+    /// since; the flags are atomic).
+    [[nodiscard]] bool StillSyncs(size_t query_id) const {
+        return !SkipsSync(slot_queries[query_id]);
+    }
+    /// verify: while set, SyncWrites appends what it writes to `capture` (nullptr ends it).
+    void SetSyncCapture(std::vector<SyncValuesStruct>* capture) {
+        sync_capture = capture;
+    }
+
 private:
+    /// SyncWrites' filter: a report rewritten by a newer one, or invalidated, writes nothing.
+    [[nodiscard]] static bool SkipsSync(const GuestQuery& query) {
+        return True(query.flags & QueryFlagBits::IsRewritten) || True(query.flags & QueryFlagBits::IsInvalidated);
+    }
+    [[nodiscard]] static SyncValuesStruct SyncValueOf(const GuestQuery& query) {
+        return SyncValuesStruct{
+            .address = query.guest_address,
+            .value = query.value,
+            .size = static_cast<u64>(True(query.flags & QueryFlagBits::HasTimestamp) ? 8 : 4)};
+    }
+
     RuntimeType& runtime;
     std::deque<size_t> pending_sync;
+    std::vector<SyncValuesStruct>* sync_capture{};
 };
 
 template <typename Traits>

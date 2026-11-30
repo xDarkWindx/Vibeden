@@ -1420,6 +1420,9 @@ struct QueryCacheRuntimeImpl {
     TFBCounterStreamer tfb_streamer;
     PrimitivesSucceededStreamer primitives_succeeded_streamer;
     VideoCommon::StubStreamer<QueryCacheParams> primitives_needed_minus_succeeded_streamer;
+    /// docs/critical-path-study.md 10.129 W1 (wfi_guest_sync=verify), E only: what the guest streamer's SyncWrites wrote
+    /// between BeginGuestSyncCapture and EndGuestSyncCapture.
+    std::vector<VideoCommon::SyncValuesStruct> guest_sync_capture;
 
     std::vector<std::pair<DAddr, DAddr>> little_cache;
     std::vector<std::pair<VkBuffer, VkDeviceSize>> buffers_to_upload_to;
@@ -1470,16 +1473,101 @@ bool QueryCacheRuntime::GuestStreamerHasPendingSync() const {
     return impl->guest_streamer.HasPendingSync();
 }
 
-void QueryCacheRuntime::NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets) {
+namespace {
+VideoCommon::RenderView::WfiGuestValue ToWfiGuestValue(const VideoCommon::SyncValuesStruct& value) {
+    return {static_cast<std::uint64_t>(value.address), value.value, value.size};
+}
+} // Anonymous namespace
+
+void QueryCacheRuntime::PeekGuestSync(std::vector<VideoCommon::RenderView::WfiGuestValue>& values,
+                                      std::vector<std::size_t>& ids) const {
+    impl->guest_streamer.PeekPendingSync([&](std::size_t id, const VideoCommon::SyncValuesStruct& value) {
+        ids.push_back(id);
+        values.push_back(ToWfiGuestValue(value));
+    });
+}
+
+void QueryCacheRuntime::TakeGuestSync(std::vector<VideoCommon::RenderView::WfiGuestValue>& values) {
+    impl->guest_streamer.TakePendingSync(
+        [&](const VideoCommon::SyncValuesStruct& value) { values.push_back(ToWfiGuestValue(value)); });
+}
+
+bool QueryCacheRuntime::GuestQueryStillSyncs(std::size_t query_id) const {
+    return impl->guest_streamer.StillSyncs(query_id);
+}
+
+void QueryCacheRuntime::BeginGuestSyncCapture() {
+    impl->guest_sync_capture.clear();
+    impl->guest_streamer.SetSyncCapture(&impl->guest_sync_capture);
+}
+
+void QueryCacheRuntime::EndGuestSyncCapture(std::vector<VideoCommon::RenderView::WfiGuestValue>& written) {
+    impl->guest_streamer.SetSyncCapture(nullptr);
+    for (const auto& value : impl->guest_sync_capture) {
+        written.push_back(ToWfiGuestValue(value));
+    }
+    impl->guest_sync_capture.clear();
+}
+
+void QueryCacheRuntime::NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets,
+                                             std::span<const VideoCommon::RenderView::WfiGuestValue> guest_values) {
     auto& samples = impl->sample_streamer;
-    if (!samples.HasPendingSync()) {
+    const bool samples_pending = samples.HasPendingSync();
+    if (!samples_pending && guest_values.empty()) {
         return;
     }
     t_wfi_sync_targets = &targets;
     SCOPE_EXIT { t_wfi_sync_targets = nullptr; };
-    samples.PresyncWrites();
+    if (samples_pending) {
+        samples.PresyncWrites();
+    }
     Barriers(true);
-    samples.SyncWrites();
+    if (!guest_values.empty()) {
+        // docs/critical-path-study.md 10.129 W1: the guest streamer's values E took for this packet, in NotifyWFI's order
+        // (the guest streamer, id 0, synchronizes before the samples one). As SyncValues does for them on E: the values go
+        // into a staging buffer and RecordQueryValueCopies copies them into the destinations; here the destinations are
+        // the targets E obtained (their pages hold every value: E noted them before obtaining), not ObtainCPUBuffer,
+        // which the render thread may not call. The staging buffer is the pool's, requested here: the pool takes its
+        // mutex on the render thread and stamps the entry with this tick, so it is reused only once the GPU finished the
+        // copy recorded below in the same tick.
+        std::size_t total_size = 0;
+        for (const auto& value : guest_values) {
+            total_size += value.size;
+        }
+        const StagingBufferRef ref = impl->staging_pool.Request(total_size, MemoryUsage::Upload);
+        std::vector<std::pair<VkBuffer, VkDeviceSize>> destinations;
+        std::vector<std::vector<VkBufferCopy>> copies;
+        const WfiSyncTarget* previous = nullptr;
+        std::size_t accumulated = 0;
+        for (const auto& value : guest_values) {
+            const auto* target = VideoCommon::RenderView::FindWfiSyncTarget(targets, value.address, value.size);
+            if (target == nullptr) {
+                VideoCommon::RenderThread::PublishFatalHalt();
+                ReportMissingWfiTarget(value.address, value.size);
+                VideoCommon::RenderThread::ThrowIfFatalHalt();
+            }
+            if (target != previous) {
+                destinations.emplace_back(target->handle, target->offset);
+                copies.emplace_back();
+                previous = target;
+            }
+            copies.back().push_back({
+                .srcOffset = ref.offset + accumulated,
+                .dstOffset = target->offset + value.address - target->first,
+                .size = value.size,
+            });
+            std::memcpy(ref.mapped_span.data() + accumulated, &value.value, value.size);
+            accumulated += value.size;
+        }
+        impl->scheduler.RequestOutsideRenderPassOperationContext();
+        impl->scheduler.Record([src_buffer = ref.buffer, destinations = std::move(destinations),
+                                copies = std::move(copies)](vk::CommandBuffer cmdbuf) {
+            RecordQueryValueCopies(cmdbuf, src_buffer, destinations, copies);
+        });
+    }
+    if (samples_pending) {
+        samples.SyncWrites();
+    }
     Barriers(false);
 }
 
