@@ -152,7 +152,8 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
 | 8.4 | Peças do EmuAmp (comandos, `panel`, `status`, métricas, LED de shaders) | aprovado (revisão de 2026-11-30, em 8.5); falta o Windows. |
 | 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | aprovado (revisão de 2026-11-30, `8.6-B1` fechado); ajustes `8.9` em código; falta o Windows. |
-| 8.1 | Prova "launcher" (desenho fechado `8.8`) | depois da `8.9`. |
+| 8.12 | Temas fora do executável (desenho fechado `8.12`) | em código. |
+| 8.1 | Prova "launcher" (desenho fechado `8.8`) | depois da `8.12`. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
@@ -267,6 +268,19 @@ Classe: **localizada**. O que a prévia mostrou e o formato não dava:
 4. **MONITOR sem vão:** o overlay encaixado ocupa a largura que sobra no painel (pacote ou `grow` da folha `overlay`).
 
 Testes: manifesto (`label`, tamanho, item string ou objeto); harness Qt (rótulo e dica; fonte da Biblioteca no rótulo da lista; campo vazio). Prévia nova ao usuário.
+
+### 8.12 Desenho fechado: temas fora do executável (planejador, 2026-11-30; usuário: "tirando o padrão, é tudo dado fora do exe")
+
+Classe: **contrato** (onde os pacotes moram e em que ordem se acham). Hoje oito pacotes estão no `themes.qrc`, dentro do executável.
+
+1. **Embutidos só os padrões:** `classic` (interface e biblioteca) e `overlay-padrao`. São o recurso de recuperação; nada mais no `qrc`.
+2. **Os oficiais viram dado distribuído:** `studio`, `lounge`, `emuamp`, `neon`, `flat`, `compacto`, `vidro` passam para `dist/themes/<id>/` e o build os copia ao lado do executável (`<pasta do exe>/themes/`), na compilação e na instalação. Carregam pelo mesmo caminho e com a mesma validação dos pacotes do jogador (imagens, fontes por arquivo, contenção de caminhos).
+3. **Ordem:** `themes/` da configuração (do jogador, editável) e depois `<pasta do exe>/themes/` (enviado com o build). Mesmo ID nos dois: vale o do jogador, com linha de log dizendo qual e de onde. Duplicar um enviado copia para a configuração.
+4. **Recuperação:** escolha salva que aponta para pacote que sumiu cai no padrão da camada pelo caminho de recuperação que já existe, com log.
+5. **Sem legado:** a fonte em pacote embutido (8.6 item 6) sai, porque nenhum embutido a usa mais. Nenhum código conhece ID de pacote além dos dois padrões.
+6. **Montável só com o formato:** os oficiais são a prova de que o formato basta; o que um deles pedir vira peça geral (`plan.md` 4).
+
+Testes: catálogo com as duas pastas (sobreposição, ausente, inválido numa e válido na outra); `--validate-theme` em cada pasta de `dist/themes/` no harness; a prévia lê o pacote da pasta distribuída. No Windows: os temas aparecem a partir do build, sem copiar nada à mão.
 
 ### 8.8 Desenho fechado: prova "launcher" (planejador, 2026-11-30; substitui o rascunho 8.1)
 
