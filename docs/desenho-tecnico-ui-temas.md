@@ -144,7 +144,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 4b | Widgets visuais, Estúdio, Sala e Vitrine | aprovado (parecer 4b.9) |
 | 5a | Aparência e cores do Clássico sem legado | entregue (relato 5a.1) |
 | 5b | Diálogo de Aparência | entregue (relato 5b.1) |
-| 5c | Autoria por agentes | desenho fechado (`5c`). |
+| 5c | Autoria por agentes | entregue (`validation-log.md`, 2026-11-30). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
