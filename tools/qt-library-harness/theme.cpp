@@ -94,10 +94,12 @@ namespace {
 using u64 = std::uint64_t;
 constexpr u64 kProgram = 0x0100000000000000ULL;
 
+// The other columns stay empty, as the worker leaves a game with no play time (8.9 item 3: copying the
+// title into them made the preview's playTime column repeat the title).
 QList<QStandardItem*> GameRow(const QString& title, const QString& path, u64 program_id) {
-    QList<QStandardItem*> row;
-    for (int column = 0; column < GameListModel::COLUMN_COUNT; ++column) {
-        row.push_back(new QStandardItem(title));
+    QList<QStandardItem*> row{new QStandardItem(title)};
+    for (int column = 1; column < GameListModel::COLUMN_COUNT; ++column) {
+        row.push_back(new QStandardItem);
     }
     auto* name = row.front();
     name->setData(static_cast<int>(GameListItemType::Game), GameListItem::TypeRole);
@@ -4541,8 +4543,7 @@ const char* kPanels = R"json({"formatVersion": 1, "id": "panels", "name": "Panel
        "children": [{"type": "actions", "items": ["panel-toggle:perf", "panel-toggle:side"]}]},
       {"type": "panel", "id": "side", "children": [{"type": "hints"}]},
       {"type": "libraryHost", "grow": 1}]}},
-  "library": {"style": {"font": "fonts/lcd.ttf"},
-              "layout": {"type": "column", "children": [{"type": "collection", "view": "list"}]}}})json";
+  "library": {"layout": {"type": "column", "children": [{"type": "collection", "view": "grid"}]}}})json";
 
 void ExercisePanels() {
     using DesktopTheme::PanelState;
@@ -4686,7 +4687,9 @@ const char* kSkin = R"json({"formatVersion": 1, "id": "skin", "name": "Skin",
                     "frame": {"image": "package:art/key.png", "slice": [4, 4, 4, 4]},
                     "pressedFrame": {"image": "package:art/key-down.png", "slice": [4, 4, 4, 4]}}}]},
       {"type": "libraryHost", "grow": 1}]}},
-  "library": {"layout": {"type": "column", "children": [{"type": "collection", "view": "grid"}]}}})json";
+  "library": {"style": {"font": "fonts/lcd.ttf"},
+              "layout": {"type": "column", "children": [{"type": "collection", "view": "list",
+                  "rowFields": [{"field": "title"}, {"field": "playTime", "align": "end"}]}]}}})json";
 
 void ExerciseSkinLooks() {
     QTemporaryDir temp;
@@ -4789,6 +4792,13 @@ void ExerciseSkinLooks() {
             }
         }
         CHECK(shown > 0 && !qApp->styleSheet().isEmpty());
+    }
+    // 8.9 item 3: a row field with no value stays empty; the end column shows nothing, not another field.
+    {
+        auto* rows = f.base.list->findChild<GameRowList*>();
+        const auto first = rows ? rows->model()->index(0, 0) : QModelIndex{};
+        CHECK(first.isValid() && first.siblingAtColumn(GameListModel::COLUMN_PLAY_TIME).data().toString().isEmpty());
+        CHECK(rows && rows->Delegate()->LineTexts(first) == QStringList{QStringLiteral("Sample")});
     }
     if (key != nullptr) {
         QImage up = key->grab().toImage();
