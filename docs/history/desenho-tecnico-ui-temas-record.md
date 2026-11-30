@@ -1895,3 +1895,49 @@ Pedido do usuário (2026-11-30): fazer a 5 e a 6 até onde der. Vêm depois da `
 **5c, autoria por agentes** (seção 7, "Autoria por agentes"): (1) `vibeden --validate-theme <pasta>` tratado em `main.cpp` antes da janela, com `QCoreApplication` se o validador de imagem precisar; usa o mesmo leitor e a mesma validação de pacote do catálogo; uma linha por problema (`arquivo<TAB>caminho JSON<TAB>mensagem`), saída 0 sem problema, 1 com problema, 2 sem poder ler a pasta; mensagens dizem o valor aceito. (2) `description` e `examples` em cada campo de `docs/config/theme-v1.schema.json`, com o `schema_check` conferindo que nenhum campo fica sem. (3) `dist/themes/THEMES.md`, em inglês, curto, feito para colar num agente: vocabulário fechado, regras de recursos, o validador e três exemplos completos (a demonstração da seção 1, uma Vitrine, um Clássico com cores próprias), que o `theme-manifest-harness` extrai e valida. (4) O build instala `THEMES.md` e o esquema ao lado do executável.
 
 **6, suspensão** (seção 6): (1) Em `BootGame`, antes da carga: `MediaProvider::Suspend` (existe, `media_provider.cpp:651`, sem chamador), parar as animações da rolagem e do carrossel (`game_list.cpp:1331`, `carousel.cpp:39`) e qualquer timer visual da biblioteca. (2) Em `OnEmulationStopped` e em falha ou cancelamento do boot: restaurar uma vez, mesmo com chamada repetida. (3) Janela separada com a biblioteca visível: a coleção fica estática, sem animação nem pré-busca durante o jogo, e desabilitada como já era (planejador, 2026-11-30: abrir outro jogo durante um jogo não é suportado). (4) Contadores baratos (pinturas da biblioteca, pedidos de mídia aceitos e descartados), escritos numa linha de log ao parar o jogo, para o Windows confirmar que param de subir. Fora desta rodada: `gameSurface` (jogo dentro da composição, 4.0b), que fica como 6b depois do A/B. **Windows:** A/B no mesmo build e save entre Clássico, Estúdio e Sala e a build anterior (mediana do quadro, `1% low`, >40 ms/min, memória parada), pelo método de `docs/measurement.md`.
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 8.2 Desenho fechado: overlay personalizável (planejador, 2026-11-30; substitui o rascunho 8.0)
+
+Pedido do usuário (2026-11-23 e 2026-11-30, quatro maquetes). Classe: **contrato** (camada nova, formato da escolha). Posição `dock` e métricas novas ficam para a 6b e a 8b.
+
+1. **Camada `overlay` no pacote**, ao lado de `ui` e `library`: `blocks` (lista ordenada de IDs fechados: `header` (ativo e tempo), `fps` (atual, mín., méd., máx.), `frametime`, `graph`, `threads` (frente, trás, render, worker, fence, jogo), `tail` (`1% low` e >40 ms/min), `settling`, `shaders`, `vram` (com barra), `policies`, `stats`), `columns` (1 ou 2; com 2, `fps` e `frametime` lado a lado), `anchor` (`topLeft`, `top`, `topRight`, `left`, `right`, `bottomLeft`, `bottom`, `bottomRight`), `margin`, `scale` (0,5 a 2), `font`, e `style`: fundo (cor com alfa), borda (cor e largura), `radius`, `glow` (raio e cor, pré-renderizado por tamanho), `padding`, `gap`, cores de texto, de rótulo e por métrica (`fps`, `frametime`, `good`, `warn`, `bad`). Bloco desconhecido é erro com caminho JSON; número fora da faixa é corrigido com aviso (4.0e). Mesmo esquema, `THEMES.md` e validador.
+2. **Escolha:** `ThemeChoice` ganha `overlay` (pacote, variante, opções); formato salvo v3 (`ovl=`, `ovlv=`, `ovlo=`), v2 lido e migrado com o overlay padrão, sem perda; teste de ida e volta pelo `.ini`.
+3. **Pacotes embutidos:** `overlay-padrao` (o visual de hoje, padrão), `neon`, `flat`, `compacto` (duas colunas) e `vidro` (translúcido com borda, sem desfoque em tempo real). Aparência ganha o seletor "Overlay theme" com os grupos de opções; View → Themes ganha "Overlay ▸" com os pacotes, **Blocks ▸** (liga e desliga cada bloco; guardado como ajuste do jogador por pacote, por cima do que o pacote declara), **Position ▸** (as âncoras) e "Reset position".
+4. **Desenho:** um `OverlayView` monta os blocos a partir dos dados; cada bloco pinta de um retrato imutável montado na cadência de hoje (o que o overlay já recebe: `setHostContext`, `setFrameTimes`, `PerfStatsResults`, linhas de thread), sem trabalho novo por quadro do jogo. O gráfico passa a ser polilinha pintada à mão (sai o Qt Charts do overlay). Parte estática (fundo, borda, brilho, rótulos) em cache por tamanho; só texto e gráfico repintam. Arrastar continua: a posição arrastada vira deslocamento relativo à âncora, salvo por pacote. O painel de políticas do canto usa o mesmo estilo do overlay ativo.
+5. **O overlay continua dono das métricas** e do significado delas (seção 2); o pacote só escolhe quais mostrar e como.
+6. **Testes:** manifesto (camada, blocos, faixas, erros), escolha v3 e migração da v2, harness Qt com a ordem dos blocos, as duas colunas, as âncoras, os blocos ocultos pelo jogador e os cinco embutidos válidos; o visual é do usuário. **Custo:** A/B no Windows de `overlay-padrao` contra a build anterior com o overlay ligado (orçamento de 3%), por trocar o Qt Charts e a pintura.
+
+### 8.3 Relato: overlay personalizável (codador, 2026-11-30; `e77e87dd..22c2dc9a`)
+
+```text
+Item: 8. Commits: `e77e87dd..22c2dc9a` (7 commits do codador; os de docs do planejador no meio). Relato: `desenho-tecnico-ui-temas.md` 8.3.
+Harnesses: theme-manifest: 531 → 595 asserções; schema_check 302 → 380 casos (240 campos anotados, 80 valores no THEMES.md); qt-library: 13/2982 e 13/2996 → 14/3069 (100%) e 14/3083 (150%).
+Mutações: 28 de 28 derrubadas por asserção (camada 6, escolha 5, SameWindowLayers 1, Qt 16 em overlay.cpp, overlay_view.cpp, appearance_picker.cpp e catalog.cpp); 2 tentativas inválidas refeitas (uma sem efeito, uma que não compilava).
+msvc-check: 20 arquivos, 9 conferidos, 11 Qt não conferidos, 0 achados. qt-check `e77e87dd` 29 ok; `--all` 111 ok.
+Não compilou na nuvem: nenhum (qt-check cobre `main_window.cpp`, `performance_overlay.cpp`, `overlay_view.cpp`).
+Só o Windows confirma: visual dos cinco pacotes, menus Blocks e Position, arrasto e Reset position, painel de políticas no estilo; A/B de `overlay-padrao` contra `e77e87dd` com o overlay ligado.
+Custo esperado: só a thread da UI na cadência das estatísticas (sem trabalho por quadro do jogo); falta o A/B (3%).
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- Formato salvo: `v3|ui=…|uiv=|uio=|lib=…|libv=|libo=|ovl=overlay-padrao|ovlv=|ovlo=`; v2 lido com `overlay-padrao` e uma linha de log; v1 recusado.
+- Ajustes do jogador: `UISettings::overlay_hidden_blocks` (`neon=vram|overlay-padrao=graph+threads`) e `overlay_positions` (`neon=topRight,12,-30`; âncora vazia = a do pacote); entrada ilegível sai do ajuste com uma linha de log na abertura.
+- Vocabulário acrescentado: cor `graph` (fundo do gráfico, padrão `#000000` como o Qt Charts); `header` é o tempo ligado ("up mm:ss") e `stats` a seleção de estatísticas (a linha "stats | up" de antes virou dois blocos); variantes e grupos de opções do overlay como nas outras camadas, sem dois grupos no mesmo campo.
+- Níveis `good`/`warn`/`bad` (o overlay decide): cauda ruim com `1% low` < 25, aviso com >40 ms/min ≥ 1; `settled` bom, o resto aviso; VRAM aviso a 75% e ruim a 90%.
+- Troca só do overlay não reconstrói a janela (`ThemeHost::SetOverlay`); pacote de overlay que não resolve na abertura cai no `overlay-padrao` sem salvar, com log; se o próprio falhar, todos os blocos.
+- Sai `performance_overlay.ui` e o Qt Charts do build (`CMakeLists.txt` e o link do `yuzu`); a largura de 225 px vira 300 px com duas colunas; o texto quebra na largura e a altura só cresce enquanto aparece.
+- `path_lint` do `theme-manifest-harness` já falhava antes (`library_metadata.cpp`, da `5d`); não é desta entrega.
+
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 5d Desenho curto: menu Themes e editor de metadados (planejador, 2026-11-30; pedido do usuário na build `2a2d372`)
+
+Classe: localizada. Testes leves (`plan.md` 4, "mudança pequena e visual").
+
+1. **View → Themes**, primeiro item, antes de Fullscreen: submenus Interface e Library (pacotes do catálogo que declaram a camada, o atual marcado), os grupos de opções e as variantes da biblioteca do pacote ativo (Clássico: árvore, grade e carrossel), Reload Theme e "Appearance settings…" (abre Configurar na aba UI). Aplica pelo mesmo caminho do `AppearancePicker`, sem segunda lógica. Saem do View: Reload Theme solto, Game List Mode, Game Icon Size e Show Game Name; os dois últimos vão para o grupo Game List de Configurar → UI.
+2. **Edit Metadata…** no menu de contexto do jogo: título, descrição, ícone e capa (PNG ou JPEG, validados pelo mesmo decodificador do catálogo); destino "esta cópia" (`vibeden-game.json` ao lado do arquivo listado) ou "todas as cópias do ID" (`library-metadata/<ID>/metadata.json`; sem ID, só a cópia); imagens copiadas ao lado do JSON (ícone) e para `media/<ID>/cover.*` (capa); gravação atômica (temporário e renomear); campo vazio apaga o campo; a lista se atualiza só para a entrada. Formato e precedência: "Metadados locais da biblioteca" (este doc) e 4.2.
+

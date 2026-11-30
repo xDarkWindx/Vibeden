@@ -150,7 +150,8 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 6b | Jogo dentro da composição | entregue (relato 6b.1) |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
-| 8.1c | Prova principal "EmuAmp" (rascunho `8.1c`) | em desenho; depois da 8 e da 6b. |
+| 8.4 | Peças do EmuAmp (comandos, `panel`, `status`, métricas, LED de shaders) | desenho fechado (`8.4`). |
+| 8.1c | Prova principal "EmuAmp" (rascunho `8.1c`) | em desenho; depois da 8.4. |
 | 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8.1c. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -253,39 +254,6 @@ Parei por: fim da entrega.
 - Risco a olhar no Windows: o `RenderWidget` é `WA_NativeWindow`; na vaga, os ancestrais (e irmãos) da composição podem virar janelas nativas, como hoje o `centralwidget`. Se o fundo translúcido dos painéis ou o fundo da janela falharem com o jogo rodando, é isso (`bootmanager.cpp:81`).
 - `gameSurface` com `visibleWhen: idle` (ou dentro de nó assim) esconde o jogo rodando; o leitor não recusa. Deixa declarada.
 
-### 8.2 Desenho fechado: overlay personalizável (planejador, 2026-11-30; substitui o rascunho 8.0)
-
-Pedido do usuário (2026-11-23 e 2026-11-30, quatro maquetes). Classe: **contrato** (camada nova, formato da escolha). Posição `dock` e métricas novas ficam para a 6b e a 8b.
-
-1. **Camada `overlay` no pacote**, ao lado de `ui` e `library`: `blocks` (lista ordenada de IDs fechados: `header` (ativo e tempo), `fps` (atual, mín., méd., máx.), `frametime`, `graph`, `threads` (frente, trás, render, worker, fence, jogo), `tail` (`1% low` e >40 ms/min), `settling`, `shaders`, `vram` (com barra), `policies`, `stats`), `columns` (1 ou 2; com 2, `fps` e `frametime` lado a lado), `anchor` (`topLeft`, `top`, `topRight`, `left`, `right`, `bottomLeft`, `bottom`, `bottomRight`), `margin`, `scale` (0,5 a 2), `font`, e `style`: fundo (cor com alfa), borda (cor e largura), `radius`, `glow` (raio e cor, pré-renderizado por tamanho), `padding`, `gap`, cores de texto, de rótulo e por métrica (`fps`, `frametime`, `good`, `warn`, `bad`). Bloco desconhecido é erro com caminho JSON; número fora da faixa é corrigido com aviso (4.0e). Mesmo esquema, `THEMES.md` e validador.
-2. **Escolha:** `ThemeChoice` ganha `overlay` (pacote, variante, opções); formato salvo v3 (`ovl=`, `ovlv=`, `ovlo=`), v2 lido e migrado com o overlay padrão, sem perda; teste de ida e volta pelo `.ini`.
-3. **Pacotes embutidos:** `overlay-padrao` (o visual de hoje, padrão), `neon`, `flat`, `compacto` (duas colunas) e `vidro` (translúcido com borda, sem desfoque em tempo real). Aparência ganha o seletor "Overlay theme" com os grupos de opções; View → Themes ganha "Overlay ▸" com os pacotes, **Blocks ▸** (liga e desliga cada bloco; guardado como ajuste do jogador por pacote, por cima do que o pacote declara), **Position ▸** (as âncoras) e "Reset position".
-4. **Desenho:** um `OverlayView` monta os blocos a partir dos dados; cada bloco pinta de um retrato imutável montado na cadência de hoje (o que o overlay já recebe: `setHostContext`, `setFrameTimes`, `PerfStatsResults`, linhas de thread), sem trabalho novo por quadro do jogo. O gráfico passa a ser polilinha pintada à mão (sai o Qt Charts do overlay). Parte estática (fundo, borda, brilho, rótulos) em cache por tamanho; só texto e gráfico repintam. Arrastar continua: a posição arrastada vira deslocamento relativo à âncora, salvo por pacote. O painel de políticas do canto usa o mesmo estilo do overlay ativo.
-5. **O overlay continua dono das métricas** e do significado delas (seção 2); o pacote só escolhe quais mostrar e como.
-6. **Testes:** manifesto (camada, blocos, faixas, erros), escolha v3 e migração da v2, harness Qt com a ordem dos blocos, as duas colunas, as âncoras, os blocos ocultos pelo jogador e os cinco embutidos válidos; o visual é do usuário. **Custo:** A/B no Windows de `overlay-padrao` contra a build anterior com o overlay ligado (orçamento de 3%), por trocar o Qt Charts e a pintura.
-
-### 8.3 Relato: overlay personalizável (codador, 2026-11-30; `e77e87dd..22c2dc9a`)
-
-```text
-Item: 8. Commits: `e77e87dd..22c2dc9a` (7 commits do codador; os de docs do planejador no meio). Relato: `desenho-tecnico-ui-temas.md` 8.3.
-Harnesses: theme-manifest: 531 → 595 asserções; schema_check 302 → 380 casos (240 campos anotados, 80 valores no THEMES.md); qt-library: 13/2982 e 13/2996 → 14/3069 (100%) e 14/3083 (150%).
-Mutações: 28 de 28 derrubadas por asserção (camada 6, escolha 5, SameWindowLayers 1, Qt 16 em overlay.cpp, overlay_view.cpp, appearance_picker.cpp e catalog.cpp); 2 tentativas inválidas refeitas (uma sem efeito, uma que não compilava).
-msvc-check: 20 arquivos, 9 conferidos, 11 Qt não conferidos, 0 achados. qt-check `e77e87dd` 29 ok; `--all` 111 ok.
-Não compilou na nuvem: nenhum (qt-check cobre `main_window.cpp`, `performance_overlay.cpp`, `overlay_view.cpp`).
-Só o Windows confirma: visual dos cinco pacotes, menus Blocks e Position, arrasto e Reset position, painel de políticas no estilo; A/B de `overlay-padrao` contra `e77e87dd` com o overlay ligado.
-Custo esperado: só a thread da UI na cadência das estatísticas (sem trabalho por quadro do jogo); falta o A/B (3%).
-Lacunas locais decididas: ver abaixo.
-Parei por: fim da entrega.
-```
-
-- Formato salvo: `v3|ui=…|uiv=|uio=|lib=…|libv=|libo=|ovl=overlay-padrao|ovlv=|ovlo=`; v2 lido com `overlay-padrao` e uma linha de log; v1 recusado.
-- Ajustes do jogador: `UISettings::overlay_hidden_blocks` (`neon=vram|overlay-padrao=graph+threads`) e `overlay_positions` (`neon=topRight,12,-30`; âncora vazia = a do pacote); entrada ilegível sai do ajuste com uma linha de log na abertura.
-- Vocabulário acrescentado: cor `graph` (fundo do gráfico, padrão `#000000` como o Qt Charts); `header` é o tempo ligado ("up mm:ss") e `stats` a seleção de estatísticas (a linha "stats | up" de antes virou dois blocos); variantes e grupos de opções do overlay como nas outras camadas, sem dois grupos no mesmo campo.
-- Níveis `good`/`warn`/`bad` (o overlay decide): cauda ruim com `1% low` < 25, aviso com >40 ms/min ≥ 1; `settled` bom, o resto aviso; VRAM aviso a 75% e ruim a 90%.
-- Troca só do overlay não reconstrói a janela (`ThemeHost::SetOverlay`); pacote de overlay que não resolve na abertura cai no `overlay-padrao` sem salvar, com log; se o próprio falhar, todos os blocos.
-- Sai `performance_overlay.ui` e o Qt Charts do build (`CMakeLists.txt` e o link do `yuzu`); a largura de 225 px vira 300 px com duas colunas; o texto quebra na largura e a altura só cresce enquanto aparece.
-- `path_lint` do `theme-manifest-harness` já falhava antes (`library_metadata.cpp`, da `5d`); não é desta entrega.
-
 ### 8b Rascunho: métricas novas no overlay (planejador, 2026-11-30; pesquisa no Fritchii v6.5 `15345d1`)
 
 O que o overlay do Fritchii mostra e nós não: RAM usada e livre (`GetProcessMemoryInfo` e `GlobalMemoryStatusEx`; nós já chamamos o segundo em `common/memory_detect.cpp`), CPU % do processo (tempo de CPU sobre tempo de parede vezes núcleos lógicos), VRAM livre (orçamento menos uso; nós já temos os dois por `VK_EXT_memory_budget`, em qualquer plataforma), GPU ms e % ocupada (dois timestamps por submissão num anel de 256, lidos sem espera; é o único com custo por submissão) e "Capped / Limited by" (aritmética sobre as parcelas). O nosso já é melhor em `1% low` e >40 ms/min (o "low" dele é o mínimo de 30 médias de 500 ms) e nas linhas de thread com o giro descontado.
@@ -294,6 +262,18 @@ O que o overlay do Fritchii mostra e nós não: RAM usada e livre (`GetProcessMe
 - **GPU ocupada:** experimento barato (4.1, "Experimento de desempenho"), atrás de chave, desligado; só vira bloco se o A/B mostrar custo dentro do orçamento com o overlay ligado e zero com ele desligado.
 - **"Limitado por":** depois da GPU ocupada; o alvo vem do limite de velocidade e da taxa do jogo, nunca de ajuste por título (o do Fritchii usa o `oot_30fps`, do Ocarina).
 - **Fora:** os padrões do Fritchii ligados ao ID do Ocarina (herói da biblioteca, cache de shaders, alvo do gráfico): proibidos aqui (`AGENTS.md` 4).
+
+### 8.4 Desenho fechado: peças do EmuAmp (planejador, 2026-11-30)
+
+Peças gerais do formato que o `8.1c` pede; qualquer tema as usa. Classe: **contrato**. O pacote `emuamp` vem depois, em entrega própria.
+
+1. **Comandos** (`commands.h`, mesmo registro, habilitação seguindo a ação da `MainWindow`): `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle` (limite de velocidade), `screenshot`, `mute-toggle`; e `panel-toggle:<id>`, que recolhe e mostra um nó `panel` do layout (estado guardado como ajuste do jogador por pacote, como os blocos do overlay).
+2. **Nó `panel`** em `ui`: filhos, `title` (texto do pacote), `frame` e estilo da barra de título, `collapsible` e `closable` (botões "_" e "×" na barra, que disparam `panel-toggle`). Recolhido mostra só a barra; fechado some e volta por View → Themes → Panels ▸. `maxSize` limita a altura (a faixa de cima do EmuAmp, ~4 barras de status).
+3. **Folha `status`** (a 7c, adiantada): `field` fechado: `gameTitle`, `activeTime`, `buildName`, `backend`, `dockedMode`, `scale`, `resolution`, `fps`, `frameTime`, `speed`, `vram`, `vramFree`, `ram` (memória do processo), `ramFree` (livre no sistema), `cpu` (% do processo), `clock`, `controller`, `battery`, `shaderState`; `label` opcional; sem jogo, "—". Um retrato montado na cadência de 500 ms da barra de status, das mesmas fontes que ela já lê, só com a janela visível; nada por quadro do jogo.
+4. **Métricas da 8b:** amostrador barato na thread da UI a cada 500 ms (Windows: `GetProcessMemoryInfo`, `GlobalMemoryStatusEx`, `GetProcessTimes`; Linux: `/proc/self/statm`, `sysinfo`, `getrusage`); também viram blocos `ram`, `ramFree`, `cpu`, `vramFree` do overlay.
+5. **`shaderState`:** estados `stall`, `compiling`, `cache`, `idle`, com texto e cor por estado vindos do pacote e um LED pintado; `stall` lê um contador novo sempre ligado, posto só no ponto da espera (`GraphicsWait`/`ComputeWait`), relaxado (custo dito, 5.10); `cache` vale durante a carga do cache em disco e alguns segundos depois.
+6. **`controller` e `battery`:** do controle emulado do jogador 1 (`EmulatedController`, tipo e nome; `GetBatteryValues`, por evento do SDL). Bateria em barras; % quando o SDL der número; teclado quando não houver controle.
+7. **Testes:** manifesto (comandos, `panel`, `status`, estados); harness Qt com o retrato do `status` alimentado à mão, `panel-toggle` e persistência, LED por estado; amostrador como função pura sobre leituras injetadas. Visual no Windows.
 
 ### 8.1c Prova principal "EmuAmp" (planejador, 2026-11-30; maquete final do usuário: "agora sim")
 
@@ -313,13 +293,6 @@ Depois de 1 a 6 rodarem 100% e com a 8 entregue. Teste de flexibilidade do forma
 - **Já cabe:** trilho de ícones à esquerda (`actions` com `presentation: iconButtons`); destaque com capa, título e Jogar (`details` com `image`, `text`, `actions` `play` em `emphasis: primary` e `accentGradient` lilás); faixa de capas com o título embaixo (`collection` `carousel` plano com `rowFields`); barra de status com chips coloridos (`statusChips`).
 - **Lacunas prováveis:** cartões "Todos os jogos" e "Adicionar pasta" no fim da faixa (hoje `add-directory` é comando, mas não cartão dentro da coleção; "todos os jogos" pede comando de trocar a variante); botões de links externos (Discord, doação), fora por não existir comando de abrir URL; barra flutuante de pausa, reiniciar, parar e tela cheia sobre o jogo (pede a 6b, `gameSurface` e `visibleWhen: running`, e comandos de emulação); overlay com RAM, CPU e GPU ocupada (pede a 8 e métricas que o overlay ainda não mede, com custo a medir).
 - **Aceite:** o pacote passa no `--validate-theme`; print lado a lado com o Fritchii; lista final do que coube, do que virou peça do formato e do que ficou fora.
-
-### 5d Desenho curto: menu Themes e editor de metadados (planejador, 2026-11-30; pedido do usuário na build `2a2d372`)
-
-Classe: localizada. Testes leves (`plan.md` 4, "mudança pequena e visual").
-
-1. **View → Themes**, primeiro item, antes de Fullscreen: submenus Interface e Library (pacotes do catálogo que declaram a camada, o atual marcado), os grupos de opções e as variantes da biblioteca do pacote ativo (Clássico: árvore, grade e carrossel), Reload Theme e "Appearance settings…" (abre Configurar na aba UI). Aplica pelo mesmo caminho do `AppearancePicker`, sem segunda lógica. Saem do View: Reload Theme solto, Game List Mode, Game Icon Size e Show Game Name; os dois últimos vão para o grupo Game List de Configurar → UI.
-2. **Edit Metadata…** no menu de contexto do jogo: título, descrição, ícone e capa (PNG ou JPEG, validados pelo mesmo decodificador do catálogo); destino "esta cópia" (`vibeden-game.json` ao lado do arquivo listado) ou "todas as cópias do ID" (`library-metadata/<ID>/metadata.json`; sem ID, só a cópia); imagens copiadas ao lado do JSON (ícone) e para `media/<ID>/cover.*` (capa); gravação atômica (temporário e renomear); campo vazio apaga o campo; a lista se atualiza só para a entrada. Formato e precedência: "Metadados locais da biblioteca" (este doc) e 4.2.
 
 ### 8.1b Prova "lista com detalhes" (planejador, 2026-11-30; pedido do usuário, com print de um tema do EmulationStation)
 
