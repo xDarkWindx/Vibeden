@@ -1377,6 +1377,33 @@ TEST_CASE("render view B1: verify disagrees only on a copy that would be posted 
     CHECK_FALSE(V::PostedBlitDisagrees(R::Post, false)); // posted copies are checked on R (counted there)
 }
 
+TEST_CASE("render view B1: the posted blit line, by mode; the counters are a window's", "[render-view][b1]") {
+    V::PostedBlitCounters counters;
+    V::PostedBlitCounters::Add(counters.posted, 40);
+    V::PostedBlitCounters::Add(counters.caught_up, 20);
+    V::PostedBlitCounters::Add(counters.unnamed, 6);
+    V::PostedBlitCounters::Add(counters.play_failed, 2);
+    V::PostedBlitCounters::Add(counters.compared, 12);
+    V::PostedBlitCounters::Add(counters.disagree, 4);
+    const V::PostedBlitCounters::Snapshot s = counters.Take();
+    CHECK(s.posted == 40);
+    CHECK(s.caught_up == 20);
+    CHECK(s.unnamed == 6);
+    CHECK(s.play_failed == 2);
+    CHECK(s.compared == 12);
+    CHECK(s.disagree == 4);
+    const V::PostedBlitCounters::Snapshot empty = counters.Take();
+    CHECK(empty.posted + empty.caught_up + empty.unnamed + empty.play_failed + empty.compared + empty.disagree == 0);
+    // off: nothing is counted and nothing printed.
+    CHECK(V::FormatPostedBlit(s, V::PostedBlitMode::Off, 2.0).empty());
+    CHECK(V::FormatPostedBlit(s, V::PostedBlitMode::On, 2.0) ==
+          "Posted blit (docs/critical-path-study.md 10.129 B1, posted_blit=on): posted 20/s, caught up 10/s (pages not "
+          "named 3/s), declined on the render thread 1/s (must be 0)");
+    CHECK(V::FormatPostedBlit(s, V::PostedBlitMode::Verify, 2.0) ==
+          "Posted blit (docs/critical-path-study.md 10.129 B1, posted_blit=verify): caught up 10/s; verify: compared "
+          "6/s, disagree 2/s (must be 0)");
+}
+
 // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.
 TEST_CASE("MacroQueryRead decision: stale only when every condition holds, each field alone changes the verdict",
           "[render-view]") {

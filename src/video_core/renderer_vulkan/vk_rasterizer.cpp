@@ -853,6 +853,13 @@ struct RasterizerVulkan::PostedSlot {
         u32 payload{};
         u32 subreport{};
     } query{};           ///< Query: the report, its address translated by E
+    /// Blit (docs/critical-path-study.md 10.129 B1): the copy as the engine handed it, by value (plain register words:
+    /// GPU addresses R translates through the bound channel when it plays, as a posted draw's targets).
+    struct BlitArgs {
+        Tegra::Engines::Fermi2D::Surface src{};
+        Tegra::Engines::Fermi2D::Surface dst{};
+        Tegra::Engines::Fermi2D::Config config{};
+    } blit{};
     /// PD2-CARRY: the counter resets and reports E accepted before this packet; R plays them first, in order.
     VideoCommon::RenderView::CarriedQueue<> carried{};
 };
@@ -1027,6 +1034,49 @@ struct RasterizerVulkan::PostedDraws {
         rt_marked_memory_id = memory_id;
         rt_marked_generation = generation;
         rt_key.Take(regs);
+    }
+
+    /// docs/critical-path-study.md 10.129 B1 (posted_blit=on), E before posting a surface copy: the device pages of both
+    /// surfaces join the marks, sticky, as an image's (E's stream-write guard reads AnyPostedUse, which has no render
+    /// target bit) and as a render target's (as NoteRenderTargets does for a posted draw's targets; the macro reads and
+    /// the exact flush ask both). The copy's images may not exist yet: R finds or makes them when it plays the packet,
+    /// so a stream write E makes in between must catch R up first rather than land in bytes R then reads as the source.
+    /// Returns whether every page was named in a stable mapping generation; false: the caller takes the path of before
+    /// (what was marked stays, which only makes later checks stricter).
+    [[nodiscard]] bool NoteBlitSurfaces(Tegra::MemoryManager& memory, const Tegra::Engines::Fermi2D::Surface& src,
+                                        const Tegra::Engines::Fermi2D::Surface& dst) {
+        const std::uint64_t generation = memory.CommandMapGeneration();
+        bool named = true;
+        const auto mark = [&](const Tegra::Engines::Fermi2D::Surface& surface) {
+            const GPUVAddr gpu_addr = surface.Address();
+            const VideoCommon::ImageInfo info(surface);
+            const std::uint64_t size = VideoCommon::CalculateGuestSizeInBytes(info);
+            if (gpu_addr == 0 || size == 0) {
+                named = false;
+                return;
+            }
+            GPUVAddr expected = gpu_addr;
+            for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_addr, size)) {
+                const auto device_address = memory.GpuToCpuAddress(segment_gpu);
+                if (segment_gpu != expected || segment_size == 0 || !device_address) {
+                    named = false; // a hole or an unmapped segment
+                    return;
+                }
+                marks.MarkImage(*device_address, segment_size);
+                marks.MarkRenderTarget(*device_address, segment_size);
+                expected += segment_size;
+            }
+            if (expected != gpu_addr + size) {
+                named = false; // an unmapped tail
+            }
+        };
+        mark(src);
+        if (named) {
+            mark(dst);
+        }
+        // The generation again after the translations (the guard's rule, as NoteRenderTargets).
+        std::atomic_thread_fence(std::memory_order_acquire);
+        return named && VideoCommon::RenderPages::GuardStable(generation, memory.CommandMapGeneration());
     }
 
     void MarkPool(const VideoCommon::RenderPages::PoolParams& params) {
@@ -1307,6 +1357,25 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "[RenderThread] payload_query_on_engine=on is inactive: it needs render_thread=on and "
                         "exact_query_flush other than off (here {}); Payload reports catch up as with off",
                         render_thread_on ? "exact_query_flush=off" : "render_thread is not running posted draws");
+        }
+    }
+    // docs/critical-path-study.md 10.129 B1: posted_blit acts only on the posted path (render_thread=on); said once either
+    // way when not off. Off: nothing is said and every surface copy catches R up as before.
+    if (const auto blit_selected = Core::Policy::Session().posted_blit; blit_selected != Core::Policy::PostedBlit::Off) {
+        const bool verify = blit_selected == Core::Policy::PostedBlit::Verify;
+        if (render_thread_on) {
+            posted_blit = verify ? VideoCommon::RenderView::PostedBlitMode::Verify
+                                 : VideoCommon::RenderView::PostedBlitMode::On;
+            LOG_INFO(Render_Vulkan, "[PostedBlit] posted_blit={} (docs/critical-path-study.md 10.129 B1): {}",
+                     verify ? "verify" : "on",
+                     verify ? "every surface copy catches the render thread up as with off; each one that would be "
+                              "posted is checked to answer true"
+                            : "a must_accelerate surface copy is posted to the render thread, its pages marked first");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[PostedBlit] posted_blit={} is inactive: it acts only with render_thread=on (here render_thread "
+                        "is not running posted draws); every surface copy catches up as with off",
+                        verify ? "verify" : "on");
         }
     }
 }
@@ -2763,9 +2832,26 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     case RV::PacketKind::FragmentBarrier:
         scheduler.RequestOutsideRenderPassOperationContext();
         break;
+    case RV::PacketKind::Blit: {
+        // docs/critical-path-study.md 10.129 B1: under the texture cache's lock, as a posted draw's texture side (PlayDraw).
+        std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        if (!texture_cache.BlitImage(slot.blit.dst, slot.blit.src, slot.blit.config)) [[unlikely]] {
+            // E answered the engine true, so its software blit did not run: the destination keeps its old bytes.
+            RV::PostedBlitCounters::Add(RV::posted_blit_counters.play_failed, 1);
+            static std::atomic<u64> seen{};
+            if (const u64 count = seen.fetch_add(1, std::memory_order_relaxed) + 1;
+                count <= 8 || std::has_single_bit(count)) {
+                LOG_ERROR(Render_Vulkan,
+                          "[PostedBlit] posted surface copy (packet {}, dst {:#x}, src {:#x}) declined by the texture "
+                          "cache on the render thread; the engine's software blit did not run ({} so far)",
+                          slot.number, slot.blit.dst.Address(), slot.blit.src.Address(), count);
+            }
+        }
+        break;
+    }
     case RV::PacketKind::WaitForIdle:
     case RV::PacketKind::Draw:
-    case RV::PacketKind::Blit: // not posted yet (critical-path-study.md 10.129 B1 wires it)
         break;
     }
 }
@@ -5349,8 +5435,33 @@ bool RasterizerVulkan::HasDrawTransformFeedback() {
 bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surface& src,
                                              const Tegra::Engines::Fermi2D::Surface& dst,
                                              const Tegra::Engines::Fermi2D::Config& copy_config) {
+    namespace RV = VideoCommon::RenderView;
     CatchUpCensus::NoteBlit(CatchUpCensus::Blit::SurfaceCopy, render_thread_on, render_thread.get(),
                             copy_config.must_accelerate);
+    RV::BlitRoute route = RV::BlitRoute::CatchUp;
+    if (posted_blit != RV::PostedBlitMode::Off) [[unlikely]] {
+        // docs/critical-path-study.md 10.129 B1: a must_accelerate copy answers true whatever R holds (GetBlitImages finds
+        // or makes both images), so E answers the engine now and R runs the copy in stream order. The pages are marked
+        // before the post (the decision's probe), so a stream write or an exact flush after it sees the pending packet.
+        RV::PostedBlitInputs in;
+        in.mode = posted_blit;
+        in.must_accelerate = copy_config.must_accelerate;
+        in.can_post = CanPostPacket();
+        bool unnamed = false;
+        route = RV::DecidePostedBlit(in, [&] {
+            unnamed = !posted_draws->NoteBlitSurfaces(*gpu_memory, src, dst);
+            return !unnamed;
+        });
+        if (route == RV::BlitRoute::Post && TryPostBlit(src, dst, copy_config)) {
+            RV::PostedBlitCounters::Add(RV::posted_blit_counters.posted, 1);
+            return true;
+        }
+        RV::PostedBlitCounters::Add(RV::posted_blit_counters.caught_up, 1);
+        if (unnamed) {
+            RV::PostedBlitCounters::Add(RV::posted_blit_counters.unnamed, 1);
+        }
+    }
+    // The path of before (and of a copy not posted): R caught up, the copy on E, its answer to the engine.
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     std::scoped_lock lock{texture_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
@@ -5358,7 +5469,40 @@ bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surf
     if (!accelerated) {
         CatchUpCensus::NoteSurfaceCopyDeclined(copy_config.must_accelerate);
     }
+    if (route == RV::BlitRoute::Verify) {
+        // posted_blit=verify: the copy ran once, here; a would-be-posted copy that answered false would have skipped the
+        // engine's software blit had it been posted.
+        RV::PostedBlitCounters::Add(RV::posted_blit_counters.compared, 1);
+        if (RV::PostedBlitDisagrees(route, accelerated)) [[unlikely]] {
+            RV::PostedBlitCounters::Add(RV::posted_blit_counters.disagree, 1);
+            static std::atomic<u64> seen{};
+            if (const u64 count = seen.fetch_add(1, std::memory_order_relaxed) + 1;
+                count <= 8 || std::has_single_bit(count)) {
+                LOG_ERROR(Render_Vulkan,
+                          "[PostedBlit] disagree: a must_accelerate surface copy (dst {:#x}, src {:#x}) answered false; "
+                          "posted, the engine's software blit would not have run ({} so far)",
+                          dst.Address(), src.Address(), count);
+            }
+        }
+    }
     return accelerated;
+}
+
+bool RasterizerVulkan::TryPostBlit(const Tegra::Engines::Fermi2D::Surface& src,
+                                   const Tegra::Engines::Fermi2D::Surface& dst,
+                                   const Tegra::Engines::Fermi2D::Config& copy_config) {
+    // docs/critical-path-study.md 10.129 B1: no cache lock is held here (the engine calls in straight), so the wait for a
+    // free slot inside BeginPostedPacket cannot hold a lock R needs.
+    PostedSlot* const slot = BeginPostedPacket();
+    if (slot == nullptr) {
+        return false;
+    }
+    slot->kind = VideoCommon::RenderView::PacketKind::Blit;
+    slot->blit.src = src;
+    slot->blit.dst = dst;
+    slot->blit.config = copy_config;
+    EndPostedPacket(*slot);
+    return true;
 }
 
 Tegra::Engines::AccelerateDMAInterface& RasterizerVulkan::AccessAccelerateDMA() {

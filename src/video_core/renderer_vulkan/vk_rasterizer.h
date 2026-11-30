@@ -296,6 +296,11 @@ private:
     void PlayOutsideDraw(PostedSlot& slot);
     /// E5, E: posts a clear (render_thread=on); false: the caller catches R up and clears.
     bool TryPostClear(u32 layer_count);
+    /// docs/critical-path-study.md 10.129 B1 (posted_blit=on), E: posts a must_accelerate surface copy as a Blit packet, the
+    /// surfaces and the config by value (their pages already marked); false when E cannot post here (the caller catches R
+    /// up and runs the copy).
+    bool TryPostBlit(const Tegra::Engines::Fermi2D::Surface& src, const Tegra::Engines::Fermi2D::Surface& dst,
+                     const Tegra::Engines::Fermi2D::Config& copy_config);
     /// E5, E: posts a counter report when render_view.h PostsQuery allows it; false: the caller catches R up.
     bool TryPostQuery(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
                       u32 payload, u32 subreport);
@@ -481,6 +486,9 @@ private:
     /// its bytes; false when it did not run it.
     bool TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
                                  u32 payload, u32 subreport);
+    /// posted_blit (policy, docs/critical-path-study.md 10.129 B1) as in effect: the selection with render_thread=on, off
+    /// otherwise (said in the log). Read once by the constructor; off: every surface copy runs as before.
+    VideoCommon::RenderView::PostedBlitMode posted_blit{VideoCommon::RenderView::PostedBlitMode::Off};
     /// L4-1 (32.53): the samples counter's room for SamplesPostBudget::RefreshIfCaughtUp, read with R idle.
     [[nodiscard]] auto SamplesPressureSource() {
         return [this](bool with_regions) { return query_cache_runtime.SamplesPressure(with_regions); };

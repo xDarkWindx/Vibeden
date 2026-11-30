@@ -450,6 +450,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        cut_target, static_cast<RenderThread::CutTarget>(Core::Policy::Session().list_cut_target), seconds));
     }
 
+    // docs/critical-path-study.md 10.129 B1: printed at every level while posted_blit is not off (inactive without the
+    // render thread: zeros, said at start as [PostedBlit]); a copy declined on the render thread and verify's
+    // disagreement (both must be 0) are the line's alarm. Taken every window.
+    if (const RenderView::PostedBlitCounters::Snapshot blit = RenderView::posted_blit_counters.Take();
+        Core::Policy::Session().posted_blit != Core::Policy::PostedBlit::Off) {
+        STATS_LINE(Perf, Basic, blit.play_failed != 0 || blit.disagree != 0, "{}",
+                   RenderView::FormatPostedBlit(
+                       blit, static_cast<RenderView::PostedBlitMode>(Core::Policy::Session().posted_blit), seconds));
+    }
+
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
     const u64 method_like = d.ring_ticks[0] + d.ring_ticks[1] + d.ring_ticks[2];

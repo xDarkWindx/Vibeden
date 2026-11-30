@@ -1590,6 +1590,59 @@ template <class MarkSurfaces>
     return route == BlitRoute::Verify && !accelerated;
 }
 
+/// posted_blit, the counters of the "Posted blit" line (printed while the mode is not off). Written by E at its surface
+/// copies and by R at a played Blit packet (relaxed), taken by the report.
+struct PostedBlitCounters {
+    std::atomic<std::uint64_t> posted{};      ///< on: copies posted (E did not catch R up for them)
+    std::atomic<std::uint64_t> caught_up{};   ///< copies that took the path of before, whatever the reason
+    std::atomic<std::uint64_t> unnamed{};     ///< on: ... of them, a candidate with a page not named in a stable mapping
+    std::atomic<std::uint64_t> play_failed{}; ///< on: posted copies whose BlitImage answered false on R (must be 0)
+    std::atomic<std::uint64_t> compared{};    ///< verify: copies that would have been posted, their answer checked
+    std::atomic<std::uint64_t> disagree{};    ///< verify: ... that answered false (must be 0)
+
+    struct Snapshot {
+        std::uint64_t posted{}, caught_up{}, unnamed{}, play_failed{}, compared{}, disagree{};
+    };
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.posted = take(posted);
+        s.caught_up = take(caught_up);
+        s.unnamed = take(unnamed);
+        s.play_failed = take(play_failed);
+        s.compared = take(compared);
+        s.disagree = take(disagree);
+        return s;
+    }
+    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.fetch_add(value, std::memory_order_relaxed);
+    }
+};
+inline PostedBlitCounters posted_blit_counters;
+
+/// The "Posted blit" line: empty with the mode off (nothing is counted then). Its alarm (the caller's) is a play failure
+/// or a disagreement.
+[[nodiscard]] inline std::string FormatPostedBlit(const PostedBlitCounters::Snapshot& s, PostedBlitMode mode,
+                                                  double seconds) {
+    if (mode == PostedBlitMode::Off) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_s = [seconds](std::uint64_t count) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    std::string line = std::string{"Posted blit (docs/critical-path-study.md 10.129 B1, posted_blit="} +
+                       (mode == PostedBlitMode::On ? "on" : "verify") + "): ";
+    if (mode == PostedBlitMode::On) {
+        line += "posted " + per_s(s.posted) + ", caught up " + per_s(s.caught_up) + " (pages not named " +
+                per_s(s.unnamed) + "), declined on the render thread " + per_s(s.play_failed) + " (must be 0)";
+    } else {
+        line += "caught up " + per_s(s.caught_up) + "; verify: compared " + per_s(s.compared) + ", disagree " +
+                per_s(s.disagree) + " (must be 0)";
+    }
+    return line;
+}
+
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
 /// writes no color and whose fragment stage has no other effect (the pipeline's IsFragmentOcclLeanEligible): an occlusion
 /// pass. `rt_active[i]`: target i is bound and has a format; `color_masks[i]`: its R, G, B, A write bits (bit 0..3); with
