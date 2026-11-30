@@ -1034,7 +1034,27 @@ LI::FallBack Maxwell3D::FrontTakeListDraw(Core::System& system, VideoCommon::Gpu
         return LI::FallBack::ShadowReplay;
     }
     if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off) {
-        return LI::FallBack::MacroOnBack;
+        // Experiment EDEN_LIST_DRAW_FRONT=1 (docs/critical-path-study.md 10.125, X4): the registers the call reads and
+        // writes are the front's own while no copy is the back's (Ownership::Any, front thread only), so the carry
+        // needs the fall back only while a back-run call owns one. Off (the default): always the fall back, as before.
+        static const bool owner_only = [] {
+            const char* const value = std::getenv("EDEN_LIST_DRAW_FRONT");
+            const bool on = value != nullptr && value[0] == '1' && value[1] == '\0';
+            if (on) {
+                LOG_INFO(HW_GPU, "[ListDrawFront] experiment on: a carried list draw falls back to macro_on_back only "
+                                 "while a back-run call owns a register (EDEN_LIST_DRAW_FRONT=1)");
+            }
+            return on;
+        }();
+        if (!owner_only || fs.owner.Any()) {
+            return LI::FallBack::MacroOnBack;
+        }
+        static Common::LogBudget budget{4};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_INFO(HW_GPU, "[ListDrawFront] list draw prepared under macro_on_back with no register owned by the back; "
+                             "{} in this session",
+                     note.total);
+        }
     }
     LI::SlotTable* const table = rasterizer->ListSlots();
     const auto positions = GetNativeMacroPositions();
@@ -1480,7 +1500,10 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     auto& engine = GetNativeMacroEngine();
     const auto positions = GetNativeMacroPositions();
     const u32 start = positions[((method - MacroRegistersStart) >> 1) % positions.size()];
-    if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off) [[unlikely]] {
+    // A call prepared for a carried entry holds placeholders as parameters: it runs tagged below, never queued whole to
+    // the back (which would run it on the placeholders). Only reachable under EDEN_LIST_DRAW_FRONT with macro_on_back.
+    if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off &&
+        !(list_draw_front != nullptr && list_draw_front->Pending())) [[unlikely]] {
         if (FrontRunOnBack(system, split, fs, start, params)) {
             return;
         }
@@ -1490,6 +1513,10 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             return 0U;
         }
         if (fs.owner.Any()) [[unlikely]] {
+            // With EDEN_LIST_DRAW_FRONT a carried draw parameter may be held while another call owns a register.
+            if (list_draw_front != nullptr && list_draw_front->Holds(address, fs.regs[address])) {
+                FrontConcretizeListDraws(split, fs, VideoCommon::ListIndirect::ReadBack::DrawRead);
+            }
             return FrontOwnedRegister(split, fs, address); // macro_on_back: a back-run call's register
         }
         if (list_draw_front != nullptr) [[unlikely]] {
