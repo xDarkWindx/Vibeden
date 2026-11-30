@@ -31,10 +31,6 @@ int KeyFor(PadButton button) {
 
 ControllerRouter::ControllerRouter(QWidget* window_, Env env_, QObject* parent)
     : QObject(parent), window(window_), env(std::move(env_)) {
-    // The labels of a full controller; ControllerNavigation maps the other styles to these buttons.
-    labels = {tr("D-pad"), tr("D-pad"), tr("D-pad"), tr("D-pad"), QStringLiteral("A"),
-              QStringLiteral("B"), QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("L"),
-              QStringLiteral("R"), QStringLiteral("\u2212"), QStringLiteral("+")};
     repeat_timer.setSingleShot(false);
     connect(&repeat_timer, &QTimer::timeout, this, &ControllerRouter::OnRepeat);
     // Losing the focus to another window ends a repeat.
@@ -238,7 +234,7 @@ std::vector<ControllerRouter::Hint> ControllerRouter::ActiveHints(QWidget* focus
 
 void ControllerRouter::SetButtonLabels(
     std::array<QString, static_cast<std::size_t>(PadButton::Count)> next) {
-    if (next == labels) {
+    if (labels == next) {
         return;
     }
     labels = std::move(next);
@@ -246,7 +242,18 @@ void ControllerRouter::SetButtonLabels(
 }
 
 QString ControllerRouter::ButtonLabel(PadButton button) const {
-    return button == PadButton::Count ? QString{} : labels[static_cast<std::size_t>(button)];
+    if (button == PadButton::Count) {
+        return {};
+    }
+    if (labels) {
+        return (*labels)[static_cast<std::size_t>(button)];
+    }
+    // The labels of a full controller; ControllerNavigation maps the other styles to these buttons.
+    const std::array<QString, static_cast<std::size_t>(PadButton::Count)> full{
+        tr("D-pad"), tr("D-pad"), tr("D-pad"), tr("D-pad"), QStringLiteral("A"),
+        QStringLiteral("B"), QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("L"),
+        QStringLiteral("R"), QStringLiteral("\u2212"), QStringLiteral("+")};
+    return full[static_cast<std::size_t>(button)];
 }
 
 void ControllerRouter::Confirm() {

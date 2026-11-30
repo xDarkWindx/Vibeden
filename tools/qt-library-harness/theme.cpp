@@ -2949,6 +2949,29 @@ void ExerciseNarrowLayout() {
     CHECK(!f.host->DetailsHidden());
 }
 
+// 4b-D9: the full controller's labels follow a language change; a router built before it does not
+// keep the old text.
+void ExerciseRouterLabelLanguage() {
+    struct Portuguese : QTranslator {
+        QString translate(const char*, const char* source, const char*, int) const override {
+            return QLatin1String(source) == QLatin1String("D-pad") ? QStringLiteral("Direcional")
+                                                                   : QString{};
+        }
+        bool isEmpty() const override {
+            return false;
+        }
+    };
+    QWidget window;
+    DesktopTheme::ControllerRouter router(&window, {});
+    CHECK(router.ButtonLabel(DesktopTheme::PadButton::Up) == QStringLiteral("D-pad"));
+    Portuguese translator;
+    CHECK(QCoreApplication::installTranslator(&translator));
+    CHECK(router.ButtonLabel(DesktopTheme::PadButton::Up) == QStringLiteral("Direcional") &&
+          router.ButtonLabel(DesktopTheme::PadButton::A) == QStringLiteral("A"));
+    QCoreApplication::removeTranslator(&translator);
+    CHECK(router.ButtonLabel(DesktopTheme::PadButton::Left) == QStringLiteral("D-pad"));
+}
+
 // 4b-D6: collapsing a folder or sorting the tree moves the selected game in the visible order
 // without a new selection; the `ordinal` leaf follows at once.
 void ExerciseTreeOrdinal() {
@@ -3744,6 +3767,7 @@ void ExerciseTheme() {
     ExerciseNarrowLayout();
     ExerciseLeafPackageArt();
     ExerciseTreeOrdinal();
+    ExerciseRouterLabelLanguage();
     ExerciseThemedViews();
     ExerciseDepthCarousel();
     ExercisePrimaryContrast();

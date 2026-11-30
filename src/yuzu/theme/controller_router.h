@@ -5,6 +5,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include <QList>
@@ -94,7 +95,9 @@ private:
     PadButton repeating = PadButton::Count;
     QPointer<QWidget> repeat_window; // the window the repeating direction was sent to
     QPointer<QWidget> trigger; // where A was pressed, so B can give the focus back
-    std::array<QString, static_cast<std::size_t>(PadButton::Count)> labels;
+    // The labels of the active mapping; empty means the full controller's, translated on every
+    // read so a language change reaches the hint bars without a new router (4b-D9).
+    std::optional<std::array<QString, static_cast<std::size_t>(PadButton::Count)>> labels;
 };
 
 } // namespace DesktopTheme
