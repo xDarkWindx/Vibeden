@@ -960,6 +960,7 @@ void MainWindow::InitializeTheme() {
                              QString::fromStdString(problem.json_path),
                              QString::fromStdString(problem.message)));
             });
+    ValidateOverlayPlayerSettings();
     ApplyTheme(true);
 
     // Controller buttons go to the widget that has the focus (a dialog, an open menu, the library).
@@ -1135,10 +1136,79 @@ void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
                 .arg(QString::fromStdString(problem->package),
                      QString::fromStdString(problem->json_path),
                      QString::fromStdString(problem->message)));
+        // The overlay layer does not depend on the window's composition: it follows the catalog.
+        RefreshOverlayTheme();
         return;
     }
     LOG_INFO(Frontend, "Theme applied: ui={}/{} library={}/{}", choice.ui_id, choice.ui_variant,
              choice.library_id, choice.library_variant);
+    RefreshOverlayTheme();
+}
+
+void MainWindow::RefreshOverlayTheme() {
+    auto choice = theme_host->Current();
+    auto resolved = DesktopTheme::ResolveOverlayChoice(theme_host->Packages(), choice);
+    if (const auto* problem = std::get_if<DesktopTheme::OverlayResolveError>(&resolved)) {
+        LOG_WARNING(Frontend, "Overlay theme '{}' not applied ({} {}); using '{}'", problem->package,
+                    problem->json_path, problem->message, DesktopTheme::DefaultOverlayPackage);
+        choice.overlay_id = std::string(DesktopTheme::DefaultOverlayPackage);
+        choice.overlay_variant.clear();
+        choice.overlay_options.clear();
+        // Not announced: the saved choice stays, as for the other layers' opening recovery.
+        theme_host->SetOverlay(choice, false);
+        resolved = DesktopTheme::ResolveOverlayChoice(theme_host->Packages(), choice);
+    }
+    if (const auto* problem = std::get_if<DesktopTheme::OverlayResolveError>(&resolved)) {
+        LOG_ERROR(Frontend, "Built-in overlay theme '{}' is invalid ({} {}); the overlay shows every block",
+                  problem->package, problem->json_path, problem->message);
+        overlay_settings = DesktopTheme::FallbackOverlaySettings();
+    } else {
+        overlay_settings = std::get<DesktopTheme::OverlaySettings>(resolved);
+    }
+    LOG_INFO(Frontend, "Overlay theme: {}/{} ({} blocks)", theme_host->Current().overlay_id,
+             theme_host->Current().overlay_variant, overlay_settings.blocks.size());
+    PushOverlayTheme();
+}
+
+void MainWindow::PushOverlayTheme() {
+    const std::string& package = theme_host->Current().overlay_id;
+    // Already validated at start (ValidateOverlayPlayerSettings) and only written back formatted.
+    std::vector<std::string> problems;
+    const auto hidden =
+        DesktopTheme::ParseOverlayHiddenBlocks(UISettings::values.overlay_hidden_blocks.GetValue(), problems);
+    const auto positions =
+        DesktopTheme::ParseOverlayPositions(UISettings::values.overlay_positions.GetValue(), problems);
+    for (const auto& problem : problems) {
+        LOG_WARNING(Frontend, "{}", problem);
+    }
+    if (perf_overlay != nullptr) {
+        const auto hidden_it = hidden.find(package);
+        const auto position_it = positions.find(package);
+        perf_overlay->SetTheme(overlay_settings,
+                               hidden_it != hidden.end() ? hidden_it->second
+                                                         : std::vector<DesktopTheme::OverlayBlock>{},
+                               position_it != positions.end() ? position_it->second
+                                                              : DesktopTheme::OverlayPlayerPosition{});
+    }
+    if (policies_overlay != nullptr) {
+        policies_overlay->SetStyle(overlay_settings.style);
+    }
+}
+
+void MainWindow::ValidateOverlayPlayerSettings() {
+    std::vector<std::string> problems;
+    auto& hidden_setting = UISettings::values.overlay_hidden_blocks;
+    auto& positions_setting = UISettings::values.overlay_positions;
+    const auto hidden = DesktopTheme::ParseOverlayHiddenBlocks(hidden_setting.GetValue(), problems);
+    const auto positions = DesktopTheme::ParseOverlayPositions(positions_setting.GetValue(), problems);
+    if (problems.empty()) {
+        return;
+    }
+    for (const auto& problem : problems) {
+        LOG_WARNING(Frontend, "{}", problem);
+    }
+    hidden_setting = DesktopTheme::FormatOverlayHiddenBlocks(hidden);
+    positions_setting = DesktopTheme::FormatOverlayPositions(positions);
 }
 
 void MainWindow::OnReloadTheme() {
@@ -3525,13 +3595,24 @@ bool MainWindow::ConfirmShutdownGame() {
 void MainWindow::OnLoadComplete() {
     loading_screen->OnLoadComplete();
 
-    perf_overlay = new PerformanceOverlay(this);
-    perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
+    perf_overlay = new PerformanceOverlay(this, render_window);
 
     connect(perf_overlay, &PerformanceOverlay::closed, perf_overlay,
             [this]() { ui->action_Show_Performance_Overlay->setChecked(false); });
+    // A drop keeps the offset for the active overlay package (overlay_positions).
+    connect(perf_overlay, &PerformanceOverlay::dragged, this, [this](QPoint offset) {
+        std::vector<std::string> problems;
+        auto positions = DesktopTheme::ParseOverlayPositions(
+            UISettings::values.overlay_positions.GetValue(), problems);
+        auto& position = positions[theme_host->Current().overlay_id];
+        position.offset = DesktopTheme::OverlayPoint{offset.x(), offset.y()};
+        UISettings::values.overlay_positions = DesktopTheme::FormatOverlayPositions(positions);
+    });
 
     policies_overlay = new PoliciesOverlay(this, render_window);
+    // Styled before they show, so the first frame already has the theme.
+    PushOverlayTheme();
+    perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
     policies_overlay->setVisible(ui->action_Show_Policies_Overlay->isChecked());
 }
 
@@ -3819,6 +3900,27 @@ static Settings::GameListMode GameListModeForVariant(std::string_view variant) {
 std::optional<QString> MainWindow::ApplyThemeChoice(const DesktopTheme::ThemeChoice& picked) {
     const auto choice =
         DesktopTheme::ChoiceForMode(picked, GameListModeName(), theme_host->Packages());
+    // The overlay layer first: a package that does not resolve leaves everything as it was.
+    const auto overlay = DesktopTheme::ResolveOverlayChoice(theme_host->Packages(), choice);
+    if (const auto* problem = std::get_if<DesktopTheme::OverlayResolveError>(&overlay)) {
+        LOG_ERROR(Frontend, "Theme '{}' not applied: {} {}", problem->package, problem->json_path,
+                  problem->message);
+        return tr("The theme \"%1\" could not be applied (%2): %3")
+            .arg(QString::fromStdString(problem->package),
+                 QString::fromStdString(problem->json_path),
+                 QString::fromStdString(problem->message));
+    }
+    const auto previous = theme_host->Current();
+    if (DesktopTheme::SameWindowLayers(previous, choice) && previous != choice) {
+        // Only the overlay changed: the window keeps its composition.
+        if (!theme_host->SetOverlay(choice, true)) {
+            return tr("The overlay theme cannot be changed while another theme change runs.");
+        }
+        overlay_settings = std::get<DesktopTheme::OverlaySettings>(overlay);
+        PushOverlayTheme();
+        LOG_INFO(Frontend, "Theme applied: {}", DesktopTheme::FormatChoice(choice));
+        return std::nullopt;
+    }
     const QSize ui_size = ui->centralwidget->size();
     const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
     if (const auto problem = theme_host->Preview(choice, ui_size, library_size)) {
@@ -3831,6 +3933,8 @@ std::optional<QString> MainWindow::ApplyThemeChoice(const DesktopTheme::ThemeCho
                  QString::fromStdString(problem->message));
     }
     theme_host->Commit();
+    overlay_settings = std::get<DesktopTheme::OverlaySettings>(overlay);
+    PushOverlayTheme();
     LOG_INFO(Frontend, "Theme applied: {}", DesktopTheme::FormatChoice(choice));
     return std::nullopt;
 }

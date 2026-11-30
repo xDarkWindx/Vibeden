@@ -111,6 +111,7 @@ void ExerciseScrollPages();
 void ExerciseScrollPageFit();
 void ExerciseTheme();
 void ExerciseValidateThemeCli();
+void ExerciseOverlay();
 
 void Check(bool passed, const char* expression, const char* file, int line) {
     ++checks;
@@ -855,5 +856,6 @@ int main(int argc, char** argv) {
     ExerciseFilterUsesFileName();
     ExerciseTheme();
     ExerciseValidateThemeCli();
-    std::printf("Qt library: 13 cases / %d assertions passed\n", checks);
+    ExerciseOverlay();
+    std::printf("Qt library: 14 cases / %d assertions passed\n", checks);
 }

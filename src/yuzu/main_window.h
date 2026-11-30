@@ -29,6 +29,7 @@
 #include "qt_common/util/game.h"
 #include "yuzu/hotkeys.h"
 #include "yuzu/theme/frontend_return.h"
+#include "yuzu/theme/overlay.h"
 #include "yuzu/user_data_migration.h"
 
 #ifdef __unix__
@@ -437,6 +438,14 @@ private slots:
     // The one theme apply path for the Configure picker and the Themes menu: a preview that builds
     // is committed (and saved by Committed), one that does not is cancelled and returned as text.
     std::optional<QString> ApplyThemeChoice(const DesktopTheme::ThemeChoice& picked);
+    // The overlay layer of the host's current choice, resolved again (after a catalog load or an
+    // apply); a package that does not resolve falls back to overlay-padrao for this session, logged.
+    void RefreshOverlayTheme();
+    // Gives the overlay windows the resolved theme and the player's blocks and position for it.
+    void PushOverlayTheme();
+    // Reads the player's overlay settings once at start: entries that do not parse are logged and
+    // dropped from the setting.
+    void ValidateOverlayPlayerSettings();
     void OpenConfigure(bool appearance_tab);
 
     void LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode);
@@ -542,6 +551,8 @@ private:
     OverlayDialog* shutdown_dialog{};
     PerformanceOverlay* perf_overlay = nullptr;
     PoliciesOverlay* policies_overlay = nullptr;
+    // The resolved overlay layer of the current choice (RefreshOverlayTheme).
+    DesktopTheme::OverlaySettings overlay_settings = DesktopTheme::FallbackOverlaySettings();
 #ifdef HAS_RESHADE
     ConfigurePostProcessing* post_processing_dialog = nullptr;
 #endif

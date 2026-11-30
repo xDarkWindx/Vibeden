@@ -204,6 +204,11 @@ struct Values {
     // perf overlay
     Setting<bool> show_perf_overlay{linkage, false, "show_perf_overlay", Category::UiGameList};
     Setting<bool> show_policies_overlay{linkage, false, "show_policies_overlay", Category::UiGameList};
+    // The player's overlay settings per overlay theme package, over what the package declares
+    // (yuzu/theme/overlay.h): the blocks turned off ("<package>=<block>+<block>|...") and the anchor
+    // and drag offset ("<package>=<anchor or empty>,<x>,<y>|...").
+    Setting<std::string> overlay_hidden_blocks{linkage, {}, "overlay_hidden_blocks", Category::UiGameList};
+    Setting<std::string> overlay_positions{linkage, {}, "overlay_positions", Category::UiGameList};
 
     // Size & File Types Column
     Setting<bool> show_size{linkage, true, "show_size", Category::UiGameList};
