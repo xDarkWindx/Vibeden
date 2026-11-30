@@ -157,6 +157,14 @@ public:
     using Base::SyncOperation;
     using Base::SpareOperations;
     using Base::SignalFenceCoalesced;
+    /// What the rasterizer's wrappers do: the delayed answer read once from the settings (VideoCommon::FencesDelayed) and
+    /// passed. The tests that do not care about the difference call these.
+    void SignalFenceCoalesced(std::function<void()>&& func) {
+        Base::SignalFenceCoalesced(std::move(func), VideoCommon::FencesDelayed());
+    }
+    void SignalFenceCoalescedDeferred(std::function<void()>&& func) {
+        Base::SignalFenceCoalescedDeferred(std::move(func), VideoCommon::FencesDelayed());
+    }
     using Base::FlushCoalesced;
     using Base::SignalFence;
     using Base::WaitPendingFences;
@@ -237,6 +245,75 @@ TEST_CASE("Deferred coalesced operation with the delayed behaviour is a regular 
     manager.CompleteAll();
     manager.WaitPendingFences(false);
     REQUIRE(ran == 1);
+}
+
+// docs/critical-path-study.md 10.129 F1 (10.133): the rasterizer reads the delayed answer once, decides what to reach with
+// it and passes it; the two coalesced paths act on the answer passed, whatever the settings say when they run.
+TEST_CASE("FencesDelayed follows the fence behaviour and the GPU accuracy", "[fence-deferred][f1]") {
+    {
+        FenceMode mode{Settings::FenceMode::RelaxedDefault};
+        CHECK_FALSE(VideoCommon::FencesDelayed());
+    }
+    {
+        FenceMode mode{Settings::FenceMode::DefaultHigh};
+        CHECK(VideoCommon::FencesDelayed());
+    }
+    {
+        FenceMode mode{Settings::FenceMode::Accurate};
+        CHECK(VideoCommon::FencesDelayed());
+    }
+}
+
+TEST_CASE("A coalesced signal passed as not delayed runs now with no fence, whatever the settings say", "[fence-deferred][f1]") {
+    FenceMode mode{Settings::FenceMode::Accurate}; // the settings changed after the caller read them
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    int ran = 0;
+    manager.SignalFenceCoalesced([&] { ++ran; }, false);
+    CHECK(ran == 1);
+    CHECK(manager.created_count == 0);
+    CHECK(manager.PendingFenceWork().coalesced_pending);
+}
+
+TEST_CASE("A coalesced signal passed as delayed rides on a fence of its own, whatever the settings say", "[fence-deferred][f1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault}; // the settings changed after the caller read them
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    int ran = 0;
+    manager.SignalFenceCoalesced([&] { ++ran; }, true);
+    CHECK(manager.created_count == 1);
+    CHECK(ran == 0); // after the fence completed, not before: SignalFence is told the delay, it does not read it again
+    CHECK_FALSE(manager.PendingFenceWork().coalesced_pending);
+    manager.CompleteAll();
+    manager.WaitPendingFences(false);
+    CHECK(ran == 1);
+}
+
+TEST_CASE("A deferred coalesced signal passed as not delayed waits in the list, whatever the settings say", "[fence-deferred][f1]") {
+    FenceMode mode{Settings::FenceMode::Accurate};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    int ran = 0;
+    manager.SignalFenceCoalescedDeferred([&] { ++ran; }, false);
+    CHECK(ran == 0);
+    CHECK(manager.created_count == 0);
+    CHECK(manager.PendingFenceWork().uncommitted_operations);
+    CHECK(manager.PendingFenceWork().coalesced_pending);
+}
+
+TEST_CASE("A deferred coalesced signal passed as delayed runs only after its own fence, whatever the settings say",
+          "[fence-deferred][f1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    int ran = 0;
+    manager.SignalFenceCoalescedDeferred([&] { ++ran; }, true);
+    CHECK(manager.created_count == 1);
+    CHECK(ran == 0);
+    CHECK_FALSE(manager.PendingFenceWork().uncommitted_operations);
+    manager.CompleteAll();
+    manager.WaitPendingFences(false);
+    CHECK(ran == 1);
 }
 
 TEST_CASE("Deferred coalesced sample runs on the fencing thread after a delayed completion, no other trigger", "[fence-deferred]") {

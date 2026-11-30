@@ -5138,19 +5138,25 @@ void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
 }
 
 void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
+    // Read once, here: the fence manager gets this answer and does not read the settings again (the accuracy can change
+    // while the game runs, and the two would then disagree about whether a fence is created).
+    const bool fences_delayed = VideoCommon::FencesDelayed();
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }
-    fence_manager.SignalFenceCoalesced(std::move(func));
+    fence_manager.SignalFenceCoalesced(std::move(func), fences_delayed);
 }
 
 void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func) {
+    // Read once, here: the fence manager gets this answer and does not read the settings again (the accuracy can change
+    // while the game runs, and the two would then disagree about whether a fence is created).
+    const bool fences_delayed = VideoCommon::FencesDelayed();
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }
-    fence_manager.SignalFenceCoalescedDeferred(std::move(func));
+    fence_manager.SignalFenceCoalescedDeferred(std::move(func), fences_delayed);
 }
 
 void RasterizerVulkan::SignalFenceBehind(std::function<void()>&& func) {

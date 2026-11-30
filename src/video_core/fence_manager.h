@@ -106,13 +106,15 @@ public:
     /// drives the asynchronous flushes. Each fence costs a queue submit, and a game that releases a
     /// semaphore after every tiny dispatch then spends its frame in vkQueueSubmit, so the fence is
     /// deferred to the end of the command list (or to the next regular fence) instead.
-    void SignalFenceCoalesced(std::function<void()>&& func) {
-        const bool delay_fence = FencesDelayed();
-        if (delay_fence) {
+    /// `fences_delayed` is the decision of the caller (FencesDelayed(), read once where it decided what to reach before
+    /// the signal): this never reads the settings again, so that the two cannot disagree when the accuracy changes in
+    /// between. Delayed, the operation rides on a fence of its own (the delay is passed on, not read again by SignalFence).
+    void SignalFenceCoalesced(std::function<void()>&& func, bool fences_delayed) {
+        if (fences_delayed) {
             if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium fences line (3.38)
                 BackStats::Add(BackStats::shared.coalesced_delayed, 1);
             }
-            SignalFence(std::move(func));
+            SignalFence(std::move(func), true);
             return;
         }
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
@@ -129,11 +131,11 @@ public:
     /// its completion and Pop, and the pending-coalesced mark is set so that the triggers the
     /// coalescing already has (end of list, GPU thread idleness, any later fence) create that fence.
     /// Nothing waits here and no lock is taken: same owner and thread as SignalFenceCoalesced. With
-    /// the delayed behaviour every fence is already regular and the operation rides on its own.
-    void SignalFenceCoalescedDeferred(std::function<void()>&& func) {
-        const bool delay_fence = FencesDelayed();
-        if (delay_fence) {
-            SignalFence(std::move(func));
+    /// the delayed behaviour every fence is already regular and the operation rides on its own. `fences_delayed` as in
+    /// SignalFenceCoalesced.
+    void SignalFenceCoalescedDeferred(std::function<void()>&& func, bool fences_delayed) {
+        if (fences_delayed) {
+            SignalFence(std::move(func), true);
             return;
         }
         uncommitted_operations.emplace_back(std::move(func));
