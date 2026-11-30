@@ -138,12 +138,20 @@ void ImageLeaf::Request() {
     if (!isVisible() || size().isEmpty()) {
         return;
     }
+    // A running game suspends the provider: ask nothing now, the library re-publishes the entry
+    // when it resumes.
+    if (context.media->IsSuspended()) {
+        return;
+    }
     const qreal dpr = devicePixelRatioF();
-    if (requested_size == size() && requested_dpr == dpr) {
+    // A new provider generation (suspend, new media root) dropped what was in flight: ask again.
+    if (requested_size == size() && requested_dpr == dpr &&
+        requested_generation == context.media->Generation()) {
         return;
     }
     requested_size = size();
     requested_dpr = dpr;
+    requested_generation = context.media->Generation();
     MediaRequest request;
     request.receiver = this;
     request.slot_id = QStringLiteral("image");

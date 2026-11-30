@@ -15,6 +15,7 @@
 #include <QSize>
 #include <QWidget>
 
+#include "common/common_types.h"
 #include "yuzu/theme/entry_snapshot.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
@@ -122,6 +123,7 @@ private:
     std::optional<QColor> accent;
     QSize requested_size;
     qreal requested_dpr = 0;
+    u64 requested_generation = 0;
     bool request_queued = false;
     int requests = 0;
 };
