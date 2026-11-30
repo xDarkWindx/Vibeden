@@ -72,6 +72,14 @@ public:
             widget = image;
             break;
         }
+        case Kind::GameSurface:
+            Claim(out.game_slot, path, "game surface");
+            widget = out.game_slot = MakeSlot("gameSurface");
+            break;
+        case Kind::Overlay:
+            Claim(out.overlay_slot, path, "overlay");
+            widget = out.overlay_slot = MakeSlot("overlay");
+            break;
         case Kind::Hints: {
             // The router is bound by ThemeHost after the swap; until then the bar is empty.
             auto* hints = new HintsBar;
@@ -91,9 +99,16 @@ public:
 
     // Declared visibility is applied after the widget is in its layout: QStackedLayout shows the
     // first widget it receives (it becomes current), which would undo an earlier hide (4b-B10).
-    static void ApplyVisibility(QWidget* widget, const Node& node) {
-        if (widget != nullptr && !node.visible) {
+    // A `visibleWhen` node is recorded; ThemeHost applies the run state once the tree is live.
+    void ApplyVisibility(QWidget* widget, const Node& node) {
+        if (widget == nullptr) {
+            return;
+        }
+        if (!node.visible) {
             widget->setVisible(false);
+        }
+        if (node.visible_when != VisibleWhen::Always) {
+            out.run_visible.push_back({widget, node.visible_when, node.visible});
         }
     }
 
@@ -319,6 +334,14 @@ public:
 
 } // namespace
 
+void ApplyRunVisibility(const std::vector<BuiltLayer::RunVisible>& nodes, bool running) {
+    for (const auto& node : nodes) {
+        if (node.widget) {
+            node.widget->setVisible(ShownWhen(node.when, node.declared, running));
+        }
+    }
+}
+
 std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root, std::string_view base_path,
                                                  CommandRegistry& commands, const IconMap& icons,
                                                  const LeafContext& leaves) {
@@ -326,7 +349,7 @@ std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root, std::string_v
     Builder builder(commands, result, icons, leaves);
     try {
         result.root = builder.Build(root, std::string(base_path), Kind::Column);
-        Builder::ApplyVisibility(result.root, root);
+        builder.ApplyVisibility(result.root, root);
         builder.FinishNotes();
     } catch (BuildProblem& problem) {
         return std::move(problem);

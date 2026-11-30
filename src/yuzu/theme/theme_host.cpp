@@ -688,6 +688,12 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     // itself; from now on the surface root carries that state, so the list must not stay hidden.
     library.show();
     ui_root->setVisible(!was_hidden);
+    const QPointer<QWidget> old_game_slot = game_slot;
+    const QPointer<QWidget> old_overlay_slot = overlay_slot;
+    game_slot = ui_layer.game_slot;
+    overlay_slot = ui_layer.overlay_slot;
+    run_visible = std::move(ui_layer.run_visible);
+    ApplyRunVisibility(run_visible, game_running);
 
     // Reparented widgets are shown again from the event loop, so focus is restored after that: the
     // focused widget if it is still shown, else the collection's visible view.
@@ -790,7 +796,27 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
                         note);
         }
     }
+    // The owner moves its game and overlay into the new slots now; whatever it left in the old ones
+    // would die with the old composition, so it is taken out, hidden and logged instead.
+    emit CompositionSwapped();
+    for (const auto& old_slot : {old_game_slot, old_overlay_slot}) {
+        if (!old_slot) {
+            continue;
+        }
+        for (auto* guest : old_slot->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+            LOG_ERROR(Frontend, "Theme swap left '{}' in the old {} slot; kept hidden outside it",
+                      guest->objectName().toStdString(), old_slot->objectName().toStdString());
+            old_slot->layout()->removeWidget(guest);
+            guest->hide();
+            guest->setParent(ui_layout.parentWidget());
+        }
+    }
     return std::nullopt;
+}
+
+void ThemeHost::SetGameRunning(bool running) {
+    game_running = running;
+    ApplyRunVisibility(run_visible, running);
 }
 
 std::optional<ApplyProblem> ThemeHost::ApplyWithLayerRecovery(const ThemeChoice& choice,

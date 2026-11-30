@@ -92,6 +92,20 @@ public:
     // The widget that stands for the whole library surface: show or hide it as one.
     [[nodiscard]] QWidget* HostWidget() const;
 
+    // The live composition's gameSurface and overlay slots (6b), null when the layout has none. The
+    // owner fills them; on a swap it moves its widgets on CompositionSwapped, before the old ones go.
+    [[nodiscard]] QWidget* GameSlot() const {
+        return game_slot.data();
+    }
+    [[nodiscard]] QWidget* OverlaySlot() const {
+        return overlay_slot.data();
+    }
+    // Shows the `visibleWhen` nodes for the run state, now and in every composition built after.
+    void SetGameRunning(bool running);
+    [[nodiscard]] bool GameRunning() const {
+        return game_running;
+    }
+
     // The places the focus can move between (L and R), in layout order: the theme's action buttons,
     // the collection's visible view and the search field.
     [[nodiscard]] QList<QWidget*> FocusRegions() const;
@@ -144,6 +158,9 @@ signals:
     // A resize re-resolved the layouts and the new composition failed to build.
     void ResizeApplyFailed(const DesktopTheme::ApplyProblem& problem);
     void VariantApplyFailed(const DesktopTheme::ApplyProblem& problem);
+    // A new composition is live (emitted synchronously, the old one still alive): move anything placed
+    // in the old slots into GameSlot()/OverlaySlot() or out now. What is left there is rescued, logged.
+    void CompositionSwapped();
 
 private:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -189,6 +206,10 @@ private:
     std::set<std::string> compression_logged;
     int compression_warnings = 0;
     std::optional<ApplyProblem> layer_recovery;
+    QPointer<QWidget> game_slot;
+    QPointer<QWidget> overlay_slot;
+    std::vector<BuiltLayer::RunVisible> run_visible;
+    bool game_running = false;
 };
 
 } // namespace DesktopTheme

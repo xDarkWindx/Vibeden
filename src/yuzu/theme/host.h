@@ -30,6 +30,9 @@ struct BuiltLayer {
     QWidget* library_slot = nullptr;
     QWidget* collection_slot = nullptr;
     QWidget* search_slot = nullptr;
+    // UI layer (6b): the game surface and the embedded overlay, empty until the owner fills them.
+    QWidget* game_slot = nullptr;
+    QWidget* overlay_slot = nullptr;
     std::optional<View> collection_view;
     // The collection node itself (row fields, carousel geometry), valid while the resolved layout lives.
     const Node* collection_node = nullptr;
@@ -45,6 +48,13 @@ struct BuiltLayer {
         std::array<int, 2> min_size{};
     };
     std::vector<Sized> sized;
+    // Nodes with a `visibleWhen` other than `always`; `declared` is their `visible`.
+    struct RunVisible {
+        QPointer<QWidget> widget;
+        VisibleWhen when{VisibleWhen::Always};
+        bool declared{true};
+    };
+    std::vector<RunVisible> run_visible;
     // One line per node the build skipped or approximated, for a single log line per package.
     std::vector<std::string> notes;
 };
@@ -53,6 +63,22 @@ struct BuildProblem {
     std::string json_path;
     std::string message;
 };
+
+// Whether a node shows in the given run state: `visibleWhen` narrows the declared `visible`.
+[[nodiscard]] constexpr bool ShownWhen(VisibleWhen when, bool declared, bool running) {
+    switch (when) {
+    case VisibleWhen::Idle:
+        return declared && !running;
+    case VisibleWhen::Running:
+        return declared && running;
+    case VisibleWhen::Always:
+        break;
+    }
+    return declared;
+}
+
+// Shows or hides each recorded node for the run state (widgets already gone are skipped).
+void ApplyRunVisibility(const std::vector<BuiltLayer::RunVisible>& nodes, bool running);
 
 // Icons the layer's style assigns to command IDs, already decoded from validated package files.
 using IconMap = std::map<std::string, QIcon, std::less<>>;
