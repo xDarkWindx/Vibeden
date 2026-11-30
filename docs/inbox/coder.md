@@ -5,7 +5,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 
 1. Fatia B2a entrou em `ece8a799`.
 
-2. De `critical-path-study.md` 10.140, com 10.142 e 10.147: **U1, U2, U3 e U5** (as marcas de hoje seguem decidindo).
+2. De `critical-path-study.md` 10.140, com 10.142 e 10.147: U1 (no `dev`, `e2f83788`), **U2, U3 e U5** (as marcas de hoje seguem decidindo).
    **Não despachar U4** (espera o delta U4-B2 em texto de pacote).
 3. De `critical-path-study.md` 10.141, nesta ordem: **FN1 só na forma encolhida de 10.147** (pular o release sem nada pendente e a delimitação de dono; **nenhuma fence é postada**), **DC1** (dispatch em duas metades no
    lugar, com o censo) e **DC2** (as tabelas de compute viajam). **Não despachar IU1, DC3 nem DC4** (deltas de 10.147 e o contrato SB).
