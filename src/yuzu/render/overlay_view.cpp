@@ -9,6 +9,7 @@
 #include <string>
 
 #include <QEvent>
+#include <QResizeEvent>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QPainter>
@@ -27,6 +28,8 @@ constexpr int DefaultBackgroundAlpha = 170;
 constexpr int OneColumnWidth = 225;
 constexpr int TwoColumnWidth = 300;
 constexpr int GraphHeight = 100;
+// The lowest graph a docked overlay keeps when it has to give up height (8.9 item 5).
+constexpr int MinGraphHeight = 24;
 
 int HexValue(char c) {
     if (c >= '0' && c <= '9') {
@@ -203,9 +206,17 @@ int OverlayView::BlockHeight(OverlayBlock block, int width) const {
     const double scale = settings.scale;
     switch (block) {
     case OverlayBlock::Fps:
-    case OverlayBlock::Frametime:
-        return QFontMetrics(title_font).height() + QFontMetrics(small_font).height() +
-               static_cast<int>(std::lround(2 * scale));
+    case OverlayBlock::Frametime: {
+        // The min/max/avg line wraps in a narrow cell instead of ending in "..." (8.9 item 5).
+        const QString stats =
+            snapshot ? FigureStats(block == OverlayBlock::Fps ? snapshot->fps : snapshot->frametime) : QString{};
+        const int stats_height = std::max(
+            QFontMetrics(small_font).height(),
+            QFontMetrics(small_font)
+                .boundingRect(QRect(0, 0, std::max(1, width), 100000), Qt::TextWordWrap | Qt::AlignLeft, stats)
+                .height());
+        return QFontMetrics(title_font).height() + stats_height + static_cast<int>(std::lround(2 * scale));
+    }
     case OverlayBlock::Graph:
         return static_cast<int>(std::lround(GraphHeight * scale));
     default:
@@ -234,27 +245,59 @@ void OverlayView::Relayout() {
         std::lround((settings.columns >= 2 ? TwoColumnWidth : OneColumnWidth) * settings.scale));
     const int inner = std::max(1, width - 2 * colors.padding);
     row_heights.resize(rows.size(), 0);
-    std::vector<Placed> new_placed;
-    int y = glow_margin + colors.padding;
+    std::vector<int> cell_widths(rows.size(), 0);
+    int natural = 0;
     for (std::size_t r = 0; r < rows.size(); ++r) {
         const auto& cells = rows[r].cells;
         const int count = static_cast<int>(cells.size());
-        const int cell_width = (inner - colors.gap * (count - 1)) / count;
+        cell_widths[r] = (inner - colors.gap * (count - 1)) / count;
         int height = 0;
         for (const auto block : cells) {
-            height = std::max(height, BlockHeight(block, cell_width));
+            height = std::max(height, BlockHeight(block, cell_widths[r]));
         }
         row_heights[r] = std::max(row_heights[r], height);
-        int x = glow_margin + colors.padding;
-        for (const auto block : cells) {
-            new_placed.push_back(Placed{block, QRect(x, y, cell_width, row_heights[r])});
-            x += cell_width + colors.gap;
+        natural += row_heights[r] + (r + 1 < rows.size() ? colors.gap : 0);
+    }
+    // Docked in a theme slot lower than the panel (8.9 item 5), the graph row gives up the difference,
+    // and goes when less than a minimum graph would be left: the figures are never cut. The size hint
+    // stays the natural one, so the fitted layout does not feed back into the slot's size.
+    std::vector<int> heights = row_heights;
+    const int natural_outer = natural + 2 * colors.padding + 2 * glow_margin;
+    if (fit_height > 0 && fit_height < natural_outer) {
+        const int excess = natural_outer - fit_height;
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            if (std::ranges::find(rows[r].cells, OverlayBlock::Graph) == rows[r].cells.end()) {
+                continue;
+            }
+            heights[r] -= excess;
+            if (heights[r] < static_cast<int>(std::lround(MinGraphHeight * settings.scale))) {
+                heights[r] = -1; // dropped with its gap
+            }
+            break;
         }
-        y += row_heights[r] + (r + 1 < rows.size() ? colors.gap : 0);
+    }
+    std::vector<Placed> new_placed;
+    int y = glow_margin + colors.padding;
+    bool first = true;
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        if (heights[r] < 0) {
+            continue;
+        }
+        if (!first) {
+            y += colors.gap;
+        }
+        first = false;
+        int x = glow_margin + colors.padding;
+        for (const auto block : rows[r].cells) {
+            new_placed.push_back(Placed{block, QRect(x, y, cell_widths[r], heights[r])});
+            x += cell_widths[r] + colors.gap;
+        }
+        y += heights[r];
     }
     const int panel_height = y + colors.padding - glow_margin;
     const QRect new_panel(glow_margin, glow_margin, width, std::max(panel_height, 2 * colors.padding));
-    const QSize new_needed(width + 2 * glow_margin, new_panel.height() + 2 * glow_margin);
+    const QSize new_needed(width + 2 * glow_margin,
+                           std::max(natural + 2 * colors.padding, 2 * colors.padding) + 2 * glow_margin);
     const bool moved = new_panel != panel ||
                        !std::ranges::equal(new_placed, placed, [](const Placed& a, const Placed& b) {
                            return a.block == b.block && a.rect == b.rect;
@@ -333,9 +376,11 @@ void OverlayView::PaintFigure(QPainter& painter, const QRect& rect, const QStrin
     painter.setPen(colors.label);
     const QRect stats = rect.adjusted(0, title.height() + static_cast<int>(std::lround(2 * settings.scale)),
                                       0, 0);
-    const QString text = QStringList{figure.min, figure.max, figure.avg}.join(QStringLiteral("  "));
-    painter.drawText(stats, Qt::AlignLeft | Qt::AlignTop,
-                     QFontMetrics(small_font).elidedText(text, Qt::ElideRight, rect.width()));
+    painter.drawText(stats, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, FigureStats(figure));
+}
+
+QString OverlayView::FigureStats(const OverlaySnapshot::Figure& figure) {
+    return QStringList{figure.min, figure.max, figure.avg}.join(QStringLiteral("  "));
 }
 
 void OverlayView::PaintGraph(QPainter& painter, const QRect& rect) const {
@@ -413,6 +458,16 @@ void OverlayView::paintEvent(QPaintEvent*) {
             break;
         }
         }
+    }
+}
+
+void OverlayView::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    // A slot may give the panel less height than it asks for; the layout fits that height.
+    if (height() != fit_height) {
+        fit_height = height();
+        Relayout();
+        update();
     }
 }
 

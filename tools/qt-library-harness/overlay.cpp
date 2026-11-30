@@ -221,6 +221,39 @@ void ExerciseView() {
     CHECK(view.sizeHint().height() == tall);
     view.ResetHeights();
     CHECK(view.sizeHint().height() < tall);
+
+    // 8.9 item 5: a slot lower than the panel shortens the graph, then drops it; the figures stay whole
+    // and the size hint stays the natural one.
+    OverlayView docked;
+    docked.SetTheme(Settings({OverlayBlock::Fps, OverlayBlock::Frametime, OverlayBlock::Graph}, 2), {});
+    const QSize natural = docked.sizeHint();
+    const auto graph_of = [&]() -> const OverlayView::Placed* {
+        for (const auto& placed : docked.Blocks()) {
+            if (placed.block == OverlayBlock::Graph) {
+                return &placed;
+            }
+        }
+        return nullptr;
+    };
+    docked.resize(natural);
+    docked.show(); // a hidden widget gets its resize events only when shown
+    const int full_graph = graph_of() ? graph_of()->rect.height() : 0;
+    docked.resize(natural.width(), natural.height() - 40);
+    CHECK(graph_of() && graph_of()->rect.height() == full_graph - 40 &&
+          graph_of()->rect.bottom() < docked.height() && docked.sizeHint() == natural);
+    docked.resize(natural.width(), natural.height() - full_graph);
+    CHECK(graph_of() == nullptr && docked.Blocks().size() == 2 &&
+          docked.Blocks()[0].rect.bottom() < docked.height() && docked.Panel().bottom() < docked.height());
+    docked.resize(natural);
+    CHECK(graph_of() && graph_of()->rect.height() == full_graph);
+
+    // The min/max/avg line wraps in a narrow cell instead of being cut: the figure block grows a line.
+    const int one_line = docked.Blocks()[0].rect.height();
+    auto wide = std::make_shared<OverlaySnapshot>(*Snapshot(QStringLiteral("threads")));
+    wide->fps = {QStringLiteral("60 fps"), QStringLiteral("Min: 58.000000"), QStringLiteral("Avg: 60.000000"),
+                 QStringLiteral("Max: 61.000000")};
+    docked.SetSnapshot(wide);
+    CHECK(docked.Blocks()[0].block == OverlayBlock::Fps && docked.Blocks()[0].rect.height() > one_line);
 }
 
 void ExercisePresets() {

@@ -125,6 +125,7 @@ signals:
 protected:
     void paintEvent(QPaintEvent* event) override;
     void changeEvent(QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     void UpdateFonts();
@@ -133,6 +134,8 @@ private:
     const OverlaySnapshot::Line* LineOf(DesktopTheme::OverlayBlock block) const;
     QColor LevelColor(OverlaySnapshot::Level level) const;
     void RenderStatic(qreal dpr);
+    /// The min, max and avg line of a figure block, which wraps rather than being cut.
+    static QString FigureStats(const OverlaySnapshot::Figure& figure);
     void PaintFigure(QPainter& painter, const QRect& rect, const QString& label,
                      const OverlaySnapshot::Figure& figure) const;
     void PaintGraph(QPainter& painter, const QRect& rect) const;
@@ -151,6 +154,7 @@ private:
     QRect panel;
     QSize needed;
     int glow_margin = 0;
+    int fit_height = 0; // the widget's height, which the rows fit (resizeEvent)
     QPixmap static_layer;
     bool static_dirty = true;
     int static_renders = 0;
