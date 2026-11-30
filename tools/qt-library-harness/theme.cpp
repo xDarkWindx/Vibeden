@@ -4095,7 +4095,12 @@ void ExerciseAppearanceDialog() {
             CHECK(file.open(QIODevice::ReadOnly));
             builtins.push_back({std::string(id), file.readAll().toStdString()});
         }
-        return DesktopTheme::BuildCatalog(builtins, themes_dir);
+        return DesktopTheme::BuildCatalog(
+            builtins, themes_dir,
+            +[](const std::filesystem::path& path, std::string& error) {
+                return !DesktopTheme::ReadPackageImage(path, error).isNull();
+            },
+            &DesktopTheme::ReadResourceHead);
     };
     const auto packages_of = [](const DesktopTheme::Catalog& catalog) {
         DesktopTheme::AppearancePicker::Packages out{catalog.manifests, {}};
@@ -4287,7 +4292,7 @@ void ExerciseAppearanceDialog() {
             }
             return ids;
         };
-        CHECK(with_layer(false).size() == 3 && with_layer(true).size() == 3);
+        CHECK(with_layer(false).size() == 4 && with_layer(true).size() == 4);
         for (const auto& ui : with_layer(false)) {
             for (const auto& library : with_layer(true)) {
                 QPointer<QWidget> previous_root = f.host->HostWidget();
@@ -4662,7 +4667,7 @@ QImage Solid(QSize size, QColor color) {
 }
 
 const char* kSkin = R"json({"formatVersion": 1, "id": "skin", "name": "Skin",
-  "ui": {"layout": {"type": "column", "children": [
+  "ui": {"style": {"surface": "#3c3f46", "text": "#e4e6ea"}, "layout": {"type": "column", "children": [
       {"type": "panel", "id": "top", "title": "SKIN", "collapsible": true, "closable": true,
        "titleBar": {"background": "#2a2c33", "height": 20,
                     "frame": {"image": "package:art/bar.png", "slice": [3, 6, 3, 6]},
@@ -4728,7 +4733,8 @@ void ExerciseSkinLooks() {
     auto* fps = f.host->HostWidget()->findChild<DesktopTheme::StatusLeaf*>(QStringLiteral("fps"));
     CHECK(fps && fps->font().family() == QStringLiteral("VT323") && fps->font().pointSize() == 14);
     auto* fps_label = fps ? fps->findChild<QLabel*>() : nullptr;
-    CHECK(fps_label && fps_label->palette().color(QPalette::WindowText) == QColor(0x58, 0xff, 0x74) &&
+    CHECK(fps_label && fps_label->font().family() == QStringLiteral("VT323") &&
+          fps_label->palette().color(QPalette::WindowText) == QColor(0x58, 0xff, 0x74) &&
           (fps_label->alignment() & Qt::AlignRight));
     if (fps != nullptr) {
         // The look's frame is drawn behind the text: its color at the corner.

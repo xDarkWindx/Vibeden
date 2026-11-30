@@ -636,12 +636,43 @@ int main() {
             }
             return true;
         };
-        const auto with_builtins = BuildCatalog(shipped, themes_dir, decoder);
+        // Font files of the built-ins (EmuAmp): this reader gives the first bytes of the source file.
+        const FontHeadReader fonts = +[](const std::filesystem::path& file, std::string& head, std::string& error) {
+            auto source = Utf8FromPath(file);
+            source.replace(0, std::string(":/themes/").size(), "src/yuzu/theme/packages/");
+            std::ifstream in(source, std::ios::binary);
+            char bytes[4]{};
+            in.read(bytes, 4);
+            if (in.gcount() != 4) {
+                error = "cannot read " + source;
+                return false;
+            }
+            head.assign(bytes, 4);
+            return true;
+        };
+        const auto with_builtins = BuildCatalog(shipped, themes_dir, decoder, fonts);
         check(!with_builtins.builtin_error && with_builtins.builtins.size() == BuiltinIds.size() &&
                   with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "studio" &&
                   with_builtins.manifests[2].id == "lounge" && with_builtins.warning_counts.empty() &&
                   with_builtins.problems.size() == discovered.problems.size(),
               "the shipped packages load first, without warnings or problems");
+        {
+            // 8.6: EmuAmp carries the three layers, its own status bar, art and two font files.
+            const auto emuamp = std::ranges::find(with_builtins.builtins, std::string("emuamp"),
+                                                  [](const PackageEntry& e) { return e.manifest.id; });
+            check(emuamp != with_builtins.builtins.end() && emuamp->manifest.ui && emuamp->manifest.library &&
+                      emuamp->manifest.overlay && !emuamp->manifest.ui->native_status_bar &&
+                      emuamp->resources.contains("font:fonts/VT323-Regular.ttf") &&
+                      emuamp->resources.contains("font:fonts/DSEG7Classic-Regular.ttf") &&
+                      emuamp->resources.contains("$.library.style.font") &&
+                      emuamp->resources.contains("package:art/title-bar.png") &&
+                      emuamp->resources.contains("package:art/led-orange.png"),
+                  "8.6: the EmuAmp package loads with its layers, art and fonts");
+            if (emuamp != with_builtins.builtins.end() && emuamp->manifest.overlay) {
+                check(std::holds_alternative<OverlaySettings>(ResolveOverlay("emuamp", *emuamp->manifest.overlay, "", {})),
+                      "8.6: the EmuAmp overlay resolves");
+            }
+        }
         // 8.2 item 3: the five overlay packages are overlay-only, load with no warning and resolve with
         // their defaults; overlay-padrao keeps today's blocks (every block but none new).
         for (const auto id : {"overlay-padrao", "neon", "flat", "compacto", "vidro"}) {
@@ -708,7 +739,7 @@ int main() {
         // A broken later built-in is left out with a problem; Classic and the rest stay.
         auto with_broken = shipped;
         with_broken.push_back({"art-builtin", art.dump()});
-        const auto partial = BuildCatalog(with_broken, themes_dir, decoder);
+        const auto partial = BuildCatalog(with_broken, themes_dir, decoder, fonts);
         check(!partial.builtin_error && partial.builtins.size() == BuiltinIds.size() &&
                   std::ranges::any_of(partial.problems, [](const PackageProblem& p) {
                       return p.package == "art-builtin";

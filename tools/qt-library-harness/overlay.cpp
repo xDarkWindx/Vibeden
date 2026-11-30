@@ -21,6 +21,7 @@
 #include "yuzu/render/overlay_view.h"
 #include "yuzu/theme/appearance_picker.h"
 #include "yuzu/theme/catalog.h"
+#include "yuzu/theme/image.h"
 #include "yuzu/theme/overlay.h"
 #include "yuzu/theme/path_util.h"
 
@@ -230,7 +231,13 @@ void ExercisePresets() {
         builtins.push_back({std::string(id), file.readAll().toStdString()});
     }
     QTemporaryDir themes;
-    const auto catalog = DesktopTheme::BuildCatalog(builtins, DesktopTheme::PathFromUtf8(themes.path().toStdString()));
+    // The production decoder and font reader: the built-ins with art and fonts (EmuAmp) load as in the app.
+    const auto catalog = DesktopTheme::BuildCatalog(
+        builtins, DesktopTheme::PathFromUtf8(themes.path().toStdString()),
+        +[](const std::filesystem::path& path, std::string& error) {
+            return !DesktopTheme::ReadPackageImage(path, error).isNull();
+        },
+        &DesktopTheme::ReadResourceHead);
     CHECK(!catalog.builtin_error && catalog.problems.empty() && catalog.warnings.empty());
     const std::vector<std::string> overlays{"overlay-padrao", "neon", "flat", "compacto", "vidro"};
     for (const auto& id : overlays) {
@@ -274,7 +281,8 @@ void ExercisePresets() {
     };
     DesktopTheme::AppearancePicker picker(context);
     auto* combo = picker.findChild<QComboBox*>(QStringLiteral("overlayTheme"));
-    CHECK(combo != nullptr && combo->count() == 5 &&
+    // The five overlay packages and EmuAmp's overlay layer.
+    CHECK(combo != nullptr && combo->count() == 6 && combo->findData(QStringLiteral("emuamp")) >= 0 &&
           combo->currentData().toString() == QStringLiteral("overlay-padrao"));
     CHECK(picker.findChild<QComboBox*>(QStringLiteral("overlayOption:cor")) == nullptr);
     combo->setCurrentIndex(combo->findData(QStringLiteral("neon")));

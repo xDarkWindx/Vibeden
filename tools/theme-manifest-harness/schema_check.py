@@ -43,7 +43,7 @@ SHIPPED = ["src/yuzu/theme/packages/classic/theme.json",
            "tools/theme-manifest-harness/fixtures/painel-jogo.json",
            "tools/theme-manifest-harness/fixtures/pecas-emuamp.json"] + [
     f"src/yuzu/theme/packages/{name}/theme.json"
-    for name in ("overlay-padrao", "neon", "flat", "compacto", "vidro")]
+    for name in ("overlay-padrao", "neon", "flat", "compacto", "vidro", "emuamp")]
 for path in SHIPPED:
     expect(True, json.load(open(path)), path)
 

@@ -58,7 +58,9 @@ void StatusLeaf::UpdateMargins() {
 }
 
 void StatusLeaf::ApplyLook(const Look& look, const QFont& font, QImage frame_) {
+    // On the label too: under an application style sheet a parent's font does not reach its children.
     setFont(font);
+    label->setFont(font);
     if (const auto color = LookColor(look.color)) {
         // On the leaf (the battery bars read it) and on the label, which may carry its own palette.
         for (QWidget* widget : {static_cast<QWidget*>(this), static_cast<QWidget*>(label)}) {

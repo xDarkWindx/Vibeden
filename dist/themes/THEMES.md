@@ -24,8 +24,14 @@ Top level keys (no others): `formatVersion` (must be `1`), `id`, `name`, `ui`, `
 of `ui`, `library` and `overlay` is required.
 
 - `id`: lowercase letters, digits and `-`. Unique among installed themes. Not a built-in ID: `classic`, `studio`,
-  `lounge`, `overlay-padrao`, `neon`, `flat`, `compacto`, `vidro`.
+  `lounge`, `overlay-padrao`, `neon`, `flat`, `compacto`, `vidro`, `emuamp`.
 - `name`: nonempty text shown to the player.
+- The built-in `emuamp` (EmuAmp) is a full skin to copy from: `ui` with `nativeStatusBar: false`, panels with title
+  bar art, `look` on every status leaf and button, LED images, the font files `fonts/VT323-Regular.ttf` and
+  `fonts/DSEG7Classic-Regular.ttf` (OFL), a playlist-like `library` and an LCD `overlay`. Fullscreen shows only the
+  game, as with any theme. Its cost in windowed mode is measured once on Windows and written here.
+- Picking the interface of a package that also has `library` or `overlay` layers (View → Themes or Configure → UI)
+  takes those along once, each on its defaults; afterwards each layer changes on its own.
 - `ui` is the window layer; its layout must contain exactly one `libraryHost` node, and may hold one `gameSurface`
   and one `overlay`.
 - `library` is the game list layer; its layout must contain exactly one `collection` node.
@@ -65,7 +71,7 @@ font file of the package, as `style.font`; the file is registered once per appli
 change, and one that does not load is logged while the layer's font stays), `size` (points, 6 to 48), `color` and
 `background` (`#RRGGBB[AA]`), `frame` (nine-slice drawn behind; the text sits inside its cuts), `padding` (0 to 64),
 `align` (`left`, `center`, `right`); `actions` also take `pressedFrame` (a pressed or checked button) and refuse
-`align` (buttons center their text).
+`align` (buttons center their text); buttons with a look `frame` share the group's width.
 
 Closed values:
 

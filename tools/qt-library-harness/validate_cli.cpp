@@ -14,6 +14,7 @@
 
 #include <QColor>
 #include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QString>
 #include <QTemporaryDir>
@@ -191,6 +192,33 @@ void ExerciseValidateTheme() {
     const auto columns = Validate(PathOf(tabbed.absolutePath()));
     CHECK(columns.code == DesktopTheme::ValidateProblems && columns.lines.size() == 1 &&
           columns.lines[0].size() == 3);
+
+    // 8.6: the shipped EmuAmp folder, copied out under another ID (its own is reserved), passes the
+    // external loader with its art and font files: the check an author runs on a derived skin.
+    {
+        const auto copy = make("emuamp-copy");
+        const QDir source(QStringLiteral("src/yuzu/theme/packages/emuamp"));
+        for (const char* sub : {"art", "fonts"}) {
+            CHECK(copy.mkpath(QLatin1String(sub)));
+            const QDir from(source.filePath(QLatin1String(sub)));
+            for (const auto& name : from.entryList(QDir::Files)) {
+                CHECK(QFile::copy(from.filePath(name), copy.filePath(QLatin1String(sub) + QLatin1Char('/') + name)));
+            }
+        }
+        QFile manifest(source.filePath(QStringLiteral("theme.json")));
+        CHECK(manifest.open(QIODevice::ReadOnly));
+        auto json = manifest.readAll().toStdString();
+        const auto at = json.find("\"id\": \"emuamp\"");
+        CHECK(at != std::string::npos);
+        json.replace(at, std::string("\"id\": \"emuamp\"").size(), "\"id\": \"emuamp-copy\"");
+        WriteManifest(copy, json);
+        const auto emuamp = Validate(PathOf(copy.absolutePath()));
+        CHECK(emuamp.code == DesktopTheme::ValidateOk && emuamp.output.empty());
+        // Untouched, the folder is refused for its reserved ID only.
+        const auto reserved = Validate(PathOf(source.absolutePath()));
+        CHECK(reserved.code == DesktopTheme::ValidateProblems && reserved.lines.size() == 1 &&
+              reserved.lines[0][1] == "$.id");
+    }
 }
 
 } // namespace
