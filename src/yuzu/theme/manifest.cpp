@@ -293,6 +293,48 @@ Frame ReadFrame(const Json& frame, const std::string& where) {
     return result;
 }
 
+// The look of a status leaf, an actions group or a panel title (8.6 item 1). Its frames and a font
+// that names a file go to `sources`, so the loader checks them like the style's.
+Look ReadLook(std::vector<Warning>* warnings, std::vector<PackageSource>& sources, const Json& object,
+              const std::string& where, bool pressed_frame) {
+    if (pressed_frame) {
+        CheckKeys(object, {"font", "size", "color", "background", "frame", "pressedFrame", "padding", "align"},
+                  where);
+    } else {
+        CheckKeys(object, {"font", "size", "color", "background", "frame", "padding", "align"}, where);
+    }
+    Look look;
+    if (object.contains("font")) {
+        look.font = String(object, "font", where);
+        Require(!look.font.empty(), where + ".font", "Expected a nonempty string");
+        sources.push_back({where + ".font", look.font, true});
+    }
+    if (object.contains("size")) {
+        look.size = static_cast<int>(ClampedNumber(warnings, object, "size", where, 6, 48, true));
+    }
+    for (const auto& [key, color] : {std::pair{"color", &look.color}, std::pair{"background", &look.background}}) {
+        if (object.contains(key)) {
+            *color = String(object, key, where);
+            Require(ValidHexColor(**color, true), where + "." + key, "Invalid hexadecimal color");
+        }
+    }
+    for (const auto& [key, frame] : {std::pair{"frame", &look.frame}, std::pair{"pressedFrame", &look.pressed_frame}}) {
+        if (const auto it = object.find(key); it != object.end()) {
+            *frame = ReadFrame(*it, where + "." + key);
+            sources.push_back({where + "." + key + ".image", (*frame)->image});
+        }
+    }
+    if (object.contains("padding")) {
+        look.padding = static_cast<int>(ClampedNumber(warnings, object, "padding", where, 0, 64, true));
+    }
+    if (object.contains("align")) {
+        look.align = Choice<TextAlign>(object, "align", where,
+                                       {{"left", TextAlign::Left}, {"center", TextAlign::Center},
+                                        {"right", TextAlign::Right}});
+    }
+    return look;
+}
+
 struct LayoutReader {
     bool library;
     std::vector<PackageSource>* package_sources;
@@ -507,7 +549,11 @@ struct LayoutReader {
             break;
         case Kind::Actions:
             CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "items",
-                               "presentation", "emphasis"}, path);
+                               "presentation", "emphasis", "look"}, path);
+            if (const auto look = object.find("look"); look != object.end()) {
+                Require(!library, path + ".look", "look requires the UI layer");
+                node.look = ReadLook(warnings, *package_sources, *look, path + ".look", true);
+            }
             node.items = Strings(object, "items", path);
             for (std::size_t i = 0; i < node.items.size(); ++i) {
                 const auto where = path + ".items[" + std::to_string(i) + "]";
@@ -640,7 +686,25 @@ struct LayoutReader {
             }
             if (const auto bar = object.find("titleBar"); bar != object.end()) {
                 const auto where = path + ".titleBar";
-                CheckKeys(*bar, {"background", "text", "height"}, where);
+                CheckKeys(*bar, {"background", "text", "height", "frame", "glyphs", "look"}, where);
+                if (const auto frame = bar->find("frame"); frame != bar->end()) {
+                    node.title_bar.frame = ReadFrame(*frame, where + ".frame");
+                    package_sources->push_back({where + ".frame.image", node.title_bar.frame->image});
+                }
+                if (const auto glyphs = bar->find("glyphs"); glyphs != bar->end()) {
+                    const auto glyph_path = where + ".glyphs";
+                    CheckKeys(*glyphs, {"collapse", "close"}, glyph_path);
+                    for (const auto& [key, glyph] : {std::pair{"collapse", &node.title_bar.collapse_glyph},
+                                                     std::pair{"close", &node.title_bar.close_glyph}}) {
+                        if (glyphs->contains(key)) {
+                            *glyph = PackageRef(*glyphs, key, glyph_path);
+                            package_sources->push_back({glyph_path + "." + key, *glyph});
+                        }
+                    }
+                }
+                if (const auto look = bar->find("look"); look != bar->end()) {
+                    node.title_bar.look = ReadLook(warnings, *package_sources, *look, where + ".look", false);
+                }
                 for (const auto& [key, color] : {std::pair{"background", &node.title_bar.background},
                                                  std::pair{"text", &node.title_bar.text}}) {
                     if (bar->contains(key)) {
@@ -683,8 +747,12 @@ struct LayoutReader {
         case Kind::Status: {
             Require(!library, path + ".type", "Component is not allowed in this layer");
             CheckNodeKeys(object,
-                          {"type", "id", "grow", "minSize", "maxSize", "visible", "field", "label", "states"},
+                          {"type", "id", "grow", "minSize", "maxSize", "visible", "field", "label", "states",
+                           "look"},
                           path);
+            if (const auto look = object.find("look"); look != object.end()) {
+                node.look = ReadLook(warnings, *package_sources, *look, path + ".look", false);
+            }
             node.field = String(object, "field", path);
             if (!StatusFieldFromName(node.field)) {
                 std::string message = "Unknown status field; accepted: ";
@@ -705,7 +773,11 @@ struct LayoutReader {
                 for (const auto& [name, value] : states->items()) {
                     const auto state_path = where + "." + name;
                     const auto index = static_cast<std::size_t>(*ShaderStateFromName(name));
-                    CheckKeys(value, {"text", "color"}, state_path);
+                    CheckKeys(value, {"text", "color", "image"}, state_path);
+                    if (value.contains("image")) {
+                        node.state_image[index] = PackageRef(value, "image", state_path);
+                        package_sources->push_back({state_path + ".image", node.state_image[index]});
+                    }
                     if (value.contains("text")) {
                         node.state_text[index] = String(value, "text", state_path);
                         Require(node.state_text[index]->size() <= 64, state_path + ".text",
@@ -971,8 +1043,13 @@ LayoutSet BuildLayoutSet(const Json& base, const Json* breakpoints, const std::s
 
 Layer ReadLayer(const Json& object, const std::string& path, bool library,
                 std::vector<Warning>* warnings = nullptr) {
-    CheckKeys(object, {"layout", "variants", "breakpoints", "options", "style"}, path);
+    CheckKeys(object, {"layout", "variants", "breakpoints", "options", "style", "nativeStatusBar"}, path);
     Layer layer;
+    if (const auto native = object.find("nativeStatusBar"); native != object.end()) {
+        Require(!library, path + ".nativeStatusBar", "nativeStatusBar requires the UI layer");
+        Require(native->is_boolean(), path + ".nativeStatusBar", "Expected a boolean");
+        layer.native_status_bar = native->get<bool>();
+    }
     if (object.contains("style")) {
         layer.style = ReadStyle(object.at("style"), path + ".style", library, warnings);
     }

@@ -48,11 +48,35 @@ struct Frame {
     std::array<int, 4> slice{};
 };
 
+enum class TextAlign { Left, Center, Right };
+
+// The look of a `status` leaf, an `actions` group or a panel's title (8.6 item 1). Every field is
+// optional: an omitted one keeps what the layer's style gives.
+struct Look {
+    // A family name or a font file of the package, as `style.font`; a file is in the package's
+    // resources under "font:" + this text.
+    std::string font;
+    int size{0}; // points, 6 to 48; 0 keeps the inherited size
+    std::optional<std::string> color;
+    std::optional<std::string> background;
+    std::optional<Frame> frame;
+    std::optional<Frame> pressed_frame; // `actions` only: the frame of a pressed or checked button
+    std::optional<int> padding;
+    std::optional<TextAlign> align;
+};
+
 // The title bar of a `panel`; an omitted color keeps the window's.
 struct PanelTitleBar {
     std::optional<std::string> background;
     std::optional<std::string> text;
     int height{0}; // 0: the height of the title text and buttons
+    // 8.6 item 2: the bar's own nine-slice art (with it, `background` fills only behind the title),
+    // the "_" and "x" button images ("package:" paths stored as the relative path; empty: the text
+    // glyph) and the title's look.
+    std::optional<Frame> frame;
+    std::string collapse_glyph;
+    std::string close_glyph;
+    std::optional<Look> look;
 };
 
 struct RowField {
@@ -102,6 +126,11 @@ struct Node {
     std::string label;
     std::array<std::optional<std::string>, 4> state_text;
     std::array<std::optional<std::string>, 4> state_color;
+    // shaderState only (8.6 item 3): the package image of the light per state (relative path; empty
+    // paints the light).
+    std::array<std::string, 4> state_image;
+    // `status` and `actions` (8.6 item 1).
+    std::optional<Look> look;
 };
 
 struct Breakpoint {
@@ -170,9 +199,12 @@ struct Style {
 
 // Image node sources are a closed vocabulary: "cover", "screenshot", "logo" and "icon" name the
 // entry media chain, and "package:<relative path>" names a replacement file inside the package.
+// A `font` that names a file (8.6 item 1) is listed too, with `font` set: the loader checks it as a
+// font, not as an image, and keys it "font:<text>".
 struct PackageSource {
     std::string json_path;
     std::string resource;
+    bool font{false};
 };
 
 struct OptionChoice {
@@ -210,6 +242,8 @@ struct Layer {
     std::string base_layout_json;
     std::map<std::string, std::string, std::less<>> variant_layout_json;
     std::string breakpoints_json;
+    // UI layer only (8.6 item 4): false hides the window's own status bar while this layer is applied.
+    bool native_status_bar{true};
     mutable std::map<std::string, CachedLayout, std::less<>> resolved_cache;
 };
 

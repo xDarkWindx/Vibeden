@@ -50,6 +50,9 @@ struct DiscoveryResult {
 };
 
 using ImageDecodeValidator = bool (*)(const std::filesystem::path&, std::string& error);
+// Reads the first bytes (at least four) of a built-in resource into `head`; false with `error` when it
+// cannot be opened. The catalog passes a Qt reader of ":/" paths.
+using FontHeadReader = bool (*)(const std::filesystem::path&, std::string& head, std::string& error);
 
 [[nodiscard]] std::variant<PackageEntry, PackageProblem> LoadPackage(
     const std::filesystem::path& package_dir, ImageDecodeValidator image_validator = nullptr);
@@ -57,10 +60,13 @@ using ImageDecodeValidator = bool (*)(const std::filesystem::path&, std::string&
 // A package shipped in the Qt resources at ":/themes/<expected_id>/". The manifest goes through the same
 // reader and 4.0e policy as an external one; its images (icons, background, frame, package sources)
 // are checked by `image_validator`, which reads the resource path, and listed in `resources` under
-// the same keys. A missing or undecodable image, a font file or an ID that is not the folder's is a
-// problem: the package is left out instead of loading half of it.
+// the same keys. Its font files (the style's and the looks', 8.6 item 6) are checked by the signature
+// `font_reader` reads from the resource. A missing or undecodable image, a font file that is missing or
+// is no font, or an ID that is not the folder's is a problem: the package is left out instead of
+// loading half of it.
 [[nodiscard]] std::variant<PackageEntry, PackageProblem> LoadBuiltinPackage(
-    std::string_view bytes, std::string_view expected_id, ImageDecodeValidator image_validator);
+    std::string_view bytes, std::string_view expected_id, ImageDecodeValidator image_validator,
+    FontHeadReader font_reader = nullptr);
 
 [[nodiscard]] DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir,
                                                ImageDecodeValidator image_validator = nullptr);

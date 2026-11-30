@@ -1124,7 +1124,7 @@ void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
         };
         auto catalog = DesktopTheme::BuildCatalog(
             builtins, Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes",
-            image_validator);
+            image_validator, &DesktopTheme::ReadResourceHead);
         if (catalog.builtin_error) {
             LOG_ERROR(Frontend, "Built-in theme '{}' is invalid: {} {}", DesktopTheme::BuiltinIds[0],
                       catalog.builtin_error->path, catalog.builtin_error->message);

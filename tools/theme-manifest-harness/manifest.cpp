@@ -2113,5 +2113,217 @@ int main() {
               "8.4: pecas-emuamp fixture parses without warnings");
     }
 
+    {
+        // 8.6 items 1 to 4: the look of status, actions and the panel title; the title bar art; the
+        // light's image per state; nativeStatusBar.
+        const auto ui_row = [](const Json& node) {
+            return Json{{"formatVersion", 1}, {"id", "sk"}, {"name", "Sk"},
+                        {"ui", {{"layout", {{"type", "row"}, {"children", Json::array({node, {{"type", "libraryHost"}}})}}}}}};
+        };
+        const Json frame = {{"image", "package:art/button.png"}, {"slice", {4, 4, 4, 4}}};
+        const Json buttons = {{"type", "actions"}, {"items", {"settings"}},
+                              {"look", {{"font", "fonts/VT323-Regular.ttf"}, {"size", 11}, {"color", "#58ff74"},
+                                        {"background", "#000000"}, {"frame", frame},
+                                        {"pressedFrame", {{"image", "package:art/button-pressed.png"}, {"slice", {4, 4, 4, 4}}}},
+                                        {"padding", 3}, {"align", "center"}}}};
+        auto parsed = ParseManifest(ui_row(buttons).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed), "8.6: an actions look parses");
+        if (const auto* ok = std::get_if<ParsedManifest>(&parsed)) {
+            const auto& look = ok->manifest.ui->layout->base.children[0].look;
+            check(look && look->font == "fonts/VT323-Regular.ttf" && look->size == 11 && look->color == "#58ff74" &&
+                      look->background == "#000000" && look->frame && look->frame->image == "art/button.png" &&
+                      look->pressed_frame && look->pressed_frame->image == "art/button-pressed.png" &&
+                      look->padding == 3 && look->align == TextAlign::Center,
+                  "8.6: the look keeps every field");
+            const auto& sources = ok->manifest.ui->package_sources;
+            const auto has = [&](std::string_view path, std::string_view rel, bool font) {
+                return std::ranges::any_of(sources, [&](const PackageSource& source) {
+                    return source.json_path == path && source.resource == rel && source.font == font;
+                });
+            };
+            check(has("$.ui.layout.children[0].look.font", "fonts/VT323-Regular.ttf", true) &&
+                      has("$.ui.layout.children[0].look.frame.image", "art/button.png", false) &&
+                      has("$.ui.layout.children[0].look.pressedFrame.image", "art/button-pressed.png", false),
+                  "8.6: the look's font and frames are listed for the loader");
+        }
+        const auto clamped = ParseManifest(ui_row({{"type", "status"}, {"field", "fps"}, {"look", {{"size", 99}}}}).dump());
+        check(std::holds_alternative<ParsedManifest>(clamped) &&
+                  std::get<ParsedManifest>(clamped).manifest.ui->layout->base.children[0].look->size == 48 &&
+                  !std::get<ParsedManifest>(clamped).warnings.empty() &&
+                  std::get<ParsedManifest>(clamped).warnings[0].json_path == "$.ui.layout.children[0].look.size",
+              "8.6: a look size above 48 is clamped with a warning");
+        const auto refused = [&](const Json& doc, std::string_view path, const char* label) {
+            const auto result = ParseManifest(doc.dump());
+            check(std::holds_alternative<Error>(result) && std::get<Error>(result).path == path, label);
+        };
+        refused(ui_row({{"type", "status"}, {"field", "fps"}, {"look", {{"pressedFrame", frame}}}}),
+                "$.ui.layout.children[0].look.pressedFrame", "8.6: pressedFrame is for actions only");
+        refused(ui_row({{"type", "status"}, {"field", "fps"}, {"look", {{"align", "justify"}}}}),
+                "$.ui.layout.children[0].look.align", "8.6: an unknown alignment is refused");
+        refused(ui_row({{"type", "status"}, {"field", "fps"}, {"look", {{"color", "green"}}}}),
+                "$.ui.layout.children[0].look.color", "8.6: a look color must be hexadecimal");
+        refused(ui_row({{"type", "status"}, {"field", "fps"}, {"look", {{"shadow", true}}}}),
+                "$.ui.layout.children[0].look.shadow", "8.6: an unknown look key is refused");
+        refused(ui_row({{"type", "status"}, {"field", "fps"}, {"look", {{"font", ""}}}}),
+                "$.ui.layout.children[0].look.font", "8.6: an empty look font is refused");
+        const Json library_look = {{"formatVersion", 1}, {"id", "ll"}, {"name", "Ll"},
+                                   {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                                       {{"type", "actions"}, {"items", {"play"}}, {"look", {{"size", 10}}}},
+                                       {{"type", "collection"}, {"view", "grid"}}})}}}}}};
+        refused(library_look, "$.library.layout.children[0].look", "8.6: a look in the library layer is refused");
+
+        // The panel's title bar: frame, glyphs and the title's look.
+        const Json panel = {{"type", "panel"}, {"id", "top"}, {"title", "EMUAMP"}, {"collapsible", true}, {"closable", true},
+                            {"titleBar", {{"background", "#2a2c33"}, {"frame", {{"image", "package:art/title-bar.png"}, {"slice", {3, 6, 3, 6}}}},
+                                          {"glyphs", {{"collapse", "package:art/glyph-minimize.png"}, {"close", "package:art/glyph-close.png"}}},
+                                          {"look", {{"font", "VT323"}, {"align", "center"}}}}},
+                            {"children", {{{"type", "status"}, {"field", "clock"}}}}};
+        parsed = ParseManifest(ui_row(panel).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed), "8.6: a title bar with art parses");
+        if (const auto* ok = std::get_if<ParsedManifest>(&parsed)) {
+            const auto& bar = ok->manifest.ui->layout->base.children[0].title_bar;
+            check(bar.frame && bar.frame->image == "art/title-bar.png" && bar.frame->slice[1] == 6 &&
+                      bar.collapse_glyph == "art/glyph-minimize.png" && bar.close_glyph == "art/glyph-close.png" &&
+                      bar.look && bar.look->font == "VT323" && bar.look->align == TextAlign::Center &&
+                      bar.background == "#2a2c33",
+                  "8.6: the title bar keeps its frame, glyphs and look");
+            const auto& sources = ok->manifest.ui->package_sources;
+            check(std::ranges::any_of(sources, [](const PackageSource& source) {
+                      return source.json_path == "$.ui.layout.children[0].titleBar.glyphs.close" && !source.font;
+                  }) && std::ranges::any_of(sources, [](const PackageSource& source) {
+                      return source.json_path == "$.ui.layout.children[0].titleBar.look.font" && source.font;
+                  }),
+                  "8.6: the glyphs and the title font are listed for the loader");
+        }
+        auto bad_glyph = panel;
+        bad_glyph["titleBar"]["glyphs"] = {{"minimize", "package:art/glyph-minimize.png"}};
+        refused(ui_row(bad_glyph), "$.ui.layout.children[0].titleBar.glyphs.minimize", "8.6: an unknown glyph is refused");
+        bad_glyph["titleBar"]["glyphs"] = {{"close", "art/glyph-close.png"}};
+        refused(ui_row(bad_glyph), "$.ui.layout.children[0].titleBar.glyphs.close", "8.6: a glyph is a package: path");
+        auto bad_bar_look = panel;
+        bad_bar_look["titleBar"]["look"] = {{"pressedFrame", frame}};
+        refused(ui_row(bad_bar_look), "$.ui.layout.children[0].titleBar.look.pressedFrame",
+                "8.6: the title look has no pressedFrame");
+
+        // The light's image per state.
+        const Json light = {{"type", "status"}, {"field", "shaderState"},
+                            {"states", {{"compiling", {{"image", "package:art/led-orange.png"}, {"text", "COMPILING {n}"}}},
+                                        {"idle", {{"image", "package:art/led-off.png"}}}}}};
+        parsed = ParseManifest(ui_row(light).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed) &&
+                  std::get<ParsedManifest>(parsed).manifest.ui->layout->base.children[0].state_image[1] == "art/led-orange.png" &&
+                  std::get<ParsedManifest>(parsed).manifest.ui->layout->base.children[0].state_image[3] == "art/led-off.png" &&
+                  std::get<ParsedManifest>(parsed).manifest.ui->layout->base.children[0].state_image[0].empty(),
+              "8.6: a state image is kept per state");
+        check(std::holds_alternative<ParsedManifest>(parsed) &&
+                  std::ranges::any_of(std::get<ParsedManifest>(parsed).manifest.ui->package_sources,
+                                      [](const PackageSource& source) {
+                                          return source.json_path == "$.ui.layout.children[0].states.compiling.image" &&
+                                                 source.resource == "art/led-orange.png" && !source.font;
+                                      }),
+              "8.6: a state image is listed for the loader");
+        refused(ui_row({{"type", "status"}, {"field", "shaderState"}, {"states", {{"stall", {{"image", "led.png"}}}}}}),
+                "$.ui.layout.children[0].states.stall.image", "8.6: a state image is a package: path");
+
+        // nativeStatusBar.
+        auto native = ui_row({{"type", "status"}, {"field", "fps"}});
+        check(std::get<ParsedManifest>(ParseManifest(native.dump())).manifest.ui->native_status_bar,
+              "8.6: the window's status bar stays by default");
+        native["ui"]["nativeStatusBar"] = false;
+        parsed = ParseManifest(native.dump());
+        check(std::holds_alternative<ParsedManifest>(parsed) &&
+                  !std::get<ParsedManifest>(parsed).manifest.ui->native_status_bar,
+              "8.6: nativeStatusBar false is kept");
+        native["ui"]["nativeStatusBar"] = "no";
+        refused(native, "$.ui.nativeStatusBar", "8.6: nativeStatusBar is a boolean");
+        Json library_native = {{"formatVersion", 1}, {"id", "ln"}, {"name", "Ln"},
+                               {"library", {{"nativeStatusBar", false},
+                                            {"layout", {{"type", "collection"}, {"view", "grid"}}}}}};
+        refused(library_native, "$.library.nativeStatusBar", "8.6: nativeStatusBar is for the UI layer");
+    }
+
+    {
+        // 8.6 items 1 and 6: the looks' files go through the loader; font files load from a folder and,
+        // checked by their signature, from a built-in package.
+        const auto dir = tmp.path / "skin";
+        const std::string ttf = std::string("\x00\x01\x00\x00", 4) + "font-bytes";
+        WriteFile(dir / "fonts/lcd.ttf", ttf);
+        WriteFile(dir / "fonts/fake.ttf", "not a font");
+        WritePng(dir / "art/button.png", 16, 16);
+        WritePng(dir / "art/close.png", 12, 12);
+        Json doc = {{"formatVersion", 1}, {"id", "skin"}, {"name", "Skin"},
+                    {"ui", {{"layout", {{"type", "column"}, {"children", Json::array({
+                        {{"type", "panel"}, {"id", "p"}, {"closable", true},
+                         {"titleBar", {{"glyphs", {{"close", "package:art/close.png"}}}, {"look", {{"font", "Sans"}}}}},
+                         {"children", {{{"type", "actions"}, {"items", {"settings"}},
+                                        {"look", {{"font", "fonts/lcd.ttf"},
+                                                  {"frame", {{"image", "package:art/button.png"}, {"slice", {4, 4, 4, 4}}}}}}}}}},
+                        {{"type", "libraryHost"}}})}}}}}};
+        WriteFile(dir / "theme.json", doc.dump());
+        auto loaded = LoadPackage(dir);
+        const auto* entry = std::get_if<PackageEntry>(&loaded);
+        check(entry && entry->resources.contains("font:fonts/lcd.ttf") && entry->resources.contains("package:art/button.png") &&
+                  entry->resources.contains("package:art/close.png") && !entry->resources.contains("font:Sans"),
+              "8.6: a look's font file and the art are validated resources; a family name is not a file");
+        auto bad = doc;
+        bad["ui"]["layout"]["children"][0]["children"][0]["look"]["font"] = "fonts/fake.ttf";
+        WriteFile(dir / "theme.json", bad.dump());
+        loaded = LoadPackage(dir);
+        const auto* problem = std::get_if<PackageProblem>(&loaded);
+        check(problem && problem->json_path == "$.ui.layout.children[0].children[0].look.font" &&
+                  problem->message.find("signature") != std::string::npos,
+              "8.6: a look font without a font signature is refused with its path");
+        bad["ui"]["layout"]["children"][0]["children"][0]["look"]["font"] = "fonts/none.otf";
+        WriteFile(dir / "theme.json", bad.dump());
+        loaded = LoadPackage(dir);
+        problem = std::get_if<PackageProblem>(&loaded);
+        check(problem && problem->json_path == "$.ui.layout.children[0].children[0].look.font",
+              "8.6: a missing look font file is refused with its path");
+        bad = doc;
+        bad["ui"]["layout"]["children"][0]["titleBar"]["glyphs"]["close"] = "package:art/missing.png";
+        WriteFile(dir / "theme.json", bad.dump());
+        loaded = LoadPackage(dir);
+        problem = std::get_if<PackageProblem>(&loaded);
+        check(problem && problem->json_path == "$.ui.layout.children[0].titleBar.glyphs.close",
+              "8.6: a missing glyph image is refused with its path");
+
+        // Built-in: the font file is a resource, checked by the signature the reader gives.
+        const ImageDecodeValidator decoder = +[](const std::filesystem::path&, std::string&) { return true; };
+        const FontHeadReader reader = +[](const std::filesystem::path& file, std::string& head, std::string& error) {
+            const auto text = Utf8FromPath(file);
+            if (text.find("missing") != std::string::npos) {
+                error = "no such resource";
+                return false;
+            }
+            head = text.find("fake") != std::string::npos ? std::string("<htm") : std::string("\x00\x01\x00\x00", 4);
+            return true;
+        };
+        auto builtin = doc;
+        builtin["id"] = "skin-builtin";
+        builtin["ui"]["style"] = {{"font", "fonts/label.otf"}};
+        const auto good = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder, reader);
+        const auto* good_entry = std::get_if<PackageEntry>(&good);
+        check(good_entry && Utf8FromPath(good_entry->resources.at("font:fonts/lcd.ttf")) == ":/themes/skin-builtin/fonts/lcd.ttf" &&
+                  Utf8FromPath(good_entry->resources.at("$.ui.style.font")) == ":/themes/skin-builtin/fonts/label.otf",
+              "8.6: a built-in package carries font files from its resources");
+        const auto unread = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder, nullptr);
+        const auto* unread_problem = std::get_if<PackageProblem>(&unread);
+        check(unread_problem && unread_problem->json_path == "$.ui.style.font",
+              "8.6: without a reader a built-in font file is not taken on trust");
+        builtin["ui"]["style"]["font"] = "fonts/fake.ttf";
+        const auto fake = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder, reader);
+        const auto* fake_problem = std::get_if<PackageProblem>(&fake);
+        check(fake_problem && fake_problem->json_path == "$.ui.style.font" &&
+                  fake_problem->message.find("signature") != std::string::npos,
+              "8.6: a built-in font resource without a font signature is refused");
+        builtin["ui"]["style"]["font"] = "Sans";
+        builtin["ui"]["layout"]["children"][0]["children"][0]["look"]["font"] = "fonts/missing.ttf";
+        const auto absent = LoadBuiltinPackage(builtin.dump(), "skin-builtin", decoder, reader);
+        const auto* absent_problem = std::get_if<PackageProblem>(&absent);
+        check(absent_problem && absent_problem->json_path == "$.ui.layout.children[0].children[0].look.font" &&
+                  absent_problem->message.find("missing") != std::string::npos,
+              "8.6: a missing built-in look font is refused with its path");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

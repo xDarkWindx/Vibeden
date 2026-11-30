@@ -573,6 +573,35 @@
                 "normal",
                 "primary"
               ]
+            },
+            "look": {
+              "$ref": "#/$defs/actionsLook",
+              "description": "UI layer only: the look of the buttons.",
+              "examples": [
+                {
+                  "font": "fonts/VT323-Regular.ttf",
+                  "size": 12,
+                  "color": "#e8e8e8",
+                  "frame": {
+                    "image": "package:art/button.png",
+                    "slice": [
+                      4,
+                      4,
+                      4,
+                      4
+                    ]
+                  },
+                  "pressedFrame": {
+                    "image": "package:art/button-pressed.png",
+                    "slice": [
+                      4,
+                      4,
+                      4,
+                      4
+                    ]
+                  }
+                }
+              ]
             }
           },
           "required": [
@@ -2138,7 +2167,7 @@
                 "background": {
                   "type": "string",
                   "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
-                  "description": "Title bar color, #RRGGBB or #RRGGBBAA. Omitted: the window's.",
+                  "description": "Title bar color, #RRGGBB or #RRGGBBAA. With a frame it fills only behind the title, so the frame's stripes stop at the text. Omitted: the window's.",
                   "examples": [
                     "#1b2a3a"
                   ]
@@ -2160,10 +2189,107 @@
                     18,
                     24
                   ]
+                },
+                "frame": {
+                  "type": "object",
+                  "properties": {
+                    "image": {
+                      "type": "string",
+                      "pattern": "^package:.+",
+                      "description": "Image inside the package, as package:<relative path>: PNG or JPEG, up to 4096 pixels per axis and 16 MiB.",
+                      "examples": [
+                        "package:art/frame.png"
+                      ]
+                    },
+                    "slice": {
+                      "type": "array",
+                      "minItems": 4,
+                      "maxItems": 4,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4096
+                      },
+                      "description": "Four cuts in pixels, 0 to 4096: top, right, bottom, left.",
+                      "examples": [
+                        [
+                          4,
+                          4,
+                          4,
+                          4
+                        ],
+                        [
+                          8,
+                          6,
+                          8,
+                          6
+                        ]
+                      ]
+                    }
+                  },
+                  "required": [
+                    "image",
+                    "slice"
+                  ],
+                  "additionalProperties": false,
+                  "description": "Nine-slice art of the whole title bar; the title and the buttons sit on it.",
+                  "examples": [
+                    {
+                      "image": "package:art/title-bar.png",
+                      "slice": [
+                        3,
+                        6,
+                        3,
+                        6
+                      ]
+                    }
+                  ]
+                },
+                "glyphs": {
+                  "type": "object",
+                  "properties": {
+                    "collapse": {
+                      "type": "string",
+                      "pattern": "^package:.+",
+                      "description": "Image of the collapse button, as package:<relative path>. Omitted: the text _.",
+                      "examples": [
+                        "package:art/glyph-minimize.png"
+                      ]
+                    },
+                    "close": {
+                      "type": "string",
+                      "pattern": "^package:.+",
+                      "description": "Image of the close button, as package:<relative path>. Omitted: the text \u00d7.",
+                      "examples": [
+                        "package:art/glyph-close.png"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "Images of the title bar buttons.",
+                  "examples": [
+                    {
+                      "collapse": "package:art/glyph-minimize.png",
+                      "close": "package:art/glyph-close.png"
+                    }
+                  ]
+                },
+                "look": {
+                  "$ref": "#/$defs/look",
+                  "description": "The look of the title text.",
+                  "examples": [
+                    {
+                      "font": "fonts/VT323-Regular.ttf",
+                      "size": 12,
+                      "color": "#d6b45a",
+                      "align": "center",
+                      "padding": 4
+                    }
+                  ]
                 }
               },
               "additionalProperties": false,
-              "description": "Look of the title bar: background and text colors and height.",
+              "description": "Look of the title bar: colors, height, nine-slice art, button images and the title's look.",
               "examples": [
                 {
                   "background": "#1b2a3a",
@@ -2332,6 +2458,14 @@
                       "examples": [
                         "#ff3030"
                       ]
+                    },
+                    "image": {
+                      "type": "string",
+                      "pattern": "^package:.+",
+                      "description": "Image of the light in this state, as package:<relative path>, drawn at the text's height. Omitted: the painted light in the state's color.",
+                      "examples": [
+                        "package:art/led-orange.png"
+                      ]
                     }
                   },
                   "additionalProperties": false,
@@ -2361,6 +2495,14 @@
                       "description": "Color of the light in this state, #RRGGBB or #RRGGBBAA. Omitted: red, orange, green or dark gray.",
                       "examples": [
                         "#ff3030"
+                      ]
+                    },
+                    "image": {
+                      "type": "string",
+                      "pattern": "^package:.+",
+                      "description": "Image of the light in this state, as package:<relative path>, drawn at the text's height. Omitted: the painted light in the state's color.",
+                      "examples": [
+                        "package:art/led-orange.png"
                       ]
                     }
                   },
@@ -2392,6 +2534,14 @@
                       "examples": [
                         "#ff3030"
                       ]
+                    },
+                    "image": {
+                      "type": "string",
+                      "pattern": "^package:.+",
+                      "description": "Image of the light in this state, as package:<relative path>, drawn at the text's height. Omitted: the painted light in the state's color.",
+                      "examples": [
+                        "package:art/led-orange.png"
+                      ]
                     }
                   },
                   "additionalProperties": false,
@@ -2422,6 +2572,14 @@
                       "examples": [
                         "#ff3030"
                       ]
+                    },
+                    "image": {
+                      "type": "string",
+                      "pattern": "^package:.+",
+                      "description": "Image of the light in this state, as package:<relative path>, drawn at the text's height. Omitted: the painted light in the state's color.",
+                      "examples": [
+                        "package:art/led-orange.png"
+                      ]
                     }
                   },
                   "additionalProperties": false,
@@ -2445,6 +2603,27 @@
                   "cache": {
                     "text": "CACHE {n}"
                   }
+                }
+              ]
+            },
+            "look": {
+              "$ref": "#/$defs/look",
+              "description": "The look of the leaf: font, colors, frame, padding and alignment.",
+              "examples": [
+                {
+                  "font": "fonts/VT323-Regular.ttf",
+                  "size": 14,
+                  "color": "#58ff74",
+                  "frame": {
+                    "image": "package:art/lcd-inset.png",
+                    "slice": [
+                      3,
+                      3,
+                      3,
+                      3
+                    ]
+                  },
+                  "padding": 2
                 }
               ]
             }
@@ -2790,6 +2969,13 @@
                 }
               }
             }
+          ]
+        },
+        "nativeStatusBar": {
+          "type": "boolean",
+          "description": "UI layer only (refused in the library layer): false hides the window's own status bar while this interface is applied, without changing the player's setting; the next theme gives it back. Default true.",
+          "examples": [
+            false
           ]
         }
       },
@@ -4176,6 +4362,341 @@
           ]
         }
       }
+    },
+    "look": {
+      "type": "object",
+      "properties": {
+        "font": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Font of this element: a family name, or a font file inside the package (a relative path ending in .ttf, .otf, .ttc, .woff or .woff2, as style.font). The file is registered once per applied layer and released on the next change; one that fails to load is logged and the layer's font stays.",
+          "examples": [
+            "fonts/VT323-Regular.ttf",
+            "Segoe UI"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 48,
+          "description": "Font size in points, 6 to 48 (clamped with a warning). Omitted: the inherited size.",
+          "examples": [
+            11,
+            16
+          ]
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "description": "Text color, #RRGGBB or #RRGGBBAA. Omitted: the layer's text color.",
+          "examples": [
+            "#58ff74"
+          ]
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "description": "Fill behind the element, #RRGGBB or #RRGGBBAA, under the frame. Omitted: none.",
+          "examples": [
+            "#06110a"
+          ]
+        },
+        "frame": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string",
+              "pattern": "^package:.+",
+              "description": "Image inside the package, as package:<relative path>: PNG or JPEG, up to 4096 pixels per axis and 16 MiB.",
+              "examples": [
+                "package:art/frame.png"
+              ]
+            },
+            "slice": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "description": "Four cuts in pixels, 0 to 4096: top, right, bottom, left.",
+              "examples": [
+                [
+                  4,
+                  4,
+                  4,
+                  4
+                ],
+                [
+                  8,
+                  6,
+                  8,
+                  6
+                ]
+              ]
+            }
+          },
+          "required": [
+            "image",
+            "slice"
+          ],
+          "additionalProperties": false,
+          "description": "Nine-slice image drawn behind the element (the text sits inside its cuts).",
+          "examples": [
+            {
+              "image": "package:art/lcd-inset.png",
+              "slice": [
+                3,
+                3,
+                3,
+                3
+              ]
+            }
+          ]
+        },
+        "padding": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64,
+          "description": "Space in pixels between the frame's cuts and the text, 0 to 64 (clamped with a warning).",
+          "examples": [
+            2,
+            4
+          ]
+        },
+        "align": {
+          "type": "string",
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "description": "Horizontal alignment of the text: left, center or right. Omitted: left (centered for buttons).",
+          "examples": [
+            "center"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Look of one element (8.6): font, size, colors, nine-slice frame, padding and alignment. Every field is optional.",
+      "examples": [
+        {
+          "font": "fonts/VT323-Regular.ttf",
+          "size": 14,
+          "color": "#58ff74",
+          "frame": {
+            "image": "package:art/lcd-inset.png",
+            "slice": [
+              3,
+              3,
+              3,
+              3
+            ]
+          },
+          "padding": 2
+        }
+      ]
+    },
+    "actionsLook": {
+      "type": "object",
+      "properties": {
+        "font": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Font of this element: a family name, or a font file inside the package (a relative path ending in .ttf, .otf, .ttc, .woff or .woff2, as style.font). The file is registered once per applied layer and released on the next change; one that fails to load is logged and the layer's font stays.",
+          "examples": [
+            "fonts/VT323-Regular.ttf",
+            "Segoe UI"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 48,
+          "description": "Font size in points, 6 to 48 (clamped with a warning). Omitted: the inherited size.",
+          "examples": [
+            11,
+            16
+          ]
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "description": "Text color, #RRGGBB or #RRGGBBAA. Omitted: the layer's text color.",
+          "examples": [
+            "#58ff74"
+          ]
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "description": "Fill behind the element, #RRGGBB or #RRGGBBAA, under the frame. Omitted: none.",
+          "examples": [
+            "#06110a"
+          ]
+        },
+        "frame": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string",
+              "pattern": "^package:.+",
+              "description": "Image inside the package, as package:<relative path>: PNG or JPEG, up to 4096 pixels per axis and 16 MiB.",
+              "examples": [
+                "package:art/frame.png"
+              ]
+            },
+            "slice": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "description": "Four cuts in pixels, 0 to 4096: top, right, bottom, left.",
+              "examples": [
+                [
+                  4,
+                  4,
+                  4,
+                  4
+                ],
+                [
+                  8,
+                  6,
+                  8,
+                  6
+                ]
+              ]
+            }
+          },
+          "required": [
+            "image",
+            "slice"
+          ],
+          "additionalProperties": false,
+          "description": "Nine-slice image of each button (the text sits inside its cuts).",
+          "examples": [
+            {
+              "image": "package:art/button.png",
+              "slice": [
+                4,
+                4,
+                4,
+                4
+              ]
+            }
+          ]
+        },
+        "padding": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64,
+          "description": "Space in pixels between the frame's cuts and the text, 0 to 64 (clamped with a warning).",
+          "examples": [
+            2,
+            4
+          ]
+        },
+        "align": {
+          "type": "string",
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "description": "Horizontal alignment of the text: left, center or right. Omitted: left (centered for buttons).",
+          "examples": [
+            "center"
+          ]
+        },
+        "pressedFrame": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string",
+              "pattern": "^package:.+",
+              "description": "Image inside the package, as package:<relative path>: PNG or JPEG, up to 4096 pixels per axis and 16 MiB.",
+              "examples": [
+                "package:art/frame.png"
+              ]
+            },
+            "slice": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "description": "Four cuts in pixels, 0 to 4096: top, right, bottom, left.",
+              "examples": [
+                [
+                  4,
+                  4,
+                  4,
+                  4
+                ],
+                [
+                  8,
+                  6,
+                  8,
+                  6
+                ]
+              ]
+            }
+          },
+          "required": [
+            "image",
+            "slice"
+          ],
+          "additionalProperties": false,
+          "description": "Nine-slice image of a pressed or checked button. Omitted: the frame.",
+          "examples": [
+            {
+              "image": "package:art/button-pressed.png",
+              "slice": [
+                4,
+                4,
+                4,
+                4
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Look of the group's buttons (8.6): as a status look, plus pressedFrame.",
+      "examples": [
+        {
+          "font": "fonts/VT323-Regular.ttf",
+          "size": 12,
+          "color": "#e8e8e8",
+          "frame": {
+            "image": "package:art/button.png",
+            "slice": [
+              4,
+              4,
+              4,
+              4
+            ]
+          },
+          "pressedFrame": {
+            "image": "package:art/button-pressed.png",
+            "slice": [
+              4,
+              4,
+              4,
+              4
+            ]
+          }
+        }
+      ]
     }
   },
   "type": "object",

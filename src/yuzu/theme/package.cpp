@@ -210,20 +210,29 @@ bool LooksLikeSvg(const std::filesystem::path& file_path) {
                              rest.front() == '>' || rest.front() == '/');
 }
 
-bool ValidateFontFile(const std::filesystem::path& file_path) {
+// One rule for an external file and a built-in resource: a font extension and the signature in the
+// first four bytes.
+bool IsFontSignature(const std::filesystem::path& file_path, std::string_view head) {
     const auto ext = LowerAscii(Utf8FromPath(file_path.extension()));
     if (ext != ".ttf" && ext != ".otf" && ext != ".ttc" && ext != ".woff" && ext != ".woff2") {
         return false;
     }
+    if (head.size() < 4) {
+        return false;
+    }
+    head = head.substr(0, 4);
+    return head == std::string_view("\x00\x01\x00\x00", 4) || head == "true" || head == "OTTO" ||
+           head == "ttcf" || head == "wOFF" || head == "wOF2";
+}
+
+bool ValidateFontFile(const std::filesystem::path& file_path) {
     std::ifstream file(file_path, std::ios::binary);
     char tag[4]{};
     file.read(tag, sizeof(tag));
     if (file.gcount() != sizeof(tag)) {
         return false;
     }
-    const std::string_view head(tag, sizeof(tag));
-    return head == std::string_view("\x00\x01\x00\x00", 4) || head == "true" || head == "OTTO" ||
-           head == "ttcf" || head == "wOFF" || head == "wOF2";
+    return IsFontSignature(file_path, std::string_view(tag, sizeof(tag)));
 }
 
 bool ValidateImageFile(const std::filesystem::path& file_path,
@@ -271,6 +280,39 @@ std::string InvalidImageMessage(const std::filesystem::path& file, const char* w
                                    "declaration, comments or a DOCTYPE without an internal subset)";
     }
     return std::string(what) + " is invalid or exceeds 4096 pixels per axis";
+}
+
+// A `font` text: a family name, or a font file of the package registered under `key`.
+std::optional<PackageProblem> ValidateFont(const std::string& font, const std::string& json_path,
+                                           const std::string& key,
+                                           const std::filesystem::path& canonical_root,
+                                           const std::string& package_label, ResourceMap& resources) {
+    std::error_code ec;
+    const bool is_local_candidate = LooksLikeFontPath(font);
+    if (!is_local_candidate && std::filesystem::exists(canonical_root / PathFromUtf8(font), ec)) {
+        return PackageProblem{package_label, canonical_root / PathFromUtf8(font), json_path,
+                              "Font family name matches a file in the package folder; rename the "
+                              "file or give the font file path with its ttf, otf, ttc or woff extension"};
+    }
+    if (!is_local_candidate) {
+        return std::nullopt;
+    }
+    if (!IsSafeRelativePath(font)) {
+        return PackageProblem{package_label, canonical_root / PathFromUtf8(font), json_path,
+                              "Font path must stay inside the package directory"};
+    }
+    const auto resolved =
+        ResolveContainedFile(canonical_root, canonical_root / PathFromUtf8(font), MaxFontBytes);
+    if (!resolved) {
+        return PackageProblem{package_label, canonical_root / PathFromUtf8(font), json_path,
+                              "Font file is missing or outside the package directory"};
+    }
+    if (!ValidateFontFile(*resolved)) {
+        return PackageProblem{package_label, *resolved, json_path,
+                              "Font needs a ttf, otf, ttc, woff or woff2 extension and signature"};
+    }
+    resources.emplace(key, *resolved);
+    return std::nullopt;
 }
 
 std::optional<PackageProblem> ValidateStyleResources(const Style& style,
@@ -326,31 +368,8 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
     }
 
     if (!style.font.empty()) {
-        std::error_code ec;
         const auto json_path = layer_path + ".style.font";
-        const bool is_local_candidate = LooksLikeFontPath(style.font);
-        if (!is_local_candidate && std::filesystem::exists(canonical_root / PathFromUtf8(style.font), ec)) {
-            return PackageProblem{package_label, canonical_root / PathFromUtf8(style.font), json_path,
-                                  "Font family name matches a file in the package folder; rename the "
-                                  "file or give the font file path with its ttf, otf, ttc or woff extension"};
-        }
-        if (is_local_candidate) {
-            if (!IsSafeRelativePath(style.font)) {
-                return PackageProblem{package_label, canonical_root / PathFromUtf8(style.font), json_path,
-                                      "Font path must stay inside the package directory"};
-            }
-            const auto resolved =
-                ResolveContainedFile(canonical_root, canonical_root / PathFromUtf8(style.font), MaxFontBytes);
-            if (!resolved) {
-                return PackageProblem{package_label, canonical_root / PathFromUtf8(style.font), json_path,
-                                      "Font file is missing or outside the package directory"};
-            }
-            if (!ValidateFontFile(*resolved)) {
-                return PackageProblem{package_label, *resolved, json_path,
-                                      "Font needs a ttf, otf, ttc, woff or woff2 extension and signature"};
-            }
-            resources.emplace(json_path, *resolved);
-        }
+        return ValidateFont(style.font, json_path, json_path, canonical_root, package_label, resources);
     }
 
     return std::nullopt;
@@ -363,7 +382,14 @@ std::optional<PackageProblem> ValidatePackageSources(const Layer& layer,
                                                      const std::string& package_label,
                                                      ResourceMap& resources,
                                                      ImageDecodeValidator image_validator) {
-    for (const auto& [json_path, rel] : layer.package_sources) {
+    for (const auto& [json_path, rel, font] : layer.package_sources) {
+        if (font) {
+            if (auto problem = ValidateFont(rel, json_path, "font:" + rel, canonical_root, package_label,
+                                            resources)) {
+                return problem;
+            }
+            continue;
+        }
         const auto key = "package:" + rel;
         if (resources.contains(key)) {
             continue;
@@ -410,10 +436,40 @@ std::optional<PackageProblem> ValidateBuiltinImage(const std::string& id, const 
     return std::nullopt;
 }
 
+// A font file of a built-in package is a resource ":/themes/<id>/<rel>" (8.6 item 6): the same
+// extension and signature rule as an external file, read from the resource by `font_reader`.
+std::optional<PackageProblem> ValidateBuiltinFont(const std::string& id, const std::string& font,
+                                                  const std::string& json_path, const std::string& key,
+                                                  ResourceMap& resources, FontHeadReader font_reader) {
+    if (!LooksLikeFontPath(font)) {
+        return std::nullopt; // a family name
+    }
+    const auto file = PathFromUtf8(":/themes/" + id + "/" + font);
+    if (!IsSafeRelativePath(font)) {
+        return PackageProblem{id, file, json_path, "Font path must stay inside the package directory"};
+    }
+    if (font_reader == nullptr) {
+        return PackageProblem{id, file, json_path,
+                              "Built-in font files need a resource reader to be validated"};
+    }
+    std::string head;
+    std::string error;
+    if (!font_reader(file, head, error)) {
+        return PackageProblem{id, file, json_path, "Built-in font file is missing: " + error};
+    }
+    if (!IsFontSignature(file, head)) {
+        return PackageProblem{id, file, json_path,
+                              "Font needs a ttf, otf, ttc, woff or woff2 extension and signature"};
+    }
+    resources.emplace(key, file);
+    return std::nullopt;
+}
+
 std::optional<PackageProblem> ValidateBuiltinStyle(const Style& style, const std::string& id,
                                                    const std::string& layer_path,
                                                    ResourceMap& resources,
-                                                   ImageDecodeValidator image_validator) {
+                                                   ImageDecodeValidator image_validator,
+                                                   FontHeadReader font_reader) {
     for (const auto& [icon_id, rel] : style.icons) {
         const auto json_path = layer_path + ".style.icons." + icon_id;
         if (auto problem =
@@ -435,10 +491,9 @@ std::optional<PackageProblem> ValidateBuiltinStyle(const Style& style, const std
             return problem;
         }
     }
-    if (!style.font.empty() && LooksLikeFontPath(style.font)) {
-        return PackageProblem{id, PathFromUtf8(":/themes/" + id + "/" + style.font),
-                              layer_path + ".style.font",
-                              "Built-in packages name an installed font family, not a font file"};
+    if (!style.font.empty()) {
+        const auto json_path = layer_path + ".style.font";
+        return ValidateBuiltinFont(id, style.font, json_path, json_path, resources, font_reader);
     }
     return std::nullopt;
 }
@@ -447,7 +502,8 @@ std::optional<PackageProblem> ValidateBuiltinStyle(const Style& style, const std
 
 std::variant<PackageEntry, PackageProblem> LoadBuiltinPackage(std::string_view bytes,
                                                               std::string_view expected_id,
-                                                              ImageDecodeValidator image_validator) {
+                                                              ImageDecodeValidator image_validator,
+                                                              FontHeadReader font_reader) {
     const std::string id(expected_id);
     const auto manifest_path = PathFromUtf8(":/themes/" + id + "/theme.json");
     auto parsed = ParseManifest(bytes);
@@ -462,8 +518,8 @@ std::variant<PackageEntry, PackageProblem> LoadBuiltinPackage(std::string_view b
     ResourceMap resources;
     const auto validate_layer = [&](const Layer& layer,
                                     const std::string& layer_path) -> std::optional<PackageProblem> {
-        if (auto problem =
-                ValidateBuiltinStyle(layer.style, id, layer_path, resources, image_validator)) {
+        if (auto problem = ValidateBuiltinStyle(layer.style, id, layer_path, resources, image_validator,
+                                                font_reader)) {
             return problem;
         }
         for (const auto& group : layer.options) {
@@ -473,12 +529,19 @@ std::variant<PackageEntry, PackageProblem> LoadBuiltinPackage(std::string_view b
                 }
                 const auto opt_path = layer_path + ".options." + group.id + ".choices." + choice.id;
                 if (auto problem = ValidateBuiltinStyle(*choice.style, id, opt_path, resources,
-                                                        image_validator)) {
+                                                        image_validator, font_reader)) {
                     return problem;
                 }
             }
         }
-        for (const auto& [json_path, rel] : layer.package_sources) {
+        for (const auto& [json_path, rel, font] : layer.package_sources) {
+            if (font) {
+                if (auto problem = ValidateBuiltinFont(id, rel, json_path, "font:" + rel, resources,
+                                                       font_reader)) {
+                    return problem;
+                }
+                continue;
+            }
             const auto key = "package:" + rel;
             if (resources.contains(key)) {
                 continue;

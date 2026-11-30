@@ -127,6 +127,32 @@ STATUS_CASES = [
 for passes, doc, label in STATUS_CASES:
     expect(passes, doc, label)
 
+# 8.6 items 1 to 4: looks, the title bar art, the light's images and nativeStatusBar.
+FRAME = {"image": "package:art/b.png", "slice": [4, 4, 4, 4]}
+SKIN_CASES = [
+    (True, ui_row({"type": "actions", "items": ["settings"],
+                   "look": {"font": "fonts/a.ttf", "size": 12, "color": "#58ff74", "background": "#000000",
+                            "frame": FRAME, "pressedFrame": FRAME, "padding": 2, "align": "center"}}),
+     "actions look with pressedFrame"),
+    (True, ui_row({"type": "status", "field": "fps", "look": {"font": "VT323", "frame": FRAME, "align": "right"}}),
+     "status look"),
+    (False, ui_row({"type": "status", "field": "fps", "look": {"pressedFrame": FRAME}}), "pressedFrame on status"),
+    (False, ui_row({"type": "status", "field": "fps", "look": {"align": "justify"}}), "unknown look alignment"),
+    (False, ui_row({"type": "status", "field": "fps", "look": {"size": 4}}), "look size below 6"),
+    (True, ui_row({**PANEL, "titleBar": {"frame": FRAME, "glyphs": {"collapse": "package:m.png", "close": "package:c.png"},
+                                         "look": {"align": "center"}}}), "title bar with art and look"),
+    (False, ui_row({**PANEL, "titleBar": {"glyphs": {"minimize": "package:m.png"}}}), "unknown glyph"),
+    (False, ui_row({**PANEL, "titleBar": {"glyphs": {"close": "c.png"}}}), "glyph without package:"),
+    (True, ui_row({"type": "status", "field": "shaderState", "states": {"idle": {"image": "package:art/led-off.png"}}}),
+     "state image"),
+    (False, ui_row({"type": "status", "field": "shaderState", "states": {"idle": {"image": "led.png"}}}),
+     "state image without package:"),
+    (True, base(ui={**UI, "nativeStatusBar": False}), "nativeStatusBar false"),
+    (False, base(ui={**UI, "nativeStatusBar": "no"}), "nativeStatusBar as text"),
+]
+for passes, doc, label in SKIN_CASES:
+    expect(passes, doc, label)
+
 # 5a item 1: option groups and choices may carry a nonempty name.
 def named_options(group_name, choice_name):
     group = {"choices": {"a": {} if choice_name is None else {"name": choice_name}}}
@@ -246,7 +272,7 @@ for index, block in enumerate(GUIDE_BLOCKS):
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
-total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(OVERLAY_CASES) + len(PANEL_CASES) + len(STATUS_CASES) + len(SHIPPED) + len(FIELDS) +
+total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(OVERLAY_CASES) + len(PANEL_CASES) + len(STATUS_CASES) + len(SKIN_CASES) + len(SHIPPED) + len(FIELDS) +
          len(SYNTHETIC) + GUIDE_CHECKS + len(GUIDE_BLOCKS))
 print(f"schema_check: {total} cases passed ({len(FIELDS)} fields annotated, "
       f"{GUIDE_CHECKS} schema values named in THEMES.md)")

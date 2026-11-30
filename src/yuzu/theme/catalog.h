@@ -46,9 +46,11 @@ struct BuiltinSource {
 
 // `builtins` are the shipped packages, the fallback first (Classic); a later one that fails is left
 // out with a problem. `themes_dir` is the user's themes/ folder (missing is fine).
+// `font_reader` reads the font files of the built-ins (LoadBuiltinPackage).
 [[nodiscard]] Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
                                    const std::filesystem::path& themes_dir,
-                                   ImageDecodeValidator image_validator = nullptr);
+                                   ImageDecodeValidator image_validator = nullptr,
+                                   FontHeadReader font_reader = nullptr);
 // The shipped Classic alone (its theme.json bytes), for callers without the other built-ins.
 [[nodiscard]] Catalog BuildCatalog(std::string_view classic_bytes,
                                    const std::filesystem::path& themes_dir,

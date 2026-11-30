@@ -8,10 +8,12 @@
 namespace DesktopTheme {
 
 Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
-                     const std::filesystem::path& themes_dir, ImageDecodeValidator image_validator) {
+                     const std::filesystem::path& themes_dir, ImageDecodeValidator image_validator,
+                     FontHeadReader font_reader) {
     Catalog catalog;
     for (std::size_t i = 0; i < builtins.size(); ++i) {
-        auto loaded = LoadBuiltinPackage(builtins[i].bytes, builtins[i].id, image_validator);
+        auto loaded = LoadBuiltinPackage(builtins[i].bytes, builtins[i].id, image_validator,
+                                         font_reader);
         if (auto* problem = std::get_if<PackageProblem>(&loaded)) {
             if (i == 0) {
                 catalog.builtin_error = Error{problem->json_path, problem->message};
