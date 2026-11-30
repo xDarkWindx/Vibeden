@@ -273,14 +273,14 @@ O que o overlay do Fritchii mostra e nós não: RAM usada e livre (`GetProcessMe
 - **"Limitado por":** depois da GPU ocupada; o alvo vem do limite de velocidade e da taxa do jogo, nunca de ajuste por título (o do Fritchii usa o `oot_30fps`, do Ocarina).
 - **Fora:** os padrões do Fritchii ligados ao ID do Ocarina (herói da biblioteca, cache de shaders, alvo do gráfico): proibidos aqui (`AGENTS.md` 4).
 
-### 8.1c Prova principal "EmuAmp" (planejador, 2026-11-30; pedido do usuário, com maquete: "quero um tema assim")
+### 8.1c Prova principal "EmuAmp" (planejador, 2026-11-30; maquete final do usuário: "agora sim")
 
-Vem logo depois da 8 e da 6b, antes das outras provas. Pacote `emuamp`: painéis retrô (borda chanfrada, barra de título), visor de cristal líquido, jogo num painel com moldura, monitor de desempenho ao lado, barra inferior de botões e chips. Os botões da maquete são ilustrativos: entram as funções mais usadas. Arte e fonte próprias (script nosso, fonte livre), sem recurso de skin de terceiros.
+Vem logo depois da 8 e da 6b, antes das outras provas. Pacote `emuamp`: painel de controles (visor de cristal líquido com nome, tempo ativo e jogo; LOAD, FULL, RESET, CLOSE), monitor de desempenho (gráfico, FPS, tempo de quadro, MEM, RAM), tela do jogo num painel com moldura, barra inferior (SETTINGS, chips, INPUT com controle e bateria, VRAM e FPS, relógio). Arte e fonte próprias (script nosso; fontes OFL, como DSEG7 nos dígitos), sem recurso de skin de terceiros.
 
-- **Já existe:** molduras de 9 fatias (`frame`, 4.0d) e texto de título; `statusChips`; `open-file` (LOAD ROM); fonte e cores do pacote.
-- **Peças novas, nesta ordem:** (1) 6b: `gameSurface` e `visibleWhen`; (2) o overlay da 8 como folha de layout (`overlay`, com os mesmos blocos e estilo), além do `dock`; (3) comandos de emulação ligados às ações que já existem: `pause-toggle`, `stop`, `restart`, `speed-toggle` (acelerar = limite de velocidade), `fullscreen`, `screenshot`, `mute-toggle`, `close`, com habilitação seguindo a ação; (4) folha `status` (7c) com `gameTitle`, `activeTime`, `backend`, `dockedMode`, `scale`, `fps`, `frameTime`, `speed`, `controller` (controle ou teclado do jogador 1) e `battery` (nível e carga, de `EmulatedController::GetBatteryValues`, por evento do SDL: `sdl_driver.cpp:500,619`); (5) folha `setting` (7a) para volume e limite de velocidade como slider; (6) MEM e RAM da 8b.
-- **Não existe no emulador:** save state (nenhum emulador de Switch tem). S.STATE e L.STATE da maquete viram Screenshot e Mute, e SLOT vira o visor de velocidade; o layout fica.
-- **Aceite:** passa no `--validate-theme`; print ao lado da maquete; todos os botões agem pelo comando e pelo controle; sem jogo, a tela mostra a biblioteca no painel; o custo com o jogo rodando é medido como o da 6b (A/B, orçamento de 3%).
+- **Botões → comandos:** LOAD `open-file` e SETTINGS `settings` (existem); FULL `fullscreen`, RESET `restart`, CLOSE `stop` (novos, ligados às ações da `MainWindow`, habilitação seguindo a ação); "_" e "×" de cada painel → `panel-toggle:<id>` (recolhe e esconde o painel, guardado como ajuste do jogador).
+- **Peças novas:** 6b (`gameSurface`, `visibleWhen`, folha `overlay`); comandos acima; folha `status` (7c) com `gameTitle`, `activeTime`, `buildName` (no lugar do "v2.8"), `backend`, `dockedMode`, `scale`, `fps`, `vram`, `clock`, `controller` e `battery` (níveis em barras; % quando o SDL der número; evento do SDL, `sdl_driver.cpp:500,619`); MEM = memória do processo e RAM = livre no sistema (8b).
+- **Tela pequena:** breakpoint por altura (1280×720 lógicos a 300% em 4K) recolhe os painéis de cima e deixa só a barra de baixo.
+- **Aceite:** passa no `--validate-theme`; print ao lado da maquete; botões por mouse e controle; sem jogo, a biblioteca ocupa o painel da tela; custo como o da 6b (A/B, orçamento de 3%).
 
 ### 8.1 Prova "Fritchii" (planejador, 2026-11-30; pedido do usuário, com prints do Fritchii v6.5)
 
