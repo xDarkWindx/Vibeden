@@ -550,8 +550,13 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
     auto manifest = std::move(parsed_manifest.manifest);
     auto warnings = std::move(parsed_manifest.warnings);
     if (IsBuiltinId(manifest.id)) {
-        return PackageProblem{manifest.id, *canonical_manifest, "$.id",
-                              "Package ID is reserved for a built-in theme"};
+        std::string message = "Package ID is reserved for a built-in theme (";
+        for (const auto builtin : BuiltinIds) {
+            message += std::string(builtin) + ", ";
+        }
+        message.resize(message.size() - 2);
+        message += "); use another id";
+        return PackageProblem{manifest.id, *canonical_manifest, "$.id", std::move(message)};
     }
 
     ResourceMap resources;

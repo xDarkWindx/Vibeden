@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <set>
 #include <utility>
@@ -57,7 +58,19 @@ Enum Choice(const Json& object, const char* key, const std::string& path,
             return value;
         }
     }
-    Fail(path + "." + key, "Unknown value");
+    // Say what is accepted here: an agent fixing a package from the message has no other source.
+    std::string message = "Unknown value; accepted: ";
+    for (const auto& choice : choices) {
+        message += std::string(choice.first) + ", ";
+    }
+    message.resize(message.size() - 2);
+    Fail(path + "." + key, std::move(message));
+}
+
+std::string FormatBound(double value) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%g", value);
+    return text;
 }
 
 double Number(const Json& object, const char* key, const std::string& path, double minimum,
@@ -66,7 +79,10 @@ double Number(const Json& object, const char* key, const std::string& path, doub
     Require(value.is_number() && (!integer || value.is_number_integer()), path + "." + key,
             "Expected a number of the required type");
     const auto number = value.get<double>();
-    Require(number >= minimum && number <= maximum, path + "." + key, "Value out of range");
+    if (number < minimum || number > maximum) {
+        Fail(path + "." + key, "Value out of range; accepted: " + FormatBound(minimum) + " to " +
+                                   FormatBound(maximum));
+    }
     return number;
 }
 
