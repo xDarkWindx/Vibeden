@@ -18,3 +18,6 @@ no mutante `n2-3d-macro-write-pure`. Com macros na frente, o ganho de `writer` f
 **Delta de P1-B1 (10.133)** no `dev` em `ed7602cc..da0381dd`; pede-se a leitura do diff.
 
 **Diffs de F1, Q1, B2 e T2:** parecer em `critical-path-study.md` 10.134. Modos novos aguardam deltas do planejador.
+
+**Deltas de 10.135 no `dev`, para leitura:** F1 (`7da06a7e`, `909e789e` por cherry-pick), Q1 (`0a4f8117..f4a28852`),
+B2 (`7795062f`, `0727a45c`), T2 (`fee13fd0..b0a76816`); contagens no `validation-log.md`.

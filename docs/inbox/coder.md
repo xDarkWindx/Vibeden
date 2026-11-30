@@ -7,11 +7,10 @@ Deltas de `critical-path-study.md` 10.135, que aceita os seis [B] do parecer 10.
 
 1. Delta do F1 entrou no `dev` (cherry-pick de `7da06a7e`, `909e789e`).
 2. Delta do Q1 entrou em `f4a28852`.
-3. **Delta do B2** (B2-B1 e B2-B2): só posta com faixas contíguas e mapa da mesma geração; o teste de página de lista
-   na mesma tomada da trava; a decisão "sem espera de GPU" válida durante a operação.
+3. Delta do B2 entrou em `0727a45c`.
 4. Delta do T2 entrou em `b0a76816`.
 
-É o delta único de cada pacote. Um [B] novo no mesmo pacote volta ao planejador; não se abre terceiro giro.
+**Os quatro deltas de 10.135 estão no `dev`; fila vazia para o codador.** É o delta único de cada pacote. Um [B] novo no mesmo pacote volta ao planejador; não se abre terceiro giro.
 
 Já no `dev`, padrão no caminho de hoje: leva 1, T1, T2, N1, N2, B1, B2, F1, Q1, W1, E1 a E3, delta de P1-B1.
 
