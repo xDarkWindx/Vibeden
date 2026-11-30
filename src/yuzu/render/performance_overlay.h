@@ -36,6 +36,14 @@ public:
     explicit PerformanceOverlay(MainWindow* parent, QWidget* anchor);
     ~PerformanceOverlay();
 
+    /// The window flags of the floating overlay; an `overlay` slot of the theme embeds it instead (6b).
+    static Qt::WindowFlags FloatingFlags() {
+        return Qt::FramelessWindowHint | Qt::Tool;
+    }
+    /// After DesktopTheme::PlaceOverlay moved it: in a slot the layout places it, floating it goes back to its
+    /// anchor.
+    void Placed();
+
     /// The active overlay theme (desenho-tecnico-ui-temas.md 8.2): its blocks less the ones the player hid, and the
     /// player's anchor and offset for this package. The overlay keeps measuring the same figures whatever it shows.
     void SetTheme(const DesktopTheme::OverlaySettings& settings, std::vector<DesktopTheme::OverlayBlock> hidden,

@@ -79,6 +79,7 @@
 #endif
 
 #include <QActionGroup>
+#include <QApplication>
 #include <QTabWidget>
 #include <QCheckBox>
 #include <QClipboard>
@@ -951,6 +952,10 @@ void MainWindow::InitializeTheme() {
                 UISettings::values.appearance_choice = DesktopTheme::FormatChoice(choice);
                 theme_recovery_note.clear();
             });
+    // A new composition takes the running game (and the embedded overlay) before the old one goes.
+    connect(
+        theme_host, &DesktopTheme::ThemeHost::CompositionSwapped, this,
+        [this] { PlaceGameSurface(theme_host->GameRunning()); }, Qt::DirectConnection);
     connect(theme_host, &DesktopTheme::ThemeHost::VariantApplyFailed, this,
             [this](const DesktopTheme::ApplyProblem& problem) {
                 QMessageBox::warning(
@@ -1230,6 +1235,8 @@ void MainWindow::InitializeWidgets() {
     loading_screen = new LoadingScreen(this);
     loading_screen->hide();
     ui->horizontalLayout->addWidget(loading_screen);
+    game_surface = std::make_unique<DesktopTheme::GameSurfaceHost>(
+        *render_window, *ui->horizontalLayout, std::vector<QWidget*>{loading_screen});
     connect(loading_screen, &LoadingScreen::Hidden, this, [&] {
         loading_screen->Clear();
         if (emulation_running) {
@@ -2194,9 +2201,14 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     if (controller_router != nullptr) {
         controller_router->StopRepeat();
     }
+    // 6b: the focus goes back here when a game that ran in the theme's game surface stops.
+    game_surface->RememberTrigger(QApplication::focusWidget());
     SCOPE_EXIT {
         if (!emulation_running) {
             game_list->ResumeAfterGame();
+            // A cancelled or failed boot gives the surface back exactly as a stop does.
+            PlaceGameSurface(false);
+            game_surface->RestoreTrigger();
         }
     };
 
@@ -2308,8 +2320,9 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     frontend_return.BeginSession();
     ClearReturnToFrontendFilters();
     ConfigureReturnToFrontendFilters();
+    // In the single window the game takes the theme's game surface, or the whole window without one.
+    PlaceGameSurface(true);
     if (ui->action_Single_Window_Mode->isChecked()) {
-        LibrarySurface()->hide();
         game_list_placeholder->hide();
     }
     status_bar_update_timer.start(500);
@@ -2495,6 +2508,7 @@ void MainWindow::OnEmulationStopped() {
     render_window->hide();
     loading_screen->hide();
     loading_screen->Clear();
+    PlaceGameSurface(false);
     OnGameListShowList(!game_list->IsEmpty());
     game_list->ResumeAfterGame();
     game_list->RestoreAfterLaunch();
@@ -2534,6 +2548,7 @@ void MainWindow::OnEmulationStopped() {
 
     // Enable game list
     game_list->setEnabled(true);
+    game_surface->RestoreTrigger();
 
     Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
     QtCommon::system->HIDCore().ReloadInputDevices();
@@ -3612,6 +3627,7 @@ void MainWindow::OnLoadComplete() {
     policies_overlay = new PoliciesOverlay(this, render_window);
     // Styled before they show, so the first frame already has the theme.
     PushOverlayTheme();
+    PlacePerformanceOverlay();
     perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
     policies_overlay->setVisible(ui->action_Show_Policies_Overlay->isChecked());
 }
@@ -3773,8 +3789,11 @@ void MainWindow::ShowFullscreen() {
         window->showNormal();
     };
 
+    game_fullscreen = true;
     if (ui->action_Single_Window_Mode->isChecked()) {
         UISettings::values.geometry = saveGeometry();
+        // Only the game in fullscreen: it leaves the theme's game surface and the composition hides.
+        PlaceGameSurface(emulation_running);
 
         ui->menubar->hide();
         statusBar()->hide();
@@ -3787,6 +3806,7 @@ void MainWindow::ShowFullscreen() {
 }
 
 void MainWindow::HideFullscreen() {
+    game_fullscreen = false;
     if (ui->action_Single_Window_Mode->isChecked()) {
         if (UsingExclusiveFullscreen()) {
             showNormal();
@@ -3801,6 +3821,8 @@ void MainWindow::HideFullscreen() {
 
         statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
         ui->menubar->show();
+        // The composition comes back at the window's restored geometry, the game in its surface.
+        PlaceGameSurface(emulation_running);
     } else {
         if (UsingExclusiveFullscreen()) {
             render_window->showNormal();
@@ -3819,24 +3841,60 @@ void MainWindow::ToggleWindowMode() {
     if (ui->action_Single_Window_Mode->isChecked()) {
         // Render in the main window...
         render_window->BackupGeometry();
-        ui->horizontalLayout->addWidget(render_window);
+        // The main layout, or the theme's game surface while a game runs (the composition hides
+        // without one).
+        PlaceGameSurface(emulation_running);
         render_window->setFocusPolicy(Qt::StrongFocus);
         if (emulation_running) {
             render_window->setVisible(true);
             render_window->setFocus();
-            LibrarySurface()->hide();
         }
 
     } else {
         // Render in a separate window...
-        ui->horizontalLayout->removeWidget(render_window);
-        render_window->setParent(nullptr);
+        PlaceGameSurface(emulation_running); // its own window
         render_window->setFocusPolicy(Qt::NoFocus);
         if (emulation_running) {
             render_window->setVisible(true);
             render_window->RestoreGeometry();
             LibrarySurface()->show();
         }
+    }
+}
+
+void MainWindow::PlaceGameSurface(bool running) {
+    if (!game_surface) {
+        return;
+    }
+    QWidget* slot = theme_host != nullptr ? theme_host->GameSlot() : nullptr;
+    game_surface_state = {ui->action_Single_Window_Mode->isChecked(), running, game_fullscreen,
+                          slot != nullptr};
+    if (theme_host != nullptr) {
+        theme_host->SetGameRunning(running);
+    }
+    const auto plan = DesktopTheme::PlanGameSurface(game_surface_state);
+    if (game_surface->Apply(plan, slot, LibrarySurface()) > 0) {
+        LOG_INFO(Frontend, "Game surface: {} (single window {}, running {}, fullscreen {})",
+                 plan.game == DesktopTheme::GameHome::Slot         ? "theme slot"
+                 : plan.game == DesktopTheme::GameHome::MainLayout ? "main window"
+                                                                   : "own window",
+                 game_surface_state.single_window, running, game_fullscreen);
+    }
+    PlacePerformanceOverlay();
+}
+
+void MainWindow::PlacePerformanceOverlay() {
+    if (perf_overlay == nullptr) {
+        return;
+    }
+    QWidget* slot = theme_host != nullptr ? theme_host->OverlaySlot() : nullptr;
+    // Embedded only while the composition shows; fullscreen and a hidden composition float it again.
+    const bool shown = DesktopTheme::PlanGameSurface(game_surface_state).composition !=
+                       DesktopTheme::CompositionAction::Hide;
+    QWidget* target = shown ? slot : nullptr;
+    if (DesktopTheme::PlaceOverlay(*perf_overlay, target, *this, PerformanceOverlay::FloatingFlags())) {
+        LOG_INFO(Frontend, "Performance overlay: {}", target != nullptr ? "theme slot" : "floating");
+        perf_overlay->Placed();
     }
 }
 

@@ -29,6 +29,7 @@
 #include "qt_common/util/game.h"
 #include "yuzu/hotkeys.h"
 #include "yuzu/theme/frontend_return.h"
+#include "yuzu/theme/game_surface.h"
 #include "yuzu/theme/overlay.h"
 #include "yuzu/user_data_migration.h"
 
@@ -425,6 +426,11 @@ private slots:
     void ShowFullscreen();
     void HideFullscreen();
     void ToggleWindowMode();
+    // Puts the render window (and the loading screen) where the active composition wants it for the
+    // run state, and the visibleWhen nodes with it (desenho-tecnico-ui-temas.md 6b).
+    void PlaceGameSurface(bool running);
+    // The performance overlay into the theme's overlay slot while the composition shows, else floating.
+    void PlacePerformanceOverlay();
     void ResetWindowSize(u32 width, u32 height);
     void ResetWindowSize720();
     void ResetWindowSize900();
@@ -552,6 +558,10 @@ private:
     QTimer shutdown_timer;
     OverlayDialog* shutdown_dialog{};
     PerformanceOverlay* perf_overlay = nullptr;
+    std::unique_ptr<DesktopTheme::GameSurfaceHost> game_surface;
+    DesktopTheme::SurfaceState game_surface_state;
+    // Set by ShowFullscreen and cleared by HideFullscreen: fullscreen shows only the game.
+    bool game_fullscreen = false;
     PoliciesOverlay* policies_overlay = nullptr;
     // The resolved overlay layer of the current choice (RefreshOverlayTheme).
     DesktopTheme::OverlaySettings overlay_settings = DesktopTheme::FallbackOverlaySettings();

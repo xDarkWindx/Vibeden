@@ -56,7 +56,7 @@ OverlaySnapshot::Level TailLevel(const Common::OverlayFigures::Tail& tail) {
 PerformanceOverlay::PerformanceOverlay(MainWindow* parent, QWidget* anchor)
     : QWidget(parent), m_mainWindow{parent}, m_anchor{anchor} {
     setAttribute(Qt::WA_TranslucentBackground);
-    setWindowFlags(Qt::FramelessWindowHint | Qt::Tool);
+    setWindowFlags(FloatingFlags());
     raise();
 
     auto* box = new QVBoxLayout(this);
@@ -66,10 +66,7 @@ PerformanceOverlay::PerformanceOverlay(MainWindow* parent, QWidget* anchor)
         tr("The tail (frames above 40 ms per minute and the 1% low) is computed from the time of each presented frame "
            "of the last 60 s, collected only while this overlay is visible."));
     box->addWidget(m_view);
-    connect(m_view, &OverlayView::SizeHintChanged, this, [this] {
-        resize(m_view->sizeHint());
-        resetPosition();
-    });
+    connect(m_view, &OverlayView::SizeHintChanged, this, [this] { Placed(); });
     resize(m_view->sizeHint());
     m_gameStart = std::chrono::steady_clock::now();
 
@@ -92,11 +89,22 @@ void PerformanceOverlay::SetTheme(const DesktopTheme::OverlaySettings& settings,
     m_margin = settings.margin;
     m_offset = QPoint(position.offset.x, position.offset.y);
     m_view->SetTheme(settings, std::move(hidden));
+    Placed();
+}
+
+void PerformanceOverlay::Placed() {
+    if (!isWindow()) {
+        updateGeometry(); // embedded: the slot's layout takes the new size hint
+        return;
+    }
     resize(m_view->sizeHint());
     resetPosition();
 }
 
 void PerformanceOverlay::resetPosition() {
+    if (!isWindow()) {
+        return; // embedded in a theme slot: the layout places it, not the anchor
+    }
     const QRect area = AnchorArea(m_anchor.data(), m_mainWindow);
     m_lastArea = area;
     // The anchor places the panel; the widget is larger by the glow on every side.
@@ -347,7 +355,8 @@ void PerformanceOverlay::paintEvent(QPaintEvent* event) {
 }
 
 void PerformanceOverlay::mousePressEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) {
+    // Embedded in a theme slot it does not move; only the floating overlay is dragged.
+    if (event->button() == Qt::LeftButton && isWindow()) {
         m_dragPress = event->globalPosition().toPoint();
         m_dragOffset = m_offset;
         m_dragging = true;
