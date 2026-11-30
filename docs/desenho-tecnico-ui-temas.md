@@ -147,6 +147,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5c | Autoria por agentes | aprovado (`validation-log.md`, 2026-11-30) |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 5d | Menu Themes e editor de metadados | entregue (validation-log.md) |
+| 6b | Jogo dentro da composição | desenho fechado (`6b`). |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | entregue (relato 8.3); `dock` com a 6b; métricas novas na 8b (rascunho). |
 | 8.1c | Prova principal "EmuAmp" (rascunho `8.1c`) | em desenho; depois da 8 e da 6b. |
@@ -217,6 +218,18 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Valor com leitura segura é corrigido, não recusado:** número fora da faixa vai ao limite mais próximo (`neighborScale`, `overlap`, `visibleNeighbors`, `tilt`, tamanhos, raios, alfas); `minSize` acima de `maxSize` vale o máximo. Cada correção dá uma linha de log com arquivo, caminho JSON, valor lido e valor usado, e um contador por pacote que Aparência mostra.
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
+
+### 6b Desenho fechado: o jogo dentro da composição (planejador, 2026-11-30; usuário, 2026-11-19 e 2026-11-30)
+
+Classe: **contrato** (dono da superfície do jogo, foco, tela cheia). Pré-requisito do EmuAmp (`8.1c`). Hoje, em janela única, o jogo entra no layout principal e a composição inteira some (`main_window.cpp:3822-3826`, `LibrarySurface()->hide()`); a troca de modo já reencaixa o `render_window` com a emulação rodando.
+
+1. **Folhas e chave novas em `ui`:** `gameSurface` (zero ou uma por layout; mais de uma é erro) e `overlay` (o overlay da 8 encaixado no layout, com os blocos e o estilo da camada `overlay`; zero ou uma). `visibleWhen` em qualquer nó de `ui`: `idle`, `running` ou `always` (padrão). Sem `gameSurface`, nada muda: a troca do host inteiro continua.
+2. **Ciclo:** a `MainWindow` continua dona do `render_window`. Ao iniciar o jogo em janela única, se o layout ativo tem `gameSurface`, o `render_window` vai para essa vaga em vez de para o layout principal, a composição fica visível e os nós `idle`/`running` trocam de visibilidade; ao parar (e em falha ou cancelamento do boot), o inverso, uma vez só, junto da suspensão da 6. Foco e controle vão ao jogo ao iniciar e voltam ao acionador ao parar. Janela separada: a vaga fica vazia (`visibleWhen` ainda vale). Trocar de tema com o jogo rodando reencaixa o `render_window` na vaga nova ou no layout principal.
+3. **Tela cheia:** só o jogo; a composição some e volta ao sair, com a mesma geometria.
+4. **Overlay encaixado:** com a folha `overlay` no layout ativo, o overlay flutuante não aparece; "Show Performance Overlay" liga e desliga os dois. Mesma cadência e retrato da 8.
+5. **Limite declarado:** nada de Qt pode ficar por cima da superfície do jogo (é janela nativa e cobre o que estiver em cima): `stack` com `gameSurface` e outro filho é erro com caminho JSON. Barra flutuante sobre o jogo, quando vier, é janela própria (como no Fritchii).
+6. **Custo:** caminho do quadro do jogo. Painéis em volta não animam e só atualizam na cadência de 500 ms; A/B no Windows, mesmo jogo e save, com e sem painéis (orçamento de 3%); acima disso, o custo vai dito no `THEMES.md`.
+7. **Testes:** manifesto (cardinalidade, `visibleWhen`, `stack` proibido); harness Qt com um `QWidget` no papel do `render_window`: entra e sai da vaga, visibilidades por estado, reencaixe na troca de tema, ida e volta da tela cheia, boot cancelado. Visual e custo no Windows.
 
 ### 8.2 Desenho fechado: overlay personalizável (planejador, 2026-11-30; substitui o rascunho 8.0)
 
