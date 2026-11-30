@@ -7,6 +7,9 @@ Atualizado: 2026-11-30 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 ## 1. Ordem agora
 
+**Primeiro na fila (usuário, 2026-11-30): a desserialização (linha 3g, `critical-path-study.md` 10.123); os outros
+itens esperam por ela, e nenhum código dela começa antes do "vai" do usuário.**
+
 **Marco: o Ocarina a ~60 FPS (16,7 ms) embaixo da sacada**, sem caminho por jogo; hoje ~30–34 ms (`critical-path-study.md`
 10.52). FE, Bananza e Pokopia não podem piorar (`perf-ledger.md`). **A `GPUBack` do Ocarina (`875 ms/s`) não tem bloco
 único de 300 ms** (perfil `a8e735f`, `9.5`): são ~8 fatias de 25 a 108 ms/s. O caminho até ~18–20 ms é a soma de
@@ -14,6 +17,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
+| **→ 3g** | **Desserialização** (RFC externa; `10.122`, `10.123`) | `aberto`, **na frente**. Quatro fundações (`AGENTS.md` 4.2), julgadas pela grandeza direta e juntas no ponto de parada: **F1** trás e render num fluxo só, **F3** núcleos do jogo fora da trava do cache de buffers (desenhos primeiro), **F2** frente e GPU sem fila, **F4** tabelas de handles sem a CPU (por último, com teto). Medidas sem código (M1, M3, M5, M6, M7) correm em paralelo aos desenhos. **Implementação à espera do usuário** | Neon desenha (F1 e F3), planejador revisa; testador e usuário medem | `critical-path-study.md` 10.123 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`). Dos ~5 ms que o `exact` custou, `EDEN_EXACT_QUERY_FLUSH` + `EDEN_PAYLOAD_QUERY_NO_CATCHUP` recuperam 3,6 no Ocarina, com `verify` em 0 e o FE igual (`10.108`): **vão à promoção** (desenho curto do Neon, política, testes, revisão, A/B) | Neon, depois codador | `critical-path-study.md` 10.84, 10.108 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` pelo outro agente (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` (o reuso de fast-UBO) | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -23,7 +27,6 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 | 3d | **Chaves das notas de patch** (`10.106` a `10.108`) | duas à promoção (item 0); três pequenas (`SAMPLES_UNIFORM_ALIGN`, `CAPTURE_FAST`, `UBO_GPU_PAGE_FILTER`) na rodada de grupo do testador; quatro saem (`RENDER_PERIODIC_FLUSH`, `GUARD_PAGE_CACHE`, `NATIVE_GROUPED_STORAGE`, `UBO_SKIP_CACHE_SIZE`). Rumo: tirar as esperas restantes da trás pela render, sítio a sítio | testador; subagente (remoção) | `critical-path-study.md` 10.108 |
 | 3e | **Fortune's Eden: o que portar** (`10.109`) | `aberto`; medidas pedidas (A/B `render_thread=off` × `on`; as chaves do binário deles na praça); mod `60 FPS` do FE entregue como dado | testador / usuário | `critical-path-study.md` 10.109; `tools/windows/mods/04007EF01F8AE000/README.md` |
 | 3f | **Páginas voláteis** (releitura do `EXP35`, `10.110`) | `em desenho`; pré-revisão do planejador com três [B] (`10.113`: limiares contra o censo, teto do custo na Trás, experimento de teto antes do contrato) | autor do rascunho | `critical-path-study.md` 10.111 a 10.113 |
-| 3g | **Desserialização** (RFC externa, `10.122`) | `aberto`; conferida no código: parte já está no `dev`, dez itens caem, o resto em ordem. **Etapa 0** (medidas sem código, M1 a M7) → **Etapa 1** (experimentos X1 a X5) → ponto de parada (≥ 2 ms ou cauda no FE com o mod) → **Etapa 2** (desenhos C1 a C4, só com teto ≥ 1 ms) | testador e usuário (M1 a M7); depois subagentes (X); desenho do Neon, revisão do planejador | `critical-path-study.md` 10.122 |
 | 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
 | 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
 
@@ -33,6 +36,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 ## 2. Em foco
 
+- **Desserialização:** desenhos de F1 e F3 e as medidas sem código (`critical-path-study.md` 10.123).
 - **Piscar do Ocarina:** imagem certa com `exact` padrão; conferir no Windows; recuperar os ~5 ms vira item de desempenho
   quando o Neon trouxer o desenho (`10.84`).
 - **Lote 2 do porte:** a lista do item 3, como experimentos baratos (`AGENTS.md` 4.1).
@@ -45,9 +49,10 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Neon | (1) Recuperar os ~5 ms do `exact` sem piscar (`10.84`; a versão por grânulo não serviu, `10.104`); (2) D1-B1 (`10.69`); (3) reuso de fast-UBO | `critical-path-study.md` 10.69, 10.84 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
-| Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D2, D4, D7, D9, D10 e D16 entram pela ordem de 10.122 | `critical-path-study.md` 10.121, 10.122 |
-| Testador / usuário | Etapa 0 da desserialização: M1 a M6 pelo testador, M7 (ETL com admin) pelo usuário | `critical-path-study.md` 10.122; `handoff-tester.md` 1b |
-| Neon | Desenhos C1 a C4, só depois do ponto de parada e com o que o desenho tem de trazer | `critical-path-study.md` 10.122 |
+| Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D1, D2, D4, D7, D9 e D12 entram pelas fundações de 10.123; D10 e D16 caem pelo log de hoje | `critical-path-study.md` 10.121, 10.123 |
+| Neon | Desenhos de F1 e F3 (depois F2, F4), com o que cada desenho tem de trazer; revisão do planejador | `critical-path-study.md` 10.123 |
+| Testador / usuário | Medidas sem código: M1, M3, M5, M6 pelo testador; M7 (ETL com admin) pelo usuário | `critical-path-study.md` 10.123; `handoff-tester.md` 1b |
+| Usuário | O "vai" para o código: a carona X2 e X4 e, depois de cada desenho fechado, a fundação | `critical-path-study.md` 10.123 |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
@@ -59,6 +64,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | Decisão | Fonte |
 | --- | --- |
 | Velocidade e compatibilidade vencem arquitetura rígida; na dúvida, o rápido | `AGENTS.md` 1 e 4.1 |
+| **Desserialização na frente** (usuário, 2026-11-30): quatro fundações de forma, desenho antes do código, julgadas pela grandeza direta e cobradas juntas no ponto de parada (quadro ≥ 4 ms menor ou cauda melhor no FE com o mod); sem ciclo próprio para micro-ajustes; nenhum código antes do "vai" do usuário. Derrubaria: `render_thread=off` igual ou melhor; o ponto de parada sem ganho | `critical-path-study.md` 10.123 |
 | **Um planejador só** (exceto UI): desempenho, command lists escritas pela GPU, shaders, adaptações do Zelda e refatoração rumo ao `main` ficam com o mesmo planejador | `draw-path-plan.md` 25.2 |
 | **Experimento de desempenho = barato e descartável** (usuário, 2026-11-28, atualiza 2026-11-22): no `tempo` ou atrás de chave `getenv` curta (~20 linhas, desligada por padrão, 1 linha de log), passa só por `msvc-check` + harnesses existentes → 1 build no Windows → mede. Deu < 1 ms: `git reset` / apaga em 10 s. **Só depois** de provar ganho real no jogo entra em `policy_registry`, harnesses/mutantes novos, docs/índices e revisão | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/coder.md` 1–2; `roles/reviewer.md` 2 |
 | **Portar pequenas mudanças provadas em lote** (usuário, 2026-11-28): após a rodada atual passar, empacotar em lote os cortes pequenos já provados nas últimas versões de `xLichx` (`nx2`) e `xFritchx` (`main` / v6.5) — **nunca `fritchii-v5.8.4`** — sem `if` por jogo | `AGENTS.md` 4; `reference/README.md` |

@@ -792,3 +792,66 @@ então build exata, jogo/cena, mod e comparação com `off` seguem por confirmar
   expiração de 1 s). A expiração basta para produzir readmissões na mesma cena. Para decidir sobre 10.113 [B3], ainda
   faltam os braços `off/on` casados, quadro e `1% low`, `Cache locks`, ocupação da Trás, bytes enviados e imagem. O
   recorte não mede os pares distintos (página, época) de [B2].
+
+### 10.122 Ordem em quatro passos da desserialização (de `c0f3be67`, 2026-11-30; substituída por 10.123 no mesmo dia)
+
+**Ordem.** Nada de contrato antes de o teto aparecer na base de hoje (`AGENTS.md` 4.2).
+
+1. **Etapa 0, medidas sem código** (build do `dev` de hoje, `Release`, `medio`; FE na praça com o mod `60 FPS`, pares
+   alternados contra o padrão, **uma chave por braço**; no Ocarina, embaixo da sacada, só M2 a M4 e M6):
+   - **M1** `EDEN_POLICY=gpu_written_lists=off`, só no FE (lá não há página de lista; imagem igual em 9.4): teto de
+     todo o corte de lista (5.1 e 5.5 juntos).
+   - **M2** `EDEN_IDLE_SUBMIT_US=50` e `=300`. **M3** `EDEN_CONSUMED_EARLY=1`; `e2_samples_budget=e2-2`.
+     **M4** `EDEN_FLUSH_DRAWS=256` e `=384`. **M5** `EDEN_SPECULATIVE_HANDLES=1` (o braço C de 10.108): teto de 4.3.
+   - **M6** `render_thread=off` contra `on` (pedido de 10.109, ainda aberto): diz se a render se paga.
+   - **M7** ETL de trocas de contexto com admin (usuário), FE com o mod e Ocarina, padrão: quem espera quem hoje.
+   - De cada partida: quadro e cauda pelo CSV, `Threads:`, `Back thread`, `Render thread` (alcances por sítio),
+     `Split drains by caller`, `Cache locks`.
+2. **Etapa 1, experimentos baratos** (`AGENTS.md` 4.1: `getenv`, desligado, uma linha de log, `msvc-check` e os
+   harnesses que já cobrem; um build, medidos em grupo e separados só com regressão):
+   - **X1** giro e publicação da trás por número (giro 8.192, `PublishEvery`, piso pós-dreno, `AfterIdle`). Move:
+     `back idle episodes/s` e o giro da trás. Previsto 0 a 1 ms (hipótese: giro não é trabalho do caminho crítico).
+   - **X2** `RecordEarlyDownloads` pousa os prontos antes do orçamento; `read_early_dropped` separado por causa.
+     Move: descartes/s e `Read back wait`. Previsto 0 a 0,5 ms.
+   - **X3** corte sem a render (`front_waiting`, sem `WaitForRenderAtDrain`, com `ThrowIfFatalHalt`) e o contador do
+     tempo que essa espera custa hoje. Só entra se M1 der ≥ 1 ms no FE, ou pelo Ocarina (149 ms/s de corte, 10.1).
+     Relaxado declarado: report que a render grava e o jogo usa como palavra de lista seria lido velho (sem caso).
+     Antes do pedido, conferir o `NoteSync` da referência. Imagem: Ocarina e Bananza.
+   - **X4** `FrontTakeListDraw` só cai com `owner.Any()`. Ocarina; imagem. **X5** anel de 128, por build, só se o
+     `draw slot` passar de 1 ms por quadro nos logs de M3.
+3. **Ponto de parada.** Com as Etapas 0 e 1 lidas, o que ficou tem de somar ≥ 2 ms ou melhorar a cauda no FE com o
+   mod. Se não somar, replaneja-se antes de qualquer desenho.
+4. **Etapa 2, desenhos de contrato** (um desenho e um delta cada; só o que tiver teto ≥ 1 ms na Etapa 0):
+   - **C1** `OnCPUWrite` fora da trava (4.1; é a fundação E5). Entra se M7 puser a espera núcleo↔trás no caminho.
+   - **C2** tabela de handles sem `Finish` sob trava (4.3, D4). Entra se M5 der ≥ 1 ms; decide entre promover o
+     especulativo (relaxado) e o exato.
+   - **C3** alcances da trás pela render, sítio a sítio (6.2, D9, D1), pelos maiores de `E waited for R`.
+   - **C4** QMD na frente (5.2, D10). Entra se os drenos por acquire de QMD passarem de ~30 ms/s.
+
+**O que o desenho tem de trazer (é o que a revisão confere; falta de um item é [B]):**
+1. Base no commit de hoje, por arquivo e símbolo; a RFC cita linhas de três builds antigas.
+2. Grandeza direta, faixa prevista e o que derruba, com o teto da Etapa 0 citado.
+3. **Tabela de estado:** cada campo que o caminho de hoje lê ou escreve sob a trava ou a espera que sai, quem mais o
+   toca, em que thread, e o que o protege depois.
+4. **A intercalação ruim escrita passo a passo**, com a ordem de memória de cada lado, e por que não acontece.
+5. O que a referência faz (`xFritchx` `main`, `xLichx` `nx2`: arquivo e símbolo) e por que se segue ou não.
+6. Política: desligado é o caminho antigo intacto; modo no log; contador de quando age; exato selecionável.
+7. Teste que falha sem a mudança; onde há par de barreiras, litmus de duas threads com bytes reais.
+8. O que difere do que já caiu: `EXP35`, páginas voláteis, E2-1, E2-3, `OP_DISPATCH`, `occl-lean`.
+
+Por desenho, além disso:
+- **C1:** o que substitui cada efeito de `BufferCache::OnCPUWrite` além de marcar a página; a janela de escrita
+  perdida; a objeção de 10.65.1 (contagem de cache ≥ 1, `VirtualProtect` e TLB a ~55 mil páginas/s); de onde sai
+  `GPU_MOD`; quem escreve o mapa de presença de texturas (a render registra imagens); o custo do lado da trás
+  (10.113 B2); por que este e não as páginas voláteis. `PAGE_HELD_R_UBO` sai junto com 6.3.
+- **C2:** a escrita do jogo entre a coleta e o pouso; a profundidade da trava recursiva; o que muda nos dois caches
+  com as travas soltas no meio do `PrepareDraw`. Avaliar primeiro a forma sem soltar trava: a trás baixa a tabela
+  pelo caminho de leitura que já existe (`DownloadMemoryForRead`) antes de pegar qualquer trava do draw, e o draw
+  segue postado (hipótese do planejador).
+- **C3:** por sítio, o registro exato que diz que a render tem trabalho pendente naquela faixa (o molde de
+  `EXACT_QUERY_FLUSH`), antes de pacote novo; em fence, a lista dos efeitos visíveis ao jogo e a ordem deles.
+- **C4:** a janela parcial de 256 B, `upload_pending` e `FlushPartial`, o conjunto de invalidação, e a contagem de
+  cópias inteiras contra incrementais que explique os 10% do perfil.
+
+**Derrubaria o plano:** M6 com `render_thread=off` igual ou melhor (o rumo vira cortar alcances ou a própria
+render, não C3); M1 de novo em 0,0 ms (o corte sai da fila no FE); M7 sem espera núcleo↔trás no caminho (C1 cai).

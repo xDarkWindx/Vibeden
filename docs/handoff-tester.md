@@ -19,7 +19,7 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - **Mod `60 FPS` do FE** (`tools/windows/mods/04007EF01F8AE000/README.md`): instale e confira as duas linhas de log do README e o FPS acima de 30. Funcionou: fica ligado nas partidas do FE abaixo, nos dois braços.
 - **Nosso build, `medio`:** `EDEN_POLICY=render_thread=off` contra o padrão, alternados. FE na praça 35 s: off, on, off, on. Ocarina embaixo da sacada 60 s: off, on, off, on. Confira a linha `[RenderThread]` de cada braço.
 - **Binário do Fortune's Eden** (o usuário diz a pasta; se não disser, pule e relate): FE na praça, 35 s, com `EDEN_BACK_THREAD_STATS=1`: padrão; depois uma partida com cada chave em `0`: `EDEN_SPECULATIVE_HANDLES`, `EDEN_CPU_WRITE_HOLD`, `EDEN_MACRO_WRITE_SINK`, `EDEN_INLINE_DEFER`. De cada log: `Back thread:` e o FPS. Relato: 10.x nova.
-- **Etapa 0 da desserialização** (`critical-path-study.md` 10.122, M1 a M6; chaves em `windows-pending.md`): FE com o mod (35 s) e Ocarina (60 s; sem M1 e M5), **uma chave por braço**, alternando com o padrão. Mande também `Split drains by caller` e `Cache locks`. Relato: 10.x nova.
+- **Primeiro, antes do item 1: medidas da desserialização** (`critical-path-study.md` 10.123; chaves em `windows-pending.md`): FE com o mod (35 s) e Ocarina (60 s; sem M1 e M5), **uma chave por braço**, alternando com o padrão. Mande `Split drains by caller` e `Cache locks`. Relato: 10.x nova.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
