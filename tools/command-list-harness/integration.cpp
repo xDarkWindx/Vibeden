@@ -65,6 +65,7 @@ struct CommandListDiagnosticHarness {
         s.active=true; s.front_macros=front; s.system=&sys; s.ring=std::make_unique<u64[]>(s.RingWords);
         s.write_position=s.published_local=s.consumed_cache=s.cut_target=0;
         s.consumed=0; s.published=0; s.front_engine=s.back_engine=nullptr;
+        CutTargetMode(s,RenderThread::CutTarget::Sync);
     }
     static void Start(GpuSplit& s) { s.back_thread=std::jthread([&s](std::stop_token token) { s.BackLoop(token); }); }
     static void End(GpuSplit& s) { if (s.back_thread.joinable()) { s.Stop(false); return; } s.active=false; s.ring.reset(); s.front_engine=s.back_engine=nullptr; }
@@ -83,6 +84,17 @@ struct CommandListDiagnosticHarness {
     static u64 Consumed(GpuSplit& s) { return s.consumed.load(); }
     // docs/critical-path-study.md 10.129 N1: the mode MaybeStart reads from list_cut_render_wait.
     static void CutRenderWait(GpuSplit& s, RenderThread::CutRenderWait mode) { s.cut_render_wait = mode; }
+    // docs/critical-path-study.md 10.129 N2: what MaybeStart sets from list_cut_target (positions begin again).
+    static void CutTargetMode(GpuSplit& s, RenderThread::CutTarget mode) {
+        s.cut_target_mode = mode;
+        s.note_writers = mode != RenderThread::CutTarget::Sync;
+        s.front_engine_other = true;
+        s.last_writer_position = 0;
+        s.cut_writer_target = 0;
+    }
+    static u64 LastWriter(GpuSplit& s) { return s.last_writer_position; }
+    static u64 CutTarget(GpuSplit& s) { return s.cut_target; }
+    static u64 CutWriterTarget(GpuSplit& s) { return s.cut_writer_target; }
     /// Runs the entry at ring position `at` as the back does; returns its size in words.
     static size_t ExecuteAt(GpuSplit& s,u64 at) { return s.Execute(s.ring.get()+(at & s.RingMask)); }
     static u64 WritePosition(GpuSplit& s) { return s.write_position; }
@@ -701,6 +713,74 @@ TEST_CASE("N1 verify: the entry's words are compared around the one full wait; a
             CHECK(s.compared == row.compared);
             CHECK(s.uncovered == 0);
             CHECK(s.disagree == row.disagree);
+        }
+    }
+}
+
+TEST_CASE("N2: the front notes the last entry that may write guest memory, and a cut targets it by mode",
+          "[cmd-integration][n2]") {
+    // docs/critical-path-study.md 10.129 N2 (list_cut_target): the real ring producers and NoteListCut.
+    using T = RT::CutTarget;
+    for (const T mode : {T::Sync, T::Writer, T::Verify}) {
+        DYNAMIC_SECTION("list_cut_target=" << RT::CutTargetName(mode)) {
+            Fixture fixture;
+            auto& split = fixture.split;
+            SplitHarness::CutTargetMode(split, mode);
+            const bool notes = mode != T::Sync;
+            Engine other;                        // another engine (copy, 2D...): every entry counts
+            Tegra::Engines::Maxwell3D maxwell3d; // the 3D engine, by its type
+            constexpr u32 Register = 0x40;       // not executable: the back sinks it, a pure register write
+            constexpr u32 Executable = 0x41;
+            static_cast<Tegra::Engines::EngineInterface&>(maxwell3d).execution_mask[Executable] = true;
+            other.execution_mask.reset();
+            u64 expected = 0;
+            const auto writes = [&](bool writer) {
+                if (writer && notes) {
+                    expected = SplitHarness::WritePosition(split);
+                }
+                CHECK(SplitHarness::LastWriter(split) == expected);
+            };
+            split.Method(&other, Register, 1, true, nullptr);
+            writes(true); // another engine's register write
+            split.Method(&maxwell3d, Register, 2, true, nullptr);
+            writes(false); // a 3D register write
+            split.Method(&maxwell3d, Executable, 3, true, nullptr);
+            writes(true);
+            split.Method(&maxwell3d, Register, 4, true, nullptr);
+            writes(false);
+            split.MacroWrite(&maxwell3d, Register, 5, true);
+            writes(true); // a quiet macro write may issue a deferred instanced draw
+            const u32 words[2]{6, 7};
+            split.MultiMethod(&maxwell3d, Register, words, 2, 2, nullptr);
+            writes(true);
+            split.Method(&maxwell3d, Register, 8, true, nullptr);
+            writes(false);
+            split.Defer([] {});
+            writes(true); // a call is not classified
+            split.MacroEnd(&maxwell3d);
+            writes(false);
+            split.Method(&maxwell3d, Register, 9, true, nullptr);
+            writes(false);
+            const u64 sent = SplitHarness::WritePosition(split);
+            REQUIRE(sent > expected);
+            split.NoteListCut();
+            CHECK(SplitHarness::CutTarget(split) == (mode == T::Writer ? expected : sent));
+            CHECK(SplitHarness::CutWriterTarget(split) == (mode == T::Verify ? expected : 0));
+            // A queued release past the last writer (an acquire met by it) is kept by the next cut, never lowered.
+            split.NoteQueuedRelease(sent);
+            split.Method(&maxwell3d, Register, 10, true, nullptr);
+            split.NoteListCut();
+            CHECK(SplitHarness::CutTarget(split) ==
+                  (mode == T::Writer ? sent : SplitHarness::WritePosition(split)));
+            if (mode == T::Verify) {
+                CHECK(SplitHarness::CutWriterTarget(split) == sent);
+            }
+            // writer: the back past the last writer is enough; the front reads the entry without waiting.
+            if (mode == T::Writer && SplitHarness::CutTarget(split) <= sent) {
+                SplitHarness::StoreConsumed(split, sent);
+                split.WaitListCut();
+                CHECK(SplitHarness::Consumed(split) < SplitHarness::WritePosition(split));
+            }
         }
     }
 }

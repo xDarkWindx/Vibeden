@@ -247,6 +247,12 @@ MUTATIONS = [
     ("lcrw-mark-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 N1\): a list cut waits for the render thread only up to its last "\n     "packet that writes guest memory \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
     ("lcrw-projection-reads-neighbour", REGISTRY, r'static_cast<ListCutRenderWait>\(Sel\(resolution, "list_cut_render_wait"\)\.mode\)', 'static_cast<ListCutRenderWait>(Sel(resolution, "exact_query_flush").mode)'),
     ("lcrw-enum-order-swapped", REGISTRY, r'ListCutRenderWait : std::uint8_t \{ All = 0, Mark = 1, Verify = 2 \}', 'ListCutRenderWait : std::uint8_t { All = 0, Mark = 2, Verify = 1 }'),
+    # list_cut_target (docs/critical-path-study.md 10.129 N2), the registry entry and the projection.
+    ("lct-default-writer", REGISTRY, r'kListCutTargetModes, 0,', 'kListCutTargetModes, 1,'),
+    ("lct-writer-classified-compat", REGISTRY, r'\{"writer", "experimental",', '{"writer", "compat",'),
+    ("lct-writer-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 N2\): a list cut waits for the back only up to the last entry "\n     "that may write guest memory through the GPU"', '""'),
+    ("lct-projection-reads-neighbour", REGISTRY, r'static_cast<ListCutTarget>\(Sel\(resolution, "list_cut_target"\)\.mode\)', 'static_cast<ListCutTarget>(Sel(resolution, "list_cut_render_wait").mode)'),
+    ("lct-enum-order-swapped", REGISTRY, r'ListCutTarget : std::uint8_t \{ Sync = 0, Writer = 1, Verify = 2 \}', 'ListCutTarget : std::uint8_t { Sync = 0, Writer = 2, Verify = 1 }'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

@@ -96,6 +96,29 @@ MUTANTS={
  'n1-verify-skips-full-wait':('gpu_split.cpp','    [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();','    [[maybe_unused]] const bool full_waited = false;'),
  'n1-verify-disagree-uncounted':('gpu_split.cpp','        counters.disagree.fetch_add(1, std::memory_order_relaxed);\n',''),
  'n1-behind-uncounted':('gpu_split.cpp','        counters.behind.fetch_add(1, std::memory_order_relaxed);\n',''),
+ # docs/critical-path-study.md 10.129 N2: the front's writer notes and the cut's target.
+ 'n2-other-engine-entry-uncounted':('gpu_split.cpp','        front_engine_other = dynamic_cast<const Tegra::Engines::Maxwell3D*>(engine) == nullptr;',
+                                    '        front_engine_other = engine == nullptr;'),
+ 'n2-method-not-noted':('gpu_split.h','        NoteCutWriter(RenderThread::CutRingEntry::Method, engine, method);\n',''),
+ 'n2-macro-write-not-noted':('gpu_split.h','        NoteCutWriter(RenderThread::CutRingEntry::MacroWrite, engine, method);\n',''),
+ 'n2-multi-not-noted':('gpu_split.cpp','    NoteCutWriter(RenderThread::CutRingEntry::Multi, engine, noted_method);\n',''),
+ 'n2-call-not-noted':('gpu_split.h','''        Commit(2 + payload);
+        NoteCutWriter(RenderThread::CutRingEntry::Call, nullptr, 0);
+    }
+
+    /// MD-0''','''        Commit(2 + payload);
+    }
+
+    /// MD-0'''),
+ 'n2-mask-ignored':('gpu_split.cpp','        engine != nullptr && method < engine->execution_mask.size() && engine->execution_mask[method];',
+                    '        engine != nullptr && method < engine->execution_mask.size();'),
+ 'n2-cut-ignores-writer':('gpu_split.h','            cut_target = note_writers ? NoteCutTargets() : write_position;',
+                          '            cut_target = note_writers ? (NoteCutTargets(), write_position) : write_position;'),
+ 'n2-queued-release-lowered':('gpu_split.cpp','    return RenderThread::PlanCutTarget(cut_target_mode, cut_target, write_position, last_writer_position);',
+                              '    return RenderThread::PlanCutTarget(cut_target_mode, 0, write_position, last_writer_position);'),
+ 'n2-verify-writer-target-unset':('gpu_split.cpp','''        cut_writer_target = RenderThread::PlanCutTarget(RenderThread::CutTarget::Writer, cut_writer_target,
+                                                        write_position, last_writer_position);''','''        (void)RenderThread::PlanCutTarget(RenderThread::CutTarget::Writer, cut_writer_target, write_position,
+                                          last_writer_position);'''),
  'n1-verify-compares-caught-up':('gpu_split.cpp','    if (!request.behind) {\n        return;\n    }\n    u64 after = 0;','    u64 after = 0;'),
 
  'fm-1-copies-the-one-shot': ('engines/maxwell_3d.cpp',

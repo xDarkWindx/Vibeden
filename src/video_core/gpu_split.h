@@ -87,6 +87,7 @@ public:
         }
         Commit(words);
         NoteOtherEngineEntry(method, &argument, 1);
+        NoteCutWriter(RenderThread::CutRingEntry::Method, engine, method);
     }
     void MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, const u32* words,
                      u32 amount, u32 methods_pending, const GPUVAddr* segment,
@@ -101,6 +102,7 @@ public:
                    (u64{method & 0xffff} << 8) | (u64{argument} << 32);
         Commit(1);
         NoteOtherEngineEntry(method, &argument, 1);
+        NoteCutWriter(RenderThread::CutRingEntry::MacroWrite, engine, method);
     }
 
     /// Runs `func` on the back after everything sent before it. Must be trivially copyable. For the statistics of
@@ -159,6 +161,7 @@ public:
             std::memcpy(packed + first.size(), second.data(), second.size_bytes());
         }
         Commit(2 + payload);
+        NoteCutWriter(RenderThread::CutRingEntry::Call, nullptr, 0);
     }
     /// The words DeferWords packed after a `Head`, as the back's thunk reads them.
     template <typename Head>
@@ -241,6 +244,11 @@ public:
         if (active && position > cut_target) {
             cut_target = position;
         }
+        // docs/critical-path-study.md 10.129 N2, list_cut_target=verify: the target writer would wait for is raised as
+        // well (cut_target above is sync's there); nothing reads it in the other modes.
+        if (active && position > cut_writer_target) {
+            cut_writer_target = position;
+        }
     }
     /// C-3 relaxed, statistics only: the position after the last entry sent to a compute engine while the notes exist (0:
     /// none). Front only.
@@ -294,7 +302,8 @@ public:
     /// work sent before it is the cut: the version a later entry in a page the GPU wrote consumes. Front only.
     void NoteListCut() {
         if (active) {
-            cut_target = write_position;
+            // docs/critical-path-study.md 10.129 N2 (list_cut_target): with sync, everything sent, as before.
+            cut_target = note_writers ? NoteCutTargets() : write_position;
             ++list_cut_epoch;
             NoteHostWait(MacroReadSim::Source::HostWaitListCut); // MD: a host-level wait makes the GPU's writes visible
         }
@@ -351,6 +360,7 @@ private:
         entry[1] = reinterpret_cast<u64>(&CallThunk<Func>);
         std::memcpy(entry + 2, &func, sizeof(Func));
         Commit(2 + payload);
+        NoteCutWriter(RenderThread::CutRingEntry::Call, nullptr, 0);
     }
 
     /// MD-0: an entry to an engine that is not the 3D one (compute: a dispatch; the others: a writer whose range the
@@ -379,6 +389,18 @@ private:
     /// Statistics only (MD what-if): the class of the compute entry just noted (VideoCommon::ComputeEntryClass).
     void NoteComputeEntryClass(u32 method, const u32* words, u32 count);
     void NoteEngineSwitch(Tegra::Engines::EngineInterface* engine);
+    /// docs/critical-path-study.md 10.129 N2 (list_cut_target other than sync): the entry just committed moves
+    /// last_writer_position when it may write guest memory through the GPU (RenderThread::CutWriterEntry). `engine` and
+    /// `method`: the method's entry (null and 0 for a call). One test per entry with sync.
+    void NoteCutWriter(RenderThread::CutRingEntry kind, const Tegra::Engines::EngineInterface* engine, u32 method) {
+        if (note_writers) [[unlikely]] {
+            NoteCutWriterSlow(kind, engine, method);
+        }
+    }
+    void NoteCutWriterSlow(RenderThread::CutRingEntry kind, const Tegra::Engines::EngineInterface* engine, u32 method);
+    /// N2, a cut with list_cut_target other than sync: the target it waits for (RenderThread::PlanCutTarget), and with
+    /// verify the writer's target too (cut_writer_target).
+    u64 NoteCutTargets();
 
     template <typename Func>
     static void CallThunk(const u64* payload) {
@@ -466,6 +488,17 @@ private:
     /// docs/critical-path-study.md 10.129 N1, policy list_cut_render_wait: how far a list cut waits for the render
     /// thread (WaitListCutSlow). Read at each start; all (the wait before N1) until the first.
     RenderThread::CutRenderWait cut_render_wait{RenderThread::CutRenderWait::All};
+    /// docs/critical-path-study.md 10.129 N2, policy list_cut_target: the mode, read at each start (sync until the
+    /// first), and whether the entries note the last writer (any mode but sync).
+    RenderThread::CutTarget cut_target_mode{RenderThread::CutTarget::Sync};
+    bool note_writers{};
+    /// N2: the engine the front sends to is not the 3D one (an unknown one counts as another), set at each switch while
+    /// note_writers holds.
+    bool front_engine_other{true};
+    /// N2: the position after the last entry that may write guest memory through the GPU (0: none since the start).
+    u64 last_writer_position{};
+    /// N2, verify: the target writer would wait for (cut_target is sync's then).
+    u64 cut_writer_target{};
     /// Words between publishes: small right after a drain, while the back has nothing to do.
     size_t publish_every{PublishEvery};
     /// front_publish (ring_publish.h): the mode, read at each start, and the threshold Commit compares with.

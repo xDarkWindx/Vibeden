@@ -208,6 +208,26 @@ void GpuSplit::MaybeStart(Core::System& system_) {
                      : "",
                  render_on ? "" : "; inactive: render_thread is not on, there is no render thread to wait for");
     }
+    // docs/critical-path-study.md 10.129 N2: the policy's values are the cut's; positions begin again with the ring.
+    static_assert(static_cast<int>(Core::Policy::ListCutTarget::Sync) == static_cast<int>(RenderThread::CutTarget::Sync));
+    static_assert(static_cast<int>(Core::Policy::ListCutTarget::Writer) ==
+                  static_cast<int>(RenderThread::CutTarget::Writer));
+    static_assert(static_cast<int>(Core::Policy::ListCutTarget::Verify) ==
+                  static_cast<int>(RenderThread::CutTarget::Verify));
+    cut_target_mode = static_cast<RenderThread::CutTarget>(Core::Policy::Session().list_cut_target);
+    note_writers = cut_target_mode != RenderThread::CutTarget::Sync;
+    front_engine_other = true;
+    last_writer_position = 0;
+    cut_writer_target = 0;
+    if (note_writers) {
+        LOG_INFO(HW_GPU,
+                 "[ListCutTarget] list_cut_target={}: a list cut waits for the back only up to the last entry that may "
+                 "write guest memory through the GPU{} (docs/critical-path-study.md 10.129 N2)",
+                 RenderThread::CutTargetName(cut_target_mode),
+                 cut_target_mode == RenderThread::CutTarget::Verify
+                     ? ", verified: the wait stays sync's, the entry classified at both targets"
+                     : "");
+    }
     ++starts;
     last_compute_entry = 0;
     LOG_INFO(HW_GPU, "GPU thread split: engine methods run on a second thread{}",
@@ -265,6 +285,10 @@ void GpuSplit::Stop(bool session_end) {
     published_local = 0;
     consumed_cache = 0;
     cut_target = 0;
+    last_writer_position = 0; // N2: positions begin again with the next ring
+    cut_writer_target = 0;
+    note_writers = false;
+    front_engine_other = true;
     ++list_cut_epoch; // 15.59: as cut_target, but never back to a value a snapshot was taken at
     SetPublishEvery(PublishEvery);
     back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
@@ -576,6 +600,11 @@ void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
     if (front_notes || release_notes != nullptr) [[unlikely]] {
         NoteEngineSwitch(engine);
     }
+    if (note_writers) [[unlikely]] {
+        // docs/critical-path-study.md 10.129 N2: by the engine's type, not by the statistics' registry (it is filled
+        // only with the engine statistics or the macro memory reads mechanism on).
+        front_engine_other = dynamic_cast<const Tegra::Engines::Maxwell3D*>(engine) == nullptr;
+    }
     u64* const entry = Reserve(2);
     entry[0] = static_cast<u64>(Kind::Engine);
     entry[1] = reinterpret_cast<u64>(engine);
@@ -612,6 +641,24 @@ void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, 
         methods_pending -= piece;
     }
     NoteOtherEngineEntry(noted_method, noted_words, noted_amount);
+    NoteCutWriter(RenderThread::CutRingEntry::Multi, engine, noted_method);
+}
+
+void GpuSplit::NoteCutWriterSlow(RenderThread::CutRingEntry kind, const Tegra::Engines::EngineInterface* engine,
+                                 u32 method) {
+    const bool executable =
+        engine != nullptr && method < engine->execution_mask.size() && engine->execution_mask[method];
+    if (RenderThread::CutWriterEntry(kind, front_engine_other, executable)) {
+        last_writer_position = write_position;
+    }
+}
+
+u64 GpuSplit::NoteCutTargets() {
+    if (cut_target_mode == RenderThread::CutTarget::Verify) {
+        cut_writer_target = RenderThread::PlanCutTarget(RenderThread::CutTarget::Writer, cut_writer_target,
+                                                        write_position, last_writer_position);
+    }
+    return RenderThread::PlanCutTarget(cut_target_mode, cut_target, write_position, last_writer_position);
 }
 
 bool GpuSplit::TryCommandCapture(void (*execute)(void*), void* context) {
@@ -629,6 +676,7 @@ bool GpuSplit::TryCommandCapture(void (*execute)(void*), void* context) {
     const Call call{execute, context};
     std::memcpy(entry + 2, &call, sizeof(call));
     Commit(words);
+    NoteCutWriter(RenderThread::CutRingEntry::Call, nullptr, 0);
     Publish();
     return true;
 }
