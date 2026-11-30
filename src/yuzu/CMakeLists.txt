@@ -465,6 +465,16 @@ if(UNIX AND NOT APPLE)
     install(TARGETS yuzu)
 endif()
 
+# The theme authoring files sit next to the executable: THEMES.md (the guide to paste into an AI agent)
+# and the manifest schema. The desktop target has no install step on Windows, so this is a post-build
+# copy; a missing source fails the build instead of shipping without it.
+add_custom_command(TARGET yuzu POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${PROJECT_SOURCE_DIR}/dist/themes/THEMES.md"
+        "${PROJECT_SOURCE_DIR}/docs/config/theme-v1.schema.json"
+        "$<TARGET_FILE_DIR:yuzu>"
+    VERBATIM)
+
 if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
     set(YUZU_EXE_DIR "$<TARGET_FILE_DIR:yuzu>")
     add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "${YUZU_EXE_DIR}/vibeden.exe" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 0)
