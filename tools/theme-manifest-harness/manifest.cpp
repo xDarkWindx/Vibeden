@@ -265,24 +265,10 @@ int main() {
     const auto too_large = ParseManifest(std::string(1024 * 1024 + 1, ' '));
     check(std::holds_alternative<Error>(too_large) && std::get<Error>(too_large).path == "$",
           "byte limit");
-    // 4b.3 items 6 and 7: the three shipped packages and the Vitrine fixture load with no error and no
-    // clamp warning, and every variant and option combination they declare resolves.
-    for (const std::string id : {"classic", "studio", "lounge", "vitrine"}) {
-        std::ifstream file(id == "vitrine" ? std::string("tools/theme-manifest-harness/fixtures/vitrine.json")
-                                           : "src/yuzu/theme/packages/" + id + "/theme.json");
-        const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-        const auto official = ParseManifest(bytes);
-        if (const auto* error = std::get_if<Error>(&official)) {
-            std::cerr << id << ": " << error->path << " " << error->message << '\n';
-        }
-        check(std::holds_alternative<ParsedManifest>(official) &&
-                  std::get<ParsedManifest>(official).manifest.id == id &&
-                  std::get<ParsedManifest>(official).warnings.empty() &&
-                  std::get<ParsedManifest>(official).manifest.library,
-              id);
-        const auto& manifest = std::get<ParsedManifest>(official).manifest;
-        check(id == "vitrine" || manifest.ui, id + " has a UI layer");
-        for (const auto* layer : {manifest.ui ? &*manifest.ui : nullptr, &*manifest.library}) {
+    // Every variant and option combination of a manifest resolves at each width, with no error.
+    const auto resolves_everywhere = [&](const Manifest& manifest, const std::string& id) {
+        for (const auto* layer : {manifest.ui ? &*manifest.ui : nullptr,
+                                  manifest.library ? &*manifest.library : nullptr}) {
             if (layer == nullptr) {
                 continue;
             }
@@ -311,6 +297,58 @@ int main() {
                     }
                 }
             }
+        }
+    };
+    // 4b.3 items 6 and 7: the three shipped packages and the Vitrine fixture load with no error and no
+    // clamp warning, and every variant and option combination they declare resolves.
+    for (const std::string id : {"classic", "studio", "lounge", "vitrine"}) {
+        std::ifstream file(id == "vitrine" ? std::string("tools/theme-manifest-harness/fixtures/vitrine.json")
+                                           : "src/yuzu/theme/packages/" + id + "/theme.json");
+        const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        const auto official = ParseManifest(bytes);
+        if (const auto* error = std::get_if<Error>(&official)) {
+            std::cerr << id << ": " << error->path << " " << error->message << '\n';
+        }
+        check(std::holds_alternative<ParsedManifest>(official) &&
+                  std::get<ParsedManifest>(official).manifest.id == id &&
+                  std::get<ParsedManifest>(official).warnings.empty() &&
+                  std::get<ParsedManifest>(official).manifest.library,
+              id);
+        const auto& manifest = std::get<ParsedManifest>(official).manifest;
+        check(id == "vitrine" || manifest.ui, id + " has a UI layer");
+        resolves_everywhere(manifest, id);
+    }
+
+    // 5c item 3: the three complete examples of dist/themes/THEMES.md, the text an agent is given, are
+    // read by the real reader with no error and no warning, and every combination they declare resolves.
+    // A block that disappears, or one that stops loading, fails here.
+    {
+        std::ifstream guide_file("dist/themes/THEMES.md");
+        check(guide_file.is_open(), "dist/themes/THEMES.md opens");
+        const std::string guide{std::istreambuf_iterator<char>(guide_file), std::istreambuf_iterator<char>()};
+        std::vector<std::string> blocks;
+        constexpr std::string_view open = "\n```json\n";
+        constexpr std::string_view close = "\n```";
+        for (auto at = guide.find(open); at != std::string::npos;) {
+            const auto body = at + open.size();
+            const auto stop = guide.find(close, body);
+            check(stop != std::string::npos, "a json block in THEMES.md is closed");
+            blocks.push_back(guide.substr(body, stop - body));
+            at = guide.find(open, stop);
+        }
+        check(blocks.size() == 3, "THEMES.md has the three json example blocks");
+        const std::vector<std::string> want_ids{"left-rail-demo", "vitrine-demo", "classic-colors"};
+        for (std::size_t i = 0; i < blocks.size(); ++i) {
+            const auto parsed = ParseManifest(blocks[i]);
+            if (const auto* error = std::get_if<Error>(&parsed)) {
+                std::cerr << "THEMES.md example " << i + 1 << ": " << error->path << " " << error->message << '\n';
+            }
+            check(std::holds_alternative<ParsedManifest>(parsed), "THEMES.md example " + std::to_string(i + 1) + " parses");
+            const auto& doc = std::get<ParsedManifest>(parsed);
+            check(doc.manifest.id == want_ids[i] && doc.warnings.empty(),
+                  "THEMES.md example " + std::to_string(i + 1) + " is " + want_ids[i] + " with no warning");
+            check(!IsBuiltinId(doc.manifest.id), want_ids[i] + " does not take a built-in ID");
+            resolves_everywhere(doc.manifest, want_ids[i]);
         }
     }
 

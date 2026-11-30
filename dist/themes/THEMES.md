@@ -1,0 +1,195 @@
+# Vibeden themes: guide for an AI agent
+
+Paste this file into your agent. A theme is a folder with a `theme.json` (plus optional images and fonts). The
+vocabulary below is closed: any other name, value or key is refused. The schema `theme-v1.schema.json`, shipped next
+to this file, lists the same fields with a `description` and `examples` each.
+
+Work in a loop: write the folder, run the validator (section 8), read each line it prints, fix, repeat until it
+prints nothing and exits 0. The validator reports the first problem per run.
+
+## 1. Folder and manifest
+
+```text
+my-theme/
+  theme.json        required, UTF-8 JSON, at most 1 MiB, nesting at most 64
+  art/*.png|jpg     optional images
+  icons/*           optional icons
+  fonts/*.ttf       optional fonts
+```
+
+Install by putting the folder inside the `themes` folder of the Vibeden data directory, then reload the themes
+(explicit action) or restart Vibeden; the player picks it in Appearance.
+
+Top level keys (no others): `formatVersion` (must be `1`), `id`, `name`, `ui`, `library`. At least one of `ui` and
+`library` is required.
+
+- `id`: lowercase letters, digits and `-`. Unique among installed themes. Not `classic`, `studio` or `lounge`.
+- `name`: nonempty text shown to the player.
+- `ui` is the window layer; its layout must contain exactly one `libraryHost` node.
+- `library` is the game list layer; its layout must contain exactly one `collection` node.
+
+A layer has these keys (no others): `style`, `layout`, `variants`, `breakpoints`, `options`. `variants`,
+`breakpoints` and `options` need a `layout`.
+
+## 2. Layout nodes
+
+A layout is a tree of nodes, at most 256 nodes and 16 levels. Every node is an object with a `type`. Common keys,
+all optional: `id` (lowercase letters, digits, `-`; unique in the layout), `grow` (integer 0 to 32767, share of the
+free space), `visible` (boolean), `minSize` and `maxSize` (`[width, height]`, integers 0 to 32767, 0 means none).
+
+| type | layer | extra keys |
+| --- | --- | --- |
+| `row`, `column`, `stack` | both | `children` (nonempty array of nodes), `gap`, `padding` (integers 0 to 32767) |
+| `actions` | both | `items` (nonempty array of commands), `presentation`, `emphasis` |
+| `hints` | both | none (controller hints bar) |
+| `libraryHost` | ui | none; exactly one |
+| `collection` | library | `view`, `rowFields`, `cardRows`, carousel keys; exactly one |
+| `search` | library | none |
+| `details` | library | `children` (optional), `gap`, `padding`. Children may only be `row`, `column`, `stack`, `text`, `image`, `actions`. Without children: title, synopsis, play time, play button |
+| `text` | library | `field` (required) |
+| `image` | library | `sources` (required), `fit`, `align`, `effects` |
+
+Closed values:
+
+- Commands (`actions.items`): `open-file`, `add-directory`, `settings`, `play`, `properties`, `filter-favorites`,
+  `sort-title`, `sort-playtime`.
+- `presentation`: `buttons` (default), `menu`, `iconButtons`. `emphasis`: `normal` (default), `primary`.
+- `collection.view`: `tree`, `list`, `grid`, `carousel`.
+- Carousel only (refused with another view): `focusAnchor` 0 to 1 (default 0.5), `neighborScale` 0.05 to 1 (default
+  1), `overlap` 0 to 0.95 (default 0), `visibleNeighbors` integer 0 to 12 (default 5), `tilt` and `tiltStep`
+  -45 to 45 (default 0). Out of range values are clamped with a warning.
+- `cardRows`: boolean, draws rows as cards.
+- `rowFields`: up to 16 objects `{field, line, align, size}`. `field`: `title`, `programId`, `fileType`, `size`,
+  `playTime`, `icon`, `ordinal`. `line`: 1 or 2. `align`: `start` or `end`. `size`: 16 to 64, only for `icon`.
+- `text.field`: `title`, `description`, `playTime`, `programId`, `fileType`, `size`, `ordinal`. `description` comes
+  from local metadata; the node disappears when the game has none.
+- `image.sources`: nonempty array tried in order; each is `cover`, `screenshot`, `logo`, `icon` (the game's own art) or
+  `package:<relative path>` (a file in the theme folder).
+- `image.fit`: `contain` (default) or `cover`. `image.align`: `start`, `center` or `end`, or `[horizontal, vertical]`.
+- `image.effects`: up to 8, applied once when the image is decoded: `{"type":"fade","sides":[...],"width":N}`,
+  `{"type":"fog","color":"#RRGGBB[AA]","sides":[...],"width":N}`, `{"type":"dim","amount":0 to 1}`. `sides` are
+  `left`, `right`, `top`, `bottom`; `width` is an integer 0 to 512.
+
+## 3. Variants, breakpoints, options and patches
+
+A patch is `{"target": "<node id>", "set": {...}}`. `set` takes any key valid on that node, except `id`, `type` and
+`children`; `order` is also accepted on a container: the IDs of all its children, each once, in the new order.
+
+- `variants`: object of up to 16 names. A value is a list of patches, or `{"layout": <node>}` replacing the layout.
+- `breakpoints`: up to 8 objects `{maxWidth, minAspect, maxAspect, patches}`; at least one of the three conditions.
+  `maxWidth` is an integer 1 to 32767; the aspects are width divided by height, above 0.
+- `options`: up to 16 groups. A group is `{name, default, choices}`; `choices` has 1 to 16 entries, each
+  `{name, patches, style}` (all optional). `default` must name a choice. The player picks one choice per group.
+  Two groups may not change the same property of the same node, or the same style key.
+
+Order of application: layout, variant, option groups in declared order, breakpoint.
+
+## 4. Style
+
+`style` goes in a layer (or in an option choice, partially). Keys, all optional, no others:
+
+- Colors: `surface`, `surfaceAlt`, `border` accept `#RRGGBB` or `#RRGGBBAA`; `text`, `accent`, `focus`, `textMuted`
+  accept `#RRGGBB`; `scrim` needs `#RRGGBBAA`; `accentGradient` is two `#RRGGBB`; `accentFrom` is `cover`.
+- `radius` 0 to 64, `focusGlow` 0 to 64 (integers), `density`: `compact`, `normal`, `large`.
+- `font`: a family name, or a font file path in the folder ending `.ttf`, `.otf`, `.ttc`, `.woff` or `.woff2`.
+- `icons`: object of command ID to a relative path in the folder (PNG, JPEG or plain SVG).
+- `frame`: `{"image": "package:<path>", "slice": [top, right, bottom, left]}`, slices 0 to 4096.
+- UI layer only: `widgetStyle` (`native`, `fusion`, `windows`), `fontAntialias` (boolean), `background`
+  (`{"image": "package:<path>", "fit": "contain|cover"}`), `iconSet` (`default`, `colorful`, `dark`,
+  `colorful-dark`, `midnight-blue`, `colorful-midnight-blue`), `statusChips` (keys `renderer`, `gpu-accuracy`,
+  `dock-mode`, `filter`, `aa`, `volume`; each `{border, text}` with `#RRGGBB[AA]`, at least one).
+
+## 5. Resources
+
+- Local files only, inside the theme folder. No URLs, absolute paths, `..`, backslashes or drive letters. Links that
+  leave the folder are refused. A missing file is an error.
+- Images: PNG or JPEG, at most 4096 pixels per axis, at most 16 MiB. `style.icons` also accepts plain SVG (no DOCTYPE
+  internal subset). Use `package:<path>` in `image.sources`, `frame.image` and `background.image`; icons are written
+  as the bare relative path.
+- Fonts: at most 32 MiB, extension and file header must match.
+
+## 6. Validate
+
+```text
+vibeden --validate-theme <folder>
+```
+
+It opens no window and uses the same loader as the application. Output is one line per problem, three fields
+separated by a tab: `file<TAB>json-path<TAB>message`. The path looks like `$.library.layout.children[1].sources[0]`;
+the message names the accepted values. No output means the theme loads.
+
+| exit code | meaning |
+| --- | --- |
+| 0 | valid |
+| 1 | the theme is refused; the line says where and why |
+| 2 | the folder is missing, not a directory, or no folder was given |
+
+## 7. Examples
+
+Three complete manifests. Each passes the validator without any image files.
+
+Left rail: the top bar actions moved to a left column, three buttons folded into a menu, search under the grid, and
+a variant that turns the grid into a carousel.
+
+```json
+{
+  "formatVersion": 1, "id": "left-rail-demo", "name": "Left rail demo",
+  "ui": {"layout": {"type": "row", "children": [
+    {"id": "rail", "type": "column", "gap": 8, "padding": 8, "minSize": [160, 0], "children": [
+      {"id": "commands", "type": "actions", "items": ["open-file", "add-directory", "settings"]},
+      {"id": "filters", "type": "actions", "presentation": "menu",
+       "items": ["filter-favorites", "sort-title", "sort-playtime"]}]},
+    {"type": "libraryHost", "grow": 1}]}},
+  "library": {
+    "layout": {"type": "column", "children": [
+      {"id": "games", "type": "collection", "view": "grid", "grow": 1},
+      {"id": "find", "type": "search"}]},
+    "variants": {"carousel": [{"target": "games", "set": {"view": "carousel"}}]}}
+}
+```
+
+Showcase: logo and synopsis on the left, screenshot fading into the background on the right, a carousel strip
+below and a controller hints bar. Missing art is skipped; the title always shows.
+
+```json
+{
+  "formatVersion": 1, "id": "vitrine-demo", "name": "Showcase demo",
+  "library": {
+    "style": {"surface": "#0f1115", "text": "#f2f2f2", "accent": "#e0a030", "scrim": "#00000099"},
+    "layout": {"type": "column", "children": [
+      {"type": "row", "grow": 3, "children": [
+        {"type": "column", "grow": 1, "padding": 24, "children": [
+          {"type": "image", "sources": ["logo"], "fit": "contain", "align": "start"},
+          {"type": "text", "field": "title"},
+          {"type": "text", "field": "description"}]},
+        {"type": "image", "grow": 1, "sources": ["screenshot", "cover"], "fit": "cover",
+         "effects": [{"type": "fade", "sides": ["left", "bottom"], "width": 160}]}]},
+      {"type": "collection", "id": "strip", "view": "carousel", "grow": 2,
+       "focusAnchor": 0.5, "neighborScale": 1, "overlap": 0, "visibleNeighbors": 4},
+      {"type": "hints"}]}}
+}
+```
+
+Classic with its own colors: the classic layout, and a `colors` option in the UI layer that swaps the style (the
+player chooses one in Appearance). The library layer offers grid and carousel variants.
+
+```json
+{
+  "formatVersion": 1, "id": "classic-colors", "name": "Classic with colors",
+  "ui": {
+    "layout": {"type": "libraryHost"},
+    "options": {"colors": {"name": "Colors", "default": "system", "choices": {
+      "system": {"name": "System", "style": {"iconSet": "colorful"}},
+      "light": {"name": "Light", "style": {"iconSet": "default", "surface": "#f0f0f0", "text": "#000000",
+        "accent": "#314fef", "focus": "#314fef", "surfaceAlt": "#f5f5f5", "border": "#828790", "radius": 4}},
+      "dark": {"name": "Dark", "style": {"iconSet": "dark", "surface": "#31363b", "text": "#eff0f1",
+        "accent": "#3daee9", "focus": "#3daee9", "surfaceAlt": "#2c2f32", "border": "#54575b", "radius": 2}}}}}},
+  "library": {
+    "layout": {"type": "column", "children": [
+      {"id": "games", "type": "collection", "view": "tree", "grow": 1},
+      {"type": "search"}]},
+    "variants": {
+      "grid": [{"target": "games", "set": {"view": "grid"}}],
+      "carousel": [{"target": "games", "set": {"view": "carousel"}}]}}
+}
+```

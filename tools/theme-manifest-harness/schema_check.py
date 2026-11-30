@@ -3,6 +3,7 @@
 """Checks docs/config/theme-v1.schema.json against the shipped and fixture manifests and against the
 cases a field is meant to accept or refuse. Run from the repository root (run.sh does)."""
 import json
+import re
 import sys
 
 try:
@@ -138,9 +139,41 @@ for fragment, expected, label in SYNTHETIC:
     if len(unannotated(fragment)) != expected:
         failures.append("annotation check misses: " + label)
 
+# 5c item 3: THEMES.md names every value the schema lists as accepted, so the guide cannot drift from it.
+def closed_values(node):
+    if isinstance(node, dict):
+        if isinstance(node.get("enum"), list):
+            yield from (v for v in node["enum"] if isinstance(v, str))
+        if isinstance(node.get("const"), str):
+            yield node["const"]
+        for value in node.values():
+            yield from closed_values(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from closed_values(value)
+
+
+GUIDE = open("dist/themes/THEMES.md", encoding="utf-8").read()
+absent = sorted(v for v in set(closed_values(schema))
+                if not re.search(r"(?<![\w-])" + re.escape(v) + r"(?![\w-])", GUIDE))
+if absent:
+    failures.append("THEMES.md lacks schema values: " + ", ".join(absent))
+GUIDE_CHECKS = len(set(closed_values(schema)))
+
+# The three examples of THEMES.md are complete manifests; the schema accepts each one too.
+GUIDE_BLOCKS = re.findall(r"^```json\n(.*?)^```", GUIDE, re.S | re.M)
+if len(GUIDE_BLOCKS) != 3:
+    failures.append(f"THEMES.md has {len(GUIDE_BLOCKS)} json blocks, expected 3")
+for index, block in enumerate(GUIDE_BLOCKS):
+    try:
+        expect(True, json.loads(block), f"THEMES.md example {index + 1} against the schema")
+    except ValueError as problem:
+        failures.append(f"THEMES.md example {index + 1} is not JSON: {problem}")
+
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
 total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(SHIPPED) + len(FIELDS) +
-         len(SYNTHETIC))
-print(f"schema_check: {total} cases passed ({len(FIELDS)} fields annotated)")
+         len(SYNTHETIC) + GUIDE_CHECKS + len(GUIDE_BLOCKS))
+print(f"schema_check: {total} cases passed ({len(FIELDS)} fields annotated, "
+      f"{GUIDE_CHECKS} schema values named in THEMES.md)")
