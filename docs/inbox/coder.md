@@ -3,7 +3,7 @@
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
 Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje.
 
-1. Fatia B2a entrou em `ece8a799` (IU1 pode ir agora, pela ordem do planejador).
+1. Fatia B2a entrou em `ece8a799`.
 
 2. **U1** de `critical-path-study.md` 10.140 (o livro de páginas como dono único das estruturas de hoje; comportamento
    igual). **Não despachar U2 a U5:** esperam o parecer do rascunho 10.140.
