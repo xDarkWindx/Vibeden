@@ -11,6 +11,8 @@
 #include <variant>
 #include <vector>
 
+#include "yuzu/theme/overlay.h"
+
 namespace DesktopTheme {
 
 enum class Kind {
@@ -188,6 +190,7 @@ struct Manifest {
     std::string name;
     std::optional<Layer> ui;
     std::optional<Layer> library;
+    std::optional<OverlayLayer> overlay;
 };
 
 struct Error {

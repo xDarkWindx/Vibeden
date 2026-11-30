@@ -966,6 +966,211 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
     return layer;
 }
 
+// The overlay layer (8.2): closed block and anchor names, numbers clamped with a warning (4.0e).
+OverlayStyle ReadOverlayStyle(const Json& object, const std::string& path,
+                              std::vector<Warning>* warnings) {
+    std::vector<std::string_view> keys{"background", "border", "radius", "glow", "padding", "gap"};
+    keys.insert(keys.end(), OverlayColorRoles.begin(), OverlayColorRoles.end());
+    Require(object.is_object(), path, "Expected an object");
+    for (const auto& [key, _] : object.items()) {
+        Require(std::ranges::find(keys, key) != keys.end(), path + "." + key, "Unknown property");
+    }
+    const auto color = [&](const Json& owner, const char* key, const std::string& where) {
+        const auto text = String(owner, key, where);
+        Require(ValidHexColor(text, true), where + "." + key,
+                "Invalid hexadecimal color; accepted: #RRGGBB or #RRGGBBAA");
+        return text;
+    };
+    OverlayStyle style;
+    if (object.contains("background")) {
+        style.background = color(object, "background", path);
+    }
+    for (const auto role : OverlayColorRoles) {
+        const std::string key(role);
+        if (object.contains(key)) {
+            style.colors.emplace(key, color(object, key.c_str(), path));
+        }
+    }
+    if (const auto border = object.find("border"); border != object.end()) {
+        const auto where = path + ".border";
+        CheckKeys(*border, {"color", "width"}, where);
+        OverlayBorder result;
+        result.color = color(*border, "color", where);
+        if (border->contains("width")) {
+            result.width =
+                static_cast<int>(ClampedNumber(warnings, *border, "width", where, 0, 8, true));
+        }
+        style.border = std::move(result);
+    }
+    if (const auto glow = object.find("glow"); glow != object.end()) {
+        const auto where = path + ".glow";
+        CheckKeys(*glow, {"color", "radius"}, where);
+        Require(glow->contains("radius"), where + ".radius", "Missing glow radius");
+        OverlayGlow result;
+        result.color = color(*glow, "color", where);
+        result.radius = static_cast<int>(ClampedNumber(warnings, *glow, "radius", where, 0, 32, true));
+        style.glow = std::move(result);
+    }
+    for (const auto& [key, field] :
+         {std::pair{"radius", &OverlayStyle::radius}, std::pair{"padding", &OverlayStyle::padding},
+          std::pair{"gap", &OverlayStyle::gap}}) {
+        if (object.contains(key)) {
+            style.*field = static_cast<int>(ClampedNumber(warnings, object, key, path, 0, 32, true));
+        }
+    }
+    return style;
+}
+
+OverlayPatch ReadOverlayPatch(const Json& object, const std::string& path,
+                              std::vector<Warning>* warnings,
+                              std::initializer_list<std::string_view> extra_keys) {
+    std::vector<std::string_view> keys{"blocks", "columns", "anchor", "margin", "scale", "font", "style"};
+    keys.insert(keys.end(), extra_keys.begin(), extra_keys.end());
+    Require(object.is_object(), path, "Expected an object");
+    for (const auto& [key, _] : object.items()) {
+        Require(std::ranges::find(keys, key) != keys.end(), path + "." + key, "Unknown property");
+    }
+    OverlayPatch patch;
+    if (const auto blocks = object.find("blocks"); blocks != object.end()) {
+        const auto where = path + ".blocks";
+        Require(blocks->is_array() && !blocks->empty(), where, "Expected a nonempty array");
+        std::vector<OverlayBlock> list;
+        for (std::size_t i = 0; i < blocks->size(); ++i) {
+            const auto& value = (*blocks)[i];
+            const auto item = where + "[" + std::to_string(i) + "]";
+            Require(value.is_string(), item, "Expected a block ID");
+            const auto block = OverlayBlockFromName(value.get_ref<const std::string&>());
+            if (!block) {
+                std::string message = "Unknown overlay block; accepted: ";
+                for (const auto& [_, name] : OverlayBlockNames) {
+                    message += std::string(name) + ", ";
+                }
+                message.resize(message.size() - 2);
+                Fail(item, std::move(message));
+            }
+            Require(std::ranges::find(list, *block) == list.end(), item, "Repeated overlay block");
+            list.push_back(*block);
+        }
+        patch.blocks = std::move(list);
+    }
+    if (object.contains("columns")) {
+        patch.columns = static_cast<int>(ClampedNumber(warnings, object, "columns", path, 1, 2, true));
+    }
+    if (object.contains("anchor")) {
+        const auto name = String(object, "anchor", path);
+        const auto anchor = OverlayAnchorFromName(name);
+        if (!anchor) {
+            std::string message = "Unknown value; accepted: ";
+            for (const auto& [_, label] : OverlayAnchorNames) {
+                message += std::string(label) + ", ";
+            }
+            message.resize(message.size() - 2);
+            Fail(path + ".anchor", std::move(message));
+        }
+        patch.anchor = *anchor;
+    }
+    if (object.contains("margin")) {
+        patch.margin = static_cast<int>(ClampedNumber(warnings, object, "margin", path, 0, 256, true));
+    }
+    if (object.contains("scale")) {
+        patch.scale = ClampedNumber(warnings, object, "scale", path, 0.5, 2.0, false);
+    }
+    if (object.contains("font")) {
+        patch.font = String(object, "font", path);
+        Require(!patch.font->empty(), path + ".font", "Expected a nonempty font family name");
+    }
+    if (object.contains("style")) {
+        patch.style = ReadOverlayStyle(object.at("style"), path + ".style", warnings);
+    }
+    return patch;
+}
+
+// The keys a patch sets, for the rule that two option groups may not change the same one.
+std::vector<std::string> OverlayPatchKeys(const Json& object) {
+    std::vector<std::string> out;
+    for (const auto& [key, value] : object.items()) {
+        if (key == "name") {
+            continue;
+        }
+        if (key == "style") {
+            for (const auto& [style_key, _] : value.items()) {
+                out.push_back("style." + style_key);
+            }
+        } else {
+            out.push_back(key);
+        }
+    }
+    return out;
+}
+
+OverlayLayer ReadOverlayLayer(const Json& object, const std::string& path,
+                              std::vector<Warning>* warnings) {
+    OverlayLayer layer;
+    layer.base = ReadOverlayPatch(object, path, warnings, {"variants", "options"});
+    Require(layer.base.blocks.has_value(), path + ".blocks", "Missing overlay blocks");
+    if (const auto variants = object.find("variants"); variants != object.end()) {
+        Require(variants->is_object() && variants->size() <= 16, path + ".variants",
+                "Expected an object with up to sixteen variants");
+        for (const auto& [key, value] : variants->items()) {
+            const auto where = path + ".variants." + key;
+            Require(ValidId(key), where, "Invalid variant ID");
+            layer.variants.emplace(key, ReadOverlayPatch(value, where, warnings, {}));
+        }
+    }
+    if (const auto opts = object.find("options"); opts != object.end()) {
+        const auto opts_path = path + ".options";
+        Require(opts->is_object() && opts->size() <= 16, opts_path,
+                "Expected an object with up to 16 option groups");
+        std::map<std::string, std::string> claimed;
+        for (const auto& [group_id, group_val] : opts->items()) {
+            const auto group_path = opts_path + "." + group_id;
+            Require(ValidId(group_id), group_path, "Invalid option group ID");
+            CheckKeys(group_val, {"name", "default", "choices"}, group_path);
+            const auto choices = group_val.find("choices");
+            Require(choices != group_val.end() && choices->is_object() && !choices->empty() &&
+                        choices->size() <= 16,
+                    group_path + ".choices", "Expected 1 to 16 choices");
+            OverlayOptionGroup group;
+            group.id = group_id;
+            if (group_val.contains("name")) {
+                group.name = String(group_val, "name", group_path);
+                Require(!group.name.empty(), group_path + ".name", "Expected a nonempty string");
+            }
+            std::map<std::string, std::string> group_keys;
+            for (const auto& [choice_id, choice_val] : choices->items()) {
+                const auto choice_path = group_path + ".choices." + choice_id;
+                Require(ValidId(choice_id), choice_path, "Invalid option choice ID");
+                OverlayOptionChoice choice;
+                choice.id = choice_id;
+                choice.patch = ReadOverlayPatch(choice_val, choice_path, warnings, {"name"});
+                if (choice_val.contains("name")) {
+                    choice.name = String(choice_val, "name", choice_path);
+                    Require(!choice.name.empty(), choice_path + ".name",
+                            "Expected a nonempty string");
+                }
+                for (const auto& key : OverlayPatchKeys(choice_val)) {
+                    if (const auto prev = claimed.find(key); prev != claimed.end()) {
+                        Fail(choice_path + "." + key, "Option conflicts with " + prev->second);
+                    }
+                    group_keys.try_emplace(key, choice_path + "." + key);
+                }
+                group.choices.push_back(std::move(choice));
+            }
+            claimed.merge(group_keys);
+            if (group_val.contains("default")) {
+                group.default_choice = String(group_val, "default", group_path);
+                Require(std::ranges::find(group.choices, group.default_choice,
+                                          &OverlayOptionChoice::id) != group.choices.end(),
+                        group_path + ".default", "Default choice does not exist");
+            } else {
+                group.default_choice = group.choices.front().id;
+            }
+            layer.options.push_back(std::move(group));
+        }
+    }
+    return layer;
+}
+
 const Node& SelectBreakpoint(const LayoutSet& set, int width, int height, std::size_t& out_index) {
     const double aspect =
         static_cast<double>(std::max(width, 1)) / static_cast<double>(std::max(height, 1));
@@ -1058,12 +1263,12 @@ std::variant<ParsedManifest, Error> ParseManifest(std::string_view bytes) {
             Require(depth <= 64, "$", "JSON exceeds the nesting limit");
             return true;
         });
-        CheckKeys(json, {"formatVersion", "id", "name", "ui", "library"}, "$");
+        CheckKeys(json, {"formatVersion", "id", "name", "ui", "library", "overlay"}, "$");
         const auto version = json.find("formatVersion");
         Require(version != json.end() && version->is_number_integer() && *version == 1,
                 "$.formatVersion", "Unsupported format version");
         ParsedManifest out;
-        out.manifest = Manifest{String(json, "id", "$"), String(json, "name", "$"), {}, {}};
+        out.manifest = Manifest{String(json, "id", "$"), String(json, "name", "$"), {}, {}, {}};
         Require(ValidId(out.manifest.id), "$.id", "Invalid package ID");
         Require(!out.manifest.name.empty(), "$.name", "Missing package name");
         if (json.contains("ui")) {
@@ -1072,7 +1277,11 @@ std::variant<ParsedManifest, Error> ParseManifest(std::string_view bytes) {
         if (json.contains("library")) {
             out.manifest.library = ReadLayer(json.at("library"), "$.library", true, &out.warnings);
         }
-        Require(out.manifest.ui || out.manifest.library, "$", "Missing theme layer");
+        if (json.contains("overlay")) {
+            out.manifest.overlay = ReadOverlayLayer(json.at("overlay"), "$.overlay", &out.warnings);
+        }
+        Require(out.manifest.ui || out.manifest.library || out.manifest.overlay, "$",
+                "Missing theme layer");
         return out;
     } catch (Error& problem) {
         return std::move(problem);

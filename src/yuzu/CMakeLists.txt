@@ -158,6 +158,7 @@ add_executable(yuzu
     game/metadata_dialog.cpp game/metadata_dialog.h
     theme/appearance_picker.cpp theme/appearance_picker.h
     theme/manifest.cpp theme/manifest.h
+    theme/overlay.cpp theme/overlay.h
     theme/catalog.cpp theme/catalog.h
     theme/choice.cpp theme/choice.h
     theme/commands.cpp theme/commands.h

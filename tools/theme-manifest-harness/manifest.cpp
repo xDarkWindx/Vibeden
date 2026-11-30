@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1436,6 +1437,143 @@ int main() {
                   "other readable choice is kept and the drop is logged: " + FormatChoice(kept));
         }
 
+    }
+
+    // 8.2 item 1: the overlay layer. Closed block and anchor names, errors with the JSON path, numbers
+    // out of range clamped with a warning (4.0e), option groups that may not change the same key.
+    {
+        const auto overlay_doc = [](const std::string& overlay) {
+            return ParseManifest(R"({"formatVersion": 1, "id": "ovl", "name": "Ovl", "overlay": )" +
+                                 overlay + "}");
+        };
+        const auto error_at = [&](const std::string& overlay, std::string_view path) {
+            const auto parsed = overlay_doc(overlay);
+            const auto* error = std::get_if<Error>(&parsed);
+            if (error != nullptr && error->path != path) {
+                std::cerr << "  got " << error->path << " " << error->message << '\n';
+            }
+            return error != nullptr && error->path == path;
+        };
+        const auto good = overlay_doc(R"({"blocks": ["graph", "fps", "frametime", "vram"],
+            "columns": 2, "anchor": "bottomRight", "margin": 16, "scale": 1.5, "font": "Inter",
+            "style": {"background": "#10203080", "border": {"color": "#00ffff", "width": 2},
+                      "radius": 8, "glow": {"color": "#00ffffaa", "radius": 12}, "padding": 6,
+                      "gap": 4, "text": "#ffffff", "label": "#a0a0a0", "graph": "#00000040",
+                      "fps": "#00ff00", "frametime": "#0000ff", "good": "#00ff00",
+                      "warn": "#ffff00", "bad": "#ff0000"}})");
+        const auto* parsed = std::get_if<ParsedManifest>(&good);
+        check(parsed != nullptr && parsed->warnings.empty() && parsed->manifest.overlay &&
+                  !parsed->manifest.ui && !parsed->manifest.library,
+              "an overlay-only package parses without warnings");
+        if (parsed != nullptr) {
+            const auto& base = parsed->manifest.overlay->base;
+            check(base.blocks == std::vector{OverlayBlock::Graph, OverlayBlock::Fps,
+                                             OverlayBlock::Frametime, OverlayBlock::Vram} &&
+                      base.columns == 2 && base.anchor == OverlayAnchor::BottomRight &&
+                      base.margin == 16 && base.scale == 1.5 && base.font == "Inter",
+                  "overlay blocks keep their order and the layout fields their values");
+            check(base.style.background == "#10203080" && base.style.border &&
+                      base.style.border->color == "#00ffff" && base.style.border->width == 2 &&
+                      base.style.glow && base.style.glow->radius == 12 && base.style.radius == 8 &&
+                      base.style.padding == 6 && base.style.gap == 4 &&
+                      base.style.colors.size() == OverlayColorRoles.size(),
+                  "overlay style fields are read");
+        }
+        check(error_at(R"({"blocks": ["fps", "clock"]})", "$.overlay.blocks[1]"),
+              "unknown overlay block is refused at its path");
+        {
+            const auto unknown = overlay_doc(R"({"blocks": ["clock"]})");
+            const auto* error = std::get_if<Error>(&unknown);
+            check(error && error->message.find("accepted: header, fps") != std::string::npos,
+                  "unknown block message lists the accepted blocks");
+        }
+        check(error_at(R"({"blocks": ["fps", "fps"]})", "$.overlay.blocks[1]"), "repeated block refused");
+        check(error_at(R"({"blocks": []})", "$.overlay.blocks"), "empty block list refused");
+        check(error_at(R"({"anchor": "top"})", "$.overlay.blocks"), "overlay without blocks refused");
+        check(error_at(R"({"blocks": ["fps"], "anchor": "middle"})", "$.overlay.anchor"),
+              "unknown anchor refused");
+        check(error_at(R"({"blocks": ["fps"], "layout": {}})", "$.overlay.layout"),
+              "unknown overlay key refused");
+        check(error_at(R"({"blocks": ["fps"], "style": {"shadow": 1}})", "$.overlay.style.shadow"),
+              "unknown overlay style key refused");
+        check(error_at(R"({"blocks": ["fps"], "style": {"text": "white"}})", "$.overlay.style.text"),
+              "overlay color must be hexadecimal");
+        check(error_at(R"({"blocks": ["fps"], "style": {"glow": {"color": "#ffffff"}}})",
+                       "$.overlay.style.glow.radius"),
+              "glow without radius refused");
+        check(error_at(R"({"blocks": ["fps"], "scale": "big"})", "$.overlay.scale"),
+              "overlay scale of the wrong type refused");
+        {
+            const auto clamped = overlay_doc(R"({"blocks": ["fps"], "scale": 5, "columns": 3,
+                "margin": -4, "style": {"radius": 99, "border": {"color": "#ffffff", "width": 20},
+                "glow": {"color": "#ffffff", "radius": 64}}})");
+            const auto* doc = std::get_if<ParsedManifest>(&clamped);
+            const auto warned = [&](std::string_view path, std::string_view used) {
+                return doc != nullptr && std::ranges::any_of(doc->warnings, [&](const Warning& w) {
+                           return w.json_path == path && w.used_value == used;
+                       });
+            };
+            check(doc && doc->manifest.overlay->base.scale == 2.0 &&
+                      doc->manifest.overlay->base.columns == 2 &&
+                      doc->manifest.overlay->base.margin == 0 &&
+                      doc->manifest.overlay->base.style.radius == 32 &&
+                      doc->manifest.overlay->base.style.border->width == 8 &&
+                      doc->manifest.overlay->base.style.glow->radius == 32,
+                  "overlay numbers out of range take the nearest limit");
+            check(doc && doc->warnings.size() == 6 && warned("$.overlay.scale", "2.000000") &&
+                      warned("$.overlay.columns", "2") && warned("$.overlay.margin", "0") &&
+                      warned("$.overlay.style.radius", "32") &&
+                      warned("$.overlay.style.border.width", "8") &&
+                      warned("$.overlay.style.glow.radius", "32"),
+                  "each overlay clamp is a warning with its path and the value used");
+        }
+        const std::string layered = R"({"blocks": ["fps", "graph"], "style": {"text": "#ffffff"},
+            "variants": {"tiny": {"blocks": ["fps"], "scale": 0.5}},
+            "options": {
+              "color": {"name": "Cor", "default": "cyan", "choices": {
+                "cyan": {"name": "Ciano", "style": {"fps": "#00ffff"}},
+                "pink": {"style": {"fps": "#ff00ff"}}}},
+              "place": {"choices": {"top": {"anchor": "top"}, "low": {"anchor": "bottom"}}}}})";
+        const auto layered_doc = overlay_doc(layered);
+        const auto* layered_parsed = std::get_if<ParsedManifest>(&layered_doc);
+        check(layered_parsed != nullptr && layered_parsed->manifest.overlay->options.size() == 2 &&
+                  layered_parsed->manifest.overlay->options[0].name == "Cor" &&
+                  layered_parsed->manifest.overlay->options[1].default_choice == "top",
+              "overlay variants and option groups are read");
+        if (layered_parsed != nullptr) {
+            const auto& layer = *layered_parsed->manifest.overlay;
+            const auto defaults = ResolveOverlay("ovl", layer, "", {});
+            const auto* d = std::get_if<OverlaySettings>(&defaults);
+            check(d && d->blocks.size() == 2 && d->style.colors.at("fps") == "#00ffff" &&
+                      d->style.colors.at("text") == "#ffffff" && d->anchor == OverlayAnchor::Top,
+                  "overlay resolves base and each group's default");
+            const auto picked = ResolveOverlay("ovl", layer, "tiny", {{"color", "pink"}, {"place", "low"}});
+            const auto* p = std::get_if<OverlaySettings>(&picked);
+            check(p && p->blocks == std::vector{OverlayBlock::Fps} && p->scale == 0.5 &&
+                      p->style.colors.at("fps") == "#ff00ff" && p->anchor == OverlayAnchor::Bottom,
+                  "overlay resolves variant, then the picked options");
+            const auto bad_variant = ResolveOverlay("ovl", layer, "huge", {});
+            const auto* bv = std::get_if<OverlayResolveError>(&bad_variant);
+            check(bv && bv->json_path == "$.overlay.variants.huge", "unknown overlay variant is an error");
+            const auto bad_choice = ResolveOverlay("ovl", layer, "", {{"color", "gold"}});
+            const auto* bc = std::get_if<OverlayResolveError>(&bad_choice);
+            check(bc && bc->json_path == "$.overlay.options.color.choices.gold",
+                  "unknown overlay option value is an error");
+            const auto bad_group = ResolveOverlay("ovl", layer, "", {{"size", "big"}});
+            check(std::holds_alternative<OverlayResolveError>(bad_group),
+                  "unknown overlay option group is an error");
+        }
+        check(error_at(R"({"blocks": ["fps"], "options": {
+                "a": {"choices": {"x": {"style": {"fps": "#ffffff"}}}},
+                "b": {"choices": {"y": {"style": {"fps": "#000000"}}}}}})",
+                       "$.overlay.options.b.choices.y.style.fps"),
+              "two overlay groups may not change the same style key");
+        check(error_at(R"({"blocks": ["fps"], "options": {"a": {"default": "z", "choices": {"x": {}}}}})",
+                       "$.overlay.options.a.default"),
+              "overlay option default must name a choice");
+        check(error_at(R"({"blocks": ["fps"], "variants": {"v": {"variants": {}}}})",
+                       "$.overlay.variants.v.variants"),
+              "a variant cannot nest variants");
     }
 
     std::cout << checks << " assertions passed\n";
