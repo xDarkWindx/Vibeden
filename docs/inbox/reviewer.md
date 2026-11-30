@@ -17,6 +17,4 @@ no mutante `n2-3d-macro-write-pure`. Com macros na frente, o ganho de `writer` f
 
 **Delta de P1-B1 (10.133)** no `dev` em `ed7602cc..da0381dd`; pede-se a leitura do diff.
 
-**Diffs de 10.133 no `dev`, para leitura:** F1 (`fence_manager.h`, `coalesced_signal_wait`), Q1 (`payload_query_on_engine=fence`,
-com a decisão entregue por `thread_local`), B2 (`posted_buffer_ops`, guarda extraída) e T2 (`cpu_write_texture_notice`);
-SHAs e contagens no `validation-log.md` de 2026-11-30.
+**Diffs de F1, Q1, B2 e T2:** parecer em `critical-path-study.md` 10.134. Modos novos aguardam deltas do planejador.

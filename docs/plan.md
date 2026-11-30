@@ -36,7 +36,8 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 ## 2. Em foco
 
-- **Desserialização:** no `dev`: T1, N1, N2, B1, W1, E1 a E3 e a leva 1. Com o supervisor, pelas decisões de 10.133: P1-B1, F1, Q1, B2, T2. O planejador segue a fila de desenho de 10.129. O build do usuário continua devido: nada disso compilou no Windows.
+- **Desserialização:** F1, Q1, B2 e T2 estão no `dev`, com promoção bloqueada até os deltas de 10.134.
+  O build do Windows continua devido. Os demais pedidos seguem na caixa.
 - **Piscar do Ocarina:** imagem certa com `exact` padrão; conferir no Windows; recuperar os ~5 ms vira item de desempenho
   quando o Neon trouxer o desenho (`10.84`).
 - **Lote 2 do porte:** a lista do item 3, como experimentos baratos (`AGENTS.md` 4.1).

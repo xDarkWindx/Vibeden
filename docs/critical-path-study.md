@@ -4224,3 +4224,60 @@ comentário diz por quê: a cópia só é o conteúdo da página se o comando en
 
 **Estado:** B2, F1, Q1, T2 e o delta de P1-B1 voltam ao codador (`inbox/coder.md`); o parecer do delta, ao revisor.
 
+
+### 10.134 Parecer dos diffs F1, Q1, B2 e T2 (revisor, 2026-11-30; sobre `a939e4a6`)
+
+**Veredito:** os quatro modos novos estão bloqueados para promoção. [B] abertos: F1-B1/B2, Q1-B1,
+B2-B1/B2 e T2-B1.
+
+- **[B] F1-B1, também bloqueia Q1.** Tirar a espera entrega a duas threads o estado comum dos sinais
+  agrupados. Com precisão relaxada, uma query de amostras com fence pode viajar num pacote da Render e
+  entrar no caminho adiado. Enquanto isso uma release de compute na GPUBack, em outra página, pode pegar o
+  caminho imediato. Os dois atualizam juntos a indicação de fence pendente e a contagem que dispara
+  a publicação. Uma sonda com os corpos reais do gerenciador acusa a corrida. O controle serial passa.
+  A guarda da página protege a memória da operação, mas não o gerenciador. Fecha quando a fila, a
+  contagem e o ponto que publica o fence tiverem dono único ou ordem explícita, com teste dos dois sinais
+  em paralelo e entrega uma vez, na ordem.
+- **[B] F1-B2. A guarda chega tarde numa release de compute que soma.** Quando o endereço ainda não está
+  vinculado, a operação lê o semáforo, calcula a soma e só na gravação chega à guarda. Mesmo que a guarda
+  espere um produtor anterior da Render naquela página, a soma já foi feita com o valor anterior à espera.
+  A forma vinculada protege a leitura e a gravação juntas. Fecha quando ambas as formas protejam toda a
+  atualização, com um caso em que uma escrita anterior muda a base da soma antes da publicação.
+- **[B] Q1-B1. O mesmo report ainda toma duas decisões de execução.** A decisão que viaja até o sinal evita
+  criar um fence atrasado por uma segunda leitura nesse ponto. Porém a criação do report relê a precisão
+  para escolher entre a publicação imediata e a fila adiada. Mudando a precisão na sessão entre essas
+  duas decisões, o report aceito como imediato vai para a fila. A entrega da decisão e o contador de
+  execução na GPUBack ainda saem como sucesso. Além de fechar F1-B1, o Q1 precisa fixar a decisão até a
+  publicação e testar a troca de precisão antes da escolha do modo de publicação, conferindo quando o
+  valor fica visível. O verificador do Payload sem fence não cobre esse caso.
+- **[B] B2-B1. A guarda pode examinar páginas diferentes das que o DMA acelerado acessa.** A guarda
+  traduz a faixa por página, enquanto a cópia acelerada traduz só o começo e usa uma faixa linear a
+  partir dele. Num DMA que cruza páginas não contíguas, pode faltar a proteção para a segunda página
+  real que a cópia toca. Isso permite ler ou alterar antes da Render uma página que o caminho antigo só
+  acessava depois da espera. O teste da página de lista e o carimbo também precisam usar exatamente a
+  faixa que a operação tocará. Fecha validando mapeamento completo, contíguo e da mesma geração até
+  a preparação, ou mantendo esse caso no caminho antigo. Na rota `staged`, revalidar o destino depois
+  de reacquirir a trava que protege o registro de listas.
+- **[B] B2-B2. A decisão de não esperar não chega ao DMA.** Depois de admitir a cópia, o corpo consulta
+  a precisão de novo. Se passar para Balanced ou Accurate quando a cópia tem dados modificados pela GPU,
+  o corpo força o scheduler dentro do escopo e com a trava de buffers tomada. A espera interna pode
+  alcançar a Render nessa condição. Contar o replay forçado depois da chamada não evita a espera nem
+  restaura a ordem do pacote. Fecha passando a decisão à cópia ou recusando antes de abrir o pacote,
+  com teste de mudança em execução e de chamada ao scheduler dentro do escopo.
+- **[B] T2-B1. O `verify` exerce apenas o aviso anterior ao store.** As correções de desenho deixam
+  shaders no caminho antigo e avisam antes quando o dono de textura já está ativo no primeiro teste.
+  O caso decisivo agora é a página quieta que vira ativa entre a decisão e a conclusão da escrita.
+  O verificador classifica sob a trava antes da escrita e nunca observa a rechecagem que `map` usaria
+  depois. Os testes da decisão pura podem passar mesmo se o aviso de conclusão deixar de chegar pelo
+  caminho real. Fecha com caso que acione a escrita e sua conclusão com o dono armando nesse intervalo,
+  comprovando o upload dos bytes novos. Conferir também a falha de uma escrita exclusiva e os aliases.
+  O modo padrão `locked` e a retirada de shaders atendem à revisão anterior.
+- **Gargalo.** F1 e Q1 precisam medir sinais realmente entregues sem alcançar a Render, inclusive
+  quanto da espera reaparece na guarda ou na publicação do próximo fence. B2 precisa separar o custo
+  de preparar e reter o pacote na GPUBack do tempo de replay e da espera no jogo. Para T2, o que decide
+  no FE é o tempo total dos núcleos parados antes e depois da escrita. Os contadores mostram se cada
+  caminho entrou, e a cauda do quadro mostra se a espera saiu do caminho crítico.
+
+**Rodou:** sonda C++ com dois produtores e os corpos do gerenciador de fences, concorrente e serial
+sob ThreadSanitizer. Li os caminhos de integração dos quatro diffs. **Não rodou:** Vulkan integrado,
+jogo ou A/B. A sonda modela as operações entregues e confirma a corrida no estado compartilhado.

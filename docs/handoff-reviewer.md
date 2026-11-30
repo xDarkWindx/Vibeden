@@ -1,10 +1,10 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-30. Parecer da desserialização e do lote em 10.130.
+Atualizado em 2026-11-30. Parecer de F1, Q1, B2 e T2 em 10.134.
 
 ## 1. Agora
 
-- Desserialização (10.130). P1, P2 e T2/T3 voltam ao planejador. Quatro reverts e mod de 60 FPS aprovados.
+- F1, Q1, B2 e T2 aguardam delta do planejador (10.134). P1, P2 e o desvio N2 têm pedidos próprios na caixa.
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
