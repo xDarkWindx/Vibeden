@@ -109,6 +109,7 @@ add_executable(tests
     video_core/draw_shortcuts.cpp
     video_core/ring_shortcuts.cpp
     video_core/quiet_pages.cpp
+    video_core/page_ledger.cpp
     video_core/pipeline_key_registers.cpp
     video_core/held_write_answer.cpp
     video_core/health.cpp
