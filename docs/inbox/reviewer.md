@@ -4,7 +4,8 @@ Parecer do lote anterior em `critical-path-study.md` 10.105. O item 1 passa à f
 
 ## 1. Desserialização: rascunhos 10.125 e 10.126 e o diff do E2-2
 
-Classe contrato (P1, sincronização entre a trás e a render) e mudança de padrão (P2). Rascunho em
+Classe contrato (P1, sincronização entre a trás e a render) e mudança de padrão (P2). **A leva 1 já está no `dev`**
+(usuário, 2026-11-30; relato, commits e desvios em 10.127): o parecer cobre o desenho e o diff juntos. Rascunho em
 `critical-path-study.md` 10.125; a medida que o sustenta, em 10.108, 10.52, 10.123 e 10.124. Pede-se:
 - **P1:** as três peças puras cobrem tudo o que `ExactFlushIsClean` e `TryPayloadQueryOnEngine` decidem hoje? A lista
   "Não muda" está completa? O padrão `on` no `dev` antes do A/B cabe (`AGENTS.md` 4)?

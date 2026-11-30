@@ -17,7 +17,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização** (RFC externa; `10.122` a `10.126`) | **na frente**. Moldura geral em 10.126 (usuário, 2026-11-30: sem visão de túnel, generalizar): os custos dos dois jogos em três classes (espera por não saber, trabalho na thread cheia, jogo e hospedeiro) e **três estruturas com consumidores atrás de política**: G1 donos por página, G2 posição pendente por página, G3 pacote imutável. Nove consumidores em ordem de tamanho; os três primeiros têm pacotes para supervisor e codadores (P1 e P2 em 10.125, T1 a T3 em 10.126), mais o censo P3 e a carona. `em desenho`, rascunho com o revisor. **Implementação à espera do usuário** | planejador desenha; revisor lê 10.125, 10.126 e o diff do E2-2; depois supervisor e codadores | `critical-path-study.md` 10.123 a 10.126 |
+| **→ 3g** | **Desserialização** (RFC externa; `10.122` a `10.126`) | **na frente**. Moldura geral em 10.126 (usuário, 2026-11-30: sem visão de túnel, generalizar): os custos dos dois jogos em três classes (espera por não saber, trabalho na thread cheia, jogo e hospedeiro) e **três estruturas com consumidores atrás de política**: G1 donos por página, G2 posição pendente por página, G3 pacote imutável. Nove consumidores em ordem de tamanho; os três primeiros têm pacotes para supervisor e codadores (P1 e P2 em 10.125, T1 a T3 em 10.126), mais o censo P3 e a carona. **Leva 1 de 10.125 (P1, P2, P3, X2, X4) `entregue` no `dev`** pelo "vai" do usuário (10.127); falta o parecer (desenho e diff) e o build do Windows. T1 a T3 seguem `em desenho`, rascunho com o revisor | planejador desenha; revisor lê 10.125, 10.126 e o diff do E2-2; depois supervisor e codadores | `critical-path-study.md` 10.123 a 10.126 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`). Dos ~5 ms que o `exact` custou, `EDEN_EXACT_QUERY_FLUSH` + `EDEN_PAYLOAD_QUERY_NO_CATCHUP` recuperam 3,6 no Ocarina, com `verify` em 0 e o FE igual (`10.108`): a promoção é o pacote P1 da linha 3g | linha 3g | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` pelo outro agente (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` (o reuso de fast-UBO) | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -50,10 +50,11 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
 | Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D1, D2, D4, D7, D9 e D12 entram pelas fundações de 10.123; D10 e D16 caem pelo log de hoje | `critical-path-study.md` 10.121, 10.123 |
-| Revisor | Parecer dos rascunhos 10.125 e 10.126 e do diff do E2-2, que P2 promove | `inbox/reviewer.md` |
+| Revisor | Parecer de 10.125 e 10.126, agora com o diff da leva 1 já no `dev` (10.127) e o do E2-2 | `inbox/reviewer.md` |
 | Planejador | Desenhos dos consumidores 4 a 9 de 10.126, um por vez, no modelo de pacote de lá | `critical-path-study.md` 10.126 |
 | Testador / usuário | Confirmações, sem segurar desenho nem código: M5 e M6 pelo testador; o ETL e os perfis de `8584985f` já foram lidos (10.124) | `critical-path-study.md` 10.123, 10.124; `handoff-tester.md` 1b |
-| Usuário | O "vai" para o código dos consumidores com pacote (depois do parecer) e de cada um que ganhar desenho fechado | `critical-path-study.md` 10.125, 10.126 |
+| Usuário (Windows) | Build do `dev` com a leva 1 (primeira compilação dos `vk_*`); as partidas de P1, P2, P3, X2 e X4 | `windows-pending.md` |
+| Usuário | O "vai" para T1 a T3 e cada consumidor que ganhar desenho fechado | `critical-path-study.md` 10.126 |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.

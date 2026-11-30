@@ -3698,8 +3698,8 @@ Contador de medida (`AGENTS.md` 4.1): `getenv`, desligado, sem política, sem te
 **Fora desta leva, por ordem (desenho do planejador, um por vez):** F3 no lado da escrita, depois da resposta de P3;
 F1(b), a metade de buffers do draw; o blit postado do FE e o dispatch; F2(a).
 
-**Estado:** `em desenho`. O rascunho vai ao revisor (`inbox/reviewer.md`), junto com o diff do E2-2, que P2 promove.
-Código só depois do parecer e do "vai" do usuário.
+**Estado:** `entregue`; código no `dev` pelo "vai" do usuário (2026-11-30) antes do parecer, que agora cobre desenho e
+diff juntos (relato em 10.127). Nada vai ao `main` antes do parecer e do A/B do Windows.
 
 ### 10.126 Desenho geral da desserialização: três estruturas, muitos consumidores (rascunho do planejador, 2026-11-30; sobre `38a1e443`)
 
@@ -3835,3 +3835,26 @@ O P1 de 10.125 já tem essa forma (é o primeiro consumidor de G2); o P2 é o pr
 
 **Estado:** `em desenho`; rascunho com o revisor, junto de 10.125. Os consumidores 4 a 9 são desenhos a fazer, do
 planejador, um por vez, cada um no modelo acima. Código só depois do parecer e do "vai" do usuário.
+
+### 10.127 Relato: leva 1 de F1 no `dev` (supervisor, 2026-11-30; `ae332b43..` o commit deste relato)
+
+**Pedido do usuário (2026-11-30):** o planejador auxiliar supervisiona 10.125 com subagentes, até acabar ou travar.
+O código entrou antes do parecer do revisor; o parecer pedido em `inbox/reviewer.md` 1 passa a cobrir também o diff.
+
+| Pacote | Commits no `dev` | Conferido pelo supervisor | Falta |
+| --- | --- | --- | --- |
+| X4 | `f6dfbe1a` | `msvc-check` 0; com a chave desligada as duas guardas novas são mortas (`list_draw_front` só nasce depois do ramo `on_back`, que é sempre `On`) (verificado, `maxwell_3d.cpp` `FrontTakeListDraw`) | Windows |
+| X2 | `f3f5015d` | `msvc-check` 0, `stats_sites` 0; o pouso antecipado roda sob `buffer_cache.mutex` nos dois chamadores (verificado, `vk_rasterizer.cpp` `DispatchCompute` e fim de quadro) | Windows; o pouso só alivia a fila, não os bytes do quadro (`frame_bytes` zera em `NewFrame`) (hipótese do codador) |
+| P1 | `ff06a20c..fe8471cb`, `bd9aedf7`, `68430aed` | ordem de `DecideExactFlush` igual à do `ExactFlushIsClean` antigo (verificado, `render_view.h`); `msvc-check` 0; 9 mutantes de política guardados e mortos | parecer; A/B e `verify` no Windows |
+| P2 | `ebd03704`, `fb12b43e` | `msvc-check` 0; três mutantes do `mutants.py` reapontados e mortos (`e2sb-default-zpass`, `e2sb-full-note-missing`, `retired-e2-draw-path-named`, este quebrado desde antes do P1) | parecer do diff do E2-2; A/B no Windows |
+| P3 | `9e781207` | `msvc-check` 0; os 19 `Hold` vêm depois da trava e do `CacheLockMark` (verificado) | partida do FE com a chave |
+
+- **Desvios do texto:** P1 lê as entradas de E por um *probe* consultado só depois da checagem de thread (as marcas
+  são só de E); com as duas políticas em `off`, `TryPayloadQueryOnEngine` lê quatro campos antes de sair (custo só em
+  `off`). X4 pôs duas guardas a mais em `FrontRunMacro`, só ativas com a chave (o carry não vai inteiro à trás com
+  marcadores). P3: `ReleaseFences` e a metade de buffers de `ModifyGPUMemory` não tomam trava no rasterizador.
+- **Não rodou:** nenhum dos arquivos do Vulkan, `back_thread_stats.cpp` nem os templates do `buffer_cache.h` compilam na
+  nuvem; o build do usuário é a primeira compilação de todos. O supervisor não rodou de novo os harnesses longos
+  (contagens dos codadores em `validation-log.md`).
+- **Resíduo achado:** o mutante `rdl-land-ignores-clean` acha três ocorrências em `read_downloads.h` (já no `origin/dev`
+  antes da leva); fica no `handoff-planner.md` (o `backlog.md` está no teto).
