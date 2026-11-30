@@ -658,7 +658,10 @@ int main() {
                                              tmp.path / "lookup-none");
         check(no_shipped.shipped.empty() && no_shipped.overrides.empty() && no_shipped.externals.size() == 3 &&
                   no_shipped.problems.size() == 1,
-              "8.12: a missing shipped folder is fine");
+              "8.12: a missing shipped folder still lists the player's packages");
+        check(no_shipped.missing_shipped_dir && *no_shipped.missing_shipped_dir == tmp.path / "lookup-none" &&
+                  !both.missing_shipped_dir,
+              "8.12-B1: a missing shipped folder is reported with its path, a present one is not");
         const auto no_player = BuildCatalog({BuiltinSource{"classic", classic_bytes}}, tmp.path / "lookup-none",
                                             shipped_dir);
         check(no_player.externals.empty() && no_player.overrides.empty() && no_player.shipped.size() == 3 &&

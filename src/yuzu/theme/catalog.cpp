@@ -42,6 +42,9 @@ Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
     // Both folders through the same loader; a package that failed in one does not hide the other's.
     auto player = DiscoverPackages(themes_dir, image_validator);
     auto shipped = DiscoverPackages(shipped_dir, image_validator);
+    if (std::error_code ec; !shipped_dir.empty() && !std::filesystem::is_directory(shipped_dir, ec)) {
+        catalog.missing_shipped_dir = shipped_dir;
+    }
     for (auto& problem : player.problems) {
         catalog.problems.push_back(std::move(problem));
     }

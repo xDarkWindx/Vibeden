@@ -1142,6 +1142,11 @@ void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
                      Common::FS::PathToUTF8String(over.player_manifest),
                      Common::FS::PathToUTF8String(over.shipped_manifest));
         }
+        if (catalog.missing_shipped_dir) {
+            LOG_ERROR(Frontend, "Shipped themes folder {} is missing: the themes the build copies next to "
+                                "the executable are not listed (rebuild, or copy dist/themes there)",
+                      Common::FS::PathToUTF8String(*catalog.missing_shipped_dir));
+        }
         if (catalog.builtin_error) {
             LOG_ERROR(Frontend, "Built-in theme '{}' is invalid: {} {}", DesktopTheme::BuiltinIds[0],
                       catalog.builtin_error->path, catalog.builtin_error->message);

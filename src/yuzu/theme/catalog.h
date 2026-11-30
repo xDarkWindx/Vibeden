@@ -37,6 +37,9 @@ struct Catalog {
     std::vector<PackageEntry> shipped;  // <exe dir>/themes/ (8.12), less the ones the player overrides
     std::vector<PackageEntry> externals; // the player's themes/ folder
     std::vector<PackageOverride> overrides;
+    // 8.12: the shipped folder (<exe dir>/themes/) is absent or not a folder, so the packages the
+    // build copies there are not listed. Reported as an error, never as an empty folder (AGENTS 5.1).
+    std::optional<std::filesystem::path> missing_shipped_dir;
     std::vector<PackageProblem> problems;
     std::vector<CatalogWarning> warnings;
     std::map<std::string, std::size_t, std::less<>> warning_counts;
