@@ -43,4 +43,16 @@ struct ChoiceError {
 // option; nullopt for any other name (the caller logs it and keeps the system colors).
 [[nodiscard]] std::optional<ThemeChoice> MigrateLegacyTheme(std::string_view old_name);
 
+struct Migration {
+    std::string choice_text; // the appearance choice to keep (unchanged unless migrated)
+    std::string log;         // one line for the log; empty when nothing happened
+    bool warning = false;    // the old name was unknown or its colors could not be kept
+};
+
+// The once-only migration of the old `theme` key, which QtConfig::SaveUIValues deletes as soon as
+// an appearance choice exists. Empty or unreadable choice: migrate (unknown name keeps the system
+// colors). Readable Classic choice without `colors`: add the mapped colors. Any other readable
+// choice wins and the log says the old key is dropped. Empty old key: nothing.
+[[nodiscard]] Migration MigrateAppearance(std::string_view saved_text, std::string_view legacy_theme);
+
 } // namespace DesktopTheme

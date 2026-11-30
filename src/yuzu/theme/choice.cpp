@@ -125,4 +125,41 @@ std::optional<ThemeChoice> MigrateLegacyTheme(std::string_view old_name) {
     return std::nullopt;
 }
 
+Migration MigrateAppearance(std::string_view saved_text, std::string_view legacy_theme) {
+    Migration out{.choice_text = std::string(saved_text), .log = {}, .warning = false};
+    if (legacy_theme.empty()) {
+        return out;
+    }
+    const std::string old_name(legacy_theme);
+    const auto migrated = MigrateLegacyTheme(legacy_theme);
+    auto saved = ParseChoice(saved_text);
+    if (saved_text.empty() || std::holds_alternative<ChoiceError>(saved)) {
+        out.choice_text = FormatChoice(migrated.value_or(ThemeChoice{}));
+        out.warning = !migrated;
+        out.log = migrated ? "Old theme '" + old_name + "' migrated to the appearance choice " +
+                                 out.choice_text
+                           : "Old theme '" + old_name +
+                                 "' is unknown, using Classic with the system colors";
+        if (!saved_text.empty()) {
+            out.log += " (the saved choice was unreadable: " +
+                       std::get<ChoiceError>(saved).message + ")";
+        }
+        return out;
+    }
+    auto choice = std::get<ThemeChoice>(saved);
+    if (migrated && choice.ui_id == ThemeChoice{}.ui_id && !choice.ui_options.contains("colors")) {
+        choice.ui_options.emplace("colors", migrated->ui_options.at("colors"));
+        out.choice_text = FormatChoice(choice);
+        out.log = "Old theme '" + old_name + "' added as the colors of the saved choice " +
+                  out.choice_text;
+        return out;
+    }
+    out.warning = true;
+    out.log = "Old theme '" + old_name + "' dropped: " +
+              (migrated ? std::string("the saved choice already sets its own interface or colors")
+                        : std::string("the name is unknown")) +
+              " (" + out.choice_text + ")";
+    return out;
+}
+
 } // namespace DesktopTheme

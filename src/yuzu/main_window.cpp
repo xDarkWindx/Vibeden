@@ -1033,19 +1033,16 @@ DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery)
         return theme_host->Current();
     }
     DesktopTheme::ThemeChoice choice;
-    // Once: the old Qt style name becomes Classic with the matching colors, saved as the choice so
-    // the old key leaves the ini (QtConfig::SaveUIValues). An unknown name keeps the system colors.
-    if (auto& legacy = UISettings::values.legacy_theme;
-        !legacy.empty() && UISettings::values.appearance_choice.GetValue().empty()) {
-        if (const auto migrated = DesktopTheme::MigrateLegacyTheme(legacy)) {
-            UISettings::values.appearance_choice = DesktopTheme::FormatChoice(*migrated);
-            LOG_INFO(Frontend, "Old theme '{}' migrated to the appearance choice {}", legacy,
-                     UISettings::values.appearance_choice.GetValue());
+    // Once: the old Qt style key leaves the ini on the next save (QtConfig::SaveUIValues), so its
+    // colors are folded into the choice here or the drop is logged (DesktopTheme::MigrateAppearance).
+    if (auto& legacy = UISettings::values.legacy_theme; !legacy.empty()) {
+        const auto migration = DesktopTheme::MigrateAppearance(
+            UISettings::values.appearance_choice.GetValue(), legacy);
+        UISettings::values.appearance_choice = migration.choice_text;
+        if (migration.warning) {
+            LOG_WARNING(Frontend, "{}", migration.log);
         } else {
-            UISettings::values.appearance_choice =
-                DesktopTheme::FormatChoice(DesktopTheme::ThemeChoice{});
-            LOG_WARNING(Frontend, "Old theme '{}' is unknown, using Classic with the system colors",
-                        legacy);
+            LOG_INFO(Frontend, "{}", migration.log);
         }
         legacy.clear();
     }

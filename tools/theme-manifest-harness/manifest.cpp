@@ -1376,6 +1376,39 @@ int main() {
         for (const char* unknown : {"", "default_dark", "Dark", "solarized"}) {
             check(!MigrateLegacyTheme(unknown), std::string("old theme '") + unknown + "' is unknown");
         }
+        // The old key is deleted on save whenever a choice exists, so every branch decides or logs.
+        const auto none = MigrateAppearance("v2|ui=studio|uiv=|uio=|lib=classic|libv=|libo=", "");
+        check(none.choice_text == "v2|ui=studio|uiv=|uio=|lib=classic|libv=|libo=" && none.log.empty(),
+              "no old theme: choice unchanged, nothing logged");
+        ThemeChoice dark;
+        dark.ui_options = {{"colors", "dark"}};
+        for (const char* saved : {"", "v9|garbage"}) {
+            const auto m = MigrateAppearance(saved, "qdarkstyle");
+            check(m.choice_text == FormatChoice(dark) && !m.log.empty() && !m.warning,
+                  std::string("empty or unreadable choice '") + saved + "' migrates the old theme");
+        }
+        const auto unknown = MigrateAppearance("v9|garbage", "solarized");
+        check(unknown.choice_text == FormatChoice(ThemeChoice{}) && unknown.warning,
+              "unknown old theme over an unreadable choice: Classic, warned");
+        ThemeChoice classic_lib;
+        classic_lib.library_id = "grid-lib";
+        ThemeChoice classic_lib_dark = classic_lib;
+        classic_lib_dark.ui_options = {{"colors", "dark"}};
+        const auto merged = MigrateAppearance(FormatChoice(classic_lib), "qdarkstyle");
+        check(merged.choice_text == FormatChoice(classic_lib_dark) && !merged.log.empty() &&
+                  !merged.warning,
+              "Classic choice without colors gains the old theme's colors");
+        ThemeChoice studio;
+        studio.ui_id = "studio";
+        ThemeChoice colored;
+        colored.ui_options = {{"colors", "default"}};
+        for (const auto& kept : {studio, colored}) {
+            const auto m = MigrateAppearance(FormatChoice(kept), "qdarkstyle");
+            check(m.choice_text == FormatChoice(kept) && m.warning &&
+                      m.log.find("dropped") != std::string::npos,
+                  "other readable choice is kept and the drop is logged: " + FormatChoice(kept));
+        }
+
     }
 
     std::cout << checks << " assertions passed\n";
