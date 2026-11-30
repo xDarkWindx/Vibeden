@@ -538,6 +538,9 @@ private:
     GRenderWindow* render_window = nullptr;
     GameList* game_list = nullptr;
     DesktopTheme::CommandRegistry* theme_commands = nullptr;
+    // Theme commands without a menu entry of their own (8.4 item 1): the speed limit and the mute.
+    QAction* speed_toggle_action = nullptr;
+    QAction* mute_toggle_action = nullptr;
     DesktopTheme::ThemeHost* theme_host = nullptr;
     // Root folder of each external theme package of the loaded catalog (Configure -> UI opens and
     // copies from it), and the opening-time layer recovery the settings tab names until a commit.

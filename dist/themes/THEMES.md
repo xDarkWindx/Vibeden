@@ -60,7 +60,9 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 Closed values:
 
 - Commands (`actions.items`): `open-file`, `add-directory`, `settings`, `play`, `properties`, `filter-favorites`,
-  `sort-title`, `sort-playtime`.
+  `sort-title`, `sort-playtime`; emulation: `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle` (the
+  speed limit), `screenshot`, `mute-toggle`. Each is the window's own action: its button is disabled when the menu
+  item is (no game running, for example).
 - `presentation`: `buttons` (default), `menu`, `iconButtons`. `emphasis`: `normal` (default), `primary`.
 - `collection.view`: `tree`, `list`, `grid`, `carousel`.
 - Carousel only (refused with another view): `focusAnchor` 0 to 1 (default 0.5), `neighborScale` 0.05 to 1 (default

@@ -918,6 +918,27 @@ void MainWindow::InitializeTheme() {
     theme_commands->Bind("play", game_list->PlayAction());
     theme_commands->Bind("properties", game_list->PropertiesAction());
     theme_commands->Bind("add-directory", game_list->AddDirectoryAction());
+    // Emulation commands: the window's own actions, so a theme button follows their enabled state.
+    theme_commands->Bind("fullscreen", ui->action_Fullscreen);
+    theme_commands->Bind("restart", ui->action_Restart);
+    theme_commands->Bind("stop", ui->action_Stop);
+    theme_commands->Bind("pause-toggle", ui->action_Pause);
+    theme_commands->Bind("screenshot", ui->action_Capture_Screenshot);
+    // The speed limit and the mute only have hotkeys and status bar buttons: one action each, running
+    // the same code as the hotkey, checked while the limit is on and while the audio is muted.
+    speed_toggle_action = new QAction(tr("Speed limit"), this);
+    speed_toggle_action->setCheckable(true);
+    speed_toggle_action->setChecked(Settings::values.use_speed_limit.GetValue());
+    connect(speed_toggle_action, &QAction::triggered, this, [this] {
+        Settings::ToggleStandardMode();
+        SetFPSSuffix();
+    });
+    theme_commands->Bind("speed-toggle", speed_toggle_action);
+    mute_toggle_action = new QAction(tr("Mute"), this);
+    mute_toggle_action->setCheckable(true);
+    mute_toggle_action->setChecked(Settings::values.audio_muted.GetValue());
+    connect(mute_toggle_action, &QAction::triggered, this, &MainWindow::OnMute);
+    theme_commands->Bind("mute-toggle", mute_toggle_action);
     // Per-title art (cover, screenshot, logo) is read from <config>/media/<ID>/.
     game_list->SetMediaDirectory(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "media");
     // The search field shows the filter command's shortcut, which the hotkey settings may change.
@@ -5217,6 +5238,9 @@ void MainWindow::UpdatePostShaderText() {
 void MainWindow::UpdateVolumeUI() {
     const auto volume_value = static_cast<int>(Settings::values.volume.GetValue());
     volume_slider->setValue(volume_value);
+    if (mute_toggle_action != nullptr) {
+        mute_toggle_action->setChecked(Settings::values.audio_muted.GetValue());
+    }
     if (Settings::values.audio_muted) {
         volume_button->setChecked(false);
         volume_button->setText(tr("VOLUME: MUTE"));
@@ -5390,6 +5414,9 @@ void MainWindow::SetFPSSuffix() {
         const bool limited = Settings::values.use_speed_limit.GetValue();
         m_fpsSuffix = limited ? QString{} : tr("Unlocked");
         break;
+    }
+    if (speed_toggle_action != nullptr) {
+        speed_toggle_action->setChecked(Settings::values.use_speed_limit.GetValue());
     }
 }
 

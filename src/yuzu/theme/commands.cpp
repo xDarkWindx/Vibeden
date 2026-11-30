@@ -3,17 +3,11 @@
 
 #include "yuzu/theme/commands.h"
 
-#include <algorithm>
-
 #include <QAction>
 
 #include "common/logging.h"
 
 namespace DesktopTheme {
-
-bool IsCommandId(std::string_view id) {
-    return std::ranges::find(CommandIds, id) != CommandIds.end();
-}
 
 CommandRegistry::CommandRegistry(QObject* parent) : QObject(parent) {}
 

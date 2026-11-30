@@ -1839,5 +1839,24 @@ int main() {
         }
     }
 
+    {
+        // 8.4 item 1: the emulation commands are part of the format; a near miss is not.
+        const auto actions = [](const std::string& id) {
+            return Json{{"formatVersion", 1}, {"id", "cmds"}, {"name", "Cmds"},
+                        {"ui", {{"layout", {{"type", "row"}, {"children", Json::array({
+                            {{"type", "actions"}, {"items", Json::array({id})}},
+                            {{"type", "libraryHost"}}})}}}}}}.dump();
+        };
+        for (const char* id : {"fullscreen", "restart", "stop", "pause-toggle", "speed-toggle",
+                               "screenshot", "mute-toggle"}) {
+            check(std::holds_alternative<ParsedManifest>(ParseManifest(actions(id))),
+                  (std::string("8.4: command ") + id + " is accepted").c_str());
+        }
+        const auto refused = ParseManifest(actions("pause"));
+        check(std::holds_alternative<Error>(refused) &&
+                  std::get<Error>(refused).path == "$.ui.layout.children[0].items[0]",
+              "8.4: an unknown emulation command is refused at its item");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

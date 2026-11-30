@@ -473,11 +473,18 @@
                   "properties",
                   "filter-favorites",
                   "sort-title",
-                  "sort-playtime"
+                  "sort-playtime",
+                  "fullscreen",
+                  "restart",
+                  "stop",
+                  "pause-toggle",
+                  "speed-toggle",
+                  "screenshot",
+                  "mute-toggle"
                 ]
               },
               "minItems": 1,
-              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime.",
+              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle.",
               "examples": [
                 [
                   "open-file",
@@ -2676,11 +2683,18 @@
                     "properties",
                     "filter-favorites",
                     "sort-title",
-                    "sort-playtime"
+                    "sort-playtime",
+                    "fullscreen",
+                    "restart",
+                    "stop",
+                    "pause-toggle",
+                    "speed-toggle",
+                    "screenshot",
+                    "mute-toggle"
                   ]
                 },
                 "minItems": 1,
-                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime.",
+                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle.",
                 "examples": [
                   [
                     "open-file",

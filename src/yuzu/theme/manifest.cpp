@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "yuzu/theme/command_ids.h"
 #include "yuzu/theme/status_chips.h"
 
 namespace DesktopTheme {
@@ -475,12 +476,8 @@ struct LayoutReader {
                                "presentation", "emphasis"}, path);
             node.items = Strings(object, "items", path);
             for (std::size_t i = 0; i < node.items.size(); ++i) {
-                static constexpr std::string_view commands[] = {
-                    "open-file", "add-directory", "settings", "play", "properties",
-                    "filter-favorites", "sort-title", "sort-playtime",
-                };
-                Require(std::ranges::find(commands, node.items[i]) != std::end(commands),
-                        path + ".items[" + std::to_string(i) + "]", "Unknown command");
+                Require(IsCommandId(node.items[i]), path + ".items[" + std::to_string(i) + "]",
+                        "Unknown command");
             }
             if (object.contains("presentation")) {
                 node.presentation = Choice<Presentation>(

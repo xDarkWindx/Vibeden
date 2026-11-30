@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <array>
 #include <map>
 #include <string>
 #include <string_view>
@@ -11,17 +10,11 @@
 
 #include <QObject>
 
+#include "yuzu/theme/command_ids.h"
+
 class QAction;
 
 namespace DesktopTheme {
-
-// The closed list of command IDs the theme format names (the reader accepts exactly these).
-inline constexpr std::array<std::string_view, 8> CommandIds{
-    "open-file", "add-directory", "settings", "play",
-    "properties", "filter-favorites", "sort-title", "sort-playtime",
-};
-
-[[nodiscard]] bool IsCommandId(std::string_view id);
 
 // Maps a command ID to one QAction owned elsewhere (the window or the game list). Each ID is bound once
 // when the window is built; layouts only ever see the same instance, so a shortcut, a button and a menu
