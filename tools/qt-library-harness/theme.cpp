@@ -61,6 +61,7 @@
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/frontend_return.h"
+#include "yuzu/theme/game_surface.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/leaves.h"
@@ -77,6 +78,8 @@
 
 void Check(bool passed, const char* expression, const char* file, int line);
 bool WarnedAbout(const std::string& needle);
+bool ErroredAbout(const std::string& needle);
+void logged_errors_cleared();
 void logged_warnings_cleared();
 #define CHECK(condition) Check((condition), #condition, __FILE__, __LINE__)
 
@@ -4300,6 +4303,183 @@ void ExerciseAppearanceDialog() {
         // Option rows are rebuilt, not stacked up.
         CHECK(picker.findChildren<QComboBox*>().size() == picker_widgets);
     }
+}
+
+// 6b: the game inside the composition. A plain widget stands in for the render window; this drives
+// the same plan and helper MainWindow::PlaceGameSurface does (main_window.cpp), and the overlay slot.
+const char* kGameRow = R"json({"formatVersion": 1, "id": "game", "name": "Game",
+  "ui": {"layout": {"type": "row", "children": [
+      {"type": "libraryHost", "id": "lib", "grow": 1, "visibleWhen": "idle"},
+      {"type": "column", "id": "side", "grow": 2, "children": [
+          {"type": "gameSurface", "grow": 1, "visibleWhen": "running"},
+          {"type": "overlay", "visibleWhen": "running"}]}]}},
+  "library": {"layout": {"type": "column", "children": [
+      {"id": "games", "type": "collection", "view": "grid", "grow": 1}]}}})json";
+const char* kGameColumn = R"json({"formatVersion": 1, "id": "game2", "name": "Game 2",
+  "ui": {"layout": {"type": "column", "children": [
+      {"type": "hints", "id": "bar", "visibleWhen": "running"},
+      {"type": "gameSurface", "grow": 1},
+      {"type": "libraryHost", "grow": 1}]}},
+  "library": {"layout": {"type": "column", "children": [
+      {"id": "games", "type": "collection", "view": "grid", "grow": 1}]}}})json";
+
+void ExerciseGameSurface() {
+    using DesktopTheme::CompositionAction;
+    using DesktopTheme::GameHome;
+    using DesktopTheme::PlanGameSurface;
+    using DesktopTheme::SurfacePlan;
+    using DesktopTheme::SurfaceState;
+    using DesktopTheme::VisibleWhen;
+
+    // The decision: without a slot it is what the window always did.
+    const SurfacePlan main_keep{GameHome::MainLayout, GameHome::MainLayout, CompositionAction::Keep};
+    const SurfacePlan main_hide{GameHome::MainLayout, GameHome::MainLayout, CompositionAction::Hide};
+    const SurfacePlan in_slot{GameHome::Slot, GameHome::Slot, CompositionAction::Show};
+    const SurfacePlan detached{GameHome::Detached, GameHome::MainLayout, CompositionAction::Keep};
+    for (const bool slot : {false, true}) {
+        CHECK(PlanGameSurface({true, false, false, slot}) == main_keep);
+        CHECK(PlanGameSurface({true, true, true, slot}) == main_hide);
+        CHECK(PlanGameSurface({false, true, false, slot}) == detached);
+        CHECK(PlanGameSurface({false, false, false, slot}) == detached);
+    }
+    CHECK(PlanGameSurface({true, true, false, false}) == main_hide);
+    CHECK(PlanGameSurface({true, true, false, true}) == in_slot);
+    CHECK(DesktopTheme::ShownWhen(VisibleWhen::Idle, true, false) &&
+          !DesktopTheme::ShownWhen(VisibleWhen::Idle, true, true) &&
+          DesktopTheme::ShownWhen(VisibleWhen::Running, true, true) &&
+          !DesktopTheme::ShownWhen(VisibleWhen::Running, true, false) &&
+          !DesktopTheme::ShownWhen(VisibleWhen::Running, false, true) &&
+          DesktopTheme::ShownWhen(VisibleWhen::Always, true, true) &&
+          DesktopTheme::ShownWhen(VisibleWhen::Always, true, false));
+
+    ThemeFixture f;
+    auto packages = f.host->Packages();
+    packages.push_back(ParseOrDie(Json::parse(kGameRow)));
+    packages.push_back(ParseOrDie(Json::parse(kGameColumn)));
+    f.host->SetPackages(std::move(packages));
+    auto* list = f.base.list.get();
+    auto& window = f.base.window;
+
+    // Stand-ins: the render window (a child of the window, hidden, like GRenderWindow at start), the
+    // loading screen (in the main layout) and the performance overlay (a floating tool window).
+    QPointer<QWidget> game = new QWidget(&window);
+    game->setObjectName(QStringLiteral("game"));
+    game->setFocusPolicy(Qt::StrongFocus);
+    game->hide();
+    QPointer<QLabel> loading = new QLabel(QStringLiteral("loading"));
+    f.base.hbox->addWidget(loading);
+    loading->hide();
+    const Qt::WindowFlags floating = Qt::FramelessWindowHint | Qt::Tool;
+    QPointer<QWidget> meter = new QWidget(&window, floating);
+    meter->resize(80, 40);
+    DesktopTheme::GameSurfaceHost surface(*game, *f.base.hbox, {loading.data()});
+
+    SurfaceState state;
+    const auto place = [&](bool running, bool single = true, bool fullscreen = false) {
+        state = {single, running, fullscreen, f.host->GameSlot() != nullptr};
+        f.host->SetGameRunning(running);
+        const auto plan = PlanGameSurface(state);
+        const int moved = surface.Apply(plan, f.host->GameSlot(), f.host->HostWidget());
+        QWidget* overlay_slot =
+            plan.composition != CompositionAction::Hide ? f.host->OverlaySlot() : nullptr;
+        DesktopTheme::PlaceOverlay(*meter, overlay_slot, window, floating);
+        QApplication::processEvents();
+        return moved;
+    };
+    const auto swap_connection = QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::CompositionSwapped, f.host.get(),
+                     [&] { place(f.host->GameRunning(), state.single_window, state.fullscreen); },
+                     Qt::DirectConnection);
+    const auto slot_of = [](QWidget* w, QWidget* slot) {
+        return slot != nullptr && w->parentWidget() == slot && slot->layout()->indexOf(w) >= 0;
+    };
+    const auto in_main = [&](QWidget* w) { return f.base.hbox->indexOf(w) >= 0; };
+
+    // Idle: the game is parked hidden in the main layout; the idle node shows, the running ones not.
+    CHECK(f.Apply("game")); // the swap already placed the game once
+    CHECK(surface.Moves() == 1 && place(false) == 0);
+    CHECK(surface.Home() == GameHome::MainLayout && in_main(game) && game->isHidden() && in_main(loading));
+    QPointer<QWidget> first_slot = f.host->GameSlot();
+    CHECK(first_slot && f.host->OverlaySlot() && !first_slot->isVisible() && list->isVisible());
+    CHECK(f.host->HostWidget()->isVisible());
+
+    // The start: the focus was on the collection; the game and the loading screen enter the slot once,
+    // the composition stays, the nodes switch.
+    auto* grid = list->findChild<GameGrid*>();
+    grid->setFocus();
+    QApplication::processEvents();
+    surface.RememberTrigger(window.focusWidget());
+    loading->show();
+    meter->show();
+    CHECK(place(true) == 2);
+    CHECK(slot_of(game, first_slot) && slot_of(loading, first_slot) && game->isHidden() &&
+          loading->isVisible());
+    CHECK(f.host->HostWidget()->isVisible() && first_slot->isVisible() && !list->isVisible());
+    CHECK(slot_of(meter, f.host->OverlaySlot()) && !meter->isWindow() && meter->isVisible());
+    CHECK(place(true) == 0 && surface.Moves() == 3); // the same state moves nothing again
+    // The loading screen ends: the game shows and takes the focus (MainWindow's LoadingScreen::Hidden).
+    loading->hide();
+    game->show();
+    game->setFocus();
+    QApplication::processEvents();
+    CHECK(game->isVisible() && window.focusWidget() == game);
+
+    // A theme switch while running re-homes the game into the new slot, shown and focused.
+    QPointer<QWidget> old_slot = first_slot;
+    CHECK(f.Apply("game2"));
+    CHECK(!old_slot); // the old composition is gone, and the game was not inside it
+    CHECK(game && slot_of(game, f.host->GameSlot()) && game->isVisible() && window.focusWidget() == game);
+    CHECK(f.host->HostWidget()->isVisible() && list->isVisible()); // libraryHost has no visibleWhen here
+    CHECK(f.host->HostWidget()->findChild<DesktopTheme::HintsBar*>()->isVisible()); // running node
+    // No overlay slot in this layout: the overlay floats again, still shown.
+    CHECK(meter->isWindow() && meter->parentWidget() == &window && meter->isVisible());
+    // To a theme without a slot: the whole window for the game, the composition hidden.
+    CHECK(f.Apply("top"));
+    CHECK(game && in_main(game) && game->isVisible() && !f.host->HostWidget()->isVisible());
+    CHECK(f.Apply("game"));
+    CHECK(game && slot_of(game, f.host->GameSlot()) && f.host->HostWidget()->isVisible() &&
+          slot_of(meter, f.host->OverlaySlot()));
+
+    // Fullscreen: only the game; leaving it brings the composition back with the same geometry.
+    const QRect composition_at = f.host->HostWidget()->geometry();
+    const QRect game_at = game->geometry();
+    CHECK(place(true, true, true) == 2);
+    CHECK(in_main(game) && game->isVisible() && !f.host->HostWidget()->isVisible());
+    CHECK(meter->isWindow() && meter->isVisible());
+    CHECK(place(true, true, false) == 2);
+    CHECK(slot_of(game, f.host->GameSlot()) && f.host->HostWidget()->isVisible());
+    CHECK(f.host->HostWidget()->geometry() == composition_at && game->geometry() == game_at);
+    CHECK(slot_of(meter, f.host->OverlaySlot()));
+
+    // Separate window: the game leaves for its own window, the slot stays empty, visibleWhen still holds.
+    CHECK(place(true, false) == 2);
+    CHECK(game->isWindow() && game->parentWidget() == nullptr && in_main(loading));
+    CHECK(f.host->GameSlot()->isVisible() && f.host->GameSlot()->findChildren<QWidget*>().isEmpty());
+    CHECK(!list->isVisible());
+    CHECK(place(true, true) == 2 && slot_of(game, f.host->GameSlot()));
+    game->show(); // MainWindow::ToggleWindowMode shows it after the move, as before
+
+    // The stop: everything back, once; the focus returns to the trigger.
+    game->hide();
+    CHECK(place(false) == 2);
+    CHECK(in_main(game) && in_main(loading) && game->isHidden() && list->isVisible() &&
+          !f.host->GameSlot()->isVisible());
+    CHECK(place(false) == 0);
+    CHECK(surface.RestoreTrigger() && window.focusWidget() == grid);
+
+    // A cancelled boot: nothing moved, so nothing comes back and the focus stays where it is.
+    surface.RememberTrigger(grid);
+    CHECK(place(false) == 0 && !surface.RestoreTrigger());
+
+    // The safety net: a widget the owner leaves in the old slot is kept, hidden, and logged.
+    logged_errors_cleared();
+    CHECK(place(true) == 2);
+    QObject::disconnect(swap_connection);
+    CHECK(f.Apply("game"));
+    CHECK(game && game->isHidden() && game->parentWidget() == &window && ErroredAbout("old gameSurface slot"));
+    // The host itself shows the new composition for the run state: the idle library host stays hidden.
+    CHECK(f.host->GameRunning() && !list->isVisible() && f.host->GameSlot()->isVisible());
+    CHECK(loading && loading->parentWidget() == &window);
+    delete meter.data();
 }
 
 void ExerciseTheme() {

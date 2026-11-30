@@ -56,6 +56,7 @@ Settings::Values Settings::values;
 UISettings::Values UISettings::values;
 std::vector<std::string> logged_warnings;
 std::vector<std::string> logged_infos;
+std::vector<std::string> logged_errors;
 void Common::Log::FmtLogMessageImpl(Class, Level level, const char*, unsigned int, const char*,
                                     fmt::string_view format, const fmt::format_args& args) {
     if (level == Level::Warning) {
@@ -63,6 +64,9 @@ void Common::Log::FmtLogMessageImpl(Class, Level level, const char*, unsigned in
     }
     if (level == Level::Info) {
         logged_infos.push_back(fmt::vformat(format, args));
+    }
+    if (level == Level::Error) {
+        logged_errors.push_back(fmt::vformat(format, args));
     }
 }
 PlayTime::PlayTimeManager::PlayTimeManager() = default;
@@ -112,6 +116,7 @@ void ExerciseScrollPageFit();
 void ExerciseTheme();
 void ExerciseValidateThemeCli();
 void ExerciseOverlay();
+void ExerciseGameSurface();
 
 void Check(bool passed, const char* expression, const char* file, int line) {
     ++checks;
@@ -638,6 +643,12 @@ bool WarnedAbout(const std::string& needle) {
     });
 }
 void logged_warnings_cleared() { logged_warnings.clear(); }
+bool ErroredAbout(const std::string& needle) {
+    return std::ranges::any_of(logged_errors, [&](const std::string& line) {
+        return line.find(needle) != std::string::npos;
+    });
+}
+void logged_errors_cleared() { logged_errors.clear(); }
 
 namespace {
 
@@ -857,5 +868,6 @@ int main(int argc, char** argv) {
     ExerciseTheme();
     ExerciseValidateThemeCli();
     ExerciseOverlay();
-    std::printf("Qt library: 14 cases / %d assertions passed\n", checks);
+    ExerciseGameSurface();
+    std::printf("Qt library: 15 cases / %d assertions passed\n", checks);
 }

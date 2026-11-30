@@ -165,6 +165,7 @@ add_executable(yuzu
     theme/controller_router.cpp theme/controller_router.h theme/frontend_return.h
     theme/pad.h
     theme/search_keyboard.cpp theme/search_keyboard.h
+    theme/game_surface.cpp theme/game_surface.h
     theme/host.cpp theme/host.h
     theme/leaves.cpp theme/leaves.h theme/entry_snapshot.h
     theme/image.cpp theme/image.h
