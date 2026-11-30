@@ -19,5 +19,6 @@ leitura do diff quando entrar.
 F1, Q1 e T2 aprovados no diff. B2-B1 volta ao planejador. A promoção dos modos depende da validação descrita no parecer.
 
 **Rascunho 10.140 (unificação dos registros de página), a ler:** a distinção entre dono e posição está certa para cada
-consumidor? Onde a posição substitui marca grudenta, falta algum leitor da render que não esteja coberto? U1 (sem
+consumidor? Onde a posição substitui marca grudenta, falta algum leitor da render que não esteja coberto? A posição
+gravada pela render ao tirar a imagem (`Posted()`) fecha a janela do pacote já postado, ou sobra caso? U1 (sem
 mudança de comportamento) já foi ao codador; U2 a U5 esperam este parecer.

@@ -4454,80 +4454,108 @@ Usuário, 2026-11-30, com dois ajustes que ele trouxe do autor da RFC. Substitui
 6. Depois: cópias de DMA com imagem e blit sem escala; recusas restantes do `wait for idle` e da query; leitura do
    jogo; dono de shaders armado antes da leitura (T4); terceira parte das esperas da frente (N3); colocação das threads.
 
-### 10.140 Desenho da unificação: o livro de páginas (rascunho do planejador, 2026-11-30; sobre `0a6dd1c5`)
+### 10.140 Desenho da unificação: o livro de páginas (planejador, 2026-11-30; conferido no código sobre `5e1f8f32`)
 
 Primeiro item da fila de 10.139. Não promete quadro: organiza, e é a base sobre a qual a metade de buffers da escrita,
 a tabela de handles e a leitura do jogo passam a ser consumidores de uma estrutura só.
 
-**O que existe hoje** (verificado; todas por página de 4 KiB do espaço de dispositivo de 34 bits):
+**O que existe hoje** (verificado; por página de 4 KiB do espaço de dispositivo de 34 bits; cada uma é criada e limpa
+por um mecanismo diferente):
 
-| Estrutura | O que guarda | Quem escreve | Quem lê | Protocolo |
+| Estrutura | O que guarda | Quem escreve | Quem lê | Onde mora |
 | --- | --- | --- | --- | --- |
-| `QuietPages` geral e os dois donos de T1 | bit "uma escrita aqui não muda nada neste dono" | o dono, sob a trava dele | qualquer thread, sem trava | quieto: armar antes de ler; gravar, barreira, testar; época |
-| `HeldWriteMirror` (`allowed`, `held`, `listed`) | página de buffer registrado; escrita pela GPU; página de lista | quem segura `buffer_cache.mutex` | núcleos do jogo | espelho: bit limpo não afirma nada |
-| `SessionGpuWrittenPages` | a GPU já escreveu aqui pelo cache de buffers | a trás | a frente, a trás | grudento |
-| `RenderPages::Marks` | "tem ou já teve" imagem, pool, report, alvo de render; e o carimbo da escrita adiantada | a render (imagem), a trás (o resto) | a trás; a render (carimbo) | grudento; o carimbo só cresce |
-| `PostedQueryWords` | por palavra de report, o pacote que a leva | a trás | a trás | posição |
+| `QuietPages` geral e os dois donos de T1 | bit "uma escrita aqui não muda nada neste dono" | o dono, sob a trava dele | qualquer thread, sem trava | globais atômicos em `quiet_pages.h` (`BeginSessionQuietPages`) |
+| `HeldWriteMirror` (`allowed`, `held`, `listed`) | buffer registrado; escrita pela GPU; página de lista | quem segura `buffer_cache.mutex` | núcleos do jogo | membro alcançado por `gpu.h` |
+| `SessionGpuWrittenPages`, `SessionGpuReachPages` | a GPU já escreveu aqui pelo cache de buffers; o alcance (só observa) | a trás | a frente, a trás | estáticos de função em `gpu_written_pages.h` |
+| `RenderPages::Marks` | "tem ou já teve" imagem, pool, report, alvo de render; o carimbo da escrita adiantada | imagem: a render no registro (`ImageRegistered`) **e** a trás no blit postado (`NoteBlitSurfaces`); o resto: a trás | a trás; a render (carimbo) | membro de `posted_draws`, publicado em `SessionHooks::render_pages` |
+| `PostedQueryWords` | por palavra de report, o pacote que a leva | a trás | a trás | membro de `posted_draws` |
 
-**A distinção que o formato tem de respeitar.** As marcas de hoje misturam duas perguntas, e cada consulta faz uma só:
-- **Dono:** alguém guarda estado sobre esta página? Vale enquanto o estado existir. É a pergunta do aviso de escrita,
-  do flush e do espelho.
+**A distinção que o formato respeita.** As marcas de hoje misturam duas perguntas, e cada consulta faz uma só:
+- **Dono:** alguém guarda estado sobre esta página? Vale enquanto o estado existir (aviso de escrita, flush, espelho).
 - **Posição:** algum pacote já postado ainda vai ler ou escrever esta página na render? Vale até `Played()` passar o
-  número. É a pergunta da guarda de escrita de stream e do report.
+  número (guarda de escrita de stream, report).
 
 Trocar marca grudenta por posição só é correto onde a pergunta é de posição. O flush exato pergunta por alvo de render
 para saber se o cache de texturas pode ter dado da GPU ali: isso é dono, e não acaba quando o pacote toca.
 
-**O livro (`PageLedger`): um objeto por sessão, três partes.**
-1. **Donos**, um mapa de bits por dono, com a classe de protocolo declarada no próprio tipo:
+**O livro (`PageLedger`): um objeto por sessão, criado e limpo pelo `SessionLifecycle`, três partes.**
+1. **Donos**, um mapa de bits por dono, com a classe de protocolo no tipo:
    - quieto: geral, texturas, shaders (as instâncias de hoje);
-   - espelho: buffer registrado, buffer escrito pela GPU, e um novo, **imagem viva** (a render liga ao registrar a
-     imagem, sob a trava de texturas, e desliga ao tirar a última imagem da página);
-   - grudento: página de lista, "a GPU já escreveu".
-2. **Posição pendente**, um número por página: o pacote mais novo já postado que lê ou escreve a página por um pool,
-   um alvo de render ou um report. A trás escreve no post; só cresce. O índice fino por palavra de report
-   (`PostedQueryWords`) continua, dentro do livro.
-3. **Carimbo**, o de hoje.
+   - espelho: buffer registrado, buffer escrito pela GPU, e um novo, **imagem viva**: página com imagem registrada
+     agora. Escritor único: quem segura a trava do cache de texturas (a render; a trás só quando empresta);
+   - grudento: página de lista, "a GPU já escreveu", alcance.
+2. **Posição pendente**, um `u32` atômico por página: o pacote mais novo já postado que pode ler ou escrever a página.
+   Só cresce, por máximo atômico, com **dois escritores e ordem escrita**: a trás ao postar (pool, alvo de render,
+   report, superfícies do blit) e a render ao **tirar** uma imagem (grava `Posted()` lido naquele instante: um pacote
+   já postado pode recriar a imagem e ler a memória). Comparação em aritmética de série (distância com sinal), porque
+   o número do pacote é `u64` truncado. O índice fino por palavra de report continua, dentro do livro.
+3. **Carimbo**, o de hoje (só conta o resto declarado `read_ahead`).
 
-Cada mapa mantém a classe e os testes que já tem; o livro é o dono único deles, com uma só criação e limpeza por
-sessão e duas consultas compostas: `AnyOwner(máscara de donos, faixa)` e `PendingOnRender(faixa, played)`.
+Duas consultas compostas: `AnyOwner(máscara, faixa)` e `PendingUpTo(faixa)` (a maior posição da faixa, ou nenhuma).
 
 **Como cada marca grudenta sai:**
 
 | Marca de hoje | Vira | Por quê |
 | --- | --- | --- |
 | pool | posição | a trás sabe em que pacote o draw lê o pool |
-| report | posição (página) mais o índice fino | idem; é o que o P1 já faz por palavra |
-| alvo de render | posição **ou** imagem viva | a posição cobre do post até a render tocar o pacote; ao tocar, a render registra a imagem e liga o dono antes de publicar `Played()` |
-| imagem | imagem viva | deixa de ser "para sempre": acaba quando a imagem sai |
+| report | posição mais o índice fino | o que o P1 já faz por palavra |
+| alvo de render, superfícies do blit postado | posição, e imagem viva quando a render toca | a posição cobre do post até a render registrar a imagem, o que acontece antes de ela publicar `Played()` |
+| imagem | imagem viva; ao sair, posição = `Posted()` | deixa de ser "para sempre" sem abrir a janela do pacote já postado |
+
+**O que a guarda de escrita passa a esperar** (hoje, em qualquer acerto, `WaitPlayed(Posted())`): com imagem viva na
+faixa, o mesmo de hoje (qualquer pacote postado pode amostrar a imagem); só com posição, `WaitPlayed(posição)`; sem
+nenhum, corre adiante e carimba.
 
 **Pacotes** (roteiro de 10.125; padrão no caminho de hoje):
-- **U1, o livro como dono único.** O objeto passa a conter as instâncias de hoje, sem mudar nenhuma; criação e limpeza
-  num lugar só; os sítios trocam os globais e membros soltos pelos acessores do livro. Comportamento igual. Os testes
-  existentes passam a criar o livro.
-- **U2, a posição pendente.** A trás grava a posição ao marcar pool, alvo de render e report no post.
-  `PendingOnRender` com casos e mutantes (posição que diminui; `>` trocado por `>=`; faixa que cruza páginas).
-- **U3, a imagem viva.** Liga no registro da imagem, desliga quando a página fica sem imagem (o cache de texturas já
-  tem a lista de imagens por página). `texture_cache.h` tem CRLF.
-- **U4, os consumidores.** Política `render_marks` = `sticky` | `ledger` | `verify`. A guarda de escrita de stream
-  (`ProbeStreamWrite`), a decisão do flush exato, a do payload na trás e a do B2 passam a perguntar ao livro: posição
-  para pool e report; posição ou imagem viva para a metade de texturas.
+- **U1, o livro como dono único.** O objeto passa a conter as instâncias de hoje sem mudar nenhuma; uma criação e uma
+  limpeza, pelo `SessionLifecycle`; os acessores de sessão de hoje (`SessionQuietPages`, `SessionOwnerQuietPages`,
+  `SessionGpuWrittenPages`, `SessionGpuReachPages`, o gancho `render_pages`, o espelho) passam a devolver a parte do
+  livro, com a mesma assinatura, para os sítios não mudarem neste pacote. Comportamento igual; os harnesses de hoje
+  passam sem editar caso. Sítios das marcas (conferidos): `vk_rasterizer.cpp` `NoteRenderTargets`,
+  `NoteBlitSurfaces`, `MarkPool`, `ProbeStreamWrite`, `StampStreamWrite`, `QueryFlushProbe`, `MacroQueryReadIsStale`,
+  os dois `MarkQuery` e os dois `StampWrite` soltos; `render_pages.h` `ImageRegistered`; `texture_cache.h`
+  `RegisterImage`.
+- **U2, a posição pendente.** A trás grava a posição onde hoje marca pool, alvo de render, report e superfícies de
+  blit (as marcas continuam). `PendingUpTo` e o máximo em série num header testado, com mutantes: posição que
+  diminui; `>` por `>=`; faixa que cruza páginas; a virada do `u32`. Em commit próprio, o carimbo ganha a mesma
+  comparação em série (hoje para de crescer depois de 2^32 pacotes e o contador `read_ahead` fica mudo).
+- **U3, a imagem viva.** Liga em `RegisterImage`, **por segmento** na imagem esparsa. Desliga em `UnregisterImage`,
+  página a página, só se nenhuma outra vista registrada cobre a página: a tabela do cache é por 1 MiB
+  (`YUZU_PAGEBITS` 20), então percorre as vistas dos baldes da imagem que sai. Antes de desligar, grava a posição
+  (`Posted()`). Na troca de uma imagem por outra na mesma faixa, liga a nova antes de desligar a velha. A decisão
+  "esta página fica sem imagem" é função pura testada (vistas vizinhas, esparsa, mesma página em dois baldes).
+  `texture_cache.h` tem CRLF.
+- **U4, os consumidores.** Política `render_marks` = `sticky` | `ledger` | `verify`. `ProbeStreamWrite`, a decisão do
+  flush exato, a do payload na trás e `MacroQueryReadIsStale` perguntam ao livro: `any_pool` e `any_query` viram
+  posição pendente; `any_image` vira imagem viva; `any_render_target` vira posição pendente ou imagem viva.
   - *`verify`:* decide com as marcas de hoje e compara. Livro dizendo "espera" onde a marca diz "livre" é `disagree`.
-    E a render confere a cobertura no lugar dela: ao ler um pool, rodar um report ou ler memória para uma imagem
-    tocando o pacote *p*, a página tem de estar coberta (posição ≥ *p*, ou imagem viva ligada); senão `uncovered`.
-    Os dois têm de dar 0. Livro dizendo "livre" onde a marca diz "espera" é o efeito esperado, contado à parte.
-- **U5, os espelhos pelo livro.** O espelho de escrita segurada e os bits de "a GPU já escreveu" passam a ser lidos
-  por `AnyOwner`; `HeldWriteMirror` fica só com a resposta composta. Sem mudança de comportamento.
+    A render confere a cobertura no lugar dela: ao ler um pool, rodar um report ou registrar uma imagem tocando o
+    pacote *p*, a página tem de estar coberta (posição ≥ *p*, ou imagem viva já ligada antes); senão `uncovered`,
+    separado do `read_ahead` de hoje. Os dois têm de dar 0. Livro dizendo "livre" onde a marca diz "espera" é o
+    efeito esperado, contado por motivo (imagem que saiu; pacote já tocado).
+- **U5, os espelhos pelo livro.** O espelho de escrita segurada e "a GPU já escreveu" passam a ser lidos por
+  `AnyOwner`; `HeldWriteMirror` fica só com a resposta composta. Sem mudança de comportamento.
 
 **O que não muda:** os bits das palavras do `WordManager` (a verdade do cache de buffers, sob a trava dele); o
-protocolo de cada mapa; o resto que a guarda faz (mapa estável, shader, pools refeitos).
+protocolo de cada mapa; o resto que a guarda faz (mapa estável, shader, pools refeitos); o resto declarado
+`read_ahead` (imagem que nunca existiu, criada por pacote já postado sobre página escrita adiante).
 
-**Regras de 10.135 aplicadas:** cada dono tem um escritor só, dito na tabela; a posição é escrita só pela trás; quem
+**Regras de 10.135 aplicadas:** cada dono tem um escritor só; a posição tem dois, com ordem escrita (máximo); quem
 consulta decide uma vez por operação com o que leu.
 
-**Lacunas declaradas:** não reli todos os sítios que marcam ou leem as marcas (U1 os enumera por `grep`, e o
-supervisor confere a lista); a regra de "última imagem da página" para imagem esparsa não foi lida; a referência não
-tem estrutura equivalente que eu tenha lido.
+**Achado da conferência (defeito deduzido, sem ocorrência em jogo; verificado em `texture_cache.h` `RegisterImage`):**
+a imagem esparsa arma as páginas quietas por segmento, mas marca em `Marks` só a faixa contígua a partir do primeiro
+segmento; os outros segmentos ficam fora da guarda de escrita. U3 fecha.
 
-**Estado:** `em desenho`; U1 pode ir ao codador (não muda comportamento), U2 a U5 depois do parecer do rascunho.
+**Retiradas do rascunho de `746a71ac`:** "o cache já tem a lista de imagens por página" (é por 1 MiB); "a posição é
+escrita só pela trás" (a render grava ao tirar imagem); "a render marca imagem" como único escritor (a trás também, no
+blit postado).
 
+**Custo com tudo desligado:** o vetor de posição reserva 16 MiB de endereço, como o do carimbo, e só ocupa as páginas
+tocadas; em `sticky` ninguém o lê.
+
+**Lacunas declaradas:** os sítios das outras estruturas (quietas, espelho, "a GPU já escreveu") foram contados por
+arquivo, não lidos um a um; o caminho de imagem que troca de endereço sem passar por `UnregisterImage` (se existe)
+não foi procurado, e U3 começa por esse `grep`; a referência não tem estrutura equivalente que eu tenha lido.
+
+**Estado:** `em desenho`; U1 pode ir ao codador (não muda comportamento), U2 a U5 depois do parecer.
