@@ -6,7 +6,7 @@ Atualizado: 2026-11-30 · `dev` no commit deste handoff · todas as frentes fora
 - **Papel por ora (usuário, 2026-11-26):** orquestrador e pré-revisor. O Neon faz os desenhos; eu despacho subagentes
   para codificar (`AGENTS.md` 2), pré-reviso a entrega no código e no branch juntado, e passo ao revisor final.
 - **Ordem** em `plan.md` 1. Duas chaves das notas de patch vão à promoção (desenho curto do Neon); três pequenas estão
-  na rodada de grupo do testador (10.108). **Desserialização (10.123) passou à frente de tudo** (usuário, 2026-11-30): quatro fundações; o usuário pediu que o desenho seja meu, em pacotes para um supervisor e codadores baratos. **Moldura geral em 10.126** (usuário: sem visão de túnel, generalizar): três estruturas (G1, G2, G3) e nove consumidores num modelo único de pacote; P1 e P2 em 10.125, T1 a T3 em 10.126, rascunhos com o revisor. **Leva 1 de 10.125 `entregue` no `dev`** (usuário mandou supervisionar com subagentes; relato 10.127): falta parecer e build do Windows. Devo os consumidores 4 a 9, um por vez. T1 a T3: código só depois do parecer e do "vai". Resíduo: mutante `rdl-land-ignores-clean` (`tools/policy-harness/mutants.py`) acha 3 ocorrências; o `backlog.md` está no teto.
+  na rodada de grupo do testador (10.108). **Desserialização (10.123) passou à frente de tudo** (usuário, 2026-11-30): quatro fundações; o usuário pediu que o desenho seja meu, em pacotes para um supervisor e codadores baratos. **Moldura geral em 10.126**; leva 1 `entregue` (10.127, de outra sessão); **consumidores 4 a 9 com disposição em 10.128** (três levantamentos por subagente): nenhum com pacote de contrato agora. Com o supervisor: T1 e E1 a E3 (`inbox/coder.md`). Devo, em ordem: entrega do draw (no lugar do consumidor 8), consumidor 6 (com o censo E2), 5 (com o censo P3), 4, 9. Falta o build do usuário da leva 1.
 - **Direção de longo prazo em medida** (`10.109`): o Fortune's Eden roda a praça do FE mais rápido sem thread de
   render. Pedidos: A/B `render_thread=off` × `on` e as chaves do binário deles. Só depois se decide o que portar.
 - **Mod `60 FPS` do FE** entregue como dado (`tools/windows/mods/04007EF01F8AE000/`), taxa fixa; não rodou no jogo.
@@ -17,7 +17,7 @@ Atualizado: 2026-11-30 · `dev` no commit deste handoff · todas as frentes fora
 - **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia). `findings.md` no teto de 128 KiB: 193 linhas (64 KiB) só citam seção já no registro; movê-las para um registro do índice espera decisão do usuário. Referência clonada na sessão: `xFritchx` `15345d1`; `xLichx` não lido.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 10.126 primeiro, depois 10.122 a 10.125; `plan.md`.
+- `critical-path-study.md` 10.126 e 10.128 primeiro, depois 10.124, 10.125 e 10.127; `plan.md`.
 
 ## 3. Aguardando validação
 `windows-pending.md`: grupo das notas de patch, a render e o Fortune's Eden, mod `60 FPS`, D1, PGO, jogos secundários.

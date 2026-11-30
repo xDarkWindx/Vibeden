@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila** (usuário, 2026-11-30). Desenho geral em três estruturas (G1 donos por página, G2 posição pendente, G3 pacote imutável) e nove consumidores: `em desenho`, rascunho com o revisor; os consumidores 1 a 3 têm pacotes (P1, P2, T1 a T3), os 4 a 9 são desenho do planejador. Implementação à espera do usuário | 10.122 a 10.126 |
+| Desserialização (RFC externa) | **primeiro na fila** (usuário, 2026-11-30). Desenho geral em três estruturas (G1 donos por página, G2 posição pendente, G3 pacote imutável) e nove consumidores: `em desenho`, rascunho com o revisor; consumidores 1 e 2 `entregue` (10.127), 3 com pacotes (T1 a T3), 4 a 9 com disposição em 10.128 (nenhum ganha pacote de contrato agora; vão três experimentos e censos, E1 a E3). Falta o build do usuário da leva 1 | 10.122 a 10.128 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -3788,13 +3788,13 @@ O P1 de 10.125 já tem essa forma (é o primeiro consumidor de G2); o P2 é o pr
 | --- | --- | --- | --- |
 | 1 | leitura de memória de macro | G2 | pronto: P1 (10.125) |
 | 2 | draw sem orçamento de amostras | G3 | pronto: P2 (10.125) |
-| 3 | escrita do jogo, metade de texturas | G1 | abaixo |
-| 4 | leitura do jogo e `GetFlushArea` | G1 | a fazer |
-| 5 | escrita do jogo, metade de buffers | G1 | a fazer, depois do censo P3 |
-| 6 | os outros alcances da trás | G2 | a fazer |
-| 7 | dispatch, blit e fence postados | G3 | a fazer, com a referência |
-| 8 | metade de buffers do draw | G3 | a fazer |
-| 9 | esperas da frente | G2 | a fazer, com a referência |
+| 3 | escrita do jogo, metade de texturas | G1 | pronto: T1 a T3, abaixo |
+| 4 | leitura do jogo e `GetFlushArea` | G1 | adiado: pequeno (10.128) |
+| 5 | escrita do jogo, metade de buffers | G1 | espera o censo P3; mapa de estado em 10.128 |
+| 6 | os outros alcances da trás | G2 | censo de recusas primeiro (E2, 10.128) |
+| 7 | dispatch, blit e fence postados | G3 | adiado: até 1 ms por quadro (10.128) |
+| 8 | metade de buffers do draw | G3 | adiado: a referência também copia na trás; no lugar, a entrega do draw (10.128) |
+| 9 | esperas da frente | G2 | adiado: só aparece com a trás mais curta |
 | — | colocação das threads (C2) | — | experimento, em paralelo |
 
 #### G1, consumidor 3: a metade de texturas da escrita do jogo
@@ -3858,3 +3858,52 @@ O código entrou antes do parecer do revisor; o parecer pedido em `inbox/reviewe
   (contagens dos codadores em `validation-log.md`).
 - **Resíduo achado:** o mutante `rdl-land-ignores-clean` acha três ocorrências em `read_downloads.h` (já no `origin/dev`
   antes da leva); fica no `handoff-planner.md` (o `backlog.md` está no teto).
+
+### 10.128 Disposição dos consumidores 4 a 9 e o que vai aos codadores (planejador, 2026-11-30; sobre `95b026a6`)
+
+Três levantamentos de código (subagentes, só leitura, um para cada um dos consumidores 5, 7 e 8, com amostra minha), a
+releitura dos dois `.etl` por núcleo e a comparação com a referência. **Nenhum dos seis ganha pacote de contrato
+agora:** três são pequenos, um vai além da referência sem fonte segura, e dois dependem de uma medida que ainda não
+rodou. O que segue diz o porquê de cada um, o que os codadores fazem já e a ordem dos desenhos que faltam.
+
+| # | Consumidor | O que se achou | Disposição |
+| --- | --- | --- | --- |
+| 4 | leitura do jogo | No Ocarina os seis núcleos dormem só ~50 ms/s pela trás e ~36 pela render (medido, ETL); o `other` de 231 a 282 ms/s é quase todo giro. Sobra ~6% de CPU do núcleo 0 em leitura lenta: 3,4 M/s em página rastreada, ~12/s delas escritas pela GPU. Causa (verificado, `memory.cpp`): com o flush reativo ligado toda página rastreada perde a leitura; a proteção seletiva (`SelectiveReadTraps`) só liga com ele desligado | adiado. Mecanismo: proteção de leitura só em página com dono de GPU, sem depender do flush reativo. Reabre quando o núcleo do jogo for o muro do Ocarina |
+| 5 | escrita do jogo, metade de buffers | Os núcleos do FE dormem ~100 ms/s em esperas curtas pela trás (medido); a trás dorme 95 ms/s por quem segura a trava 0,25 a 0,56 ms, e não é o `OnCPUWrite` (medido). Para página limpa e rastreada o aviso só precisa de `IsRegionRegistered` e de `MarkRegionAsCpuModified`; o resto são testes que dão falso (levantamento) | espera o censo P3. O primeiro alvo é quem segura a trava; o caminho sem trava da página limpa vem depois e é o contrato mais arriscado daqui |
+| 6 | outros alcances da trás | Depois do P1 sobram no Ocarina `query` ~1.050/s, `wait for idle` ~900/s e `memory flush` ~1.460/s (10.108): ~44 ms/s entre giro e sono (estimado do perfil). No FE ~40 ms/s de giro, metade em blit | censo de recusas por sítio (E2), depois um consumidor por sítio no molde do P1. `wait for idle` é o D1 de 10.121 |
+| 7 | dispatch, blit e fence postados | **A referência não posta o blit: empresta** (o chamador precisa do retorno para cair no blit por software). Aqui só o blit com escala tem retorno conhecido antes (`must_accelerate`; verificado em `GetBlitImages`). O dispatch postado pede uma vista de compute própria na render (porte grande) para ≤ 1 ms por quadro; fence e DMA são dezenas por segundo | adiado. O E2 conta quantos blits são `must_accelerate`; se forem a maioria dos ~330/s do FE, vira um consumidor pequeno |
+| 8 | metade de buffers do draw | **A referência também copia os bytes de UBO na trás**, e a metade de buffers custa lá o mesmo que aqui (`draw-path-plan.md` 32.171). Não há fonte imutável: as palavras do anel morrem quando a entrada roda, e o jogo também escreve o UBO direto na memória (levantamento) | adiado. No lugar entra a **entrega do draw**: `Fill`, `CaptureHandles` e orçamento de amostras são 7% (FE) e 16% (Ocarina) da trás, e é onde a referência ganha (3,4 contra ~1 ms, 32.171) |
+| 9 | esperas da frente | A frente espera uma trás ocupada nos dois jogos (ETL); tirar a espera só rende com a trás mais curta. A forma da referência está lida (10.123) | adiado |
+
+**Para os codadores agora** (roteiro do supervisor de 10.125):
+- **T1** de 10.126 (o índice de donos e quem arma; comportamento igual). **T2 espera** o parecer do revisor ou uma
+  partida `verify` com zero divergência; T3 espera a medida.
+- **E1, `EDEN_KEEP_PAGE_FILTER=1`** (experimento de `AGENTS.md` 4.1). `DrainQuietUniformWrites` é 4,5% da trás no FE
+  (1,4% no Ocarina): cada escrita quieta de constant buffer varre até 160 keeps em `BufferCache::NoteUniformWrite`.
+  Com a chave, um filtro de 64 bits das páginas com keep vivo (ligado em `SetUniformKeep`, zerado só quando
+  `kept_uniform_count` chega a zero) deixa `NoteUniformWrite` sair sem varrer quando a escrita não toca página com
+  keep. O filtro só pode errar para o lado de varrer. Alvo: a trás do FE ~1 ms por quadro. Cai abaixo de 1 ms no grupo.
+- **E2, `EDEN_CATCHUP_CENSUS=1`** (contador de medida). Uma linha `[CatchUpCensus]` por relatório: por sítio de
+  `CatchUpRender` (query, `WaitForIdle`, `FlushRegion`, invalidação, blit, DMA, fence, dispatch), quantas vezes a
+  render estava de fato atrás e quanto se esperou; onde há `TryPost*`, o motivo de cada recusa; e, dos blits, quantos
+  são `must_accelerate`. Decide os consumidores 6 e 7.
+- **E3, `EDEN_HOST_TIMING_CPU=N`** (experimento). A thread `HostTiming` fixa a própria afinidade na CPU lógica N ao
+  nascer (10.124, item 7: hoje ela roda 98% e passa pelo núcleo físico da frente). Uma linha de log. Mede-se com N
+  fora dos núcleos da frente, da trás e da render. Alvo: o tempo da frente e o quadro, nos dois jogos. O ramo é só de
+  Windows: o `msvc-check` não o cobre, e o build do usuário é a primeira compilação.
+- **Do usuário, antes de empilhar mais:** o build da leva 1 e as partidas de `windows-pending.md`. São 17 commits
+  nunca compilados no Windows, e o censo P3 sai dessa rodada.
+
+**Desenhos que ficam com o planejador, nesta ordem:** (1) a entrega do draw, no lugar do consumidor 8; (2) o
+consumidor 6, com o censo E2 e os números do P1 no Windows; (3) o consumidor 5, com o censo P3; (4) o 4; (5) o 9.
+
+**Para o desenho do consumidor 5, o que o levantamento fixou** (verificado por subagente, não relido por inteiro):
+- A contagem de proteção é um átomo por página, mexida sob `counter_guard`: +1 no rastreio do cache de buffers, de
+  texturas e de shaders; a página perde a proteção em 0 e ganha em 1. Só o −1 é adiado para fora da trava do cache.
+- A trás consome assim: limpa os bits de CPU, reprotege (+1) e **só depois** lê a memória (`SynchronizeBuffer`).
+- Quem toma `IsRegionGpuModified`, `cpu_hint` e `dirty_gen` (memo de geometria) lê palavras comuns, sob a trava.
+- O espelho (`HeldWriteMirror`) só afirma "segurada"; bit limpo não afirma nada.
+- O que derrubou as tentativas: tirar a proteção sem o cache saber deixa a página desprotegida quando ela vira
+  escrita pela GPU ou lista (10.65.1); a página que fica protegida até o lote cai no caminho lento (10.110).
+- Seguram a trava por muito tempo em thread que não é a trás: o pouso de leitura (`FinishRead`, cresce com os bytes),
+  `OnCachedWrites` com lote grande, e `FlushRegion`, que espera a GPU com a trava na mão.
