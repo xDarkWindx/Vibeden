@@ -9,7 +9,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 
 2. **U1** de `critical-path-study.md` 10.140 (o livro de páginas como dono único das estruturas de hoje; comportamento
    igual). **Não despachar U2 a U5:** esperam o parecer do rascunho 10.140.
-3. De `critical-path-study.md` 10.141, nesta ordem: **FN1** (fence postada), **DC1** (dispatch em duas metades no
+3. De `critical-path-study.md` 10.141, nesta ordem: **FN1** (fence postada, **com os deltas FN1-B1 e FN1-B2 de 10.142**), **DC1** (dispatch em duas metades no
    lugar, com o censo) e **DC2** (as tabelas de compute viajam). **Não despachar IU1** (espera o B2a) **nem DC3 e DC4**
    (esperam o parecer).
 

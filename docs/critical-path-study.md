@@ -4558,7 +4558,8 @@ tocadas; em `sticky` ninguém o lê.
 arquivo, não lidos um a um; o caminho de imagem que troca de endereço sem passar por `UnregisterImage` (se existe)
 não foi procurado, e U3 começa por esse `grep`; a referência não tem estrutura equivalente que eu tenha lido.
 
-**Estado:** `em desenho`; U1 pode ir ao codador (não muda comportamento), U2 a U5 depois do parecer.
+**Estado:** `em desenho`, com os deltas de 10.142; U1 pode ir ao codador (não muda comportamento), U2 a U5 depois do
+parecer.
 
 ### 10.141 Desenho: fence de verdade, upload inline e dispatch no fluxo único (planejador, 2026-11-30; sobre `840417ca`)
 
@@ -4670,5 +4671,64 @@ render lendo o motor de compute, pacote tocado com pipeline destruído); e a par
 dispatches escrevem página de lista ou imagem (o censo de DC1 diz); a ordem de `FillImageViews` antes de `UpdateComputeBuffers` foi julgada indiferente por leitura, não por teste
 (DC1 é o teste).
 
-**Estado:** `em desenho`. FN1, DC1 e DC2 podem ir ao codador depois do U1; IU1 espera o B2a; DC3 espera o parecer.
+**Estado:** `em desenho`, com os deltas de 10.142. FN1, DC1 e DC2 podem ir ao codador depois do U1; IU1 espera o B2a;
+DC3 espera o parecer.
+
+### 10.142 Decisões sobre a leitura do usuário de 10.140 e 10.141: seis [B] aceitos, um em parte (planejador, 2026-11-30; sobre `89f6922a`)
+
+O usuário leu os dois desenhos antes do revisor e trouxe intercalações concretas. Cada uma foi conferida no código.
+Os pacotes de 10.140 e 10.141 valem **com estes deltas**; onde o texto de lá diverge, vale o daqui.
+
+#### 10.140 (livro de páginas)
+
+- **U3-B1, aceito: a posição gravada ao tirar a imagem.** Com `Posted()`, a trás pode estar montando o pacote N+1 (que
+  recria a imagem) quando a render lê N; depois de a render publicar `Played() = N` a guarda libera a página antes de
+  N+1 tocar. **Delta:** a render grava `PostedPublished() + 1` antes de desligar a imagem viva, e quem espera usa
+  `min(posição, Posted())`. É a forma que o N1 já usa para a marca de escrita (verificado: `render_thread.h`,
+  `min(mark, PostedPublished())`). Mutantes: gravar sem o `+ 1`; esperar sem o `min` (trava num pacote que não existe).
+- **U3-B2, aceito: o resto declarado cresce, e o `verify` tem de medi-lo.** A marca grudenta protegia para sempre a
+  página de uma imagem que saiu; com a imagem viva, um pacote **ainda não postado** que a recrie cai no resto
+  `read_ahead` (a mesma classe da imagem que nunca existiu). **Delta em U4:** em `verify` a trás carimba, num segundo
+  vetor que só existe nesse modo, cada escrita que o livro liberaria e a marca segura; a render compara ao registrar
+  imagem, como faz com o carimbo de hoje. Contador `shadow_read_ahead`, à parte; **o padrão só troca com ele em 0 nos
+  quatro jogos**, ou com a cobertura estendida antes.
+- **U2-B1, conferido: o clear já marca.** `TryPostClear` chama `NoteRenderTargets` (verificado, `vk_rasterizer.cpp`);
+  U2 grava a posição dentro dela, então draw e clear ficam cobertos pelo mesmo sítio.
+- **U4-B1, aceito: report tocado e ainda não pousado.** A posição libera quando a render toca o pacote, mas o valor de
+  um report com fence só pousa depois. `DecideExactFlush` já pergunta por query ativa; `MacroQueryReadIsStale` e
+  `ProbeStreamWrite` hoje só têm a marca grudenta. **Delta:** nos três, a pergunta de query passa a ser "posição
+  pendente **ou** query ativa no cache de queries" (`HasActiveQueryInRange`). Mutante: tirar a segunda metade.
+
+#### 10.141 (fence, upload inline, dispatch)
+
+- **FN1-B1, aceito: pular o release olhando só `coalesced_pending`.** Quem liga a marca pode ser a render, ao tocar
+  um report com fence ainda na fila; a trás veria a marca desligada e o report ficaria sem fence. **Delta:**
+  `DecideFencePost` só pula `ReleaseFences(false)` com a marca desligada **e** a render em dia (nada postado por
+  tocar, nada carregado pendente); senão posta. Mutante: pular com a render atrás.
+- **FN1-B2, aceito: o contador de dono estava largo demais.** Com F1 e Q1 a trás entra em
+  `FenceManager::SignalFenceCoalesced` com a render rodando, e isso é o contrato de 10.135. **Delta:** são da render
+  (ou de quem a tem parada) a fila e quem a move: `SignalFence`, `SyncOperation`, `SignalFenceCoalescedDeferred`,
+  `WaitPendingFences`, `FlushCoalesced`, a liberação, e os campos `uncommitted_operations`, `pending_operations`,
+  `fences`, `last_coalesced_fence`, `last_signal_stubbed`. São de qualquer thread `SignalFenceCoalesced` sem atraso
+  (roda a operação e mexe em dois átomos) e a leitura de `coalesced_pending`, `coalesced_count` e
+  `fences_in_flight`. O contador "tem de dar 0" cobre só o primeiro grupo.
+- **DC3-B1, aceito em parte: storage escrito por dispatch postado.** A leitura que a intercalação descreve não
+  acontece hoje pelo caminho citado: o flush exato alcança a render quando a faixa tem página escrita pela GPU
+  (verificado: `DecideExactFlush`, ramo de buffers), e a captura de handles empresta o draw
+  (`HandleTableGpuModified`); as duas decidem pelas marcas que a trás põe no bind, no post. O que faltava no desenho
+  era **dizer isso como regra e cobrir a frente**. **Delta:** (1) regra escrita: todo leitor de faixa de buffer, em
+  qualquer thread, decide pelas marcas postas no post, nunca pelo estado da render; mutante: postar sem marcar;
+  (2) dispatch com storage escrito publica a marca de escrita do convidado (`PublishGuestWriteMark`), para o corte
+  de lista do N1 esperar até ele; (3) com o U2 as faixas escritas ganham posição pendente, e o leitor passa a
+  esperar só até o pacote em vez de tudo.
+- **DC3-B2, aceito: vida do `VkBuffer` nos dois segmentos.** Os dois segmentos são gravados dentro do mesmo portão de
+  preparo e do mesmo `SetDeferRetireWaits` da metade do draw, para valer o mesmo contrato de vida. Teste: apagar o
+  buffer depois do post e antes de tocar. Mutante: gravar o segmento *depois* fora do portão. Lacuna: não li o
+  mecanismo de retirada por tick; o codador confere que ele cobre o segundo segmento antes de escrever.
+- **DC3-B3, aceito: `trap-early` zerava o pacote.** É o modo padrão (verificado: `policy_registry.h`, modo 1).
+  **Delta:** a recusa deixa de olhar a política; olha se há download adiantado **pendente depois da metade de
+  buffers deste dispatch** (`early_pending` não vazio; contado). DC4 leva a cópia adiantada para o segmento *depois*,
+  com o tick carimbado dentro do portão, e a recusa some.
+
+**Para o codador:** FN1 só com os dois deltas daqui. U1, DC1 e DC2 não mudam.
 
