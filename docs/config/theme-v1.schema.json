@@ -2899,6 +2899,18 @@
                   false
                 ]
               },
+              "visibleWhen": {
+                "enum": [
+                  "idle",
+                  "running",
+                  "always"
+                ],
+                "description": "Patch: replaces the target node's visibleWhen. UI layer only: idle (no game running), running (a game runs) or always (default).",
+                "examples": [
+                  "idle",
+                  "running"
+                ]
+              },
               "rowFields": {
                 "type": "array",
                 "maxItems": 16,

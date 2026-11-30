@@ -1760,6 +1760,20 @@ int main() {
         check(std::holds_alternative<Error>(parsed_bad) &&
                   std::get<Error>(parsed_bad).path.ends_with(".visibleWhen"),
               "6b: a patch with an unknown visibleWhen is refused at the field");
+        // The fixture the Windows round uses (windows-pending.md): no error, no warning, every width.
+        std::ifstream file("tools/theme-manifest-harness/fixtures/painel-jogo.json");
+        const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        const auto fixture = ParseManifest(bytes);
+        check(std::holds_alternative<ParsedManifest>(fixture) &&
+                  std::get<ParsedManifest>(fixture).warnings.empty(),
+              "6b: painel-jogo fixture parses without warnings");
+        for (const int width : {700, 1600}) {
+            const auto resolved = ResolveLayout(*std::get<ParsedManifest>(fixture).manifest.ui, "", {}, width, 800);
+            check(resolved.node != nullptr && !resolved.error &&
+                      resolved.node->children[0].visible_when ==
+                          (width < 900 ? VisibleWhen::Idle : VisibleWhen::Always),
+                  "6b: painel-jogo folds the rail away while running in a narrow window");
+        }
     }
 
     std::cout << checks << " assertions passed\n";
