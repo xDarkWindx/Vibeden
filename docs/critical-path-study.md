@@ -4126,3 +4126,20 @@ Nenhum commit. O codador parou antes do código, pelo roteiro de 10.125 (lacuna 
   Para a leitura sem guarda, o teste de `AnyPostedUse` nas duas faixas, com carimbo no destino.
 
 **Estado:** `bloqueado`; desenho do B2 volta ao planejador. F1, Q1 e W1 seguem (não dependem do B2).
+
+### 10.132 Relato: F1 parou em lacuna de contrato (codador, supervisão; 2026-11-30, sobre `03818348`)
+
+Nenhum commit. Q1 depende do F1 e fica parado junto.
+
+- **"Fence atrasado" não é estável na sessão** (verificado pelo codador): a expressão de `fence_manager.h` (três sítios)
+  lê `current_gpu_accuracy`, recopiado de `gpu_accuracy` a cada fim de lista (`gpu.cpp`, `UpdateGPUAccuracy`), e as
+  duas configurações são `runtime_modifiable` (a barra de status troca a precisão com o jogo rodando). O invólucro
+  decidiria "não atrasado" e pularia o alcance; o `FenceManager` relê e pode tomar o ramo atrasado, que enfileira no
+  scheduler sem a render alcançada. Fechar pede `fence_manager.h` (fora da lista): passar a decisão do invólucro ao
+  `FenceManager`, ou um retrato da sessão.
+- **A operação escreve memória do jogo:** `add_release` de `kepler_compute.cpp` grava o semáforo pela guarda de escrita
+  de stream (`NoteStreamWrite`, que alcança a render em página postada). Pergunta ao planejador: essa guarda basta
+  como o que o F1 protege (10.130, A5)? O `ReportOperation` do query cache já alcança antes, em `Query`/`QueryAtDevice`.
+- **Ordem na trás:** sem mudança (a lista `uncommitted_operations` segue na ordem de inserção).
+
+**Estado:** `bloqueado`; F1 e Q1 voltam ao planejador. W1 segue.
