@@ -691,22 +691,19 @@
               ]
             },
             "visible": {
-              "type": "boolean",
-              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "const": true,
+              "description": "Must stay true: a hidden game surface would hide the running game. The reader also refuses visible false on any ancestor and in every patched layout.",
               "examples": [
-                true,
-                false
+                true
               ]
             },
             "visibleWhen": {
               "enum": [
-                "idle",
                 "running",
                 "always"
               ],
-              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "description": "UI layer only: when the node shows. running while a game runs (in the window or detached), always (default). idle is refused on the game surface and on any of its ancestors (the reader checks the ancestors), since it would hide the running game.",
               "examples": [
-                "idle",
                 "running"
               ]
             },

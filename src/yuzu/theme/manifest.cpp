@@ -293,6 +293,18 @@ struct LayoutReader {
                std::ranges::any_of(node.children, [](const Node& child) { return HoldsGameSurface(child); });
     }
 
+    // The running game is drawn in the game surface slot, which is hidden whenever the slot or one of
+    // its ancestors is. `visible` is the base (patches are applied before the layout is read) and
+    // `visibleWhen: idle` hides the node while a game runs, so either would hide the game silently.
+    static void RequireShownWhileRunning(const Node& node, const std::string& path) {
+        Require(node.visible, path + ".visible",
+                "The game surface would be hidden while the game runs (visible false on the game "
+                "surface or one of its ancestors)");
+        Require(node.visible_when != VisibleWhen::Idle, path + ".visibleWhen",
+                "The game surface would be hidden while the game runs (visibleWhen idle on the game "
+                "surface or one of its ancestors)");
+    }
+
     Node Read(const Json& object, const std::string& path, int depth) {
         Require(depth <= 16 && ++count <= 256, path, "Layout exceeds the size limit");
         Require(object.is_object(), path, "Expected a layout node");
@@ -375,6 +387,9 @@ struct LayoutReader {
                 const auto child_path = path + ".children[" + std::to_string(node.children.size()) + "]";
                 node.children.push_back(Read(child, child_path, depth + 1));
             }
+            if (std::ranges::any_of(node.children, HoldsGameSurface)) {
+                RequireShownWhileRunning(node, path);
+            }
             if (node.kind == Kind::Stack && node.children.size() > 1) {
                 // The game is a native window: it covers whatever a stack would draw over or under it.
                 for (std::size_t i = 0; i < node.children.size(); ++i) {
@@ -392,6 +407,9 @@ struct LayoutReader {
             Require(++(node.kind == Kind::GameSurface ? game_surfaces : overlays) == 1, path + ".type",
                     node.kind == Kind::GameSurface ? "Duplicate game surface" : "Duplicate overlay");
             CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible"}, path);
+            if (node.kind == Kind::GameSurface) {
+                RequireShownWhileRunning(node, path);
+            }
             break;
         case Kind::LibraryHost:
         case Kind::Collection:

@@ -74,7 +74,8 @@ LAYOUT_CASES = [
 for passes, doc, label in LAYOUT_CASES:
     expect(passes, doc, label)
 
-# 6b item 1: the game surface and overlay leaves of the UI layer, and visibleWhen.
+# 6b item 1: the game surface and overlay leaves of the UI layer, and visibleWhen. The schema refuses idle and
+# visible false on the game surface itself; an ancestor hiding it is the reader's check (a schema cannot walk up).
 def ui_row(*children):
     return base(ui={"layout": {"type": "row", "children": [{"type": "libraryHost", "visibleWhen": "idle"},
                                                             *children]}})
@@ -84,6 +85,9 @@ GAME_CASES = [
     (True, ui_row({"type": "gameSurface", "grow": 2, "visibleWhen": "running"}, {"type": "overlay"}),
      "game surface and overlay"),
     (False, ui_row({"type": "gameSurface", "children": []}), "game surface with children"),
+    (False, ui_row({"type": "gameSurface", "visibleWhen": "idle"}), "game surface visibleWhen idle"),
+    (False, ui_row({"type": "gameSurface", "visible": False}), "game surface visible false"),
+    (True, ui_row({"type": "gameSurface", "visible": True, "visibleWhen": "always"}), "game surface always shown"),
     (False, ui_row({"type": "overlay", "view": "grid"}), "overlay with a view"),
     (False, ui_row({"type": "hints", "visibleWhen": "paused"}), "unknown visibleWhen"),
     (False, ui_row({"type": "hints", "visibleWhen": True}), "visibleWhen as boolean"),

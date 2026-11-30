@@ -1760,6 +1760,69 @@ int main() {
         check(std::holds_alternative<Error>(parsed_bad) &&
                   std::get<Error>(parsed_bad).path.ends_with(".visibleWhen"),
               "6b: a patch with an unknown visibleWhen is refused at the field");
+        // The game surface must stay shown while the game runs: itself and every ancestor, in the base
+        // layout and in every variant, option and breakpoint the reader resolves.
+        const auto hidden = [&](const Json& input, std::string_view path_end, const char* label) {
+            const auto result = ParseManifest(input.dump());
+            check(std::holds_alternative<Error>(result) && std::get<Error>(result).path.ends_with(path_end) &&
+                      std::get<Error>(result).message.find("game surface would be hidden") != std::string::npos,
+                  label);
+        };
+        const auto wrapped = [&](Json inner) {
+            return row(Json::array({host, {{"type", "column"}, {"id", "outer"},
+                                           {"children", Json::array({{{"type", "row"}, {"id", "inner"},
+                                                                      {"children", Json::array({inner})}}})}}}));
+        };
+        const auto set_node = [](const char* id, const Json& set) {
+            return Json::array({{{"target", id}, {"set", set}}});
+        };
+        hidden(ui(wrapped({{"type", "gameSurface"}, {"visible", false}})),
+               ".children[1].children[0].children[0].visible", "6b: visible false on the game surface is refused");
+        hidden(ui(wrapped({{"type", "gameSurface"}, {"visibleWhen", "idle"}})),
+               ".children[1].children[0].children[0].visibleWhen", "6b: idle on the game surface is refused");
+        auto idle_ancestor = wrapped({{"type", "gameSurface"}});
+        idle_ancestor["children"][1]["visibleWhen"] = "idle";
+        hidden(ui(idle_ancestor), "$.ui.layout.children[1].visibleWhen", "6b: idle on an ancestor is refused");
+        auto idle_root = wrapped({{"type", "gameSurface"}});
+        idle_root["visibleWhen"] = "idle";
+        hidden(ui(idle_root), "$.ui.layout.visibleWhen", "6b: idle on the layout root is refused");
+        auto invisible_parent = wrapped({{"type", "gameSurface"}});
+        invisible_parent["children"][1]["children"][0]["visible"] = false;
+        hidden(ui(invisible_parent), "$.ui.layout.children[1].children[0].visible",
+               "6b: visible false on the direct parent is refused");
+        auto running_ok = wrapped({{"type", "gameSurface"}, {"visibleWhen", "running"}});
+        running_ok["children"][1]["visibleWhen"] = "running";
+        running_ok["children"][1]["children"][0]["visibleWhen"] = "always";
+        check(std::holds_alternative<ParsedManifest>(ParseManifest(ui(running_ok).dump())),
+              "6b: running and always on the game surface path are accepted");
+        // An idle or hidden sibling of the game's branch is fine: only the game's own path matters.
+        check(std::holds_alternative<ParsedManifest>(ParseManifest(
+                  ui(row(Json::array({{{"type", "column"}, {"visibleWhen", "idle"},
+                                       {"children", Json::array({host})}},
+                                      {{"type", "column"}, {"children", Json::array({{{"type", "gameSurface"}}})}}})))
+                      .dump())),
+              "6b: an idle sibling branch does not touch the game surface");
+        // Patches reach the same check: a variant, an option and a breakpoint hiding an ancestor.
+        const auto base_wrapped = ui(wrapped({{"type", "gameSurface"}, {"id", "game"}}));
+        for (const char* layer : {"variants", "options", "breakpoints"}) {
+            auto patched_ui = base_wrapped;
+            const auto patches = set_node("outer", {{"visibleWhen", "idle"}});
+            if (std::string_view(layer) == "variants") {
+                patched_ui["ui"]["variants"] = {{"focus", patches}};
+            } else if (std::string_view(layer) == "options") {
+                patched_ui["ui"]["options"] = {{"mode", {{"default", "a"}, {"choices", {
+                    {"a", Json::object()}, {"b", {{"patches", patches}}}}}}}};
+            } else {
+                patched_ui["ui"]["breakpoints"] = Json::array({{{"maxWidth", 600}, {"patches", patches}}});
+            }
+            const auto result = ParseManifest(patched_ui.dump());
+            check(std::holds_alternative<Error>(result) &&
+                      std::get<Error>(result).message.find("game surface would be hidden") != std::string::npos,
+                  (std::string("6b: a ") + layer + " patch hiding a game surface ancestor is refused").c_str());
+        }
+        auto hide_game = base_wrapped;
+        hide_game["ui"]["variants"] = {{"hide", set_node("game", {{"visible", false}})}};
+        hidden(hide_game, ".visible", "6b: a patch with visible false on the game surface is refused");
         // The fixture the Windows round uses (windows-pending.md): no error, no warning, every width.
         std::ifstream file("tools/theme-manifest-harness/fixtures/painel-jogo.json");
         const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};

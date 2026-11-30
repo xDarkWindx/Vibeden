@@ -49,7 +49,7 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 | `actions` | both | `items` (nonempty array of commands), `presentation`, `emphasis` |
 | `hints` | both | none (controller hints bar) |
 | `libraryHost` | ui | none; exactly one |
-| `gameSurface` | ui | none; at most one. In the single window the running game is drawn here and the rest stays. It is a native window that covers anything on top: a `stack` holding it has no other child. Without it the game takes the whole window, and fullscreen always shows only the game |
+| `gameSurface` | ui | none; at most one. In the single window the running game is drawn here and the rest stays. It is a native window that covers anything on top: a `stack` holding it has no other child. It and every ancestor must stay shown while the game runs: `visible: false` or `visibleWhen: idle` on any of them is an error, in the base layout and in every variant, option and breakpoint. Without it the game takes the whole window, and fullscreen always shows only the game |
 | `overlay` | ui | none; at most one. The performance overlay (section 8, same blocks and style) sits here instead of floating over the game, while a game runs and View → Show Performance Overlay is on |
 | `collection` | library | `view` (required), `rowFields`, `cardRows`, carousel keys; exactly one |
 | `search` | library | none |
