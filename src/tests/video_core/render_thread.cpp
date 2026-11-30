@@ -1642,3 +1642,83 @@ TEST_CASE("render thread N1: the list cut part of the line, by mode; the counter
           "; list_cut_render_wait=verify: cuts 20/s, ended with R still behind 10/s; verify: compared 6/s, not compared "
           "(no coverage) 3/s, disagree 1/s (must be 0)");
 }
+
+TEST_CASE("render thread N2: a list cut's target by mode, previous target, write position and last writer (truth table)",
+          "[render-thread][n2]") {
+    // docs/critical-path-study.md 10.129 N2, policy list_cut_target.
+    using T = R::CutTarget;
+    struct Row {
+        T mode;
+        std::uint64_t previous;
+        std::uint64_t write_position;
+        std::uint64_t last_writer;
+        std::uint64_t target;
+    };
+    const Row rows[] = {
+        // sync: everything sent, whatever the last writer (the wait before N2).
+        {T::Sync, 0, 10, 4, 10},
+        {T::Sync, 0, 10, 10, 10},
+        {T::Sync, 0, 10, 0, 10},
+        {T::Sync, 8, 10, 4, 10},
+        // writer: up to the last writer only.
+        {T::Writer, 0, 10, 4, 4},
+        {T::Writer, 0, 10, 10, 10},
+        {T::Writer, 0, 10, 0, 0},
+        {T::Writer, 3, 10, 4, 4},
+        // a queued release raised the target past the last writer: kept, never lowered.
+        {T::Writer, 8, 10, 4, 8},
+        {T::Writer, 10, 10, 4, 10},
+        // a last writer past what was sent cannot be waited for (the front never notes one): write_position.
+        {T::Writer, 0, 10, 12, 10},
+        // verify: its effect is sync's.
+        {T::Verify, 0, 10, 4, 10},
+        {T::Verify, 8, 10, 0, 10},
+    };
+    for (const Row& row : rows) {
+        INFO("mode " << R::CutTargetName(row.mode) << " previous " << row.previous << " write " << row.write_position
+                     << " writer " << row.last_writer);
+        CHECK(R::PlanCutTarget(row.mode, row.previous, row.write_position, row.last_writer) == row.target);
+    }
+    // The values are the policy's (core/policy_registry.h ListCutTarget), in the order of its modes.
+    CHECK(static_cast<int>(T::Sync) == 0);
+    CHECK(static_cast<int>(T::Writer) == 1);
+    CHECK(static_cast<int>(T::Verify) == 2);
+    CHECK(std::string{R::CutTargetName(T::Sync)} == "sync");
+    CHECK(std::string{R::CutTargetName(T::Writer)} == "writer");
+    CHECK(std::string{R::CutTargetName(T::Verify)} == "verify");
+}
+
+TEST_CASE("render thread N2: which ring entries may write guest memory through the GPU (truth table)",
+          "[render-thread][n2]") {
+    using E = R::CutRingEntry;
+    struct Row {
+        E kind;
+        bool other_engine;
+        bool executable;
+        bool writer;
+    };
+    const Row rows[] = {
+        // Another engine (copy, 2D, compute, an unknown one): every entry, executable or not.
+        {E::Method, true, false, true},
+        {E::Method, true, true, true},
+        {E::MacroWrite, true, false, true},
+        {E::Multi, true, false, true},
+        // The 3D engine: a method the back sinks is a pure register write; an executable one is not.
+        {E::Method, false, false, false},
+        {E::Method, false, true, true},
+        // A 3D macro write or run reaches ProcessDirtyRegisters at once (a deferred instanced draw): a writer.
+        {E::MacroWrite, false, false, true},
+        {E::MacroWrite, false, true, true},
+        {E::Multi, false, false, true},
+        {E::Multi, false, true, true},
+        // A deferred call is not classified: a writer on any engine. A macro's end writes no memory.
+        {E::Call, false, false, true},
+        {E::Call, true, false, true},
+        {E::MacroEnd, false, false, false},
+        {E::MacroEnd, true, true, false},
+    };
+    for (const Row& row : rows) {
+        INFO("kind " << static_cast<int>(row.kind) << " other " << row.other_engine << " executable " << row.executable);
+        CHECK(R::CutWriterEntry(row.kind, row.other_engine, row.executable) == row.writer);
+    }
+}

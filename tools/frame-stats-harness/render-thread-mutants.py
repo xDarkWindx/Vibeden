@@ -178,6 +178,18 @@ MUTATIONS = {
                             "    if (false) {\n        return {};\n    }\n    const auto per_s"),
     "n1-take-keeps-disagree": ("        s.disagree = take(disagree);", "        s.disagree = disagree.load(std::memory_order_relaxed);"),
     "n1-line-disagree-as-compared": ("\", disagree \" + per_s(s.disagree)", "\", disagree \" + per_s(s.compared)"),
+    # docs/critical-path-study.md 10.129 N2: the cut's target (PlanCutTarget) and which entries are writers
+    # (CutWriterEntry). "A register write counted as a writer" stays out: it is equivalent in effect (the cut only waits
+    # longer, as sync does; what the front reads is the same).
+    "n2-min-as-max": ("    const std::uint64_t writer = (std::min)(write_position, last_writer);",
+                      "    const std::uint64_t writer = (std::max)(write_position, last_writer);"),
+    "n2-previous-lowered": ("    return (std::max)(previous, writer);", "    return writer + previous * 0;"),
+    "n2-writer-as-sync": ("    if (mode != CutTarget::Writer) {\n        return write_position;",
+                          "    if (mode != CutTarget::Verify) {\n        return write_position;"),
+    "n2-other-engine-not-counted": ("    if (other_engine) {\n        return true;\n    }\n    return kind",
+                                    "    if (other_engine && false) {\n        return true;\n    }\n    return kind"),
+    "n2-call-not-counted": ("    case CutRingEntry::Call:\n        return true;", "    case CutRingEntry::Call:\n        return false;"),
+    "n2-3d-macro-write-pure": ("    return kind != CutRingEntry::Method || executable;", "    return executable;"),
 }
 
 

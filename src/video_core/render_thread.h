@@ -1252,6 +1252,71 @@ bool WaitAtCut(Channel<Capacity>& channel, const std::atomic<bool>& pending_carr
     return waited;
 }
 
+/// docs/critical-path-study.md 10.129 N2 (policy list_cut_target, core/policy_registry.h, same values): the ring position
+/// a list cut waits for the split's back to reach. Sync: everything sent before the entry with the sync bit (the wait
+/// before N2). Writer: only up to the last entry that may write guest memory through the GPU; the entries after it set
+/// no page bit and write no word the front reads next. Verify: the wait of sync, with the entry classified once the back
+/// passed the writer's target and again at the sync one; a difference is a disagreement.
+enum class CutTarget : std::uint8_t { Sync = 0, Writer = 1, Verify = 2 };
+
+[[nodiscard]] constexpr const char* CutTargetName(CutTarget mode) {
+    switch (mode) {
+    case CutTarget::Sync:
+        return "sync";
+    case CutTarget::Writer:
+        return "writer";
+    case CutTarget::Verify:
+        return "verify";
+    }
+    return "?";
+}
+
+/// N2, pure: the position a cut noted at `write_position` waits for, the last writer being at `last_writer` (the
+/// position after its entry; the front notes it after the commit, so never past write_position). `previous`: the
+/// target before this cut, which a queued release (GpuSplit::NoteQueuedRelease) may have raised past the last writer:
+/// the writer's target never lowers it, or the wait the acquire asked for would be lost. Sync, and verify (whose
+/// effect is sync's), wait for everything sent, as before; a queued release is never past write_position.
+[[nodiscard]] constexpr std::uint64_t PlanCutTarget(CutTarget mode, std::uint64_t previous, std::uint64_t write_position,
+                                                    std::uint64_t last_writer) {
+    if (mode != CutTarget::Writer) {
+        return write_position;
+    }
+    const std::uint64_t writer = (std::min)(write_position, last_writer);
+    return (std::max)(previous, writer);
+}
+
+/// N2: the kinds of ring entries the split's front sends (gpu_split.h Kind, without the engine switch and the wrap).
+enum class CutRingEntry : std::uint8_t {
+    Method,     ///< one engine method, not from a macro: the back sinks it when its method is not executable
+    MacroWrite, ///< a macro's write: the back calls it (or applies it quietly) at once
+    Multi,      ///< a run of words to one method: the back calls CallMultiMethod at once
+    Call,       ///< a deferred function (a macro's draw, a puller release, a flush, a queued macro call...)
+    MacroEnd,   ///< a front macro's end: clears the engine's native failure flags, nothing else
+};
+
+/// N2, pure: whether an entry may write guest memory through the GPU, so that it moves last_writer_position.
+/// `other_engine`: the entry goes to an engine that is not the 3D one (an unknown engine is another one). `executable`:
+/// the method's execution_mask bit (Method, MacroWrite and Multi). Conservative on purpose (10.129: a draw counts, since a
+/// draw with written storage marks pages too): only a 3D method the back sinks is a pure register write. A 3D macro write
+/// or run is not, even with its method not executable: both reach Maxwell3D::ProcessDirtyRegisters at once, which issues
+/// an instanced draw left deferred by an earlier draw.end. A call is not classified, and MacroEnd writes no memory.
+[[nodiscard]] constexpr bool CutWriterEntry(CutRingEntry kind, bool other_engine, bool executable) {
+    switch (kind) {
+    case CutRingEntry::Call:
+        return true;
+    case CutRingEntry::MacroEnd:
+        return false;
+    case CutRingEntry::Method:
+    case CutRingEntry::MacroWrite:
+    case CutRingEntry::Multi:
+        break;
+    }
+    if (other_engine) {
+        return true;
+    }
+    return kind != CutRingEntry::Method || executable;
+}
+
 /// The thread-local state E lends to R with a packet. Each Slot is a type with `using Type = ...;` and
 /// `static Type& Get();` naming one thread-local of the calling thread.
 template <class... Slot>
