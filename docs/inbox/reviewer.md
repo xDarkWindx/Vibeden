@@ -14,3 +14,5 @@ Páginas voláteis de buffer (10.112): aguardar o desenho de F3. Seguem os três
 frente, macro na trás, release do puller, `FlushPartial`) e a escrita de macro e a corrida do 3D (emitem um draw
 adiado em `ProcessDirtyRegisters`). O supervisor aceitou por ser o lado seguro (só espera mais); a regra literal fica
 no mutante `n2-3d-macro-write-pure`. Com macros na frente, o ganho de `writer` fica pequeno.
+
+**Delta de P1-B1 (10.133)** no `dev` em `ed7602cc..da0381dd`; pede-se a leitura do diff.

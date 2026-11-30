@@ -5,7 +5,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 
 As decisões de `critical-path-study.md` 10.133 fecham as lacunas de 10.131 e 10.132 e os [B] de 10.130. Em ordem:
 
-1. **Delta de P1-B1** (10.133): o `on` só pula até 64 bytes; `verify` próprio do `payload_query_on_engine`.
+1. Delta de P1-B1 entrou em `da0381dd`.
 2. **F1**, depois **Q1** (10.129, com 10.133): `FencesDelayed()` lida uma vez e passada ao `FenceManager`.
    `fence_manager.h` entra na lista de arquivos.
 3. **B2** (10.129, com 10.133): posta só sem página de lista, sem alcance pedido pela guarda e sem fence atrasado.
