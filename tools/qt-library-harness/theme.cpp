@@ -35,6 +35,12 @@
 #include <QLineEdit>
 #include <QShortcut>
 #include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QCheckBox>
+#include <QListWidget>
+#include <QTabWidget>
+#include <QVBoxLayout>
 #include <QTemporaryFile>
 #include <QTest>
 #include <QToolButton>
@@ -3762,6 +3768,93 @@ void ExerciseShippedPackages() {
 } // namespace
 
 // 5a item 3: Classic's colors come only from the applier (palette, structural sheet, icon set), and
+// A light package style on a dark system (Windows dark mode, Classic "default" or "midnight-blue"):
+// a style that sets colors without naming a widget style gets Fusion, which paints panes, tab pages,
+// menu bars and buttons from the palette. The platform style stands in for the native one here.
+void ExerciseColorsOnDarkSystem() {
+    const QPalette startup = QApplication::palette();
+    const QString startup_sheet = qApp->styleSheet();
+    const QString startup_style = QApplication::style()->name();
+    QApplication::setStyle(QStringLiteral("windows"));
+    QPalette dark = startup;
+    for (const auto role : {QPalette::Window, QPalette::Base, QPalette::Button}) {
+        dark.setColor(role, QColor(QStringLiteral("#202020")));
+    }
+    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
+        dark.setColor(role, QColor(QStringLiteral("#ffffff")));
+    }
+    QApplication::setPalette(dark);
+    qApp->setStyleSheet({});
+    const auto contrast = [](QColor a, QColor b) {
+        const auto lum = [](QColor c) {
+            return DesktopTheme::RelativeLuminance(DesktopTheme::Rgba{
+                static_cast<std::uint8_t>(c.red()), static_cast<std::uint8_t>(c.green()),
+                static_cast<std::uint8_t>(c.blue()), 255});
+        };
+        const double la = lum(a), lb = lum(b);
+        return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+    };
+    for (const auto& [surface, text] : {std::pair{"#f0f0f0", "#000000"}, std::pair{"#1f2738", "#f0f0f0"}}) {
+        DesktopTheme::StyleApplier applier;
+        DesktopTheme::Style declared;
+        declared.colors = {{"surface", surface}, {"text", text}};
+        applier.ApplyUi(DesktopTheme::ResolveStyle(declared, applier.Base()), {});
+        CHECK(applier.CurrentWidgetStyle().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) == 0);
+
+        QDialog dialog;
+        auto* const layout = new QVBoxLayout(&dialog);
+        auto* const menu_bar = new QMenuBar;
+        menu_bar->addMenu(QStringLiteral("File"));
+        layout->setMenuBar(menu_bar);
+        auto* const tabs = new QTabWidget;
+        auto* const page = new QWidget;
+        auto* const rows = new QVBoxLayout(page);
+        rows->addWidget(new QLabel(QStringLiteral("Label")));
+        auto* const disabled = new QCheckBox(QStringLiteral("Disabled"));
+        disabled->setEnabled(false);
+        rows->addWidget(disabled);
+        rows->addWidget(new QComboBox);
+        rows->addWidget(new QListWidget);
+        rows->addWidget(new QPushButton(QStringLiteral("Button")));
+        tabs->addTab(page, QStringLiteral("General"));
+        layout->addWidget(tabs);
+        dialog.resize(400, 400);
+        dialog.show();
+        QCoreApplication::processEvents();
+        const QColor want_text(QString::fromLatin1(text));
+        // The text reads on what the tab page, the menu bar and a message box paint; each widget's
+        // text roles read on their background in every color group.
+        const QImage shot = dialog.grab().toImage();
+        const QPoint page_corner = page->mapTo(&dialog, QPoint(page->width() - 2, page->height() - 2));
+        const QColor page_pixel = shot.pixelColor(page_corner * shot.devicePixelRatio());
+        CHECK(contrast(page_pixel, want_text) >= 4.5);
+        const QImage bar = menu_bar->grab().toImage();
+        CHECK(contrast(bar.pixelColor(bar.width() - 2, bar.height() / 2), want_text) >= 4.5);
+        for (QWidget* widget : page->findChildren<QWidget*>()) {
+            const QPalette p = widget->palette();
+            for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+                CHECK(contrast(p.color(group, QPalette::WindowText), p.color(group, QPalette::Window)) >= 4.5);
+                CHECK(contrast(p.color(group, QPalette::Text), p.color(group, QPalette::Base)) >= 4.5);
+                CHECK(contrast(p.color(group, QPalette::ButtonText), p.color(group, QPalette::Button)) >= 3.0);
+            }
+        }
+        QMessageBox box(QMessageBox::Question, QStringLiteral("Exit"), QStringLiteral("Body"),
+                        QMessageBox::Yes | QMessageBox::No);
+        box.show();
+        QCoreApplication::processEvents();
+        const QPalette bp = box.button(QMessageBox::Yes)->palette();
+        CHECK(contrast(bp.color(QPalette::ButtonText), bp.color(QPalette::Button)) >= 3.0);
+        const QImage body = box.grab().toImage();
+        CHECK(contrast(body.pixelColor(2, 2), want_text) >= 4.5);
+        dialog.hide();
+        box.hide();
+        applier.ApplyUi(std::nullopt, {});
+    }
+    QApplication::setPalette(startup);
+    qApp->setStyleSheet(startup_sheet);
+    QApplication::setStyle(startup_style);
+}
+
 // "is it dark" is the active surface's, also with no package style (the system colors).
 void ExerciseClassicColors() {
     const QPalette startup = QApplication::palette();
@@ -4233,6 +4326,7 @@ void ExerciseTheme() {
     ExerciseOptionMenu();
     ExerciseShippedPackages();
     ExerciseClassicColors();
+    ExerciseColorsOnDarkSystem();
     ExerciseLegacyThemeMigration();
     ExerciseAppearancePicker();
     ExerciseAppearanceDialog();

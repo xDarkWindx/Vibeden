@@ -96,7 +96,8 @@ Order of application: layout, variant, option groups in declared order, breakpoi
 - `font`: a family name, or a font file path in the folder ending `.ttf`, `.otf`, `.ttc`, `.woff` or `.woff2`.
 - `icons`: object of command ID to a relative path in the folder (PNG, JPEG or plain SVG).
 - `frame`: `{"image": "package:<path>", "slice": [top, right, bottom, left]}`, slices 0 to 4096.
-- UI layer only: `widgetStyle` (`native`, `fusion`, `windows`), `fontAntialias` (boolean), `background`
+- UI layer only: `widgetStyle` (`native`, `fusion`, `windows`; omitted, `fusion` when the style sets `surface` or
+  `text`, since native Windows styles ignore those colors on panes and tab pages, and `native` otherwise), `fontAntialias` (boolean), `background`
   (`{"image": "package:<path>", "fit": "contain|cover"}`), `iconSet` (`default`, `colorful`, `dark`,
   `colorful-dark`, `midnight-blue`, `colorful-midnight-blue`), `statusChips` (keys `renderer`, `gpu-accuracy`,
   `dock-mode`, `filter`, `aa`, `volume`; each `{border, text}` with `#RRGGBB[AA]`, at least one).

@@ -2061,7 +2061,7 @@
             "fusion",
             "windows"
           ],
-          "description": "UI layer only: Qt widget style of the whole application; native keeps the platform one.",
+          "description": "UI layer only: Qt widget style of the whole application; native keeps the platform one. Omitted: fusion when the style sets surface or text (native Windows styles ignore those colors on panes and tab pages), native otherwise.",
           "examples": [
             "native",
             "fusion",

@@ -764,6 +764,20 @@ int main() {
           "widget style and antialias resolve");
     check(ResolveStyle(Style{}, base).widget_style == WidgetStyle::Native && ResolveStyle(Style{}, base).font_antialias,
           "native style and antialiasing by default");
+    {
+        // Colors without a widget style resolve to Fusion; an explicit native is kept.
+        Style colored;
+        colored.colors["surface"] = "#f0f0f0";
+        check(ResolveStyle(colored, base).widget_style == WidgetStyle::Fusion, "surface alone picks fusion");
+        Style text_only;
+        text_only.colors["text"] = "#000000";
+        check(ResolveStyle(text_only, base).widget_style == WidgetStyle::Fusion, "text alone picks fusion");
+        colored.widget_style = WidgetStyle::Native;
+        check(ResolveStyle(colored, base).widget_style == WidgetStyle::Native, "explicit native is kept");
+        Style accent_only;
+        accent_only.colors["accent"] = "#314fef";
+        check(ResolveStyle(accent_only, base).widget_style == WidgetStyle::Native, "accent alone stays native");
+    }
     reject(styled("ui", {{"widgetStyle", "motif"}}), "$.ui.style.widgetStyle");
     reject(styled("ui", {{"fontAntialias", "no"}}), "$.ui.style.fontAntialias");
     reject(styled("library", {{"widgetStyle", "fusion"}}), "$.library.style.widgetStyle");

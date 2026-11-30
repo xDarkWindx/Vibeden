@@ -145,7 +145,12 @@ ResolvedStyle ResolveStyle(const Style& style, const StyleBase& base) {
     out.scrim = Role(style, "scrim", Rgba{0, 0, 0, 140}); // 55% of 255
     out.radius = style.radius.value_or(6);
     out.density = style.density.value_or(Density::Normal);
-    out.widget_style = style.widget_style.value_or(WidgetStyle::Native);
+    // A style that sets the surface or text colors gets Fusion unless it names a widget style: the
+    // Windows native styles paint panes, tab pages and group boxes themselves and ignore the
+    // palette's Window role, so a light surface on a dark system left light text on dark panes.
+    const bool declares_colors = style.colors.contains("surface") || style.colors.contains("text");
+    out.widget_style = style.widget_style.value_or(declares_colors ? WidgetStyle::Fusion
+                                                                   : WidgetStyle::Native);
     out.font_antialias = style.font_antialias.value_or(true);
     out.background = style.background;
     out.frame = style.frame;
