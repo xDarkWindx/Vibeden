@@ -11,6 +11,7 @@
 #include <bitset>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -1358,6 +1359,205 @@ TEST_CASE("MacroQueryReadScope: armed only inside, restored on exit, nested and 
     std::thread other([&] { other_active = V::MacroQueryReadScope::Active(); });
     other.join();
     CHECK_FALSE(other_active);
+}
+
+// docs/critical-path-study.md 10.125 P1: exact_query_flush and payload_query_on_engine.
+TEST_CASE("PostedQueryWords: pending until played reaches the packet, cleared, collisions and wide ranges pending",
+          "[render-view]") {
+    // 256 KiB of buckets: on the heap, as the rasterizer's PostedDraws is.
+    const auto words = std::make_unique<V::PostedQueryWords>();
+    constexpr std::uint64_t addr = 0x10000;
+    CHECK_FALSE(words->HasPending(addr, 4, 0));
+    words->Mark(addr, 4, 5);
+    CHECK(words->HasPending(addr, 4, 0));
+    CHECK(words->HasPending(addr, 4, 4));
+    CHECK_FALSE(words->HasPending(addr, 4, 5)); // R played the packet that carries it
+    CHECK_FALSE(words->HasPending(addr, 4, 6));
+    // A range that touches the word, from either side; its neighbours are not marked.
+    CHECK(words->HasPending(addr - 2, 4, 4));
+    CHECK(words->HasPending(addr + 3, 1, 4));
+    CHECK_FALSE(words->HasPending(addr + 4, 4, 0));
+    CHECK_FALSE(words->HasPending(addr - 4, 4, 0));
+    // Size 0 asks nothing, and a mark of 0 bytes marks nothing.
+    CHECK_FALSE(words->HasPending(addr, 0, 0));
+    words->Mark(addr + 64, 0, 9);
+    CHECK_FALSE(words->HasPending(addr + 64, 4, 0));
+    // Clearing takes the word out.
+    words->Clear(addr, 4);
+    CHECK_FALSE(words->HasPending(addr, 4, 0));
+    // A timestamped report marks its 16 bytes, an unaligned one both words it touches; clearing does the same.
+    words->Mark(addr + 0x100, 16, 7);
+    CHECK(words->HasPending(addr + 0x10c, 4, 6));
+    CHECK_FALSE(words->HasPending(addr + 0x110, 4, 0));
+    words->Clear(addr + 0x100, 16);
+    CHECK_FALSE(words->HasPending(addr + 0x100, 16, 0));
+    words->Mark(addr + 0x202, 4, 3);
+    CHECK(words->HasPending(addr + 0x200, 4, 2));
+    CHECK(words->HasPending(addr + 0x204, 4, 2));
+    words->Clear(addr + 0x202, 4);
+    CHECK_FALSE(words->HasPending(addr + 0x200, 8, 0));
+    // A collision (the same bucket) answers "pending", never "clean".
+    words->Mark(addr, 4, 5);
+    CHECK(words->HasPending(addr + V::PostedQueryWords::Buckets * 4, 4, 4));
+    words->Clear(addr, 4);
+    // A range up to 64 words long is looked at; one whose last word is 64 or more past its first answers "pending".
+    CHECK_FALSE(words->HasPending(0, 64 * 4, 0));
+    CHECK(words->HasPending(0, 64 * 4 + 1, 0));
+    CHECK(words->HasPending(0x1000, 0x10000, 0));
+}
+
+namespace {
+/// DecideExactFlush's and DecidePayloadOnEngine's probe: fixed answers, and how many questions were asked.
+struct FlushProbe {
+    bool uncertain{};
+    bool image{};
+    bool pool{};
+    bool render_target{};
+    bool posted{};
+    bool active{};
+    bool gpu_written{};
+    mutable int asked{};
+    bool Ask(bool answer) const {
+        ++asked;
+        return answer;
+    }
+    bool rt_marking_uncertain() const {
+        return Ask(uncertain);
+    }
+    bool any_image() const {
+        return Ask(image);
+    }
+    bool any_pool() const {
+        return Ask(pool);
+    }
+    bool any_render_target() const {
+        return Ask(render_target);
+    }
+    bool pending_posted_query() const {
+        return Ask(posted);
+    }
+    bool active_query() const {
+        return Ask(active);
+    }
+    bool any_gpu_written_page() const {
+        return Ask(gpu_written);
+    }
+};
+V::ExactFlushInputs AllCachesOnE() {
+    V::ExactFlushInputs in;
+    in.render_thread_on = in.on_lender = true;
+    in.texture = in.query = in.buffer = true;
+    in.lists_fed = true;
+    return in;
+}
+} // namespace
+
+TEST_CASE("DecideExactFlush: each input alone catches R up, in ExactFlushIsClean's order; AskBuffer only without proof",
+          "[render-view]") {
+    using Verdict = V::ExactFlushVerdict;
+    using Reason = V::ExactFlushReason;
+    const V::ExactFlushInputs all = AllCachesOnE();
+    {
+        const FlushProbe clean;
+        const auto d = V::DecideExactFlush(all, clean);
+        CHECK(d.verdict == Verdict::Clean);
+        CHECK(d.reason == Reason::None);
+        CHECK(clean.asked == 6);
+    }
+    CHECK(V::DecideExactFlush(V::ExactFlushInputs{}, FlushProbe{}).verdict == Verdict::CatchUp);
+    // Thread and halt: refused before any of E's bookkeeping is read.
+    const auto thread_refuses = [&](auto field) {
+        V::ExactFlushInputs in = all;
+        in.*field = !(in.*field);
+        const FlushProbe probe;
+        const auto d = V::DecideExactFlush(in, probe);
+        return d.verdict == Verdict::CatchUp && d.reason == Reason::Thread && probe.asked == 0;
+    };
+    CHECK(thread_refuses(&V::ExactFlushInputs::render_thread_on));
+    CHECK(thread_refuses(&V::ExactFlushInputs::on_lender));
+    CHECK(thread_refuses(&V::ExactFlushInputs::on_render));
+    CHECK(thread_refuses(&V::ExactFlushInputs::fatal_halt));
+    // Each probe answer alone, with its cache asked; and the same answer ignored when that cache is not asked.
+    using I = V::ExactFlushInputs;
+    using F = FlushProbe;
+    const auto decide = [&](bool F::*answer, bool I::*cache, bool asked) {
+        FlushProbe probe;
+        probe.*answer = true;
+        V::ExactFlushInputs in = all;
+        in.*cache = asked;
+        return V::DecideExactFlush(in, probe);
+    };
+    for (const auto answer : {&F::uncertain, &F::image, &F::render_target}) {
+        CHECK(decide(answer, &I::texture, true).verdict == Verdict::CatchUp);
+        CHECK(decide(answer, &I::texture, true).reason == Reason::Texture);
+        CHECK(decide(answer, &I::texture, false).verdict == Verdict::Clean);
+    }
+    CHECK(decide(&F::posted, &I::query, true).verdict == Verdict::CatchUp);
+    CHECK(decide(&F::posted, &I::query, true).reason == Reason::PostedQuery);
+    CHECK(decide(&F::posted, &I::query, false).verdict == Verdict::Clean);
+    CHECK(decide(&F::active, &I::query, true).verdict == Verdict::CatchUp);
+    CHECK(decide(&F::active, &I::query, true).reason == Reason::ActiveQuery);
+    CHECK(decide(&F::active, &I::query, false).verdict == Verdict::Clean);
+    // A descriptor pool is not the flush's business (only the payload's).
+    CHECK(decide(&F::pool, &I::texture, true).verdict == Verdict::Clean);
+    // The buffer cache: a set page bit, or bits that are not fed, leave the answer to the cache's exact ranges.
+    CHECK(decide(&F::gpu_written, &I::buffer, true).verdict == Verdict::AskBuffer);
+    CHECK(decide(&F::gpu_written, &I::buffer, true).reason == Reason::None);
+    CHECK(decide(&F::gpu_written, &I::buffer, false).verdict == Verdict::Clean);
+    {
+        V::ExactFlushInputs in = all;
+        in.lists_fed = false;
+        const FlushProbe probe;
+        CHECK(V::DecideExactFlush(in, probe).verdict == Verdict::AskBuffer);
+        CHECK(probe.asked == 5); // the page bits are not read: without feeding they prove nothing
+        in.buffer = false;
+        CHECK(V::DecideExactFlush(in, FlushProbe{}).verdict == Verdict::Clean);
+    }
+    // The order: texture before query, the posted report before the active one, both before the buffer cache.
+    {
+        FlushProbe probe;
+        probe.image = probe.posted = probe.active = probe.gpu_written = true;
+        CHECK(V::DecideExactFlush(all, probe).reason == Reason::Texture);
+        probe.image = false;
+        CHECK(V::DecideExactFlush(all, probe).reason == Reason::PostedQuery);
+        probe.posted = false;
+        CHECK(V::DecideExactFlush(all, probe).reason == Reason::ActiveQuery);
+        probe.active = false;
+        CHECK(V::DecideExactFlush(all, probe).verdict == Verdict::AskBuffer);
+    }
+}
+
+TEST_CASE("DecidePayloadOnEngine: on E only when every condition holds, each one alone keeps the catch-up",
+          "[render-view]") {
+    V::PayloadOnEngineInputs all;
+    all.enabled = all.exact_query_flush = all.payload = all.on_lender = true;
+    CHECK(V::DecidePayloadOnEngine(all, FlushProbe{}));
+    CHECK_FALSE(V::DecidePayloadOnEngine(V::PayloadOnEngineInputs{}, FlushProbe{}));
+    using I = V::PayloadOnEngineInputs;
+    const auto refuses = [&](bool I::*field) {
+        V::PayloadOnEngineInputs in = all;
+        in.*field = !(in.*field);
+        const FlushProbe probe;
+        return !V::DecidePayloadOnEngine(in, probe) && probe.asked == 0;
+    };
+    CHECK(refuses(&I::enabled));
+    CHECK(refuses(&I::exact_query_flush));
+    CHECK(refuses(&I::payload));
+    CHECK(refuses(&I::fence));
+    CHECK(refuses(&I::query_ordering_accurate));
+    CHECK(refuses(&I::on_lender));
+    CHECK(refuses(&I::on_render));
+    CHECK(refuses(&I::fatal_halt));
+    using F = FlushProbe;
+    for (const auto answer : {&F::uncertain, &F::image, &F::pool, &F::render_target, &F::posted, &F::active}) {
+        FlushProbe probe;
+        probe.*answer = true;
+        CHECK_FALSE(V::DecidePayloadOnEngine(all, probe));
+    }
+    // The buffer cache's page bits are not its business: the report is not a buffer write R could race.
+    FlushProbe written;
+    written.gpu_written = true;
+    CHECK(V::DecidePayloadOnEngine(all, written));
 }
 
 TEST_CASE("RenderPages marks: a render target page is sticky, by device page, apart from images, pools and reports",

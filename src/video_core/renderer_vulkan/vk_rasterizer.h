@@ -472,6 +472,8 @@ private:
     enum class ExactQueryFlushMode : u8 { Off, On, Verify };
     ExactQueryFlushMode exact_query_flush{ExactQueryFlushMode::Off};
     [[nodiscard]] bool ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::CacheType which);
+    /// E's bookkeeping for one range, as render_view.h DecideExactFlush and DecidePayloadOnEngine ask it.
+    struct QueryFlushProbe;
     /// EDEN_PAYLOAD_QUERY_NO_CATCHUP (experiment): runs a Payload report on E without catching R up when R cannot touch
     /// its bytes; false when it did not run it.
     bool TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,

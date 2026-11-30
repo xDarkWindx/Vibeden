@@ -1434,6 +1434,124 @@ struct MacroQueryReadInputs {
     return stale && !in.fatal_halt ? MacroQueryReadVerdict::StaleHit : MacroQueryReadVerdict::CatchUp;
 }
 
+/// docs/critical-path-study.md 10.125 P1 (exact_query_flush): per hashed 4-byte word, the number of the packet that
+/// carries (or will carry) the newest counter report accepted there; R has run it once its played count reaches that
+/// number. A collision only answers "pending" (never "clean"), and so does a range of 64 words or more, which the loop
+/// would make too long for a flush's fast path. E's only (the rasterizer's PostedDraws holds one).
+class PostedQueryWords {
+public:
+    static constexpr std::size_t Buckets = 32768;
+    static constexpr std::size_t Mask = Buckets - 1;
+    static constexpr std::uint64_t WideWords = 64;
+
+    /// A report of `bytes` at `addr` travels in packet `packet_number`.
+    void Mark(std::uint64_t addr, std::uint64_t bytes, std::uint64_t packet_number) noexcept {
+        for (std::uint64_t w = addr >> 2; bytes != 0 && w <= (addr + bytes - 1) >> 2; ++w) {
+            packet[w & Mask] = packet_number;
+        }
+    }
+    /// The report ran on E (a drained carried op): its words no longer wait for R.
+    void Clear(std::uint64_t addr, std::uint64_t bytes) noexcept {
+        for (std::uint64_t w = addr >> 2; bytes != 0 && w <= (addr + bytes - 1) >> 2; ++w) {
+            packet[w & Mask] = 0;
+        }
+    }
+    /// Whether a word of the range may hold a report R has not run yet (`played`: R's played packet count).
+    [[nodiscard]] bool HasPending(std::uint64_t addr, std::uint64_t size, std::uint64_t played) const noexcept {
+        if (size == 0) {
+            return false;
+        }
+        const std::uint64_t first = addr >> 2;
+        const std::uint64_t last = (addr + size - 1) >> 2;
+        if (last - first >= WideWords) {
+            return true;
+        }
+        for (std::uint64_t w = first; w <= last; ++w) {
+            if (packet[w & Mask] > played) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    std::array<std::uint64_t, Buckets> packet{};
+};
+
+/// What FlushRegion does with exact_query_flush for a range (the rasterizer's ExactFlushIsClean).
+enum class ExactFlushVerdict : std::uint8_t {
+    CatchUp,  ///< R or a cache may still write or hold the range: the full flush
+    Clean,    ///< clean in every cache asked: no catch-up
+    AskBuffer ///< clean so far; the page bits do not rule the buffer cache out: the caller asks it under its mutex
+};
+/// The first check that refused (the verify mode's counters); None with Clean and AskBuffer.
+enum class ExactFlushReason : std::uint8_t { None, Thread, Texture, PostedQuery, ActiveQuery };
+struct ExactFlushDecision {
+    ExactFlushVerdict verdict{ExactFlushVerdict::CatchUp};
+    ExactFlushReason reason{ExactFlushReason::Thread};
+};
+/// The inputs any thread can read; the others come from the probe, asked in order and only when needed, because they
+/// are E's bookkeeping (no other thread may read them) and the flush path is hot.
+struct ExactFlushInputs {
+    bool render_thread_on{}; ///< render_thread=on and the render thread exists
+    bool on_lender{};        ///< the calling thread runs E's methods
+    bool on_render{};        ///< the calling thread is R
+    bool fatal_halt{};       ///< a failed carry: the full path, which throws
+    bool texture{};          ///< the flush asks the texture cache
+    bool query{};            ///< ... the query cache
+    bool buffer{};           ///< ... the buffer cache
+    bool lists_fed{};        ///< gpu_written_lists=cut: a clear GPU-written page bit says the buffer cache is clean
+};
+/// The checks of the rasterizer's ExactFlushIsClean, in its order: thread and halt; texture cache (uncertain target
+/// marking, an image, a render target); query cache (a report R has not run, then one made but not landed); buffer cache
+/// (the sticky page bits, lock-free). `probe` answers rt_marking_uncertain(), any_image(), any_render_target(),
+/// pending_posted_query(), active_query() and any_gpu_written_page().
+template <class Probe>
+[[nodiscard]] constexpr ExactFlushDecision DecideExactFlush(const ExactFlushInputs& in, const Probe& probe) {
+    if (!in.render_thread_on || !in.on_lender || in.on_render || in.fatal_halt) {
+        return {ExactFlushVerdict::CatchUp, ExactFlushReason::Thread};
+    }
+    if (in.texture && (probe.rt_marking_uncertain() || probe.any_image() || probe.any_render_target())) {
+        return {ExactFlushVerdict::CatchUp, ExactFlushReason::Texture};
+    }
+    if (in.query) {
+        if (probe.pending_posted_query()) {
+            return {ExactFlushVerdict::CatchUp, ExactFlushReason::PostedQuery};
+        }
+        if (probe.active_query()) {
+            return {ExactFlushVerdict::CatchUp, ExactFlushReason::ActiveQuery};
+        }
+    }
+    if (in.buffer && (!in.lists_fed || probe.any_gpu_written_page())) {
+        return {ExactFlushVerdict::AskBuffer, ExactFlushReason::None};
+    }
+    return {ExactFlushVerdict::Clean, ExactFlushReason::None};
+}
+
+/// payload_query_on_engine (docs/critical-path-study.md 10.125 P1): a Payload report that is not a fence runs on E
+/// without catching R up when R cannot still write or read its bytes. The inputs any thread can read; the probe answers
+/// E's bookkeeping, asked only when these hold: rt_marking_uncertain(), any_image(), any_pool(), any_render_target(),
+/// pending_posted_query() and active_query().
+struct PayloadOnEngineInputs {
+    bool enabled{};                 ///< the policy (or its key) is on
+    bool exact_query_flush{};       ///< exact_query_flush is not off: its maps (posted and active reports) are fed
+    bool payload{};                 ///< the report is a Payload
+    bool fence{};                   ///< ... marked as a fence
+    bool query_ordering_accurate{}; ///< the high-accuracy part QueryOrdering is on
+    bool on_lender{};               ///< the calling thread runs E's methods
+    bool on_render{};               ///< the calling thread is R
+    bool fatal_halt{};              ///< a failed carry
+};
+template <class Probe>
+[[nodiscard]] constexpr bool DecidePayloadOnEngine(const PayloadOnEngineInputs& in, const Probe& probe) {
+    if (!in.enabled || !in.exact_query_flush || !in.payload || in.fence || in.query_ordering_accurate ||
+        !in.on_lender || in.on_render || in.fatal_halt) {
+        return false;
+    }
+    return !(probe.rt_marking_uncertain() || probe.any_image() || probe.any_pool() || probe.any_render_target() ||
+             probe.pending_posted_query() || probe.active_query());
+}
+
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
 /// writes no color and whose fragment stage has no other effect (the pipeline's IsFragmentOcclLeanEligible): an occlusion
 /// pass. `rt_active[i]`: target i is bound and has a format; `color_masks[i]`: its R, G, B, A write bits (bit 0..3); with

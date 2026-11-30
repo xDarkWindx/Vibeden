@@ -610,39 +610,9 @@ struct RasterizerVulkan::PostedDraws {
     /// limit when bound through the header), followed through the memory manager's mapping generation. E's only.
     VideoCommon::RenderPages::PoolSet pools;
 
-    /// EDEN_EXACT_QUERY_FLUSH (experiment): per hashed word, the number of the packet that carries (or will carry) the
-    /// newest report accepted there; R has run it once Played() reaches that number. A collision only answers "pending".
-    /// E's only.
-    static constexpr std::size_t PostedQueryBuckets = 32768;
-    static constexpr std::size_t PostedQueryMask = PostedQueryBuckets - 1;
-    std::array<std::uint64_t, PostedQueryBuckets> posted_query_packet{};
-
-    void MarkPostedQueryWord(DAddr addr, u64 bytes, std::uint64_t packet_number) noexcept {
-        for (u64 w = addr >> 2; bytes != 0 && w <= (addr + bytes - 1) >> 2; ++w) {
-            posted_query_packet[w & PostedQueryMask] = packet_number;
-        }
-    }
-    void ClearPostedQueryWord(DAddr addr, u64 bytes) noexcept {
-        for (u64 w = addr >> 2; bytes != 0 && w <= (addr + bytes - 1) >> 2; ++w) {
-            posted_query_packet[w & PostedQueryMask] = 0;
-        }
-    }
-    [[nodiscard]] bool HasPendingPostedQuery(DAddr addr, u64 size, std::uint64_t played) const noexcept {
-        if (size == 0) {
-            return false;
-        }
-        const u64 first = addr >> 2;
-        const u64 last = (addr + size - 1) >> 2;
-        if (last - first >= 64) {
-            return true;
-        }
-        for (u64 w = first; w <= last; ++w) {
-            if (posted_query_packet[w & PostedQueryMask] > played) {
-                return true;
-            }
-        }
-        return false;
-    }
+    /// EDEN_EXACT_QUERY_FLUSH (experiment): the packet that carries the newest report accepted on each hashed word
+    /// (render_view.h PostedQueryWords). E's only.
+    VideoCommon::RenderView::PostedQueryWords posted_queries;
 
     /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22), only with macro_query_reads=stale: the device pages of the
     /// render targets (color and zeta) the posted draws and clears write, marked by contiguous segment. The registers the
@@ -2352,7 +2322,7 @@ void RasterizerVulkan::DrainCarriedOnEngine() {
     namespace RV = VideoCommon::RenderView;
     auto& posted = *posted_draws;
     VideoCommon::RenderThread::ThrowIfFatalHalt();
-    // EDEN_EXACT_QUERY_FLUSH: the drained reports' words leave posted_query_packet only after every RunCarried of the
+    // EDEN_EXACT_QUERY_FLUSH: the drained reports' words leave posted_queries only after every RunCarried of the
     // batch counted them in the query cache's active buckets.
     std::array<std::pair<DAddr, u64>, 8> drained_queries{};
     std::size_t drained_query_count = 0;
@@ -2373,7 +2343,7 @@ void RasterizerVulkan::DrainCarriedOnEngine() {
             RunCarried(op);
         });
     for (std::size_t i = 0; i < drained_query_count; ++i) {
-        posted.ClearPostedQueryWord(drained_queries[i].first, drained_queries[i].second);
+        posted.posted_queries.Clear(drained_queries[i].first, drained_queries[i].second);
     }
     (void)drained_query_overflow;
     if (ran != 0) {
@@ -2594,7 +2564,7 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     // PD2-CARRY: in the next packet, not a packet of its own. EDEN_EXACT_QUERY_FLUSH: marked after CarryOp, which may
     // have posted the full list first; every Post takes pending_carried, so this op travels in Posted() + 1.
     if (CarryOp(op) && exact_query_flush != ExactQueryFlushMode::Off) {
-        posted_draws->MarkPostedQueryWord(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
+        posted_draws->posted_queries.Mark(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
     }
     RV::CheckCounters::Add(RV::checks.posted_queries, 1);
     return true;
@@ -3597,6 +3567,35 @@ void RasterizerVulkan::NoteSamplesSyncRange(std::optional<DAddr> address, std::s
     }
 }
 
+/// What DecideExactFlush and DecidePayloadOnEngine ask of E's bookkeeping, one range, read only when asked (E's only).
+struct RasterizerVulkan::QueryFlushProbe {
+    RasterizerVulkan& r;
+    DAddr addr;
+    u64 size;
+    [[nodiscard]] bool rt_marking_uncertain() const {
+        return r.posted_draws->rt_marking_uncertain;
+    }
+    [[nodiscard]] bool any_image() const {
+        return r.posted_draws->marks.AnyImage(addr, size);
+    }
+    [[nodiscard]] bool any_pool() const {
+        return r.posted_draws->marks.AnyPool(addr, size);
+    }
+    [[nodiscard]] bool any_render_target() const {
+        return r.posted_draws->marks.AnyRenderTarget(addr, size);
+    }
+    [[nodiscard]] bool pending_posted_query() const {
+        return r.posted_draws->posted_queries.HasPending(addr, size, r.render_thread->Played());
+    }
+    [[nodiscard]] bool active_query() const {
+        return r.query_cache.HasActiveQueryInRange(addr, size);
+    }
+    /// A range past the address space answers true there (the caller cannot rule it out).
+    [[nodiscard]] bool any_gpu_written_page() const {
+        return VideoCommon::SessionGpuWrittenPages().Any(addr, size);
+    }
+};
+
 bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type,
                                                VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
     // EDEN_PAYLOAD_QUERY_NO_CATCHUP=1 (experiment): a Payload report that is not a fence is published at once by
@@ -3612,18 +3611,17 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
         }
         return enabled;
     }();
-    if (!on || exact_query_flush == ExactQueryFlushMode::Off || type != VideoCommon::QueryType::Payload ||
-        True(flags & VideoCommon::QueryPropertiesFlags::IsAFence) ||
-        VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering) || !render_thread->OnLender() ||
-        render_thread->OnRender() || VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire)) {
-        return false;
-    }
-    const auto& posted = *posted_draws;
     const u64 bytes = True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout) ? 16 : sizeof(u32);
-    if (posted.rt_marking_uncertain || posted.marks.AnyImage(device_addr, bytes) ||
-        posted.marks.AnyPool(device_addr, bytes) || posted.marks.AnyRenderTarget(device_addr, bytes) ||
-        posted.HasPendingPostedQuery(device_addr, bytes, render_thread->Played()) ||
-        query_cache.HasActiveQueryInRange(device_addr, bytes)) {
+    VideoCommon::RenderView::PayloadOnEngineInputs in;
+    in.enabled = on;
+    in.exact_query_flush = exact_query_flush != ExactQueryFlushMode::Off;
+    in.payload = type == VideoCommon::QueryType::Payload;
+    in.fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
+    in.query_ordering_accurate = VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering);
+    in.on_lender = render_thread && render_thread->OnLender();
+    in.on_render = render_thread && render_thread->OnRender();
+    in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
+    if (!VideoCommon::RenderView::DecidePayloadOnEngine(in, QueryFlushProbe{*this, device_addr, bytes})) {
         return false;
     }
     query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
@@ -3724,51 +3722,53 @@ bool RasterizerVulkan::MacroQueryReadIsStale(DAddr addr, u64 size) {
 }
 
 bool RasterizerVulkan::ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::CacheType which) {
-    // E only (the bookkeeping below is E's); a fatal halt takes the full path, which throws.
-    if (!render_thread_on || !render_thread || !render_thread->OnLender() || render_thread->OnRender() ||
-        VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire)) {
+    namespace RV = VideoCommon::RenderView;
+    // E only (the bookkeeping the probe reads is E's); a fatal halt takes the full path, which throws.
+    RV::ExactFlushInputs in;
+    in.render_thread_on = render_thread_on && render_thread;
+    in.on_lender = in.render_thread_on && render_thread->OnLender();
+    in.on_render = in.render_thread_on && render_thread->OnRender();
+    in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
+    in.texture = True(which & VideoCommon::CacheType::TextureCache);
+    in.query = True(which & VideoCommon::CacheType::QueryCache);
+    in.buffer = True(which & VideoCommon::CacheType::BufferCache);
+    in.lists_fed = Core::Policy::Session().gpu_written_lists_cut;
+    const RV::ExactFlushDecision decision = RV::DecideExactFlush(in, QueryFlushProbe{*this, addr, size});
+    if (decision.reason == RV::ExactFlushReason::Thread) {
         return false;
     }
-    const auto& posted = *posted_draws;
     const bool verify = exact_query_flush == ExactQueryFlushMode::Verify;
     static u64 v_total{}, v_clean{}, v_posted{}, v_active{}, v_tex{}, v_buf{}, v_buf_checked_clean{}; // E's only
     if (verify) {
         ++v_total;
     }
-    // 1. Texture cache: R may have written the page only through an image or a render target it was posted with.
-    if (True(which & VideoCommon::CacheType::TextureCache) &&
-        (posted.rt_marking_uncertain || posted.marks.AnyImage(addr, size) || posted.marks.AnyRenderTarget(addr, size))) {
+    switch (decision.reason) {
+    case RV::ExactFlushReason::Texture:
         v_tex += verify;
         return false;
+    case RV::ExactFlushReason::PostedQuery:
+        v_posted += verify;
+        return false;
+    case RV::ExactFlushReason::ActiveQuery:
+        v_active += verify;
+        return false;
+    case RV::ExactFlushReason::None:
+    case RV::ExactFlushReason::Thread:
+        break;
     }
-    // 2. Query cache: a report R has not run yet (ring or pending list), then one made but not landed.
-    if (True(which & VideoCommon::CacheType::QueryCache)) {
-        if (posted.HasPendingPostedQuery(addr, size, render_thread->Played())) {
-            v_posted += verify;
+    // The page bits do not rule the buffer cache out: the exact ranges under the cache's mutex.
+    if (decision.verdict == RV::ExactFlushVerdict::AskBuffer) {
+        bool modified = false;
+        {
+            std::scoped_lock lock{buffer_cache.mutex};
+            const VideoCommon::RenderThread::CacheLockMark lock_mark;
+            modified = buffer_cache.IsRegionGpuModified(addr, size);
+        }
+        if (modified) {
+            v_buf += verify;
             return false;
         }
-        if (query_cache.HasActiveQueryInRange(addr, size)) {
-            v_active += verify;
-            return false;
-        }
-    }
-    // 3. Buffer cache: the sticky page bits first (lock-free), then the exact ranges under the cache's mutex.
-    if (True(which & VideoCommon::CacheType::BufferCache)) {
-        const bool maybe = !Core::Policy::Session().gpu_written_lists_cut ||
-                           VideoCommon::SessionGpuWrittenPages().Any(addr, size);
-        if (maybe) {
-            bool modified = false;
-            {
-                std::scoped_lock lock{buffer_cache.mutex};
-                const VideoCommon::RenderThread::CacheLockMark lock_mark;
-                modified = buffer_cache.IsRegionGpuModified(addr, size);
-            }
-            if (modified) {
-                v_buf += verify;
-                return false;
-            }
-            v_buf_checked_clean += verify;
-        }
+        v_buf_checked_clean += verify;
     }
     if (verify) {
         ++v_clean;
