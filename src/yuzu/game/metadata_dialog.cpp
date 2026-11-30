@@ -17,7 +17,6 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QStandardItemModel>
 #include <QVBoxLayout>
 
 #include "common/fs/path_util.h"
@@ -44,23 +43,27 @@ MetadataDialog::MetadataDialog(std::string path_, u64 program_id_,
     setWindowTitle(tr("Edit Metadata"));
     auto* form = new QFormLayout;
 
+    // Only the destinations that apply to this entry are offered: a disabled row looks the same as
+    // the others under the theme styles, so it read as a broken choice. Why one is missing goes in
+    // the combo's tooltip, and with one destination left the combo just shows it.
     destination = new QComboBox(this);
+    QStringList missing;
     const auto add_destination = [&](const QString& text, MetadataDestination value,
                                      const QString& unavailable) {
-        destination->addItem(text, static_cast<int>(value));
-        if (!QtCommon::GameList::LibraryMetadataPath(path, program_id, config_dir, value)) {
-            auto* model = qobject_cast<QStandardItemModel*>(destination->model());
-            const int row = destination->count() - 1;
-            destination->setItemData(row, unavailable, Qt::ToolTipRole);
-            if (model != nullptr) {
-                model->item(row)->setEnabled(false);
-            }
+        if (QtCommon::GameList::LibraryMetadataPath(path, program_id, config_dir, value)) {
+            destination->addItem(text, static_cast<int>(value));
+        } else {
+            missing.push_back(tr("%1: %2").arg(text, unavailable));
         }
     };
     add_destination(tr("This copy"), MetadataDestination::ThisCopy,
-                    tr("Only an extracted game (a listed \"main\" file) has a per-copy file."));
+                    tr("only an extracted game (a listed \"main\" file) has a per-copy file."));
     add_destination(tr("All copies of this ID"), MetadataDestination::AllCopiesOfId,
-                    tr("This entry has no program ID."));
+                    tr("this entry has no program ID."));
+    destination->setEnabled(destination->count() > 1);
+    if (!missing.isEmpty()) {
+        destination->setToolTip(tr("Not offered here:\n%1").arg(missing.join(QLatin1Char('\n'))));
+    }
     form->addRow(tr("Save to:"), destination);
 
     title = new QLineEdit(this);
@@ -115,7 +118,8 @@ MetadataDialog::MetadataDialog(std::string path_, u64 program_id_,
     const bool copy_available = QtCommon::GameList::LibraryMetadataPath(
                                     path, program_id, config_dir, MetadataDestination::ThisCopy)
                                     .has_value();
-    destination->setCurrentIndex(copy_available ? 0 : 1);
+    // The per-copy file is listed first when it applies.
+    destination->setCurrentIndex(0);
     connect(destination, &QComboBox::currentIndexChanged, this, [this] { LoadDestination(); });
     LoadDestination();
     ShowImage(cover, QtCommon::GameList::FindLibraryCover(media_dir, program_id));
