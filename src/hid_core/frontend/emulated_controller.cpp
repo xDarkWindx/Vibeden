@@ -1843,7 +1843,12 @@ CaptureButtonState EmulatedController::GetCaptureButtons() const {
 NpadButtonState EmulatedController::GetNpadButtons() const {
     if (is_configuring)
         return {};
-    NpadButtonState state{controller.npad_button_state.raw & GetTurboButtonMask()};
+    return WithInjected(NpadButtonState{controller.npad_button_state.raw & GetTurboButtonMask()});
+}
+
+// Both the frontend read and the filtered read the game polls take the injected input, so the
+// debug server keeps driving the game behind the return-to-frontend filter.
+NpadButtonState EmulatedController::WithInjected(NpadButtonState state) const {
     const auto injected = Injected();
     if (!injected) {
         return state;
@@ -1875,7 +1880,7 @@ NpadButtonState EmulatedController::GetGameNpadButtons() {
     if (is_configuring) {
         return {};
     }
-    return return_filter.ReadFiltered(GetTurboButtonMask()).npad;
+    return WithInjected(return_filter.ReadFiltered(GetTurboButtonMask()).npad);
 }
 
 HomeButtonState EmulatedController::GetGameHomeButtons() const {

@@ -673,6 +673,8 @@ private:
 
     /// The injector's input now, or nothing when none is installed (one acquire load then).
     std::optional<InjectedInput> Injected() const;
+    /// The state with the injector's buttons and stick directions laid over it, if one is installed.
+    NpadButtonState WithInjected(NpadButtonState state) const;
 
     mutable std::mutex injector_mutex;
     InputInjector injector;
