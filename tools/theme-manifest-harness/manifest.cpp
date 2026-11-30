@@ -316,6 +316,19 @@ int main() {
               id);
         const auto& manifest = std::get<ParsedManifest>(official).manifest;
         check(id == "vitrine" || manifest.ui, id + " has a UI layer");
+        // Shipped packages label every option group and choice: the picker shows the raw ID otherwise.
+        if (id != "vitrine") {
+            for (const auto* layer : {manifest.ui ? &*manifest.ui : nullptr,
+                                      manifest.library ? &*manifest.library : nullptr}) {
+                for (const auto& group : layer ? layer->options : std::vector<OptionGroup>{}) {
+                    check(!group.name.empty(), id + " option " + group.id + " has a name");
+                    for (const auto& choice : group.choices) {
+                        check(!choice.name.empty(),
+                              id + " option " + group.id + "." + choice.id + " has a name");
+                    }
+                }
+            }
+        }
         resolves_everywhere(manifest, id);
     }
 

@@ -29,13 +29,13 @@
       ]}
     ]},
     "options": {
-      "art": {"default": "backdrop", "choices": {
-        "backdrop": {},
-        "plain": {"patches": [{"target": "backdrop", "set": {"visible": false}}]}
+      "art": {"name": "Arte", "default": "backdrop", "choices": {
+        "backdrop": {"name": "Fundo"},
+        "plain": {"name": "Simples", "patches": [{"target": "backdrop", "set": {"visible": false}}]}
       }},
-      "scheme": {"default": "night", "choices": {
-        "night": {},
-        "warm": {"style": {"accent": "#ff7a59"}}
+      "scheme": {"name": "Esquema", "default": "night", "choices": {
+        "night": {"name": "Noite"},
+        "warm": {"name": "Quente", "style": {"accent": "#ff7a59"}}
       }}
     }
   }

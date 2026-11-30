@@ -45,9 +45,9 @@
       {"maxWidth": 760, "patches": [{"target": "panel", "set": {"visible": false}}]}
     ],
     "options": {
-      "scheme": {"default": "dark", "choices": {
-        "dark": {},
-        "light": {"style": {"surface": "#f3f4f7", "text": "#15171c", "accent": "#2f5fd0"}}
+      "scheme": {"name": "Esquema", "default": "dark", "choices": {
+        "dark": {"name": "Escuro"},
+        "light": {"name": "Claro", "style": {"surface": "#f3f4f7", "text": "#15171c", "accent": "#2f5fd0"}}
       }}
     }
   }
