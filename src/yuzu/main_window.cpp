@@ -2154,6 +2154,19 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
                           StartGameType type) {
     LOG_INFO(Frontend, "Vibeden starting...");
 
+    // Design 6: the library stops animating and fetching media before the expensive load. Every
+    // return before the game runs (user selection cancelled, LoadROM failed) restores it here;
+    // a game that ran restores it in OnEmulationStopped. Both sides are idempotent.
+    game_list->SuspendForGame();
+    if (controller_router != nullptr) {
+        controller_router->StopRepeat();
+    }
+    SCOPE_EXIT {
+        if (!emulation_running) {
+            game_list->ResumeAfterGame();
+        }
+    };
+
     if (params.program_id == 0 ||
         params.program_id > static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)) {
         StoreRecentFile(filename); // Put the filename on top of the list
@@ -2450,6 +2463,7 @@ void MainWindow::OnEmulationStopped() {
     loading_screen->hide();
     loading_screen->Clear();
     OnGameListShowList(!game_list->IsEmpty());
+    game_list->ResumeAfterGame();
     game_list->RestoreAfterLaunch();
     tas_label->clear();
     input_subsystem->GetTas()->Stop();
