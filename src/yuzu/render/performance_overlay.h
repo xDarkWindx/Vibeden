@@ -124,7 +124,7 @@ signals:
 /// The policies panel, at the top right of the game: every non-default policy, one per line, so a screenshot carries
 /// the whole profile (the performance overlay only says how many). It adds columns instead of cutting when the game is
 /// too short for the list. Its own View action, independent of the performance overlay; it takes neither the mouse nor
-/// the focus, and is not dragged.
+/// the focus, and is not dragged. With every policy at its default it shows and paints nothing.
 class PoliciesOverlay : public QWidget {
     Q_OBJECT
 
@@ -152,4 +152,5 @@ private:
     std::vector<QLabel*> m_columns;
     std::vector<std::string> m_shownColumns;
     DesktopTheme::OverlayStyle m_style;
+    bool m_empty = false; // nothing non-default to list: no title, nothing painted
 };

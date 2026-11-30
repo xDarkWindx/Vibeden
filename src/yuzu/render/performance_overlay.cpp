@@ -466,6 +466,10 @@ void PoliciesOverlay::updatePolicies() {
     const std::vector<std::string> env = F::EnvironmentSwitches(EnvironmentEntries());
     const bool no_policies = list.entries.empty();
     list.entries.insert(list.entries.end(), env.begin(), env.end());
+    // With nothing to list the panel stays empty and unpainted (8.9 item 6): "policies: default" alone repeats the
+    // performance overlay's policies line, and as a box apart from a docked overlay it looked stray over the game.
+    m_empty = list.entries.empty();
+    m_title->setVisible(!m_empty);
     m_title->setText(list.entries.empty() ? tr("policies: default")
                      : no_policies          ? tr("policies: default; environment")
                      : env.empty()          ? tr("policies")
@@ -518,6 +522,9 @@ void PoliciesOverlay::SetStyle(const DesktopTheme::OverlayStyle& style) {
 }
 
 void PoliciesOverlay::paintEvent(QPaintEvent* event) {
+    if (m_empty) {
+        return;
+    }
     // The look of the active overlay theme (8.2 item 4): its background, border and radius, no glow.
     const OverlayColors colors = ResolveOverlayColors(m_style, palette());
     QPainter painter(this);
