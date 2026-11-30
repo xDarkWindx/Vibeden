@@ -319,6 +319,139 @@ using VideoCommon::ImageViewType;
 
 
 namespace {
+/// EDEN_CATCHUP_CENSUS=1 (docs/critical-path-study.md 10.128 E2, measurement counter of AGENTS.md 4.1, removed once
+/// consumers 6 and 7 are decided). What the "Render thread" line does not say, per statistics report window:
+/// the entries of each CatchUpRender site (the denominator of its "E caught R up" count, which already says how often
+/// R was behind, with the wait and sleep time per site); the TryPost* refusals that have no counter yet (draws are in the
+/// lend reasons, the WFI in its refusal reasons, both on that line); and the blits: how many are must_accelerate, how many
+/// found R behind, how many the texture cache declined. Off: one read of a static bool per site. On: one relaxed
+/// fetch_add per counted event, plus a CaughtUp() read at the blit, DMA and inline entries.
+namespace CatchUpCensus {
+enum class Refused : u32 { Reset, Clear, Query, FragmentBarrier, Count };
+constexpr std::array<const char*, static_cast<std::size_t>(Refused::Count)> REFUSED_NAMES{
+    "counter reset", "clear", "query report", "fragment barrier"};
+enum class Blit : u32 { SurfaceCopy, Dma, InlineToMemory, Count };
+constexpr std::array<const char*, static_cast<std::size_t>(Blit::Count)> BLIT_NAMES{"surface copy", "DMA", "inline upload"};
+struct Counters {
+    std::array<std::atomic<u64>, static_cast<std::size_t>(VideoCommon::RenderView::CatchUpSite::Count)> entries{};
+    std::array<std::atomic<u64>, static_cast<std::size_t>(Refused::Count)> refused{};
+    std::array<std::atomic<u64>, static_cast<std::size_t>(Blit::Count)> blit_entries{};
+    std::array<std::atomic<u64>, static_cast<std::size_t>(Blit::Count)> blit_behind{};
+    std::atomic<u64> must_accelerate{}, must_accelerate_behind{}, declined{}, must_accelerate_declined{};
+};
+Counters counters{};
+
+void Report(double seconds) {
+    const auto rate = [&](std::atomic<u64>& value) {
+        return fmt::format("{:.1f}", static_cast<double>(value.exchange(0, std::memory_order_relaxed)) / seconds);
+    };
+    std::string sites;
+    for (std::size_t i = 0; i < counters.entries.size(); ++i) {
+        const u64 n = counters.entries[i].load(std::memory_order_relaxed);
+        if (n != 0) {
+            sites += fmt::format("{}{} {}", sites.empty() ? "" : ", ",
+                                 VideoCommon::RenderView::CatchUpSiteName(static_cast<VideoCommon::RenderView::CatchUpSite>(i)),
+                                 rate(counters.entries[i]));
+        }
+    }
+    std::string refused;
+    for (std::size_t i = 0; i < counters.refused.size(); ++i) {
+        refused += fmt::format("{}{} {}", refused.empty() ? "" : ", ", REFUSED_NAMES[i], rate(counters.refused[i]));
+    }
+    std::string blits;
+    for (std::size_t i = 0; i < counters.blit_entries.size(); ++i) {
+        const std::string entries = rate(counters.blit_entries[i]);
+        blits += fmt::format("{}{} {} (R behind {})", blits.empty() ? "" : ", ", BLIT_NAMES[i], entries,
+                             rate(counters.blit_behind[i]));
+    }
+    LOG_INFO(Render_Vulkan,
+             "[CatchUpCensus] window {:.1f} s, per second: entries by site (E side, R found behind and the wait are in the "
+             "Render thread line): {}; TryPost refused: {}; blit entries: {}; surface copies must_accelerate {} (R behind "
+             "{}), declined by the texture cache {} (of those must_accelerate {})",
+             seconds, sites.empty() ? std::string{"none"} : sites, refused, blits, rate(counters.must_accelerate),
+             rate(counters.must_accelerate_behind), rate(counters.declined), rate(counters.must_accelerate_declined));
+}
+} // namespace CatchUpCensus
+namespace LockHoldCensus {
+void Report(double seconds);
+}
+namespace CatchUpCensus {
+bool Enabled() {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_CATCHUP_CENSUS");
+        const bool on = value != nullptr && value[0] == '1';
+        if (on) {
+            LOG_INFO(Render_Vulkan,
+                     "[CatchUpCensus] on (EDEN_CATCHUP_CENSUS=1): per CatchUpRender site the entries, the TryPost "
+                     "refusals with no counter yet and the blit entries (must_accelerate, R behind, declined), one line "
+                     "per statistics report (needs the statistics on and render_thread=on). Interference: one relaxed "
+                     "atomic add per counted event and a CaughtUp() read at the blit, DMA and inline entries; the "
+                     "report hook is shared with EDEN_LOCK_HOLD_CENSUS");
+            // The hook takes one function: LockHoldCensus::Report runs this report too, whichever key is on.
+            VideoCommon::BackStats::SetLockHoldCensusReport(&LockHoldCensus::Report);
+        }
+        return on;
+    }();
+    return enabled;
+}
+
+void NoteEntry(VideoCommon::RenderView::CatchUpSite site) {
+    if (Enabled()) [[unlikely]] {
+        counters.entries[static_cast<std::size_t>(site)].fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+/// A TryPost* that returns without having posted (or carried) anything; Accepted() before each success return. A thrown
+/// fatal halt counts as a refusal too (the process ends then).
+class Refusal {
+public:
+    explicit Refusal(Refused kind_) : kind{kind_} {}
+    ~Refusal() {
+        if (!accepted && Enabled()) [[unlikely]] {
+            counters.refused[static_cast<std::size_t>(kind)].fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    Refusal(const Refusal&) = delete;
+    Refusal& operator=(const Refusal&) = delete;
+    void Accepted() {
+        accepted = true;
+    }
+
+private:
+    Refused kind;
+    bool accepted{};
+};
+
+/// Call before the entry's CatchUpRender: R is behind exactly when E would wait there.
+void NoteBlit(Blit blit, bool render_thread_on, const VideoCommon::RenderThread::Channel<>* render_thread,
+              bool must_accelerate) {
+    if (!Enabled()) [[likely]] {
+        return;
+    }
+    const bool behind = render_thread_on && render_thread != nullptr && render_thread->OnLender() &&
+                        !render_thread->CaughtUp();
+    counters.blit_entries[static_cast<std::size_t>(blit)].fetch_add(1, std::memory_order_relaxed);
+    if (behind) {
+        counters.blit_behind[static_cast<std::size_t>(blit)].fetch_add(1, std::memory_order_relaxed);
+    }
+    if (must_accelerate) {
+        counters.must_accelerate.fetch_add(1, std::memory_order_relaxed);
+        if (behind) {
+            counters.must_accelerate_behind.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+}
+
+void NoteSurfaceCopyDeclined(bool must_accelerate) {
+    if (Enabled()) [[unlikely]] {
+        counters.declined.fetch_add(1, std::memory_order_relaxed);
+        if (must_accelerate) {
+            counters.must_accelerate_declined.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+}
+} // namespace CatchUpCensus
+
 /// EDEN_LOCK_HOLD_CENSUS=1 (docs/critical-path-study.md 10.125 P3, measurement counter of AGENTS.md 4.1, removed once
 /// 10.124 item 4 is answered): how long threads that are neither the back nor the render thread hold the buffer or
 /// texture cache mutex, per site. Off: one read of a static bool per site. On: two steady_clock reads per counted take.
@@ -362,8 +495,16 @@ struct Counters {
 };
 std::array<Counters, static_cast<std::size_t>(Site::Count)> counters{};
 
-/// Called by the statistics report (draw thread), once per window: reads and empties the counters.
+/// Called by the statistics report (draw thread), once per window: reads and empties the counters. The report hook holds
+/// one function, so this one also runs the E2 report (CatchUpCensus) when that key is on.
+bool Enabled();
 void Report(double seconds) {
+    if (CatchUpCensus::Enabled()) {
+        CatchUpCensus::Report(seconds);
+    }
+    if (!Enabled()) {
+        return; // only the E2 key registered the hook
+    }
     std::string text;
     for (std::size_t i = 0; i < counters.size(); ++i) {
         Counters& c = counters[i];
@@ -949,6 +1090,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     write_census_source = {&RasterizerVulkan::TakeWriteCensus, this};
     VideoCommon::BackStats::SetWriteCensusSource(&write_census_source);
     (void)LockHoldCensus::Enabled(); // EDEN_LOCK_HOLD_CENSUS=1: its log line and report hook before the first take
+    (void)CatchUpCensus::Enabled();  // EDEN_CATCHUP_CENSUS=1: the same, for the E2 census
     VideoCommon::BeginSessionVolatilePages(); // EDEN_VOLATILE_PAGES=1 only (critical-path-study.md 10.113)
     // docs/critical-path-study.md 8.6, SL-5: the slots of carried command list words, with gpu_written_lists=indirect only.
     if (Core::Policy::Session().gpu_written_lists_indirect) {
@@ -1736,6 +1878,7 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
         }
         return;
     }
+    CatchUpCensus::NoteEntry(site); // E2 census: the denominator of "E caught R up" by site
     const bool was_caught_up = render_thread->CaughtUp(); // PD2-SYNC-DIRTY: before the wait below
     VideoCommon::RenderThread::ThrowIfFatalHalt();
     const auto wait = [&] {
@@ -2629,6 +2772,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
 bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
     VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
+    CatchUpCensus::Refusal census{CatchUpCensus::Refused::Reset};
     // docs/draw-path-plan.md 32.3: the samples counter's reset (its zeroing step) touches neither the buffer cache nor
     // guest memory; with strict room it never seals and drains on R (PD2-E5-B2).
     if (type != VideoCommon::QueryType::ZPassPixelCount64) {
@@ -2649,11 +2793,13 @@ bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
     op.query.type = static_cast<std::uint32_t>(type);
     CarryOp(op);
     RV::CheckCounters::Add(RV::checks.posted_resets, 1);
+    census.Accepted();
     return true;
 }
 
 bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     VideoCommon::RenderThread::ThrowIfFatalHalt();
+    CatchUpCensus::Refusal census{CatchUpCensus::Refused::Clear};
     // PD2-E5-B2: the clear's PrepareCounter and slice on R must never reach the samples counter's drain.
     // docs/critical-path-study.md 10.40 (e2_samples_budget not off): charged only with its zpass counter on in E's view;
     // the decision rides in the slot (ClearOn on R prepares by it).
@@ -2682,6 +2828,7 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     }
     EndPostedPacket(*slot);
     VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.posted_clears, 1);
+    census.Accepted();
     return true;
 }
 
@@ -2689,6 +2836,7 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
                                     VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
     VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
+    CatchUpCensus::Refusal census{CatchUpCensus::Refused::Query};
     // The fence manager delays a fence with this setting (its SignalFence* read the same one).
     const bool fences_delayed = Settings::IsGPUFenceBehaviorDefault()
                                     ? Settings::IsGPULevelHigh()
@@ -2732,6 +2880,7 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
         render_thread->PublishGuestWriteMark(render_thread->Posted() + 1);
     }
     RV::CheckCounters::Add(RV::checks.posted_queries, 1);
+    census.Accepted();
     return true;
 }
 
@@ -5046,6 +5195,7 @@ void RasterizerVulkan::RecordWfiBarrier() {
 }
 
 bool RasterizerVulkan::TryPostFragmentBarrier() {
+    CatchUpCensus::Refusal census{CatchUpCensus::Refused::FragmentBarrier};
     PostedSlot* const slot = BeginPostedPacket();
     if (slot == nullptr) {
         return false;
@@ -5054,6 +5204,7 @@ bool RasterizerVulkan::TryPostFragmentBarrier() {
     slot->kind = VideoCommon::RenderView::PacketKind::FragmentBarrier;
     EndPostedPacket(*slot);
     VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.posted_fragment_barriers, 1);
+    census.Accepted();
     return true;
 }
 
@@ -5197,15 +5348,22 @@ bool RasterizerVulkan::HasDrawTransformFeedback() {
 bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surface& src,
                                              const Tegra::Engines::Fermi2D::Surface& dst,
                                              const Tegra::Engines::Fermi2D::Config& copy_config) {
+    CatchUpCensus::NoteBlit(CatchUpCensus::Blit::SurfaceCopy, render_thread_on, render_thread.get(),
+                            copy_config.must_accelerate);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     std::scoped_lock lock{texture_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-    return texture_cache.BlitImage(dst, src, copy_config);
+    const bool accelerated = texture_cache.BlitImage(dst, src, copy_config);
+    if (!accelerated) {
+        CatchUpCensus::NoteSurfaceCopyDeclined(copy_config.must_accelerate);
+    }
+    return accelerated;
 }
 
 Tegra::Engines::AccelerateDMAInterface& RasterizerVulkan::AccessAccelerateDMA() {
     // docs/draw-path-plan.md 29 (PD-2 E3): the DMA engine reaches the buffer cache, the texture cache and the scheduler through
     // this object right after it asks for it.
+    CatchUpCensus::NoteBlit(CatchUpCensus::Blit::Dma, render_thread_on, render_thread.get(), false);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     return accelerate_dma;
 }
@@ -5255,6 +5413,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_caught_up, 1);
         }
     }
+    CatchUpCensus::NoteBlit(CatchUpCensus::Blit::InlineToMemory, render_thread_on, render_thread.get(), false);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
     auto cpu_addr = gpu_memory->GpuToCpuAddress(address);
