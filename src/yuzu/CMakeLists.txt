@@ -169,6 +169,7 @@ add_executable(yuzu
     theme/media_provider.cpp theme/media_provider.h
     theme/theme_host.cpp theme/theme_host.h
     theme/package.cpp theme/package.h
+    theme/validate_cli.cpp theme/validate_cli.h
     theme/style.cpp theme/style.h
     theme/style_apply.cpp theme/style_apply.h
     game/game_grid.cpp game/game_grid.h

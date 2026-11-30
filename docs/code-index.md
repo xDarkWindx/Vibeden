@@ -418,6 +418,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/yuzu/theme/path_util.h` | Caminhos de recurso construídos e lidos como UTF-8 (nunca `path::string()`). |
 | `src/yuzu/theme/status_chips.h` | IDs públicos dos indicadores da barra de status e a propriedade que os marca. |
 | `src/yuzu/theme/package.cpp`, `src/yuzu/theme/package.h` | Descoberta de pacotes externos em `themes/`, colisões de ID e validação de recursos locais. |
+| `src/yuzu/theme/validate_cli.cpp`, `src/yuzu/theme/validate_cli.h` | `vibeden --validate-theme <pasta>`: `LoadPackage` do catálogo, uma linha `arquivo<TAB>caminho<TAB>mensagem` por problema, saída 0, 1 ou 2; despachado por `main.cpp` antes de qualquer janela. |
 | `src/qt_common/game_list/library_metadata.cpp`, `src/qt_common/game_list/library_metadata.h` | Resolução de nomes, caminho de boot e metadados locais (`vibeden-game.json` e por ID) do catálogo. |
 
 ## 3. Ferramentas nossas em `tools/`, por pasta
@@ -426,7 +427,7 @@ Comandos e cobertura em `tools/README.md`.
 
 | Ferramenta | O que é | Arquivos |
 | --- | --- | --- |
-| `qt-library-harness` | Biblioteca Qt e Propriedades. | `tools/qt-library-harness/library.cpp`, `tools/qt-library-harness/properties.cpp`, `tools/qt-library-harness/theme.cpp`, `tools/qt-library-harness/qt_lint.py`, `tools/qt-library-harness/run.sh` |
+| `qt-library-harness` | Biblioteca Qt e Propriedades. | `tools/qt-library-harness/library.cpp`, `tools/qt-library-harness/properties.cpp`, `tools/qt-library-harness/theme.cpp`, `tools/qt-library-harness/validate_cli.cpp`, `tools/qt-library-harness/qt_lint.py`, `tools/qt-library-harness/run.sh` |
 | `qt-check` | g++ `-fsyntax-only` of the Qt frontend (`src/yuzu`), which `msvc-check` skips (`qt-check/README.md`). | `tools/qt-check/run.sh` |
 | `theme-manifest-harness` | Leitor, resolução de variantes/larguras e descoberta de pacotes de tema sem Qt. | `tools/theme-manifest-harness/manifest.cpp`, `tools/theme-manifest-harness/run.sh`, `tools/theme-manifest-harness/schema_check.py`, `tools/theme-manifest-harness/path_lint.py` |
 | `windows` | build, deploy, rodadas e logs no Windows do usuário (`vibeden.ps1`, perfis rastreados em `vibeden.profiles.psd1`, caminhos no `vibeden.local.psd1`; `tools/windows/README.md`); `mods/<ID>/`: mods recomendados por título, como dado (FE: gerador do cheat de taxa fixa do mod `60 FPS`) | `tools/windows/vibeden.local.example.psd1`, `tools/windows/mods/04007EF01F8AE000/make_rate_cheat.py` |

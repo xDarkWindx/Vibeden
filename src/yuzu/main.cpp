@@ -22,7 +22,72 @@
 #include <cstring>
 #endif
 
+#include <cstdio>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <string_view>
+
 #include "main_window.h"
+#include "yuzu/theme/image.h"
+#include "yuzu/theme/validate_cli.h"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+// `--validate-theme <folder>` or `--validate-theme=<folder>`: validates a theme package and exits
+// before any window, settings or Vulkan check. Returns -1 when the command line does not ask for it.
+static int RunValidateTheme(int argc, char* argv[]) {
+    constexpr std::string_view option = "--validate-theme";
+    bool requested = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        requested = requested || arg == option || arg.starts_with("--validate-theme=");
+    }
+    if (!requested) {
+        return -1;
+    }
+#ifdef _WIN32
+    // vibeden.exe is a GUI-subsystem program: take the console of the shell that started it, unless
+    // the output is already redirected to a file or a pipe.
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (out == nullptr || out == INVALID_HANDLE_VALUE) {
+            std::freopen("CONOUT$", "w", stdout);
+        }
+    }
+#endif
+    // The folder is read from the Qt arguments: argv is the ANSI code page on Windows.
+    QCoreApplication app(argc, argv);
+    const QStringList args = app.arguments();
+    std::filesystem::path folder;
+    for (qsizetype i = 1; i < args.size(); ++i) {
+        if (args[i] == QLatin1String("--validate-theme")) {
+            if (i + 1 < args.size()) {
+                folder = std::filesystem::path(args[i + 1].toStdU16String());
+            }
+            break;
+        }
+        if (args[i].startsWith(QLatin1String("--validate-theme="))) {
+            folder = std::filesystem::path(
+                args[i].mid(static_cast<qsizetype>(option.size()) + 1).toStdU16String());
+            break;
+        }
+    }
+    const auto image_validator = +[](const std::filesystem::path& path, std::string& error) {
+        return !DesktopTheme::ReadPackageImage(path, error).isNull();
+    };
+    const int code = DesktopTheme::ValidateThemeFolder(folder, std::cout, image_validator);
+    std::cout.flush();
+    return code;
+}
 
 #ifdef _WIN32
 #include <QScreen>
@@ -78,6 +143,9 @@ static Qt::HighDpiScaleFactorRoundingPolicy GetHighDpiRoundingPolicy() {
 }
 
 int main(int argc, char* argv[]) {
+    if (const int validate_code = RunValidateTheme(argc, argv); validate_code >= 0) {
+        return validate_code;
+    }
 #if YUZU_ROOM
     bool launch_room = false;
     for (int i = 1; i < argc; i++) {

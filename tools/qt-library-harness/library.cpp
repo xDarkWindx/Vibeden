@@ -101,6 +101,7 @@ static int checks = 0;
 
 void ExerciseProperties();
 void ExerciseTheme();
+void ExerciseValidateThemeCli();
 
 void Check(bool passed, const char* expression, const char* file, int line) {
     ++checks;
@@ -705,5 +706,6 @@ int main(int argc, char** argv) {
     ExerciseMetadataChain();
     ExerciseFilterUsesFileName();
     ExerciseTheme();
-    std::printf("Qt library: 9 cases / %d assertions passed\n", checks);
+    ExerciseValidateThemeCli();
+    std::printf("Qt library: 10 cases / %d assertions passed\n", checks);
 }
