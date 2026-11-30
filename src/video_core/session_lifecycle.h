@@ -37,6 +37,10 @@ namespace RenderPages {
 class Marks;
 } // namespace RenderPages
 
+/// docs/critical-path-study.md 10.140 (U1): the session's page ledger, defined in video_core/page_ledger.h (which includes
+/// this header).
+class PageLedger;
+
 namespace RenderThread {
 /// Defined in video_core/render_thread.h.
 enum class CarriedFlush : std::uint8_t;
@@ -198,6 +202,13 @@ public:
     void SetSink(Sink sink_) noexcept {
         sink.store(sink_, std::memory_order_release);
     }
+    /// docs/critical-path-study.md 10.140 (U1): the page ledger this lifecycle begins at every accepted Reset, and how
+    /// (PageLedger::BeginSession; this header cannot see the class). Without one, Reset begins nothing (the tests).
+    void SetPageLedger(PageLedger* ledger_, void (*begin)(PageLedger&)) noexcept {
+        page_ledger_begin.store(begin, std::memory_order_relaxed);
+        page_ledger.store(ledger_, std::memory_order_release);
+    }
+
     /// Nanoseconds for the phase times; null restores the steady clock.
     void SetClock(Clock clock_) noexcept {
         clock.store(clock_, std::memory_order_release);
@@ -233,6 +244,14 @@ public:
         block_map_requests.store(false, std::memory_order_release);
         in_flight_map_requests.store(0, std::memory_order_relaxed);
         owner.store(nullptr, std::memory_order_relaxed);
+        // U1: the one begin of the ledger's parts, here because nothing of the session exists yet (the previous one ran
+        // its four phases, or none was built). A refused Reset begins nothing: the running session's threads still write
+        // the parts, and each part's creator clears it as before (PageLedger::CreatorClears).
+        if (PageLedger* const ledger = page_ledger.load(std::memory_order_acquire); ledger != nullptr) {
+            if (const auto begin = page_ledger_begin.load(std::memory_order_relaxed); begin != nullptr) {
+                begin(*ledger);
+            }
+        }
         state.store(SessionState::Idle, std::memory_order_release);
         return true;
     }
@@ -620,6 +639,8 @@ private:
     std::atomic<Sink> sink{};
     std::atomic<Clock> clock{};
     std::atomic<const void*> owner{};
+    std::atomic<PageLedger*> page_ledger{};
+    std::atomic<void (*)(PageLedger&)> page_ledger_begin{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(SessionDiscard::Count)> discards{};
     std::atomic<std::uint64_t> violations{};
     std::atomic<std::uint64_t> owner_fallbacks{};

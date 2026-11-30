@@ -74,6 +74,7 @@
 #include "video_core/health.h"
 #include "video_core/list_diag.h"
 #include "video_core/memory_manager.h"
+#include "video_core/page_ledger.h"
 #include "video_core/renderer_base.h"
 #include "video_core/session_lifecycle.h"
 #include "video_core/video_core.h"
@@ -398,6 +399,8 @@ struct System::Impl {
         // hooks in Idle. A Load over a running session is a counted violation, said in the log.
         auto& lifecycle = VideoCommon::SessionLifecycle::Current();
         lifecycle.SetSink(&LogSessionLifecycle);
+        // 10.140 (U1): Reset begins the page ledger (its parts cleared, the render marks dropped).
+        VideoCommon::AttachSessionPageLedger(lifecycle);
         lifecycle.Reset();
         terminal_suspend.store(false, std::memory_order_release);
         if (params.launch_type == Service::AM::LaunchType::FrontendInitiated) {
