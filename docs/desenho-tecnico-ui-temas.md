@@ -147,7 +147,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5c | Autoria por agentes | aprovado (`validation-log.md`, 2026-11-30) |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 5d | Menu Themes e editor de metadados | entregue (validation-log.md) |
-| 6b | Jogo dentro da composição | desenho fechado (`6b`). |
+| 6b | Jogo dentro da composição | entregue (relato 6b.1) |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
 | 8.1c | Prova principal "EmuAmp" (rascunho `8.1c`) | em desenho; depois da 8 e da 6b. |
@@ -230,6 +230,28 @@ Classe: **contrato** (dono da superfície do jogo, foco, tela cheia). Pré-requi
 5. **Limite declarado:** nada de Qt pode ficar por cima da superfície do jogo (é janela nativa e cobre o que estiver em cima): `stack` com `gameSurface` e outro filho é erro com caminho JSON. Barra flutuante sobre o jogo, quando vier, é janela própria (como no Fritchii).
 6. **Custo:** caminho do quadro do jogo. Painéis em volta não animam e só atualizam na cadência de 500 ms; A/B no Windows, mesmo jogo e save, com e sem painéis (orçamento de 3%); acima disso, o custo vai dito no `THEMES.md`.
 7. **Testes:** manifesto (cardinalidade, `visibleWhen`, `stack` proibido); harness Qt com um `QWidget` no papel do `render_window`: entra e sai da vaga, visibilidades por estado, reencaixe na troca de tema, ida e volta da tela cheia, boot cancelado. Visual e custo no Windows.
+
+### 6b.1 Relato: jogo dentro da composição (codador, 2026-11-30; `b28a60cb..def0e8f7`)
+
+```text
+Item: 6b (1 a 7). Commits: `b28a60cb`, `79fdd06f`, `1c64c28b`, `00c3cd8c`, `83a824ff`, `def0e8f7`. Relato: `desenho-tecnico-ui-temas.md` 6b.1.
+Harnesses: theme-manifest 595 → 617 asserções; schema_check 380 → 412 casos (266 campos anotados, 85 valores no THEMES.md); path_lint 42 arquivos limpos; qt-library 14/3069 e 14/3083 → 15/3149 (100%) e 15/3163 (150%).
+Mutações: 18 de 20 derrubadas (manifesto 5: cardinalidade, stack direto e aninhado, visibleWhen fora da ui, valor `running`; Qt 13: plano, visibilidade na mudança, mostrar composição, foco de volta só com vaga usada, idempotência, acompanhantes, registro e regra do `visibleWhen`, aplicação na troca, resgate, sinal da troca, recorte do overlay). 2 equivalentes: `setParent(slot)` sem flags (o Qt já tira o tipo de janela) e o retorno antecipado de `PlaceOverlay` já flutuante (refazer dá o mesmo estado).
+msvc-check `bd8aba47`: 14 arquivos, 4 conferidos, 10 Qt não conferidos, 0 achados. qt-check `bd8aba47` 29 ok; `--all` 112 ok.
+Não compilou na nuvem: nenhum (qt-check cobre `main_window.cpp`, `performance_overlay.cpp`, `game_surface.cpp`).
+Só o Windows confirma: jogo na vaga (imagem, entrada, foco), overlay encaixado, tela cheia ida e volta, troca de tema com o jogo rodando, janela separada; A/B com e sem painéis (3%).
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- Helper: `game_surface.h` (`PlanGameSurface`, `GameSurfaceHost`, `PlaceOverlay`); `MainWindow::PlaceGameSurface` e `PlacePerformanceOverlay` só leem o estado e chamam. Pontos: `BootGame` (lembra o acionador; `PlaceGameSurface(true)` no lugar do `LibrarySurface()->hide()`; o `SCOPE_EXIT` da 6 desfaz no boot cancelado), `OnEmulationStopped`, `ToggleWindowMode`, `ShowFullscreen`/`HideFullscreen`, `ThemeHost::CompositionSwapped` (conexão direta, antes de a composição velha sair).
+- A tela de carga vai junto com o jogo para a vaga (senão apareceria ao lado da composição). Janela separada: a composição não é mostrada pelo plano (`Keep`); `ToggleWindowMode` mostra como antes.
+- Overlay encaixado só enquanto a composição aparece; tela cheia e composição oculta (layout sem `gameSurface`) voltam ao flutuante. Na vaga, centrado no tamanho dele (sem esticar), sem arrasto nem âncora.
+- Rede de segurança: o que ficar numa vaga velha depois do sinal sai oculto para fora dela, com `LOG_ERROR`, em vez de morrer com a composição.
+- Recorte da D1: 48 px do painel ficam dentro da área do jogo e da `availableGeometry` da tela; o deslocamento salvo não muda.
+- Esquema: `visibleWhen` também nos patches (o leitor já aceitava). Pacote de teste `tools/theme-manifest-harness/fixtures/painel-jogo.json` (não é embutido).
+- Risco a olhar no Windows: o `RenderWidget` é `WA_NativeWindow`; na vaga, os ancestrais (e irmãos) da composição podem virar janelas nativas, como hoje o `centralwidget`. Se o fundo translúcido dos painéis ou o fundo da janela falharem com o jogo rodando, é isso (`bootmanager.cpp:81`).
+- `gameSurface` com `visibleWhen: idle` (ou dentro de nó assim) esconde o jogo rodando; o leitor não recusa. Deixa declarada.
 
 ### 8.2 Desenho fechado: overlay personalizável (planejador, 2026-11-30; substitui o rascunho 8.0)
 
