@@ -51,8 +51,9 @@ class GameSurfaceHost {
 public:
     GameSurfaceHost(QWidget& game, QBoxLayout& main_layout, std::vector<QWidget*> companions = {});
 
-    // Returns how many widgets moved. `slot` must be set when the plan says Slot (else the game goes
-    // to the main layout, logged); `composition` may be null (no theme).
+    // Returns how many widgets moved. `slot` must be set when the plan says Slot and shown within
+    // `composition` (else the game goes to the main layout with the composition hidden, logged);
+    // `composition` may be null (no theme).
     int Apply(const SurfacePlan& plan, QWidget* slot, QWidget* composition);
 
     [[nodiscard]] std::optional<GameHome> Home() const {
@@ -77,6 +78,7 @@ private:
     std::optional<GameHome> home;
     QPointer<QWidget> current_slot;
     QPointer<QWidget> trigger;
+    QPointer<QWidget> reported_hidden_slot; // the slot already logged as hidden
     bool used_slot = false;
     int moves = 0;
 };

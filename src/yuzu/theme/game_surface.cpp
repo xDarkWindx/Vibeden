@@ -83,6 +83,19 @@ int GameSurfaceHost::Apply(const SurfacePlan& plan, QWidget* slot, QWidget* comp
         LOG_ERROR(Frontend, "Game surface: the composition has no usable game slot; the game takes "
                             "the whole window");
         effective = {GameHome::MainLayout, GameHome::MainLayout, CompositionAction::Hide};
+    } else if (plan.game == GameHome::Slot &&
+               !slot->isVisibleTo(composition != nullptr ? composition : slot->window())) {
+        // The manifest reader refuses a hidden slot; this catches one that got through (a layout
+        // built some other way) instead of showing a game nobody can see. Reported once per hidden spell.
+        if (reported_hidden_slot != slot) {
+            LOG_ERROR(Frontend, "Game surface: the game slot is hidden while the game runs (the slot or an "
+                                "ancestor has visible false or visibleWhen idle); the game takes the whole "
+                                "window");
+            reported_hidden_slot = slot;
+        }
+        effective = {GameHome::MainLayout, GameHome::MainLayout, CompositionAction::Hide};
+    } else {
+        reported_hidden_slot = nullptr; // shown again: a later failure is reported again
     }
     if (effective.game != GameHome::Slot) {
         slot = nullptr;

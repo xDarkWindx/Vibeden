@@ -4470,6 +4470,46 @@ void ExerciseGameSurface() {
     surface.RememberTrigger(grid);
     CHECK(place(false) == 0 && !surface.RestoreTrigger());
 
+    // A slot that is not shown within the composition (it or an ancestor hidden, which the manifest
+    // reader refuses; here the idle state hides it): the game takes the main layout with the composition
+    // hidden, as with no slot, and the reason is logged once per slot.
+    logged_errors_cleared();
+    QWidget* const hidden_slot = f.host->GameSlot();
+    CHECK(hidden_slot != nullptr && !hidden_slot->isVisibleTo(f.host->HostWidget()));
+    CHECK(surface.Apply(in_slot, hidden_slot, f.host->HostWidget()) == 0);
+    CHECK(surface.Home() == GameHome::MainLayout && in_main(game) && game->isHidden() &&
+          !f.host->HostWidget()->isVisible() && ErroredAbout("game slot is hidden while the game runs"));
+    logged_errors_cleared();
+    CHECK(surface.Apply(in_slot, hidden_slot, f.host->HostWidget()) == 0 &&
+          !ErroredAbout("game slot is hidden while the game runs"));
+    // A hidden ancestor counts the same: hide the slot's parent and show the slot itself. A second host
+    // (its own stand-in for the game) reports it afresh.
+    f.host->SetGameRunning(true);
+    QWidget* const slot_parent = hidden_slot->parentWidget();
+    CHECK(slot_parent != nullptr && slot_parent != f.host->HostWidget());
+    slot_parent->hide();
+    CHECK(hidden_slot->isVisibleTo(slot_parent) && !hidden_slot->isVisibleTo(f.host->HostWidget()));
+    QPointer<QWidget> probe_game = new QWidget(&window);
+    probe_game->hide();
+    DesktopTheme::GameSurfaceHost probe(*probe_game, *f.base.hbox);
+    logged_errors_cleared();
+    CHECK(probe.Apply(in_slot, hidden_slot, f.host->HostWidget()) == 1 && probe.Home() == GameHome::MainLayout &&
+          f.base.hbox->indexOf(probe_game) >= 0 && ErroredAbout("game slot is hidden while the game runs"));
+    // Shown again, the game goes in; hidden again, it is reported again.
+    slot_parent->show();
+    CHECK(probe.Apply(in_slot, hidden_slot, f.host->HostWidget()) == 1 && probe.Home() == GameHome::Slot &&
+          slot_of(probe_game, hidden_slot));
+    slot_parent->hide();
+    logged_errors_cleared();
+    CHECK(probe.Apply(in_slot, hidden_slot, f.host->HostWidget()) == 1 && probe.Home() == GameHome::MainLayout &&
+          ErroredAbout("game slot is hidden while the game runs"));
+    slot_parent->show();
+    delete probe_game.data();
+    f.host->SetGameRunning(false);
+    f.host->HostWidget()->show();
+    QApplication::processEvents();
+    CHECK(place(false) == 0 && f.host->HostWidget()->isVisible());
+
     // The safety net: a widget the owner leaves in the old slot is kept, hidden, and logged.
     logged_errors_cleared();
     CHECK(place(true) == 2);
