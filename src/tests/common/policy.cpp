@@ -64,8 +64,11 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// wfi_guest_sync (docs/critical-path-study.md 10.129 W1) at its default (refuse) is the last on every line.
-const std::string wfi_guest_sync_default = ", wfi_guest_sync=refuse (origin: default; compat; boundary: process)";
+// coalesced_signal_wait (docs/critical-path-study.md 10.129 F1) at its default (catchup) is the last on every line.
+const std::string coalesced_signal_wait_default = ", coalesced_signal_wait=catchup (origin: default; compat; boundary: process)";
+// wfi_guest_sync (docs/critical-path-study.md 10.129 W1) at its default (refuse) comes before it.
+const std::string wfi_guest_sync_default =
+    ", wfi_guest_sync=refuse (origin: default; compat; boundary: process)" + coalesced_signal_wait_default;
 // posted_blit (docs/critical-path-study.md 10.129 B1) at its default (off) comes before it.
 const std::string posted_blit_default =
     ", posted_blit=off (origin: default; compat; boundary: process)" + wfi_guest_sync_default;
@@ -1035,7 +1038,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 33);
+    CHECK(P::kEntries.size() == 34);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2074,7 +2077,7 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 7);
+    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 8);
 }
 
 TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify selectable, said in the effective line; no "
@@ -2147,7 +2150,7 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
     CHECK(static_cast<int>(P::ExactQueryFlush::Off) == 0);
     CHECK(static_cast<int>(P::ExactQueryFlush::On) == 1);
     CHECK(static_cast<int>(P::ExactQueryFlush::Verify) == 2);
-    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 6);
+    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 7);
 }
 
 TEST_CASE("policy payload_query_on_engine: on by default (10.125), off and verify selectable (10.133), said in the "
@@ -2223,7 +2226,7 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off and verif
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::Off) == 0);
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::On) == 1);
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::Verify) == 2);
-    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 5);
+    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 6);
 }
 
 TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectable, said in the effective line; no alias",
@@ -2290,7 +2293,7 @@ TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectab
     CHECK(static_cast<int>(P::ListCutRenderWait::All) == 0);
     CHECK(static_cast<int>(P::ListCutRenderWait::Mark) == 1);
     CHECK(static_cast<int>(P::ListCutRenderWait::Verify) == 2);
-    CHECK(P::IndexOf("list_cut_render_wait") == P::kEntries.size() - 4);
+    CHECK(P::IndexOf("list_cut_render_wait") == P::kEntries.size() - 5);
 }
 
 TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable, said in the effective line; no alias",
@@ -2361,7 +2364,7 @@ TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable
     CHECK(static_cast<int>(P::ListCutTarget::Sync) == 0);
     CHECK(static_cast<int>(P::ListCutTarget::Writer) == 1);
     CHECK(static_cast<int>(P::ListCutTarget::Verify) == 2);
-    CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 3);
+    CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 4);
 }
 
 TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in the effective line; no alias",
@@ -2427,7 +2430,7 @@ TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in
     CHECK(static_cast<int>(P::PostedBlit::Off) == 0);
     CHECK(static_cast<int>(P::PostedBlit::On) == 1);
     CHECK(static_cast<int>(P::PostedBlit::Verify) == 2);
-    CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 2);
+    CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 3);
 }
 
 TEST_CASE("policy wfi_guest_sync: refuse by default, carry and verify selectable, said in the effective line; no alias",
@@ -2449,7 +2452,7 @@ TEST_CASE("policy wfi_guest_sync: refuse by default, carry and verify selectable
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", wfi_guest_sync=carry (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
             "10.129 W1): a posted wait for idle carries the guest streamer's pending values instead of catching the "
-            "render thread up (render_thread=on; inactive otherwise, said in the log); boundary: process)"));
+            "render thread up (render_thread=on; inactive otherwise, said in the log); boundary: process)" + coalesced_signal_wait_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "wfi_guest_sync=verify"}});
@@ -2458,14 +2461,14 @@ TEST_CASE("policy wfi_guest_sync: refuse by default, carry and verify selectable
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", wfi_guest_sync=verify (origin: EDEN_POLICY; experimental: diagnostic: the path of refuse, the values "
             "carry would take compared with the ones synchronized after the catch-up; a difference is counted "
-            "(disagree) and logged; boundary: process)"));
+            "(disagree) and logged; boundary: process)" + coalesced_signal_wait_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "wfi_guest_sync=refuse"}});
         CHECK(s.wfi_guest_sync == P::WfiGuestSync::Refuse);
         CHECK(P::Sel(s.resolution, "wfi_guest_sync").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", wfi_guest_sync=refuse (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", wfi_guest_sync=refuse (origin: EDEN_POLICY; compat; boundary: process)" + coalesced_signal_wait_default));
     }
     // Independent of B1's policy: both can be named together.
     {
@@ -2500,5 +2503,70 @@ TEST_CASE("policy wfi_guest_sync: refuse by default, carry and verify selectable
     CHECK(static_cast<int>(P::WfiGuestSync::Refuse) == 0);
     CHECK(static_cast<int>(P::WfiGuestSync::Carry) == 1);
     CHECK(static_cast<int>(P::WfiGuestSync::Verify) == 2);
-    CHECK(P::IndexOf("wfi_guest_sync") == P::kEntries.size() - 1);
+    CHECK(P::IndexOf("wfi_guest_sync") == P::kEntries.size() - 2);
+}
+
+TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.129 F1: a coalesced signal with the fences not delayed does not catch the render thread up.
+    CHECK(Resolve().coalesced_signal_wait == P::CoalescedSignalWait::Catchup);
+    CHECK(P::Sel(Resolve().resolution, "coalesced_signal_wait").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "coalesced_signal_wait").mode == 0);
+    CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(coalesced_signal_wait_default));
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "coalesced_signal_wait=none"}});
+        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::None);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "coalesced_signal_wait").origin == M::Origin::Policy);
+        // It moves no other policy (the render thread it needs above all).
+        CHECK(s.render_thread == P::RenderThread::On);
+        CHECK(s.posted_blit == P::PostedBlit::Off);
+        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Refuse);
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", coalesced_signal_wait=none (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
+            "10.129 F1): a coalesced signal with the fences not delayed does not catch the render thread up "
+            "(render_thread=on; inactive otherwise, said in the log); boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "coalesced_signal_wait=catchup"}});
+        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::Catchup);
+        CHECK(P::Sel(s.resolution, "coalesced_signal_wait").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", coalesced_signal_wait=catchup (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // Independent of the other posted-path policies: they can be named together.
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "wfi_guest_sync=carry,coalesced_signal_wait=none"}});
+        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Carry);
+        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::None);
+        CHECK(s.resolution.problems.empty());
+    }
+    // The policy is read whatever render_thread says; the rasterizer says it is inactive without render_thread=on.
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=off,coalesced_signal_wait=none"}}).coalesced_signal_wait ==
+          P::CoalescedSignalWait::None);
+    // There is no verify, and no other value: an invalid value keeps the default, with an error.
+    for (const char* raw : {"coalesced_signal_wait=verify", "coalesced_signal_wait=None", "coalesced_signal_wait=1",
+                            "coalesced_signal_wait=", "coalesced_signal_wait=on",
+                            "coalesced_signal_wait=none,coalesced_signal_wait=catchup"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::Catchup);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("coalesced_signal_wait")];
+    CHECK(entry.name == "coalesced_signal_wait");
+    REQUIRE(entry.modes.size() == 2);
+    CHECK(entry.modes[0].name == "catchup");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "none");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    // The projection takes the mode's index (video_core/render_view.h CoalescedSignalWaitMode has the same values).
+    CHECK(static_cast<int>(P::CoalescedSignalWait::Catchup) == 0);
+    CHECK(static_cast<int>(P::CoalescedSignalWait::None) == 1);
+    CHECK(P::IndexOf("coalesced_signal_wait") == P::kEntries.size() - 1);
 }

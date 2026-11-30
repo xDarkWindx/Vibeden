@@ -66,6 +66,22 @@ DEFERRED = """        uncommitted_operations.emplace_back(std::move(func));
     }
 
     /// Creates the fence that covers pending coalesced signals, if any."""
+# The delayed branch of the two coalesced paths (10.129 F1), from the head of the function to its first statement after it.
+COALESCED_DECISION = """    void SignalFenceCoalesced(std::function<void()>&& func, bool fences_delayed) {
+        if (fences_delayed) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium fences line (3.38)
+                BackStats::Add(BackStats::shared.coalesced_delayed, 1);
+            }
+            SignalFence(std::move(func), true);
+            return;
+        }
+"""
+DEFERRED_DECISION = """    void SignalFenceCoalescedDeferred(std::function<void()>&& func, bool fences_delayed) {
+        if (fences_delayed) {
+            SignalFence(std::move(func), true);
+            return;
+        }
+"""
 # ReleaseThreadFunc from its pop to the end of its loop (V9.1: where a fence leaves the count).
 _fence_text = (ROOT / "src" / FENCE_REL).read_text()
 _pop = _fence_text.index("                fences.pop();\n                pending_operations.pop_front();\n")
@@ -78,15 +94,27 @@ FENCE_MUTATIONS = {
     "deferred-runs-now": (DEFERRED, DEFERRED.replace("uncommitted_operations.emplace_back(std::move(func));", "func();")),
     "deferred-count-not-advanced": (DEFERRED, DEFERRED.replace("        ++coalesced_count;\n", "")),
     # With the delayed behaviour the operation must ride a fence of its own.
-    "deferred-delayed-not-fenced": ("""        if (delay_fence) {
-            SignalFence(std::move(func));
+    "deferred-delayed-not-fenced": ("""        if (fences_delayed) {
+            SignalFence(std::move(func), true);
             return;
         }
-        uncommitted_operations.emplace_back(std::move(func));""", """        if (false) {
-            SignalFence(std::move(func));
+        uncommitted_operations.emplace_back(std::move(func));""", """        if (((void)fences_delayed, false)) {
+            SignalFence(std::move(func), true);
             return;
         }
         uncommitted_operations.emplace_back(std::move(func));"""),
+    # docs/critical-path-study.md 10.129 F1: the two coalesced paths act on the decision the rasterizer passed. A mutant never
+    # drops the use of a parameter (-Werror in the callers' builds): it is cast to void.
+    "f1-coalesced-rereads-settings": (COALESCED_DECISION, COALESCED_DECISION.replace(
+        "if (fences_delayed) {", "if (((void)fences_delayed, FencesDelayed())) {")),
+    "f1-deferred-rereads-settings": (DEFERRED_DECISION, DEFERRED_DECISION.replace(
+        "if (fences_delayed) {", "if (((void)fences_delayed, FencesDelayed())) {")),
+    # The delayed branch hands the delay to SignalFence; read again there, a fence the wrapper decided was delayed can run its
+    # operation at once when the accuracy changed in between.
+    "f1-coalesced-delayed-fence-rereads": (COALESCED_DECISION, COALESCED_DECISION.replace(
+        "SignalFence(std::move(func), true);", "SignalFence(std::move(func));")),
+    "f1-deferred-delayed-fence-rereads": (DEFERRED_DECISION, DEFERRED_DECISION.replace(
+        "SignalFence(std::move(func), true);", "SignalFence(std::move(func));")),
     # docs/speed-round.md V9.1: the count of fences in flight that native_acquire_fences=quiet decides with.
     "in-flight-not-counted": ("        fences_in_flight.fetch_add(1, std::memory_order_relaxed);\n", ""),
     # Counted only with the statistics on, as before V9.1 (the stub's BackStats::Enabled() is false).

@@ -1873,7 +1873,7 @@ enum class CoalescedSignalRoute : std::uint8_t {
 struct CoalescedSignalCounters {
     std::atomic<std::uint64_t> skipped{};        ///< none: signals that did not reach R
     std::atomic<std::uint64_t> skipped_behind{}; ///< none: ... of them, with R behind or E's carried operations pending
-    std::atomic<std::uint64_t> kept{};           ///< none: signals that reached R as before (the fences were delayed)
+    std::atomic<std::uint64_t> kept{};           ///< none: signals that reached R as before (the fences were delayed, or the thread is not E)
 
     struct Snapshot {
         std::uint64_t skipped{}, skipped_behind{}, kept{};
@@ -1905,7 +1905,7 @@ inline CoalescedSignalCounters coalesced_signal_counters;
     };
     return std::string{"Coalesced signal (docs/critical-path-study.md 10.129 F1, coalesced_signal_wait=none): did not reach R "} +
            per_s(s.skipped) + " (R behind or carrying for " + per_s(s.skipped_behind) + "), reached R " + per_s(s.kept) +
-           " (fences delayed)";
+           " (fences delayed, or a thread that is not E)";
 }
 
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that

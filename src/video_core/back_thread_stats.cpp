@@ -472,6 +472,17 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        seconds));
     }
 
+    // docs/critical-path-study.md 10.129 F1: printed at every level while coalesced_signal_wait is not catchup (inactive
+    // without the render thread: zeros, said at start as [CoalescedSignalWait]). No alarm: the counters are the finding.
+    // Taken every window.
+    if (const RenderView::CoalescedSignalCounters::Snapshot signal = RenderView::coalesced_signal_counters.Take();
+        Core::Policy::Session().coalesced_signal_wait != Core::Policy::CoalescedSignalWait::Catchup) {
+        STATS_LINE(Perf, Basic, false, "{}",
+                   RenderView::FormatCoalescedSignal(
+                       signal, static_cast<RenderView::CoalescedSignalWaitMode>(Core::Policy::Session().coalesced_signal_wait),
+                       seconds));
+    }
+
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
     const u64 method_like = d.ring_ticks[0] + d.ring_ticks[1] + d.ring_ticks[2];

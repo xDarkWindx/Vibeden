@@ -269,6 +269,12 @@ MUTATIONS = [
     ("wgs-carry-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 W1\): a posted wait for idle carries the guest streamer\'s pending "\n     "values instead of catching the render thread up \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
     ("wgs-projection-reads-neighbour", REGISTRY, r'static_cast<WfiGuestSync>\(Sel\(resolution, "wfi_guest_sync"\)\.mode\)', 'static_cast<WfiGuestSync>(Sel(resolution, "posted_blit").mode)'),
     ("wgs-enum-order-swapped", REGISTRY, r'WfiGuestSync : std::uint8_t \{ Refuse = 0, Carry = 1, Verify = 2 \}', 'WfiGuestSync : std::uint8_t { Refuse = 0, Carry = 2, Verify = 1 }'),
+    # coalesced_signal_wait (docs/critical-path-study.md 10.129 F1), the registry entry and the projection.
+    ("csw-default-none", REGISTRY, r'kCoalescedSignalWaitModes, 0,', 'kCoalescedSignalWaitModes, 1,'),
+    ("csw-none-classified-compat", REGISTRY, r'\{"none", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.129 F1\)', '{"none", "compat",\n     "relaxed, declared (critical-path-study.md 10.129 F1)'),
+    ("csw-none-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 F1\): a coalesced signal with the fences not delayed does not catch "\n     "the render thread up \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
+    ("csw-projection-reads-neighbour", REGISTRY, r'static_cast<CoalescedSignalWait>\(Sel\(resolution, "coalesced_signal_wait"\)\.mode\)', 'static_cast<CoalescedSignalWait>(Sel(resolution, "wfi_guest_sync").mode)'),
+    ("csw-enum-order-swapped", REGISTRY, r'CoalescedSignalWait : std::uint8_t \{ Catchup = 0, None = 1 \}', 'CoalescedSignalWait : std::uint8_t { Catchup = 1, None = 0 }'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

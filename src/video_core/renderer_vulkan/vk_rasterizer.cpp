@@ -1427,6 +1427,20 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         verify ? "verify" : "on");
         }
     }
+    // docs/critical-path-study.md 10.129 F1: coalesced_signal_wait acts only on the posted path (render_thread=on); said once
+    // either way when not catchup. Catchup: nothing is said and every coalesced signal catches R up as before.
+    if (Core::Policy::Session().coalesced_signal_wait != Core::Policy::CoalescedSignalWait::Catchup) {
+        if (render_thread_on) {
+            coalesced_signal_wait = VideoCommon::RenderView::CoalescedSignalWaitMode::None;
+            LOG_INFO(Render_Vulkan,
+                     "[CoalescedSignalWait] coalesced_signal_wait=none (docs/critical-path-study.md 10.129 F1): a coalesced "
+                     "signal with the fences not delayed does not catch the render thread up; with the fences delayed it does");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[CoalescedSignalWait] coalesced_signal_wait=none is inactive: it acts only with render_thread=on "
+                        "(here render_thread is not running posted draws); every coalesced signal catches up as with catchup");
+        }
+    }
 }
 
 void RasterizerVulkan::NoteDiagCeilingSkipped(bool skipped) {
@@ -5137,11 +5151,35 @@ void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
     fence_manager.SignalFence(std::move(func));
 }
 
+void RasterizerVulkan::ReachRenderForCoalescedSignal(bool fences_delayed) {
+    namespace RV = VideoCommon::RenderView;
+    if (coalesced_signal_wait != RV::CoalescedSignalWaitMode::Catchup) [[unlikely]] {
+        // none (render_thread=on). On a thread that is neither E nor R (the front) CatchUpRender's own rule stays: no entry
+        // of the front passes while R is still playing.
+        const bool on_other_thread = !render_thread->OnLender() && !render_thread->OnRender();
+        if (!on_other_thread &&
+            RV::DecideCoalescedSignal(fences_delayed, coalesced_signal_wait) == RV::CoalescedSignalRoute::Skip) {
+            RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.skipped, 1);
+            if (HasUnplayedWork()) {
+                RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.skipped_behind, 1);
+            }
+            return;
+        }
+        RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.kept, 1);
+    }
+    CatchUpRender(RV::CatchUpSite::SignalFence);
+}
+
 void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
-    // Read once, here: the fence manager gets this answer and does not read the settings again (the accuracy can change
-    // while the game runs, and the two would then disagree about whether a fence is created).
+    // Read once, here: this decides whether R is reached and the fence manager gets the same answer and does not read the
+    // settings again (the accuracy can change while the game runs, and the two would then disagree about whether a fence is
+    // created, with R not caught up).
+    // The rule of this wrapper (docs/critical-path-study.md 10.133): whoever hands a signal an operation that writes guest
+    // memory through a pointer must have reached R before (as the QMD release does, through the stream-write guard of the
+    // memory manager, and as Query and QueryAtDevice do for a report), or have passed the decision of Q1 (the page checked
+    // and stamped). Not reaching R here is only for a signal that touches nothing R owns.
     const bool fences_delayed = VideoCommon::FencesDelayed();
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    ReachRenderForCoalescedSignal(fences_delayed);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }
@@ -5149,10 +5187,15 @@ void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
 }
 
 void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func) {
-    // Read once, here: the fence manager gets this answer and does not read the settings again (the accuracy can change
-    // while the game runs, and the two would then disagree about whether a fence is created).
+    // Read once, here: this decides whether R is reached and the fence manager gets the same answer and does not read the
+    // settings again (the accuracy can change while the game runs, and the two would then disagree about whether a fence is
+    // created, with R not caught up).
+    // The rule of this wrapper (docs/critical-path-study.md 10.133): whoever hands a signal an operation that writes guest
+    // memory through a pointer must have reached R before (as the QMD release does, through the stream-write guard of the
+    // memory manager, and as Query and QueryAtDevice do for a report), or have passed the decision of Q1 (the page checked
+    // and stamped). Not reaching R here is only for a signal that touches nothing R owns.
     const bool fences_delayed = VideoCommon::FencesDelayed();
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    ReachRenderForCoalescedSignal(fences_delayed);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }

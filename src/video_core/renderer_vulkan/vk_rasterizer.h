@@ -241,6 +241,10 @@ private:
     /// the view takes the engine's flags at the next draw. A no-op on R, on other threads and with render_thread=off.
     /// `site`: the entry, counted when R was behind (render_thread=on, docs/draw-path-plan.md 32 step 4a).
     void CatchUpRender(VideoCommon::RenderView::CatchUpSite site);
+    /// docs/critical-path-study.md 10.129 F1, E at a coalesced signal: what the wrappers of FenceManager::SignalFenceCoalesced*
+    /// do about R before the signal, by coalesced_signal_wait and the delayed answer they read once (the same one they hand
+    /// to the fence manager): CatchUpRender(SignalFence), or nothing (counted).
+    void ReachRenderForCoalescedSignal(bool fences_delayed);
     /// render_thread=verify, E, before lending a draw: the delta of the bound engine's written words (render_view.h Pack).
     void PackRenderView();
     /// render_thread=verify, R inside the lent packet (E parked): applies the delta, compares the view with the engine
@@ -505,6 +509,10 @@ private:
     /// posted_blit (policy, docs/critical-path-study.md 10.129 B1) as in effect: the selection with render_thread=on, off
     /// otherwise (said in the log). Read once by the constructor; off: every surface copy runs as before.
     VideoCommon::RenderView::PostedBlitMode posted_blit{VideoCommon::RenderView::PostedBlitMode::Off};
+    /// coalesced_signal_wait (policy, docs/critical-path-study.md 10.129 F1) as in effect: the selection with render_thread=on,
+    /// catchup otherwise (said in the log). Read once by the constructor; catchup: every coalesced signal catches R up.
+    VideoCommon::RenderView::CoalescedSignalWaitMode coalesced_signal_wait{
+        VideoCommon::RenderView::CoalescedSignalWaitMode::Catchup};
     /// wfi_guest_sync (policy, docs/critical-path-study.md 10.129 W1) as in effect: the selection with render_thread=on,
     /// refuse otherwise (said in the log). Read once by the constructor; refuse: the WFI path of before.
     VideoCommon::RenderView::WfiGuestSyncMode wfi_guest_sync{VideoCommon::RenderView::WfiGuestSyncMode::Refuse};

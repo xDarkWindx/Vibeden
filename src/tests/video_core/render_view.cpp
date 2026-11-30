@@ -1442,7 +1442,7 @@ TEST_CASE("render view F1: the coalesced signal line, by mode; the counters are 
     CHECK(V::FormatCoalescedSignal(s, V::CoalescedSignalWaitMode::Catchup, 2.0).empty());
     CHECK(V::FormatCoalescedSignal(s, V::CoalescedSignalWaitMode::None, 2.0) ==
           "Coalesced signal (docs/critical-path-study.md 10.129 F1, coalesced_signal_wait=none): did not reach R 30/s "
-          "(R behind or carrying for 4/s), reached R 2/s (fences delayed)");
+          "(R behind or carrying for 4/s), reached R 2/s (fences delayed, or a thread that is not E)");
 }
 
 // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.
