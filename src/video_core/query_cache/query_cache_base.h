@@ -110,12 +110,14 @@ public:
 
     void CounterClose(QueryType counter_type);
 
+    /// `fences_delayed`: the decision of the caller (VideoCommon::FencesDelayed(), read once where the report was decided),
+    /// which this does not read again (docs/critical-path-study.md 10.135 Q1-B1).
     void CounterReport(GPUVAddr addr, QueryType counter_type, QueryPropertiesFlags flags,
-                       u32 payload, u32 subreport);
+                       u32 payload, u32 subreport, bool fences_delayed);
     /// CounterReport at a device address the caller already translated (docs/draw-path-plan.md 30.3, C3-B2: a puller
     /// release bound to the translation the split's front used for its note).
     void CounterReportAt(DAddr cpu_addr, QueryType counter_type, QueryPropertiesFlags flags, u32 payload,
-                         u32 subreport);
+                         u32 subreport, bool fences_delayed);
 
     void NotifyWFI();
 

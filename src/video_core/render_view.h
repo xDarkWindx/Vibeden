@@ -1721,12 +1721,13 @@ enum class PayloadRoute : std::uint8_t {
 /// The widest Payload report (with a timeout: 16 bytes), what verify reads around the catch-up.
 inline constexpr std::uint64_t PayloadReportMaxBytes = 16;
 
-/// docs/critical-path-study.md 10.129 Q1: the answer of FencesDelayed() that DecidePayloadOnEngine used for a report with a
-/// fence, on its way to the rasterizer's wrapper of FenceManager::SignalFenceCoalesced*. The report reaches the wrapper
-/// through CounterReportAt and RasterizerInterface, neither of which carries it, in the same call on the same thread: the
-/// decision hands the answer over (Hand) before CounterReportAt, the wrapper takes it (Take) instead of reading the
-/// settings again, and the decision drops what the signal did not take (Drop, counted, must be 0). One per thread; a wrapper
-/// reached with nothing handed (every other caller) reads, as before.
+/// docs/critical-path-study.md 10.129 Q1, 10.135 Q1-B1: the answer of FencesDelayed() the caller of a counter report with a
+/// fence read once (DecidePayloadOnEngine's for a Payload report on E, the call's for the
+/// rest), on its way to the rasterizer's wrapper of FenceManager::SignalFenceCoalesced*. The report reaches the wrapper
+/// through CounterReportAt and RasterizerInterface, which carry the answer only as CounterReportAt's parameter, in the same
+/// call on the same thread: ReportAt hands it over (Hand) before CounterReportAt, the wrapper takes it (Take) instead of
+/// reading the settings, and ReportAt drops what the signal did not take (Drop, counted, must be 0). One per thread; a
+/// wrapper reached with nothing handed (a QMD release) reads, as before.
 class HandedFenceDecision {
 public:
     void Hand(bool fences_delayed) noexcept {

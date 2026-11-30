@@ -68,6 +68,15 @@ void Supersede(Query& old_query) {
     old_query.flags |= QueryFlagBits::IsRewritten;
 }
 
+/// docs/critical-path-study.md 10.135 Q1-B1: whether a report is published at once on the thread that makes it (its operation
+/// runs inside the coalesced signal, with no registration) instead of waiting for a fence. A report with a fence that is final
+/// at creation takes it when the fences are not delayed. `fences_delayed` is the decision of whoever asked for the report
+/// (VideoCommon::FencesDelayed(), read once where it was decided); this reads nothing else, so the report and the signal it
+/// is handed to cannot disagree when the accuracy changes in between.
+[[nodiscard]] constexpr bool PublishesAtOnce(bool fences_delayed, bool is_fence, bool final_at_creation) noexcept {
+    return !fences_delayed && is_fence && final_at_creation;
+}
+
 enum class Outcome {
     Invalidated, ///< the guest invalidated the address: nothing accumulated, nothing written
     NotFinal,    ///< the value is not final yet: nothing accumulated, nothing written (logged by the caller)

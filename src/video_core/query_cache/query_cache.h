@@ -395,17 +395,18 @@ void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* strea
 
 template <typename Traits>
 void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type,
-                                           QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+                                           QueryPropertiesFlags flags, u32 payload, u32 subreport,
+                                           bool fences_delayed) {
     auto cpu_addr_opt = gpu_memory->GpuToCpuAddress(addr);
     if (!cpu_addr_opt) [[unlikely]] {
         return;
     }
-    CounterReportAt(*cpu_addr_opt, counter_type, flags, payload, subreport);
+    CounterReportAt(*cpu_addr_opt, counter_type, flags, payload, subreport, fences_delayed);
 }
 
 template <typename Traits>
 void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_type, QueryPropertiesFlags flags,
-                                             u32 payload, u32 subreport) {
+                                             u32 payload, u32 subreport, bool fences_delayed) {
     const bool has_timestamp = True(flags & QueryPropertiesFlags::HasTimeout);
     const bool is_fence = True(flags & QueryPropertiesFlags::IsAFence);
     size_t streamer_id = static_cast<size_t>(counter_type);
@@ -435,7 +436,10 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
     // Payload is. An accumulated report (samples) follows the normal path even with IsAFence: it is
     // registered, receives rewrites and invalidations, and publishes its final value in fencing order (7.5.9).
     const bool final_at_creation = True(query->flags & QueryFlagBits::IsFinalValueSynced);
-    const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation;
+    // docs/critical-path-study.md 10.135 Q1-B1: the choice is the caller's (`fences_delayed`, read once where the report was
+    // decided), never read from the settings here: the accuracy can change while the game runs, and a report accepted as
+    // published at once must not turn into one that waits for a fence.
+    const bool is_synced = QueryPublication::PublishesAtOnce(fences_delayed, is_fence, final_at_creation);
     const u64 early_page = gen_caching_indexing(cpu_addr).first;
     const u32 early_offset = gen_caching_indexing(cpu_addr).second;
     // docs/draw-path-plan.md 32.96 item 1 (QC-1): the operation is stored by value in the fence manager's queues as a

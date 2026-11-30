@@ -2781,9 +2781,9 @@ void RasterizerVulkan::RunCarried(const VideoCommon::RenderView::CarriedOp& op) 
         query_cache.CounterReset(static_cast<VideoCommon::QueryType>(op.query.type));
         break;
     case RV::CarriedKind::Query:
-        query_cache.CounterReportAt(static_cast<DAddr>(op.query.address), static_cast<VideoCommon::QueryType>(op.query.type),
-                                    static_cast<VideoCommon::QueryPropertiesFlags>(op.query.flags), op.query.payload,
-                                    op.query.subreport);
+        ReportAt(static_cast<DAddr>(op.query.address), static_cast<VideoCommon::QueryType>(op.query.type),
+                 static_cast<VideoCommon::QueryPropertiesFlags>(op.query.flags), op.query.payload, op.query.subreport,
+                 VideoCommon::FencesDelayed());
         break;
     }
 }
@@ -2965,8 +2965,8 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
         break;
     }
     case RV::PacketKind::Query:
-        query_cache.CounterReportAt(slot.query.address, slot.query.type, slot.query.flags, slot.query.payload,
-                                    slot.query.subreport);
+        ReportAt(slot.query.address, slot.query.type, slot.query.flags, slot.query.payload, slot.query.subreport,
+                 VideoCommon::FencesDelayed());
         break;
     case RV::PacketKind::ResetCounter:
         query_cache.CounterReset(slot.query.type);
@@ -4151,6 +4151,31 @@ struct RasterizerVulkan::QueryFlushProbe {
     }
 };
 
+void RasterizerVulkan::ReportAt(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
+                                u32 payload, u32 subreport, bool fences_delayed) {
+    const bool fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
+    if (fence) {
+        // CounterReportAt hands the report to a coalesced signal, whose wrapper takes this answer instead of reading the
+        // settings (SignalFenceCoalesced*): the report and its signal act on one decision (10.135 Q1-B1).
+        handed_fence_decision.Hand(fences_delayed);
+    }
+    SCOPE_EXIT {
+        // Whatever the report did, nothing stays handed for the next signal on this thread.
+        if (handed_fence_decision.Drop()) [[unlikely]] {
+            // Nothing failed silently: the report did not reach a coalesced signal. It ran as CounterReportAt chose.
+            VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_fence_unhanded, 1);
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(Render_Vulkan,
+                          "[RenderThread] a report with a fence at {:#x} did not reach a coalesced signal; its fence "
+                          "decision was not taken ({} so far)",
+                          device_addr, note.total);
+            }
+        }
+    };
+    query_cache.CounterReportAt(device_addr, type, flags, payload, subreport, fences_delayed);
+}
+
 bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type,
                                                VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport,
                                                std::optional<PayloadVerifyRead>& verify_read) {
@@ -4195,24 +4220,10 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
         device_memory.ReadBlockUnsafe(device_addr, verify_read->before.data(), bytes);
         return false;
     }
-    if (in.fence) {
-        // CounterReportAt hands a report with a fence to SignalFenceCoalesced (is_synced) or to SignalFenceCoalescedDeferred
-        // (the accuracy changed to delayed since the answer was read); the wrapper takes the handed answer and runs the
-        // report here, on E, as coalesced_signal_wait=none skips R.
-        handed_fence_decision.Hand(in.fences_delayed);
-    }
-    query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
-    if (in.fence && handed_fence_decision.Drop()) [[unlikely]] {
-        // Nothing failed silently: the report did not reach a coalesced signal. It ran as CounterReportAt chose.
-        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_fence_unhanded, 1);
-        static Common::LogBudget budget{16};
-        if (const auto note = budget.Next(); note.log) {
-            LOG_ERROR(Render_Vulkan,
-                      "[RenderThread] payload_query_on_engine=fence: a report with a fence at {:#x} did not reach a coalesced "
-                      "signal; the decision was not taken ({} so far)",
-                      device_addr, note.total);
-        }
-    }
+    // CounterReportAt hands a report with a fence to SignalFenceCoalesced (is_synced) or to SignalFenceCoalescedDeferred;
+    // the answer read above is the one it publishes by and the one the wrapper takes, so the report runs here, on E, as
+    // coalesced_signal_wait=none skips R. (A report without a fence ignores it.)
+    ReportAt(device_addr, type, flags, payload, subreport, in.fences_delayed);
     if (VideoCommon::BackStats::Enabled()) {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_reports_on_e, 1);
         if (in.fence) {
@@ -4258,16 +4269,15 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     CheckPayloadVerify(payload_verify);
+    // CounterReport drops an address with no translation; the translation is E's here, the decision read once, below.
+    const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
     if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
-        const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
         NoteSamplesSyncRange(device_addr,
                              VideoCommon::Samples::ReportWidth(True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout)));
-        if (device_addr) {
-            query_cache.CounterReportAt(*device_addr, type, flags, payload, subreport);
-        }
-        return;
     }
-    query_cache.CounterReport(gpu_addr, type, flags, payload, subreport);
+    if (device_addr) {
+        ReportAt(*device_addr, type, flags, payload, subreport, VideoCommon::FencesDelayed());
+    }
 }
 
 bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType type,
@@ -4283,7 +4293,7 @@ bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType t
         NoteSamplesSyncRange(device_addr,
                              VideoCommon::Samples::ReportWidth(True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout)));
     }
-    query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
+    ReportAt(device_addr, type, flags, payload, subreport, VideoCommon::FencesDelayed());
     return true;
 }
 

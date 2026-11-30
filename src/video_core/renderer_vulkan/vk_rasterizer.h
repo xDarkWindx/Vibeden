@@ -556,6 +556,12 @@ private:
     /// and the caller catches R up, calls CheckPayloadVerify and makes the report as before.
     bool TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
                                  u32 payload, u32 subreport, std::optional<PayloadVerifyRead>& verify_read);
+    /// docs/critical-path-study.md 10.135 Q1-B1: one counter report at a device address, with the fence decision of its caller
+    /// (VideoCommon::FencesDelayed(), read once where the report was decided). A report with a fence hands the decision to
+    /// the coalesced signal too, which takes it instead of reading the settings again; a decision the signal did not take is
+    /// counted and logged (payload_fence_unhanded, must be 0).
+    void ReportAt(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags, u32 payload,
+                  u32 subreport, bool fences_delayed);
     /// After the catch-up and before the report writes: R changed the bytes in between (disagree), counted and logged.
     void CheckPayloadVerify(const std::optional<PayloadVerifyRead>& verify_read);
     /// posted_blit (policy, docs/critical-path-study.md 10.129 B1) as in effect: the selection with render_thread=on, off
