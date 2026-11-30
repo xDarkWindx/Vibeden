@@ -3832,6 +3832,9 @@ std::optional<QString> MainWindow::ApplyThemeChoice(const DesktopTheme::ThemeCho
 
 void MainWindow::PopulateThemesMenu() {
     QMenu* menu = ui->menu_View_Themes;
+    // clear() deletes only the actions this menu owns; a submenu made by addMenu() is a child QMenu
+    // that owns its own action, so it would survive and pile up on every aboutToShow.
+    qDeleteAll(menu->findChildren<QMenu*>(Qt::FindDirectChildrenOnly));
     menu->clear();
     const auto& packages = theme_host->Packages();
     const DesktopTheme::ThemeChoice current = theme_host->Current();
