@@ -24,8 +24,8 @@
 // renderer's construction); the parts keep their own protocols for the threads that use them. Pure (standard library and
 // the part headers); the tests are src/tests/video_core/page_ledger.cpp (frame-stats-harness).
 //
-// Include order: gpu_written_pages.h includes this header at its END, so that every file that reads its session
-// accessors keeps compiling unchanged. This header therefore never includes held_write_mirror.h (reached
+// Include order: gpu_written_pages.h and quiet_pages.h include this header at their END, so that every file that reads
+// their session accessors keeps compiling unchanged. This header therefore never includes held_write_mirror.h (reached
 // from gpu_written_list.h -> gpu_written_pages.h -> here, it would be read before gpu_written_list.h is complete): the
 // ledger holds the mirror by pointer, AttachHeldWriteMirror is a template instantiated only by its caller, which has the
 // whole class, and it leaves BeginSession the clear to run.
@@ -204,6 +204,13 @@ inline constinit PageLedger session_page_ledger{};
 /// and session reset as the set above.
 [[nodiscard]] inline GpuWrittenPages& SessionGpuReachPages() {
     return session_page_ledger.GpuReach();
+}
+
+/// The session maps published and empty: the quiet part of BeginSession, then PublishQuiet. For a caller with no
+/// lifecycle (the tests); the rasterizer calls PublishQuiet and the lifecycle clears.
+inline void BeginSessionQuietPages() {
+    session_page_ledger.ClearQuietIfAny();
+    session_page_ledger.PublishQuiet();
 }
 
 /// The emulator, before the first Reset (core.cpp): Reset begins this ledger from then on.

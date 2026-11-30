@@ -71,6 +71,7 @@
 #include "video_core/list_diag/thread_mark.h"
 #include "video_core/render_thread.h"
 #include "video_core/gpu_written_pages.h"
+#include "video_core/page_ledger.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
 #include "video_core/session_lifecycle.h"
@@ -1070,7 +1071,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     // before any cache is used; on the other backends it stays null and every hook is one test of a null pointer. The owner
     // maps (texture, shader; docs/critical-path-study.md 10.126) are created with it; the texture one is read and set by
     // the texture half of a guest write when cpu_write_texture_notice is not locked (10.133 T2).
-    VideoCommon::BeginSessionQuietPages();
+    // 10.140 (U1): the maps are the page ledger's; it creates them the first time and the session lifecycle clears them.
+    VideoCommon::session_page_ledger.PublishQuiet();
     LOG_INFO(Render_Vulkan,
              "[QuietInvalidations] a FlushCaching batch or an inline upload whose 4 KiB pages all carry the quiet bit is not "
              "given to the caches and takes none of their locks; the bits are set after a locked pass found nothing to do and "

@@ -339,12 +339,14 @@ inline void ArmOwnerPages(QuietPages* general, QuietPages* owner, std::uint64_t 
     }
 }
 
-/// The map of this emulation session, or null until a Vulkan rasterizer creates it (the other backends never do, and every
-/// hook is one test of this pointer). Created by BeginSessionQuietPages when the rasterizer is built, before any other
-/// thread can use it; never freed (512 KiB, once per process).
+/// The map of this emulation session, or null until a Vulkan rasterizer publishes it (the other backends never do, and
+/// every hook is one test of this pointer). The map is the page ledger's (video_core/page_ledger.h, critical-path-study.md
+/// 10.140 U1): published by PageLedger::PublishQuiet when the rasterizer is built, before any other thread can use it,
+/// cleared by the ledger at the start of every session; never freed (512 KiB, once per process).
 inline std::atomic<QuietPages*> session_quiet_pages{nullptr};
 
-/// The index of owners: one map per QuietOwner, created and cleared with the general map (512 KiB each, never freed).
+/// The index of owners: one map per QuietOwner, the ledger's too, published and cleared with the general map (512 KiB
+/// each, never freed).
 inline std::array<std::atomic<QuietPages*>, QuietOwnerCount> session_owner_quiet_pages{};
 
 [[nodiscard]] inline QuietPages* SessionQuietPages() noexcept {
@@ -360,23 +362,8 @@ inline void ArmSessionQuietPages(QuietOwner owner, std::uint64_t address, std::u
     ArmOwnerPages(SessionQuietPages(), SessionOwnerQuietPages(owner), address, size);
 }
 
-inline void BeginSessionQuietPages() {
-    // The owner maps first, so a site that finds the general map finds its owner map too (both precede other threads).
-    for (std::atomic<QuietPages*>& slot : session_owner_quiet_pages) {
-        QuietPages* const owner = slot.load(std::memory_order_relaxed);
-        if (owner == nullptr) {
-            slot.store(new QuietPages(), std::memory_order_release);
-        } else {
-            owner->Clear();
-        }
-    }
-    QuietPages* pages = session_quiet_pages.load(std::memory_order_relaxed);
-    if (pages == nullptr) {
-        pages = new QuietPages();
-        session_quiet_pages.store(pages, std::memory_order_release);
-    } else {
-        pages->Clear();
-    }
-}
-
 } // namespace VideoCommon
+
+// The session part (PageLedger, BeginSessionQuietPages) at the end: the ledger needs QuietPages complete, and every file
+// that reads the session maps through this header keeps finding all of it here.
+#include "video_core/page_ledger.h"
