@@ -4559,3 +4559,116 @@ arquivo, não lidos um a um; o caminho de imagem que troca de endereço sem pass
 não foi procurado, e U3 começa por esse `grep`; a referência não tem estrutura equivalente que eu tenha lido.
 
 **Estado:** `em desenho`; U1 pode ir ao codador (não muda comportamento), U2 a U5 depois do parecer.
+
+### 10.141 Desenho: fence de verdade, upload inline e dispatch no fluxo único (planejador, 2026-11-30; sobre `840417ca`)
+
+Segundo item da fila de 10.139. Três consumidores do pacote imutável (G3); os três mantêm o caminho de hoje atrás de
+política e contam, por motivo, o que não postam.
+
+**O que os logs guardados dizem** (medido, `fb02184`, uma janela por partida; antes da leva 1):
+
+| | FE na praça | Ocarina (duas partidas) |
+| --- | --- | --- |
+| fences de verdade | ~800/s | ~410/s |
+| dispatches | ~6.200/s (0 postados) | ~800/s |
+| uploads inline: sem alcançar; alcançando | 308/s; 0 | ~500/s; 460 a 1.200/s |
+| a render atrás na entrada de fence | 51/s, 0,1 ms/s de espera | 1/s, 0,0 ms/s |
+| a render atrás na entrada de dispatch | 0/s | 0/s |
+| para comparar: maiores esperas da trás pela render | draw emprestado 49 ms/s mais 27 parada; blit 16 | flush de memória 10 a 86; query 26; `wait for idle` 6 a 18 |
+
+Ou seja: **nas entradas de fence e de dispatch quase não há espera hoje;** o upload inline é o que ainda alcança, e
+só no Ocarina. O que os pacotes de fence e de dispatch compram é outro: o trabalho do dispatch
+sai da trás (`DispatchCompute` é 7,4% da trás no FE e 5,9% no Ocarina, 10.124; a metade de buffers fica), e o fluxo
+fica único, para que fence e dispatch não virem a próxima espera quando flush, query e `wait for idle` saírem. Entram
+pela regra do usuário (desserializar independente do ganho), não por teto de quadro.
+
+**O que a referência faz** (relato de subagente sobre `xFritchx` `15345d1`, não relido por mim): posta sync point,
+referência e release forçado; o pacote de fence não leva o callback (a trás o roda, a render faz uma fence vazia), e
+no modo seguro o incremento do host vai para a fence da render, por um travamento registrado no Ocarina (o jogo
+reusava memória enquanto os downloads da fence ainda pousavam). No dispatch a trás resolve o pipeline, lê os handles
+e faz a metade de buffers por valor; a render monta uma vista própria do motor de compute e a troca no cache de
+texturas (já teve defeito: a trás leu pela vista trocada). Recusa buffers de texel, e dois hashes de shader fixos.
+**Aqui não se copia a vista trocada nem a lista de hashes:** o cache de texturas só lê cinco valores do motor de
+compute, num sítio (verificado: `texture_cache.h`, a sincronização dos descritores de compute), e eles viajam.
+
+#### FN1: fence postada (`posted_fence` = `off` | `on`)
+
+- **Entradas:** `RasterizerVulkan::SignalSyncPoint`, `SignalReference` e `ReleaseFences(false)`, na trás. As outras
+  (`ReleaseFences(true)`, `PendingFenceWork`, `SyncOperation`, `SignalFenceBehind`, o `SignalFence` de sync do
+  `DmaPusher`) seguem alcançando, contadas por entrada.
+- **Dono (regra 1 de 10.135):** o gerenciador de fences é da render; outra thread só entra com a render parada, como
+  hoje. Contador "tem de dar 0": entrada no gerenciador fora dessas duas condições.
+- **Decisão pura** em `render_view.h`, `DecideFencePost`: posta; **pula** (`ReleaseFences(false)` sem sinal agrupado
+  pendente: com thread de fences, que o Vulkan tem, `WaitPendingFences(false)` não faz mais nada; verificado em
+  `fence_manager.h` e `vk_fence_manager.h`); ou
+  alcança, com motivo (política, render desligada, thread que não é a trás, sem vaga de pacote, release forçado).
+- **O pacote** (`PacketKind::Fence`) leva só o tipo e o valor. Nenhum callback atravessa: o incremento do host do
+  sync point é criado na render, ao tocar, e roda como hoje (na hora, ou na thread de fences com fence atrasada).
+  Nenhuma operação que escreve memória do jogo entra neste caminho.
+- **Na trás, no post:** o incremento do convidado do sync point (`SyncpointManager::IncrementGuest`, atômico), que
+  hoje está dentro de `FenceManager::SignalSyncPoint`: o gerenciador ganha a entrada que faz só a fence com o
+  incremento do host. E `NoteExternalQuietUniformWrite`, como hoje. A trás **não lê** `FencesDelayed()` aqui: não
+  decide nada com ele; quem lê é a render, uma vez (regra 2).
+- **Ordem para o jogo:** o host só é incrementado depois de a render gravar tudo o que veio antes, como hoje.
+- **Contadores:** postadas por tipo; puladas; alcançadas por motivo; quantas vezes a render estava atrás no post.
+- **Mutantes:** pular com sinal pendente; postar o release forçado; postar de thread que não é a trás; incrementar o
+  host na trás.
+- **Arquivos:** `render_view.h`, `vk_rasterizer.cpp`/`.h`, `fence_manager.h`, o registro de políticas,
+  `docs/env-switches.md`, o teste de `render_view` e `fence_manager_deferred.cpp`.
+
+#### IU1: upload inline em página com dado da GPU, como operação de buffer postada
+
+Depois do B2a. Hoje `AccelerateInlineToMemory` só não alcança quando todas as páginas estão quietas no mapa geral.
+Com os donos de T1, o caso "só o cache de buffers tem algo aqui" passa a ser reconhecível: dono de texturas e de
+shaders quietos na faixa, e a guarda de escrita (`ProbeStreamWrite`) dizendo que corre adiante. Nesse caso a escrita
+na memória é da trás, como hoje, e a parte do cache de buffers (`InlineMemory`, ou `WriteMemory`) vira a terceira
+operação de `posted_buffer_ops`, com as mesmas três condições do B2 (página de lista, guarda, fence atrasada) e o
+endereço de dispositivo traduzido uma vez. A invalidação de query fica na trás só se não houver report postado nem
+ativo na faixa (a pergunta do Q1); senão, caminho de hoje. Contadores e mutantes: os do B2, mais "dono de texturas
+não quieto e mesmo assim postou".
+
+#### DC: dispatch postado, em quatro fatias
+
+O draw já tem a forma: decisão com `LendReason`, captura de handles na trás, metade de buffers na trás com comandos
+destacados, vista para a render, metade de texturas na render. O dispatch vira o segundo cliente dela.
+
+- **DC1, duas metades no lugar** (`compute_sides` = `joint` | `split`; mesma thread, nada postado).
+  `ComputePipeline::Configure` se divide em: capturar as palavras de handle (as leituras de memória de `read_handle`,
+  na ordem dos descritores); metade de buffers (estado dos uniformes, storage, `UpdateComputeBuffers`,
+  `BindHostComputeBuffers`, barreira pós-cópia); metade de texturas (descritores, samplers, `FillImageViews`,
+  `PushImageDescriptors`). Em `split`, buffers inteiros antes de texturas, como o draw. Com descritor de buffer de
+  texel o pipeline fica em `joint` (motivo `TexelBuffers`). **Leva o censo:** por janela, quantos dispatches cairiam
+  em cada motivo de recusa de DC3. É a fatia que prova a troca de ordem com a imagem na tela.
+- **DC2, as tabelas viajam** (comportamento igual). A sincronização dos descritores de compute do cache de texturas
+  recebe `ComputeTables` (endereço e limite de TIC e de TSC, já com `linked_tsc` resolvido) em vez de ler o motor.
+  Depois dela o cache de texturas não tem mais nenhuma leitura de `kepler_compute`.
+- **DC3, o pacote** (`posted_dispatch` = `off` | `on`; exige `compute_sides=split`). Dispatch direto.
+  - *Na trás:* `FlushWork` e `FlushCaching` como hoje; pipeline por `CurrentComputePipeline` (tem de estar
+    construído); captura; vaga com o portão de preparo, na sequência de `TryPostDraw`; sob `buffer_cache.mutex`, com
+    os comandos destacados em **dois segmentos**: *antes* (a metade de buffers) e *depois* (`FlushStorageWrites`, o
+    espalhamento do storage agrupado). As marcas de "escrito pela GPU" dos binds de storage continuam sendo postas
+    aqui, na posição da trás. Para cada imagem escrita, a trás lê a entrada da TIC e marca as páginas como o B1 marca
+    as superfícies do blit (`NoteBlitSurfaces`; vira posição no U4 de 10.140).
+  - *No pacote:* ponteiro do pipeline, palavras de handle, `ComputeTables`, a grade, os dois segmentos.
+  - *Na render:* segmento *antes*; metade de texturas; bind; barreira; dispatch; `NoteComputeDispatch`; segmento
+    *depois*. A render não lê o motor de compute nem toma a trava de buffers.
+  - *Caminho de hoje, contado por motivo:* buffers de texel; indireto (endereço ou slot de lista); storage escrito que
+    toca página de lista (`MeetsListPages`, do B2: a cópia da página só vale gravada depois do produtor);
+    `native_read_back=trap-early` ligado (`RecordEarlyDownloads`); TIC de imagem escrita ilegível ou sem mapa;
+    pipeline não construído; fence `Accurate` (`BufferSync`, como no draw); diagnóstico; vista sem semente.
+  - *Mutantes:* render lendo o motor; segmento *depois* antes do dispatch; não marcar imagem escrita; postar com
+    página de lista; capturar handles depois do post.
+- **DC4, o que DC3 deixou:** indireto por endereço (a trás obtém o buffer dos argumentos na metade dela, a render
+  dispara dele), slot de lista, página de lista com a cópia no segmento *depois*, buffers de texel. Um por commit, na
+  ordem que o censo de DC1 der.
+
+**Não há `verify` para postar:** não se roda o mesmo dispatch ou a mesma fence pelos dois caminhos. O que cobre:
+DC1 e DC2 rodam em todo dispatch com a thread de hoje; os contadores "tem de dar 0" (dono do gerenciador de fences,
+render lendo o motor de compute, pacote tocado com pipeline destruído); e a partida com a imagem conferida.
+
+**Lacunas declaradas:** não li quem é dono dos slots de lista (`list_slots->DispatchArguments`); não medi quantos
+dispatches escrevem página de lista ou imagem (o censo de DC1 diz); a ordem de `FillImageViews` antes de `UpdateComputeBuffers` foi julgada indiferente por leitura, não por teste
+(DC1 é o teste).
+
+**Estado:** `em desenho`. FN1, DC1 e DC2 podem ir ao codador depois do U1; IU1 espera o B2a; DC3 espera o parecer.
+

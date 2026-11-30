@@ -9,6 +9,9 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 
 2. **U1** de `critical-path-study.md` 10.140 (o livro de páginas como dono único das estruturas de hoje; comportamento
    igual). **Não despachar U2 a U5:** esperam o parecer do rascunho 10.140.
+3. De `critical-path-study.md` 10.141, nesta ordem: **FN1** (fence postada), **DC1** (dispatch em duas metades no
+   lugar, com o censo) e **DC2** (as tabelas de compute viajam). **Não despachar IU1** (espera o B2a) **nem DC3 e DC4**
+   (esperam o parecer).
 
 Já no `dev`, padrão no caminho de hoje: leva 1, T1, T2, N1, N2, B1, B2, F1, Q1, W1, E1 a E3 e os deltas de 10.135.
 F1, Q1 e T2 aprovados no diff (10.137).

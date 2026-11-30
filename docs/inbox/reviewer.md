@@ -22,3 +22,7 @@ F1, Q1 e T2 aprovados no diff. B2-B1 volta ao planejador. A promoção dos modos
 consumidor? Onde a posição substitui marca grudenta, falta algum leitor da render que não esteja coberto? A posição
 gravada pela render ao tirar a imagem (`Posted()`) fecha a janela do pacote já postado, ou sobra caso? U1 (sem
 mudança de comportamento) já foi ao codador; U2 a U5 esperam este parecer.
+
+**Desenho 10.141 (fence, upload inline e dispatch postados), a ler:** o pacote de fence sem callback e com o incremento
+do host na render mantém a ordem que o jogo vê? No DC3, os dois segmentos de comandos destacados e a marca das
+imagens escritas cobrem o que a trás lê depois? FN1, DC1 e DC2 já foram ao codador; IU1 e DC3 esperam.
