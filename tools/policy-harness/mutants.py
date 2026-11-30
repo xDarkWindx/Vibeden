@@ -230,6 +230,17 @@ MUTATIONS = [
     ("mqr-stale-classified-compat", REGISTRY, r'\{"stale", "experimental",', '{"stale", "compat",'),
     ("mqr-note-missing", REGISTRY, r'"selectable, relaxed, declared \(the default from draw-path-plan\.md 32\.215 to 2026-11-29; the Ocarina flickers with it, "\n     "critical-path-study\.md 10\.83\): a macro\'s read of a counter report does not catch the "\n     "render thread up when only reports touched its page \(render_thread=on; inactive otherwise, said in the log\); "\n     "counted"', '""'),
     ("mqr-forced-by-render-thread", REGISTRY, r'const bool macro_query_reads_stale = Sel\(resolution, "macro_query_reads"\)\.mode == 1;', 'const bool macro_query_reads_stale = Sel(resolution, "macro_query_reads").mode == 1 || Sel(resolution, "render_thread").mode == 1;'),
+    # exact_query_flush and payload_query_on_engine (docs/critical-path-study.md 10.125 P1), the registry entries and the
+    # projections.
+    ("eqf-default-off", REGISTRY, r'kExactQueryFlushModes, 1,', 'kExactQueryFlushModes, 0,'),
+    ("eqf-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "default since critical-path-study\.md 10\.125 P1, relaxed, declared \(10\.108\): a guest', '{"on", "compat",\n     "default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a guest'),
+    ("eqf-verify-named-check", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the full flush', '{"check", "experimental",\n     "diagnostic: the full flush'),
+    ("eqf-projection-reads-neighbour", REGISTRY, r'static_cast<ExactQueryFlush>\(Sel\(resolution, "exact_query_flush"\)\.mode\)', 'static_cast<ExactQueryFlush>(Sel(resolution, "uniform_keep_reuse").mode)'),
+    ("eqf-enum-order-swapped", REGISTRY, r'ExactQueryFlush : std::uint8_t \{ Off = 0, On = 1, Verify = 2 \}', 'ExactQueryFlush : std::uint8_t { Off = 0, On = 2, Verify = 1 }'),
+    ("poe-default-off", REGISTRY, r'kPayloadQueryOnEngineModes, 1,', 'kPayloadQueryOnEngineModes, 0,'),
+    ("poe-on-note-missing", REGISTRY, r'"default since critical-path-study\.md 10\.125 P1, relaxed, declared \(10\.108\): a Payload report clear of the render "\n     "thread\'s work runs on the engine\'s thread without a catch-up \(needs exact_query_flush other than off and "\n     "render_thread=on; inactive otherwise, said in the log\); counted; A/B against off owed before main"', '""'),
+    ("poe-projection-always-off", REGISTRY, r'const bool payload_query_on_engine = Sel\(resolution, "payload_query_on_engine"\)\.mode == 1;', 'const bool payload_query_on_engine = false;'),
+    ("poe-projection-reads-exact", REGISTRY, r'const bool payload_query_on_engine = Sel\(resolution, "payload_query_on_engine"\)\.mode == 1;', 'const bool payload_query_on_engine = Sel(resolution, "exact_query_flush").mode == 1;'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),
