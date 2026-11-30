@@ -3,7 +3,7 @@
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor"), um pacote por codador.
 Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje.
 
-1. **T1 e T2** de `critical-path-study.md` 10.126 (donos de página; aviso de texturas depois do store, padrão `locked`).
+1. **T2** de `critical-path-study.md` 10.126 (aviso de texturas depois do store, padrão `locked`): **bloqueado** por T-B1 e T-B2 (10.130). T1 entrou em `39539ecd`.
 2. **N1 e N2** de 10.129 (esperas da frente; padrões `all` e `sync`). Depois de T2: tocam `vk_rasterizer.cpp`.
 3. **B1 e B2** de 10.129 (blit postado e DMA de buffer como pacote; padrão `off`). Depois de N1, um após o outro.
 4. **F1, Q1 e W1** de 10.129 (sinal agrupado sem alcance; report com fence na trás; `wait for idle` com os valores do `GuestStreamer`), nessa ordem, depois de B2. Padrões no caminho de hoje.
