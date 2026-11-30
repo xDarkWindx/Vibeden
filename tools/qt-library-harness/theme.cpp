@@ -4022,9 +4022,9 @@ void ExerciseAppearancePicker() {
     CHECK(interface_theme->count() == 2 && library_theme->count() == 3);
     CHECK(interface_theme->currentText() == QString::fromStdString(classic.name));
     CHECK(colors()->count() == 7 && colors()->currentData().toString() == QStringLiteral("system") &&
-          colors()->itemText(colors()->findData(QStringLiteral("dark"))) == QStringLiteral("Escuro"));
+          colors()->itemText(colors()->findData(QStringLiteral("dark"))) == QStringLiteral("Dark"));
     auto* form = picker.findChild<QFormLayout*>();
-    CHECK(form && qobject_cast<QLabel*>(form->labelForField(colors()))->text() == QStringLiteral("Cores"));
+    CHECK(form && qobject_cast<QLabel*>(form->labelForField(colors()))->text() == QStringLiteral("Colors"));
 
     // Nothing changed: nothing is applied. A combo change applies and commits at once.
     CHECK(!picker.Apply() && calls == 0);
