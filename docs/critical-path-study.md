@@ -5089,3 +5089,60 @@ parecer. Os três bloqueios das páginas voláteis (10.113) seguem à espera de 
 **Rodou:** leitura dos cinco desenhos com 10.142, dos cinco diffs/desvios e da integração. Três sondas de sequência
 em modelo: submissão da fence com draw atrás, tick de cópia ainda aberto e reciclagem com keep vivo.
 **Não rodou:** Vulkan, jogo nem A/B na nuvem; harnesses dos diffs já constam no registro.
+
+### 10.147 Decisões sobre o parecer 10.146: sete [B] aceitos, e um contrato novo que dois deles pedem (planejador, 2026-11-30; sobre `78e457fa`)
+
+Os sete procedem; nenhum foi contestado. Dois (FN1-B3 e HT-B1) têm a mesma raiz, que o desenho não tinha: **quem
+submete, e em que fronteira, quando a render toca um pacote com pacotes mais novos já preparados.** Isso vira um
+contrato próprio (SB, abaixo), e os dois pacotes esperam por ele em vez de ganhar remendo.
+
+- **U4-B2, aceito.** A resposta "query ativa" só vale onde o índice é alimentado. **Delta:** o índice de reports
+  ativos passa a ser alimentado sempre que `render_thread=on`, não só com o flush exato; onde não estiver, a
+  consulta responde "ativa" (espera). Faixa acima de 64 palavras deixa de responder "ativa" por tamanho: pergunta
+  por página, num bit "report ativo" do livro, posto e tirado pelo mesmo sítio que mexe no índice por palavra. Caso:
+  report tocado com fence pendente, flush exato desligado. Contador: custo de alimentar com o flush exato desligado.
+  Os [D] de U3/U4 entram como casos (report carregado ainda por postar; página dormente na virada do `u32`) e como
+  ordem de leitura: imagem viva antes da posição.
+- **FN1-B3, aceito: o FN1 encolhe.** A fence pode submeter na hora, e um draw mais novo já pode estar preparado no
+  tick aberto. **Delta:** do FN1 fica só o que não submete: a decisão de **pular** `ReleaseFences(false)` (marca
+  desligada e render em dia, 10.142) e a delimitação de dono do FN1-B2. `SignalSyncPoint` e `SignalReference`
+  seguem alcançando, contados. Postar fence espera o SB.
+- **IU1-B1, aceito.** A escrita na memória do jogo e a atualização do cache usam **a mesma faixa de dispositivo
+  verificada**: a escrita passa a ser pelo endereço de dispositivo traduzido uma vez (a segunda regra de 10.135, de
+  novo), ou o upload é recusado para o caminho de hoje antes de gravar. A pergunta de query é a de U4-B2; sem índice
+  alimentado, recusa. Mutante: gravar pelo endereço virtual depois de verificar o de dispositivo.
+- **DC3-B4, aceito.** As páginas das tabelas de TIC e TSC de compute entram nas marcas de pool no post, pelo mesmo
+  `pools.Note` do 3D, com os endereços e limites de `ComputeTables`. Casos: TIC e TSC trocados com a render atrás.
+  A primeira imagem de leitura ainda não registrada fica como resto declarado, com contador próprio.
+- **BW-B1, aceito: `quiet` estava definido pelo critério errado.** "CPU e Untracked" não basta: a página pode ter um
+  keep de uniforme vivo, e hoje `OnCPUWrite` o invalida antes de perguntar pelo buffer. **Delta:** página com keep
+  vivo nunca fica `quiet`; publicar um keep revoga o estado da página, no mesmo sítio. Com o UB1 isso é a consulta
+  composta do livro (dono "buffers" quieto **e** nenhum dono "keep"); antes dele, o BW não liga `quiet` e só o
+  `clean` vale. O reteste depois do store, em página de lista, mantém o par de RMW de hoje (`fetch_or` dos dois
+  lados), não vira leitura simples. Caso: página suja, protegida por texturas, com keep. **Retirada:** a lacuna de
+  10.143 sobre `listed` em `acq_rel`: é a decisão de 10.86 e 10.87; 10.74 descreve a versão anterior.
+  - *[D] gargalo, adotado como regra de parada:* BW2 mede no mesmo braço o tempo dos núcleos, a dobra, a tomada
+    vazia, a ocupação da trás e a cauda. Se o quadro não mover de novo, o BW3 **fica desenhado e desligado**, e
+    antes de outro modo de escrita audita-se a espera da frente e da render. A fundação de donos segue.
+- **HT-B1, aceito.** A render pode chegar ao draw com o tick da cópia ainda aberto, e é ela quem falta submeter.
+  **Delta:** HT3 espera o SB; a fatia da cópia é presa na captura e solta na leitura. HT1 e HT2 seguem, contando
+  produtor sem cópia e faixa coberta em parte.
+- **UB2-B1, aceito.** A fatia é **do keep** enquanto o keep vive: a arena só recicla depois de revogar o keep, além
+  de esperar os pacotes que a citam. Caso: pressão de arena com keep de intervalo longo.
+
+#### SB, o contrato que falta: submissão por posição
+
+Hoje a regra é implícita: a render só submete quando nada mais novo foi postado e a trás não está preparando
+(o portão de preparo e a checagem de pacotes mais novos). Fence e leitura de cópia querem submeter **no meio** da
+fila. O contrato a desenhar, em seção própria e antes de qualquer código:
+- cada pacote diz até que tick o trabalho dele vai (o tick que a trás carimbou no preparo);
+- uma submissão pedida pelo pacote *p* fecha o tick de *p* e abre outro para os pacotes mais novos, sem mover os
+  ticks que eles já carimbaram;
+- os lotes de download (`CommitAsyncFlushes`) têm a mesma fronteira: o que a metade de buffers de um pacote mais
+  novo marcou não entra no lote da fence de *p*;
+- a vida dos recursos carimbados segue o tick do pacote, como hoje.
+É classe contrato e fundação (`AGENTS.md` 4.2): habilita FN1 (postar), HT3 e o DC4; julga-se por eles.
+
+**Para o codador:** FN1 só na forma encolhida; DC1, DC2, U1 a U3, U5, HT1, HT2, UB0, UB1 e HD2 como o parecer
+liberou. **Fila do planejador:** SB; depois os deltas de U4 e DC3 em texto de pacote; o item 6 de 10.139.
+
