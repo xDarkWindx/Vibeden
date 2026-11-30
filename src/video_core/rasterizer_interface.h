@@ -219,6 +219,12 @@ public:
 
     virtual bool OnCPUWrite(PAddr addr, u64 size) = 0;
 
+    /// docs/critical-path-study.md 10.133 T2 (cpu_write_texture_notice=map). Called by the guest thread AFTER the store of
+    /// a write (core/memory.cpp CompleteRasterizerWrite), only when OnCPUWrite left texture notices on this thread
+    /// (video_core/draw_shortcuts.h ThreadTextureNotices): a full fence, the texture owner's bits tested again, and the
+    /// ranges no longer quiet told to the texture cache with its lock. The default renderer never leaves any: nothing.
+    virtual void CompleteCPUWrite() {}
+
     /// docs/draw-path-plan.md 11 (E2a), policy held_write_answer=mirror. Called by the guest thread BEFORE OnCPUWrite, with
     /// no lock, and it changes nothing (only the statistics selection `verify` takes the lock, to compare): whether a lock-free mirror of the buffer cache already
     /// knows that OnCPUWrite(addr, size) would answer "held" (every page of the range registered, GPU-modified and not

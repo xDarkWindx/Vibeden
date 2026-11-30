@@ -89,6 +89,17 @@ public:
         return true;
     }
 
+    /// AllQuiet without the fence, for a caller that issued Fence() itself (one fence for several tests), or whose stale
+    /// "quiet" is caught by a later fenced test (the before-test of the texture notice, draw_shortcuts.h NoteTextureNotice).
+    [[nodiscard]] bool AllQuietUnfenced(std::uint64_t address, std::uint64_t size) const {
+        return AllQuietNoFence(address, size);
+    }
+
+    /// The full barrier a reader issues between its guest-memory store and its first bit test (see the file comment).
+    static void Fence() noexcept {
+        FullFence();
+    }
+
     // -----------------------------------------------------------------------------------------------------------------
     // Setter
 
@@ -305,9 +316,11 @@ private:
 };
 
 /// docs/critical-path-study.md 10.126 (G1, "owners per page"): besides the general map, one QuietPages per owner whose
-/// bit a later reader asks alone (the texture half of a guest write asks only these two). Same class, same protocol, same
-/// tests; each owner map is armed by exactly the sites that arm the general map for that owner, in the same call
-/// (ArmOwnerPages). Nothing reads or sets these maps yet: today they only follow the general map's clears.
+/// bit a later reader asks alone. Same class, same protocol, same tests; each owner map is armed by exactly the sites that
+/// arm the general map for that owner, in the same call (ArmOwnerPages). The texture map is read and set by the texture
+/// half of a guest write with cpu_write_texture_notice=map or verify (critical-path-study.md 10.133 T2: the reader is
+/// RasterizerVulkan::OnCPUWrite and CompleteCPUWrite, the setter its locked path under the texture cache lock); the shader
+/// map has no reader yet (10.130 T-B1: the shader entry arms after it reads the code).
 enum class QuietOwner : std::size_t {
     Texture, ///< TextureCache: ArmQuietPages and the two Arm of RegisterImage
     Shader,  ///< ShaderCache::Register

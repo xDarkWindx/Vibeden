@@ -1155,12 +1155,22 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     texture_cache.SetFrameStats(&gpu.FrameStats());
     // docs/draw-path-plan.md 20.1: the quiet-bit map of the invalidation readers and the arming sites of the caches. Created
     // before any cache is used; on the other backends it stays null and every hook is one test of a null pointer. The owner
-    // maps (texture, shader; docs/critical-path-study.md 10.126) are created with it and, for now, only armed.
+    // maps (texture, shader; docs/critical-path-study.md 10.126) are created with it; the texture one is read and set by
+    // the texture half of a guest write when cpu_write_texture_notice is not locked (10.133 T2).
     VideoCommon::BeginSessionQuietPages();
     LOG_INFO(Render_Vulkan,
              "[QuietInvalidations] a FlushCaching batch or an inline upload whose 4 KiB pages all carry the quiet bit is not "
              "given to the caches and takes none of their locks; the bits are set after a locked pass found nothing to do and "
              "cleared by every site that can make an invalidation do something (docs/draw-path-plan.md 20.1)");
+    // docs/critical-path-study.md 10.133 T2: said once when not locked. Locked: nothing is said and every guest write the
+    // buffer cache does not hold takes the texture cache lock before its store, as before.
+    if (cpu_write_texture_notice == Core::Policy::CpuWriteTextureNotice::Map) {
+        LOG_INFO(Render_Vulkan,
+                 "[CpuWriteTextureNotice] cpu_write_texture_notice=map (docs/critical-path-study.md 10.133 T2): a guest "
+                 "write whose 4 KiB pages all carry the texture owner's quiet bit takes no texture cache lock before its "
+                 "store; after the store the bits are tested again behind a full fence and a range the owner armed in "
+                 "between is told then; any other write is told before its store, as with locked");
+    }
     // docs/draw-path-plan.md 16.1: a diagnostic that removes the GPU's work to read the ceiling of the frame rate. Read
     // once; with `off` nothing is said and nothing below this line runs differently.
     diag_skip = static_cast<VideoCommon::DiagSkip::Mode>(Core::Policy::Session().diag_skip);
@@ -5116,16 +5126,76 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
     if (handled) {
         return true;
     }
-    {
+    // docs/critical-path-study.md 10.133 T2: the texture half. Locked (or no owner map): the code of before. Map: the
+    // before-test of draw_shortcuts.h; a range whose pages all carry the texture owner's quiet bit is noted on this thread
+    // and tested again after the store (CompleteCPUWrite, from the memory layer's CompleteRasterizerWrite); any other range
+    // is told now, before the store, with the lock, whose classification may set the bits.
+    VideoCommon::QuietPages* const texture_owner =
+        cpu_write_texture_notice == Core::Policy::CpuWriteTextureNotice::Map
+            ? VideoCommon::SessionOwnerQuietPages(VideoCommon::QuietOwner::Texture)
+            : nullptr;
+    if (texture_owner == nullptr) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCPUWriteTexture, render_thread.get()};
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
+    } else {
+        // No fence before this test: a stale "quiet" only moves the range to the after-test, which fences.
+        const VideoCommon::DrawShortcuts::TextureNoticeBefore before = VideoCommon::DrawShortcuts::NoteTextureNotice(
+            VideoCommon::DrawShortcuts::ThreadTextureNotices(), addr, size,
+            [texture_owner](u64 range_addr, u64 range_size) {
+                return texture_owner->AllQuietUnfenced(range_addr, range_size);
+            });
+        if (before != VideoCommon::DrawShortcuts::TextureNoticeBefore::Noted) {
+            (void)TextureWriteLocked(addr, size, texture_owner);
+        }
     }
+    // The shader half does not change (10.130 T-B1): before the store, for every write the buffer cache does not hold.
     pipeline_cache.InvalidateRegion(addr, size);
     return false;
+}
+
+void RasterizerVulkan::CompleteCPUWrite() {
+    // docs/critical-path-study.md 10.133 T2, the after-test: the guest's store is in memory (or an exclusive store failed).
+    // The owner map is created before any guest thread runs and never freed; a null one (no Vulkan session) tells every
+    // noted range, so none is dropped.
+    VideoCommon::QuietPages* const owner = VideoCommon::SessionOwnerQuietPages(VideoCommon::QuietOwner::Texture);
+    device_memory.BeginDeferredCachedUpdates(); // as OnCPUWrite: an unmap waits for this notice
+    SCOPE_EXIT {
+        device_memory.EndDeferredCachedUpdates();
+    };
+    (void)VideoCommon::DrawShortcuts::CompleteTextureNotices(
+        VideoCommon::DrawShortcuts::ThreadTextureNotices(), [] { VideoCommon::QuietPages::Fence(); },
+        [owner](u64 range_addr, u64 range_size) {
+            return owner != nullptr && owner->AllQuietUnfenced(range_addr, range_size);
+        },
+        [this, owner](u64 range_addr, u64 range_size) { (void)TextureWriteLocked(range_addr, range_size, owner); });
+}
+
+bool RasterizerVulkan::TextureWriteLocked(DAddr addr, u64 size, VideoCommon::QuietPages* owner) {
+    const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
+    std::scoped_lock lock{texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+    const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCPUWriteTexture, render_thread.get()};
+    lock_timer.Acquired();
+    if (owner == nullptr) {
+        texture_cache.WriteMemory(addr, size);
+        return false;
+    }
+    // The setter, in the mould of InnerInvalidation: the epoch BEFORE the classification; the whole pages, because a bit
+    // speaks for a page; the bits after the notice, only when no image of those pages would be marked (every image there
+    // is CPU-modified: telling the cache again changes nothing until an arming site, which clears the bit first).
+    const u64 epoch = owner->Epoch();
+    const auto [page_addr, page_size] = PageRange(addr, static_cast<std::size_t>(size));
+    const bool marks = page_size != 0 && texture_cache.WriteMemoryWouldMark(page_addr, page_size);
+    texture_cache.WriteMemory(addr, size);
+    if (!marks && page_size != 0) {
+        const std::pair<DAddr, std::size_t> range{page_addr, page_size};
+        (void)owner->SetBatch(epoch, std::span{&range, 1});
+    }
+    return marks;
 }
 
 bool RasterizerVulkan::TakeWriteCensus(void* self, VideoCommon::WritePageCensus::Summary& summary, u64& batches) {

@@ -286,6 +286,10 @@ public:
     /// sensible, false otherwise, addr and size must be a valid combination
     bool OnCPUWrite(DAddr addr, u64 size);
 
+    /// docs/critical-path-study.md 10.133 T2: after the store of a guest write whose OnCPUWrite left ranges on this thread
+    /// (RasterizerInterface::CompleteCPUWrite). The writing guest thread, after the store.
+    void CompleteCPUWrite();
+
     /// docs/draw-path-plan.md 11 (E2a): the lock-free question that comes before OnCPUWrite with
     /// held_write_answer=mirror (RasterizerInterface::QueryHeldWriteMirror). Any guest thread.
     [[nodiscard]] VideoCommon::HeldMirrorAnswer QueryHeldWriteMirror(DAddr addr, u64 size);

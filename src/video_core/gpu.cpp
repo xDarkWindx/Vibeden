@@ -564,6 +564,10 @@ struct GPU::Impl {
         return renderer->ReadRasterizer()->OnCPUWrite(addr, size);
     }
 
+    void CompleteCPUWrite() {
+        renderer->ReadRasterizer()->CompleteCPUWrite();
+    }
+
     VideoCommon::HeldMirrorAnswer QueryHeldWriteMirror(DAddr addr, u64 size) {
         return renderer->ReadRasterizer()->QueryHeldWriteMirror(addr, size);
     }
@@ -931,6 +935,10 @@ void GPU::InvalidateRegion(DAddr addr, u64 size, bool preserve_gpu_writes) {
 
 bool GPU::OnCPUWrite(DAddr addr, u64 size) {
     return impl->OnCPUWrite(addr, size);
+}
+
+void GPU::CompleteCPUWrite() {
+    impl->CompleteCPUWrite();
 }
 
 VideoCommon::HeldMirrorAnswer GPU::QueryHeldWriteMirror(DAddr addr, u64 size) {

@@ -40,6 +40,7 @@
 #include "video_core/list_diag.h"
 #include "video_core/gpu.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
+#include "video_core/draw_shortcuts.h"
 #include "video_core/gpu_written_list.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/host1x/host1x.h"
@@ -947,9 +948,15 @@ struct Memory::Impl {
     /// in guest memory, a notice that moved the CPU-overwrite generation (OnCPUWrite over GPU words of a list page) moves
     /// it again, so the front's snapshot taken in between is not used after the store. 15.68: a write the mirror held
     /// (no OnCPUWrite) rechecks its pages with one acq_rel read-modify-write and moves it if they became list pages.
-    /// Otherwise two thread-local reads.
-    static void CompleteRasterizerWrite() {
+    /// Otherwise two thread-local reads. docs/critical-path-study.md 10.133 T2 (cpu_write_texture_notice=map): the ranges
+    /// whose texture notice OnCPUWrite left for after the store are tested again here (the rasterizer fences first); with
+    /// the policy at locked or verify, one test of a member. Every caller runs it after its store, or after a failed
+    /// exclusive store, on the thread that ran HandleRasterizerWrite.
+    void CompleteRasterizerWrite() {
         VideoCommon::CompleteGuestCpuWrite();
+        if (texture_notice_map && VideoCommon::DrawShortcuts::ThreadTextureNotices().count != 0) [[unlikely]] {
+            system.GPU().CompleteCPUWrite();
+        }
     }
 
     /// `host_ptr`: the host pointer of `v_address` when the caller's walk already found it (GetPointerImpl hands it to an
@@ -1105,6 +1112,10 @@ struct Memory::Impl {
     Core::System& system;
     /// docs/draw-path-plan.md 11: the policy held_write_answer is `mirror` (read once; the policy is frozen per process).
     const bool held_mirror_policy{Core::Policy::Session().held_write_answer_mirror};
+    /// docs/critical-path-study.md 10.133 T2: the policy cpu_write_texture_notice is `map` (read once; frozen per process).
+    /// Only a renderer that notes ranges (Vulkan) leaves any for CompleteRasterizerWrite.
+    const bool texture_notice_map{Core::Policy::Session().cpu_write_texture_notice ==
+                                  Core::Policy::CpuWriteTextureNotice::Map};
     Tegra::MaxwellDeviceMemoryManager* gpu_device_memory{};
     Common::PageTable* current_page_table = nullptr;
 

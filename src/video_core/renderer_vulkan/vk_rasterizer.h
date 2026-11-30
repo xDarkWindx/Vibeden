@@ -56,6 +56,10 @@ class Maxwell3D;
 
 } // namespace Tegra
 
+namespace VideoCommon {
+class QuietPages;
+}
+
 namespace Vulkan {
 
 struct FramebufferTextureInfo;
@@ -145,6 +149,7 @@ public:
     void OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) override;
     bool TryCacheInvalidation(DAddr addr, u64 size) override;
     bool OnCPUWrite(DAddr addr, u64 size) override;
+    void CompleteCPUWrite() override;
     VideoCommon::HeldMirrorAnswer QueryHeldWriteMirror(DAddr addr, u64 size) override;
     void InvalidateGPUCache() override;
     void UnmapMemory(DAddr addr, u64 size) override;
@@ -476,6 +481,15 @@ private:
     u64 write_census_mark{0}; ///< The epoch at the start of the report period
     VideoCommon::BackStats::WriteCensusSource write_census_source;
     static bool TakeWriteCensus(void* self, VideoCommon::WritePageCensus::Summary& summary, u64& batches);
+
+    /// docs/critical-path-study.md 10.133 T2: cpu_write_texture_notice (policy), read once; guest threads read it with no
+    /// lock (it never changes). Locked: the texture half of OnCPUWrite is the code of before.
+    const Core::Policy::CpuWriteTextureNotice cpu_write_texture_notice{Core::Policy::Session().cpu_write_texture_notice};
+    /// The texture half of a guest write with the texture cache lock (the path of before), and with `owner` (the texture
+    /// owner's quiet map; null: the path of before alone) its setter: the epoch before the classification of the whole
+    /// pages, the bits after the notice when no image would be marked (QuietPages::SetBatch). Any guest thread, before
+    /// the store (OnCPUWrite) or after it (CompleteCPUWrite). Returns whether the classification found an image to mark.
+    bool TextureWriteLocked(DAddr addr, u64 size, VideoCommon::QuietPages* owner);
 
     void CollectCommandCapture();
     struct CommandCapture;
