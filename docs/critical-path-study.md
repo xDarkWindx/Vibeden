@@ -4041,3 +4041,65 @@ Hoje (verificado): `Fermi2D::Blit` chama `RasterizerVulkan::AccelerateSurfaceCop
 | 6 | consumidor 9, N3 | a conferência na trás da referência |
 
 **Estado:** `em desenho`. N1, N2, B1, B2, F1, W1 e Q1 vão à caixa do codador com T1 e T2; os commits de padrão esperam o `verify`.
+
+### 10.130 Parecer da desserialização, dos quatro reverts e do mod de 60 FPS (revisor, 2026-11-30; sobre `b7c380e5`)
+
+**Veredito:** P1 e P2 bloqueados para promoção. Moldura 10.126 aprovada como direção, com T2 e T3 bloqueados.
+Retirada das quatro chaves e mod do FE aprovados. [B] abertos: P1-B1, P2-B1, T-B1 e T-B2.
+
+- **[B] P1-B1. O modo de verificação não cobre a promoção inteira.** As três peças puras mantêm as condições e
+  a ordem do experimento anterior. A integração deixa duas lacunas no critério de aceitação. O modo ligado
+  pode pular a espera em faixas maiores que 64 bytes, mas o verificador só compara bytes até esse tamanho.
+  Além disso, com as duas políticas ativas, o caminho de Payload continua adiantando a publicação durante a
+  própria verificação. A comparação de leitura não verifica se essa escrita podia ser adiantada. Assim, zero
+  divergências pode coexistir com chamadas nunca comparadas e com uma ordem diferente da do controle.
+  Fecha quando o relatório distinguir candidatos, comparados e recusados por falta de cobertura, e o teste
+  confrontar a ordem do Payload com a execução antiga. Pode manter o caminho antigo nas faixas sem cobertura.
+  A lista de preservação também precisa explicitar a publicação do report e o limite da comparação.
+- **P1 no `dev`.** O padrão ligado para a rodada no `dev` teve autorização do usuário, mantém o controle
+  selecionável e serve para compilar e medir. Para a promoção, os −3,6 ms do Ocarina nas chaves antigas são
+  evidência de que cortar essa espera funciona. Falta conferir o código integrado, a imagem e o ganho nos
+  pares da mesma build, com a verificação acima. FE precisa de controle com a mesma configuração do mod.
+- **[B] P2-B1. O log do padrão contradiz a política efetiva.** O índice já seleciona `e2-2` por padrão, mas
+  o anúncio do próprio orçamento diz que foi escolhido pelo ambiente e que o padrão é `off`. Isso quebra
+  a identificação do braço no log, inclusive na partida normal. Fecha quando o anúncio reflita a origem e
+  o modo efetivo em partida padrão e em seleção explícita, com o caso inativo também identificado.
+  O diff do orçamento foi lido. A decisão de cobrar acompanha draw e clear até a Render e os testes cobrem
+  preparação e recarga. Falta o A/B de promoção com os três alarmes em zero e oclusão certa. A redução de
+  empréstimos justifica testar a fundação de desserialização. O tempo de quadro anterior ficou no ruído.
+- **[B] T-B1. O consumidor de shaders arma tarde para a prova que o desenho usa.** A criação da entrada lê
+  e analisa os bytes do shader antes de registrar a página. Entre os dois passos, uma escrita pode encontrar
+  o dono como quieto e pular o aviso, e a entrada antiga pode então ser publicada. A janela já está
+  documentada no registro do cache. G1 não pode assumir que ela está fechada. Fecha quando a captura dos
+  bytes estiver coberta desde antes da leitura, ou a publicação reler ou recusar o resultado se houve uma
+  escrita nessa janela. T1 só pode preparar a estrutura enquanto ela não autorizar pular avisos.
+- **[B] T-B2. A troca da ordem do aviso precisa proteger também os recursos já vivos.** Se a página já
+  pertence a uma imagem ou shader, o novo caminho permite concluir o store e parar antes do aviso.
+  Nesse intervalo a Render pode resolver a imagem a partir de uma cópia em cache ainda válida para ela,
+  ou escolher o shader anterior. O desenho diz que a ordem foi preservada no caminho que toma a trava,
+  mas o aviso passa para depois do store nesse próprio caminho. Fecha com um caso que pare a CPU nessa
+  janela e prove o resultado da Render, incluindo escrita exclusiva sem store e aliases. Eu preservaria
+  primeiro a ordem antiga nos donos que já estão ativos e deixaria o caminho sem trava só para páginas
+  cuja passagem de quieta para ativa tiver uma garantia explícita.
+- **Moldura e supervisor.** G1 a G3 organizam as esperas medidas, mas cada consumidor precisa dizer o que
+  protege e o que prova que o trabalho acabou. Para G2, tocado pela Render, enviado ao Vulkan e resultado
+  já disponível para o jogo são eventos diferentes. A5, incluindo D1, ainda pede um protocolo para quem pode
+  publicar bytes na memória do jogo. Para G3, o pacote preserva ordem e vida dos recursos. B4 (executar
+  palavras) continua trabalho real, mesmo se mudar de thread. O modelo `locked` / `map` / `verify` serve
+  como molde. Na verificação, comparar a mesma geração e executar o efeito uma vez, sobretudo para fences e
+  cópias. O supervisor deve conferir o código de produção que chama a decisão, uma intercalação de fronteira
+  e a cobertura por braço. Harness verde e checagem de sintaxe não substituem a primeira compilação do
+  Vulkan ou o A/B. Registrar o resultado no commit integrado e conferir que cada caminho novo foi exercitado.
+- **Quatro reverts aprovados.** A seleção do tamanho de UBO volta ao critério original, o atalho da última
+  página de stream sai, o envio volta à condição anterior e o storage nativo volta a agrupar as ligações.
+  Nenhuma referência às quatro chaves ficou no código ou nas ferramentas ao fim do lote.
+- **Mod do FE aprovado como dado por título e opt-in.** Comparei o IPS byte a byte e as 630 palavras de
+  tabela das 30 taxas com a função C++ da origem. O cheat entregue é exatamente a saída para 60. A busca
+  por nomes em maiúsculas e minúsculas pode carregar o arquivo duas vezes em Windows. A segunda execução
+  faz as mesmas comparações e não repete as escritas já satisfeitas. Atribuição e fonte estão identificadas.
+  Comparar builds com a mesma taxa e mod nos dois braços. Os logs existentes mostram o IPS ativo. Esta
+  revisão não executou o cheat no jogo.
+- **Páginas voláteis seguem em espera.** Os três bloqueios de 10.113 continuam no rascunho até o desenho de F3.
+
+**Rodou:** comparação de IPS e cheat, compilação C++ da função de tabela da origem e comparação das 30 taxas.
+Leitura do diff e dos caminhos de integração. **Não rodou:** Vulkan integrado, jogo nem novo A/B no Windows.

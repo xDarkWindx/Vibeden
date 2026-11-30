@@ -1,10 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-29. Parecer do lote em 10.105 do estudo do caminho crítico.
+Atualizado em 2026-11-30. Parecer da desserialização e do lote em 10.130.
 
 ## 1. Agora
 
-- `perf_report` volta ao planejador. Média e cauda usam quadros diferentes e o resumo pode engolir erro de relógio (10.105).
+- Desserialização (10.130). P1, P2 e T2/T3 voltam ao planejador. Quatro reverts e mod de 60 FPS aprovados.
+- `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
 - D1-B1 segue com o planejador (10.67). Ocarina registrou sobreposições. A comparação exclui a cópia sinalizada.
