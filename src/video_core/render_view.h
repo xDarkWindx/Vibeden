@@ -1005,7 +1005,8 @@ enum class CatchUpSite : std::uint8_t {
 
 /// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
 /// R plays them in the order E posted them.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle };
+/// Blit (docs/critical-path-study.md 10.129 B1, posted_blit=on): a Fermi2D surface copy whose answer E knows before it runs.
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit };
 
 /// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): a samples-counter reset or report E accepted for R that rides in the
 /// next packet E posts, instead of a packet of its own. R plays them first, in the order E accepted them. The values are the
@@ -1550,6 +1551,43 @@ template <class Probe>
     }
     return !(probe.rt_marking_uncertain() || probe.any_image() || probe.any_pool() || probe.any_render_target() ||
              probe.pending_posted_query() || probe.active_query());
+}
+
+/// posted_blit (docs/critical-path-study.md 10.129 B1): a Fermi2D surface copy whose answer is known before it runs becomes
+/// a packet R plays in stream order (PacketKind::Blit), instead of E catching R up and running it. The texture cache's
+/// BlitImage declines a copy only when GetBlitImages finds no image and the copy is not must_accelerate; a
+/// must_accelerate copy always gets its images, so the engine's software fallback can never be needed for it. The
+/// values are core/policy_registry.h PostedBlit's.
+enum class PostedBlitMode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+/// What E does with one surface copy.
+enum class BlitRoute : std::uint8_t {
+    CatchUp, ///< the path of before: R caught up, BlitImage on E, its answer to the engine
+    Post,    ///< posted as a packet; the engine is answered true
+    Verify,  ///< the path of before, with its answer checked (false is a disagreement)
+};
+struct PostedBlitInputs {
+    PostedBlitMode mode{PostedBlitMode::Off};
+    bool must_accelerate{}; ///< the copy's Fermi2D::Config::must_accelerate
+    bool can_post{};        ///< E with R's view attached (the test BeginPostedPacket makes)
+};
+/// `mark_surfaces()` marks the pages of both surfaces as a posted packet's (sticky, so a page marked for a copy that is not
+/// posted after all only makes later checks stricter) and answers whether every page was named in a stable mapping
+/// generation. It runs only for a copy that would be posted with the mode on, before the post: a page not named would
+/// let a stream write or an exact flush miss the packet, so the copy then takes the path of before.
+template <class MarkSurfaces>
+[[nodiscard]] constexpr BlitRoute DecidePostedBlit(const PostedBlitInputs& in, MarkSurfaces&& mark_surfaces) {
+    if (in.mode == PostedBlitMode::Off || !in.must_accelerate || !in.can_post) {
+        return BlitRoute::CatchUp;
+    }
+    if (in.mode == PostedBlitMode::Verify) {
+        return BlitRoute::Verify;
+    }
+    return mark_surfaces() ? BlitRoute::Post : BlitRoute::CatchUp;
+}
+/// verify: a copy that would have been posted whose BlitImage answered false. Posted, the engine would not have run its
+/// software blit, so the image would differ.
+[[nodiscard]] constexpr bool PostedBlitDisagrees(BlitRoute route, bool accelerated) noexcept {
+    return route == BlitRoute::Verify && !accelerated;
 }
 
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that

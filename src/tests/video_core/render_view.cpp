@@ -1306,6 +1306,77 @@ TEST_CASE("render view PD2-E5-A2: the End packet is a kind of its own", "[render
     CHECK(counters.Take().posted_fragment_barriers == 0); // a window count
 }
 
+// docs/critical-path-study.md 10.129 B1 (posted_blit): the Blit packet and the decision to post a surface copy.
+TEST_CASE("render view B1: the Blit packet is a kind of its own", "[render-view][b1]") {
+    for (const auto other : {V::PacketKind::Draw, V::PacketKind::Clear, V::PacketKind::Query, V::PacketKind::ResetCounter,
+                             V::PacketKind::EndConditionalRendering, V::PacketKind::FragmentBarrier,
+                             V::PacketKind::CarriedOnly, V::PacketKind::WaitForIdle}) {
+        CHECK(V::PacketKind::Blit != other);
+    }
+}
+
+TEST_CASE("render view B1: a surface copy is posted only with on, must_accelerate, E able to post and every page marked",
+          "[render-view][b1]") {
+    using M = V::PostedBlitMode;
+    using R = V::BlitRoute;
+    struct Row {
+        M mode;
+        bool must_accelerate;
+        bool can_post;
+        bool marked; ///< what the marking answers when asked
+        R route;
+        int asked;   ///< how many times the marking runs
+    };
+    const Row rows[] = {
+        // off: the path of before, never a mark.
+        {M::Off, true, true, true, R::CatchUp, 0},
+        {M::Off, true, false, true, R::CatchUp, 0},
+        {M::Off, false, true, true, R::CatchUp, 0},
+        {M::Off, false, false, false, R::CatchUp, 0},
+        // on: posted only when every condition holds; the marking runs only then.
+        {M::On, true, true, true, R::Post, 1},
+        {M::On, true, true, false, R::CatchUp, 1},
+        {M::On, false, true, true, R::CatchUp, 0},
+        {M::On, true, false, true, R::CatchUp, 0},
+        {M::On, false, false, true, R::CatchUp, 0},
+        // verify: the copies that would be posted are checked, nothing is marked (nothing is posted).
+        {M::Verify, true, true, true, R::Verify, 0},
+        {M::Verify, true, true, false, R::Verify, 0},
+        {M::Verify, false, true, true, R::CatchUp, 0},
+        {M::Verify, true, false, true, R::CatchUp, 0},
+    };
+    for (const Row& row : rows) {
+        INFO("mode " << static_cast<int>(row.mode) << " must_accelerate " << row.must_accelerate << " can_post "
+                     << row.can_post << " marked " << row.marked);
+        V::PostedBlitInputs in;
+        in.mode = row.mode;
+        in.must_accelerate = row.must_accelerate;
+        in.can_post = row.can_post;
+        int asked = 0;
+        const R route = V::DecidePostedBlit(in, [&] {
+            ++asked;
+            return row.marked;
+        });
+        CHECK(route == row.route);
+        CHECK(asked == row.asked);
+    }
+    // The mode's values are the policy's (core/policy_registry.h PostedBlit).
+    CHECK(static_cast<int>(M::Off) == 0);
+    CHECK(static_cast<int>(M::On) == 1);
+    CHECK(static_cast<int>(M::Verify) == 2);
+}
+
+TEST_CASE("render view B1: verify disagrees only on a copy that would be posted and that BlitImage declined",
+          "[render-view][b1]") {
+    using R = V::BlitRoute;
+    CHECK(V::PostedBlitDisagrees(R::Verify, false));
+    CHECK_FALSE(V::PostedBlitDisagrees(R::Verify, true));
+    CHECK_FALSE(V::PostedBlitDisagrees(R::CatchUp, false)); // not a candidate: the software blit is the answer
+    CHECK_FALSE(V::PostedBlitDisagrees(R::CatchUp, true));
+    CHECK_FALSE(V::PostedBlitDisagrees(R::Post, true));
+    CHECK_FALSE(V::PostedBlitDisagrees(R::Post, false)); // posted copies are checked on R (counted there)
+}
+
 // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.
 TEST_CASE("MacroQueryRead decision: stale only when every condition holds, each field alone changes the verdict",
           "[render-view]") {
