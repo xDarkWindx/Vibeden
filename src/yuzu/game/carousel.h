@@ -72,6 +72,9 @@ public:
     [[nodiscard]] bool DepthMode() const;
     // Reduced motion: selection and scrolling jump to the final position at once.
     void SetReduceMotion(bool reduce);
+    // A game is running (section 6): moves jump like reduced motion and a running move ends now,
+    // without touching the player's reduced-motion choice.
+    void SetSuspended(bool suspend);
     // Puts the focused position on `index` at once, without animation (a restored cursor).
     void SettleOn(const QModelIndex& index);
     // The focused position, fractional while an animation runs.
@@ -126,6 +129,7 @@ private:
     QSize content_size; // the card's own size, from UpdateIconSize
     Depth depth;
     bool reduce_motion = false;
+    bool suspended = false;
     double position = 0.0;
     QVariantAnimation* motion = nullptr;
     QList<QMetaObject::Connection> model_connections;

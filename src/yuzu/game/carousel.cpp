@@ -158,6 +158,15 @@ void GameCarousel::SetReduceMotion(bool reduce) {
     }
 }
 
+void GameCarousel::SetSuspended(bool suspend) {
+    suspended = suspend;
+    if (suspend && motion->state() == QAbstractAnimation::Running) {
+        motion->stop();
+        position = motion->endValue().toDouble();
+        viewport()->update();
+    }
+}
+
 void GameCarousel::SettleOn(const QModelIndex& index) {
     if (!DepthMode() || !index.isValid()) {
         return;
@@ -168,8 +177,8 @@ void GameCarousel::SettleOn(const QModelIndex& index) {
 }
 
 void GameCarousel::MoveTo(double target) {
-    if (reduce_motion || !isVisible()) {
-        // Reduced motion (or nothing on screen to animate): the final position at once.
+    if (reduce_motion || suspended || !isVisible()) {
+        // Reduced motion, a running game or nothing on screen to animate: the final position at once.
         motion->stop();
         position = target;
         viewport()->update();
