@@ -482,6 +482,8 @@ private:
     enum class ExactQueryFlushMode : u8 { Off, On, Verify };
     ExactQueryFlushMode exact_query_flush{ExactQueryFlushMode::Off};
     [[nodiscard]] bool ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::CacheType which);
+    /// exact_query_flush=verify's process totals (E's only), said every 16384 ranges asked in [ExactQueryFlush] lines.
+    VideoCommon::RenderView::ExactFlushVerifyCounts exact_flush_counts;
     /// E's bookkeeping for one range, as render_view.h DecideExactFlush and DecidePayloadOnEngine ask it.
     struct QueryFlushProbe;
     /// payload_query_on_engine=on, active only with exact_query_flush other than off (set once at creation).

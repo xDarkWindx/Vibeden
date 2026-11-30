@@ -1625,6 +1625,45 @@ TEST_CASE("DecideExactFlush: each input alone catches R up, in ExactFlushIsClean
     }
 }
 
+// docs/critical-path-study.md 10.133 P1-B1.
+TEST_CASE("RouteExactFlush: on skips and verify compares only up to 64 bytes; wider clean ranges are uncovered in both",
+          "[render-view]") {
+    using Route = V::ExactFlushRoute;
+    // The limit is the verify comparison's (a "does not change" of P1).
+    CHECK(V::ExactFlushComparedBytes == 64);
+    for (const bool verify : {false, true}) {
+        INFO(verify);
+        for (const std::uint64_t size : {std::uint64_t{1}, std::uint64_t{4}, std::uint64_t{64}, std::uint64_t{65},
+                                         std::uint64_t{4096}}) {
+            INFO(size);
+            CHECK(V::RouteExactFlush(false, verify, size) == Route::CatchUp);
+        }
+        const Route covered = verify ? Route::Compare : Route::Skip;
+        CHECK(V::RouteExactFlush(true, verify, 1) == covered);
+        CHECK(V::RouteExactFlush(true, verify, 16) == covered);
+        CHECK(V::RouteExactFlush(true, verify, 64) == covered);
+        CHECK(V::RouteExactFlush(true, verify, 65) == Route::Uncovered);
+        CHECK(V::RouteExactFlush(true, verify, 0x1000) == Route::Uncovered);
+    }
+    // verify's totals: every candidate is either compared or uncovered; a catch-up is not a candidate.
+    V::ExactFlushVerifyCounts counts;
+    counts.NoteRoute(Route::CatchUp);
+    counts.NoteRoute(Route::Compare);
+    counts.NoteRoute(Route::Compare);
+    counts.NoteRoute(Route::Uncovered);
+    CHECK(counts.candidates == 3);
+    CHECK(counts.compared == 2);
+    CHECK(counts.uncovered == 1);
+    counts.asked = 9;
+    counts.posted = 1;
+    counts.active = 2;
+    counts.texture = 3;
+    counts.buffer = 4;
+    counts.buffer_checked_clean = 5;
+    CHECK(V::FormatExactFlushVerify(counts) == "asked=9 candidates=3 (compared=2 uncovered=1, wider than 64 bytes) "
+                                               "blocked(posted=1 active=2 tex=3 buf=4) buf_checked_clean=5");
+}
+
 TEST_CASE("DecidePayloadOnEngine: on E only when every condition holds, each one alone keeps the catch-up",
           "[render-view]") {
     V::PayloadOnEngineInputs all;
@@ -1723,17 +1762,23 @@ TEST_CASE("RenderView query flush counters: the window takes them, the line says
     V::CheckCounters counters;
     V::CheckCounters::Add(counters.exact_flush_clean, 8);
     V::CheckCounters::Add(counters.payload_reports_on_e, 4);
+    V::CheckCounters::Add(counters.exact_flush_uncovered, 6);
+    V::CheckCounters::Add(counters.exact_flush_compared, 10);
     const V::CheckSnapshot window = counters.Take();
     CHECK(window.exact_flush_clean == 8);
     CHECK(window.payload_reports_on_e == 4);
+    CHECK(window.exact_flush_uncovered == 6);
+    CHECK(window.exact_flush_compared == 10);
     // Both off: nothing, whatever the counters say.
     CHECK(V::FormatQueryFlush(window, 2.0, false, false, false, true).empty());
     CHECK(V::FormatQueryFlush(window, 2.0, false, false, false, false).empty());
     CHECK(V::FormatQueryFlush(window, 2.0, true, false, true, true) ==
-          "; exact_query_flush=on: exact flush clean 4/s, payload reports on E 2/s");
-    CHECK(V::FormatQueryFlush(window, 2.0, true, false, false, true) == "; exact_query_flush=on: exact flush clean 4/s");
+          "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s, payload reports on E 2/s");
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, false, true) ==
+          "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s");
     CHECK(V::FormatQueryFlush(window, 2.0, false, true, true, true) ==
-          "; exact_query_flush=verify: full flushes, predictions checked in the log, payload reports on E 2/s");
+          "; exact_query_flush=verify: full flushes, candidates 8/s (compared 5/s, uncovered 3/s), mismatches in the "
+          "log, payload reports on E 2/s");
     // Inactive: without render_thread=on, and the payload without the exact flush.
     CHECK(V::FormatQueryFlush(window, 2.0, true, false, true, false) ==
           "; exact_query_flush=on: inactive (render_thread is not on); payload_query_on_engine=on: inactive "
@@ -1742,7 +1787,8 @@ TEST_CASE("RenderView query flush counters: the window takes them, the line says
           "; payload_query_on_engine=on: inactive (exact_query_flush=off)");
     // Taken: the next window starts at zero.
     const V::CheckSnapshot next = counters.Take();
-    CHECK(next.exact_flush_clean + next.payload_reports_on_e == 0);
+    CHECK(next.exact_flush_clean + next.payload_reports_on_e + next.exact_flush_uncovered + next.exact_flush_compared ==
+          0);
 }
 
 // PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5).

@@ -1593,6 +1593,46 @@ template <class Probe>
     return {ExactFlushVerdict::Clean, ExactFlushReason::None};
 }
 
+/// docs/critical-path-study.md 10.133 P1-B1: the widest range exact_query_flush=verify compares around the catch-up. On
+/// skips only what verify can compare, so a run of verify with no mismatch covers every flush the on mode skips.
+inline constexpr std::uint64_t ExactFlushComparedBytes = 64;
+/// What FlushRegion does with a range once ExactFlushIsClean answered (`clean`), by mode (`verify`) and size.
+enum class ExactFlushRoute : std::uint8_t {
+    CatchUp,   ///< not clean: the full flush
+    Skip,      ///< on: clean and within the compared bytes, returns without catching R up
+    Compare,   ///< verify: clean and within the compared bytes, the full flush with the bytes compared around it
+    Uncovered, ///< clean but wider than verify compares: the full flush in either mode, counted
+};
+[[nodiscard]] constexpr ExactFlushRoute RouteExactFlush(bool clean, bool verify, std::uint64_t size) noexcept {
+    if (!clean) {
+        return ExactFlushRoute::CatchUp;
+    }
+    if (size > ExactFlushComparedBytes) {
+        return ExactFlushRoute::Uncovered;
+    }
+    return verify ? ExactFlushRoute::Compare : ExactFlushRoute::Skip;
+}
+/// exact_query_flush=verify's totals for the process, said in its [ExactQueryFlush] log lines (E's only: the rasterizer
+/// holds one). `asked`: ranges past the thread checks; `candidates`: the clean ones, each either compared or uncovered;
+/// the refusals by the first check that refused.
+struct ExactFlushVerifyCounts {
+    std::uint64_t asked{}, candidates{}, compared{}, uncovered{};
+    std::uint64_t posted{}, active{}, texture{}, buffer{}, buffer_checked_clean{};
+
+    void NoteRoute(ExactFlushRoute route) noexcept {
+        candidates += route == ExactFlushRoute::Compare || route == ExactFlushRoute::Uncovered;
+        compared += route == ExactFlushRoute::Compare;
+        uncovered += route == ExactFlushRoute::Uncovered;
+    }
+};
+[[nodiscard]] inline std::string FormatExactFlushVerify(const ExactFlushVerifyCounts& c) {
+    return "asked=" + std::to_string(c.asked) + " candidates=" + std::to_string(c.candidates) +
+           " (compared=" + std::to_string(c.compared) + " uncovered=" + std::to_string(c.uncovered) +
+           ", wider than " + std::to_string(ExactFlushComparedBytes) + " bytes) blocked(posted=" +
+           std::to_string(c.posted) + " active=" + std::to_string(c.active) + " tex=" + std::to_string(c.texture) +
+           " buf=" + std::to_string(c.buffer) + ") buf_checked_clean=" + std::to_string(c.buffer_checked_clean);
+}
+
 /// payload_query_on_engine (docs/critical-path-study.md 10.125 P1): a Payload report that is not a fence runs on E
 /// without catching R up when R cannot still write or read its bytes. The inputs any thread can read; the probe answers
 /// E's bookkeeping, asked only when these hold: rt_marking_uncertain(), any_image(), any_pool(), any_render_target(),
@@ -2314,6 +2354,9 @@ struct CheckSnapshot {
     std::uint64_t samples_reports_no_packet{}; ///< PD2-SYNC-DIRTY: counter reports posted without spending a packet
     // docs/critical-path-study.md 10.125 P1 (window counts, only with BackStats::Enabled()).
     std::uint64_t exact_flush_clean{};    ///< exact_query_flush=on: flushes that returned without catching R up
+    /// 10.133 P1-B1: clean ranges wider than ExactFlushComparedBytes, caught up in either mode (neither skipped nor
+    /// compared), and, with verify, the clean ranges compared.
+    std::uint64_t exact_flush_uncovered{}, exact_flush_compared{};
     std::uint64_t payload_reports_on_e{}; ///< payload_query_on_engine=on: Payload reports run on E without a catch-up
 };
 
@@ -2335,6 +2378,7 @@ struct CheckCounters {
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
     std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
     std::atomic<std::uint64_t> exact_flush_clean{}, payload_reports_on_e{};
+    std::atomic<std::uint64_t> exact_flush_uncovered{}, exact_flush_compared{};
     std::atomic<std::uint64_t> posted_wfis{}, wfi_sync_pages{}, wfi_page_budget_exceeded{}, wfi_seals_charged{};
     std::atomic<std::uint64_t> wfi_sync_target_misses{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(WfiRefusal::Count)> wfi_refusals{};
@@ -2439,6 +2483,8 @@ struct CheckCounters {
         s.sync_view_skipped = take(sync_view_skipped);
         s.samples_reports_no_packet = take(samples_reports_no_packet);
         s.exact_flush_clean = take(exact_flush_clean);
+        s.exact_flush_uncovered = take(exact_flush_uncovered);
+        s.exact_flush_compared = take(exact_flush_compared);
         s.payload_reports_on_e = take(payload_reports_on_e);
         return s;
     }
@@ -2599,7 +2645,8 @@ inline CheckCounters checks;
 
 /// docs/critical-path-study.md 10.125 P1: the exact_query_flush and payload_query_on_engine part of the "Render thread"
 /// line, per second. Empty with both off; each says when it is inactive (render_thread not on; the payload without the
-/// exact flush's report maps). The verify mode's own counts stay in its [ExactQueryFlush] log lines.
+/// exact flush's report maps). The verify mode's process totals stay in its [ExactQueryFlush] log lines; here its
+/// candidates per second, compared or uncovered (10.133 P1-B1), and the on mode's uncovered ranges.
 [[nodiscard]] inline std::string FormatQueryFlush(const CheckSnapshot& c, double seconds, bool exact_on, bool exact_verify,
                                                   bool payload_on, bool render_thread_on) {
     using ShaderBuildStats::Fixed;
@@ -2613,9 +2660,12 @@ inline CheckCounters checks;
         if (!render_thread_on) {
             line += ": inactive (render_thread is not on)";
         } else if (exact_verify) {
-            line += ": full flushes, predictions checked in the log";
+            line += ": full flushes, candidates " + per_second(c.exact_flush_compared + c.exact_flush_uncovered) +
+                    " (compared " + per_second(c.exact_flush_compared) + ", uncovered " +
+                    per_second(c.exact_flush_uncovered) + "), mismatches in the log";
         } else {
-            line += ": exact flush clean " + per_second(c.exact_flush_clean);
+            line += ": exact flush clean " + per_second(c.exact_flush_clean) + ", uncovered " +
+                    per_second(c.exact_flush_uncovered);
         }
     }
     if (payload_on) {

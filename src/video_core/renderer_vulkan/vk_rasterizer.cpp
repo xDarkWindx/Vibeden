@@ -4156,19 +4156,17 @@ bool RasterizerVulkan::ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::Cach
         return false;
     }
     const bool verify = exact_query_flush == ExactQueryFlushMode::Verify;
-    static u64 v_total{}, v_clean{}, v_posted{}, v_active{}, v_tex{}, v_buf{}, v_buf_checked_clean{}; // E's only
-    if (verify) {
-        ++v_total;
-    }
+    auto& counts = exact_flush_counts; // E's only, as the probe's bookkeeping
+    counts.asked += verify;
     switch (decision.reason) {
     case RV::ExactFlushReason::Texture:
-        v_tex += verify;
+        counts.texture += verify;
         return false;
     case RV::ExactFlushReason::PostedQuery:
-        v_posted += verify;
+        counts.posted += verify;
         return false;
     case RV::ExactFlushReason::ActiveQuery:
-        v_active += verify;
+        counts.active += verify;
         return false;
     case RV::ExactFlushReason::None:
     case RV::ExactFlushReason::Thread:
@@ -4183,20 +4181,10 @@ bool RasterizerVulkan::ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::Cach
             modified = buffer_cache.IsRegionGpuModified(addr, size);
         }
         if (modified) {
-            v_buf += verify;
+            counts.buffer += verify;
             return false;
         }
-        v_buf_checked_clean += verify;
-    }
-    if (verify) {
-        ++v_clean;
-        if ((v_total & 0x3FFF) == 0) {
-            LOG_INFO(Render_Vulkan,
-                     "[ExactQueryFlush] verify: total={} clean={} ({:.1f}%) blocked(posted={} active={} tex={} buf={}) "
-                     "buf_checked_clean={}",
-                     v_total, v_clean, 100.0 * double(v_clean) / double(v_total), v_posted, v_active, v_tex, v_buf,
-                     v_buf_checked_clean);
-        }
+        counts.buffer_checked_clean += verify;
     }
     return true;
 }
@@ -4213,20 +4201,35 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         VideoCommon::RenderThread::ThrowIfFatalHalt();
         return;
     }
-    // exact_query_flush (docs/critical-path-study.md 10.125 P1): On skips the catch-up for a range clean in every cache asked; Verify runs in
-    // full and compares the bytes a clean prediction read before with the ones after.
+    // exact_query_flush (docs/critical-path-study.md 10.125 P1): On skips the catch-up for a range clean in every cache
+    // asked; Verify runs in full and compares the bytes a clean prediction read before with the ones after. Both only up
+    // to ExactFlushComparedBytes (10.133 P1-B1): a wider clean range takes the full flush in either mode, counted as
+    // uncovered, so verify covers every range on skips.
     bool verify_clean = false;
-    std::array<u8, 64> verify_before{};
+    std::array<u8, VideoCommon::RenderView::ExactFlushComparedBytes> verify_before{};
     if (exact_query_flush != ExactQueryFlushMode::Off && addr != 0 && size != 0) [[unlikely]] {
-        const bool clean = ExactFlushIsClean(addr, size, which);
-        if (clean && exact_query_flush == ExactQueryFlushMode::On) {
-            if (VideoCommon::BackStats::Enabled()) {
-                VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.exact_flush_clean, 1);
+        namespace RV = VideoCommon::RenderView;
+        const bool verify = exact_query_flush == ExactQueryFlushMode::Verify;
+        const RV::ExactFlushRoute route = RV::RouteExactFlush(ExactFlushIsClean(addr, size, which), verify, size);
+        if (verify) {
+            exact_flush_counts.NoteRoute(route);
+            if (route != RV::ExactFlushRoute::CatchUp && (exact_flush_counts.candidates & 0x3FFF) == 0) {
+                LOG_INFO(Render_Vulkan, "[ExactQueryFlush] verify: {}", RV::FormatExactFlushVerify(exact_flush_counts));
             }
+        }
+        if (route != RV::ExactFlushRoute::CatchUp) {
+            if (VideoCommon::BackStats::Enabled()) {
+                RV::CheckCounters::Add(route == RV::ExactFlushRoute::Skip       ? RV::checks.exact_flush_clean
+                                       : route == RV::ExactFlushRoute::Compare ? RV::checks.exact_flush_compared
+                                                                                : RV::checks.exact_flush_uncovered,
+                                       1);
+            }
+        }
+        if (route == RV::ExactFlushRoute::Skip) {
             VideoCommon::RenderThread::ThrowIfFatalHalt();
             return;
         }
-        if (clean && size <= verify_before.size()) {
+        if (route == RV::ExactFlushRoute::Compare) {
             device_memory.ReadBlockUnsafe(addr, verify_before.data(), size);
             verify_clean = true;
         }
@@ -4256,7 +4259,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         query_cache.FlushRegion(addr, size);
     }
     if (verify_clean) [[unlikely]] {
-        std::array<u8, 64> verify_after{};
+        std::array<u8, VideoCommon::RenderView::ExactFlushComparedBytes> verify_after{};
         device_memory.ReadBlockUnsafe(addr, verify_after.data(), size);
         if (buffer_downloaded != 0 || std::memcmp(verify_before.data(), verify_after.data(), size) != 0) {
             static Common::LogBudget budget{16};
