@@ -64,10 +64,17 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// uniform_keep_reuse (docs/perf-ledger.md 6.4) at its default (on) is the last on every line.
+// payload_query_on_engine (docs/critical-path-study.md 10.125 P1) at its default (off) is the last on every line.
+const std::string payload_query_on_engine_default =
+    ", payload_query_on_engine=off (origin: default; compat; boundary: process)";
+// exact_query_flush (docs/critical-path-study.md 10.125 P1) at its default (off) comes before it.
+const std::string exact_query_flush_default =
+    ", exact_query_flush=off (origin: default; compat; boundary: process)" + payload_query_on_engine_default;
+// uniform_keep_reuse (docs/perf-ledger.md 6.4) at its default (on) comes before it.
 const std::string uniform_keep_reuse_default =
     ", uniform_keep_reuse=on (origin: default; experimental: new default (perf-ledger 6.4): reuses fast-UBO stream "
-    "slices within the open command buffer while no write hits their range; boundary: process)";
+    "slices within the open command buffer while no write hits their range; boundary: process)" +
+    exact_query_flush_default;
 // e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) comes before it.
 const std::string e2_samples_budget_default =
     ", e2_samples_budget=off (origin: default; compat; boundary: process)" + uniform_keep_reuse_default;
@@ -996,7 +1003,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 27);
+    CHECK(P::kEntries.size() == 29);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1995,7 +2002,7 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
         CHECK(s.resolution.problems.empty());
         CHECK(P::Sel(s.resolution, "uniform_keep_reuse").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", uniform_keep_reuse=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", uniform_keep_reuse=off (origin: EDEN_POLICY; compat; boundary: process)" + exact_query_flush_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "uniform_keep_reuse=verify"}});
@@ -2003,7 +2010,8 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
         CHECK(s.resolution.problems.empty());
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", uniform_keep_reuse=verify (origin: EDEN_POLICY; experimental: compares guest bytes against a CPU "
-            "shadow copy on every kept fast-UBO bind and logs mismatches under [UniformKeep]; boundary: process)"));
+            "shadow copy on every kept fast-UBO bind and logs mismatches under [UniformKeep]; boundary: process)" +
+            exact_query_flush_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "uniform_keep_reuse=on"}});
@@ -2012,7 +2020,8 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", uniform_keep_reuse=on (origin: EDEN_POLICY; experimental: new default (perf-ledger 6.4): reuses "
             "fast-UBO stream slices within the open command buffer while no write hits their range; boundary: "
-            "process)"));
+            "process)" +
+            exact_query_flush_default));
     }
     for (const char* raw : {"uniform_keep_reuse=ON", "uniform_keep_reuse=true", "uniform_keep_reuse=",
                             "uniform_keep_reuse=on,uniform_keep_reuse=off"}) {
@@ -2034,5 +2043,144 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 1);
+    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 3);
+}
+
+// The modes' texts, as the effective line says them.
+const std::string exact_query_flush_on_text =
+    "experimental: relaxed, declared (critical-path-study.md 10.108): a guest memory flush of a range no posted work can "
+    "touch does not catch the render thread up (render_thread=on; inactive otherwise, said in the log); boundary: "
+    "process)";
+const std::string exact_query_flush_verify_text =
+    "experimental: diagnostic: the full flush, each clean prediction compared with guest memory; a difference is logged "
+    "as VERIFY MISMATCH; boundary: process)";
+const std::string payload_query_on_engine_on_text =
+    "experimental: relaxed, declared (critical-path-study.md 10.108): a Payload report clear of the render thread's work "
+    "runs on the engine's thread without a catch-up (needs exact_query_flush other than off and render_thread=on; "
+    "inactive otherwise, said in the log); boundary: process)";
+
+TEST_CASE("policy exact_query_flush: off by default, on and verify selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.125 P1: the experiment key EDEN_EXACT_QUERY_FLUSH became this policy.
+    CHECK(Resolve().exact_query_flush == P::ExactQueryFlush::Off);
+    CHECK(P::Sel(Resolve().resolution, "exact_query_flush").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "exact_query_flush").mode == 0);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "exact_query_flush=on"}});
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "exact_query_flush").origin == M::Origin::Policy);
+        // It moves no other policy.
+        CHECK(s.render_thread == P::RenderThread::On);
+        CHECK_FALSE(s.payload_query_on_engine);
+        CHECK_FALSE(s.macro_query_reads_stale);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", exact_query_flush=on (origin: EDEN_POLICY; " +
+                                                             exact_query_flush_on_text +
+                                                             payload_query_on_engine_default));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "exact_query_flush=verify"}});
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::Verify);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", exact_query_flush=verify (origin: EDEN_POLICY; " +
+                                                             exact_query_flush_verify_text +
+                                                             payload_query_on_engine_default));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "exact_query_flush=off"}});
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::Off);
+        CHECK(P::Sel(s.resolution, "exact_query_flush").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", exact_query_flush=off (origin: EDEN_POLICY; compat; boundary: process)" + payload_query_on_engine_default));
+    }
+    // The policy is read whatever render_thread says; the rasterizer says it is inactive without render_thread=on.
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=off,exact_query_flush=on"}}).exact_query_flush ==
+          P::ExactQueryFlush::On);
+    // The old key is not an alias: it selects nothing.
+    {
+        const auto s = Resolve({{"EDEN_EXACT_QUERY_FLUSH", "1"}});
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::Off);
+        CHECK(P::Sel(s.resolution, "exact_query_flush").origin == M::Origin::Default);
+    }
+    for (const char* raw : {"exact_query_flush=1", "exact_query_flush=On", "exact_query_flush=", "exact_query_flush=exact",
+                            "exact_query_flush=on,exact_query_flush=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (off), with an error.
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::Off);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("exact_query_flush")];
+    CHECK(entry.name == "exact_query_flush");
+    REQUIRE(entry.modes.size() == 3);
+    CHECK(entry.modes[0].name == "off");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "on");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.modes[2].name == "verify");
+    CHECK(entry.modes[2].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    // The projection takes the mode's index.
+    CHECK(static_cast<int>(P::ExactQueryFlush::Off) == 0);
+    CHECK(static_cast<int>(P::ExactQueryFlush::On) == 1);
+    CHECK(static_cast<int>(P::ExactQueryFlush::Verify) == 2);
+    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 2);
+}
+
+TEST_CASE("policy payload_query_on_engine: off by default, on selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.125 P1: the experiment key EDEN_PAYLOAD_QUERY_NO_CATCHUP became this policy.
+    CHECK_FALSE(Resolve().payload_query_on_engine);
+    CHECK(P::Sel(Resolve().resolution, "payload_query_on_engine").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "payload_query_on_engine").mode == 0);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "payload_query_on_engine=on"}});
+        CHECK(s.payload_query_on_engine);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Policy);
+        // It does not turn exact_query_flush on: the rasterizer says it is inactive without it.
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::Off);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", payload_query_on_engine=on (origin: EDEN_POLICY; " +
+                                                             payload_query_on_engine_on_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "exact_query_flush=verify,payload_query_on_engine=on"}});
+        CHECK(s.payload_query_on_engine);
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::Verify);
+        CHECK(s.resolution.problems.empty());
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "payload_query_on_engine=off"}});
+        CHECK_FALSE(s.payload_query_on_engine);
+        CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", payload_query_on_engine=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_PAYLOAD_QUERY_NO_CATCHUP", "1"}});
+        CHECK_FALSE(s.payload_query_on_engine); // the old key is not an alias
+        CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Default);
+    }
+    for (const char* raw : {"payload_query_on_engine=1", "payload_query_on_engine=ON", "payload_query_on_engine=",
+                            "payload_query_on_engine=verify", "payload_query_on_engine=on,payload_query_on_engine=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK_FALSE(s.payload_query_on_engine);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("payload_query_on_engine")];
+    CHECK(entry.name == "payload_query_on_engine");
+    REQUIRE(entry.modes.size() == 2);
+    CHECK(entry.modes[0].name == "off");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "on");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 1);
 }

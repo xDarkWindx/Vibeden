@@ -397,12 +397,42 @@ inline constexpr std::array<Machine::Mode, 3> kUniformKeepReuseModes{{
      "compares guest bytes against a CPU shadow copy on every kept fast-UBO bind and logs mismatches under "
      "[UniformKeep]"},
 }};
+// exact_query_flush (docs/critical-path-study.md 10.108 and 10.125 P1; video_core/render_view.h DecideExactFlush and
+// PostedQueryWords), only with render_thread=on: what a flush of guest memory (the Vulkan rasterizer's FlushRegion) does
+// for a range no posted work can still touch. "off" catches the render thread up before every flush, as any read of
+// guest memory did before. "on": a range clean in every cache asked (no image or render target of E's posts, no counter
+// report the render thread has not run or that has not landed, no GPU write of the buffer cache) returns without the
+// catch-up. "verify": the full flush, and each clean prediction is checked against guest memory ("VERIFY MISMATCH" in
+// the log). Either feeds the maps of posted and active reports that payload_query_on_engine reads. Inactive, said in the
+// log, with render_thread other than on. Read once when the Vulkan rasterizer is created. No alias.
+inline constexpr std::array<Machine::Mode, 3> kExactQueryFlushModes{{
+    {"off", "compat", ""},
+    {"on", "experimental",
+     "relaxed, declared (critical-path-study.md 10.108): a guest memory flush of a range no posted work can touch does "
+     "not catch the render thread up (render_thread=on; inactive otherwise, said in the log)"},
+    {"verify", "experimental",
+     "diagnostic: the full flush, each clean prediction compared with guest memory; a difference is logged as VERIFY "
+     "MISMATCH"},
+}};
+// payload_query_on_engine (docs/critical-path-study.md 10.108 and 10.125 P1; video_core/render_view.h
+// DecidePayloadOnEngine), only with render_thread=on and exact_query_flush other than off (whose report maps it reads;
+// inactive, said in the log, otherwise): "off" catches the render thread up before a Payload report it does not post, as
+// before. "on": a Payload report that is not a fence runs at once on the engine's thread, without the catch-up, when the
+// render thread cannot still write or read its bytes (no report it has not run or that has not landed there, no image,
+// pool or render target of a posted packet). Read once when the Vulkan rasterizer is created. No alias.
+inline constexpr std::array<Machine::Mode, 2> kPayloadQueryOnEngineModes{{
+    {"off", "compat", ""},
+    {"on", "experimental",
+     "relaxed, declared (critical-path-study.md 10.108): a Payload report clear of the render thread's work runs on the "
+     "engine's thread without a catch-up (needs exact_query_flush other than off and render_thread=on; inactive "
+     "otherwise, said in the log)"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 27> kEntries{{
+inline constexpr std::array<Machine::Entry, 29> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -437,6 +467,8 @@ inline constexpr std::array<Machine::Entry, 27> kEntries{{
     {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"e2_samples_budget", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_keep_reuse", kUniformKeepReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"exact_query_flush", kExactQueryFlushModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"payload_query_on_engine", kPayloadQueryOnEngineModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -501,6 +533,9 @@ enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 }
 /// Projection of uniform_keep_reuse, in the order of its modes (docs/perf-ledger.md 6.4).
 enum class UniformKeepReuse : std::uint8_t { On = 0, Off = 1, Verify = 2 };
 
+/// Projection of exact_query_flush, in the order of its modes (docs/critical-path-study.md 10.125 P1).
+enum class ExactQueryFlush : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -551,6 +586,10 @@ struct Snapshot {
     E2SamplesBudget e2_samples_budget;
     /// uniform_keep_reuse (docs/perf-ledger.md 6.4): the mode (UniformKeepReuse).
     UniformKeepReuse uniform_keep_reuse;
+    /// exact_query_flush (docs/critical-path-study.md 10.125 P1): the mode (ExactQueryFlush).
+    ExactQueryFlush exact_query_flush;
+    /// payload_query_on_engine (docs/critical-path-study.md 10.125 P1): true for "on", false for "off".
+    bool payload_query_on_engine;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -630,12 +669,14 @@ Snapshot Resolve(Reader&& reader) {
     const auto diag_ceiling = static_cast<DiagCeiling>(Sel(resolution, "diag_ceiling").mode);
     const auto e2_samples_budget = static_cast<E2SamplesBudget>(Sel(resolution, "e2_samples_budget").mode);
     const auto uniform_keep_reuse = static_cast<UniformKeepReuse>(Sel(resolution, "uniform_keep_reuse").mode);
+    const auto exact_query_flush = static_cast<ExactQueryFlush>(Sel(resolution, "exact_query_flush").mode);
+    const bool payload_query_on_engine = Sel(resolution, "payload_query_on_engine").mode == 1;
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
             capture_compat, macro_query_reads_stale, collector_reach_skip_free, acquire_equal_latched,
             gpu_written_lists_indirect, native_read_back,
-            diag_ceiling, e2_samples_budget, uniform_keep_reuse};
+            diag_ceiling, e2_samples_budget, uniform_keep_reuse, exact_query_flush, payload_query_on_engine};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

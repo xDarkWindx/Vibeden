@@ -467,14 +467,17 @@ private:
     /// FlushRegion of a macro's read of a counter report: whether the range is only a report's page, so it may be read
     /// without catching R up (render_view.h DecideMacroQueryRead).
     [[nodiscard]] bool MacroQueryReadIsStale(DAddr addr, u64 size);
-    /// EDEN_EXACT_QUERY_FLUSH (experiment, docs/env-switches.md): FlushRegion returns without catching R up when the range
-    /// is clean in every cache asked (On), or runs in full and checks that prediction against guest memory (Verify).
+    /// exact_query_flush (policy, docs/critical-path-study.md 10.125 P1; render_thread=on only): FlushRegion returns
+    /// without catching R up when the range is clean in every cache asked (On), or runs in full and checks that prediction
+    /// against guest memory (Verify).
     enum class ExactQueryFlushMode : u8 { Off, On, Verify };
     ExactQueryFlushMode exact_query_flush{ExactQueryFlushMode::Off};
     [[nodiscard]] bool ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::CacheType which);
     /// E's bookkeeping for one range, as render_view.h DecideExactFlush and DecidePayloadOnEngine ask it.
     struct QueryFlushProbe;
-    /// EDEN_PAYLOAD_QUERY_NO_CATCHUP (experiment): runs a Payload report on E without catching R up when R cannot touch
+    /// payload_query_on_engine=on, active only with exact_query_flush other than off (set once at creation).
+    bool payload_query_on_engine{};
+    /// payload_query_on_engine: runs a Payload report on E without catching R up when R cannot touch
     /// its bytes; false when it did not run it.
     bool TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
                                  u32 payload, u32 subreport);

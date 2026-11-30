@@ -610,7 +610,7 @@ struct RasterizerVulkan::PostedDraws {
     /// limit when bound through the header), followed through the memory manager's mapping generation. E's only.
     VideoCommon::RenderPages::PoolSet pools;
 
-    /// EDEN_EXACT_QUERY_FLUSH (experiment): the packet that carries the newest report accepted on each hashed word
+    /// exact_query_flush: the packet that carries the newest report accepted on each hashed word
     /// (render_view.h PostedQueryWords). E's only.
     VideoCommon::RenderView::PostedQueryWords posted_queries;
 
@@ -999,21 +999,40 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             LOG_INFO(Render_Vulkan, "[SamplesBudget] EDEN_SAMPLES_UNIFORM_ALIGN=1 (experiment): a naturally aligned report "
                                     "of the tail's one power-of-two width does not charge a seal");
         }
-        if (const char* v = std::getenv("EDEN_EXACT_QUERY_FLUSH"); v != nullptr) {
-            const std::string_view mode{v};
-            if (mode == "1") {
-                exact_query_flush = ExactQueryFlushMode::On;
-                query_cache.SetTrackActiveQueries(true);
-                LOG_INFO(Render_Vulkan, "[ExactQueryFlush] EDEN_EXACT_QUERY_FLUSH=1 (experiment): FlushRegion returns "
-                                        "without catching R up when the range is clean in every cache asked");
-            } else if (mode == "verify") {
-                exact_query_flush = ExactQueryFlushMode::Verify;
-                query_cache.SetTrackActiveQueries(true);
-                LOG_INFO(Render_Vulkan, "[ExactQueryFlush] EDEN_EXACT_QUERY_FLUSH=verify (experiment): full FlushRegion, "
-                                        "clean predictions checked against guest memory");
-            } else {
-                LOG_ERROR(Render_Vulkan, "[ExactQueryFlush] EDEN_EXACT_QUERY_FLUSH={} is not 1 or verify: off", mode);
-            }
+    }
+    // docs/critical-path-study.md 10.125 P1: exact_query_flush and payload_query_on_engine act only on the posted path
+    // (render_thread=on), the second only with the first's report maps fed; said once either way when not off. Off:
+    // nothing is said, the maps stay empty and every flush and report catches R up as before.
+    const auto exact_selected = Core::Policy::Session().exact_query_flush;
+    if (exact_selected != Core::Policy::ExactQueryFlush::Off) {
+        const char* const name = exact_selected == Core::Policy::ExactQueryFlush::Verify ? "verify" : "on";
+        if (render_thread_on) {
+            exact_query_flush = exact_selected == Core::Policy::ExactQueryFlush::Verify ? ExactQueryFlushMode::Verify
+                                                                                       : ExactQueryFlushMode::On;
+            // Once, before any report is made: the query cache counts a report in its buckets from its creation.
+            query_cache.SetTrackActiveQueries(true);
+            LOG_INFO(Render_Vulkan, "[ExactQueryFlush] exact_query_flush={} (docs/critical-path-study.md 10.125): {}",
+                     name,
+                     exact_query_flush == ExactQueryFlushMode::On
+                         ? "FlushRegion returns without catching R up when the range is clean in every cache asked"
+                         : "full FlushRegion, clean predictions checked against guest memory");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[ExactQueryFlush] exact_query_flush={} is inactive: it acts only with render_thread=on (here "
+                        "render_thread is not running posted draws); every flush catches up as with off",
+                        name);
+        }
+    }
+    if (Core::Policy::Session().payload_query_on_engine) {
+        if (exact_query_flush != ExactQueryFlushMode::Off) {
+            payload_query_on_engine = true;
+            LOG_INFO(Render_Vulkan, "[RenderThread] payload_query_on_engine=on (docs/critical-path-study.md 10.125): "
+                                    "Payload reports clear of R's work run on E without a catch-up");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[RenderThread] payload_query_on_engine=on is inactive: it needs render_thread=on and "
+                        "exact_query_flush other than off (here {}); Payload reports catch up as with off",
+                        render_thread_on ? "exact_query_flush=off" : "render_thread is not running posted draws");
         }
     }
 }
@@ -2322,7 +2341,7 @@ void RasterizerVulkan::DrainCarriedOnEngine() {
     namespace RV = VideoCommon::RenderView;
     auto& posted = *posted_draws;
     VideoCommon::RenderThread::ThrowIfFatalHalt();
-    // EDEN_EXACT_QUERY_FLUSH: the drained reports' words leave posted_queries only after every RunCarried of the
+    // exact_query_flush: the drained reports' words leave posted_queries only after every RunCarried of the
     // batch counted them in the query cache's active buckets.
     std::array<std::pair<DAddr, u64>, 8> drained_queries{};
     std::size_t drained_query_count = 0;
@@ -2561,7 +2580,7 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     op.query = {static_cast<std::uint64_t>(device_addr), static_cast<std::uint32_t>(type),
                 static_cast<std::uint32_t>(flags), payload, subreport};
     NoteSamplesSyncRange(device_addr, report_width);
-    // PD2-CARRY: in the next packet, not a packet of its own. EDEN_EXACT_QUERY_FLUSH: marked after CarryOp, which may
+    // PD2-CARRY: in the next packet, not a packet of its own. exact_query_flush: marked after CarryOp, which may
     // have posted the full list first; every Post takes pending_carried, so this op travels in Posted() + 1.
     if (CarryOp(op) && exact_query_flush != ExactQueryFlushMode::Off) {
         posted_draws->posted_queries.Mark(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
@@ -3598,22 +3617,13 @@ struct RasterizerVulkan::QueryFlushProbe {
 
 bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type,
                                                VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
-    // EDEN_PAYLOAD_QUERY_NO_CATCHUP=1 (experiment): a Payload report that is not a fence is published at once by
-    // PublishEarly on E's guest streamer (R never touches it). It goes on without catching R up when R cannot still
-    // write or read its bytes: no samples report accepted there that R has not run or that has not landed (the maps of
-    // EDEN_EXACT_QUERY_FLUSH, so that key must be on too), and no image, pool or render target a posted packet uses.
-    static const bool on = [] {
-        const char* v = std::getenv("EDEN_PAYLOAD_QUERY_NO_CATCHUP");
-        const bool enabled = v != nullptr && v[0] == '1';
-        if (enabled) {
-            LOG_INFO(Render_Vulkan, "[RenderThread] EDEN_PAYLOAD_QUERY_NO_CATCHUP=1 (experiment): Payload reports "
-                                    "clear of R's work run on E without a catch-up (needs EDEN_EXACT_QUERY_FLUSH)");
-        }
-        return enabled;
-    }();
+    // payload_query_on_engine=on (docs/critical-path-study.md 10.125 P1): a Payload report that is not a fence is
+    // published at once by PublishEarly on E's guest streamer (R never touches it). It goes on without catching R up when
+    // R cannot still write or read its bytes: no samples report accepted there that R has not run or that has not landed
+    // (the maps of exact_query_flush, which must not be off), and no image, pool or render target a posted packet uses.
     const u64 bytes = True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout) ? 16 : sizeof(u32);
     VideoCommon::RenderView::PayloadOnEngineInputs in;
-    in.enabled = on;
+    in.enabled = payload_query_on_engine;
     in.exact_query_flush = exact_query_flush != ExactQueryFlushMode::Off;
     in.payload = type == VideoCommon::QueryType::Payload;
     in.fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
@@ -3795,7 +3805,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         VideoCommon::RenderThread::ThrowIfFatalHalt();
         return;
     }
-    // EDEN_EXACT_QUERY_FLUSH (experiment): On skips the catch-up for a range clean in every cache asked; Verify runs in
+    // exact_query_flush (docs/critical-path-study.md 10.125 P1): On skips the catch-up for a range clean in every cache asked; Verify runs in
     // full and compares the bytes a clean prediction read before with the ones after.
     bool verify_clean = false;
     std::array<u8, 64> verify_before{};
