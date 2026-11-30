@@ -1461,10 +1461,13 @@ bool QueryCacheRuntime::SamplesCpuOnly() const noexcept {
     return impl->sample_streamer.CpuOnly();
 }
 
-bool QueryCacheRuntime::OtherStreamersHavePendingSync() const {
-    return impl->guest_streamer.HasPendingSync() || impl->tfb_streamer.HasPendingSync() ||
-           impl->primitives_succeeded_streamer.HasPendingSync() ||
+bool QueryCacheRuntime::CounterStreamersHavePendingSync() const {
+    return impl->tfb_streamer.HasPendingSync() || impl->primitives_succeeded_streamer.HasPendingSync() ||
            impl->primitives_needed_minus_succeeded_streamer.HasPendingSync();
+}
+
+bool QueryCacheRuntime::GuestStreamerHasPendingSync() const {
+    return impl->guest_streamer.HasPendingSync();
 }
 
 void QueryCacheRuntime::NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets) {

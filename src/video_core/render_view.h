@@ -1363,11 +1363,33 @@ void PlayPostedWfi(Carry&& carry, Replay&& replay, Sync&& sync, Barrier&& barrie
     done();
 }
 
-enum class WfiRefusal : std::uint8_t { Context, Accurate, CpuSamples, TransformFeedback, OtherSync, Uncertain, Budget, Count };
+/// OtherSync: the transform feedback or a primitives counter has values to synchronize; GuestSync: only the guest (Payload)
+/// streamer has, and wfi_guest_sync does not carry them (docs/critical-path-study.md 10.129 W1).
+enum class WfiRefusal : std::uint8_t {
+    Context,
+    Accurate,
+    CpuSamples,
+    TransformFeedback,
+    OtherSync,
+    GuestSync,
+    Uncertain,
+    Budget,
+    Count
+};
 
-template <class OtherSync>
+/// wfi_guest_sync (docs/critical-path-study.md 10.129 W1): what a posted WFI does with the values the guest (Payload)
+/// streamer has still to copy into the host buffers. Refuse: the WFI is not posted (E catches R up, as before); Carry: E
+/// takes them with SyncWrites' filter and the packet carries them, R copies them in NotifyWFISamplesOnly; Verify: refused
+/// as with Refuse, the list Carry would take compared with the one SyncWrites writes after the catch-up. The values are
+/// core/policy_registry.h WfiGuestSync's.
+enum class WfiGuestSyncMode : std::uint8_t { Refuse = 0, Carry = 1, Verify = 2 };
+
+/// `other_sync()`: the transform feedback or a primitives streamer has pending values (always refused); `guest_sync()`:
+/// the guest streamer has, asked only when the mode does not carry them.
+template <class OtherSync, class GuestSync>
 [[nodiscard]] std::optional<WfiRefusal> WfiReason(bool accurate, bool samples_cpu_only, bool tfb_enabled,
-                                                 bool tfb_active_since_wfi, bool uncertain, OtherSync&& other_sync) {
+                                                 bool tfb_active_since_wfi, bool uncertain, WfiGuestSyncMode guest_mode,
+                                                 OtherSync&& other_sync, GuestSync&& guest_sync) {
     if (accurate) {
         return WfiRefusal::Accurate;
     }
@@ -1383,7 +1405,49 @@ template <class OtherSync>
     if (other_sync()) {
         return WfiRefusal::OtherSync;
     }
+    if (guest_mode != WfiGuestSyncMode::Carry && guest_sync()) {
+        return WfiRefusal::GuestSync;
+    }
     return {};
+}
+
+/// wfi_guest_sync: one value of the guest streamer, as its SyncWrites writes it (query_cache.h SyncValuesStruct): the
+/// device address, the value and its width (8 with a timestamp, 4 otherwise).
+struct WfiGuestValue {
+    std::uint64_t address{};
+    std::uint64_t value{};
+    std::uint64_t size{};
+    friend bool operator==(const WfiGuestValue&, const WfiGuestValue&) = default;
+};
+
+/// wfi_guest_sync=verify: `would_carry` is what carry would have taken before the catch-up, `written` what SyncWrites wrote
+/// after it, both in the streamer's order. Only a guest CPU write can change the list in between (it invalidates a
+/// report; E runs nothing else on the streamer and R never touches it): `still_syncs(i)` says whether the i-th value of
+/// `would_carry` was still to be written after the catch-up; one that was not is left out and counted (changed in the
+/// window), not a disagreement. Anything else that differs (a value, an address, a width, the order, one more or one
+/// less) is.
+struct WfiGuestComparison {
+    bool disagree{};
+    std::size_t changed_in_window{};
+};
+template <class StillSyncs>
+[[nodiscard]] WfiGuestComparison CompareWfiGuestValues(std::span<const WfiGuestValue> would_carry,
+                                                       StillSyncs&& still_syncs, std::span<const WfiGuestValue> written) {
+    WfiGuestComparison result;
+    std::size_t next = 0;
+    for (std::size_t i = 0; i < would_carry.size(); ++i) {
+        if (!still_syncs(i)) {
+            ++result.changed_in_window;
+            continue;
+        }
+        if (next == written.size() || !(would_carry[i] == written[next])) {
+            result.disagree = true;
+            return result;
+        }
+        ++next;
+    }
+    result.disagree = next != written.size();
+    return result;
 }
 
 /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, policy macro_query_reads=stale): armed by Maxwell3D::ReadMacroMemory
@@ -1639,6 +1703,60 @@ inline PostedBlitCounters posted_blit_counters;
     } else {
         line += "caught up " + per_s(s.caught_up) + "; verify: compared " + per_s(s.compared) + ", disagree " +
                 per_s(s.disagree) + " (must be 0)";
+    }
+    return line;
+}
+
+/// wfi_guest_sync, the counters of the "WFI guest sync" line (printed while the mode is not refuse). Written by E at its
+/// WFIs (relaxed), taken by the report.
+struct WfiGuestSyncCounters {
+    std::atomic<std::uint64_t> carried_wfis{};      ///< carry: posted WFIs that carried guest values
+    std::atomic<std::uint64_t> carried_values{};    ///< carry: ... the values they carried
+    std::atomic<std::uint64_t> compared{};          ///< verify: WFIs refused for the guest values, their lists compared
+    std::atomic<std::uint64_t> uncompared{};        ///< verify: WFIs with guest values refused for another reason
+    std::atomic<std::uint64_t> changed_in_window{}; ///< verify: values a guest CPU write invalidated during the catch-up
+    std::atomic<std::uint64_t> disagree{};          ///< verify: compared lists that differ (must be 0)
+
+    struct Snapshot {
+        std::uint64_t carried_wfis{}, carried_values{}, compared{}, uncompared{}, changed_in_window{}, disagree{};
+    };
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.carried_wfis = take(carried_wfis);
+        s.carried_values = take(carried_values);
+        s.compared = take(compared);
+        s.uncompared = take(uncompared);
+        s.changed_in_window = take(changed_in_window);
+        s.disagree = take(disagree);
+        return s;
+    }
+    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.fetch_add(value, std::memory_order_relaxed);
+    }
+};
+inline WfiGuestSyncCounters wfi_guest_sync_counters;
+
+/// The "WFI guest sync" line: empty with the mode refuse (nothing is counted then; the refusals are in the "Render
+/// thread" line, "guest sync"). Its alarm (the caller's) is a disagreement.
+[[nodiscard]] inline std::string FormatWfiGuestSync(const WfiGuestSyncCounters::Snapshot& s, WfiGuestSyncMode mode,
+                                                    double seconds) {
+    if (mode == WfiGuestSyncMode::Refuse) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_s = [seconds](std::uint64_t count) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    std::string line = std::string{"WFI guest sync (docs/critical-path-study.md 10.129 W1, wfi_guest_sync="} +
+                       (mode == WfiGuestSyncMode::Carry ? "carry" : "verify") + "): ";
+    if (mode == WfiGuestSyncMode::Carry) {
+        line += "posted WFIs that carried values " + per_s(s.carried_wfis) + ", values carried " +
+                per_s(s.carried_values);
+    } else {
+        line += "compared " + per_s(s.compared) + ", not compared (refused for another reason) " +
+                per_s(s.uncompared) + ", values changed in the window " + per_s(s.changed_in_window) +
+                ", disagree " + per_s(s.disagree) + " (must be 0)";
     }
     return line;
 }
@@ -2443,7 +2561,8 @@ inline CheckCounters checks;
     }
     if (c.posted_wfis != 0 || c.wfi_page_budget_exceeded != 0 || c.wfi_sync_target_misses != 0 ||
         std::ranges::any_of(c.wfi_refusals, [](auto count) { return count != 0; })) {
-        static constexpr std::array names{"context", "accurate", "CPU samples", "TFB", "other sync", "uncertain", "budget"};
+        static constexpr std::array names{"context",    "accurate",   "CPU samples", "TFB",
+                                          "other sync", "guest sync", "uncertain",   "budget"};
         static_assert(names.size() == static_cast<std::size_t>(WfiRefusal::Count));
         line += "; WFI posted " + per_second(c.posted_wfis) + ", refused";
         for (std::size_t i = 0; i < names.size(); ++i) {

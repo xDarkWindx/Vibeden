@@ -162,6 +162,35 @@ MUTATIONS = {
     "b1-line-disagree-as-compared": ('", disagree " +\n                per_s(s.disagree)', '", disagree " +\n                per_s(s.compared)'),
     "b1-line-failed-as-posted": ('"), declined on the render thread " + per_s(s.play_failed)', '"), declined on the render thread " + per_s(s.posted)'),
     "b1-line-unnamed-dropped": ('" (pages not named " +\n                per_s(s.unnamed)', '" (pages not named " +\n                per_s(0 * s.unnamed)'),
+    # docs/critical-path-study.md 10.129 W1 (wfi_guest_sync): the guest streamer's refusal, verify's comparison, the line.
+    "w1-carry-refuses": ("    if (guest_mode != WfiGuestSyncMode::Carry && guest_sync()) {",
+                         "    if (((void)guest_mode, true) && guest_sync()) {"),
+    "w1-verify-carries": ("    if (guest_mode != WfiGuestSyncMode::Carry && guest_sync()) {",
+                          "    if (guest_mode == WfiGuestSyncMode::Refuse && guest_sync()) {"),
+    "w1-guest-as-other": ("        return WfiRefusal::GuestSync;", "        return WfiRefusal::OtherSync;"),
+    "w1-guest-before-other": (
+        "    if (other_sync()) {\n        return WfiRefusal::OtherSync;\n    }\n"
+        "    if (guest_mode != WfiGuestSyncMode::Carry && guest_sync()) {\n        return WfiRefusal::GuestSync;\n    }",
+        "    if (guest_mode != WfiGuestSyncMode::Carry && guest_sync()) {\n        return WfiRefusal::GuestSync;\n    }\n"
+        "    if (other_sync()) {\n        return WfiRefusal::OtherSync;\n    }"),
+    "w1-guest-asked-early": (
+        "    if (accurate) {\n        return WfiRefusal::Accurate;",
+        "    if (guest_mode != WfiGuestSyncMode::Carry && guest_sync()) {\n        return WfiRefusal::GuestSync;\n    }\n"
+        "    if (accurate) {\n        return WfiRefusal::Accurate;"),
+    "w1-compare-ignores-window": ("        if (!still_syncs(i)) {", "        if (((void)still_syncs(i), false)) {"),
+    "w1-window-not-counted": ("            ++result.changed_in_window;\n", ""),
+    "w1-compare-address-only": ("!(would_carry[i] == written[next])", "would_carry[i].address != written[next].address"),
+    "w1-compare-ignores-extra-written": ("    result.disagree = next != written.size();", "    result.disagree = false;"),
+    "w1-take-keeps-disagree": ("        s.disagree = take(disagree);\n        return s;\n    }\n    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {\n        counter.fetch_add(value, std::memory_order_relaxed);\n    }\n};\ninline WfiGuestSyncCounters",
+                               "        s.disagree = disagree.load(std::memory_order_relaxed);\n        return s;\n    }\n    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {\n        counter.fetch_add(value, std::memory_order_relaxed);\n    }\n};\ninline WfiGuestSyncCounters"),
+    "w1-take-keeps-carried": ("        s.carried_values = take(carried_values);", "        s.carried_values = carried_values.load(std::memory_order_relaxed);"),
+    "w1-line-refuse-printed": ("    if (mode == WfiGuestSyncMode::Refuse) {\n        return {};", "    if (((void)WfiGuestSyncMode::Refuse, false)) {\n        return {};"),
+    "w1-line-disagree-as-compared": ('", disagree " + per_s(s.disagree)', '", disagree " + per_s(s.compared)'),
+    "w1-line-uncompared-dropped": ('(refused for another reason) " +\n                per_s(s.uncompared)',
+                                   '(refused for another reason) " +\n                per_s(0 * s.uncompared)'),
+    "w1-line-window-as-carried": ('", values changed in the window " + per_s(s.changed_in_window)',
+                                  '", values changed in the window " + per_s(s.carried_values)'),
+    "w1-render-line-guest-named-other": ('"other sync", "guest sync",', '"other sync", "other sync",'),
     "budget-invalidate-noop": ("    void Invalidate() {\n        valid = false;", "    void Invalidate() {\n        (void)valid;"),
     "line-resets-as-reports": ("\", counter resets posted \" + per_second(c.posted_resets)", "\", counter resets posted \" + per_second(c.posted_queries)"),
     "drains-posted-taken": ("s.samples_drains_posted = samples_drains_posted.load(std::memory_order_relaxed);",

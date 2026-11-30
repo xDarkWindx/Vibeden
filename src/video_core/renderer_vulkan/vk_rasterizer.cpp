@@ -5132,7 +5132,9 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
             Settings::IsGPUFenceBehaviorAccurate(), query_cache_runtime.SamplesCpuOnly(),
             maxwell3d->regs.transform_feedback_enabled != 0,
             posted.tfb_active_since_wfi || maxwell3d->TransformFeedbackActiveSinceWfi(),
-            pages.Uncertain(), [this] { return query_cache_runtime.OtherStreamersHavePendingSync(); })) {
+            pages.Uncertain(), RV::WfiGuestSyncMode::Refuse,
+            [this] { return query_cache_runtime.CounterStreamersHavePendingSync(); },
+            [this] { return query_cache_runtime.GuestStreamerHasPendingSync(); })) {
         return refuse(*reason);
     }
     PostedSlot* const slot = BeginPostedPacket();

@@ -43,7 +43,11 @@ public:
 
     void Barriers(bool is_prebarrier);
     [[nodiscard]] bool SamplesCpuOnly() const noexcept;
-    [[nodiscard]] bool OtherStreamersHavePendingSync() const;
+    /// PD2-WFI: the transform feedback and primitives streamers have values to synchronize (a posted WFI is refused).
+    [[nodiscard]] bool CounterStreamersHavePendingSync() const;
+    /// docs/critical-path-study.md 10.129 W1 (wfi_guest_sync), E only: the guest (Payload) streamer has values to
+    /// synchronize.
+    [[nodiscard]] bool GuestStreamerHasPendingSync() const;
     void NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets);
 
     void EndHostConditionalRendering();

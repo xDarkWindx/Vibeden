@@ -3280,15 +3280,17 @@ TEST_CASE("PD2-WFI: prepare detaches uploads from a recycled slot even on failur
 TEST_CASE("PD2-WFI: replay and barrier precede the cap, and TFB activity requires a legacy WFI",
           "[render-view][pd2-wfi]") {
     using Refusal = V::WfiRefusal;
+    constexpr auto refuse = V::WfiGuestSyncMode::Refuse;
     unsigned other_checks = 0;
     const auto idle = [&] { ++other_checks; return false; };
-    CHECK_FALSE(V::WfiReason(false, false, false, false, false, idle));
-    CHECK(V::WfiReason(false, false, true, false, false, idle) == Refusal::TransformFeedback);
-    CHECK(V::WfiReason(false, false, false, true, false, idle) == Refusal::TransformFeedback);
-    CHECK(V::WfiReason(true, false, false, false, false, idle) == Refusal::Accurate);
-    CHECK(V::WfiReason(false, true, false, false, false, idle) == Refusal::CpuSamples);
-    CHECK(V::WfiReason(false, false, false, false, true, idle) == Refusal::Uncertain);
-    CHECK(V::WfiReason(false, false, false, false, false, [] { return true; }) == Refusal::OtherSync);
+    const auto no_guest = [] { return false; };
+    CHECK_FALSE(V::WfiReason(false, false, false, false, false, refuse, idle, no_guest));
+    CHECK(V::WfiReason(false, false, true, false, false, refuse, idle, no_guest) == Refusal::TransformFeedback);
+    CHECK(V::WfiReason(false, false, false, true, false, refuse, idle, no_guest) == Refusal::TransformFeedback);
+    CHECK(V::WfiReason(true, false, false, false, false, refuse, idle, no_guest) == Refusal::Accurate);
+    CHECK(V::WfiReason(false, true, false, false, false, refuse, idle, no_guest) == Refusal::CpuSamples);
+    CHECK(V::WfiReason(false, false, false, false, true, refuse, idle, no_guest) == Refusal::Uncertain);
+    CHECK(V::WfiReason(false, false, false, false, false, refuse, [] { return true; }, no_guest) == Refusal::OtherSync);
     CHECK(other_checks == 1); // E does not inspect another streamer while TFB may be active.
     std::vector<int> recorded;
     unsigned tfb_calls = 0;
@@ -3308,6 +3310,150 @@ TEST_CASE("PD2-WFI: replay and barrier precede the cap, and TFB activity require
     CHECK(recorded == std::vector<int>{1, 2, 3, 4, 5, 1, 2, 3, 4, 5});
     close_render_pass();
     CHECK(tfb_calls == 1);
+}
+
+// docs/critical-path-study.md 10.129 W1 (wfi_guest_sync): the guest streamer's values in a posted WFI.
+TEST_CASE("W1: the guest streamer refuses a posted WFI with refuse and verify and is not asked with carry",
+          "[render-view][pd2-wfi][w1]") {
+    using M = V::WfiGuestSyncMode;
+    using Refusal = V::WfiRefusal;
+    struct Row {
+        M mode;
+        bool other;   ///< the transform feedback or a primitives streamer has pending values
+        bool guest;   ///< the guest streamer has
+        std::optional<Refusal> reason;
+        int guest_asked;
+    };
+    const Row rows[] = {
+        {M::Refuse, false, false, std::nullopt, 1},
+        {M::Refuse, false, true, Refusal::GuestSync, 1},
+        {M::Refuse, true, true, Refusal::OtherSync, 0}, // the other streamers first: never carried
+        {M::Refuse, true, false, Refusal::OtherSync, 0},
+        {M::Verify, false, false, std::nullopt, 1},
+        {M::Verify, false, true, Refusal::GuestSync, 1}, // verify refuses as refuse does
+        {M::Verify, true, true, Refusal::OtherSync, 0},
+        {M::Carry, false, true, std::nullopt, 0},        // carried: not asked, not refused
+        {M::Carry, false, false, std::nullopt, 0},
+        {M::Carry, true, true, Refusal::OtherSync, 0},   // TFB and primitives still refuse with carry
+        {M::Carry, true, false, Refusal::OtherSync, 0},
+    };
+    for (const Row& row : rows) {
+        INFO("mode " << static_cast<int>(row.mode) << " other " << row.other << " guest " << row.guest);
+        int guest_asked = 0;
+        const auto reason = V::WfiReason(false, false, false, false, false, row.mode, [&] { return row.other; },
+                                         [&] {
+                                             ++guest_asked;
+                                             return row.guest;
+                                         });
+        CHECK(reason == row.reason);
+        CHECK(guest_asked == row.guest_asked);
+    }
+    // Every earlier refusal comes first, in every mode, and the guest streamer is not asked then.
+    for (const M mode : {M::Refuse, M::Carry, M::Verify}) {
+        INFO("mode " << static_cast<int>(mode));
+        int guest_asked = 0;
+        const auto guest = [&] {
+            ++guest_asked;
+            return true;
+        };
+        const auto none = [] { return false; };
+        CHECK(V::WfiReason(true, false, false, false, false, mode, none, guest) == Refusal::Accurate);
+        CHECK(V::WfiReason(false, true, false, false, false, mode, none, guest) == Refusal::CpuSamples);
+        CHECK(V::WfiReason(false, false, true, false, false, mode, none, guest) == Refusal::TransformFeedback);
+        CHECK(V::WfiReason(false, false, false, true, false, mode, none, guest) == Refusal::TransformFeedback);
+        CHECK(V::WfiReason(false, false, false, false, true, mode, none, guest) == Refusal::Uncertain);
+        CHECK(guest_asked == 0);
+    }
+    // The refusal of the guest values is a reason of its own, next to the other streamers'.
+    CHECK(Refusal::GuestSync != Refusal::OtherSync);
+    CHECK(static_cast<int>(Refusal::GuestSync) == static_cast<int>(Refusal::OtherSync) + 1);
+    // The mode's values are the policy's (core/policy_registry.h WfiGuestSync).
+    CHECK(static_cast<int>(M::Refuse) == 0);
+    CHECK(static_cast<int>(M::Carry) == 1);
+    CHECK(static_cast<int>(M::Verify) == 2);
+}
+
+TEST_CASE("W1: verify compares the list carry would take with the one SyncWrites wrote", "[render-view][pd2-wfi][w1]") {
+    using GV = V::WfiGuestValue;
+    const std::vector<GV> taken{{0x1000, 7, 4}, {0x1008, 0x123456789, 8}, {0x2000, 9, 4}};
+    const auto all = [](std::size_t) { return true; };
+    {
+        const auto result = V::CompareWfiGuestValues(taken, all, taken);
+        CHECK_FALSE(result.disagree);
+        CHECK(result.changed_in_window == 0);
+    }
+    CHECK_FALSE(V::CompareWfiGuestValues({}, all, {}).disagree);
+    // Each field, the order, one more and one less are a disagreement.
+    for (std::size_t field = 0; field < 3; ++field) {
+        INFO("field " << field);
+        auto written = taken;
+        (field == 0 ? written[1].address : field == 1 ? written[1].value : written[1].size) += 4;
+        CHECK(V::CompareWfiGuestValues(taken, all, written).disagree);
+    }
+    {
+        const std::vector<GV> swapped{taken[1], taken[0], taken[2]};
+        CHECK(V::CompareWfiGuestValues(taken, all, swapped).disagree);
+        const std::vector<GV> fewer{taken[0], taken[1]};
+        CHECK(V::CompareWfiGuestValues(taken, all, fewer).disagree);
+        auto more = taken;
+        more.push_back({0x3000, 1, 4});
+        CHECK(V::CompareWfiGuestValues(taken, all, more).disagree);
+        CHECK(V::CompareWfiGuestValues({}, all, fewer).disagree);
+    }
+    // A value invalidated by a guest CPU write during the catch-up is left out and counted, not a disagreement...
+    {
+        const std::vector<GV> written{taken[0], taken[2]};
+        const auto result = V::CompareWfiGuestValues(taken, [](std::size_t i) { return i != 1; }, written);
+        CHECK_FALSE(result.disagree);
+        CHECK(result.changed_in_window == 1);
+    }
+    // ... but it does not hide a value SyncWrites wrote anyway, or another difference.
+    {
+        const auto result = V::CompareWfiGuestValues(taken, [](std::size_t i) { return i != 1; }, taken);
+        CHECK(result.disagree);
+        const std::vector<GV> wrong{taken[0], {0x2000, 10, 4}};
+        CHECK(V::CompareWfiGuestValues(taken, [](std::size_t i) { return i != 1; }, wrong).disagree);
+    }
+}
+
+TEST_CASE("W1: the WFI guest sync line and its counters", "[render-view][pd2-wfi][w1]") {
+    using M = V::WfiGuestSyncMode;
+    V::WfiGuestSyncCounters counters;
+    V::WfiGuestSyncCounters::Add(counters.carried_wfis, 4);
+    V::WfiGuestSyncCounters::Add(counters.carried_values, 10);
+    V::WfiGuestSyncCounters::Add(counters.compared, 6);
+    V::WfiGuestSyncCounters::Add(counters.uncompared, 2);
+    V::WfiGuestSyncCounters::Add(counters.changed_in_window, 8);
+    V::WfiGuestSyncCounters::Add(counters.disagree, 12);
+    const auto s = counters.Take();
+    CHECK(s.carried_wfis == 4);
+    CHECK(s.carried_values == 10);
+    CHECK(s.compared == 6);
+    CHECK(s.uncompared == 2);
+    CHECK(s.changed_in_window == 8);
+    CHECK(s.disagree == 12);
+    // A window count: taken, every field.
+    const auto again = counters.Take();
+    CHECK(again.carried_wfis == 0);
+    CHECK(again.carried_values == 0);
+    CHECK(again.compared == 0);
+    CHECK(again.uncompared == 0);
+    CHECK(again.changed_in_window == 0);
+    CHECK(again.disagree == 0);
+    CHECK(V::FormatWfiGuestSync(s, M::Refuse, 2.0).empty());
+    CHECK(V::FormatWfiGuestSync(s, M::Carry, 2.0) ==
+          "WFI guest sync (docs/critical-path-study.md 10.129 W1, wfi_guest_sync=carry): posted WFIs that carried values "
+          "2/s, values carried 5/s");
+    CHECK(V::FormatWfiGuestSync(s, M::Verify, 2.0) ==
+          "WFI guest sync (docs/critical-path-study.md 10.129 W1, wfi_guest_sync=verify): compared 3/s, not compared "
+          "(refused for another reason) 1/s, values changed in the window 4/s, disagree 6/s (must be 0)");
+    // The "Render thread" line names the guest refusal apart from the other streamers'.
+    V::CheckCounters checks;
+    V::CheckCounters::Add(checks.wfi_refusals[static_cast<std::size_t>(V::WfiRefusal::OtherSync)], 4);
+    V::CheckCounters::Add(checks.wfi_refusals[static_cast<std::size_t>(V::WfiRefusal::GuestSync)], 6);
+    const std::string line = V::FormatPosting(checks.Take(), 0, 0, 0, 0, 0, 2.0);
+    CHECK(line.find(" other sync 2/s,") != std::string::npos);
+    CHECK(line.find(" guest sync 3/s,") != std::string::npos);
 }
 
 TEST_CASE("PD2-WFI: distinct report pages share a window and spanning reports cover both pages",
