@@ -965,6 +965,12 @@ void GameList::ScheduleLegacyIcons() {
 }
 
 void GameList::RequestVisibleLegacyIcons() {
+    // A timer queued before SuspendForGame can still fire: the provider would drop the requests
+    // without a callback and leave the slots marked in flight. ResumeAfterGame schedules again.
+    // Untested in the harness: its library entries carry no icons, so no request would go out.
+    if (suspended_for_game) {
+        return;
+    }
     // What the current view paints, and therefore asks the media provider for:
     //  - Classic (no row fields, no text list): the entry icon at the global icon size, as the
     //    legacy DecorationRole every Classic delegate and accessibility read;
