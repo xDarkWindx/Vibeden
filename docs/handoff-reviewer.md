@@ -1,6 +1,6 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-29. Parecer do lote em 10.105 do estudo do caminho crítico.
+Atualizado em 2026-11-30. Parecer do lote em 10.105 do estudo do caminho crítico.
 
 ## 1. Agora
 
@@ -17,7 +17,7 @@ Atualizado em 2026-11-29. Parecer do lote em 10.105 do estudo do caminho crític
 - 1A/1B parados por 32.117/32.119. Camada 2 aprovada como direção, com desenho próprio.
 - Blocos Críticos 1 a 4 aprovados no diff. Evidência da rodada Windows em 32.115.
 
-- Temas Qt (`ui/temas-v1`): `4b` aprovada (`4b.9`; `4b-D10`, `D11` deixadas); falta o Windows. `tools/qt-check` aprovado; `07aa72c` (hid, junção) no próximo lote.
+- Temas Qt (`ui/temas-v1`): `4b` aprovada (`4b.9`); `5b` aprovada e `5a`/`6` bloqueadas por `5a-B1` e `6-B1` (`desenho-tecnico-ui-temas.md` 6.2). O planejador fecha os [B] sem nova rodada. Falta o Windows.
 
 ## 2. Aguardando validação
 

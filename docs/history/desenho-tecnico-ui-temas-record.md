@@ -1754,3 +1754,46 @@ Parei por: fim da entrega.
 - **Diálogo:** `DesktopTheme::AppearancePicker` (`src/yuzu/theme/appearance_picker.*`), para o harness exercitar o diálogo; `GameListModeName` saiu de `ReadThemeChoice` e o `run.sh` o extrai junto.
 - Os `.qrc` de `dist/qt_themes` só registram ícones; `style.qss` e `rc/` apagados (`.reuse/dep5` acompanha).
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 6.1 Relato: suspensão da biblioteca durante o jogo (codador, 2026-11-30; `9580eeab..HEAD`)
+
+```text
+Item: 6 (1)–(4). Commits: `9580eeab..HEAD`. Relato: este.
+Harnesses: qt-library-harness 10 casos, 2561 → 2572 (100%) e 2575 → 2586 (150%).
+Mutações: 6 de 7 derrubadas (lista abaixo), cada uma desfeita.
+msvc-check `9580eeab`: 7 arquivos, 0 achados (todos Qt, "not checked"); qt-check 25 ok (inclui `main_window.cpp`).
+Não compilou na nuvem: `MainWindow::BootGame`/`OnEmulationStopped` (o gancho; só no Windows).
+Só o Windows confirma: a linha `Library during game:` e o A/B (`windows-pending.md`, linha 6).
+Custo esperado: um `++` por pintura do viewport da coleção (thread da UI); nada por draw ou report.
+Parei por: fim da entrega.
+```
+
+- **Gancho:** `BootGame` chama `GameList::SuspendForGame` (e `ControllerRouter::StopRepeat`) logo depois de "Vibeden starting...", antes das configurações e da carga; um `SCOPE_EXIT` chama `ResumeAfterGame` se o jogo não chegou a rodar (usuário cancelado, `LoadROM` falhou); `OnEmulationStopped` chama `ResumeAfterGame`. Os dois são idempotentes (flag `suspended_for_game`).
+- **Suspenso:** rolagem e carrossel saltam (`GameCarousel::SetSuspended`, separado do movimento reduzido do jogador); `MediaProvider::Suspend`; slots de ícone liberados e sem pré-busca; `ImageLeaf` não pede e repede se a geração do provedor mudou. Retomar repede ícones e republica a seleção. Vale igual com a biblioteca oculta ou visível (janela separada).
+- **Lacuna local:** com janela separada a biblioteca segue `setDisabled(true)` durante o jogo, como antes; as ações ficam onde estavam (não mudei). Pinturas contadas só no viewport da coleção, não nas folhas da composição.
+- **Contadores:** `Library during game: paints=N media_requests=N media_discarded=N`, ao parar ou ao falhar o boot; pedido recusado conta nos dois.
+- **Mutações:** sem a guarda do `ResumeAfterGame`; carrossel sem o salto suspenso; folha sem a geração; folha pedindo suspensa; sem contar pinturas; sem republicar a seleção. Sobreviveu: pré-busca de ícones sem a guarda (a coleção do harness não tem ícone para pedir); a guarda fica sem teste.
+
+### 5b.1 Relato: diálogo de Aparência (codador, 2026-11-30; `9be303d0..HEAD`)
+
+```text
+Item: 5b (1)–(5). Commits: `9be303d0..HEAD`. Relato: este.
+Harnesses: qt-library-harness 10 casos, 2449 → 2561 (100%) e 2463 → 2575 (150%).
+Mutações: 7 de 7 derrubadas (lista abaixo), cada uma desfeita; a do `deleteLater` caiu antes num caso antigo (a checagem de órfão das nove não ficou provada sozinha).
+msvc-check `9be303d0`: 10 arquivos, 0 achados (os Qt saem "not checked"); qt-check 25 ok.
+Não compilou na nuvem: nada novo; `QDesktopServices` real e o `MainWindow::OnConfigure` só no Windows.
+Só o Windows confirma: Abrir pasta no Explorer; cópia em `themes/` real; linha de recuperação com pacote apagado.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Parei por: fim da entrega.
+```
+
+- **Forma:** `AppearancePicker::Context` (catálogo com as raízes externas, `apply`, `preview`, `cancel`, `reload`, `themes_dir`, `recovery_note`, `open_url`) substitui os três argumentos da `5a` em `ConfigureDialog`/`ConfigureUi`; `MainWindow::OnConfigure` o monta.
+- **(1)** Botão Pré-visualizar → `ThemeHost::Preview`. O destrutor do picker chama `Cancel` se a prévia segue ativa (diálogo fechado sem OK/Apply); OK com a escolha já aplicada também cancela. Aplicar que falha cancela a prévia (volta ao salvo).
+- **(2)** `CreateEditableCopy` (`appearance_picker.cpp`): ID livre contra catálogo e pastas; copia para `themes/.<id>.partial-<n>`, reescreve `id`/`name` (`ordered_json`), confere com `LoadPackage` e só então renomeia; falha remove a pasta e diz o motivo na linha de estado. Embutido lido de `:/themes/<id>` (o harness agora compila `themes.qrc`). Botões por linha (interface e biblioteca); a cópia fica selecionada na linha de origem. Lacuna local: pasta `.partial` deixada por queda é listada como problema pelo catálogo (não some em silêncio).
+- **(3)** Abrir pasta só com raiz externa; embutido desabilitado com dica.
+- **(4)** `ThemeHost::LayerRecovery()` guarda o problema de que `ApplyWithLayerRecovery` se recuperou; `LayerRecoveryNote` usa o motivo do catálogo (`PackageProblem`) quando o pacote foi recusado, senão o do host; a nota some no primeiro `Committed`.
+- **(5)** `ExerciseAppearanceDialog`: 3×3 embutidos pelo picker; cada uma aplica, mantém os combos e `Applied`, raiz anterior apagada, sem top-level sem pai; de volta a Clássico/Clássico, mesma contagem de widgets.
+- **Mutações:** sem cancelar no destrutor; sem remover a pasta parcial; Abrir pasta sempre habilitado; sem gravar `LayerRecovery`; `ui_root` sem `deleteLater`; OK igual sem cancelar; nota sem o motivo do catálogo.
+

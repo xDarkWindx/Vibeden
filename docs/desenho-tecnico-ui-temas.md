@@ -142,11 +142,11 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | aprovado (parecer 4a.11). |
 | 4b | Widgets visuais, Estúdio, Sala e Vitrine | aprovado (parecer 4b.9) |
-| 5a | Aparência e cores do Clássico sem legado | entregue (relato 5a.1) |
-| 5b | Diálogo de Aparência | entregue (relato 5b.1) |
+| 5a | Aparência e cores do Clássico sem legado | bloqueado (parecer 6.2; 5a-B1) |
+| 5b | Diálogo de Aparência | aprovado (parecer 6.2) |
 | 5c | Autoria por agentes | entregue (`validation-log.md`, 2026-11-30). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
-| 6 | Suspensão e desempenho (desenho fechado `6`) | entregue (relato 6.1) |
+| 6 | Suspensão e desempenho (desenho fechado `6`) | bloqueado (parecer 6.2; 6-B1) |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -268,45 +268,20 @@ Pedido do usuário (2026-11-30): fazer a 5 e a 6 até onde der. Vêm depois da `
 
 **6, suspensão** (seção 6): (1) Em `BootGame`, antes da carga: `MediaProvider::Suspend` (existe, `media_provider.cpp:651`, sem chamador), parar as animações da rolagem e do carrossel (`game_list.cpp:1331`, `carousel.cpp:39`) e qualquer timer visual da biblioteca. (2) Em `OnEmulationStopped` e em falha ou cancelamento do boot: restaurar uma vez, mesmo com chamada repetida. (3) Janela separada com a biblioteca visível: a coleção fica estática, sem animação nem pré-busca durante o jogo, e desabilitada como já era (planejador, 2026-11-30: abrir outro jogo durante um jogo não é suportado). (4) Contadores baratos (pinturas da biblioteca, pedidos de mídia aceitos e descartados), escritos numa linha de log ao parar o jogo, para o Windows confirmar que param de subir. Fora desta rodada: `gameSurface` (jogo dentro da composição, 4.0b), que fica como 6b depois do A/B. **Windows:** A/B no mesmo build e save entre Clássico, Estúdio e Sala e a build anterior (mediana do quadro, `1% low`, >40 ms/min, memória parada), pelo método de `docs/measurement.md`.
 
-### 6.1 Relato: suspensão da biblioteca durante o jogo (codador, 2026-11-30; `9580eeab..HEAD`)
+### 6.2 Parecer do diff de 5a, 5b e 6 sobre `d05725b` (revisor, 2026-11-30)
 
-```text
-Item: 6 (1)–(4). Commits: `9580eeab..HEAD`. Relato: este.
-Harnesses: qt-library-harness 10 casos, 2561 → 2572 (100%) e 2575 → 2586 (150%).
-Mutações: 6 de 7 derrubadas (lista abaixo), cada uma desfeita.
-msvc-check `9580eeab`: 7 arquivos, 0 achados (todos Qt, "not checked"); qt-check 25 ok (inclui `main_window.cpp`).
-Não compilou na nuvem: `MainWindow::BootGame`/`OnEmulationStopped` (o gancho; só no Windows).
-Só o Windows confirma: a linha `Library during game:` e o A/B (`windows-pending.md`, linha 6).
-Custo esperado: um `++` por pintura do viewport da coleção (thread da UI); nada por draw ou report.
-Parei por: fim da entrega.
-```
+**Veredito:** 5b aprovada; 5a e 6 bloqueadas. [B] abertos: 5a-B1, 6-B1.
 
-- **Gancho:** `BootGame` chama `GameList::SuspendForGame` (e `ControllerRouter::StopRepeat`) logo depois de "Vibeden starting...", antes das configurações e da carga; um `SCOPE_EXIT` chama `ResumeAfterGame` se o jogo não chegou a rodar (usuário cancelado, `LoadROM` falhou); `OnEmulationStopped` chama `ResumeAfterGame`. Os dois são idempotentes (flag `suspended_for_game`).
-- **Suspenso:** rolagem e carrossel saltam (`GameCarousel::SetSuspended`, separado do movimento reduzido do jogador); `MediaProvider::Suspend`; slots de ícone liberados e sem pré-busca; `ImageLeaf` não pede e repede se a geração do provedor mudou. Retomar repede ícones e republica a seleção. Vale igual com a biblioteca oculta ou visível (janela separada).
-- **Lacuna local:** com janela separada a biblioteca segue `setDisabled(true)` durante o jogo, como antes; as ações ficam onde estavam (não mudei). Pinturas contadas só no viewport da coleção, não nas folhas da composição.
-- **Contadores:** `Library during game: paints=N media_requests=N media_discarded=N`, ao parar ou ao falhar o boot; pedido recusado conta nos dois.
-- **Mutações:** sem a guarda do `ResumeAfterGame`; carrossel sem o salto suspenso; folha sem a geração; folha pedindo suspensa; sem contar pinturas; sem republicar a seleção. Sobreviveu: pré-busca de ícones sem a guarda (a coleção do harness não tem ícone para pedir); a guarda fica sem teste.
+- **[B] 5a-B1:** a migração perde as cores de quem já tem escolha salva, sem linha de log (`AGENTS.md` 5.1). Evidência (verificado): `main_window.cpp` `ReadThemeChoice` (1038-1039) só migra com `appearance_choice` vazio; `qt_config.cpp` `SaveUIValues` (503-507) apaga `theme` sempre que há escolha. Toda build desde `0df51af` grava a escolha no `Committed`, e até a `4b` o Clássico mostrava a folha antiga por baixo (no Windows, `colorful_dark` por padrão). O `.ini` do usuário passa a Clássico `system` e a chave some calada. Valor v1 corrompido também conta como "não vazio". Fecha quando: escolha que não se lê (vazia ou `ParseChoice` com erro) migra como hoje; escolha lida com a interface no pacote alvo da migração (`ThemeChoice{}.ui_id`) sem `colors` ganha o `colors` mapeado; qualquer outra registra no log que a chave antiga foi descartada. A regra vira função pura em `choice.cpp`, com caso no `theme-manifest-harness` para os três ramos e a mutação que o derruba.
+- **[B] 6-B1:** a guarda da pré-busca de ícones roda no agendamento, não na execução, e o pedido recusado deixa o slot preso. Evidência (verificado): `game_list.cpp` `ScheduleLegacyIcons` (955-964) confere `suspended_for_game` antes do `singleShot(0)`, não dentro dele; `RequestVisibleLegacyIcons` marca o slot (1069) e chama `Request` (1091), que suspenso retorna sem callback (`media_provider.cpp` 416-418); os slots são dois (`game_list.h` 302). Caminho: `OnExecuteProgram` → `ShutdownGame` → `OnEmulationStopped` → `ResumeAfterGame` agenda, e o `BootGame` seguinte suspende antes do timer. Com a biblioteca em janela separada (visível e desabilitada, `BootGame` só a esconde em janela única), os dois slots ficam presos e, depois do jogo, nenhum ícone novo carrega até mudar a demanda. Fecha quando: o lambda (ou `RequestVisibleLegacyIcons`) sai cedo com `suspended_for_game`, ou `ResumeAfterGame` chama `CancelLegacyIcons` antes de agendar. O teste segue a mesma deixa declarada da guarda (coleção do harness sem ícone), salvo se entrar entrada com ícone.
+- **[D] 5a-D1:** no Linux, `default` agora usa o conjunto embutido, não o tema de ícones do sistema (`startup_icon_theme` saiu), e "é escuro?" vem da luminância da paleta, não de `QStyleHints::colorScheme`. Alternativa: se o Windows ou um Linux escuro mostrar folha estrutural clara, usar `colorScheme` quando o Qt souber.
+- **[D] 5a-D2:** quem não tem `.ini` no Windows passa de Escuro colorido (o padrão antigo) a Clássico `system`. Isso segue o desenho, mas vale uma linha no aceite visual.
+- **[D] 5b-D1:** o `Cancel` da prévia roda no destrutor do picker, com o `ConfigureDialog` no meio da destruição. Hoje é seguro (verificado): o `changeEvent` dele só trata `LanguageChange`. Alternativa: cancelar em `OnConfigure` logo depois do `exec` rejeitado.
+- **[D] 5b-D2:** a pasta `.<id>.partial-<n>` que sobra de uma queda aparece como problema em todo início e nunca é limpa. Alternativa: apagar as `.partial-*` antigas ao começar uma cópia.
+- **[D] 6-D1:** as pinturas contam só o viewport da coleção, não as folhas da composição (lacuna declarada). Isso basta para o A/B dizer se a biblioteca parou.
+- **Fora do diff:** nada. Os `.qrc` em `dist/qt_themes/*` só apontam arquivos que existem (verificado, script de leitura). Nenhum leitor de `values.theme`, `IsDarkTheme`, `UISettings::themes` ou `theme_combobox` sobrou em `src/` (verificado, `grep`). Nenhum `if` por ID de tema ou de jogo: `MigrateLegacyTheme` mapeia nomes antigos como dado. Suspender e retomar são simétricos no boot cancelado, no `LoadROM` que falha (`SCOPE_EXIT`), no stop e no `OnExecuteProgram` (verificado).
 
-### 5b.1 Relato: diálogo de Aparência (codador, 2026-11-30; `9be303d0..HEAD`)
-
-```text
-Item: 5b (1)–(5). Commits: `9be303d0..HEAD`. Relato: este.
-Harnesses: qt-library-harness 10 casos, 2449 → 2561 (100%) e 2463 → 2575 (150%).
-Mutações: 7 de 7 derrubadas (lista abaixo), cada uma desfeita; a do `deleteLater` caiu antes num caso antigo (a checagem de órfão das nove não ficou provada sozinha).
-msvc-check `9be303d0`: 10 arquivos, 0 achados (os Qt saem "not checked"); qt-check 25 ok.
-Não compilou na nuvem: nada novo; `QDesktopServices` real e o `MainWindow::OnConfigure` só no Windows.
-Só o Windows confirma: Abrir pasta no Explorer; cópia em `themes/` real; linha de recuperação com pacote apagado.
-Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
-Parei por: fim da entrega.
-```
-
-- **Forma:** `AppearancePicker::Context` (catálogo com as raízes externas, `apply`, `preview`, `cancel`, `reload`, `themes_dir`, `recovery_note`, `open_url`) substitui os três argumentos da `5a` em `ConfigureDialog`/`ConfigureUi`; `MainWindow::OnConfigure` o monta.
-- **(1)** Botão Pré-visualizar → `ThemeHost::Preview`. O destrutor do picker chama `Cancel` se a prévia segue ativa (diálogo fechado sem OK/Apply); OK com a escolha já aplicada também cancela. Aplicar que falha cancela a prévia (volta ao salvo).
-- **(2)** `CreateEditableCopy` (`appearance_picker.cpp`): ID livre contra catálogo e pastas; copia para `themes/.<id>.partial-<n>`, reescreve `id`/`name` (`ordered_json`), confere com `LoadPackage` e só então renomeia; falha remove a pasta e diz o motivo na linha de estado. Embutido lido de `:/themes/<id>` (o harness agora compila `themes.qrc`). Botões por linha (interface e biblioteca); a cópia fica selecionada na linha de origem. Lacuna local: pasta `.partial` deixada por queda é listada como problema pelo catálogo (não some em silêncio).
-- **(3)** Abrir pasta só com raiz externa; embutido desabilitado com dica.
-- **(4)** `ThemeHost::LayerRecovery()` guarda o problema de que `ApplyWithLayerRecovery` se recuperou; `LayerRecoveryNote` usa o motivo do catálogo (`PackageProblem`) quando o pacote foi recusado, senão o do host; a nota some no primeiro `Committed`.
-- **(5)** `ExerciseAppearanceDialog`: 3×3 embutidos pelo picker; cada uma aplica, mantém os combos e `Applied`, raiz anterior apagada, sem top-level sem pai; de volta a Clássico/Clássico, mesma contagem de widgets.
-- **Mutações:** sem cancelar no destrutor; sem remover a pasta parcial; Abrir pasta sempre habilitado; sem gravar `LayerRecovery`; `ui_root` sem `deleteLater`; OK igual sem cancelar; nota sem o motivo do catálogo.
+**Rodou:** só leitura e script de conferência dos `.qrc`. **Não rodou:** harnesses e `msvc-check`, já rodados pelo planejador em `d05725b` (`validation-log.md`, 2026-11-30); sem mutação, porque os dois [B] saem da leitura.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
