@@ -182,7 +182,7 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     std::deque<u64> flushes_pending;
     std::vector<QueryCacheBase<Traits>::QueryLocation> pending_unregister;
 
-    /// EDEN_EXACT_QUERY_FLUSH (experiment): the report operations made but not finished yet, counted per hashed word of
+    /// exact_query_flush (policy): the report operations made but not finished yet, counted per hashed word of
     /// their bytes (a collision only answers "active": safe). Counted only while `track_active_queries` holds, which the
     /// rasterizer sets once before any report.
     static constexpr std::size_t ActiveQueryBuckets = 32768;
@@ -413,7 +413,7 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
         DAddr cpu_addr;
         u32 location; ///< QueryLocation::raw; the small members last, so that they share one word
         bool is_synced;
-        bool tracked;       ///< EDEN_EXACT_QUERY_FLUSH: counted in active_query_buckets at creation
+        bool tracked;       ///< exact_query_flush: counted in active_query_buckets at creation
         bool has_timestamp; ///< the bytes it counted: 16 with a timestamp, 4 otherwise
         void operator()() const {
             QueryLocation query_location{};
