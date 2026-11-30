@@ -5,6 +5,7 @@ O que está aberto e ainda não ganhou pedido. Item que ganha pedido sai daqui e
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
+| Handles de textura resolvidos na GPU (texturas num arranjo indexado pelo handle no shader): a forma exata e sem espera para a tabela de handles escrita pela GPU; muda a forma do pipeline | baixa até 10.144 estar medido | `critical-path-study.md` 10.144 |
 | Gravação Vulkan em paralelo (command buffers secundários por render pass) | baixa até a Render ser o maior estágio | `critical-path-study.md` 8.6 |
 | Overlay de desempenho em blocos plugáveis (usuário, 2026-11-23, com maquete): cada informação um bloco com ID, o widget só desenha, ordem configurável, cores do tema; fica para o branch de temas (`ui/temas-v1`), que tem o Qt à mão | baixa: depois do desempenho | `measurement.md` 2.1; `plano-ui-temas.md` |
 | `storage-cache-harness` não compila no `dev` (`NoteGuestWrite`, `SynchronizeAndMarkStorageBinding`), já em `c9529fe3` | média: harness parado esconde regressão | `draw-path-plan.md` 32.153 |

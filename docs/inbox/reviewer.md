@@ -32,3 +32,7 @@ imagens escritas cobrem o que a trás lê depois? FN1, DC1 e DC2 já foram ao co
 **Desenho 10.143 (metade de buffers da escrita do jogo sem a trava), a ler:** as seis intercalações cobrem o estado de
 2 bits? Falta sítio de revogação além dos do espelho? `listed` em `acq_rel` contra o que 10.74 registrou. Nada foi ao
 codador.
+
+**Desenho 10.144 (tabela de handles sem emprestar o draw), a ler:** a cópia atrás do produtor fica em dia em todos os
+caminhos que escrevem a página? A espera de tick na render, sem trava, é compatível com o teto de ticks dos pacotes
+postados? Nada foi ao codador.

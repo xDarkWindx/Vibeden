@@ -4833,3 +4833,75 @@ código de `listed` com `acq_rel` onde 10.74 diz que ficou `seq_cst` mais barrei
 
 **Estado:** `em desenho`. BW1 a BW3 esperam o parecer.
 
+### 10.144 Desenho: tabela de handles sem emprestar o draw e sem `Finish` sob as travas (planejador, 2026-11-30; sobre `28b00817`)
+
+Quarto item da fila de 10.139. Base: levantamento de leitura (subagente; "levantado" = não relido por mim).
+
+**O caminho de hoje** (levantado). `GraphicsPipeline::CaptureHandles`, na trás, acha a tabela (ou o registro) de
+handles sobre bytes que a GPU escreveu e devolve `HandleTableGpuModified`: o draw é **emprestado**. A trás alcança a
+render e para; a render toma as duas travas (`PrepareDraw`), e `download_table` chega a
+`BufferCache::DownloadBufferMemory`, que grava a cópia e chama `runtime.Finish()`, a espera completa pela GPU, **com
+as duas travas na mão**. Depois do download a faixa deixa de ser "escrita pela GPU" (é o risco que 10.122 anotou no
+item 4.3).
+
+**Tamanho** (medido, logs do FE): 27 a 29 draws emprestados por segundo por esse motivo; `Finish` 14,6 a 15,7 ms/s,
+todo dentro da trava do draw (9.4, 10.37.1); ~60 downloads/s, **bytes iguais ao download anterior em 100%**, 3 draws
+depois do último dispatch (rodada 11 do plano da thread de trás). Quem escreve a tabela não está dito no código; o
+dispatch de compute é hipótese, pela distância de 3 draws.
+
+**O que não dá para tirar:** a CPU precisa de bytes que a GPU ainda está produzindo; alguém espera a GPU. O desenho
+escolhe **quem** espera e **com o quê na mão**: a render, sem trava, só até o tick do produtor. A trás não espera
+nada, e nenhum núcleo do jogo fica preso atrás de um `Finish`.
+
+**A estrutura já existe duas vezes, e esta é a terceira leitura dela: a cópia logo atrás do produtor.** Página de
+lista (`RecordListedPageCopies`) e leitura do jogo (`RecordEarlyDownloads`) já gravam, logo depois do dispatch ou da
+cópia que escreveu, uma cópia para staging no tick do produtor; o leitor espera só esse tick, sem `Finish`, e o
+estado do cache não muda (levantado). A tabela de handles vira o terceiro tipo de leitor dessa cópia. No livro de
+10.140 os três são um dono só, "página que a CPU do emulador lê de bytes da GPU", com o tipo do leitor.
+
+**Como fica:**
+1. **Registro.** O primeiro draw que cai em `HandleTableGpuModified` segue emprestado, como hoje, e registra as
+   páginas da tabela como de leitor "tabela de handles".
+2. **Cópia.** Todo produtor (dispatch, cópia de DMA) que escreve página registrada grava a cópia dela logo atrás, no
+   passo que já grava as de página de lista, com a contagem de mutação que elas já usam: qualquer outra escrita na
+   página (uma escrita segurada do jogo aplicada no buffer, por exemplo) torna a cópia velha.
+3. **Captura, na trás.** Faixa escrita pela GPU, registrada e com cópia em dia: a captura guarda, no lugar das
+   palavras, a referência (staging, deslocamento, tick) e o draw é **postado**. Sem cópia em dia: emprestado, como
+   hoje, contado por motivo (não registrada, cópia velha, produtor sem cópia). A trás não usa as palavras para mais
+   nada (verificado: `vk_rasterizer.cpp`, `slot.capture` só é lida ao tocar).
+4. **Ao tocar, na render.** Antes de tomar qualquer trava: se o tick não terminou, submete e espera **esse tick**
+   (a forma de `WaitSubmittedListCopyTick`); lê as palavras do staging; segue como um draw postado. O cache de
+   buffers não é tocado, e a faixa continua "escrita pela GPU": o risco de 10.122 não existe neste caminho.
+
+**Política `handle_table_read`** = `lend` | `verify` | `staged`.
+- *`verify`:* empresta como hoje e compara os bytes que o download trouxe com os da cópia em dia, quando há.
+  Diferença é `disagree` (tem de dar 0). Aqui a comparação é direta: os dois caminhos leem os mesmos bytes.
+- *Contadores:* páginas registradas; cópias e bytes por segundo; postados; emprestados por motivo; espera da render
+  pelo tick (contagem e tempo); `disagree`.
+
+**Pacotes:**
+- **HT1, registro e cópia** (ninguém consome; a imagem não muda, entram as cópias). O tipo de leitor no registro das
+  páginas copiadas; o registro no caminho emprestado; a cópia no passo dos produtores. Decisão pura "esta cópia está
+  em dia?" com casos e mutantes: aceitar cópia com mutação depois; aceitar página não registrada; cópia gravada
+  antes do produtor.
+- **HT2, `verify`.** A comparação no caminho emprestado.
+- **HT3, `staged`.** A referência na captura, a espera do tick e a leitura na render. Mutantes: esperar com trava;
+  ler antes do tick; tocar o cache de buffers na render; postar com cópia velha.
+
+**Com o dispatch postado (10.141):** a cópia vai no segmento *depois* do pacote do dispatch (o mesmo passo do DC4
+para página de lista), com o tick carimbado dentro do portão; o draw três pacotes adiante espera esse tick na
+render. A trás continua sem esperar.
+
+**O que fica de fora, dito:** a forma exata e sem espera nenhuma é a GPU ler a própria tabela (texturas ligadas num
+arranjo indexado pelo handle no shader). É mudança de forma do pipeline inteiro; vai ao `backlog.md` como direção,
+sem desenho. `EDEN_SPECULATIVE_HANDLES=1` (servir os bytes anteriores e conferir de tempos em tempos) segue como
+experimento de 4.1: relaxado, com colateral possível de imagem, e este desenho tira a mesma espera sem relaxar.
+
+**Lacunas declaradas:** não reli `list_page_copies.h` nem a regra de mutação dele; a vida do staging referenciado por
+um pacote ainda não tocado (hoje as cópias de lista são lidas pela frente) precisa de dono, e a proposta é a posição
+pendente do livro: o staging só é reciclado com `Played()` além do último pacote que o cita; a espera de tick na
+render tem de respeitar o teto de ticks dos pacotes postados (PD2-E4-B3), que não li; o produtor da tabela é
+hipótese, e o contador de HT1 "produtor sem cópia" é o que a confirma ou derruba.
+
+**Estado:** `em desenho`. HT1 a HT3 esperam o parecer.
+
