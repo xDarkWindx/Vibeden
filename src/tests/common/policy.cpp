@@ -88,9 +88,14 @@ const std::string uniform_keep_reuse_default =
     ", uniform_keep_reuse=on (origin: default; experimental: new default (perf-ledger 6.4): reuses fast-UBO stream "
     "slices within the open command buffer while no write hits their range; boundary: process)" +
     exact_query_flush_default;
-// e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) comes before it.
+// e2_samples_budget (docs/critical-path-study.md 10.125 P2) at its default (e2-2 since 10.125 P2, off before) comes before it.
+const std::string e2_samples_budget_e2_2_text =
+    "experimental: default since critical-path-study.md 10.125 P2, declared (10.40): e2-2a plus a packet paid at the "
+    "limit of a tail's steps or reports instead of a lend; the samples counter then seals on the render thread "
+    "(render_thread=on; inactive otherwise, said in the log); counted; A/B against off owed before main; boundary: "
+    "process)";
 const std::string e2_samples_budget_default =
-    ", e2_samples_budget=off (origin: default; compat; boundary: process)" + uniform_keep_reuse_default;
+    ", e2_samples_budget=e2-2 (origin: default; " + e2_samples_budget_e2_2_text + uniform_keep_reuse_default;
 // diag_ceiling (docs/critical-path-study.md 10.3) at its default (off) comes before it.
 const std::string diag_ceiling_default =
     ", diag_ceiling=off (origin: default; compat; boundary: process)" + e2_samples_budget_default;
@@ -1940,12 +1945,13 @@ TEST_CASE("policy e2_draw_path and e2_buffer_handoff are retired: naming either 
     Reject("e2_samples_budget=e2-2,e2_buffer_handoff=on", "unknown policy 'e2_buffer_handoff'");
 }
 
-TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, said in the effective line; no alias",
+TEST_CASE("policy e2_samples_budget: e2-2 by default (10.125 P2), off and e2-2a selectable, said in the effective line; no "
+          "alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.37.2 and 10.40: an experiment whose default changes nothing.
-    CHECK(Resolve().e2_samples_budget == P::E2SamplesBudget::Off);
+    // docs/critical-path-study.md 10.37.2, 10.40 and 10.125 P2: e2-2 is the default; off is the path of before.
+    CHECK(Resolve().e2_samples_budget == P::E2SamplesBudget::Full);
     CHECK(P::Sel(Resolve().resolution, "e2_samples_budget").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "e2_samples_budget").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "e2_samples_budget").mode == 2);
     {
         const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=e2-2a"}});
         CHECK(s.e2_samples_budget == P::E2SamplesBudget::Zpass);
@@ -1963,9 +1969,7 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
         CHECK(s.e2_samples_budget == P::E2SamplesBudget::Full);
         CHECK(s.resolution.problems.empty());
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", e2_samples_budget=e2-2 (origin: EDEN_POLICY; experimental: experiment: e2-2a plus a packet paid at the "
-            "limit of a tail's steps or reports instead of a lend; the samples counter then seals on the render thread; "
-            "boundary: process)" +
+            ", e2_samples_budget=e2-2 (origin: EDEN_POLICY; " + e2_samples_budget_e2_2_text +
             uniform_keep_reuse_default));
     }
     {
@@ -1980,8 +1984,8 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
                             "e2_samples_budget=e2-2,e2_samples_budget=off"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (off), with an error.
-        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Off);
+        // An invalid value keeps the default (e2-2), with an error.
+        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Full);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1994,7 +1998,7 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "e2-2");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 2);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (video_core/e2_samples_budget.h Mode has the same values).

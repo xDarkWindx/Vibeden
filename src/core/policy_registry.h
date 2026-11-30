@@ -369,20 +369,21 @@ inline constexpr std::array<Machine::Mode, 2> kDiagCeilingModes{{
      "experiment: diagnostic only; the early read-back copies do not force a submit, they ride the next one; read waits may "
      "grow"},
 }};
-// e2_samples_budget (docs/critical-path-study.md 10.37.2 and 10.40; video_core/e2_samples_budget.h), a declared
-// performance experiment (AGENTS.md 4.1), only with render_thread=on: what the samples
-// budget charges a posted packet. "off" is the path of before. "e2-2a": a posted draw or clear is charged a step only when
-// its zpass counter is on (E decides; the slot carries the decision to R's PrepareCounter). "e2-2": e2-2a plus, at the
-// limit of a tail's steps or reports, the budget pays a packet and posts on (the seal happens on R) instead of lending.
-// Destiny: promoted or removed after its A/B (windows-pending.md). Read once when the Vulkan rasterizer is created. No alias.
+// e2_samples_budget (docs/critical-path-study.md 10.37.2, 10.40 and 10.125 P2; video_core/e2_samples_budget.h), only with
+// render_thread=on: what the samples budget charges a posted packet. "off" (the default until 10.125 P2) is the path of
+// before. "e2-2a": a posted draw or clear is charged a step only when its zpass counter is on (E decides; the slot carries
+// the decision to R's PrepareCounter). "e2-2" (the default since 10.125 P2): e2-2a plus, at the limit of a tail's steps or
+// reports, the budget pays a packet and posts on (the seal happens on R) instead of lending. Inactive, said in the log,
+// with render_thread other than on. Read once when the Vulkan rasterizer is created. No alias.
 inline constexpr std::array<Machine::Mode, 3> kE2SamplesBudgetModes{{
     {"off", "compat", ""},
     {"e2-2a", "experimental",
      "experiment: render_thread=on only; a posted draw or clear with its zpass counter off is not charged to the samples "
      "budget"},
     {"e2-2", "experimental",
-     "experiment: e2-2a plus a packet paid at the limit of a tail's steps or reports instead of a lend; the samples "
-     "counter then seals on the render thread"},
+     "default since critical-path-study.md 10.125 P2, declared (10.40): e2-2a plus a packet paid at the limit of "
+     "a tail's steps or reports instead of a lend; the samples counter then seals on the render thread (render_thread=on; "
+     "inactive otherwise, said in the log); counted; A/B against off owed before main"},
 }};
 // docs/perf-ledger.md 6.4: reuses fast-UBO stream slices within the open command buffer while no write hits their
 // range (tracked per guest slot and invalidated on CPU/GPU/DMA/command writes, deletes, fences and frame boundaries).
@@ -466,7 +467,7 @@ inline constexpr std::array<Machine::Entry, 29> kEntries{{
     {"acquire_equal", kAcquireEqualModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_read_back", kNativeReadBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"e2_samples_budget", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"e2_samples_budget", kE2SamplesBudgetModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_keep_reuse", kUniformKeepReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"exact_query_flush", kExactQueryFlushModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"payload_query_on_engine", kPayloadQueryOnEngineModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
