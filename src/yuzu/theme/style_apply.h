@@ -36,17 +36,36 @@ public:
     // `title_bar(dark)` is told the appearance the window should use: a value for a themed UI layer,
     // nullopt to follow the application setting again.
     // `available_styles` lists the Qt style names of this build (QStyleFactory::keys() by default).
+    // `structure` is the application's structural sheet (structure.qss): it goes under every theme,
+    // with its tokens filled for the active surface (StructureSheet). Empty adds nothing.
     explicit StyleApplier(std::function<void(std::optional<bool> dark)> title_bar = {},
-                          std::function<QStringList()> available_styles = {});
+                          std::function<QStringList()> available_styles = {},
+                          QString structure = {});
     ~StyleApplier();
 
     // The application's own colors, the fallback for roles a package omits.
     [[nodiscard]] StyleBase Base() const;
 
+    // "Is it dark?" of the active UI style: the relative luminance of its surface, or of the
+    // application's own window color when no package style is on (the system colors).
+    [[nodiscard]] bool IsDark() const;
+    // True while the UI layer declares no look, so the system palette is what shows.
+    [[nodiscard]] bool FollowsSystem() const {
+        return !ui_style.has_value();
+    }
+
+    // Sets the Qt icon theme of the whole application to one embedded set (manifest.h IconSets).
+    static void ApplyIconSet(IconSet set);
+    [[nodiscard]] static QString IconThemeName(IconSet set);
+
+    // The structural sheet with its status colors for a dark or a light surface.
+    [[nodiscard]] static QString StructureSheet(const QString& structure, bool dark);
+
     // For a change of the application's own look (UpdateUITheme): Restore() puts the saved palette,
     // font and style back (not the sheet: the caller writes it), the caller changes them, and Rebase()
     // takes what is there now, the QSS file included, as the new original and applies the active
-    // package on top again. With no package active Restore() does nothing and Rebase() only records.
+    // package on top again. With no package active Restore() does nothing and Rebase() records, then
+    // puts the structural sheet back for the new colors and tells the title bar.
     void Restore();
     void Rebase();
 
@@ -76,6 +95,8 @@ public:
 
 private:
     void PutOriginalsBack();
+    // base_sheet, then the structural sheet for `dark`, each line-separated when present.
+    QString ComposedBase(bool dark) const;
     QFont LoadFont(const ResolvedStyle& style, const std::optional<std::filesystem::path>& file,
                    const QFont& base, int& font_id);
 
@@ -86,6 +107,7 @@ private:
     QString original_style_name;
     QString current_style_name;
     QString base_sheet;
+    QString structure;
     int ui_font_id = -1;
     int library_font_id = -1;
     std::optional<ResolvedStyle> ui_style;

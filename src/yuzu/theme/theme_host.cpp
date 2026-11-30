@@ -725,6 +725,9 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
             return files;
         };
         style->ApplyUi(resolve(ui_style), files_of(choice.ui_id, ui_style_keys));
+        // The icon set is the UI layer's too, apart from its colors: "system" keeps the system
+        // palette and still names its icons.
+        StyleApplier::ApplyIconSet(ui_style.icon_set.value_or(DefaultIconSet));
         style->ApplyLibrary(library_layer.root, resolve(library_style),
                             files_of(choice.library_id, library_style_keys));
     }

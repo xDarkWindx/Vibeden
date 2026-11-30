@@ -8,5 +8,6 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <file alias="classic/theme.json">packages/classic/theme.json</file>
         <file alias="studio/theme.json">packages/studio/theme.json</file>
         <file alias="lounge/theme.json">packages/lounge/theme.json</file>
+        <file alias="structure.qss">structure.qss</file>
     </qresource>
 </RCC>

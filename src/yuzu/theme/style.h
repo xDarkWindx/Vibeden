@@ -32,6 +32,8 @@ struct Rgba {
 
 // Relative luminance of the sRGB color, 0 (black) to 1 (white); alpha is ignored.
 [[nodiscard]] double RelativeLuminance(Rgba color);
+// A surface below this relative luminance is dark (section 10, "Estilo").
+inline constexpr double DarkLuminance = 0.179;
 
 // WCAG contrast ratio of two colors, 1 to 21.
 [[nodiscard]] double ContrastRatio(Rgba a, Rgba b);

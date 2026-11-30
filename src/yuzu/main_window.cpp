@@ -352,21 +352,6 @@ QString GetTranslatedGameIconSize(size_t index) {
 
 } // namespace
 
-#ifndef _WIN32
-// TODO(crueter): carboxyl does this, is it needed in qml?
-inline static bool isDarkMode() {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    const auto scheme = QGuiApplication::styleHints()->colorScheme();
-    return scheme == Qt::ColorScheme::Dark;
-#else
-    const QPalette defaultPalette;
-    const auto text = defaultPalette.color(QPalette::WindowText);
-    const auto window = defaultPalette.color(QPalette::Window);
-    return text.lightness() > window.lightness();
-#endif // QT_VERSION
-}
-#endif // _WIN32
-
 MainWindow::MainWindow(bool has_broken_vulkan)
     : ui{std::make_unique<Ui::MainWindow>()},
       input_subsystem{std::make_shared<InputCommon::InputSubsystem>()}, user_data_migrator{this} {
@@ -412,13 +397,11 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     ui->setupUi(this);
     statusBar()->hide();
 
-    startup_icon_theme = QIcon::themeName();
     // fallback can only be set once, colorful theme icons are okay on both light/dark
     QIcon::setFallbackThemeName(QStringLiteral("colorful"));
     QIcon::setFallbackSearchPaths(QStringList(QStringLiteral(":/icons")));
-
-    default_theme_paths = QIcon::themeSearchPaths();
-    UpdateUITheme();
+    // Until the theme applies its own (and if it never does), the default embedded set.
+    DesktopTheme::StyleApplier::ApplyIconSet(DesktopTheme::DefaultIconSet);
 
     SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
     discord_rpc->Update();
@@ -948,15 +931,28 @@ void MainWindow::InitializeTheme() {
     game_list->SetMediaDirectory(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "media");
     // The search field shows the filter command's shortcut, which the hotkey settings may change.
     game_list->SetSearchShortcutAction(ui->action_Show_Filter_Bar);
+    // The structural sheet goes under every theme; no style sheet per style is loaded.
+    QFile structure_file(QStringLiteral(":/themes/structure.qss"));
+    QString structure;
+    if (structure_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        structure = QString::fromUtf8(structure_file.readAll());
+    } else {
+        LOG_ERROR(Frontend, "The structural style sheet is missing from the resources");
+    }
+    qApp->setStyleSheet({});
+    setStyleSheet({});
     style_applier = std::make_unique<DesktopTheme::StyleApplier>(
-        [](std::optional<bool> dark) {
+        [this](std::optional<bool> dark) {
 #ifdef _WIN32
+            // Without a package style the window follows the active colors (the system's).
             RemoveTitlebarFilter();
-            ApplyGlobalDarkTitlebar(dark.value_or(UISettings::IsDarkTheme()));
+            ApplyGlobalDarkTitlebar(dark.value_or(style_applier->IsDark()));
 #else
             Q_UNUSED(dark);
+            Q_UNUSED(this);
 #endif
-        });
+        },
+        nullptr, std::move(structure));
     theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands,
                                              style_applier.get(), this);
     // Applying a previewed choice saves both layers together.
@@ -5101,79 +5097,17 @@ void MainWindow::filterBarSetChecked(bool state) {
     emit(OnToggleFilterBar());
 }
 
-static void AdjustLinkColor() {
-    QPalette new_pal(qApp->palette());
-
-    if (UISettings::IsDarkTheme())
-        new_pal.setColor(QPalette::Link, QColor(0, 190, 255, 255));
-    else
-        new_pal.setColor(QPalette::Link, QColor(0, 140, 200, 255));
-
-    if (qApp->palette().color(QPalette::Link) != new_pal.color(QPalette::Link))
-        qApp->setPalette(new_pal);
-}
-
 void MainWindow::UpdateUITheme() {
-    if (style_applier) {
-        // The application's own look is about to change: take the package's styling off first.
-        style_applier->Restore();
+    // The application's own look changed (the system palette): take the package's styling off, take
+    // the new system colors as the originals and put the active theme back on top. The application
+    // writes no sheet of its own; the structural one and the theme's come from the applier.
+    if (!style_applier) {
+        return;
     }
-    const QString default_theme = QString::fromUtf8(UISettings::themes[size_t(UISettings::default_theme)].second);
-    QString current_theme = QString::fromStdString(UISettings::values.theme);
-
-    if (current_theme.isEmpty())
-        current_theme = default_theme;
-
-#ifdef _WIN32
-    QIcon::setThemeName(current_theme);
-    AdjustLinkColor();
-#else
-    if (current_theme == QStringLiteral("default") || current_theme == QStringLiteral("colorful")) {
-        QIcon::setThemeName(current_theme == QStringLiteral("colorful") ? current_theme : startup_icon_theme);
-        QIcon::setThemeSearchPaths(QStringList(default_theme_paths));
-        if (isDarkMode()) {
-            current_theme = QStringLiteral("default_dark");
-        }
-    } else {
-        QIcon::setThemeName(current_theme);
-        QIcon::setThemeSearchPaths(QStringList(QStringLiteral(":/icons")));
-        AdjustLinkColor();
-    }
-#endif
-
-    if (current_theme != default_theme) {
-        QString theme_uri{QStringLiteral(":%1/style.qss").arg(current_theme)};
-        QFile f(theme_uri);
-        if (!f.open(QFile::ReadOnly | QFile::Text)) {
-            LOG_ERROR(Frontend, "Unable to open style \"{}\", fallback to the default theme",
-                      UISettings::values.theme);
-            current_theme = default_theme;
-        }
-    }
-
-    QString theme_uri{QStringLiteral(":%1/style.qss").arg(current_theme)};
-    QFile f(theme_uri);
-    if (f.open(QFile::ReadOnly | QFile::Text)) {
-        QTextStream ts(&f);
-        const QString sheet = ts.readAll();
-        qApp->setStyleSheet(sheet);
-        setStyleSheet({});
-
-    } else {
-        LOG_ERROR(Frontend, "Unable to set style \"{}\", stylesheet file not found",
-                  UISettings::values.theme);
-        qApp->setStyleSheet({});
-        setStyleSheet({});
-    }
-
-#ifdef _WIN32
-    RemoveTitlebarFilter();
-    ApplyGlobalDarkTitlebar(UISettings::IsDarkTheme());
-#endif
-    if (style_applier) {
-        // The new palette, font and sheet are the originals now; the active package goes on top again.
-        style_applier->Rebase();
-    }
+    style_applier->Restore();
+    qApp->setStyleSheet({});
+    setStyleSheet({});
+    style_applier->Rebase();
 }
 
 void MainWindow::LoadTranslation() {
@@ -5234,15 +5168,15 @@ void MainWindow::SetGamemodeEnabled(bool state) {
 void MainWindow::changeEvent(QEvent* event) {
 #ifdef __unix__
     // PaletteChange event appears to only reach so far into the GUI, explicitly asking to
-    // UpdateUITheme is a decent work around
-    if (event->type() == QEvent::PaletteChange) {
+    // UpdateUITheme is a decent work around. Only while the active theme shows the system colors:
+    // a package palette is the theme's own.
+    if (event->type() == QEvent::PaletteChange && style_applier &&
+        style_applier->FollowsSystem()) {
         const QPalette test_palette(qApp->palette());
-        const QString current_theme = QString::fromStdString(UISettings::values.theme);
         // Keeping eye on QPalette::Window to avoid looping. QPalette::Text might be useful too
         static QColor last_window_color;
         const QColor window_color = test_palette.color(QPalette::Active, QPalette::Window);
-        if (last_window_color != window_color && (current_theme == QStringLiteral("default") ||
-                                                  current_theme == QStringLiteral("colorful"))) {
+        if (last_window_color != window_color) {
             UpdateUITheme();
         }
         last_window_color = window_color;

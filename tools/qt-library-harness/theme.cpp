@@ -19,6 +19,7 @@
 #include <QDir>
 #include <QImage>
 #include <QFontDatabase>
+#include <QIcon>
 #include <QLabel>
 #include <QDialog>
 #include <QTranslator>
@@ -3738,6 +3739,85 @@ void ExerciseShippedPackages() {
 
 } // namespace
 
+// 5a item 3: Classic's colors come only from the applier (palette, structural sheet, icon set), and
+// "is it dark" is the active surface's, also with no package style (the system colors).
+void ExerciseClassicColors() {
+    const QPalette startup = QApplication::palette();
+    const QString startup_sheet = qApp->styleSheet();
+    const QString startup_icons = QIcon::themeName();
+    {
+        // The structural sheet follows the active surface: its status tokens are filled for it.
+        QPalette light = startup;
+        light.setColor(QPalette::Window, QColor(QStringLiteral("#f0f0f0")));
+        QApplication::setPalette(light);
+        qApp->setStyleSheet({});
+        std::vector<std::optional<bool>> title;
+        DesktopTheme::StyleApplier applier([&](std::optional<bool> dark) { title.push_back(dark); },
+                                           {}, QStringLiteral("A { color: @gpu-on@; }"));
+        applier.ApplyUi(std::nullopt, {});
+        CHECK(!applier.IsDark() && applier.FollowsSystem());
+        CHECK(qApp->styleSheet() == QStringLiteral("A { color: #b06020; }"));
+        // The system turns dark: what UpdateUITheme does takes it and the sheet follows.
+        QPalette dark = startup;
+        dark.setColor(QPalette::Window, QColor(QStringLiteral("#202020")));
+        QApplication::setPalette(dark);
+        applier.Restore();
+        qApp->setStyleSheet({});
+        applier.Rebase();
+        CHECK(applier.IsDark() && qApp->styleSheet() == QStringLiteral("A { color: #ff8040; }"));
+        CHECK(!title.empty() && !title.back().has_value());
+        // A light package on a dark system: the package's surface decides.
+        DesktopTheme::Style declared;
+        declared.colors = {{"surface", "#f4f0e8"}, {"text", "#202020"}};
+        applier.ApplyUi(DesktopTheme::ResolveStyle(declared, applier.Base()), {});
+        CHECK(!applier.IsDark() && !applier.FollowsSystem());
+        CHECK(qApp->styleSheet().startsWith(QStringLiteral("A { color: #b06020; }\n")));
+        applier.ApplyUi(std::nullopt, {});
+        CHECK(applier.IsDark() && qApp->styleSheet() == QStringLiteral("A { color: #ff8040; }"));
+        CHECK(DesktopTheme::StyleApplier::StructureSheet(QStringLiteral("@renderer-off@ @gpu-off@"), false) ==
+              QStringLiteral("#0066ff #109010"));
+    }
+    QApplication::setPalette(startup);
+    qApp->setStyleSheet(startup_sheet);
+
+    ThemeFixture f;
+    const QPalette original = QApplication::palette();
+    struct Expected {
+        const char* id;
+        const char* surface; // null: the system palette stays
+        const char* icons;
+        bool dark;
+    };
+    constexpr Expected expected[] = {
+        {"system", nullptr, "colorful", false},
+        {"default", "#f0f0f0", "default", false},
+        {"default-colorful", "#f0f0f0", "colorful", false},
+        {"dark", "#31363b", "qdarkstyle", true},
+        {"dark-colorful", "#31363b", "colorful_dark", true},
+        {"midnight-blue", "#19232d", "qdarkstyle_midnight_blue", true},
+        {"midnight-blue-colorful", "#19232d", "colorful_midnight_blue", true},
+    };
+    for (const auto& want : expected) {
+        const DesktopTheme::ThemeChoice choice{
+            .ui_id = "classic", .library_id = "classic", .ui_options = {{"colors", want.id}}};
+        CHECK(!f.host->Apply(choice, QSize(900, 900), QSize(900, 900)));
+        QApplication::processEvents();
+        CHECK(QIcon::themeName() == QLatin1String(want.icons));
+        if (want.surface == nullptr) {
+            CHECK(QApplication::palette() == original && !f.title_dark.has_value());
+            CHECK(f.applier.IsDark() ==
+                  (DesktopTheme::RelativeLuminance(f.applier.Base().surface) < DesktopTheme::DarkLuminance));
+        } else {
+            CHECK(QApplication::palette().color(QPalette::Window).name() == QLatin1String(want.surface));
+            CHECK(f.title_dark == want.dark && f.applier.IsDark() == want.dark);
+        }
+    }
+    // Back to the system colors: nothing of the last choice stays.
+    CHECK(f.Apply("classic"));
+    CHECK(QApplication::palette() == original && QIcon::themeName() == QStringLiteral("colorful"));
+    QIcon::setThemeName(startup_icons);
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -3774,4 +3854,5 @@ void ExerciseTheme() {
     ExerciseHintsAndDecoration();
     ExerciseOptionMenu();
     ExerciseShippedPackages();
+    ExerciseClassicColors();
 }

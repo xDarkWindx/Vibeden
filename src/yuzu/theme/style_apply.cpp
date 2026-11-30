@@ -3,9 +3,12 @@
 
 #include "yuzu/theme/style_apply.h"
 
+#include <algorithm>
+
 #include <QApplication>
 #include <QColor>
 #include <QFontDatabase>
+#include <QIcon>
 #include <QImage>
 #include <QPaintEvent>
 #include <QPainter>
@@ -126,11 +129,12 @@ private:
 } // namespace
 
 StyleApplier::StyleApplier(std::function<void(std::optional<bool>)> title_bar_,
-                           std::function<QStringList()> available_styles_)
+                           std::function<QStringList()> available_styles_, QString structure_)
     : title_bar(std::move(title_bar_)), available_styles(std::move(available_styles_)),
       original_palette(QApplication::palette()),
       original_font(QApplication::font()), original_style_name(PlatformStyleName()),
-      current_style_name(original_style_name), base_sheet(qApp->styleSheet()) {}
+      current_style_name(original_style_name), base_sheet(qApp->styleSheet()),
+      structure(std::move(structure_)) {}
 
 StyleApplier::~StyleApplier() {
     if (ui_font_id >= 0) {
@@ -146,6 +150,51 @@ StyleBase StyleApplier::Base() const {
             FromQColor(original_palette.color(QPalette::WindowText)),
             FromQColor(original_palette.color(QPalette::Highlight)),
             FromQColor(original_palette.color(QPalette::Highlight))};
+}
+
+bool StyleApplier::IsDark() const {
+    return ui_style ? ui_style->dark : RelativeLuminance(Base().surface) < DarkLuminance;
+}
+
+QString StyleApplier::IconThemeName(IconSet set) {
+    const auto row = std::ranges::find(IconSets, set, &IconSetName::set);
+    // The table covers every enumerator (the manifest harness checks each row against the resources).
+    return QString::fromLatin1(row->qt.data(), static_cast<qsizetype>(row->qt.size()));
+}
+
+void StyleApplier::ApplyIconSet(IconSet set) {
+    const QString name = IconThemeName(set);
+    if (QIcon::themeName() != name) {
+        QIcon::setThemeName(name);
+    }
+}
+
+QString StyleApplier::StructureSheet(const QString& structure, bool dark) {
+    // The status colors of the old light and dark sheets: blue and amber/green read on either surface
+    // only in their own tone.
+    struct Token {
+        const char* name;
+        const char* light;
+        const char* dark;
+    };
+    static constexpr Token tokens[] = {
+        {"@renderer-off@", "#0066ff", "#00ccdd"},
+        {"@gpu-on@", "#b06020", "#ff8040"},
+        {"@gpu-off@", "#109010", "#40dd40"},
+    };
+    QString sheet = structure;
+    for (const auto& token : tokens) {
+        sheet.replace(QLatin1String(token.name), QLatin1String(dark ? token.dark : token.light));
+    }
+    return sheet;
+}
+
+QString StyleApplier::ComposedBase(bool dark) const {
+    if (structure.isEmpty()) {
+        return base_sheet;
+    }
+    const QString filled = StructureSheet(structure, dark);
+    return base_sheet.isEmpty() ? filled : base_sheet + QLatin1Char('\n') + filled;
 }
 
 void StyleApplier::PutOriginalsBack() {
@@ -179,6 +228,14 @@ void StyleApplier::Rebase() {
     base_sheet = qApp->styleSheet();
     if (ui_style) {
         ApplyUi(ui_style, ui_files);
+        return;
+    }
+    // The system colors may have turned dark or light: the structural sheet and the title bar follow.
+    if (!structure.isEmpty()) {
+        qApp->setStyleSheet(ComposedBase(IsDark()));
+    }
+    if (title_bar) {
+        title_bar(std::nullopt);
     }
 }
 
@@ -364,7 +421,7 @@ void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style, const Styl
     delete background_layer.data();
     if (!style) {
         PutOriginalsBack();
-        qApp->setStyleSheet(base_sheet);
+        qApp->setStyleSheet(ComposedBase(IsDark()));
         if (title_bar) {
             title_bar(std::nullopt);
         }
@@ -396,7 +453,8 @@ void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style, const Styl
     font.setStyleStrategy(style->font_antialias ? QFont::PreferDefault : QFont::NoAntialias);
     QApplication::setFont(font);
     QApplication::setPalette(MakePalette(*style, original_palette));
-    qApp->setStyleSheet(base_sheet + QLatin1Char('\n') + MakeStyleSheet(*style, files.frame));
+    qApp->setStyleSheet(ComposedBase(style->dark) + QLatin1Char('\n') +
+                        MakeStyleSheet(*style, files.frame));
     if (title_bar) {
         title_bar(style->dark);
     }

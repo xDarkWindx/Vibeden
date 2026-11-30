@@ -39,8 +39,6 @@ extern template class Setting<unsigned long long>;
 
 namespace UISettings {
 
-bool IsDarkTheme();
-
 struct ContextualShortcut {
     std::string keyseq;
     std::string controller_keyseq;

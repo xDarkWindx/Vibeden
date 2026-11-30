@@ -1,3 +1,13 @@
+/*
+ * SPDX-FileCopyrightText: 2018 yuzu Emulator Project
+ * SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * The application's structural rules (status bar buttons, controller applet, software keyboard and
+ * overlay dialogs), the same under every theme. Colors come from the active palette (palette(...)),
+ * so a theme recolors them through its roles; the @name@ tokens are the status colors that depend
+ * on a dark or light surface, filled by DesktopTheme::StyleApplier::StructureSheet.
+ */
 QAbstractSpinBox {
     min-height: 19px;
 }
@@ -17,7 +27,7 @@ QPushButton#TogglableStatusBarButton {
 }
 
 QPushButton#TogglableStatusBarButton:checked {
-    color: #000000;
+    color: palette(text);
 }
 
 QPushButton#TogglableStatusBarButton:hover {
@@ -41,7 +51,7 @@ QPushButton#RendererStatusBarButton:checked {
 }
 
 QPushButton#RendererStatusBarButton:!checked {
-    color: #0066ff;
+    color: @renderer-off@;
 }
 
 QPushButton#RefreshButton {
@@ -69,16 +79,16 @@ QPushButton#GPUStatusBarButton:hover {
 }
 
 QPushButton#GPUStatusBarButton:checked {
-    color: #b06020;
+    color: @gpu-on@;
 }
 
 QPushButton#GPUStatusBarButton:!checked {
-    color: #109010;
+    color: @gpu-off@;
 }
 
 QPushButton#DockingStatusBarButton {
     min-width: 0px;
-    color: #000000;
+    color: palette(text);
     border: 1px solid transparent;
     background-color: transparent;
     padding: 0px 3px 0px 3px;
@@ -107,7 +117,7 @@ https://doc.qt.io/qt-5/stylesheet-examples.html#customizing-qgroupbox
 
 --------------------------------------------------------------------------- */
 QGroupBox {
-  border: 1px solid #32414B;
+  border: 1px solid palette(mid);
   border-radius: 4px;
   margin-top: 20px;
   padding: 2px;
@@ -127,34 +137,6 @@ QGroupBox::indicator {
   width: 16px;
 }
 
-QGroupBox::indicator:unchecked {
-  border: none;
-  image: url(":/qss_icons/rc/checkbox_unchecked.png");
-}
-
-QGroupBox::indicator:unchecked:hover, QGroupBox::indicator:unchecked:focus, QGroupBox::indicator:unchecked:pressed {
-  border: none;
-  image: url(":/qss_icons/rc/checkbox_unchecked_focus.png");
-}
-
-QGroupBox::indicator:unchecked:disabled {
-  image: url(":/qss_icons/rc/checkbox_unchecked_disabled.png");
-}
-
-QGroupBox::indicator:checked {
-  border: none;
-  image: url(":/qss_icons/rc/checkbox_checked.png");
-}
-
-QGroupBox::indicator:checked:hover, QGroupBox::indicator:checked:focus, QGroupBox::indicator:checked:pressed {
-  border: none;
-  image: url(":/qss_icons/rc/checkbox_checked_focus.png");
-}
-
-QGroupBox::indicator:checked:disabled {
-  image: url(":/qss_icons/rc/checkbox_checked_disabled.png");
-}
-
 QWidget#bottomPerGameInput,
 QWidget#topControllerApplet,
 QWidget#bottomControllerApplet,
@@ -166,21 +148,21 @@ QGroupBox#groupPlayer5Connected:checked,
 QGroupBox#groupPlayer6Connected:checked,
 QGroupBox#groupPlayer7Connected:checked,
 QGroupBox#groupPlayer8Connected:checked {
-    background-color: #f5f5f5;
+    background-color: palette(alternate-base);
 }
 
 QWidget#topControllerApplet {
-    border-bottom: 1px solid #828790
+    border-bottom: 1px solid palette(mid)
 }
 
 QWidget#bottomPerGameInput,
 QWidget#bottomControllerApplet {
-    border-top: 1px solid #828790
+    border-top: 1px solid palette(mid)
 }
 
 QWidget#topPerGameInput,
 QWidget#middleControllerApplet {
-    background-color: #fff;
+    background-color: palette(base);
 }
 
 QWidget#topPerGameInput QComboBox,
@@ -216,7 +198,7 @@ QGroupBox#groupPlayer5Connected,
 QGroupBox#groupPlayer6Connected,
 QGroupBox#groupPlayer7Connected,
 QGroupBox#groupPlayer8Connected {
-    border: 1px solid #828790;
+    border: 1px solid palette(mid);
     border-radius: 3px;
     padding: 0px;
     min-height: 98px;
@@ -231,7 +213,7 @@ QGroupBox#groupPlayer5Connected:unchecked,
 QGroupBox#groupPlayer6Connected:unchecked,
 QGroupBox#groupPlayer7Connected:unchecked,
 QGroupBox#groupPlayer8Connected:unchecked {
-    border: 1px solid #d9d9d9;
+    border: 1px solid palette(midlight);
 }
 
 QGroupBox#groupPlayer1Connected::title,
@@ -417,7 +399,7 @@ QWidget#lineDialog {
 QStackedWidget#bottomOSK,
 QWidget#contentDialog,
 QWidget#contentRichDialog {
-    background: rgba(240, 240, 240, 1);
+    background: palette(window);
 }
 
 QWidget#contentDialog,
@@ -429,15 +411,15 @@ QWidget#contentRichDialog {
 QWidget#buttonsDialog,
 QWidget#buttonsRichDialog {
     margin: 5px;
-    border-top: 2px solid rgba(44, 44, 44, 1);
+    border-top: 2px solid palette(text);
 }
 
 QWidget#legendOSKnum {
-    border-top: 1px solid rgba(44, 44, 44, 1);
+    border-top: 1px solid palette(text);
 }
 
 QStackedWidget#stackedDialog QTextBrowser QScrollBar::vertical {
-    background: #cdcdcd;
+    background: palette(mid);
     width: 15px;
     margin: 15px 3px 15px 3px;
     border: 1px transparent;
@@ -445,7 +427,7 @@ QStackedWidget#stackedDialog QTextBrowser QScrollBar::vertical {
 }
 
 QStackedWidget#stackedDialog QTextBrowser QScrollBar::horizoncal {
-    background: #cdcdcd;
+    background: palette(mid);
     height: 15px;
     margin: 3px 15px 3px 15px;
     border: 1px transparent;

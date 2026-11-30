@@ -8,7 +8,6 @@ Files: dist/english_plurals/*
        dist/languages/*
        dist/qt_themes/*/icons/48x48/sd_card.png
        dist/qt_themes/*/icons/index.theme
-       dist/qt_themes/default/style.qss
 Copyright: yuzu Emulator Project
 License: GPL-2.0-or-later
 
@@ -22,15 +21,9 @@ License: GPL-3.0-or-later
 
 Files: dist/qt_themes/qdarkstyle*/LICENSE.*
        dist/qt_themes/qdarkstyle*/style.qrc
-       dist/qt_themes/qdarkstyle*/style.qss
 Copyright: 2013 Colin Duquesnoy
            2019 Daniel Cosmo Pizetta
 License: MIT
-
-Files: dist/qt_themes/qdarkstyle*/rc/*
-Copyright: 2013 Colin Duquesnoy
-           2019 Daniel Cosmo Pizetta
-License: CC-BY-4.0
 
 Files: dist/qt_themes/default/icons/256x256/plus_folder.png
        dist/qt_themes/default/icons/48x48/bad_folder.png

@@ -1267,5 +1267,40 @@ int main() {
         }
     }
 
+    // 5a item 3: no old style sheet is in the build or opened; the one structural sheet is shared and
+    // takes its colors from the palette and its three status tokens.
+    {
+        const auto read = [](const std::filesystem::path& path) {
+            std::ifstream in(path);
+            return std::string{std::istreambuf_iterator<char>(in), {}};
+        };
+        for (const auto& entry : std::filesystem::recursive_directory_iterator("dist/qt_themes")) {
+            const auto& path = entry.path();
+            check(path.extension() != ".qss", "no style sheet left in " + path.string());
+            if (path.extension() == ".qrc") {
+                const auto qrc = read(path);
+                std::size_t prefixes = 0;
+                for (auto at = qrc.find("prefix=\""); at != std::string::npos;
+                     at = qrc.find("prefix=\"", at + 1)) {
+                    ++prefixes;
+                    check(qrc.compare(at + 8, 6, "icons/") == 0,
+                          path.string() + " registers only icon sets");
+                }
+                check(prefixes > 0, path.string() + " registers its icon set");
+            }
+        }
+        for (const char* file : {"src/yuzu/main_window.cpp", "src/yuzu/configuration/configure_ui.cpp",
+                                 "src/yuzu/theme/style_apply.cpp", "src/yuzu/theme/theme_host.cpp"}) {
+            check(read(file).find("style.qss") == std::string::npos,
+                  std::string(file) + " opens no style.qss");
+        }
+        const auto structure = read("src/yuzu/theme/structure.qss");
+        for (const char* token : {"@renderer-off@", "@gpu-on@", "@gpu-off@"}) {
+            check(structure.find(token) != std::string::npos, std::string("structure carries ") + token);
+        }
+        check(structure.find("qss_icons") == std::string::npos && structure.find("palette(") != std::string::npos,
+              "the structural sheet uses the palette and no image of the old sheets");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

@@ -23,7 +23,4 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="256x256/plus_folder.png">icons/256x256/plus_folder.png</file>
         <file alias="256x256/eden.png">icons/256x256/eden.png</file>
     </qresource>
-    <qresource prefix="default">
-        <file>style.qss</file>
-    </qresource>
 </RCC>

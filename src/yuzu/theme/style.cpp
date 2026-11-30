@@ -161,7 +161,7 @@ ResolvedStyle ResolveStyle(const Style& style, const StyleBase& base) {
             out.accent_gradient = std::array<Rgba, 2>{*start, *end};
         }
     }
-    out.dark = RelativeLuminance(out.surface) < 0.179;
+    out.dark = RelativeLuminance(out.surface) < DarkLuminance;
     return out;
 }
 
