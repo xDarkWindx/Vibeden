@@ -4732,3 +4732,104 @@ Os pacotes de 10.140 e 10.141 valem **com estes deltas**; onde o texto de lá di
 
 **Para o codador:** FN1 só com os dois deltas daqui. U1, DC1 e DC2 não mudam.
 
+### 10.143 Desenho: a metade de buffers da escrita do jogo sem a trava (planejador, 2026-11-30; sobre `b4fe2be2`)
+
+Terceiro item da fila de 10.139. Base: um levantamento de leitura (subagente; o que cito como "levantado" não foi
+relido por mim, salvo `held_write_mirror.h` e os sítios do espelho em `word_manager.h`).
+
+**O caminho de hoje** (levantado). A escrita do jogo numa página protegida cai em `HandleRasterizerWrite`, antes do
+store. Com a página escrita pela GPU, o espelho responde "segurada" sem trava (`held_write_answer=mirror`, o padrão).
+Senão `RasterizerVulkan::OnCPUWrite` toma `buffer_cache.mutex`: página sem buffer, nada; página limpa e rastreada,
+`WriteMemory` liga CPU e Untracked nas palavras e, **depois de soltar a trava**, tira 1 da contagem de proteção, e a
+página volta ao fastmem. A trás consome assim: limpa os bits, soma 1 (reprotege), **e só então** lê a memória.
+
+**Por que as tentativas caíram** (levantado, 10.59 a 10.73 e 10.110 a 10.116): coletar sem a trava deixando a página
+protegida fez cada escrita repetida cair no caminho lento (FE de 37,9 para 43,8 ms); tirar a proteção sem o cache
+saber deixava a página desprotegida quando ela virava escrita pela GPU ou lista; manter a página suja fez a trás
+subir tudo a cada uso (131 ms). **O que nenhuma fez:** dar a quem escreve a posse da transição inteira, contagem
+incluída, com o cache sabendo antes de qualquer decisão dele.
+
+**A estrutura: um estado de 2 bits por página, do dono "buffers"** (mora ao lado do `HeldWriteMirror`; entra no livro
+de 10.140 com o U5). Um bit limpo não afirma nada, como no espelho.
+
+| Estado | Quer dizer | Quem põe | O que a escrita do jogo faz |
+| --- | --- | --- | --- |
+| `ask` (00) | nada se afirma | qualquer revogação | caminho de hoje (espelho, depois a trava) |
+| `clean` (01) | buffer registrado, sem bit de CPU, de GPU nem CachedCPU, rastreada, não é página de lista | quem segura a trava, ao soltá-la | **toma a transição**: CAS para `claimed` |
+| `claimed` (10) | um núcleo tomou: o −1 da contagem é dele; o cache ainda não sabe | o núcleo do jogo | (de outro núcleo: caminho de hoje) |
+| `quiet` (11) | a escrita não muda nada no cache: página sem buffer, ou já CPU e Untracked | quem segura a trava | pula a metade de buffers |
+
+**Protocolo do núcleo do jogo** (sem trava), por página da faixa:
+1. Lê o estado. `quiet`: segue. `clean`: CAS `clean → claimed`; ganhou, anota a página no anel do núcleo e faz o −1
+   (a mesma `UpdatePagesCachedBatch` que hoje roda depois da trava). Qualquer outra coisa, ou anel cheio: caminho de
+   hoje para a faixa.
+2. Store.
+3. Barreira completa, e relê: se o estado não é mais o que valeu no passo 1 (`quiet` ou `claimed`), refaz o aviso
+   pelo caminho de hoje. É a regra de G1 (gravar, barreira, testar), em `CompleteRasterizerWrite`, onde o teste de
+   texturas já mora.
+
+**Protocolo de quem segura a trava:**
+- **Dobrar** (`claimed → ask`, depois aplicar): CAS primeiro, depois `WriteMemory` na página com a mudança de contagem
+  suprimida (o −1 já é do núcleo). Reusa `WriteMemory` inteira, então keeps de uniforme, `early_landed` e o resto
+  acontecem como hoje. Dobra-se **tudo o que está nos anéis na entrada da trava** (um átomo lido quando não há nada) e,
+  por página, em toda revogação.
+- **Revogar** (qualquer estado → `ask`, dobrando se era `claimed`): no início de toda operação que muda as palavras
+  da página ou precisa dela parada, **antes do passo de sincronizar da mesma operação**: os sítios onde o espelho já
+  é mantido (`ChangeRegionState`, `ForEachModifiedRange`, `FlushCachedWrites`, registro e remoção de buffer, registro
+  de página de lista). Sempre antes de ler a memória do jogo (armar antes de ler).
+- **Pôr `clean` e `quiet`:** só ao soltar a trava, pelas páginas que esta tomada reprotegeu ou sujou, conferindo as
+  palavras na hora. Dentro de uma tomada, página revogada fica em `ask`: o jogo espera a trava, como hoje.
+- **Onde ficam a entrada e a saída:** a trava é tomada em ~55 sítios do caminho Vulkan (contado), então o gancho não
+  vai em cada um. `buffer_cache.mutex` passa a ser um tipo próprio, com `lock`, `unlock` e `try_lock` sobre o mutex
+  recursivo de hoje, que dobra na tomada mais externa e põe os estados na soltura mais externa. Nenhum sítio muda.
+  **A dobra na entrada é obrigatória, não só pontual:** `cpu_hint` e `dirty_gen` (o memo de geometria) são lidos
+  fora dos sítios de revogação, e uma página tomada e não dobrada deixaria o draw seguinte sem o upload.
+
+**Intercalações conferidas:**
+1. *Núcleo toma, a trás consome antes do store.* A trás dobra (estado deixa de ser `claimed`), consome e lê a memória
+   sem o store. O núcleo, no passo 3, não vê `claimed` e refaz o aviso: a página fica suja de novo. Sem perda.
+2. *A trás vai tornar a página escrita pela GPU.* Revoga no início, antes de sincronizar. Se era `claimed`, dobra,
+   sincroniza a página inteira (reprotege, lê) e só então marca: todas as escritas da janela ficam **antes** da
+   escrita da GPU, que é a ordem real. Depois disso o estado é `ask` até soltar a trava, e ao soltar a página não
+   recebe `clean` (tem bit de GPU): a escrita seguinte do jogo cai no espelho, com a faixa exata, como hoje.
+3. *Buffer removido com página `claimed`.* A revogação dobra primeiro: a página fica Untracked e a remoção não tira
+   a contagem outra vez. Com página `clean`, a revogação ganha e a remoção tira a contagem dela, como hoje.
+4. *Contagem.* O −1 do núcleo e o +1 da trás comutam; a página pode ficar protegida por um instante com o núcleo no
+   caminho lento, nunca desprotegida com o cache achando que rastreia. Se outro núcleo cai na mesma página antes de
+   o primeiro anotar no anel, vai pela trava, e a revogação de `WriteMemory` dobra a página pelo estado, não pelo
+   anel; a entrada do anel fica velha e o CAS da dobra a ignora.
+5. *A trás lê palavras velhas no meio da tomada* (o núcleo tomou depois da dobra de entrada). Ela decide como se a
+   escrita viesse depois da tomada dela, que é uma ordem válida; não muda a página sem revogar.
+6. *`quiet` e a trás consumindo.* A trás revoga antes de ler; o núcleo testa depois do store. Um dos dois vê o outro.
+
+**De passagem, fecha um defeito deduzido de hoje** (levantado; sem ocorrência em jogo): no caminho com a trava, o
+aviso é dado, a trava solta, e o store vem depois; a trás pode consumir e ler entre os dois. Com o passo 3 valendo
+também para o caminho com a trava (o estado fica `quiet` depois de `WriteMemory`), essa janela some.
+
+**Pacotes** (política `cpu_write_buffer_notice` = `locked` | `verify` | `self`):
+- **BW1, o estado e quem o mantém** (ninguém consome; comportamento igual). O tipo da trava com os dois ganchos; o
+  mapa; pôr, revogar e dobrar nos sítios do espelho. Casos no harness do rastreador (`memory_tracker.cpp`, ao lado de `[held-mirror]`): cada linha da
+  tabela, cada intercalação acima em uma thread só, e os mutantes: pôr `clean` com bit de GPU; não revogar antes de
+  sincronizar; dobrar tirando a contagem; pôr dentro da tomada; aplicar antes do CAS.
+- **BW2, `verify`.** O núcleo segue pela trava e, com ela, compara: estado `clean` ou `quiet` com palavras que não
+  batem é `disagree` (tem de dar 0). Conta quantas escritas tomariam e quantas pulariam.
+- **BW3, `self`.** Os três passos do núcleo, o anel por núcleo, a dobra na entrada. Caso com threads no harness que
+  roda o `OnCPUWrite` extraído (`tools/gpu-written-lists-harness`). Contadores: tomadas, puladas, refeitas no passo
+  3, anel cheio, páginas dobradas e o tempo da dobra.
+- **Fora do `self`:** `EDEN_VOLATILE_PAGES` ligado (a chave lê o aviso) e `held_write_answer=lock`.
+
+**O que esperar** (medido antes, não previsão): os núcleos do FE gastam ~600 ms/s em `OnCPUWrite` depois do T2, e o
+T2 não moveu o quadro (10.136). O trabalho de marcar passa dos núcleos para a dobra, na trás: ~1.890 páginas a ~21
+passagens por segundo (10.111) são ~40 mil dobras por segundo, e a trás é o muro. Entra pela regra do usuário; o
+tempo da dobra é contado e cobrado pelo orçamento de 3%.
+
+**Retirada (10.128):** "`FlushRegion` segura a trava em thread que não é a trás". Levantado: com a GPU dividida ele
+roda na trás; quem espera é o núcleo do jogo, na operação de sync.
+
+**Lacunas declaradas:** não reli `word_manager.h` além dos sítios do espelho; a lista de sítios de revogação é a do
+espelho mais a entrada da trava, e o BW1 começa conferindo-a; não medi o custo de uma dobra nem o dos dois ganchos da trava com a política
+desligada (um teste de modo por tomada; `AGENTS.md` 5.10); o levantamento achou o
+código de `listed` com `acq_rel` onde 10.74 diz que ficou `seq_cst` mais barreira, e não achou quando mudou.
+
+**Estado:** `em desenho`. BW1 a BW3 esperam o parecer.
+

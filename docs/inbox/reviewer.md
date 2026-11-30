@@ -28,3 +28,7 @@ mudança de comportamento) já foi ao codador; U2 a U5 esperam este parecer.
 **Desenho 10.141 (fence, upload inline e dispatch postados), a ler:** o pacote de fence sem callback e com o incremento
 do host na render mantém a ordem que o jogo vê? No DC3, os dois segmentos de comandos destacados e a marca das
 imagens escritas cobrem o que a trás lê depois? FN1, DC1 e DC2 já foram ao codador; IU1 e DC3 esperam.
+
+**Desenho 10.143 (metade de buffers da escrita do jogo sem a trava), a ler:** as seis intercalações cobrem o estado de
+2 bits? Falta sítio de revogação além dos do espelho? `listed` em `acq_rel` contra o que 10.74 registrou. Nada foi ao
+codador.
