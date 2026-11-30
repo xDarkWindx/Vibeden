@@ -9,7 +9,7 @@
               "widgetStyle": "fusion", "iconSet": "colorful-dark"},
     "layout": {"type": "column", "gap": 2, "padding": 3, "children": [
       {"type": "row", "id": "top", "gap": 3, "maxSize": [0, 112], "children": [
-        {"type": "panel", "id": "emuamp", "title": "EMUAMP", "collapsible": true, "closable": true, "grow": 2,
+        {"type": "panel", "id": "emuamp", "title": "EMUAMP", "collapsible": true, "closable": true, "grow": 1,
          "gap": 2, "padding": 3,
          "frame": {"image": "package:art/panel-frame.png", "slice": [4, 4, 4, 4]},
          "titleBar": {"background": "#2a2c33", "height": 16,
@@ -28,11 +28,12 @@
            {"type": "status", "field": "buildName",
             "look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#3fae55", "background": "#06110a",
                      "frame": {"image": "package:art/lcd-inset.png", "slice": [3, 3, 3, 3]}, "padding": 2}},
-           {"type": "actions", "items": ["open-file", "fullscreen", "restart", "stop"],
+           {"type": "actions", "items": [{"command": "open-file", "label": "LOAD"}, {"command": "fullscreen", "label": "FULL"},
+                      {"command": "restart", "label": "RESET"}, {"command": "stop", "label": "CLOSE"}],
             "look": {"font": "fonts/VT323-Regular.ttf", "size": 14, "color": "#e4e6ea", "padding": 1,
                      "frame": {"image": "package:art/button.png", "slice": [4, 4, 4, 4]},
                      "pressedFrame": {"image": "package:art/button-pressed.png", "slice": [4, 4, 4, 4]}}}]},
-        {"type": "panel", "id": "monitor", "title": "MONITOR", "collapsible": true, "closable": true, "grow": 3,
+        {"type": "panel", "id": "monitor", "title": "MONITOR", "collapsible": true, "closable": true,
          "padding": 3,
          "frame": {"image": "package:art/panel-frame.png", "slice": [4, 4, 4, 4]},
          "titleBar": {"background": "#2a2c33", "height": 16,
@@ -61,7 +62,7 @@
        "frame": {"image": "package:art/panel-frame.png", "slice": [4, 4, 4, 4]},
        "children": [
          {"type": "row", "gap": 3, "children": [
-           {"type": "actions", "items": ["settings"],
+           {"type": "actions", "items": [{"command": "settings", "label": "SETTINGS"}],
             "look": {"font": "fonts/VT323-Regular.ttf", "size": 14, "color": "#e4e6ea", "padding": 1,
                      "frame": {"image": "package:art/button.png", "slice": [4, 4, 4, 4]},
                      "pressedFrame": {"image": "package:art/button-pressed.png", "slice": [4, 4, 4, 4]}}},

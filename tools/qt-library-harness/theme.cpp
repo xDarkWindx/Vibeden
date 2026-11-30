@@ -4981,6 +4981,7 @@ void CaptureEmuAmpPreview() {
     choice.ui_id = choice.library_id = choice.overlay_id = "emuamp";
     const auto settle = [] {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
         for (int i = 0; i < 5; ++i) {
             QApplication::processEvents();
         }
