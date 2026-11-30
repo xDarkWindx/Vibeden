@@ -233,7 +233,7 @@ void ExercisePresets() {
     QTemporaryDir themes;
     // The production decoder and font reader: the built-ins with art and fonts (EmuAmp) load as in the app.
     const auto catalog = DesktopTheme::BuildCatalog(
-        builtins, DesktopTheme::PathFromUtf8(themes.path().toStdString()),
+        builtins, DesktopTheme::PathFromUtf8(themes.path().toStdString()), {},
         +[](const std::filesystem::path& path, std::string& error) {
             return !DesktopTheme::ReadPackageImage(path, error).isNull();
         },

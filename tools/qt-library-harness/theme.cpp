@@ -4099,7 +4099,7 @@ void ExerciseAppearanceDialog() {
             builtins.push_back({std::string(id), file.readAll().toStdString()});
         }
         return DesktopTheme::BuildCatalog(
-            builtins, themes_dir,
+            builtins, themes_dir, {},
             +[](const std::filesystem::path& path, std::string& error) {
                 return !DesktopTheme::ReadPackageImage(path, error).isNull();
             },
@@ -4966,7 +4966,7 @@ void CaptureEmuAmpPreview() {
     }
     QTemporaryDir none;
     const auto catalog = DesktopTheme::BuildCatalog(
-        builtins, std::filesystem::path(none.path().toStdString()) / "themes",
+        builtins, std::filesystem::path(none.path().toStdString()) / "themes", {},
         +[](const std::filesystem::path& path, std::string& error) {
             return !DesktopTheme::ReadPackageImage(path, error).isNull();
         },

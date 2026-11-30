@@ -7,9 +7,23 @@
 
 namespace DesktopTheme {
 
+namespace {
+
+void AddWarnings(Catalog& catalog, const PackageEntry& entry) {
+    if (entry.warnings.empty()) {
+        return;
+    }
+    catalog.warning_counts[entry.manifest.id] += entry.warnings.size();
+    for (const auto& w : entry.warnings) {
+        catalog.warnings.push_back({entry.manifest.id, entry.manifest_path, w});
+    }
+}
+
+} // namespace
+
 Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
-                     const std::filesystem::path& themes_dir, ImageDecodeValidator image_validator,
-                     FontHeadReader font_reader) {
+                     const std::filesystem::path& themes_dir, const std::filesystem::path& shipped_dir,
+                     ImageDecodeValidator image_validator, FontHeadReader font_reader) {
     Catalog catalog;
     for (std::size_t i = 0; i < builtins.size(); ++i) {
         auto loaded = LoadBuiltinPackage(builtins[i].bytes, builtins[i].id, image_validator,
@@ -22,26 +36,32 @@ Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
             continue;
         }
         auto entry = std::move(std::get<PackageEntry>(loaded));
-        if (!entry.warnings.empty()) {
-            catalog.warning_counts[entry.manifest.id] += entry.warnings.size();
-            for (const auto& w : entry.warnings) {
-                catalog.warnings.push_back({entry.manifest.id, entry.manifest_path, w});
-            }
-        }
+        AddWarnings(catalog, entry);
         catalog.manifests.push_back(entry.manifest);
         catalog.builtins.push_back(std::move(entry));
     }
-    auto discovered = DiscoverPackages(themes_dir, image_validator);
-    for (auto& problem : discovered.problems) {
+    // Both folders through the same loader; a package that failed in one does not hide the other's.
+    auto player = DiscoverPackages(themes_dir, image_validator);
+    auto shipped = DiscoverPackages(shipped_dir, image_validator);
+    for (auto& problem : player.problems) {
         catalog.problems.push_back(std::move(problem));
     }
-    for (auto& entry : discovered.packages) {
-        if (!entry.warnings.empty()) {
-            catalog.warning_counts[entry.manifest.id] += entry.warnings.size();
-            for (const auto& w : entry.warnings) {
-                catalog.warnings.push_back({entry.manifest.id, entry.manifest_path, w});
-            }
+    for (auto& problem : shipped.problems) {
+        catalog.problems.push_back(std::move(problem));
+    }
+    for (auto& entry : shipped.packages) {
+        const auto mine = std::ranges::find(player.packages, entry.manifest.id,
+                                            [](const PackageEntry& e) { return e.manifest.id; });
+        if (mine != player.packages.end()) {
+            catalog.overrides.push_back({entry.manifest.id, mine->manifest_path, entry.manifest_path});
+            continue;
         }
+        AddWarnings(catalog, entry);
+        catalog.manifests.push_back(entry.manifest);
+        catalog.shipped.push_back(std::move(entry));
+    }
+    for (auto& entry : player.packages) {
+        AddWarnings(catalog, entry);
         catalog.manifests.push_back(entry.manifest);
         catalog.externals.push_back(std::move(entry));
     }
@@ -50,13 +70,16 @@ Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
 
 Catalog BuildCatalog(std::string_view classic_bytes, const std::filesystem::path& themes_dir,
                      ImageDecodeValidator image_validator) {
-    return BuildCatalog({BuiltinSource{"classic", std::string(classic_bytes)}}, themes_dir,
+    return BuildCatalog({BuiltinSource{"classic", std::string(classic_bytes)}}, themes_dir, {},
                         image_validator);
 }
 
 std::map<std::string, ResourceMap> ResourceIndex(const Catalog& catalog) {
     std::map<std::string, ResourceMap> index;
     for (const auto& entry : catalog.builtins) {
+        index.emplace(entry.manifest.id, entry.resources);
+    }
+    for (const auto& entry : catalog.shipped) {
         index.emplace(entry.manifest.id, entry.resources);
     }
     for (const auto& entry : catalog.externals) {

@@ -617,6 +617,55 @@ int main() {
     const auto missing_dir = BuildCatalog(classic_bytes, themes_dir / "none");
     check(missing_dir.manifests.size() == 1 && missing_dir.problems.empty(), "absent themes folder is fine");
 
+    // 8.12 item 3: the player's themes/ folder first, then the one shipped next to the executable.
+    {
+        const auto player_dir = tmp.path / "lookup-player";
+        const auto shipped_dir = tmp.path / "lookup-shipped";
+        const auto write = [](const std::filesystem::path& dir, const std::string& id, const std::string& name) {
+            WriteFile(dir / "theme.json", R"({"formatVersion": 1, "id": ")" + id + R"(", "name": ")" + name +
+                                              R"(", "library": {"layout": {"type": "collection", "view": "grid"}}})");
+        };
+        write(player_dir / "same", "same", "Player");
+        write(shipped_dir / "same", "same", "Shipped");
+        write(shipped_dir / "only-shipped", "only-shipped", "Shipped only");
+        write(player_dir / "only-player", "only-player", "Player only");
+        // Invalid in one folder, valid in the other: the valid one is listed, the other is a problem.
+        WriteFile(player_dir / "half" / "theme.json", "{");
+        write(shipped_dir / "half", "half", "Shipped half");
+        write(player_dir / "other-half", "other-half", "Player other half");
+        WriteFile(shipped_dir / "other-half" / "theme.json", R"({"formatVersion": 1, "id": "other-half"})");
+        const auto both = BuildCatalog({BuiltinSource{"classic", classic_bytes}}, player_dir, shipped_dir);
+        const auto named = [&](const std::string& id) {
+            return std::ranges::count(both.manifests, id, &Manifest::id);
+        };
+        const auto same = std::ranges::find(both.manifests, std::string("same"), &Manifest::id);
+        check(named("same") == 1 && same != both.manifests.end() && same->name == "Player",
+              "8.12: on the same ID the player's package wins over the shipped one");
+        check(both.overrides.size() == 1 && both.overrides[0].id == "same" &&
+                  both.overrides[0].player_manifest == std::filesystem::canonical(player_dir / "same" / "theme.json") &&
+                  both.overrides[0].shipped_manifest == std::filesystem::canonical(shipped_dir / "same" / "theme.json"),
+              "8.12: the override names the player's and the shipped manifest");
+        check(named("only-shipped") == 1 && named("only-player") == 1 && both.shipped.size() == 2 &&
+                  both.externals.size() == 3 && both.manifests.size() == 6 && both.manifests[0].id == "classic",
+              "8.12: packages of both folders are listed, built-in first");
+        check(named("half") == 1 && named("other-half") == 1 && both.problems.size() == 2,
+              "8.12: a package invalid in one folder does not hide the valid one in the other");
+        const auto index = ResourceIndex(both);
+        check(index.contains("only-shipped") && index.contains("only-player"),
+              "8.12: the resource index lists shipped and player packages");
+        const auto no_shipped = BuildCatalog({BuiltinSource{"classic", classic_bytes}}, player_dir,
+                                             tmp.path / "lookup-none");
+        check(no_shipped.shipped.empty() && no_shipped.overrides.empty() && no_shipped.externals.size() == 3 &&
+                  no_shipped.problems.size() == 1,
+              "8.12: a missing shipped folder is fine");
+        const auto no_player = BuildCatalog({BuiltinSource{"classic", classic_bytes}}, tmp.path / "lookup-none",
+                                            shipped_dir);
+        check(no_player.externals.empty() && no_player.overrides.empty() && no_player.shipped.size() == 3 &&
+                  std::ranges::find(no_player.manifests, std::string("Shipped"), &Manifest::name) !=
+                      no_player.manifests.end(),
+              "8.12: a missing player folder lists the shipped packages");
+    }
+
     // 4b.3 item 6 (4b-B6): the shipped packages load through the same reader with their resources
     // validated in the resource system; an external package cannot take a shipped ID.
     {
@@ -650,7 +699,7 @@ int main() {
             head.assign(bytes, 4);
             return true;
         };
-        const auto with_builtins = BuildCatalog(shipped, themes_dir, decoder, fonts);
+        const auto with_builtins = BuildCatalog(shipped, themes_dir, {}, decoder, fonts);
         check(!with_builtins.builtin_error && with_builtins.builtins.size() == BuiltinIds.size() &&
                   with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "studio" &&
                   with_builtins.manifests[2].id == "lounge" && with_builtins.warning_counts.empty() &&
@@ -739,7 +788,7 @@ int main() {
         // A broken later built-in is left out with a problem; Classic and the rest stay.
         auto with_broken = shipped;
         with_broken.push_back({"art-builtin", art.dump()});
-        const auto partial = BuildCatalog(with_broken, themes_dir, decoder, fonts);
+        const auto partial = BuildCatalog(with_broken, themes_dir, {}, decoder, fonts);
         check(!partial.builtin_error && partial.builtins.size() == BuiltinIds.size() &&
                   std::ranges::any_of(partial.problems, [](const PackageProblem& p) {
                       return p.package == "art-builtin";

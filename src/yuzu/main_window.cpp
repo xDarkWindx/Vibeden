@@ -47,6 +47,7 @@
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_bar_gate.h"
 #include "yuzu/theme/search_keyboard.h"
 #include "yuzu/theme/status.h"
@@ -1130,9 +1131,17 @@ void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
         auto image_validator = +[](const std::filesystem::path& path, std::string& error) {
             return !DesktopTheme::ReadPackageImage(path, error).isNull();
         };
+        // 8.12: the player's themes/ folder first, then the packages shipped next to the executable.
+        const auto shipped_dir =
+            DesktopTheme::PathFromUtf8(QCoreApplication::applicationDirPath().toStdString()) / "themes";
         auto catalog = DesktopTheme::BuildCatalog(
-            builtins, Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes",
+            builtins, Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes", shipped_dir,
             image_validator, &DesktopTheme::ReadResourceHead);
+        for (const auto& over : catalog.overrides) {
+            LOG_INFO(Frontend, "Theme package '{}' from {} overrides the shipped one at {}", over.id,
+                     Common::FS::PathToUTF8String(over.player_manifest),
+                     Common::FS::PathToUTF8String(over.shipped_manifest));
+        }
         if (catalog.builtin_error) {
             LOG_ERROR(Frontend, "Built-in theme '{}' is invalid: {} {}", DesktopTheme::BuiltinIds[0],
                       catalog.builtin_error->path, catalog.builtin_error->message);
@@ -1146,14 +1155,15 @@ void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
                         Common::FS::PathToUTF8String(cw.file), cw.warning.json_path,
                         cw.warning.raw_value, cw.warning.used_value, cw.warning.message);
         }
-        for (const auto& entry : catalog.externals) {
-            // A package folder may be a link: say which folder was listed and where its files are read from.
-            LOG_INFO(Frontend, "Theme package '{}' listed at {}, root {}", entry.manifest.id,
-                     Common::FS::PathToUTF8String(entry.listed_dir),
-                     Common::FS::PathToUTF8String(entry.root));
-        }
-        for (const auto& entry : catalog.externals) {
-            external_roots.emplace(entry.manifest.id, entry.root);
+        for (const auto* entries : {&catalog.shipped, &catalog.externals}) {
+            for (const auto& entry : *entries) {
+                // A package folder may be a link: say which folder was listed and where its files are
+                // read from.
+                LOG_INFO(Frontend, "Theme package '{}' listed at {}, root {}", entry.manifest.id,
+                         Common::FS::PathToUTF8String(entry.listed_dir),
+                         Common::FS::PathToUTF8String(entry.root));
+                external_roots.emplace(entry.manifest.id, entry.root);
+            }
         }
         skipped = catalog.problems;
         if (allow_layer_recovery) {

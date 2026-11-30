@@ -22,10 +22,21 @@ struct CatalogWarning {
     Warning warning;
 };
 
+// 8.12 item 3: a package of the player's themes/ folder that has the ID of one shipped next to the
+// executable. The player's is listed; the shipped one is left out.
+struct PackageOverride {
+    std::string id;
+    std::filesystem::path player_manifest;
+    std::filesystem::path shipped_manifest;
+};
+
 struct Catalog {
-    std::vector<Manifest> manifests; // built-in first, then the external packages that loaded
-    std::vector<PackageEntry> builtins; // the shipped packages that loaded, with their resources
-    std::vector<PackageEntry> externals;
+    // Built-in first, then the shipped packages, then the player's packages that loaded.
+    std::vector<Manifest> manifests;
+    std::vector<PackageEntry> builtins; // the packages in the executable that loaded, with their resources
+    std::vector<PackageEntry> shipped;  // <exe dir>/themes/ (8.12), less the ones the player overrides
+    std::vector<PackageEntry> externals; // the player's themes/ folder
+    std::vector<PackageOverride> overrides;
     std::vector<PackageProblem> problems;
     std::vector<CatalogWarning> warnings;
     std::map<std::string, std::size_t, std::less<>> warning_counts;
@@ -33,25 +44,28 @@ struct Catalog {
     std::optional<Error> builtin_error;
 };
 
-// Resource maps of the built-in and external packages keyed by package ID, for ThemeHost::SetPackages.
+// Resource maps of the built-in, shipped and external packages keyed by package ID, for
+// ThemeHost::SetPackages.
 [[nodiscard]] std::map<std::string, ResourceMap> ResourceIndex(const Catalog& catalog);
 
-// `classic_bytes` is the shipped theme.json of the built-in Classic package; `themes_dir` is the
-// user's themes/ folder (missing is fine).
-// One shipped package: its folder name under ":/themes/" and the bytes of its theme.json.
+// One built-in package: its folder name under ":/themes/" and the bytes of its theme.json.
 struct BuiltinSource {
     std::string id;
     std::string bytes;
 };
 
-// `builtins` are the shipped packages, the fallback first (Classic); a later one that fails is left
-// out with a problem. `themes_dir` is the user's themes/ folder (missing is fine).
+// `builtins` are the packages in the executable, the fallback first (Classic); a later one that fails
+// is left out with a problem. 8.12 item 3: packages are looked up in `themes_dir` (the player's
+// themes/ folder in the configuration) first, then in `shipped_dir` (<exe dir>/themes/); both go
+// through LoadPackage, either may be missing, and on the same ID the player's wins (`overrides`).
 // `font_reader` reads the font files of the built-ins (LoadBuiltinPackage).
 [[nodiscard]] Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
                                    const std::filesystem::path& themes_dir,
+                                   const std::filesystem::path& shipped_dir,
                                    ImageDecodeValidator image_validator = nullptr,
                                    FontHeadReader font_reader = nullptr);
-// The shipped Classic alone (its theme.json bytes), for callers without the other built-ins.
+// The built-in Classic alone (its theme.json bytes) and the player's folder, for callers without the
+// other built-ins and no shipped folder.
 [[nodiscard]] Catalog BuildCatalog(std::string_view classic_bytes,
                                    const std::filesystem::path& themes_dir,
                                    ImageDecodeValidator image_validator = nullptr);
