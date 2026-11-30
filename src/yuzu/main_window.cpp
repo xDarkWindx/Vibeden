@@ -4046,10 +4046,175 @@ void MainWindow::PopulateThemesMenu() {
             }
         }
     }
+
+    // Overlay: the packages that declare the layer, the active one's variants and option groups,
+    // then the player's blocks and position for it.
+    QMenu* overlay_menu = menu->addMenu(tr("&Overlay"));
+    auto* overlay_packages = new QActionGroup(overlay_menu);
+    const DesktopTheme::OverlayLayer* active_overlay = nullptr;
+    for (const auto& package : packages) {
+        if (!package.overlay) {
+            continue;
+        }
+        if (package.id == current.overlay_id) {
+            active_overlay = &*package.overlay;
+        }
+        QAction* action = add_checked(overlay_menu, overlay_packages, label(package.name, package.id),
+                                      package.id == current.overlay_id);
+        connect(action, &QAction::triggered, this, [this, apply, id = package.id] {
+            DesktopTheme::ThemeChoice choice = theme_host->Current();
+            choice.overlay_id = id;
+            choice.overlay_variant.clear();
+            choice.overlay_options.clear();
+            apply(choice);
+        });
+    }
+    if (active_overlay != nullptr) {
+        if (!active_overlay->variants.empty()) {
+            QMenu* variants_menu = overlay_menu->addMenu(tr("&Variant"));
+            auto* variants_group = new QActionGroup(variants_menu);
+            std::vector<std::string> names{std::string{}};
+            for (const auto& [name, patch] : active_overlay->variants) {
+                names.push_back(name);
+            }
+            for (const auto& name : names) {
+                QAction* action = add_checked(
+                    variants_menu, variants_group,
+                    name.empty() ? tr("Base") : QString::fromStdString(name),
+                    current.overlay_variant == name);
+                connect(action, &QAction::triggered, this, [this, apply, name] {
+                    DesktopTheme::ThemeChoice choice = theme_host->Current();
+                    choice.overlay_variant = name;
+                    apply(choice);
+                });
+            }
+        }
+        for (const auto& group : active_overlay->options) {
+            QMenu* group_menu = overlay_menu->addMenu(label(group.name, group.id));
+            auto* choices_group = new QActionGroup(group_menu);
+            const auto it = current.overlay_options.find(group.id);
+            const std::string& selected =
+                it != current.overlay_options.end() ? it->second : group.default_choice;
+            for (const auto& option : group.choices) {
+                QAction* action = add_checked(group_menu, choices_group,
+                                              label(option.name, option.id), option.id == selected);
+                connect(action, &QAction::triggered, this,
+                        [this, apply, group_id = group.id, option_id = option.id] {
+                            DesktopTheme::ThemeChoice choice = theme_host->Current();
+                            choice.overlay_options[group_id] = option_id;
+                            apply(choice);
+                        });
+            }
+        }
+    }
+    overlay_menu->addSeparator();
+    AddOverlayPlayerMenus(overlay_menu);
+
     menu->addSeparator();
     menu->addAction(ui->action_Reload_Theme);
     QAction* settings = menu->addAction(tr("&Appearance settings..."));
     connect(settings, &QAction::triggered, this, [this] { OpenConfigure(true); });
+}
+
+void MainWindow::AddOverlayPlayerMenus(QMenu* overlay_menu) {
+    using DesktopTheme::OverlayAnchor;
+    using DesktopTheme::OverlayBlock;
+    const std::string package = theme_host->Current().overlay_id;
+    std::vector<std::string> problems;
+    const auto hidden_all =
+        DesktopTheme::ParseOverlayHiddenBlocks(UISettings::values.overlay_hidden_blocks.GetValue(), problems);
+    const auto positions =
+        DesktopTheme::ParseOverlayPositions(UISettings::values.overlay_positions.GetValue(), problems);
+    for (const auto& problem : problems) {
+        LOG_WARNING(Frontend, "{}", problem);
+    }
+
+    // Blocks: each block the package shows, checked while the player keeps it on.
+    const auto block_label = [this](OverlayBlock block) {
+        switch (block) {
+        case OverlayBlock::Header:
+            return tr("Time up");
+        case OverlayBlock::Fps:
+            return tr("FPS");
+        case OverlayBlock::Frametime:
+            return tr("Frame time");
+        case OverlayBlock::Graph:
+            return tr("FPS graph");
+        case OverlayBlock::Threads:
+            return tr("Threads");
+        case OverlayBlock::Tail:
+            return tr("Tail (1% low, >40 ms)");
+        case OverlayBlock::Settling:
+            return tr("Settling");
+        case OverlayBlock::Shaders:
+            return tr("Shaders building");
+        case OverlayBlock::Vram:
+            return tr("Video memory");
+        case OverlayBlock::Policies:
+            return tr("Policies");
+        case OverlayBlock::Stats:
+            return tr("Stats selection");
+        }
+        const auto name = DesktopTheme::OverlayBlockName(block);
+        return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
+    };
+    QMenu* blocks_menu = overlay_menu->addMenu(tr("&Blocks"));
+    const auto hidden_it = hidden_all.find(package);
+    for (const auto block : overlay_settings.blocks) {
+        QAction* action = blocks_menu->addAction(block_label(block));
+        action->setCheckable(true);
+        action->setChecked(hidden_it == hidden_all.end() ||
+                           std::ranges::find(hidden_it->second, block) == hidden_it->second.end());
+        connect(action, &QAction::toggled, this, [this, package, block](bool shown) {
+            std::vector<std::string> ignored;
+            auto hidden =
+                DesktopTheme::ParseOverlayHiddenBlocks(UISettings::values.overlay_hidden_blocks.GetValue(), ignored);
+            auto& list = hidden[package];
+            std::erase(list, block);
+            if (!shown) {
+                list.push_back(block);
+            }
+            UISettings::values.overlay_hidden_blocks = DesktopTheme::FormatOverlayHiddenBlocks(hidden);
+            PushOverlayTheme();
+        });
+    }
+
+    // Position: the anchors, the package's own checked until the player picks another.
+    const auto position_it = positions.find(package);
+    const DesktopTheme::OverlayPlayerPosition position =
+        position_it != positions.end() ? position_it->second : DesktopTheme::OverlayPlayerPosition{};
+    const OverlayAnchor anchor = position.anchor.value_or(overlay_settings.anchor);
+    QMenu* position_menu = overlay_menu->addMenu(tr("&Position"));
+    auto* anchors = new QActionGroup(position_menu);
+    const std::array<QString, 8> anchor_labels{tr("Top left"),   tr("Top"),         tr("Top right"),
+                                               tr("Left"),       tr("Right"),       tr("Bottom left"),
+                                               tr("Bottom"),     tr("Bottom right")};
+    for (std::size_t i = 0; i < DesktopTheme::OverlayAnchorNames.size(); ++i) {
+        const OverlayAnchor each = DesktopTheme::OverlayAnchorNames[i].first;
+        QAction* action = position_menu->addAction(anchor_labels[i]);
+        action->setCheckable(true);
+        action->setChecked(each == anchor);
+        anchors->addAction(action);
+        connect(action, &QAction::triggered, this, [this, package, each] {
+            std::vector<std::string> ignored;
+            auto saved =
+                DesktopTheme::ParseOverlayPositions(UISettings::values.overlay_positions.GetValue(), ignored);
+            // A new anchor starts at its own place: the old drag was relative to the old one.
+            saved[package] = DesktopTheme::OverlayPlayerPosition{each, {}};
+            UISettings::values.overlay_positions = DesktopTheme::FormatOverlayPositions(saved);
+            PushOverlayTheme();
+        });
+    }
+    QAction* reset = overlay_menu->addAction(tr("&Reset position"));
+    reset->setEnabled(position.offset != DesktopTheme::OverlayPoint{});
+    connect(reset, &QAction::triggered, this, [this, package] {
+        std::vector<std::string> ignored;
+        auto saved =
+            DesktopTheme::ParseOverlayPositions(UISettings::values.overlay_positions.GetValue(), ignored);
+        saved[package].offset = {};
+        UISettings::values.overlay_positions = DesktopTheme::FormatOverlayPositions(saved);
+        PushOverlayTheme();
+    });
 }
 
 void MainWindow::OnConfigure() {

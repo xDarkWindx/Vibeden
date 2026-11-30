@@ -446,6 +446,8 @@ private slots:
     // Reads the player's overlay settings once at start: entries that do not parse are logged and
     // dropped from the setting.
     void ValidateOverlayPlayerSettings();
+    // View -> Themes -> Overlay: the blocks and position entries of the active package.
+    void AddOverlayPlayerMenus(QMenu* overlay_menu);
     void OpenConfigure(bool appearance_tab);
 
     void LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode);
