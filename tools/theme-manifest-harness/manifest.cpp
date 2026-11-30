@@ -1225,5 +1225,47 @@ int main() {
         }
     }
 
+    // 5a item 2: Classic carries the system colors and the six old Qt styles as data, each with its
+    // icon set; "dark" comes from the surface of the choice, not from its name.
+    {
+        std::ifstream in("src/yuzu/theme/packages/classic/theme.json");
+        const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+        const auto parsed = ParseManifest(bytes);
+        check(std::holds_alternative<ParsedManifest>(parsed), "shipped Classic parses");
+        const auto& ui = *std::get<ParsedManifest>(parsed).manifest.ui;
+        check(ui.options.size() == 1 && ui.options[0].id == "colors" &&
+                  ui.options[0].default_choice == "system",
+              "Classic has one color group whose default follows the system");
+        struct Expected {
+            const char* id;
+            IconSet icons;
+            bool declares;
+            bool dark;
+        };
+        constexpr Expected expected[] = {
+            {"system", IconSet::Colorful, false, false},
+            {"default", IconSet::Default, true, false},
+            {"default-colorful", IconSet::Colorful, true, false},
+            {"dark", IconSet::Dark, true, true},
+            {"dark-colorful", IconSet::ColorfulDark, true, true},
+            {"midnight-blue", IconSet::MidnightBlue, true, true},
+            {"midnight-blue-colorful", IconSet::ColorfulMidnightBlue, true, true},
+        };
+        const auto& choices = ui.options[0].choices;
+        check(choices.size() == std::size(expected), "Classic has seven color choices");
+        // A light system palette: "system" stays on it, the others bring their own surface.
+        const StyleBase light{{240, 240, 240, 255}, {0, 0, 0, 255}, {0, 120, 215, 255},
+                              {0, 120, 215, 255}};
+        for (std::size_t i = 0; i < std::size(expected) && i < choices.size(); ++i) {
+            const auto& want = expected[i];
+            const std::string id = want.id;
+            check(choices[i].id == id && !choices[i].name.empty(), "Classic choice " + id + " is named");
+            const auto style = ResolveLayerStyle(ui, {{"colors", id}});
+            check(style.icon_set == want.icons, "Classic choice " + id + " picks its icon set");
+            check(DeclaresLook(style) == want.declares, "Classic choice " + id + " declares its look");
+            check(ResolveStyle(style, light).dark == want.dark, "Classic choice " + id + " dark");
+        }
+    }
+
     std::cout << checks << " assertions passed\n";
 }

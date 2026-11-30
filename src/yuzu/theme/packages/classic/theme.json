@@ -2,7 +2,32 @@
   "formatVersion": 1,
   "id": "classic",
   "name": "Clássico",
-  "ui": {"layout": {"type": "libraryHost"}},
+  "ui": {
+    "layout": {"type": "libraryHost"},
+    "options": {
+      "colors": {"name": "Cores", "default": "system", "choices": {
+        "system": {"name": "Sistema", "style": {"iconSet": "colorful"}},
+        "default": {"name": "Padrão", "style": {"iconSet": "default",
+          "surface": "#f0f0f0", "text": "#000000", "accent": "#314fef", "focus": "#314fef",
+          "surfaceAlt": "#f5f5f5", "border": "#828790", "radius": 4}},
+        "default-colorful": {"name": "Padrão colorido", "style": {"iconSet": "colorful",
+          "surface": "#f0f0f0", "text": "#000000", "accent": "#314fef", "focus": "#314fef",
+          "surfaceAlt": "#f5f5f5", "border": "#828790", "radius": 4}},
+        "dark": {"name": "Escuro", "style": {"iconSet": "dark",
+          "surface": "#31363b", "text": "#eff0f1", "accent": "#3daee9", "focus": "#3daee9",
+          "surfaceAlt": "#2c2f32", "border": "#54575b", "radius": 2}},
+        "dark-colorful": {"name": "Escuro colorido", "style": {"iconSet": "colorful-dark",
+          "surface": "#31363b", "text": "#eff0f1", "accent": "#3daee9", "focus": "#3daee9",
+          "surfaceAlt": "#2c2f32", "border": "#54575b", "radius": 2}},
+        "midnight-blue": {"name": "Azul meia-noite", "style": {"iconSet": "midnight-blue",
+          "surface": "#19232d", "text": "#f0f0f0", "accent": "#1464a0", "focus": "#148cd2",
+          "surfaceAlt": "#1f2933", "border": "#32414b", "radius": 4}},
+        "midnight-blue-colorful": {"name": "Azul meia-noite colorido", "style": {"iconSet": "colorful-midnight-blue",
+          "surface": "#19232d", "text": "#f0f0f0", "accent": "#1464a0", "focus": "#148cd2",
+          "surfaceAlt": "#1f2933", "border": "#32414b", "radius": 4}}
+      }}
+    }
+  },
   "library": {
     "layout": {"type": "column", "children": [
       {"id": "games", "type": "collection", "view": "tree", "grow": 1},
