@@ -146,6 +146,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5b | Diálogo de Aparência | aprovado (parecer 6.2) |
 | 5c | Autoria por agentes | aprovado (`validation-log.md`, 2026-11-30) |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
+| 5d | Menu Themes e editor de metadados | desenho curto (`5d`). |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável (rascunho `8.0`) | em desenho; depois da validação de 1 a 6 no Windows. |
 | 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8. |
@@ -274,6 +275,13 @@ Depois de 1 a 6 rodarem 100% e com a 8 entregue. Teste de flexibilidade do forma
 - **Já cabe:** trilho de ícones à esquerda (`actions` com `presentation: iconButtons`); destaque com capa, título e Jogar (`details` com `image`, `text`, `actions` `play` em `emphasis: primary` e `accentGradient` lilás); faixa de capas com o título embaixo (`collection` `carousel` plano com `rowFields`); barra de status com chips coloridos (`statusChips`).
 - **Lacunas prováveis:** cartões "Todos os jogos" e "Adicionar pasta" no fim da faixa (hoje `add-directory` é comando, mas não cartão dentro da coleção; "todos os jogos" pede comando de trocar a variante); botões de links externos (Discord, doação), fora por não existir comando de abrir URL; barra flutuante de pausa, reiniciar, parar e tela cheia sobre o jogo (pede a 6b, `gameSurface` e `visibleWhen: running`, e comandos de emulação); overlay com RAM, CPU e GPU ocupada (pede a 8 e métricas que o overlay ainda não mede, com custo a medir).
 - **Aceite:** o pacote passa no `--validate-theme`; print lado a lado com o Fritchii; lista final do que coube, do que virou peça do formato e do que ficou fora.
+
+### 5d Desenho curto: menu Themes e editor de metadados (planejador, 2026-11-30; pedido do usuário na build `2a2d372`)
+
+Classe: localizada. Testes leves (`plan.md` 4, "mudança pequena e visual").
+
+1. **View → Themes**, primeiro item, antes de Fullscreen: submenus Interface e Library (pacotes do catálogo que declaram a camada, o atual marcado), os grupos de opções e as variantes da biblioteca do pacote ativo (Clássico: árvore, grade e carrossel), Reload Theme e "Appearance settings…" (abre Configurar na aba UI). Aplica pelo mesmo caminho do `AppearancePicker`, sem segunda lógica. Saem do View: Reload Theme solto, Game List Mode, Game Icon Size e Show Game Name; os dois últimos vão para o grupo Game List de Configurar → UI.
+2. **Edit Metadata…** no menu de contexto do jogo: título, descrição, ícone e capa (PNG ou JPEG, validados pelo mesmo decodificador do catálogo); destino "esta cópia" (`vibeden-game.json` ao lado do arquivo listado) ou "todas as cópias do ID" (`library-metadata/<ID>/metadata.json`; sem ID, só a cópia); imagens copiadas ao lado do JSON (ícone) e para `media/<ID>/cover.*` (capa); gravação atômica (temporário e renomear); campo vazio apaga o campo; a lista se atualiza só para a entrada. Formato e precedência: "Metadados locais da biblioteca" (este doc) e 4.2.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 

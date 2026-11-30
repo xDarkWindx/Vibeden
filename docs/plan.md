@@ -55,6 +55,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | Decisão | Fonte |
 | --- | --- |
 | Velocidade e compatibilidade vencem arquitetura rígida; na dúvida, o rápido | `AGENTS.md` 1 e 4.1 |
+| **Mudança pequena e visual dispensa harness pesado** (usuário, 2026-11-30): menu, layout e texto ficam com `qt-check` e a conferência visual do usuário; lógica nova (arquivo, formato, estado) continua com teste que falha sem a correção | `validation-log.md`, 2026-11-30 |
 | **Revisão sem rodada infinita** (usuário, 2026-11-30): o planejador decide; [B] que sobra da última rodada é corrigido de uma vez e conferido por harness, sem nova revisão; [D] novo vai ao backlog | `validation-log.md`, 2026-11-30 |
 | **Um planejador só** (exceto UI): desempenho, command lists escritas pela GPU, shaders, adaptações do Zelda e refatoração rumo ao `main` ficam com o mesmo planejador | `draw-path-plan.md` 25.2 |
 | **Experimento de desempenho = barato e descartável** (usuário, 2026-11-28, atualiza 2026-11-22): no `tempo` ou atrás de chave `getenv` curta (~20 linhas, desligada por padrão, 1 linha de log), passa só por `msvc-check` + harnesses existentes → 1 build no Windows → mede. Deu < 1 ms: `git reset` / apaga em 10 s. **Só depois** de provar ganho real no jogo entra em `policy_registry`, harnesses/mutantes novos, docs/índices e revisão | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/coder.md` 1–2; `roles/reviewer.md` 2 |
