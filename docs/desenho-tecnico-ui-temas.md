@@ -151,7 +151,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
 | 8.4 | Peças do EmuAmp (comandos, `panel`, `status`, métricas, LED de shaders) | aprovado (revisão de 2026-11-30, em 8.5); falta o Windows. |
-| 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | em código. |
+| 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | entregue (relato 8.7); falta o Windows. |
 | 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8.1c. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -271,6 +271,22 @@ Pacote `emuamp` (`ui`, `library`, `overlay`; arte de `tools/theme-art/emuamp.py`
 - Tela pequena: breakpoint por altura só se o jogo ficar com menos da metade da janela.
 
 Testes: manifesto (`look`, `glyphs`, `image` de estado, `nativeStatusBar`, fonte por arquivo e recusas); harness Qt (fonte do `look` aplicada e solta na troca, `pressedFrame`, barra nativa escondida e devolvida, camadas juntas, LED por imagem); o pacote passa no `--validate-theme`. **Prévia na nuvem:** captura offscreen da composição pelo harness Qt, sem jogo e com um `QWidget` no papel do jogo, mandada ao usuário antes do Windows. Windows: visual, botões por mouse e controle, tela cheia igual, custo em janela medido uma vez e dito no `THEMES.md`.
+
+### 8.7 Relato: pacote EmuAmp e peças de pele (codador, 2026-11-30; `85c0757..a3ae13b`)
+
+```text
+Item: 8.6 (1 a 6 e o pacote). Commits: `85c0757` (formato e fontes em embutido), `595392f` (looks, arte da barra, LED), `c18d863` (nativeStatusBar), `b6f9426` (camadas juntas), `87eca18` (C4458 da 8.4), `1140438` (pacote), `a3ae13b` (prévia).
+Harnesses: theme-manifest 719 → 758; schema_check 494 → 542; path_lint 53 → 57 arquivos; qt-library 16/3254 e 16/3268 → 16/3436 (100%) e 16/3450 (150%).
+Mutações: 25 derrubadas (manifesto 10, Qt 15); 2 sobreviveram de início (imagem de estado fora da lista do carregador; escolha do jogador sob o tema) e os testes foram reforçados até derrubá-las.
+msvc-check `f299e42` 0 achados (24 arquivos, 6 conferidos, 18 Qt não conferidos); qt-check `f299e42` 35 ok. `--validate-theme`: cópia do `emuamp` com outro ID passa (verificado, `validate_cli.cpp`).
+Só o Windows confirma: visual, botões por mouse e controle, tela cheia igual, custo em janela (vai ao `THEMES.md`).
+Parei por: fim da entrega.
+```
+
+- Lacunas decididas: `nativeStatusBar` é chave da camada `ui` (não do nó); `align` recusado em `actions` (botão centraliza) e botões com `frame` no look dividem a largura; com `titleBar.frame`, título com fundo ou `align` ocupa só a largura do texto (4 px de ar sem `padding`); LED por imagem a 0,8 da linha; arte só em 1x no `qrc` (o @2x fica fora); MONITOR = overlay (FPS, quadro, gráfico em 2 colunas) + `status` `ram`, `ramFree`, `cpu` (os blocos do overlay não cabem na faixa de 112 px); sem breakpoint por altura (o jogo fica com mais da metade até ~280 px de janela).
+- Surpresa (verificado): sob a folha de estilo da aplicação a fonte posta no pai não chega ao `QLabel` filho; o look põe fonte e cor no rótulo também. O mesmo vale para `library.style.font` (fonte de arquivo da camada Biblioteca não chega à lista; a prévia mostra a lista em Sans): não corrigido, fora da 8.6; não coube no `backlog.md` (teto de 16 KiB), fica para o planejador.
+- Não coberto por harness: a ligação no `main_window.cpp` (menu View → Themes com `PickInterface`; `StatusBarGate` no swap, no `RestoreUIState` e no salvar). Só compilado (`qt-check`).
+- Prévia: `THEME_PREVIEW_DIR` no harness Qt (`tools/README.md`).
 
 ### 8.1 Prova "Fritchii" (planejador, 2026-11-30; pedido do usuário, com prints do Fritchii v6.5)
 

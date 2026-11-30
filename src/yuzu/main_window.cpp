@@ -4284,7 +4284,7 @@ void MainWindow::AddOverlayPlayerMenus(QMenu* overlay_menu) {
     }
 
     // Blocks: each block the package shows, checked while the player keeps it on.
-    const auto block_label = [this](OverlayBlock block) {
+    const auto block_label = [](OverlayBlock block) {
         switch (block) {
         case OverlayBlock::Header:
             return tr("Time up");
