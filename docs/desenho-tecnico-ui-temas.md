@@ -149,7 +149,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5d | Menu Themes e editor de metadados | entregue (validation-log.md) |
 | 6b | Jogo dentro da composição | desenho fechado (`6b`). |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
-| 8 | Overlay personalizável | entregue (relato 8.3); `dock` com a 6b; métricas novas na 8b (rascunho). |
+| 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
 | 8.1c | Prova principal "EmuAmp" (rascunho `8.1c`) | em desenho; depois da 8 e da 6b. |
 | 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8.1c. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
