@@ -1404,6 +1404,47 @@ TEST_CASE("render view B1: the posted blit line, by mode; the counters are a win
           "6/s, disagree 2/s (must be 0)");
 }
 
+TEST_CASE("render view F1: a coalesced signal skips R only with none and the fences not delayed", "[render-view][f1]") {
+    using M = V::CoalescedSignalWaitMode;
+    using R = V::CoalescedSignalRoute;
+    struct Row {
+        bool fences_delayed;
+        M mode;
+        R route;
+    };
+    const Row rows[] = {
+        {false, M::Catchup, R::CatchUp}, // the default: the path of before
+        {true, M::Catchup, R::CatchUp},
+        {false, M::None, R::Skip},       // the one case that does not reach R
+        {true, M::None, R::CatchUp},     // a delayed fence queues in the scheduler: R caught up as before
+    };
+    for (const Row& row : rows) {
+        INFO("fences_delayed " << row.fences_delayed << " mode " << static_cast<int>(row.mode));
+        CHECK(V::DecideCoalescedSignal(row.fences_delayed, row.mode) == row.route);
+    }
+    // The mode's values are the policy's (core/policy_registry.h CoalescedSignalWait).
+    CHECK(static_cast<int>(M::Catchup) == 0);
+    CHECK(static_cast<int>(M::None) == 1);
+}
+
+TEST_CASE("render view F1: the coalesced signal line, by mode; the counters are a window's", "[render-view][f1]") {
+    V::CoalescedSignalCounters counters;
+    V::CoalescedSignalCounters::Add(counters.skipped, 60);
+    V::CoalescedSignalCounters::Add(counters.skipped_behind, 8);
+    V::CoalescedSignalCounters::Add(counters.kept, 4);
+    const V::CoalescedSignalCounters::Snapshot s = counters.Take();
+    CHECK(s.skipped == 60);
+    CHECK(s.skipped_behind == 8);
+    CHECK(s.kept == 4);
+    const V::CoalescedSignalCounters::Snapshot empty = counters.Take();
+    CHECK(empty.skipped + empty.skipped_behind + empty.kept == 0);
+    // catchup: nothing is counted and nothing printed.
+    CHECK(V::FormatCoalescedSignal(s, V::CoalescedSignalWaitMode::Catchup, 2.0).empty());
+    CHECK(V::FormatCoalescedSignal(s, V::CoalescedSignalWaitMode::None, 2.0) ==
+          "Coalesced signal (docs/critical-path-study.md 10.129 F1, coalesced_signal_wait=none): did not reach R 30/s "
+          "(R behind or carrying for 4/s), reached R 2/s (fences delayed)");
+}
+
 // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.
 TEST_CASE("MacroQueryRead decision: stale only when every condition holds, each field alone changes the verdict",
           "[render-view]") {

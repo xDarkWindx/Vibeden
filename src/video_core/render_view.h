@@ -1850,6 +1850,64 @@ inline WfiGuestSyncCounters wfi_guest_sync_counters;
     return line;
 }
 
+/// coalesced_signal_wait (docs/critical-path-study.md 10.129 F1, 10.133): the rasterizer's wrappers of
+/// FenceManager::SignalFenceCoalesced and SignalFenceCoalescedDeferred catch R up before the signal. With the fences not
+/// delayed (the relaxed default) the fence manager only runs the operation, or appends it to a list of E's, and sets a mark:
+/// it touches neither the scheduler nor anything else R owns, so E need not wait for R there. With the fences delayed the
+/// signal is a regular fence (it queues in the scheduler) and R is caught up as always. The values are core/policy_registry.h
+/// CoalescedSignalWait's.
+enum class CoalescedSignalWaitMode : std::uint8_t { Catchup = 0, None = 1 };
+/// What a wrapper does at one coalesced signal.
+enum class CoalescedSignalRoute : std::uint8_t {
+    CatchUp, ///< the path of before: R caught up, then the signal
+    Skip,    ///< the signal without reaching R
+};
+/// `fences_delayed` is the answer the wrapper read once (VideoCommon::FencesDelayed()) and also hands to the fence manager:
+/// the two must act on the same answer.
+[[nodiscard]] constexpr CoalescedSignalRoute DecideCoalescedSignal(bool fences_delayed, CoalescedSignalWaitMode mode) noexcept {
+    return mode == CoalescedSignalWaitMode::None && !fences_delayed ? CoalescedSignalRoute::Skip : CoalescedSignalRoute::CatchUp;
+}
+
+/// coalesced_signal_wait, the counters of the "Coalesced signal" line (printed while the mode is not catchup). Written by E
+/// at its coalesced signals (relaxed), taken by the report.
+struct CoalescedSignalCounters {
+    std::atomic<std::uint64_t> skipped{};        ///< none: signals that did not reach R
+    std::atomic<std::uint64_t> skipped_behind{}; ///< none: ... of them, with R behind or E's carried operations pending
+    std::atomic<std::uint64_t> kept{};           ///< none: signals that reached R as before (the fences were delayed)
+
+    struct Snapshot {
+        std::uint64_t skipped{}, skipped_behind{}, kept{};
+    };
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.skipped = take(skipped);
+        s.skipped_behind = take(skipped_behind);
+        s.kept = take(kept);
+        return s;
+    }
+    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.fetch_add(value, std::memory_order_relaxed);
+    }
+};
+inline CoalescedSignalCounters coalesced_signal_counters;
+
+/// The "Coalesced signal" line: empty with the mode catchup (nothing is counted then). `skipped_behind` is the number of
+/// catch-up waits (or drains of carried operations) that no longer happen.
+[[nodiscard]] inline std::string FormatCoalescedSignal(const CoalescedSignalCounters::Snapshot& s, CoalescedSignalWaitMode mode,
+                                                       double seconds) {
+    if (mode == CoalescedSignalWaitMode::Catchup) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_s = [seconds](std::uint64_t count) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    return std::string{"Coalesced signal (docs/critical-path-study.md 10.129 F1, coalesced_signal_wait=none): did not reach R "} +
+           per_s(s.skipped) + " (R behind or carrying for " + per_s(s.skipped_behind) + "), reached R " + per_s(s.kept) +
+           " (fences delayed)";
+}
+
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
 /// writes no color and whose fragment stage has no other effect (the pipeline's IsFragmentOcclLeanEligible): an occlusion
 /// pass. `rt_active[i]`: target i is bound and has a format; `color_masks[i]`: its R, G, B, A write bits (bit 0..3); with
