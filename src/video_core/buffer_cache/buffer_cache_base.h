@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -67,6 +68,60 @@ using BufferId = Common::SlotId;
 
 using VideoCore::Surface::PixelFormat;
 using namespace Common::Literals;
+
+/// EDEN_UNIFORM_CENSUS=1 (docs/critical-path-study.md 10.145 UB0; measurement counter of AGENTS.md 4.1, removed once UB1 and
+/// UB2 are decided): per statistics window, how the graphics uniform bindings were served, the bytes copied, why the uniform
+/// keeps died, and the time of BindHostStageBuffers split into uniform, storage and texture-buffer parts.
+/// Every counter is a plain integer guarded by buffer_cache.mutex, the lock that already guards the keeps they describe
+/// (kept_uniform_count, uniform_keeps) and that the report in TickFrame holds; no atomics are needed and none are paid.
+/// Off: one read of a static bool per site. Interference when on: four steady_clock reads per BindHostStageBuffers call
+/// (inside the lock, on the draw path) and a few integer adds per binding.
+namespace UniformCensus {
+/// What ended a live keep. Write: NoteUniformWrite hit its range. Tick: the frame tick (TickFrame) dropped all of them.
+/// Compute: UpdateComputeBuffers dropped all. Epoch: the quiet-write drain lost track (external write, channel or map change).
+/// NewBinding: BindGraphicsUniformBuffer missed its memo and cleared the slot (the address may turn out the same).
+/// Disable: the slot was disabled. Classic: the bind went to the cached-buffer path. Other: root-table bank or stats path.
+enum class Death : u8 { Write, Tick, Compute, Epoch, NewBinding, Disable, Classic, Other, Count };
+constexpr std::array<const char*, static_cast<size_t>(Death::Count)> DEATH_NAMES{
+    "write", "tick", "compute", "epoch", "new_binding", "disable", "classic", "other",
+};
+
+struct Window {
+    u64 binds_bank{};      ///< native root-table bank: written straight to the mapped uniform
+    u64 binds_copy{};      ///< staging copy of the guest bytes (BindMappedUniformBuffer + ReadBlockUnsafe)
+    u64 binds_keep{};      ///< keep rebound: no copy
+    u64 binds_cache{};     ///< classic cached-buffer path (SynchronizeBuffer)
+    u64 cache_sync_true{}; ///< of binds_cache, SynchronizeBuffer returned true (counted as a uniform cache hit)
+    u64 bytes_bank{};
+    u64 bytes_copy{};
+    u64 bytes_keep_saved{}; ///< bytes the rebound keeps did not copy
+    u64 miss_no_keep{};     ///< copy path, keep mode on, the slot had no live keep
+    u64 miss_new_addr{};    ///< copy path, the slot had a live keep for another address or size
+    u64 miss_runtime{};     ///< live keep, same address and size, that the runtime refused (its tick moved or it was voided)
+    std::array<u64, static_cast<size_t>(Death::Count)> deaths{}; ///< keeps ended, by cause
+    u64 stage_calls{};
+    u64 ns_uniform{};
+    u64 ns_storage{};
+    u64 ns_texture{};
+};
+
+[[nodiscard]] inline bool Enabled() {
+    static const bool on = [] {
+        const char* const v = std::getenv("EDEN_UNIFORM_CENSUS");
+        const bool enabled = v != nullptr && v[0] == '1';
+        if (enabled) {
+            LOG_INFO(HW_GPU,
+                     "[UniformCensus] on (EDEN_UNIFORM_CENSUS=1): per 600 TickFrames, graphics uniform bindings by path "
+                     "(bank, staging copy, keep rebound, classic cache), bytes copied, keeps ended by cause (write, tick, "
+                     "compute, epoch, new binding, disable, classic, other) and the time of BindHostStageBuffers split "
+                     "into uniform, storage and texture buffers. Interference: four steady_clock reads per "
+                     "BindHostStageBuffers call and integer adds per binding, under buffer_cache.mutex");
+        }
+        return enabled;
+    }();
+    return on;
+}
+} // namespace UniformCensus
 
 #ifdef __APPLE__
 constexpr u32 NUM_VERTEX_BUFFERS = 16;
@@ -268,6 +323,7 @@ public:
     ~BufferCache();
 
     void TickFrame();
+    void ReportUniformCensus(); ///< EDEN_UNIFORM_CENSUS, from TickFrame, under the lock
     // Once the diagnostic copy completes, preserve the ordinary retirement of later users.
     void ReleaseCommandReference() {
         std::scoped_lock lock{mutex};
@@ -621,9 +677,12 @@ public:
         external_quiet_epoch.fetch_add(1, std::memory_order_release);
     }
 
-    void InvalidateAllUniformKeeps() noexcept {
+    void InvalidateAllUniformKeeps(UniformCensus::Death cause = UniformCensus::Death::Other) noexcept {
         if (kept_uniform_count == 0) {
             return;
+        }
+        if (UniformCensus::Enabled()) [[unlikely]] {
+            uniform_census.deaths[static_cast<size_t>(cause)] += kept_uniform_count;
         }
         for (auto& stage_slots : uniform_keeps) {
             for (auto& slot : stage_slots) {
@@ -634,12 +693,15 @@ public:
         kept_page_filter = 0;
     }
 
-    void ClearUniformKeep(size_t stage, u32 slot) noexcept {
+    void ClearUniformKeep(size_t stage, u32 slot, UniformCensus::Death cause = UniformCensus::Death::Other) noexcept {
         if (stage >= NUM_STAGES || slot >= NUM_GRAPHICS_UNIFORM_BUFFERS) {
             return;
         }
         auto& k = uniform_keeps[stage][slot];
         if (k.kept) {
+            if (UniformCensus::Enabled()) [[unlikely]] {
+                ++uniform_census.deaths[static_cast<size_t>(cause)];
+            }
             k.kept = false;
             if (--kept_uniform_count == 0) {
                 kept_page_filter = 0;
@@ -714,6 +776,9 @@ public:
                 }
                 const DAddr keep_end = k.addr + k.size;
                 if (k.addr < write_end && addr < keep_end) {
+                    if (UniformCensus::Enabled()) [[unlikely]] {
+                        ++uniform_census.deaths[static_cast<size_t>(UniformCensus::Death::Write)];
+                    }
                     k.kept = false;
                     if (--kept_uniform_count == 0) {
                         kept_page_filter = 0;
@@ -1278,6 +1343,8 @@ private:
     bool quiet_uniform_writes_lost = false;
     u64 ubo_verify_checked = 0;
     u64 ubo_verify_mismatches = 0;
+    UniformCensus::Window uniform_census{}; ///< EDEN_UNIFORM_CENSUS, guarded by mutex; read and reset by TickFrame
+    std::chrono::steady_clock::time_point uniform_census_start{};
 
     std::array<BufferId, ((1ULL << 34) >> CACHING_PAGEBITS)> page_table;
     Common::ScratchBuffer<u8> tmp_buffer;
