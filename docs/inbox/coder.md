@@ -6,7 +6,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 As decisões de `critical-path-study.md` 10.133 fecham as lacunas de 10.131 e 10.132 e os [B] de 10.130. Em ordem:
 
 1. Delta de P1-B1 entrou em `da0381dd`.
-2. F1 entrou em `dd7bce5d`. **Q1** (10.129, com 10.133) usa a mesma `FencesDelayed()`, lida uma vez por report.
+2. F1 entrou em `dd7bce5d`; Q1 em `73473151`.
 3. **B2** (10.129, com 10.133): posta só sem página de lista, sem alcance pedido pela guarda e sem fence atrasado.
 4. **T2** (10.126, com 10.133): só o dono de texturas; dono ativo avisa antes do store, como hoje.
 
