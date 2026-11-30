@@ -3389,7 +3389,7 @@ log de hoje, que pesa a favor de também tirar trabalho da trás, estão em 10.1
 | 4.6 armadilhas de leitura | não conferido nesta rodada | D15 | fica em D15 |
 | 4.7 páginas sempre sujas | é a sonda das páginas voláteis | 131 ms com ela; empate com o limite de 16 ms (10.115, 10.116) | cai como está; valem os [B] de 10.113 |
 | 5.1 corte sem a render | confere: `WaitListCutSlow` espera com `front_waiting_drain` e termina em `WaitForRenderAtDrain`; os bits de página são postos pela trás. `NoteQueuedRelease` sobe até a posição da liberação, não até `write_position`; todo bit de sync sobe (`NoteListCut`). `cut_ticks` para antes da espera da render: esse tempo não tem contador. `min(pos, last_gpu_producer_pos)`: o rastreador não existe | teto 0,0 ms no FE com `gpu_written_lists=off` (9.4), no teto de 30 FPS; D7 | **F2**, na forma da referência (10.123) |
-| 5.2 QMD na frente | fluxo confere (`PlaceUpload` descarta os bytes → `Waited` → `Behind` → dreno). "Copia e refaz o mapa a cada retomada": **falso**, `CopyStatesFrom` é incremental (janela de 4.096) | D10 | cai pelo log de hoje: 6,6 ms/s de drenos por acquire (10.123) |
+| 5.2 QMD na frente | fluxo confere (`PlaceUpload` descarta os bytes → `Waited` → `Behind` → dreno). "Copia e refaz o mapa a cada retomada": **falso**, `CopyStatesFrom` é incremental (janela de 4.096) | D10 | no FE não pesa (6 ms/s de drenos por acquire); no Ocarina são 166 a 205 ms/s: entra em **F2** (10.123) |
 | 5.3 cadência da trás | constantes conferem (256, 8, `AfterIdle` 8, giro 8.192); a releitura de `published` já existe no topo do laço; sem chave | — | sem prioridade (10.123) |
 | 5.4 `FrontTakeListDraw` | cai sempre em `MacroOnBack` (`on_back` fixo); a forma `owner.Any()` é de risco baixo, a por registrador não (não há conjunto de leitura da macro) | D2 | **X4** |
 | 5.5 `lazy_cut` | **infundado:** os bits só existem depois que a trás roda o produtor, e o corte é o que garante isso antes de classificar | — | cai; o teto é M1 |
@@ -3424,30 +3424,48 @@ sobre 10.122, levadas pelo usuário.
 - **Corrigido pela medida de hoje (abaixo):** a "bolha de 15,1 ms" é do HUD com cinco chaves. No controle padrão a
   trás trabalha 26 de 35 ms: a distância até ~20 ms no FE é mais **trabalho na trás** do que espera. Isso pesa a
   favor da frente 1 delas (tirar trabalho da trás) mais do que a própria RFC supõe, e contra pacotes para upload
-  inline e QMD na frente, cujas esperas são pequenas.
+  inline, cuja espera é pequena nos dois jogos. QMD na frente só pesa no Ocarina.
 
-**Onde está o quadro do FE hoje (medido: `185103`, `26fd925a`, padrão, `medio`, mod `60 FPS`, uma partida, oito
-janelas de 4 s entre 42 e 71 s; faixa, com a mediana onde dita; `docs/logs/2026-11-29-volatile-390e10c/`):**
+**Onde está o quadro (medido nos logs que já temos; usuário, 2026-11-30: o plano tem de se sustentar neles).** Por
+partida, a mediana das janelas de 4 s da cena; na tabela, a faixa entre partidas. FE na praça: quatro partidas em dois
+builds (`171022`, `171357`, `171848` em `fb02184a`, sem o mod; `185103` em `26fd925a`, com o mod `60 FPS`). Ocarina
+embaixo da sacada: três partidas padrão em `fb02184a` (`163935`, `164338`, `171238`) e uma com `EXACT_QUERY_FLUSH` +
+`PAYLOAD_QUERY_NO_CATCHUP` (`164943`, as duas chaves que vão à promoção). Todas `medio`, `Release`. Guardadas:
+`docs/logs/2026-11-29-desserializacao-fb02184/` (uma por braço) e `2026-11-29-volatile-390e10c/`.
 
-| Grandeza | Valor | Por quadro de 35,1 ms |
-| --- | --- | --- |
-| `ThreadBudget` | trás 25,7 a 26,5 ms (+1,5 a 1,8 de giro); render 10,8 a 11,2 (+12,5 a 13,4); frente 14,5 a 15,4; jogo 24,4 a 24,7 | trás 74% em trabalho, 81 a 82% ocupada |
-| Trás dormindo com o anel seco / frente esperando o jogo enviar | 164 a 179 ms/s / 177 a 192 ms/s | ~6 ms sem nada para a GPU fazer |
-| Frente esperando a trás no corte de lista | 505 a 562/s, 394 a 427 ms/s (`list pages known 0`) | ~14 ms da frente |
-| Trás dormindo pela render; alcances | 21,8 a 22,9 ms/s; 1.440 a 1.660/s (`blit or copy` ~330, `lend draw` ~250, `query` ~140, `memory invalidate` ~95, `signal fence` ~53) | ~0,8 ms, fora o giro em `Park` |
-| `OnCPUWrite` nos núcleos do jogo | 68 a 72 mil/s, 750 a 880 ms/s somados; 1,19 a 1,30 M escritas lentas/s | ~28 ms somados em 5 núcleos |
-| Spans do draw em E (% da parede) | `stage buffers` 9,7 a 11,0; `buffers` 7,2 a 8,7; `post entry` 4,3; `lock wait` 2,8 a 6,1 (3,4); `capture handles` 2,4; `setup` 2,2 | UBO e buffers 6,4 ms; trava 1,2 ms |
-| Compute em E | 5,7 a 5,9%; 5.791 dispatches/s, 0 postados | 2,0 ms |
-| `Finish` na trás; leituras do jogo que esperam a GPU | 26 a 29/s, 14,4 a 15,9 ms/s; 25 a 28/s, 47 a 54 ms/s | 0,5 ms; 1,7 ms de núcleo do jogo |
-| Drenos por acquire de semáforo | 367/s, 6,6 ms/s (uma janela) | 0,2 ms |
+| Grandeza | FE (4 partidas) | Ocarina padrão (3) | Ocarina, duas chaves (1) |
+| --- | --- | --- | --- |
+| Quadro | 35,2 a 35,6 ms | 34,7 a 35,6 | 31,4 |
+| Trás: trabalho (+giro); ocupada | 25,4 a 26,2 (+1,6 a 1,8); 81 a 83% | 26,0 a 27,7 (+4,5 a 4,9); 91% | 24,5 (+2,4); 88% |
+| Render: trabalho (+giro) | 10,5 a 10,9 (+12,8 a 13,3) | 9,6 a 10,4 (+16,3 a 17,2) | 11,1 (+11,3) |
+| Frente; núcleo mais ocupado do jogo | 13,7 a 14,8; 23,5 a 24,5 | 14,3 a 14,7; 31,4 a 33,5 | 14,2; 27,4 |
+| Trás dormindo com o anel seco; frente esperando o jogo (ms/s) | 157 a 171; 170 a 184 | 54 a 59; 0 | 84; 1 |
+| Frente esperando a trás (ms/s) | corte 404 a 428; acquire 6 | corte 124 a 126; acquire 166 a 180 (~360/s com release de QMD de compute); lista escrita pela GPU ~250 | 134; 202; 137 |
+| Trás dormindo pela render (ms/s); alcances/s | 22,4 a 22,8; 1.290 a 1.540 (`blit or copy` ~330, `lend draw` ~280, `query` ~140, `memory invalidate` ~95, `signal fence` ~53) | 7,5 a 14,6; 22 a 23 mil (`memory flush` ~20 mil, `query` ~1.150, `wait for idle` ~790) | 14,1; 3.780 (`memory flush` 1.440, `query` 1.040, `wait for idle` 900) |
+| Travas dos caches nos núcleos do jogo (ms/s) | `OnCPUWrite` 748 a 800; `other` 6 a 9 | `OnCPUWrite` 80 a 84; `other` 231 a 235 | 107; 282 |
+| Escritas lentas; leituras lentas (por s) | 1,28 a 1,29 M; 8 mil | 0,75 a 0,77 M; 3,4 M | 0,86 M; 1,65 M |
+| Leituras do jogo que esperam a GPU (ms/s) | 43 a 50 | 140 a 152 | ~250 |
+| Spans do draw em E (% da parede): `stage buffers`; `buffers`; `post entry`; `capture handles`; `lock wait` | 10,6 a 10,9; 7,6 a 8,0; 4,2 a 4,3; 2,4 a 2,6; 2,8 a 3,5 | 9,9 a 10,0; 5,4 a 5,8; 5,1 a 5,3; 4,2 a 4,5; 1,1 | 11,0; 5,9; 3,5; 4,9; 1,3 |
+| Compute; upload inline em E (% da parede) | 5,8 a 6,0 (5.791 dispatches/s, 0 postados); 0,8 | 5,5 a 5,6; 3,1 a 3,3 | 6,2; 3,5 |
+| Draws rodados em E por orçamento de amostras; emprestados (por s) | 298 a 342; 324 a 368 | 962 a 1.028; 427 a 453 | 1.391; 625 |
+| `Finish` na trás (ms/s) | 15,5 a 15,9 | 0 | 0 |
 
-- **Conta (medido, soma minha):** 35 ≈ 26 de trabalho da trás + 1,6 de giro + ~2,5 parada (trava 1,2, render 0,8,
-  `Finish` 0,5) + ~6 com o anel seco. As esperas da trás somam ~4 a 5 ms; o resto é trabalho dela e do jogo.
-- **Duas cadeias cheias (hipótese; M7 confirma):** a trás (~30 de 35 ms) e o núcleo mais ocupado do jogo (24,5 ms
-  de CPU, mais a espera na trava). `Wait(tick) on other threads` (188 ms/s) não entra na conta do jogo: já foi a
-  thread de fences (`performance-roadmap.md` 4, item 4).
+- **Os números não dependem do dia nem do build:** no FE, quatro partidas em dois builds dão o mesmo quadro (35,2 a
+  35,6 ms) e as mesmas esperas, **com e sem o mod**. O teto de 30 FPS nunca segurou a praça, então valem sem ressalva
+  as medidas de antes dele: tirar o corte de lista não muda o quadro do FE (`gpu_written_lists=off`, 0,0 ms, 9.4), e o
+  `e2-2` derruba os emprestados com o quadro no ruído (10.52). **Retirada:** "o FE mede pouco por estar encostado no
+  teto" (10.108) e a ressalva igual de 10.110.
+- **Nos dois jogos a trás é o muro** (82% e 91% ocupada) e a render tem folga; `stage buffers` + `buffers` são 15 a
+  19% da parede nos dois. Conta do FE (soma minha): 35 ≈ 26 de trabalho da trás + 1,6 de giro + ~2,5 parada (trava
+  1,2, render 0,8, `Finish` 0,5) + ~6 com o anel seco. As esperas da trás somam 4 a 5 ms; o resto é trabalho.
+- **Teto do Ocarina sem draws nem dispatches** (`125028`, `f617a0c`, `diag_skip=draws-dispatches` com `e2-2` e três
+  chaves; uma partida; `diag_skip` zera as queries e corta draws, é teto e não previsão): 20,1 ms, com a trás em 12,2
+  (62% ocupada), a **frente em 16,7 e o núcleo do jogo em 19,0**. Sem mexer no lado do jogo e na frente, o Ocarina não
+  passa de ~20 ms. O núcleo do jogo do Ocarina pode ser em parte laço de espera (hipótese H6 de 9.3: as leituras
+  lentas por quadro caem de ~119 mil para ~52 mil e ~6 mil nos três braços); julga-se F3 pelas leituras lentas e
+  pelas travas, não pelo tempo do núcleo.
 - **Contadores:** `front_guest_wait` é a thread `GPU` esperando a fila (`gpu_thread.cpp`); os demais foram lidos pelo
-  nome da linha.
+  nome da linha. `Wait(tick) on other threads` não entra na conta do jogo (`performance-roadmap.md` 4, item 4).
 
 **O que a referência faz (verificado em `xFritchx` `main`, `15345d1`, v6.5; `xLichx` não lido):**
 - As esperas da frente em lista, QMD, leitura de macro e dispatch terminam quando **a trás rodou o alvo e a render
@@ -3464,9 +3482,9 @@ janelas de 4 s entre 42 e 71 s; faixa, com a mediana onde dita; `docs/logs/2026-
 | # | Forma | Grandeza direta (hoje, FE) | O que habilita | Referência | O que a derruba |
 | --- | --- | --- | --- | --- | --- |
 | **F1** | **Trás e render num fluxo só.** (a) fence, cópia, DMA, dispatch, invalidação e query deixam de alcançar a render; (b) a metade de buffers do draw sai da trás ou encolhe: cópia de UBO na render só com **fonte imutável** (bytes do anel ou do pacote, não a memória do jogo; 6.3 da RFC caiu), ou memo que acerte (D12: 85% de falha); (c) dispatch dividido | trabalho da trás 26 ms; `stage buffers` + `buffers` 6,4 ms; compute 2,0 ms; alcances ~1.550/s e 22 ms/s dormindo | a trás deixa de ser o muro: é o que faz F2 e F3 aparecerem no quadro | (a) e (c): preset da v6.5; (b): lá fica na trás (`draw-path-plan.md` 32.171) | trabalho da trás não cair ≥ 2 ms no FE; `E waited for R holding a cache lock` > 0; imagem |
-| **F2** | **Frente e GPU sem fila.** (a) espera de lista na forma da referência (posição da trás + marca do report; só escritores; entrada entre métodos não espera); (b) tabela de handles sem `Finish` sob as travas do draw (4.3) | corte 394 a 427 ms/s da frente; `Finish` ~15 ms/s e 28 draws emprestados/s por tabela | a frente não vira o muro quando F1 encurtar a trás; no Ocarina é direto (149 ms/s de corte, 10.1) | (a): v6.5, acima; (b): não lido | esperas de corte não caírem ≥ 70%; lista escrita pela GPU lida velha (Ocarina, Bananza) |
-| **F3** | **Núcleos do jogo fora da trava do cache de buffers** (4.1 redesenhado por inteiro, ou trava por região) | `OnCPUWrite` 750 a 880 ms/s; `lock wait` de E 1,2 ms; escritas lentas 1,2 a 1,3 M/s; 1.895 páginas (10.111) | o lado do jogo deixa de ser a segunda cadeia cheia | `xLichx` `2dad3dbe` vizinho (10.110); Fortune's Eden (10.109) | espera não cair ≥ 80% **sem** as escritas lentas subirem nem a trás ocupar mais |
-| **F4** | **Tabelas de handles sem a CPU** (indexação de descritores) | em E: `capture handles` 0,8 ms e os 85 downloads/s; na render: `handles`, `resolve`, `push images` e descritores, ~16% da parede (uma janela), numa thread com 68% de folga | — | não lido | teto em E abaixo de 1 ms depois de F1 |
+| **F2** | **Frente e GPU sem fila.** (a) espera de lista na forma da referência (posição da trás + marca do report; só escritores; entrada entre métodos não espera); (b) tabela de handles sem `Finish` sob as travas do draw (4.3); (c) acquire respondido sem dreno quando a release é de QMD de compute (5.2 da RFC) | FE: corte 404 a 428 ms/s; `Finish` ~15,7 ms/s e 28 draws emprestados/s por tabela. Ocarina: a frente espera a trás ~500 a 565 ms/s (acquire 166 a 205, corte 124 a 136, lista escrita pela GPU 137 a 250) | a frente não vira o muro quando F1 encurtar a trás (no teto do Ocarina ela já está em 16,7 de 20,1 ms) | (a): v6.5, acima; (b): não lido | esperas de corte não caírem ≥ 70%; lista escrita pela GPU lida velha (Ocarina, Bananza) |
+| **F3** | **Núcleos do jogo fora da trava e do caminho lento.** Escrita: `OnCPUWrite` sem a trava do cache de buffers (4.1 redesenhado por inteiro, ou trava por região). Leitura: armadilhas seletivas e geração por página (4.6 da RFC, D15) | FE: `OnCPUWrite` 748 a 800 ms/s, `lock wait` de E 1,2 ms, 1,28 M escritas lentas/s em 1.895 páginas (10.111). Ocarina: 3,4 M leituras lentas/s, `other` 231 a 282 ms/s, leituras esperando a GPU 140 a 250 ms/s | o lado do jogo deixa de ser a segunda cadeia cheia; no Ocarina é o piso de ~20 ms | `xLichx` `2dad3dbe` vizinho (10.110); Fortune's Eden (10.109) | espera e leituras lentas não caírem ≥ 80% **sem** as escritas lentas subirem nem a trás ocupar mais |
+| **F4** | **Tabelas de handles sem a CPU** (indexação de descritores) | em E: `capture handles` 0,8 ms (FE) e 1,5 a 1,7 ms (Ocarina), e os 85 downloads/s do FE; na render: `handles`, `resolve`, `push images` e descritores, 13 a 16% da parede (uma janela de cada jogo), numa thread com folga | — | não lido | teto em E abaixo de 1 ms depois de F1 |
 
 **Ordem dos desenhos** (um desenho e um delta por fundação; revisão minha): **F1 e F3 primeiro**, que são as duas
 cadeias cheias; **F2** em seguida (a parte (a) é quase porte, e no FE só aparece com a trás mais curta); **F4 por
@@ -3476,11 +3494,12 @@ a CPU deixou de ler (hipótese: sem isso a tabela continua tendo de ser lida).
 **Ponto de parada.** Com F1 e F3 atrás de política e medidas juntas no FE com o mod: quadro ≥ 4 ms menor ou cauda
 melhor (`>40 ms/min`, `1% low`), Ocarina dentro do orçamento. Não deu: replaneja-se antes de F2(b) e F4.
 
-**Medidas sem código (correm em paralelo aos desenhos; só o código espera por elas):**
-- **M1** `gpu_written_lists=off` no FE: diz se F2(a) já move o quadro hoje ou é só fundação. **M3** `e2-2` sozinho
-  (os 407/s de `run on E for samples room`). **M5** `EDEN_SPECULATIVE_HANDLES=1`: teto de F2(b). **M6**
-  `render_thread=off` contra `on`. **M7** ETL com admin (usuário), FE com o mod e Ocarina: o que o núcleo do jogo
-  espera. O Ocarina padrão, `medio`, dá a mesma tabela acima para ele. M2 e M4 (cadência de submit) ficam por último.
+**Medidas: os logs já respondem o que decide a ordem; o que falta só confirma e não segura desenho nem código.**
+- **Respondidas:** M1 (corte de lista no FE: 0,0 ms, 9.4, e a frente esperando uma trás ocupada explica) e M3 (`e2-2`:
+  emprestados caem, quadro no ruído, 10.52).
+- **Confirmações, quando houver rodada:** M5 `EDEN_SPECULATIVE_HANDLES=1` (escolhe entre o especulativo e o exato em
+  F2(b)); M6 `render_thread=off` contra `on`; M7 ETL com admin (o que o núcleo do jogo espera, e se o do Ocarina é laço
+  de espera). M2 e M4 (cadência de submit) por último.
 
 **Carona no primeiro build (experimentos de `AGENTS.md` 4.1; nada antes do "vai"):** **X2** (pousar as cópias
 prontas antes do orçamento: 134 descartes/s pelo limite; alvo, as leituras de ~50 ms/s) e **X4** (`FrontTakeListDraw`
@@ -3514,3 +3533,5 @@ Por fundação, além disso:
 
 **Derrubaria o plano:** M6 com `render_thread=off` igual ou melhor (F1 vira cortar a render, não equilibrá-la); M7
 mostrando o núcleo do jogo parado em outra coisa que não a trava (F3 desce na ordem); o ponto de parada sem ganho.
+Não derruba: a idade dos logs. A tabela repete em dois builds e dois dias; um desenho que só fecha com um log novo
+está apoiado em ruído.

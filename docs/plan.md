@@ -17,7 +17,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização** (RFC externa; `10.122`, `10.123`) | `aberto`, **na frente**. Quatro fundações (`AGENTS.md` 4.2), julgadas pela grandeza direta e juntas no ponto de parada: **F1** trás e render num fluxo só, **F3** núcleos do jogo fora da trava do cache de buffers (desenhos primeiro), **F2** frente e GPU sem fila, **F4** tabelas de handles sem a CPU (por último, com teto). Medidas sem código (M1, M3, M5, M6, M7) correm em paralelo aos desenhos. **Implementação à espera do usuário** | Neon desenha (F1 e F3), planejador revisa; testador e usuário medem | `critical-path-study.md` 10.123 |
+| **→ 3g** | **Desserialização** (RFC externa; `10.122`, `10.123`) | `aberto`, **na frente**. Quatro fundações (`AGENTS.md` 4.2), julgadas pela grandeza direta e juntas no ponto de parada: **F1** trás e render num fluxo só, **F3** núcleos do jogo fora da trava do cache de buffers (desenhos primeiro), **F2** frente e GPU sem fila, **F4** tabelas de handles sem a CPU (por último, com teto). Dimensionadas pelos logs que já temos (8 partidas, 2 builds; usuário, 2026-11-30); M5, M6 e M7 só confirmam. **Implementação à espera do usuário** | Neon desenha (F1 e F3), planejador revisa; testador e usuário medem | `critical-path-study.md` 10.123 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`). Dos ~5 ms que o `exact` custou, `EDEN_EXACT_QUERY_FLUSH` + `EDEN_PAYLOAD_QUERY_NO_CATCHUP` recuperam 3,6 no Ocarina, com `verify` em 0 e o FE igual (`10.108`): **vão à promoção** (desenho curto do Neon, política, testes, revisão, A/B) | Neon, depois codador | `critical-path-study.md` 10.84, 10.108 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` pelo outro agente (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` (o reuso de fast-UBO) | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -36,7 +36,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 ## 2. Em foco
 
-- **Desserialização:** desenhos de F1 e F3 e as medidas sem código (`critical-path-study.md` 10.123).
+- **Desserialização:** desenhos de F1 e F3, sobre a tabela dos logs de 10.123.
 - **Piscar do Ocarina:** imagem certa com `exact` padrão; conferir no Windows; recuperar os ~5 ms vira item de desempenho
   quando o Neon trouxer o desenho (`10.84`).
 - **Lote 2 do porte:** a lista do item 3, como experimentos baratos (`AGENTS.md` 4.1).
@@ -51,7 +51,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
 | Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D1, D2, D4, D7, D9 e D12 entram pelas fundações de 10.123; D10 e D16 caem pelo log de hoje | `critical-path-study.md` 10.121, 10.123 |
 | Neon | Desenhos de F1 e F3 (depois F2, F4), com o que cada desenho tem de trazer; revisão do planejador | `critical-path-study.md` 10.123 |
-| Testador / usuário | Medidas sem código: M1, M3, M5, M6 pelo testador; M7 (ETL com admin) pelo usuário | `critical-path-study.md` 10.123; `handoff-tester.md` 1b |
+| Testador / usuário | Confirmações, sem segurar desenho nem código: M5 e M6 pelo testador; M7 (ETL com admin) pelo usuário | `critical-path-study.md` 10.123; `handoff-tester.md` 1b |
 | Usuário | O "vai" para o código: a carona X2 e X4 e, depois de cada desenho fechado, a fundação | `critical-path-study.md` 10.123 |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
@@ -64,7 +64,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | Decisão | Fonte |
 | --- | --- |
 | Velocidade e compatibilidade vencem arquitetura rígida; na dúvida, o rápido | `AGENTS.md` 1 e 4.1 |
-| **Desserialização na frente** (usuário, 2026-11-30): quatro fundações de forma, desenho antes do código, julgadas pela grandeza direta e cobradas juntas no ponto de parada (quadro ≥ 4 ms menor ou cauda melhor no FE com o mod); sem ciclo próprio para micro-ajustes; nenhum código antes do "vai" do usuário. Derrubaria: `render_thread=off` igual ou melhor; o ponto de parada sem ganho | `critical-path-study.md` 10.123 |
+| **Desserialização na frente** (usuário, 2026-11-30): quatro fundações de forma, desenho antes do código, julgadas pela grandeza direta e cobradas juntas no ponto de parada (quadro ≥ 4 ms menor ou cauda melhor no FE com o mod); sem ciclo próprio para micro-ajustes; os desenhos se apoiam nos logs que já temos, não em medida nova; nenhum código antes do "vai" do usuário. Derrubaria: `render_thread=off` igual ou melhor; o ponto de parada sem ganho | `critical-path-study.md` 10.123 |
 | **Um planejador só** (exceto UI): desempenho, command lists escritas pela GPU, shaders, adaptações do Zelda e refatoração rumo ao `main` ficam com o mesmo planejador | `draw-path-plan.md` 25.2 |
 | **Experimento de desempenho = barato e descartável** (usuário, 2026-11-28, atualiza 2026-11-22): no `tempo` ou atrás de chave `getenv` curta (~20 linhas, desligada por padrão, 1 linha de log), passa só por `msvc-check` + harnesses existentes → 1 build no Windows → mede. Deu < 1 ms: `git reset` / apaga em 10 s. **Só depois** de provar ganho real no jogo entra em `policy_registry`, harnesses/mutantes novos, docs/índices e revisão | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/coder.md` 1–2; `roles/reviewer.md` 2 |
 | **Portar pequenas mudanças provadas em lote** (usuário, 2026-11-28): após a rodada atual passar, empacotar em lote os cortes pequenos já provados nas últimas versões de `xLichx` (`nx2`) e `xFritchx` (`main` / v6.5) — **nunca `fritchii-v5.8.4`** — sem `if` por jogo | `AGENTS.md` 4; `reference/README.md` |

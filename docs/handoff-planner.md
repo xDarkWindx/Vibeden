@@ -6,7 +6,7 @@ Atualizado: 2026-11-30 · `dev` no commit deste handoff · todas as frentes fora
 - **Papel por ora (usuário, 2026-11-26):** orquestrador e pré-revisor. O Neon faz os desenhos; eu despacho subagentes
   para codificar (`AGENTS.md` 2), pré-reviso a entrega no código e no branch juntado, e passo ao revisor final.
 - **Ordem** em `plan.md` 1. Duas chaves das notas de patch vão à promoção (desenho curto do Neon); três pequenas estão
-  na rodada de grupo do testador (10.108). **Desserialização (10.123) passou à frente de tudo** (usuário, 2026-11-30): quatro fundações; desenhos de F1 e F3 primeiro (Neon), revisão minha pela lista "o que cada desenho tem de trazer"; **nenhum código antes do "vai" do usuário** (nem a carona X2 e X4).
+  na rodada de grupo do testador (10.108). **Desserialização (10.123) passou à frente de tudo** (usuário, 2026-11-30): quatro fundações; desenhos de F1 e F3 primeiro (Neon), sobre a tabela de 8 partidas de 10.123 (o usuário não quer o plano preso a medida nova), revisão minha pela lista "o que cada desenho tem de trazer"; **nenhum código antes do "vai" do usuário** (nem a carona X2 e X4).
 - **Direção de longo prazo em medida** (`10.109`): o Fortune's Eden roda a praça do FE mais rápido sem thread de
   render. Pedidos: A/B `render_thread=off` × `on` e as chaves do binário deles. Só depois se decide o que portar.
 - **Mod `60 FPS` do FE** entregue como dado (`tools/windows/mods/04007EF01F8AE000/`), taxa fixa; não rodou no jogo.
