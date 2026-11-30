@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -121,8 +122,8 @@ public:
             BackStats::Add(BackStats::shared.coalesced_now, 1);
         }
         func();
-        coalesced_pending = true;
-        ++coalesced_count;
+        coalesced_pending.store(true, std::memory_order_relaxed);
+        coalesced_count.fetch_add(1, std::memory_order_relaxed);
     }
 
     /// Like SignalFenceCoalesced for an operation that must not run before a fence has completed
@@ -130,22 +131,27 @@ public:
     /// operation is appended to the uncommitted operations, which the next fence takes and runs after
     /// its completion and Pop, and the pending-coalesced mark is set so that the triggers the
     /// coalescing already has (end of list, GPU thread idleness, any later fence) create that fence.
-    /// Nothing waits here and no lock is taken: same owner and thread as SignalFenceCoalesced. With
-    /// the delayed behaviour every fence is already regular and the operation rides on its own. `fences_delayed` as in
-    /// SignalFenceCoalesced.
+    /// Nothing waits here and no lock is taken. With the delayed behaviour every fence is already regular and the operation
+    /// rides on its own. `fences_delayed` as in SignalFenceCoalesced.
+    /// Who touches what (docs/critical-path-study.md 10.135 F1-B1): the two coalesced signals run on two threads at once
+    /// (a QMD release on the back, a report with a fence that rode a render packet, on the render), so the pending mark and
+    /// the count are atomics (below). `uncommitted_operations` is NOT: only the render thread, or a thread that has the
+    /// render parked (it caught the render up before the call and it stays parked until the call returns), may append to it
+    /// (SyncOperation, this function, SignalFence's own delayed operation), and only a regular fence (SignalFence), made
+    /// with the render caught up, empties it. SignalFenceCoalesced with `fences_delayed` false never touches it.
     void SignalFenceCoalescedDeferred(std::function<void()>&& func, bool fences_delayed) {
         if (fences_delayed) {
             SignalFence(std::move(func), true);
             return;
         }
         uncommitted_operations.emplace_back(std::move(func));
-        coalesced_pending = true;
-        ++coalesced_count;
+        coalesced_pending.store(true, std::memory_order_relaxed);
+        coalesced_count.fetch_add(1, std::memory_order_relaxed);
     }
 
     /// Creates the fence that covers pending coalesced signals, if any.
     void FlushCoalesced() {
-        if (coalesced_pending) {
+        if (coalesced_pending.load(std::memory_order_relaxed)) {
             SignalFence([] {});
         }
     }
@@ -155,8 +161,9 @@ public:
             BackStats::Add(BackStats::shared.fences_signaled, 1);
         }
         // This fence is created after every coalesced signal, so it covers them.
-        coalesced_pending = false;
-        coalesced_count = 0;
+        // Relaxed, see the fields: a mark a signal sets after this store only asks for one fence more.
+        coalesced_pending.store(false, std::memory_order_relaxed);
+        coalesced_count.store(0, std::memory_order_relaxed);
         last_coalesced_fence = std::chrono::steady_clock::now();
         const bool delay_fence = force_delay || FencesDelayed();
         const bool should_flush = ShouldFlush();
@@ -209,11 +216,11 @@ public:
     }
 
     void WaitPendingFences([[maybe_unused]] bool force) {
-        if (coalesced_pending) {
+        if (coalesced_pending.load(std::memory_order_relaxed)) {
             // Every list end would otherwise cost a fence and a submit; sync points and the
             // regular fences cover whatever is still pending when they arrive.
             const auto now = std::chrono::steady_clock::now();
-            if (force || coalesced_count >= 256 || now - last_coalesced_fence >= std::chrono::milliseconds{4}) {
+            if (force || coalesced_count.load(std::memory_order_relaxed) >= 256 || now - last_coalesced_fence >= std::chrono::milliseconds{4}) {
                 SignalFence([] {});
             }
         }
@@ -277,6 +284,12 @@ public:
         return stats;
     }
 
+    /// F1-B1, for the tests: the coalesced signals counted since the last regular fence (the count WaitPendingFences compares
+    /// with 256).
+    [[nodiscard]] u32 CoalescedSignals() const {
+        return coalesced_count.load(std::memory_order_relaxed);
+    }
+
     /// Shutdown phase 3 (docs/critical-path-study.md 10.7.2), with no producer of fences left: joins the fence thread
     /// (it leaves without running what is still queued) and drops the fences still queued without running their
     /// operations. Returns how many were dropped. Idempotent; the destructor only joins.
@@ -304,7 +317,7 @@ public:
             .uncommitted_operations = !uncommitted_operations.empty(),
             .committed_flushes = ShouldWait(),
             .uncommitted_flushes = ShouldFlush(),
-            .coalesced_pending = coalesced_pending,
+            .coalesced_pending = coalesced_pending.load(std::memory_order_relaxed),
         };
     }
 
@@ -450,8 +463,17 @@ private:
         query_cache.CommitAsyncFlushes();
     }
 
-    bool coalesced_pending{};
-    u32 coalesced_count{};
+    /// The mark and the count of the coalesced signals whose fence is not created yet (F1-B1). Written by the two signals
+    /// on two threads, and reset by SignalFence on the render thread (or the thread that has it parked); read by
+    /// WaitPendingFences, FlushCoalesced and PendingFenceWork. Every access is relaxed, on purpose: neither carries data.
+    /// The mark only has to end up set (a store of true never needs to be seen before anything else), the count only has
+    /// to add up (a read-modify-write: no signal is lost) and is compared with a bound, so a stale value moves the fence
+    /// by one signal. What a signal made visible (its operation's writes, the list it appended to) is ordered by the
+    /// hand-off that lets its thread touch that state at all (the render parked, see SignalFenceCoalescedDeferred), never by
+    /// these two. A reset that lands between a signal's two updates leaves a mark without count or the reverse: one fence
+    /// too early or too late by a signal, and the next signal sets both again. Release/acquire here would order nothing.
+    std::atomic<bool> coalesced_pending{};
+    std::atomic<u32> coalesced_count{};
     /// Queued fences whose downloads and operations have not run yet (SignalFence adds, TryReleasePendingFences and
     /// ReleaseThreadFunc remove; docs/speed-round.md V9.1). Always kept, read by PendingFenceWork.
     std::atomic<u32> fences_in_flight{};

@@ -681,3 +681,151 @@ TEST_CASE("Operation lists: taking the next list under the lock constructs none,
     manager.WaitPendingFences(true);
     CHECK(ran == 2);
 }
+
+// docs/critical-path-study.md 10.135 F1-B1: with the wait gone, the two coalesced signals run on two threads at once (a QMD
+// release on the back through SignalFenceCoalesced, a report with a fence that rode a render packet through
+// SignalFenceCoalescedDeferred). They share the pending mark and the count, which are atomics; `uncommitted_operations` is
+// not, and stays with the thread that has the render parked, or the render itself (the rule is in the header).
+namespace {
+/// Releases the threads of a case together, so that their loops overlap.
+struct StartGate {
+    std::atomic<bool> open{false};
+    void Wait() const {
+        while (!open.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+    }
+};
+} // namespace
+
+TEST_CASE("Two coalesced signals in parallel: no signal is lost from the count, the mark ends up set", "[fence-deferred][f1b1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    // Rounds, so that a count that loses signals only now and then is caught: each round has both threads signalling
+    // through the same few cache lines for as long as the shorter one runs.
+    constexpr u32 kRounds = 12;
+    constexpr u32 kDeferred = 40000;  // the render's reports with a fence (each appends one operation)
+    constexpr u32 kImmediate = 40000; // the back's QMD releases (each touches the marks only)
+    std::atomic<u32> back_ran{0};
+    u32 rounds_with_the_sum = 0;
+    u32 rounds_with_the_mark = 0;
+    u32 rounds_in_order = 0;
+    for (u32 round = 0; round < kRounds; ++round) {
+        back_ran = 0;
+        StartGate gate;
+        std::thread back([&] {
+            gate.Wait();
+            for (u32 i = 0; i < kImmediate; ++i) {
+                manager.SignalFenceCoalesced([&back_ran] { back_ran.fetch_add(1, std::memory_order_relaxed); }, false);
+            }
+        });
+        std::vector<u32> delivered;
+        delivered.reserve(kDeferred);
+        std::thread render([&] {
+            gate.Wait();
+            for (u32 i = 0; i < kDeferred; ++i) {
+                manager.SignalFenceCoalescedDeferred([&delivered, i] { delivered.push_back(i); }, false);
+            }
+        });
+        gate.open.store(true, std::memory_order_release);
+        back.join();
+        render.join();
+        // Every signal was counted once: the sum of the two threads, and the mark is on (no regular fence has run).
+        rounds_with_the_sum += manager.CoalescedSignals() == kDeferred + kImmediate ? 1 : 0;
+        rounds_with_the_mark += manager.PendingFenceWork().coalesced_pending ? 1 : 0;
+        REQUIRE(back_ran.load() == kImmediate);
+        REQUIRE(manager.created_count == static_cast<int>(round)); // nothing in the parallel part made a fence
+        // The count is over 256: the next check of the render thread makes the fence that covers them all, and resets both.
+        manager.WaitPendingFences(false);
+        REQUIRE(manager.created_count == static_cast<int>(round) + 1);
+        CHECK(manager.CoalescedSignals() == 0);
+        CHECK_FALSE(manager.PendingFenceWork().coalesced_pending);
+        // Each operation the render appended is delivered once, in the order it appended them.
+        manager.CompleteAll();
+        manager.WaitPendingFences(false);
+        REQUIRE(delivered.size() == kDeferred);
+        bool in_order = true;
+        for (u32 i = 0; i < kDeferred; ++i) {
+            in_order = in_order && delivered[i] == i;
+        }
+        rounds_in_order += in_order ? 1 : 0;
+    }
+    CHECK(rounds_with_the_sum == kRounds);
+    CHECK(rounds_with_the_mark == kRounds);
+    CHECK(rounds_in_order == kRounds);
+}
+
+TEST_CASE("Two coalesced signals in parallel with regular fences resetting the marks: each operation once, in the order appended",
+          "[fence-deferred][f1b1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    constexpr u32 kAppended = 6000;
+    constexpr u32 kImmediate = 60000;
+    constexpr u32 kHandOffEvery = 50; // a thread with the render parked appends a batch (below)
+    constexpr u32 kBatch = 5;
+    std::atomic<u32> back_ran{0};
+    StartGate gate;
+    std::thread back([&] {
+        gate.Wait();
+        for (u32 i = 0; i < kImmediate; ++i) {
+            manager.SignalFenceCoalesced([&back_ran] { back_ran.fetch_add(1, std::memory_order_relaxed); }, false);
+        }
+    });
+    // The hand-off: the render stops at `turn` 1, the helper (the caller that caught the render up) appends its batch and
+    // gives the render back. release/acquire on `turn` is the happens-before the header's rule asks of such a caller.
+    std::atomic<u32> turn{0};
+    std::atomic<bool> render_done{false};
+    std::vector<u32> appended; // the order the operations were appended in, written by whoever appends (never at once)
+    std::vector<u32> delivered;
+    appended.reserve(kAppended + kBatch * (kAppended / kHandOffEvery + 1));
+    u32 next_id = 0;
+    std::thread helper([&] {
+        gate.Wait();
+        for (;;) {
+            while (turn.load(std::memory_order_acquire) != 1) {
+                if (render_done.load(std::memory_order_acquire)) {
+                    return;
+                }
+                std::this_thread::yield();
+            }
+            for (u32 k = 0; k < kBatch; ++k) {
+                const u32 id = next_id++;
+                appended.push_back(id);
+                manager.SignalFenceCoalescedDeferred([&delivered, id] { delivered.push_back(id); }, false);
+            }
+            turn.store(0, std::memory_order_release);
+        }
+    });
+    std::thread render([&] {
+        gate.Wait();
+        for (u32 i = 0; i < kAppended; ++i) {
+            const u32 id = next_id++;
+            appended.push_back(id);
+            manager.SignalFenceCoalescedDeferred([&delivered, id] { delivered.push_back(id); }, false);
+            if (i % 7 == 6) {
+                manager.SignalFence([] {}); // a regular fence: takes the list and resets the marks under the back's signals
+            }
+            if (i % kHandOffEvery == kHandOffEvery - 1) {
+                turn.store(1, std::memory_order_release);
+                while (turn.load(std::memory_order_acquire) != 0) {
+                    std::this_thread::yield();
+                }
+            }
+        }
+        render_done.store(true, std::memory_order_release);
+    });
+    gate.open.store(true, std::memory_order_release);
+    render.join();
+    helper.join();
+    back.join();
+    manager.FlushCoalesced();
+    manager.SignalFence([] {}); // whatever is left in the list
+    manager.CompleteAll();
+    manager.WaitPendingFences(false);
+    CHECK(back_ran.load() == kImmediate);
+    REQUIRE(delivered.size() == appended.size());
+    CHECK(delivered == appended); // once each, in the order of whoever appended
+    CHECK(manager.PendingFenceWork().fences_in_flight == false);
+}

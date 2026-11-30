@@ -61,11 +61,16 @@ GROUPS = {
 FENCE_TEST = ROOT / "src/tests/video_core/fence_manager_deferred.cpp"
 FENCE_REL = "video_core/fence_manager.h"
 DEFERRED = """        uncommitted_operations.emplace_back(std::move(func));
-        coalesced_pending = true;
-        ++coalesced_count;
+        coalesced_pending.store(true, std::memory_order_relaxed);
+        coalesced_count.fetch_add(1, std::memory_order_relaxed);
     }
 
     /// Creates the fence that covers pending coalesced signals, if any."""
+IMMEDIATE_COUNT = """        func();
+        coalesced_pending.store(true, std::memory_order_relaxed);
+        coalesced_count.fetch_add(1, std::memory_order_relaxed);
+    }
+"""
 # The delayed branch of the two coalesced paths (10.129 F1), from the head of the function to its first statement after it.
 COALESCED_DECISION = """    void SignalFenceCoalesced(std::function<void()>&& func, bool fences_delayed) {
         if (fences_delayed) {
@@ -89,10 +94,10 @@ _end = _fence_text.index("    bool ShouldWait() const")
 THREAD_POP = _fence_text[_pop:_end]
 FENCE_MUTATIONS = {
     # The sample is queued but nothing makes a fence for it: it is never published.
-    "deferred-not-marked-pending": (DEFERRED, DEFERRED.replace("        coalesced_pending = true;\n", "")),
+    "deferred-not-marked-pending": (DEFERRED, DEFERRED.replace("        coalesced_pending.store(true, std::memory_order_relaxed);\n", "")),
     # The operation runs before any fence, as SignalFenceCoalesced does.
     "deferred-runs-now": (DEFERRED, DEFERRED.replace("uncommitted_operations.emplace_back(std::move(func));", "func();")),
-    "deferred-count-not-advanced": (DEFERRED, DEFERRED.replace("        ++coalesced_count;\n", "")),
+    "deferred-count-not-advanced": (DEFERRED, DEFERRED.replace("        coalesced_count.fetch_add(1, std::memory_order_relaxed);\n", "")),
     # With the delayed behaviour the operation must ride a fence of its own.
     "deferred-delayed-not-fenced": ("""        if (fences_delayed) {
             SignalFence(std::move(func), true);
@@ -115,6 +120,17 @@ FENCE_MUTATIONS = {
         "SignalFence(std::move(func), true);", "SignalFence(std::move(func));")),
     "f1-deferred-delayed-fence-rereads": (DEFERRED_DECISION, DEFERRED_DECISION.replace(
         "SignalFence(std::move(func), true);", "SignalFence(std::move(func));")),
+    # docs/critical-path-study.md 10.135 F1-B1: the count of the two coalesced signals is one read-modify-write; as a load and a
+    # store two threads lose signals (killed by the sum the parallel case checks).
+    "f1b1-coalesced-count-not-atomic": (IMMEDIATE_COUNT, IMMEDIATE_COUNT.replace(
+        "coalesced_count.fetch_add(1, std::memory_order_relaxed);",
+        "coalesced_count.store(coalesced_count.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);")),
+    "f1b1-deferred-count-not-atomic": (DEFERRED, DEFERRED.replace(
+        "coalesced_count.fetch_add(1, std::memory_order_relaxed);",
+        "coalesced_count.store(coalesced_count.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);")),
+    # The immediate signal marks nothing: no fence is made for it (the parallel case checks the mark is on after it ran).
+    "f1b1-coalesced-not-marked": (IMMEDIATE_COUNT, IMMEDIATE_COUNT.replace(
+        "        coalesced_pending.store(true, std::memory_order_relaxed);\n", "")),
     # docs/speed-round.md V9.1: the count of fences in flight that native_acquire_fences=quiet decides with.
     "in-flight-not-counted": ("        fences_in_flight.fetch_add(1, std::memory_order_relaxed);\n", ""),
     # Counted only with the statistics on, as before V9.1 (the stub's BackStats::Enabled() is false).
