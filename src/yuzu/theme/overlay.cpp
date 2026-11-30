@@ -191,6 +191,17 @@ std::vector<OverlayRow> LayoutOverlayRows(const std::vector<OverlayBlock>& block
     return rows;
 }
 
+OverlayPoint ClampOverlayPoint(OverlayPoint at, int width, int height, OverlayRect bounds, int keep) {
+    const auto axis = [keep](int pos, int size, int start, int length) {
+        const int kept = std::min(keep, std::max(size, 0));
+        const int low = start + kept - size; // the far edge `kept` inside the start
+        const int high = std::max(low, start + length - kept); // the near edge `kept` inside the end
+        return std::clamp(pos, low, high);
+    };
+    return OverlayPoint{axis(at.x, width, bounds.x, bounds.width),
+                        axis(at.y, height, bounds.y, bounds.height)};
+}
+
 OverlayPoint OverlayPosition(OverlayAnchor anchor, int margin, OverlayRect area, int width,
                              int height, OverlayPoint offset) {
     enum class Side { Start, Center, End };

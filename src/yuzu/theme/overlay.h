@@ -169,6 +169,13 @@ struct OverlayPoint {
 [[nodiscard]] OverlayPoint OverlayPosition(OverlayAnchor anchor, int margin, OverlayRect area,
                                            int width, int height, OverlayPoint offset);
 
+// How much of the panel a placement keeps inside the area, whatever the saved drag offset (6b item 4).
+inline constexpr int OverlayKeepVisible = 48;
+// Moves `at` (top-left of a `width` x `height` panel) so at least `keep` pixels of the panel (all of it
+// when smaller) stay inside `bounds` on each axis; a point already that far inside is returned as is.
+[[nodiscard]] OverlayPoint ClampOverlayPoint(OverlayPoint at, int width, int height, OverlayRect bounds,
+                                             int keep = OverlayKeepVisible);
+
 // The player's per-package settings over what the package declares (UISettings overlay_hidden_blocks
 // and overlay_positions). Both are one line of IDs and separators that survive the ini transforms:
 //   hidden blocks: "overlay-padrao=graph+threads|neon=vram"

@@ -71,6 +71,22 @@ void ExercisePosition() {
     // The drag is an offset from the anchored place, on any anchor.
     CHECK(at(OverlayAnchor::BottomRight, {-30, 12}) == (OverlayPoint{660, 702}));
     CHECK(at(OverlayAnchor::Top, {5, -7}) == (OverlayPoint{405, 203}));
+
+    // 6b item 4: a placement keeps a 48 px grip of the panel inside, whatever the saved offset.
+    using DesktopTheme::ClampOverlayPoint;
+    CHECK(ClampOverlayPoint({110, 210}, 200, 100, area) == (OverlayPoint{110, 210}));
+    CHECK(ClampOverlayPoint({5000, 5000}, 200, 100, area) == (OverlayPoint{852, 752}));
+    CHECK(ClampOverlayPoint({-5000, -5000}, 200, 100, area) == (OverlayPoint{-52, 148}));
+    // Exactly at the limit on each side stays put; one pixel past is pulled back.
+    CHECK(ClampOverlayPoint({852, 148}, 200, 100, area) == (OverlayPoint{852, 148}));
+    CHECK(ClampOverlayPoint({853, 147}, 200, 100, area) == (OverlayPoint{852, 148}));
+    // A panel smaller than the grip keeps all of itself inside.
+    CHECK(ClampOverlayPoint({-100, 900}, 30, 20, area) == (OverlayPoint{100, 780}));
+    // A big offset from the far anchor is clamped the same way (the drag a smaller window left behind).
+    CHECK(ClampOverlayPoint(at(OverlayAnchor::BottomRight, {900, 900}), 200, 100, area) ==
+          (OverlayPoint{852, 752}));
+    // An area narrower than the grip: the panel still lies over all of it.
+    CHECK(ClampOverlayPoint({500, 210}, 200, 100, {100, 200, 20, 600}) == (OverlayPoint{72, 210}));
 }
 
 void ExercisePlayerSettings() {

@@ -21,11 +21,13 @@
 #include <vector>
 
 #include <QFontMetrics>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProcessEnvironment>
+#include <QScreen>
 #include <QVBoxLayout>
 
 namespace {
@@ -99,9 +101,19 @@ void PerformanceOverlay::resetPosition() {
     m_lastArea = area;
     // The anchor places the panel; the widget is larger by the glow on every side.
     const QRect panel = m_view->Panel();
-    const auto at = DesktopTheme::OverlayPosition(
+    auto at = DesktopTheme::OverlayPosition(
         m_place, m_margin, DesktopTheme::OverlayRect{area.x(), area.y(), area.width(), area.height()},
         panel.width(), panel.height(), DesktopTheme::OverlayPoint{m_offset.x(), m_offset.y()});
+    // A saved drag (or a smaller window since) never leaves the panel out of reach: a grip stays inside
+    // the game and on the screen. Only the placement is clamped; the saved offset stays as it was.
+    const auto clamp_to = [&](const QRect& bounds) {
+        at = DesktopTheme::ClampOverlayPoint(at, panel.width(), panel.height(),
+                                             {bounds.x(), bounds.y(), bounds.width(), bounds.height()});
+    };
+    clamp_to(area);
+    if (const QScreen* on = QGuiApplication::screenAt(area.center())) {
+        clamp_to(on->availableGeometry());
+    }
     move(at.x - panel.x(), at.y - panel.y());
 }
 
