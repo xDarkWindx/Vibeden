@@ -287,6 +287,13 @@ MUTATIONS = [
     ("pbo-on-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.133 B2\): a DMA buffer copy or clear whose fences, guard and list pages "\n     "allow it is posted to the render thread instead of catching it up \(render_thread=on; inactive otherwise, said in the "\n     "log\)"', '""'),
     ("pbo-projection-reads-neighbour", REGISTRY, r'static_cast<PostedBufferOps>\(Sel\(resolution, "posted_buffer_ops"\)\.mode\)', 'static_cast<PostedBufferOps>(Sel(resolution, "posted_blit").mode)'),
     ("pbo-enum-order-swapped", REGISTRY, r'PostedBufferOps : std::uint8_t \{ Off = 0, Staged = 1, On = 2 \}', 'PostedBufferOps : std::uint8_t { Off = 0, Staged = 2, On = 1 }'),
+    # cpu_write_texture_notice (docs/critical-path-study.md 10.133 T2), the registry entry and the projection.
+    ("cwtn-default-map", REGISTRY, r'kCpuWriteTextureNoticeModes, 0,', 'kCpuWriteTextureNoticeModes, 1,'),
+    ("cwtn-map-classified-compat", REGISTRY, r'\{"map", "experimental",', '{"map", "compat",'),
+    ("cwtn-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of locked', '{"verify", "compat",\n     "diagnostic: the path of locked'),
+    ("cwtn-map-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.133 T2\): a guest write whose pages the texture owner left quiet is "\n     "not told to the texture cache before the store, but tested again after it \(Vulkan only; the other renderers stay "\n     "locked\)"', '""'),
+    ("cwtn-projection-reads-neighbour", REGISTRY, r'static_cast<CpuWriteTextureNotice>\(Sel\(resolution, "cpu_write_texture_notice"\)\.mode\)', 'static_cast<CpuWriteTextureNotice>(Sel(resolution, "posted_buffer_ops").mode)'),
+    ("cwtn-enum-order-swapped", REGISTRY, r'CpuWriteTextureNotice : std::uint8_t \{ Locked = 0, Map = 1, Verify = 2 \}', 'CpuWriteTextureNotice : std::uint8_t { Locked = 0, Map = 2, Verify = 1 }'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

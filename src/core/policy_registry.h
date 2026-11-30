@@ -538,12 +538,32 @@ inline constexpr std::array<Machine::Mode, 3> kPostedBufferOpsModes{{
      "allow it is posted to the render thread instead of catching it up (render_thread=on; inactive otherwise, said in the "
      "log)"},
 }};
+// cpu_write_texture_notice (docs/critical-path-study.md 10.126 G1 consumer 3, 10.133 T2; video_core/draw_shortcuts.h
+// NoteTextureNotice and CompleteTextureNotices): the texture half of a guest CPU write the buffer cache does not hold
+// (RasterizerVulkan::OnCPUWrite). "locked": the texture cache lock and its WriteMemory before the store, as before. "map":
+// a range whose pages all carry the texture owner's quiet bit (video_core/quiet_pages.h, QuietOwner::Texture) is noted
+// and tested again after the store behind a full fence, told then only if the owner armed in between; any other range
+// takes the path of before, before the store; the locked path sets the bit of pages it finds without an image to mark.
+// "verify": the path of locked, with each range the bits call quiet judged against the classification under the lock (a
+// difference is counted, disagree, and logged). The shader half (pipeline_cache.InvalidateRegion) and the buffer half do
+// not change. Vulkan only (OpenGL and the null renderer stay on the path of before; the Vulkan rasterizer says the mode in
+// effect as [CpuWriteTextureNotice]). No alias.
+inline constexpr std::array<Machine::Mode, 3> kCpuWriteTextureNoticeModes{{
+    {"locked", "compat", ""},
+    {"map", "experimental",
+     "relaxed, declared (critical-path-study.md 10.133 T2): a guest write whose pages the texture owner left quiet is "
+     "not told to the texture cache before the store, but tested again after it (Vulkan only; the other renderers stay "
+     "locked)"},
+    {"verify", "experimental",
+     "diagnostic: the path of locked, each range the texture owner's bits call quiet judged against the classification "
+     "under the lock; a difference is counted (disagree) and logged"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 35> kEntries{{
+inline constexpr std::array<Machine::Entry, 36> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -586,6 +606,7 @@ inline constexpr std::array<Machine::Entry, 35> kEntries{{
     {"wfi_guest_sync", kWfiGuestSyncModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"coalesced_signal_wait", kCoalescedSignalWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_buffer_ops", kPostedBufferOpsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"cpu_write_texture_notice", kCpuWriteTextureNoticeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -681,6 +702,9 @@ enum class CoalescedSignalWait : std::uint8_t { Catchup = 0, None = 1 };
 /// video_core/render_view.h PostedBufferOpsMode has the same values).
 enum class PostedBufferOps : std::uint8_t { Off = 0, Staged = 1, On = 2 };
 
+/// Projection of cpu_write_texture_notice, in the order of its modes (docs/critical-path-study.md 10.133 T2).
+enum class CpuWriteTextureNotice : std::uint8_t { Locked = 0, Map = 1, Verify = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -747,6 +771,8 @@ struct Snapshot {
     CoalescedSignalWait coalesced_signal_wait;
     /// posted_buffer_ops (docs/critical-path-study.md 10.133 B2): the mode (PostedBufferOps).
     PostedBufferOps posted_buffer_ops;
+    /// cpu_write_texture_notice (docs/critical-path-study.md 10.133 T2): the mode (CpuWriteTextureNotice).
+    CpuWriteTextureNotice cpu_write_texture_notice;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -835,6 +861,8 @@ Snapshot Resolve(Reader&& reader) {
     const auto wfi_guest_sync = static_cast<WfiGuestSync>(Sel(resolution, "wfi_guest_sync").mode);
     const auto coalesced_signal_wait = static_cast<CoalescedSignalWait>(Sel(resolution, "coalesced_signal_wait").mode);
     const auto posted_buffer_ops = static_cast<PostedBufferOps>(Sel(resolution, "posted_buffer_ops").mode);
+    const auto cpu_write_texture_notice =
+        static_cast<CpuWriteTextureNotice>(Sel(resolution, "cpu_write_texture_notice").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -842,7 +870,7 @@ Snapshot Resolve(Reader&& reader) {
             gpu_written_lists_indirect, native_read_back,
             diag_ceiling, e2_samples_budget, uniform_keep_reuse, exact_query_flush, payload_query_on_engine,
             list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait,
-            posted_buffer_ops};
+            posted_buffer_ops, cpu_write_texture_notice};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
