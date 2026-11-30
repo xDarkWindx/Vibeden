@@ -397,6 +397,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | Arquivo | O que é |
 | --- | --- |
 | `src/yuzu/game/game_list_projection.cpp`, `src/yuzu/game/game_list_projection.h` | Projeção plana da biblioteca Qt. |
+| `src/yuzu/game/metadata_dialog.cpp`, `src/yuzu/game/metadata_dialog.h` | Diálogo "Edit Metadata…" do menu de contexto: título, descrição, ícone e capa, por cópia ou por ID. |
 | `src/yuzu/game/game_row.cpp`, `src/yuzu/game/game_row.h`, `src/yuzu/game/row_fields.h` | Vista `list` plana e delegate de linhas com `rowFields`/`cardRows`; `CardStyle` e texto dos campos, também nos cartões. |
 | `src/hid_core/frontend/return_to_frontend_filter.h` | Synchronous per-device filter before NPad reads EmulatedController buttons (3d-B1). |
 | `src/yuzu/theme/frontend_return.h` | Pure state machine for returning to the frontend menu during gameplay (3d-B2). |
@@ -421,7 +422,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/yuzu/theme/package.cpp`, `src/yuzu/theme/package.h` | Descoberta de pacotes externos em `themes/`, colisões de ID e validação de recursos locais. |
 | `src/yuzu/theme/validate_cli.cpp`, `src/yuzu/theme/validate_cli.h` | `vibeden --validate-theme <pasta>`: `LoadPackage` do catálogo, uma linha `arquivo<TAB>caminho<TAB>mensagem` por problema, saída 0, 1 ou 2; despachado por `main.cpp` antes de qualquer janela. |
 | `dist/themes/THEMES.md`, `docs/config/theme-v1.schema.json` | Guia em inglês para colar num agente (vocabulário fechado, recursos, validador, três exemplos) e o schema com `description` e `examples` por campo; copiados ao lado do executável por `src/yuzu/CMakeLists.txt` (pós-build). |
-| `src/qt_common/game_list/library_metadata.cpp`, `src/qt_common/game_list/library_metadata.h` | Resolução de nomes, caminho de boot e metadados locais (`vibeden-game.json` e por ID) do catálogo. |
+| `src/qt_common/game_list/library_metadata.cpp`, `src/qt_common/game_list/library_metadata.h` | Resolução de nomes, caminho de boot e metadados locais (`vibeden-game.json` e por ID) do catálogo: leitura, caminhos e gravação atômica (`WriteLibraryMetadata`, `WriteLibraryCover`). |
 
 ## 3. Ferramentas nossas em `tools/`, por pasta
 

@@ -146,7 +146,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5b | Diálogo de Aparência | aprovado (parecer 6.2) |
 | 5c | Autoria por agentes | aprovado (`validation-log.md`, 2026-11-30) |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
-| 5d | Menu Themes e editor de metadados | desenho curto (`5d`). |
+| 5d | Menu Themes e editor de metadados | entregue (validation-log.md) |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável (rascunho `8.0`) | em desenho; depois da validação de 1 a 6 no Windows. |
 | 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8. |
