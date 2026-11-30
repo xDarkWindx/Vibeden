@@ -55,9 +55,7 @@ public:
     explicit ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                              InputCommon::InputSubsystem* input_subsystem,
                              std::vector<VkDeviceInfo::Record>& vk_device_records,
-                             Core::System& system_, std::vector<DesktopTheme::Manifest> theme_packages,
-                             DesktopTheme::ThemeChoice theme_choice,
-                             DesktopTheme::AppearancePicker::ApplyFn apply_theme,
+                             Core::System& system_, DesktopTheme::AppearancePicker::Context theme,
                              bool enable_web_config = true);
     ~ConfigureDialog() override;
 

@@ -88,16 +88,13 @@ static u32 ScreenshotDimensionToInt(const QString& height) {
     return std::strtoul(height.toUtf8(), nullptr, 0);
 }
 
-ConfigureUi::ConfigureUi(Core::System& system_, std::vector<DesktopTheme::Manifest> theme_packages,
-                         DesktopTheme::ThemeChoice theme_choice,
-                         DesktopTheme::AppearancePicker::ApplyFn apply_theme, QWidget* parent)
+ConfigureUi::ConfigureUi(Core::System& system_, DesktopTheme::AppearancePicker::Context theme, QWidget* parent)
     : QWidget(parent), ui{std::make_unique<Ui::ConfigureUi>()},
       ratio{Settings::values.aspect_ratio.GetValue()},
       resolution_setting{Settings::values.resolution_setup.GetValue()}, system{system_} {
     ui->setupUi(this);
 
-    appearance = new DesktopTheme::AppearancePicker(std::move(theme_packages), std::move(theme_choice),
-                                                    std::move(apply_theme), this);
+    appearance = new DesktopTheme::AppearancePicker(std::move(theme), this);
     ui->appearance_layout->addWidget(appearance);
 
     InitializeLanguageComboBox();

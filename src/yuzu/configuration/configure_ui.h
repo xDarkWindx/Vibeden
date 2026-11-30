@@ -22,9 +22,7 @@ class ConfigureUi : public QWidget {
 
 public:
     // The theme catalog, the applied choice and the way to apply a new one (MainWindow's ThemeHost).
-    explicit ConfigureUi(Core::System& system_, std::vector<DesktopTheme::Manifest> theme_packages,
-                         DesktopTheme::ThemeChoice theme_choice,
-                         DesktopTheme::AppearancePicker::ApplyFn apply_theme,
+    explicit ConfigureUi(Core::System& system_, DesktopTheme::AppearancePicker::Context theme,
                          QWidget* parent = nullptr);
     ~ConfigureUi() override;
 

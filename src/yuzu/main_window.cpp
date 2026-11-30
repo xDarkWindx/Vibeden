@@ -957,8 +957,9 @@ void MainWindow::InitializeTheme() {
                                              style_applier.get(), this);
     // Applying a previewed choice saves both layers together.
     connect(theme_host, &DesktopTheme::ThemeHost::Committed, this,
-            [](const DesktopTheme::ThemeChoice& choice) {
+            [this](const DesktopTheme::ThemeChoice& choice) {
                 UISettings::values.appearance_choice = DesktopTheme::FormatChoice(choice);
+                theme_recovery_note.clear();
             });
     connect(theme_host, &DesktopTheme::ThemeHost::VariantApplyFailed, this,
             [this](const DesktopTheme::ApplyProblem& problem) {
@@ -1059,6 +1060,8 @@ DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery)
 
 void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
     std::optional<DesktopTheme::Catalog> reloaded_catalog;
+    std::map<std::string, std::filesystem::path> external_roots;
+    std::vector<DesktopTheme::PackageProblem> skipped;
     if (reload_catalog) {
         // Every shipped package, Classic first (the fallback of each layer), from the resources.
         std::vector<DesktopTheme::BuiltinSource> builtins;
@@ -1093,10 +1096,15 @@ void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
                      Common::FS::PathToUTF8String(entry.listed_dir),
                      Common::FS::PathToUTF8String(entry.root));
         }
+        for (const auto& entry : catalog.externals) {
+            external_roots.emplace(entry.manifest.id, entry.root);
+        }
+        skipped = catalog.problems;
         if (allow_layer_recovery) {
             auto resources = DesktopTheme::ResourceIndex(catalog);
             theme_host->SetPackages(std::move(catalog.manifests), std::move(resources),
                                     std::move(catalog.warning_counts));
+            theme_external_roots = std::move(external_roots);
         } else {
             reloaded_catalog = std::move(catalog);
         }
@@ -1112,8 +1120,16 @@ void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
         problem = theme_host->ReloadTransactional(
             std::move(reloaded_catalog->manifests), std::move(resources),
             std::move(reloaded_catalog->warning_counts), choice, ui_size, library_size);
+        if (!problem) {
+            theme_external_roots = std::move(external_roots);
+        }
     } else if (allow_layer_recovery) {
         problem = theme_host->ApplyWithLayerRecovery(choice, ui_size, library_size);
+        theme_recovery_note.clear();
+        if (const auto& recovery = theme_host->LayerRecovery()) {
+            theme_recovery_note = DesktopTheme::AppearancePicker::LayerRecoveryNote(*recovery, skipped);
+            LOG_WARNING(Frontend, "{}", theme_recovery_note.toStdString());
+        }
     } else {
         problem = theme_host->Apply(choice, ui_size, library_size);
     }
@@ -3876,9 +3892,36 @@ void MainWindow::OnConfigure() {
         LOG_INFO(Frontend, "Theme applied from the settings: {}", DesktopTheme::FormatChoice(choice));
         return std::nullopt;
     };
+    DesktopTheme::AppearancePicker::Context theme;
+    theme.packages = {theme_host->Packages(), theme_external_roots};
+    theme.current = theme_host->Current();
+    theme.apply = std::move(apply_theme);
+    // The Preview button: in memory only; the picker cancels it when the dialog closes without OK.
+    theme.preview = [this](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
+        const auto choice =
+            DesktopTheme::ChoiceForMode(picked, GameListModeName(), theme_host->Packages());
+        const QSize ui_size = ui->centralwidget->size();
+        const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
+        if (const auto problem = theme_host->Preview(choice, ui_size, library_size)) {
+            LOG_ERROR(Frontend, "Theme '{}' not previewed: {} {}", problem->package,
+                      problem->json_path, problem->message);
+            return tr("The theme \"%1\" could not be previewed (%2): %3")
+                .arg(QString::fromStdString(problem->package),
+                     QString::fromStdString(problem->json_path),
+                     QString::fromStdString(problem->message));
+        }
+        LOG_INFO(Frontend, "Theme previewed from the settings: {}", DesktopTheme::FormatChoice(choice));
+        return std::nullopt;
+    };
+    theme.cancel = [this] { theme_host->Cancel(); };
+    theme.reload = [this] {
+        OnReloadTheme();
+        return DesktopTheme::AppearancePicker::Packages{theme_host->Packages(), theme_external_roots};
+    };
+    theme.themes_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes";
+    theme.recovery_note = theme_recovery_note;
     ConfigureDialog configure_dialog(this, hotkey_registry, input_subsystem.get(),
-                                     vk_device_records, *QtCommon::system, theme_host->Packages(),
-                                     theme_host->Current(), std::move(apply_theme),
+                                     vk_device_records, *QtCommon::system, std::move(theme),
                                      !multiplayer_state->IsHostingPublicRoom());
     connect(&configure_dialog, &ConfigureDialog::LanguageChanged, this,
             &MainWindow::OnLanguageChanged);

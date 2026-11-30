@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <map>
 #include <memory>
 #include <optional>
 
@@ -518,6 +519,10 @@ private:
     GameList* game_list = nullptr;
     DesktopTheme::CommandRegistry* theme_commands = nullptr;
     DesktopTheme::ThemeHost* theme_host = nullptr;
+    // Root folder of each external theme package of the loaded catalog (Configure -> UI opens and
+    // copies from it), and the opening-time layer recovery the settings tab names until a commit.
+    std::map<std::string, std::filesystem::path> theme_external_roots;
+    QString theme_recovery_note;
     std::unique_ptr<DesktopTheme::StyleApplier> style_applier;
     DesktopTheme::ControllerRouter* controller_router = nullptr;
     DesktopTheme::FrontendReturnMachine frontend_return;
