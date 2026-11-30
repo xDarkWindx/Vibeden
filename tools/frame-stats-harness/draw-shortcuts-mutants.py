@@ -106,6 +106,10 @@ MUTATIONS = {
     "tn-component-no-notice-when-armed": ("{ (void)notify(range_address, range_size); });",
                                           "{ if (range_size == 0) { (void)notify(range_address, range_size); } });"),
     "tn-component-completion-without-fence": ("pending, [] { Map::Fence(); },", "pending, [] {},"),
+    # verify's shadow (10.135 T2-B1 (b)).
+    "tn-verify-shadow-not-run": ("    if (mode == TextureNoticeMode::Verify) {\n        // The shadow",
+                                 "    if (mode == TextureNoticeMode::Verify && false) {\n        // The shadow"),
+    "tn-verify-shadow-without-fence": ("        pending.count = 0;\n        Map::Fence();", "        pending.count = 0;"),
     "tn-line-verify-shows-map": ("    if (verify) {\n        return line + \"verify: compared \"",
                                  "    if (verify && false) {\n        return line + \"verify: compared \""),
     "line-set-and-cleared-swapped": ("\"; bits set \" + rate(t.bits_set) +\n            \", cleared by arming \" + rate(t.bits_cleared)", "\"; bits set \" + rate(t.bits_cleared) +\n            \", cleared by arming \" + rate(t.bits_set)"),

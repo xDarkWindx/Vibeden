@@ -190,6 +190,13 @@ void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view) 
     view.engine_state = update.engine_state;
     view.SetConditionState(update.execute_on, update.host_conditional);
 }
+
+/// docs/critical-path-study.md 10.135 T2-B1: the mode of the texture notice component for a policy that is not locked.
+[[nodiscard]] VideoCommon::DrawShortcuts::TextureNoticeMode NoticeMode(
+    Core::Policy::CpuWriteTextureNotice policy) noexcept {
+    return policy == Core::Policy::CpuWriteTextureNotice::Verify ? VideoCommon::DrawShortcuts::TextureNoticeMode::Verify
+                                                                 : VideoCommon::DrawShortcuts::TextureNoticeMode::Map;
+}
 } // namespace
 
 struct RasterizerVulkan::RenderViewState {
@@ -5131,11 +5138,12 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
     if (handled) {
         return true;
     }
-    // docs/critical-path-study.md 10.133 T2: the texture half. Locked (or no owner map): the code of before. Map: the
-    // before-test of draw_shortcuts.h; a range whose pages all carry the texture owner's quiet bit is noted on this thread
-    // and tested again after the store (CompleteCPUWrite, from the memory layer's CompleteRasterizerWrite); any other range
-    // is told now, before the store, with the lock, whose classification may set the bits. Verify: the lock before the
-    // store for every range, as locked, with the bits judged under it.
+    // docs/critical-path-study.md 10.133 T2: the texture half. Locked (or no owner map): the code of before. Map and verify:
+    // the component of draw_shortcuts.h (10.135 T2-B1), with this owner map and the locked notice. Map: a range whose
+    // pages all carry the texture owner's quiet bit is noted on this thread and tested again after the store
+    // (CompleteCPUWrite, from the memory layer's CompleteRasterizerWrite); any other range is told now, before the store,
+    // with the lock, whose classification may set the bits. Verify: the lock before the store for every range, as locked;
+    // the ranges map would have noted are tested again after the store in shadow and judged there.
     VideoCommon::QuietPages* const texture_owner =
         cpu_write_texture_notice != Core::Policy::CpuWriteTextureNotice::Locked
             ? VideoCommon::SessionOwnerQuietPages(VideoCommon::QuietOwner::Texture)
@@ -5147,38 +5155,14 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
         const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCPUWriteTexture, render_thread.get()};
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
-    } else if (cpu_write_texture_notice == Core::Policy::CpuWriteTextureNotice::Map) {
-        // 10.135 T2-B1: the flow is the component of draw_shortcuts.h, with this owner map and the locked notice.
+    } else {
         VideoCommon::DrawShortcuts::TextureNoticeBeforeStore(
-            static_cast<const VideoCommon::QuietPages*>(texture_owner), VideoCommon::DrawShortcuts::ThreadTextureNotices(),
-            addr, size,
+            NoticeMode(cpu_write_texture_notice), static_cast<const VideoCommon::QuietPages*>(texture_owner),
+            VideoCommon::DrawShortcuts::ThreadTextureNotices(), addr, size,
             [this, texture_owner](u64 range_addr, u64 range_size) {
                 return TextureWriteLocked(range_addr, range_size, texture_owner);
             },
             VideoCommon::DrawShortcuts::texture_notice_counters, VideoCommon::BackStats::Enabled());
-    } else {
-        // Verify: what map's before-test would see (fenced here, as the after-test would be), then the path of locked
-        // with the classification; an image to mark while the bits still say quiet (asked again under the lock, where no
-        // texture arming site runs) is a write map would have left untold.
-        const bool bits_quiet = texture_owner->AllQuiet(addr, size);
-        bool still_quiet = false;
-        const bool marks = TextureWriteLocked(addr, size, texture_owner, bits_quiet ? &still_quiet : nullptr);
-        const VideoCommon::DrawShortcuts::BitsVerdict verdict = VideoCommon::DrawShortcuts::JudgeQuietBits(
-            bits_quiet,
-            marks ? VideoCommon::DrawShortcuts::FirstChange::Image : VideoCommon::DrawShortcuts::FirstChange::None,
-            still_quiet);
-        VideoCommon::DrawShortcuts::NoteTextureVerify(VideoCommon::DrawShortcuts::texture_notice_counters, verdict);
-        if (verdict == VideoCommon::DrawShortcuts::BitsVerdict::Disagree) [[unlikely]] {
-            static Common::LogBudget budget{16};
-            if (const auto note = budget.Next(); note.log) {
-                LOG_ERROR(Render_Vulkan,
-                          "[CpuWriteTextureNotice] verify disagreement: the texture owner's bits called {:#x} ({} bytes) "
-                          "quiet and the classification under the lock found an image the write marks; map would not "
-                          "have told the texture cache (disagreements in this session: {}; critical-path-study.md "
-                          "10.133 T2)",
-                          addr, size, note.total);
-            }
-        }
     }
     // The shader half does not change (10.130 T-B1): before the store, for every write the buffer cache does not hold.
     pipeline_cache.InvalidateRegion(addr, size);
@@ -5194,13 +5178,27 @@ void RasterizerVulkan::CompleteCPUWrite() {
     SCOPE_EXIT {
         device_memory.EndDeferredCachedUpdates();
     };
-    (void)VideoCommon::DrawShortcuts::TextureNoticeAfterStore(
-        static_cast<const VideoCommon::QuietPages*>(owner), VideoCommon::DrawShortcuts::ThreadTextureNotices(),
-        [this, owner](u64 range_addr, u64 range_size) { return TextureWriteLocked(range_addr, range_size, owner); },
-        VideoCommon::DrawShortcuts::texture_notice_counters, VideoCommon::BackStats::Enabled());
+    const VideoCommon::DrawShortcuts::TextureNoticeCompletion completion =
+        VideoCommon::DrawShortcuts::TextureNoticeAfterStore(
+            NoticeMode(cpu_write_texture_notice), static_cast<const VideoCommon::QuietPages*>(owner),
+            VideoCommon::DrawShortcuts::ThreadTextureNotices(),
+            [this, owner](u64 range_addr, u64 range_size) { return TextureWriteLocked(range_addr, range_size, owner); },
+            VideoCommon::DrawShortcuts::texture_notice_counters, VideoCommon::BackStats::Enabled());
+    if (completion.disagree != 0) [[unlikely]] {
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan,
+                      "[CpuWriteTextureNotice] verify disagreement: the texture owner's bits called {:#x} ({} bytes) quiet "
+                      "before and after the store and the classification under the lock found an image the write marks; "
+                      "map would not have told the texture cache ({} range(s) in this write; disagreements in this "
+                      "session: {}; critical-path-study.md 10.135 T2-B1)",
+                      completion.first_disagree.address, completion.first_disagree.size, completion.disagree,
+                      note.total);
+        }
+    }
 }
 
-bool RasterizerVulkan::TextureWriteLocked(DAddr addr, u64 size, VideoCommon::QuietPages* owner, bool* still_quiet) {
+bool RasterizerVulkan::TextureWriteLocked(DAddr addr, u64 size, VideoCommon::QuietPages* owner) {
     const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
     std::scoped_lock lock{texture_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
@@ -5216,9 +5214,6 @@ bool RasterizerVulkan::TextureWriteLocked(DAddr addr, u64 size, VideoCommon::Qui
     const u64 epoch = owner->Epoch();
     const auto [page_addr, page_size] = PageRange(addr, static_cast<std::size_t>(size));
     const bool marks = page_size != 0 && texture_cache.WriteMemoryWouldMark(page_addr, page_size);
-    if (still_quiet != nullptr && marks) {
-        *still_quiet = owner->AllQuiet(addr, size);
-    }
     texture_cache.WriteMemory(addr, size);
     if (!marks && page_size != 0) {
         const std::pair<DAddr, std::size_t> range{page_addr, page_size};

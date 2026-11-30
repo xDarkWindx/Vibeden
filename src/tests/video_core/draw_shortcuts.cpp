@@ -390,7 +390,8 @@ TEST_CASE("texture notice: the counters and the CPU write texture notice line", 
           "large to note 1/s");
     CHECK(DS::FormatTextureNotice(t, true, 1.0) ==
           "CPU write texture notice (critical-path-study 10.133 T2): verify: compared 4/s, not compared (bits not "
-          "quiet) 3/s; disagree 1 (must be 0), raced with an arming 2");
+          "quiet) 3/s, past the slots 2/s, too large 1/s; pages armed during the write 0/s; disagree 1 (must be 0), "
+          "raced with an arming 2");
     // The rate is per second of the window.
     CHECK(DS::FormatTextureNotice(t, false, 2.0).find("noted 3/s") != std::string::npos);
 }
@@ -402,6 +403,7 @@ namespace {
 // memory at a chosen point of the write. The owner's image is CPU-modified while its bits are quiet (that is what the
 // bits mean), so it uploads again at its next use; a notice makes it CPU-modified again.
 struct LoggedOwnerMap {
+    static constexpr std::uint64_t PageBits = VideoCommon::QuietPages::PageBits;
     static inline thread_local std::vector<std::string>* log = nullptr;
     std::unique_ptr<VideoCommon::QuietPages> pages = std::make_unique<VideoCommon::QuietPages>();
 
@@ -435,9 +437,12 @@ struct OwnerWorld {
     std::uint32_t image_notices = 0; ///< notices over the owner's image
     DS::PendingTextureNotices pending;
     DS::TextureNoticeCounters counters;
+    DS::TextureNoticeMode mode;
+    DS::TextureNoticeCompletion completion; ///< of the last write
 
-    OwnerWorld(std::vector<std::uint64_t> device_, std::uint64_t image_device_)
-        : device{std::move(device_)}, image_device{image_device_}, image_bytes{memory} {
+    OwnerWorld(std::vector<std::uint64_t> device_, std::uint64_t image_device_,
+               DS::TextureNoticeMode mode_ = DS::TextureNoticeMode::Map)
+        : device{std::move(device_)}, image_device{image_device_}, image_bytes{memory}, mode{mode_} {
         LoggedOwnerMap::log = &events;
         for (const std::uint64_t address : device) {
             const VideoCommon::QuietPages::Range range{address, static_cast<std::size_t>(Page)};
@@ -457,27 +462,30 @@ struct OwnerWorld {
         image_bytes = memory;
         image_cpu_modified = false;
     }
-    /// The notice with the texture cache lock: the owner's image over the range becomes CPU-modified.
+    /// The notice with the texture cache lock: the owner's image over the range becomes CPU-modified. Returns what the
+    /// classification answers: an image the write marks (one not CPU-modified yet).
     bool Notify(std::uint64_t address, std::uint64_t size) {
         events.push_back("notify " + std::to_string(address));
         ++notices;
         const bool hits = address < image_device + Page && image_device < address + size;
+        const bool marks = hits && !image_cpu_modified;
         if (hits) {
             image_cpu_modified = true;
             ++image_notices;
         }
-        return hits;
+        return marks;
     }
     void Before(std::uint64_t address, std::uint64_t size) {
         DS::TextureNoticeBeforeStore(
-            static_cast<const LoggedOwnerMap*>(&map), pending, address, size,
+            mode, static_cast<const LoggedOwnerMap*>(&map), pending, address, size,
             [this](std::uint64_t a, std::uint64_t s) { return Notify(a, s); }, counters, true);
     }
     std::uint32_t After() {
         events.push_back("complete");
-        return DS::TextureNoticeAfterStore(
-            static_cast<const LoggedOwnerMap*>(&map), pending,
+        completion = DS::TextureNoticeAfterStore(
+            mode, static_cast<const LoggedOwnerMap*>(&map), pending,
             [this](std::uint64_t a, std::uint64_t s) { return Notify(a, s); }, counters, true);
+        return completion.told;
     }
     /// One guest write of `bytes` at `offset` of the page, told at every device address of the page; `stored` false is
     /// an exclusive store that fails. The owner arms and reads at `point`.
@@ -628,16 +636,155 @@ TEST_CASE("texture notice component: no owner map tells every range, none droppe
         events.push_back("notify " + std::to_string(address));
         return false;
     };
-    DS::TextureNoticeBeforeStore(static_cast<const LoggedOwnerMap*>(nullptr), pending, 0x1000, 8, notify, counters,
-                                 true);
-    CHECK(events == std::vector<std::string>{"notify 4096"});
-    CHECK(pending.count == 0);
-    // A range noted while a map existed and completed without one is told, not dropped.
+    for (const DS::TextureNoticeMode mode : {DS::TextureNoticeMode::Map, DS::TextureNoticeMode::Verify}) {
+        INFO(static_cast<int>(mode));
+        events.clear();
+        DS::TextureNoticeBeforeStore(mode, static_cast<const LoggedOwnerMap*>(nullptr), pending, 0x1000, 8, notify,
+                                     counters, true);
+        CHECK(events == std::vector<std::string>{"notify 4096"});
+        CHECK(pending.count == 0);
+    }
+    // A range noted while a map existed and completed without one is told by map, not dropped.
     pending.ranges[0] = {0x2000, 8};
     pending.count = 1;
     events.clear();
-    CHECK(DS::TextureNoticeAfterStore(static_cast<const LoggedOwnerMap*>(nullptr), pending, notify, counters, true) ==
-          1);
+    CHECK(DS::TextureNoticeAfterStore(DS::TextureNoticeMode::Map, static_cast<const LoggedOwnerMap*>(nullptr), pending,
+                                      notify, counters, true)
+              .told == 1);
     CHECK(events == std::vector<std::string>{"notify 8192"});
     CHECK(pending.count == 0);
+    // Verify had told it before the store: not judged, not told again.
+    (void)DS::TakeTextureNotice(counters);
+    pending.ranges[0] = {0x2000, 8, true};
+    pending.count = 1;
+    events.clear();
+    CHECK(DS::TextureNoticeAfterStore(DS::TextureNoticeMode::Verify, static_cast<const LoggedOwnerMap*>(nullptr),
+                                      pending, notify, counters, true)
+              .disagree == 0);
+    CHECK(events.empty());
+    CHECK(pending.count == 0);
+    CHECK(DS::TakeTextureNotice(counters).not_compared == 1);
+}
+
+TEST_CASE("texture notice component, verify: the shadow runs after the store, behind the barrier, and never tells",
+          "[draw-shortcuts]") {
+    for (const ArmPoint point : AllArmPoints) {
+        INFO(ArmPointName(point));
+        OwnerWorld world{{0x40000}, 0x40000, DS::TextureNoticeMode::Verify};
+        world.Write(0x10, {0xa1, 0xa2}, point);
+        // Every range told before the store (the path of locked); after it, the barrier and the tests alone.
+        const auto complete = std::find(world.events.begin(), world.events.end(), "complete");
+        REQUIRE(complete != world.events.end());
+        CHECK(std::count_if(world.events.begin(), complete,
+                            [](const std::string& event) { return event.rfind("notify", 0) == 0; }) == 1);
+        const std::vector<std::string> after(complete + 1, world.events.end());
+        const DS::TextureNoticeTotals t = DS::TakeTextureNotice(world.counters);
+        CHECK(t.disagree == 0);
+        CHECK(t.quiet_after == 0); // map's counters stay out of verify
+        CHECK(t.told_after == 0);
+        if (point == ArmPoint::BeforeFirstTest) {
+            // The bits were not quiet before the store: nothing noted, nothing to judge.
+            CHECK(after.empty());
+            CHECK(t.not_compared == 1);
+            CHECK(t.compared == 0);
+            continue;
+        }
+        CHECK(t.compared == 1);
+        CHECK(t.not_compared == 0);
+        // The fenced before-test logs a fence first; the shadow's own barrier comes before its test.
+        REQUIRE(after.size() >= 2);
+        CHECK(after[0] == "fence");
+        CHECK(after[1] == "test 262160");
+        CHECK(std::none_of(after.begin(), after.end(),
+                           [](const std::string& event) { return event.rfind("notify", 0) == 0; }));
+        // An owner that armed during the write is what map would have told after the store: its page is counted.
+        const bool armed_during = point == ArmPoint::BetweenTestAndStore || point == ArmPoint::BetweenStoreAndCompletion;
+        CHECK(t.armed_pages == (armed_during ? 1u : 0u));
+    }
+}
+
+TEST_CASE("texture notice component, verify: an image to mark with the bits quiet after the store is a disagreement",
+          "[draw-shortcuts]") {
+    // A stale bit (the fault verify is there to find): the owner's image is not CPU-modified while its page is quiet.
+    {
+        OwnerWorld world{{0x40000}, 0x40000, DS::TextureNoticeMode::Verify};
+        world.image_cpu_modified = false;
+        world.Write(0x10, {0xa1}, ArmPoint::Never);
+        CHECK(world.completion.disagree == 1);
+        CHECK(world.completion.first_disagree.address == 0x40010);
+        CHECK(world.completion.first_disagree.size == 1);
+        const DS::TextureNoticeTotals t = DS::TakeTextureNotice(world.counters);
+        CHECK(t.compared == 1);
+        CHECK(t.disagree == 1);
+        CHECK(t.raced == 0);
+        CHECK(t.armed_pages == 0);
+    }
+    // The same stale bit, but the owner arms during the write: map would have told it after the store (raced).
+    for (const ArmPoint point : {ArmPoint::BetweenTestAndStore, ArmPoint::BetweenStoreAndCompletion}) {
+        INFO(ArmPointName(point));
+        OwnerWorld world{{0x40000}, 0x40000, DS::TextureNoticeMode::Verify};
+        world.image_cpu_modified = false;
+        world.Write(0x10, {0xa1}, point);
+        CHECK(world.completion.disagree == 0);
+        const DS::TextureNoticeTotals t = DS::TakeTextureNotice(world.counters);
+        CHECK(t.disagree == 0);
+        CHECK(t.raced == 1);
+        CHECK(t.armed_pages == 1);
+    }
+    // An exclusive store that fails runs the same shadow.
+    {
+        OwnerWorld world{{0x40000}, 0x40000, DS::TextureNoticeMode::Verify};
+        world.image_cpu_modified = false;
+        world.Write(0x10, {0xa1}, ArmPoint::Never, false);
+        CHECK(world.completion.disagree == 1);
+        CHECK(world.pending.count == 0);
+    }
+}
+
+TEST_CASE("texture notice component, verify: aliases are judged one by one, past the slots not judged",
+          "[draw-shortcuts]") {
+    // Three aliases; the owner's image (stale bit) is on the second; the first range is the one reported.
+    OwnerWorld world{{0x40000, 0x80000, 0xc0000}, 0x80000, DS::TextureNoticeMode::Verify};
+    world.image_cpu_modified = false;
+    world.Write(0x40, {0x77}, ArmPoint::Never);
+    CHECK(world.completion.disagree == 1);
+    CHECK(world.completion.first_disagree.address == 0x80040);
+    DS::TextureNoticeTotals t = DS::TakeTextureNotice(world.counters);
+    CHECK(t.compared == 3);
+    CHECK(t.disagree == 1);
+    // More aliases than slots: the one past the slots is told before the store by map too, so it is not judged.
+    std::vector<std::uint64_t> aliases;
+    for (std::uint32_t index = 0; index <= DS::PendingTextureNotices::Slots; ++index) {
+        aliases.push_back(0x100000 + std::uint64_t{index} * 0x40000);
+    }
+    OwnerWorld many{aliases, aliases.back(), DS::TextureNoticeMode::Verify};
+    many.image_cpu_modified = false;
+    many.Write(0x8, {0x99}, ArmPoint::Never);
+    CHECK(many.completion.disagree == 0);
+    t = DS::TakeTextureNotice(many.counters);
+    CHECK(t.compared == DS::PendingTextureNotices::Slots);
+    CHECK(t.overflow == 1);
+    CHECK(t.disagree == 0);
+}
+
+TEST_CASE("texture notice component, verify: the pages armed during the write are counted page by page",
+          "[draw-shortcuts]") {
+    std::vector<std::string> events;
+    LoggedOwnerMap map;
+    const VideoCommon::QuietPages::Range pages{0x40000, 4 * VideoCommon::QuietPages::PageSize};
+    REQUIRE(map.pages->SetBatch(map.pages->Epoch(), std::span{&pages, 1}));
+    DS::PendingTextureNotices pending;
+    DS::TextureNoticeCounters counters;
+    const auto notify = [](std::uint64_t, std::uint64_t) { return false; };
+    // Three pages written; two of them armed in between.
+    DS::TextureNoticeBeforeStore(DS::TextureNoticeMode::Verify, static_cast<const LoggedOwnerMap*>(&map), pending,
+                                 0x40800, 2 * VideoCommon::QuietPages::PageSize, notify, counters, false);
+    map.pages->Arm(0x41000, 1);
+    map.pages->Arm(0x42000, 1);
+    (void)DS::TextureNoticeAfterStore(DS::TextureNoticeMode::Verify, static_cast<const LoggedOwnerMap*>(&map), pending,
+                                      notify, counters, false);
+    const DS::TextureNoticeTotals t = DS::TakeTextureNotice(counters);
+    CHECK(t.armed_pages == 2);
+    CHECK(t.compared == 1);
+    CHECK(t.disagree == 0);
 }

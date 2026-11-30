@@ -335,6 +335,7 @@ inline void NoteBitsVerdict(QuietCounters& counters, QuietKind kind, BitsVerdict
 struct NoticeRange {
     std::uint64_t address{};
     std::uint32_t size{};
+    bool image{}; ///< verify: the classification under the lock, before the store, found an image the write marks
 };
 
 /// The ranges noted by this thread since its last CompleteTextureNotices.
@@ -405,14 +406,15 @@ std::uint32_t CompleteTextureNotices(PendingTextureNotices& pending, Fence&& fen
 struct TextureNoticeCounters {
     std::atomic<std::uint64_t> locked_before{}; ///< map: the owner active before the store (LockNow)
     std::atomic<std::uint64_t> noted{};         ///< map: noted for after the store
-    std::atomic<std::uint64_t> overflow{};      ///< map: quiet, past the slots, told before the store
-    std::atomic<std::uint64_t> unfit{};         ///< map: quiet, size past a slot, told before the store
+    std::atomic<std::uint64_t> overflow{};      ///< quiet, past the slots, told before the store (verify: not judged)
+    std::atomic<std::uint64_t> unfit{};         ///< quiet, size past a slot, told before the store (verify: not judged)
     std::atomic<std::uint64_t> quiet_after{};   ///< map: noted and still quiet after the store: no lock at all
     std::atomic<std::uint64_t> told_after{};    ///< map: noted, the owner armed in between: told after the store
-    std::atomic<std::uint64_t> compared{};      ///< verify: the bits said quiet, judged against the classification
+    std::atomic<std::uint64_t> compared{};      ///< verify: quiet before the store, judged by the shadow after it
     std::atomic<std::uint64_t> not_compared{};  ///< verify: the bits said not quiet (the lock either way): not judged
-    std::atomic<std::uint64_t> disagree{};      ///< verify: an image to mark with the bits still quiet (must be 0)
-    std::atomic<std::uint64_t> raced{};         ///< verify: an image to mark, the bits cleared by an arming in between
+    std::atomic<std::uint64_t> disagree{};      ///< verify: an image to mark, the bits quiet after the store (must be 0)
+    std::atomic<std::uint64_t> raced{};         ///< verify: an image to mark, the owner armed during the write
+    std::atomic<std::uint64_t> armed_pages{};   ///< verify: pages quiet before the store and armed when the shadow tests
 };
 
 struct TextureNoticeTotals {
@@ -426,6 +428,7 @@ struct TextureNoticeTotals {
     std::uint64_t not_compared{};
     std::uint64_t disagree{};
     std::uint64_t raced{};
+    std::uint64_t armed_pages{};
 };
 
 inline TextureNoticeCounters texture_notice_counters;
@@ -454,7 +457,8 @@ inline void NoteTextureAfter(TextureNoticeCounters& counters, std::uint32_t note
     Detail::Add(counters.quiet_after, noted - told);
 }
 
-/// One write under verify, by the verdict of JudgeQuietBits (the bits before the lock, the classification under it).
+/// One range under verify, by the verdict of JudgeQuietBits (the bits before the store, the classification under the
+/// lock, the bits again after the store: the shadow of map's after-test).
 inline void NoteTextureVerify(TextureNoticeCounters& counters, BitsVerdict verdict) {
     if (verdict == BitsVerdict::NotAsked) {
         Detail::Add(counters.not_compared, 1);
@@ -480,6 +484,7 @@ inline void NoteTextureVerify(TextureNoticeCounters& counters, BitsVerdict verdi
     t.not_compared = Detail::Take(counters.not_compared);
     t.disagree = Detail::Take(counters.disagree);
     t.raced = Detail::Take(counters.raced);
+    t.armed_pages = Detail::Take(counters.armed_pages);
     return t;
 }
 
@@ -489,7 +494,8 @@ inline void NoteTextureVerify(TextureNoticeCounters& counters, BitsVerdict verdi
     std::string line = "CPU write texture notice (critical-path-study 10.133 T2): ";
     if (verify) {
         return line + "verify: compared " + rate(t.compared) + ", not compared (bits not quiet) " +
-               rate(t.not_compared) + "; disagree " + std::to_string(t.disagree) +
+               rate(t.not_compared) + ", past the slots " + rate(t.overflow) + ", too large " + rate(t.unfit) +
+               "; pages armed during the write " + rate(t.armed_pages) + "; disagree " + std::to_string(t.disagree) +
                " (must be 0), raced with an arming " + std::to_string(t.raced);
     }
     return line + "map: told before the store (owner active) " + rate(t.locked_before) + ", noted " + rate(t.noted) +
@@ -497,53 +503,140 @@ inline void NoteTextureVerify(TextureNoticeCounters& counters, BitsVerdict verdi
            "); told before the store past the slots " + rate(t.overflow) + ", too large to note " + rate(t.unfit);
 }
 
-// The flow of map as one component (docs/critical-path-study.md 10.135, T2-B1): note the range before the store, and
-// after it the barrier, the test again and the notice, with the owner's map and the notice as parameters, so that the
-// tests drive the same calls RasterizerVulkan::OnCPUWrite and CompleteCPUWrite make. Locked never reaches it (the
-// rasterizer keeps the code of before).
-//   `Map`: the owner's quiet map, QuietPages or a stand-in: AllQuietUnfenced(address, size) and a static Fence(). Null:
-//   no owner map (no Vulkan session): every range is told before the store and every noted one after it, none dropped.
-//   `notify(address, size)`: the notice with the texture cache lock (its result, if any, is ignored here).
-//   `count`: map's counters (the statistics are on).
+// The flow as one component (docs/critical-path-study.md 10.135, T2-B1): note the range before the store, and after it
+// the barrier, the test again and the notice, with the owner's map and the notice as parameters, so that the tests drive
+// the same calls RasterizerVulkan::OnCPUWrite and CompleteCPUWrite make. Locked never reaches it (the rasterizer keeps
+// the code of before).
+//   `Map`: the owner's quiet map, QuietPages or a stand-in: AllQuietUnfenced(address, size), a static Fence() and
+//   PageBits. Null: no owner map (no Vulkan session): every range is told before the store, every range map noted is
+//   told after it, none dropped.
+//   `notify(address, size)`: the notice with the texture cache lock; returns whether the classification under the lock
+//   found an image the write marks (RasterizerVulkan::TextureWriteLocked). Only verify reads the answer.
+//   `count_map`: map's counters (the statistics are on); verify counts always.
 // Threads: the writing guest thread, on its own pending ranges; the map is shared (atomics) and the notice takes its lock.
+
+/// The two modes that reach the component (cpu_write_texture_notice).
+enum class TextureNoticeMode : std::uint8_t {
+    Map,    ///< the two tests; told before the store only when the owner is already active
+    Verify, ///< told before the store as locked; the two tests of map run in shadow and are judged
+};
+
+/// What the completion of one write found.
+struct TextureNoticeCompletion {
+    std::uint32_t told{};         ///< map: ranges told after the store
+    std::uint32_t disagree{};     ///< verify: ranges with an image to mark whose bits stayed quiet through the store
+    NoticeRange first_disagree{}; ///< verify: the first of them (for the caller's log)
+};
 
 /// Before the store, for one range of the write.
 template <class Map, class Notify>
-void TextureNoticeBeforeStore(const Map* map, PendingTextureNotices& pending, std::uint64_t address, std::uint64_t size,
-                              Notify&& notify, TextureNoticeCounters& counters, bool count) {
+void TextureNoticeBeforeStore(TextureNoticeMode mode, const Map* map, PendingTextureNotices& pending,
+                              std::uint64_t address, std::uint64_t size, Notify&& notify,
+                              TextureNoticeCounters& counters, bool count_map) {
     if (map == nullptr) {
         (void)notify(address, size);
         return;
     }
-    // No fence before this test: a stale "quiet" only moves the range to the after-test, which fences.
-    const TextureNoticeBefore before = NoteTextureNotice(
-        pending, address, size,
-        [map](std::uint64_t range_address, std::uint64_t range_size) {
-            return map->AllQuietUnfenced(range_address, range_size);
-        });
-    if (count) {
-        NoteTextureBefore(counters, before);
+    if (mode == TextureNoticeMode::Map) {
+        // No fence before this test: a stale "quiet" only moves the range to the after-test, which fences.
+        const TextureNoticeBefore before = NoteTextureNotice(
+            pending, address, size,
+            [map](std::uint64_t range_address, std::uint64_t range_size) {
+                return map->AllQuietUnfenced(range_address, range_size);
+            });
+        if (count_map) {
+            NoteTextureBefore(counters, before);
+        }
+        if (before != TextureNoticeBefore::Noted) {
+            (void)notify(address, size);
+        }
+        return;
     }
-    if (before != TextureNoticeBefore::Noted) {
-        (void)notify(address, size);
+    // Verify: map's before-test (fenced, so the shadow judges the bits a store-ordered reader would see), then the notice
+    // of locked for every range. A range map would have noted is noted here too, with what the classification found, and
+    // judged by the shadow after the store; past the slots map tells before the store, so there is nothing to judge.
+    Map::Fence();
+    const bool quiet_before = map->AllQuietUnfenced(address, size);
+    const TextureNoticeBefore before =
+        NoteTextureNotice(pending, address, size, [quiet_before](std::uint64_t, std::uint64_t) { return quiet_before; });
+    const bool marks = notify(address, size);
+    switch (before) {
+    case TextureNoticeBefore::Noted:
+        pending.ranges[pending.count - 1].image = marks;
+        return;
+    case TextureNoticeBefore::LockNow:
+        NoteTextureVerify(counters, BitsVerdict::NotAsked);
+        return;
+    case TextureNoticeBefore::Overflow:
+    case TextureNoticeBefore::Unfit:
+        NoteTextureBefore(counters, before);
+        return;
     }
 }
 
-/// After the store (or a failed exclusive store), for every range this thread noted. Returns the ranges told.
+/// Pages of a range noted quiet whose bit is clear now (an arming site ran during the write). After the fence.
+template <class Map>
+[[nodiscard]] std::uint64_t ArmedPages(const Map& map, const NoticeRange& range) {
+    if (range.size == 0) {
+        return 0;
+    }
+    constexpr std::uint64_t page_size = std::uint64_t{1} << Map::PageBits;
+    const std::uint64_t last = (range.address + range.size - 1) >> Map::PageBits;
+    std::uint64_t armed = 0;
+    for (std::uint64_t page = range.address >> Map::PageBits; page <= last; ++page) {
+        if (!map.AllQuietUnfenced(page << Map::PageBits, page_size)) {
+            ++armed;
+        }
+    }
+    return armed;
+}
+
+/// After the store (or a failed exclusive store), for every range this thread noted.
 template <class Map, class Notify>
-std::uint32_t TextureNoticeAfterStore(const Map* map, PendingTextureNotices& pending, Notify&& notify,
-                                      TextureNoticeCounters& counters, bool count) {
+TextureNoticeCompletion TextureNoticeAfterStore(TextureNoticeMode mode, const Map* map, PendingTextureNotices& pending,
+                                                Notify&& notify, TextureNoticeCounters& counters, bool count_map) {
+    TextureNoticeCompletion completion;
     const std::uint32_t noted = pending.count;
-    const std::uint32_t told = CompleteTextureNotices(
+    if (mode == TextureNoticeMode::Verify) {
+        // The shadow: map's after-test, judged and never acted on (verify told every range before the store). Bits quiet
+        // after the store with an image to mark is a write map would have left untold.
+        if (noted == 0) {
+            return completion;
+        }
+        pending.count = 0;
+        Map::Fence();
+        for (std::uint32_t index = 0; index < noted; ++index) {
+            const NoticeRange& range = pending.ranges[index];
+            if (map == nullptr) {
+                NoteTextureVerify(counters, BitsVerdict::NotAsked);
+                continue;
+            }
+            const bool quiet_after = map->AllQuietUnfenced(range.address, std::uint64_t{range.size});
+            if (!quiet_after) {
+                Detail::Add(counters.armed_pages, ArmedPages(*map, range));
+            }
+            const BitsVerdict verdict =
+                JudgeQuietBits(true, range.image ? FirstChange::Image : FirstChange::None, quiet_after);
+            NoteTextureVerify(counters, verdict);
+            if (verdict == BitsVerdict::Disagree) {
+                if (completion.disagree == 0) {
+                    completion.first_disagree = range;
+                }
+                ++completion.disagree;
+            }
+        }
+        return completion;
+    }
+    completion.told = CompleteTextureNotices(
         pending, [] { Map::Fence(); },
         [map](std::uint64_t range_address, std::uint64_t range_size) {
             return map != nullptr && map->AllQuietUnfenced(range_address, range_size);
         },
         [&notify](std::uint64_t range_address, std::uint64_t range_size) { (void)notify(range_address, range_size); });
-    if (count && noted != 0) {
-        NoteTextureAfter(counters, noted, told);
+    if (count_map && noted != 0) {
+        NoteTextureAfter(counters, noted, completion.told);
     }
-    return told;
+    return completion;
 }
 
 } // namespace VideoCommon::DrawShortcuts

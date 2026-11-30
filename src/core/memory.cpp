@@ -950,11 +950,11 @@ struct Memory::Impl {
     /// (no OnCPUWrite) rechecks its pages with one acq_rel read-modify-write and moves it if they became list pages.
     /// Otherwise two thread-local reads. docs/critical-path-study.md 10.133 T2 (cpu_write_texture_notice=map): the ranges
     /// whose texture notice OnCPUWrite left for after the store are tested again here (the rasterizer fences first); with
-    /// the policy at locked or verify, one test of a member. Every caller runs it after its store, or after a failed
+    /// verify, the same test in shadow (10.135 T2-B1); with the policy at locked, one test of a member. Every caller runs it after its store, or after a failed
     /// exclusive store, on the thread that ran HandleRasterizerWrite.
     void CompleteRasterizerWrite() {
         VideoCommon::CompleteGuestCpuWrite();
-        if (texture_notice_map && VideoCommon::DrawShortcuts::ThreadTextureNotices().count != 0) [[unlikely]] {
+        if (texture_notice_after && VideoCommon::DrawShortcuts::ThreadTextureNotices().count != 0) [[unlikely]] {
             system.GPU().CompleteCPUWrite();
         }
     }
@@ -1112,10 +1112,11 @@ struct Memory::Impl {
     Core::System& system;
     /// docs/draw-path-plan.md 11: the policy held_write_answer is `mirror` (read once; the policy is frozen per process).
     const bool held_mirror_policy{Core::Policy::Session().held_write_answer_mirror};
-    /// docs/critical-path-study.md 10.133 T2: the policy cpu_write_texture_notice is `map` (read once; frozen per process).
-    /// Only a renderer that notes ranges (Vulkan) leaves any for CompleteRasterizerWrite.
-    const bool texture_notice_map{Core::Policy::Session().cpu_write_texture_notice ==
-                                  Core::Policy::CpuWriteTextureNotice::Map};
+    /// docs/critical-path-study.md 10.133 T2: the policy cpu_write_texture_notice is `map` or `verify` (read once; frozen
+    /// per process; 10.135 T2-B1: verify's shadow tests after the store too). Only a renderer that notes ranges (Vulkan)
+    /// leaves any for CompleteRasterizerWrite.
+    const bool texture_notice_after{Core::Policy::Session().cpu_write_texture_notice !=
+                                    Core::Policy::CpuWriteTextureNotice::Locked};
     Tegra::MaxwellDeviceMemoryManager* gpu_device_memory{};
     Common::PageTable* current_page_table = nullptr;
 

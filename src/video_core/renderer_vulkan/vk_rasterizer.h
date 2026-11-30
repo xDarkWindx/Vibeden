@@ -488,9 +488,9 @@ private:
     /// The texture half of a guest write with the texture cache lock (the path of before), and with `owner` (the texture
     /// owner's quiet map; null: the path of before alone) its setter: the epoch before the classification of the whole
     /// pages, the bits after the notice when no image would be marked (QuietPages::SetBatch). Any guest thread, before
-    /// the store (OnCPUWrite) or after it (CompleteCPUWrite). Returns whether the classification found an image to mark.
-    /// `still_quiet` (verify): when the classification found one, the owner's bits asked again under the lock.
-    bool TextureWriteLocked(DAddr addr, u64 size, VideoCommon::QuietPages* owner, bool* still_quiet = nullptr);
+    /// the store (OnCPUWrite) or after it (CompleteCPUWrite). Returns whether the classification found an image to mark
+    /// (verify judges it against the bits after the store).
+    bool TextureWriteLocked(DAddr addr, u64 size, VideoCommon::QuietPages* owner);
 
     void CollectCommandCapture();
     struct CommandCapture;
