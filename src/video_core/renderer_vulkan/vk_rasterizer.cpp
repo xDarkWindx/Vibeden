@@ -1084,9 +1084,19 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                       static_cast<int>(Core::Policy::E2SamplesBudget::Zpass) &&
                   static_cast<int>(VideoCommon::E2SamplesBudget::Mode::Full) ==
                       static_cast<int>(Core::Policy::E2SamplesBudget::Full));
+    // docs/critical-path-study.md 10.130 (P2-B1): the announcement says where the mode came from, the default (e2-2 since
+    // 10.125 P2) or EDEN_POLICY, so a run's arm is identified in its log, an explicit off included.
+    const bool e2sb_from_policy =
+        Core::Policy::Sel(Core::Policy::Session().resolution, "e2_samples_budget").origin == Common::Policy::Origin::Policy;
+    const char* const e2sb_origin = e2sb_from_policy ? "EDEN_POLICY" : "the default";
     if (const auto selected =
             static_cast<VideoCommon::E2SamplesBudget::Mode>(Core::Policy::Session().e2_samples_budget);
-        selected != VideoCommon::E2SamplesBudget::Mode::Off) {
+        selected == VideoCommon::E2SamplesBudget::Mode::Off) {
+        LOG_INFO(Render_Vulkan,
+                 "[E2SamplesBudget] e2_samples_budget=off (origin: {}; docs/critical-path-study.md 10.125 P2): every "
+                 "posted draw and clear is charged to the samples budget, as before",
+                 e2sb_origin);
+    } else {
         namespace E2SB = VideoCommon::E2SamplesBudget;
         if (render_thread_on) {
             e2_samples_budget = selected;
@@ -1097,10 +1107,10 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             samples_budget.SetRecharge(recharges);
             E2SB::seals_paid.store(recharges, std::memory_order_relaxed);
             LOG_INFO(Render_Vulkan,
-                     "[E2SamplesBudget] e2_samples_budget={} (experiment, docs/critical-path-study.md 10.37.2; origin: "
-                     "EDEN_POLICY, the default is off): a posted draw or clear with its zpass counter off is not charged "
-                     "to the samples budget{}; counted on the Render thread line",
-                     E2SB::Name(selected),
+                     "[E2SamplesBudget] e2_samples_budget={} (origin: {}; docs/critical-path-study.md 10.37.2 and 10.125 "
+                     "P2): a posted draw or clear with its zpass counter off is not charged to the samples budget{}; "
+                     "counted on the Render thread line",
+                     E2SB::Name(selected), e2sb_origin,
                      selected != E2SB::Mode::Full ? ""
                      : diagnose_values
                          ? "; the packet paid at a tail's limit is off (EDEN_QUERY_SEGMENT_VALUES=1: that seal downloads "
@@ -1109,9 +1119,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                            "on the render thread");
         } else {
             LOG_WARNING(Render_Vulkan,
-                        "[E2SamplesBudget] e2_samples_budget={} is inactive: it acts only with render_thread=on (here "
-                        "render_thread is not running posted draws); every draw runs as with off",
-                        E2SB::Name(selected));
+                        "[E2SamplesBudget] e2_samples_budget={} (origin: {}) is inactive: it acts only with "
+                        "render_thread=on (here render_thread is not running posted draws); every draw runs as with off",
+                        E2SB::Name(selected), e2sb_origin);
         }
     }
     // Experiments (docs/env-switches.md): off by default; each logs when on, and only with render_thread=on.
