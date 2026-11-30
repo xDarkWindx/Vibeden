@@ -6,7 +6,7 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 ## 1. Agora: o grupo das notas de patch (`critical-path-study.md` 10.108; regra `AGENTS.md` 4.1)
 - Build `Release` do `dev` em `fb02184a` ou depois (a mesma da rodada de 10.106 serve). `medio`, cada chave como token
   separado; confira a linha `(experiment)` de cada chave ligada.
-- **A** = `EDEN_EXACT_QUERY_FLUSH=1; EDEN_PAYLOAD_QUERY_NO_CATCHUP=1`.
+- **A** = `EDEN_EXACT_QUERY_FLUSH=1; EDEN_PAYLOAD_QUERY_NO_CATCHUP=1`; desde `fe8471cb`, o padrão.
   **B** = A mais `EDEN_SAMPLES_UNIFORM_ALIGN=1; EDEN_CAPTURE_FAST=1; EDEN_UBO_GPU_PAGE_FILTER=1`.
 - Ocarina embaixo da sacada, 60 s parado: A, B, A, B, A, B (três pares alternados, sem instância empilhada: espere o
   `quit` fechar antes de abrir a seguinte). FE na praça, 35 s parado: A, B, C, A, B, C, com **C** = B mais `EDEN_SPECULATIVE_HANDLES=1` (build em `a01f525f` ou depois; no C, o motivo `handle table GPU-modified` de `lend draw` e avisos `[SpeculativeHandles]`). De uma partida A de cada jogo, copie três linhas `Write page census` da janela da cena.
