@@ -15,9 +15,10 @@ namespace Util {
 QScrollArea* ScrollPage(QWidget* page);
 
 // Clamps `window` to the available geometry of the screen showing `anchor` (or `window`'s own
-// screen when `anchor` is null), keeping it resizable below its content size. The title bar is
-// unknown until the native window exists, so the window is fitted again, and moved back onto the
-// screen, each time it is shown.
+// screen when `anchor` is null), keeping it resizable below its content size. The cap is the
+// window's maximumSize: available area minus the frame, estimated from the style until the native
+// window exists. The window is fitted again, and moved back onto the screen, each time it is
+// shown and when it changes screen. The first show logs the geometry once (Frontend, info).
 void ClampToScreen(QWidget* window, const QWidget* anchor);
 
 } // namespace Util
