@@ -219,8 +219,8 @@ public:
 
     virtual bool OnCPUWrite(PAddr addr, u64 size) = 0;
 
-    /// docs/critical-path-study.md 10.133 T2 (cpu_write_texture_notice=map). Called by the guest thread AFTER the store of
-    /// a write (core/memory.cpp CompleteRasterizerWrite), only when OnCPUWrite left texture notices on this thread
+    /// docs/critical-path-study.md 10.133 T2 and 10.135 (cpu_write_texture_notice=map, and verify's shadow recheck). Called
+    /// by the guest thread AFTER the store of a write (core/memory.cpp CompleteRasterizerWrite), only when OnCPUWrite left texture notices on this thread
     /// (video_core/draw_shortcuts.h ThreadTextureNotices): a full fence, the texture owner's bits tested again, and the
     /// ranges no longer quiet told to the texture cache with its lock. The default renderer never leaves any: nothing.
     virtual void CompleteCPUWrite() {}
