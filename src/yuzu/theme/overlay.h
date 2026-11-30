@@ -18,8 +18,11 @@ namespace DesktopTheme {
 
 enum class OverlayBlock {
     Header, Fps, Frametime, Graph, Threads, Tail, Settling, Shaders, Vram, Policies, Stats,
+    // Host figures (8.4 item 4): process memory, free system memory, process CPU share, free video
+    // memory (budget less use).
+    Ram, RamFree, Cpu, VramFree,
 };
-inline constexpr std::array<std::pair<OverlayBlock, std::string_view>, 11> OverlayBlockNames{{
+inline constexpr std::array<std::pair<OverlayBlock, std::string_view>, 15> OverlayBlockNames{{
     {OverlayBlock::Header, "header"},
     {OverlayBlock::Fps, "fps"},
     {OverlayBlock::Frametime, "frametime"},
@@ -31,6 +34,10 @@ inline constexpr std::array<std::pair<OverlayBlock, std::string_view>, 11> Overl
     {OverlayBlock::Vram, "vram"},
     {OverlayBlock::Policies, "policies"},
     {OverlayBlock::Stats, "stats"},
+    {OverlayBlock::Ram, "ram"},
+    {OverlayBlock::RamFree, "ramFree"},
+    {OverlayBlock::Cpu, "cpu"},
+    {OverlayBlock::VramFree, "vramFree"},
 }};
 
 enum class OverlayAnchor { TopLeft, Top, TopRight, Left, Right, BottomLeft, Bottom, BottomRight };
@@ -125,7 +132,8 @@ struct OverlaySettings {
 inline constexpr std::string_view DefaultOverlayPackage = "overlay-padrao";
 
 // What the overlay shows when even the default package did not load (a build defect, logged by the
-// caller): every block, in the order of the overlay before the themes, on the window colors.
+// caller): every block of the overlay before the themes, in its order, on the window colors (the
+// host blocks of 8.4 are opt-in, as in the default package).
 [[nodiscard]] OverlaySettings FallbackOverlaySettings();
 
 struct OverlayResolveError {

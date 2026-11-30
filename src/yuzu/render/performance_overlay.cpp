@@ -166,6 +166,19 @@ void PerformanceOverlay::setFrameTimes(const std::vector<double>& frames_ms) {
     Common::OverlayFigures::Trim(m_tailSamples);
 }
 
+void PerformanceOverlay::setHostMetrics(const DesktopTheme::HostMetrics& metrics) {
+    m_host = metrics;
+}
+
+bool PerformanceOverlay::wantsHostMetrics() const {
+    using DesktopTheme::OverlayBlock;
+    const auto& shown = m_view->Blocks();
+    return std::ranges::any_of(shown, [](const OverlayView::Placed& placed) {
+        return placed.block == OverlayBlock::Ram || placed.block == OverlayBlock::RamFree ||
+               placed.block == OverlayBlock::Cpu;
+    });
+}
+
 void PerformanceOverlay::publish() {
     m_view->SetSnapshot(std::make_shared<const OverlaySnapshot>(m_next));
 }
@@ -347,6 +360,29 @@ void PerformanceOverlay::updateContext() {
                             : fraction >= 0.75 ? OverlaySnapshot::Level::Warn
                                                : OverlaySnapshot::Level::Good;
     }
+
+    // Host figures (8.4 item 4): "n/a" where the platform or the call gave nothing.
+    constexpr double MIB = 1024.0 * 1024.0;
+    const auto mib = [](std::uint64_t bytes) { return static_cast<double>(bytes) / MIB; };
+    m_next.vram_free = {tr("vram free: n/a")};
+    if (m_vramAvailable && m_vramBudget != 0) {
+        const std::uint64_t free = m_vramBudget > m_vramUsed ? m_vramBudget - m_vramUsed : 0;
+        m_next.vram_free = {tr("vram free: %1 MiB").arg(mib(free), 0, 'f', 0), m_next.vram.level};
+    }
+    m_next.ram = {m_host.process_bytes ? tr("ram: %1 MiB").arg(mib(*m_host.process_bytes), 0, 'f', 0)
+                                       : tr("ram: n/a")};
+    m_next.ram_free = {tr("ram free: n/a")};
+    if (m_host.free_bytes && m_host.total_bytes && *m_host.total_bytes != 0) {
+        const double free = static_cast<double>(*m_host.free_bytes) / static_cast<double>(*m_host.total_bytes);
+        // Little free memory is where the system starts paging the emulator out: warn under 20%, bad under 10%.
+        m_next.ram_free = {tr("ram free: %1 / %2 MiB")
+                               .arg(mib(*m_host.free_bytes), 0, 'f', 0)
+                               .arg(mib(*m_host.total_bytes), 0, 'f', 0),
+                           free < 0.1   ? OverlaySnapshot::Level::Bad
+                           : free < 0.2 ? OverlaySnapshot::Level::Warn
+                                        : OverlaySnapshot::Level::Good};
+    }
+    m_next.cpu = {m_host.cpu_percent ? tr("cpu: %1%").arg(*m_host.cpu_percent, 0, 'f', 1) : tr("cpu: n/a")};
 }
 
 void PerformanceOverlay::paintEvent(QPaintEvent* event) {

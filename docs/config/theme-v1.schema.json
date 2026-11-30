@@ -3496,7 +3496,11 @@
               "shaders",
               "vram",
               "policies",
-              "stats"
+              "stats",
+              "ram",
+              "ramFree",
+              "cpu",
+              "vramFree"
             ]
           },
           "description": "Ordered blocks: header (time up), fps (current, min, avg, max), frametime, graph, threads (front, back, render, worker, fence, game), tail (1% low and >40 ms/min), settling, shaders, vram (with a bar), policies, stats. Each at most once.",
@@ -3600,7 +3604,11 @@
               "shaders",
               "vram",
               "policies",
-              "stats"
+              "stats",
+              "ram",
+              "ramFree",
+              "cpu",
+              "vramFree"
             ]
           },
           "description": "Ordered blocks: header (time up), fps (current, min, avg, max), frametime, graph, threads (front, back, render, worker, fence, game), tail (1% low and >40 ms/min), settling, shaders, vram (with a bar), policies, stats. Each at most once.",
@@ -3758,7 +3766,11 @@
                           "shaders",
                           "vram",
                           "policies",
-                          "stats"
+                          "stats",
+                          "ram",
+                          "ramFree",
+                          "cpu",
+                          "vramFree"
                         ]
                       },
                       "description": "Ordered blocks: header (time up), fps (current, min, avg, max), frametime, graph, threads (front, back, render, worker, fence, game), tail (1% low and >40 ms/min), settling, shaders, vram (with a bar), policies, stats. Each at most once.",

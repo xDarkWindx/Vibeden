@@ -4265,6 +4265,14 @@ void MainWindow::AddOverlayPlayerMenus(QMenu* overlay_menu) {
             return tr("Policies");
         case OverlayBlock::Stats:
             return tr("Stats selection");
+        case OverlayBlock::Ram:
+            return tr("Emulator memory");
+        case OverlayBlock::RamFree:
+            return tr("Free system memory");
+        case OverlayBlock::Cpu:
+            return tr("Emulator CPU");
+        case OverlayBlock::VramFree:
+            return tr("Free video memory");
         }
         const auto name = DesktopTheme::OverlayBlockName(block);
         return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
@@ -5169,6 +5177,9 @@ void MainWindow::UpdateStatusBar() {
         u64 vram_budget{};
         const bool vram_known = QtCommon::system->GPU().Renderer().QueryVideoMemory(vram_used, vram_budget);
         perf_overlay->setHostContext(shaders_building, vram_known, vram_used, vram_budget);
+        if (const auto host = SampleHostMetrics(perf_overlay->wantsHostMetrics())) {
+            perf_overlay->setHostMetrics(*host);
+        }
         emit statsUpdated(results, shader_notify);
     }
     // The policies panel has its own action: it updates whenever it is visible, whatever the performance overlay does.
@@ -5209,6 +5220,22 @@ void MainWindow::UpdateStatusBar() {
     game_fps_label->setVisible(true);
     emu_frametime_label->setVisible(true);
     firmware_label->setVisible(false);
+}
+
+std::optional<DesktopTheme::HostMetrics> MainWindow::SampleHostMetrics(bool wanted) {
+    if (!wanted) {
+        return std::nullopt;
+    }
+    // One sample per update for every consumer.
+    const auto now = std::chrono::steady_clock::now();
+    if (!host_last || now - host_last_at > std::chrono::milliseconds{250}) {
+        if (now - host_last_at > std::chrono::seconds{2}) {
+            host_sampler.Reset(); // a gap in sampling: the CPU share starts a new window
+        }
+        host_last = host_sampler.Sample();
+        host_last_at = now;
+    }
+    return host_last;
 }
 
 void MainWindow::UpdateGPUAccuracyButton() {

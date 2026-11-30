@@ -44,6 +44,10 @@ struct OverlaySnapshot {
     Line vram;
     Line policies;
     Line stats;
+    Line ram;
+    Line ram_free;
+    Line cpu;
+    Line vram_free;
     std::optional<double> vram_fraction; // used / budget, when known
 };
 

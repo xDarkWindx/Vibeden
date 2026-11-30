@@ -13,6 +13,7 @@
 
 #include "common/overlay_figures.h"
 #include "yuzu/render/overlay_view.h"
+#include "yuzu/theme/host_metrics.h"
 #include "yuzu/theme/overlay.h"
 
 namespace VideoCore {
@@ -56,6 +57,11 @@ public:
     /// The time in ms of each frame presented since the last call (Core::PerfStats::GameFrameCapture), pushed by the
     /// main window before each stats update while the overlay is visible: the samples of the tail and of "settled".
     void setFrameTimes(const std::vector<double>& frames_ms);
+    /// The host figures of the ram, ramFree and cpu blocks (8.4 item 4), sampled by the main window at the stats rate
+    /// only while a block or a status leaf shows them.
+    void setHostMetrics(const DesktopTheme::HostMetrics& metrics);
+    /// Whether a shown block needs the host figures (the window samples nothing otherwise).
+    [[nodiscard]] bool wantsHostMetrics() const;
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -99,6 +105,7 @@ private:
     bool m_vramAvailable = false;
     std::uint64_t m_vramUsed = 0;
     std::uint64_t m_vramBudget = 0;
+    DesktopTheme::HostMetrics m_host;
     // Thread rows (common/thread_budget_view.h): taken at the stats rate while visible; logged every ~10 s.
     QString m_threadText;
     std::chrono::steady_clock::time_point m_threadLogAt;

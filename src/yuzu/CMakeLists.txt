@@ -168,6 +168,7 @@ add_executable(yuzu
     theme/game_surface.cpp theme/game_surface.h
     theme/host.cpp theme/host.h
     theme/panel.cpp theme/panel.h theme/panel_state.cpp theme/panel_state.h
+    theme/host_metrics.cpp theme/host_metrics.h
     theme/leaves.cpp theme/leaves.h theme/entry_snapshot.h
     theme/image.cpp theme/image.h
     theme/media_provider.cpp theme/media_provider.h

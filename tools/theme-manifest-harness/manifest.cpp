@@ -19,6 +19,8 @@
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
+#include "yuzu/theme/host_metrics.h"
+#include "yuzu/theme/overlay.h"
 #include "yuzu/theme/panel_state.h"
 #include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_chips.h"
@@ -664,11 +666,12 @@ int main() {
             const auto padrao = std::ranges::find(with_builtins.manifests, std::string("overlay-padrao"),
                                                   &Manifest::id);
             const auto settings = std::get<OverlaySettings>(ResolveOverlay("overlay-padrao", *padrao->overlay, "", {}));
-            check(settings.blocks.size() == OverlayBlockNames.size() && settings.columns == 1 &&
+            // Every block but the host ones of 8.4 (ram, ramFree, cpu, vramFree), which a package opts into.
+            check(settings.blocks.size() == OverlayBlockNames.size() - 4 && settings.columns == 1 &&
                       settings.anchor == OverlayAnchor::TopLeft && settings.scale == 1.0 &&
                       !settings.style.background && settings.style.colors.at("fps") == "#ff0000" &&
                       settings.style.colors.at("frametime") == "#0000ff",
-                  "overlay-padrao shows every block on the window colors with today's labels");
+                  "overlay-padrao shows every block before 8.4 on the window colors with today's labels");
             const auto compact = std::ranges::find(with_builtins.manifests, std::string("compacto"), &Manifest::id);
             check(std::get<OverlaySettings>(ResolveOverlay("compacto", *compact->overlay, "", {})).columns == 2,
                   "compacto has two columns");
@@ -1961,5 +1964,66 @@ int main() {
               "8.4: an opened panel is erased, with its package when it was the last");
     }
 
+    {
+        // 8.4 item 4: the host samplers are arithmetic over readings; the reader takes one from the system.
+        HostReading first{.process_bytes = {}, .free_bytes = {}, .total_bytes = {}, .cpu_ns = 1'000'000'000ULL,
+                          .wall_ns = 0, .logical_cpus = 4};
+        HostReading second = first;
+        second.cpu_ns = 3'000'000'000ULL;
+        second.wall_ns = 1'000'000'000ULL;
+        const auto half = CpuPercent(first, second);
+        check(half && std::abs(*half - 50.0) < 1e-9, "8.4: two CPU seconds in one wall second on 4 CPUs is 50%");
+        auto busy = second;
+        busy.cpu_ns = 9'000'000'000ULL;
+        check(CpuPercent(first, busy) == 100.0, "8.4: the CPU share is clamped to 100%");
+        auto still = second;
+        still.wall_ns = 0;
+        auto back = second;
+        back.cpu_ns = 0;
+        auto blind = second;
+        blind.cpu_ns.reset();
+        auto nocpus = second;
+        nocpus.logical_cpus = 0;
+        check(!CpuPercent(first, still) && !CpuPercent(first, back) && !CpuPercent(first, blind) &&
+                  !CpuPercent(first, nocpus),
+              "8.4: no CPU share without time, with a clock going back or without the CPU count");
+        second.process_bytes = 123;
+        second.free_bytes = 4;
+        second.total_bytes = 8;
+        const auto initial = ComputeHostMetrics(std::nullopt, second);
+        const auto later = ComputeHostMetrics(first, second);
+        check(!initial.cpu_percent && initial.process_bytes == 123u && initial.free_bytes == 4u &&
+                  initial.total_bytes == 8u && later.cpu_percent && std::abs(*later.cpu_percent - 50.0) < 1e-9,
+              "8.4: the first reading has memory but no CPU share yet");
+        check(ParseStatmResident("1000 250 30 4 0 300 0\n", 4096) == 250u * 4096u &&
+                  ParseStatmResident("1000 250", 4096) == 250u * 4096u && !ParseStatmResident("1000", 4096) &&
+                  !ParseStatmResident("1000 x 3", 4096) && !ParseStatmResident("1000 25x 3", 4096) &&
+                  !ParseStatmResident("1000 250 3", 0),
+              "8.4: /proc/self/statm gives the resident pages, anything else gives nothing");
+#ifdef __linux__
+        HostSampler sampler;
+        const auto once = sampler.Sample();
+        volatile double sink = 0;
+        for (int i = 0; i < 20'000'000; ++i) {
+            sink = sink + 1.0;
+        }
+        const auto twice = sampler.Sample();
+        check(once.process_bytes && *once.process_bytes > 0 && once.free_bytes && once.total_bytes &&
+                  *once.free_bytes <= *once.total_bytes && !once.cpu_percent && twice.cpu_percent &&
+                  *twice.cpu_percent >= 0.0 && *twice.cpu_percent <= 100.0,
+              "8.4: the Linux reader gives memory, and a CPU share from the second sample");
+#endif
+        // The overlay's new blocks are names of the format and of the player's hidden list.
+        for (const char* name : {"ram", "ramFree", "cpu", "vramFree"}) {
+            const Json doc{{"formatVersion", 1}, {"id", "ov"}, {"name", "Ov"}, {"overlay", {{"blocks", {name}}}}};
+            check(std::holds_alternative<ParsedManifest>(ParseManifest(doc.dump())),
+                  (std::string("8.4: overlay block ") + name + " is accepted").c_str());
+        }
+        std::vector<std::string> problems;
+        const auto hidden = ParseOverlayHiddenBlocks("o=ram+ramFree+cpu+vramFree", problems);
+        check(problems.empty() && hidden.at("o").size() == 4 &&
+                  FormatOverlayHiddenBlocks(hidden) == "o=ram+ramFree+cpu+vramFree",
+              "8.4: the new blocks can be hidden by the player");
+    }
     std::cout << checks << " assertions passed\n";
 }

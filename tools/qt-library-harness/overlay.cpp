@@ -288,6 +288,27 @@ void ExercisePresets() {
           picker.Applied().overlay_id == "neon");
 }
 
+void ExerciseOverlayHostBlocks() {
+    using DesktopTheme::OverlayBlock;
+    // 8.4 item 4: the host blocks read their own lines of the snapshot.
+    OverlayView view;
+    DesktopTheme::OverlaySettings settings;
+    settings.blocks = {OverlayBlock::Ram, OverlayBlock::RamFree, OverlayBlock::Cpu, OverlayBlock::VramFree};
+    view.SetTheme(settings, {OverlayBlock::Cpu});
+    CHECK(view.Blocks().size() == 3 && view.Blocks()[0].block == OverlayBlock::Ram &&
+          view.Blocks()[2].block == OverlayBlock::VramFree);
+    auto snapshot = std::make_shared<OverlaySnapshot>();
+    snapshot->ram = {QStringLiteral("ram: 2048 MiB")};
+    snapshot->ram_free = {QStringLiteral("ram free: 9000 / 16000 MiB\nsecond line"), OverlaySnapshot::Level::Good};
+    snapshot->vram_free = {QStringLiteral("vram free: 100 MiB"), OverlaySnapshot::Level::Bad};
+    const int before = view.sizeHint().height();
+    view.SetSnapshot(snapshot);
+    // A two-line free memory text takes two lines: the view reads the host lines.
+    CHECK(view.sizeHint().height() > before);
+    view.resize(view.sizeHint());
+    (void)view.grab();
+}
+
 } // namespace
 
 void ExerciseOverlay() {
@@ -296,4 +317,5 @@ void ExerciseOverlay() {
     ExercisePlayerSettings();
     ExerciseView();
     ExercisePresets();
+    ExerciseOverlayHostBlocks();
 }

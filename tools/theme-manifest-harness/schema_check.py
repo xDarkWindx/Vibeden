@@ -133,6 +133,7 @@ OVERLAY_CASES = [
     (True, base(ui=UI, overlay={"blocks": ["vram"], "columns": 2, "anchor": "bottom",
                                 "style": {"glow": {"color": "#00ffffaa", "radius": 8}}}), "ui and overlay"),
     (False, base(overlay={"blocks": ["clock"]}), "unknown overlay block"),
+    (True, base(overlay={"blocks": ["ram", "ramFree", "cpu", "vramFree"]}), "overlay host blocks (8.4)"),
     (False, base(overlay={"blocks": ["fps", "fps"]}), "repeated overlay block"),
     (False, base(overlay={"anchor": "top"}), "overlay without blocks"),
     (False, base(overlay={"blocks": ["fps"], "anchor": "middle"}), "unknown overlay anchor"),

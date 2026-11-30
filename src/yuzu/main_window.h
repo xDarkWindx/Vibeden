@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -30,6 +32,7 @@
 #include "yuzu/hotkeys.h"
 #include "yuzu/theme/frontend_return.h"
 #include "yuzu/theme/game_surface.h"
+#include "yuzu/theme/host_metrics.h"
 #include "yuzu/theme/overlay.h"
 #include "yuzu/user_data_migration.h"
 
@@ -490,6 +493,8 @@ private:
     void UpdatePostShaderText();
     void UpdateVolumeUI();
     void UpdateStatusBar();
+    // Host figures for the overlay blocks, sampled once per update.
+    std::optional<DesktopTheme::HostMetrics> SampleHostMetrics(bool wanted);
     void UpdateGPUAccuracyButton();
     void UpdateStatusButtons();
     void UpdateUISettings();
@@ -596,6 +601,9 @@ private:
     QWidget* volume_popup = nullptr;
     QSlider* volume_slider = nullptr;
     QTimer status_bar_update_timer;
+    DesktopTheme::HostSampler host_sampler;
+    std::optional<DesktopTheme::HostMetrics> host_last;
+    std::chrono::steady_clock::time_point host_last_at{};
 
     // Stores what suffix to add to the FPS counter, e.g. Unlocked.
     QString m_fpsSuffix{};

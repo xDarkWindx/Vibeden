@@ -183,6 +183,14 @@ const OverlaySnapshot::Line* OverlayView::LineOf(OverlayBlock block) const {
         return &snapshot->policies;
     case OverlayBlock::Stats:
         return &snapshot->stats;
+    case OverlayBlock::Ram:
+        return &snapshot->ram;
+    case OverlayBlock::RamFree:
+        return &snapshot->ram_free;
+    case OverlayBlock::Cpu:
+        return &snapshot->cpu;
+    case OverlayBlock::VramFree:
+        return &snapshot->vram_free;
     case OverlayBlock::Fps:
     case OverlayBlock::Frametime:
     case OverlayBlock::Graph:
