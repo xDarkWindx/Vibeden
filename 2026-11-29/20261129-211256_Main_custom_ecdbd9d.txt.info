@@ -1,0 +1,39 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=custom
+# profile typed: EDEN_POLICY=e2_samples_budget=e2-2; EDEN_VIEW_SHARED_FLAGS=1;EDEN_CONSUMED_EARLY=1;EDEN_NVIDIA_VIDS=1;EDEN_IDLE_SUBMIT_US=300
+# profile read as: EDEN_POLICY=e2_samples_budget=e2-2; EDEN_VIEW_SHARED_FLAGS=1; EDEN_CONSUMED_EARLY=1; EDEN_NVIDIA_VIDS=1; EDEN_IDLE_SUBMIT_US=300
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    ecdbd9d8b92266619e7509047df81980661e20ca
+# Branch:    dev
+# Subject:   docs: record the second round of the outside analysis (four cuts in, five refuted or deferred) and the Windows runs
+# Built:     2026-11-29 20:54:21
+# Deployed:  2026-11-29 20:54:24 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# Pgo:       OFF
+# EDEN_CONSUMED_EARLY=1
+# EDEN_IDLE_SUBMIT_US=300
+# EDEN_NVIDIA_VIDS=1
+# EDEN_POLICY=e2_samples_budget=e2-2
+# EDEN_VIEW_SHARED_FLAGS=1
+# WARNING: EDEN_IDLE_SUBMIT_US is not read by the source of the Main tree (mistyped, removed, or not in that commit yet): no effect
+# WARNING: EDEN_NVIDIA_VIDS is not read by the source of the Main tree (mistyped, removed, or not in that commit yet): no effect
+# WARNING: no [Policy] line in this log
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261129-211256_Main_custom_ecdbd9d.txt
+#    settings: the log has no configuration lines
+#    signs: none of the ones counted
+#    statistics level: statistics off (no report in the log)
+#    health shaders: none [per-second counters not available: statistics off]
+#    health storage: statistics off (no "Back thread:" report in the log; EDEN_BACK_THREAD_STATS=1 was not set), nothing counted
+#    health textures: none [per-second counters not available: statistics off]
+#    health policies: no "[Policy] effective" line in the log
+#    health session: no [Health] block in the log (a build before R5, or the run did not close from the menu)
+#    no [FrameStats] window: the run had no frame statistics (profile without EDEN_BACK_THREAD_STATS?)
+#    shaders: cold or warm not in this log (no line of the pipeline cache load)
+#    shaders load: not in this log (a build before docs/speed-round.md V4.3)
+#    shaders builds: statistics off (no "Back thread:" report), nothing counted
+#    shaders attribution: no Shader builds line, so no [Shaders] slow line either: not in this log (a build before docs/speed-round.md V4.3)
+# E:\EmuRoms\Emuladores\Vibeden\logs\20261129-211256_Main_custom_ecdbd9d.txt: no "Back thread:" report (was EDEN_BACK_THREAD_STATS=1 set?)
+#    tail of the played stretch (AGENTS.md 7, metric 0): no frame CSV next to the log, no tail
+#

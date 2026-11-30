@@ -1,0 +1,917 @@
+[   0.000626] Frontend <Info> qt_common\qt_common.cpp:244:Init: Vibeden Version: Vibeden Development Build | HEAD-2a2d372b17-HEAD
+[   0.000682] Frontend <Info> qt_common\qt_common.cpp:163:LogRuntimes: MSVC Compiler: 1951 Runtime: 14.44.35211.0
+[   0.000691] Frontend <Info> qt_common\qt_common.cpp:172:LogRuntimes: Qt Compile: 6.11.1 Runtime: 6.11.1
+[   0.000696] Frontend <Info> qt_common\qt_common.cpp:260:Init: Host CPU: AMD Ryzen 7 5700X 8-Core Processor              | AVX2 | FMA
+[   0.000705] Frontend <Info> qt_common\qt_common.cpp:262:Init: Host CPU Cores: 8
+[   0.000710] Frontend <Info> qt_common\qt_common.cpp:265:Init: Host CPU Threads: 16
+[   0.000858] Frontend <Info> qt_common\qt_common.cpp:266:Init: Host OS: Windows 11 Version 25H2 (Build 26200.9974)
+[   0.000879] Frontend <Info> qt_common\qt_common.cpp:268:Init: Host RAM: 63.92 GiB
+[   0.000885] Frontend <Info> qt_common\qt_common.cpp:269:Init: Host Swap: 64.00 GiB
+[   0.000908] Frontend <Info> qt_common\qt_common.cpp:274:Init: Host Timer Resolution: 0.5000 ms
+[   0.002784] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[   0.006332] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[   0.012172] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Tracex
+[   0.012192] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Debugx
+[   0.065702] Input <Info> input_common\drivers\udp_client.cpp:144:UDPClient: Udp Initialization started
+[   0.065748] Input <Info> input_common\drivers\udp_client.cpp:338:StartCommunication: Starting communication with UDP input server on 127.0.0.1:26760
+[   0.184308] Input <Info> input_common\drivers\joycon.cpp:25:Joycons: Joycon driver Initialization started
+[   0.302770] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[   0.302808] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[   0.302847] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[   0.302868] Frontend <Info> yuzu\main_window.cpp:4950:SetFirmwareVersion: Installed firmware: No firmware available
+[   0.345456] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.353915] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.354420] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.354945] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.355129] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.355134] Frontend <Info> yuzu\main_window.cpp:1146:ApplyTheme: Theme applied: ui=classic/ library=classic/
+[   0.358150] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.450257] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.493441] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.551919] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.552942] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.554369] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.554792] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.557874] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.715971] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.762835] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.768535] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[   0.779488] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.782722] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[   0.785823] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.788512] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[   0.815503] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[   0.822483] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[   0.825392] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.831140] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[   0.833199] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.8.0) applied successfully
+[   0.837004] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.9.0) applied successfully
+[   0.841808] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.844870] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[   0.847490] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.849884] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[   0.861053] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.862720] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.7.0) applied successfully
+[   0.871484] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[   0.878301] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[   0.879355] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[   0.880914] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.6.0) applied successfully
+[   0.885447] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[  40.683654] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[  40.692729] Audio.Sink <Info> audio_core\sink\sdl3_sink.cpp:42:InitializeAudio: SDL audio driver: wasapi
+[  40.692782] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[  59.225517] Frontend <Info> yuzu\main_window.cpp:3903:operator (): Theme applied from the settings: v2|ui=classic|uiv=|uio=colors:midnight-blue|lib=studio|libv=|libo=scheme:dark
+[  65.484708] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Tracex
+[  65.484743] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Debugx
+[  65.485700] Config <Info> common\settings.cpp:135:LogSettings: Vibeden Configuration:
+[  65.485727] Config <Info> common\settings.cpp:137:LogSettings: M- LibraryApplet.enable_overlay: true
+[  65.485739] Config <Info> common\settings.cpp:137:LogSettings: M- Network.network_interface: Wi-Fi
+[  65.485748] Config <Info> common\settings.cpp:137:LogSettings: M- Miscellaneous.flush_line: true
+[  65.485757] Config <Info> common\settings.cpp:137:LogSettings: M- Miscellaneous.log_filter: *:Info xKernel.SVC:Tracex xKernel.SVC:Debugx
+[  65.485766] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.use_auto_stub: true
+[  65.485774] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.serial_unit: 1323915497
+[  65.485783] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.serial_battery: 631893356
+[  65.485791] Config <Info> common\settings.cpp:137:LogSettings: M- System.custom_rtc: 1796039827
+[  65.485799] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.use_asynchronous_shaders: true
+[  65.485808] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.async_presentation: true
+[  65.485816] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.force_max_clock: true
+[  65.485825] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.astc_recompression: Bc3
+[  65.485833] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.gpu_accuracy: Low
+[  65.485841] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.anti_aliasing: Smaa
+[  65.485849] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.scaling_filter: ScaleForce
+[  65.485858] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.use_vsync: Immediate
+[  65.485866] Config <Info> common\settings.cpp:137:LogSettings: M- Core.memory_layout_mode: Memory_12Gb
+[  65.485874] Config <Info> common\settings.cpp:137:LogSettings: M- Audio.volume: 61
+[  65.485883] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.output_engine: auto
+[  65.485891] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.output_device: auto
+[  65.485899] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.input_device: auto
+[  65.485907] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.audio_muted: false
+[  65.485915] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.dump_audio_commands: false
+[  65.485924] Config <Info> common\settings.cpp:137:LogSettings: -- Core.use_multi_core: true
+[  65.485932] Config <Info> common\settings.cpp:137:LogSettings: -- Core.use_speed_limit: true
+[  65.485940] Config <Info> common\settings.cpp:137:LogSettings: -- Core.speed_limit: 100
+[  65.485948] Config <Info> common\settings.cpp:137:LogSettings: -- Core.slow_speed_limit: 50
+[  65.485956] Config <Info> common\settings.cpp:137:LogSettings: -- Core.turbo_speed_limit: 200
+[  65.485965] Config <Info> common\settings.cpp:137:LogSettings: -- Core.current_speed_mode: Standard
+[  65.485973] Config <Info> common\settings.cpp:137:LogSettings: -- Core.sync_core_speed: false
+[  65.485981] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_backend: Dynarmic
+[  65.485989] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_accuracy: Auto
+[  65.485998] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.use_custom_cpu_ticks: false
+[  65.486006] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_ticks: 16000
+[  65.486014] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_page_tables: true
+[  65.486022] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_block_linking: true
+[  65.486030] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_return_stack_buffer: true
+[  65.486039] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fast_dispatcher: true
+[  65.486051] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_context_elimination: true
+[  65.486061] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_const_prop: true
+[  65.486069] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_misc_ir: true
+[  65.486078] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_reduce_misalign_checks: true
+[  65.486086] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fastmem: true
+[  65.486094] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fastmem_exclusives: true
+[  65.486103] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_recompile_exclusives: true
+[  65.486111] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_ignore_memory_aborts: true
+[  65.486119] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_host_mmu: true
+[  65.486127] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_unfuse_fma: true
+[  65.486135] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_reduce_fp_error: true
+[  65.486144] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_ignore_standard_fpcr: true
+[  65.486152] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_inaccurate_nan: true
+[  65.486160] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_fastmem_check: true
+[  65.486169] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_ignore_global_monitor: true
+[  65.486177] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.backend: Vulkan
+[  65.486185] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vulkan_device: 0
+[  65.486193] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.resolution_setup: Res1X
+[  65.486201] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fsr_sharpening_slider: 25
+[  65.486210] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.aspect_ratio: R16_9
+[  65.486218] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_chain: 
+[  65.486226] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_preset: 
+[  65.486234] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_enabled: true
+[  65.486242] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen: false
+[  65.486250] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_multiplier: 2
+[  65.486259] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_target_rate: 0
+[  65.486267] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_flow_scale_auto: true
+[  65.486275] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_flow_scale: 75
+[  65.486283] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_queue_target: 0
+[  65.486291] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_dump_flow: false
+[  65.486300] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_asynchronous_gpu_emulation: true
+[  65.486308] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fullscreen_mode: Borderless
+[  65.486316] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_red: 0
+[  65.486324] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_green: 0
+[  65.486332] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_blue: 0
+[  65.486341] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.dma_accuracy: Default
+[  65.486349] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_fence_behavior: Default
+[  65.486357] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vram_usage_mode: Conservative
+[  65.486365] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.nvdec_emulation: Cpu
+[  65.486373] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.max_anisotropy: Automatic
+[  65.486427] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.accelerate_astc: Gpu
+[  65.486438] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_pacing_mode: Target_Auto
+[  65.486446] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.sync_memory_operations: false
+[  65.486454] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_disk_shader_cache: true
+[  65.486463] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_vulkan_driver_pipeline_cache: true
+[  65.486471] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.enable_compute_pipelines: false
+[  65.486479] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_video_framerate: false
+[  65.486487] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_reactive_flushing: true
+[  65.486496] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.barrier_feedback_loops: true
+[  65.486504] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.enable_buffer_history: false
+[  65.486512] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.skip_cpu_inner_invalidation: false
+[  65.486521] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fix_bloom_effects: false
+[  65.486529] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.emulate_bgr565: false
+[  65.486537] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_texture_size: Large
+[  65.486545] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_stream_size: Medium
+[  65.486554] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_chunk_size: Medium
+[  65.486562] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_enabled: false
+[  65.486570] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.dyna_state: EDS2
+[  65.486578] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.sample_shading_fraction: 0
+[  65.486586] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vertex_input_dynamic_state: true
+[  65.486595] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.debug: false
+[  65.486603] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.shader_feedback: false
+[  65.486611] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.nsight_aftermath: false
+[  65.486619] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.disable_shader_loop_safety_checks: false
+[  65.486626] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.renderdoc_hotkey: false
+[  65.486632] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.disable_buffer_reorder: false
+[  65.486639] Config <Info> common\settings.cpp:137:LogSettings: -- System.fast_cpu_time: Normal
+[  65.486645] Config <Info> common\settings.cpp:137:LogSettings: -- System.fast_gpu_time: Boost
+[  65.486652] Config <Info> common\settings.cpp:137:LogSettings: -- System.language_index: EnglishAmerican
+[  65.486659] Config <Info> common\settings.cpp:137:LogSettings: -- System.region_index: Usa
+[  65.486665] Config <Info> common\settings.cpp:137:LogSettings: -- System.time_zone_index: Auto
+[  65.486672] Config <Info> common\settings.cpp:137:LogSettings: -- System.custom_rtc_enabled: false
+[  65.486678] Config <Info> common\settings.cpp:137:LogSettings: -- System.custom_rtc_offset: 0
+[  65.486685] Config <Info> common\settings.cpp:137:LogSettings: -- System.rng_seed_enabled: false
+[  65.486691] Config <Info> common\settings.cpp:137:LogSettings: -- System.rng_seed: 0
+[  65.486698] Config <Info> common\settings.cpp:137:LogSettings: -- System.device_name: Eden
+[  65.486704] Config <Info> common\settings.cpp:137:LogSettings: -- System.current_user: 0
+[  65.486711] Config <Info> common\settings.cpp:137:LogSettings: -- System.use_docked_mode: Docked
+[  65.486717] Config <Info> common\settings.cpp:137:LogSettings: -- System.sound_index: Stereo
+[  65.486725] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.use_virtual_sd: true
+[  65.486732] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_inserted: false
+[  65.486739] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_current_game: false
+[  65.486745] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_path: 
+[  65.486752] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.ext_content_from_game_dirs: true
+[  65.486759] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_gdbstub: false
+[  65.486765] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gdbstub_port: 6543
+[  65.486772] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.program_args: 
+[  65.486778] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_exefs: false
+[  65.486785] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_nso: false
+[  65.486791] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.enable_fs_access_log: false
+[  65.486798] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.reporting_services: false
+[  65.486804] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.quest_flag: false
+[  65.486811] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_dev_keys: false
+[  65.486817] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.extended_logging: false
+[  65.486824] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_debug_asserts: false
+[  65.486830] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.enable_all_controllers: false
+[  65.486837] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.perform_vulkan_check: true
+[  65.486844] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_web_applet: true
+[  65.486850] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_level: Off
+[  65.486857] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_vulkan_calls: true
+[  65.486863] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_shader_dumps: false
+[  65.486870] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_memory_tracking: true
+[  65.486877] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_driver_debug: true
+[  65.486883] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_ring_buffer_size: 512
+[  65.486890] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.frame_stats_window_s: 4
+[  65.486896] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.debug_knobs: 0
+[  65.486903] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_guest_shaders: false
+[  65.486909] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_macros: false
+[  65.486916] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_macro_jit: false
+[  65.486922] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_macro_hle: false
+[  65.486929] Config <Info> common\settings.cpp:137:LogSettings: -- Miscellaneous.censor_username: true
+[  65.486935] Config <Info> common\settings.cpp:137:LogSettings: -- Miscellaneous.first_launch: true
+[  65.486942] Config <Info> common\settings.cpp:137:LogSettings: -- Network.airplane_mode: true
+[  65.486948] Config <Info> common\settings.cpp:137:LogSettings: -- WebService.web_api_url: api.ynet-fun.xyz
+[  65.486955] Config <Info> common\settings.cpp:137:LogSettings: -- WebService.eden_username: Eden
+[  65.486962] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.disable_wgi_xinput: false
+[  65.486968] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_raw_input: false
+[  65.486975] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.controller_navigation: true
+[  65.486981] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_joycon_driver: true
+[  65.486989] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_procon_driver: false
+[  65.486996] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.vibration_enabled: true
+[  65.487003] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_accurate_vibrations: false
+[  65.487009] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.motion_enabled: true
+[  65.487016] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.udp_input_servers: 127.0.0.1:26760
+[  65.487022] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_udp_controller: false
+[  65.487029] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.pause_tas_on_load: true
+[  65.487036] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_enable: false
+[  65.487042] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_loop: false
+[  65.487049] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_show_recording_dialog: true
+[  65.487055] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning: false
+[  65.487062] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_sensitivity: 50
+[  65.487068] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_enabled: false
+[  65.487075] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_x_sensitivity: 50
+[  65.487082] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_y_sensitivity: 50
+[  65.487088] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_deadzone_counterweight: 20
+[  65.487095] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_decay_strength: 18
+[  65.487101] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_min_decay: 6
+[  65.487108] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.emulate_analog_keyboard: false
+[  65.487114] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.keyboard_enabled: false
+[  65.487121] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.debug_pad_enabled: false
+[  65.487127] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.touch_device: min_x:100,min_y:50,max_x:1800,max_y:850
+[  65.487134] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.touch_from_button_map: 0
+[  65.487141] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_ring_controller: true
+[  65.487148] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_ir_sensor: false
+[  65.487154] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.ir_sensor_device: auto
+[  65.487161] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.random_amiibo_id: false
+[  65.487167] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.cabinet_applet_mode: LLE
+[  65.487174] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.controller_applet_mode: HLE
+[  65.487180] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.data_erase_applet_mode: HLE
+[  65.487187] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.error_applet_mode: LLE
+[  65.487194] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.net_connect_applet_mode: LLE
+[  65.487200] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.player_select_applet_mode: LLE
+[  65.487207] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.swkbd_applet_mode: HLE
+[  65.487213] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.mii_edit_applet_mode: LLE
+[  65.487220] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.web_applet_mode: HLE
+[  65.487227] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.shop_applet_mode: HLE
+[  65.487233] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.photo_viewer_applet_mode: LLE
+[  65.487241] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.offline_web_applet_mode: LLE
+[  65.487248] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.login_share_applet_mode: HLE
+[  65.487254] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.wifi_web_auth_applet_mode: HLE
+[  65.487261] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.my_page_applet_mode: LLE
+[  65.487269] Config <Info> common\settings.cpp:140:LogSettings: CacheDir: E:\EmuRoms\Emuladores\Vibeden\user\cache
+[  65.487276] Config <Info> common\settings.cpp:141:LogSettings: ConfigDir: E:\EmuRoms\Emuladores\Vibeden\user\config
+[  65.487283] Config <Info> common\settings.cpp:142:LogSettings: LoadDir: E:/EmuRoms/Emuladores/eden-fefw/user/load
+[  65.487290] Config <Info> common\settings.cpp:143:LogSettings: NANDDir: E:/EmuRoms/Emuladores/eden-fefw/user/nand
+[  65.487297] Config <Info> common\settings.cpp:144:LogSettings: SaveDir: E:/EmuRoms/Emuladores/eden-fefw/user/nand
+[  65.487303] Config <Info> common\settings.cpp:145:LogSettings: SDMCDir: E:/EmuRoms/Emuladores/eden-fefw/user/sdmc
+[  65.488729] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[  65.491227] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[  65.527025] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.535926] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.536374] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.536785] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.536974] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.539547] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.631150] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.673442] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.727550] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.728406] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.729513] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.729945] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.732777] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.887995] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  65.933093] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  65.938532] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[  65.949151] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  65.952297] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[  65.955283] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  65.957973] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[  65.984017] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[  65.990662] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[  65.993571] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  65.999261] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[  66.001413] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.8.0) applied successfully
+[  66.005120] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.9.0) applied successfully
+[  66.013276] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  66.019174] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[  66.024434] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  66.029292] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[  66.041135] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  66.042860] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.7.0) applied successfully
+[  66.051513] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[  66.058575] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[  66.059675] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[  66.061250] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.6.0) applied successfully
+[  66.065852] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[  77.948593] Frontend <Info> yuzu\main_window.cpp:2152:BootGame: Vibeden starting...
+[  77.949206] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[  77.951674] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[  77.960498] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Game Specific configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\custom\04007EF01F8AE000.ini
+[  77.960765] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Game Specific configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\custom\04007EF01F8AE000.ini
+[  77.963405] Config <Info> common\settings.cpp:135:LogSettings: Vibeden Configuration:
+[  77.963424] Config <Info> common\settings.cpp:137:LogSettings: M- LibraryApplet.enable_overlay: true
+[  77.963433] Config <Info> common\settings.cpp:137:LogSettings: M- Network.network_interface: Wi-Fi
+[  77.963440] Config <Info> common\settings.cpp:137:LogSettings: M- Miscellaneous.flush_line: true
+[  77.963447] Config <Info> common\settings.cpp:137:LogSettings: M- Miscellaneous.log_filter: *:Info xKernel.SVC:Tracex xKernel.SVC:Debugx
+[  77.963454] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.use_auto_stub: true
+[  77.963461] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.serial_unit: 1323915497
+[  77.963468] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.serial_battery: 631893356
+[  77.963475] Config <Info> common\settings.cpp:137:LogSettings: M- System.custom_rtc: 1796039827
+[  77.963481] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.use_asynchronous_shaders: true
+[  77.963491] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.async_presentation: true
+[  77.963498] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.force_max_clock: true
+[  77.963505] Config <Info> common\settings.cpp:137:LogSettings: MC Renderer.max_anisotropy: X16
+[  77.963512] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.gpu_accuracy: Low
+[  77.963518] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.anti_aliasing: Smaa
+[  77.963525] Config <Info> common\settings.cpp:137:LogSettings: MC Renderer.fsr_sharpening_slider: 21
+[  77.963532] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.scaling_filter: ScaleForce
+[  77.963538] Config <Info> common\settings.cpp:137:LogSettings: MC Renderer.use_vsync: Immediate
+[  77.963545] Config <Info> common\settings.cpp:137:LogSettings: M- Core.memory_layout_mode: Memory_12Gb
+[  77.963552] Config <Info> common\settings.cpp:137:LogSettings: M- Audio.volume: 61
+[  77.963559] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.output_engine: auto
+[  77.963565] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.output_device: auto
+[  77.963572] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.input_device: auto
+[  77.963578] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.audio_muted: false
+[  77.963585] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.dump_audio_commands: false
+[  77.963591] Config <Info> common\settings.cpp:137:LogSettings: -- Core.use_multi_core: true
+[  77.963598] Config <Info> common\settings.cpp:137:LogSettings: -- Core.use_speed_limit: true
+[  77.963604] Config <Info> common\settings.cpp:137:LogSettings: -- Core.speed_limit: 100
+[  77.963611] Config <Info> common\settings.cpp:137:LogSettings: -- Core.slow_speed_limit: 50
+[  77.963618] Config <Info> common\settings.cpp:137:LogSettings: -- Core.turbo_speed_limit: 200
+[  77.963624] Config <Info> common\settings.cpp:137:LogSettings: -- Core.current_speed_mode: Standard
+[  77.963631] Config <Info> common\settings.cpp:137:LogSettings: -- Core.sync_core_speed: false
+[  77.963637] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_backend: Dynarmic
+[  77.963644] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_accuracy: Auto
+[  77.963656] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.use_custom_cpu_ticks: false
+[  77.963663] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_ticks: 16000
+[  77.963669] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_page_tables: true
+[  77.963676] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_block_linking: true
+[  77.963683] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_return_stack_buffer: true
+[  77.963689] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fast_dispatcher: true
+[  77.963696] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_context_elimination: true
+[  77.963702] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_const_prop: true
+[  77.963709] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_misc_ir: true
+[  77.963715] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_reduce_misalign_checks: true
+[  77.963722] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fastmem: true
+[  77.963729] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fastmem_exclusives: true
+[  77.963735] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_recompile_exclusives: true
+[  77.963742] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_ignore_memory_aborts: true
+[  77.963748] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_host_mmu: true
+[  77.963755] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_unfuse_fma: true
+[  77.963762] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_reduce_fp_error: true
+[  77.963769] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_ignore_standard_fpcr: true
+[  77.963777] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_inaccurate_nan: true
+[  77.963784] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_fastmem_check: true
+[  77.963790] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_ignore_global_monitor: true
+[  77.963797] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.backend: Vulkan
+[  77.963804] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vulkan_device: 0
+[  77.963810] Config <Info> common\settings.cpp:137:LogSettings: -C Renderer.resolution_setup: Res1X
+[  77.963817] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.aspect_ratio: R16_9
+[  77.963824] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_chain: 
+[  77.963830] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_preset: 
+[  77.963837] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_enabled: true
+[  77.963843] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen: false
+[  77.963850] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_multiplier: 2
+[  77.963856] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_target_rate: 0
+[  77.963863] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_flow_scale_auto: true
+[  77.963870] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_flow_scale: 75
+[  77.963876] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_queue_target: 0
+[  77.963883] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_dump_flow: false
+[  77.963889] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_asynchronous_gpu_emulation: true
+[  77.963896] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fullscreen_mode: Borderless
+[  77.963903] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_red: 0
+[  77.963910] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_green: 0
+[  77.963916] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_blue: 0
+[  77.963923] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.dma_accuracy: Default
+[  77.963929] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_fence_behavior: Default
+[  77.963936] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vram_usage_mode: Conservative
+[  77.963943] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.nvdec_emulation: Cpu
+[  77.963949] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.accelerate_astc: Gpu
+[  77.963956] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_pacing_mode: Target_Auto
+[  77.963962] Config <Info> common\settings.cpp:137:LogSettings: -C Renderer.astc_recompression: Uncompressed
+[  77.963969] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.sync_memory_operations: false
+[  77.963975] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_disk_shader_cache: true
+[  77.963982] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_vulkan_driver_pipeline_cache: true
+[  77.963989] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.enable_compute_pipelines: false
+[  77.963995] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_video_framerate: false
+[  77.964002] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_reactive_flushing: true
+[  77.964008] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.barrier_feedback_loops: true
+[  77.964015] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.enable_buffer_history: false
+[  77.964022] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.skip_cpu_inner_invalidation: false
+[  77.964029] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fix_bloom_effects: false
+[  77.964036] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.emulate_bgr565: false
+[  77.964043] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_texture_size: Large
+[  77.964050] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_stream_size: Medium
+[  77.964056] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_chunk_size: Medium
+[  77.964063] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_enabled: false
+[  77.964069] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.dyna_state: EDS2
+[  77.964076] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.sample_shading_fraction: 0
+[  77.964083] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vertex_input_dynamic_state: true
+[  77.964089] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.debug: false
+[  77.964096] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.shader_feedback: false
+[  77.964102] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.nsight_aftermath: false
+[  77.964109] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.disable_shader_loop_safety_checks: false
+[  77.964116] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.renderdoc_hotkey: false
+[  77.964122] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.disable_buffer_reorder: false
+[  77.964129] Config <Info> common\settings.cpp:137:LogSettings: -- System.fast_cpu_time: Normal
+[  77.964135] Config <Info> common\settings.cpp:137:LogSettings: -- System.fast_gpu_time: Boost
+[  77.964142] Config <Info> common\settings.cpp:137:LogSettings: -- System.language_index: EnglishAmerican
+[  77.964148] Config <Info> common\settings.cpp:137:LogSettings: -- System.region_index: Usa
+[  77.964155] Config <Info> common\settings.cpp:137:LogSettings: -- System.time_zone_index: Auto
+[  77.964161] Config <Info> common\settings.cpp:137:LogSettings: -- System.custom_rtc_enabled: false
+[  77.964168] Config <Info> common\settings.cpp:137:LogSettings: -- System.custom_rtc_offset: 0
+[  77.964174] Config <Info> common\settings.cpp:137:LogSettings: -- System.rng_seed_enabled: false
+[  77.964181] Config <Info> common\settings.cpp:137:LogSettings: -- System.rng_seed: 0
+[  77.964188] Config <Info> common\settings.cpp:137:LogSettings: -- System.device_name: Eden
+[  77.964194] Config <Info> common\settings.cpp:137:LogSettings: -- System.current_user: 0
+[  77.964201] Config <Info> common\settings.cpp:137:LogSettings: -- System.use_docked_mode: Docked
+[  77.964207] Config <Info> common\settings.cpp:137:LogSettings: -- System.sound_index: Stereo
+[  77.964214] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.use_virtual_sd: true
+[  77.964220] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_inserted: false
+[  77.964227] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_current_game: false
+[  77.964234] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_path: 
+[  77.964240] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.ext_content_from_game_dirs: true
+[  77.964247] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_gdbstub: false
+[  77.964253] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gdbstub_port: 6543
+[  77.964260] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.program_args: 
+[  77.964266] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_exefs: false
+[  77.964273] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_nso: false
+[  77.964279] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.enable_fs_access_log: false
+[  77.964286] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.reporting_services: false
+[  77.964292] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.quest_flag: false
+[  77.964300] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_dev_keys: false
+[  77.964307] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.extended_logging: false
+[  77.964314] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_debug_asserts: false
+[  77.964320] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.enable_all_controllers: false
+[  77.964327] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.perform_vulkan_check: true
+[  77.964333] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_web_applet: true
+[  77.964340] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_level: Off
+[  77.964346] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_vulkan_calls: true
+[  77.964353] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_shader_dumps: false
+[  77.964359] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_memory_tracking: true
+[  77.964366] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_driver_debug: true
+[  77.964372] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_ring_buffer_size: 512
+[  77.964379] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.frame_stats_window_s: 4
+[  77.964385] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.debug_knobs: 0
+[  77.964392] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_guest_shaders: false
+[  77.964398] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_macros: false
+[  77.964405] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_macro_jit: false
+[  77.964412] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_macro_hle: false
+[  77.964418] Config <Info> common\settings.cpp:137:LogSettings: -- Miscellaneous.censor_username: true
+[  77.964425] Config <Info> common\settings.cpp:137:LogSettings: -- Miscellaneous.first_launch: true
+[  77.964431] Config <Info> common\settings.cpp:137:LogSettings: -- Network.airplane_mode: true
+[  77.964438] Config <Info> common\settings.cpp:137:LogSettings: -- WebService.web_api_url: api.ynet-fun.xyz
+[  77.964444] Config <Info> common\settings.cpp:137:LogSettings: -- WebService.eden_username: Eden
+[  77.964451] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.disable_wgi_xinput: false
+[  77.964457] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_raw_input: false
+[  77.964464] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.controller_navigation: true
+[  77.964470] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_joycon_driver: true
+[  77.964477] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_procon_driver: false
+[  77.964483] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.vibration_enabled: true
+[  77.964490] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_accurate_vibrations: false
+[  77.964497] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.motion_enabled: true
+[  77.964503] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.udp_input_servers: 127.0.0.1:26760
+[  77.964510] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_udp_controller: false
+[  77.964516] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.pause_tas_on_load: true
+[  77.964523] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_enable: false
+[  77.964529] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_loop: false
+[  77.964536] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_show_recording_dialog: true
+[  77.964542] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning: false
+[  77.964549] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_sensitivity: 50
+[  77.964557] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_enabled: false
+[  77.964563] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_x_sensitivity: 50
+[  77.964570] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_y_sensitivity: 50
+[  77.964577] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_deadzone_counterweight: 20
+[  77.964583] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_decay_strength: 18
+[  77.964590] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_min_decay: 6
+[  77.964596] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.emulate_analog_keyboard: false
+[  77.964603] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.keyboard_enabled: false
+[  77.964610] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.debug_pad_enabled: false
+[  77.964616] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.touch_device: min_x:100,min_y:50,max_x:1800,max_y:850
+[  77.964623] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.touch_from_button_map: 0
+[  77.964630] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_ring_controller: true
+[  77.964636] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_ir_sensor: false
+[  77.964643] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.ir_sensor_device: auto
+[  77.964649] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.random_amiibo_id: false
+[  77.964656] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.cabinet_applet_mode: LLE
+[  77.964662] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.controller_applet_mode: HLE
+[  77.964669] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.data_erase_applet_mode: HLE
+[  77.964676] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.error_applet_mode: LLE
+[  77.964682] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.net_connect_applet_mode: LLE
+[  77.964689] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.player_select_applet_mode: LLE
+[  77.964695] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.swkbd_applet_mode: HLE
+[  77.964702] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.mii_edit_applet_mode: LLE
+[  77.964708] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.web_applet_mode: HLE
+[  77.964715] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.shop_applet_mode: HLE
+[  77.964722] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.photo_viewer_applet_mode: LLE
+[  77.964728] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.offline_web_applet_mode: LLE
+[  77.964735] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.login_share_applet_mode: HLE
+[  77.964741] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.wifi_web_auth_applet_mode: HLE
+[  77.964748] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.my_page_applet_mode: LLE
+[  77.964755] Config <Info> common\settings.cpp:140:LogSettings: CacheDir: E:\EmuRoms\Emuladores\Vibeden\user\cache
+[  77.964763] Config <Info> common\settings.cpp:141:LogSettings: ConfigDir: E:\EmuRoms\Emuladores\Vibeden\user\config
+[  77.964770] Config <Info> common\settings.cpp:142:LogSettings: LoadDir: E:/EmuRoms/Emuladores/eden-fefw/user/load
+[  77.964777] Config <Info> common\settings.cpp:143:LogSettings: NANDDir: E:/EmuRoms/Emuladores/eden-fefw/user/nand
+[  77.964784] Config <Info> common\settings.cpp:144:LogSettings: SaveDir: E:/EmuRoms/Emuladores/eden-fefw/user/nand
+[  77.964791] Config <Info> common\settings.cpp:145:LogSettings: SDMCDir: E:/EmuRoms/Emuladores/eden-fefw/user/sdmc
+[  78.175704] Loader <Info> core\file_sys\patch_manager.cpp:475:HasNSOPatch: Querying NSO patch existence for build_id=0EAD38AD96DAD995D35CB2E70D854A9EDC29EC7A, name=rtld
+[  78.176106] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=0EAD38AD96DAD995
+[  78.176135] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=0ead38ad96dad995
+[  78.221561] Loader <Info> core\file_sys\patch_manager.cpp:475:HasNSOPatch: Querying NSO patch existence for build_id=DB93B0125F4850601D61C3EDDE012F8EB2ECFE77, name=main
+[  78.227919] Loader <Info> core\file_sys\patch_manager.cpp:432:PatchNSO: Patching NSO for name=main, build_id=DB93B0125F4850601D61C3EDDE012F8EB2ECFE77
+[  78.232482] Loader <Info> core\file_sys\patch_manager.cpp:449:PatchNSO:     - Applying IPS patch from mod "60 FPS"
+[  78.301265] Loader <Info> core\file_sys\patch_manager.cpp:475:HasNSOPatch: Querying NSO patch existence for build_id=3ADF85C89D764277221DC7707B40F42F513FC97B, name=subsdk0
+[  78.301733] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=3ADF85C89D764277
+[  78.301765] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=3adf85c89d764277
+[  78.333578] Loader <Info> core\file_sys\patch_manager.cpp:475:HasNSOPatch: Querying NSO patch existence for build_id=45EAC7636FFC32C7B7C12312707817AB97713317, name=subsdk1
+[  78.333987] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=45EAC7636FFC32C7
+[  78.334013] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=45eac7636ffc32c7
+[  78.342398] Loader <Info> core\file_sys\patch_manager.cpp:475:HasNSOPatch: Querying NSO patch existence for build_id=7D73F8E808341683306A4425A4989ED5B6277DBC, name=subsdk2
+[  78.342734] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=7D73F8E808341683
+[  78.342760] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=7d73f8e808341683
+[  78.354115] Loader <Info> core\file_sys\patch_manager.cpp:475:HasNSOPatch: Querying NSO patch existence for build_id=5B1602F3A2965F44AB13124CADBDF1483C7BABC6, name=sdk
+[  78.354521] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=5B1602F3A2965F44
+[  78.354547] Common.Filesystem <Info> core\file_sys\patch_manager.cpp:94:ReadCheatFileFromFolder: No cheats file found for title_id=04007EF01F8AE000, build_id=5b1602f3a2965f44
+[  82.647828] Core <Error> core\core.cpp:438:Load: Failed to read title for ROM!
+[  82.647874] Core <Info> core\core.cpp:441:Load: Loading Unknown program (04007EF01F8AE000) ...
+[  82.674165] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:1099:GetSuitability: Device doesn't support extension VK_EXT_external_memory_host
+[  82.674198] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:1099:GetSuitability: Device doesn't support extension VK_EXT_robustness2
+[  82.674231] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:1514:RemoveUnsuitableExtensions: Subgroup size: default 32, size control on (min 32 max 32, required-size stages 0x3fff), subgroup stages 0x3fff
+[  82.674244] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:1573:RemoveUnsuitableExtensions: Task and mesh shaders: on; workgroup task 128 mesh 128, payload 16384, shared task 32768 mesh 28672, outputs 256 vertices 256 primitives, groups task 4194304 mesh 4194304; payload and shared task 32768 mesh 28672, output memory 32768, payload and output 48128, granularity 32 vertices 32 primitives; subgroup operations in task yes mesh yes
+[  82.674265] Render.Vulkan <Warning> video_core\vulkan_common\vulkan_device.cpp:1332:GetSuitability: Disabling broken VK_EXT_vertex_input_dynamic_state
+[  82.674289] Render.Vulkan <Warning> video_core\vulkan_common\vulkan_device.cpp:598:Device: Ampere and newer have broken float16 math
+[  82.674298] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:606:Device: NVIDIA: VK_EXT_shader_stencil_export not supported, using hardware blits for depth/stencil operations
+[  82.674306] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:608:Device:   D24S8 hardware blit support: true
+[  82.674313] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:610:Device:   D32S8 hardware blit support: true
+[  82.790312] Render.Vulkan <Info> video_core\renderer_vulkan\vk_texture_cache.cpp:971:TextureCacheRuntime: ASTC path: GPU decode to RGBA8, no recompression
+[  82.791336] Render.Vulkan <Info> video_core\renderer_vulkan\vk_buffer_cache.cpp:843:BufferCacheRuntime: [BufferCommands] the buffer side of graphics draws is recorded from a packet replayed in order (draw-path-plan 29, E1; render_thread=on)
+[  82.791612] HW.GPU <Info> video_core/buffer_cache/buffer_cache.h:66:BufferCache: [NativeStorage] windows behind a native pointer: marked as written by the GPU 8 MiB, synchronized on every use 8 MiB (0 = the whole bound size, as 7.9.2); the binding itself keeps its whole reach; a written compute binding with a proven write extent marks that extent (7.9.26); a written binding synchronizes at least what it marks on every use, and GPU bytes past the mark never reach a command list (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0, docs/gpu-produced-data-plan.md 15.25)
+[  82.791822] HW.GPU <Info> video_core/buffer_cache/buffer_cache.h:77:BufferCache: [HeldWriteAnswer] held_write_answer=mirror: a guest write whose 4 KiB pages all carry a bit of the lock-free mirror (GPU-modified, registered, not a list page) is answered held without the buffer cache lock; anything else takes the lock (docs/draw-path-plan.md 11)
+[  82.791835] HW.GPU <Info> video_core/buffer_cache/buffer_cache.h:84:BufferCache: [GeometryBindMemo] a vertex or index binding is kept for the same registers, mapping and buffers, and a range left clean is not synchronized again until a CPU bit is set in its pages (not with GPU accuracy high) (docs/draw-path-plan.md 32.30)
+[  82.793401] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:478:PipelineCache: [Policy] vk_pipeline_cache: effective driver (policy auto; driver Nvidia, id 4, which keeps its own disk cache of built pipelines): no VkPipelineCache of the emulator; the driver keeps the built pipelines
+[  82.793441] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:483:PipelineCache: Native graphics pipelines are translated on 7 worker threads, wait budget 3.0 ms
+[  82.793465] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:583:PipelineCache: [BufferTexture] handles supported, null descriptor present (array and depth-compare forms accepted); a table whose record index is not the same for the whole draw counts the records whose handle and exclusion words fit in its size (an element that is not a handle samples a null view, an index past the table reads its last element) and is refused above 16384 elements (one-record handles have no cap)
+[  82.793486] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:594:PipelineCache: DynamicState setting value: 2
+[  82.793832] Render.Vulkan <Info> video_core\renderer_vulkan\vk_rasterizer.cpp:894:RasterizerVulkan: [QuietInvalidations] a FlushCaching batch or an inline upload whose 4 KiB pages all carry the quiet bit is not given to the caches and takes none of their locks; the bits are set after a locked pass found nothing to do and cleared by every site that can make an invalidation do something (docs/draw-path-plan.md 20.1)
+[  82.794554] HW.GPU <Info> video_core\gpu_thread_placement.cpp:69:operator (): [Policy] gpu_thread_placement=pin: GPU front 0xc, GPU back 0x30, GPU render 0xc0, guest cores 0xff03 (8 performance and 0 efficiency cores)
+[  82.794642] HW.GPU <Info> video_core\gpu_thread_placement.cpp:98:PinCurrentThread: [Policy] gpu_thread_placement=pin: GPU render placed on 0xc0
+[  82.796533] Render.Vulkan <Info> video_core\renderer_vulkan\vk_rasterizer.cpp:982:RasterizerVulkan: [RenderThread] render_thread=on (relaxed, declared; docs/draw-path-plan.md 29.4): plain draws are posted to the GPURender thread from its own view engine while the thread that prepares them runs ahead; every other draw is lent (reasons counted); the buffer side is staged; a page that becomes an image for a draw not played yet is read ahead of the stream (counted)
+[  82.796554] Render.Vulkan <Info> video_core\renderer_vulkan\vk_rasterizer.cpp:988:RasterizerVulkan: [RenderThread] render_thread=on: plain draws are posted to the GPURender thread and every other draw (Draw, DrawIndirect, DrawTexture) runs there while the thread that prepares it is parked; same code, same order (docs/draw-path-plan.md 29 E2, E4)
+[  82.798153] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:1099:GetSuitability: Device doesn't support extension VK_EXT_external_memory_host
+[  82.798174] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:1099:GetSuitability: Device doesn't support extension VK_EXT_robustness2
+[  82.798194] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:1514:RemoveUnsuitableExtensions: Subgroup size: default 32, size control on (min 32 max 32, required-size stages 0x3fff), subgroup stages 0x3fff
+[  82.798205] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:1573:RemoveUnsuitableExtensions: Task and mesh shaders: on; workgroup task 128 mesh 128, payload 16384, shared task 32768 mesh 28672, outputs 256 vertices 256 primitives, groups task 4194304 mesh 4194304; payload and shared task 32768 mesh 28672, output memory 32768, payload and output 48128, granularity 32 vertices 32 primitives; subgroup operations in task yes mesh yes
+[  82.798220] Render.Vulkan <Warning> video_core\vulkan_common\vulkan_device.cpp:1332:GetSuitability: Disabling broken VK_EXT_vertex_input_dynamic_state
+[  82.798235] Render.Vulkan <Warning> video_core\vulkan_common\vulkan_device.cpp:598:Device: Ampere and newer have broken float16 math
+[  82.798243] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:606:Device: NVIDIA: VK_EXT_shader_stencil_export not supported, using hardware blits for depth/stencil operations
+[  82.798251] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:608:Device:   D24S8 hardware blit support: true
+[  82.798258] Render.Vulkan <Info> video_core\vulkan_common\vulkan_device.cpp:610:Device:   D32S8 hardware blit support: true
+[  82.835979] Render.Vulkan <Info> video_core\renderer_vulkan\renderer_vulkan.cpp:319:Report: Driver: NVIDIA 610.88.0.0
+[  82.836017] Render.Vulkan <Info> video_core\renderer_vulkan\renderer_vulkan.cpp:320:Report: Device: NVIDIA GeForce RTX 5060 Ti
+[  82.836028] Render.Vulkan <Info> video_core\renderer_vulkan\renderer_vulkan.cpp:321:Report: Vulkan: 1.4.341
+[  82.836038] Render.Vulkan <Info> video_core\renderer_vulkan\renderer_vulkan.cpp:322:Report: Available VRAM: 7.00 GiB
+[  82.836074] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[  82.836090] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[  82.836996] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[  82.837034] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[  82.837059] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  82.864143] HW.GPU <Info> video_core\gpu_thread_placement.cpp:98:PinCurrentThread: [Policy] gpu_thread_placement=pin: guest core placed on 0xff03
+[  82.864158] Core <Info> core\game_settings.cpp:137:LoadOverrides: Applied game settings for title ID 04007EF01F8AE000 on OS 0, GPU vendor 8 (Nvidia)
+[  82.864206] HW.GPU <Info> video_core\gpu_thread_placement.cpp:98:PinCurrentThread: [Policy] gpu_thread_placement=pin: guest core placed on 0xff03
+[  82.864277] HW.GPU <Info> video_core\gpu_thread_placement.cpp:98:PinCurrentThread: [Policy] gpu_thread_placement=pin: guest core placed on 0xff03
+[  82.864341] HW.GPU <Info> video_core\gpu_thread_placement.cpp:98:PinCurrentThread: [Policy] gpu_thread_placement=pin: guest core placed on 0xff03
+[  82.864402] HW.GPU <Info> video_core\gpu_thread_placement.cpp:98:PinCurrentThread: [Policy] gpu_thread_placement=pin: guest core placed on 0xff03
+[  82.864475] HW.GPU <Info> video_core\gpu_thread_placement.cpp:98:PinCurrentThread: [Policy] gpu_thread_placement=pin: guest core placed on 0xff03
+[  82.865935] Frontend <Info> yuzu\main_window.cpp:2318:BootGame: Booting game: 04007EF01F8AE000 | main (64-bit) | 
+[  82.867219] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program a6d83588293d8b70 degrades in translation, worst precision: fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 1; in the process: 1)
+[  82.867414] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program e8e57a04395c89ac degrades in translation, worst precision: undefined_u32=2 loop_safety_guard=1 fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 2; in the process: 2)
+[  82.867753] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program c871cfa4e0ec6b6f degrades in translation, worst precision: fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 3; in the process: 3)
+[  82.868095] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program a3d4bd2b6014db80 degrades in translation, worst precision: loop_safety_guard=1 fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 4; in the process: 4)
+[  82.868572] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 2cc7874b7b861059 degrades in translation, worst precision: undefined_u32=2 undefined_u1=2 loop_safety_guard=1 fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 5; in the process: 5)
+[  82.868986] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 78622bddb95aec73 degrades in translation, worst precision: undefined_u32=3 undefined_u1=7 loop_safety_guard=2 fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 6; in the process: 6)
+[  82.869328] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 9fa4343bed18f33d descriptor (0, 0x90) reason NotAffine (IR opcode refused: BitFieldUExtract); written descriptors of native programs so far: 0 proven, 1 not
+[  82.869567] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 9fa4343bed18f33d degrades in translation, worst precision: undefined_u32=1 undefined_u1=1 fp32_denorm_flush_and_preserve=1 barrier_without_device_memory=2 (programs whose worst is precision in this game: 7; in the process: 7)
+[  82.869780] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 786ed3852748685d degrades in translation, worst precision: undefined_u32=2 loop_safety_guard=1 fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 8; in the process: 8)
+[  82.870280] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program d47b7cddd750135b descriptor (0, 0x180) reason NotAffine (IR opcode refused: IMul32); written descriptors of native programs so far: 0 proven, 2 not
+[  82.871770] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 9e35007bb6e69f6f degrades in translation, worst informational: undefined_u32=2 loop_safety_guard=1 barrier_without_device_memory=2 (programs whose worst is informational in this game: 1; in the process: 1)
+[  82.873389] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program db7e16a08e66a62c descriptor (0, 0xc0) reason NotAffine (IR opcode refused: CompositeExtractU32x4); written descriptors of native programs so far: 0 proven, 3 not
+[  82.873430] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program db7e16a08e66a62c descriptor (0, 0xd0) reason NotAffine (IR opcode refused: CompositeExtractU32x4); written descriptors of native programs so far: 0 proven, 4 not
+[  82.873446] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program db7e16a08e66a62c descriptor (0, 0xe0) reason NotAffine (IR opcode refused: CompositeExtractU32x4); written descriptors of native programs so far: 0 proven, 5 not
+[  82.875404] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 8a2378a4583705e7 degrades in translation, worst informational: undefined_u32=24 (programs whose worst is informational in this game: 2; in the process: 2)
+[  82.876246] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program db7e16a08e66a62c degrades in translation, worst informational: barrier_without_device_memory=2 (programs whose worst is informational in this game: 3; in the process: 3)
+[  82.892782] Common.Filesystem <Info> video_core\shader_environment.cpp:1436:ReadPipelineFile: Pipeline cache read 692 entries (11152645 bytes)
+[  82.892921] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:961:LoadDiskResources: Total Pipeline Count: 692 (0 duplicate keys skipped)
+[  82.895380] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program dae8332e59082c85 descriptor (0, 0x260) reason NotAffine (IR opcode refused: BitFieldUExtract); written descriptors of native programs so far: 0 proven, 6 not
+[  82.895732] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 871aa548fe8138c5 descriptor (0, 0x170) reason NotAffine (IR opcode refused: BitFieldUExtract); written descriptors of native programs so far: 0 proven, 7 not
+[  82.896378] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program dae8332e59082c85 degrades in translation, worst precision: undefined_u32=11 undefined_u1=8 fp16_lowered_to_fp32=1576 fp32_denorm_preserve_unsupported=1 barrier_without_device_memory=6 (programs whose worst is precision in this game: 16; in the process: 16)
+[  82.896855] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 8a2378a4583705e7 degrades in translation, worst informational: undefined_u32=24 (programs whose worst is informational in this game: 4; in the process: 4)
+[  82.899707] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program c485dd42966c5418 degrades in translation, worst informational: undefined_u32=1 (programs whose worst is informational in this game: 5; in the process: 5)
+[  82.903048] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program efdeddcac74d20a0 degrades in translation, worst informational: undefined_u32=19 undefined_u1=7 (programs whose worst is informational in this game: 6; in the process: 6)
+[  82.903163] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 6712e8f5ffd0615a descriptor (0, 0x1b0) reason NotAffine (IR opcode refused: IMul32); written descriptors of native programs so far: 3 proven, 8 not
+[  82.903225] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 6712e8f5ffd0615a descriptor (0, 0x200) reason NotAffine (IR opcode refused: IMul32); written descriptors of native programs so far: 3 proven, 9 not
+[  82.903243] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 6712e8f5ffd0615a descriptor (0, 0x208) reason NotAffine (IR opcode refused: IMul32); written descriptors of native programs so far: 3 proven, 10 not
+[  82.904530] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 890dda8e2503dbf5 degrades in translation, worst informational: undefined_u32=1 loop_safety_guard=1 (programs whose worst is informational in this game: 7; in the process: 7)
+[  82.904874] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 890dda8e2503dbf5 degrades in translation, worst informational: undefined_u32=1 loop_safety_guard=1 (programs whose worst is informational in this game: 8; in the process: 8)
+[  82.909206] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program fa31f61ebbc90a36 descriptor (0, 0x178) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 3 proven, 11 not
+[  82.909297] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program fa31f61ebbc90a36 descriptor (0, 0x188) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 3 proven, 12 not
+[  82.913509] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 78622bddb95aec73 degrades in translation, worst precision: undefined_u32=3 undefined_u1=7 loop_safety_guard=2 fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 32; in the process: 32)
+[  82.915608] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 890dda8e2503dbf5 degrades in translation, worst informational: undefined_u32=1 loop_safety_guard=1 (programs whose worst is informational in this game: 16; in the process: 16)
+[  82.922018] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program bca2be7f9839cec9 descriptor (0, 0x2d8) reason NotAffine (IR opcode refused: Phi); written descriptors of native programs so far: 3 proven, 13 not
+[  82.925729] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 75fca3ce5f25ece3 descriptor (0, 0x178) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 3 proven, 14 not
+[  82.925826] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 75fca3ce5f25ece3 descriptor (0, 0x188) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 3 proven, 15 not
+[  82.929010] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 1183f21047b6490e descriptor (0, 0x178) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 3 proven, 16 not
+[  82.929094] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 1183f21047b6490e descriptor (0, 0x188) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 3 proven, 17 not
+[  82.931528] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 3184f1ab53f37092 descriptor (0, 0x260) reason NotAffine (IR opcode refused: GetCbufU32); written descriptors of native programs so far: 3 proven, 18 not
+[  82.935490] Shader <Warning> video_core\shader_cache.cpp:60:NoteUntrackedGlobalAccesses: Storage buffer failed to track for 0 global accesses of program 3184f1ab53f37092, and 0 more had no low address to track, using global memory fallbacks; 0 pointer array slots or table entries left out at the storage buffer limit, 1 dynamic pointer leaves without a descriptor (inventory 7.9.46) (programs in this game: 1; in the process: 1)
+[  82.935594] Shader <Warning> video_core\shader_cache.cpp:90:NoteProgramDegradations: Shader program 3184f1ab53f37092 degrades in translation, worst image: undeclared_dynamic_pointer_leaf=1 undefined_u32=17 undefined_u1=7 fp16_lowered_to_fp32=1992 loop_safety_guard=1 fp32_denorm_preserve_unsupported=1 barrier_without_device_memory=8 (programs whose worst is image in this game: 1; in the process: 1)
+[  82.958532] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 434e646222b014ec degrades in translation, worst precision: fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 64; in the process: 64)
+[  82.959252] Shader <Info> shader_recompiler\ir_opt\texture_pass.cpp:883:ReportBufferTextureForms: [BufferTexture] handles resolved: handle uses resolved through next-record 0, uniform-wrapper 0, shift-product 0, address-select 0; uniform wrappers refused for lack of a proof 0; float arms accepted without an exclusion proof 0 (policy texture_handle_float_arm); 0 of 14 uses are one record read for each draw (S13c), the rest tables; tag exclusion searches stopped at a ceiling: candidates 0, full list 14, walk 0, evaluation 0
+[  82.972990] Shader <Warning> video_core\shader_cache.cpp:60:NoteUntrackedGlobalAccesses: Storage buffer failed to track for 0 global accesses of program b31b1f0be44c6d0e, and 0 more had no low address to track, using global memory fallbacks; 0 pointer array slots or table entries left out at the storage buffer limit, 1 dynamic pointer leaves without a descriptor (inventory 7.9.46) (programs in this game: 2; in the process: 2)
+[  82.973119] Shader <Warning> video_core\shader_cache.cpp:90:NoteProgramDegradations: Shader program b31b1f0be44c6d0e degrades in translation, worst image: undeclared_dynamic_pointer_leaf=1 undefined_u32=11 undefined_u1=2 dynamic_texture_index_clamped=16 loop_safety_guard=3 fp32_denorm_flush_and_preserve=1 (programs whose worst is image in this game: 2; in the process: 2)
+[  82.983382] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program f3a03b7f7e6e0cd2 degrades in translation, worst informational: undefined_u32=14 loop_safety_guard=2 (programs whose worst is informational in this game: 32; in the process: 32)
+[  82.995535] Shader <Info> shader_recompiler\ir_opt\texture_pass.cpp:883:ReportBufferTextureForms: [BufferTexture] handles resolved: handle uses resolved through next-record 0, uniform-wrapper 0, shift-product 0, address-select 0; uniform wrappers refused for lack of a proof 0; float arms accepted without an exclusion proof 0 (policy texture_handle_float_arm); 0 of 14 uses are one record read for each draw (S13c), the rest tables; tag exclusion searches stopped at a ceiling: candidates 0, full list 14, walk 0, evaluation 0
+[  83.009884] Shader <Warning> video_core\shader_cache.cpp:60:NoteUntrackedGlobalAccesses: Storage buffer failed to track for 0 global accesses of program b31b1f0be44c6d0e, and 0 more had no low address to track, using global memory fallbacks; 0 pointer array slots or table entries left out at the storage buffer limit, 1 dynamic pointer leaves without a descriptor (inventory 7.9.46) (programs in this game: 3; in the process: 3)
+[  83.010008] Shader <Warning> video_core\shader_cache.cpp:90:NoteProgramDegradations: Shader program b31b1f0be44c6d0e degrades in translation, worst image: undeclared_dynamic_pointer_leaf=1 undefined_u32=11 undefined_u1=2 dynamic_texture_index_clamped=16 loop_safety_guard=3 fp32_denorm_flush_and_preserve=1 (programs whose worst is image in this game: 3; in the process: 3)
+[  83.034834] Shader <Info> shader_recompiler\ir_opt\texture_pass.cpp:883:ReportBufferTextureForms: [BufferTexture] handles resolved: handle uses resolved through next-record 0, uniform-wrapper 0, shift-product 0, address-select 0; uniform wrappers refused for lack of a proof 0; float arms accepted without an exclusion proof 0 (policy texture_handle_float_arm); 0 of 14 uses are one record read for each draw (S13c), the rest tables; tag exclusion searches stopped at a ceiling: candidates 0, full list 14, walk 0, evaluation 0
+[  83.035116] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program c7e5177c798bb51b degrades in translation, worst precision: undefined_u32=9 undefined_u1=5 fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 128; in the process: 128)
+[  83.037291] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 622633ccb9df6471 descriptor (0, 0x258) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 9 proven, 19 not
+[  83.037358] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 622633ccb9df6471 descriptor (0, 0x260) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 9 proven, 20 not
+[  83.037380] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program 622633ccb9df6471 descriptor (0, 0x320) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 9 proven, 21 not
+[  83.051122] Shader <Warning> video_core\shader_cache.cpp:60:NoteUntrackedGlobalAccesses: Storage buffer failed to track for 0 global accesses of program 543f140dc26e2160, and 0 more had no low address to track, using global memory fallbacks; 0 pointer array slots or table entries left out at the storage buffer limit, 1 dynamic pointer leaves without a descriptor (inventory 7.9.46) (programs in this game: 4; in the process: 4)
+[  83.051229] Shader <Warning> video_core\shader_cache.cpp:90:NoteProgramDegradations: Shader program 543f140dc26e2160 degrades in translation, worst image: undeclared_dynamic_pointer_leaf=1 undefined_u32=11 undefined_u1=2 dynamic_texture_index_clamped=16 loop_safety_guard=3 fp32_denorm_flush_and_preserve=1 (programs whose worst is image in this game: 4; in the process: 4)
+[  83.051723] Shader <Info> shader_recompiler\ir_opt\texture_pass.cpp:883:ReportBufferTextureForms: [BufferTexture] handles resolved: handle uses resolved through next-record 0, uniform-wrapper 0, shift-product 0, address-select 0; uniform wrappers refused for lack of a proof 0; float arms accepted without an exclusion proof 0 (policy texture_handle_float_arm); 0 of 14 uses are one record read for each draw (S13c), the rest tables; tag exclusion searches stopped at a ceiling: candidates 0, full list 14, walk 0, evaluation 0
+[  83.065559] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 265e35aacd0d837d degrades in translation, worst informational: undefined_u32=1 (programs whose worst is informational in this game: 64; in the process: 64)
+[  83.070978] Shader <Warning> video_core\shader_cache.cpp:60:NoteUntrackedGlobalAccesses: Storage buffer failed to track for 0 global accesses of program 543f140dc26e2160, and 0 more had no low address to track, using global memory fallbacks; 0 pointer array slots or table entries left out at the storage buffer limit, 1 dynamic pointer leaves without a descriptor (inventory 7.9.46) (programs in this game: 5; in the process: 5)
+[  83.071088] Shader <Warning> video_core\shader_cache.cpp:90:NoteProgramDegradations: Shader program 543f140dc26e2160 degrades in translation, worst image: undeclared_dynamic_pointer_leaf=1 undefined_u32=11 undefined_u1=2 dynamic_texture_index_clamped=16 loop_safety_guard=3 fp32_denorm_flush_and_preserve=1 (programs whose worst is image in this game: 5; in the process: 5)
+[  83.099132] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program c36ec020dd7a60b4 degrades in translation, worst precision: undefined_u32=17 undefined_u1=1 fp32_denorm_flush_and_preserve=1 (programs whose worst is precision in this game: 256; in the process: 256)
+[  83.129903] Shader <Info> shader_recompiler\ir_opt\texture_pass.cpp:883:ReportBufferTextureForms: [BufferTexture] handles resolved: handle uses resolved through next-record 0, uniform-wrapper 0, shift-product 0, address-select 0; uniform wrappers refused for lack of a proof 0; float arms accepted without an exclusion proof 0 (policy texture_handle_float_arm); 0 of 14 uses are one record read for each draw (S13c), the rest tables; tag exclusion searches stopped at a ceiling: candidates 0, full list 14, walk 0, evaluation 0
+[  83.146634] Shader <Warning> video_core\shader_cache.cpp:60:NoteUntrackedGlobalAccesses: Storage buffer failed to track for 0 global accesses of program 543f140dc26e2160, and 0 more had no low address to track, using global memory fallbacks; 0 pointer array slots or table entries left out at the storage buffer limit, 1 dynamic pointer leaves without a descriptor (inventory 7.9.46) (programs in this game: 6; in the process: 6)
+[  83.146741] Shader <Warning> video_core\shader_cache.cpp:90:NoteProgramDegradations: Shader program 543f140dc26e2160 degrades in translation, worst image: undeclared_dynamic_pointer_leaf=1 undefined_u32=11 undefined_u1=2 dynamic_texture_index_clamped=16 loop_safety_guard=3 fp32_denorm_flush_and_preserve=1 (programs whose worst is image in this game: 6; in the process: 6)
+[  83.162184] Shader <Info> shader_recompiler\ir_opt\texture_pass.cpp:883:ReportBufferTextureForms: [BufferTexture] handles resolved: handle uses resolved through next-record 0, uniform-wrapper 0, shift-product 0, address-select 0; uniform wrappers refused for lack of a proof 0; float arms accepted without an exclusion proof 0 (policy texture_handle_float_arm); 0 of 14 uses are one record read for each draw (S13c), the rest tables; tag exclusion searches stopped at a ceiling: candidates 0, full list 14, walk 0, evaluation 0
+[  83.178531] Shader <Warning> video_core\shader_cache.cpp:60:NoteUntrackedGlobalAccesses: Storage buffer failed to track for 0 global accesses of program 543f140dc26e2160, and 0 more had no low address to track, using global memory fallbacks; 0 pointer array slots or table entries left out at the storage buffer limit, 1 dynamic pointer leaves without a descriptor (inventory 7.9.46) (programs in this game: 7; in the process: 7)
+[  83.178632] Shader <Warning> video_core\shader_cache.cpp:90:NoteProgramDegradations: Shader program 543f140dc26e2160 degrades in translation, worst image: undeclared_dynamic_pointer_leaf=1 undefined_u32=11 undefined_u1=2 dynamic_texture_index_clamped=16 loop_safety_guard=3 fp32_denorm_flush_and_preserve=1 (programs whose worst is image in this game: 7; in the process: 7)
+[  83.202902] Shader <Info> shader_recompiler\ir_opt\texture_pass.cpp:883:ReportBufferTextureForms: [BufferTexture] handles resolved: handle uses resolved through next-record 0, uniform-wrapper 0, shift-product 0, address-select 0; uniform wrappers refused for lack of a proof 0; float arms accepted without an exclusion proof 0 (policy texture_handle_float_arm); 0 of 14 uses are one record read for each draw (S13c), the rest tables; tag exclusion searches stopped at a ceiling: candidates 0, full list 14, walk 0, evaluation 0
+[  83.203580] Shader <Info> video_core\shader_cache.cpp:95:NoteProgramDegradations: Shader program 8a2378a4583705e7 degrades in translation, worst informational: undefined_u32=24 (programs whose worst is informational in this game: 128; in the process: 128)
+[  83.216524] Shader <Warning> video_core\shader_cache.cpp:60:NoteUntrackedGlobalAccesses: Storage buffer failed to track for 0 global accesses of program 543f140dc26e2160, and 0 more had no low address to track, using global memory fallbacks; 0 pointer array slots or table entries left out at the storage buffer limit, 1 dynamic pointer leaves without a descriptor (inventory 7.9.46) (programs in this game: 8; in the process: 8)
+[  83.216652] Shader <Warning> video_core\shader_cache.cpp:90:NoteProgramDegradations: Shader program 543f140dc26e2160 degrades in translation, worst image: undeclared_dynamic_pointer_leaf=1 undefined_u32=11 undefined_u1=2 dynamic_texture_index_clamped=16 loop_safety_guard=3 fp32_denorm_flush_and_preserve=1 (programs whose worst is image in this game: 8; in the process: 8)
+[  83.270987] Shader <Info> shader_recompiler\ir_opt\texture_pass.cpp:883:ReportBufferTextureForms: [BufferTexture] handles resolved: handle uses resolved through next-record 0, uniform-wrapper 0, shift-product 0, address-select 0; uniform wrappers refused for lack of a proof 0; float arms accepted without an exclusion proof 0 (policy texture_handle_float_arm); 0 of 14 uses are one record read for each draw (S13c), the rest tables; tag exclusion searches stopped at a ceiling: candidates 0, full list 14, walk 0, evaluation 0
+[  83.291370] Shader <Info> shader_recompiler\ir_opt\texture_pass.cpp:883:ReportBufferTextureForms: [BufferTexture] handles resolved: handle uses resolved through next-record 0, uniform-wrapper 0, shift-product 0, address-select 0; uniform wrappers refused for lack of a proof 0; float arms accepted without an exclusion proof 0 (policy texture_handle_float_arm); 0 of 14 uses are one record read for each draw (S13c), the rest tables; tag exclusion searches stopped at a ceiling: candidates 0, full list 14, walk 0, evaluation 0
+[  83.304626] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program f519552fdad27af0 descriptor (0, 0x160) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 42 proven, 22 not
+[  83.304675] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program f519552fdad27af0 descriptor (0, 0x168) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 42 proven, 23 not
+[  83.304687] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program f519552fdad27af0 descriptor (0, 0x170) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 42 proven, 24 not
+[  83.304697] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1756:operator (): [NativeStorage] no proven write extent: program f519552fdad27af0 descriptor (0, 0x178) reason GlobalWriteLeft (IR opcode refused: none); written descriptors of native programs so far: 42 proven, 25 not
+[  83.318204] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:1038:LoadDiskResources: [Shaders] load: 692 records read; 648 graphics and 44 compute pipelines built, 0 failed; skipped 0 by an older translation, 0 by a device feature, 0 duplicate keys; 0.45 s on 15 threads; file kept, no record to remove, 11152645 bytes
+[  83.318288] Core <Info> video_core\gpu.cpp:387:Start: held_write_grain = grain-4 (origin: default, EDEN_DIRTY_GRAIN not set; grain 4 B, transformation 128 B; mitigation: G below 4 B or misaligned remains)
+[  83.318401] Core <Info> video_core\gpu.cpp:78:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), contained_images=discard (origin: default; experimental: mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), native_gpu_time=nanoseconds (origin: default; experimental: new default; A/B against legacy-ticks owed before main; boundary: process), barrier_noop_fallback=on (origin: default; experimental: mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane reconvergence there is not proven; move the shader disk cache away when changing the mode; boundary: process), texture_handle_float_arm=accept (origin: default; experimental: mitigation: if the unproven arm runs, the use samples the other arms' handle instead of what the arm's bits would name; move the shader disk cache away when changing the mode; boundary: process), native_table_pointers=bind (origin: default; experimental: new default; A/B against off owed before main; move the shader disk cache away when changing the mode; boundary: process), native_form_bits=warn (origin: default; experimental: mitigation: a native instruction with a bit or field its form does not model is lowered as the form it matches and a warning names it; move the shader disk cache away when changing the mode; boundary: process), native_acquire_fences=idle (origin: default; experimental: default since draw-path-plan.md 32.215: in effect only on native channels with native_read_back other than fence (read traps deliver GPU-written data); elsewhere in effect as quiet, as without traps the data arrives late (Ocarina: the brightness varies); boundary: process), vk_pipeline_cache=auto (origin: default; experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed before main; boundary: process), gpu_written_lists=indirect (origin: default; experimental: default since draw-path-plan.md 32.215, SL-5: cut, with the entries of the kinds it carries not read back (only the Vulkan backend carries them; elsewhere they fall back to cut, counted); boundary: process), held_write_answer=mirror (origin: default; experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock owed before main; boundary: process), macro_memory_reads=snapshot (origin: default; experimental: new default: a macro memory read is answered without the drain when nothing sent since the last drained read can have changed it; A/B against drain and verify on the other three games owed before main; boundary: process), diag_skip=off (origin: default; compat; boundary: process), guest_counter_read=plain (origin: default; experimental: new default; A/B against fenced owed before main; boundary: process), gpu_list_reads=auto (origin: default; experimental: new default: per cut, rent (read per entry) or buy (the snapshot) by the measured break-even (15.65); boundary: process), superseded_targets=sweep (origin: default; experimental: mitigation: bytes of a superseded render target are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), render_thread=on (origin: default; experimental: default since draw-path-plan.md 32.215, relaxed, declared: plain draws posted to the render thread, the rest lent; reads ahead of the stream counted; Vulkan only (elsewhere it runs as off, said in the log); boundary: process), acquire_answer=noted (origin: default; experimental: new default, relaxed, declared: a gequal acquire is answered from the last release sent to its word or from memory, without the drain; a busy poll drains at most once per 1 ms; counted; A/B against drain owed before main; boundary: process), gpu_thread_placement=pin (origin: default; experimental: default since draw-path-plan.md 32.215: the GPU threads get a physical core each and the guest cores keep off them (Windows; elsewhere nothing is placed, said in the log); boundary: process), capture_compat=off (origin: default; compat; boundary: process), macro_query_reads=exact (origin: default; compat; boundary: process), collector_reach=skip-free (origin: default; experimental: mitigation: the collector's pass does not spend its cap of images looked at on images it may not take, and a cap of 4096 images walked bounds its cost; who may be deleted does not change; A/B against legacy owed before main; boundary: process), acquire_equal=latched (origin: default; experimental: default since draw-path-plan.md 32.215, SL-3: an equal acquire is not drained for: a suspended one waits for the latch of the landing write, a fresh one met by the published word and memory goes on; boundary: process), native_read_back=trap-early (origin: default; experimental: default since draw-path-plan.md 32.215: GPU-written data is copied back when the guest reads an armed page, the GPU writes over pages read before are copied back after their dispatch and at frame end (native channels only); boundary: process), diag_ceiling=off (origin: default; compat; boundary: process), e2_samples_budget=off (origin: default; compat; boundary: process), uniform_keep_reuse=on (origin: default; experimental: new default (perf-ledger 6.4): reuses fast-UBO stream slices within the open command buffer while no write hits their range; boundary: process)
+[  83.318460] Core <Info> video_core\gpu.cpp:78:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+[  83.318473] Core <Info> video_core\gpu.cpp:78:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+[  83.318610] CheatEngine <Warning> core\memory\cheat_engine.cpp:95:HidKeysDown: Attempted to read input state, but hid is not initialized!
+[  83.318784] HW.GPU <Info> video_core\gpu_thread_placement.cpp:98:PinCurrentThread: [Policy] gpu_thread_placement=pin: GPU front placed on 0xc
+[  83.319092] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[  83.319119] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[  83.319140] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.319237] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[  83.319254] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[  83.319267] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.320040] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'TimeZoneBinary' (0x10000000000080e).
+[  83.321358] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.321490] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:520:GetExternalSteadyClockSourceId: called, clock_source_id=4a80949d-392d-920b-f930-a642613b10cf
+[  83.321520] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:536:GetUserSystemClockContext: called
+[  83.321537] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:923:GetNetworkSystemClockContext: called
+[  83.321552] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:941:IsUserSystemClockAutomaticCorrectionEnabled: called, out_automatic_correction_enabled=true
+[  83.321561] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:1371:GetUserSystemClockAutomaticCorrectionUpdatedTime: called
+[  83.321572] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:897:GetDeviceTimeZoneLocationName: called
+[  83.321598] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:1354:GetDeviceTimeZoneLocationUpdatedTime: called
+[  83.321796] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:544:SetUserSystemClockContext: called
+[  83.323873] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:931:SetNetworkSystemClockContext: called
+[  83.324501] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[  83.324525] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[  83.324543] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.325762] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:951:SetUserSystemClockAutomaticCorrectionEnabled: called, out_automatic_correction_enabled=true
+[  83.326929] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontStandard' (0x100000000000811).
+[  83.327134] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.327215] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontChineseSimple' (0x100000000000814).
+[  83.327428] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:1379:SetUserSystemClockAutomaticCorrectionUpdatedTime: called
+[  83.327543] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.327624] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontChineseSimple' (0x100000000000814).
+[  83.327747] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.327845] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontChineseTraditional' (0x100000000000813).
+[  83.327969] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.328047] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontKorean' (0x100000000000812).
+[  83.328172] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.328244] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontNintendoExtension' (0x100000000000810).
+[  83.328272] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.328285] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontNintendoExtension' (0x100000000000810).
+[  83.328296] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.330439] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontStandard' (0x100000000000811).
+[  83.330513] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.330585] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontChineseSimple' (0x100000000000814).
+[  83.330699] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.330766] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontChineseSimple' (0x100000000000814).
+[  83.330857] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.330941] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontChineseTraditional' (0x100000000000813).
+[  83.330992] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.331057] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontKorean' (0x100000000000812).
+[  83.331105] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.331167] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontNintendoExtension' (0x100000000000810).
+[  83.331184] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.331195] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'FontNintendoExtension' (0x100000000000810).
+[  83.331206] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.331258] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[  83.331269] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[  83.331280] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.331503] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[  83.331518] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[  83.331529] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.331540] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[  83.331548] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[  83.331557] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[  83.418961] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:665:GetVibrationMasterVolume: called, vibration_master_volume=1
+[  83.482505] Service.VI <Warning> core\hle\service\vi\application_display_service.cpp:81:GetManagerDisplayService: (STUBBED) called
+[  83.482859] Service.AM <Info> core\hle\service\am\service\window_controller.cpp:38:GetAppletResourceUserId: called
+[  83.483666] Service.AM <Warning> core\hle\service\am\service\common_state_getter.cpp:353:SetRequestExitToLibraryAppletAtExecuteNextProgramEnabled: (STUBBED) called
+[  83.484174] Service.AM <Warning> core\hle\service\am\service\application_functions.cpp:499:GetGpuErrorDetectedSystemEvent: (STUBBED) called
+[  83.487037] Service.AM <Info> core\hle\service\am\service\window_controller.cpp:57:AcquireForegroundRights: called
+[  83.487216] Service.AM <Info> core\hle\service\am\service\self_controller.cpp:236:SetFocusHandlingMode: called, notify=false background=false suspend=true
+[  83.487434] Service.AM <Info> core\hle\service\am\service\self_controller.cpp:266:SetOutOfFocusSuspendingEnabled: called, enabled=false
+[  83.908610] Service.NS <Info> core\hle\service\ns\read_only_application_control_data_interface.cpp:192:GetApplicationDesiredLanguage: called with supported_languages=00000000
+[  83.909512] Service.AM <Info> core\hle\service\am\service\self_controller.cpp:236:SetFocusHandlingMode: called, notify=false background=false suspend=true
+[  83.909585] Service.AM <Info> core\hle\service\am\service\self_controller.cpp:266:SetOutOfFocusSuspendingEnabled: called, enabled=true
+[  83.909666] Service.AM <Info> core\hle\service\am\service\self_controller.cpp:218:SetOperationModeChangedNotification: called, enabled=true
+[  83.909750] Service.AM <Info> core\hle\service\am\service\self_controller.cpp:227:SetPerformanceModeChangedNotification: called, enabled=true
+[  83.909908] Service.AM <Info> core\hle\service\am\service\self_controller.cpp:247:SetRestartMessageEnabled: called, enabled=true
+[  83.990168] Service.NVDRV <Warning> core\hle\service\nvdrv\nvdrv_interface.cpp:251:SetGraphicsFirmwareMemoryMarginEnabled: (STUBBED) called
+[  84.066770] Service.NVDRV <Warning> core\hle\service\nvdrv\nvdrv_interface.cpp:43:Open: /dev/nvhost-prof-gpu cannot be opened in production
+[  84.399651] HW.GPU <Info> video_core\engines\kepler_compute.cpp:158:KeplerCompute: [QmdRead] the QMD an inline launch (0x107) has just written is served from the engine's registers (exact: nothing runs on the back between the write and the read); every other QMD read flushes as before (QR-1)
+[  84.399769] HW.GPU <Info> video_core\gpu.cpp:155:InitChannel: GPU timestamp: native channel, reports in nanoseconds (policy native_gpu_time=nanoseconds); GPU Clocks=Boost divides the time since the last present by 4
+[  84.400280] Service.NVDRV <Warning> core\hle\service\nvdrv\devices\nvhost_gpu.cpp:181:SetErrorNotifier: (STUBBED) called, offset=0, size=1000, mem=49E
+[  84.400505] Service.NVDRV <Info> core\hle\service\nvdrv\devices\nvhost_gpu.cpp:549:ChannelSetTimeout: called, timeout=0x3e8
+[  84.418767] HW.GPU <Info> video_core\gpu_thread_placement.cpp:98:PinCurrentThread: [Policy] gpu_thread_placement=pin: GPU back placed on 0x30
+[  84.418828] HW.GPU <Info> video_core\gpu_split.cpp:721:BackLoopImpl: [InlineUploadRuns] a compute macro's upload words that follow each other in the ring are written as one inline upload per 4 KiB page (docs/draw-path-plan.md 32.199)
+[  84.418890] HW.GPU <Info> video_core\gpu_split.cpp:176:MaybeStart: [MacroMemoryReads] macro_memory_reads=snapshot: the front answers its macro memory reads without the drain when nothing sent since the last drained read can have changed the words (docs/draw-path-plan.md 14.3); statistics line off
+[  84.418927] HW.GPU <Info> video_core\gpu_split.cpp:194:MaybeStart: GPU thread split: engine methods run on a second thread, macros on the first
+[  84.421283] Service.NVDRV <Warning> core\hle\service\nvdrv\devices\nvhost_gpu.cpp:181:SetErrorNotifier: (STUBBED) called, offset=0, size=1000, mem=4A2
+[  84.421342] Service.NVDRV <Info> core\hle\service\nvdrv\devices\nvhost_gpu.cpp:549:ChannelSetTimeout: called, timeout=0x3e8
+[  85.405390] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:1428:GetTouchScreenMode: called, touch_screen_mode=1
+[  85.406768] Service.HID <Info> hid_core\frontend\emulated_controller.cpp:1358:SetPollingMode: Set polling mode 0, device_index=3
+[  85.412749] Service.ACC <Warning> core\hle\service\acc\acc.cpp:1023:InitializeApplicationInfoV2: (STUBBED) called
+[  85.413048] Service.AM <Info> core\hle\service\am\service\application_functions.cpp:138:PopLaunchParameter: called, kind=2
+[  85.414179] Service.ACC <Error> core\hle\service\acc\acc.cpp:1011:IsUserAccountSwitchLocked: nacp_unique is null!
+[  85.414404] Service.AOC <Warning> core\hle\service\aoc\addon_content_manager.cpp:201:CheckAddOnContentMountStatus: (STUBBED) called
+[  85.414441] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1019:SendNativeVibrationValues: Native vibration batch flags=0x2, aruid=81, handles=2, values=2
+[  85.417803] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1019:SendNativeVibrationValues: Native vibration batch flags=0x2, aruid=81, handles=2, values=2
+[  85.422792] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1019:SendNativeVibrationValues: Native vibration batch flags=0x2, aruid=81, handles=2, values=2
+[  85.427794] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1019:SendNativeVibrationValues: Native vibration batch flags=0x2, aruid=81, handles=2, values=2
+[  85.432795] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1019:SendNativeVibrationValues: Native vibration batch flags=0x2, aruid=81, handles=2, values=2
+[  85.437798] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1019:SendNativeVibrationValues: Native vibration batch flags=0x2, aruid=81, handles=2, values=2
+[  85.442796] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1019:SendNativeVibrationValues: Native vibration batch flags=0x2, aruid=81, handles=2, values=2
+[  85.447790] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1019:SendNativeVibrationValues: Native vibration batch flags=0x2, aruid=81, handles=2, values=2
+[  85.470288] Service.Audio <Info> audio_core\sink\sdl3_sink.cpp:124:SDLSinkStream: Opening SDL stream 0x28495f76c70 with: rate 48000 channels 2 (system channels 2)  format 33056
+[  85.470347] Service.Audio <Info> audio_core\sink\sdl3_sink.cpp:124:SDLSinkStream: Opening SDL stream 0x28495f76d60 with: rate 48000 channels 2 (system channels 2)  format 33056
+[  85.479116] Service.Audio <Warning> core\hle\service\audio\audio_device.cpp:198:SetAudioDeviceOutputVolumeAutoTuneEnabled: (STUBBED) called
+[  85.500604] Service.Audio <Warning> core\hle\service\audio\audio_device.cpp:198:SetAudioDeviceOutputVolumeAutoTuneEnabled: (STUBBED) called
+[  86.249928] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1516:RegisterNativeInputMemory: Native input memory mode=0, parameters=0x780/0x438/0x1, aruid=81, size=0xc000
+[  86.250247] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1669:SetNmouseButtonConfiguration: Native Joy-Con mouse buttons: side=0, config=0x500030400000201, aruid=81
+[  86.250398] Service.HID <Info> core\hle\service\hid\hid_server.cpp:1669:SetNmouseButtonConfiguration: Native Joy-Con mouse buttons: side=1, config=0x500040003000201, aruid=81
+[  86.705501] Service.AM <Warning> core\hle\service\am\service\self_controller.cpp:357:GetIdleTimeDetectionExtension: (STUBBED) called
+[  86.738229] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:917:QueueNativeImage: Native present size 2560x1440
+[  86.738304] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:968:QueueNativeImage: Native present swap interval 1 (word 12 = 0x1003c)
+[  86.738321] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:997:QueueNativeImage: Native image queued for display (#1 of this session): image=1, slot=0, fence=1/10, dimensions=3840x2160, outstanding=1
+[  86.757068] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:997:QueueNativeImage: Native image queued for display (#2 of this session): image=3, slot=1, fence=1/19, dimensions=3840x2160, outstanding=1
+[  86.758719] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:997:QueueNativeImage: Native image queued for display (#3 of this session): image=4, slot=0, fence=1/26, dimensions=3840x2160, outstanding=2
+[  86.813957] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:997:QueueNativeImage: Native image queued for display (#4 of this session): image=3, slot=1, fence=1/33, dimensions=3840x2160, outstanding=2
+[  86.839909] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:997:QueueNativeImage: Native image queued for display (#5 of this session): image=4, slot=0, fence=1/40, dimensions=3840x2160, outstanding=1
+[  86.840739] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:997:QueueNativeImage: Native image queued for display (#6 of this session): image=3, slot=1, fence=1/47, dimensions=3840x2160, outstanding=2
+[  86.852773] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:997:QueueNativeImage: Native image queued for display (#7 of this session): image=4, slot=0, fence=1/54, dimensions=3840x2160, outstanding=2
+[  88.225302] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:997:QueueNativeImage: Native image queued for display (#8 of this session): image=3, slot=0, fence=1/62, dimensions=3840x2160, outstanding=1
+[  88.264582] HW.Memory <Info> core\memory.cpp:617:operator (): [ReadBack] native_read_back with traps: GPU writes of native channels arm read traps; read protection: the blanket one (reactive flushing on, or no fastmem): armed pages drop the cores' read areas
+[  88.264696] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a216170: no GPU-written page, a written binding reaches device page 0x21721000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 1 in this session
+[  88.264737] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a216180: no GPU-written page, a written binding reaches device page 0x21721000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 2 in this session
+[  88.264821] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a016000: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 3 in this session
+[  88.264837] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a01601c: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 4 in this session
+[  88.264847] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a01609c: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 5 in this session
+[  88.264871] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a0161c0: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 6 in this session
+[  88.264889] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a0161f8: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 7 in this session
+[  88.264907] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a016604: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 8 in this session
+[  88.264916] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a016650: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 9 in this session
+[  88.264930] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a01671c: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 10 in this session
+[  88.264942] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a016768: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 11 in this session
+[  88.264960] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a016834: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 12 in this session
+[  88.264977] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a016880: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 13 in this session
+[  88.265001] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a016bec: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 14 in this session
+[  88.265018] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a016d04: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 15 in this session
+[  88.265028] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a016e1c: no GPU-written page, a written binding reaches device page 0x21521000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 16 in this session
+[  88.265147] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a1a01b1f4: no GPU-written page, a written binding reaches device page 0x21526000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 32 in this session
+[  88.295056] Shader <Info> video_core\shader_environment.cpp:605:LowerNativeCode: native BRX at instruction 522 (stage index 4): table words 0x20b0 0x3390 0x4670 0x5950, base 0x0, 4 targets, capture 3415
+[  88.295118] Shader <Info> video_core\shader_environment.cpp:605:LowerNativeCode: native BRX at instruction 2153 (stage index 4): table words 0x86a0 0x9530 0xa110 0xb4c0 0xb4c0, base 0x0, 4 targets, capture 3415
+[  88.316753] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e805000 (start address = 0x0000008e803000, size = 69632)
+[  88.316789] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e806000 (start address = 0x0000008e803000, size = 69632)
+[  88.316834] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e807000 (start address = 0x0000008e803000, size = 69632)
+[  88.316844] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e808000 (start address = 0x0000008e803000, size = 69632)
+[  88.316852] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e809000 (start address = 0x0000008e803000, size = 69632)
+[  88.316859] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e80a000 (start address = 0x0000008e803000, size = 69632)
+[  88.316866] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e80b000 (start address = 0x0000008e803000, size = 69632)
+[  88.316874] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e80c000 (start address = 0x0000008e803000, size = 69632)
+[  88.316881] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e80d000 (start address = 0x0000008e803000, size = 69632)
+[  88.316888] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e80e000 (start address = 0x0000008e803000, size = 69632)
+[  88.316895] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e80f000 (start address = 0x0000008e803000, size = 69632)
+[  88.316902] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e810000 (start address = 0x0000008e803000, size = 69632)
+[  88.316909] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e813000 (start address = 0x0000008e803000, size = 69632)
+[  88.322276] Shader <Info> video_core\shader_environment.cpp:605:LowerNativeCode: native BRX at instruction 30 (stage index 4): table words 0x1f0 0x230 0x270 0x2b0 0x2f0, base 0x0, 5 targets, capture 72
+[  88.322358] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7f3000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322372] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7f4000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322381] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7f5000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322388] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7f6000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322396] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7f7000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322404] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7f8000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322412] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7f9000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322419] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7fa000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322428] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7fb000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322435] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7fc000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322443] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7fd000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322494] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7fe000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322505] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e7ff000 (start address = 0x0000008e7f1000, size = 61440)
+[  88.322513] HW.Memory <Error> core/device_memory_manager.inc:569:operator (): Unmapped Device ReadBlock @ 0x0000008e800000 (start address = 0x0000008e800000, size = 8192)
+[  88.347841] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a19e1855c: no GPU-written page, a written binding reaches device page 0x21323000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 64 in this session
+[  88.348760] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 1): cbuf index 0 gpu_addr=0x1 mapped=0x0 contiguous=0x0 written
+[  88.349036] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 2): cbuf index 0 gpu_addr=0x1 mapped=0x0 contiguous=0x0 read
+[  88.349237] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 3): cbuf index 0 gpu_addr=0x1 mapped=0x0 contiguous=0x0 read
+[  88.349707] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 4): cbuf index 0 gpu_addr=0x109 mapped=0x0 contiguous=0x0 read
+[  88.349724] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 5): cbuf index 0 gpu_addr=0x1 mapped=0x0 contiguous=0x0 read
+[  88.349734] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 6): cbuf index 0 gpu_addr=0x400000003f000000 mapped=0x0 contiguous=0x0 read
+[  88.349744] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 7): cbuf index 0 gpu_addr=0x2cf00000000 mapped=0x0 contiguous=0x0 read
+[  88.349752] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 8): cbuf index 0 gpu_addr=0x3f8000003f800000 mapped=0x0 contiguous=0x0 read
+[  88.349759] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 9): cbuf index 0 gpu_addr=0x3e4ccccd38d1b717 mapped=0x0 contiguous=0x0 read
+[  88.349767] HW.GPU <Warning> video_core/buffer_cache/buffer_cache.h:4628:ApplyNativeStorageEffects: native storage binding is null (unmapped, total 10): cbuf index 0 gpu_addr=0x1 mapped=0x0 contiguous=0x0 read
+[  88.512300] HW.GPU <Warning> video_core\dma_pusher.cpp:445:NoteReachedEntry: [GpuWrittenLists] entry at 0x1a19e16000: no GPU-written page, a written binding reaches device page 0x21321000 past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); 128 in this session
+[  88.570125] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:997:QueueNativeImage: Native image queued for display (#16 of this session): image=3, slot=0, fence=1/118, dimensions=3840x2160, outstanding=2
+[  88.597028] Frontend <Warning> qt_common/render/emu_thread.h:65:ForceStop: Force stopping EmuThread
+[  88.597066] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:665:GetVibrationMasterVolume: called, vibration_master_volume=1
+[  88.597122] Frontend <Warning> qt_common/render/emu_thread.h:65:ForceStop: Force stopping EmuThread
+[  88.600257] Service.AM <Info> core\hle\service\am\service\graphics_supervisor.cpp:646:~IVi2Session: Native images queued for display by this session: 17 (exact total; the line per image is logged for the first 8 and then for the powers of two)
+[  88.600333] Service.NVDRV <Warning> core\hle\service\nvdrv\core\nvmap.cpp:250:UnpinHandle: Pin count imbalance detected!
+[  88.600350] Service.NVDRV <Warning> core\hle\service\nvdrv\core\nvmap.cpp:250:UnpinHandle: Pin count imbalance detected!
+[  88.600361] Service.NVDRV <Warning> core\hle\service\nvdrv\core\nvmap.cpp:250:UnpinHandle: Pin count imbalance detected!
+[  88.600368] Service.NVDRV <Warning> core\hle\service\nvdrv\core\nvmap.cpp:250:UnpinHandle: Pin count imbalance detected!
+[  88.600390] Service.NVDRV <Warning> core\hle\service\nvdrv\core\nvmap.cpp:250:UnpinHandle: Pin count imbalance detected!
+[  88.600400] Service.NVDRV <Warning> core\hle\service\nvdrv\core\nvmap.cpp:250:UnpinHandle: Pin count imbalance detected!
+[  88.611700] Frontend <Warning> qt_common/render/emu_thread.h:65:ForceStop: Force stopping EmuThread
+[  88.619498] Service.Audio <Info> audio_core\renderer\system_manager.cpp:61:Stop: [SessionLifecycle] audio renderer manager stopped, 1 render system(s) still registered
+[  88.620338] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:544:SetUserSystemClockContext: called
+[  88.622508] Service.SET <Info> core\hle\service\set\system_settings_server.cpp:931:SetNetworkSystemClockContext: called
+[  88.628589] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.637195] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.637492] Frontend <Warning> qt_common/render/emu_thread.h:65:ForceStop: Force stopping EmuThread
+[  88.637842] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.638465] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.638661] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.641769] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.655507] Core <Info> core\core.cpp:618:operator (): [SessionLifecycle] unmaps held since phase 1 ran after phase 4: gpu_va=1621 va_frees=1621 heap=0 device=3131
+[  88.655578] Core <Info> core\core.cpp:630:ShutdownMainProcess: [SessionLifecycle] state=Stopped from=Running phase_ms=41.017/0.808/2.470/14.143 discards syncpoints=0 fences=0 ring=0 pipeline_tasks=0 front_queue=0 deferred_unmaps=6373 dropped_unmaps=0 null_accesses=0 refused_remaps=0 owner_fallbacks=0 violations=0
+[  88.733562] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.781364] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.836701] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.838046] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.839644] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.840095] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.843193] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  88.957515] HW.Memory <Info> common\host_memory.cpp:424:RestoreKeptProtections: Split unmap: 2 protected runs of the kept parts restored after the remap (split 1 with protections, 2 runs this session)
+[  88.957974] HW.Memory <Info> common\host_memory.cpp:424:RestoreKeptProtections: Split unmap: 2 protected runs of the kept parts restored after the remap (split 2 with protections, 4 runs this session)
+[  88.958372] HW.Memory <Info> common\host_memory.cpp:424:RestoreKeptProtections: Split unmap: 1 protected runs of the kept parts restored after the remap (split 3 with protections, 5 runs this session)
+[  89.007290] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  89.113771] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  89.139372] HW.GPU <Info> video_core\health.cpp:15:ReportHealth: [Health] session summary: signs that weigh and are not zero: 2 (storage 1, textures 0, rejections 0, translation image 1)
+[  89.139435] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[  89.139508] HW.GPU <Info> video_core\health.cpp:15:ReportHealth: [Health] translation: programs said 280; image: undeclared_dynamic_pointer_leaf=3/3; precision: fp16_lowered_to_fp32=12/17272 fp32_denorm_flush_and_preserve=222/222 fp32_denorm_preserve_unsupported=9/9; informational: undefined_u32=214/1739 undefined_u1=135/374 dynamic_texture_index_clamped=28/133 loop_safety_guard=64/120 barrier_without_device_memory=15/84
+[  89.139547] HW.GPU <Info> video_core\health.cpp:15:ReportHealth: [Health] storage: native_null_unmapped=10
+[  89.139559] HW.GPU <Info> video_core\health.cpp:15:ReportHealth: [Health] textures: view_null_address_zero=2
+[  89.139567] HW.GPU <Info> video_core\health.cpp:15:ReportHealth: [Health] rejections: none
+[  89.144702] Frontend <Info> yuzu\game\game_list.cpp:255:ResumeAfterGame: Library during game: paints=0 media_requests=0 media_discarded=0 (requests refused while suspended count in both)
+[  89.179847] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  89.190724] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[  89.200992] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  89.209683] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[  89.273411] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[  89.287767] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[  89.293153] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  89.299256] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[  89.301564] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.8.0) applied successfully
+[  89.305518] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.9.0) applied successfully
+[  89.310736] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  89.314032] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[  89.316745] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  89.319265] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[  89.331048] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  89.332779] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.7.0) applied successfully
+[  89.341842] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[  89.348995] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[  89.350121] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[  89.351799] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.6.0) applied successfully
+[  89.356567] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[ 536.504675] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[ 536.507346] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini

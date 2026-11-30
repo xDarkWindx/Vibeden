@@ -1,0 +1,565 @@
+[   0.000927] Frontend <Info> qt_common\qt_common.cpp:244:Init: Vibeden Version: Vibeden Development Build | HEAD-ad195e8032-HEAD
+[   0.001013] Frontend <Info> qt_common\qt_common.cpp:163:LogRuntimes: MSVC Compiler: 1951 Runtime: 14.44.35211.0
+[   0.001025] Frontend <Info> qt_common\qt_common.cpp:172:LogRuntimes: Qt Compile: 6.11.1 Runtime: 6.11.1
+[   0.001032] Frontend <Info> qt_common\qt_common.cpp:260:Init: Host CPU: AMD Ryzen 7 5700X 8-Core Processor              | AVX2 | FMA
+[   0.001044] Frontend <Info> qt_common\qt_common.cpp:262:Init: Host CPU Cores: 8
+[   0.001050] Frontend <Info> qt_common\qt_common.cpp:265:Init: Host CPU Threads: 16
+[   0.001249] Frontend <Info> qt_common\qt_common.cpp:266:Init: Host OS: Windows 11 Version 25H2 (Build 26200.9974)
+[   0.001278] Frontend <Info> qt_common\qt_common.cpp:268:Init: Host RAM: 63.92 GiB
+[   0.001284] Frontend <Info> qt_common\qt_common.cpp:269:Init: Host Swap: 64.00 GiB
+[   0.001318] Frontend <Info> qt_common\qt_common.cpp:274:Init: Host Timer Resolution: 0.5000 ms
+[   0.075350] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[   0.079052] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[   0.085486] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Tracex
+[   0.085516] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Debugx
+[   0.738326] Input <Info> input_common\drivers\udp_client.cpp:144:UDPClient: Udp Initialization started
+[   0.738378] Input <Info> input_common\drivers\udp_client.cpp:338:StartCommunication: Starting communication with UDP input server on 127.0.0.1:26760
+[   0.861076] Input <Info> input_common\drivers\joycon.cpp:25:Joycons: Joycon driver Initialization started
+[   0.983646] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[   0.983687] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[   0.983746] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[   0.983773] Frontend <Info> yuzu\main_window.cpp:4968:SetFirmwareVersion: Installed firmware: No firmware available
+[   1.083576] Frontend <Info> yuzu\main_window.cpp:1045:ReadThemeChoice: Old theme 'colorful_dark' migrated to the appearance choice v2|ui=classic|uiv=|uio=colors:dark-colorful|lib=classic|libv=|libo=
+[   1.138201] Frontend <Info> yuzu\main_window.cpp:1146:ApplyTheme: Theme applied: ui=classic/ library=classic/
+[   1.382472] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   1.494021] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   1.544056] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   1.639159] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   1.690727] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   1.758990] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   2.202917] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   2.248277] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   2.301669] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   2.316604] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   2.318132] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   2.318544] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   2.321555] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   2.501280] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   2.802425] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   3.073279] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[   3.490168] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   3.633409] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[   3.796831] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   3.891761] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[   5.022632] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[   5.342225] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[   5.389116] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   5.449594] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[   5.502240] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.8.0) applied successfully
+[   5.542468] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.9.0) applied successfully
+[   5.571714] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   5.589171] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[   5.602687] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   5.633586] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[   5.710443] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   5.713143] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.7.0) applied successfully
+[   5.729104] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[   5.741616] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[   5.747640] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[   5.750215] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.6.0) applied successfully
+[   5.759721] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[  32.500282] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[  32.509459] Audio.Sink <Info> audio_core\sink\sdl3_sink.cpp:42:InitializeAudio: SDL audio driver: wasapi
+[  32.509690] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[  82.592054] Frontend <Info> yuzu\main_window.cpp:3903:operator (): Theme applied from the settings: v2|ui=classic|uiv=|uio=colors:default-colorful|lib=classic|libv=|libo=
+[  82.592939] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Tracex
+[  82.592961] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Debugx
+[  82.593906] Config <Info> common\settings.cpp:135:LogSettings: Vibeden Configuration:
+[  82.593924] Config <Info> common\settings.cpp:137:LogSettings: M- LibraryApplet.enable_overlay: true
+[  82.593933] Config <Info> common\settings.cpp:137:LogSettings: M- Network.network_interface: Wi-Fi
+[  82.593940] Config <Info> common\settings.cpp:137:LogSettings: M- Miscellaneous.flush_line: true
+[  82.593947] Config <Info> common\settings.cpp:137:LogSettings: M- Miscellaneous.log_filter: *:Info xKernel.SVC:Tracex xKernel.SVC:Debugx
+[  82.593954] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.use_auto_stub: true
+[  82.593961] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.serial_unit: 1323915497
+[  82.593968] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.serial_battery: 631893356
+[  82.593975] Config <Info> common\settings.cpp:137:LogSettings: M- System.custom_rtc: 1796034029
+[  82.593982] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.use_asynchronous_shaders: true
+[  82.593988] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.async_presentation: true
+[  82.593995] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.force_max_clock: true
+[  82.594002] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.astc_recompression: Bc3
+[  82.594009] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.gpu_accuracy: Low
+[  82.594016] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.anti_aliasing: Smaa
+[  82.594023] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.scaling_filter: ScaleForce
+[  82.594029] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.use_vsync: Immediate
+[  82.594036] Config <Info> common\settings.cpp:137:LogSettings: M- Core.memory_layout_mode: Memory_12Gb
+[  82.594043] Config <Info> common\settings.cpp:137:LogSettings: M- Audio.volume: 61
+[  82.594050] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.output_engine: auto
+[  82.594056] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.output_device: auto
+[  82.594063] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.input_device: auto
+[  82.594070] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.audio_muted: false
+[  82.594077] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.dump_audio_commands: false
+[  82.594083] Config <Info> common\settings.cpp:137:LogSettings: -- Core.use_multi_core: true
+[  82.594090] Config <Info> common\settings.cpp:137:LogSettings: -- Core.use_speed_limit: true
+[  82.594097] Config <Info> common\settings.cpp:137:LogSettings: -- Core.speed_limit: 100
+[  82.594103] Config <Info> common\settings.cpp:137:LogSettings: -- Core.slow_speed_limit: 50
+[  82.594110] Config <Info> common\settings.cpp:137:LogSettings: -- Core.turbo_speed_limit: 200
+[  82.594117] Config <Info> common\settings.cpp:137:LogSettings: -- Core.current_speed_mode: Standard
+[  82.594123] Config <Info> common\settings.cpp:137:LogSettings: -- Core.sync_core_speed: false
+[  82.594130] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_backend: Dynarmic
+[  82.594137] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_accuracy: Auto
+[  82.594143] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.use_custom_cpu_ticks: false
+[  82.594150] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_ticks: 16000
+[  82.594156] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_page_tables: true
+[  82.594163] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_block_linking: true
+[  82.594172] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_return_stack_buffer: true
+[  82.594180] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fast_dispatcher: true
+[  82.594187] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_context_elimination: true
+[  82.594194] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_const_prop: true
+[  82.594200] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_misc_ir: true
+[  82.594208] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_reduce_misalign_checks: true
+[  82.594214] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fastmem: true
+[  82.594221] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fastmem_exclusives: true
+[  82.594228] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_recompile_exclusives: true
+[  82.594235] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_ignore_memory_aborts: true
+[  82.594241] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_host_mmu: true
+[  82.594248] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_unfuse_fma: true
+[  82.594254] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_reduce_fp_error: true
+[  82.594261] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_ignore_standard_fpcr: true
+[  82.594268] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_inaccurate_nan: true
+[  82.594275] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_fastmem_check: true
+[  82.594281] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_ignore_global_monitor: true
+[  82.594288] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.backend: Vulkan
+[  82.594295] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vulkan_device: 0
+[  82.594301] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.resolution_setup: Res1X
+[  82.594308] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fsr_sharpening_slider: 25
+[  82.594314] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.aspect_ratio: R16_9
+[  82.594321] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_chain: 
+[  82.594328] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_preset: 
+[  82.594334] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_enabled: true
+[  82.594341] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen: false
+[  82.594347] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_multiplier: 2
+[  82.594354] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_target_rate: 0
+[  82.594361] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_flow_scale_auto: true
+[  82.594368] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_flow_scale: 75
+[  82.594374] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_queue_target: 0
+[  82.594381] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_dump_flow: false
+[  82.594388] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_asynchronous_gpu_emulation: true
+[  82.594394] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fullscreen_mode: Borderless
+[  82.594401] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_red: 0
+[  82.594408] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_green: 0
+[  82.594414] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_blue: 0
+[  82.594421] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.dma_accuracy: Default
+[  82.594427] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_fence_behavior: Default
+[  82.594434] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vram_usage_mode: Conservative
+[  82.594479] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.nvdec_emulation: Cpu
+[  82.594488] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.max_anisotropy: Automatic
+[  82.594495] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.accelerate_astc: Gpu
+[  82.594502] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_pacing_mode: Target_Auto
+[  82.594509] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.sync_memory_operations: false
+[  82.594515] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_disk_shader_cache: true
+[  82.594522] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_vulkan_driver_pipeline_cache: true
+[  82.594530] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.enable_compute_pipelines: false
+[  82.594537] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_video_framerate: false
+[  82.594544] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_reactive_flushing: true
+[  82.594550] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.barrier_feedback_loops: true
+[  82.594557] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.enable_buffer_history: false
+[  82.594563] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.skip_cpu_inner_invalidation: false
+[  82.594570] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fix_bloom_effects: false
+[  82.594577] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.emulate_bgr565: false
+[  82.594583] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_texture_size: Large
+[  82.594590] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_stream_size: Medium
+[  82.594596] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_chunk_size: Medium
+[  82.594603] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_enabled: false
+[  82.594610] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.dyna_state: EDS2
+[  82.594616] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.sample_shading_fraction: 0
+[  82.594623] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vertex_input_dynamic_state: true
+[  82.594629] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.debug: false
+[  82.594636] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.shader_feedback: false
+[  82.594643] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.nsight_aftermath: false
+[  82.594656] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.disable_shader_loop_safety_checks: false
+[  82.594663] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.renderdoc_hotkey: false
+[  82.594670] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.disable_buffer_reorder: false
+[  82.594677] Config <Info> common\settings.cpp:137:LogSettings: -- System.fast_cpu_time: Normal
+[  82.594683] Config <Info> common\settings.cpp:137:LogSettings: -- System.fast_gpu_time: Boost
+[  82.594690] Config <Info> common\settings.cpp:137:LogSettings: -- System.language_index: EnglishAmerican
+[  82.594697] Config <Info> common\settings.cpp:137:LogSettings: -- System.region_index: Usa
+[  82.594703] Config <Info> common\settings.cpp:137:LogSettings: -- System.time_zone_index: Auto
+[  82.594710] Config <Info> common\settings.cpp:137:LogSettings: -- System.custom_rtc_enabled: false
+[  82.594717] Config <Info> common\settings.cpp:137:LogSettings: -- System.custom_rtc_offset: 0
+[  82.594723] Config <Info> common\settings.cpp:137:LogSettings: -- System.rng_seed_enabled: false
+[  82.594730] Config <Info> common\settings.cpp:137:LogSettings: -- System.rng_seed: 0
+[  82.594737] Config <Info> common\settings.cpp:137:LogSettings: -- System.device_name: Eden
+[  82.594743] Config <Info> common\settings.cpp:137:LogSettings: -- System.current_user: 0
+[  82.594751] Config <Info> common\settings.cpp:137:LogSettings: -- System.use_docked_mode: Docked
+[  82.594758] Config <Info> common\settings.cpp:137:LogSettings: -- System.sound_index: Stereo
+[  82.594765] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.use_virtual_sd: true
+[  82.594772] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_inserted: false
+[  82.594778] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_current_game: false
+[  82.594785] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_path: 
+[  82.594792] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.ext_content_from_game_dirs: true
+[  82.594798] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_gdbstub: false
+[  82.594805] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gdbstub_port: 6543
+[  82.594812] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.program_args: 
+[  82.594818] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_exefs: false
+[  82.594825] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_nso: false
+[  82.594831] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.enable_fs_access_log: false
+[  82.594838] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.reporting_services: false
+[  82.594845] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.quest_flag: false
+[  82.594851] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_dev_keys: false
+[  82.594858] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.extended_logging: false
+[  82.594865] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_debug_asserts: false
+[  82.594871] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.enable_all_controllers: false
+[  82.594878] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.perform_vulkan_check: true
+[  82.594884] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_web_applet: true
+[  82.594891] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_level: Off
+[  82.594898] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_vulkan_calls: true
+[  82.594904] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_shader_dumps: false
+[  82.594911] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_memory_tracking: true
+[  82.594918] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_driver_debug: true
+[  82.594924] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_ring_buffer_size: 512
+[  82.594931] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.frame_stats_window_s: 4
+[  82.594937] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.debug_knobs: 0
+[  82.594944] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_guest_shaders: false
+[  82.594950] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_macros: false
+[  82.594957] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_macro_jit: false
+[  82.594963] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_macro_hle: false
+[  82.594970] Config <Info> common\settings.cpp:137:LogSettings: -- Miscellaneous.censor_username: true
+[  82.594977] Config <Info> common\settings.cpp:137:LogSettings: -- Miscellaneous.first_launch: true
+[  82.594983] Config <Info> common\settings.cpp:137:LogSettings: -- Network.airplane_mode: true
+[  82.594990] Config <Info> common\settings.cpp:137:LogSettings: -- WebService.web_api_url: api.ynet-fun.xyz
+[  82.594997] Config <Info> common\settings.cpp:137:LogSettings: -- WebService.eden_username: Eden
+[  82.595003] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.disable_wgi_xinput: false
+[  82.595010] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_raw_input: false
+[  82.595017] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.controller_navigation: true
+[  82.595025] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_joycon_driver: true
+[  82.595031] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_procon_driver: false
+[  82.595038] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.vibration_enabled: true
+[  82.595045] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_accurate_vibrations: false
+[  82.595051] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.motion_enabled: true
+[  82.595058] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.udp_input_servers: 127.0.0.1:26760
+[  82.595065] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_udp_controller: false
+[  82.595071] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.pause_tas_on_load: true
+[  82.595078] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_enable: false
+[  82.595085] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_loop: false
+[  82.595091] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_show_recording_dialog: true
+[  82.595098] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning: false
+[  82.595105] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_sensitivity: 50
+[  82.595111] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_enabled: false
+[  82.595118] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_x_sensitivity: 50
+[  82.595125] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_y_sensitivity: 50
+[  82.595131] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_deadzone_counterweight: 20
+[  82.595138] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_decay_strength: 18
+[  82.595144] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_min_decay: 6
+[  82.595151] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.emulate_analog_keyboard: false
+[  82.595158] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.keyboard_enabled: false
+[  82.595164] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.debug_pad_enabled: false
+[  82.595171] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.touch_device: min_x:100,min_y:50,max_x:1800,max_y:850
+[  82.595178] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.touch_from_button_map: 0
+[  82.595185] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_ring_controller: true
+[  82.595191] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_ir_sensor: false
+[  82.595198] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.ir_sensor_device: auto
+[  82.595204] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.random_amiibo_id: false
+[  82.595211] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.cabinet_applet_mode: LLE
+[  82.595218] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.controller_applet_mode: HLE
+[  82.595224] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.data_erase_applet_mode: HLE
+[  82.595231] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.error_applet_mode: LLE
+[  82.595237] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.net_connect_applet_mode: LLE
+[  82.595244] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.player_select_applet_mode: LLE
+[  82.595251] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.swkbd_applet_mode: HLE
+[  82.595257] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.mii_edit_applet_mode: LLE
+[  82.595264] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.web_applet_mode: HLE
+[  82.595270] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.shop_applet_mode: HLE
+[  82.595278] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.photo_viewer_applet_mode: LLE
+[  82.595285] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.offline_web_applet_mode: LLE
+[  82.595292] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.login_share_applet_mode: HLE
+[  82.595299] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.wifi_web_auth_applet_mode: HLE
+[  82.595305] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.my_page_applet_mode: LLE
+[  82.595313] Config <Info> common\settings.cpp:140:LogSettings: CacheDir: E:\EmuRoms\Emuladores\Vibeden\user\cache
+[  82.595320] Config <Info> common\settings.cpp:141:LogSettings: ConfigDir: E:\EmuRoms\Emuladores\Vibeden\user\config
+[  82.595327] Config <Info> common\settings.cpp:142:LogSettings: LoadDir: E:/EmuRoms/Emuladores/eden-fefw/user/load
+[  82.595334] Config <Info> common\settings.cpp:143:LogSettings: NANDDir: E:/EmuRoms/Emuladores/eden-fefw/user/nand
+[  82.595341] Config <Info> common\settings.cpp:144:LogSettings: SaveDir: E:/EmuRoms/Emuladores/eden-fefw/user/nand
+[  82.595348] Config <Info> common\settings.cpp:145:LogSettings: SDMCDir: E:/EmuRoms/Emuladores/eden-fefw/user/sdmc
+[  82.596843] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[  82.599549] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[  82.636383] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.645044] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.645451] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.646079] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.646462] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.650129] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.741933] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.785459] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.839501] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.840358] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.841580] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.841991] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  82.844929] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  83.003530] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[  83.050715] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  83.056154] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[  83.066810] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  83.069966] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[  83.073029] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  83.075719] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[  83.101925] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[  83.108553] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[  83.111517] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  83.117223] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[  83.119675] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.8.0) applied successfully
+[  83.123447] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.9.0) applied successfully
+[  83.128354] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  83.131484] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[  83.134084] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  83.136545] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[  83.148030] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[  83.149755] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.7.0) applied successfully
+[  83.158459] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[  83.165509] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[  83.166663] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[  83.168217] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.6.0) applied successfully
+[  83.172791] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[  99.421208] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[  99.421411] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[ 120.964586] Frontend <Info> yuzu\main_window.cpp:3903:operator (): Theme applied from the settings: v2|ui=classic|uiv=|uio=colors:default|lib=classic|libv=|libo=
+[ 120.965294] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Tracex
+[ 120.965312] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Debugx
+[ 120.966279] Config <Info> common\settings.cpp:135:LogSettings: Vibeden Configuration:
+[ 120.966297] Config <Info> common\settings.cpp:137:LogSettings: M- LibraryApplet.enable_overlay: true
+[ 120.966306] Config <Info> common\settings.cpp:137:LogSettings: M- Network.network_interface: Wi-Fi
+[ 120.966314] Config <Info> common\settings.cpp:137:LogSettings: M- Miscellaneous.flush_line: true
+[ 120.966321] Config <Info> common\settings.cpp:137:LogSettings: M- Miscellaneous.log_filter: *:Info xKernel.SVC:Tracex xKernel.SVC:Debugx
+[ 120.966328] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.use_auto_stub: true
+[ 120.966335] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.serial_unit: 1323915497
+[ 120.966342] Config <Info> common\settings.cpp:137:LogSettings: M- Debugging.serial_battery: 631893356
+[ 120.966349] Config <Info> common\settings.cpp:137:LogSettings: M- System.custom_rtc: 1796034096
+[ 120.966358] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.use_asynchronous_shaders: true
+[ 120.966366] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.async_presentation: true
+[ 120.966373] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.force_max_clock: true
+[ 120.966379] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.astc_recompression: Bc3
+[ 120.966386] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.gpu_accuracy: Low
+[ 120.966393] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.anti_aliasing: Smaa
+[ 120.966399] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.scaling_filter: ScaleForce
+[ 120.966406] Config <Info> common\settings.cpp:137:LogSettings: M- Renderer.use_vsync: Immediate
+[ 120.966413] Config <Info> common\settings.cpp:137:LogSettings: M- Core.memory_layout_mode: Memory_12Gb
+[ 120.966420] Config <Info> common\settings.cpp:137:LogSettings: M- Audio.volume: 61
+[ 120.966426] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.output_engine: auto
+[ 120.966433] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.output_device: auto
+[ 120.966440] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.input_device: auto
+[ 120.966446] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.audio_muted: false
+[ 120.966453] Config <Info> common\settings.cpp:137:LogSettings: -- Audio.dump_audio_commands: false
+[ 120.966459] Config <Info> common\settings.cpp:137:LogSettings: -- Core.use_multi_core: true
+[ 120.966466] Config <Info> common\settings.cpp:137:LogSettings: -- Core.use_speed_limit: true
+[ 120.966473] Config <Info> common\settings.cpp:137:LogSettings: -- Core.speed_limit: 100
+[ 120.966479] Config <Info> common\settings.cpp:137:LogSettings: -- Core.slow_speed_limit: 50
+[ 120.966486] Config <Info> common\settings.cpp:137:LogSettings: -- Core.turbo_speed_limit: 200
+[ 120.966492] Config <Info> common\settings.cpp:137:LogSettings: -- Core.current_speed_mode: Standard
+[ 120.966499] Config <Info> common\settings.cpp:137:LogSettings: -- Core.sync_core_speed: false
+[ 120.966505] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_backend: Dynarmic
+[ 120.966512] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_accuracy: Auto
+[ 120.966518] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.use_custom_cpu_ticks: false
+[ 120.966525] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpu_ticks: 16000
+[ 120.966540] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_page_tables: true
+[ 120.966548] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_block_linking: true
+[ 120.966555] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_return_stack_buffer: true
+[ 120.966561] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fast_dispatcher: true
+[ 120.966568] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_context_elimination: true
+[ 120.966575] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_const_prop: true
+[ 120.966581] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_misc_ir: true
+[ 120.966588] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_reduce_misalign_checks: true
+[ 120.966594] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fastmem: true
+[ 120.966601] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_fastmem_exclusives: true
+[ 120.966608] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_recompile_exclusives: true
+[ 120.966614] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_ignore_memory_aborts: true
+[ 120.966621] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_host_mmu: true
+[ 120.966627] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_unfuse_fma: true
+[ 120.966634] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_reduce_fp_error: true
+[ 120.966642] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_ignore_standard_fpcr: true
+[ 120.966649] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_inaccurate_nan: true
+[ 120.966656] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_fastmem_check: true
+[ 120.966663] Config <Info> common\settings.cpp:137:LogSettings: -- Cpu.cpuopt_unsafe_ignore_global_monitor: true
+[ 120.966670] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.backend: Vulkan
+[ 120.966676] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vulkan_device: 0
+[ 120.966683] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.resolution_setup: Res1X
+[ 120.966690] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fsr_sharpening_slider: 25
+[ 120.966696] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.aspect_ratio: R16_9
+[ 120.966703] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_chain: 
+[ 120.966710] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_preset: 
+[ 120.966716] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.post_shader_enabled: true
+[ 120.966723] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen: false
+[ 120.966729] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_multiplier: 2
+[ 120.966736] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_target_rate: 0
+[ 120.966742] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_flow_scale_auto: true
+[ 120.966749] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_flow_scale: 75
+[ 120.966756] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_queue_target: 0
+[ 120.966762] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_gen_dump_flow: false
+[ 120.966769] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_asynchronous_gpu_emulation: true
+[ 120.966775] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fullscreen_mode: Borderless
+[ 120.966782] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_red: 0
+[ 120.966789] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_green: 0
+[ 120.966795] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.bg_blue: 0
+[ 120.966802] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.dma_accuracy: Default
+[ 120.966808] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_fence_behavior: Default
+[ 120.966815] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vram_usage_mode: Conservative
+[ 120.966822] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.nvdec_emulation: Cpu
+[ 120.966828] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.max_anisotropy: Automatic
+[ 120.966835] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.accelerate_astc: Gpu
+[ 120.966841] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.frame_pacing_mode: Target_Auto
+[ 120.966848] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.sync_memory_operations: false
+[ 120.966855] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_disk_shader_cache: true
+[ 120.966861] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_vulkan_driver_pipeline_cache: true
+[ 120.966868] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.enable_compute_pipelines: false
+[ 120.966875] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_video_framerate: false
+[ 120.966881] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.use_reactive_flushing: true
+[ 120.966888] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.barrier_feedback_loops: true
+[ 120.966894] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.enable_buffer_history: false
+[ 120.966901] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.skip_cpu_inner_invalidation: false
+[ 120.966909] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.fix_bloom_effects: false
+[ 120.966916] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.emulate_bgr565: false
+[ 120.966923] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_texture_size: Large
+[ 120.966930] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_stream_size: Medium
+[ 120.966936] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_chunk_size: Medium
+[ 120.966943] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.gpu_unswizzle_enabled: false
+[ 120.966949] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.dyna_state: EDS2
+[ 120.966956] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.sample_shading_fraction: 0
+[ 120.966962] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.vertex_input_dynamic_state: true
+[ 120.966969] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.debug: false
+[ 120.966976] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.shader_feedback: false
+[ 120.966982] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.nsight_aftermath: false
+[ 120.966989] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.disable_shader_loop_safety_checks: false
+[ 120.966996] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.renderdoc_hotkey: false
+[ 120.967002] Config <Info> common\settings.cpp:137:LogSettings: -- Renderer.disable_buffer_reorder: false
+[ 120.967009] Config <Info> common\settings.cpp:137:LogSettings: -- System.fast_cpu_time: Normal
+[ 120.967015] Config <Info> common\settings.cpp:137:LogSettings: -- System.fast_gpu_time: Boost
+[ 120.967022] Config <Info> common\settings.cpp:137:LogSettings: -- System.language_index: EnglishAmerican
+[ 120.967032] Config <Info> common\settings.cpp:137:LogSettings: -- System.region_index: Usa
+[ 120.967039] Config <Info> common\settings.cpp:137:LogSettings: -- System.time_zone_index: Auto
+[ 120.967045] Config <Info> common\settings.cpp:137:LogSettings: -- System.custom_rtc_enabled: false
+[ 120.967052] Config <Info> common\settings.cpp:137:LogSettings: -- System.custom_rtc_offset: 0
+[ 120.967059] Config <Info> common\settings.cpp:137:LogSettings: -- System.rng_seed_enabled: false
+[ 120.967065] Config <Info> common\settings.cpp:137:LogSettings: -- System.rng_seed: 0
+[ 120.967072] Config <Info> common\settings.cpp:137:LogSettings: -- System.device_name: Eden
+[ 120.967078] Config <Info> common\settings.cpp:137:LogSettings: -- System.current_user: 0
+[ 120.967085] Config <Info> common\settings.cpp:137:LogSettings: -- System.use_docked_mode: Docked
+[ 120.967091] Config <Info> common\settings.cpp:137:LogSettings: -- System.sound_index: Stereo
+[ 120.967098] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.use_virtual_sd: true
+[ 120.967104] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_inserted: false
+[ 120.967111] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_current_game: false
+[ 120.967117] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.gamecard_path: 
+[ 120.967124] Config <Info> common\settings.cpp:137:LogSettings: -- Data Storage.ext_content_from_game_dirs: true
+[ 120.967130] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_gdbstub: false
+[ 120.967137] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gdbstub_port: 6543
+[ 120.967143] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.program_args: 
+[ 120.967150] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_exefs: false
+[ 120.967156] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_nso: false
+[ 120.967163] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.enable_fs_access_log: false
+[ 120.967169] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.reporting_services: false
+[ 120.967177] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.quest_flag: false
+[ 120.967185] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_dev_keys: false
+[ 120.967191] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.extended_logging: false
+[ 120.967198] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.use_debug_asserts: false
+[ 120.967204] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.enable_all_controllers: false
+[ 120.967211] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.perform_vulkan_check: true
+[ 120.967217] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_web_applet: true
+[ 120.967224] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_level: Off
+[ 120.967231] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_vulkan_calls: true
+[ 120.967237] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_shader_dumps: false
+[ 120.967244] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_memory_tracking: true
+[ 120.967251] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_driver_debug: true
+[ 120.967257] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.gpu_log_ring_buffer_size: 512
+[ 120.967264] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.frame_stats_window_s: 4
+[ 120.967270] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.debug_knobs: 0
+[ 120.967277] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_guest_shaders: false
+[ 120.967283] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.dump_macros: false
+[ 120.967290] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_macro_jit: false
+[ 120.967296] Config <Info> common\settings.cpp:137:LogSettings: -- Debugging.disable_macro_hle: false
+[ 120.967303] Config <Info> common\settings.cpp:137:LogSettings: -- Miscellaneous.censor_username: true
+[ 120.967309] Config <Info> common\settings.cpp:137:LogSettings: -- Miscellaneous.first_launch: true
+[ 120.967316] Config <Info> common\settings.cpp:137:LogSettings: -- Network.airplane_mode: true
+[ 120.967322] Config <Info> common\settings.cpp:137:LogSettings: -- WebService.web_api_url: api.ynet-fun.xyz
+[ 120.967329] Config <Info> common\settings.cpp:137:LogSettings: -- WebService.eden_username: Eden
+[ 120.967335] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.disable_wgi_xinput: false
+[ 120.967342] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_raw_input: false
+[ 120.967348] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.controller_navigation: true
+[ 120.967355] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_joycon_driver: true
+[ 120.967361] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_procon_driver: false
+[ 120.967368] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.vibration_enabled: true
+[ 120.967375] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_accurate_vibrations: false
+[ 120.967381] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.motion_enabled: true
+[ 120.967388] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.udp_input_servers: 127.0.0.1:26760
+[ 120.967394] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_udp_controller: false
+[ 120.967401] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.pause_tas_on_load: true
+[ 120.967407] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_enable: false
+[ 120.967414] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_loop: false
+[ 120.967420] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.tas_show_recording_dialog: true
+[ 120.967427] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning: false
+[ 120.967434] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_sensitivity: 50
+[ 120.967441] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_enabled: false
+[ 120.967448] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_x_sensitivity: 50
+[ 120.967455] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_y_sensitivity: 50
+[ 120.967462] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_deadzone_counterweight: 20
+[ 120.967468] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_decay_strength: 18
+[ 120.967475] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.mouse_panning_min_decay: 6
+[ 120.967481] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.emulate_analog_keyboard: false
+[ 120.967488] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.keyboard_enabled: false
+[ 120.967494] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.debug_pad_enabled: false
+[ 120.967501] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.touch_device: min_x:100,min_y:50,max_x:1800,max_y:850
+[ 120.967508] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.touch_from_button_map: 0
+[ 120.967515] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_ring_controller: true
+[ 120.967521] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.enable_ir_sensor: false
+[ 120.967528] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.ir_sensor_device: auto
+[ 120.967540] Config <Info> common\settings.cpp:137:LogSettings: -- Controls.random_amiibo_id: false
+[ 120.967547] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.cabinet_applet_mode: LLE
+[ 120.967554] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.controller_applet_mode: HLE
+[ 120.967560] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.data_erase_applet_mode: HLE
+[ 120.967567] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.error_applet_mode: LLE
+[ 120.967574] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.net_connect_applet_mode: LLE
+[ 120.967580] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.player_select_applet_mode: LLE
+[ 120.967587] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.swkbd_applet_mode: HLE
+[ 120.967594] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.mii_edit_applet_mode: LLE
+[ 120.967600] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.web_applet_mode: HLE
+[ 120.967607] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.shop_applet_mode: HLE
+[ 120.967613] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.photo_viewer_applet_mode: LLE
+[ 120.967620] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.offline_web_applet_mode: LLE
+[ 120.967626] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.login_share_applet_mode: HLE
+[ 120.967633] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.wifi_web_auth_applet_mode: HLE
+[ 120.967639] Config <Info> common\settings.cpp:137:LogSettings: -- LibraryApplet.my_page_applet_mode: LLE
+[ 120.967647] Config <Info> common\settings.cpp:140:LogSettings: CacheDir: E:\EmuRoms\Emuladores\Vibeden\user\cache
+[ 120.967654] Config <Info> common\settings.cpp:141:LogSettings: ConfigDir: E:\EmuRoms\Emuladores\Vibeden\user\config
+[ 120.967661] Config <Info> common\settings.cpp:142:LogSettings: LoadDir: E:/EmuRoms/Emuladores/eden-fefw/user/load
+[ 120.967668] Config <Info> common\settings.cpp:143:LogSettings: NANDDir: E:/EmuRoms/Emuladores/eden-fefw/user/nand
+[ 120.967675] Config <Info> common\settings.cpp:144:LogSettings: SaveDir: E:/EmuRoms/Emuladores/eden-fefw/user/nand
+[ 120.967681] Config <Info> common\settings.cpp:145:LogSettings: SDMCDir: E:/EmuRoms/Emuladores/eden-fefw/user/sdmc
+[ 120.969301] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[ 120.971957] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[ 121.008614] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.017331] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.017743] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.018193] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.018395] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.020989] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.111624] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.154367] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.207953] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.208840] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.210114] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.210553] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.213420] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.367330] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[ 121.413053] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[ 121.418716] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[ 121.429639] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[ 121.432965] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[ 121.436306] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[ 121.439013] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[ 121.465869] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[ 121.472792] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[ 121.475834] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[ 121.481832] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[ 121.483976] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.8.0) applied successfully
+[ 121.487843] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.9.0) applied successfully
+[ 121.492743] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[ 121.495915] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[ 121.498608] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[ 121.501091] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[ 121.512508] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[ 121.514219] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.7.0) applied successfully
+[ 121.522861] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[ 121.529978] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[ 121.531105] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[ 121.532680] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.6.0) applied successfully
+[ 121.537447] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[ 126.696828] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[ 126.697068] Service.Audio <Info> audio_core\sink\sink_details.cpp:109:GetOutputSinkDetails: Auto-selecting the sdl3 backend
+[ 214.034424] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[ 214.037243] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini

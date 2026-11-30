@@ -1,0 +1,31 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=play
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    97a8962c1ee8e5f191b9deb851cd2aa36e319df3
+# Branch:    dev
+# Subject:   docs: bug fixes become the default (10.121); D1 to D17 wait for design in the plan
+# Built:     2026-11-29 21:37:51
+# Deployed:  2026-11-29 21:37:53 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# Pgo:       OFF
+# WARNING: no [Policy] line in this log
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261129-220453_Main_play_97a8962.txt
+#    settings watched (* = not the default): vram_usage_mode=Conservative, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.custom_rtc=1796000682, LibraryApplet.enable_overlay=true, Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    signs: none of the ones counted
+#    statistics level: statistics off (no report in the log)
+#    health shaders: none [per-second counters not available: statistics off]
+#    health storage: statistics off (no "Back thread:" report in the log; EDEN_BACK_THREAD_STATS=1 was not set), nothing counted
+#    health textures: none [per-second counters not available: statistics off]
+#    health policies: no "[Policy] effective" line in the log
+#    health session: no [Health] block in the log (a build before R5, or the run did not close from the menu)
+#    no [FrameStats] window: the run had no frame statistics (profile without EDEN_BACK_THREAD_STATS?)
+#    shaders: cold or warm not in this log (no line of the pipeline cache load)
+#    shaders load: not in this log (a build before docs/speed-round.md V4.3)
+#    shaders builds: statistics off (no "Back thread:" report), nothing counted
+#    shaders attribution: no Shader builds line, so no [Shaders] slow line either: not in this log (a build before docs/speed-round.md V4.3)
+# E:\EmuRoms\Emuladores\Vibeden\logs\20261129-220453_Main_play_97a8962.txt: no "Back thread:" report (was EDEN_BACK_THREAD_STATS=1 set?)
+#    tail of the played stretch (AGENTS.md 7, metric 0): no frame CSV next to the log, no tail
+#
