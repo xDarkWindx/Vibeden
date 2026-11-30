@@ -1637,20 +1637,32 @@ struct ExactFlushVerifyCounts {
 /// without catching R up when R cannot still write or read its bytes. The inputs any thread can read; the probe answers
 /// E's bookkeeping, asked only when these hold: rt_marking_uncertain(), any_image(), any_pool(), any_render_target(),
 /// pending_posted_query() and active_query().
+/// 10.129 Q1 (mode fence): a report with a fence is a candidate too, when the fence is not delayed and the coalesced signal
+/// does not catch R up (coalesced_signal_wait=none). Then CounterReportAt hands the report to
+/// FenceManager::SignalFenceCoalesced, which runs it at once on E and touches nothing of R's (F1); a delayed fence would
+/// queue it in the scheduler, and with coalesced_signal_wait=catchup the signal would reach R after all.
 struct PayloadOnEngineInputs {
     bool enabled{};                 ///< the policy (or its key) is on
     bool exact_query_flush{};       ///< exact_query_flush is not off: its maps (posted and active reports) are fed
     bool payload{};                 ///< the report is a Payload
     bool fence{};                   ///< ... marked as a fence
+    bool fence_on_engine{};         ///< payload_query_on_engine=fence: a report with a fence may run on E (Q1)
+    bool fences_delayed{};          ///< VideoCommon::FencesDelayed(), read once for this report and handed on to the fence manager
+    bool coalesced_signal_none{};   ///< coalesced_signal_wait=none in effect: the coalesced signal does not reach R
     bool query_ordering_accurate{}; ///< the high-accuracy part QueryOrdering is on
     bool on_lender{};               ///< the calling thread runs E's methods
     bool on_render{};               ///< the calling thread is R
     bool fatal_halt{};              ///< a failed carry
 };
+/// Whether a report with a fence may run on E (10.129 Q1): the mode, the fence not delayed (its signal then only runs the
+/// operation, F1) and the signal not reaching R.
+[[nodiscard]] constexpr bool PayloadFenceOnEngine(const PayloadOnEngineInputs& in) noexcept {
+    return in.fence_on_engine && !in.fences_delayed && in.coalesced_signal_none;
+}
 template <class Probe>
 [[nodiscard]] constexpr bool DecidePayloadOnEngine(const PayloadOnEngineInputs& in, const Probe& probe) {
-    if (!in.enabled || !in.exact_query_flush || !in.payload || in.fence || in.query_ordering_accurate ||
-        !in.on_lender || in.on_render || in.fatal_halt) {
+    if (!in.enabled || !in.exact_query_flush || !in.payload || (in.fence && !PayloadFenceOnEngine(in)) ||
+        in.query_ordering_accurate || !in.on_lender || in.on_render || in.fatal_halt) {
         return false;
     }
     return !(probe.rt_marking_uncertain() || probe.any_image() || probe.any_pool() || probe.any_render_target() ||
@@ -1659,8 +1671,9 @@ template <class Probe>
 
 /// exact_query_flush's modes (core/policy_registry.h ExactQueryFlush, same values); the rasterizer's, in effect.
 enum class ExactQueryFlushMode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
-/// payload_query_on_engine's modes (core/policy_registry.h PayloadQueryOnEngine, same values; 10.133 P1-B1).
-enum class PayloadOnEngineMode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+/// payload_query_on_engine's modes (core/policy_registry.h PayloadQueryOnEngine, same values; 10.133 P1-B1). Fence (10.129
+/// Q1) is on plus the reports with a fence; verify keeps them on the path of before.
+enum class PayloadOnEngineMode : std::uint8_t { Off = 0, On = 1, Verify = 2, Fence = 3 };
 /// Why a selected payload_query_on_engine acts as off (None: it acts).
 enum class PayloadInactive : std::uint8_t {
     None,

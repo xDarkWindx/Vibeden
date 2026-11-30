@@ -1738,6 +1738,62 @@ TEST_CASE("DecidePayloadOnEngine: on E only when every condition holds, each one
     CHECK(V::DecidePayloadOnEngine(all, written));
 }
 
+// docs/critical-path-study.md 10.129 Q1.
+TEST_CASE("DecidePayloadOnEngine Q1: a report with a fence runs on E only in mode fence, with the fence not delayed and "
+          "coalesced_signal_wait=none",
+          "[render-view][q1]") {
+    using I = V::PayloadOnEngineInputs;
+    I all;
+    all.enabled = all.exact_query_flush = all.payload = all.on_lender = true;
+    all.fence = all.fence_on_engine = all.coalesced_signal_none = true;
+    all.fences_delayed = false;
+    CHECK(V::PayloadFenceOnEngine(all));
+    CHECK(V::DecidePayloadOnEngine(all, FlushProbe{}));
+    // Each of the three that decide it, alone, keeps the report on the path of before, and the probe is not asked.
+    const auto refuses = [&](bool I::*field) {
+        I in = all;
+        in.*field = !(in.*field);
+        const FlushProbe probe;
+        return !V::PayloadFenceOnEngine(in) && !V::DecidePayloadOnEngine(in, probe) && probe.asked == 0;
+    };
+    CHECK(refuses(&I::fence_on_engine)); // payload_query_on_engine=on and verify: the fences keep the path of before
+    CHECK(refuses(&I::fences_delayed));  // a delayed fence queues in the scheduler: R is caught up as always
+    CHECK(refuses(&I::coalesced_signal_none)); // catchup: the signal reaches R anyway
+    // The conditions of P1 hold for a report with a fence as for one without: each alone keeps the catch-up.
+    for (bool I::*field : {&I::enabled, &I::exact_query_flush, &I::payload, &I::on_lender}) {
+        I in = all;
+        in.*field = false;
+        CHECK_FALSE(V::DecidePayloadOnEngine(in, FlushProbe{}));
+    }
+    for (bool I::*field : {&I::query_ordering_accurate, &I::on_render, &I::fatal_halt}) {
+        I in = all;
+        in.*field = true;
+        CHECK_FALSE(V::DecidePayloadOnEngine(in, FlushProbe{}));
+    }
+    using F = FlushProbe;
+    for (const auto answer : {&F::uncertain, &F::image, &F::pool, &F::render_target, &F::posted, &F::active}) {
+        FlushProbe probe;
+        probe.*answer = true;
+        CHECK_FALSE(V::DecidePayloadOnEngine(all, probe));
+    }
+    // A report without a fence ignores the three: the delayed fence, the mode and the signal are not its business.
+    I plain = all;
+    plain.fence = false;
+    for (const bool mode : {false, true}) {
+        for (const bool delayed : {false, true}) {
+            for (const bool none : {false, true}) {
+                plain.fence_on_engine = mode;
+                plain.fences_delayed = delayed;
+                plain.coalesced_signal_none = none;
+                INFO(mode << delayed << none);
+                CHECK(V::DecidePayloadOnEngine(plain, FlushProbe{}));
+            }
+        }
+    }
+    // The mode's value is the policy's (core/policy_registry.h PayloadQueryOnEngine, last in the list).
+    CHECK(static_cast<int>(V::PayloadOnEngineMode::Fence) == 3);
+}
+
 // docs/critical-path-study.md 10.133 P1-B1.
 TEST_CASE("RoutePayloadOnEngine and ResolvePayloadOnEngine: verify decides as on and runs the path of before",
           "[render-view]") {
@@ -1745,17 +1801,18 @@ TEST_CASE("RoutePayloadOnEngine and ResolvePayloadOnEngine: verify decides as on
     using Route = V::PayloadRoute;
     using EM = V::ExactQueryFlushMode;
     // Refused by DecidePayloadOnEngine: the path of before in every mode.
-    for (const PM mode : {PM::Off, PM::On, PM::Verify}) {
+    for (const PM mode : {PM::Off, PM::On, PM::Verify, PM::Fence}) {
         CHECK(V::RoutePayloadOnEngine(mode, false) == Route::CatchUp);
     }
     CHECK(V::RoutePayloadOnEngine(PM::Off, true) == Route::CatchUp);
     CHECK(V::RoutePayloadOnEngine(PM::On, true) == Route::OnEngine);
+    CHECK(V::RoutePayloadOnEngine(PM::Fence, true) == Route::OnEngine); // 10.129 Q1: on, the fences decided by the inputs
     // verify never runs the report on E: the path of before, with the comparison around the catch-up.
     CHECK(V::RoutePayloadOnEngine(PM::Verify, true) == Route::Verify);
     // The widest report verify reads (16 bytes with a timeout).
     CHECK(V::PayloadReportMaxBytes == 16);
     // The mode in effect: the selection with render_thread=on and the exact flush's maps fed, off otherwise (said why).
-    for (const PM mode : {PM::On, PM::Verify}) {
+    for (const PM mode : {PM::On, PM::Verify, PM::Fence}) {
         INFO(static_cast<int>(mode));
         const auto active = V::ResolvePayloadOnEngine(mode, true, EM::On);
         CHECK(active.mode == mode);
@@ -1768,7 +1825,7 @@ TEST_CASE("RoutePayloadOnEngine and ResolvePayloadOnEngine: verify decides as on
         CHECK(exact_off.inactive == V::PayloadInactive::ExactOff);
     }
     // 10.133 P1-B1: exact_query_flush=verify is the control; Payload reports keep the order of before there.
-    for (const PM mode : {PM::On, PM::Verify}) {
+    for (const PM mode : {PM::On, PM::Verify, PM::Fence}) {
         INFO(static_cast<int>(mode));
         const auto exact_verify = V::ResolvePayloadOnEngine(mode, true, EM::Verify);
         CHECK(exact_verify.mode == PM::Off);
