@@ -593,7 +593,8 @@ Style ReadStyle(const Json& object, const std::string& path, bool library,
                                        "textMuted", "scrim", "radius", "font", "density", "icons",
                                        "frame", "accentGradient", "focusGlow", "accentFrom"};
     if (!library) {
-        keys.insert(keys.end(), {"widgetStyle", "fontAntialias", "background", "statusChips"});
+        keys.insert(keys.end(),
+                    {"widgetStyle", "fontAntialias", "background", "statusChips", "iconSet"});
     }
     Require(object.is_object(), path, "Expected an object");
     for (const auto& [key, _] : object.items()) {
@@ -696,6 +697,12 @@ Style ReadStyle(const Json& object, const std::string& path, bool library,
         style.widget_style = Choice<WidgetStyle>(object, "widgetStyle", path,
             {{"native", WidgetStyle::Native}, {"fusion", WidgetStyle::Fusion},
              {"windows", WidgetStyle::Windows}});
+    }
+    if (object.contains("iconSet")) {
+        const auto name = String(object, "iconSet", path);
+        const auto row = std::ranges::find(IconSets, std::string_view(name), &IconSetName::json);
+        Require(row != IconSets.end(), path + ".iconSet", "Unknown icon set");
+        style.icon_set = row->set;
     }
     if (object.contains("fontAntialias")) {
         const auto& value = object.at("fontAntialias");
@@ -829,7 +836,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
         for (const auto& [group_id, group_val] : opts->items()) {
             const auto group_path = opts_path + "." + group_id;
             Require(ValidId(group_id), group_path, "Invalid option group ID");
-            CheckKeys(group_val, {"default", "choices"}, group_path);
+            CheckKeys(group_val, {"name", "default", "choices"}, group_path);
             const auto choices_it = group_val.find("choices");
             Require(choices_it != group_val.end() && choices_it->is_object() &&
                         !choices_it->empty() && choices_it->size() <= 16,
@@ -837,15 +844,24 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
 
             OptionGroup group;
             group.id = group_id;
+            if (group_val.contains("name")) {
+                group.name = String(group_val, "name", group_path);
+                Require(!group.name.empty(), group_path + ".name", "Expected a nonempty string");
+            }
             std::map<std::pair<std::string, std::string>, std::string> group_patches;
             std::map<std::string, std::string> group_style_keys;
 
             for (const auto& [choice_id, choice_val] : choices_it->items()) {
                 const auto choice_path = group_path + ".choices." + choice_id;
                 Require(ValidId(choice_id), choice_path, "Invalid option choice ID");
-                CheckKeys(choice_val, {"patches", "style"}, choice_path);
+                CheckKeys(choice_val, {"name", "patches", "style"}, choice_path);
                 OptionChoice choice;
                 choice.id = choice_id;
+                if (choice_val.contains("name")) {
+                    choice.name = String(choice_val, "name", choice_path);
+                    Require(!choice.name.empty(), choice_path + ".name",
+                            "Expected a nonempty string");
+                }
 
                 if (const auto p_it = choice_val.find("patches"); p_it != choice_val.end()) {
                     const auto patches_path = choice_path + ".patches";
@@ -991,6 +1007,9 @@ void MergeStyle(Style& target, const Style& overlay) {
     }
     if (overlay.font_antialias) {
         target.font_antialias = overlay.font_antialias;
+    }
+    if (overlay.icon_set) {
+        target.icon_set = overlay.icon_set;
     }
     if (overlay.background) {
         target.background = overlay.background;

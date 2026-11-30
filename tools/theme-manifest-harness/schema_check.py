@@ -70,7 +70,23 @@ LAYOUT_CASES = [
 for passes, doc, label in LAYOUT_CASES:
     expect(passes, doc, label)
 
+# 5a item 1: option groups and choices may carry a nonempty name.
+def named_options(group_name, choice_name):
+    group = {"choices": {"a": {} if choice_name is None else {"name": choice_name}}}
+    if group_name is not None:
+        group["name"] = group_name
+    return base(ui={**UI, "options": {"g": group}})
+
+
+OPTION_CASES = [
+    (True, named_options("Colors", "Night"), "named group and choice"),
+    (False, named_options("", None), "empty group name"),
+    (False, named_options(None, 3), "choice name not a string"),
+]
+for passes, doc, label in OPTION_CASES:
+    expect(passes, doc, label)
+
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
-print(f"schema_check: {len(CASES) + len(LAYOUT_CASES) + len(SHIPPED)} cases passed")
+print(f"schema_check: {len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(SHIPPED)} cases passed")

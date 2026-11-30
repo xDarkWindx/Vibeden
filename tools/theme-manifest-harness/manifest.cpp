@@ -1171,5 +1171,59 @@ int main() {
         check(!solid.gradient && solid.text == Rgba{0, 0, 0, 255}, "solid accent takes its best text");
     }
 
+    // 5a item 1: option groups and choices carry the package's label, and iconSet names one of the
+    // embedded icon sets, from the one table the applier also reads.
+    {
+        const auto named = ParseManifest(R"json({
+          "formatVersion": 1, "id": "named", "name": "Named",
+          "ui": {"layout": {"type": "libraryHost"}, "style": {"iconSet": "midnight-blue"},
+            "options": {"colors": {"name": "Colors", "default": "plain", "choices": {
+              "plain": {}, "night": {"name": "Night", "style": {"iconSet": "colorful-dark"}}}}}}
+        })json");
+        check(std::holds_alternative<ParsedManifest>(named), "named options and iconSet parse");
+        const auto& ui = *std::get<ParsedManifest>(named).manifest.ui;
+        check(ui.style.icon_set == IconSet::MidnightBlue, "iconSet is read into the UI style");
+        check(ui.options.size() == 1 && ui.options[0].name == "Colors" &&
+                  ui.options[0].choices[0].name.empty() && ui.options[0].choices[1].name == "Night",
+              "group and choice names are read; an omitted name stays empty");
+        check(ResolveLayerStyle(ui, {{"colors", "night"}}).icon_set == IconSet::ColorfulDark,
+              "a choice's iconSet overrides the layer's");
+        const auto layer_doc = [](Json ui_layer, Json library_layer) {
+            Json doc{{"formatVersion", 1}, {"id", "n"}, {"name", "N"},
+                     {"ui", {{"layout", {{"type", "libraryHost"}}}}},
+                     {"library", {{"layout", {{"type", "collection"}, {"view", "grid"}}}}}};
+            doc["ui"].update(ui_layer);
+            doc["library"].update(library_layer);
+            return doc;
+        };
+        reject(layer_doc({{"style", {{"iconSet", "qdarkstyle"}}}}, Json::object()),
+               "$.ui.style.iconSet");
+        reject(layer_doc(Json::object(), {{"style", {{"iconSet", "colorful"}}}}),
+               "$.library.style.iconSet");
+        reject(layer_doc({{"options", {{"g", {{"name", ""}, {"choices", {{"a", Json::object()}}}}}}}},
+                         Json::object()),
+               "$.ui.options.g.name");
+        reject(layer_doc({{"options", {{"g", {{"choices", {{"a", {{"name", 3}}}}}}}}}}, Json::object()),
+               "$.ui.options.g.choices.a.name");
+        // Each row names a set the build carries: an icons/<qt> resource prefix with its index.theme.
+        for (const auto& row : IconSets) {
+            bool found = false;
+            const auto folder = std::filesystem::path("dist/qt_themes") / std::string(row.qt);
+            std::error_code missing;
+            for (const auto& entry : std::filesystem::directory_iterator(folder, missing)) {
+                if (entry.path().extension() != ".qrc") {
+                    continue;
+                }
+                std::ifstream in(entry.path());
+                const std::string qrc{std::istreambuf_iterator<char>(in), {}};
+                found = found ||
+                        (qrc.find("prefix=\"icons/" + std::string(row.qt) + "\"") != std::string::npos &&
+                         qrc.find("index.theme") != std::string::npos);
+            }
+            check(found && std::filesystem::exists(folder / "icons" / "index.theme"),
+                  "icon set " + std::string(row.json) + " is an embedded icon theme");
+        }
+    }
+
     std::cout << checks << " assertions passed\n";
 }

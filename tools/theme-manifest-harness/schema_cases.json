@@ -229,5 +229,32 @@
         }
       }
     }
+  },
+  {
+    "name": "iconSet in ui",
+    "valid": true,
+    "styles": {
+      "ui": {
+        "iconSet": "midnight-blue"
+      }
+    }
+  },
+  {
+    "name": "iconSet unknown",
+    "valid": false,
+    "styles": {
+      "ui": {
+        "iconSet": "qdarkstyle"
+      }
+    }
+  },
+  {
+    "name": "iconSet in library",
+    "valid": false,
+    "styles": {
+      "library": {
+        "iconSet": "colorful"
+      }
+    }
   }
 ]

@@ -83,6 +83,25 @@ struct LayoutSet {
 enum class Density { Compact, Normal, Large };
 enum class WidgetStyle { Native, Fusion, Windows };
 
+// The icon sets the build embeds (dist/qt_themes/<qt>/icons, served at :/icons/<qt>). One table: the
+// reader accepts only these JSON names, and the applier sets the Qt icon theme from the same row.
+enum class IconSet { Default, Colorful, Dark, ColorfulDark, MidnightBlue, ColorfulMidnightBlue };
+struct IconSetName {
+    IconSet set;
+    std::string_view json;
+    std::string_view qt;
+};
+inline constexpr std::array<IconSetName, 6> IconSets{{
+    {IconSet::Default, "default", "default"},
+    {IconSet::Colorful, "colorful", "colorful"},
+    {IconSet::Dark, "dark", "qdarkstyle"},
+    {IconSet::ColorfulDark, "colorful-dark", "colorful_dark"},
+    {IconSet::MidnightBlue, "midnight-blue", "qdarkstyle_midnight_blue"},
+    {IconSet::ColorfulMidnightBlue, "colorful-midnight-blue", "colorful_midnight_blue"},
+}};
+// The set a UI layer without iconSet uses: colorful reads on light and dark surfaces alike.
+inline constexpr IconSet DefaultIconSet = IconSet::Colorful;
+
 // An image the package supplies: "package:<relative path>" is stored as the relative path.
 struct Background {
     std::string image;
@@ -110,6 +129,7 @@ struct Style {
     // UI layer only: the Qt widget style and text antialiasing of the whole application.
     std::optional<WidgetStyle> widget_style;
     std::optional<bool> font_antialias;
+    std::optional<IconSet> icon_set; // UI layer only
     std::optional<Background> background; // UI layer only
     std::optional<Frame> frame;
     std::map<std::string, StatusChip, std::less<>> status_chips; // UI layer only
@@ -127,12 +147,14 @@ struct PackageSource {
 
 struct OptionChoice {
     std::string id;
+    std::string name; // the package's label; empty shows the ID
     std::string patches_json;
     std::optional<Style> style;
 };
 
 struct OptionGroup {
     std::string id;
+    std::string name; // the package's label; empty shows the ID
     std::string default_choice;
     std::vector<OptionChoice> choices;
 };

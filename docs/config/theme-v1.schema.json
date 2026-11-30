@@ -933,6 +933,11 @@
           "additionalProperties": {
             "type": "object",
             "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The package's label for the dialog; without it the ID is shown."
+              },
               "default": {
                 "type": "string",
                 "pattern": "^[a-z0-9-]+$"
@@ -948,6 +953,11 @@
                 "additionalProperties": {
                   "type": "object",
                   "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The package's label for the dialog; without it the ID is shown."
+                    },
                     "patches": {
                       "$ref": "#/$defs/patches"
                     },
@@ -1144,6 +1154,17 @@
         },
         "accentFrom": {
           "const": "cover"
+        },
+        "iconSet": {
+          "enum": [
+            "default",
+            "colorful",
+            "dark",
+            "colorful-dark",
+            "midnight-blue",
+            "colorful-midnight-blue"
+          ],
+          "description": "UI layer only: one of the icon sets the build embeds (DesktopTheme::IconSets)."
         }
       },
       "required": [],
@@ -1401,6 +1422,11 @@
                   {
                     "required": [
                       "statusChips"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "iconSet"
                     ]
                   }
                 ]
