@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila** (usuário, 2026-11-30). Desenho geral em três estruturas (G1 donos por página, G2 posição pendente, G3 pacote imutável) e nove consumidores: `em desenho`, rascunho com o revisor; consumidores 1 e 2 `entregue` (10.127), 3 com pacotes (T1 a T3), 4 a 9 com disposição em 10.128 (nenhum ganha pacote de contrato agora; vão três experimentos e censos, E1 a E3). Falta o build do usuário da leva 1 | 10.122 a 10.128 |
+| Desserialização (RFC externa) | **primeiro na fila**. F1, Q1, T2, P1, P2, B2a, desvio N2 e HD1 `aprovados` no diff. Desenhos de 10.140 a 10.145 com deltas ao planejador, e fatias liberadas em 10.146. Promoções aguardam validação Windows. | 10.137, 10.146 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -4970,3 +4970,122 @@ quadro (o UB0 diz); a arena do UB2 precisa de um teto escolhido com o número do
 
 **Estado:** `em desenho`. UB0, HD1 e HD2 podem ir ao codador; UB1 e UB2 esperam o parecer e o U1.
 
+
+### 10.146 Parecer dos desenhos e deltas da caixa sobre `d160214e` (revisor, 2026-11-30)
+
+**Veredito:** P1-B1, P2-B1, B2a, o desvio N2 e HD1 `aprovados` no diff. U1 a U3, U5, DC1, DC2,
+HT1/HT2, UB0/UB1 e HD2 podem seguir na ordem das dependências, com as marcas de hoje ainda decidindo em U2/U3.
+HT1/HT2 mantêm o empréstimo, com comparação quando a cópia cobre a faixa.
+[B] abertos: U4-B2, FN1-B3, IU1-B1, DC3-B4, BW-B1, HT-B1 e UB2-B1. Os deltas aceitos em 10.142 são a base do
+parecer. Os três bloqueios das páginas voláteis (10.113) seguem à espera de F3.
+
+#### Livro de páginas (10.140 + 10.142)
+
+- **[B] U4-B2.** A guarda de escrita roda com o flush exato desligado, mas hoje só o flush exato liga o índice de
+  reports ativos (`vk_rasterizer.cpp:1268,2189`, `query_cache.h:484`). Nessa combinação um report com fence pode
+  ter sido tocado e ficar sem marca até o valor pousar, com outros pacotes ainda na fila. A guarda pode liberar
+  uma escrita que o pouso sobrescreve. O mesmo requisito vale para a consulta de IU1. Fecha com alimentação em todas as combinações que
+  usam a resposta, fallback quando ela estiver indisponível, e teste com report tocado e fence pendente no braço
+  com flush exato desligado. Contar o custo de alimentar o índice nessa combinação e evitar perguntar por palavra
+  em toda escrita longa: hoje a consulta responde «ativo» para qualquer faixa acima de 64 palavras.
+- **[D] U3/U4.** A publicação `PostedPublished()+1` cobre a retirada com pacote em preparo pela regra de 10.142,
+  inclusive a espera limitada ao publicado, desde que a consulta leia a imagem viva antes da posição e preserve a
+  ordem do handoff. O recorte de `Played()` vale para o uso pendente. O flush exato ainda precisa do dono vivo e de
+  qualquer download pendente, e uma posição de pool não substitui o índice por palavra. Testar também um report
+  carregado ainda por postar, e uma página dormente na virada da posição truncada. O `shadow_read_ahead` dos quatro
+  jogos é a medida prevista para a janela rara de imagem recriada. A unificação vale pela fundação; medir esperas
+  inteiras contra limitadas e custo de marcar por página no caminho de draw.
+
+#### Fence, upload inline e dispatch (10.141 + 10.142)
+
+- **[B] FN1-B3.** Mesmo sem callback do convidado, a fence pode submeter na hora. `SignalFence` chama
+  `CommitAsyncFlushes` e `InnerFence::Queue` chama `scheduler.Flush()` quando há trabalho
+  (`fence_manager.h:159,440,457`, `vk_fence_manager.cpp:23`). Um draw posterior já pode estar preparado no tick
+  aberto. A submissão pelo caminho atual avança o tick antes do replay do draw, justamente a ordem que o portão e a
+  checagem de pacotes mais novos evitam (`vk_rasterizer.cpp:2443,2563`). O lote de downloads também precisa
+  respeitar a fronteira da fence, porque a metade de buffers de trabalho mais novo já pode ter marcado saídas.
+  Fecha com uma fronteira de submissão e downloads que preserve a ordem e a vida dos recursos. Eu manteria a
+  entrega de fences que podem submeter no caminho atual até o desenho separar os ticks e os lotes por pacote.
+  Um contrato de submissão por posição serve também ao HT3. A amostra de 10.141 tem 0 a 0,1 ms/s de espera
+  nesse sítio, então o ganho direto vem da unificação e do que ela habilita.
+- **[B] IU1-B1.** O upload tem dois efeitos: gravar bytes na memória do jogo e atualizar o cache. A entrada de hoje
+  grava por endereço virtual (`vk_rasterizer.cpp:6145`, `memory_manager.cpp:649`). Se a fatia usar a tradução
+  única só no cache, um remapeamento volta a separar as duas metades, e a memória recebe os bytes em página que a
+  guarda não verificou. Fecha quando as duas usarem a mesma faixa verificada ou recusarem para o caminho atual
+  antes de escrever. Usar a decisão de query de U4-B2 ou recusar enquanto o índice não estiver alimentado. No
+  Ocarina medir quantos dos 460 a 1.200 alcances/s de upload somem e quanto sobra após guarda, query e preparo;
+  no FE o censo de 10.141 não mostrou alcance de upload.
+- **[B] DC3-B4.** Transportar endereço e limite da TIC/TSC deixa a leitura dos descritores para a render. O
+  `NotePools` atual cobre as tabelas do 3D (`vk_rasterizer.cpp:998,2520`); marcar só as imagens escritas de
+  compute não cobre as páginas das próprias tabelas. Ao postar, uma escrita posterior nessas tabelas pode passar
+  pela guarda e trocar o descritor que o dispatch vê (`vk_compute_pipeline.cpp:203,247`,
+  `vk_rasterizer.cpp:2189`). Fecha com as tabelas de compute cobertas até tocar, ou com descritores capturados por
+  valor; testar mudança de TIC e TSC com a render atrasada. A primeira imagem de leitura ainda não registrada é
+  [D] no molde do `read_ahead`, com contador próprio para saber se cresceu em jogo.
+- **[D] DC3, conta de ponta a ponta.** A maior oportunidade aqui é o dispatch no FE (~6.200/s; 7,4% da trás,
+  incluindo trabalho que fica nela). Validar o ganho com tempo das duas threads, espera por vaga e por descritor,
+  submissões e cauda. O preparo com dois segmentos só compensa se transferir trabalho líquido, inclusive no
+  storage agrupado. Preservar o caminho sincronizado para as recusas; DC1/DC2 dão censo e isolam a mudança de ordem.
+
+#### Escrita do jogo sem a trava (10.143)
+
+- **[B] BW-B1.** «CPU e Untracked» não quer dizer que a escrita não afeta buffers. Um draw pode publicar um keep
+  de uniforme na página sem usar o upload que limpa esses bits (`buffer_cache.h:2092–2175`). Se outro dono mantém
+  a página protegida, a escrita do jogo ainda cai no aviso. Hoje `OnCPUWrite` invalida o keep antes de perguntar
+  pelo buffer (`buffer_cache.h:307`); no desenho, `quiet` pula essa invalidação e o teste depois do store pode
+  continuar vendo `quiet`. Um draw seguinte pode religar os bytes velhos. Fecha quando publicar um keep revogar
+  esse atalho ou a invalidação tiver canal próprio que o bind consulta, com caso de página suja e protegida por
+  texturas. Conferir também que o estado muda antes de consumir e que a revogação pelo registro de lista preserva
+  o recheck após o store. O `acq_rel` de `listed` é o atual por decisão de 10.86/10.87, com RMW dos dois lados;
+  10.74 descreve a versão anterior. O teste depois do store não pode substituir esse par por uma leitura simples.
+- **[D] Gargalo.** As ~40 mil dobras/s são hipótese de custo deslocado para a trás. O T2 já tirou ~440 ms/s dos
+  núcleos do FE sem mover o quadro. Medir no mesmo braço o tempo total dos núcleos, custo de dobra e de tomada
+  vazia, ocupação da trás e cauda. Se repetir essa dissociação, pausar os atalhos de callback e auditar as esperas
+  da frente e da render antes de abrir outro modo de escrita. A fundação de donos continua na fila.
+
+#### Tabela de handles (10.144)
+
+- **[B] HT-B1, antes de HT3.** A espera de cópias de lista só aceita tick já submetido
+  (`vk_buffer_cache.cpp:913`). Com dispatch postado e draw consumidor na fila, a submissão periódica pode ser
+  adiada justamente por haver pacote posterior (`vk_rasterizer.cpp:2563–2578`): a render pode chegar ao draw com o
+  tick da cópia aberto e ela própria é quem falta submeter. Esperar direto estaciona a fila; submeter ignorando o
+  portão abre o problema de FN1. Fecha com tick certificado como submetido antes de postar o leitor, ou com
+  submissão explícita que preserve os ticks dos pacotes posteriores, e pin da fatia adquirida na captura até a
+  leitura. Testar draw já na fila, dispatch produtor postado e cópia substituída antes de tocar.
+- **[D] Cobertura e ganho.** HT1/HT2 precisam contar produtores sem cópia e regiões parcialmente cobertas; quando
+  falta cobertura, mantém o empréstimo. A cópia é por mutação e o leitor é raro (~28 empréstimos/s; ~15 ms/s de
+  `Finish` no FE). Comparar custo de copiar e submeter com a espera da render, filas de draw e tempo dos núcleos
+  travados. O ganho arquitetural é reusar a cópia do produtor e tirar a espera de dentro das duas travas.
+
+#### Entrega do draw e UBO (10.145)
+
+- **[B] UB2-B1.** A janela de vida precisa incluir o keep que pode ser religado **depois** do último uso já postado.
+  Hoje o rebind verifica o tick (`vk_buffer_cache.h:240`). Na arena, `Played()` e conclusão da GPU só encerram
+  usos já feitos. Se a arena reciclar a fatia nesse ponto, o próximo draw ainda pode religar um keep que aponta
+  para bytes reaproveitados. Fecha com posse da fatia pelo keep ou revogação em toda reciclagem antes de aceitar
+  outro bind, além da proteção dos pacotes já aceitos. Testar pressão de arena com keep de intervalo longo.
+- **[D] Ganho.** O banco nativo já tem palavras no motor e caminho próprio; para o UBO pequeno lido da memória
+  do jogo o staging é a fonte imutável existente. O UB0 separa esses grupos e o storage antes de atribuir os
+  ~10% de `stage buffers` à cópia. UB1 deve medir a varredura que some, a manutenção do índice e a invalidação
+  global por fence/compute. HD2 vale como limpeza localizada; o custo de copiar o estado plano ainda precisa
+  aparecer no censo de entrega.
+
+#### Deltas e diffs
+
+- **P1-B1 fechado.** O caminho que pula a espera recusa acima de 64 B; o `verify` do payload preserva a ordem do
+  controle e compara antes da publicação. Zero só vale com comparações acima de zero. Conferir a câmera do
+  Ocarina e quantas esperas a faixa maior devolve, como previsto no Windows.
+- **P2-B1 fechado no diff.** Conferidos o padrão, o `off` explícito e o aviso de modo inativo com render desligada.
+  Confirmação das linhas reais e A/B de oclusão ainda devidos.
+- **B2-B1 fechado no B2a.** `1421d978` preserva a rota antiga; `ece8a799` usa origem e destino verificados em
+  `staged` e `on` (`vk_rasterizer.cpp:6014,6023`). A ordem de 10.138 resolve o defeito com uma tradução aceita, sem
+  custo de outra trava. O jogo precisa ter atividade de DMA para validar esse modo; a janela do FE em 10.136 não tinha.
+- **N2.** Desvio conservador aceito. O 3D normal sem execução só alimenta o sink (`gpu_split.cpp:791`); macro,
+  corrida e chamada podem levar trabalho adiado. Classificá-las como escritor pode encurtar menos o corte,
+  principalmente com macro na frente. Conferir cortes realmente encurtados/comparados e cauda antes do padrão.
+- **HD1.** Extração mecânica aprovada. Conferidas a ordem de semente/delta, movimentação de flags e as condições
+  dos contadores com os tipos do Maxwell. O código de Vulkan ainda depende da compilação no Windows.
+
+**Rodou:** leitura dos cinco desenhos com 10.142, dos cinco diffs/desvios e da integração. Três sondas de sequência
+em modelo: submissão da fence com draw atrás, tick de cópia ainda aberto e reciclagem com keep vivo.
+**Não rodou:** Vulkan, jogo nem A/B na nuvem; harnesses dos diffs já constam no registro.
