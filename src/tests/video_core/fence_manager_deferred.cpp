@@ -4,8 +4,14 @@
 // 7.5.11 B2: FenceManager::SignalFenceCoalescedDeferred, the REAL video_core/fence_manager.h with stand-ins for the
 // GPU, the settings and the diagnostics (tools/query-publication-harness/stub). Fake fences complete when the test says so.
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdlib>
+#include <fstream>
+#include <optional>
+#include <sstream>
+#include <string>
 #include <functional>
 #include <type_traits>
 #include <new>
@@ -828,4 +834,123 @@ TEST_CASE("Two coalesced signals in parallel with regular fences resetting the m
     REQUIRE(delivered.size() == appended.size());
     CHECK(delivered == appended); // once each, in the order of whoever appended
     CHECK(manager.PendingFenceWork().fences_in_flight == false);
+}
+
+// docs/critical-path-study.md 10.135 F1-B2: the QMD release that adds (kepler_compute.cpp, `add_release`) reaches the render
+// through the stream-write guard (RenderPages::NoteStreamWrite) BEFORE it reads the word, in the bound form and in the
+// unbound one. No harness compiles kepler_compute.cpp (its native QMD path needs the engine, the memory manager and the
+// session), so this case reads the real source: it takes the order the lambda makes the calls in, and plays that order on a
+// model of one guest word and one earlier write of the render. The order is the real one; the word and the render are the
+// model. The integration (the real guard on the real memory manager) is not covered here: it is for the Windows run.
+namespace {
+std::string KeplerComputeSource() {
+    // The mutants point this at a mutated copy; the plain run reads the file of the tree this test file is in.
+    std::string path = __FILE__;
+    if (const char* override_path = std::getenv("VIBEDEN_KEPLER_COMPUTE_SOURCE")) {
+        path = override_path;
+    } else {
+        const auto cut = path.rfind("src/tests/video_core/");
+        REQUIRE(cut != std::string::npos);
+        path = path.substr(0, cut) + "src/video_core/engines/kepler_compute.cpp";
+    }
+    std::ifstream file(path, std::ios::binary);
+    REQUIRE(file.good());
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+enum class AddStep { Guard, ReadWord, WriteWord, AddAtDevice };
+
+/// The calls of `segment` in the order they appear: the guard, the read of the word, the plain write, the add at the device.
+std::vector<AddStep> StepsOf(const std::string& segment) {
+    const std::pair<const char*, AddStep> names[] = {
+        {"RenderPages::NoteStreamWrite(", AddStep::Guard},
+        {"memory_manager.Read<u32>(address)", AddStep::ReadWord},
+        {"memory_manager.Write<u32>(address", AddStep::WriteWord},
+        {"memory_manager.AddU32AtDevice(", AddStep::AddAtDevice},
+    };
+    std::vector<std::pair<std::size_t, AddStep>> found;
+    for (const auto& [name, step] : names) {
+        for (std::size_t at = segment.find(name); at != std::string::npos; at = segment.find(name, at + 1)) {
+            found.emplace_back(at, step);
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<AddStep> steps;
+    for (const auto& entry : found) {
+        steps.push_back(entry.second);
+    }
+    return steps;
+}
+
+/// One guest word and one write of the render that is not played yet. The guard is what catches the render up (the render's
+/// write lands), as the stream-write guard does; MemoryManager::Write guards too, before its own store.
+struct GuardedWord {
+    u32 word{};
+    std::optional<u32> render_write;
+    u32 base{};
+    void CatchUp() {
+        if (render_write) {
+            word = *render_write;
+            render_write.reset();
+        }
+    }
+    /// Plays the steps; the value left in the word is what the release publishes.
+    template <class Steps>
+    u32 Play(const Steps& steps, u32 increment) {
+        for (const AddStep step : steps) {
+            switch (step) {
+            case AddStep::Guard:
+                CatchUp();
+                break;
+            case AddStep::ReadWord:
+                base = word;
+                break;
+            case AddStep::WriteWord:
+                CatchUp(); // MemoryManager::Write
+                word = base + increment;
+                break;
+            case AddStep::AddAtDevice:
+                word += increment; // one add: reads and writes the word at once
+                break;
+            }
+        }
+        return word;
+    }
+};
+} // namespace
+
+TEST_CASE("QMD release that adds: both forms reach the render before they read, so an earlier render write changes the base",
+          "[fence-deferred][f1b2]") {
+    const std::string source = KeplerComputeSource();
+    const std::size_t head = source.find("auto add_release = [");
+    const std::size_t tail = source.find("SignalFenceCoalesced(std::move(add_release))");
+    REQUIRE(head != std::string::npos);
+    REQUIRE(tail != std::string::npos);
+    REQUIRE(head < tail);
+    const std::string lambda = source.substr(head, tail - head);
+    const std::size_t bound_head = lambda.find("if (target.bound) {");
+    REQUIRE(bound_head != std::string::npos);
+    const std::size_t bound_tail = lambda.find("return;", bound_head);
+    REQUIRE(bound_tail != std::string::npos);
+    const std::vector<AddStep> bound = StepsOf(lambda.substr(bound_head, bound_tail - bound_head));
+    const std::vector<AddStep> unbound = StepsOf(lambda.substr(bound_tail));
+    constexpr u32 kBefore = 10;   // the word when the release reaches the page
+    constexpr u32 kRendered = 50; // what the render wrote there before (a report with a fence that rode a packet)
+    constexpr u32 kIncrement = 3;
+    for (const auto* form : {&bound, &unbound}) {
+        INFO((form == &bound ? "bound form" : "unbound form"));
+        REQUIRE_FALSE(form->empty());
+        CHECK(form->front() == AddStep::Guard); // the guard is the first call: before the read of the word
+        GuardedWord word{.word = kBefore, .render_write = kRendered};
+        // The value published is the new base (the render's write) plus the increment, not the old base plus it.
+        CHECK(word.Play(*form, kIncrement) == kRendered + kIncrement);
+        CHECK_FALSE(word.render_write.has_value());
+    }
+    // The model sees the difference: the order the unbound form had before F1-B2 (read, then the guard at the write) loses
+    // the render's write.
+    GuardedWord late{.word = kBefore, .render_write = kRendered};
+    const std::array<AddStep, 2> before_f1b2{AddStep::ReadWord, AddStep::WriteWord};
+    CHECK(late.Play(before_f1b2, kIncrement) == kBefore + kIncrement);
 }

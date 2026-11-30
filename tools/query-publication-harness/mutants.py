@@ -4,6 +4,8 @@ CHECK/REQUIRE failures (a signal or an unexpected exception is an executor error
 Usage: python3 -I mutants.py [mutation-name...]"""
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -167,13 +169,88 @@ FENCE_MUTATIONS = {
     "bc3-fence-texture-write-wrong-extent": ("                buffer_cache.NoteGuestWrite(addr, size);", "                buffer_cache.NoteGuestWrite(addr, size + 1);"),
     "in-flight-not-read": (".fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,", ".fences_in_flight = false,"),
 }
+# docs/critical-path-study.md 10.135 F1-B2: the QMD release that adds (src/video_core/engines/kepler_compute.cpp). The test
+# reads the source of the lambda (no harness compiles the file), so a mutation is a mutated COPY the test is pointed to
+# through VIBEDEN_KEPLER_COMPUTE_SOURCE; the header is the real one.
+KEPLER_REL = "video_core/engines/kepler_compute.cpp"
+KEPLER_GUARD = "VideoCommon::RenderPages::NoteStreamWrite(&memory_manager, address, sizeof(u32));\n"
+KEPLER_UNBOUND = ("                        " + KEPLER_GUARD +
+                  "                        // The generation around both translations (the write's and ours): the word published is the\n"
+                  "                        // word written, or nothing is published (a remap in between).\n"
+                  "                        const u64 generation = memory_manager.CommandMapGeneration();\n"
+                  "                        const u32 value = memory_manager.Read<u32>(address) + payload;\n")
+KEPLER_BOUND = ("                            " + KEPLER_GUARD +
+                "                            const u32 bound_value = memory_manager.AddU32AtDevice(target.device, payload);\n")
+KEPLER_MUTATIONS = {
+    # The unbound form guards where it did before F1-B2: after the read, which sums over the value from before the render.
+    "f1b2-unbound-guard-after-read": (KEPLER_UNBOUND, KEPLER_UNBOUND.replace("                        " + KEPLER_GUARD, "").replace(
+        "payload;\n", "payload;\n                        " + KEPLER_GUARD)),
+    "f1b2-unbound-guard-removed": (KEPLER_UNBOUND, KEPLER_UNBOUND.replace("                        " + KEPLER_GUARD, "")),
+    "f1b2-bound-guard-after-add": (KEPLER_BOUND, "                            const u32 bound_value = memory_manager.AddU32AtDevice(target.device, payload);\n"
+                                                 "                            " + KEPLER_GUARD),
+}
+
+
+def kepler_mutants(names):
+    """Builds the F1-B2 case against the real fence_manager.h and each mutated copy of kepler_compute.cpp."""
+    out = OUT / "kepler"
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    warnings = ["-Wall", "-Wextra", "-Wno-unused-parameter"]
+    try:
+        protocol = header_mutants.run_controls(out / "executor-controls", dict(os.environ))
+        header_text = (ROOT / "src" / FENCE_REL).read_text()
+        source = (ROOT / "src" / KEPLER_REL).read_text()
+
+        def run(directory):
+            binary = header_mutants.build(ROOT, FENCE_TEST, FENCE_REL, directory, header_text, warnings, [HERE / "stub"], ["-O2"])
+            return header_mutants.exercise(binary, directory, protocol, "[f1b2]")
+
+        os.environ.pop("VIBEDEN_KEPLER_COMPUTE_SOURCE", None)
+        total, killed = run(out / "control")
+        print(f"== kepler control (no mutation): {len(killed)}/{total} cases failed", flush=True)
+        if killed or total == 0:
+            raise header_mutants.ExecutorError(f"kepler control: {len(killed)}/{total} failed")
+        done = 0
+        for name, (old, new) in KEPLER_MUTATIONS.items():
+            if names and name not in names:
+                continue
+            if source.count(old) != 1:
+                raise header_mutants.ExecutorError(f"{name}: pattern found {source.count(old)} times")
+            directory = out / name
+            directory.mkdir(parents=True)
+            (directory / "kepler_compute.cpp").write_text(source.replace(old, new))
+            os.environ["VIBEDEN_KEPLER_COMPUTE_SOURCE"] = str(directory / "kepler_compute.cpp")
+            try:
+                total, killed = run(directory)
+            finally:
+                os.environ.pop("VIBEDEN_KEPLER_COMPUTE_SOURCE", None)
+            print(f"== {name}: {len(killed)}/{total} cases killed it (each alone)", flush=True)
+            for case in killed:
+                print(f"   FAIL  {case}", flush=True)
+            if not killed:
+                print(f"SURVIVED: {name}", file=sys.stderr, flush=True)
+                return 1
+            done += 1
+        print(f"F1-B2 kepler_compute.cpp: {done} applied, compiled and killed", flush=True)
+        return 0
+    except (header_mutants.ExecutorError, subprocess.CalledProcessError) as error:
+        print(f"EXECUTOR ERROR: {error}", file=sys.stderr, flush=True)
+        return 2
+
+
 if __name__ == "__main__":
     names = set(sys.argv[1:])
     shutdown = {"shutdown-stop-outside-guard": ("        std::scoped_lock lock{guard};", "        /* stop outside guard */")}
-    known = {m for g in GROUPS.values() for m in g} | set(FENCE_MUTATIONS) | set(shutdown)
+    known = {m for g in GROUPS.values() for m in g} | set(FENCE_MUTATIONS) | set(shutdown) | set(KEPLER_MUTATIONS)
     if names - known:
         print(f"EXECUTOR ERROR: unknown: {names - known}", file=sys.stderr)
         raise SystemExit(2)
+    if not names or names & set(KEPLER_MUTATIONS):
+        code = kepler_mutants(names)
+        if code:
+            raise SystemExit(code)
     sel_shutdown = [m for m in shutdown if not names or m in names]
     if sel_shutdown:
         code = header_mutants.main(ROOT, ROOT / "src/video_core/fence_shutdown.h",

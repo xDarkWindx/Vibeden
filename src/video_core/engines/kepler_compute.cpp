@@ -360,6 +360,11 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                             AA::PublishLanded(target.device, bound_value);
                             return;
                         }
+                        // F1-B2 (docs/critical-path-study.md 10.135): the guard comes BEFORE the read, as in the bound form
+                        // above. An earlier write of the render to this page (a report with a fence that rode a packet)
+                        // changes the base of the sum: guarded only at the write below, the sum would be made over the
+                        // value from before the render was reached.
+                        VideoCommon::RenderPages::NoteStreamWrite(&memory_manager, address, sizeof(u32));
                         // The generation around both translations (the write's and ours): the word published is the
                         // word written, or nothing is published (a remap in between).
                         const u64 generation = memory_manager.CommandMapGeneration();
