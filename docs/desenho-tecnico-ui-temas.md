@@ -150,7 +150,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 6b | Jogo dentro da composição | aprovado (revisão de 2026-11-30; `6b-B1` fechado); falta o Windows. |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
-| 8.4 | Peças do EmuAmp (comandos, `panel`, `status`, métricas, LED de shaders) | desenho fechado (`8.4`). |
+| 8.4 | Peças do EmuAmp (comandos, `panel`, `status`, métricas, LED de shaders) | entregue (relato 8.5); falta o Windows. |
 | 8.1c | Prova principal "EmuAmp" (rascunho `8.1c`) | em desenho; depois da 8.4. |
 | 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8.1c. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
@@ -274,6 +274,24 @@ Peças gerais do formato que o `8.1c` pede; qualquer tema as usa. Classe: **cont
 5. **`shaderState`:** estados `stall`, `compiling`, `cache`, `idle`, com texto e cor por estado vindos do pacote e um LED pintado; `stall` lê um contador novo sempre ligado, posto só no ponto da espera (`GraphicsWait`/`ComputeWait`), relaxado (custo dito, 5.10); `cache` vale durante a carga do cache em disco e alguns segundos depois.
 6. **`controller` e `battery`:** do controle emulado do jogador 1 (`EmulatedController`, tipo e nome; `GetBatteryValues`, por evento do SDL). Bateria em barras; % quando o SDL der número; teclado quando não houver controle.
 7. **Testes:** manifesto (comandos, `panel`, `status`, estados); harness Qt com o retrato do `status` alimentado à mão, `panel-toggle` e persistência, LED por estado; amostrador como função pura sobre leituras injetadas. Visual no Windows.
+
+### 8.5 Relato: peças do EmuAmp (codador, 2026-11-30; `c425a599..3257957a`)
+
+```text
+Item: 8.4 (1 a 7). Commits: `c425a599` (comandos), `49ec0766` (panel), `f87ba5ff` (contador de espera), `a2711bd2` (amostradores e blocos), `3257957a` (status e LED).
+Harnesses: theme-manifest 628 → 719; schema_check 412 → 494; path_lint 43 → 53 arquivos; qt-library 15/3159 e 15/3173 → 16/3254 (100%) e 16/3268 (150%); frame-stats `[shader-build-stats]` O2 e TSan, 12 casos.
+Mutações: 18 derrubadas (manifesto 11, frame-stats 1, Qt 6); 1 sobreviveu (barras da bateria) e o teste foi reforçado até derrubá-la.
+msvc-check `be500b6e`: 31 arquivos, 14 conferidos, 17 Qt não conferidos, 0 achados (os `vk_*_pipeline.cpp` conferidos). qt-check `be500b6e` 35 ok; `--all` 117 ok.
+Só o Windows confirma: visual dos painéis e do LED, bateria do controle, `GetProcessMemoryInfo`/`GetProcessTimes`, custo.
+Parei por: fim da entrega.
+```
+
+- IDs: comandos `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle`, `screenshot`, `mute-toggle`, `panel-toggle:<id>`; nós `panel` e `status`; blocos `ram`, `ramFree`, `cpu`, `vramFree` (fora do `overlay-padrao`); ajuste `theme_panel_states`.
+- Lacunas decididas: `panel` e `status` só na camada UI; `panel-toggle` precisa nomear um `panel` do mesmo layout; painel com "_" ou "×" não guarda `gameSurface` nem `libraryHost`; botões desligados por padrão. Recolhido mostra só a barra (sem barra, some). `activeTime` desde o boot; `resolution` é a base × escala; janela do `stall` = desde a atualização anterior; `cache` acende no estágio Build e fica 5 s.
+- Desvio (contrato, não feito): % da bateria. O SDL dá o número, mas `sdl_driver.cpp:321` o converte em nível antes do `hid_core`; levar o % pede mudar `Common::Input::BatteryStatus`. Fica em barras. `controller` é o tipo do controle emulado ou Keyboard (o `hid_core` não guarda o nome do dispositivo).
+- Linux: livre = `freeram + bufferram` (cache de página conta como usado), abaixo do "disponível" do Windows.
+- Contador de espera: um `fetch_add` relaxado só no caminho em que o worker achou o pipeline por compilar (já trava e espera); pipeline pronto não passa ali.
+- Pacote de teste: `tools/theme-manifest-harness/fixtures/pecas-emuamp.json`.
 
 ### 8.1c Prova principal "EmuAmp" (planejador, 2026-11-30; maquete final do usuário: "agora sim")
 
