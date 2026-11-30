@@ -4364,3 +4364,45 @@ um (`roles/planner.md` 2); um novo [B] no mesmo pacote volta a mim para fatiar, 
   - **Não medido:** o tempo total dos núcleos parados antes e depois da escrita, que 10.135 pede. Nenhuma linha do log o mostra além da espera em `OnCPUWrite`.
 - **F1 no FE:** a 1ª partida (35,1 ms) é a mais rápida da rodada no FE. É uma partida só e teve o A manual do `Yes` antes da cena; não dá para separar do ruído sem par.
 - **Não rodado:** a troca da precisão da GPU no meio da partida do F1. O servidor de depuração não tem comando para isso, e clicar na barra de status mexeria na janela de medida. Fica para uma partida com o usuário ou para um método novo do servidor (`debug-server.md`).
+
+### 10.137 Parecer dos deltas de F1, Q1, B2 e T2 (revisor, 2026-11-30; sobre `508ec731`)
+
+**Veredito:** deltas de F1, Q1 e T2 aprovados no diff. B2-B2 fechado. B2-B1 continua aberto e bloqueia
+a promoção do B2.
+
+- **F1-B1 e F1-B2 fechados.** Os dois sinais não disputam mais a marca e a contagem como dados comuns.
+  A GPUBack só executa o sinal imediato sem alcançar a Render, e esse ramo não anexa à fila. No caso
+  adiado, anexa a própria Render ou a thread que já a alcançou. A release que soma, inclusive sem
+  endereço vinculado, agora passa pela guarda antes da leitura. A rodada 10.136 registrou cerca de
+  6 mil sinais por segundo com a Render em dia nos braços F1. Falta medir uma espera efetivamente
+  evitada no braço isolado e conferir a troca de precisão durante a partida.
+- **Q1-B1 fechado.** A decisão de publicar na hora viaja da admissão até o sinal, inclusive no report
+  carregado por pacote. O contador soma quando o valor é publicado. A rodada 10.136 registrou
+  cerca de 2.050 reports com fence/s no Ocarina e 530/s no FE, sem decisão perdida. O Ocarina ficou
+  sem controle nessa build. No FE, uma partida por braço não isola custo ou ganho.
+- **T2-B1 fechado no diff.** A conclusão da escrita chama o mesmo componente exercitado pelos testes.
+  O modo de verificação retesta depois do store e registra páginas que ficaram ativas. No FE a espera
+  em `OnCPUWrite` caiu de ~1.040 para ~600 ms/s, com quadro dentro do ruído e mais quadros acima de
+  40 ms nas duas partidas do modo novo. A rodada teve zero páginas armadas durante a escrita. Ela
+  confirma que o teste de conclusão rodou, mas falta observar o caso raro ou provocá-lo antes de
+  promover e medir o tempo total dos núcleos parados.
+- **B2-B2 fechado.** A cópia e a busca de buffer usam a decisão de não esperar enquanto o pacote
+  é preparado. A rota `staged` espera antes de tomar a trava, e conserva a mesma tomada na consulta
+  de páginas de lista e no corpo.
+- **[B] B2-B1 continua aberto.** A checagem de contiguidade e de geração barra o remapeamento durante
+  a guarda. Depois da última checagem, porém, o corpo da cópia ou do clear traduz o endereço outra vez.
+  O serviço pode trocar o destino nesse intervalo. Ele usa a trava do mapa, que o B2 não segura,
+  e a atualização de uma tradução já mapeada pode escrever a tabela sem passar pela trava de buffers.
+  Assim a guarda, o teste de página de lista e o carimbo podem liberar a página antiga, enquanto o
+  DMA toca a nova, inclusive se esta já estiver em uso pela Render ou for página de lista. A sonda
+  recusou o remapeamento durante a guarda e aceitou a operação quando o remapeamento ocorreu depois
+  do carimbo, com endereços diferentes. Fecha quando origem e destino verificados forem os mesmos
+  que a operação usa, com a validade dos mapeamentos garantida pela preparação ou fallback.
+  Eu reaproveitaria a reserva do mapa que já existe na captura de comandos, tomando-a antes da
+  trava de buffers, com recusa se estiver ocupada. Testar o remapeamento depois da última checagem.
+  Na rodada de jogo houve clears no Ocarina, zero cópias postadas e zero operações de DMA no FE.
+  Esses contadores não cobrem o bloqueio.
+
+**Rodou:** sonda C++ com a decisão e a geração reais, duas ordens de remapeamento com endereços
+modelados, além da leitura da integração e da rodada 10.136. **Não rodou:** remapeamento no jogo,
+novo Windows ou A/B. Harnesses do codador constam no registro.

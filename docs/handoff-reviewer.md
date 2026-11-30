@@ -1,10 +1,10 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-30. Parecer de F1, Q1, B2 e T2 em 10.134.
+Atualizado em 2026-11-30. Parecer dos quatro deltas em 10.137.
 
 ## 1. Agora
 
-- F1, Q1, B2 e T2 aguardam delta do planejador (10.134). P1, P2 e o desvio N2 têm pedidos próprios na caixa.
+- F1, Q1 e T2 aprovados no diff (10.137). B2-B1 ainda permite mudar de destino depois da checagem. P1, P2 e N2 seguem na caixa.
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
