@@ -849,7 +849,11 @@ void GameList::OpenCurrentContextMenu() {
         return;
     }
     // On the carousel the menu opens on the projected centre of the card, which is the point the
-    // hit-test maps back to this entry even when its bounding rectangle overlaps a neighbour.
+    // hit-test maps back to this entry even when its bounding rectangle overlaps a neighbour. A long
+    // animated jump can still have the card outside the band, with no centre: settle first (4b-D5).
+    if (m_currentView == carousel_view) {
+        carousel_view->SettleOn(current);
+    }
     PopupContextMenu(m_currentView == carousel_view ? carousel_view->ProjectedCenter(current)
                                                     : m_currentView->visualRect(current).center());
 }

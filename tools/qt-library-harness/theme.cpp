@@ -3396,6 +3396,28 @@ void ExerciseDepthCarousel() {
     CHECK(QTest::qWaitFor([&] { return strip->Position() == 6.0; }));
     f.base.list->RestoreViewState(saved);
     CHECK(strip->currentIndex().row() == 4 && strip->Position() == 4.0);
+
+    // 4b-D5: a long animated jump leaves the new current card outside the band; the menu still
+    // opens on it (the strip settles first), not on the viewport corner.
+    strip->setCurrentIndex(model->index(0, 0));
+    CHECK(QTest::qWaitFor([&] { return strip->Position() == 0.0; }));
+    strip->setCurrentIndex(model->index(6, 0));
+    CHECK(!strip->ItemGeometry(6).visible);
+    const auto jumped_path = model->index(6, 0).data(GameListItemPath::FullPathRole).toString();
+    QTimer::singleShot(0, strip, [&] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        CHECK(menu != nullptr);
+        for (auto* action : menu->actions()) {
+            if (action->text() == QObject::tr("Start Game")) {
+                action->trigger();
+            }
+        }
+        menu->close();
+    });
+    const auto boots_jump = f.base.boots.size();
+    f.base.list->OpenCurrentContextMenu();
+    CHECK(f.base.boots.size() == boots_jump + 1 && f.base.boots.back().first == jumped_path);
+    f.base.list->RestoreAfterLaunch();
     f.base.list->SetReduceMotion(true);
 
     // 4b-B9: a filter resets the projection, so row 0 holds another game; the band must paint the
