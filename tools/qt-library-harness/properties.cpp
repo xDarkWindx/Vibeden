@@ -222,6 +222,9 @@ struct FitResult {
     int viewport_height = 0;
     bool frame_on_screen = false;
     bool has_frame = false;
+    bool capped = false;
+    bool stays_capped = false;
+    bool hint_below_cap = false;
 };
 
 // Opens a clamped dialog whose only page keeps `page_height` as its minimum height, and reads the
@@ -248,6 +251,16 @@ FitResult ShowClampedDialog(int page_height) {
     const QRect frame = dialog.frameGeometry();
     result.has_frame = frame.height() > dialog.height();
     result.frame_on_screen = frame.top() >= available.top() && frame.bottom() <= available.bottom();
+    // The cap is a hard maximumSize: the frame included, it fits the available area, and neither
+    // a later resize nor adjustSize() can take the window past it.
+    const QSize cap = dialog.maximumSize();
+    result.capped = cap.width() + (frame.width() - dialog.width()) <= available.width() &&
+                    cap.height() + (frame.height() - dialog.height()) <= available.height();
+    result.hint_below_cap = dialog.minimumSizeHint().height() <= cap.height() &&
+                            dialog.minimumSizeHint().width() <= cap.width();
+    dialog.resize(5000, 5000);
+    dialog.adjustSize();
+    result.stays_capped = dialog.size().height() <= cap.height() && dialog.size().width() <= cap.width();
     return result;
 }
 
@@ -263,6 +276,14 @@ void ExerciseScrollPageFit() {
     CHECK(tall.has_frame);
     CHECK(tall.frame_on_screen);
     CHECK(tall.scrollbar_visible);
+    CHECK(tall.capped);
+    CHECK(tall.stays_capped);
+    CHECK(tall.hint_below_cap);
+    // The Properties dialog's own layout (info box, icon) must fit a 720-logical-pixel screen too.
+    QDialog properties;
+    Ui::ConfigurePerGame properties_ui;
+    properties_ui.setupUi(&properties);
+    CHECK(properties.minimumSizeHint().height() < 690);
     // A page one pixel taller than the viewport that fits the screen needs a scrollbar; a viewport
     // that reaches below the screen is taller than that page and shows none.
     const FitResult borderline = ShowClampedDialog(tall.viewport_height + 1);
