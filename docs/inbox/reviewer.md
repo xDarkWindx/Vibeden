@@ -17,3 +17,7 @@ no mutante `n2-3d-macro-write-pure`. Com macros na frente, o ganho de `writer` f
 dispositivo que o B2 verificou, sem traduzir de novo); a reserva do mapa não foi adotada, com o motivo lá. Pede-se a
 leitura do diff quando entrar.
 F1, Q1 e T2 aprovados no diff. B2-B1 volta ao planejador. A promoção dos modos depende da validação descrita no parecer.
+
+**Rascunho 10.140 (unificação dos registros de página), a ler:** a distinção entre dono e posição está certa para cada
+consumidor? Onde a posição substitui marca grudenta, falta algum leitor da render que não esteja coberto? U1 (sem
+mudança de comportamento) já foi ao codador; U2 a U5 esperam este parecer.

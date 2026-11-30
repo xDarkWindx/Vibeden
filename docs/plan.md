@@ -55,7 +55,8 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Supervisor e codadores | Fatia B2a (10.138) | `inbox/coder.md` |
 | Revisor | Parecer da fatia B2a quando entrar; P2-B1 em `f6fbfa55` | `inbox/reviewer.md` |
 | Testador / usuário | Para os padrões de F1, Q1 e T2: troca de precisão no meio da partida (com o usuário), um par isolado de F1 e de Q1 no FE, três pares do T2 no FE, um controle do Ocarina na mesma build | `critical-path-study.md` 10.138; `windows-pending.md` |
-| Planejador | A fila de desenho de 10.129 (recusas restantes de WFI e query, fence de verdade postado, dispatch e upload inline, leitura do jogo, metade de buffers da escrita, N3) e o T4 (dono de shaders armado antes da leitura) | `critical-path-study.md` 10.129, 10.133 |
+| Revisor | Parecer do rascunho 10.140 (unificação) | `inbox/reviewer.md` |
+| Planejador | A fila de desenho de 10.139: a unificação está em rascunho (10.140, U1 com o codador). Em seguida: fence de verdade e dispatch postados; metade de buffers da escrita; tabela de handles; entrega do draw e fonte imutável de UBO; o resto | `critical-path-study.md` 10.139 |
 | Testador / usuário | Confirmações, sem segurar desenho nem código: M5 e M6 pelo testador; o ETL e os perfis de `8584985f` já foram lidos (10.124) | `critical-path-study.md` 10.123, 10.124; `handoff-tester.md` 1b |
 | Usuário (Windows) | Build do `dev` (primeira compilação dos `vk_*`, `memory.cpp`, `gpu.cpp` de tudo desde a leva 1) e as partidas `verify` e de chave de cada pacote (10.125 a 10.133) | `windows-pending.md` |
 | Usuário | O "vai" para T1 a T3 e cada consumidor que ganhar desenho fechado | `critical-path-study.md` 10.126 |
