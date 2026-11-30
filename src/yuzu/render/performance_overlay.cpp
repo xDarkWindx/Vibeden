@@ -35,11 +35,15 @@
 
 namespace {
 
+// Opacity of the overlay panel, 0 to 255. Lowered from 220 to 170 (user request: the default overlay
+// hid too much of the game); the text stays legible because its color follows WindowText.
+constexpr int kOverlayBackgroundAlpha = 170;
+
 // The panel takes the active theme's surface, translucent over the game, so the palette's text
 // keeps its contrast: a fixed mid gray under light theme text read at about 2:1.
 QColor OverlayBackground(const QPalette& palette) {
     QColor color = palette.color(QPalette::Window);
-    color.setAlpha(220);
+    color.setAlpha(kOverlayBackgroundAlpha);
     return color;
 }
 
