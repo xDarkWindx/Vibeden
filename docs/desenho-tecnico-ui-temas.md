@@ -150,6 +150,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | desenho fechado (`8.2`); `dock` com a 6b; métricas novas na 8b (rascunho). |
 | 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8. |
+| 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -292,6 +293,14 @@ Classe: localizada. Testes leves (`plan.md` 4, "mudança pequena e visual").
 
 1. **View → Themes**, primeiro item, antes de Fullscreen: submenus Interface e Library (pacotes do catálogo que declaram a camada, o atual marcado), os grupos de opções e as variantes da biblioteca do pacote ativo (Clássico: árvore, grade e carrossel), Reload Theme e "Appearance settings…" (abre Configurar na aba UI). Aplica pelo mesmo caminho do `AppearancePicker`, sem segunda lógica. Saem do View: Reload Theme solto, Game List Mode, Game Icon Size e Show Game Name; os dois últimos vão para o grupo Game List de Configurar → UI.
 2. **Edit Metadata…** no menu de contexto do jogo: título, descrição, ícone e capa (PNG ou JPEG, validados pelo mesmo decodificador do catálogo); destino "esta cópia" (`vibeden-game.json` ao lado do arquivo listado) ou "todas as cópias do ID" (`library-metadata/<ID>/metadata.json`; sem ID, só a cópia); imagens copiadas ao lado do JSON (ícone) e para `media/<ID>/cover.*` (capa); gravação atômica (temporário e renomear); campo vazio apaga o campo; a lista se atualiza só para a entrada. Formato e precedência: "Metadados locais da biblioteca" (este doc) e 4.2.
+
+### 8.1b Prova "lista com detalhes" (planejador, 2026-11-30; pedido do usuário, com print de um tema do EmulationStation)
+
+Depois da 8.1 e da 4.2. Pacote `list-details-demo`, sem logo de sistema nem recurso do tema de origem: à esquerda a lista de títulos em fonte grande (o selecionado em `text`, os outros apagados); à direita a captura com a capa pequena sobreposta no canto, a sinopse e os metadados.
+
+- **Já cabe:** `collection` `list` com `rowFields` `title`; `details` com `stack` de duas `image` (`screenshot` e `cover`, a segunda pequena e encostada no canto), `text` `description`.
+- **Lacunas, a fechar na 4.2 ou como peça do formato:** campos `rating`, `genre`, `players`, `releaseDate`, `developer` e `publisher` em `text.field` (vêm das fontes da 4.2); folha `rating` em estrelas; ícone do pacote ao lado de um campo (`text` com `icon`); `rowFields` com tamanho de fonte e cor do item não selecionado.
+- **Aceite:** passa no `--validate-theme`; um jogo com todos os metadados e outro só com título e ícone (os campos ausentes recolhem); print lado a lado com a referência.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
