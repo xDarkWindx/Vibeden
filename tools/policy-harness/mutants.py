@@ -253,6 +253,12 @@ MUTATIONS = [
     ("lct-writer-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 N2\): a list cut waits for the back only up to the last entry "\n     "that may write guest memory through the GPU"', '""'),
     ("lct-projection-reads-neighbour", REGISTRY, r'static_cast<ListCutTarget>\(Sel\(resolution, "list_cut_target"\)\.mode\)', 'static_cast<ListCutTarget>(Sel(resolution, "list_cut_render_wait").mode)'),
     ("lct-enum-order-swapped", REGISTRY, r'ListCutTarget : std::uint8_t \{ Sync = 0, Writer = 1, Verify = 2 \}', 'ListCutTarget : std::uint8_t { Sync = 0, Writer = 2, Verify = 1 }'),
+    # posted_blit (docs/critical-path-study.md 10.129 B1), the registry entry and the projection.
+    ("pb-default-on", REGISTRY, r'kPostedBlitModes, 0,', 'kPostedBlitModes, 1,'),
+    ("pb-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.129 B1\)', '{"on", "compat",\n     "relaxed, declared (critical-path-study.md 10.129 B1)'),
+    ("pb-on-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 B1\): a must_accelerate surface copy is posted to the render "\n     "thread instead of catching it up \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
+    ("pb-projection-reads-neighbour", REGISTRY, r'static_cast<PostedBlit>\(Sel\(resolution, "posted_blit"\)\.mode\)', 'static_cast<PostedBlit>(Sel(resolution, "list_cut_target").mode)'),
+    ("pb-enum-order-swapped", REGISTRY, r'PostedBlit : std::uint8_t \{ Off = 0, On = 1, Verify = 2 \}', 'PostedBlit : std::uint8_t { Off = 0, On = 2, Verify = 1 }'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

@@ -460,12 +460,27 @@ inline constexpr std::array<Machine::Mode, 3> kListCutTargetModes{{
      "diagnostic: the wait of sync, the entry classified at the writer's target and again at the sync one; a "
      "difference is counted (disagree) and logged"},
 }};
+// posted_blit (docs/critical-path-study.md 10.129 B1; video_core/render_view.h PostedBlitMode, same values): a Fermi2D
+// surface copy whose answer is known before it runs (must_accelerate: the texture cache always finds or makes its
+// images). "off": E catches the render thread up and runs the copy, as before. "on": E marks both surfaces' pages and
+// posts the copy as a packet the render thread plays in stream order. "verify": the path of off, each copy that would be
+// posted checked to answer true (render_view.h PostedBlitDisagrees). Acts only with render_thread=on (inactive
+// otherwise, said in the log). No alias.
+inline constexpr std::array<Machine::Mode, 3> kPostedBlitModes{{
+    {"off", "compat", ""},
+    {"on", "experimental",
+     "relaxed, declared (critical-path-study.md 10.129 B1): a must_accelerate surface copy is posted to the render "
+     "thread instead of catching it up (render_thread=on; inactive otherwise, said in the log)"},
+    {"verify", "experimental",
+     "diagnostic: the path of off, each copy that would be posted checked to answer true; a false answer is counted "
+     "(disagree) and logged"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 31> kEntries{{
+inline constexpr std::array<Machine::Entry, 32> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -504,6 +519,7 @@ inline constexpr std::array<Machine::Entry, 31> kEntries{{
     {"payload_query_on_engine", kPayloadQueryOnEngineModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"list_cut_render_wait", kListCutRenderWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"list_cut_target", kListCutTargetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"posted_blit", kPostedBlitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -579,6 +595,10 @@ enum class ListCutRenderWait : std::uint8_t { All = 0, Mark = 1, Verify = 2 };
 /// video_core/render_thread.h CutTarget has the same values).
 enum class ListCutTarget : std::uint8_t { Sync = 0, Writer = 1, Verify = 2 };
 
+/// Projection of posted_blit, in the order of its modes (docs/critical-path-study.md 10.129 B1;
+/// video_core/render_view.h PostedBlitMode has the same values).
+enum class PostedBlit : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -637,6 +657,8 @@ struct Snapshot {
     ListCutRenderWait list_cut_render_wait;
     /// list_cut_target (docs/critical-path-study.md 10.129 N2): the mode (ListCutTarget).
     ListCutTarget list_cut_target;
+    /// posted_blit (docs/critical-path-study.md 10.129 B1): the mode (PostedBlit).
+    PostedBlit posted_blit;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -720,13 +742,14 @@ Snapshot Resolve(Reader&& reader) {
     const bool payload_query_on_engine = Sel(resolution, "payload_query_on_engine").mode == 1;
     const auto list_cut_render_wait = static_cast<ListCutRenderWait>(Sel(resolution, "list_cut_render_wait").mode);
     const auto list_cut_target = static_cast<ListCutTarget>(Sel(resolution, "list_cut_target").mode);
+    const auto posted_blit = static_cast<PostedBlit>(Sel(resolution, "posted_blit").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
             capture_compat, macro_query_reads_stale, collector_reach_skip_free, acquire_equal_latched,
             gpu_written_lists_indirect, native_read_back,
             diag_ceiling, e2_samples_budget, uniform_keep_reuse, exact_query_flush, payload_query_on_engine,
-            list_cut_render_wait, list_cut_target};
+            list_cut_render_wait, list_cut_target, posted_blit};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
