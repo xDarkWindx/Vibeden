@@ -397,6 +397,19 @@ private:
     return Record(counters, b);
 }
 
+/// desenho-tecnico-ui-temas.md 8.4 item 5: the waits of the Vulkan worker for a pipeline's driver compile, counted with
+/// the statistics on or off, for the frontend's shader light (it reads the total at the status bar cadence and keeps the
+/// difference). Relaxed: a count, no order with anything. Cost: one relaxed add, only on the path where the worker found
+/// the pipeline unbuilt under build_mutex and is about to block on the condition variable (a lock and a wait for a driver
+/// compile, milliseconds); the common path, a built pipeline, never reaches it.
+inline std::atomic<std::uint64_t> pipeline_waits{0};
+inline void NotePipelineWait() noexcept {
+    pipeline_waits.fetch_add(1, std::memory_order_relaxed);
+}
+[[nodiscard]] inline std::uint64_t PipelineWaits() noexcept {
+    return pipeline_waits.load(std::memory_order_relaxed);
+}
+
 /// A wait of `ns` of the Vulkan worker for a driver compile (`event`: GraphicsWait or ComputeWait).
 [[nodiscard]] inline std::optional<std::string> NoteWait(Counters& counters, Event event,
                                                          std::span<const std::uint64_t> programs, std::uint64_t ns) {

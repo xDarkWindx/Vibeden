@@ -315,8 +315,11 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
             u64 wait_start = 0;
             {
                 std::unique_lock lock{build_mutex};
-                if (VideoCommon::BackStats::Enabled() && !is_built.load(std::memory_order::relaxed)) {
-                    wait_start = VideoCommon::ShaderBuildStats::NowNs();
+                if (!is_built.load(std::memory_order::relaxed)) {
+                    VideoCommon::ShaderBuildStats::NotePipelineWait(); // always on (8.4, shader light)
+                    if (VideoCommon::BackStats::Enabled()) {
+                        wait_start = VideoCommon::ShaderBuildStats::NowNs();
+                    }
                 }
                 build_condvar.wait(lock, [this] { return is_built.load(std::memory_order::relaxed); });
             }
