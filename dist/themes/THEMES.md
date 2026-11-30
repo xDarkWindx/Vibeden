@@ -4,7 +4,7 @@ Paste this file into your agent. A theme is a folder with a `theme.json` (plus o
 vocabulary below is closed: any other name, value or key is refused. The schema `theme-v1.schema.json`, shipped next
 to this file, lists the same fields with a `description` and `examples` each.
 
-Work in a loop: write the folder, run the validator (section 8), read each line it prints, fix, repeat until it
+Work in a loop: write the folder, run the validator (section 6), read each line it prints, fix, repeat until it
 prints nothing and exits 0. The validator reports the first problem per run.
 
 ## 1. Folder and manifest
@@ -20,13 +20,15 @@ my-theme/
 Install by putting the folder inside the `themes` folder of the Vibeden data directory, then reload the themes
 (explicit action) or restart Vibeden; the player picks it in Appearance.
 
-Top level keys (no others): `formatVersion` (must be `1`), `id`, `name`, `ui`, `library`. At least one of `ui` and
-`library` is required.
+Top level keys (no others): `formatVersion` (must be `1`), `id`, `name`, `ui`, `library`, `overlay`. At least one
+of `ui`, `library` and `overlay` is required.
 
-- `id`: lowercase letters, digits and `-`. Unique among installed themes. Not `classic`, `studio` or `lounge`.
+- `id`: lowercase letters, digits and `-`. Unique among installed themes. Not a built-in ID: `classic`, `studio`,
+  `lounge`, `overlay-padrao`, `neon`, `flat`, `compacto`, `vidro`.
 - `name`: nonempty text shown to the player.
 - `ui` is the window layer; its layout must contain exactly one `libraryHost` node.
 - `library` is the game list layer; its layout must contain exactly one `collection` node.
+- `overlay` is the performance overlay shown over the game (section 8); it has no layout nodes.
 
 A layer has these keys (no others): `style`, `layout`, `variants`, `breakpoints`, `options`. `variants`,
 `breakpoints` and `options` need a `layout`. A layer may have only `style` and no
@@ -179,7 +181,8 @@ below and a controller hints bar. Missing art is skipped; the title always shows
 ```
 
 Classic with its own colors: the classic layout, and a `colors` option in the UI layer that swaps the style (the
-player chooses one in Appearance). The library layer offers grid and carousel variants.
+player chooses one in Appearance). The library layer offers grid and carousel variants, and the overlay layer a
+compact two column panel with a size option.
 
 ```json
 {
@@ -198,6 +201,30 @@ player chooses one in Appearance). The library layer offers grid and carousel va
       {"type": "search"}]},
     "variants": {
       "grid": [{"target": "games", "set": {"view": "grid"}}],
-      "carousel": [{"target": "games", "set": {"view": "carousel"}}]}}
+      "carousel": [{"target": "games", "set": {"view": "carousel"}}]}},
+  "overlay": {
+    "blocks": ["fps", "frametime", "graph", "tail", "vram"], "columns": 2, "anchor": "topRight",
+    "style": {"background": "#202020e6", "radius": 4, "text": "#f0f0f0", "fps": "#3daee9"},
+    "options": {"size": {"name": "Size", "choices": {"normal": {}, "small": {"scale": 0.8}}}}}
 }
 ```
+
+## 8. Overlay layer
+
+`overlay` styles the performance overlay over the game. It only picks and styles the overlay's own figures; it adds
+no metric. Keys (no others): `blocks` (required), `columns`, `anchor`, `margin`, `scale`, `font`, `style`, `variants`,
+`options`.
+
+- `blocks`: nonempty ordered list, each at most once: `header` (time up), `fps` (current, min, avg, max),
+  `frametime`, `graph` (FPS line), `threads` (front, back, render, worker, fence, game), `tail` (1% low and
+  >40 ms/min), `settling`, `shaders`, `vram` (with a bar), `policies` (count), `stats`. Any other name is refused.
+- `columns`: 1 (default) or 2; with 2, `fps` and `frametime` share one row. `anchor`: `topLeft` (default), `top`,
+  `topRight`, `left`, `right`, `bottomLeft`, `bottom`, `bottomRight`. `margin` 0 to 256 (default 10), `scale` 0.5
+  to 2 (default 1), `font` a family name (no file).
+- `style`, all optional: `background` (`#RRGGBB[AA]`, no blur), `border` `{color, width 0 to 8}`, `radius`,
+  `padding`, `gap` (0 to 32), `glow` `{color, radius 0 to 32}` (drawn once per size), and the colors `text`,
+  `label`, `graph`, `fps`, `frametime`, `good`, `warn`, `bad` (`#RRGGBB[AA]`).
+- `variants` (up to 16) hold any of the keys above; `options` groups work as in section 3, each choice
+  `{name, ...keys above}`; two groups may not change the same key or style key.
+- Numbers out of range are clamped with a warning, as elsewhere. The player can still hide blocks and move the panel
+  (View, Themes, Overlay); that is saved per package, over what the package declares.

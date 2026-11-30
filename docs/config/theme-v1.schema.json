@@ -2670,6 +2670,595 @@
         ],
         "additionalProperties": false
       }
+    },
+    "overlayStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "background": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Panel fill, #RRGGBB or #RRGGBBAA (alpha makes it translucent; nothing is blurred). Omitted: the window color at alpha 170.",
+          "examples": [
+            "#0a0a14cc",
+            "#ffffff26"
+          ]
+        },
+        "border": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "color"
+          ],
+          "properties": {
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+              "description": "Border color.",
+              "examples": [
+                "#00e5ff"
+              ]
+            },
+            "width": {
+              "type": "integer",
+              "description": "Border width in pixels, 0 to 8 (clamped with a warning). Default 1.",
+              "examples": [
+                1,
+                2
+              ]
+            }
+          },
+          "description": "Panel border: {color, width}. Omitted: no border.",
+          "examples": [
+            {
+              "color": "#00e5ff",
+              "width": 1
+            }
+          ]
+        },
+        "radius": {
+          "type": "integer",
+          "description": "Corner radius in pixels, 0 to 32 (clamped with a warning). Default 10.",
+          "examples": [
+            0,
+            10
+          ]
+        },
+        "glow": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "color",
+            "radius"
+          ],
+          "properties": {
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+              "description": "Glow color; its alpha sets the strength.",
+              "examples": [
+                "#00e5ffaa"
+              ]
+            },
+            "radius": {
+              "type": "integer",
+              "description": "Glow reach outside the panel in pixels, 0 to 32 (clamped with a warning).",
+              "examples": [
+                12
+              ]
+            }
+          },
+          "description": "Glow around the panel, drawn once per size (not every frame).",
+          "examples": [
+            {
+              "color": "#00e5ffaa",
+              "radius": 12
+            }
+          ]
+        },
+        "padding": {
+          "type": "integer",
+          "description": "Space inside the panel edge in pixels, 0 to 32 (clamped). Default 9.",
+          "examples": [
+            6,
+            9
+          ]
+        },
+        "gap": {
+          "type": "integer",
+          "description": "Space between blocks in pixels, 0 to 32 (clamped). Default 6.",
+          "examples": [
+            4,
+            6
+          ]
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Color of the figures and lines. Omitted: the window text color.",
+          "examples": [
+            "#e0f7ff"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Color of the Min/Max/Avg figures and the graph scale. Omitted: the text color.",
+          "examples": [
+            "#7fdfff"
+          ]
+        },
+        "graph": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Fill of the graph panel. Default #000000.",
+          "examples": [
+            "#000000",
+            "#00000040"
+          ]
+        },
+        "fps": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Color of the FPS label and of the graph line. Default #ff0000.",
+          "examples": [
+            "#00e5ff"
+          ]
+        },
+        "frametime": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Color of the frame time label. Default #0000ff.",
+          "examples": [
+            "#ff4fd8"
+          ]
+        },
+        "good": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Color of a figure inside the target (tail, settled, video memory). Omitted: the text color.",
+          "examples": [
+            "#39ff14"
+          ]
+        },
+        "warn": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Color of a figure near the limit. Omitted: the text color.",
+          "examples": [
+            "#ffd60a"
+          ]
+        },
+        "bad": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+          "description": "Color of a figure past the limit. Omitted: the text color.",
+          "examples": [
+            "#ff3860"
+          ]
+        }
+      },
+      "description": "Overlay panel look; every key optional.",
+      "examples": [
+        {
+          "background": "#0a0a14cc",
+          "radius": 8
+        }
+      ]
+    },
+    "overlayPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "header",
+              "fps",
+              "frametime",
+              "graph",
+              "threads",
+              "tail",
+              "settling",
+              "shaders",
+              "vram",
+              "policies",
+              "stats"
+            ]
+          },
+          "description": "Ordered blocks: header (time up), fps (current, min, avg, max), frametime, graph, threads (front, back, render, worker, fence, game), tail (1% low and >40 ms/min), settling, shaders, vram (with a bar), policies, stats. Each at most once.",
+          "examples": [
+            [
+              "fps",
+              "frametime",
+              "graph"
+            ]
+          ]
+        },
+        "columns": {
+          "type": "integer",
+          "description": "1 or 2 (clamped). With 2, fps and frametime share a row.",
+          "examples": [
+            1,
+            2
+          ]
+        },
+        "anchor": {
+          "enum": [
+            "topLeft",
+            "top",
+            "topRight",
+            "left",
+            "right",
+            "bottomLeft",
+            "bottom",
+            "bottomRight"
+          ],
+          "description": "Corner or edge of the game the panel sits at.",
+          "examples": [
+            "topLeft",
+            "bottomRight"
+          ]
+        },
+        "margin": {
+          "type": "integer",
+          "description": "Distance from the anchored edges in pixels, 0 to 256 (clamped). Default 10.",
+          "examples": [
+            10
+          ]
+        },
+        "scale": {
+          "type": "number",
+          "description": "Size of the text and the graph, 0.5 to 2 (clamped). Default 1.",
+          "examples": [
+            1,
+            0.8
+          ]
+        },
+        "font": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Font family name (no file). Default Sans Serif.",
+          "examples": [
+            "Inter"
+          ]
+        },
+        "style": {
+          "$ref": "#/$defs/overlayStyle",
+          "description": "Panel look.",
+          "examples": [
+            {
+              "background": "#202020e6",
+              "radius": 0
+            }
+          ]
+        }
+      },
+      "description": "A variant: any overlay key except variants and options; omitted keys keep the base value.",
+      "examples": [
+        {
+          "blocks": [
+            "fps"
+          ],
+          "scale": 0.8
+        }
+      ]
+    },
+    "overlayLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "blocks"
+      ],
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "header",
+              "fps",
+              "frametime",
+              "graph",
+              "threads",
+              "tail",
+              "settling",
+              "shaders",
+              "vram",
+              "policies",
+              "stats"
+            ]
+          },
+          "description": "Ordered blocks: header (time up), fps (current, min, avg, max), frametime, graph, threads (front, back, render, worker, fence, game), tail (1% low and >40 ms/min), settling, shaders, vram (with a bar), policies, stats. Each at most once.",
+          "examples": [
+            [
+              "fps",
+              "frametime",
+              "graph"
+            ]
+          ]
+        },
+        "columns": {
+          "type": "integer",
+          "description": "1 or 2 (clamped). With 2, fps and frametime share a row.",
+          "examples": [
+            1,
+            2
+          ]
+        },
+        "anchor": {
+          "enum": [
+            "topLeft",
+            "top",
+            "topRight",
+            "left",
+            "right",
+            "bottomLeft",
+            "bottom",
+            "bottomRight"
+          ],
+          "description": "Corner or edge of the game the panel sits at.",
+          "examples": [
+            "topLeft",
+            "bottomRight"
+          ]
+        },
+        "margin": {
+          "type": "integer",
+          "description": "Distance from the anchored edges in pixels, 0 to 256 (clamped). Default 10.",
+          "examples": [
+            10
+          ]
+        },
+        "scale": {
+          "type": "number",
+          "description": "Size of the text and the graph, 0.5 to 2 (clamped). Default 1.",
+          "examples": [
+            1,
+            0.8
+          ]
+        },
+        "font": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Font family name (no file). Default Sans Serif.",
+          "examples": [
+            "Inter"
+          ]
+        },
+        "style": {
+          "$ref": "#/$defs/overlayStyle",
+          "description": "Panel look.",
+          "examples": [
+            {
+              "background": "#202020e6",
+              "radius": 0
+            }
+          ]
+        },
+        "variants": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/overlayPatch",
+            "description": "Overlay keys this variant changes.",
+            "examples": [
+              {
+                "blocks": [
+                  "fps"
+                ]
+              }
+            ]
+          },
+          "description": "Named alternatives (up to 16); the player picks one.",
+          "examples": [
+            {
+              "minimal": {
+                "blocks": [
+                  "fps",
+                  "frametime"
+                ]
+              }
+            }
+          ]
+        },
+        "options": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "choices"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Group label shown to the player.",
+                "examples": [
+                  "Cor"
+                ]
+              },
+              "default": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$",
+                "description": "Choice used when the player picked none; must name a choice. Default: the first.",
+                "examples": [
+                  "cyan"
+                ]
+              },
+              "choices": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 16,
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9-]+$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "blocks": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "enum": [
+                          "header",
+                          "fps",
+                          "frametime",
+                          "graph",
+                          "threads",
+                          "tail",
+                          "settling",
+                          "shaders",
+                          "vram",
+                          "policies",
+                          "stats"
+                        ]
+                      },
+                      "description": "Ordered blocks: header (time up), fps (current, min, avg, max), frametime, graph, threads (front, back, render, worker, fence, game), tail (1% low and >40 ms/min), settling, shaders, vram (with a bar), policies, stats. Each at most once.",
+                      "examples": [
+                        [
+                          "fps",
+                          "frametime",
+                          "graph"
+                        ]
+                      ]
+                    },
+                    "columns": {
+                      "type": "integer",
+                      "description": "1 or 2 (clamped). With 2, fps and frametime share a row.",
+                      "examples": [
+                        1,
+                        2
+                      ]
+                    },
+                    "anchor": {
+                      "enum": [
+                        "topLeft",
+                        "top",
+                        "topRight",
+                        "left",
+                        "right",
+                        "bottomLeft",
+                        "bottom",
+                        "bottomRight"
+                      ],
+                      "description": "Corner or edge of the game the panel sits at.",
+                      "examples": [
+                        "topLeft",
+                        "bottomRight"
+                      ]
+                    },
+                    "margin": {
+                      "type": "integer",
+                      "description": "Distance from the anchored edges in pixels, 0 to 256 (clamped). Default 10.",
+                      "examples": [
+                        10
+                      ]
+                    },
+                    "scale": {
+                      "type": "number",
+                      "description": "Size of the text and the graph, 0.5 to 2 (clamped). Default 1.",
+                      "examples": [
+                        1,
+                        0.8
+                      ]
+                    },
+                    "font": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Font family name (no file). Default Sans Serif.",
+                      "examples": [
+                        "Inter"
+                      ]
+                    },
+                    "style": {
+                      "$ref": "#/$defs/overlayStyle",
+                      "description": "Panel look.",
+                      "examples": [
+                        {
+                          "background": "#202020e6",
+                          "radius": 0
+                        }
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Choice label shown to the player.",
+                      "examples": [
+                        "Ciano"
+                      ]
+                    }
+                  },
+                  "description": "A name and the overlay keys this choice changes.",
+                  "examples": [
+                    {
+                      "name": "Ciano",
+                      "style": {
+                        "fps": "#00e5ff"
+                      }
+                    }
+                  ]
+                },
+                "description": "1 to 16 choices keyed by ID.",
+                "examples": [
+                  {
+                    "cyan": {
+                      "style": {
+                        "fps": "#00e5ff"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "description": "An option group: {name, default, choices}. Two groups may not change the same key or style key.",
+            "examples": [
+              {
+                "name": "Cor",
+                "choices": {
+                  "cyan": {
+                    "style": {
+                      "fps": "#00e5ff"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "description": "Option groups (up to 16), applied after the variant in declared order.",
+          "examples": [
+            {
+              "color": {
+                "choices": {
+                  "cyan": {
+                    "style": {
+                      "fps": "#00e5ff"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
     }
   },
   "type": "object",
@@ -2684,7 +3273,7 @@
     "id": {
       "type": "string",
       "pattern": "^[a-z0-9-]+$",
-      "description": "Package ID: lowercase letters, digits and hyphens. Must be unique among the installed themes and must not be classic, studio or lounge (built in). The folder name does not matter.",
+      "description": "Package ID: lowercase letters, digits and hyphens. Must be unique among the installed themes and must not be a built-in ID (classic, studio, lounge, overlay-padrao, neon, flat, compacto, vidro). The folder name does not matter.",
       "examples": [
         "night-vitrine",
         "my-theme"
@@ -2700,7 +3289,7 @@
     },
     "ui": {
       "$ref": "#/$defs/layer",
-      "description": "Window layer: toolbars, status bar styling and where the library sits. Its layout must contain one libraryHost. At least one of ui and library is required.",
+      "description": "Window layer: toolbars, status bar styling and where the library sits. Its layout must contain one libraryHost. At least one of ui, library and overlay is required.",
       "examples": [
         {
           "layout": {
@@ -2757,7 +3346,7 @@
           }
         }
       ],
-      "description": "Library layer: the game list, search, details and art. Its layout must contain one collection. Layer styles may not use widgetStyle, fontAntialias, background, statusChips or iconSet. At least one of ui and library is required.",
+      "description": "Library layer: the game list, search, details and art. Its layout must contain one collection. Layer styles may not use widgetStyle, fontAntialias, background, statusChips or iconSet. At least one of ui, library and overlay is required.",
       "examples": [
         {
           "layout": {
@@ -2770,6 +3359,20 @@
               }
             ]
           }
+        }
+      ]
+    },
+    "overlay": {
+      "$ref": "#/$defs/overlayLayer",
+      "description": "Performance overlay layer: which blocks show, in what order, where and how they look. The overlay keeps the metrics and their meaning. At least one of ui, library and overlay is required.",
+      "examples": [
+        {
+          "blocks": [
+            "fps",
+            "frametime",
+            "graph"
+          ],
+          "anchor": "topRight"
         }
       ]
     }
@@ -2789,6 +3392,11 @@
     {
       "required": [
         "library"
+      ]
+    },
+    {
+      "required": [
+        "overlay"
       ]
     }
   ]

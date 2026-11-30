@@ -87,6 +87,22 @@ OPTION_CASES = [
 for passes, doc, label in OPTION_CASES:
     expect(passes, doc, label)
 
+# 8.2 item 1: the overlay layer, alone or with the others; closed blocks and anchors.
+OVERLAY_CASES = [
+    (True, base(overlay={"blocks": ["fps", "graph"]}), "overlay-only package"),
+    (True, base(ui=UI, overlay={"blocks": ["vram"], "columns": 2, "anchor": "bottom",
+                                "style": {"glow": {"color": "#00ffffaa", "radius": 8}}}), "ui and overlay"),
+    (False, base(overlay={"blocks": ["clock"]}), "unknown overlay block"),
+    (False, base(overlay={"blocks": ["fps", "fps"]}), "repeated overlay block"),
+    (False, base(overlay={"anchor": "top"}), "overlay without blocks"),
+    (False, base(overlay={"blocks": ["fps"], "anchor": "middle"}), "unknown overlay anchor"),
+    (False, base(overlay={"blocks": ["fps"], "style": {"shadow": 1}}), "unknown overlay style key"),
+    (False, base(overlay={"blocks": ["fps"], "style": {"glow": {"color": "#ffffff"}}}), "glow without radius"),
+    (False, base(overlay={"blocks": ["fps"], "variants": {"v": {"options": {}}}}), "options inside a variant"),
+]
+for passes, doc, label in OVERLAY_CASES:
+    expect(passes, doc, label)
+
 # 5c item 2: an agent reads the schema without the code, so every field says what it is and shows a value.
 def property_schemas(node, path="$"):
     """Yields (path, schema) for each field: every entry of a `properties` object and every schema
@@ -173,7 +189,7 @@ for index, block in enumerate(GUIDE_BLOCKS):
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
-total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(SHIPPED) + len(FIELDS) +
+total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(OVERLAY_CASES) + len(SHIPPED) + len(FIELDS) +
          len(SYNTHETIC) + GUIDE_CHECKS + len(GUIDE_BLOCKS))
 print(f"schema_check: {total} cases passed ({len(FIELDS)} fields annotated, "
       f"{GUIDE_CHECKS} schema values named in THEMES.md)")
