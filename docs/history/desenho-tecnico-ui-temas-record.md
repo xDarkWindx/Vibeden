@@ -1941,3 +1941,60 @@ Classe: localizada. Testes leves (`plan.md` 4, "mudança pequena e visual").
 1. **View → Themes**, primeiro item, antes de Fullscreen: submenus Interface e Library (pacotes do catálogo que declaram a camada, o atual marcado), os grupos de opções e as variantes da biblioteca do pacote ativo (Clássico: árvore, grade e carrossel), Reload Theme e "Appearance settings…" (abre Configurar na aba UI). Aplica pelo mesmo caminho do `AppearancePicker`, sem segunda lógica. Saem do View: Reload Theme solto, Game List Mode, Game Icon Size e Show Game Name; os dois últimos vão para o grupo Game List de Configurar → UI.
 2. **Edit Metadata…** no menu de contexto do jogo: título, descrição, ícone e capa (PNG ou JPEG, validados pelo mesmo decodificador do catálogo); destino "esta cópia" (`vibeden-game.json` ao lado do arquivo listado) ou "todas as cópias do ID" (`library-metadata/<ID>/metadata.json`; sem ID, só a cópia); imagens copiadas ao lado do JSON (ícone) e para `media/<ID>/cover.*` (capa); gravação atômica (temporário e renomear); campo vazio apaga o campo; a lista se atualiza só para a entrada. Formato e precedência: "Metadados locais da biblioteca" (este doc) e 4.2.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 6b Desenho fechado: o jogo dentro da composição (planejador, 2026-11-30; usuário, 2026-11-19 e 2026-11-30)
+
+Classe: **contrato** (dono da superfície do jogo, foco, tela cheia). Pré-requisito do EmuAmp (`8.1c`). Hoje, em janela única, o jogo entra no layout principal e a composição inteira some (`main_window.cpp:3822-3826`, `LibrarySurface()->hide()`); a troca de modo já reencaixa o `render_window` com a emulação rodando.
+
+1. **Folhas e chave novas em `ui`:** `gameSurface` (zero ou uma por layout; mais de uma é erro) e `overlay` (o overlay da 8 encaixado no layout, com os blocos e o estilo da camada `overlay`; zero ou uma). `visibleWhen` em qualquer nó de `ui`: `idle`, `running` ou `always` (padrão). Sem `gameSurface`, nada muda: a troca do host inteiro continua.
+2. **Ciclo:** a `MainWindow` continua dona do `render_window`. Ao iniciar o jogo em janela única, se o layout ativo tem `gameSurface`, o `render_window` vai para essa vaga em vez de para o layout principal, a composição fica visível e os nós `idle`/`running` trocam de visibilidade; ao parar (e em falha ou cancelamento do boot), o inverso, uma vez só, junto da suspensão da 6. Foco e controle vão ao jogo ao iniciar e voltam ao acionador ao parar. Janela separada: a vaga fica vazia (`visibleWhen` ainda vale). Trocar de tema com o jogo rodando reencaixa o `render_window` na vaga nova ou no layout principal.
+3. **Tela cheia:** só o jogo; a composição some e volta ao sair, com a mesma geometria.
+4. **Overlay encaixado:** com a folha `overlay` no layout ativo, o overlay flutuante não aparece; "Show Performance Overlay" liga e desliga os dois. Mesma cadência e retrato da 8.
+5. **Limite declarado:** nada de Qt pode ficar por cima da superfície do jogo (é janela nativa e cobre o que estiver em cima): `stack` com `gameSurface` e outro filho é erro com caminho JSON. Barra flutuante sobre o jogo, quando vier, é janela própria (como no Fritchii).
+6. **Custo:** caminho do quadro do jogo. Painéis em volta não animam e só atualizam na cadência de 500 ms; A/B no Windows, mesmo jogo e save, com e sem painéis (orçamento de 3%); acima disso, o custo vai dito no `THEMES.md`.
+7. **Testes:** manifesto (cardinalidade, `visibleWhen`, `stack` proibido); harness Qt com um `QWidget` no papel do `render_window`: entra e sai da vaga, visibilidades por estado, reencaixe na troca de tema, ida e volta da tela cheia, boot cancelado. Visual e custo no Windows.
+
+### 6b.1 Relato: jogo dentro da composição (codador, 2026-11-30; `b28a60cb..def0e8f7`)
+
+```text
+Item: 6b (1 a 7). Commits: `b28a60cb`, `79fdd06f`, `1c64c28b`, `00c3cd8c`, `83a824ff`, `def0e8f7`. Relato: `desenho-tecnico-ui-temas.md` 6b.1.
+Harnesses: theme-manifest 595 → 617 asserções; schema_check 380 → 412 casos (266 campos anotados, 85 valores no THEMES.md); path_lint 42 arquivos limpos; qt-library 14/3069 e 14/3083 → 15/3149 (100%) e 15/3163 (150%).
+Mutações: 18 de 20 derrubadas (manifesto 5: cardinalidade, stack direto e aninhado, visibleWhen fora da ui, valor `running`; Qt 13: plano, visibilidade na mudança, mostrar composição, foco de volta só com vaga usada, idempotência, acompanhantes, registro e regra do `visibleWhen`, aplicação na troca, resgate, sinal da troca, recorte do overlay). 2 equivalentes: `setParent(slot)` sem flags (o Qt já tira o tipo de janela) e o retorno antecipado de `PlaceOverlay` já flutuante (refazer dá o mesmo estado).
+msvc-check `bd8aba47`: 14 arquivos, 4 conferidos, 10 Qt não conferidos, 0 achados. qt-check `bd8aba47` 29 ok; `--all` 112 ok.
+Não compilou na nuvem: nenhum (qt-check cobre `main_window.cpp`, `performance_overlay.cpp`, `game_surface.cpp`).
+Só o Windows confirma: jogo na vaga (imagem, entrada, foco), overlay encaixado, tela cheia ida e volta, troca de tema com o jogo rodando, janela separada; A/B com e sem painéis (3%).
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- Helper: `game_surface.h` (`PlanGameSurface`, `GameSurfaceHost`, `PlaceOverlay`); `MainWindow::PlaceGameSurface` e `PlacePerformanceOverlay` só leem o estado e chamam. Pontos: `BootGame` (lembra o acionador; `PlaceGameSurface(true)` no lugar do `LibrarySurface()->hide()`; o `SCOPE_EXIT` da 6 desfaz no boot cancelado), `OnEmulationStopped`, `ToggleWindowMode`, `ShowFullscreen`/`HideFullscreen`, `ThemeHost::CompositionSwapped` (conexão direta, antes de a composição velha sair).
+- A tela de carga vai junto com o jogo para a vaga (senão apareceria ao lado da composição). Janela separada: a composição não é mostrada pelo plano (`Keep`); `ToggleWindowMode` mostra como antes.
+- Overlay encaixado só enquanto a composição aparece; tela cheia e composição oculta (layout sem `gameSurface`) voltam ao flutuante. Na vaga, centrado no tamanho dele (sem esticar), sem arrasto nem âncora.
+- Rede de segurança: o que ficar numa vaga velha depois do sinal sai oculto para fora dela, com `LOG_ERROR`, em vez de morrer com a composição.
+- Recorte da D1: 48 px do painel ficam dentro da área do jogo e da `availableGeometry` da tela; o deslocamento salvo não muda.
+- Esquema: `visibleWhen` também nos patches (o leitor já aceitava). Pacote de teste `tools/theme-manifest-harness/fixtures/painel-jogo.json` (não é embutido).
+- Risco a olhar no Windows: o `RenderWidget` é `WA_NativeWindow`; na vaga, os ancestrais (e irmãos) da composição podem virar janelas nativas, como hoje o `centralwidget`. Se o fundo translúcido dos painéis ou o fundo da janela falharem com o jogo rodando, é isso (`bootmanager.cpp:81`).
+- `gameSurface` com `visibleWhen: idle` (ou dentro de nó assim) esconde o jogo rodando; o leitor não recusa. Deixa declarada.
+
+### 8b Rascunho: métricas novas no overlay (planejador, 2026-11-30; pesquisa no Fritchii v6.5 `15345d1`)
+
+O que o overlay do Fritchii mostra e nós não: RAM usada e livre (`GetProcessMemoryInfo` e `GlobalMemoryStatusEx`; nós já chamamos o segundo em `common/memory_detect.cpp`), CPU % do processo (tempo de CPU sobre tempo de parede vezes núcleos lógicos), VRAM livre (orçamento menos uso; nós já temos os dois por `VK_EXT_memory_budget`, em qualquer plataforma), GPU ms e % ocupada (dois timestamps por submissão num anel de 256, lidos sem espera; é o único com custo por submissão) e "Capped / Limited by" (aritmética sobre as parcelas). O nosso já é melhor em `1% low` e >40 ms/min (o "low" dele é o mínimo de 30 médias de 500 ms) e nas linhas de thread com o giro descontado.
+
+- **Entram como blocos novos (`ram`, `cpu`, `vramFree`)**, lidos na cadência de 500 ms na thread da UI, com Linux por `/proc` e `getrusage`; custo: uma chamada de SO cada.
+- **GPU ocupada:** experimento barato (4.1, "Experimento de desempenho"), atrás de chave, desligado; só vira bloco se o A/B mostrar custo dentro do orçamento com o overlay ligado e zero com ele desligado.
+- **"Limitado por":** depois da GPU ocupada; o alvo vem do limite de velocidade e da taxa do jogo, nunca de ajuste por título (o do Fritchii usa o `oot_30fps`, do Ocarina).
+- **Fora:** os padrões do Fritchii ligados ao ID do Ocarina (herói da biblioteca, cache de shaders, alvo do gráfico): proibidos aqui (`AGENTS.md` 4).
+
+### 8.1c Prova principal "EmuAmp" (planejador, 2026-11-30; maquete final do usuário: "agora sim")
+
+Vem logo depois da 8 e da 6b, antes das outras provas. A maquete é inspiração, não cópia (usuário): parecido ou igual com ajustes; a faixa dos painéis de cima tem cerca de 4 vezes a altura da barra de status, não mais (o jogo fica com o resto). Pacote `emuamp`: painel de controles (visor de cristal líquido com nome, tempo ativo e jogo; LOAD, FULL, RESET, CLOSE), monitor de desempenho (gráfico, FPS, tempo de quadro, MEM, RAM), tela do jogo num painel com moldura, barra inferior (SETTINGS, chips, INPUT com controle e bateria, VRAM e FPS, relógio). Arte e fonte próprias (script nosso; fontes OFL, como DSEG7 nos dígitos), sem recurso de skin de terceiros.
+
+- **Botões → comandos:** LOAD `open-file` e SETTINGS `settings` (existem); FULL `fullscreen`, RESET `restart`, CLOSE `stop` (novos, ligados às ações da `MainWindow`, habilitação seguindo a ação); "_" e "×" de cada painel → `panel-toggle:<id>` (recolhe e esconde o painel, guardado como ajuste do jogador).
+- **Peças novas:** 6b (`gameSurface`, `visibleWhen`, folha `overlay`); comandos acima; folha `status` (7c) com `gameTitle`, `activeTime`, `buildName` (no lugar do "v2.8"), `backend`, `dockedMode`, `scale`, `fps`, `vram`, `clock`, `controller` e `battery` (níveis em barras; % quando o SDL der número; evento do SDL, `sdl_driver.cpp:500,619`); MEM = memória do processo e RAM = livre no sistema (8b).
+- **Indicador de shaders** (usuário, 2026-11-30, com maquete de LED): campo `shaderState` do `status`, peça geral, em ordem de prioridade: `stall` (vermelho: a thread do Vulkan esperou um pipeline compilar antes de um draw ou dispatch nos últimos 500 ms; eventos `GraphicsWait`/`ComputeWait` de `shader_build_stats.h`, hoje contados só com estatísticas ligadas, então ganham um contador sempre ligado só no ponto da espera, caminho já lento; custo dito, 5.10), `compiling N` (laranja: `ShaderNotify::ShadersBuilding()`, existe), `cache N` (verde: durante e logo depois da carga do cache em disco, com o total carregado; acerto de cache do driver não é observável) e `idle` (apagado). Texto por estado vem do pacote.
+- **Tela pequena:** com a faixa limitada a ~4× a barra de status (`maxSize`), o breakpoint por altura só entra se ainda faltar espaço para o jogo.
+- **Papel:** visual nostálgico, inspirado no Winamp (usuário: quase todo mundo joga em tela cheia). O que ele pedir de novo entra sem receio, como peça geral do formato que outros temas reusam (nunca código por tema). O que conta para custo é a tela cheia ficar igual (só o jogo, 6b item 3); em janela, o custo dos painéis é medido uma vez e dito no `THEMES.md`.
+- **Aceite:** passa no `--validate-theme`; print ao lado da maquete; botões por mouse e controle; sem jogo, a biblioteca ocupa o painel da tela.
+

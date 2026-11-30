@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-29 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
+Atualizado: 2026-11-30 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
 - **Papel por ora (usuário, 2026-11-26):** orquestrador e pré-revisor. O Neon faz os desenhos; eu despacho subagentes
@@ -15,13 +15,11 @@ Atualizado: 2026-11-29 · `dev` no commit deste handoff · todas as frentes fora
 - **`EDEN_SPECULATIVE_HANDLES=1`** (`afa2b149`, experimento 4.1): braço C do FE na rodada de grupo; teto direto ~0,5 ms.
   **Páginas voláteis:** modo 2 recuperou o quadro, sem ganho frente ao controle histórico (10.116). Três [B] em 10.113.
 - **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia).
-- **Temas Qt** (`ui/temas-v1`, com o `dev` de 2026-11-30): entregas 1 a 6 aprovadas na nuvem (`desenho-tecnico-ui-temas.md`
-  8, quadro). Falta o Windows: linhas "Temas Qt" e "Temas Qt `6`" de `windows-pending.md` (visual das cores do Clássico,
-  Configurar → UI, `--validate-theme` no console, `tests.exe` do injetor, A/B da suspensão). O `dev` avança por
-  `--ff-only` quando o usuário liberar o push lá.
-  Ordem (usuário, 2026-11-30: "até o final", validação depois): revisão do lote, 8 (`8.2`), 6b (`gameSurface` e
-  overlay `dock`), peças e pacote do EmuAmp (`8.1c`), 8.1 (Fritchii), 4.2 (metadados), 8.1b (lista
-  com detalhes), resto da 7 (painéis), 4.1 (buscador).
+- **Temas Qt** (`ui/temas-v1`, com o `dev` de 2026-11-30): entregas 1 a 6, 6b, 8 e 8.4 aprovadas na nuvem
+  (`desenho-tecnico-ui-temas.md` 8, quadro); arte do EmuAmp no branch (`tools/theme-art/emuamp.py`). Falta o Windows:
+  linhas "Temas Qt" de `windows-pending.md`. O `dev` avança por `--ff-only` quando o usuário liberar o push lá.
+  Ordem (usuário, 2026-11-30: "até o final", validação depois): pacote EmuAmp (desenho fechado `8.6`, em código),
+  8.1 (Fritchii), 4.2 (metadados), 8.1b (lista com detalhes), resto da 7 (painéis), 4.1 (buscador).
 - `critical-path-study.md` 10.108 e 10.109; `plan.md`.
 
 ## 3. Aguardando validação
