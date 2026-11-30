@@ -3792,7 +3792,7 @@ O P1 de 10.125 já tem essa forma (é o primeiro consumidor de G2); o P2 é o pr
 | 4 | leitura do jogo e `GetFlushArea` | G1 | na fila de desenho (10.129) |
 | 5 | escrita do jogo, metade de buffers | G1 | na fila de desenho; mapa de estado em 10.128 |
 | 6 | os outros alcances da trás | G2 | na fila de desenho; o censo E2 corre junto |
-| 7 | dispatch, blit e fence postados | G3 | blit pronto: B1 (10.129); o resto na fila |
+| 7 | dispatch, blit e fence postados | G3 | blit e DMA de buffer prontos: B1 e B2 (10.129); o resto na fila |
 | 8 | metade de buffers do draw | G3 | não é espera entre threads: fica depois da desserialização (10.128) |
 | 9 | esperas da frente | G2 | pronto: N1 e N2 (10.129); N3 na fila |
 | — | colocação das threads (C2) | — | experimento, em paralelo |
@@ -3972,15 +3972,31 @@ Hoje (verificado): `Fermi2D::Blit` chama `RasterizerVulkan::AccelerateSurfaceCop
   - *Arquivos:* `render_view.h` (o tipo de pacote e a decisão pura: posta ou não), `vk_rasterizer.h` e `.cpp`,
     `policy_registry.h`, os testes de `render_view`, `back_thread_stats`.
 
+- **B2, cópia e limpeza de buffer do DMA como pacote de comandos.** Hoje (verificado) `AccessAccelerateDMA` alcança a
+  render para todo DMA, mas `AccelerateDMA::BufferCopy` e `BufferClear` só usam o cache de buffers, que é da trás, e o
+  retorno delas sai dele. Só precisam da render porque gravam no scheduler. Depois: as duas rodam dentro de um pacote
+  postado com os comandos destacados, **no molde que `TryPostWaitForIdle` já usa** (`BeginPostedPacket`,
+  `submit_gate.BeginPrepare`, `buffer_cache.mutex`, `DrawCommandsScope`, destaque em `slot.cont`). O pacote é
+  `PacketKind::BufferOp`; a render só faz `ReplayDetached`, e o `scheduler.Flush()` das cópias de página de lista vira
+  um bit do pacote, cumprido pela render no lugar dele. O alcance sai de `AccessAccelerateDMA` e fica só nas cópias
+  com imagem (`DmaBufferImageCopy`).
+  - *Rede que já existe:* se algo dentro do escopo gravar direto no scheduler, o portão alcança a render e toca o
+    pacote antes, contado em `replayed early by caller` da linha `Buffer commands`. Para estes pacotes tem de dar 0.
+  - *Política:* `posted_buffer_ops` = `off` | `staged` | `on`. `staged` abre o escopo e toca o pacote na própria
+    trás, depois do alcance de hoje: mesma thread, e exercita o destaque. `on` posta.
+  - *Não muda:* o retorno ao motor de DMA; `BeginListCopyProducer` e `RecordListedPageCopies`; as cópias com imagem.
+  - *Arquivos:* `render_view.h`, `vk_rasterizer.h` e `.cpp`, `policy_registry.h`, os testes de `render_view`,
+    `back_thread_stats`.
+
 #### A fila, na ordem, sem filtro de ganho
 
 | Ordem | O quê | O que falta eu ler para fechar |
 | --- | --- | --- |
-| 1 | consumidor 7: operações de buffer do DMA como pacote de comandos destacados (o que o draw já faz com `ReplayDetached`) | o que `DrawCommandsScope` aceita fora de um draw e quem carimba o tick |
-| 2 | consumidor 6: `wait for idle` postado com os valores de sincronização por valor (D1); queries com fence | `WfiReason`, `GuestStreamer` e o `fence_manager.h` |
-| 3 | consumidor 7: fence postado e dispatch postado | o `fence_manager.h`; a metade de imagens de `ComputePipeline::Configure` |
+| 1 | consumidor 6: `wait for idle` postado mesmo com sincronização pendente de outro streamer (a recusa `OtherSync`, D1). O pacote já abre um escopo de comandos na trás; falta saber se `SyncWrites` do `GuestStreamer` cabe nele | `QueryCacheRuntime::SyncValues`: grava pelo cache de buffers ou direto no scheduler |
+| 2 | consumidor 6: queries com fence; as outras recusas do `wait for idle` (`TransformFeedback`, `Uncertain`, `Budget`) | o `fence_manager.h` |
+| 3 | consumidor 7: fence postado e dispatch postado; a metade de buffers do upload inline em página escrita pela GPU, no molde do B2 | o `fence_manager.h`; a metade de imagens de `ComputePipeline::Configure` |
 | 4 | consumidor 4: leitura só com armadilha em página com dono de GPU | `RasterizerMarkRegionCached` e onde uma imagem vira escrita pela GPU |
 | 5 | consumidor 5: metade de buffers da escrita sem a trava | `word_manager.h` inteiro; o censo P3 ajuda, não segura |
 | 6 | consumidor 9, N3 | a conferência na trás da referência |
 
-**Estado:** `em desenho`. N1, N2 e B1 vão à caixa do codador com T1 e T2; os commits de padrão esperam o `verify`.
+**Estado:** `em desenho`. N1, N2, B1 e B2 vão à caixa do codador com T1 e T2; os commits de padrão esperam o `verify`.
