@@ -127,7 +127,7 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 
 | Harness (`tools/...`) | Cobre | Item |
 | --- | --- | --- |
-| `query-segments-harness` (`run.sh`, `gpu.sh`, `mutants.py`), `query-publication-harness` (`run.sh`, `fence.sh`, `mutants.py`) | segmentos de oclusão, publicação de queries e o `fence_manager.h` real | `gpu-contract-inventory.md` 7.5 |
+| `query-segments-harness` (`run.sh`, `gpu.sh`, `mutants.py`), `query-publication-harness` (`run.sh`, `fence.sh`, `mutants.py`) | segmentos de oclusão, publicação de queries e o `fence_manager.h` real; os casos `[q1b1]` (Q1-B1) leem o texto de `query_cache.h` e `vk_rasterizer.cpp` (nenhum harness os compila), e `mutants.py` os aponta a cópias mutadas por `VIBEDEN_QUERY_CACHE_SOURCE` e `VIBEDEN_VK_RASTERIZER_SOURCE` | `gpu-contract-inventory.md` 7.5 |
 | `storage-cache-harness` | binding de storage por ponteiro nativo e a máscara de 128 bits dos storage buffers de compute (`buffer_cache/compute_storage_mask.h`, 7.9.50); os sinais de saúde dos ramos de falha de storage (R5, `architecture-plan.md` 12.6.6). Os casos puros de `video_core/health.h` rodam por `NATIVE_IR_TEST=health.cpp sh tools/native-shader-harness/ir_suite.sh '[health]'` | 7.9 |
 | `command-list-harness` | diagnóstico `EDEN_LIST_DIAG=cmd` (A3/A4) | `gpu-produced-data-plan.md` 13 |
 | `memory-tracker-harness` | `memory_tracker_base.h` e `word_manager.h` reais | `test-suite-health.md` |

@@ -405,7 +405,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
 }
 
 template <typename Traits>
-void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_type, QueryPropertiesFlags flags,
+bool QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_type, QueryPropertiesFlags flags,
                                              u32 payload, u32 subreport, bool fences_delayed) {
     const bool has_timestamp = True(flags & QueryPropertiesFlags::HasTimeout);
     const bool is_fence = True(flags & QueryPropertiesFlags::IsAFence);
@@ -515,13 +515,14 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
                 cache_mutex, cached_queries, early_page, early_offset,
                 [this](QueryLocation loc) { return impl->ObtainQuery(loc); }, write_payload);
             streamer->Free(new_query_id);
-            return;
+            return true; // published above, on this thread
         }
         impl->rasterizer.SyncOperation(make_operation());
     }
     if (is_synced) {
+        // The signal ran the operation at once (the caller's decision, handed to it too: ReportAt).
         streamer->Free(new_query_id);
-        return;
+        return true;
     }
     auto [cont_addr, base] = gen_caching_indexing(cpu_addr);
     {
@@ -537,13 +538,14 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
         auto it_current = sub_container.find(base);
         if (it_current == sub_container.end()) {
             sub_container.insert_or_assign(base, query_location);
-            return;
+            return false; // registered: it waits for its fence
         }
         // A newer report rewrites the older (QueryPublication::Supersede).
         auto* old_query = impl->ObtainQuery(it_current->second);
         VideoCommon::QueryPublication::Supersede(*old_query);
         sub_container.insert_or_assign(base, query_location);
     }
+    return false;
 }
 
 template <typename Traits>

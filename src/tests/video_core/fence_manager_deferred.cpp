@@ -12,6 +12,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <functional>
 #include <type_traits>
 #include <new>
@@ -23,6 +24,7 @@
 #include <thread>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/fence_manager.h"
+#include "video_core/query_cache/query_publication.h"
 
 // QC-1: the allocations of at least 1 KiB (an operation list is 2 KiB at its first reserve) made while a test counts them.
 namespace {
@@ -953,4 +955,160 @@ TEST_CASE("QMD release that adds: both forms reach the render before they read, 
     GuardedWord late{.word = kBefore, .render_write = kRendered};
     const std::array<AddStep, 2> before_f1b2{AddStep::ReadWord, AddStep::WriteWord};
     CHECK(late.Play(before_f1b2, kIncrement) == kBefore + kIncrement);
+}
+
+// docs/critical-path-study.md 10.135 Q1-B1: one counter report with a fence, from the caller's decision to the publication. The
+// caller reads the delayed answer once (VideoCommon::FencesDelayed()); the choice between publishing at once and the queue of a
+// fence is QueryPublication::PublishesAtOnce on that answer; the signal gets the same answer and does not read the settings;
+// what E counts follows what happened. This is the order CounterReportAt follows (the source cases below hold it to it), on
+// the real fence manager and the real pure pieces; the cache around them is a word of guest memory.
+namespace {
+struct ReportRun {
+    bool published_at_once{};
+    int word{};
+    int created_fences{};
+    VideoCommon::QueryPublication::OnEngineCount counted{};
+};
+
+/// `decided` is what the caller read; `settings` is what the accuracy says when the report is published. `visible` is told
+/// the word before any fence completed.
+ReportRun RunFenceReport(bool decided, Settings::FenceMode settings, bool is_fence, bool final_at_creation, int& visible) {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    ReportRun run;
+    Settings::fence_mode = settings; // the accuracy changed after the caller decided
+    const bool at_once = VideoCommon::QueryPublication::PublishesAtOnce(decided, is_fence, final_at_creation);
+    auto operation = [&run] { run.word = 7; };
+    if (is_fence) {
+        if (at_once) {
+            manager.SignalFenceCoalesced(std::move(operation), decided);
+        } else {
+            manager.SignalFenceCoalescedDeferred(std::move(operation), decided);
+        }
+    }
+    run.published_at_once = at_once;
+    run.created_fences = manager.created_count;
+    visible = run.word;
+    run.counted = VideoCommon::QueryPublication::CountOnEngine(at_once, is_fence);
+    manager.CompleteAll();
+    manager.WaitPendingFences(false);
+    return run;
+}
+} // namespace
+
+TEST_CASE("A report decided as published at once is visible at once, though the accuracy turned delayed before the publication",
+          "[fence-deferred][q1b1]") {
+    int visible = -1;
+    const ReportRun run = RunFenceReport(false, Settings::FenceMode::Accurate, true, true, visible);
+    CHECK(run.published_at_once);
+    CHECK(visible == 7);            // the value is there before any fence completed
+    CHECK(run.created_fences == 0); // and no fence of its own was made for it
+    CHECK(run.counted.reports == 1);
+    CHECK(run.counted.fence_reports == 1);
+}
+
+TEST_CASE("A report decided as delayed waits for its fence, though the accuracy turned relaxed before the publication",
+          "[fence-deferred][q1b1]") {
+    int visible = -1;
+    const ReportRun run = RunFenceReport(true, Settings::FenceMode::RelaxedDefault, true, true, visible);
+    CHECK_FALSE(run.published_at_once);
+    CHECK(visible == 0);             // not before its fence
+    CHECK(run.created_fences == 1);  // the fence of its own
+    CHECK(run.counted.reports == 0); // nothing ran on E: nothing counted
+    CHECK(run.counted.fence_reports == 0);
+    CHECK(run.word == 7); // after the fence completed
+}
+
+TEST_CASE("A sample report with a fence never counts as run on E, whatever the accuracy", "[fence-deferred][q1b1]") {
+    for (const bool decided : {false, true}) {
+        INFO("decided=" << decided);
+        int visible = -1;
+        const ReportRun run = RunFenceReport(decided, Settings::FenceMode::RelaxedDefault, true, false, visible);
+        CHECK_FALSE(run.published_at_once); // not final at creation: it publishes in fencing order
+        CHECK(run.counted.reports == 0);
+    }
+}
+
+// The cases below hold the glue to that order by the source: no harness compiles query_cache.h (its traits need the engine) or
+// vk_rasterizer.cpp, so they read the real text, and the mutants point them at a mutated copy (VIBEDEN_QUERY_CACHE_SOURCE,
+// VIBEDEN_VK_RASTERIZER_SOURCE), as the F1-B2 case does for kepler_compute.cpp. What they hold is the text of the decisions
+// (which value each call site passes, and no re-read of the settings); what the integrated run does with it is for the
+// Windows run.
+namespace {
+std::string SourceOf(const char* override_name, const char* relative) {
+    std::string path = __FILE__;
+    if (const char* override_path = std::getenv(override_name)) {
+        path = override_path;
+    } else {
+        const auto cut = path.rfind("src/tests/video_core/");
+        REQUIRE(cut != std::string::npos);
+        path = path.substr(0, cut) + relative;
+    }
+    std::ifstream file(path, std::ios::binary);
+    REQUIRE(file.good());
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+/// The text from `head` to the first `tail` after it.
+std::string Between(const std::string& source, std::string_view head, std::string_view tail) {
+    const std::size_t from = source.find(head);
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = source.find(tail, from + head.size());
+    REQUIRE(to != std::string::npos);
+    return source.substr(from, to - from);
+}
+
+std::size_t Count(const std::string& text, std::string_view what) {
+    std::size_t count = 0;
+    for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size())) {
+        ++count;
+    }
+    return count;
+}
+
+bool ReadsTheAccuracy(const std::string& text) {
+    return text.find("Settings::") != std::string::npos || text.find("VideoCommon::FencesDelayed(") != std::string::npos;
+}
+} // namespace
+
+TEST_CASE("CounterReportAt chooses by the decision it is given and reads no setting", "[fence-deferred][q1b1]") {
+    const std::string source = SourceOf("VIBEDEN_QUERY_CACHE_SOURCE", "src/video_core/query_cache/query_cache.h");
+    const std::string body = Between(source, "bool QueryCacheBase<Traits>::CounterReportAt(",
+                                     "void QueryCacheBase<Traits>::UnregisterPending()");
+    CHECK(body.find("u32 payload, u32 subreport, bool fences_delayed) {") != std::string::npos);
+    CHECK(Count(body, "QueryPublication::PublishesAtOnce(fences_delayed, is_fence, final_at_creation)") == 1);
+    CHECK(Count(body, "const bool is_synced = ") == 1);
+    CHECK_FALSE(ReadsTheAccuracy(body));
+}
+
+TEST_CASE("The rasterizer reports through ReportAt with one decision: the carried bit for a carried report",
+          "[fence-deferred][q1b1]") {
+    const std::string source = SourceOf("VIBEDEN_VK_RASTERIZER_SOURCE", "src/video_core/renderer_vulkan/vk_rasterizer.cpp");
+    // No other call: every report goes through the one that hands the decision to the signal as well.
+    CHECK(Count(source, "query_cache.CounterReportAt(") == 1);
+    CHECK(Count(source, "query_cache.CounterReport(") == 0);
+    const std::string report_at =
+        Between(source, "bool RasterizerVulkan::ReportAt(", "bool RasterizerVulkan::TryPayloadQueryOnEngine(");
+    CHECK(report_at.find("handed_fence_decision.Hand(fences_delayed);") != std::string::npos);
+    CHECK(report_at.find("return query_cache.CounterReportAt(device_addr, type, flags, payload, subreport, fences_delayed);") !=
+          std::string::npos);
+    CHECK_FALSE(ReadsTheAccuracy(report_at));
+    // A report played from a packet or a drain acts on the answer E took when it accepted it (the bit), not on a new one.
+    const std::string carried =
+        Between(source, "void RasterizerVulkan::RunCarried(", "bool RasterizerVulkan::FlushPendingCarriedAsPacket(");
+    CHECK(carried.find("RV::CarriedReportFencesDelayed(op.query)") != std::string::npos);
+    CHECK_FALSE(ReadsTheAccuracy(carried));
+    // And E took it once, at the post, into the packet.
+    const std::string post = Between(source, "bool RasterizerVulkan::TryPostQuery(", "void RasterizerVulkan::PlayDraw(");
+    CHECK(Count(post, "const bool fences_delayed = VideoCommon::FencesDelayed();") == 1);
+    CHECK(post.find("op.query.fences_delayed = fences_delayed;") != std::string::npos);
+    // What E counts of a report it ran follows ReportAt's answer.
+    const std::string on_engine =
+        Between(source, "bool RasterizerVulkan::TryPayloadQueryOnEngine(", "void RasterizerVulkan::CheckPayloadVerify(");
+    CHECK(on_engine.find("const bool published_at_once = ReportAt(device_addr, type, flags, payload, subreport, in.fences_delayed);") !=
+          std::string::npos);
+    CHECK(on_engine.find("CountOnEngine(published_at_once, in.fence)") != std::string::npos);
 }

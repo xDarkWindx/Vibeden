@@ -52,6 +52,20 @@ GROUPS = {
     }
 """, ""),
         "early-path-never-taken": ("    if (early) {\n        PublishEarly", "    if (false) {\n        PublishEarly"),
+        # docs/critical-path-study.md 10.135 Q1-B1: the choice is the decision it is given (a mutant never drops the use of a
+        # parameter: it is cast to void).
+        "q1b1-at-once-ignores-decision": ("    return !fences_delayed && is_fence && final_at_creation;",
+                                          "    return ((void)fences_delayed, is_fence && final_at_creation);"),
+        "q1b1-at-once-inverted": ("    return !fences_delayed && is_fence && final_at_creation;",
+                                  "    return fences_delayed && is_fence && final_at_creation;"),
+        "q1b1-at-once-without-final": ("    return !fences_delayed && is_fence && final_at_creation;",
+                                       "    return ((void)final_at_creation, !fences_delayed && is_fence);"),
+        "q1b1-at-once-without-fence": ("    return !fences_delayed && is_fence && final_at_creation;",
+                                       "    return ((void)is_fence, !fences_delayed && final_at_creation);"),
+        # The counter adds without the publication at once having happened.
+        "q1b1-count-without-publication": ("    if (!published_at_once) {\n        return {};\n    }",
+                                           "    if (((void)published_at_once, false)) {\n        return {};\n    }"),
+        "q1b1-count-fence-always": ("    return {1, is_fence ? 1u : 0u};", "    return {1, ((void)is_fence, 1u)};"),
     },
     BASE: {
         # A load/store pair instead of one RMW loses a bit another thread sets in between.
@@ -240,15 +254,106 @@ def kepler_mutants(names):
         return 2
 
 
+# docs/critical-path-study.md 10.135 Q1-B1: the decisions of a counter report, in the files no harness compiles
+# (query_cache.h, vk_rasterizer.cpp). The cases of tag [q1b1] read their text; a mutation is a mutated COPY they are pointed
+# to through an environment variable.
+QUERY_CACHE_REL = "video_core/query_cache/query_cache.h"
+VK_RASTERIZER_REL = "video_core/renderer_vulkan/vk_rasterizer.cpp"
+AT_ONCE_CALL = "QueryPublication::PublishesAtOnce(fences_delayed, is_fence, final_at_creation)"
+REPORT_AT_CALL = "return query_cache.CounterReportAt(device_addr, type, flags, payload, subreport, fences_delayed);"
+Q1B1_SOURCE_MUTATIONS = {
+    # CounterReportAt reads the accuracy again instead of using the decision it was given.
+    "q1b1-cache-rereads-settings": ("VIBEDEN_QUERY_CACHE_SOURCE", QUERY_CACHE_REL, AT_ONCE_CALL,
+        "QueryPublication::PublishesAtOnce(((void)fences_delayed, Settings::IsGPUFenceBehaviorBalanced() || "
+        "Settings::IsGPUFenceBehaviorAccurate()), is_fence, final_at_creation)"),
+    "q1b1-cache-rereads-fences-delayed": ("VIBEDEN_QUERY_CACHE_SOURCE", QUERY_CACHE_REL, AT_ONCE_CALL,
+        "QueryPublication::PublishesAtOnce(((void)fences_delayed, VideoCommon::FencesDelayed()), is_fence, final_at_creation)"),
+    # The render plays a carried report with the accuracy of that moment, not the bit of the post.
+    "q1b1-render-ignores-bit": ("VIBEDEN_VK_RASTERIZER_SOURCE", VK_RASTERIZER_REL, "RV::CarriedReportFencesDelayed(op.query)",
+        "((void)op, VideoCommon::FencesDelayed())"),
+    # The post does not put its decision in the packet.
+    "q1b1-post-drops-bit": ("VIBEDEN_VK_RASTERIZER_SOURCE", VK_RASTERIZER_REL, "    op.query.fences_delayed = fences_delayed;\n",
+        "    (void)fences_delayed;\n"),
+    # ReportAt does not hand the decision to the signal, which reads the accuracy.
+    "q1b1-report-at-no-hand": ("VIBEDEN_VK_RASTERIZER_SOURCE", VK_RASTERIZER_REL, "handed_fence_decision.Hand(fences_delayed);",
+        "(void)fences_delayed;"),
+    "q1b1-report-at-rereads": ("VIBEDEN_VK_RASTERIZER_SOURCE", VK_RASTERIZER_REL, REPORT_AT_CALL,
+        "return query_cache.CounterReportAt(device_addr, type, flags, payload, subreport, ((void)fences_delayed, VideoCommon::FencesDelayed()));"),
+    # A caller reports around ReportAt: its decision never reaches the signal.
+    "q1b1-caller-bypasses-report-at": ("VIBEDEN_VK_RASTERIZER_SOURCE", VK_RASTERIZER_REL,
+        "        ReportAt(*device_addr, type, flags, payload, subreport, VideoCommon::FencesDelayed());",
+        "        query_cache.CounterReportAt(*device_addr, type, flags, payload, subreport, VideoCommon::FencesDelayed());"),
+    # E counts a report that went to a fence's queue as run on E.
+    "q1b1-counter-without-answer": ("VIBEDEN_VK_RASTERIZER_SOURCE", VK_RASTERIZER_REL, "CountOnEngine(published_at_once, in.fence)",
+        "CountOnEngine(((void)published_at_once, true), in.fence)"),
+}
+
+
+def q1b1_source_mutants(names):
+    """Builds the [q1b1] cases against the real fence_manager.h and each mutated copy of query_cache.h / vk_rasterizer.cpp."""
+    out = OUT / "q1b1"
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    warnings = ["-Wall", "-Wextra", "-Wno-unused-parameter"]
+    env_names = {m[0] for m in Q1B1_SOURCE_MUTATIONS.values()}
+    try:
+        protocol = header_mutants.run_controls(out / "executor-controls", dict(os.environ))
+        header_text = (ROOT / "src" / FENCE_REL).read_text()
+
+        def run(directory):
+            binary = header_mutants.build(ROOT, FENCE_TEST, FENCE_REL, directory, header_text, warnings, [HERE / "stub"], ["-O2"])
+            return header_mutants.exercise(binary, directory, protocol, "[q1b1]")
+
+        for env in env_names:
+            os.environ.pop(env, None)
+        total, killed = run(out / "control")
+        print(f"== q1b1 control (no mutation): {len(killed)}/{total} cases failed", flush=True)
+        if killed or total == 0:
+            raise header_mutants.ExecutorError(f"q1b1 control: {len(killed)}/{total} failed")
+        done = 0
+        for name, (env, rel, old, new) in Q1B1_SOURCE_MUTATIONS.items():
+            if names and name not in names:
+                continue
+            source = (ROOT / "src" / rel).read_text()
+            if source.count(old) != 1:
+                raise header_mutants.ExecutorError(f"{name}: pattern found {source.count(old)} times")
+            directory = out / name
+            directory.mkdir(parents=True)
+            copy = directory / Path(rel).name
+            copy.write_text(source.replace(old, new))
+            os.environ[env] = str(copy)
+            try:
+                total, killed = run(directory)
+            finally:
+                os.environ.pop(env, None)
+            print(f"== {name}: {len(killed)}/{total} cases killed it (each alone)", flush=True)
+            for case in killed:
+                print(f"   FAIL  {case}", flush=True)
+            if not killed:
+                print(f"SURVIVED: {name}", file=sys.stderr, flush=True)
+                return 1
+            done += 1
+        print(f"Q1-B1 sources: {done} applied, compiled and killed", flush=True)
+        return 0
+    except (header_mutants.ExecutorError, subprocess.CalledProcessError) as error:
+        print(f"EXECUTOR ERROR: {error}", file=sys.stderr, flush=True)
+        return 2
+
+
 if __name__ == "__main__":
     names = set(sys.argv[1:])
     shutdown = {"shutdown-stop-outside-guard": ("        std::scoped_lock lock{guard};", "        /* stop outside guard */")}
-    known = {m for g in GROUPS.values() for m in g} | set(FENCE_MUTATIONS) | set(shutdown) | set(KEPLER_MUTATIONS)
+    known = {m for g in GROUPS.values() for m in g} | set(FENCE_MUTATIONS) | set(shutdown) | set(KEPLER_MUTATIONS) | set(Q1B1_SOURCE_MUTATIONS)
     if names - known:
         print(f"EXECUTOR ERROR: unknown: {names - known}", file=sys.stderr)
         raise SystemExit(2)
     if not names or names & set(KEPLER_MUTATIONS):
         code = kepler_mutants(names)
+        if code:
+            raise SystemExit(code)
+    if not names or names & set(Q1B1_SOURCE_MUTATIONS):
+        code = q1b1_source_mutants(names)
         if code:
             raise SystemExit(code)
     sel_shutdown = [m for m in shutdown if not names or m in names]

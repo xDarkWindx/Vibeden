@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <vector>
 
@@ -75,6 +76,21 @@ void Supersede(Query& old_query) {
 /// is handed to cannot disagree when the accuracy changes in between.
 [[nodiscard]] constexpr bool PublishesAtOnce(bool fences_delayed, bool is_fence, bool final_at_creation) noexcept {
     return !fences_delayed && is_fence && final_at_creation;
+}
+
+/// What E counts of a Payload report it ran itself (render_view.h CheckCounters payload_reports_on_e, and
+/// payload_fence_reports_on_e for one with a fence): only a report that was published at once on E (CounterReportAt answered
+/// true). A report that went to the queue of a fence ran nowhere yet, and counting it would show a success the run did not make
+/// (10.135 Q1-B1).
+struct OnEngineCount {
+    std::uint64_t reports{};
+    std::uint64_t fence_reports{};
+};
+[[nodiscard]] constexpr OnEngineCount CountOnEngine(bool published_at_once, bool is_fence) noexcept {
+    if (!published_at_once) {
+        return {};
+    }
+    return {1, is_fence ? 1u : 0u};
 }
 
 enum class Outcome {

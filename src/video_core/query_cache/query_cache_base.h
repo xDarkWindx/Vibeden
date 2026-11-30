@@ -115,8 +115,10 @@ public:
     void CounterReport(GPUVAddr addr, QueryType counter_type, QueryPropertiesFlags flags,
                        u32 payload, u32 subreport, bool fences_delayed);
     /// CounterReport at a device address the caller already translated (docs/draw-path-plan.md 30.3, C3-B2: a puller
-    /// release bound to the translation the split's front used for its note).
-    void CounterReportAt(DAddr cpu_addr, QueryType counter_type, QueryPropertiesFlags flags, u32 payload,
+    /// release bound to the translation the split's front used for its note). Returns whether the report was published at
+    /// once, on this thread, before returning (QueryPublication::PublishesAtOnce, or the early write of a Payload report with
+    /// no fence); false when it waits for a fence or for a later synchronization (10.135 Q1-B1).
+    bool CounterReportAt(DAddr cpu_addr, QueryType counter_type, QueryPropertiesFlags flags, u32 payload,
                          u32 subreport, bool fences_delayed);
 
     void NotifyWFI();

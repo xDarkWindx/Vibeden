@@ -448,6 +448,10 @@ MUTATIONS = {
     "q1-line-fence-unnamed": ('                                     : payload == PayloadOnEngineMode::Fence ? "fence"', '                                     : payload == PayloadOnEngineMode::Fence ? "on"'),
     "q1-line-fence-mode-silent": ("        } else if (effect.mode == PayloadOnEngineMode::Fence) {", "        } else if (((void)PayloadOnEngineMode::Fence, false)) {"),
     "q1-line-ignores-coalesced": ("            if (coalesced_none) {\n                line += \" (with a fence", "            if (((void)coalesced_none, true)) {\n                line += \" (with a fence"),
+    # docs/critical-path-study.md 10.135 Q1-B1: a carried report plays with the decision of its post (a mutant never drops the
+    # use of a parameter: it is cast to void).
+    "q1b1-carried-ignores-bit": ("    return args.fences_delayed;\n", "    return ((void)args, false);\n"),
+    "q1b1-carried-inverted": ("    return args.fences_delayed;\n", "    return !args.fences_delayed;\n"),
     "q1-line-unhanded-dropped": ('std::to_string(c.payload_fence_unhanded) + ", must be 0)"', 'std::to_string(0 * c.payload_fence_unhanded) + ", must be 0)"'),
     "poe-ignores-pending": ("probe.pending_posted_query() || probe.active_query());", "probe.active_query());"),
     "qf-take-keeps-clean": ("s.exact_flush_clean = take(exact_flush_clean);",

@@ -3974,3 +3974,40 @@ TEST_CASE("PD2-WFI: a destination miss pins its snapshot and halts the front bef
     CHECK(ledger.InFlight() == 1);
     CHECK(ledger.Seal()->buffer != packet->buffer);
 }
+
+// docs/critical-path-study.md 10.135 Q1-B1: the fence decision E took at the post travels in the carried report and is the one
+// it is played with, wherever it is played (E's drain, R at the start of a packet), in order, whatever the accuracy says then.
+TEST_CASE("Q1-B1: a carried report plays with the fence decision of its post, and the narrowed fields keep their values",
+          "[render-view][q1b1]") {
+    V::CarriedQueue<> queue;
+    const auto decided = [](std::uint32_t i) { return i % 3 == 0; };
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        V::CarriedOp op = QueryOp(0x1000 + i * 8, i);
+        op.query.type = static_cast<std::uint16_t>(31 - i); // the largest report type of the engine is 31
+        op.query.flags = 3;                                  // HasTimeout | IsAFence
+        op.query.subreport = 0xA0 + i;
+        op.query.fences_delayed = decided(i);
+        REQUIRE(queue.TryPush(op));
+    }
+    // The accuracy read when the report is played (what a rereading renderer would use) is the opposite of each decision.
+    const auto accuracy_now = [&](std::uint32_t i) { return !decided(i); };
+    V::CarriedQueue<> packet; // R's: the packet's queue
+    queue.TakeAll(packet);
+    bool draining = false;
+    std::atomic<std::uint64_t> reentries{0};
+    std::uint32_t at = 0;
+    const std::size_t ran = packet.Drain(draining, reentries, [&](const V::CarriedOp& op) {
+        INFO("report " << at);
+        CHECK(V::CarriedReportFencesDelayed(op.query) == decided(at));
+        CHECK(V::CarriedReportFencesDelayed(op.query) != accuracy_now(at));
+        CHECK(op.query.payload == at);
+        CHECK(op.query.address == 0x1000 + at * 8);
+        CHECK(op.query.type == 31 - at);
+        CHECK(op.query.flags == 3);
+        CHECK(op.query.subreport == 0xA0 + at);
+        ++at;
+    });
+    CHECK(ran == 8);
+    // A reset carries no decision: the bit stays down.
+    CHECK_FALSE(V::CarriedReportFencesDelayed(ResetOp().query));
+}

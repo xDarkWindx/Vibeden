@@ -317,3 +317,30 @@ TEST_CASE("At-once: a newer fence-marked report rewrites the older one", "[query
     FakeStreamer s;
     CHECK(w.Finish(false, w.queries[1], s) == Outcome::Suppressed);
 }
+
+// docs/critical-path-study.md 10.135 Q1-B1: the choice between publishing at once and the queue of a fence is the caller's
+// decision, nothing else (CounterReportAt passes it in; it reads no setting).
+TEST_CASE("PublishesAtOnce: a report with a fence, final at creation, with the fences not delayed, and nothing else",
+          "[query-publication][q1b1]") {
+    for (const bool delayed : {false, true}) {
+        for (const bool fence : {false, true}) {
+            for (const bool final_at_creation : {false, true}) {
+                INFO("delayed=" << delayed << " fence=" << fence << " final=" << final_at_creation);
+                CHECK(QP::PublishesAtOnce(delayed, fence, final_at_creation) == (!delayed && fence && final_at_creation));
+            }
+        }
+    }
+}
+
+TEST_CASE("CountOnEngine: only a report published at once counts, and its fence count follows the fence mark",
+          "[query-publication][q1b1]") {
+    for (const bool fence : {false, true}) {
+        INFO("fence=" << fence);
+        const auto counted = QP::CountOnEngine(true, fence);
+        CHECK(counted.reports == 1);
+        CHECK(counted.fence_reports == (fence ? 1u : 0u));
+        const auto queued = QP::CountOnEngine(false, fence); // went to a fence's queue: it ran nowhere yet
+        CHECK(queued.reports == 0);
+        CHECK(queued.fence_reports == 0);
+    }
+}

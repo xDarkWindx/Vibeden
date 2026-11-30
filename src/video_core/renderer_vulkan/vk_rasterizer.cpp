@@ -75,6 +75,7 @@
 #include "video_core/render_view.h"
 #include "video_core/session_lifecycle.h"
 #include "video_core/mesh_stats.h"
+#include "video_core/query_cache/query_publication.h"
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 #include "video_core/indirect_reset.h"
@@ -4154,7 +4155,7 @@ struct RasterizerVulkan::QueryFlushProbe {
     }
 };
 
-void RasterizerVulkan::ReportAt(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
+bool RasterizerVulkan::ReportAt(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
                                 u32 payload, u32 subreport, bool fences_delayed) {
     const bool fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
     if (fence) {
@@ -4176,7 +4177,7 @@ void RasterizerVulkan::ReportAt(DAddr device_addr, VideoCommon::QueryType type, 
             }
         }
     };
-    query_cache.CounterReportAt(device_addr, type, flags, payload, subreport, fences_delayed);
+    return query_cache.CounterReportAt(device_addr, type, flags, payload, subreport, fences_delayed);
 }
 
 bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type,
@@ -4226,11 +4227,16 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
     // CounterReportAt hands a report with a fence to SignalFenceCoalesced (is_synced) or to SignalFenceCoalescedDeferred;
     // the answer read above is the one it publishes by and the one the wrapper takes, so the report runs here, on E, as
     // coalesced_signal_wait=none skips R. (A report without a fence ignores it.)
-    ReportAt(device_addr, type, flags, payload, subreport, in.fences_delayed);
+    const bool published_at_once = ReportAt(device_addr, type, flags, payload, subreport, in.fences_delayed);
     if (VideoCommon::BackStats::Enabled()) {
-        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_reports_on_e, 1);
-        if (in.fence) {
-            VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_fence_reports_on_e, 1);
+        // Only a report that was published at once counts as run on E (10.135 Q1-B1); one that went to a fence's queue ran nowhere yet.
+        const auto counted = VideoCommon::QueryPublication::CountOnEngine(published_at_once, in.fence);
+        if (counted.reports != 0) {
+            VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_reports_on_e, counted.reports);
+        }
+        if (counted.fence_reports != 0) {
+            VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.payload_fence_reports_on_e,
+                                                        counted.fence_reports);
         }
     }
     // Written ahead of R, as a stream write is (GuardStreamWrite): the first packet posted after it sees the stamp.

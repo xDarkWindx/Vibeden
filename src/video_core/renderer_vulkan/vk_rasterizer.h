@@ -560,7 +560,8 @@ private:
     /// (VideoCommon::FencesDelayed(), read once where the report was decided). A report with a fence hands the decision to
     /// the coalesced signal too, which takes it instead of reading the settings again; a decision the signal did not take is
     /// counted and logged (payload_fence_unhanded, must be 0).
-    void ReportAt(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags, u32 payload,
+    /// Returns whether the report was published at once on this thread (CounterReportAt's answer).
+    bool ReportAt(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags, u32 payload,
                   u32 subreport, bool fences_delayed);
     /// After the catch-up and before the report writes: R changed the bytes in between (disagree), counted and logged.
     void CheckPayloadVerify(const std::optional<PayloadVerifyRead>& verify_read);
