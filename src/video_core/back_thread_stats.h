@@ -534,6 +534,10 @@ struct Shared {
     /// docs/critical-path-study.md 10.42 (D1): by whoever lands a read download, the early entries dropped whole because a
     /// byte of them lay over a CPU write still held (always counted), and their bytes; they stay GPU-modified.
     std::atomic<u64> read_early_dropped_over_held{}, read_early_dropped_over_held_bytes{};
+    /// EDEN_EARLY_LAND_FIRST=1 (critical-path-study 10.125 X2): the batches counted in `read_early_dropped`, told
+    /// apart: the queue was full (entries in flight at the limit) or the frame's bytes were over the bound. Zero with
+    /// the key off.
+    std::atomic<u64> read_early_dropped_queue_full{}, read_early_dropped_over_bytes{};
     /// docs/critical-path-study.md 10.47 and 10.50 (D1), always counted, by whoever lands a read download: the early entries
     /// dropped whole because a Gather had taken writes the caches had not applied (and their bytes); the other landings that
     /// went on in that state (and the bytes written); the landings after which a written piece lay over a CPU write held

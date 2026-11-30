@@ -847,6 +847,23 @@ bool BufferCache<P>::RecordEarlyDownloads() {
         if (!read_back_early || early_pending.Empty()) {
             return false;
         }
+        // EDEN_EARLY_LAND_FIRST=1 (experiment, critical-path-study 10.125 X2): the copies the device already ran land
+        // before the batch is collected and tested against the bound, so the bound sees the entries really in flight
+        // (it counted done ones until TickFrame landed them, just after this call) and the collection skips the bytes
+        // they brought. Same lock and thread as TickFrame's landing; HostReadDoneTick only grows, so it lands earlier
+        // what TickFrame lands at the end of the same lock hold.
+        static const bool land_first = [] {
+            const char* v = std::getenv("EDEN_EARLY_LAND_FIRST");
+            const bool on = v != nullptr && v[0] == '1';
+            if (on) {
+                LOG_INFO(HW_GPU, "[ReadBack] EDEN_EARLY_LAND_FIRST=1 (experiment): done read downloads land before the "
+                                 "early bound is tested; drops are counted apart by full queue and by bytes");
+            }
+            return on;
+        }();
+        if (land_first) {
+            LandDoneReadDownloads();
+        }
         // docs/draw-path-plan.md 32.188 (xLichx 1d471c6 RecordEarlyDownloads, there over pages learned from reads; here
         // over cpu_read_ranges, as the request): collected first, the collection walks gpu_modified_ranges.
         boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges;
@@ -870,6 +887,14 @@ bool BufferCache<P>::RecordEarlyDownloads() {
             if (stats) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped, 1);
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_bytes, bytes);
+                if (land_first) {
+                    // The same drop told apart (Admits tests the queue first): the line prints only with the key on.
+                    const bool queue_full =
+                        read_downloads.Size() >= VideoCommon::ReadDownloads::EarlyBudget::kMaxEntries;
+                    auto& counter = queue_full ? VideoCommon::BackStats::shared.read_early_dropped_queue_full
+                                               : VideoCommon::BackStats::shared.read_early_dropped_over_bytes;
+                    VideoCommon::BackStats::Add(counter, 1);
+                }
             }
             return false;
         }

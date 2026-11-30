@@ -1366,6 +1366,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 dropped_over_held_bytes = Take(shared.read_early_dropped_over_held_bytes);
         const u64 dropped_pending = Take(shared.read_early_dropped_pending_apply);
         const u64 dropped_pending_bytes = Take(shared.read_early_dropped_pending_apply_bytes);
+        const u64 dropped_queue_full = Take(shared.read_early_dropped_queue_full);
+        const u64 dropped_over_bytes = Take(shared.read_early_dropped_over_bytes);
         if (const auto read_back = Core::Policy::Session().native_read_back;
             Core::Policy::NativeReadBackEarly(read_back)) {
             STATS_LINE(Storage, Medium, false,
@@ -1383,6 +1385,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        static_cast<double>(staging_max) / (1024.0 * 1024.0), entries_max, per_s(checked),
                        mib(checked_bytes), differ_reads, differ_bytes, per_s(flush_skipped), dropped_over_held,
                        dropped_over_held_bytes, dropped_pending, dropped_pending_bytes);
+            if (dropped_queue_full + dropped_over_bytes != 0) {
+                // EDEN_EARLY_LAND_FIRST=1 only (the counters stay zero otherwise): the drops above, told apart.
+                STATS_LINE(Storage, Medium, false,
+                           "Read back early drops (EDEN_EARLY_LAND_FIRST=1): by a full queue {:.0f}/s, by the "
+                           "frame's bytes {:.0f}/s",
+                           per_s(dropped_queue_full), per_s(dropped_over_bytes));
+            }
         }
     }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.
