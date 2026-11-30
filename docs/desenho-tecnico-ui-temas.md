@@ -261,6 +261,7 @@ Peças gerais (qualquer tema usa):
 3. **LED por imagem:** `states.<estado>.image` no `shaderState`; sem imagem, o LED pintado.
 4. **Barra de status própria:** `nativeStatusBar: false` no layout de `ui` esconde a barra de status da janela enquanto ele está ativo, sem mudar o ajuste do jogador ("Show Status Bar" desmarcado e desabilitado, com dica); trocar de tema devolve o ajuste. Padrão `true`.
 5. **Pacote com várias camadas:** escolher a Interface de um pacote que também traz Biblioteca ou Overlay troca essas camadas junto, uma vez, na escolha (Configurar → UI e View → Themes); depois cada uma muda à parte. O log diz quais vieram juntas.
+6. **Fonte em pacote embutido:** hoje recusada (`package.cpp:438`, "name an installed font family"). Passa a valer arquivo de fonte no `qrc`, conferido pela assinatura nos bytes do recurso (a mesma regra do `ValidateFontFile`) e carregado pelo caminho `:/`; pacote distribuído não muda.
 
 Pacote `emuamp` (`ui`, `library`, `overlay`; arte de `tools/theme-art/emuamp.py`; VT323 nos rótulos, DSEG7 nos dígitos):
 - **Faixa de cima** (`row`, `maxSize` ~4 barras de status): painel "EMUAMP" (visor com `gameTitle`, `activeTime`, `buildName`; LOAD `open-file`, FULL `fullscreen`, RESET `restart`, CLOSE `stop`) e painel "MONITOR" com a folha `overlay` (gráfico, FPS, tempo de quadro, `ram`, `ramFree`); os dois com "_" e "×".
