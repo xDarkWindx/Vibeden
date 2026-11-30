@@ -1014,6 +1014,19 @@ void MainWindow::InitializeTheme() {
     theme_host->SetControllerRouter(controller_router);
 }
 
+// The saved list mode as the name ChoiceForMode takes (a variant of that name, when the package has it).
+static const char* GameListModeName() {
+    switch (UISettings::values.game_list_mode.GetValue()) {
+    case Settings::GameListMode::GridView:
+        return "grid";
+    case Settings::GameListMode::CarouselView:
+        return "carousel";
+    case Settings::GameListMode::TreeView:
+        break;
+    }
+    return "tree";
+}
+
 DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery) const {
     if (!allow_layer_recovery) {
         return theme_host->Current();
@@ -1041,18 +1054,7 @@ DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery)
     } else {
         choice = std::get<DesktopTheme::ThemeChoice>(saved);
     }
-    const char* mode_name = "tree";
-    switch (UISettings::values.game_list_mode.GetValue()) {
-    case Settings::GameListMode::GridView:
-        mode_name = "grid";
-        break;
-    case Settings::GameListMode::CarouselView:
-        mode_name = "carousel";
-        break;
-    case Settings::GameListMode::TreeView:
-        break;
-    }
-    return DesktopTheme::ChoiceForMode(choice, mode_name, theme_host->Packages());
+    return DesktopTheme::ChoiceForMode(choice, GameListModeName(), theme_host->Packages());
 }
 
 void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
@@ -3854,8 +3856,29 @@ void MainWindow::OnConfigure() {
 #endif
 
     Settings::SetConfiguringGlobal(true);
+    // The theme pickers apply through the one host path: a preview that builds is committed (and
+    // saved by Committed), one that does not is cancelled and reported, so nothing changes.
+    auto apply_theme = [this](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
+        const auto choice =
+            DesktopTheme::ChoiceForMode(picked, GameListModeName(), theme_host->Packages());
+        const QSize ui_size = ui->centralwidget->size();
+        const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
+        if (const auto problem = theme_host->Preview(choice, ui_size, library_size)) {
+            theme_host->Cancel();
+            LOG_ERROR(Frontend, "Theme '{}' not applied from the settings: {} {}", problem->package,
+                      problem->json_path, problem->message);
+            return tr("The theme \"%1\" could not be applied (%2): %3")
+                .arg(QString::fromStdString(problem->package),
+                     QString::fromStdString(problem->json_path),
+                     QString::fromStdString(problem->message));
+        }
+        theme_host->Commit();
+        LOG_INFO(Frontend, "Theme applied from the settings: {}", DesktopTheme::FormatChoice(choice));
+        return std::nullopt;
+    };
     ConfigureDialog configure_dialog(this, hotkey_registry, input_subsystem.get(),
-                                     vk_device_records, *QtCommon::system,
+                                     vk_device_records, *QtCommon::system, theme_host->Packages(),
+                                     theme_host->Current(), std::move(apply_theme),
                                      !multiplayer_state->IsHostingPublicRoom());
     connect(&configure_dialog, &ConfigureDialog::LanguageChanged, this,
             &MainWindow::OnLanguageChanged);

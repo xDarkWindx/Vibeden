@@ -13,6 +13,7 @@
 #include "qt_common/config/shared_translation.h"
 #include "qt_common/util/vk.h"
 #include "yuzu/configuration/configuration_shared.h"
+#include "yuzu/theme/appearance_picker.h"
 
 namespace Core {
 class System;
@@ -49,10 +50,15 @@ class ConfigureDialog : public QDialog {
     Q_OBJECT
 
 public:
+    // The theme arguments go to the UI tab (ConfigureUi): the catalog, the applied choice and the
+    // ThemeHost path that applies a picked one.
     explicit ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                              InputCommon::InputSubsystem* input_subsystem,
                              std::vector<VkDeviceInfo::Record>& vk_device_records,
-                             Core::System& system_, bool enable_web_config = true);
+                             Core::System& system_, std::vector<DesktopTheme::Manifest> theme_packages,
+                             DesktopTheme::ThemeChoice theme_choice,
+                             DesktopTheme::AppearancePicker::ApplyFn apply_theme,
+                             bool enable_web_config = true);
     ~ConfigureDialog() override;
 
     void ApplyConfiguration();

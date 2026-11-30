@@ -14,6 +14,7 @@
 #include <QCoreApplication>
 #include <QDirIterator>
 #include <QFileDialog>
+#include <QMessageBox>
 #include <QString>
 #include <QToolButton>
 #include <QVariant>
@@ -87,11 +88,17 @@ static u32 ScreenshotDimensionToInt(const QString& height) {
     return std::strtoul(height.toUtf8(), nullptr, 0);
 }
 
-ConfigureUi::ConfigureUi(Core::System& system_, QWidget* parent)
+ConfigureUi::ConfigureUi(Core::System& system_, std::vector<DesktopTheme::Manifest> theme_packages,
+                         DesktopTheme::ThemeChoice theme_choice,
+                         DesktopTheme::AppearancePicker::ApplyFn apply_theme, QWidget* parent)
     : QWidget(parent), ui{std::make_unique<Ui::ConfigureUi>()},
       ratio{Settings::values.aspect_ratio.GetValue()},
       resolution_setting{Settings::values.resolution_setup.GetValue()}, system{system_} {
     ui->setupUi(this);
+
+    appearance = new DesktopTheme::AppearancePicker(std::move(theme_packages), std::move(theme_choice),
+                                                    std::move(apply_theme), this);
+    ui->appearance_layout->addWidget(appearance);
 
     InitializeLanguageComboBox();
 
@@ -144,6 +151,11 @@ ConfigureUi::ConfigureUi(Core::System& system_, QWidget* parent)
 ConfigureUi::~ConfigureUi() = default;
 
 void ConfigureUi::ApplyConfiguration() {
+    // One path for the theme: the host previews and commits it (and saves it); a failure keeps what
+    // was picked and the theme that was on, and says why.
+    if (const auto problem = appearance->Apply()) {
+        QMessageBox::warning(this, tr("Theme"), *problem);
+    }
     UISettings::values.show_add_ons = ui->show_add_ons->isChecked();
     UISettings::values.show_size = ui->show_size->isChecked();
     UISettings::values.show_types = ui->show_types->isChecked();

@@ -20,6 +20,8 @@
 #include <QImage>
 #include <QFontDatabase>
 #include <QIcon>
+#include <QFormLayout>
+#include <QComboBox>
 #include <QLabel>
 #include <QDialog>
 #include <QTranslator>
@@ -58,6 +60,7 @@
 #include "yuzu/theme/media_provider.h"
 #include "yuzu/theme/search_keyboard.h"
 #include "yuzu/theme/path_util.h"
+#include "yuzu/theme/appearance_picker.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
@@ -3854,6 +3857,86 @@ void ExerciseLegacyThemeMigration() {
     CHECK(f.Apply("classic"));
 }
 
+// 5a items 5 and 6: Configure -> UI picks both layers and their option groups by the package's names,
+// rebuilds the groups when the package changes, applies through the host's preview and commit, and a
+// choice that does not build keeps the theme on and the picked values.
+void ExerciseAppearancePicker() {
+    ThemeFixture f;
+    auto failing = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "option-menu", "name": "Option menu",
+      "library": {
+        "layout": {"type": "collection", "id": "games", "view": "carousel"},
+        "variants": {"grid": [{"target": "games", "set": {"view": "grid"}}]},
+        "options": {"angle": {"name": "Angle", "default": "off", "choices": {
+            "off": {}, "on": {"name": "Tilted", "patches": [{"target": "games", "set": {"tilt": 15}}]}}}}
+      }
+    })json"));
+    const DesktopTheme::Manifest classic = ParseOrDie(Json::parse(ShippedClassic()));
+    f.host->SetPackages({classic, ParseOrDie(Json::parse(kTop)), failing});
+    CHECK(f.Apply("classic"));
+    int commits = 0;
+    QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::Committed, f.host.get(),
+                     [&](const DesktopTheme::ThemeChoice&) { ++commits; });
+    int calls = 0;
+    // The MainWindow path: the list mode's variant (the fixture's grid), Preview, then Commit when it
+    // builds, Cancel when it does not. The tilt only composes on a carousel, so "on" fails on the grid.
+    const auto apply = [&](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
+        ++calls;
+        const auto choice = DesktopTheme::ChoiceForMode(picked, "grid", f.host->Packages());
+        if (const auto problem = f.host->Preview(choice, QSize(900, 900), QSize(900, 900))) {
+            f.host->Cancel();
+            return QString::fromStdString(problem->json_path);
+        }
+        f.host->Commit();
+        return std::nullopt;
+    };
+    DesktopTheme::AppearancePicker picker(f.host->Packages(), f.host->Current(), apply);
+    auto* interface_theme = picker.findChild<QComboBox*>(QStringLiteral("interfaceTheme"));
+    auto* library_theme = picker.findChild<QComboBox*>(QStringLiteral("libraryTheme"));
+    const auto colors = [&] { return picker.findChild<QComboBox*>(QStringLiteral("interfaceOption:colors")); };
+    CHECK(interface_theme && library_theme && colors());
+    // Only packages with that layer are listed, by name; Classic's colors by their names, on "system".
+    CHECK(interface_theme->count() == 2 && library_theme->count() == 3);
+    CHECK(interface_theme->currentText() == QString::fromStdString(classic.name));
+    CHECK(colors()->count() == 7 && colors()->currentData().toString() == QStringLiteral("system") &&
+          colors()->itemText(colors()->findData(QStringLiteral("dark"))) == QStringLiteral("Escuro"));
+    auto* form = picker.findChild<QFormLayout*>();
+    CHECK(form && qobject_cast<QLabel*>(form->labelForField(colors()))->text() == QStringLiteral("Cores"));
+
+    // Nothing changed: OK applies nothing.
+    CHECK(!picker.Apply() && calls == 0);
+    colors()->setCurrentIndex(colors()->findData(QStringLiteral("midnight-blue")));
+    CHECK(!picker.Apply() && calls == 1 && commits == 1);
+    CHECK(f.host->Current().ui_options.at("colors") == "midnight-blue" &&
+          QApplication::palette().color(QPalette::Window).name() == QStringLiteral("#19232d"));
+
+    // Another package: the groups are rebuilt from it (Top has none), and back again to the applied value.
+    interface_theme->setCurrentIndex(interface_theme->findData(QStringLiteral("top")));
+    CHECK(!colors());
+    interface_theme->setCurrentIndex(interface_theme->findData(QStringLiteral("classic")));
+    CHECK(colors() && colors()->currentData().toString() == QStringLiteral("midnight-blue"));
+    library_theme->setCurrentIndex(library_theme->findData(QStringLiteral("option-menu")));
+    auto* angle = picker.findChild<QComboBox*>(QStringLiteral("libraryOption:angle"));
+    CHECK(angle && angle->count() == 2 && angle->itemText(angle->findData(QStringLiteral("off"))) == QStringLiteral("off") &&
+          angle->itemText(angle->findData(QStringLiteral("on"))) == QStringLiteral("Tilted") &&
+          qobject_cast<QLabel*>(form->labelForField(angle))->text() == QStringLiteral("Angle"));
+
+    // A choice that does not build: the theme stays, the picked values stay, nothing is committed.
+    angle->setCurrentIndex(angle->findData(QStringLiteral("on")));
+    const auto before = f.host->Current();
+    const auto applied_before = picker.Applied();
+    const auto* root = f.host->HostWidget();
+    const auto problem = picker.Apply();
+    CHECK(problem && problem->endsWith(QStringLiteral(".tilt")) && calls == 2 && commits == 1);
+    CHECK(f.host->Current() == before && f.host->HostWidget() == root && !f.host->IsPreviewing());
+    CHECK(picker.Applied() == applied_before && angle->currentData().toString() == QStringLiteral("on") &&
+          library_theme->currentData().toString() == QStringLiteral("option-menu"));
+    // The default of the group builds and is applied with the package.
+    angle->setCurrentIndex(angle->findData(QStringLiteral("off")));
+    CHECK(!picker.Apply() && commits == 2 && f.host->Current().library_id == "option-menu");
+    CHECK(f.Apply("classic"));
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -3892,4 +3975,5 @@ void ExerciseTheme() {
     ExerciseShippedPackages();
     ExerciseClassicColors();
     ExerciseLegacyThemeMigration();
+    ExerciseAppearancePicker();
 }

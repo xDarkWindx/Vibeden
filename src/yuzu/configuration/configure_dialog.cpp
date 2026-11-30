@@ -35,7 +35,11 @@
 ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                                  InputCommon::InputSubsystem* input_subsystem,
                                  std::vector<VkDeviceInfo::Record>& vk_device_records,
-                                 Core::System& system_, bool enable_web_config)
+                                 Core::System& system_,
+                                 std::vector<DesktopTheme::Manifest> theme_packages,
+                                 DesktopTheme::ThemeChoice theme_choice,
+                                 DesktopTheme::AppearancePicker::ApplyFn apply_theme,
+                                 bool enable_web_config)
     : QDialog(parent), ui{std::make_unique<Ui::ConfigureDialog>()}, registry(registry_),
       system{system_},
       builder{std::make_unique<ConfigurationShared::Builder>(this, !system_.IsPoweredOn())},
@@ -49,7 +53,8 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
           std::make_unique<ConfigureGraphicsAdvanced>(system_, nullptr, *builder, this)},
       graphics_extensions_tab{
           std::make_unique<ConfigureGraphicsExtensions>(system_, nullptr, *builder, this)},
-      ui_tab{std::make_unique<ConfigureUi>(system_, this)},
+      ui_tab{std::make_unique<ConfigureUi>(system_, std::move(theme_packages),
+                                           std::move(theme_choice), std::move(apply_theme), this)},
       graphics_tab{std::make_unique<ConfigureGraphics>(
           system_, vk_device_records, [&]() { graphics_advanced_tab->ExposeComputeOption(); },
           [this](Settings::AspectRatio ratio, Settings::ResolutionSetup setup) {

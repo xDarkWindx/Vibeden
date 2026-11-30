@@ -155,6 +155,7 @@ add_executable(yuzu
 
     game/game_list.cpp game/game_list.h
     game/game_list_projection.cpp game/game_list_projection.h
+    theme/appearance_picker.cpp theme/appearance_picker.h
     theme/manifest.cpp theme/manifest.h
     theme/catalog.cpp theme/catalog.h
     theme/choice.cpp theme/choice.h
