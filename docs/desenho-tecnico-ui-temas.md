@@ -273,11 +273,11 @@ Testes: manifesto (`label`, tamanho, item string ou objeto); harness Qt (rótulo
 
 Classe: **contrato** (onde os pacotes moram e em que ordem se acham). Hoje oito pacotes estão no `themes.qrc`, dentro do executável.
 
-1. **Embutidos só os padrões:** `classic` (interface e biblioteca) e `overlay-padrao`. São o recurso de recuperação; nada mais no `qrc`.
-2. **Os oficiais viram dado distribuído:** `studio`, `lounge`, `emuamp`, `neon`, `flat`, `compacto`, `vidro` passam para `dist/themes/<id>/` e o build os copia ao lado do executável (`<pasta do exe>/themes/`), na compilação e na instalação. Carregam pelo mesmo caminho e com a mesma validação dos pacotes do jogador (imagens, fontes por arquivo, contenção de caminhos).
+1. **Embutidos só os padrões** (usuário, 2026-11-30): `classic` com as cores, e os overlays (`overlay-padrao`, `neon`, `flat`, `compacto`, `vidro`). São o recurso de recuperação; nada mais no `qrc`.
+2. **Os oficiais viram dado distribuído:** `studio`, `lounge` e `emuamp` passam para `dist/themes/<id>/` e o build os copia ao lado do executável (`<pasta do exe>/themes/`), na compilação e na instalação. Carregam pelo mesmo caminho e com a mesma validação dos pacotes do jogador (imagens, fontes por arquivo, contenção de caminhos).
 3. **Ordem:** `themes/` da configuração (do jogador, editável) e depois `<pasta do exe>/themes/` (enviado com o build). Mesmo ID nos dois: vale o do jogador, com linha de log dizendo qual e de onde. Duplicar um enviado copia para a configuração.
 4. **Recuperação:** escolha salva que aponta para pacote que sumiu cai no padrão da camada pelo caminho de recuperação que já existe, com log.
-5. **Sem legado:** a fonte em pacote embutido (8.6 item 6) sai, porque nenhum embutido a usa mais. Nenhum código conhece ID de pacote além dos dois padrões.
+5. **Sem legado:** a fonte em pacote embutido (8.6 item 6) sai, porque nenhum embutido a usa mais. Nenhum código conhece ID de pacote além dos embutidos.
 6. **Montável só com o formato:** os oficiais são a prova de que o formato basta; o que um deles pedir vira peça geral (`plan.md` 4).
 
 Testes: catálogo com as duas pastas (sobreposição, ausente, inválido numa e válido na outra); `--validate-theme` em cada pasta de `dist/themes/` no harness; a prévia lê o pacote da pasta distribuída. No Windows: os temas aparecem a partir do build, sem copiar nada à mão.
