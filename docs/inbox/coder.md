@@ -6,7 +6,8 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 1. **T1 e T2** de `critical-path-study.md` 10.126 (donos de página; aviso de texturas depois do store, padrão `locked`).
 2. **N1 e N2** de 10.129 (esperas da frente; padrões `all` e `sync`). Depois de T2: tocam `vk_rasterizer.cpp`.
 3. **B1 e B2** de 10.129 (blit postado e DMA de buffer como pacote; padrão `off`). Depois de N1, um após o outro.
-4. **E1, E2 e E3** de 10.128 (um experimento e dois contadores de `AGENTS.md` 4.1). E1 pode correr junto de T1.
+4. **F1 e W1** de 10.129 (sinal agrupado sem alcance; `wait for idle` com os valores do `GuestStreamer`; padrões `catchup` e `refuse`). Depois de B2.
+5. **E1, E2 e E3** de 10.128 (um experimento e dois contadores de `AGENTS.md` 4.1). E1 pode correr junto de T1.
 
-**Não despachar:** os commits que viram padrão (T3, e os de N1, N2, B1 e B2). Esperam uma partida `verify` de cada jogo
+**Não despachar:** os commits que viram padrão (T3, e os de N1, N2, B1, B2, F1 e W1). Esperam uma partida `verify` de cada jogo
 com `disagree` em zero. O supervisor não desenha: a fila de desenhos de 10.129 é do planejador.

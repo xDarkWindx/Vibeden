@@ -3791,7 +3791,7 @@ O P1 de 10.125 já tem essa forma (é o primeiro consumidor de G2); o P2 é o pr
 | 3 | escrita do jogo, metade de texturas | G1 | pronto: T1 a T3, abaixo |
 | 4 | leitura do jogo e `GetFlushArea` | G1 | na fila de desenho (10.129) |
 | 5 | escrita do jogo, metade de buffers | G1 | na fila de desenho; mapa de estado em 10.128 |
-| 6 | os outros alcances da trás | G2 | na fila de desenho; o censo E2 corre junto |
+| 6 | os outros alcances da trás | G2 | sinal agrupado e `wait for idle` prontos: F1 e W1 (10.129); o resto na fila |
 | 7 | dispatch, blit e fence postados | G3 | blit e DMA de buffer prontos: B1 e B2 (10.129); o resto na fila |
 | 8 | metade de buffers do draw | G3 | não é espera entre threads: fica depois da desserialização (10.128) |
 | 9 | esperas da frente | G2 | pronto: N1 e N2 (10.129); N3 na fila |
@@ -3988,15 +3988,46 @@ Hoje (verificado): `Fermi2D::Blit` chama `RasterizerVulkan::AccelerateSurfaceCop
   - *Arquivos:* `render_view.h`, `vk_rasterizer.h` e `.cpp`, `policy_registry.h`, os testes de `render_view`,
     `back_thread_stats`.
 
+#### Consumidor 6, dois pacotes: o sinal agrupado e o `wait for idle`
+
+- **F1, o sinal agrupado não alcança a render.** Hoje (verificado) os invólucros `RasterizerVulkan::SignalFenceCoalesced`
+  e `SignalFenceCoalescedDeferred` começam por `CatchUpRender(SignalFence)`. Com fences não atrasados (o padrão em
+  `gpu_accuracy` baixo), `FenceManager::SignalFenceCoalesced` só roda a operação e liga uma marca, e a versão
+  `Deferred` só anexa a operação a uma lista da trás: nenhuma das duas toca o scheduler nem outro dono da render. O
+  fence de verdade (`SignalFence`, que enfileira no scheduler) continua alcançando. A referência faz igual por padrão
+  (`ONEF_SEM_E=1`, sinal na posição da trás; levantamento).
+  - *Política:* `coalesced_signal_wait` = `catchup` | `none`. Sem `verify`: não há valor a comparar; o contador diz
+    quantos sinais achariam a render atrás (FE: ~6.300 sinais/s, ~53 esperas/s).
+  - *Não muda:* com fence atrasado o caminho é o de hoje; `NoteExternalQuietUniformWrite` continua sendo chamado.
+  - *Arquivos:* `vk_rasterizer.cpp`, `render_view.h` (a decisão pura: atrasado ou não, modo), `policy_registry.h`,
+    testes e `back_thread_stats`.
+- **W1, o `wait for idle` postado leva os valores pendentes do `GuestStreamer`.** Hoje (verificado)
+  `TryPostWaitForIdle` recusa com `WfiRefusal::OtherSync` quando qualquer outro streamer tem sincronização pendente, e
+  a trás alcança a render. O `GuestStreamer` é da trás (os reports `Payload` que o P1 roda em E) e os valores dele
+  são conhecidos na CPU: `{endereço, valor, tamanho}`.
+  - *Depois:* a trás tira os valores pendentes do `GuestStreamer` com o mesmo filtro de `SyncWrites` (pula reescrito
+    e invalidado, marca sincronizado), põe as faixas deles em `wfi_sync_pages` antes de obter os alvos, e leva os
+    valores no pacote. A render, em `NotifyWFISamplesOnly`, grava-os num buffer de staging e os copia para os alvos
+    pelo mesmo `RecordQueryValueCopies`. Pendência dos streamers de transform feedback e de primitivas continua
+    recusando.
+  - *Política:* `wfi_guest_sync` = `refuse` | `carry` | `verify`. Em `verify` recusa como hoje e compara a lista que
+    seria levada com a que `SyncWrites` grava depois do alcance; diferença é `disagree`.
+  - *Não muda:* as outras recusas (`Accurate`, `CpuSamples`, `TransformFeedback`, `Uncertain`, `Budget`, `Context`);
+    o caminho com alcance quando recusa.
+  - *Arquivos:* `query_cache.h` (`GuestStreamer`), `vk_query_cache.h` e `.cpp`, `vk_rasterizer.cpp`, `render_view.h`
+    (o valor no pacote e a razão de recusa dividida), `policy_registry.h`, testes.
+  - *Lacuna declarada:* não li o trecho de `QueryCacheRuntime::SyncValues` que monta o buffer de base; o codador para
+    se o staging da render não servir de origem para `RecordQueryValueCopies`.
+
 #### A fila, na ordem, sem filtro de ganho
 
 | Ordem | O quê | O que falta eu ler para fechar |
 | --- | --- | --- |
-| 1 | consumidor 6: `wait for idle` postado mesmo com sincronização pendente de outro streamer (a recusa `OtherSync`, D1). O pacote já abre um escopo de comandos na trás; falta saber se `SyncWrites` do `GuestStreamer` cabe nele | `QueryCacheRuntime::SyncValues`: grava pelo cache de buffers ou direto no scheduler |
-| 2 | consumidor 6: queries com fence; as outras recusas do `wait for idle` (`TransformFeedback`, `Uncertain`, `Budget`) | o `fence_manager.h` |
-| 3 | consumidor 7: fence postado e dispatch postado; a metade de buffers do upload inline em página escrita pela GPU, no molde do B2 | o `fence_manager.h`; a metade de imagens de `ComputePipeline::Configure` |
+| 1 | consumidor 6: report `Payload` com fence rodando na trás sem alcance; as outras recusas do `wait for idle` | o ramo de fence de `CounterReportAt` |
+| 2 | consumidor 7: fence de verdade postado. A render passa a ser quem enfileira o fence; o estado do `FenceManager` hoje tem um produtor só (a trás) | como separar o que a trás anexa (`uncommitted_operations`, a marca de agrupado) do que a render enfileira |
+| 3 | consumidor 7: dispatch postado; a metade de buffers do upload inline em página escrita pela GPU, no molde do B2 | a metade de imagens de `ComputePipeline::Configure` |
 | 4 | consumidor 4: leitura só com armadilha em página com dono de GPU | `RasterizerMarkRegionCached` e onde uma imagem vira escrita pela GPU |
 | 5 | consumidor 5: metade de buffers da escrita sem a trava | `word_manager.h` inteiro; o censo P3 ajuda, não segura |
 | 6 | consumidor 9, N3 | a conferência na trás da referência |
 
-**Estado:** `em desenho`. N1, N2, B1 e B2 vão à caixa do codador com T1 e T2; os commits de padrão esperam o `verify`.
+**Estado:** `em desenho`. N1, N2, B1, B2, F1 e W1 vão à caixa do codador com T1 e T2; os commits de padrão esperam o `verify`.
