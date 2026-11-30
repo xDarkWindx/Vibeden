@@ -3883,8 +3883,8 @@ void MainWindow::OnConfigure() {
 #endif
 
     Settings::SetConfiguringGlobal(true);
-    // The theme pickers apply through the one host path: a preview that builds is committed (and
-    // saved by Committed), one that does not is cancelled and reported, so nothing changes.
+    // The theme pickers apply each change through the one host path: a preview that builds is
+    // committed (and saved by Committed), one that does not is cancelled and reported.
     auto apply_theme = [this](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
         const auto choice =
             DesktopTheme::ChoiceForMode(picked, GameListModeName(), theme_host->Packages());
@@ -3907,24 +3907,6 @@ void MainWindow::OnConfigure() {
     theme.packages = {theme_host->Packages(), theme_external_roots};
     theme.current = theme_host->Current();
     theme.apply = std::move(apply_theme);
-    // The Preview button: in memory only; the picker cancels it when the dialog closes without OK.
-    theme.preview = [this](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
-        const auto choice =
-            DesktopTheme::ChoiceForMode(picked, GameListModeName(), theme_host->Packages());
-        const QSize ui_size = ui->centralwidget->size();
-        const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
-        if (const auto problem = theme_host->Preview(choice, ui_size, library_size)) {
-            LOG_ERROR(Frontend, "Theme '{}' not previewed: {} {}", problem->package,
-                      problem->json_path, problem->message);
-            return tr("The theme \"%1\" could not be previewed (%2): %3")
-                .arg(QString::fromStdString(problem->package),
-                     QString::fromStdString(problem->json_path),
-                     QString::fromStdString(problem->message));
-        }
-        LOG_INFO(Frontend, "Theme previewed from the settings: {}", DesktopTheme::FormatChoice(choice));
-        return std::nullopt;
-    };
-    theme.cancel = [this] { theme_host->Cancel(); };
     theme.reload = [this] {
         OnReloadTheme();
         return DesktopTheme::AppearancePicker::Packages{theme_host->Packages(), theme_external_roots};

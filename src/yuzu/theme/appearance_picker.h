@@ -58,12 +58,10 @@ public:
     struct Context {
         Packages packages;
         ThemeChoice current;
-        // OK/Apply: preview and commit (saved). On failure the host is back on the saved choice.
+        // Every combo change: preview and commit (saved). On failure the host is back on the saved
+        // choice. OK and Cancel of the dialog do not touch the theme: Cancel does not revert one
+        // already applied.
         ApplyFn apply;
-        // Preview: applied in memory, never saved.
-        ApplyFn preview;
-        // Puts back what was on before the first preview.
-        std::function<void()> cancel;
         // Reloads the catalog from disk (the host too) and returns it.
         std::function<Packages()> reload;
         // The user's themes/ folder, where copies are written.
@@ -75,7 +73,6 @@ public:
     };
 
     AppearancePicker(Context context, QWidget* parent = nullptr);
-    // A preview still on when the picker goes (the dialog closed without OK/Apply) is cancelled.
     ~AppearancePicker() override;
 
     // The line the tab shows after an opening-time recovery: the package, why (the catalog's reason
@@ -89,15 +86,10 @@ public:
     [[nodiscard]] const ThemeChoice& Applied() const {
         return applied;
     }
-    // OK/Apply: nothing happens when the picked choice equals the applied one (omitted options count
-    // as their group's default); a failure keeps the picked values and the applied choice and
-    // returns the problem for the caller to show.
-    [[nodiscard]] std::optional<QString> Apply();
-    // The Preview button: applies the picked choice without saving; returns why it failed.
-    std::optional<QString> Preview();
-    [[nodiscard]] bool IsPreviewing() const {
-        return previewing;
-    }
+    // Run on every combo change: nothing happens when the picked choice equals the applied one
+    // (omitted options count as their group's default); a failure puts the combos back on the
+    // applied choice and returns the problem (the change itself shows it in the status line).
+    std::optional<QString> Apply();
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -124,14 +116,13 @@ private:
     void CreateCopy(Row& row);
     void OpenFolder(const Row& row);
     void ShowStatus(const QString& text);
+    void ApplyPicked();
 
     std::vector<Manifest> packages;
     std::map<std::string, std::filesystem::path> external_roots;
     Context context;
     ThemeChoice applied;
-    bool previewing = false;
     QFormLayout* form = nullptr;
-    QPushButton* preview_button = nullptr;
     QLabel* status = nullptr;
     QLabel* recovery = nullptr;
     Row ui_row;

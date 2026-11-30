@@ -14,7 +14,6 @@
 #include <QCoreApplication>
 #include <QDirIterator>
 #include <QFileDialog>
-#include <QMessageBox>
 #include <QString>
 #include <QToolButton>
 #include <QVariant>
@@ -148,11 +147,7 @@ ConfigureUi::ConfigureUi(Core::System& system_, DesktopTheme::AppearancePicker::
 ConfigureUi::~ConfigureUi() = default;
 
 void ConfigureUi::ApplyConfiguration() {
-    // One path for the theme: the host previews and commits it (and saves it); a failure keeps what
-    // was picked and the theme that was on, and says why.
-    if (const auto problem = appearance->Apply()) {
-        QMessageBox::warning(this, tr("Theme"), *problem);
-    }
+    // The theme is applied and saved by the picker as each combo changes, not here.
     UISettings::values.show_add_ons = ui->show_add_ons->isChecked();
     UISettings::values.show_size = ui->show_size->isChecked();
     UISettings::values.show_types = ui->show_types->isChecked();

@@ -4015,44 +4015,53 @@ void ExerciseAppearancePicker() {
     auto* form = picker.findChild<QFormLayout*>();
     CHECK(form && qobject_cast<QLabel*>(form->labelForField(colors()))->text() == QStringLiteral("Cores"));
 
-    // Nothing changed: OK applies nothing.
+    // Nothing changed: nothing is applied. A combo change applies and commits at once.
     CHECK(!picker.Apply() && calls == 0);
     colors()->setCurrentIndex(colors()->findData(QStringLiteral("midnight-blue")));
-    CHECK(!picker.Apply() && calls == 1 && commits == 1);
+    CHECK(calls == 1 && commits == 1 && picker.Applied().ui_options.at("colors") == "midnight-blue");
     CHECK(f.host->Current().ui_options.at("colors") == "midnight-blue" &&
           QApplication::palette().color(QPalette::Window).name() == QStringLiteral("#19232d"));
+    CHECK(!picker.Apply() && calls == 1);
 
-    // Another package: the groups are rebuilt from it (Top has none), and back again to the applied value.
+    // Another package applies with its own groups (Top has none); back on Classic, its defaults.
+    // Replaced option rows go with the event loop (deleteLater).
+    const auto flush = [] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); };
     interface_theme->setCurrentIndex(interface_theme->findData(QStringLiteral("top")));
-    CHECK(!colors());
+    flush();
+    CHECK(!colors() && calls == 2 && commits == 2 && f.host->Current().ui_id == "top");
     interface_theme->setCurrentIndex(interface_theme->findData(QStringLiteral("classic")));
-    CHECK(colors() && colors()->currentData().toString() == QStringLiteral("midnight-blue"));
+    flush();
+    CHECK(colors() && colors()->currentData().toString() == QStringLiteral("system") && commits == 3);
     library_theme->setCurrentIndex(library_theme->findData(QStringLiteral("option-menu")));
+    flush();
+    CHECK(commits == 4 && f.host->Current().library_id == "option-menu");
     auto* angle = picker.findChild<QComboBox*>(QStringLiteral("libraryOption:angle"));
     CHECK(angle && angle->count() == 2 && angle->itemText(angle->findData(QStringLiteral("off"))) == QStringLiteral("off") &&
           angle->itemText(angle->findData(QStringLiteral("on"))) == QStringLiteral("Tilted") &&
           qobject_cast<QLabel*>(form->labelForField(angle))->text() == QStringLiteral("Angle"));
 
-    // A choice that does not build: the theme stays, the picked values stay, nothing is committed.
-    angle->setCurrentIndex(angle->findData(QStringLiteral("on")));
+    // A choice that does not build: the theme stays, nothing is committed, the combos go back to
+    // the applied choice and the status line says why.
     const auto before = f.host->Current();
     const auto applied_before = picker.Applied();
     const auto* root = f.host->HostWidget();
-    const auto problem = picker.Apply();
-    CHECK(problem && problem->endsWith(QStringLiteral(".tilt")) && calls == 2 && commits == 1);
-    CHECK(f.host->Current() == before && f.host->HostWidget() == root && !f.host->IsPreviewing());
-    CHECK(picker.Applied() == applied_before && angle->currentData().toString() == QStringLiteral("on") &&
+    angle->setCurrentIndex(angle->findData(QStringLiteral("on")));
+    CHECK(commits == 4 && f.host->Current() == before && f.host->HostWidget() == root && !f.host->IsPreviewing());
+    flush();
+    angle = picker.findChild<QComboBox*>(QStringLiteral("libraryOption:angle"));
+    CHECK(picker.Applied() == applied_before && angle && angle->currentData().toString() == QStringLiteral("off") &&
           library_theme->currentData().toString() == QStringLiteral("option-menu"));
-    // The default of the group builds and is applied with the package.
-    angle->setCurrentIndex(angle->findData(QStringLiteral("off")));
-    CHECK(!picker.Apply() && commits == 2 && f.host->Current().library_id == "option-menu");
+    auto* status = picker.findChild<QLabel*>(QStringLiteral("appearanceStatus"));
+    CHECK(status && !status->isHidden() && status->text().endsWith(QStringLiteral(".tilt")));
+    // No Preview button any more.
+    CHECK(!picker.findChild<QPushButton*>(QStringLiteral("appearancePreview")));
     CHECK(f.Apply("classic"));
 }
 
 
 // 5b: the Appearance tab over the three shipped packages (from the compiled resources, as the app
-// reads them) and the user's themes/ folder: Preview never saves and is cancelled when the dialog
-// goes, editable copies, Open folder, the opening recovery line and the nine built-in combinations.
+// reads them) and the user's themes/ folder: each change applies and saves at once and the dialog
+// going changes nothing, editable copies, Open folder, the opening recovery line and the nine built-in combinations.
 void ExerciseAppearanceDialog() {
     QTemporaryDir temp;
     CHECK(temp.isValid());
@@ -4115,12 +4124,6 @@ void ExerciseAppearanceDialog() {
             settle();
             return std::nullopt;
         };
-        c.preview = [&](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
-            const auto problem = f.host->Preview(picked, size, size);
-            settle();
-            return problem ? std::optional(QString::fromStdString(problem->message)) : std::nullopt;
-        };
-        c.cancel = [&] { f.host->Cancel(); };
         c.reload = [&] {
             ++reloads;
             catalog = build();
@@ -4147,30 +4150,28 @@ void ExerciseAppearanceDialog() {
         return picker.findChild<QPushButton*>(QString::fromLatin1(name));
     };
 
-    // (1) Preview applies in memory; the dialog closing (the picker going) puts the saved one back.
+    // (1) Each combo change applies and saves at once; the picker going (OK or Cancel) changes nothing.
     {
         DesktopTheme::AppearancePicker picker(context());
-        CHECK(pick(picker, "interfaceTheme", "studio") && pick(picker, "libraryTheme", "lounge"));
-        button(picker, "appearancePreview")->click();
+        CHECK(pick(picker, "interfaceTheme", "studio"));
         settle();
-        CHECK(f.host->IsPreviewing() && picker.IsPreviewing() && f.host->Current().ui_id == "studio" &&
-              f.host->Current().library_id == "lounge" && commits == 0);
+        CHECK(!f.host->IsPreviewing() && f.host->Current().ui_id == "studio" && commits == 1);
+        CHECK(pick(picker, "libraryTheme", "lounge"));
+        settle();
+        CHECK(f.host->Current().library_id == "lounge" && commits == 2);
+        CHECK(!button(picker, "appearancePreview"));
     }
     settle();
-    CHECK(!f.host->IsPreviewing() && f.host->Current().ui_id == "classic" &&
-          f.host->Current().library_id == "classic" && commits == 0);
-    // Previewed, then back on the applied choice and OK: the preview goes, nothing saved.
+    CHECK(!f.host->IsPreviewing() && f.host->Current().ui_id == "studio" &&
+          f.host->Current().library_id == "lounge" && commits == 2);
     {
         DesktopTheme::AppearancePicker picker(context());
-        CHECK(pick(picker, "interfaceTheme", "studio") && !picker.Preview());
-        CHECK(pick(picker, "interfaceTheme", "classic") && !picker.Apply());
-        CHECK(!f.host->IsPreviewing() && f.host->Current().ui_id == "classic" && commits == 0);
-        // Previewed and OK: committed once, and closing then changes nothing.
-        CHECK(pick(picker, "libraryTheme", "studio") && !picker.Preview() && !picker.Apply());
-        CHECK(commits == 1 && !picker.IsPreviewing() && f.host->Current().library_id == "studio");
+        CHECK(pick(picker, "interfaceTheme", "classic") && pick(picker, "libraryTheme", "studio"));
+        settle();
+        CHECK(commits == 4 && f.host->Current().ui_id == "classic" && f.host->Current().library_id == "studio");
     }
     settle();
-    CHECK(!f.host->IsPreviewing() && f.host->Current().library_id == "studio" && commits == 1);
+    CHECK(f.host->Current().library_id == "studio" && commits == 4);
 
     // (3) Open folder: disabled with a tip on a built-in, the package root on an external one.
     {
@@ -4199,8 +4200,9 @@ void ExerciseAppearanceDialog() {
         button(picker, "libraryCopy")->click();
         CHECK(combo(picker, "libraryTheme")->currentData().toString() == QStringLiteral("ext-a-copy") &&
               combo(picker, "libraryTheme")->currentText() == QStringLiteral("Ext A (copy)"));
-        // The copy applies like any package.
-        CHECK(!picker.Apply() && f.host->Current().library_id == "ext-a-copy");
+        // The copy applies at once, like any pick.
+        settle();
+        CHECK(f.host->Current().library_id == "ext-a-copy");
     }
     settle();
     const auto entries = [&] {

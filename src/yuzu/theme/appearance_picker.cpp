@@ -180,28 +180,21 @@ AppearancePicker::AppearancePicker(Context context_, QWidget* parent)
         connect(row->package, &QComboBox::currentIndexChanged, this, [this, row] {
             RebuildGroups(*row);
             UpdateButtons(*row);
+            ApplyPicked();
         });
         connect(row->copy, &QPushButton::clicked, this, [this, row] { CreateCopy(*row); });
         connect(row->open_folder, &QPushButton::clicked, this, [this, row] { OpenFolder(*row); });
     }
-    preview_button = new QPushButton(this);
-    preview_button->setObjectName(QStringLiteral("appearancePreview"));
-    connect(preview_button, &QPushButton::clicked, this, [this] { Preview(); });
     status = new QLabel(this);
     status->setObjectName(QStringLiteral("appearanceStatus"));
     status->setWordWrap(true);
     status->hide();
-    form->addRow(QString{}, preview_button);
     form->addRow(status);
     Retranslate();
 }
 
-AppearancePicker::~AppearancePicker() {
-    if (previewing && context.cancel) {
-        LOG_INFO(Frontend, "Theme preview cancelled: the settings closed without OK or Apply");
-        context.cancel();
-    }
-}
+// Nothing is pending when the picker goes: every change was applied and saved as it was made.
+AppearancePicker::~AppearancePicker() = default;
 
 QString AppearancePicker::LayerRecoveryNote(const ApplyProblem& problem,
                                             const std::vector<PackageProblem>& skipped) {
@@ -269,6 +262,8 @@ void AppearancePicker::CreateCopy(Row& row) {
         return;
     }
     ShowStatus(tr("Copy \"%1\" created.").arg(QString::fromStdString(new_id)));
+    // Selected like any pick: it applies at once.
+    ApplyPicked();
 }
 
 void AppearancePicker::OpenFolder(const Row& row) {
@@ -283,20 +278,6 @@ void AppearancePicker::OpenFolder(const Row& row) {
         LOG_WARNING(Frontend, "Theme folder not opened: {}", Utf8FromPath(root->second));
         ShowStatus(tr("The folder %1 could not be opened.").arg(url.toLocalFile()));
     }
-}
-
-std::optional<QString> AppearancePicker::Preview() {
-    if (!context.preview) {
-        ShowStatus(tr("The theme cannot be previewed from here."));
-        return tr("The theme cannot be previewed from here.");
-    }
-    if (auto problem = context.preview(Choice())) {
-        ShowStatus(*problem);
-        return problem;
-    }
-    previewing = true;
-    ShowStatus(tr("Previewing: OK or Apply keeps it, closing the settings puts back the saved theme."));
-    return std::nullopt;
 }
 
 const Layer* AppearancePicker::LayerOf(const Row& row, const std::string& package_id) const {
@@ -328,7 +309,17 @@ void AppearancePicker::FillPackages(Row& row, const std::string& selected) {
 
 void AppearancePicker::RebuildGroups(Row& row) {
     for (const auto& [id, combo] : row.groups) {
-        form->removeRow(combo);
+        // Deferred: a failed apply rebuilds the rows from inside the changed combo's own signal.
+        const auto taken = form->takeRow(combo);
+        for (auto* item : {taken.labelItem, taken.fieldItem}) {
+            if (item != nullptr) {
+                if (auto* widget = item->widget()) {
+                    widget->hide();
+                    widget->deleteLater();
+                }
+                delete item;
+            }
+        }
     }
     row.groups.clear();
     const std::string package_id = CurrentId(row.package);
@@ -361,6 +352,8 @@ void AppearancePicker::RebuildGroups(Row& row) {
         combo->setCurrentIndex(std::max(0, combo->findData(QString::fromStdString(wanted))));
         form->insertRow(++position, Text(group.name, group.id), combo);
         row.groups.emplace_back(group.id, combo);
+        // Connected after the initial selection, so building the rows applies nothing.
+        connect(combo, &QComboBox::currentIndexChanged, this, [this] { ApplyPicked(); });
     }
 }
 
@@ -402,24 +395,29 @@ ThemeChoice AppearancePicker::Normalized(ThemeChoice choice) const {
 std::optional<QString> AppearancePicker::Apply() {
     const ThemeChoice picked = Choice();
     if (Normalized(picked) == Normalized(applied)) {
-        // Back on the saved choice after a preview: the preview goes, nothing is saved.
-        if (previewing && context.cancel) {
-            context.cancel();
-        }
-        previewing = false;
         return std::nullopt;
     }
     if (!context.apply) {
         return tr("The theme cannot be applied from here.");
     }
-    // Either way the preview ends: committed, or cancelled by the failing apply.
-    previewing = false;
     if (auto problem = context.apply(picked)) {
+        // The host is back on the applied choice; the combos follow it.
+        for (auto* row : {&ui_row, &library_row}) {
+            FillPackages(*row, row->library ? applied.library_id : applied.ui_id);
+            RebuildGroups(*row);
+            UpdateButtons(*row);
+        }
         return problem;
     }
     applied = picked;
     ShowStatus({});
     return std::nullopt;
+}
+
+void AppearancePicker::ApplyPicked() {
+    if (auto problem = Apply()) {
+        ShowStatus(*problem);
+    }
 }
 
 void AppearancePicker::Retranslate() {
@@ -430,7 +428,6 @@ void AppearancePicker::Retranslate() {
         row->open_folder->setText(tr("Open folder"));
         UpdateButtons(*row);
     }
-    preview_button->setText(tr("Preview"));
 }
 
 void AppearancePicker::changeEvent(QEvent* event) {
