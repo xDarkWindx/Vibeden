@@ -28,6 +28,7 @@ struct CardStyle {
     bool card_rows = false;
     QColor surface, border, text, text_muted, accent;
     std::optional<std::array<QColor, 2>> gradient; // accentGradient
+    QColor on_gradient; // text on a selected card's gradient, sampled along it (4b-D3)
     int glow = 0;                                  // focusGlow, logical pixels
     int radius = 10;
     QImage frame;                                  // nine-slice frame, already decoded

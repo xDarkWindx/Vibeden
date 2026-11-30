@@ -89,6 +89,28 @@ bool DeclaresLook(const Style& style) {
            !style.status_chips.empty() || style.accent_gradient;
 }
 
+double GradientContrast(Rgba start, Rgba end, Rgba text) {
+    // 32 steps: far finer than the luminance curve bends between two 8-bit stops.
+    constexpr int Steps = 32;
+    double lowest = ContrastRatio(start, text);
+    for (int k = 1; k <= Steps; ++k) {
+        lowest = std::min(lowest, ContrastRatio(Mix(start, end, static_cast<double>(k) / Steps), text));
+    }
+    return lowest;
+}
+
+Rgba BestOnGradient(Rgba start, Rgba end, std::span<const Rgba> candidates) {
+    Rgba best = candidates.front();
+    double best_contrast = GradientContrast(start, end, best);
+    for (const auto& text : candidates.subspan(1)) {
+        if (const double contrast = GradientContrast(start, end, text); contrast > best_contrast) {
+            best = text;
+            best_contrast = contrast;
+        }
+    }
+    return best;
+}
+
 PrimaryColors PrimaryButtonColors(const ResolvedStyle& style) {
     // Candidates: the layer's own text and surface, then pure white and black.
     const std::array<Rgba, 4> candidates{style.text, style.surface, Rgba{255, 255, 255, 255},
@@ -96,8 +118,7 @@ PrimaryColors PrimaryButtonColors(const ResolvedStyle& style) {
     if (style.accent_gradient) {
         const auto& [start, end] = *style.accent_gradient;
         for (const auto& text : candidates) {
-            if (ContrastRatio(start, text) >= MinimumContrast &&
-                ContrastRatio(end, text) >= MinimumContrast) {
+            if (GradientContrast(start, end, text) >= MinimumContrast) {
                 return {true, start, end, text};
             }
         }

@@ -122,8 +122,11 @@ void GameRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& optio
     }
     const QColor background = selected ? (style.gradient ? (*style.gradient)[0] : style.accent)
                                        : style.surface;
+    // On the selected gradient, the text chosen over the whole gradient (4b-D3).
     const QColor main_text = style.card_rows && selected
-                                 ? ReadableOn(background, style.text, style.surface)
+                                 ? (style.gradient && style.on_gradient.isValid()
+                                        ? style.on_gradient
+                                        : ReadableOn(background, style.text, style.surface))
                                  : opt.palette.color(selected ? QPalette::HighlightedText
                                                               : QPalette::Text);
     const QFontMetrics metrics(opt.font);

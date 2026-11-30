@@ -3147,6 +3147,10 @@ void ExerciseThemedViews() {
     CHECK(f.base.list->CurrentView() == tree);
     auto* rows = qobject_cast<GameRowDelegate*>(tree->itemDelegateForColumn(0));
     CHECK(rows != nullptr && rows->Style().card_rows);
+    // 4b-D3: the selected text is resolved over the whole gradient, from the layer's text and card.
+    CHECK(rows->Style().gradient && rows->Style().on_gradient.isValid() &&
+          (rows->Style().on_gradient == rows->Style().text ||
+           rows->Style().on_gradient == rows->Style().surface));
     f.base.list->findChild<QLineEdit*>()->setText(QStringLiteral("match"));
     QApplication::processEvents();
     QModelIndex beta;
@@ -3434,6 +3438,25 @@ void ExercisePrimaryContrast() {
     const auto split = sheet_for(R"({"accent": "#2050c0", "accentGradient": ["#ffffff", "#000000"]})");
     CHECK(!split.contains(QStringLiteral("qlineargradient")) &&
           split.contains(QStringLiteral("background: rgba(32, 80, 192, 255)")));
+    // 4b-D3: black reads on both ends of this gradient (4.9 and 4.8) but not in its middle (2.9):
+    // the sampled gradient refuses it, and no other candidate reaches AA, so the accent is solid.
+    const DesktopTheme::Rgba black{0, 0, 0, 255};
+    const DesktopTheme::Rgba white{255, 255, 255, 255};
+    const DesktopTheme::Rgba pink{0xf2, 0x02, 0x53, 255};
+    const DesktopTheme::Rgba green{0x0e, 0x8b, 0x34, 255};
+    CHECK(DesktopTheme::ContrastRatio(pink, black) >= DesktopTheme::MinimumContrast &&
+          DesktopTheme::ContrastRatio(green, black) >= DesktopTheme::MinimumContrast &&
+          DesktopTheme::GradientContrast(pink, green, black) < 3.0);
+    const auto middle = sheet_for(R"({"text": "#000000", "surface": "#000000", "accent": "#1d3fae",
+                                      "accentGradient": ["#f20253", "#0e8b34"]})");
+    CHECK(!middle.contains(QStringLiteral("qlineargradient")));
+    // Selected cards and rows: the text that reads best over the whole gradient, which is not the
+    // one that reads best on its first stop.
+    const DesktopTheme::Rgba grey{0x80, 0x80, 0x80, 255};
+    const std::array<DesktopTheme::Rgba, 2> on{black, white};
+    CHECK(DesktopTheme::ContrastRatio(grey, black) > DesktopTheme::ContrastRatio(grey, white));
+    const auto chosen = DesktopTheme::BestOnGradient(grey, black, on);
+    CHECK(chosen.r == 255 && chosen.g == 255 && chosen.b == 255);
 }
 
 // 4b.3 item 6 (4b-B7): the hint bar shows what the router would do with the focus where it is, follows

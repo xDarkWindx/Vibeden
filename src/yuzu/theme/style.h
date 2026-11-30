@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -71,6 +72,11 @@ struct PrimaryColors {
 };
 inline constexpr double MinimumContrast = 4.5;
 [[nodiscard]] PrimaryColors PrimaryButtonColors(const ResolvedStyle& style);
+// The lowest contrast of `text` over a two-stop gradient, sampled along it: Qt interpolates in
+// sRGB, so the worst point can be inside the gradient, not at an end (4b-D3).
+[[nodiscard]] double GradientContrast(Rgba start, Rgba end, Rgba text);
+// The candidate with the best lowest contrast over the gradient (the first on a tie).
+[[nodiscard]] Rgba BestOnGradient(Rgba start, Rgba end, std::span<const Rgba> candidates);
 
 // True when the style declares anything that changes the look; a layer without it keeps the
 // application's own styling (Classic keeps its QSS files).

@@ -636,6 +636,8 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
             const auto second = ParseHex((*library_style.accent_gradient)[1]);
             if (first && second) {
                 card.gradient = std::array<QColor, 2>{qcolor(*first), qcolor(*second)};
+                const std::array<Rgba, 2> on{library_resolved.text, library_resolved.surface_alt};
+                card.on_gradient = qcolor(BestOnGradient(*first, *second, on));
             }
         }
         if (library_style.frame && library_files != resources.end()) {

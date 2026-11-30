@@ -126,10 +126,11 @@ void GameCard::PaintThemed(QPainter* painter, const QStyleOptionViewItem& option
         painter->drawPixmap(QRectF(at, fit), art, QRectF(QPointF(0, 0), art.size()));
     }
 
-    const QColor on_card = selected ? ReadableOn(card_style.gradient ? (*card_style.gradient)[0]
-                                                                     : card_style.accent,
-                                                 card_style.text, card_style.surface)
-                                    : card_style.text;
+    // The gradient's text was chosen over the whole gradient, not its first stop (4b-D3).
+    const QColor on_card = !selected ? card_style.text
+                           : card_style.gradient && card_style.on_gradient.isValid()
+                               ? card_style.on_gradient
+                               : ReadableOn(card_style.accent, card_style.text, card_style.surface);
     const QFontMetrics metrics(option.font);
     const int ordinal = index.row() + 1;
     for (int line = 1; line <= 2; ++line) {
