@@ -304,16 +304,59 @@ private:
     std::atomic<std::uint64_t> conflicts{0};
 };
 
+/// docs/critical-path-study.md 10.126 (G1, "owners per page"): besides the general map, one QuietPages per owner whose
+/// bit a later reader asks alone (the texture half of a guest write asks only these two). Same class, same protocol, same
+/// tests; each owner map is armed by exactly the sites that arm the general map for that owner, in the same call
+/// (ArmOwnerPages). Nothing reads or sets these maps yet: today they only follow the general map's clears.
+enum class QuietOwner : std::size_t {
+    Texture, ///< TextureCache: ArmQuietPages and the two Arm of RegisterImage
+    Shader,  ///< ShaderCache::Register
+    Count,
+};
+inline constexpr std::size_t QuietOwnerCount = static_cast<std::size_t>(QuietOwner::Count);
+
+/// Arms the general map and one owner map together (either may be null: no Vulkan rasterizer). The general map first,
+/// then the owner's; both run before the caller reads guest memory, which is all the protocol asks of an arming site.
+inline void ArmOwnerPages(QuietPages* general, QuietPages* owner, std::uint64_t address, std::uint64_t size) {
+    if (general != nullptr) {
+        general->Arm(address, size);
+    }
+    if (owner != nullptr) {
+        owner->Arm(address, size);
+    }
+}
+
 /// The map of this emulation session, or null until a Vulkan rasterizer creates it (the other backends never do, and every
 /// hook is one test of this pointer). Created by BeginSessionQuietPages when the rasterizer is built, before any other
 /// thread can use it; never freed (512 KiB, once per process).
 inline std::atomic<QuietPages*> session_quiet_pages{nullptr};
 
+/// The index of owners: one map per QuietOwner, created and cleared with the general map (512 KiB each, never freed).
+inline std::array<std::atomic<QuietPages*>, QuietOwnerCount> session_owner_quiet_pages{};
+
 [[nodiscard]] inline QuietPages* SessionQuietPages() noexcept {
     return session_quiet_pages.load(std::memory_order_relaxed);
 }
 
+[[nodiscard]] inline QuietPages* SessionOwnerQuietPages(QuietOwner owner) noexcept {
+    return session_owner_quiet_pages[static_cast<std::size_t>(owner)].load(std::memory_order_relaxed);
+}
+
+/// The arming sites of an owner: the general map and that owner's map, one call.
+inline void ArmSessionQuietPages(QuietOwner owner, std::uint64_t address, std::uint64_t size) {
+    ArmOwnerPages(SessionQuietPages(), SessionOwnerQuietPages(owner), address, size);
+}
+
 inline void BeginSessionQuietPages() {
+    // The owner maps first, so a site that finds the general map finds its owner map too (both precede other threads).
+    for (std::atomic<QuietPages*>& slot : session_owner_quiet_pages) {
+        QuietPages* const owner = slot.load(std::memory_order_relaxed);
+        if (owner == nullptr) {
+            slot.store(new QuietPages(), std::memory_order_release);
+        } else {
+            owner->Clear();
+        }
+    }
     QuietPages* pages = session_quiet_pages.load(std::memory_order_relaxed);
     if (pages == nullptr) {
         pages = new QuietPages();

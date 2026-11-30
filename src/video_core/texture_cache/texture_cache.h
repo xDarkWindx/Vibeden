@@ -1045,23 +1045,25 @@ bool TextureCache<P>::WriteMemoryWouldMark(DAddr cpu_addr, size_t size) {
 
 template <class P>
 void TextureCache<P>::ArmQuietPages(ImageId image_id, const ImageBase& image) {
+    // docs/critical-path-study.md 10.126: the general map and the texture owner's, together.
     QuietPages* const quiet = SessionQuietPages();
-    if (quiet == nullptr) {
+    QuietPages* const owner = SessionOwnerQuietPages(QuietOwner::Texture);
+    if (quiet == nullptr && owner == nullptr) {
         return;
     }
     if (False(image.flags & ImageFlagBits::Sparse)) {
-        quiet->Arm(image.cpu_addr, image.guest_size_bytes);
+        ArmOwnerPages(quiet, owner, image.cpu_addr, image.guest_size_bytes);
         return;
     }
     // The pages of a sparse image are its segments (RegisterImage), not one range from cpu_addr.
     const auto it = sparse_views.find(image_id);
     if (it == sparse_views.end()) {
-        quiet->Arm(image.cpu_addr, image.guest_size_bytes);
+        ArmOwnerPages(quiet, owner, image.cpu_addr, image.guest_size_bytes);
         return;
     }
     for (const ImageMapId map_id : it->second) {
         const ImageMapView& map = slot_map_views[map_id];
-        quiet->Arm(map.cpu_addr, map.size);
+        ArmOwnerPages(quiet, owner, map.cpu_addr, map.size);
     }
 }
 
@@ -3090,8 +3092,8 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     // docs/draw-path-plan.md 20.1: an image starts CpuModified, which is quiet, so this changes nothing today; it keeps the
     // bits honest should an image ever be registered in another state. Under the cache lock; a sparse image arms its
     // segments below.
-    if (QuietPages* const quiet = SessionQuietPages(); quiet != nullptr && False(image.flags & ImageFlagBits::Sparse)) {
-        quiet->Arm(image.cpu_addr, image.guest_size_bytes);
+    if (False(image.flags & ImageFlagBits::Sparse)) {
+        ArmSessionQuietPages(QuietOwner::Texture, image.cpu_addr, image.guest_size_bytes);
     }
     // docs/draw-path-plan.md 29.4 (PD-2 E4d, render_thread=on): the pages that ever held an image (E's stream-write guard
     // catches the render thread up before writing them), and the declared leftover: an image registered while a posted
@@ -3123,9 +3125,8 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     boost::container::small_vector<ImageViewId, 16> sparse_maps;
     ForEachSparseSegment(
         image, [this, image_id, &sparse_maps](GPUVAddr gpu_addr, DAddr cpu_addr, size_t size) {
-            if (QuietPages* const quiet = SessionQuietPages()) {
-                quiet->Arm(cpu_addr, size); // docs/draw-path-plan.md 20.1
-            }
+            // docs/draw-path-plan.md 20.1, and the texture owner (docs/critical-path-study.md 10.126)
+            ArmSessionQuietPages(QuietOwner::Texture, cpu_addr, size);
             auto map_id = slot_map_views.insert(gpu_addr, cpu_addr, size, image_id);
             ForEachCPUPage(cpu_addr, size,
                            [this, map_id](u64 page) { page_table[page].push_back(map_id); });

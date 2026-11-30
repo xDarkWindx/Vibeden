@@ -249,3 +249,34 @@ TEST_CASE("quiet pages: arming and setting on two threads never leave a bit the 
     CHECK(violations == 0);
     INFO("rounds where the setter read before the epoch++: " << stale_rounds);
 }
+
+// docs/critical-path-study.md 10.126 (G1, T1): the owner maps follow the general map at the arming sites.
+TEST_CASE("quiet pages: an owner's arming site clears the general map and its own", "[quiet-pages]") {
+    auto general = std::make_unique<QuietPages>();
+    auto owner = std::make_unique<QuietPages>();
+    const std::array<Range, 1> page{Range{0x5000, QuietPages::PageSize}};
+    REQUIRE(general->SetBatch(general->Epoch(), page));
+    REQUIRE(owner->SetBatch(owner->Epoch(), page));
+    VideoCommon::ArmOwnerPages(general.get(), owner.get(), 0x5000, 1);
+    CHECK_FALSE(general->Test(0x5000));
+    CHECK_FALSE(owner->Test(0x5000));
+}
+
+TEST_CASE("quiet pages: arming by one owner leaves another owner's map alone", "[quiet-pages]") {
+    using VideoCommon::QuietOwner;
+    VideoCommon::BeginSessionQuietPages();
+    QuietPages* const texture = VideoCommon::SessionOwnerQuietPages(QuietOwner::Texture);
+    QuietPages* const shader = VideoCommon::SessionOwnerQuietPages(QuietOwner::Shader);
+    REQUIRE(texture != nullptr);
+    REQUIRE(shader != nullptr);
+    REQUIRE(texture != shader);
+    const std::array<Range, 1> page{Range{0x9000, QuietPages::PageSize}};
+    REQUIRE(texture->SetBatch(texture->Epoch(), page));
+    REQUIRE(shader->SetBatch(shader->Epoch(), page));
+    VideoCommon::ArmSessionQuietPages(QuietOwner::Shader, 0x9000, 1);
+    CHECK(texture->Test(0x9000));
+    CHECK_FALSE(shader->Test(0x9000));
+    VideoCommon::ArmSessionQuietPages(QuietOwner::Texture, 0x9000, 1);
+    CHECK_FALSE(texture->Test(0x9000));
+    VideoCommon::BeginSessionQuietPages(); // leaves the session maps empty for any later case
+}

@@ -71,6 +71,12 @@ MUTATIONS = {
                          "    [[nodiscard]] bool AllQuietNoFence(std::uint64_t address, std::uint64_t size) const {\n        if (size == 0) {\n            return true;"),
     "cleared-count-all-mask": ("return static_cast<std::uint64_t>(std::popcount(before & mask));", "return static_cast<std::uint64_t>(std::popcount(before | mask));"),
     "set-count-conflict-counted": ("        Add(bits_set, set);\n        return true;", "        Add(bits_set, set);\n        Add(conflicts, 1);\n        return true;"),
+    # docs/critical-path-study.md 10.126 (T1): the owner index. Each keeps every parameter in use (-Werror).
+    "owner-arm-skips-owner": ("        owner->Arm(address, size);", "        general->Arm(address, size);"),
+    "owner-arm-skips-general": ("        general->Arm(address, size);\n    }\n    if (owner", "        owner->Arm(address, size);\n    }\n    if (owner"),
+    "owner-arm-other-owner": ("ArmOwnerPages(SessionQuietPages(), SessionOwnerQuietPages(owner), address, size);",
+                              "ArmOwnerPages(SessionQuietPages(), SessionOwnerQuietPages(static_cast<QuietOwner>("
+                              "(static_cast<std::size_t>(owner) + 1) % QuietOwnerCount)), address, size);"),
 }
 
 if __name__ == "__main__":

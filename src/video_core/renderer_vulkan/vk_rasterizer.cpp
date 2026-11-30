@@ -959,7 +959,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     pipeline_cache.SetFrameStats(&gpu.FrameStats());
     texture_cache.SetFrameStats(&gpu.FrameStats());
     // docs/draw-path-plan.md 20.1: the quiet-bit map of the invalidation readers and the arming sites of the caches. Created
-    // before any cache is used; on the other backends it stays null and every hook is one test of a null pointer.
+    // before any cache is used; on the other backends it stays null and every hook is one test of a null pointer. The owner
+    // maps (texture, shader; docs/critical-path-study.md 10.126) are created with it and, for now, only armed.
     VideoCommon::BeginSessionQuietPages();
     LOG_INFO(Render_Vulkan,
              "[QuietInvalidations] a FlushCaching batch or an inline upload whose 4 KiB pages all carry the quiet bit is not "

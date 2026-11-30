@@ -451,9 +451,8 @@ void ShaderCache::Register(std::unique_ptr<ShaderInfo> data, VAddr addr, size_t 
     // so their quiet bits go, in the critical section that registers it (AnyEntryOnPages, the classification, takes the same
     // mutex). This is where today's own window sits: the code was read by the environment before this call, and a write
     // between that read and this registration finds no entry either way.
-    if (VideoCommon::QuietPages* const quiet = VideoCommon::SessionQuietPages()) {
-        quiet->Arm(addr, size);
-    }
+    // The shader owner's map goes with it (docs/critical-path-study.md 10.126).
+    VideoCommon::ArmSessionQuietPages(VideoCommon::QuietOwner::Shader, addr, size);
     Entry* const entry = NewEntry(addr, addr_end, data.get());
 
     const u64 page_end = (addr_end + YUZU_PAGESIZE - 1) >> YUZU_PAGEBITS;
