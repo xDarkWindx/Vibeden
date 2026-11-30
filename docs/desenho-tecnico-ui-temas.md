@@ -142,11 +142,11 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | aprovado (parecer 4a.11). |
 | 4b | Widgets visuais, Estúdio, Sala e Vitrine | aprovado (parecer 4b.9) |
-| 5a | Aparência e cores do Clássico sem legado | bloqueado (parecer 6.2; 5a-B1) |
+| 5a | Aparência e cores do Clássico sem legado | entregue (relato 6.3) |
 | 5b | Diálogo de Aparência | aprovado (parecer 6.2) |
 | 5c | Autoria por agentes | entregue (`validation-log.md`, 2026-11-30). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
-| 6 | Suspensão e desempenho (desenho fechado `6`) | bloqueado (parecer 6.2; 6-B1) |
+| 6 | Suspensão e desempenho (desenho fechado `6`) | entregue (relato 6.3) |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -282,6 +282,17 @@ Pedido do usuário (2026-11-30): fazer a 5 e a 6 até onde der. Vêm depois da `
 - **Fora do diff:** nada. Os `.qrc` em `dist/qt_themes/*` só apontam arquivos que existem (verificado, script de leitura). Nenhum leitor de `values.theme`, `IsDarkTheme`, `UISettings::themes` ou `theme_combobox` sobrou em `src/` (verificado, `grep`). Nenhum `if` por ID de tema ou de jogo: `MigrateLegacyTheme` mapeia nomes antigos como dado. Suspender e retomar são simétricos no boot cancelado, no `LoadROM` que falha (`SCOPE_EXIT`), no stop e no `OnExecuteProgram` (verificado).
 
 **Rodou:** só leitura e script de conferência dos `.qrc`. **Não rodou:** harnesses e `msvc-check`, já rodados pelo planejador em `d05725b` (`validation-log.md`, 2026-11-30); sem mutação, porque os dois [B] saem da leitura.
+
+### 6.3 Relato do delta 5a-B1 e 6-B1 (codador, 2026-11-30)
+
+- **5a-B1** (`215b3866`): `DesktopTheme::MigrateAppearance` (`src/yuzu/theme/choice.cpp`), usada por
+  `MainWindow::ReadThemeChoice`: escolha vazia ou ilegível migra (desconhecido vira Clássico, aviso); Clássico sem
+  `colors` ganha as cores; outra escolha legível fica e o log diz que a chave antiga caiu; `theme` vazio não faz nada.
+  Manifesto 503 → 510; mutações (pular o ramo do Clássico; tratar ilegível como legível) caem. Verificado.
+- **6-B1** (`7b6f9133`): `GameList::RequestVisibleLegacyIcons` retorna cedo com `suspended_for_game`; a guarda do agendamento
+  fica; `legacy_icon_update_queued` já era limpo no timer antes da chamada. **Sem teste:** as entradas do
+  `qt-library-harness` não têm ícone, então nenhum pedido sai (caso tentado; passou com a mutação e saiu).
+- `qt-library-harness` 10/2572 e 10/2586 (sem mudança), `qt-check` 25 ok, `msvc-check` 0. Não rodou: Windows.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 

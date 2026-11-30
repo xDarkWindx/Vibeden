@@ -16,7 +16,7 @@ Atualizado: 2026-11-30 · branch `ui/temas-v1`
 - **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).
 - Micro-delta final **BC4-B5** (QC-1) entregue em `0991ef8` (`draw-path-plan.md` 32.112); aguarda revisão do diff. BC3-B7 e BC4-B1 aprovados (32.113).
 - Próximo na fila: Bloco Crítico 4 (32.100).
-- **Temas Qt** (`ui/temas-v1`): `5a`, `5b`, `6` entregues (`desenho-tecnico-ui-temas.md` 8); aguardam revisor e Windows.
+- **Temas Qt** (`ui/temas-v1`): `5a`, `5b`, `6` entregues; delta `5a-B1`/`6-B1` no relato 6.3 (`desenho-tecnico-ui-temas.md` 8); aguarda revisor e Windows.
 
 ## 2. Leia antes de agir
 
