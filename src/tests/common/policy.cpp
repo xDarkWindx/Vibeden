@@ -64,8 +64,11 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// posted_blit (docs/critical-path-study.md 10.129 B1) at its default (off) is the last on every line.
-const std::string posted_blit_default = ", posted_blit=off (origin: default; compat; boundary: process)";
+// wfi_guest_sync (docs/critical-path-study.md 10.129 W1) at its default (refuse) is the last on every line.
+const std::string wfi_guest_sync_default = ", wfi_guest_sync=refuse (origin: default; compat; boundary: process)";
+// posted_blit (docs/critical-path-study.md 10.129 B1) at its default (off) comes before it.
+const std::string posted_blit_default =
+    ", posted_blit=off (origin: default; compat; boundary: process)" + wfi_guest_sync_default;
 // list_cut_target (docs/critical-path-study.md 10.129 N2) at its default (sync) comes before it.
 const std::string list_cut_target_default =
     ", list_cut_target=sync (origin: default; compat; boundary: process)" + posted_blit_default;
@@ -1029,7 +1032,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 32);
+    CHECK(P::kEntries.size() == 33);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2068,7 +2071,7 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 6);
+    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 7);
 }
 
 TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify selectable, said in the effective line; no "
@@ -2141,7 +2144,7 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
     CHECK(static_cast<int>(P::ExactQueryFlush::Off) == 0);
     CHECK(static_cast<int>(P::ExactQueryFlush::On) == 1);
     CHECK(static_cast<int>(P::ExactQueryFlush::Verify) == 2);
-    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 5);
+    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 6);
 }
 
 TEST_CASE("policy payload_query_on_engine: on by default (10.125), off selectable, said in the effective line; no alias",
@@ -2199,7 +2202,7 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off selectabl
     CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 4);
+    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 5);
 }
 
 TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectable, said in the effective line; no alias",
@@ -2266,7 +2269,7 @@ TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectab
     CHECK(static_cast<int>(P::ListCutRenderWait::All) == 0);
     CHECK(static_cast<int>(P::ListCutRenderWait::Mark) == 1);
     CHECK(static_cast<int>(P::ListCutRenderWait::Verify) == 2);
-    CHECK(P::IndexOf("list_cut_render_wait") == P::kEntries.size() - 3);
+    CHECK(P::IndexOf("list_cut_render_wait") == P::kEntries.size() - 4);
 }
 
 TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable, said in the effective line; no alias",
@@ -2337,7 +2340,7 @@ TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable
     CHECK(static_cast<int>(P::ListCutTarget::Sync) == 0);
     CHECK(static_cast<int>(P::ListCutTarget::Writer) == 1);
     CHECK(static_cast<int>(P::ListCutTarget::Verify) == 2);
-    CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 2);
+    CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 3);
 }
 
 TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in the effective line; no alias",
@@ -2359,7 +2362,7 @@ TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", posted_blit=on (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md 10.129 B1): "
             "a must_accelerate surface copy is posted to the render thread instead of catching it up "
-            "(render_thread=on; inactive otherwise, said in the log); boundary: process)"));
+            "(render_thread=on; inactive otherwise, said in the log); boundary: process)" + wfi_guest_sync_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "posted_blit=verify"}});
@@ -2368,14 +2371,14 @@ TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", posted_blit=verify (origin: EDEN_POLICY; experimental: diagnostic: the path of off, each copy that "
             "would be posted checked to answer true; a false answer is counted (disagree) and logged; boundary: "
-            "process)"));
+            "process)" + wfi_guest_sync_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "posted_blit=off"}});
         CHECK(s.posted_blit == P::PostedBlit::Off);
         CHECK(P::Sel(s.resolution, "posted_blit").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", posted_blit=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", posted_blit=off (origin: EDEN_POLICY; compat; boundary: process)" + wfi_guest_sync_default));
     }
     // The policy is read whatever render_thread says; the rasterizer says it is inactive without render_thread=on.
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=off,posted_blit=on"}}).posted_blit == P::PostedBlit::On);
@@ -2403,5 +2406,78 @@ TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in
     CHECK(static_cast<int>(P::PostedBlit::Off) == 0);
     CHECK(static_cast<int>(P::PostedBlit::On) == 1);
     CHECK(static_cast<int>(P::PostedBlit::Verify) == 2);
-    CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 1);
+    CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 2);
+}
+
+TEST_CASE("policy wfi_guest_sync: refuse by default, carry and verify selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.129 W1: a posted wait for idle carries the guest streamer's pending values.
+    CHECK(Resolve().wfi_guest_sync == P::WfiGuestSync::Refuse);
+    CHECK(P::Sel(Resolve().resolution, "wfi_guest_sync").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "wfi_guest_sync").mode == 0);
+    CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(wfi_guest_sync_default));
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "wfi_guest_sync=carry"}});
+        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Carry);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "wfi_guest_sync").origin == M::Origin::Policy);
+        // It moves no other policy (the render thread it needs above all).
+        CHECK(s.render_thread == P::RenderThread::On);
+        CHECK(s.posted_blit == P::PostedBlit::Off);
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", wfi_guest_sync=carry (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
+            "10.129 W1): a posted wait for idle carries the guest streamer's pending values instead of catching the "
+            "render thread up (render_thread=on; inactive otherwise, said in the log); boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "wfi_guest_sync=verify"}});
+        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Verify);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", wfi_guest_sync=verify (origin: EDEN_POLICY; experimental: diagnostic: the path of refuse, the values "
+            "carry would take compared with the ones synchronized after the catch-up; a difference is counted "
+            "(disagree) and logged; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "wfi_guest_sync=refuse"}});
+        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Refuse);
+        CHECK(P::Sel(s.resolution, "wfi_guest_sync").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", wfi_guest_sync=refuse (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // Independent of B1's policy: both can be named together.
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "posted_blit=on,wfi_guest_sync=verify"}});
+        CHECK(s.posted_blit == P::PostedBlit::On);
+        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Verify);
+        CHECK(s.resolution.problems.empty());
+    }
+    // The policy is read whatever render_thread says; the rasterizer says it is inactive without render_thread=on.
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=off,wfi_guest_sync=carry"}}).wfi_guest_sync == P::WfiGuestSync::Carry);
+    for (const char* raw : {"wfi_guest_sync=Carry", "wfi_guest_sync=1", "wfi_guest_sync=", "wfi_guest_sync=on",
+                            "wfi_guest_sync=refuse,wfi_guest_sync=carry"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Refuse); // an invalid value keeps the default, with an error
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("wfi_guest_sync")];
+    CHECK(entry.name == "wfi_guest_sync");
+    REQUIRE(entry.modes.size() == 3);
+    CHECK(entry.modes[0].name == "refuse");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "carry");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.modes[2].name == "verify");
+    CHECK(entry.modes[2].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    // The projection takes the mode's index (video_core/render_view.h WfiGuestSyncMode has the same values).
+    CHECK(static_cast<int>(P::WfiGuestSync::Refuse) == 0);
+    CHECK(static_cast<int>(P::WfiGuestSync::Carry) == 1);
+    CHECK(static_cast<int>(P::WfiGuestSync::Verify) == 2);
+    CHECK(P::IndexOf("wfi_guest_sync") == P::kEntries.size() - 1);
 }
