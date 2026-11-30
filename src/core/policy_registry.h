@@ -519,12 +519,31 @@ inline constexpr std::array<Machine::Mode, 2> kCoalescedSignalWaitModes{{
      "relaxed, declared (critical-path-study.md 10.129 F1): a coalesced signal with the fences not delayed does not catch "
      "the render thread up (render_thread=on; inactive otherwise, said in the log)"},
 }};
+// posted_buffer_ops (docs/critical-path-study.md 10.129 B2, 10.133; video_core/render_view.h PostedBufferOpsMode, same
+// values): a DMA buffer copy or clear (AccelerateDMA::BufferCopy, BufferClear), which uses only the buffer cache and needs
+// the render thread only because it records into the scheduler. "off": the DMA engine catches the render thread up when it
+// asks for the accelerator, as before. "staged": the copies with an image catch up there; a buffer operation asks the
+// three conditions (fences not delayed, the stream-write guard for its ranges, no list page at the destination), catches
+// up, and runs in a detached command scope replayed on E (same thread). "on": as staged, but an operation that meets the
+// three conditions stamps its destination and posts its commands as a BufferOp packet without catching up. A failed
+// condition takes the path of before, counted by reason. Acts only with render_thread=on (inactive otherwise, said in the
+// log). No alias.
+inline constexpr std::array<Machine::Mode, 3> kPostedBufferOpsModes{{
+    {"off", "compat", ""},
+    {"staged", "experimental",
+     "diagnostic: a DMA buffer copy or clear that could be posted runs in a detached command scope replayed on the back "
+     "thread after the catch-up of before"},
+    {"on", "experimental",
+     "relaxed, declared (critical-path-study.md 10.133 B2): a DMA buffer copy or clear whose fences, guard and list pages "
+     "allow it is posted to the render thread instead of catching it up (render_thread=on; inactive otherwise, said in the "
+     "log)"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 34> kEntries{{
+inline constexpr std::array<Machine::Entry, 35> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -566,6 +585,7 @@ inline constexpr std::array<Machine::Entry, 34> kEntries{{
     {"posted_blit", kPostedBlitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"wfi_guest_sync", kWfiGuestSyncModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"coalesced_signal_wait", kCoalescedSignalWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"posted_buffer_ops", kPostedBufferOpsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -657,6 +677,10 @@ enum class WfiGuestSync : std::uint8_t { Refuse = 0, Carry = 1, Verify = 2 };
 /// video_core/render_view.h CoalescedSignalWaitMode has the same values).
 enum class CoalescedSignalWait : std::uint8_t { Catchup = 0, None = 1 };
 
+/// Projection of posted_buffer_ops, in the order of its modes (docs/critical-path-study.md 10.133 B2;
+/// video_core/render_view.h PostedBufferOpsMode has the same values).
+enum class PostedBufferOps : std::uint8_t { Off = 0, Staged = 1, On = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -721,6 +745,8 @@ struct Snapshot {
     WfiGuestSync wfi_guest_sync;
     /// coalesced_signal_wait (docs/critical-path-study.md 10.129 F1): the mode (CoalescedSignalWait).
     CoalescedSignalWait coalesced_signal_wait;
+    /// posted_buffer_ops (docs/critical-path-study.md 10.133 B2): the mode (PostedBufferOps).
+    PostedBufferOps posted_buffer_ops;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -808,13 +834,15 @@ Snapshot Resolve(Reader&& reader) {
     const auto posted_blit = static_cast<PostedBlit>(Sel(resolution, "posted_blit").mode);
     const auto wfi_guest_sync = static_cast<WfiGuestSync>(Sel(resolution, "wfi_guest_sync").mode);
     const auto coalesced_signal_wait = static_cast<CoalescedSignalWait>(Sel(resolution, "coalesced_signal_wait").mode);
+    const auto posted_buffer_ops = static_cast<PostedBufferOps>(Sel(resolution, "posted_buffer_ops").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
             capture_compat, macro_query_reads_stale, collector_reach_skip_free, acquire_equal_latched,
             gpu_written_lists_indirect, native_read_back,
             diag_ceiling, e2_samples_budget, uniform_keep_reuse, exact_query_flush, payload_query_on_engine,
-            list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait};
+            list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait,
+            posted_buffer_ops};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

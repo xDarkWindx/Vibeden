@@ -280,6 +280,13 @@ MUTATIONS = [
     ("csw-none-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 F1\): a coalesced signal with the fences not delayed does not catch "\n     "the render thread up \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
     ("csw-projection-reads-neighbour", REGISTRY, r'static_cast<CoalescedSignalWait>\(Sel\(resolution, "coalesced_signal_wait"\)\.mode\)', 'static_cast<CoalescedSignalWait>(Sel(resolution, "wfi_guest_sync").mode)'),
     ("csw-enum-order-swapped", REGISTRY, r'CoalescedSignalWait : std::uint8_t \{ Catchup = 0, None = 1 \}', 'CoalescedSignalWait : std::uint8_t { Catchup = 1, None = 0 }'),
+    # posted_buffer_ops (docs/critical-path-study.md 10.133 B2), the registry entry and the projection.
+    ("pbo-default-on", REGISTRY, r'kPostedBufferOpsModes, 0,', 'kPostedBufferOpsModes, 2,'),
+    ("pbo-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.133 B2\)', '{"on", "compat",\n     "relaxed, declared (critical-path-study.md 10.133 B2)'),
+    ("pbo-staged-classified-compat", REGISTRY, r'\{"staged", "experimental",', '{"staged", "compat",'),
+    ("pbo-on-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.133 B2\): a DMA buffer copy or clear whose fences, guard and list pages "\n     "allow it is posted to the render thread instead of catching it up \(render_thread=on; inactive otherwise, said in the "\n     "log\)"', '""'),
+    ("pbo-projection-reads-neighbour", REGISTRY, r'static_cast<PostedBufferOps>\(Sel\(resolution, "posted_buffer_ops"\)\.mode\)', 'static_cast<PostedBufferOps>(Sel(resolution, "posted_blit").mode)'),
+    ("pbo-enum-order-swapped", REGISTRY, r'PostedBufferOps : std::uint8_t \{ Off = 0, Staged = 1, On = 2 \}', 'PostedBufferOps : std::uint8_t { Off = 0, Staged = 2, On = 1 }'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),
