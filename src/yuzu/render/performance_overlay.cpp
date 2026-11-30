@@ -33,6 +33,18 @@
 #include <QVBoxLayout>
 #include <QValueAxis>
 
+namespace {
+
+// The panel takes the active theme's surface, translucent over the game, so the palette's text
+// keeps its contrast: a fixed mid gray under light theme text read at about 2:1.
+QColor OverlayBackground(const QPalette& palette) {
+    QColor color = palette.color(QPalette::Window);
+    color.setAlpha(220);
+    return color;
+}
+
+} // namespace
+
 // TODO(crueter): Reset samples when user changes turbo, slow, etc.
 PerformanceOverlay::PerformanceOverlay(MainWindow* parent)
     : QWidget(parent), m_mainWindow{parent}, ui(new Ui::PerformanceOverlay) {
@@ -65,7 +77,7 @@ PerformanceOverlay::PerformanceOverlay(MainWindow* parent)
     m_fpsY = new QValueAxis(this);
     m_fpsY->setRange(0, 60);
     m_fpsY->setLabelFormat(QStringLiteral("%d"));
-    m_fpsY->setLabelsColor(Qt::white);
+    m_fpsY->setLabelsColor(palette().color(QPalette::WindowText));
 
     QFont axisFont = m_fpsY->labelsFont();
     axisFont.setPixelSize(10);
@@ -342,12 +354,20 @@ void PerformanceOverlay::updateContext() {
     }
 }
 
+void PerformanceOverlay::changeEvent(QEvent* event) {
+    // The axis labels are chart items, not widgets: they follow a theme change only from here.
+    if (event->type() == QEvent::PaletteChange && m_fpsY) {
+        m_fpsY->setLabelsColor(palette().color(QPalette::WindowText));
+    }
+    QWidget::changeEvent(event);
+}
+
 void PerformanceOverlay::paintEvent(QPaintEvent* event) {
     QPainter painter(this);
 
     painter.setRenderHint(QPainter::Antialiasing);
 
-    painter.setBrush(m_background);
+    painter.setBrush(OverlayBackground(palette()));
     painter.setPen(Qt::NoPen);
 
     painter.drawRoundedRect(rect(), 10.0, 10.0);
@@ -461,7 +481,7 @@ void PoliciesOverlay::paintEvent(QPaintEvent* event) {
 
     painter.setRenderHint(QPainter::Antialiasing);
 
-    painter.setBrush(m_background);
+    painter.setBrush(OverlayBackground(palette()));
     painter.setPen(Qt::NoPen);
 
     painter.drawRoundedRect(rect(), 10.0, 10.0);

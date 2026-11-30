@@ -53,6 +53,7 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
     void resetPosition(const QPoint& pos);
@@ -63,8 +64,6 @@ private:
     MainWindow* m_mainWindow = nullptr;
     Ui::PerformanceOverlay* ui;
 
-    // colors
-    QColor m_background{127, 127, 127, 190};
 
     QPoint m_offset{25, 75};
 
@@ -132,5 +131,4 @@ private:
     QHBoxLayout* m_columnsLayout = nullptr;
     std::vector<QLabel*> m_columns;
     std::vector<std::string> m_shownColumns;
-    QColor m_background{127, 127, 127, 190};
 };
