@@ -267,6 +267,31 @@ RowField ReadRowField(std::vector<Warning>* warnings, const Json& object, const 
     return rf;
 }
 
+// "package:<relative path>" names a file inside the package; the relative path is returned.
+std::string PackageRef(const Json& object, const char* key, const std::string& path) {
+    const auto text = String(object, key, path);
+    Require(text.starts_with("package:") && text.size() > 8, path + "." + key,
+            "Expected package:<relative path>");
+    return text.substr(8);
+}
+
+// A nine-slice frame object: {"image": "package:<path>", "slice": [top, right, bottom, left]}.
+Frame ReadFrame(const Json& frame, const std::string& where) {
+    CheckKeys(frame, {"image", "slice"}, where);
+    Frame result;
+    result.image = PackageRef(frame, "image", where);
+    const auto slice = frame.find("slice");
+    Require(slice != frame.end() && slice->is_array() && slice->size() == 4, where + ".slice",
+            "Expected four distances: top, right, bottom, left");
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto& value = (*slice)[i];
+        Require(value.is_number_integer() && value.get<int>() >= 0 && value.get<int>() <= 4096,
+                where + ".slice[" + std::to_string(i) + "]", "Expected 0 to 4096");
+        result.slice[i] = value.get<int>();
+    }
+    return result;
+}
+
 struct LayoutReader {
     bool library;
     std::vector<PackageSource>* package_sources;
@@ -278,6 +303,9 @@ struct LayoutReader {
     // Above zero while reading the children of a `details` node, which hold only presentation leaves.
     int details_depth{};
     std::set<std::string> ids;
+    // `panel` IDs, and the `panel-toggle:<id>` items (JSON path, panel ID) that must name one of them.
+    std::set<std::string, std::less<>> panel_ids;
+    std::vector<std::pair<std::string, std::string>> panel_refs;
 
     // `visibleWhen` is read for every node before its kind's keys are checked.
     static void CheckNodeKeys(const Json& object, std::initializer_list<std::string_view> keys,
@@ -292,6 +320,11 @@ struct LayoutReader {
     static bool HoldsGameSurface(const Node& node) {
         return node.kind == Kind::GameSurface ||
                std::ranges::any_of(node.children, [](const Node& child) { return HoldsGameSurface(child); });
+    }
+
+    static bool HoldsLibraryHost(const Node& node) {
+        return node.kind == Kind::LibraryHost ||
+               std::ranges::any_of(node.children, [](const Node& child) { return HoldsLibraryHost(child); });
     }
 
     // The running game is drawn in the game surface slot, which is hidden whenever the slot or one of
@@ -317,7 +350,7 @@ struct LayoutReader {
              {"collection", Kind::Collection}, {"search", Kind::Search},
              {"details", Kind::Details}, {"text", Kind::Text}, {"image", Kind::Image},
              {"hints", Kind::Hints}, {"gameSurface", Kind::GameSurface},
-             {"overlay", Kind::Overlay}});
+             {"overlay", Kind::Overlay}, {"panel", Kind::Panel}});
         if (details_depth > 0) {
             // A details panel describes the selected entry; it never hosts the library or a collection.
             static constexpr Kind allowed[] = {Kind::Row,  Kind::Column, Kind::Stack,
@@ -476,8 +509,12 @@ struct LayoutReader {
                                "presentation", "emphasis"}, path);
             node.items = Strings(object, "items", path);
             for (std::size_t i = 0; i < node.items.size(); ++i) {
-                Require(IsCommandId(node.items[i]), path + ".items[" + std::to_string(i) + "]",
-                        "Unknown command");
+                const auto where = path + ".items[" + std::to_string(i) + "]";
+                Require(IsLayoutCommand(node.items[i]), where, "Unknown command");
+                if (const auto panel = PanelToggleTarget(node.items[i])) {
+                    Require(!library, where, "panel-toggle requires the UI layer");
+                    panel_refs.emplace_back(where, std::string(*panel));
+                }
             }
             if (object.contains("presentation")) {
                 node.presentation = Choice<Presentation>(
@@ -577,6 +614,71 @@ struct LayoutReader {
             }
             break;
         }
+        case Kind::Panel: {
+            Require(!library, path + ".type", "Component is not allowed in this layer");
+            CheckNodeKeys(object,
+                          {"type", "id", "grow", "minSize", "maxSize", "visible", "children", "gap",
+                           "padding", "title", "frame", "titleBar", "collapsible", "closable"},
+                          path);
+            Require(!node.id.empty(), path + ".id", "A panel needs an id (panel-toggle and the saved state name it)");
+            panel_ids.insert(node.id);
+            if (object.contains("title")) {
+                node.title = String(object, "title", path);
+                Require(node.title.size() <= 128, path + ".title", "Title longer than 128 bytes");
+            }
+            for (const auto& [key, flag] : {std::pair{"collapsible", &node.collapsible},
+                                            std::pair{"closable", &node.closable}}) {
+                if (const auto it = object.find(key); it != object.end()) {
+                    Require(it->is_boolean(), path + "." + key, "Expected a boolean");
+                    *flag = it->get<bool>();
+                }
+            }
+            if (const auto frame = object.find("frame"); frame != object.end()) {
+                node.frame = ReadFrame(*frame, path + ".frame");
+                package_sources->push_back({path + ".frame.image", node.frame->image});
+            }
+            if (const auto bar = object.find("titleBar"); bar != object.end()) {
+                const auto where = path + ".titleBar";
+                CheckKeys(*bar, {"background", "text", "height"}, where);
+                for (const auto& [key, color] : {std::pair{"background", &node.title_bar.background},
+                                                 std::pair{"text", &node.title_bar.text}}) {
+                    if (bar->contains(key)) {
+                        *color = String(*bar, key, where);
+                        Require(ValidHexColor(**color, true), where + "." + key,
+                                "Invalid hexadecimal color");
+                    }
+                }
+                if (bar->contains("height")) {
+                    node.title_bar.height =
+                        static_cast<int>(ClampedNumber(warnings, *bar, "height", where, 12, 96, true));
+                }
+            }
+            const auto children = object.find("children");
+            Require(children != object.end() && children->is_array() && !children->empty(),
+                    path + ".children", "Expected a nonempty array");
+            if (object.contains("gap")) {
+                node.gap = integer("gap", 32767);
+            }
+            if (object.contains("padding")) {
+                node.padding = integer("padding", 32767);
+            }
+            for (const auto& child : *children) {
+                const auto child_path = path + ".children[" + std::to_string(node.children.size()) + "]";
+                node.children.push_back(Read(child, child_path, depth + 1));
+            }
+            if (std::ranges::any_of(node.children, HoldsGameSurface)) {
+                RequireShownWhileRunning(node, path);
+            }
+            // The player can fold a collapsible or closable panel away: the game would go with it,
+            // and the library with nothing to bring it back.
+            if (node.collapsible || node.closable) {
+                Require(!std::ranges::any_of(node.children, HoldsGameSurface) &&
+                            !std::ranges::any_of(node.children, HoldsLibraryHost),
+                        path + ".children",
+                        "A collapsible or closable panel cannot hold the game surface or the library host");
+            }
+            break;
+        }
         case Kind::Search:
             Require(library, path + ".type", "Component requires a library layer");
             [[fallthrough]];
@@ -592,9 +694,12 @@ Node ReadLayout(const Json& json, const std::string& path, bool library,
                 std::vector<PackageSource>& package_sources,
                 std::vector<Warning>* warnings = nullptr) {
     LayoutReader reader{
-        .library = library, .package_sources = &package_sources, .warnings = warnings, .ids = {}};
+        .library = library, .package_sources = &package_sources, .warnings = warnings, .ids = {}, .panel_ids = {}, .panel_refs = {}};
     auto root = reader.Read(json, path, 1);
     Require(reader.required_nodes == 1, path, "Missing collection or library host");
+    for (const auto& [where, panel] : reader.panel_refs) {
+        Require(reader.panel_ids.contains(panel), where, "panel-toggle names no panel of this layout");
+    }
     return root;
 }
 
@@ -651,14 +756,6 @@ void ApplyPatches(Json& layout, const Json& patches, const std::string& path) {
     }
 }
 
-// "package:<relative path>" names a file inside the package; the relative path is returned.
-std::string PackageRef(const Json& object, const char* key, const std::string& path) {
-    const auto text = String(object, key, path);
-    Require(text.starts_with("package:") && text.size() > 8, path + "." + key,
-            "Expected package:<relative path>");
-    return text.substr(8);
-}
-
 Style ReadStyle(const Json& object, const std::string& path, bool library,
                 std::vector<Warning>* warnings = nullptr) {
     std::vector<std::string_view> keys{"surface", "text", "accent", "focus", "surfaceAlt", "border",
@@ -709,20 +806,7 @@ Style ReadStyle(const Json& object, const std::string& path, bool library,
         style.accent_from = from;
     }
     if (const auto frame = object.find("frame"); frame != object.end()) {
-        const auto where = path + ".frame";
-        CheckKeys(*frame, {"image", "slice"}, where);
-        Frame result;
-        result.image = PackageRef(*frame, "image", where);
-        const auto slice = frame->find("slice");
-        Require(slice != frame->end() && slice->is_array() && slice->size() == 4, where + ".slice",
-                "Expected four distances: top, right, bottom, left");
-        for (std::size_t i = 0; i < 4; ++i) {
-            const auto& value = (*slice)[i];
-            Require(value.is_number_integer() && value.get<int>() >= 0 && value.get<int>() <= 4096,
-                    where + ".slice[" + std::to_string(i) + "]", "Expected 0 to 4096");
-            result.slice[i] = value.get<int>();
-        }
-        style.frame = std::move(result);
+        style.frame = ReadFrame(*frame, path + ".frame");
     }
     if (const auto chips = object.find("statusChips"); chips != object.end()) {
         const auto where = path + ".statusChips";

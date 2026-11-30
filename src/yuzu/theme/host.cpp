@@ -16,6 +16,8 @@
 #include <QToolButton>
 
 #include "yuzu/theme/commands.h"
+#include "yuzu/theme/image.h"
+#include "yuzu/theme/panel.h"
 
 namespace DesktopTheme {
 namespace {
@@ -79,6 +81,9 @@ public:
         case Kind::Overlay:
             Claim(out.overlay_slot, path, "overlay");
             widget = out.overlay_slot = MakeSlot("overlay");
+            break;
+        case Kind::Panel:
+            widget = BuildPanel(node, path);
             break;
         case Kind::Hints: {
             // The router is bound by ThemeHost after the swap; until then the bar is empty.
@@ -182,6 +187,25 @@ private:
     static void ApplyMetrics(QLayout* layout, const Node& node) {
         layout->setContentsMargins(node.padding, node.padding, node.padding, node.padding);
         layout->setSpacing(node.gap);
+    }
+
+    QWidget* BuildPanel(const Node& node, const std::string& path) {
+        QImage frame;
+        if (node.frame) {
+            // Only from the package's validated files, like the image leaves.
+            const auto file = leaves.resources.find("package:" + node.frame->image);
+            std::string error = "not among the package's validated files";
+            if (file != leaves.resources.end()) {
+                frame = ReadPackageImage(file->second, error);
+            }
+            if (frame.isNull()) {
+                out.notes.push_back(path + ".frame: not drawn (" + error + ")");
+            }
+        }
+        auto* panel = new PanelWidget(node, std::move(frame));
+        AddChildren(panel, panel->BodyLayout(), node, path);
+        out.panels.push_back(panel);
+        return panel;
     }
 
     QWidget* BuildBox(const Node& node, const std::string& path) {

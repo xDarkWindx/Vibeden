@@ -19,6 +19,7 @@
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
+#include "yuzu/theme/panel_state.h"
 #include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style.h"
@@ -1856,6 +1857,108 @@ int main() {
         check(std::holds_alternative<Error>(refused) &&
                   std::get<Error>(refused).path == "$.ui.layout.children[0].items[0]",
               "8.4: an unknown emulation command is refused at its item");
+    }
+
+    {
+        // 8.4 item 2: the `panel` node, `panel-toggle:<id>` and the player's saved panel states.
+        const auto ui_with = [](const Json& children) {
+            return Json{{"formatVersion", 1}, {"id", "pan"}, {"name", "Pan"},
+                        {"ui", {{"layout", {{"type", "column"}, {"children", children}}}}}};
+        };
+        const Json perf = {{"type", "panel"}, {"id", "perf"}, {"title", "PERF"}, {"collapsible", true},
+                           {"closable", true}, {"maxSize", {0, 120}},
+                           {"frame", {{"image", "package:frame.png"}, {"slice", {4, 5, 6, 7}}}},
+                           {"titleBar", {{"background", "#102030"}, {"text", "#ffffffcc"}, {"height", 20}}},
+                           {"children", Json::array({{{"type", "hints"}}})}};
+        const auto parsed = ParseManifest(ui_with(Json::array({
+            perf, {{"type", "actions"}, {"items", Json::array({"panel-toggle:perf"})}},
+            {{"type", "libraryHost"}}})).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed), "8.4: a panel and its toggle parse");
+        const auto& layer = *std::get<ParsedManifest>(parsed).manifest.ui;
+        const auto& node = layer.layout->base.children[0];
+        check(node.kind == Kind::Panel && node.id == "perf" && node.title == "PERF" && node.collapsible &&
+                  node.closable && node.frame && node.frame->image == "frame.png" &&
+                  node.frame->slice == std::array<int, 4>{4, 5, 6, 7} &&
+                  node.title_bar.background == "#102030" && node.title_bar.text == "#ffffffcc" &&
+                  node.title_bar.height == 20 && node.max_size[1] == 120 && node.children.size() == 1,
+              "8.4: the panel keeps its title, buttons, frame, title bar and children");
+        check(std::ranges::any_of(layer.package_sources,
+                                  [](const PackageSource& source) {
+                                      return source.resource == "frame.png" &&
+                                             source.json_path == "$.ui.layout.children[0].frame.image";
+                                  }),
+              "8.4: the panel frame is a package file validated like the image sources");
+        const auto refused = [&](const Json& doc, std::string_view path, std::string_view label) {
+            const auto result = ParseManifest(doc.dump());
+            check(std::holds_alternative<Error>(result) && std::get<Error>(result).path == path,
+                  std::string(label).c_str());
+        };
+        auto no_id = perf;
+        no_id.erase("id");
+        refused(ui_with(Json::array({no_id, {{"type", "libraryHost"}}})), "$.ui.layout.children[0].id",
+                "8.4: a panel without an id is refused");
+        auto bad_bar = perf;
+        bad_bar["titleBar"]["shadow"] = 1;
+        refused(ui_with(Json::array({bad_bar, {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[0].titleBar.shadow", "8.4: an unknown title bar key is refused");
+        refused(ui_with(Json::array({perf, {{"type", "actions"}, {"items", Json::array({"panel-toggle:nope"})}},
+                                     {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[1].items[0]", "8.4: panel-toggle naming no panel is refused");
+        for (const char* item : {"panel-toggle:", "panel-toggle:Perf", "panel-toggle"}) {
+            refused(ui_with(Json::array({perf, {{"type", "actions"}, {"items", Json::array({item})}},
+                                         {{"type", "libraryHost"}}})),
+                    "$.ui.layout.children[1].items[0]", "8.4: a malformed panel-toggle is refused");
+        }
+        auto closable_game = perf;
+        closable_game["children"] = Json::array({{{"type", "gameSurface"}}});
+        refused(ui_with(Json::array({closable_game, {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[0].children",
+                "8.4: a closable panel cannot hold the game surface");
+        auto closable_library = perf;
+        closable_library["children"] = Json::array({{{"type", "libraryHost"}}});
+        refused(ui_with(Json::array({closable_library})), "$.ui.layout.children[0].children",
+                "8.4: a closable panel cannot hold the library host");
+        const Json fixed_screen = {{"type", "panel"}, {"id", "screen"}, {"title", "SCREEN"},
+                                   {"children", Json::array({{{"type", "gameSurface"}}, {{"type", "libraryHost"}}})}};
+        check(std::holds_alternative<ParsedManifest>(ParseManifest(ui_with(Json::array({fixed_screen})).dump())),
+              "8.4: a panel without buttons holds the game and the library");
+        const Json library_panel = {{"formatVersion", 1}, {"id", "lp"}, {"name", "Lp"},
+                                    {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                                        perf, {{"type", "collection"}, {"view", "grid"}}})}}}}}};
+        refused(library_panel, "$.library.layout.children[0].type", "8.4: a panel in the library layer is refused");
+        const Json library_toggle = {{"formatVersion", 1}, {"id", "lt"}, {"name", "Lt"},
+                                     {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                                         {{"type", "actions"}, {"items", Json::array({"panel-toggle:perf"})}},
+                                         {{"type", "collection"}, {"view", "grid"}}})}}}}}};
+        refused(library_toggle, "$.library.layout.children[0].items[0]",
+                "8.4: panel-toggle in the library layer is refused");
+
+        check(NextPanelState(PanelState::Open, PanelEvent::Toggle) == PanelState::Collapsed &&
+                  NextPanelState(PanelState::Collapsed, PanelEvent::Toggle) == PanelState::Open &&
+                  NextPanelState(PanelState::Closed, PanelEvent::Toggle) == PanelState::Open &&
+                  NextPanelState(PanelState::Collapsed, PanelEvent::Close) == PanelState::Closed &&
+                  NextPanelState(PanelState::Closed, PanelEvent::Show) == PanelState::Open,
+              "8.4: toggle collapses and opens, close and show set the state");
+        std::vector<std::string> problems;
+        const auto states = ParsePanelStates("emuamp=perf:collapsed+controls:closed|other=side:closed", problems);
+        check(problems.empty() && states.size() == 2 &&
+                  LookupPanelState(states, "emuamp", "perf") == PanelState::Collapsed &&
+                  LookupPanelState(states, "emuamp", "controls") == PanelState::Closed &&
+                  LookupPanelState(states, "emuamp", "screen") == PanelState::Open &&
+                  LookupPanelState(states, "none", "perf") == PanelState::Open,
+              "8.4: saved panel states are read per package and panel");
+        check(FormatPanelStates(states) == "emuamp=controls:closed+perf:collapsed|other=side:closed",
+              "8.4: saved panel states are written back in one line");
+        problems.clear();
+        const auto partial = ParsePanelStates(
+            "ok=a:closed|Bad=a:closed|x=a:open|y=a:hidden|z=a:closed+a:collapsed|ok=b:closed|w=", problems);
+        check(partial.size() == 1 && partial.contains("ok") && problems.size() == 6,
+              "8.4: unreadable panel state entries are dropped one message each");
+        auto stored = states;
+        StorePanelState(stored, "other", "side", PanelState::Open);
+        StorePanelState(stored, "new", "top", PanelState::Closed);
+        check(FormatPanelStates(stored) == "emuamp=controls:closed+perf:collapsed|new=top:closed",
+              "8.4: an opened panel is erased, with its package when it was the last");
     }
 
     std::cout << checks << " assertions passed\n";

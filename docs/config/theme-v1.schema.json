@@ -465,26 +465,34 @@
             "items": {
               "type": "array",
               "items": {
-                "enum": [
-                  "open-file",
-                  "add-directory",
-                  "settings",
-                  "play",
-                  "properties",
-                  "filter-favorites",
-                  "sort-title",
-                  "sort-playtime",
-                  "fullscreen",
-                  "restart",
-                  "stop",
-                  "pause-toggle",
-                  "speed-toggle",
-                  "screenshot",
-                  "mute-toggle"
+                "anyOf": [
+                  {
+                    "enum": [
+                      "open-file",
+                      "add-directory",
+                      "settings",
+                      "play",
+                      "properties",
+                      "filter-favorites",
+                      "sort-title",
+                      "sort-playtime",
+                      "fullscreen",
+                      "restart",
+                      "stop",
+                      "pause-toggle",
+                      "speed-toggle",
+                      "screenshot",
+                      "mute-toggle"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^panel-toggle:[a-z0-9-]+$"
+                  }
                 ]
               },
               "minItems": 1,
-              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle.",
+              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; and panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout.",
               "examples": [
                 [
                   "open-file",
@@ -493,6 +501,10 @@
                 ],
                 [
                   "play"
+                ],
+                [
+                  "panel-toggle:perf",
+                  "fullscreen"
                 ]
               ]
             },
@@ -1912,6 +1924,261 @@
             "type"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "panel",
+              "description": "Node type panel. UI layer only: a column of children under an optional title bar (title, \"_\" collapse and \"x\" close buttons) inside an optional nine-slice frame. The player's collapsed and closed state is saved per package; a closed panel comes back from View > Themes > Panels.",
+              "examples": [
+                "panel"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Required on a panel: panel-toggle:<id> and the player's saved state name the panel by it. Lowercase letters, digits and hyphens, unique inside the layout.",
+              "examples": [
+                "perf",
+                "controls"
+              ]
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
+            },
+            "visible": {
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "minItems": 1,
+              "maxItems": 256,
+              "description": "Children laid out left to right. Nonempty, up to 256 nodes in the whole layout and 16 levels.",
+              "examples": [
+                [
+                  {
+                    "type": "libraryHost",
+                    "grow": 1
+                  }
+                ]
+              ]
+            },
+            "gap": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767,
+              "description": "Space in pixels between the children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                8
+              ]
+            },
+            "padding": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767,
+              "description": "Space in pixels between the node's edge and its children. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                12
+              ]
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Text of the title bar, shown as written (not translated). Up to 128 bytes.",
+              "examples": [
+                "PERFORMANCE",
+                "CONTROLS"
+              ]
+            },
+            "collapsible": {
+              "type": "boolean",
+              "description": "true adds the \"_\" button, which runs panel-toggle:<id>: collapsed shows only the title bar. Default false. A collapsible or closable panel cannot hold the game surface or the library host.",
+              "examples": [
+                true
+              ]
+            },
+            "closable": {
+              "type": "boolean",
+              "description": "true adds the \"x\" button: the panel disappears until View > Themes > Panels shows it again. Default false.",
+              "examples": [
+                true
+              ]
+            },
+            "frame": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "pattern": "^package:.+",
+                  "description": "Image inside the package, as package:<relative path>: PNG or JPEG, up to 4096 pixels per axis and 16 MiB.",
+                  "examples": [
+                    "package:art/frame.png"
+                  ]
+                },
+                "slice": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4096
+                  },
+                  "description": "Four cuts in pixels, 0 to 4096: top, right, bottom, left.",
+                  "examples": [
+                    [
+                      4,
+                      4,
+                      4,
+                      4
+                    ],
+                    [
+                      8,
+                      6,
+                      8,
+                      6
+                    ]
+                  ]
+                }
+              },
+              "required": [
+                "image",
+                "slice"
+              ],
+              "additionalProperties": false,
+              "description": "Nine-slice frame around the panel: the image and the top, right, bottom and left cuts; the title bar and the children sit inside the cuts.",
+              "examples": [
+                {
+                  "image": "package:art/frame.png",
+                  "slice": [
+                    4,
+                    4,
+                    4,
+                    4
+                  ]
+                }
+              ]
+            },
+            "titleBar": {
+              "type": "object",
+              "properties": {
+                "background": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+                  "description": "Title bar color, #RRGGBB or #RRGGBBAA. Omitted: the window's.",
+                  "examples": [
+                    "#1b2a3a"
+                  ]
+                },
+                "text": {
+                  "type": "string",
+                  "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+                  "description": "Title and button text color, #RRGGBB or #RRGGBBAA. Omitted: the window's.",
+                  "examples": [
+                    "#e0f0ff"
+                  ]
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 12,
+                  "maximum": 96,
+                  "description": "Fixed title bar height in pixels, 12 to 96 (clamped with a warning). Omitted: the height of its text and buttons.",
+                  "examples": [
+                    18,
+                    24
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "description": "Look of the title bar: background and text colors and height.",
+              "examples": [
+                {
+                  "background": "#1b2a3a",
+                  "text": "#e0f0ff",
+                  "height": 18
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "children"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -2675,26 +2942,34 @@
               "items": {
                 "type": "array",
                 "items": {
-                  "enum": [
-                    "open-file",
-                    "add-directory",
-                    "settings",
-                    "play",
-                    "properties",
-                    "filter-favorites",
-                    "sort-title",
-                    "sort-playtime",
-                    "fullscreen",
-                    "restart",
-                    "stop",
-                    "pause-toggle",
-                    "speed-toggle",
-                    "screenshot",
-                    "mute-toggle"
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "open-file",
+                        "add-directory",
+                        "settings",
+                        "play",
+                        "properties",
+                        "filter-favorites",
+                        "sort-title",
+                        "sort-playtime",
+                        "fullscreen",
+                        "restart",
+                        "stop",
+                        "pause-toggle",
+                        "speed-toggle",
+                        "screenshot",
+                        "mute-toggle"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^panel-toggle:[a-z0-9-]+$"
+                    }
                   ]
                 },
                 "minItems": 1,
-                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle.",
+                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; and panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout.",
                 "examples": [
                   [
                     "open-file",
@@ -2703,6 +2978,10 @@
                   ],
                   [
                     "play"
+                  ],
+                  [
+                    "panel-toggle:perf",
+                    "fullscreen"
                   ]
                 ]
               },

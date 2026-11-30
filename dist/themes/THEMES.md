@@ -50,6 +50,7 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 | `hints` | both | none (controller hints bar) |
 | `libraryHost` | ui | none; exactly one |
 | `gameSurface` | ui | none; at most one. In the single window the running game is drawn here and the rest stays. It is a native window that covers anything on top: a `stack` holding it has no other child. It and every ancestor must stay shown while the game runs: `visible: false` or `visibleWhen: idle` on any of them is an error, in the base layout and in every variant, option and breakpoint. Without it the game takes the whole window, and fullscreen always shows only the game |
+| `panel` | ui | `id` (required), `children` (nonempty), `title`, `collapsible`, `closable`, `frame`, `titleBar`, `gap`, `padding`. A column of children under a title bar: `title` (text as written, up to 128 bytes), "_" (`collapsible: true`: collapsed shows only the title bar) and "×" (`closable: true`: hidden until View → Themes → Panels shows it again). The player's state is saved per package. `frame` is a nine-slice like the style's (section 4); the bar and children sit inside its cuts. `titleBar`: `background` and `text` (`#RRGGBB[AA]`), `height` 12 to 96. A collapsible or closable panel cannot hold `gameSurface` or `libraryHost`. `maxSize` caps it (an EmuAmp-like top strip) |
 | `overlay` | ui | none; at most one. The performance overlay (section 8, same blocks and style) sits here instead of floating over the game, while a game runs and View → Show Performance Overlay is on |
 | `collection` | library | `view` (required), `rowFields`, `cardRows`, carousel keys; exactly one |
 | `search` | library | none |
@@ -62,7 +63,8 @@ Closed values:
 - Commands (`actions.items`): `open-file`, `add-directory`, `settings`, `play`, `properties`, `filter-favorites`,
   `sort-title`, `sort-playtime`; emulation: `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle` (the
   speed limit), `screenshot`, `mute-toggle`. Each is the window's own action: its button is disabled when the menu
-  item is (no game running, for example).
+  item is (no game running, for example). `panel-toggle:<id>` (UI layer only) collapses and expands the panel `<id>`
+  of the same layout; it is an error when the layout has no such panel.
 - `presentation`: `buttons` (default), `menu`, `iconButtons`. `emphasis`: `normal` (default), `primary`.
 - `collection.view`: `tree`, `list`, `grid`, `carousel`.
 - Carousel only (refused with another view): `focusAnchor` 0 to 1 (default 0.5), `neighborScale` 0.05 to 1 (default

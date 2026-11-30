@@ -95,6 +95,22 @@ GAME_CASES = [
 for passes, doc, label in GAME_CASES:
     expect(passes, doc, label)
 
+# 8.4 item 2: the panel node and panel-toggle items.
+PANEL = {"type": "panel", "id": "perf", "title": "PERF", "collapsible": True, "closable": True,
+         "frame": {"image": "package:f.png", "slice": [4, 4, 4, 4]},
+         "titleBar": {"background": "#102030", "text": "#ffffffcc", "height": 18},
+         "children": [{"type": "actions", "items": ["panel-toggle:perf", "fullscreen"]}]}
+PANEL_CASES = [
+    (True, ui_row(PANEL), "panel with title bar, frame and toggle"),
+    (False, ui_row({k: v for k, v in PANEL.items() if k != "id"}), "panel without id"),
+    (False, ui_row({**PANEL, "titleBar": {"shadow": 1}}), "unknown title bar key"),
+    (False, ui_row({**PANEL, "collapsible": "yes"}), "collapsible as text"),
+    (False, ui_row({"type": "actions", "items": ["panel-toggle:Bad"]}), "malformed panel-toggle"),
+    (False, ui_row({"type": "actions", "items": ["pause"]}), "unknown emulation command"),
+]
+for passes, doc, label in PANEL_CASES:
+    expect(passes, doc, label)
+
 # 5a item 1: option groups and choices may carry a nonempty name.
 def named_options(group_name, choice_name):
     group = {"choices": {"a": {} if choice_name is None else {"name": choice_name}}}
@@ -213,7 +229,7 @@ for index, block in enumerate(GUIDE_BLOCKS):
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
-total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(OVERLAY_CASES) + len(SHIPPED) + len(FIELDS) +
+total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(OVERLAY_CASES) + len(PANEL_CASES) + len(SHIPPED) + len(FIELDS) +
          len(SYNTHETIC) + GUIDE_CHECKS + len(GUIDE_BLOCKS))
 print(f"schema_check: {total} cases passed ({len(FIELDS)} fields annotated, "
       f"{GUIDE_CHECKS} schema values named in THEMES.md)")

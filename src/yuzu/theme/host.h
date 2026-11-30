@@ -21,6 +21,7 @@
 namespace DesktopTheme {
 
 class CommandRegistry;
+class PanelWidget;
 
 // A hidden widget tree for one layer. Leaves that stand for an existing object (the game list, its
 // collection, its search field) are empty slots; ThemeHost fills them only after the whole tree built, so
@@ -41,6 +42,8 @@ struct BuiltLayer {
     std::vector<ImageLeaf*> images;
     std::vector<QWidget*> details;
     std::vector<HintsBar*> hints;
+    // `panel` nodes (8.4 item 2), in layout order; ThemeHost gives them the saved state.
+    std::vector<PanelWidget*> panels;
     // Nodes with a `minSize`, so a compression below it can be reported with the JSON path.
     struct Sized {
         QPointer<QWidget> widget;

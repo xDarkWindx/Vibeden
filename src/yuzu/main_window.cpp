@@ -987,6 +987,23 @@ void MainWindow::InitializeTheme() {
                              QString::fromStdString(problem.message)));
             });
     ValidateOverlayPlayerSettings();
+    {
+        // Panel states: what can be read is kept, the rest is logged and written back formatted.
+        std::vector<std::string> problems;
+        auto& setting = UISettings::values.theme_panel_states;
+        auto states = DesktopTheme::ParsePanelStates(setting.GetValue(), problems);
+        for (const auto& problem : problems) {
+            LOG_WARNING(Frontend, "{}", problem);
+        }
+        if (!problems.empty()) {
+            setting = DesktopTheme::FormatPanelStates(states);
+        }
+        theme_host->SetPanelStates(std::move(states));
+    }
+    connect(theme_host, &DesktopTheme::ThemeHost::PanelStatesChanged, this, [this] {
+        UISettings::values.theme_panel_states =
+            DesktopTheme::FormatPanelStates(theme_host->GetPanelStates());
+    });
     ApplyTheme(true);
 
     // Controller buttons go to the widget that has the focus (a dialog, an open menu, the library).
@@ -4188,6 +4205,21 @@ void MainWindow::PopulateThemesMenu() {
     }
     overlay_menu->addSeparator();
     AddOverlayPlayerMenus(overlay_menu);
+
+    // Panels of the interface: checked while shown; a closed one comes back from here.
+    QMenu* panels_menu = menu->addMenu(tr("&Panels"));
+    const auto panels = theme_host->Panels();
+    panels_menu->setEnabled(!panels.empty());
+    for (const auto& panel : panels) {
+        QAction* action = panels_menu->addAction(
+            panel.title.isEmpty() ? QString::fromStdString(panel.id) : panel.title);
+        action->setCheckable(true);
+        action->setChecked(panel.state != DesktopTheme::PanelState::Closed);
+        connect(action, &QAction::toggled, this, [this, id = panel.id](bool shown) {
+            theme_host->ChangePanel(id, shown ? DesktopTheme::PanelEvent::Show
+                                              : DesktopTheme::PanelEvent::Close);
+        });
+    }
 
     menu->addSeparator();
     menu->addAction(ui->action_Reload_Theme);

@@ -71,6 +71,7 @@
 #include "yuzu/theme/appearance_picker.h"
 #include "yuzu/theme/catalog.h"
 #include "yuzu/theme/package.h"
+#include "yuzu/theme/panel.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
@@ -4522,6 +4523,88 @@ void ExerciseGameSurface() {
     delete meter.data();
 }
 
+// 8.4 item 2: panels, `panel-toggle:<id>`, the title bar buttons, the saved state and the menu entry.
+const char* kPanels = R"json({"formatVersion": 1, "id": "panels", "name": "Panels",
+  "ui": {"layout": {"type": "column", "children": [
+      {"type": "panel", "id": "perf", "title": "PERF", "collapsible": true, "closable": true,
+       "maxSize": [0, 200], "titleBar": {"background": "#203040", "text": "#ffffff", "height": 22},
+       "children": [{"type": "actions", "items": ["panel-toggle:perf", "panel-toggle:side"]}]},
+      {"type": "panel", "id": "side", "children": [{"type": "hints"}]},
+      {"type": "libraryHost", "grow": 1}]}},
+  "library": {"layout": {"type": "column", "children": [{"type": "collection", "view": "grid"}]}}})json";
+
+void ExercisePanels() {
+    using DesktopTheme::PanelState;
+    ThemeFixture f;
+    auto packages = f.host->Packages();
+    packages.push_back(ParseOrDie(Json::parse(kPanels)));
+    f.host->SetPackages(std::move(packages));
+
+    // The registry: one enabled action per panel, shared, whose operation is the signal.
+    QStringList requested;
+    QObject::connect(&f.registry, &DesktopTheme::CommandRegistry::PanelToggleRequested,
+                     [&](const QString& panel) { requested.push_back(panel); });
+    auto* toggle = f.registry.Resolve("panel-toggle:perf");
+    CHECK(toggle != nullptr && toggle->isEnabled() && toggle == f.registry.Resolve("panel-toggle:perf"));
+    CHECK(f.registry.IsBound("panel-toggle:perf") && f.registry.Resolve("panel-toggle:Perf") == nullptr &&
+          !f.registry.Bind("panel-toggle:perf", &f.settings));
+
+    // The saved state is read before the build: `side` comes back closed.
+    int saves = 0;
+    QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::PanelStatesChanged, [&] { ++saves; });
+    f.host->SetPanelStates({{"panels", {{"side", PanelState::Closed}}}});
+    CHECK(f.Apply("panels"));
+    auto* perf = f.host->HostWidget()->findChild<DesktopTheme::PanelWidget*>(QStringLiteral("perf"));
+    auto* side = f.host->HostWidget()->findChild<DesktopTheme::PanelWidget*>(QStringLiteral("side"));
+    CHECK(perf && side && perf->isVisible() && side->isHidden() && perf->Title() == QStringLiteral("PERF"));
+    CHECK(perf->TitleBar() && perf->TitleBar()->height() == 22 && perf->CollapseButton() &&
+          perf->CloseButton() && side->TitleBar() == nullptr && side->CollapseButton() == nullptr);
+    CHECK(perf->TitleBar()->palette().color(QPalette::Window) == QColor(0x20, 0x30, 0x40));
+    const auto panels = f.host->Panels();
+    CHECK(panels.size() == 2 && panels[0].id == "perf" && panels[1].id == "side" &&
+          panels[1].state == PanelState::Closed && panels[1].title.isEmpty());
+
+    // "_" goes through the panel-toggle command: collapsed shows only the title bar, under its cap.
+    QTest::mouseClick(perf->CollapseButton(), Qt::LeftButton);
+    QApplication::processEvents();
+    CHECK(requested == QStringList{QStringLiteral("perf")} && perf->State() == PanelState::Collapsed);
+    CHECK(perf->Body()->isHidden() && perf->isVisible() && perf->maximumHeight() == 22 && saves == 1);
+    CHECK(DesktopTheme::FormatPanelStates(f.host->GetPanelStates()) == "panels=perf:collapsed+side:closed");
+
+    // An actions button naming the toggle opens it again, and the declared maxSize comes back.
+    toggle->trigger();
+    QApplication::processEvents();
+    CHECK(perf->State() == PanelState::Open && !perf->Body()->isHidden() && perf->maximumHeight() == 200);
+    CHECK(DesktopTheme::FormatPanelStates(f.host->GetPanelStates()) == "panels=side:closed" && saves == 2);
+
+    // "x" closes; the layout's own show (visibleWhen, a stack) does not bring a closed panel back.
+    QTest::mouseClick(perf->CloseButton(), Qt::LeftButton);
+    CHECK(perf->State() == PanelState::Closed && perf->isHidden());
+    perf->setVisible(true);
+    CHECK(perf->isHidden());
+    // The menu shows it again, where the layout wants it.
+    CHECK(f.host->ChangePanel("perf", DesktopTheme::PanelEvent::Show) && perf->isVisible());
+    CHECK(f.host->ChangePanel("side", DesktopTheme::PanelEvent::Toggle) && side->isVisible());
+    perf->setVisible(false);
+    f.host->ChangePanel("perf", DesktopTheme::PanelEvent::Close);
+    f.host->ChangePanel("perf", DesktopTheme::PanelEvent::Show);
+    CHECK(perf->isHidden() && perf->State() == PanelState::Open);
+    perf->setVisible(true);
+    CHECK(perf->isVisible());
+
+    // A panel the layout lacks is a logged no-op.
+    logged_warnings_cleared();
+    CHECK(!f.host->ChangePanel("nope", DesktopTheme::PanelEvent::Toggle) &&
+          WarnedAbout("panel 'nope' is not in the current layout"));
+
+    // A rebuild (resize, reload) reads the saved state again.
+    f.host->ChangePanel("side", DesktopTheme::PanelEvent::Toggle);
+    CHECK(DesktopTheme::FormatPanelStates(f.host->GetPanelStates()) == "panels=side:collapsed");
+    CHECK(f.Apply("classic") && f.Apply("panels"));
+    side = f.host->HostWidget()->findChild<DesktopTheme::PanelWidget*>(QStringLiteral("side"));
+    CHECK(side && side->State() == PanelState::Collapsed && side->isVisible() && side->Body()->isHidden());
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -4563,4 +4646,5 @@ void ExerciseTheme() {
     ExerciseLegacyThemeMigration();
     ExerciseAppearancePicker();
     ExerciseAppearanceDialog();
+    ExercisePanels();
 }

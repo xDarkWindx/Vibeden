@@ -23,6 +23,7 @@
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
+#include "yuzu/theme/panel_state.h"
 
 class GameList;
 class QBoxLayout;
@@ -32,6 +33,7 @@ namespace DesktopTheme {
 
 class CommandRegistry;
 class ControllerRouter;
+class PanelWidget;
 class StyleApplier;
 
 struct ApplyProblem {
@@ -137,6 +139,23 @@ public:
     // does not, so the saved choice stays). False, logged, while a preview or an apply is running.
     bool SetOverlay(const ThemeChoice& choice, bool announce);
 
+    // The player's panel states (8.4 item 2), per UI package; set once from the saved setting, and
+    // announced by PanelStatesChanged whenever a command, a button or the menu changes one.
+    void SetPanelStates(PanelStates states);
+    [[nodiscard]] const PanelStates& GetPanelStates() const {
+        return panel_states;
+    }
+    struct PanelInfo {
+        std::string id;
+        QString title;
+        PanelState state{PanelState::Open};
+    };
+    // The panels of the live composition, in layout order.
+    [[nodiscard]] std::vector<PanelInfo> Panels() const;
+    // Applies `event` to the panel `id` of the live composition and saves the result; false (logged)
+    // when the composition has no such panel.
+    bool ChangePanel(std::string_view id, PanelEvent event);
+
     // Builds the current choice again with the objects it already has (the collection, its selection
     // and the search text stay): a language change does this so labels and names are the new ones.
     void Reapply();
@@ -161,6 +180,8 @@ signals:
     // A new composition is live (emitted synchronously, the old one still alive): move anything placed
     // in the old slots into GameSlot()/OverlaySlot() or out now. What is left there is rescued, logged.
     void CompositionSwapped();
+    // A panel state changed; GetPanelStates() has the new set to save.
+    void PanelStatesChanged();
 
 private:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -210,6 +231,8 @@ private:
     QPointer<QWidget> overlay_slot;
     std::vector<BuiltLayer::RunVisible> run_visible;
     bool game_running = false;
+    std::vector<QPointer<PanelWidget>> panels;
+    PanelStates panel_states;
 };
 
 } // namespace DesktopTheme

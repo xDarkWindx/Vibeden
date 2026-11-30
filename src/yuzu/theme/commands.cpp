@@ -24,12 +24,24 @@ bool CommandRegistry::Bind(std::string_view id, QAction* action) {
 }
 
 bool CommandRegistry::IsBound(std::string_view id) const {
-    return bound.find(id) != bound.end();
+    return bound.find(id) != bound.end() || PanelToggleTarget(id).has_value();
 }
 
 QAction* CommandRegistry::Resolve(std::string_view id) {
     if (const auto it = bound.find(id); it != bound.end()) {
         return it->second;
+    }
+    if (const auto panel = PanelToggleTarget(id)) {
+        auto& action = panel_toggles[std::string(id)];
+        if (action == nullptr) {
+            // One instance per panel, like a bound command: every button naming it shares it.
+            action = new QAction(tr("Collapse or expand"), this);
+            connect(action, &QAction::triggered, this,
+                    [this, name = QString::fromUtf8(panel->data(), static_cast<qsizetype>(panel->size()))] {
+                        emit PanelToggleRequested(name);
+                    });
+        }
+        return action;
     }
     if (!IsCommandId(id)) {
         return nullptr;

@@ -28,6 +28,7 @@
 #include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/panel.h"
 #include "yuzu/theme/style_apply.h"
 
 namespace DesktopTheme {
@@ -60,6 +61,43 @@ ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry
         host->installEventFilter(this);
     }
     library.installEventFilter(this);
+    connect(&commands, &CommandRegistry::PanelToggleRequested, this,
+            [this](const QString& panel) { ChangePanel(panel.toStdString(), PanelEvent::Toggle); });
+}
+
+void ThemeHost::SetPanelStates(PanelStates states) {
+    panel_states = std::move(states);
+    for (const auto& panel : panels) {
+        if (panel) {
+            panel->SetState(LookupPanelState(panel_states, current.ui_id, panel->Id()));
+        }
+    }
+}
+
+std::vector<ThemeHost::PanelInfo> ThemeHost::Panels() const {
+    std::vector<PanelInfo> out;
+    for (const auto& panel : panels) {
+        if (panel) {
+            out.push_back({panel->Id(), panel->Title(), panel->State()});
+        }
+    }
+    return out;
+}
+
+bool ThemeHost::ChangePanel(std::string_view id, PanelEvent event) {
+    const auto it = std::ranges::find_if(
+        panels, [id](const QPointer<PanelWidget>& panel) { return panel && panel->Id() == id; });
+    if (it == panels.end()) {
+        // A breakpoint or a variant without the panel: the command has nothing to act on.
+        LOG_WARNING(Frontend, "Theme '{}': panel '{}' is not in the current layout", current.ui_id,
+                    std::string(id));
+        return false;
+    }
+    const auto next = NextPanelState((*it)->State(), event);
+    (*it)->SetState(next);
+    StorePanelState(panel_states, current.ui_id, id, next);
+    emit PanelStatesChanged();
+    return true;
 }
 
 QList<QWidget*> ThemeHost::FocusRegions() const {
@@ -582,7 +620,12 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     const auto qcolor = [](Rgba c) { return QColor(c.r, c.g, c.b, c.a); };
     leaf_context.text = qcolor(library_resolved.text);
     leaf_context.accent = qcolor(library_resolved.accent);
-    auto ui_built = BuildHost(*ui_res.node, "$.ui.layout", commands, ui_icons);
+    // The UI layer's leaves only read the package's files (a panel's frame).
+    LeafContext ui_leaves;
+    if (ui_files != resources.end()) {
+        ui_leaves.resources = ui_files->second;
+    }
+    auto ui_built = BuildHost(*ui_res.node, "$.ui.layout", commands, ui_icons, ui_leaves);
     if (auto* failure = std::get_if<BuildProblem>(&ui_built)) {
         return problem(choice.ui_id, failure->json_path, failure->message);
     }
@@ -694,6 +737,18 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     overlay_slot = ui_layer.overlay_slot;
     run_visible = std::move(ui_layer.run_visible);
     ApplyRunVisibility(run_visible, game_running);
+    // Panels take the player's saved state for this package; their buttons go through the same
+    // command and state as `panel-toggle` and the menu.
+    panels.clear();
+    for (auto* panel : ui_layer.panels) {
+        panel->SetState(LookupPanelState(panel_states, choice.ui_id, panel->Id()));
+        connect(panel, &PanelWidget::CollapseClicked, this, [this, id = panel->Id()] {
+            commands.Resolve(std::string(PanelTogglePrefix) + id)->trigger();
+        });
+        connect(panel, &PanelWidget::CloseClicked, this,
+                [this, id = panel->Id()] { ChangePanel(id, PanelEvent::Close); });
+        panels.emplace_back(panel);
+    }
 
     // Reparented widgets are shown again from the event loop, so focus is restored after that: the
     // focused widget if it is still shown, else the collection's visible view.

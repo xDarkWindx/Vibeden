@@ -209,6 +209,9 @@ struct Values {
     // and drag offset ("<package>=<anchor or empty>,<x>,<y>|...").
     Setting<std::string> overlay_hidden_blocks{linkage, {}, "overlay_hidden_blocks", Category::UiGameList};
     Setting<std::string> overlay_positions{linkage, {}, "overlay_positions", Category::UiGameList};
+    // The player's collapsed and closed theme panels per UI package (yuzu/theme/panel_state.h):
+    // "<package>=<panel>:collapsed+<panel>:closed|...".
+    Setting<std::string> theme_panel_states{linkage, {}, "theme_panel_states", Category::UiGameList};
 
     // Size & File Types Column
     Setting<bool> show_size{linkage, true, "show_size", Category::UiGameList};

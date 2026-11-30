@@ -20,6 +20,8 @@ enum class Kind {
     // UI layer only, at most one each: where the game renders in the single window (6b) and where the
     // performance overlay sits instead of floating over the game.
     GameSurface, Overlay,
+    // UI layer only: a titled container the player collapses, closes and shows again (8.4 item 2).
+    Panel,
 };
 // When a UI node shows: with no game, with a game running, or always (6b). It narrows `visible`.
 enum class VisibleWhen { Always, Idle, Running };
@@ -36,6 +38,19 @@ struct ImageEffect {
     int width{0};
     std::string color;
     double amount{0.0};
+};
+
+// Nine-slice frame: the image and the four cut distances in pixels (top, right, bottom, left).
+struct Frame {
+    std::string image;
+    std::array<int, 4> slice{};
+};
+
+// The title bar of a `panel`; an omitted color keeps the window's.
+struct PanelTitleBar {
+    std::optional<std::string> background;
+    std::optional<std::string> text;
+    int height{0}; // 0: the height of the title text and buttons
 };
 
 struct RowField {
@@ -74,6 +89,12 @@ struct Node {
     // False hides the node and its subtree; patches change it to fold a panel away in a narrow window.
     bool visible{true};
     VisibleWhen visible_when{VisibleWhen::Always};
+    // `panel` only: the package's title (not translated), its frame and title bar, and its buttons.
+    std::string title;
+    std::optional<Frame> frame;
+    PanelTitleBar title_bar;
+    bool collapsible{false};
+    bool closable{false};
 };
 
 struct Breakpoint {
@@ -114,12 +135,6 @@ inline constexpr IconSet DefaultIconSet = IconSet::Colorful;
 struct Background {
     std::string image;
     Fit fit{Fit::Cover};
-};
-
-// Nine-slice frame: the image and the four cut distances in pixels (top, right, bottom, left).
-struct Frame {
-    std::string image;
-    std::array<int, 4> slice{};
 };
 
 // Colors of one status bar indicator; an omitted color leaves the application's own.
