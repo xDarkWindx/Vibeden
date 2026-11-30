@@ -58,6 +58,7 @@
 #include "yuzu/game/game_row.h"
 #include "yuzu/game/game_tree.h"
 #include "hid_core/frontend/return_to_frontend_filter.h"
+#include "yuzu/render/overlay_view.h"
 #include "yuzu/theme/catalog.h"
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/controller_router.h"
@@ -4908,6 +4909,120 @@ void ExerciseJoinedLayersPicker() {
     CHECK(f.Apply("classic"));
 }
 
+// Cloud preview of the shipped EmuAmp package (8.6), off by default: with THEME_PREVIEW_DIR naming a
+// folder, the applied composition is grabbed at 1280x720 and 1920x1080, with no game (the library in
+// the screen panel) and "running" (a dark gray widget in the game's place, the overlay and the status
+// fields fed by hand). Only at a scale of 1, so the 150% run does not write the same files again.
+// Not a test: nothing is checked beyond the theme applying, and no case is counted.
+void CaptureEmuAmpPreview() {
+    const QString out = qEnvironmentVariable("THEME_PREVIEW_DIR");
+    if (out.isEmpty() || qApp->devicePixelRatio() != 1.0) {
+        return;
+    }
+    CHECK(QDir().mkpath(out));
+    ThemeFixture f;
+    for (int i = 0; i < 6; ++i) {
+        static const char* titles[] = {"Fire Emblem: Fortune's Weave", "Donkey Kong Bananza", "Pokopia",
+                                       "Zelda: Ocarina of Time", "Metroid Prime 4", "Mario Kart World"};
+        f.base.source->AddEntry(GameRow(QString::fromLatin1(titles[i]), f.base.file.fileName(), kProgram + 1 + i),
+                                f.base.folder);
+    }
+    f.base.source->DonePopulating({});
+    std::vector<DesktopTheme::BuiltinSource> builtins;
+    for (const auto id : DesktopTheme::BuiltinIds) {
+        QFile file(QStringLiteral(":/themes/%1/theme.json").arg(QLatin1String(id.data(), static_cast<qsizetype>(id.size()))));
+        CHECK(file.open(QIODevice::ReadOnly));
+        builtins.push_back({std::string(id), file.readAll().toStdString()});
+    }
+    QTemporaryDir none;
+    const auto catalog = DesktopTheme::BuildCatalog(
+        builtins, std::filesystem::path(none.path().toStdString()) / "themes",
+        +[](const std::filesystem::path& path, std::string& error) {
+            return !DesktopTheme::ReadPackageImage(path, error).isNull();
+        },
+        &DesktopTheme::ReadResourceHead);
+    CHECK(catalog.problems.empty());
+    f.host->SetPackages(catalog.manifests, DesktopTheme::ResourceIndex(catalog));
+    f.before.hide();
+    f.after.hide();
+    f.base.hbox->setContentsMargins(0, 0, 0, 0);
+    f.base.hbox->setSpacing(0);
+    DesktopTheme::ThemeChoice choice;
+    choice.ui_id = choice.library_id = choice.overlay_id = "emuamp";
+    const auto settle = [] {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        for (int i = 0; i < 5; ++i) {
+            QApplication::processEvents();
+        }
+    };
+    QWidget game;
+    game.setObjectName(QStringLiteral("previewGame"));
+    game.setAutoFillBackground(true);
+    QPalette gray = game.palette();
+    gray.setColor(QPalette::Window, QColor(0x40, 0x40, 0x40));
+    game.setPalette(gray);
+    OverlayView overlay;
+    const auto* emuamp = &*std::ranges::find(catalog.manifests, std::string("emuamp"), &DesktopTheme::Manifest::id);
+    overlay.SetTheme(std::get<DesktopTheme::OverlaySettings>(DesktopTheme::ResolveOverlay("emuamp", *emuamp->overlay, "", {})), {});
+    auto snapshot = std::make_shared<OverlaySnapshot>();
+    snapshot->fps = {QStringLiteral("59.9"), QStringLiteral("57"), QStringLiteral("59.8"), QStringLiteral("60")};
+    snapshot->frametime = {QStringLiteral("16.7 ms"), QStringLiteral("15.9"), QStringLiteral("16.7"), QStringLiteral("21.0")};
+    for (int i = 0; i < 90; ++i) {
+        snapshot->graph.push_back(52.0 + (i * 37 % 9));
+    }
+    snapshot->ram = {QStringLiteral("ram: 3120 MiB")};
+    snapshot->ram_free = {QStringLiteral("ram free: 9800 MiB"), OverlaySnapshot::Level::Good};
+    overlay.SetSnapshot(snapshot);
+    DesktopTheme::StatusSnapshot status;
+    using DesktopTheme::StatusField;
+    status[StatusField::GameTitle] = QStringLiteral("Fire Emblem: Fortune's Weave");
+    status[StatusField::ActiveTime] = QStringLiteral("12:48");
+    status[StatusField::BuildName] = QStringLiteral("Vibeden ui/temas-v1");
+    status[StatusField::Backend] = QStringLiteral("Vulkan");
+    status[StatusField::DockedMode] = QStringLiteral("Docked");
+    status[StatusField::Scale] = QStringLiteral("2x");
+    status[StatusField::Resolution] = QStringLiteral("3840x2160");
+    status[StatusField::Fps] = QStringLiteral("59.9 FPS");
+    status[StatusField::FrameTime] = QStringLiteral("16.7 ms");
+    status[StatusField::Vram] = QStringLiteral("5200 / 16384 MiB");
+    status[StatusField::Controller] = QStringLiteral("Pro Controller");
+    status[StatusField::Clock] = QStringLiteral("21:47");
+    status[StatusField::Ram] = QStringLiteral("3120 MiB");
+    status[StatusField::RamFree] = QStringLiteral("9800 MiB");
+    status[StatusField::Cpu] = QStringLiteral("38%");
+    status.shader = DesktopTheme::ShaderState::Compiling;
+    status.shader_count = 12;
+    status.battery = {DesktopTheme::BatteryIndicator::Kind::Bars, 3, false};
+    DesktopTheme::StatusSnapshot idle;
+    idle[StatusField::BuildName] = status[StatusField::BuildName];
+    idle[StatusField::Backend] = status[StatusField::Backend];
+    idle[StatusField::DockedMode] = status[StatusField::DockedMode];
+    idle[StatusField::Controller] = status[StatusField::Controller];
+    idle[StatusField::Clock] = status[StatusField::Clock];
+    idle.battery = status.battery;
+    for (const QSize size : {QSize(1280, 720), QSize(1920, 1080)}) {
+        f.base.window.resize(size);
+        settle();
+        f.host->SetGameRunning(false);
+        CHECK(!f.host->Apply(choice, size, size));
+        f.host->SetStatus(idle);
+        settle();
+        const QString suffix = QStringLiteral("%1x%2.png").arg(size.width()).arg(size.height());
+        CHECK(f.base.window.grab().save(out + QStringLiteral("/emuamp-idle-") + suffix));
+        f.host->GameSlot()->layout()->addWidget(&game);
+        f.host->OverlaySlot()->layout()->addWidget(&overlay);
+        game.show();
+        overlay.show();
+        f.host->SetGameRunning(true);
+        f.host->SetStatus(status);
+        settle();
+        CHECK(f.base.window.grab().save(out + QStringLiteral("/emuamp-running-") + suffix));
+        game.setParent(nullptr);
+        overlay.setParent(nullptr);
+    }
+    CHECK(f.Apply("classic"));
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -4954,4 +5069,5 @@ void ExerciseTheme() {
     ExerciseSkinLooks();
     ExerciseStatusBarGate();
     ExerciseJoinedLayersPicker();
+    CaptureEmuAmpPreview();
 }
