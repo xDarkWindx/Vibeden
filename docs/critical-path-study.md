@@ -4103,3 +4103,26 @@ Retirada das quatro chaves e mod do FE aprovados. [B] abertos: P1-B1, P2-B1, T-B
 
 **Rodou:** comparação de IPS e cheat, compilação C++ da função de tabela da origem e comparação das 30 taxas.
 Leitura do diff e dos caminhos de integração. **Não rodou:** Vulkan integrado, jogo nem novo A/B no Windows.
+
+### 10.131 Relato: B2 parou em lacuna de contrato (codador, supervisão; 2026-11-30, sobre `8d1178a0`)
+
+Nenhum commit. O codador parou antes do código, pelo roteiro de 10.125 (lacuna de contrato), e o supervisor não decide.
+
+- **`on` não cabe no molde do WFI quando a `BufferCopy` gera cópia de página de lista** (verificado pelo codador, não
+  relido): `BufferCache::RecordListedPageCopies` recusa com o escopo de comandos aberto (`unordered`; com
+  `render_thread=on` o runtime está sempre `Staged`), solta as páginas e loga `LOG_ERROR`. O tick da cópia é lido pela
+  trás (`runtime.CurrentTick()`), que não é o da render atrasada. Fora do escopo e antes do alcance, gravaria direto no
+  scheduler segurando `buffer_cache.mutex` (o alarme `NoteWaitInsideHalf`).
+- **`DMACopy` lê e escreve a memória do jogo sem passar pela guarda de escrita de stream** (`SynchronizeBuffer` e a
+  cópia pela memória do dispositivo): sem o alcance de hoje, a trás pode ler um report que um pacote postado ainda vai
+  escrever, ou escrever em página de imagem que a render ainda vai ler.
+- **Cabem sem decisão nova:** `staged` (mesma thread, depois do alcance) e a `BufferClear` com `on`. Com fence
+  `Balanced`/`Accurate`, `runtime.Finish()` grava no scheduler dentro do escopo; no padrão não roda.
+- **Opções levantadas pelo codador, para o planejador:**
+  - (a) acessor const em `buffer_cache_base.h` que diga se o destino toca página de lista, com o caminho de antes nesse caso;
+  - (b) a render grava as cópias e o tick, o que muda o dono de `list_page_copies`;
+  - (c) aceitar a recusa com `on`, o que contraria o "não muda".
+  
+  Para a leitura sem guarda, o teste de `AnyPostedUse` nas duas faixas, com carimbo no destino.
+
+**Estado:** `bloqueado`; desenho do B2 volta ao planejador. F1, Q1 e W1 seguem (não dependem do B2).
