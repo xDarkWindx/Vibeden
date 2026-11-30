@@ -10,8 +10,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 3. De `critical-path-study.md` 10.141, nesta ordem: **FN1** (fence postada, **com os deltas FN1-B1 e FN1-B2 de 10.142**), **DC1** (dispatch em duas metades no
    lugar, com o censo) e **DC2** (as tabelas de compute viajam). **Não despachar IU1** (espera o B2a) **nem DC3 e DC4**
    (esperam o parecer).
-4. De `critical-path-study.md` 10.145: **UB0** (censo dos uniformes, experimento de 4.1), **HD1** (a vista da render num
-   header testado, mecânico) e **HD2** (`draw_state` sem o vetor). **Não despachar UB1 nem UB2.**
+4. De `critical-path-study.md` 10.145: **UB0** (censo dos uniformes, experimento de 4.1), HD1 (no `dev`, be8847eb) e **HD2** (`draw_state` sem o vetor). **Não despachar UB1 nem UB2.**
 
 Já no `dev`, padrão no caminho de hoje: leva 1, T1, T2, N1, N2, B1, B2, F1, Q1, W1, E1 a E3 e os deltas de 10.135.
 F1, Q1 e T2 aprovados no diff (10.137).
