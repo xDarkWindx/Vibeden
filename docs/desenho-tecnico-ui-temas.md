@@ -152,7 +152,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
 | 8.4 | Peças do EmuAmp (comandos, `panel`, `status`, métricas, LED de shaders) | aprovado (revisão de 2026-11-30, em 8.5); falta o Windows. |
 | 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | aprovado (revisão de 2026-11-30, `8.6-B1` fechado); ajustes `8.9` em código; falta o Windows. |
-| 8.12 | Temas fora do executável (desenho fechado `8.12`) | em código. |
+| 8.12 | Temas fora do executável (desenho fechado `8.12`) | entregue (relato `8.13`); falta o Windows. |
 | 8.1 | Prova "launcher" (desenho fechado `8.8`) | depois da `8.12`. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -281,6 +281,22 @@ Classe: **contrato** (onde os pacotes moram e em que ordem se acham). Hoje oito 
 6. **Montável só com o formato:** os oficiais são a prova de que o formato basta; o que um deles pedir vira peça geral (`plan.md` 4).
 
 Testes: catálogo com as duas pastas (sobreposição, ausente, inválido numa e válido na outra); `--validate-theme` em cada pasta de `dist/themes/` no harness; a prévia lê o pacote da pasta distribuída. No Windows: os temas aparecem a partir do build, sem copiar nada à mão.
+
+### 8.13 Relato: temas fora do executável (codador, 2026-11-30; `4e06eb28..32bfa3b1`)
+
+```text
+Item: 8.12 (1 a 5). Commits: `4e06eb28` (ordem de busca e sobreposição), `f9642f60` (Studio, Lounge e EmuAmp em `dist/themes/`, cópia no build e instalação), `32bfa3b1` (sai a fonte em embutido).
+Harnesses: theme-manifest 758 → 770; schema_check 550; path_lint 57; qt-library 16/3402 (100%) e 16/3416 (150%).
+Mutações: 4 derrubadas (manifesto): a enviada vence, sem sobreposição (os dois listados), pasta enviada ignorada, fonte de arquivo em embutido aceita.
+msvc-check `96916858` 0 achados (7 arquivos, 4 conferidos, 3 Qt não conferidos); qt-check `96916858` 35 ok. `--validate-theme` em cada pasta de `dist/themes/` no harness Qt (verificado, `validate_cli.cpp`).
+Só o Windows confirma: o CMake (lido duas vezes; o trecho rodou num projeto de teste com Ninja no Linux, cópia e instalação), os temas a partir de um build novo, a sobreposição por cópia na configuração.
+Parei por: fim da entrega.
+```
+
+- Lacunas decididas: a lista de pastas de `dist/themes/` é lida na configuração do CMake (pasta nova pede reconfigurar); a cópia é `POST_BUILD`, então uma edição em `dist/themes/` só chega à pasta do build quando o executável religa, e pasta apagada no repositório fica na do build; no Linux a instalação vai a `bin/themes/`, ao lado do executável, como a busca pede. Ordem na lista: embutidos, enviados, do jogador; o enviado sobreposto sai e o do jogador fica no lugar dele. Pacote inválido numa pasta não esconde o válido na outra. Embutido que nomeia arquivo de fonte é recusado com o caminho JSON (não aceito em silêncio). "Abrir pasta" vale também para o enviado.
+- Os PNG @2x do EmuAmp ficam: o emulador nunca os leu (fora do `qrc` e do `theme.json`), mas são saída de `tools/theme-art/emuamp.py` (byte a byte igual, conferido) e o `slices.json` os nomeia; 52 KB.
+- Recuperação (item 4): o caminho que já existe (`ApplyWithLayerRecovery`, `LayerRecoveryNote`, linha de log em `main_window.cpp`), coberto pelo caso "gone" do harness Qt; nada novo.
+- Fora do código: `choice.h` e `panel_state.h` citam `studio` e `emuamp` só como exemplo do formato em comentário.
 
 ### 8.8 Desenho fechado: prova "launcher" (planejador, 2026-11-30; substitui o rascunho 8.1)
 

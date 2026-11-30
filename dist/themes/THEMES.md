@@ -20,13 +20,20 @@ my-theme/
 Install by putting the folder inside the `themes` folder of the Vibeden data directory, then reload the themes
 (explicit action) or restart Vibeden; the player picks it in Appearance.
 
+Where packages live: only `classic` and the overlay packages are inside the executable. The official themes
+(`studio`, `lounge`, `emuamp`) are folders in `themes/` next to the executable, copied there by the build. Lookup
+order: the data directory's `themes/` first, then the one next to the executable; both go through the same checks.
+A folder in the data directory with the ID of a shipped one replaces it (the log names both paths): copy the shipped
+folder there and edit it. "Copy" in Appearance makes an editable copy under a new ID in the data directory. A saved
+choice naming a package that is gone falls back to the layer's default, with a log line.
+
 Top level keys (no others): `formatVersion` (must be `1`), `id`, `name`, `ui`, `library`, `overlay`. At least one
 of `ui`, `library` and `overlay` is required.
 
-- `id`: lowercase letters, digits and `-`. Unique among installed themes. Not a built-in ID: `classic`, `studio`,
-  `lounge`, `overlay-padrao`, `neon`, `flat`, `compacto`, `vidro`, `emuamp`.
+- `id`: lowercase letters, digits and `-`. Unique within a themes folder. Not a built-in ID: `classic`,
+  `overlay-padrao`, `neon`, `flat`, `compacto`, `vidro`.
 - `name`: nonempty text shown to the player.
-- The built-in `emuamp` (EmuAmp) is a full skin to copy from: `ui` with `nativeStatusBar: false`, panels with title
+- The shipped `emuamp` (EmuAmp, `themes/emuamp/` next to the executable) is a full skin to copy from: `ui` with `nativeStatusBar: false`, panels with title
   bar art, `look` on every status leaf and button, LED images, the font files `fonts/VT323-Regular.ttf` and
   `fonts/DSEG7Classic-Regular.ttf` (OFL), a playlist-like `library` and an LCD `overlay`. Fullscreen shows only the
   game, as with any theme. Its cost in windowed mode is measured once on Windows and written here.
@@ -135,8 +142,7 @@ Order of application: layout, variant, option groups in declared order, breakpoi
 - Images: PNG or JPEG, at most 4096 pixels per axis, at most 16 MiB. `style.icons` also accepts plain SVG (no DOCTYPE
   internal subset). Use `package:<path>` in `image.sources`, `frame.image` and `background.image`; icons are written
   as the bare relative path.
-- Fonts: at most 32 MiB, extension and file header must match. Built-in packages carry font files in the
-  application's resources, checked the same way.
+- Fonts: at most 32 MiB, extension and file header must match.
 
 ## 6. Validate
 
