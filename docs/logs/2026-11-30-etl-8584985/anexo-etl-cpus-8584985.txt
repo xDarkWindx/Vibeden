@@ -1,0 +1,36 @@
+== FE
+capture 2.19 s; por CPU logica: ocupacao e quem roda (>=3%)
+cpu  0 (nucleo fisico 0):  31.0% ocupada: fora 11%, CPUCore_4 6%, CPUCore_5 4%, CPUCore_0 4%
+cpu  1 (nucleo fisico 0):  44.5% ocupada: fora 14%, CPUCore_0 8%, CPUCore_2 4%, VulkanWorker 4%, CPUCore_1 4%
+cpu  2 (nucleo fisico 1):  54.2% ocupada: GPU 24%, fora 17%, HostTiming 7%
+cpu  3 (nucleo fisico 1):  69.2% ocupada: HostTiming 26%, fora 21%, GPU 9%, VulkanWorker 6%, outro(13884) 5%
+cpu  4 (nucleo fisico 2):  24.7% ocupada: GPUBack 14%, fora 8%
+cpu  5 (nucleo fisico 2):  59.6% ocupada: GPUBack 48%, fora 9%
+cpu  6 (nucleo fisico 3):  50.7% ocupada: GPURender 25%, fora 19%
+cpu  7 (nucleo fisico 3):  62.1% ocupada: GPURender 29%, fora 21%, HostTiming 5%, outro(13884) 4%
+cpu  8 (nucleo fisico 4):  47.8% ocupada: CPUCore_0 16%, fora 10%, CPUCore_5 4%, CPUCore_4 4%, CPUCore_2 4%
+cpu  9 (nucleo fisico 4):  61.2% ocupada: fora 17%, CPUCore_3 8%, CPUCore_1 7%, CPUCore_2 6%, CPUCore_4 6%
+cpu 10 (nucleo fisico 5):  64.0% ocupada: fora 21%, CPUCore_4 9%, CPUCore_0 9%, HostTiming 8%, CPUCore_3 4%
+cpu 11 (nucleo fisico 5):  75.9% ocupada: HostTiming 32%, fora 20%, VulkanWorker 4%, CPUCore_2 4%, CPUCore_3 3%
+cpu 12 (nucleo fisico 6):  41.0% ocupada: fora 13%, CPUCore_0 10%, CPUCore_4 5%, CPUCore_5 4%
+cpu 13 (nucleo fisico 6):  49.1% ocupada: fora 20%, CPUCore_1 5%, CPUCore_2 5%, VulkanWorker 4%, HostTiming 4%
+cpu 14 (nucleo fisico 7):  27.7% ocupada: fora 12%, CPUCore_0 6%, CPUCore_4 4%
+cpu 15 (nucleo fisico 7):  35.7% ocupada: fora 17%, CPUCore_2 4%, CPUCore_3 4%, CPUCore_1 3%
+== Ocarina
+capture 1.67 s; por CPU logica: ocupacao e quem roda (>=3%)
+cpu  0 (nucleo fisico 0):  52.9% ocupada: CPUCore_0 12%, HostTiming 9%, fora 9%, CPUCore_3 6%, VulkanWorker 5%
+cpu  1 (nucleo fisico 0):  53.2% ocupada: CPUCore_4 10%, CPUCore_5 9%, fora 8%, CPUCore_1 6%, CPUCore_2 6%
+cpu  2 (nucleo fisico 1):  72.2% ocupada: GPU 19%, HostTiming 16%, fora 15%, VulkanWorker 9%, bsdsocket:2 3%
+cpu  3 (nucleo fisico 1):  74.7% ocupada: GPU 32%, HostTiming 15%, fora 14%, VulkanWorker 4%
+cpu  4 (nucleo fisico 2):  73.8% ocupada: GPUBack 64%, fora 5%
+cpu  5 (nucleo fisico 2):  35.5% ocupada: GPUBack 25%, fora 6%
+cpu  6 (nucleo fisico 3):  75.4% ocupada: GPURender 45%, fora 14%, HostTiming 5%, VulkanWorker 4%
+cpu  7 (nucleo fisico 3):  64.7% ocupada: GPURender 31%, fora 13%, HostTiming 9%, VulkanWorker 4%
+cpu  8 (nucleo fisico 4):  76.4% ocupada: CPUCore_0 14%, CPUCore_4 14%, CPUCore_3 10%, CPUCore_2 9%, CPUCore_1 8%
+cpu  9 (nucleo fisico 4):  68.9% ocupada: CPUCore_5 15%, CPUCore_4 9%, CPUCore_0 8%, fora 8%, CPUCore_3 7%
+cpu 10 (nucleo fisico 5):  84.2% ocupada: CPUCore_0 16%, CPUCore_5 16%, CPUCore_4 9%, fora 9%, HostTiming 8%
+cpu 11 (nucleo fisico 5):  79.1% ocupada: CPUCore_4 11%, fora 10%, CPUCore_0 10%, CPUCore_3 9%, CPUCore_1 9%
+cpu 12 (nucleo fisico 6):  59.4% ocupada: CPUCore_0 12%, fora 9%, CPUCore_3 7%, HostTiming 6%, CPUCore_5 4%
+cpu 13 (nucleo fisico 6):  63.2% ocupada: CPUCore_4 11%, CPUCore_5 11%, CPUCore_1 8%, fora 7%, CPUCore_2 7%
+cpu 14 (nucleo fisico 7):  39.0% ocupada: fora 11%, CPUCore_0 11%, CPUCore_3 5%, VulkanWorker 4%
+cpu 15 (nucleo fisico 7):  51.3% ocupada: CPUCore_4 10%, CPUCore_5 10%, fora 8%, CPUCore_1 7%, CPUCore_2 6%

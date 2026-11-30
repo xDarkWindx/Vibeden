@@ -2,7 +2,7 @@
 
 Parecer do lote anterior em `critical-path-study.md` 10.105. O item 1 passa à frente dos outros (usuário, 2026-11-30).
 
-## 1. Leva 1 da desserialização: rascunho 10.125 e o diff do E2-2
+## 1. Desserialização: rascunhos 10.125 e 10.126 e o diff do E2-2
 
 Classe contrato (P1, sincronização entre a trás e a render) e mudança de padrão (P2). Rascunho em
 `critical-path-study.md` 10.125; a medida que o sustenta, em 10.108, 10.52, 10.123 e 10.124. Pede-se:
@@ -10,6 +10,10 @@ Classe contrato (P1, sincronização entre a trás e a render) e mudança de pad
   "Não muda" está completa? O padrão `on` no `dev` antes do A/B cabe (`AGENTS.md` 4)?
 - **P2:** leitura do diff do E2-2 (`daf9035..`, 10.45; nunca revisado), que vira padrão.
 - **Roteiro do supervisor:** falta alguma conferência para um agente barato não deixar passar erro de um mais barato?
+- **10.126, a moldura:** as três estruturas cobrem as classes A e B da tabela? Algum sítio não cabe em nenhuma? O modelo
+  único de pacote (`locked` | `map` | `verify`) basta como conferência embutida?
+- **10.126, consumidor 3 (T1 a T3):** os sítios que armam textura e shader estão completos? Passar o aviso de texturas
+  para depois do store muda algo que a lista "Não muda" não cobre?
 - P3, X2 e X4 são experimentos de `AGENTS.md` 4.1: não pedem parecer agora.
 
 ## 2. Retirada de quatro chaves de experimento (`92c313fd`..`1ca41001`)

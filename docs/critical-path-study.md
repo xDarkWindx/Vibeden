@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila** (usuário, 2026-11-30); quatro fundações (F1 a F4). Leva 1 de F1 (P1 a P3 e a carona): `em desenho`, rascunho com o revisor; F3, F1(b) e F2(a): `aberto`, desenho do planejador. Implementação à espera do usuário | 10.122 a 10.125 |
+| Desserialização (RFC externa) | **primeiro na fila** (usuário, 2026-11-30). Desenho geral em três estruturas (G1 donos por página, G2 posição pendente, G3 pacote imutável) e nove consumidores: `em desenho`, rascunho com o revisor; os consumidores 1 a 3 têm pacotes (P1, P2, T1 a T3), os 4 a 9 são desenho do planejador. Implementação à espera do usuário | 10.122 a 10.126 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -3539,8 +3539,8 @@ está apoiado em ruído.
 ### 10.124 Leitura do ETL e dos perfis de CPU de `8584985f` (planejador, 2026-11-30; capturas do usuário com admin)
 
 Padrão (`play`), FE na praça e Ocarina embaixo da sacada, uma captura de cada: ledger do ETL (2,19 e 1,67 s) e perfil
-de CPU com PDB (10,6 e 10,8 s). A captura deixa o jogo mais lento: valem as proporções. Do FE veio só a saída do
-`etl-ledger` (sem os núcleos do jogo); do Ocarina veio o `.etl`, lido aqui por núcleo. Guardado:
+de CPU com PDB (10,6 e 10,8 s). A captura deixa o jogo mais lento: valem as proporções. Os dois `.etl` foram relidos aqui por
+núcleo do jogo (quem acorda cada um) e por CPU lógica (quem roda onde). Guardado:
 `docs/logs/2026-11-30-etl-8584985/`. Tudo abaixo é medido, uma captura; o que é hipótese está dito.
 
 | Thread | FE (ms/s) | Ocarina (ms/s) |
@@ -3571,13 +3571,21 @@ Perfil do `CPUCore_0`: no FE (630 ms/s), 81,8% é código do jogo e 8,4% o camin
 2. **FE: metade do giro em `Park` é `LendDraw`**, e 300 a 340 dos empréstimos/s são orçamento de amostras (10.123),
    que o `e2-2` corta (10.52). Também já está escrito.
 3. **FE: confirma as duas cadeias.** O anel seca uma vez por quadro, ~7 ms, esperando o `CPUCore_3` enviar; o
-   `CPUCore_0` dorme 40% do tempo. Quem o acorda não está no ledger: falta o `.etl` do FE.
-4. **Novo, FE: a trás espera 95 ms/s por trava que um núcleo do jogo segura por 0,25 a 0,56 ms.** Não é o corpo do
-   `OnCPUWrite` (microssegundos). Candidatos (hipótese): o pouso de leitura (`LandReadDownload`, 27/s) e a aplicação
-   das escritas seguradas a cada lista (`OnCachedWrites`). Sem saber quem segura, o desenho de F3 mira o alvo errado.
+   `CPUCore_0` dorme 40% do tempo: 274 ms/s acordado por outros núcleos do jogo (espera do próprio jogo), 66 pela trás
+   (45 em 3 esperas longas por segundo) e 48 pela render.
+4. **Novo, FE: os núcleos do jogo dormem mais pela render do que pela trás.** Somados os cinco: **230 ms/s acordados
+   pela `GPURender`** (4.586 esperas/s de ~50 µs, ~46 ms/s em cada núcleo) contra 144 pela `GPUBack`. A trava que a
+   render segura é a do cache de texturas, que `RasterizerVulkan::OnCPUWrite` toma em toda escrita que o cache de
+   buffers não segura, mesmo em página só de buffer (verificado no código). No sentido contrário, a trás dorme 95 ms/s
+   por trava que um núcleo do jogo segura por 0,25 a 0,56 ms (o `CPUCore_3` em 41 dos 95); quem segura tanto, o ETL
+   não diz.
 5. **Ocarina: o `CPUCore_0` não dorme em trava nem em GPU.** Lá F3 é custo de CPU (relógio e leitura lenta, ~12% do
    núcleo), não espera; se os outros 70% são trabalho ou laço de espera do jogo, a captura não diz.
 6. **Nos dois: `ConfigureImpl` (a metade de buffers do draw) é 20 a 25% da trás.** É F1(b), o maior bloco de trabalho.
+7. **Nos dois, fora do pipeline:** a `HostTiming` fica 98% na CPU e roda em qualquer CPU lógica, inclusive nas duas do
+   núcleo físico da frente (FE: 26% da CPU 3; Ocarina: 15 e 16% das CPUs 2 e 3) e nas da render; o `VulkanWorker`
+   também não tem lugar; e os núcleos do jogo migram por dez CPUs lógicas (o `CPUCore_0` do Ocarina, 87% ocupado,
+   passa 10 a 16% em cada uma de seis). A trás fica sozinha no núcleo dela.
 
 ### 10.125 Desenho da leva 1 de F1, em pacotes para codadores supervisionados (rascunho do planejador, 2026-11-30; sobre `e39332b4`)
 
@@ -3692,3 +3700,138 @@ F1(b), a metade de buffers do draw; o blit postado do FE e o dispatch; F2(a).
 
 **Estado:** `em desenho`. O rascunho vai ao revisor (`inbox/reviewer.md`), junto com o diff do E2-2, que P2 promove.
 Código só depois do parecer e do "vai" do usuário.
+
+### 10.126 Desenho geral da desserialização: três estruturas, muitos consumidores (rascunho do planejador, 2026-11-30; sobre `38a1e443`)
+
+**Pedido do usuário (2026-11-30):** sem visão de túnel, levar tudo em conta, generalizar. Esta seção passa a ser a
+moldura; as frentes F1 a F4 de 10.123 e os pacotes de 10.125 cabem nela como consumidores. O que segue é desenho; os
+números são os medidos em 10.123 e 10.124.
+
+**O quadro inteiro, por classe de custo e não por sítio:**
+
+| Classe | O que é | FE | Ocarina |
+| --- | --- | --- | --- |
+| **A. Espera por não saber** | uma thread espera ou trava porque não sabe se a outra ainda tem algo no que ela vai tocar | | |
+| A1 | trás espera a render (giro em `Park` + sono) | 87 + 22 ms/s | 133 + 14 ms/s |
+| A2 | frente espera a trás (corte, acquire, lista) | ~410 a 450 ms/s | ~470 a 565 ms/s, com a trás ocupada |
+| A3 | núcleos do jogo param em trava de cache | pela render ~230, pela trás ~144 ms/s | `OnCPUWrite` 80 a 107, `other` 231 a 282 ms/s |
+| A4 | trás dorme por trava que um núcleo segura | 95 ms/s | ~19 ms/s |
+| A5 | jogo espera a GPU para ler de volta | 43 a 50 ms/s | 140 a 250 ms/s |
+| **B. Trabalho na thread cheia** | a trás faz o que a render (10 a 17 ms de giro por quadro) poderia fazer, ou o que não precisava | | |
+| B1 | metade de buffers do draw (`ConfigureImpl`) | 24,8% da trás | 19,9% |
+| B2 | entrega do draw (`Fill`, `CaptureHandles`, orçamento de amostras) | 7,4% | 16,0% |
+| B3 | compute | 10,9% | 10,2% |
+| B4 | executar as palavras (`BackLoopImpl`, `Execute`, `ProcessDirtyRegisters`) | 13,9% | 11,9% |
+| **C. Jogo e hospedeiro** | fora do pipeline da GPU | | |
+| C1 | CPU do núcleo mais ocupado do jogo | 21,6 ms por quadro no ETL, 23,5 a 24,5 nas estatísticas (82% código do jogo, 8,4% escrita lenta): teto de ~41 a 46 FPS | 87,5% na CPU (70% código do jogo, ~12% relógio e leitura lenta) |
+| C2 | colocação das threads | `HostTiming` 98% numa CPU, também no núcleo da frente; núcleos do jogo migrando | igual |
+
+**Três estruturas resolvem as classes A e B.** Cada uma já existe em pedaços feitos sítio a sítio; o desenho é uma
+forma só para cada, e todo sítio vira consumidor dela atrás de política.
+
+**G1. Donos por página** (classes A3, A4, A5 e a leitura lenta de C1). Para cada página de 4 KiB, um bit por dono:
+cache de texturas, shaders, buffer rastreado limpo, buffer escrito pela GPU, query, lista. Cada bit segue o
+protocolo que `QuietPages` já tem e já testa: o dono limpa o bit **antes** de ler a memória do jogo; quem escreve
+grava, faz a barreira e **depois** testa; quem liga confere a época. Quem consulta escolhe os donos que lhe importam e
+só toma a trava do dono cujo bit está limpo. Hoje há cinco registros parciais disso: `QuietPages` (todos os donos num
+bit só), `HeldWriteMirror` (buffer escrito pela GPU, lista), `SessionGpuWrittenPages`, os bits de página do
+`IsRegionGpuModified` e `VolatilePages`. **Forma:** uma instância da classe `QuietPages` por dono, atrás de um índice
+de donos; nenhuma classe nova, e os testes e mutantes da classe valem para todas. Consumidores:
+
+| Consumidor de G1 | Donos consultados | Tamanho |
+| --- | --- | --- |
+| escrita do jogo, metade de texturas | textura, shader | FE 230 ms/s |
+| escrita do jogo, metade de buffers | buffer limpo, buffer da GPU, lista (e os keeps de UBO) | FE ~144 + os 95 da trás |
+| leitura do jogo e `GetFlushArea` | buffer da GPU, textura da GPU, query | Ocarina 231 a 282 ms/s e 3,4 M leituras lentas/s |
+| invalidação (o `QuietPages` de hoje) | todos | já feito |
+| `CaptureHandles` | buffer da GPU | 61 mil consultas/s, 80% já por bit |
+| classificação de lista na frente | lista | já feito (`gpu_written_lists`) |
+
+**G2. Posição pendente por página** (classes A1 e A2). Para cada página, o número do último pacote postado, ou a
+última posição do anel, que ainda a lê ou escreve. Quem precisa da página espera **até aquele número** e não espera se
+ele já passou. Hoje: `posted_query_packet` (só reports; é o P1), `RenderPages::Marks` (bits grudentos de "tem ou já
+teve": depois do primeiro uso, toda escrita na página alcança a render para sempre) e, na frente, o corte que espera
+tudo. Na referência é `Reached`, `GuestWriteOpMark` e `last_writer_position` (10.123). Consumidores:
+
+| Consumidor de G2 | Hoje | Tamanho |
+| --- | --- | --- |
+| leitura de memória de macro (`FlushRegion`) | alcança a render inteira | Ocarina 146 ms/s: **P1** |
+| escrita de stream, upload inline, blit e cópia, invalidação, query, `WaitForIdle` | alcança a render inteira, ou não, pelos bits grudentos | FE ~40 ms/s de `Park`, Ocarina ~30 |
+| corte, acquire e lista na frente | espera a trás inteira (e a render) | FE ~410, Ocarina ~500 ms/s; só aparece com a trás mais curta |
+
+**G3. Pacote imutável** (classe B e os empréstimos). Tudo o que a render precisa de um draw, dispatch, blit ou fence
+vai no pacote, por valor ou por referência a bytes que não mudam mais; a trás nunca empresta, a render nunca lê
+estado da trás. O draw já é assim, menos a metade de buffers; dispatch, blit, fence e o draw sem orçamento de
+amostras ainda rodam na trás. Consumidores: o draw sem orçamento (**P2**, `e2-2`); dispatch, blit e fence (a
+referência posta os três); a metade de buffers (cópia de UBO com fonte imutável, B1).
+
+**Classe C não se resolve com essas três.** C1 é teto: no FE, G1 tira do núcleo 0 a escrita lenta e as esperas (4 a
+5 ms por quadro); o resto é código do jogo. C2 é item próprio e barato de medir (experimento de `AGENTS.md` 4.1):
+`HostTiming` e `VulkanWorker` fora dos núcleos da frente e da render, e o núcleo mais ocupado do jogo sem migrar. A
+tentativa de 10.117 não mostrou ganho; a hipótese de que ela não pegou a `HostTiming` (criada antes) segue sem medida.
+
+**Um modelo só de pacote de consumidor.** É o que o supervisor e os codadores repetem (roteiro de 10.125):
+1. A decisão pura num header já testado: entradas → pular, esperar até N, ou caminho antigo; tabela-verdade e um
+   mutante por entrada.
+2. Política com o nome do consumidor: `locked` (o caminho de hoje, intacto) | `map` | `verify`. `verify` roda o
+   caminho antigo e compara com o que o mapa responderia; `disagree` é contado, logado e tem de dar 0.
+3. Contadores por segundo: pulou, foi ao caminho antigo, `disagree`.
+4. A fiação no sítio.
+5. Windows: uma partida `verify` por jogo, depois pares `locked` contra `map`, lendo a grandeza direta do consumidor.
+6. O padrão `map`, em commit próprio.
+
+O P1 de 10.125 já tem essa forma (é o primeiro consumidor de G2); o P2 é o primeiro de G3.
+
+**Ordem dos consumidores, pelo tamanho somado nos dois jogos:**
+
+| # | Consumidor | Estrutura | Estado do desenho |
+| --- | --- | --- | --- |
+| 1 | leitura de memória de macro | G2 | pronto: P1 (10.125) |
+| 2 | draw sem orçamento de amostras | G3 | pronto: P2 (10.125) |
+| 3 | escrita do jogo, metade de texturas | G1 | abaixo |
+| 4 | leitura do jogo e `GetFlushArea` | G1 | a fazer |
+| 5 | escrita do jogo, metade de buffers | G1 | a fazer, depois do censo P3 |
+| 6 | os outros alcances da trás | G2 | a fazer |
+| 7 | dispatch, blit e fence postados | G3 | a fazer, com a referência |
+| 8 | metade de buffers do draw | G3 | a fazer |
+| 9 | esperas da frente | G2 | a fazer, com a referência |
+| — | colocação das threads (C2) | — | experimento, em paralelo |
+
+#### G1, consumidor 3: a metade de texturas da escrita do jogo
+
+- **Hoje (verificado):** `RasterizerVulkan::OnCPUWrite` roda antes do store. Se o cache de buffers não segura a
+  escrita, toma `texture_cache.mutex`, chama `texture_cache.WriteMemory` e depois `pipeline_cache.InvalidateRegion`.
+  A render segura essa trava enquanto toca os draws.
+- **Depois:** dois donos de G1, textura e shader. **Armam** (limpam o bit antes de ler a memória) os mesmos sítios
+  que já armam o `QuietPages` geral: `TextureCache::ArmQuietPages`, os dois `Arm` do registro de imagem e o registro
+  de entrada do `ShaderCache`. **Lê** a escrita do jogo, **depois do store**: `OnCPUWrite` só anota a faixa num
+  `thread_local`, e o gancho que já existe em todo sítio de escrita (`CompleteRasterizerWrite`, de LW-B1) testa os
+  dois bits e `HasPendingRemovals`. Quieto: nada. Não quieto: o caminho de hoje, com a trava. **Liga** esse mesmo
+  caminho, quando a classificação sob a trava não acha imagem (`WriteMemoryWouldMark`) nem shader (`AnyEntryOnPages`),
+  com `SetBatch` na época lida antes de classificar. É o molde de `RasterizerVulkan::InnerInvalidation`.
+- **Por que é correto:** com o bit ligado vale a prova do topo de `quiet_pages.h` (quem viu o bit depois do store
+  vem antes do `Arm`, e o cache lê a memória depois do `Arm`: lê o byte novo). Com o bit limpo, avisar depois do
+  store é a ordem que as invalidações já usam. A ordem de hoje (avisar antes do store) deixa uma janela em que o
+  cache relê entre o aviso e o store; a nova a fecha na metade de texturas.
+- **Intercalações:** (a) núcleo grava, testa ligado; render arma e lê: lê o byte novo. (b) Núcleo testa limpo: toma
+  a trava e marca, como hoje. (c) Quem liga contra quem arma: o `SetBatch` liga e depois confere a época, o `Arm` sobe
+  a época e depois limpa (contrato existente). (d) Faixa anotada sem store (exclusiva que falha): o gancho roda igual,
+  e um aviso a mais é inofensivo. (e) Mais faixas do que cabem no `thread_local` (apelidos): a que sobra faz na hora
+  o caminho de hoje, contada.
+- **Não muda:** a metade de buffers, antes do store, sob `buffer_cache.mutex`, e o retorno dela; a escrita segurada
+  (pelo retorno ou pelo espelho) continua sem aviso de texturas; `locked` é o código de hoje na ordem de hoje.
+- **Política:** `cpu_write_texture_notice` = `locked` | `map` | `verify`, padrão `locked`.
+- **Grandeza direta:** `Cache locks: OnCPUWrite` (FE ~780 ms/s) e, no ETL, os núcleos acordados pela render (230 ms/s).
+  **Previsto (hipótese):** a espera cai 40 a 60%; FE −1 a −2 ms por quadro pelo lado do jogo. **Derruba:** `disagree`
+  acima de 0; textura velha em jogo; espera sem cair 30%.
+- **Pacotes** (no modelo acima): **T1**, o índice de donos com as duas instâncias e a ajuda que arma o dono e o mapa
+  geral juntos, sem leitor (comportamento igual; `quiet_pages.h`, `texture_cache.h` com CRLF, `shader_cache.cpp`, a
+  criação no `vk_rasterizer.cpp`; testes e mutantes: a ajuda arma os dois mapas, e armar por outro dono não toca
+  estes). **T2**, a política, a faixa anotada, o leitor no gancho, quem liga, os contadores e o `verify`
+  (`policy_registry.h`, `core/memory.cpp`, `gpu.h` e `.cpp`, `rasterizer_interface.h`, `vk_rasterizer.h` e `.cpp`,
+  `draw_shortcuts.h` para a decisão pura). **T3**, o padrão `map`, depois da medida.
+- **Lacunas declaradas:** a referência não foi lida para este ponto; o OpenGL e o rasterizador nulo ficam em
+  `locked`; nada disto foi compilado.
+
+**Estado:** `em desenho`; rascunho com o revisor, junto de 10.125. Os consumidores 4 a 9 são desenhos a fazer, do
+planejador, um por vez, cada um no modelo acima. Código só depois do parecer e do "vai" do usuário.

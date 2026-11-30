@@ -1,0 +1,44 @@
+capture 2192.6 ms
+CPUCore_0          cpu  599.6 ms/s  waiting  394.9 ms/s in   3364 waits/s
+     CPUCore_1 373/s 74.2 ms/s (0.199 ms); CPUCore_4 474/s 71.9 ms/s (0.152 ms); GPUBack 369/s 65.8 ms/s (0.179 ms); CPUCore_3 542/s 65.0 ms/s (0.120 ms); CPUCore_2 379/s 56.8 ms/s (0.150 ms); GPURender 729/s 47.7 ms/s (0.065 ms)
+     wait time by length (ms/s): <0.05 45.0, <0.5 127.6, <2 39.0, <8 32.3, >=8 156.3
+CPUCore_1          cpu  298.8 ms/s  waiting  696.8 ms/s in   3385 waits/s
+     HostTiming 280/s 199.4 ms/s (0.713 ms); CPUCore_0 587/s 151.3 ms/s (0.258 ms); CPUCore_2 301/s 108.7 ms/s (0.361 ms); CPUCore_4 265/s 86.1 ms/s (0.324 ms); CPUCore_3 317/s 76.9 ms/s (0.243 ms); GPURender 965/s 46.4 ms/s (0.048 ms)
+     wait time by length (ms/s): <0.05 40.1, <0.5 164.5, <2 225.9, <8 115.2, >=8 155.3
+CPUCore_2          cpu  313.9 ms/s  waiting  681.1 ms/s in   3162 waits/s
+     CPUCore_0 570/s 220.9 ms/s (0.388 ms); HostTiming 186/s 137.0 ms/s (0.738 ms); CPUCore_1 306/s 114.5 ms/s (0.374 ms); CPUCore_4 261/s 75.3 ms/s (0.289 ms); CPUCore_3 283/s 66.1 ms/s (0.234 ms); GPURender 924/s 44.7 ms/s (0.048 ms)
+     wait time by length (ms/s): <0.05 37.2, <0.5 145.1, <2 245.2, <8 100.2, >=8 157.5
+CPUCore_3          cpu  316.7 ms/s  waiting  678.2 ms/s in   3283 waits/s
+     CPUCore_0 676/s 207.2 ms/s (0.306 ms); CPUCore_1 307/s 141.2 ms/s (0.459 ms); CPUCore_4 282/s 93.0 ms/s (0.330 ms); CPUCore_2 304/s 85.2 ms/s (0.280 ms); CPUCore_5 57/s 79.6 ms/s (1.407 ms); GPURender 1007/s 45.4 ms/s (0.045 ms)
+     wait time by length (ms/s): <0.05 41.7, <0.5 138.8, <2 141.0, <8 261.0, >=8 99.8
+CPUCore_4          cpu  378.1 ms/s  waiting  613.4 ms/s in   3134 waits/s
+     AudioRenderSystemManager 94/s 123.0 ms/s (1.309 ms); CPUCore_0 494/s 112.2 ms/s (0.227 ms); CPUCore_2 267/s 85.4 ms/s (0.319 ms); CPUCore_3 270/s 79.6 ms/s (0.295 ms); CPUCore_1 260/s 76.7 ms/s (0.294 ms); HostTiming 78/s 52.3 ms/s (0.671 ms)
+     wait time by length (ms/s): <0.05 38.2, <0.5 140.8, <2 168.1, <8 173.4, >=8 97.1
+CPUCore_5          cpu  234.3 ms/s  waiting  764.5 ms/s in    798 waits/s
+     HostTiming 546/s 656.7 ms/s (1.202 ms); CPUCore_4 101/s 82.2 ms/s (0.812 ms); CPUCore_3 124/s 18.8 ms/s (0.152 ms); idle 3/s 3.4 ms/s (1.239 ms); CPUCore_0 8/s 1.8 ms/s (0.216 ms); CPUCore_1 1/s 1.3 ms/s (0.956 ms)
+     wait time by length (ms/s): <0.05 3.5, <0.5 47.7, <2 378.0, <8 335.5, >=8 0.0
+GPU                cpu  327.6 ms/s  waiting  670.1 ms/s in    604 waits/s
+     GPUBack 572/s 447.5 ms/s (0.782 ms); CPUCore_3 26/s 175.7 ms/s (6.881 ms); CPUCore_0 5/s 46.9 ms/s (8.574 ms); preempted 1/s 0.0 ms/s (0.020 ms)
+GPUBack            cpu  620.4 ms/s  waiting  375.7 ms/s in    800 waits/s
+     GPU 28/s 202.4 ms/s (7.274 ms); GPURender 319/s 69.6 ms/s (0.218 ms); CPUCore_3 72/s 40.6 ms/s (0.564 ms); CPUCore_2 56/s 23.9 ms/s (0.430 ms); CPUCore_4 49/s 15.5 ms/s (0.317 ms); CPUCore_1 61/s 15.3 ms/s (0.253 ms)
+GPUFencingThread   cpu    5.4 ms/s  waiting  992.0 ms/s in    212 waits/s
+     GPUBack 104/s 837.9 ms/s (8.058 ms); idle 56/s 118.2 ms/s (2.124 ms); other 7/s 21.3 ms/s (3.108 ms); CPUCore_3 1/s 5.6 ms/s (4.117 ms); CPUCore_0 1/s 3.5 ms/s (2.561 ms); CPUCore_5 3/s 1.7 ms/s (0.520 ms)
+GPURender          cpu  537.1 ms/s  waiting  457.6 ms/s in    144 waits/s
+     GPUBack 98/s 397.4 ms/s (4.053 ms); CPUCore_1 4/s 19.1 ms/s (4.641 ms); CPUCore_0 6/s 15.1 ms/s (2.545 ms); idle 13/s 8.7 ms/s (0.655 ms); CPUCore_3 2/s 7.9 ms/s (3.470 ms); CPUCore_2 4/s 6.2 ms/s (1.501 ms)
+HostTiming         cpu  988.2 ms/s  waiting    0.7 ms/s in    255 waits/s
+     preempted 249/s 3.2 ms/s (0.013 ms); CPUCore_4 2/s 0.3 ms/s (0.126 ms); idle 0/s 0.2 ms/s (0.483 ms); CPUCore_0 1/s 0.1 ms/s (0.141 ms); CPUCore_5 1/s 0.1 ms/s (0.050 ms); audio 1/s 0.0 ms/s (0.041 ms)
+
+woken by, ms/s (count/s):
+CPUCore_0: GPUBack 65.8 (369); GPURender 47.7 (729); GPU 0.0 (0); GPUFencingThread 1.4 (3); cores 274.3 (1779); idle 5.6 (5); other 5.3 (479)
+     waits >= 2 ms: GPUBack 45.5 (3/s); GPURender 7.4 (0/s); cores 134.7 (14/s); idle 1.1 (0/s)
+CPUCore_1: GPUBack 18.6 (286); GPURender 46.4 (965); HostTiming 199.4 (280); cores 422.9 (1470); idle 0.5 (1); other 13.1 (382)
+     waits >= 2 ms: GPUBack 7.3 (0/s); HostTiming 23.9 (5/s); cores 231.6 (35/s); other 7.7 (0/s)
+CPUCore_2: GPUBack 17.1 (256); GPURender 44.7 (924); HostTiming 137.0 (186); cores 476.9 (1422); idle 5.0 (6); other 4.4 (369)
+     waits >= 2 ms: GPUBack 5.5 (0/s); HostTiming 5.4 (1/s); cores 246.8 (31/s)
+CPUCore_3: GPUBack 17.4 (266); GPURender 45.4 (1007); cores 606.2 (1627); idle 7.9 (4); other 5.3 (379)
+     waits >= 2 ms: GPUBack 5.5 (0/s); cores 348.7 (91/s); idle 5.6 (1/s); other 1.1 (0/s)
+CPUCore_4: GPUBack 25.3 (234); GPURender 45.8 (961); HostTiming 52.3 (78); cores 354.6 (1325); idle 7.9 (4); other 131.7 (531)
+     waits >= 2 ms: GPUBack 15.3 (1/s); HostTiming 6.7 (1/s); cores 167.6 (31/s); idle 5.2 (1/s); other 75.7 (19/s)
+CPUCore_5: HostTiming 656.7 (546); cores 104.1 (235); idle 3.4 (3); other 0.4 (13)
+     waits >= 2 ms: HostTiming 317.4 (132/s); cores 18.0 (8/s)
+all cores: GPUBack 144.3 (1412); GPURender 230.1 (4586); GPU 0.0 (0); VulkanWorker 0.0 (0); GPUFencingThread 1.4 (3); HostTiming 1045.5 (1090); cores 2239.1 (7859); idle 30.1 (24); other 160.3 (2153)

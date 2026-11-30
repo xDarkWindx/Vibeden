@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 42630 KiB em 42 pastas, 154 partidas.
+- Total guardado: 42638 KiB em 42 pastas, 154 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -196,7 +196,9 @@ está na linha da pasta no `README.md`.
 | `2026-11-30-etl-8584985` | `anexo-perfil-cpu-fe-8584985.json.gz` | gz | `critical-path-study.md` 10.124 | `2dcac4b6` | 55 |
 | `2026-11-30-etl-8584985` | `anexo-etl-ocarina-8584985.txt` | txt | `critical-path-study.md` 10.124 | `ca56995b` | 3 |
 | `2026-11-30-etl-8584985` | `anexo-etl-nucleos-ocarina-8584985.txt` | txt | `critical-path-study.md` 10.124 | `63fde174` | 3 |
+| `2026-11-30-etl-8584985` | `anexo-etl-nucleos-fe-8584985.txt` | txt | `critical-path-study.md` 10.124 | `8084de19` | 5 |
 | `2026-11-30-etl-8584985` | `anexo-etl-fe-8584985.txt` | txt | `critical-path-study.md` 10.124 | `c231d658` | 2 |
+| `2026-11-30-etl-8584985` | `anexo-etl-cpus-8584985.txt` | txt | `critical-path-study.md` 10.124 | `0fcac1e8` | 3 |
 | `2026-11-26-e0-a8e735f` | `anexo-perfil-cpu-ocarina-a8e735f.json.gz` | gz | `critical-path-study.md` 9.5 | `67d5d667` | 60 |
 | `2026-11-26-e0-a8e735f` | `anexo-perfil-cpu-fe-a8e735f.json.gz` | gz | `critical-path-study.md` 9.5 | `2b5c3569` | 58 |
 | `2026-11-26-e0-a8e735f` | `anexo-etl-ocarina-a8e735f.txt` | txt | `critical-path-study.md` 9.5 | `8fc20145` | 3 |
