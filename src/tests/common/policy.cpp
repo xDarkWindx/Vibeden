@@ -2223,7 +2223,8 @@ TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectab
         CHECK(s.resolution.problems.empty());
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", list_cut_render_wait=verify (origin: EDEN_POLICY; experimental: diagnostic: the mark's wait, then the "
-            "full wait as with all; boundary: process)"));
+            "full wait as with all, the entry's words compared around it; a difference is counted (disagree) and "
+            "logged; boundary: process)"));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "list_cut_render_wait=all"}});

@@ -569,6 +569,9 @@ struct CutMarkHooks {
     std::atomic<unsigned> drain_calls{};
     u64 consumed_at_first_cut{~u64{}};
     RT::CutRenderWait first_mode{RT::CutRenderWait::All};
+    // Verify's cases: whether the mark's wait leaves R behind, and a guest word R writes in the full wait (null: none).
+    bool leave_behind{};
+    u8* write_in_full{};
 
     explicit CutMarkHooks(VideoCommon::GpuSplit& split_) : split{&split_} {
         VideoCommon::SessionLifecycle::Current().Hooks().front_drain.context.store(this, std::memory_order_relaxed);
@@ -580,8 +583,12 @@ struct CutMarkHooks {
                     hooks.consumed_at_first_cut = SplitHarness::Consumed(*hooks.split);
                     hooks.first_mode = request->mode;
                 }
+                request->behind = hooks.leave_behind;
                 ++hooks.cut_calls;
             } else {
+                if (hooks.write_in_full != nullptr) {
+                    ++*hooks.write_in_full;
+                }
                 ++hooks.drain_calls;
             }
             return false;
@@ -635,6 +642,65 @@ TEST_CASE("N1: a list cut asks the render thread for the guest write mark only a
                 // verify still owes the full wait; mark does not.
                 CHECK(hooks.drain_calls.load() == (mode == W::Verify ? 1u : 0u));
             }
+        }
+    }
+}
+
+TEST_CASE("N1 verify: the entry's words are compared around the one full wait; a change is a disagreement",
+          "[cmd-integration][n1]") {
+    using W = RT::CutRenderWait;
+    struct Row {
+        const char* name;
+        W mode;
+        bool behind;
+        bool write;
+        u64 cuts, behind_count, compared, disagree;
+        unsigned drains;
+    };
+    const Row rows[] = {
+        // R caught up at the mark: the full wait is still made, nothing can differ, nothing compared.
+        {"verify, R caught up", W::Verify, false, false, 1, 0, 0, 0, 1},
+        // R behind, its later packets write nothing the entry holds: compared, equal.
+        {"verify, R behind, words kept", W::Verify, true, false, 1, 1, 1, 0, 1},
+        // R behind and a later packet writes a word of the entry: the disagreement mark would have missed.
+        {"verify, R behind, a word written", W::Verify, true, true, 1, 1, 1, 1, 1},
+        // mark: counted, no full wait, no comparison.
+        {"mark, R behind", W::Mark, true, false, 1, 1, 0, 0, 0},
+    };
+    for (const Row& row : rows) {
+        DYNAMIC_SECTION(row.name) {
+            (void)RT::cut_counters.Take();
+            Fixture fixture;
+            CutMarkHooks hooks{fixture.split};
+            hooks.leave_behind = row.behind;
+            // The entry is at 4092 (Push): its second word.
+            hooks.write_in_full = row.write ? fixture.channel->memory_manager_owner->data.data() + 4096 : nullptr;
+            Cancel(true);
+            ReferenceBackend backend;
+            fixture.p.BindRasterizer(&backend);
+            Engine engine;
+            fixture.p.BindSubchannel(&engine, 0, Tegra::Engines::EngineTypes::Fermi2D);
+            Tegra::CommandListDiagnosticHarness::EnableListCuts(fixture.p);
+            Push(fixture, Increasing(), false);
+            SplitHarness::CutRenderWait(fixture.split, row.mode);
+            SplitHarness::CutPosition(fixture.split, 1, 0);
+            std::jthread back{[&] {
+                while (SplitHarness::Published(fixture.split) == 0) {
+                    std::this_thread::yield();
+                }
+                SplitHarness::StoreConsumed(fixture.split, 1);
+            }};
+            CHECK(Tegra::CommandListDiagnosticHarness::Step(fixture.p));
+            back.join();
+            SplitHarness::CutRenderWait(fixture.split, W::All);
+            CHECK(hooks.cut_calls.load() == 1);
+            CHECK(hooks.drain_calls.load() == row.drains);
+            const RT::CutWaitCounters::Snapshot s = RT::cut_counters.Take();
+            CHECK(s.cuts == row.cuts);
+            CHECK(s.behind == row.behind_count);
+            CHECK(s.compared == row.compared);
+            CHECK(s.uncovered == 0);
+            CHECK(s.disagree == row.disagree);
         }
     }
 }

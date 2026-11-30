@@ -433,14 +433,17 @@ inline constexpr std::array<Machine::Mode, 2> kPayloadQueryOnEngineModes{{
 // only with render_thread=on (inactive, said in the log, otherwise): how far the split's front waits for the render
 // thread at a list cut, after the back reached the cut. "all": every posted packet and the back's carried operations,
 // as before. "mark": only up to the guest write mark, the last packet that carries a write the render thread makes to
-// guest memory without a loan (a report, a posted wait for idle's sync). "verify": the mark's wait, then the full one.
+// guest memory without a loan (a report, a posted wait for idle's sync). "verify": the mark's wait, then the full one,
+// with the guest words of the entry the front reads compared around it (render_thread.h CutWaitCounters).
 // Read at each start of the split. No alias.
 inline constexpr std::array<Machine::Mode, 3> kListCutRenderWaitModes{{
     {"all", "compat", ""},
     {"mark", "experimental",
      "relaxed, declared (critical-path-study.md 10.129 N1): a list cut waits for the render thread only up to its last "
      "packet that writes guest memory (render_thread=on; inactive otherwise, said in the log)"},
-    {"verify", "experimental", "diagnostic: the mark's wait, then the full wait as with all"},
+    {"verify", "experimental",
+     "diagnostic: the mark's wait, then the full wait as with all, the entry's words compared around it; a difference "
+     "is counted (disagree) and logged"},
 }};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.

@@ -1172,6 +1172,48 @@ bool WaitForMark(Channel<Capacity>& channel, const std::atomic<bool>& pending_ca
     return waited;
 }
 
+/// N1, the counters of the "Render thread" line's list cut part (list_cut_render_wait other than all). Written by the
+/// split's front at its cuts (relaxed: one writer), taken by the report.
+struct CutWaitCounters {
+    std::atomic<std::uint64_t> cuts{};      ///< cuts that waited for R by the mark
+    std::atomic<std::uint64_t> behind{};    ///< ... that ended with R still behind (the candidates of verify)
+    std::atomic<std::uint64_t> compared{};  ///< verify: candidates whose entry words were compared around the full wait
+    std::atomic<std::uint64_t> uncovered{}; ///< verify: candidates not compared (no words to read: no coverage)
+    std::atomic<std::uint64_t> disagree{};  ///< verify: compared entries whose words changed in the full wait (must be 0)
+
+    struct Snapshot {
+        std::uint64_t cuts{}, behind{}, compared{}, uncovered{}, disagree{};
+    };
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.cuts = take(cuts);
+        s.behind = take(behind);
+        s.compared = take(compared);
+        s.uncovered = take(uncovered);
+        s.disagree = take(disagree);
+        return s;
+    }
+};
+inline CutWaitCounters cut_counters;
+
+/// The list cut part of the "Render thread" line: empty with the mode all (nothing is counted then).
+[[nodiscard]] inline std::string FormatCutWait(const CutWaitCounters::Snapshot& s, CutRenderWait mode, double seconds) {
+    if (mode == CutRenderWait::All) {
+        return {};
+    }
+    const auto per_s = [seconds](std::uint64_t count) {
+        return ShaderBuildStats::Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    std::string line = std::string{"; list_cut_render_wait="} + CutRenderWaitName(mode) + ": cuts " + per_s(s.cuts) +
+                       ", ended with R still behind " + per_s(s.behind);
+    if (mode == CutRenderWait::Verify) {
+        line += "; verify: compared " + per_s(s.compared) + ", not compared (no coverage) " + per_s(s.uncovered) +
+                ", disagree " + per_s(s.disagree) + " (must be 0)";
+    }
+    return line;
+}
+
 /// N1: a list cut's request to the front_drain hook, whose signature the session's registry fixes (bool(void*)): the
 /// front sets it only around its call (WaitForRenderAtCut), on its own thread. Null: the hook waits for everything.
 struct CutRequest {

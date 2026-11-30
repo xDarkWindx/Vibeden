@@ -1618,3 +1618,27 @@ TEST_CASE("render thread N1: the cut's request reaches the front_drain hook only
     CHECK_FALSE(alone.behind);
     CHECK(R::cut_request == nullptr);
 }
+
+TEST_CASE("render thread N1: the list cut part of the line, by mode; the counters are a window's", "[render-thread][n1]") {
+    R::CutWaitCounters counters;
+    counters.cuts.store(40);
+    counters.behind.store(20);
+    counters.compared.store(12);
+    counters.uncovered.store(6);
+    counters.disagree.store(2);
+    const R::CutWaitCounters::Snapshot s = counters.Take();
+    CHECK(s.cuts == 40);
+    CHECK(s.behind == 20);
+    CHECK(s.compared == 12);
+    CHECK(s.uncovered == 6);
+    CHECK(s.disagree == 2);
+    const R::CutWaitCounters::Snapshot empty = counters.Take();
+    CHECK(empty.cuts + empty.behind + empty.compared + empty.uncovered + empty.disagree == 0);
+    // all: nothing is counted and nothing printed.
+    CHECK(R::FormatCutWait(s, R::CutRenderWait::All, 2.0).empty());
+    CHECK(R::FormatCutWait(s, R::CutRenderWait::Mark, 2.0) ==
+          "; list_cut_render_wait=mark: cuts 20/s, ended with R still behind 10/s");
+    CHECK(R::FormatCutWait(s, R::CutRenderWait::Verify, 2.0) ==
+          "; list_cut_render_wait=verify: cuts 20/s, ended with R still behind 10/s; verify: compared 6/s, not compared "
+          "(no coverage) 3/s, disagree 1/s (must be 0)");
+}

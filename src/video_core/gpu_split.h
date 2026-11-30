@@ -307,9 +307,13 @@ public:
     /// Before the front decides an entry: waits until the back ran everything up to the last cut (site DrainListCut).
     /// At most one wait per cut; nothing to wait for without the split or once the back passed it. The front holds no
     /// cache lock here.
-    void WaitListCut() {
+    /// docs/critical-path-study.md 10.129 N1, list_cut_render_wait=verify: a summary of the guest words of the entry the
+    /// front reads after the cut, taken after the mark's wait and again after the full one. False: none (the words cannot
+    /// be read: no coverage, counted).
+    using EntryDigest = bool (*)(void* context, u64* digest);
+    void WaitListCut(EntryDigest digest = nullptr, void* digest_context = nullptr) {
         if (cut_target > consumed_cache) [[unlikely]] {
-            WaitListCutSlow();
+            WaitListCutSlow(digest, digest_context);
         } else {
             RenderThread::ThrowIfFatalHalt();
         }
@@ -418,7 +422,7 @@ private:
         publish_check = RingPublish::CheckFrom(publish_mode, words);
     }
     void WaitForSpace(size_t words);
-    void WaitListCutSlow();
+    void WaitListCutSlow(EntryDigest digest, void* digest_context);
     /// Front: the wait of Drain and WaitUntil, counted under `site`. `target`: the consumed position that ends it.
     void WaitForPosition(u64 target, u32 site);
     /// Front: spins up to spin_limit pauses, then sleeps until the back moves `consumed`, until

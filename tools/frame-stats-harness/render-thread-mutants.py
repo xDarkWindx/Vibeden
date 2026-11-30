@@ -173,6 +173,11 @@ MUTATIONS = {
     "n1-all-skips-everything": ("    if (plan.everything) {\n        request.behind = false;", "    if (false) {\n        request.behind = false;"),
     "n1-request-not-set": ("    cut_request = &request;\n    return WaitForRenderAtDrain();", "    (void)request;\n    return WaitForRenderAtDrain();"),
     "n1-request-kept": ("            cut_request = nullptr;\n", "            (void)0;\n"),
+    # N1: the list cut part of the line.
+    "n1-line-all-printed": ("    if (mode == CutRenderWait::All) {\n        return {};\n    }\n    const auto per_s",
+                            "    if (false) {\n        return {};\n    }\n    const auto per_s"),
+    "n1-take-keeps-disagree": ("        s.disagree = take(disagree);", "        s.disagree = disagree.load(std::memory_order_relaxed);"),
+    "n1-line-disagree-as-compared": ("\", disagree \" + per_s(s.disagree)", "\", disagree \" + per_s(s.compared)"),
 }
 
 

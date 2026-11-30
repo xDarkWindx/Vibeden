@@ -10,6 +10,7 @@
 #include <intrin.h>
 #endif
 
+#include "common/log_budget.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -202,7 +203,9 @@ void GpuSplit::MaybeStart(Core::System& system_) {
                  "[ListCutRenderWait] list_cut_render_wait={}: a list cut waits for the render thread only up to its last "
                  "packet that writes guest memory{} (docs/critical-path-study.md 10.129 N1){}",
                  RenderThread::CutRenderWaitName(cut_render_wait),
-                 cut_render_wait == RenderThread::CutRenderWait::Verify ? ", then for everything as before" : "",
+                 cut_render_wait == RenderThread::CutRenderWait::Verify
+                     ? ", then for everything as before, the entry's words compared around that wait"
+                     : "",
                  render_on ? "" : "; inactive: render_thread is not on, there is no render thread to wait for");
     }
     ++starts;
@@ -467,7 +470,7 @@ void GpuSplit::WaitForPosition(u64 target, u32 site) {
     }
 }
 
-void GpuSplit::WaitListCutSlow() {
+void GpuSplit::WaitListCutSlow(EntryDigest digest, void* digest_context) {
     consumed_cache = consumed.load(std::memory_order_acquire);
     if (!active || consumed_cache >= cut_target) {
         RenderThread::ThrowIfFatalHalt();
@@ -505,13 +508,41 @@ void GpuSplit::WaitListCutSlow() {
         return;
     }
     // docs/critical-path-study.md 10.129 N1 (list_cut_render_wait): R only up to the guest write mark, which the hook
-    // reads now, after `consumed` reached the cut. The drain request above (front_waiting_drain) still made the back
-    // let go of its carried operations.
+    // reads now, after `consumed` reached the cut. The drain request of the wait above (front_waiting_drain, up while
+    // the front sleeps) is unchanged; the hook asks for E's carried operations only while they hold the mark.
     RenderThread::CutRequest request{cut_render_wait};
     (void)RenderThread::WaitForRenderAtCut(request);
-    if (cut_render_wait == RenderThread::CutRenderWait::Verify) {
-        // The full wait is still owed (the comparison around it is a later step of N1).
-        [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();
+    auto& counters = RenderThread::cut_counters;
+    counters.cuts.fetch_add(1, std::memory_order_relaxed);
+    if (request.behind) {
+        counters.behind.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (cut_render_wait != RenderThread::CutRenderWait::Verify) {
+        return;
+    }
+    // verify: the entry's words after the mark's wait, the full wait once (its effect, as all), the words again. Only a
+    // cut that left R behind can differ; one whose words cannot be read is counted as not compared.
+    u64 before = 0;
+    const bool covered = request.behind && digest != nullptr && digest(digest_context, &before);
+    [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();
+    if (!request.behind) {
+        return;
+    }
+    u64 after = 0;
+    if (!covered || !digest(digest_context, &after)) {
+        counters.uncovered.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    counters.compared.fetch_add(1, std::memory_order_relaxed);
+    if (after != before) {
+        counters.disagree.fetch_add(1, std::memory_order_relaxed);
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU,
+                      "[ListCutRenderWait] verify: the words of the entry after a list cut changed while the render "
+                      "thread played past the guest write mark (mark would have read them early); {} in this session",
+                      note.total);
+        }
     }
 }
 

@@ -406,8 +406,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         }
         // docs/critical-path-study.md 10.40: E's zpass bit against R's register (must be 0) is an alarm of the line too.
         const E2SamplesBudget::Snapshot e2_samples = E2SamplesBudget::counters.Take();
-        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm || seal_alarm || e2_samples.divergences != 0,
-                   "{}{}{}{}{}{}{}{}",
+        // docs/critical-path-study.md 10.129 N1: verify's disagreements (must be 0) are an alarm of the line too.
+        const RenderThread::CutWaitCounters::Snapshot cut_wait = RenderThread::cut_counters.Take();
+        STATS_LINE(Perf, Basic,
+                   render.OwnerProblems() != 0 || view_alarm || seal_alarm || e2_samples.divergences != 0 ||
+                       cut_wait.disagree != 0,
+                   "{}{}{}{}{}{}{}{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
                    render.mode == RenderThread::Mode::On
                        ? RenderView::FormatPosting(view, guard_catch_ups, run_ahead_writes,
@@ -430,7 +434,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    E2SamplesBudget::FormatLine(
                        e2_samples, seconds,
                        static_cast<E2SamplesBudget::Mode>(Core::Policy::Session().e2_samples_budget),
-                       render.mode == RenderThread::Mode::On, seals_paid));
+                       render.mode == RenderThread::Mode::On, seals_paid),
+                   // docs/critical-path-study.md 10.129 N1: empty with list_cut_render_wait=all.
+                   RenderThread::FormatCutWait(
+                       cut_wait, static_cast<RenderThread::CutRenderWait>(Core::Policy::Session().list_cut_render_wait),
+                       seconds));
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads

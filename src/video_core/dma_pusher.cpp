@@ -32,6 +32,33 @@
 
 namespace Tegra {
 
+namespace {
+// docs/critical-path-study.md 10.129 N1, list_cut_render_wait=verify: the guest words of the entry the front reads after a
+// list cut, read as the unsafe path reads them, summed up (FNV-1a over the words) before and after the full wait.
+struct CutEntryWords {
+    MemoryManager* memory;
+    GPUVAddr address;
+    u64 words;
+};
+bool DigestCutEntryWords(void* context, u64* digest) {
+    const auto& entry = *static_cast<const CutEntryWords*>(context);
+    // Words that do not translate are read as zeros: nothing to compare (counted as not compared by the split).
+    if (!entry.memory->IsFullyMappedRange(entry.address, entry.words * sizeof(u32))) {
+        return false;
+    }
+    Common::ScratchBuffer<CommandHeader> scratch;
+    Tegra::Memory::GpuGuestMemory<CommandHeader, Tegra::Memory::GuestMemoryFlags::UnsafeRead> headers(
+        *entry.memory, entry.address, entry.words, &scratch);
+    u64 hash = 0xcbf29ce484222325ULL;
+    const CommandHeader* const words = headers.data();
+    for (size_t i = 0; i < headers.size(); ++i) {
+        hash = (hash ^ words[i].argument) * 0x100000001b3ULL;
+    }
+    *digest = hash;
+    return true;
+}
+} // namespace
+
 void DmaPusher::NoteBoundEngine(const Engines::EngineInterface* engine, Engines::EngineTypes engine_type) {
     namespace BackStats = VideoCommon::BackStats;
     // V10.7: the full line of the ring by engine, and the MD mechanism of the policy macro_memory_reads (draw-path-plan
@@ -210,7 +237,9 @@ bool DmaPusher::Step() {
             if (lists_indirect && IndirectSkipsCut(static_cast<u32>(header.size))) [[unlikely]] {
                 indirect_cut_skipped = true;
             } else {
-                cut_split.WaitListCut();
+                // N1 verify: the entry's words, should the cut compare them (read only then).
+                CutEntryWords entry_words{&memory_manager, dma_state.dma_get, u64{header.size}};
+                cut_split.WaitListCut(&DigestCutEntryWords, &entry_words);
             }
         }
     }
@@ -272,7 +301,8 @@ bool DmaPusher::Step() {
         }
         if (!carried && std::exchange(indirect_cut_skipped, false)) [[unlikely]] {
             // SL-5: read as cut after all: the wait skipped above (the entry's page bits were set already).
-            VideoCommon::GpuSplit::Get().WaitListCut();
+            CutEntryWords entry_words{&memory_manager, dma_state.dma_get, u64{header.size}};
+            VideoCommon::GpuSplit::Get().WaitListCut(&DigestCutEntryWords, &entry_words);
         }
         indirect_cut_skipped = false;
         // The words as submitted, unless this entry resumes after an acquire (the words after it

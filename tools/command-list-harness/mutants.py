@@ -68,10 +68,10 @@ MUTANTS={
  'acquire-idle-release-no-reread':('engines/puller.cpp','            observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);\n            matched = native_acquire->Matches(observed);\n            break;\n        case NativeAcquireFences::Action::Force:','            break;\n        case NativeAcquireFences::Action::Force:'),
  'acquire-idle-force-no-reread':('engines/puller.cpp','BackStats::shared.acquire_idle_force_ticks);\n            matched = native_acquire->Matches(observed);','BackStats::shared.acquire_idle_force_ticks);'),
  'acquire-forced-wait-releases':('engines/puller.cpp','dma_pusher.rasterizer->ReleaseFences(true);\n        word','dma_pusher.rasterizer->ReleaseFences(false);\n        word'),
- 'bc1-b5-cached-cut-ignores-halt':('gpu_split.h','''            WaitListCutSlow();
+ 'bc1-b5-cached-cut-ignores-halt':('gpu_split.h','''            WaitListCutSlow(digest, digest_context);
         } else {
             RenderThread::ThrowIfFatalHalt();
-        }''','''            WaitListCutSlow();
+        }''','''            WaitListCutSlow(digest, digest_context);
         }'''),
  'bc1-b5-slow-early-cut-ignores-halt':('gpu_split.cpp','''    if (!active || consumed_cache >= cut_target) {
         RenderThread::ThrowIfFatalHalt();
@@ -89,6 +89,14 @@ MUTANTS={
     }
     WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_target; });'''),
  'n1-mark-skips-render':('gpu_split.cpp','    (void)RenderThread::WaitForRenderAtCut(request);','    (void)request;'),
+ # N1 verify: the words around the one full wait, and the counters.
+ 'n1-verify-digest-after-full':('gpu_split.cpp','''    const bool covered = request.behind && digest != nullptr && digest(digest_context, &before);
+    [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();''','''    [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();
+    const bool covered = request.behind && digest != nullptr && digest(digest_context, &before);'''),
+ 'n1-verify-skips-full-wait':('gpu_split.cpp','    [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();','    [[maybe_unused]] const bool full_waited = false;'),
+ 'n1-verify-disagree-uncounted':('gpu_split.cpp','        counters.disagree.fetch_add(1, std::memory_order_relaxed);\n',''),
+ 'n1-behind-uncounted':('gpu_split.cpp','        counters.behind.fetch_add(1, std::memory_order_relaxed);\n',''),
+ 'n1-verify-compares-caught-up':('gpu_split.cpp','    if (!request.behind) {\n        return;\n    }\n    u64 after = 0;','    u64 after = 0;'),
 
  'fm-1-copies-the-one-shot': ('engines/maxwell_3d.cpp',
     'if (fs.parameters.empty() && amount == methods_pending) {',
