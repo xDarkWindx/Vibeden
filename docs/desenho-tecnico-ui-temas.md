@@ -151,7 +151,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
 | 8.4 | Peças do EmuAmp (comandos, `panel`, `status`, métricas, LED de shaders) | aprovado (revisão de 2026-11-30, em 8.5); falta o Windows. |
-| 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | aprovado (revisão de 2026-11-30, `8.6-B1` fechado); ajustes `8.9` em código; falta o Windows. |
+| 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | aprovado; ajustes `8.9` entregues (relato 8.10); falta o Windows. |
 | 8.12 | Temas fora do executável (desenho fechado `8.12`) | entregue (relato `8.13`); falta o Windows. |
 | 8.1 | Prova "launcher" (desenho fechado `8.8`) | depois da `8.12`. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
@@ -268,6 +268,20 @@ Classe: **localizada**. O que a prévia mostrou e o formato não dava:
 4. **MONITOR sem vão:** o overlay encaixado ocupa a largura que sobra no painel (pacote ou `grow` da folha `overlay`).
 
 Testes: manifesto (`label`, tamanho, item string ou objeto); harness Qt (rótulo e dica; fonte da Biblioteca no rótulo da lista; campo vazio). Prévia nova ao usuário.
+
+### 8.10 Relato: ajustes visuais do EmuAmp (codador, 2026-11-30; `e7825d66..d38be431`)
+
+```text
+Item: 8.9 (1 a 6; 7 retirado pelo usuário). Commits: `e7825d66` (rótulo em `actions`), `7994714f` (fonte da Biblioteca), `337817ad` (campo vazio), `4225558e` (rótulos EmuAmp, MONITOR pelo conteúdo), `b277d350` (harness com os nomes em inglês de `4e2d2980`), `34931fdf` (overlay encaixado cabe na altura; mín/máx/méd quebra linha), `d38be431` (painel de políticas vazio não pinta).
+Harnesses: theme-manifest 758 → 767; schema_check 542 → 550; path_lint 57; qt-library 16/3436 e 16/3450 → 16/3406 e 16/3420 sobre a `8.12` (16/3433 com a prévia).
+Mutações: 2 derrubadas (sem encaixe na altura; sem quebra de linha). Painel de políticas: sem harness (precisa da `MainWindow`), só `qt-check`.
+qt-check `f16a8925` 35 ok, mais `overlay_view.cpp` e `performance_overlay.cpp` ok; msvc-check `f16a8925` 0 achados.
+Só o Windows confirma: MONITOR inteiro com jogo, painel de políticas sumido no perfil padrão.
+Parei por: fim da entrega.
+```
+
+- Lacunas decididas: o gráfico cede a altura que falta e sai abaixo de 24 px (× escala); o `sizeHint` continua o natural, para o encaixe não realimentar o tamanho da vaga. Com política ou chave `EDEN_*` ativa, o painel de políticas aparece como antes (é o retrato do perfil). Item 7 (translucidez) não muda: o LCD opaco fica.
+- Prévia: `emuamp-running-*.png` mostra o MONITOR com o gráfico inteiro e os números sem "...".
 
 ### 8.12 Desenho fechado: temas fora do executável (planejador, 2026-11-30; usuário: "tirando o padrão, é tudo dado fora do exe")
 
