@@ -30,6 +30,7 @@
 #include <QPushButton>
 #include <QStyle>
 #include <QTreeView>
+#include <QPainter>
 #include <QPointer>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -4955,25 +4956,141 @@ void ExerciseJoinedLayersPicker() {
     CHECK(f.Apply("classic"));
 }
 
-// Cloud preview of the EmuAmp package (8.6), read from dist/themes/ (8.12), off by default: with THEME_PREVIEW_DIR naming a
-// folder, the applied composition is grabbed at 1280x720 and 1920x1080, with no game (the library in
-// the screen panel) and "running" (a dark gray widget in the game's place, the overlay and the status
-// fields fed by hand). Only at a scale of 1, so the 150% run does not write the same files again.
-// Not a test: nothing is checked beyond the theme applying, and no case is counted.
-void CaptureEmuAmpPreview() {
+namespace {
+
+// Media of the preview: covers, screenshots and logos drawn on the fly under a media directory, for
+// some of the games only, so the preview shows what a package does with art that is missing.
+struct PreviewGame {
+    const char* title;
+    bool cover;
+    bool screenshot;
+    bool logo;
+    bool icon;
+};
+
+void WritePreviewMedia(const QDir& media, u64 program_id, const PreviewGame& game, int hue) {
+    const QString id = QStringLiteral("%1").arg(program_id, 16, 16, QLatin1Char('0')).toUpper();
+    CHECK(media.mkpath(id));
+    const QString dir = media.filePath(id);
+    const QString title = QString::fromLatin1(game.title);
+    const auto gradient = [&](QSize size, int h) {
+        QImage image(size, QImage::Format_ARGB32);
+        QPainter painter(&image);
+        QLinearGradient fill(0, 0, size.width() * 0.4, size.height());
+        fill.setColorAt(0, QColor::fromHsv(h % 360, 170, 200));
+        fill.setColorAt(1, QColor::fromHsv((h + 50) % 360, 220, 70));
+        painter.fillRect(image.rect(), fill);
+        return image;
+    };
+    if (game.cover) {
+        QImage cover = gradient(QSize(600, 800), hue);
+        QPainter painter(&cover);
+        painter.setPen(Qt::white);
+        QFont font = painter.font();
+        font.setPixelSize(56);
+        font.setBold(true);
+        painter.setFont(font);
+        painter.drawText(QRect(30, 40, 540, 400), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, title);
+        painter.end();
+        CHECK(cover.save(dir + QStringLiteral("/cover.png"), "PNG"));
+    }
+    if (game.screenshot) {
+        QImage shot = gradient(QSize(1920, 1080), hue + 20);
+        QPainter painter(&shot);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(255, 255, 255, 60));
+        painter.drawEllipse(QPointF(1300, 420), 380, 380);
+        QLinearGradient shade(0, 600, 0, 1080);
+        shade.setColorAt(0, QColor(0, 0, 0, 0));
+        shade.setColorAt(1, QColor(0, 0, 0, 110));
+        painter.setBrush(shade);
+        painter.drawRect(QRect(0, 600, 1920, 480));
+        painter.end();
+        CHECK(shot.save(dir + QStringLiteral("/screenshot.png"), "PNG"));
+    }
+    if (game.logo) {
+        QImage logo(900, 300, QImage::Format_ARGB32);
+        logo.fill(Qt::transparent);
+        QPainter painter(&logo);
+        painter.setPen(Qt::white);
+        QFont font = painter.font();
+        font.setPixelSize(84);
+        font.setBold(true);
+        painter.setFont(font);
+        painter.drawText(logo.rect(), Qt::AlignCenter | Qt::TextWordWrap, title);
+        painter.end();
+        CHECK(logo.save(dir + QStringLiteral("/logo.png"), "PNG"));
+    }
+}
+
+} // namespace
+
+// Cloud preview of one package of dist/themes/ (8.6, 8.12, 8.14), off by default: with THEME_PREVIEW_DIR naming a
+// folder, the applied composition is grabbed at 1280x720 and 1920x1080 as <package>-idle-*.png (no game) and,
+// when the interface has a game surface, <package>-running-*.png ("running": a dark gray widget in the game's
+// place, the overlay and the status fields fed by hand). THEME_PREVIEW_PACKAGE picks the package (default
+// emuamp). Eight games, some with art and some without; the focus sits on a game with art (idle) and then
+// on one without (<package>-bare-*.png). Only at a scale of 1, so the 150% run does not write the same files
+// again. Not a test: nothing is checked beyond the theme applying, and no case is counted.
+void CaptureThemePreview() {
     const QString out = qEnvironmentVariable("THEME_PREVIEW_DIR");
     if (out.isEmpty() || qApp->devicePixelRatio() != 1.0) {
         return;
     }
+    const QString package_name = qEnvironmentVariableIsSet("THEME_PREVIEW_PACKAGE")
+                                     ? qEnvironmentVariable("THEME_PREVIEW_PACKAGE")
+                                     : QStringLiteral("emuamp");
+    const std::string package_id = package_name.toStdString();
     CHECK(QDir().mkpath(out));
+    QTemporaryDir media_root;
+    CHECK(media_root.isValid());
+    const QDir media(media_root.filePath(QStringLiteral("media")));
+    CHECK(QDir().mkpath(media.path()));
     ThemeFixture f;
-    for (int i = 0; i < 6; ++i) {
-        static const char* titles[] = {"Fire Emblem: Fortune's Weave", "Donkey Kong Bananza", "Pokopia",
-                                       "Zelda: Ocarina of Time", "Metroid Prime 4", "Mario Kart World"};
-        f.base.source->AddEntry(GameRow(QString::fromLatin1(titles[i]), f.base.file.fileName(), kProgram + 1 + i),
+    f.base.list->SetMediaDirectory(std::filesystem::path(media.path().toStdString()));
+    static constexpr PreviewGame games[] = {
+        {"Fire Emblem: Fortune's Weave", true, true, true, true},
+        {"Donkey Kong Bananza", true, true, false, true},
+        {"Pokopia", true, false, false, true},
+        {"Zelda: Ocarina of Time", true, true, true, true},
+        {"Metroid Prime 4: Beyond", false, false, false, true},
+        {"Mario Kart World", true, true, true, true},
+        {"Kirby Air Riders", true, false, false, true},
+        {"Super Mario Party Jamboree", false, false, false, false},
+    };
+    // Mario Kart World has every kind of art and sits in the middle of the list whatever its order;
+    // Metroid Prime 4 has only an icon (the "bare" shot).
+    constexpr int kWithArt = 5;
+    constexpr int kBare = 4;
+    // The icons stand in for the games' own: a gradient with a disc, so a backdrop made of one is not flat.
+    QImage icon_image(QSize(256, 256), QImage::Format_ARGB32);
+    {
+        QPainter painter(&icon_image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QLinearGradient fill(0, 0, 256, 256);
+        fill.setColorAt(0, QColor(0x30, 0x90, 0xd0));
+        fill.setColorAt(1, QColor(0x10, 0x30, 0x80));
+        painter.fillRect(icon_image.rect(), fill);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(255, 255, 255, 90));
+        painter.drawEllipse(QPointF(170, 90), 60, 60);
+    }
+    QByteArray icon;
+    {
+        QBuffer buffer(&icon);
+        CHECK(buffer.open(QIODevice::WriteOnly) && icon_image.save(&buffer, "PNG"));
+    }
+    for (int i = 0; i < 8; ++i) {
+        const u64 id = kProgram + 1 + static_cast<u64>(i);
+        WritePreviewMedia(media, id, games[i], i * 47);
+        f.base.source->AddEntry(LeafRow(f.base.file.fileName(), QString::fromLatin1(games[i].title), id,
+                                        QStringLiteral("A short synopsis of the game, as the local metadata gives it."),
+                                        games[i].icon ? icon : QByteArray()),
                                 f.base.folder);
     }
     f.base.source->DonePopulating({});
+    f.base.list->SetReduceMotion(true);
     std::vector<DesktopTheme::BuiltinSource> builtins;
     for (const auto id : DesktopTheme::BuiltinIds) {
         QFile file(QStringLiteral(":/themes/%1/theme.json").arg(QLatin1String(id.data(), static_cast<qsizetype>(id.size()))));
@@ -4988,12 +5105,23 @@ void CaptureEmuAmpPreview() {
         });
     CHECK(catalog.problems.empty());
     f.host->SetPackages(catalog.manifests, DesktopTheme::ResourceIndex(catalog));
+    const auto manifest_of = [&](const std::string& id) {
+        return std::ranges::find(catalog.manifests, id, &DesktopTheme::Manifest::id);
+    };
+    const auto package = manifest_of(package_id);
+    CHECK(package != catalog.manifests.end());
+    if (package == catalog.manifests.end()) {
+        return; // the line above already counted the failure; the name is not under dist/themes
+    }
     f.before.hide();
     f.after.hide();
     f.base.hbox->setContentsMargins(0, 0, 0, 0);
     f.base.hbox->setSpacing(0);
+    // A layer the package does not have keeps the shipped default.
     DesktopTheme::ThemeChoice choice;
-    choice.ui_id = choice.library_id = choice.overlay_id = "emuamp";
+    choice.ui_id = package->ui ? package_id : "classic";
+    choice.library_id = package->library ? package_id : "classic";
+    choice.overlay_id = package->overlay ? package_id : "overlay-padrao";
     const auto settle = [] {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
@@ -5008,8 +5136,10 @@ void CaptureEmuAmpPreview() {
     gray.setColor(QPalette::Window, QColor(0x40, 0x40, 0x40));
     game.setPalette(gray);
     OverlayView overlay;
-    const auto* emuamp = &*std::ranges::find(catalog.manifests, std::string("emuamp"), &DesktopTheme::Manifest::id);
-    overlay.SetTheme(std::get<DesktopTheme::OverlaySettings>(DesktopTheme::ResolveOverlay("emuamp", *emuamp->overlay, "", {})), {});
+    const auto* overlay_manifest = &*manifest_of(choice.overlay_id);
+    overlay.SetTheme(std::get<DesktopTheme::OverlaySettings>(
+                         DesktopTheme::ResolveOverlay(choice.overlay_id, *overlay_manifest->overlay, "", {})),
+                     {});
     auto snapshot = std::make_shared<OverlaySnapshot>();
     snapshot->fps = {QStringLiteral("59.9"), QStringLiteral("57"), QStringLiteral("59.8"), QStringLiteral("60")};
     snapshot->frametime = {QStringLiteral("16.7 ms"), QStringLiteral("15.9"), QStringLiteral("16.7"), QStringLiteral("21.0")};
@@ -5046,6 +5176,25 @@ void CaptureEmuAmpPreview() {
     idle[StatusField::Controller] = status[StatusField::Controller];
     idle[StatusField::Clock] = status[StatusField::Clock];
     idle.battery = status.battery;
+    const auto focus = [&](const char* title) {
+        auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+        CHECK(view != nullptr);
+        if (view != nullptr) {
+            view->setCurrentIndex(RowTitled(view, QString::fromLatin1(title)));
+            if (auto* strip = qobject_cast<GameCarousel*>(view)) {
+                strip->SettleOn(strip->currentIndex());
+            }
+        }
+        // The art is decoded off the event loop: give it time to arrive before the grab.
+        QTest::qWait(400);
+        settle();
+    };
+    const QString prefix = out + QLatin1Char('/') + package_name;
+    // The cards of a themed strip take their size from the game icon size setting (64 by default).
+    const auto saved_icon_size = UISettings::values.game_icon_size.GetValue();
+    if (qEnvironmentVariableIsSet("THEME_PREVIEW_ICON_SIZE")) {
+        UISettings::values.game_icon_size = qEnvironmentVariableIntValue("THEME_PREVIEW_ICON_SIZE");
+    }
     for (const QSize size : {QSize(1280, 720), QSize(1920, 1080)}) {
         f.base.window.resize(size);
         settle();
@@ -5054,18 +5203,28 @@ void CaptureEmuAmpPreview() {
         f.host->SetStatus(idle);
         settle();
         const QString suffix = QStringLiteral("%1x%2.png").arg(size.width()).arg(size.height());
-        CHECK(f.base.window.grab().save(out + QStringLiteral("/emuamp-idle-") + suffix));
+        focus(games[kWithArt].title);
+        CHECK(f.base.window.grab().save(prefix + QStringLiteral("-idle-") + suffix));
+        focus(games[kBare].title);
+        CHECK(f.base.window.grab().save(prefix + QStringLiteral("-bare-") + suffix));
+        focus(games[kWithArt].title);
+        if (f.host->GameSlot() == nullptr) {
+            continue; // an interface without a game surface: the game takes the whole window
+        }
         f.host->GameSlot()->layout()->addWidget(&game);
-        f.host->OverlaySlot()->layout()->addWidget(&overlay);
+        if (f.host->OverlaySlot() != nullptr) {
+            f.host->OverlaySlot()->layout()->addWidget(&overlay);
+        }
         game.show();
         overlay.show();
         f.host->SetGameRunning(true);
         f.host->SetStatus(status);
         settle();
-        CHECK(f.base.window.grab().save(out + QStringLiteral("/emuamp-running-") + suffix));
+        CHECK(f.base.window.grab().save(prefix + QStringLiteral("-running-") + suffix));
         game.setParent(nullptr);
         overlay.setParent(nullptr);
     }
+    UISettings::values.game_icon_size = saved_icon_size;
     CHECK(f.Apply("classic"));
 }
 
@@ -5115,5 +5274,5 @@ void ExerciseTheme() {
     ExerciseSkinLooks();
     ExerciseStatusBarGate();
     ExerciseJoinedLayersPicker();
-    CaptureEmuAmpPreview();
+    CaptureThemePreview();
 }
