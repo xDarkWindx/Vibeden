@@ -3,6 +3,7 @@
 
 #include "yuzu/game/metadata_dialog.h"
 
+#include <string>
 #include <utility>
 
 #include <QComboBox>
@@ -61,6 +62,10 @@ MetadataDialog::MetadataDialog(std::string path_, u64 program_id_,
     add_destination(tr("All copies of this ID"), MetadataDestination::AllCopiesOfId,
                     tr("this entry has no program ID."));
     destination->setEnabled(destination->count() > 1);
+    // Which files this entry can write, and why one is not offered (AGENTS 5.1).
+    LOG_INFO(Frontend, "Edit Metadata: path '{}', program ID {:016X}, offered {}, not offered: {}", path,
+             program_id, destination->count(),
+             missing.isEmpty() ? std::string("none") : missing.join(QStringLiteral("; ")).toStdString());
     if (!missing.isEmpty()) {
         destination->setToolTip(tr("Not offered here:\n%1").arg(missing.join(QLatin1Char('\n'))));
     }
