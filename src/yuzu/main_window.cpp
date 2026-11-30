@@ -4124,9 +4124,12 @@ void MainWindow::PopulateThemesMenu() {
                     choice.library_variant.clear();
                     choice.library_options.clear();
                 } else {
-                    choice.ui_id = id;
-                    choice.ui_variant.clear();
-                    choice.ui_options.clear();
+                    // A package's own library and overlay come along with its interface (8.6 item 5).
+                    const auto pick = DesktopTheme::PickInterface(choice, id, theme_host->Packages());
+                    choice = pick.choice;
+                    if (const auto note = DesktopTheme::JoinedLayersNote(pick); !note.empty()) {
+                        LOG_INFO(Frontend, "{}", note);
+                    }
                 }
                 apply(choice);
             });

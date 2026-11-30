@@ -56,6 +56,18 @@ struct BuiltinSource {
                                    const std::filesystem::path& themes_dir,
                                    ImageDecodeValidator image_validator = nullptr);
 
+// 8.6 item 5: picking the interface of a package that also brings a library or an overlay layer takes
+// those along, once, at the pick (each on its defaults); afterwards each layer changes on its own.
+struct InterfacePick {
+    ThemeChoice choice;
+    bool library{false}; // the library layer came along
+    bool overlay{false}; // the overlay layer came along
+};
+[[nodiscard]] InterfacePick PickInterface(ThemeChoice choice, std::string_view ui_id,
+                                          const std::vector<Manifest>& manifests);
+// The log line of a pick that took layers along; empty when none came.
+[[nodiscard]] std::string JoinedLayersNote(const InterfacePick& pick);
+
 // With no saved variant, the saved list mode picks one: "grid" and "carousel" name a variant of the
 // library layer when the package has one; "tree" (and any other mode) is the base layout.
 [[nodiscard]] ThemeChoice ChoiceForMode(ThemeChoice choice, std::string_view mode_name,

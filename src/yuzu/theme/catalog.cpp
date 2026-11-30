@@ -78,6 +78,39 @@ std::variant<OverlaySettings, OverlayResolveError> ResolveOverlayChoice(
                           choice.overlay_options);
 }
 
+InterfacePick PickInterface(ThemeChoice choice, std::string_view ui_id,
+                            const std::vector<Manifest>& manifests) {
+    InterfacePick pick;
+    choice.ui_id = std::string(ui_id);
+    choice.ui_variant.clear();
+    choice.ui_options.clear();
+    const auto package = std::ranges::find(manifests, ui_id, &Manifest::id);
+    if (package != manifests.end() && package->library) {
+        pick.library = true;
+        choice.library_id = std::string(ui_id);
+        choice.library_variant.clear();
+        choice.library_options.clear();
+    }
+    if (package != manifests.end() && package->overlay) {
+        pick.overlay = true;
+        choice.overlay_id = std::string(ui_id);
+        choice.overlay_variant.clear();
+        choice.overlay_options.clear();
+    }
+    pick.choice = std::move(choice);
+    return pick;
+}
+
+std::string JoinedLayersNote(const InterfacePick& pick) {
+    if (!pick.library && !pick.overlay) {
+        return {};
+    }
+    const char* layers = pick.library && pick.overlay ? "library and overlay layers"
+                         : pick.library               ? "library layer"
+                                                      : "overlay layer";
+    return "Theme '" + pick.choice.ui_id + "' interface picked; its " + layers + " came along";
+}
+
 ThemeChoice ChoiceForMode(ThemeChoice choice, std::string_view mode_name,
                           const std::vector<Manifest>& manifests) {
     if (!choice.library_variant.empty() || (mode_name != "grid" && mode_name != "carousel")) {

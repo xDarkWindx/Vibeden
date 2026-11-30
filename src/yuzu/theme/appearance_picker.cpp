@@ -23,6 +23,7 @@
 #include <nlohmann/json.hpp>
 
 #include "common/logging.h"
+#include "yuzu/theme/catalog.h"
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/path_util.h"
 
@@ -207,6 +208,9 @@ AppearancePicker::AppearancePicker(Context context_, QWidget* parent)
         connect(row->package, &QComboBox::currentIndexChanged, this, [this, row] {
             RebuildGroups(*row);
             UpdateButtons(*row);
+            if (row->which == Which::Ui) {
+                TakeJoinedLayers();
+            }
             ApplyPicked();
         });
         connect(row->copy, &QPushButton::clicked, this, [this, row] { CreateCopy(*row); });
@@ -473,6 +477,21 @@ std::optional<QString> AppearancePicker::Apply() {
     applied = picked;
     ShowStatus({});
     return std::nullopt;
+}
+
+void AppearancePicker::TakeJoinedLayers() {
+    const auto pick = PickInterface(Choice(), CurrentId(ui_row.package), packages);
+    for (const auto& [joined, row] : {std::pair{pick.library, &library_row}, std::pair{pick.overlay, &overlay_row}}) {
+        if (!joined || CurrentId(row->package) == pick.choice.ui_id) {
+            continue;
+        }
+        FillPackages(*row, pick.choice.ui_id);
+        RebuildGroups(*row);
+        UpdateButtons(*row);
+    }
+    if (const auto note = JoinedLayersNote(pick); !note.empty()) {
+        LOG_INFO(Frontend, "{}", note);
+    }
 }
 
 void AppearancePicker::ApplyPicked() {

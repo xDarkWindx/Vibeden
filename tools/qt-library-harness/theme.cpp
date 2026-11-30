@@ -85,6 +85,7 @@ bool WarnedAbout(const std::string& needle);
 bool ErroredAbout(const std::string& needle);
 void logged_errors_cleared();
 void logged_warnings_cleared();
+extern std::vector<std::string> logged_infos;
 #define CHECK(condition) Check((condition), #condition, __FILE__, __LINE__)
 
 namespace {
@@ -4855,6 +4856,52 @@ void ExerciseStatusBarGate() {
     CHECK(f.Apply("classic") && bar.isHidden() && !toggle.isChecked() && toggle.isEnabled());
 }
 
+// 8.6 item 5: in Configure → UI, picking a package's interface selects its library and overlay too,
+// and applies the three at once; afterwards each row changes on its own.
+void ExerciseJoinedLayersPicker() {
+    ThemeFixture f;
+    const auto read = [](const std::string& id) {
+        std::ifstream file("src/yuzu/theme/packages/" + id + "/theme.json");
+        return ParseOrDie(Json::parse(std::string{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()}));
+    };
+    Json all = Json::parse(kTop);
+    all["id"] = "all";
+    all["name"] = "All";
+    all["overlay"] = {{"blocks", {"fps"}}};
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), ParseOrDie(all), read("overlay-padrao")});
+    CHECK(f.Apply("classic"));
+    std::vector<DesktopTheme::ThemeChoice> applied;
+    const auto apply = [&](const DesktopTheme::ThemeChoice& picked) -> std::optional<QString> {
+        applied.push_back(picked);
+        if (const auto problem = f.host->Preview(picked, QSize(900, 900), QSize(900, 900))) {
+            f.host->Cancel();
+            return QString::fromStdString(problem->json_path);
+        }
+        f.host->Commit();
+        return std::nullopt;
+    };
+    DesktopTheme::AppearancePicker picker({.packages = {f.host->Packages(), {}}, .current = f.host->Current(), .apply = apply});
+    auto* interface_theme = picker.findChild<QComboBox*>(QStringLiteral("interfaceTheme"));
+    auto* library_theme = picker.findChild<QComboBox*>(QStringLiteral("libraryTheme"));
+    auto* overlay_theme = picker.findChild<QComboBox*>(QStringLiteral("overlayTheme"));
+    CHECK(interface_theme && library_theme && overlay_theme);
+    logged_infos.clear();
+    interface_theme->setCurrentIndex(interface_theme->findData(QStringLiteral("all")));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(applied.size() == 1 && applied[0].ui_id == "all" && applied[0].library_id == "all" &&
+          applied[0].overlay_id == "all");
+    CHECK(library_theme->currentData().toString() == QStringLiteral("all") &&
+          overlay_theme->currentData().toString() == QStringLiteral("all"));
+    CHECK(f.host->Current().library_id == "all" && f.host->Current().overlay_id == "all");
+    CHECK(std::ranges::count(logged_infos,
+                             std::string("Theme 'all' interface picked; its library and overlay layers came along")) == 1);
+    // Afterwards the library changes alone.
+    library_theme->setCurrentIndex(library_theme->findData(QStringLiteral("classic")));
+    CHECK(applied.size() == 2 && applied[1].ui_id == "all" && applied[1].library_id == "classic" &&
+          applied[1].overlay_id == "all");
+    CHECK(f.Apply("classic"));
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -4900,4 +4947,5 @@ void ExerciseTheme() {
     ExerciseStatusHost();
     ExerciseSkinLooks();
     ExerciseStatusBarGate();
+    ExerciseJoinedLayersPicker();
 }

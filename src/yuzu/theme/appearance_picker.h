@@ -132,6 +132,9 @@ private:
     void OpenFolder(const Row& row);
     void ShowStatus(const QString& text);
     void ApplyPicked();
+    // 8.6 item 5: after the interface combo changed, the chosen package's library and overlay layers
+    // (when it has them) are selected in their rows too.
+    void TakeJoinedLayers();
 
     std::vector<Manifest> packages;
     std::map<std::string, std::filesystem::path> external_roots;

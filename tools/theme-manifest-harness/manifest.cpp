@@ -2327,5 +2327,42 @@ int main() {
               "8.6: a missing built-in look font is refused with its path");
     }
 
+    {
+        // 8.6 item 5: the interface of a package brings its library and overlay along, once, on defaults.
+        const auto manifest = [](const Json& doc) { return std::get<ParsedManifest>(ParseManifest(doc.dump())).manifest; };
+        const Json ui = {{"layout", {{"type", "libraryHost"}}}};
+        const Json library = {{"layout", {{"type", "collection"}, {"view", "list"}}}};
+        const Json overlay = {{"blocks", {"fps"}}};
+        std::vector<Manifest> listed{
+            manifest({{"formatVersion", 1}, {"id", "all"}, {"name", "All"}, {"ui", ui}, {"library", library}, {"overlay", overlay}}),
+            manifest({{"formatVersion", 1}, {"id", "window"}, {"name", "Window"}, {"ui", ui}}),
+            manifest({{"formatVersion", 1}, {"id", "lib"}, {"name", "Lib"}, {"ui", ui}, {"library", library}})};
+        ThemeChoice start;
+        start.ui_variant = "v";
+        start.ui_options = {{"g", "a"}};
+        start.library_id = "studio";
+        start.library_variant = "grid";
+        start.library_options = {{"scheme", "light"}};
+        start.overlay_id = "neon";
+        start.overlay_options = {{"cor", "verde"}};
+        const auto all = PickInterface(start, "all", listed);
+        check(all.library && all.overlay && all.choice.ui_id == "all" && all.choice.ui_variant.empty() &&
+                  all.choice.ui_options.empty() && all.choice.library_id == "all" && all.choice.library_variant.empty() &&
+                  all.choice.library_options.empty() && all.choice.overlay_id == "all" && all.choice.overlay_options.empty(),
+              "8.6: an interface with library and overlay layers takes both along, on their defaults");
+        check(JoinedLayersNote(all) == "Theme 'all' interface picked; its library and overlay layers came along",
+              "8.6: the log names the layers that came along");
+        const auto window = PickInterface(start, "window", listed);
+        check(!window.library && !window.overlay && window.choice.ui_id == "window" &&
+                  window.choice.library_id == "studio" && window.choice.library_variant == "grid" &&
+                  window.choice.overlay_id == "neon" && window.choice.overlay_options.at("cor") == "verde" &&
+                  JoinedLayersNote(window).empty(),
+              "8.6: an interface alone leaves the other layers as they were");
+        const auto lib = PickInterface(start, "lib", listed);
+        check(lib.library && !lib.overlay && lib.choice.library_id == "lib" && lib.choice.overlay_id == "neon" &&
+                  JoinedLayersNote(lib) == "Theme 'lib' interface picked; its library layer came along",
+              "8.6: only the layers the package has come along");
+    }
+
     std::cout << checks << " assertions passed\n";
 }
