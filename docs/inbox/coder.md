@@ -7,7 +7,7 @@ As decisões de `critical-path-study.md` 10.133 fecham as lacunas de 10.131 e 10
 
 1. Delta de P1-B1 entrou em `da0381dd`.
 2. F1 entrou em `dd7bce5d`; Q1 em `73473151`.
-3. **B2** (10.129, com 10.133): posta só sem página de lista, sem alcance pedido pela guarda e sem fence atrasado.
+3. B2 entrou em `de6a804a` (padrão `off`).
 4. **T2** (10.126, com 10.133): só o dono de texturas; dono ativo avisa antes do store, como hoje.
 
 Já no `dev`: T1 `39539ecd`, N1 `edc89889`, N2 `71a0d1e7`, B1 `86d0cc54`, W1 `b33b1ae1`, E1 a E3.
