@@ -146,7 +146,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5b | Diálogo de Aparência | entregue (relato 5b.1) |
 | 5c | Autoria por agentes | entregue (`validation-log.md`, 2026-11-30). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
-| 6 | Suspensão e desempenho (desenho fechado `6`) | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
+| 6 | Suspensão e desempenho (desenho fechado `6`) | entregue (relato 6.1) |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -267,6 +267,25 @@ Pedido do usuário (2026-11-30): fazer a 5 e a 6 até onde der. Vêm depois da `
 **5c, autoria por agentes** (seção 7, "Autoria por agentes"): (1) `vibeden --validate-theme <pasta>` tratado em `main.cpp` antes da janela, com `QCoreApplication` se o validador de imagem precisar; usa o mesmo leitor e a mesma validação de pacote do catálogo; uma linha por problema (`arquivo<TAB>caminho JSON<TAB>mensagem`), saída 0 sem problema, 1 com problema, 2 sem poder ler a pasta; mensagens dizem o valor aceito. (2) `description` e `examples` em cada campo de `docs/config/theme-v1.schema.json`, com o `schema_check` conferindo que nenhum campo fica sem. (3) `dist/themes/THEMES.md`, em inglês, curto, feito para colar num agente: vocabulário fechado, regras de recursos, o validador e três exemplos completos (a demonstração da seção 1, uma Vitrine, um Clássico com cores próprias), que o `theme-manifest-harness` extrai e valida. (4) O build instala `THEMES.md` e o esquema ao lado do executável.
 
 **6, suspensão** (seção 6): (1) Em `BootGame`, antes da carga: `MediaProvider::Suspend` (existe, `media_provider.cpp:651`, sem chamador), parar as animações da rolagem e do carrossel (`game_list.cpp:1331`, `carousel.cpp:39`) e qualquer timer visual da biblioteca. (2) Em `OnEmulationStopped` e em falha ou cancelamento do boot: restaurar uma vez, mesmo com chamada repetida. (3) Janela separada com a biblioteca visível: a coleção fica estática e com as ações, sem animação nem pré-busca durante o jogo. (4) Contadores baratos (pinturas da biblioteca, pedidos de mídia aceitos e descartados), escritos numa linha de log ao parar o jogo, para o Windows confirmar que param de subir. Fora desta rodada: `gameSurface` (jogo dentro da composição, 4.0b), que fica como 6b depois do A/B. **Windows:** A/B no mesmo build e save entre Clássico, Estúdio e Sala e a build anterior (mediana do quadro, `1% low`, >40 ms/min, memória parada), pelo método de `docs/measurement.md`.
+
+### 6.1 Relato: suspensão da biblioteca durante o jogo (codador, 2026-11-30; `9580eeab..HEAD`)
+
+```text
+Item: 6 (1)–(4). Commits: `9580eeab..HEAD`. Relato: este.
+Harnesses: qt-library-harness 10 casos, 2561 → 2572 (100%) e 2575 → 2586 (150%).
+Mutações: 6 de 7 derrubadas (lista abaixo), cada uma desfeita.
+msvc-check `9580eeab`: 7 arquivos, 0 achados (todos Qt, "not checked"); qt-check 25 ok (inclui `main_window.cpp`).
+Não compilou na nuvem: `MainWindow::BootGame`/`OnEmulationStopped` (o gancho; só no Windows).
+Só o Windows confirma: a linha `Library during game:` e o A/B (`windows-pending.md`, linha 6).
+Custo esperado: um `++` por pintura do viewport da coleção (thread da UI); nada por draw ou report.
+Parei por: fim da entrega.
+```
+
+- **Gancho:** `BootGame` chama `GameList::SuspendForGame` (e `ControllerRouter::StopRepeat`) logo depois de "Vibeden starting...", antes das configurações e da carga; um `SCOPE_EXIT` chama `ResumeAfterGame` se o jogo não chegou a rodar (usuário cancelado, `LoadROM` falhou); `OnEmulationStopped` chama `ResumeAfterGame`. Os dois são idempotentes (flag `suspended_for_game`).
+- **Suspenso:** rolagem e carrossel saltam (`GameCarousel::SetSuspended`, separado do movimento reduzido do jogador); `MediaProvider::Suspend`; slots de ícone liberados e sem pré-busca; `ImageLeaf` não pede e repede se a geração do provedor mudou. Retomar repede ícones e republica a seleção. Vale igual com a biblioteca oculta ou visível (janela separada).
+- **Lacuna local:** com janela separada a biblioteca segue `setDisabled(true)` durante o jogo, como antes; as ações ficam onde estavam (não mudei). Pinturas contadas só no viewport da coleção, não nas folhas da composição.
+- **Contadores:** `Library during game: paints=N media_requests=N media_discarded=N`, ao parar ou ao falhar o boot; pedido recusado conta nos dois.
+- **Mutações:** sem a guarda do `ResumeAfterGame`; carrossel sem o salto suspenso; folha sem a geração; folha pedindo suspensa; sem contar pinturas; sem republicar a seleção. Sobreviveu: pré-busca de ícones sem a guarda (a coleção do harness não tem ícone para pedir); a guarda fica sem teste.
 
 ### 5b.1 Relato: diálogo de Aparência (codador, 2026-11-30; `9be303d0..HEAD`)
 
