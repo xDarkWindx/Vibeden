@@ -143,7 +143,8 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 4a | Manifesto, política de carga e provedor de mídia | aprovado (parecer 4a.11). |
 | 4b | Widgets visuais, Estúdio, Sala e Vitrine | aprovado (parecer 4b.9) |
 | 5a | Aparência e cores do Clássico sem legado | entregue (relato 5a.1) |
-| 5b, 5c | Diálogo de Aparência; autoria por agentes | desenho fechado (`5b`, `5c`). |
+| 5b | Diálogo de Aparência | entregue (relato 5b.1) |
+| 5c | Autoria por agentes | desenho fechado (`5c`). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -267,27 +268,26 @@ Pedido do usuário (2026-11-30): fazer a 5 e a 6 até onde der. Vêm depois da `
 
 **6, suspensão** (seção 6): (1) Em `BootGame`, antes da carga: `MediaProvider::Suspend` (existe, `media_provider.cpp:651`, sem chamador), parar as animações da rolagem e do carrossel (`game_list.cpp:1331`, `carousel.cpp:39`) e qualquer timer visual da biblioteca. (2) Em `OnEmulationStopped` e em falha ou cancelamento do boot: restaurar uma vez, mesmo com chamada repetida. (3) Janela separada com a biblioteca visível: a coleção fica estática e com as ações, sem animação nem pré-busca durante o jogo. (4) Contadores baratos (pinturas da biblioteca, pedidos de mídia aceitos e descartados), escritos numa linha de log ao parar o jogo, para o Windows confirmar que param de subir. Fora desta rodada: `gameSurface` (jogo dentro da composição, 4.0b), que fica como 6b depois do A/B. **Windows:** A/B no mesmo build e save entre Clássico, Estúdio e Sala e a build anterior (mediana do quadro, `1% low`, >40 ms/min, memória parada), pelo método de `docs/measurement.md`.
 
-### 5a.1 Relato: Aparência e cores sem legado (codador, 2026-11-30; `988fcf0..HEAD`)
+### 5b.1 Relato: diálogo de Aparência (codador, 2026-11-30; `9be303d0..HEAD`)
 
 ```text
-Item: 5a. Commits: `988fcf0..HEAD` (6; um por item 1–5, mais este). Relato: este.
-Harnesses: theme-manifest-harness 265 → 459 asserções, schema_check 31 → 37; qt-library-harness 9 casos, 2292 → 2396 (100%) e 2306 → 2410 (150%); qt-check `988fcf0` 23 ok e `--all` 106 ok (breakpad pulado).
-Mutações: 20 de 20 derrubadas por asserção (manifesto 9, schema 2, Qt 9: ícones, `IsDark`, tokens, migração, diálogo); cada uma desfeita.
-msvc-check: 20 arquivos, 6 checados, 0 achados (os Qt saem "not checked").
-Não compilou na nuvem: ramos `_WIN32` de `main_window.cpp` (barra de título).
-Só o Windows confirma: as sete cores ao lado da build anterior (aceite visual), barra de título clara/escura, teclado na tela e applet de controle em tema escuro, troca de ícones.
+Item: 5b (1)–(5). Commits: `9be303d0..HEAD`. Relato: este.
+Harnesses: qt-library-harness 10 casos, 2449 → 2561 (100%) e 2463 → 2575 (150%).
+Mutações: 7 de 7 derrubadas (lista abaixo), cada uma desfeita; a do `deleteLater` caiu antes num caso antigo (a checagem de órfão das nove não ficou provada sozinha).
+msvc-check `9be303d0`: 10 arquivos, 0 achados (os Qt saem "not checked"); qt-check 25 ok.
+Não compilou na nuvem: nada novo; `QDesktopServices` real e o `MainWindow::OnConfigure` só no Windows.
+Só o Windows confirma: Abrir pasta no Explorer; cópia em `themes/` real; linha de recuperação com pacote apagado.
 Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
-Lacunas locais decididas: abaixo.
 Parei por: fim da entrega.
 ```
 
-- **`iconSet`, não `style.icons`:** `icons` já é o objeto de ícones por comando (`manifest.cpp`, `ReadStyle`); a enumeração fechada entrou como `iconSet` (só na camada UI), tabela `IconSets` em `manifest.h`.
-- **Folha estrutural única** (`src/yuzu/theme/structure.qss`, de `default/style.qss`): as folhas antigas traziam, em todo estilo, as regras da barra de status, do applet de controle, do teclado na tela e do diálogo de overlay. Viraram uma folha só, com `palette(...)` no lugar das cores neutras e três tokens de status (claro/escuro pelo `IsDark`), sempre por baixo do QSS gerado. Saíram as imagens `qss_icons` dos indicadores do `QGroupBox` (vale o nativo). As teclas do teclado na tela mantêm as cores claras da folha padrão: primeiro candidato a papel novo se o aceite visual reprovar.
-- **Cores do Clássico** (das folhas antigas; `textMuted` derivado): `default`/`default-colorful` surface `#f0f0f0`, text `#000000`, accent/focus `#314fef`, surfaceAlt `#f5f5f5`, border `#828790`, raio 4; `dark`/`dark-colorful` `#31363b`, `#eff0f1`, `#3daee9`/`#3daee9`, `#2c2f32`, `#54575b`, raio 2; `midnight-blue`/`-colorful` `#19232d`, `#f0f0f0`, `#1464a0`/`#148cd2`, `#1f2933`, `#32414b`, raio 4. `system` só nomeia `iconSet: colorful`. Nomes do pacote em português, como o nome "Clássico".
-- **Link:** `AdjustLinkColor` saiu; com cores, o link é o `accent` (`MakePalette`); em `system`, o do sistema. Risco: `#1464a0` sobre `#19232d` tem contraste baixo.
-- **Migração:** `UISettings::values.legacy_theme` (texto cru, sem a flag `\default`) é lido pelo `QtConfig`; `ReadThemeChoice` migra e salva a escolha; a chave sai do ini no primeiro save com escolha. `default` no Linux deixou de seguir o tema de ícones do sistema.
-- **Diálogo:** `DesktopTheme::AppearancePicker` (`src/yuzu/theme/appearance_picker.*`), para o harness exercitar o diálogo; `GameListModeName` saiu de `ReadThemeChoice` e o `run.sh` o extrai junto.
-- Os `.qrc` de `dist/qt_themes` só registram ícones; `style.qss` e `rc/` apagados (`.reuse/dep5` acompanha).
+- **Forma:** `AppearancePicker::Context` (catálogo com as raízes externas, `apply`, `preview`, `cancel`, `reload`, `themes_dir`, `recovery_note`, `open_url`) substitui os três argumentos da `5a` em `ConfigureDialog`/`ConfigureUi`; `MainWindow::OnConfigure` o monta.
+- **(1)** Botão Pré-visualizar → `ThemeHost::Preview`. O destrutor do picker chama `Cancel` se a prévia segue ativa (diálogo fechado sem OK/Apply); OK com a escolha já aplicada também cancela. Aplicar que falha cancela a prévia (volta ao salvo).
+- **(2)** `CreateEditableCopy` (`appearance_picker.cpp`): ID livre contra catálogo e pastas; copia para `themes/.<id>.partial-<n>`, reescreve `id`/`name` (`ordered_json`), confere com `LoadPackage` e só então renomeia; falha remove a pasta e diz o motivo na linha de estado. Embutido lido de `:/themes/<id>` (o harness agora compila `themes.qrc`). Botões por linha (interface e biblioteca); a cópia fica selecionada na linha de origem. Lacuna local: pasta `.partial` deixada por queda é listada como problema pelo catálogo (não some em silêncio).
+- **(3)** Abrir pasta só com raiz externa; embutido desabilitado com dica.
+- **(4)** `ThemeHost::LayerRecovery()` guarda o problema de que `ApplyWithLayerRecovery` se recuperou; `LayerRecoveryNote` usa o motivo do catálogo (`PackageProblem`) quando o pacote foi recusado, senão o do host; a nota some no primeiro `Committed`.
+- **(5)** `ExerciseAppearanceDialog`: 3×3 embutidos pelo picker; cada uma aplica, mantém os combos e `Applied`, raiz anterior apagada, sem top-level sem pai; de volta a Clássico/Clássico, mesma contagem de widgets.
+- **Mutações:** sem cancelar no destrutor; sem remover a pasta parcial; Abrir pasta sempre habilitado; sem gravar `LayerRecovery`; `ui_root` sem `deleteLater`; OK igual sem cancelar; nota sem o motivo do catálogo.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 

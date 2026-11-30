@@ -410,7 +410,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/yuzu/theme/image.cpp`, `src/yuzu/theme/image.h` | Leitura de imagem de pacote com o decodificador fixado pela extensão. |
 | `src/yuzu/theme/media_provider.cpp`, `src/yuzu/theme/media_provider.h` | Provedor assíncrono de mídia por cadeia, com limites de entrada/saída/fila/LRU, efeitos estáticos e contraste `accentFrom`. |
 | `src/yuzu/theme/themes.qrc`, `src/yuzu/theme/structure.qss` | Recurso Qt dos pacotes embutidos `classic`, `studio` e `lounge` (`packages/<id>/theme.json`), validados por `LoadBuiltinPackage`, e a folha estrutural única (cores por `palette()`, tokens de status por `StyleApplier::StructureSheet`). |
-| `src/yuzu/theme/appearance_picker.cpp`, `src/yuzu/theme/appearance_picker.h` | Configurar → UI: tema da interface e da biblioteca e um combo por grupo de opções, aplicados pela prévia e confirmação do `ThemeHost`. |
+| `src/yuzu/theme/appearance_picker.cpp`, `src/yuzu/theme/appearance_picker.h` | Configurar → UI: tema da interface e da biblioteca e um combo por grupo de opções, aplicados pela prévia e confirmação do `ThemeHost`; Pré-visualizar, cópia editável (`CreateEditableCopy`), Abrir pasta e a linha de recuperação. |
 | `src/yuzu/theme/manifest.cpp`, `src/yuzu/theme/manifest.h` | Leitor tipado de manifestos e resolução dos layouts por variante e largura. |
 | `src/yuzu/theme/style.cpp`, `src/yuzu/theme/style.h` | Resolução do estilo (papéis, derivados, luminância, contraste), sem Qt. |
 | `src/yuzu/theme/style_apply.cpp`, `src/yuzu/theme/style_apply.h` | Aplica o estilo resolvido: paleta, folha estrutural e QSS gerado, conjunto de ícones, estilo de widgets, fonte, fundo da janela e moldura; "é escuro?" do tema ativo. |
