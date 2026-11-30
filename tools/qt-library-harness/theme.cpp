@@ -4541,7 +4541,8 @@ const char* kPanels = R"json({"formatVersion": 1, "id": "panels", "name": "Panel
        "children": [{"type": "actions", "items": ["panel-toggle:perf", "panel-toggle:side"]}]},
       {"type": "panel", "id": "side", "children": [{"type": "hints"}]},
       {"type": "libraryHost", "grow": 1}]}},
-  "library": {"layout": {"type": "column", "children": [{"type": "collection", "view": "grid"}]}}})json";
+  "library": {"style": {"font": "fonts/lcd.ttf"},
+              "layout": {"type": "column", "children": [{"type": "collection", "view": "list"}]}}})json";
 
 void ExercisePanels() {
     using DesktopTheme::PanelState;
@@ -4777,6 +4778,17 @@ void ExerciseSkinLooks() {
     if (key != nullptr) {
         key->defaultAction()->setText(QStringLiteral("Configure again"));
         CHECK(key->text() == QStringLiteral("SET") && key->toolTip() == QStringLiteral("Configure again"));
+    }
+    // 8.9 item 2: the Library layer's font file reaches the list under the application's sheet.
+    {
+        int shown = 0;
+        for (auto* view : f.base.list->findChildren<QAbstractItemView*>()) {
+            if (view->isVisibleTo(&f.base.window)) {
+                ++shown;
+                CHECK(view->font().family() == QStringLiteral("VT323"));
+            }
+        }
+        CHECK(shown > 0 && !qApp->styleSheet().isEmpty());
     }
     if (key != nullptr) {
         QImage up = key->grab().toImage();

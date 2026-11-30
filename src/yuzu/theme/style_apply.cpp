@@ -473,8 +473,18 @@ void StyleApplier::ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle
         root->setFont(QFont());
         return;
     }
-    root->setFont(LoadFont(*style, files.font, QApplication::font(), library_font_id));
+    const QFont font = LoadFont(*style, files.font, QApplication::font(), library_font_id);
+    root->setFont(font);
     root->setPalette(MakePalette(*style, QApplication::palette()));
+    // Under the application's sheet Qt's sheet style gives each polished child the sheet's font, not the
+    // root's, so a package font says its family in the root's sheet too, for the root and below (8.9 item 2).
+    QString font_rule;
+    if (!style->font.empty() && !font.family().isEmpty()) {
+        QString family = font.family();
+        family.remove(QLatin1Char('"')).remove(QLatin1Char('\\'));
+        font_rule = QStringLiteral("*[%1=\"true\"], *[%1=\"true\"] * { font-family: \"%2\"; }\n")
+                        .arg(QLatin1String(LibraryRootProperty), family);
+    }
     // With the application's own sheet active, Qt's sheet style resets the palette that was set on a
     // widget when the widget's own sheet changes, so the layer also says its colors in the sheet, by a
     // selector for the root; a widget sheet beats the application's by specificity (3.19).
@@ -482,7 +492,7 @@ void StyleApplier::ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle
     root->setStyleSheet(QStringLiteral("*[%1=\"true\"] { background-color: %2; color: %3; }\n")
                             .arg(QLatin1String(LibraryRootProperty), Css(style->surface),
                                  Css(style->text)) +
-                        MakeStyleSheet(*style, files.frame));
+                        font_rule + MakeStyleSheet(*style, files.frame));
 }
 
 } // namespace DesktopTheme
