@@ -374,13 +374,15 @@ private:
     };
     struct StreamGuardProbe {
         StreamGuardAnswer answer{StreamGuardAnswer::Idle};
-        bool contained{};                ///< the range lies in one device page
+        bool contained{};                ///< the range lies in one device page, or is the device range the caller gave
         std::optional<DAddr> single_page; ///< contained: its device address (unset when unmapped), kept for the stamp
     };
     /// E: the guard's test alone. It waits for nothing, stamps nothing and counts nothing; it marks the pool pages of a
     /// remap made since the last post (RefreshPools), as the guard always did before testing (marks only make later tests
-    /// stricter).
-    [[nodiscard]] StreamGuardProbe ProbeStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
+    /// stricter). `device_range` (docs/critical-path-study.md 10.135 B2-B1): the device range a DMA buffer operation
+    /// touches, [*device_range, + size), tested as it is instead of translating `address` page by page.
+    [[nodiscard]] StreamGuardProbe ProbeStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                                                    std::optional<DAddr> device_range = std::nullopt);
     /// Whether an answer means R must play everything before the write lands.
     [[nodiscard]] static constexpr bool StreamWriteNeedsRender(StreamGuardAnswer answer) noexcept {
         return answer == StreamGuardAnswer::PostedUse || answer == StreamGuardAnswer::Remapped;

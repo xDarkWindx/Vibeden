@@ -1983,8 +1983,10 @@ enum class BufferOpRoute : std::uint8_t {
     Staged,  ///< staged: R caught up, the operation in a detached scope replayed on E
     Post,    ///< on: the operation in a detached scope, its commands posted to R
 };
-/// Why an operation took the path of before (counted by reason; None: it did not, or the mode is off).
-enum class BufferOpFallback : std::uint8_t { None, Context, Fence, Guard, ListPage, Count };
+/// Why an operation took the path of before (counted by reason; None: it did not, or the mode is off). Mapping
+/// (docs/critical-path-study.md 10.135 B2-B1): a range is not mapped contiguously in device memory over its whole length,
+/// or the mapping generation moved while the operation was prepared.
+enum class BufferOpFallback : std::uint8_t { None, Context, Fence, Guard, ListPage, Mapping, Count };
 inline constexpr std::size_t BufferOpFallbackCount = static_cast<std::size_t>(BufferOpFallback::Count);
 struct BufferOpDecision {
     BufferOpRoute route{BufferOpRoute::CatchUp};
@@ -1997,15 +1999,46 @@ struct BufferOpInputs {
     bool fences_delayed{}; ///< VideoCommon::FencesDelayed(), read once: a delayed fence (Balanced, Accurate) makes the copy
                            ///< Finish the scheduler, which only the path of before may do
 };
-/// The three conditions of 10.133, in order of cost. `guard_needs_render(range)`: the stream-write guard's test for that
-/// range, true when R must play first (a page with a posted use, a shader entry, or a mapping that moved). A copy asks it for
-/// the source and the destination, a clear for the destination only. `meets_list_page()`: the destination meets a list page
-/// (its page copy is recorded only in scheduler order); asked under the cache's lock, which stays held through the
-/// operation. `stamp_destination()`: on, before the operation runs ahead of R, the destination's pages are stamped with the
-/// packet's number, as the guard stamps a stream write. Staged stamps nothing: R is caught up before it runs.
-template <class GuardNeedsRender, class MeetsListPage, class StampDestination>
-[[nodiscard]] constexpr BufferOpDecision DecidePostedBufferOp(const BufferOpInputs& in, GuardNeedsRender&& guard_needs_render,
+/// docs/critical-path-study.md 10.135 B2-B1: the device range a DMA buffer operation touches. BufferCache::DMACopy and
+/// DMAClear translate only the start of a GPU range and use the linear device range from it, so the guard, the list page
+/// test and the stamp must look at that same range; it is that range only when [start, + size) is mapped contiguously.
+/// `start`: the translation of the range's first byte (unset: unmapped); `contiguous_size`: how many bytes from it are mapped
+/// to one contiguous device range (MemoryManager::DeviceContiguousSize, asked up to `size`).
+struct BufferOpDeviceRange {
+    std::uint64_t address{};
+    std::uint64_t size{};
+};
+[[nodiscard]] constexpr std::optional<BufferOpDeviceRange> ContiguousBufferOpRange(std::optional<std::uint64_t> start,
+                                                                                   std::uint64_t contiguous_size,
+                                                                                   std::uint64_t size) noexcept {
+    if (!start || contiguous_size < size) {
+        return std::nullopt;
+    }
+    return BufferOpDeviceRange{*start, size};
+}
+/// B2-B1: the ranges ContiguousBufferOpRange gave still name what the operation touches: the mapping generation read after
+/// the preparation (`after`) is the one read before the translations (`before`), with no change in progress
+/// (map_generation.h, reader protocol).
+[[nodiscard]] constexpr bool BufferOpMappingStable(std::uint64_t before, std::uint64_t after) noexcept {
+    return before == after && MapGeneration::Stable(before);
+}
+/// The conditions of 10.133 with the delta of 10.135 B2-B1, in order of cost. `resolve_ranges()`: reads the mapping
+/// generation, then translates the copy's source and the destination (a clear: the destination only) to their device
+/// ranges; false when one is not contiguous over its whole length (ContiguousBufferOpRange). `guard_needs_render(range)`: the
+/// stream-write guard's test over that device range, true when R must play first (a page with a posted use, a shader entry,
+/// or a mapping that moved). `lock_for_operation(route)`: takes the cache's lock the operation then runs under, held through
+/// it (staged catches R up first, without the lock): the list page test and the mapping test below run in the same take as
+/// the operation. `meets_list_page()`: the destination's device range meets a list page (its page copy is recorded only in
+/// scheduler order). `mapping_stable()`: the mapping generation is the one `resolve_ranges` read (the ranges still name what
+/// the operation touches). `stamp_destination()`: on, before the operation runs ahead of R, the destination's device range is
+/// stamped with the packet's number, as the guard stamps a stream write. Staged stamps nothing: R is caught up before it runs.
+template <class ResolveRanges, class GuardNeedsRender, class LockForOperation, class MeetsListPage, class MappingStable,
+          class StampDestination>
+[[nodiscard]] constexpr BufferOpDecision DecidePostedBufferOp(const BufferOpInputs& in, ResolveRanges&& resolve_ranges,
+                                                              GuardNeedsRender&& guard_needs_render,
+                                                              LockForOperation&& lock_for_operation,
                                                               MeetsListPage&& meets_list_page,
+                                                              MappingStable&& mapping_stable,
                                                               StampDestination&& stamp_destination) {
     if (in.mode == PostedBufferOpsMode::Off) {
         return {};
@@ -2016,16 +2049,24 @@ template <class GuardNeedsRender, class MeetsListPage, class StampDestination>
     if (in.fences_delayed) {
         return {BufferOpRoute::CatchUp, BufferOpFallback::Fence};
     }
+    if (!resolve_ranges()) {
+        return {BufferOpRoute::CatchUp, BufferOpFallback::Mapping};
+    }
     if (in.kind == BufferOpKind::Copy && guard_needs_render(BufferOpRange::Source)) {
         return {BufferOpRoute::CatchUp, BufferOpFallback::Guard};
     }
     if (guard_needs_render(BufferOpRange::Destination)) {
         return {BufferOpRoute::CatchUp, BufferOpFallback::Guard};
     }
+    const BufferOpRoute route = in.mode == PostedBufferOpsMode::Staged ? BufferOpRoute::Staged : BufferOpRoute::Post;
+    lock_for_operation(route);
     if (meets_list_page()) {
         return {BufferOpRoute::CatchUp, BufferOpFallback::ListPage};
     }
-    if (in.mode == PostedBufferOpsMode::Staged) {
+    if (!mapping_stable()) {
+        return {BufferOpRoute::CatchUp, BufferOpFallback::Mapping};
+    }
+    if (route == BufferOpRoute::Staged) {
         return {BufferOpRoute::Staged, BufferOpFallback::None};
     }
     stamp_destination();
@@ -2080,7 +2121,8 @@ inline PostedBufferOpCounters posted_buffer_op_counters;
     return std::string{"Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops="} +
            (on ? "on): posted " : "staged): staged ") + per_s(s.taken) + " (copies " + per_s(s.copies) +
            "); path of before: fence " + fallback(BufferOpFallback::Fence) + ", guard " + fallback(BufferOpFallback::Guard) +
-           ", list page " + fallback(BufferOpFallback::ListPage) + ", context " + fallback(BufferOpFallback::Context) +
+           ", list page " + fallback(BufferOpFallback::ListPage) + ", mapping " + fallback(BufferOpFallback::Mapping) +
+           ", context " + fallback(BufferOpFallback::Context) +
            "; replayed early by caller " + per_s(s.replayed_early) + " (must be 0)";
 }
 

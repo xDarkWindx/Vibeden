@@ -2282,7 +2282,7 @@ bool ForEachStreamWriteRange(Tegra::MemoryManager& memory, GPUVAddr address, u64
 } // namespace
 
 RasterizerVulkan::StreamGuardProbe RasterizerVulkan::ProbeStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address,
-                                                                      u64 size) {
+                                                                      u64 size, std::optional<DAddr> device_range) {
     namespace RP = VideoCommon::RenderPages;
     StreamGuardProbe probe;
     if (size == 0 || !render_thread->OnLender() || render_thread->OnRender() || !HasUnplayedWork()) {
@@ -2310,7 +2310,12 @@ RasterizerVulkan::StreamGuardProbe RasterizerVulkan::ProbeStreamWrite(Tegra::Mem
         return posted.marks.AnyPostedUse(device_address, length) || shader_hit(device_address, length);
     };
     bool hit = false;
-    if ((address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
+    if (device_range) {
+        // B2-B1: the caller translated a contiguous range; the test looks at exactly the bytes the operation touches.
+        probe.contained = true;
+        probe.single_page = device_range;
+        hit = posted_use(*device_range, size);
+    } else if ((address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
         // Contained in one device page (the common stream write): one translation, kept for the stamp.
         probe.contained = true;
         probe.single_page = memory.GpuToCpuAddress(address); // an unmapped page is skipped: no cache holds it
@@ -6034,31 +6039,58 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
     };
     std::unique_lock lock{buffer_cache.mutex, std::defer_lock};
     std::optional<RT::CacheLockMark> lock_mark; // PD2-E4-B2: waits for R check it
-    StreamGuardProbe dest_probe;
+    // docs/critical-path-study.md 10.135 B2-B1: DMACopy and DMAClear translate only the start and use the linear device
+    // range from it, so the operation leaves the path of before only when that range is the whole GPU range (contiguous)
+    // and the mapping generation read before the translations is still the one after the preparation.
+    std::uint64_t generation_before = 0;
+    std::optional<RV::BufferOpDeviceRange> source_range;
+    std::optional<RV::BufferOpDeviceRange> dest_range;
+    const auto device_range = [&](GPUVAddr address, u64 size) {
+        const std::optional<DAddr> start = gpu_memory->GpuToCpuAddress(address);
+        return RV::ContiguousBufferOpRange(start, start ? gpu_memory->DeviceContiguousSize(address, size) : 0, size);
+    };
     const RV::BufferOpDecision decision = RV::DecidePostedBufferOp(
         in,
-        [&](RV::BufferOpRange range) {
-            // The stream-write guard's test, nothing waited for and no lock held: R must play first if either range holds
-            // a page it may still use for a posted packet (or the mapping moved meanwhile).
-            if (range == RV::BufferOpRange::Source) {
-                return StreamWriteNeedsRender(ProbeStreamWrite(*gpu_memory, src_address, amount).answer);
-            }
-            dest_probe = ProbeStreamWrite(*gpu_memory, dest_address, dest_size);
-            return StreamWriteNeedsRender(dest_probe.answer);
-        },
         [&] {
-            // Under the lock the operation takes next, held through it: no list page is registered in between.
+            generation_before = gpu_memory->CommandMapGeneration();
+            if (copy) {
+                source_range = device_range(src_address, amount);
+                if (!source_range) {
+                    return false;
+                }
+            }
+            dest_range = device_range(dest_address, dest_size);
+            return dest_range.has_value();
+        },
+        [&](RV::BufferOpRange range) {
+            // The stream-write guard's test over the device range the operation touches, nothing waited for and no lock
+            // held: R must play first if either range holds a page it may still use for a posted packet (or the mapping
+            // moved meanwhile).
+            const RV::BufferOpDeviceRange& tested = range == RV::BufferOpRange::Source ? *source_range : *dest_range;
+            const GPUVAddr address = range == RV::BufferOpRange::Source ? src_address : dest_address;
+            return StreamWriteNeedsRender(ProbeStreamWrite(*gpu_memory, address, tested.size, tested.address).answer);
+        },
+        [&](RV::BufferOpRoute route) {
+            // The take of the cache's lock the operation runs under, held through it: no list page is registered between
+            // the test and the operation. Staged catches R up first, without the lock (E never waits for R holding it).
+            if (route == RV::BufferOpRoute::Staged) {
+                CatchUpRender(RV::CatchUpSite::BlitCopy);
+            }
             lock.lock();
             lock_mark.emplace();
-            const std::optional<DAddr> dest_device = gpu_memory->GpuToCpuAddress(dest_address);
-            return dest_device && buffer_cache.MeetsListPages(*dest_device, dest_size);
+        },
+        [&] { return buffer_cache.MeetsListPages(dest_range->address, dest_range->size); },
+        [&] {
+            // The translations' table reads come before the second read of the generation (map_generation.h).
+            std::atomic_thread_fence(std::memory_order_acquire);
+            return RV::BufferOpMappingStable(generation_before, gpu_memory->CommandMapGeneration());
         },
         [&] {
-            // As the guard stamps a stream write: the destination is written ahead of R, and the BufferOp packet is the
-            // first posted after it (its slot is Posted() + 1).
-            StampStreamWrite(*gpu_memory, dest_address, dest_size, dest_probe, render_thread->Posted() + 1);
+            // As the guard stamps a stream write: the destination's device range is written ahead of R, and the BufferOp
+            // packet is the first posted after it (its slot is Posted() + 1).
+            posted_draws->marks.StampWrite(dest_range->address, dest_range->size, render_thread->Posted() + 1);
         });
-    if (decision.route != RV::BufferOpRoute::Post && lock.owns_lock()) {
+    if (decision.route == RV::BufferOpRoute::CatchUp && lock.owns_lock()) {
         lock_mark.reset();
         lock.unlock();
     }
@@ -6110,13 +6142,15 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
         return result;
     }
     case RV::BufferOpRoute::Staged: {
-        // After the catch-up of before, on E: the scope is detached and replayed here, in the same order.
-        CatchUpRender(RV::CatchUpSite::BlitCopy);
+        // After the catch-up of before (lock_for_operation), on E, under the take of the lock the list page test ran in:
+        // the scope is detached and replayed here, in the same order.
         VideoCommon::BufferCommands::Packet packet;
         bool result = false;
         {
-            std::scoped_lock staged_lock{buffer_cache.mutex};
-            const RT::CacheLockMark staged_mark;
+            SCOPE_EXIT {
+                lock_mark.reset();
+                lock.unlock();
+            };
             result = RunBufferOpDetached(packet, nullptr, run);
             buffer_cache.runtime.ReplayDetached(packet, {}, 0);
         }

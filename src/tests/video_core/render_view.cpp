@@ -1455,8 +1455,8 @@ TEST_CASE("render view B2: the BufferOp packet is a kind of its own", "[render-v
     }
 }
 
-TEST_CASE("render view B2: a buffer operation leaves the path of before only when the fence, the guard and the list page "
-          "all allow it; on stamps the destination",
+TEST_CASE("render view B2: a buffer operation leaves the path of before only when the fence, the mapping, the guard and "
+          "the list page all allow it; on stamps the destination",
           "[render-view][b2]") {
     using M = V::PostedBufferOpsMode;
     using K = V::BufferOpKind;
@@ -1467,58 +1467,82 @@ TEST_CASE("render view B2: a buffer operation leaves the path of before only whe
         K kind;
         bool can_post;
         bool fences_delayed;
+        bool resolves;          ///< what resolve_ranges answers (every range contiguous)
         bool source_needs;      ///< what the guard answers for the source
         bool destination_needs; ///< ... for the destination
         bool list_page;         ///< what the list page test answers
+        bool stable;            ///< what the mapping test answers
         R route;
         F fallback;
+        int asked_resolve;
         int asked_source;
         int asked_destination;
+        int locked;
         int asked_list_page;
+        int asked_stable;
         int stamped;
     };
     const Row rows[] = {
-        // off: the path of before, nothing asked, nothing stamped.
-        {M::Off, K::Copy, true, false, false, false, false, R::CatchUp, F::None, 0, 0, 0, 0},
-        {M::Off, K::Clear, true, false, false, false, false, R::CatchUp, F::None, 0, 0, 0, 0},
+        // off: the path of before, nothing asked, nothing locked, nothing stamped.
+        {M::Off, K::Copy, true, false, true, false, false, false, true, R::CatchUp, F::None, 0, 0, 0, 0, 0, 0, 0},
+        {M::Off, K::Clear, true, false, true, false, false, false, true, R::CatchUp, F::None, 0, 0, 0, 0, 0, 0, 0},
         // on, a copy: posted only when every condition holds; each condition alone sends it to the path of before.
-        {M::On, K::Copy, true, false, false, false, false, R::Post, F::None, 1, 1, 1, 1},
-        {M::On, K::Copy, false, false, false, false, false, R::CatchUp, F::Context, 0, 0, 0, 0},
-        {M::On, K::Copy, true, true, false, false, false, R::CatchUp, F::Fence, 0, 0, 0, 0},
-        {M::On, K::Copy, true, false, true, false, false, R::CatchUp, F::Guard, 1, 0, 0, 0},
-        {M::On, K::Copy, true, false, false, true, false, R::CatchUp, F::Guard, 1, 1, 0, 0},
-        {M::On, K::Copy, true, false, false, false, true, R::CatchUp, F::ListPage, 1, 1, 1, 0},
+        {M::On, K::Copy, true, false, true, false, false, false, true, R::Post, F::None, 1, 1, 1, 1, 1, 1, 1},
+        {M::On, K::Copy, false, false, true, false, false, false, true, R::CatchUp, F::Context, 0, 0, 0, 0, 0, 0, 0},
+        {M::On, K::Copy, true, true, true, false, false, false, true, R::CatchUp, F::Fence, 0, 0, 0, 0, 0, 0, 0},
+        {M::On, K::Copy, true, false, false, false, false, false, true, R::CatchUp, F::Mapping, 1, 0, 0, 0, 0, 0, 0},
+        {M::On, K::Copy, true, false, true, true, false, false, true, R::CatchUp, F::Guard, 1, 1, 0, 0, 0, 0, 0},
+        {M::On, K::Copy, true, false, true, false, true, false, true, R::CatchUp, F::Guard, 1, 1, 1, 0, 0, 0, 0},
+        {M::On, K::Copy, true, false, true, false, false, true, true, R::CatchUp, F::ListPage, 1, 1, 1, 1, 1, 0, 0},
+        {M::On, K::Copy, true, false, true, false, false, false, false, R::CatchUp, F::Mapping, 1, 1, 1, 1, 1, 1, 0},
         // on, a clear: the destination only (a source that would need R does not count: there is none).
-        {M::On, K::Clear, true, false, false, false, false, R::Post, F::None, 0, 1, 1, 1},
-        {M::On, K::Clear, true, false, true, false, false, R::Post, F::None, 0, 1, 1, 1},
-        {M::On, K::Clear, true, true, false, false, false, R::CatchUp, F::Fence, 0, 0, 0, 0},
-        {M::On, K::Clear, true, false, false, true, false, R::CatchUp, F::Guard, 0, 1, 0, 0},
-        {M::On, K::Clear, true, false, false, false, true, R::CatchUp, F::ListPage, 0, 1, 1, 0},
-        // staged: the same conditions, never a stamp (R is caught up before it runs).
-        {M::Staged, K::Copy, true, false, false, false, false, R::Staged, F::None, 1, 1, 1, 0},
-        {M::Staged, K::Clear, true, false, false, false, false, R::Staged, F::None, 0, 1, 1, 0},
-        {M::Staged, K::Copy, true, true, false, false, false, R::CatchUp, F::Fence, 0, 0, 0, 0},
-        {M::Staged, K::Copy, true, false, true, false, false, R::CatchUp, F::Guard, 1, 0, 0, 0},
-        {M::Staged, K::Copy, true, false, false, true, false, R::CatchUp, F::Guard, 1, 1, 0, 0},
-        {M::Staged, K::Copy, true, false, false, false, true, R::CatchUp, F::ListPage, 1, 1, 1, 0},
-        {M::Staged, K::Copy, false, false, false, false, false, R::CatchUp, F::Context, 0, 0, 0, 0},
+        {M::On, K::Clear, true, false, true, false, false, false, true, R::Post, F::None, 1, 0, 1, 1, 1, 1, 1},
+        {M::On, K::Clear, true, false, true, true, false, false, true, R::Post, F::None, 1, 0, 1, 1, 1, 1, 1},
+        {M::On, K::Clear, true, true, true, false, false, false, true, R::CatchUp, F::Fence, 0, 0, 0, 0, 0, 0, 0},
+        {M::On, K::Clear, true, false, false, false, false, false, true, R::CatchUp, F::Mapping, 1, 0, 0, 0, 0, 0, 0},
+        {M::On, K::Clear, true, false, true, false, true, false, true, R::CatchUp, F::Guard, 1, 0, 1, 0, 0, 0, 0},
+        {M::On, K::Clear, true, false, true, false, false, true, true, R::CatchUp, F::ListPage, 1, 0, 1, 1, 1, 0, 0},
+        {M::On, K::Clear, true, false, true, false, false, false, false, R::CatchUp, F::Mapping, 1, 0, 1, 1, 1, 1, 0},
+        // staged: the same conditions, the same take of the lock, never a stamp (R is caught up before it runs).
+        {M::Staged, K::Copy, true, false, true, false, false, false, true, R::Staged, F::None, 1, 1, 1, 1, 1, 1, 0},
+        {M::Staged, K::Clear, true, false, true, false, false, false, true, R::Staged, F::None, 1, 0, 1, 1, 1, 1, 0},
+        {M::Staged, K::Copy, true, true, true, false, false, false, true, R::CatchUp, F::Fence, 0, 0, 0, 0, 0, 0, 0},
+        {M::Staged, K::Copy, true, false, false, false, false, false, true, R::CatchUp, F::Mapping, 1, 0, 0, 0, 0, 0, 0},
+        {M::Staged, K::Copy, true, false, true, true, false, false, true, R::CatchUp, F::Guard, 1, 1, 0, 0, 0, 0, 0},
+        {M::Staged, K::Copy, true, false, true, false, true, false, true, R::CatchUp, F::Guard, 1, 1, 1, 0, 0, 0, 0},
+        {M::Staged, K::Copy, true, false, true, false, false, true, true, R::CatchUp, F::ListPage, 1, 1, 1, 1, 1, 0, 0},
+        {M::Staged, K::Copy, true, false, true, false, false, false, false, R::CatchUp, F::Mapping, 1, 1, 1, 1, 1, 1, 0},
+        {M::Staged, K::Copy, false, false, true, false, false, false, true, R::CatchUp, F::Context, 0, 0, 0, 0, 0, 0, 0},
     };
     for (const Row& row : rows) {
         INFO("mode " << static_cast<int>(row.mode) << " kind " << static_cast<int>(row.kind) << " can_post "
-                     << row.can_post << " fences_delayed " << row.fences_delayed << " source " << row.source_needs
-                     << " destination " << row.destination_needs << " list page " << row.list_page);
+                     << row.can_post << " fences_delayed " << row.fences_delayed << " resolves " << row.resolves
+                     << " source " << row.source_needs << " destination " << row.destination_needs << " list page "
+                     << row.list_page << " stable " << row.stable);
         V::BufferOpInputs in;
         in.mode = row.mode;
         in.kind = row.kind;
         in.can_post = row.can_post;
         in.fences_delayed = row.fences_delayed;
+        int asked_resolve = 0;
         int asked_source = 0;
         int asked_destination = 0;
+        int locked = 0;
         int asked_list_page = 0;
+        int asked_stable = 0;
         int stamped = 0;
+        bool resolved = false;
+        R locked_route = R::CatchUp;
         const V::BufferOpDecision decision = V::DecidePostedBufferOp(
             in,
+            [&] {
+                ++asked_resolve;
+                resolved = row.resolves;
+                return row.resolves;
+            },
             [&](V::BufferOpRange range) {
+                CHECK(resolved); // the guard looks at the device ranges, so only after they resolved
+                CHECK(locked == 0); // without the lock
                 if (range == V::BufferOpRange::Source) {
                     ++asked_source;
                     return row.source_needs;
@@ -1526,22 +1550,67 @@ TEST_CASE("render view B2: a buffer operation leaves the path of before only whe
                 ++asked_destination;
                 return row.destination_needs;
             },
+            [&](R route) {
+                ++locked;
+                locked_route = route;
+            },
             [&] {
+                CHECK(locked == 1); // B2-B1: in the take of the lock the operation runs under
                 ++asked_list_page;
                 return row.list_page;
             },
-            [&] { ++stamped; });
+            [&] {
+                CHECK(locked == 1); // after the preparation, under the same take
+                CHECK(asked_list_page == 1);
+                ++asked_stable;
+                return row.stable;
+            },
+            [&] {
+                CHECK(asked_stable == 1); // the stamp follows every test
+                ++stamped;
+            });
         CHECK(decision.route == row.route);
         CHECK(decision.fallback == row.fallback);
+        CHECK(asked_resolve == row.asked_resolve);
         CHECK(asked_source == row.asked_source);
         CHECK(asked_destination == row.asked_destination);
+        CHECK(locked == row.locked);
         CHECK(asked_list_page == row.asked_list_page);
+        CHECK(asked_stable == row.asked_stable);
         CHECK(stamped == row.stamped);
+        if (locked != 0) {
+            // The lock is taken for the route the operation would run on: staged catches R up before it.
+            CHECK(locked_route == (row.mode == M::Staged ? R::Staged : R::Post));
+        }
     }
     // The mode's values are the policy's (core/policy_registry.h PostedBufferOps).
     CHECK(static_cast<int>(M::Off) == 0);
     CHECK(static_cast<int>(M::Staged) == 1);
     CHECK(static_cast<int>(M::On) == 2);
+}
+
+TEST_CASE("render view B2-B1: the device range of a buffer operation is the linear one only when the GPU range is "
+          "contiguous over its whole length",
+          "[render-view][b2]") {
+    // docs/critical-path-study.md 10.135 B2-B1: DMACopy and DMAClear translate the start and use the linear range from it.
+    const std::optional<V::BufferOpDeviceRange> whole = V::ContiguousBufferOpRange(0x5000, 0x2000, 0x2000);
+    REQUIRE(whole.has_value());
+    CHECK(whole->address == 0x5000);
+    CHECK(whole->size == 0x2000);
+    // A range that crosses into a page mapped elsewhere: the bytes after the first run are not the linear ones.
+    CHECK_FALSE(V::ContiguousBufferOpRange(0x5000, 0x1000, 0x2000).has_value());
+    CHECK_FALSE(V::ContiguousBufferOpRange(0x5000, 0x1fff, 0x2000).has_value());
+    // Unmapped start: no range at all.
+    CHECK_FALSE(V::ContiguousBufferOpRange(std::nullopt, 0x2000, 0x2000).has_value());
+    // Contained in one page (the common case): contiguous by itself.
+    const std::optional<V::BufferOpDeviceRange> small = V::ContiguousBufferOpRange(0x7f0, 0x10, 0x10);
+    REQUIRE(small.has_value());
+    CHECK(small->size == 0x10);
+    // The mapping test: the same generation, quiet (odd), before and after the preparation.
+    CHECK(V::BufferOpMappingStable(5, 5));
+    CHECK_FALSE(V::BufferOpMappingStable(5, 7)); // a whole change in between
+    CHECK_FALSE(V::BufferOpMappingStable(4, 4)); // read inside a change
+    CHECK_FALSE(V::BufferOpMappingStable(5, 6)); // a change began after the translations
 }
 
 TEST_CASE("render view B2: the posted buffer ops line, by mode; the counters are a window's", "[render-view][b2]") {
@@ -1553,6 +1622,7 @@ TEST_CASE("render view B2: the posted buffer ops line, by mode; the counters are
     V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Guard)], 4);
     V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::ListPage)], 6);
     V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Context)], 8);
+    V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Mapping)], 12);
     V::PostedBufferOpCounters::Add(counters.replayed_early, 10);
     const V::PostedBufferOpCounters::Snapshot s = counters.Take();
     CHECK(s.taken == 40);
@@ -1561,6 +1631,7 @@ TEST_CASE("render view B2: the posted buffer ops line, by mode; the counters are
     CHECK(s.fallbacks[static_cast<std::size_t>(F::Guard)] == 4);
     CHECK(s.fallbacks[static_cast<std::size_t>(F::ListPage)] == 6);
     CHECK(s.fallbacks[static_cast<std::size_t>(F::Context)] == 8);
+    CHECK(s.fallbacks[static_cast<std::size_t>(F::Mapping)] == 12);
     CHECK(s.replayed_early == 10);
     const V::PostedBufferOpCounters::Snapshot empty = counters.Take();
     std::uint64_t left = empty.taken + empty.copies + empty.replayed_early;
@@ -1572,10 +1643,12 @@ TEST_CASE("render view B2: the posted buffer ops line, by mode; the counters are
     CHECK(V::FormatPostedBufferOps(s, V::PostedBufferOpsMode::Off, 2.0).empty());
     CHECK(V::FormatPostedBufferOps(s, V::PostedBufferOpsMode::On, 2.0) ==
           "Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=on): posted 20/s (copies 15/s); path "
-          "of before: fence 1/s, guard 2/s, list page 3/s, context 4/s; replayed early by caller 5/s (must be 0)");
+          "of before: fence 1/s, guard 2/s, list page 3/s, mapping 6/s, context 4/s; replayed early by caller 5/s "
+          "(must be 0)");
     CHECK(V::FormatPostedBufferOps(s, V::PostedBufferOpsMode::Staged, 2.0) ==
           "Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=staged): staged 20/s (copies 15/s); "
-          "path of before: fence 1/s, guard 2/s, list page 3/s, context 4/s; replayed early by caller 5/s (must be 0)");
+          "path of before: fence 1/s, guard 2/s, list page 3/s, mapping 6/s, context 4/s; replayed early by caller 5/s "
+          "(must be 0)");
 }
 
 // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.
