@@ -2107,6 +2107,134 @@ inline CoalescedSignalCounters coalesced_signal_counters;
            " (fences delayed, or a thread that is not E)";
 }
 
+/// posted_fence (docs/critical-path-study.md 10.141 FN1, shrunk by 10.147 FN1-B3 to the decision of skipping; 10.142 FN1-B1):
+/// no fence is posted. With the mode on, the rasterizer's ReleaseFences(false) is skipped when it could only do nothing:
+/// the pending-coalesced mark is off (with the fence thread WaitPendingFences(false) then returns without a fence or a
+/// release) and R is caught up (nothing posted that it has not played, nothing carried pending: R may be the one that sets
+/// the mark, by touching a report with a fence still in the queue, and E would then read it off). Anything else takes the
+/// path of before, R caught up included. The values are core/policy_registry.h PostedFence's.
+enum class PostedFenceMode : std::uint8_t { Off = 0, On = 1 };
+/// The rasterizer's entries of the fence manager that still reach R with the mode on, for the counters. ReleaseFences is
+/// decided apart (DecideFencePost).
+enum class FenceEntry : std::uint8_t {
+    SyncPoint,   ///< SignalSyncPoint: a fence with the host increment; it can submit, so it reaches (10.147 FN1-B3)
+    Reference,   ///< SignalReference
+    PendingWork, ///< PendingFenceWork: the state native_acquire_fences=quiet reads
+    SyncOperation,
+    Behind, ///< SignalFenceBehind
+    Plain,  ///< SignalFence: the other callers (the query cache's sync, ...)
+    Count,
+};
+/// Why a ReleaseFences took the path of before. None: it was skipped (or the mode is off, where nothing is counted).
+enum class FenceReachReason : std::uint8_t {
+    None,
+    RenderOff,        ///< render_thread is not on: there is no R to be caught up, and the decision is E's
+    Forced,           ///< ReleaseFences(true): it waits for the fences, and the game reads the answer
+    NotBack,          ///< the caller is not E (the front, a service thread)
+    CoalescedPending, ///< the mark is on: a fence is owed
+    RenderBehind,     ///< R has unplayed work: it may set the mark, and E must not read it off before
+    Count,
+};
+struct FencePostInputs {
+    PostedFenceMode mode{};
+    bool render_on{};         ///< render_thread=on in effect
+    bool forced{};            ///< ReleaseFences(true)
+    bool on_back{};           ///< the caller is E (the thread that lends and posts)
+    bool coalesced_pending{}; ///< FenceManager's mark
+    bool render_behind{};     ///< R has unplayed work: a packet posted and not played, or a carried operation pending
+};
+enum class FencePostRoute : std::uint8_t { Reach, Skip };
+struct FencePostDecision {
+    FencePostRoute route{FencePostRoute::Reach};
+    FenceReachReason reason{FenceReachReason::None};
+};
+/// The mark is read by the caller once, and R's state after it is not needed: with R caught up and E (the only poster)
+/// here, nothing sets the mark in between. Mode off: the path of before, uncounted (reason None).
+[[nodiscard]] constexpr FencePostDecision DecideFencePost(const FencePostInputs& in) noexcept {
+    if (in.mode == PostedFenceMode::Off) {
+        return {FencePostRoute::Reach, FenceReachReason::None};
+    }
+    if (!in.render_on) {
+        return {FencePostRoute::Reach, FenceReachReason::RenderOff};
+    }
+    if (in.forced) {
+        return {FencePostRoute::Reach, FenceReachReason::Forced};
+    }
+    if (!in.on_back) {
+        return {FencePostRoute::Reach, FenceReachReason::NotBack};
+    }
+    if (in.coalesced_pending) {
+        return {FencePostRoute::Reach, FenceReachReason::CoalescedPending};
+    }
+    if (in.render_behind) {
+        return {FencePostRoute::Reach, FenceReachReason::RenderBehind};
+    }
+    return {FencePostRoute::Skip, FenceReachReason::None};
+}
+
+/// posted_fence, the counters of the "Fence post" line (printed while the mode is on). Written by E at its entries of the
+/// fence manager (relaxed), taken by the report.
+struct FencePostCounters {
+    std::atomic<std::uint64_t> skipped{}; ///< ReleaseFences(false) skipped
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(FenceReachReason::Count)> release_reached{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(FenceEntry::Count)> entries_reached{};
+
+    struct Snapshot {
+        std::uint64_t skipped{};
+        std::array<std::uint64_t, static_cast<std::size_t>(FenceReachReason::Count)> release_reached{};
+        std::array<std::uint64_t, static_cast<std::size_t>(FenceEntry::Count)> entries_reached{};
+    };
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.skipped = take(skipped);
+        for (std::size_t i = 0; i < release_reached.size(); ++i) {
+            s.release_reached[i] = take(release_reached[i]);
+        }
+        for (std::size_t i = 0; i < entries_reached.size(); ++i) {
+            s.entries_reached[i] = take(entries_reached[i]);
+        }
+        return s;
+    }
+    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.fetch_add(value, std::memory_order_relaxed);
+    }
+    /// What one ReleaseFences decided: skipped, or reached for its reason (mode off: nothing).
+    void NoteRelease(const FencePostDecision& decision) noexcept {
+        if (decision.route == FencePostRoute::Skip) {
+            Add(skipped, 1);
+        } else if (decision.reason != FenceReachReason::None) {
+            Add(release_reached[static_cast<std::size_t>(decision.reason)], 1);
+        }
+    }
+    void NoteEntry(FenceEntry entry) noexcept {
+        Add(entries_reached[static_cast<std::size_t>(entry)], 1);
+    }
+};
+inline FencePostCounters fence_post_counters;
+
+/// The "Fence post" line: empty with the mode off (nothing is counted then). `skipped` is the number of ReleaseFences(false)
+/// that no longer catch R up and ask the fence manager; every other entry still reaches, by entry.
+[[nodiscard]] inline std::string FormatFencePost(const FencePostCounters::Snapshot& s, PostedFenceMode mode, double seconds) {
+    if (mode == PostedFenceMode::Off) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_s = [seconds](std::uint64_t count) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    const auto release = [&s](FenceReachReason reason) { return s.release_reached[static_cast<std::size_t>(reason)]; };
+    const auto entry = [&s](FenceEntry kind) { return s.entries_reached[static_cast<std::size_t>(kind)]; };
+    return std::string{"Fence post (docs/critical-path-study.md 10.147 FN1, posted_fence=on): ReleaseFences(false) skipped "} +
+           per_s(s.skipped) + ", reached R: forced release " + per_s(release(FenceReachReason::Forced)) +
+           ", release with the mark on " + per_s(release(FenceReachReason::CoalescedPending)) + ", release with R behind " +
+           per_s(release(FenceReachReason::RenderBehind)) + ", release off E " + per_s(release(FenceReachReason::NotBack)) +
+           ", release without the render thread " + per_s(release(FenceReachReason::RenderOff)) + ", sync point " +
+           per_s(entry(FenceEntry::SyncPoint)) + ", reference " + per_s(entry(FenceEntry::Reference)) + ", pending work " +
+           per_s(entry(FenceEntry::PendingWork)) + ", sync operation " + per_s(entry(FenceEntry::SyncOperation)) +
+           ", fence behind " + per_s(entry(FenceEntry::Behind)) + ", other fence " + per_s(entry(FenceEntry::Plain));
+}
+
 /// posted_buffer_ops (docs/critical-path-study.md 10.133 B2): a DMA buffer copy or clear (AccelerateDMA::BufferCopy and
 /// BufferClear) uses only the buffer cache, which is E's; it needs R only because it records into the scheduler. "on" runs
 /// it on E inside a detached command scope and posts the commands as a BufferOp packet R replays in stream order; "staged"

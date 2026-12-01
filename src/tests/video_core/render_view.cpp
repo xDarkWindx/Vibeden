@@ -1446,6 +1446,110 @@ TEST_CASE("render view F1: the coalesced signal line, by mode; the counters are 
           "(R behind or carrying for 4/s), reached R 2/s (fences delayed, or a thread that is not E)");
 }
 
+// docs/critical-path-study.md 10.141 FN1 as shrunk by 10.147 FN1-B3 (posted_fence): the one decision, to skip an empty
+// ReleaseFences(false); 10.142 FN1-B1 for the two conditions it needs together.
+TEST_CASE("render view FN1: ReleaseFences(false) is skipped only with the mark off and R caught up", "[render-view][fn1]") {
+    using R = V::FenceReachReason;
+    struct Row {
+        const char* what;
+        V::PostedFenceMode mode;
+        bool render_on, forced, on_back, pending, behind;
+        V::FencePostRoute route;
+        R reason;
+    };
+    const auto skip = V::FencePostRoute::Skip;
+    const auto reach = V::FencePostRoute::Reach;
+    const V::PostedFenceMode off = V::PostedFenceMode::Off;
+    const V::PostedFenceMode on = V::PostedFenceMode::On;
+    const Row rows[] = {
+        {"the one case that skips", on, true, false, true, false, false, skip, R::None},
+        {"mode off: the path of before, uncounted", off, true, false, true, false, false, reach, R::None},
+        {"mode off with everything else saying skip, and with the mark on", off, true, false, true, true, true, reach, R::None},
+        {"no render thread: nothing to be caught up, the decision is not E's", on, false, false, true, false, false, reach, R::RenderOff},
+        {"forced: it waits for the fences", on, true, true, true, false, false, reach, R::Forced},
+        {"not E", on, true, false, false, false, false, reach, R::NotBack},
+        {"the mark on (FN1-B1)", on, true, false, true, true, false, reach, R::CoalescedPending},
+        {"R behind with the mark off (FN1-B1: R may set it)", on, true, false, true, false, true, reach, R::RenderBehind},
+        {"the mark on and R behind: the mark is named", on, true, false, true, true, true, reach, R::CoalescedPending},
+        {"forced beats every other reason", on, true, true, false, true, true, reach, R::Forced},
+        {"no render thread beats every other reason", on, false, true, false, true, true, reach, R::RenderOff},
+    };
+    for (const Row& row : rows) {
+        INFO(row.what);
+        const V::FencePostDecision d = V::DecideFencePost({.mode = row.mode,
+                                                          .render_on = row.render_on,
+                                                          .forced = row.forced,
+                                                          .on_back = row.on_back,
+                                                          .coalesced_pending = row.pending,
+                                                          .render_behind = row.behind});
+        CHECK(d.route == row.route);
+        CHECK(d.reason == row.reason);
+    }
+    // Skip needs the three conditions in every order of the inputs: flip each one from the skipping case.
+    V::FencePostInputs base{on, true, false, true, false, false};
+    CHECK(V::DecideFencePost(base).route == skip);
+    for (int flip = 0; flip < 4; ++flip) {
+        V::FencePostInputs in = base;
+        in.render_on = in.render_on && flip != 0;
+        in.forced = in.forced || flip == 1;
+        in.on_back = in.on_back && flip != 2;
+        in.coalesced_pending = in.coalesced_pending || flip == 3;
+        INFO("flipped input " << flip);
+        CHECK(V::DecideFencePost(in).route == reach);
+    }
+    // The mode's values are the policy's (core/policy_registry.h PostedFence).
+    CHECK(static_cast<int>(V::PostedFenceMode::Off) == 0);
+    CHECK(static_cast<int>(V::PostedFenceMode::On) == 1);
+}
+
+TEST_CASE("render view FN1: the fence post counters count what the decision said, and the line is by mode", "[render-view][fn1]") {
+    using R = V::FenceReachReason;
+    V::FencePostCounters counters;
+    for (int i = 0; i < 40; ++i) {
+        counters.NoteRelease({V::FencePostRoute::Skip, R::None});
+    }
+    counters.NoteRelease({V::FencePostRoute::Reach, R::CoalescedPending});
+    counters.NoteRelease({V::FencePostRoute::Reach, R::RenderBehind});
+    counters.NoteRelease({V::FencePostRoute::Reach, R::RenderBehind});
+    counters.NoteRelease({V::FencePostRoute::Reach, R::Forced});
+    counters.NoteRelease({V::FencePostRoute::Reach, R::NotBack});
+    counters.NoteRelease({V::FencePostRoute::Reach, R::RenderOff});
+    counters.NoteRelease({V::FencePostRoute::Reach, R::None}); // mode off: not counted
+    for (int i = 0; i < 6; ++i) {
+        counters.NoteEntry(V::FenceEntry::SyncPoint);
+    }
+    counters.NoteEntry(V::FenceEntry::Reference);
+    counters.NoteEntry(V::FenceEntry::PendingWork);
+    counters.NoteEntry(V::FenceEntry::SyncOperation);
+    counters.NoteEntry(V::FenceEntry::Behind);
+    counters.NoteEntry(V::FenceEntry::Plain);
+    const V::FencePostCounters::Snapshot s = counters.Take();
+    CHECK(s.skipped == 40);
+    CHECK(s.release_reached[static_cast<std::size_t>(R::CoalescedPending)] == 1);
+    CHECK(s.release_reached[static_cast<std::size_t>(R::RenderBehind)] == 2);
+    CHECK(s.release_reached[static_cast<std::size_t>(R::Forced)] == 1);
+    CHECK(s.release_reached[static_cast<std::size_t>(R::NotBack)] == 1);
+    CHECK(s.release_reached[static_cast<std::size_t>(R::RenderOff)] == 1);
+    CHECK(s.release_reached[static_cast<std::size_t>(R::None)] == 0);
+    CHECK(s.entries_reached[static_cast<std::size_t>(V::FenceEntry::SyncPoint)] == 6);
+    CHECK(s.entries_reached[static_cast<std::size_t>(V::FenceEntry::Reference)] == 1);
+    CHECK(s.entries_reached[static_cast<std::size_t>(V::FenceEntry::PendingWork)] == 1);
+    CHECK(s.entries_reached[static_cast<std::size_t>(V::FenceEntry::SyncOperation)] == 1);
+    CHECK(s.entries_reached[static_cast<std::size_t>(V::FenceEntry::Behind)] == 1);
+    CHECK(s.entries_reached[static_cast<std::size_t>(V::FenceEntry::Plain)] == 1);
+    const V::FencePostCounters::Snapshot empty = counters.Take();
+    CHECK(empty.skipped == 0);
+    CHECK(empty.release_reached[static_cast<std::size_t>(R::RenderBehind)] == 0);
+    CHECK(empty.entries_reached[static_cast<std::size_t>(V::FenceEntry::SyncPoint)] == 0);
+    // off: nothing is printed.
+    CHECK(V::FormatFencePost(s, V::PostedFenceMode::Off, 1.0).empty());
+    CHECK(V::FormatFencePost(s, V::PostedFenceMode::On, 1.0) ==
+          "Fence post (docs/critical-path-study.md 10.147 FN1, posted_fence=on): ReleaseFences(false) skipped 40/s, "
+          "reached R: forced release 1/s, release with the mark on 1/s, release with R behind 2/s, release off E 1/s, "
+          "release without the render thread 1/s, sync point 6/s, reference 1/s, pending work 1/s, sync operation 1/s, "
+          "fence behind 1/s, other fence 1/s");
+}
+
 // docs/critical-path-study.md 10.133 B2 (posted_buffer_ops): the BufferOp packet and the decision to post a DMA buffer
 // copy or clear.
 TEST_CASE("render view B2: the BufferOp packet is a kind of its own", "[render-view][b2]") {
