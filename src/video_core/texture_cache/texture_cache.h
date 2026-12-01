@@ -2597,6 +2597,11 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         DiscardContainedImages(*target, new_image_id);
     }
     RegisterImage(new_image_id);
+    if (True(slot_images[new_image_id].flags & ImageFlagBits::Sparse)) {
+        // 10.163 ([D] of U3): RegisterImage translated the sparse image again; what the preliminary mapping above made
+        // live and no registered view holds now (a remap in between) goes off with the retire position.
+        LiveImage::DropLeftover(session_page_ledger, LiveImageTable{*this}, live_incoming, live_image_scratch);
+    }
     return new_image_id;
 }
 

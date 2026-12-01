@@ -1156,6 +1156,26 @@ void Leave(PageLedger& ledger, const Cache& cache, Id id, std::span<const Range>
     Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming, scratch.runs);
 }
 
+/// JoinImages, after RegisterImage of the image it made (10.159 [D] of U3, adopted in 10.163): the sparse image went live
+/// before its overlaps left by its GPU mapping then (`preliminary`, Arrive not registered), and RegisterImage translated
+/// it again. A remap in between leaves preliminary pages that no registered view holds; each of them takes the retire
+/// position and goes off (Retire), as if a view left. A page the image's recorded segments (or any other view) touch
+/// stays. With the same mapping both times nothing changes (no position, no epoch).
+template <class Cache>
+void DropLeftover(PageLedger& ledger, const Cache& cache, std::span<const Range> preliminary, Scratch& scratch) {
+    LiveImagePages* const live = ledger.LiveImages();
+    PendingPositions* const pending = ledger.Pending();
+    if (live == nullptr || pending == nullptr || preliminary.empty()) {
+        return;
+    }
+    scratch.staying.clear();
+    for (const Range& range : preliminary) {
+        cache.ForEachViewInBuckets(range, [&scratch](const Range& view, const auto&) { scratch.staying.push_back(view); });
+    }
+    LedgerWriter sink{*live, *pending, ledger.RetireEpochCounter()};
+    Retire(sink, ledger.RetirePosition(), preliminary, scratch.staying, {}, scratch.runs);
+}
+
 } // namespace LiveImage
 
 /// docs/critical-path-study.md 10.140 (U4) with 10.142, 10.147 and 10.153: the policy render_marks, what the back's

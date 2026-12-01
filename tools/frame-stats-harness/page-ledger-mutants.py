@@ -110,6 +110,12 @@ MUTATIONS = {
         "    Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming.first(0), scratch.runs);"),
     "leave-own-view-stays": ("            if (owner != id) {\n                scratch.staying.push_back(view);",
                              "            if (owner != id || true) {\n                scratch.staying.push_back(view);"),
+    # 10.163 ([D] of U3): JoinImages' leftover preliminary pages of a remapped sparse image kept live, or dropped under
+    # a view that still holds them.
+    "leftover-kept-live": ("    Retire(sink, ledger.RetirePosition(), preliminary, scratch.staying, {}, scratch.runs);",
+                           "    (void)sink;"),
+    "leftover-ignores-views": ("        cache.ForEachViewInBuckets(range, [&scratch](const Range& view, const auto&) { scratch.staying.push_back(view); });",
+                               "        cache.ForEachViewInBuckets(range, [](const Range&, const auto&) {});"),
     # UB1 (10.145): the owner "uniform keep" and its page index. A page with a live keep answering "no keep":
     "keep-add-sets-no-bit": ("            bits[page / 64] |= std::uint64_t{1} << (page % 64);\n            range = SlotRange",
                              "            range = SlotRange"),
@@ -163,8 +169,8 @@ MUTATIONS = {
     # The retire epoch (the key of the back's render target memo): never moved, or moved per run instead of per retire.
     "epoch-never-moved": ("            retire_epoch->fetch_add(1, std::memory_order_release);\n", "            (void)0;\n"),
     "epoch-moved-per-run": ("            epoch_moved = true;\n", ""),
-    "leave-without-epoch": ("    LedgerWriter sink{*live, *pending, ledger.RetireEpochCounter()};",
-                            "    LedgerWriter sink{*live, *pending};"),
+    "leave-without-epoch": ("    LedgerWriter sink{*live, *pending, ledger.RetireEpochCounter()};\n    Retire(sink, ledger.RetirePosition(), scratch.leaving,",
+                            "    LedgerWriter sink{*live, *pending};\n    Retire(sink, ledger.RetirePosition(), scratch.leaving,"),
     # The active report owner (U4-B2): a landing that frees nothing, a page read as its first word's only.
     "active-remove-noop": ("            count.fetch_sub(1, std::memory_order_release);", "            (void)count;"),
     "active-first-page-only": ("        const std::uint64_t pages = (std::min)(last - first, std::uint64_t{kBuckets - 1}) + 1;",

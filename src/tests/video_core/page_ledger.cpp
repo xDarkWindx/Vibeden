@@ -772,6 +772,39 @@ TEST_CASE("texture cache live image: a sparse image JoinImages makes arrives by 
     CHECK_FALSE(state.Live(0xa01000));
 }
 
+TEST_CASE("texture cache live image: a sparse image remapped between JoinImages' arrival and its register drops the "
+          "preliminary pages no view holds",
+          "[page-ledger]") {
+    // 10.159 [D] of U3 (10.163): the preliminary arrival goes by the mapping then, RegisterImage records the mapping now.
+    LiveLedger state{60};
+    ModelCache cache;
+    cache.images.push_back(Plain(0x6100000, 0x1000)); // another image on a page the preliminary mapping reaches
+    cache.images.push_back(
+        Sparse(0xb00000, 0x8000, {LI::Range{0xb00000, 0x1000}, LI::Range{0x6100000, 0x3000}}));
+    LI::Scratch scratch;
+    cache.Register(state.ledger, 0, scratch);
+    std::vector<LI::Range> preliminary;
+    LI::Arrive(state.ledger, cache, 1, false, scratch, preliminary);
+    CHECK(state.Live(0x6101000, 0x2000));
+    cache.images[1].now = {LI::Range{0xb00000, 0x1000}, LI::Range{0x7000000, 0x1000}}; // a remap in between
+    cache.Register(state.ledger, 1, scratch);
+    const std::uint64_t epoch = state.ledger.RetireEpoch();
+    LI::DropLeftover(state.ledger, cache, preliminary, scratch);
+    CHECK(state.ledger.RetireEpoch() == epoch + 1);
+    CHECK_FALSE(state.Live(0x6101000, 0x2000)); // held by no registered view: off, with the retire position
+    CHECK(state.Position(0x6101000) == 61);
+    CHECK(state.Position(0x6102000) == 61);
+    CHECK(state.Live(0x6100000)); // the other image's page stays, with no position
+    CHECK(state.Position(0x6100000) == 0);
+    CHECK(state.Live(0xb00000)); // the segment both mappings share
+    CHECK(state.Position(0xb00000) == 0);
+    CHECK(state.Live(0x7000000)); // the recorded segment
+    // Coverage: the same mapping both times leaves nothing, and moves no epoch.
+    LI::DropLeftover(state.ledger, cache, std::vector<LI::Range>{LI::Range{0xb00000, 0x1000}}, scratch);
+    CHECK(state.ledger.RetireEpoch() == epoch + 1);
+    CHECK(state.Live(0xb00000));
+}
+
 TEST_CASE("texture cache live image: with no retire source the page goes off and takes no position; with no live bits "
           "the calls do nothing",
           "[page-ledger]") {
