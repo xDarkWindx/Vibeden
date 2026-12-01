@@ -272,6 +272,32 @@ void ExerciseView() {
     const QRect graph_right = wide_view.Blocks()[0].rect;
     const QRect fps_left = wide_view.Blocks()[1].rect;
     CHECK(wide_view.Blocks()[0].block == OverlayBlock::Graph && graph_right.left() > fps_left.right());
+
+    // Docked inside a wide, shallow slot (like EmuAmp's monitor panel): a tall inline glowing overlay
+    // obeys the container bounds, reflows horizontally, and clips zero blocks.
+    QWidget slot_window;
+    auto* slot_box = new QVBoxLayout(&slot_window);
+    slot_box->setContentsMargins(0, 0, 0, 0);
+    auto* slot_holder = new QWidget(&slot_window);
+    auto* holder_box = new QVBoxLayout(slot_holder);
+    holder_box->setContentsMargins(0, 0, 0, 0);
+    auto* embedded = new OverlayView(slot_holder);
+    auto neon_like = Settings({OverlayBlock::Fps, OverlayBlock::Frametime, OverlayBlock::Graph,
+                               OverlayBlock::Ram},
+                              1);
+    neon_like.style.glow = DesktopTheme::OverlayGlow{"#00f5ff", 16};
+    embedded->SetTheme(neon_like, {});
+    embedded->SetSnapshot(Snapshot(QStringLiteral("ram")));
+    holder_box->addWidget(embedded);
+    slot_box->addWidget(slot_holder);
+    slot_window.resize(520, 80);
+    slot_window.show();
+    QApplication::processEvents();
+    CHECK(embedded->Panel().width() >= 460 && embedded->Panel().bottom() < embedded->height());
+    CHECK(embedded->Blocks().size() == 4);
+    for (const auto& b : embedded->Blocks()) {
+        CHECK(b.rect.bottom() <= embedded->Panel().bottom());
+    }
 }
 
 void ExercisePresets() {
@@ -335,7 +361,7 @@ void ExercisePresets() {
     // The five overlay packages and the overlay layers of EmuAmp and the launcher demo.
     CHECK(combo != nullptr && combo->count() == 8 && combo->findData(QStringLiteral("emuamp")) >= 0 &&
           combo->findData(QStringLiteral("launcher-demo")) >= 0 &&
-          combo->findData(QStringLiteral("elementerial")) >= 0 &&
+          combo->findData(QStringLiteral("terialemen")) >= 0 &&
           combo->currentData().toString() == QStringLiteral("overlay-padrao"));
     CHECK(picker.findChild<QComboBox*>(QStringLiteral("overlayOption:cor")) == nullptr);
     combo->setCurrentIndex(combo->findData(QStringLiteral("neon")));
