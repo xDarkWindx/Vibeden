@@ -6223,3 +6223,47 @@ na trás sob a trava dele (espera nova contra a metade de texturas da render; fe
 política é a terceira operação de `posted_buffer_ops` (sem entrada nova no registro).
 
 **Estado:** `bloqueado`, com o planejador.
+
+### 10.170 Relato do testador: `render_thread=off` contra `on`, LR1 `read_landing=batch` e DC3 `posted_dispatch=on` (`13f8e182`, 2026-12-01)
+- **Estado:** medido, a pedido do usuário (prioridade 1 e 4 de `windows-pending.md`, mais o DC3). Logs `0ff2c85` (`2026-12-01/vibeden-logs-20261201-142221.zip`).
+  - **Build:** `3bfb3f6e` não compilava no MSVC: C4458 em `vk_rasterizer.cpp` (o local `render_marks` escondia o membro). `13f8e182` renomeia o local; todos os braços rodaram nele, conferido na linha de versão.
+  - **Montagem:** um executável, `medio`. FE na praça com o mod `60 FPS`, `fe_arm.py`, janela do `quit` −35 ao −6. Ocarina embaixo da sacada, `oot-60.json`, janela −61 ao −1. Primeira partida de cada jogo descartada (aquecimento).
+- **`render_thread=off` contra o padrão (derrubaria de 10.163: "off igual ou melhor"):** não derruba. O `off` é pior na média nos dois jogos e na cauda do FE; no Ocarina a cauda fica igual ou um pouco melhor.
+
+| Jogo | Braço | Média do quadro | `>40 ms/min` | `1% low` |
+| --- | --- | --- | --- | --- |
+| FE | padrão (01, 03, 05) | 35,3 / 36,7 / 35,0 ms | 159 / 255 / 122 | 18,1 / 17,2 / 18,1 |
+| FE | `off` (02, 04, 06) | 38,4 / 38,6 / 38,7 ms | 248 / 296 / 281 | 17,9 / 17,5 / 17,3 |
+| Ocarina | padrão (13, 15) | 30,9 / 30,7 ms | 18 / 8 | 24,0 / 20,9 |
+| Ocarina | `off` (12, 14) | 32,4 / 33,2 ms | 6 / 7 | 25,2 / 25,1 |
+
+  - FE: +2,9 ms de média com `off` (35,7 → 38,6), sem sobreposição entre os braços. A trás por draw sobe de 7,6–7,9 para 8,6–8,7 µs.
+  - Ocarina: +2,0 ms de média com `off`. A cauda do padrão varia entre as partidas (18 e 8).
+- **LR1 `read_landing=batch` contra `entry`** (um par por jogo, os dois braços com `EDEN_LOCK_HOLD_CENSUS=2`):
+
+| Jogo | Braço | Média | `>40 ms/min` | `1% low` | Tomadas longas da trava (partida inteira) |
+| --- | --- | --- | --- | --- | --- |
+| FE | `batch` (07) | 35,1 ms | 39 | 23,7 | 0 |
+| FE | `entry` (08) | 36,6 ms | 203 | 17,7 | 164, 2.589 ms, 2.588 ms em `landing` |
+| Ocarina | `batch` (16) | 31,3 ms | 7 | 22,0 | 18, 21 ms (`OnCachedWrites`), 0 em `landing` |
+| Ocarina | `entry` (17) | 32,2 ms | 47 | 22,0 | 37, 51 ms, 42 ms em `landing` |
+
+  - **Pouso:** no FE com `batch`, a coluna `land` some do censo. Todas as tomadas longas do `entry` eram `GetFlushArea.trap(buffer)` em `landing`, a 100% de CPU, como em 10.160.
+  - **Linha `Read landing` (FE, meio da janela):** 58 lotes/s com 32 entradas cada; 106 fotos/s com 206 faixas; 75 µs por lote; 4,4 ms/s.
+  - **Descartes e corridas:** no FE, `early copies dropped for the batch` chega a 2.201 na partida. No Ocarina, 29. `raced after check` fica entre 0 e 1 nos dois braços.
+  - **Imagem:** certa nas telas.
+  - Um par só: o ganho de cauda no FE (39 contra 203/min) é grande, mas pede os pares de promoção.
+- **DC3 `posted_dispatch=on` contra `compute_sides=split`** (um par por jogo):
+
+| Jogo | Braço | Média | `>40 ms/min` | `1% low` |
+| --- | --- | --- | --- | --- |
+| FE | `on` (09) | 41,4 ms | 858 | 15,7 |
+| FE | `split` (10) | 35,4 ms | 151 | 18,0 |
+| Ocarina | `on` (18) | 31,8 ms | 23 | 23,6 |
+| Ocarina | `split` (19) | 30,6 ms | 14 | 24,4 |
+
+  - **FE:** +6 ms e cauda cinco vezes maior.
+  - **Linha `Posted dispatch`:** no FE, `posted` 4.844/s e `slot waits` 4.916/s, mas o censo do `Compute sides` na mesma janela diz 72 dispatches/s, todos voltando ao caminho de antes por `written image table`. A conta não fecha; hipótese: `posted`/`slot waits` contam outra coisa ou não zeram na janela. Também: `early downloads` da opção A 1.655/s, `replayed early` 0, falhas 0.
+  - **Ocarina:** 375 dispatches/s, 372 indiretos voltam ao caminho de antes, mas `posted` dá 3.956/s, a mesma discrepância.
+  - **Assert só no braço `on` do FE:** 1.691 linhas `assert config.BaseLayer() == 0` (`image_info.cpp:113`, caso `Texture3D`), ~24/s da partida inteira, a partir de 11 s. Zero nas partidas 01 e 10. Hipótese: uma TIC lida do pool guardado do compute não é a do convidado. A imagem da praça parece certa na tela, mas a TIC errada é defeito a investigar antes de qualquer A/B de velocidade.
+- **Outros:** nenhuma partida travou. Ocarina: os 7 asserts de serviço de sempre (`IGeneralService`, `prepo:u`) em todos os braços. Imagem conferida nas telas de 07, 09, 12 e 18.
