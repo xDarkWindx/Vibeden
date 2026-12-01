@@ -734,6 +734,7 @@ u64 BufferCache<P>::CollectReadCopiesKept(DAddr device_addr, u64 size, ReadCopie
                                           !uncommitted_gpu_modified_ranges.Empty() || !committed_gpu_modified_ranges.empty());
         VideoCommon::LotCensus::NoteSub(VideoCommon::LotCensus::Lot::InFlight, !async_downloads.Empty());
     }
+    fence_rewrites.Dropped(device_addr, size); // SB2-B2: no fence copy lands here any more
     async_downloads.DeleteAll(device_addr, size);
     uncommitted_gpu_modified_ranges.Subtract(device_addr, size);
     for (auto& interval_set : committed_gpu_modified_ranges) {
@@ -1296,6 +1297,7 @@ void BufferCache<P>::ClearDownload(DAddr device_addr, u64 size, VideoCommon::Lot
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_replaced_bytes, replaced);
         }
     }
+    fence_rewrites.Dropped(device_addr, size); // SB2-B2: no fence copy lands here any more
     async_downloads.DeleteAll(device_addr, size);
     uncommitted_gpu_modified_ranges.Subtract(device_addr, size);
     for (auto& interval_set : committed_gpu_modified_ranges) {
@@ -1920,6 +1922,7 @@ void BufferCache<P>::CommitAsyncFlushesHigh() {
         second_copy.src_offset = static_cast<size_t>(buffer.CpuAddr()) + copy.src_offset;
         const DAddr orig_device_addr = static_cast<DAddr>(second_copy.src_offset);
         async_downloads.Add(orig_device_addr, copy.size);
+        fence_rewrites.Committed(orig_device_addr, copy.size); // SB2-B2: this copy takes every write marked before it
         VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::InFlight); // EDEN_LOT_CENSUS (SB1)
         buffer.MarkUsage(copy.src_offset, copy.size);
         runtime.CopyBuffer(download_staging.buffer, buffer, copies, false);
@@ -1982,7 +1985,13 @@ void BufferCache<P>::PopAsyncBuffers() {
         });
         VideoCommon::LotCensus::NoteSub(VideoCommon::LotCensus::Lot::InFlight, true); // EDEN_LOT_CENSUS (SB1): the fence delivers its copy
         async_downloads.Subtract(device_addr, copy.size, [&](DAddr start, DAddr end) {
-            gpu_modified_ranges.Subtract(start, end - start);
+            // docs/critical-path-study.md 10.159 SB2-B2: the bytes the GPU wrote again since the commit keep their mark.
+            const u64 kept = fence_rewrites.Landed(start, end, [&](DAddr lower, DAddr upper) {
+                gpu_modified_ranges.Subtract(lower, upper - lower);
+            });
+            if (kept != 0 && VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_rewrite_kept_bytes, kept);
+            }
         });
     }
     async_buffers_death_ring.emplace_back(*async_buffer);

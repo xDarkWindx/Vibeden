@@ -1482,6 +1482,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        static_cast<double>(wait_ticks) / ticks_per_us / 1000.0 / seconds, per_s(downloads),
                        mib(read_bytes), mib(batch_bytes), per_s(fence_batches), mib(fence_bytes));
         }
+        // docs/critical-path-study.md 10.159 SB2-B2: taken every window; printed only when a GPU write met a fence copy in
+        // flight (any mode, any channel).
+        const u64 rewrite_bytes = Take(shared.fence_rewrite_bytes);
+        const u64 rewrite_kept_bytes = Take(shared.fence_rewrite_kept_bytes);
+        if (rewrite_bytes != 0 || rewrite_kept_bytes != 0) {
+            STATS_LINE(Storage, Medium, false,
+                       "Fence rewrites (SB2-B2): GPU writes over fence copies in flight {:.2f} MiB/s; left GPU-written when "
+                       "their copy landed {:.2f} MiB/s",
+                       mib(rewrite_bytes), mib(rewrite_kept_bytes));
+        }
         // docs/draw-path-plan.md 32.186: where a read's wait goes, on average per read that flushed.
         const u64 queue_ticks = Take(shared.read_back_queue_ticks);
         const u64 op_ticks = Take(shared.read_back_op_ticks);

@@ -41,6 +41,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/compute_storage_mask.h"
+#include "video_core/buffer_cache/fence_rewrites.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/handle_table_copies.h"
@@ -1261,6 +1262,14 @@ private:
     /// Queues the parts of a GPU write to [addr, addr + size) that are copied back at the next
     /// fence.
     void QueueDownload(DAddr addr, u64 size) {
+        if (!async_downloads.Empty()) [[unlikely]] {
+            // docs/critical-path-study.md 10.159 SB2-B2: a GPU write over a fence copy committed and not landed; the landing
+            // leaves its mark, and its own lot (below) takes it to a later fence.
+            const u64 rewritten = fence_rewrites.NoteGpuWrite(async_downloads, addr, size);
+            if (rewritten != 0 && VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_rewrite_bytes, rewritten);
+            }
+        }
         if (read_back_async && !read_downloads.Empty()) [[unlikely]] {
             // docs/draw-path-plan.md 32.186 (trap-async): a GPU write over a read download in flight; it still lands (the
             // bytes as of its read), and they stay GPU-modified for a later read.
@@ -1388,6 +1397,8 @@ private:
 
     // Async Buffers
     Common::OverlapRangeSet<DAddr> async_downloads;
+    /// docs/critical-path-study.md 10.159 SB2-B2: the bytes the GPU wrote again over async_downloads (under the cache's mutex).
+    VideoCommon::FenceRewrites::Set fence_rewrites;
     std::deque<std::optional<Async_Buffer>> async_buffers;
     std::deque<boost::container::small_vector<BufferCopy, 4>> pending_downloads;
     std::optional<Async_Buffer> current_buffer;

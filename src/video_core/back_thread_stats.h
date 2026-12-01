@@ -515,6 +515,9 @@ struct Shared {
         read_trap_pages_disarmed{}, read_trap_area_drops{}, read_trap_arm_outside{}, read_back_reads{},
         read_back_wait_ticks{}, read_back_downloads{}, read_back_bytes{}, read_back_batch_bytes{},
         fence_download_batches{}, fence_download_bytes{};
+    /// docs/critical-path-study.md 10.159 SB2-B2 (10.163 section 3), with the statistics on, under the buffer cache's lock:
+    /// the bytes a GPU write marked over a fence copy in flight, and the bytes a landing left GPU-written for that reason.
+    std::atomic<u64> fence_rewrite_bytes{}, fence_rewrite_kept_bytes{};
     /// docs/draw-path-plan.md 32.186: by the reading guest thread, its wait split (ReadOpStamps): from the request to the
     /// start of the sync operation on the serving thread (its queue), the operation without the host GPU waits, those
     /// waits, and from the end of the operation to the reader's wake.
