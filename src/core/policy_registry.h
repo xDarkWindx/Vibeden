@@ -597,12 +597,24 @@ inline constexpr std::array<Machine::Mode, 2> kHandleTableReadModes{{
      "diagnostic: the path of lend, each downloaded table range compared with the producers' page copies when they are "
      "current; a difference is counted (disagree) and logged (critical-path-study.md 10.144 HT2)"},
 }};
+// uniform_keep_index (docs/critical-path-study.md 10.145 UB1; video_core/page_ledger.h UniformKeepIndex::Mode, same values):
+// how a guest write finds the uniform keeps it ends (BufferCache::NoteUniformWrite). "sweep": every slot is tested, the path
+// of before (with EDEN_KEEP_PAGE_FILTER's filter when that key is on). "page": the ledger's uniform keep owner answers
+// first, and only the keeps on the write's pages are tested; an index in doubt (full, or a range past the space) sweeps,
+// counted. Acts only where keeps exist (uniform_keep_reuse not off, the Vulkan backend); said once as [UniformKeepIndex].
+// No alias.
+inline constexpr std::array<Machine::Mode, 2> kUniformKeepIndexModes{{
+    {"sweep", "compat", ""},
+    {"page", "experimental",
+     "a guest write looks up the uniform keeps it ends by the pages of the ledger's uniform keep owner instead of "
+     "testing every slot; an index in doubt sweeps (critical-path-study.md 10.145 UB1; where keeps exist)"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 39> kEntries{{
+inline constexpr std::array<Machine::Entry, 40> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -649,6 +661,7 @@ inline constexpr std::array<Machine::Entry, 39> kEntries{{
     {"compute_sides", kComputeSidesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_fence", kPostedFenceModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"handle_table_read", kHandleTableReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"uniform_keep_index", kUniformKeepIndexModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -753,6 +766,9 @@ enum class ComputeSides : std::uint8_t { Joint = 0, Split = 1 };
 /// Projection of posted_fence, in the order of its modes (docs/critical-path-study.md 10.147 FN1;
 /// video_core/render_view.h PostedFenceMode has the same values).
 enum class PostedFence : std::uint8_t { Off = 0, On = 1 };
+/// Projection of uniform_keep_index, in the order of its modes (docs/critical-path-study.md 10.145 UB1;
+/// video_core/page_ledger.h UniformKeepIndex::Mode has the same values).
+enum class UniformKeepIndex : std::uint8_t { Sweep = 0, Page = 1 };
 
 /// Projection of handle_table_read, in the order of its modes (docs/critical-path-study.md 10.144 HT2).
 enum class HandleTableRead : std::uint8_t { Lend = 0, Verify = 1 };
@@ -831,6 +847,8 @@ struct Snapshot {
     PostedFence posted_fence;
     /// handle_table_read (docs/critical-path-study.md 10.144 HT2): the mode (HandleTableRead).
     HandleTableRead handle_table_read;
+    /// uniform_keep_index (docs/critical-path-study.md 10.145 UB1): the mode (UniformKeepIndex).
+    UniformKeepIndex uniform_keep_index;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -924,6 +942,7 @@ Snapshot Resolve(Reader&& reader) {
     const auto compute_sides = static_cast<ComputeSides>(Sel(resolution, "compute_sides").mode);
     const auto posted_fence = static_cast<PostedFence>(Sel(resolution, "posted_fence").mode);
     const auto handle_table_read = static_cast<HandleTableRead>(Sel(resolution, "handle_table_read").mode);
+    const auto uniform_keep_index = static_cast<UniformKeepIndex>(Sel(resolution, "uniform_keep_index").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -932,7 +951,8 @@ Snapshot Resolve(Reader&& reader) {
             diag_ceiling, e2_samples_budget, uniform_keep_reuse, exact_query_flush, payload_query_on_engine,
             list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait,
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
-            posted_fence, handle_table_read};
+            posted_fence, handle_table_read,
+            uniform_keep_index};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

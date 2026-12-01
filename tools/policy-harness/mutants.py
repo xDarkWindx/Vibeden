@@ -160,7 +160,7 @@ MUTATIONS = [
     ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "diag_ceiling").mode)'),
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
     # The retired e2_draw_path (docs/critical-path-study.md 10.55): an entry with its name back makes it a valid policy.
-    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 39> kEntries\{\{', 'Machine::Entry, 40> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
+    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 40> kEntries\{\{', 'Machine::Entry, 41> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
     # diag_skip (docs/draw-path-plan.md 16.1), the registry entry and the pure decisions.
     ("dsk-default-draws", REGISTRY, r'kDiagSkipModes, 0,', 'kDiagSkipModes, 2,'),
     ("dsk-draws-classified-compat", REGISTRY, r'\{"draws", "experimental",', '{"draws", "compat",'),
@@ -313,6 +313,12 @@ MUTATIONS = [
     ("htr-projection-reads-neighbour", REGISTRY, r'static_cast<HandleTableRead>\(Sel\(resolution, "handle_table_read"\)\.mode\)', 'static_cast<HandleTableRead>(Sel(resolution, "posted_fence").mode)'),
     ("htr-enum-order-swapped", REGISTRY, r'HandleTableRead : std::uint8_t \{ Lend = 0, Verify = 1 \}', 'HandleTableRead : std::uint8_t { Lend = 1, Verify = 0 }'),
     ("htr-staged-named", REGISTRY, r'std::array<Machine::Mode, 2> kHandleTableReadModes\{\{\n    \{"lend", "compat", ""\},', 'std::array<Machine::Mode, 3> kHandleTableReadModes{{\n    {"lend", "compat", ""},\n    {"staged", "experimental", "x"},'),
+    # uniform_keep_index (docs/critical-path-study.md 10.145 UB1), the registry entry and the projection.
+    ("uki-default-page", REGISTRY, r'kUniformKeepIndexModes, 0,', 'kUniformKeepIndexModes, 1,'),
+    ("uki-page-classified-compat", REGISTRY, r'\{"page", "experimental",', '{"page", "compat",'),
+    ("uki-page-note-missing", REGISTRY, r'"a guest write looks up the uniform keeps it ends by the pages of the ledger\'s uniform keep owner instead of "\n     "testing every slot; an index in doubt sweeps \(critical-path-study\.md 10\.145 UB1; where keeps exist\)"', '""'),
+    ("uki-projection-reads-neighbour", REGISTRY, r'static_cast<UniformKeepIndex>\(Sel\(resolution, "uniform_keep_index"\)\.mode\)', 'static_cast<UniformKeepIndex>(Sel(resolution, "posted_fence").mode)'),
+    ("uki-enum-order-swapped", REGISTRY, r'UniformKeepIndex : std::uint8_t \{ Sweep = 0, Page = 1 \}', 'UniformKeepIndex : std::uint8_t { Sweep = 1, Page = 0 }'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

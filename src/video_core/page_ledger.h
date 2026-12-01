@@ -602,6 +602,84 @@ private:
     bool lost{};
 };
 
+/// docs/critical-path-study.md 10.145 (UB1): the decision of policy uniform_keep_index for one guest write, pure, over the
+/// owner above and the caller's keeps (`overlaps(slot)`: the slot's keep is live and its bytes meet the write). The caller
+/// ends the keeps of `ended` and takes them out of the owner.
+namespace UniformKeepIndex {
+
+/// The modes of uniform_keep_index (core/policy_registry.h UniformKeepIndex has the same values). Sweep: every slot is
+/// tested, the path of before. Page: the owner answers and only the slots it names are tested; in doubt, every slot.
+enum class Mode : std::uint8_t { Sweep = 0, Page = 1 };
+
+using SlotMask = UniformKeepPages::SlotMask;
+
+struct Decision {
+    SlotMask ended{};                  ///< the slots whose keep the write ends
+    UniformKeepPages::Answer answer{}; ///< what the owner answered (Sweep: not asked, None)
+    bool swept{};                      ///< every slot was tested (Sweep, or Page in doubt)
+};
+
+/// The slots below `slot_count` whose keep `overlaps`.
+template <class Overlaps>
+[[nodiscard]] SlotMask SweepSlots(std::size_t slot_count, Overlaps&& overlaps) {
+    SlotMask ended{};
+    for (std::size_t slot = 0; slot < slot_count && slot < UniformKeepPages::kSlots; ++slot) {
+        if (overlaps(slot)) {
+            ended[slot / 64] |= std::uint64_t{1} << (slot % 64);
+        }
+    }
+    return ended;
+}
+
+/// The slots of `candidates` below `slot_count` whose keep `overlaps`: a candidate on a page of the write whose bytes the
+/// write misses stays live, as the sweep leaves it.
+template <class Overlaps>
+[[nodiscard]] SlotMask FilterSlots(const SlotMask& candidates, std::size_t slot_count, Overlaps&& overlaps) {
+    SlotMask ended{};
+    for (std::size_t word = 0; word < candidates.size(); ++word) {
+        for (std::uint64_t bits = candidates[word]; bits != 0; bits &= bits - 1) {
+            const std::size_t slot = word * 64 + static_cast<std::size_t>(std::countr_zero(bits));
+            if (slot < slot_count && overlaps(slot)) {
+                ended[word] |= std::uint64_t{1} << (slot % 64);
+            }
+        }
+    }
+    return ended;
+}
+
+/// The write [address, address + size) under `mode`.
+template <class Overlaps>
+[[nodiscard]] Decision Decide(Mode mode, const UniformKeepPages& pages, std::uint64_t address, std::uint64_t size,
+                              std::size_t slot_count, Overlaps&& overlaps) {
+    Decision decision;
+    if (mode == Mode::Sweep) {
+        decision.ended = SweepSlots(slot_count, overlaps);
+        decision.swept = true;
+        return decision;
+    }
+    SlotMask candidates{};
+    decision.answer = pages.Candidates(address, size, candidates);
+    if (decision.answer == UniformKeepPages::Answer::Doubt) {
+        decision.ended = SweepSlots(slot_count, overlaps);
+        decision.swept = true;
+        return decision;
+    }
+    decision.ended = FilterSlots(candidates, slot_count, overlaps);
+    return decision;
+}
+
+/// Calls `visit(slot)` for each slot of `mask`, ascending.
+template <class Visit>
+void ForEachSlot(const SlotMask& mask, Visit&& visit) {
+    for (std::size_t word = 0; word < mask.size(); ++word) {
+        for (std::uint64_t bits = mask[word]; bits != 0; bits &= bits - 1) {
+            visit(word * 64 + static_cast<std::size_t>(std::countr_zero(bits)));
+        }
+    }
+}
+
+} // namespace UniformKeepIndex
+
 class PageLedger {
 public:
     constexpr PageLedger() = default;

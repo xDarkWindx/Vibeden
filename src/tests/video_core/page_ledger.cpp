@@ -749,3 +749,108 @@ TEST_CASE("uniform keep owner: a table near its limit finds every page after hal
     CHECK(wrong == 0);
     CHECK(keeps.Pages() == UniformKeepPages::kSlots / 2 * PagesPerKeep);
 }
+
+// docs/critical-path-study.md 10.145 (UB1): the decision of uniform_keep_index for one write, over keeps kept as the
+// buffer cache keeps them (address, size, live) and the owner they were published to.
+
+namespace {
+
+namespace UKI = VideoCommon::UniformKeepIndex;
+
+struct Keep {
+    std::uint64_t address{};
+    std::uint32_t size{};
+    bool kept{};
+};
+
+/// The keeps and their owner, published and ended together, as BufferCache::SetUniformKeep and NoteUniformWrite do.
+struct Keeps {
+    static constexpr std::size_t Slots = 160; // the buffer cache's: 5 stages of 32
+    UniformKeepPages owner{24};
+    std::array<Keep, Slots> keeps{};
+
+    void Set(std::size_t slot, std::uint64_t address, std::uint32_t size) {
+        keeps[slot] = Keep{address, size, true};
+        owner.Add(slot, address, size);
+    }
+    /// The buffer cache's test: the slot's keep is live and the write's bytes meet it.
+    auto Overlaps(std::uint64_t address, std::uint64_t size) const {
+        return [this, address, end = address + size](std::size_t slot) {
+            const Keep& keep = keeps[slot];
+            return keep.kept && keep.address < end && address < keep.address + keep.size;
+        };
+    }
+    UKI::Decision Write(UKI::Mode mode, std::uint64_t address, std::uint64_t size) {
+        const UKI::Decision decision = UKI::Decide(mode, owner, address, size, Slots, Overlaps(address, size));
+        UKI::ForEachSlot(decision.ended, [&](std::size_t slot) {
+            keeps[slot].kept = false;
+            owner.Remove(slot);
+        });
+        return decision;
+    }
+};
+
+} // namespace
+
+TEST_CASE("uniform keep index: page ends the keeps whose bytes the write meets, found by its pages", "[page-ledger]") {
+    Keeps keeps;
+    keeps.Set(2, 0x10000, 0x100);   // stage 0, page 0x10
+    keeps.Set(37, 0x10800, 0x100);  // stage 1, the same page, other bytes
+    keeps.Set(150, 0x11000, 0x200); // stage 4, page 0x11
+    // A write on the bytes of slot 37 only: slot 2 shares the page and stays, as the sweep leaves it.
+    UKI::Decision decision = keeps.Write(UKI::Mode::Page, 0x10880, 4);
+    CHECK(decision.answer == Answer::Some);
+    CHECK_FALSE(decision.swept);
+    CHECK(decision.ended == Slots({37}));
+    CHECK(keeps.keeps[2].kept);
+    CHECK_FALSE(keeps.keeps[37].kept);
+    // A write over no keep's page: the owner says none and nothing is tested.
+    decision = keeps.Write(UKI::Mode::Page, 0x40000, 0x1000);
+    CHECK(decision.answer == Answer::None);
+    CHECK(decision.ended == SlotMask{});
+    // A write across both pages ends both keeps it meets.
+    decision = keeps.Write(UKI::Mode::Page, 0x10000, 0x2000);
+    CHECK(decision.ended == Slots({2, 150}));
+    CHECK_FALSE(keeps.owner.MayHold(0, std::uint64_t{1} << 24));
+}
+
+TEST_CASE("uniform keep index: in doubt, page sweeps every slot", "[page-ledger]") {
+    Keeps keeps;
+    keeps.Set(5, 0x20000, 0x100);
+    keeps.owner.Add(UniformKeepPages::kSlots, 0, 1); // a slot the owner cannot name: lost
+    const UKI::Decision decision = keeps.Write(UKI::Mode::Page, 0x20000, 4);
+    CHECK(decision.answer == Answer::Doubt);
+    CHECK(decision.swept);
+    CHECK(decision.ended == Slots({5}));
+}
+
+TEST_CASE("uniform keep index: page and sweep end the same keeps, write after write", "[page-ledger]") {
+    // Two copies of the same keeps; one is written under sweep and the other under page, and they must stay equal.
+    Keeps sweep;
+    Keeps page;
+    std::uint64_t seed = 0xabcdef;
+    const auto next = [&seed] {
+        seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+        return seed >> 33;
+    };
+    std::size_t differ = 0;
+    std::size_t ended = 0;
+    for (int step = 0; step < 4000; ++step) {
+        if (next() % 2 == 0) {
+            const std::size_t slot = next() % Keeps::Slots;
+            const std::uint64_t address = (next() % 64) * 0x400;
+            const auto size = static_cast<std::uint32_t>(1 + next() % 0x1800);
+            sweep.Set(slot, address, size);
+            page.Set(slot, address, size);
+            continue;
+        }
+        const std::uint64_t address = next() % 0x11000;
+        const std::uint64_t size = 1 + next() % 0x800;
+        const UKI::Decision by_sweep = sweep.Write(UKI::Mode::Sweep, address, size);
+        const UKI::Decision by_page = page.Write(UKI::Mode::Page, address, size);
+        differ += by_sweep.ended != by_page.ended ? 1 : 0;
+        ended += by_sweep.ended != SlotMask{} ? 1 : 0;
+    }
+    CHECK(differ == 0);
+    CHECK(ended > 100); // the writes did end keeps
+}

@@ -107,6 +107,12 @@ MUTATIONS = {
                               "            range.live = false;\n            for (std::uint64_t page = range.first; page < range.first; ++page) {\n"
                               "                bits[page / 64] &="),
     "keep-clear-keeps-table": ("        if (++generation == 0) {", "        if (generation == 0) {"),
+    # UB1: the decision of uniform_keep_index=page. The index ending the wrong keep:
+    "keep-page-unfiltered": ("    decision.ended = FilterSlots(candidates, slot_count, overlaps);",
+                             "    decision.ended = candidates;"),
+    "keep-page-neighbour-slot": ("            if (slot < slot_count && overlaps(slot)) {\n                ended[word]",
+                                 "            if (slot < slot_count && overlaps(slot + 1)) {\n                ended[word]"),
+    "keep-page-doubt-trusted": ("    if (decision.answer == UniformKeepPages::Answer::Doubt) {", "    if (false) {"),
 }
 
 # U2: the serial maximum and its window (render_pages.h), killed by the [page-ledger] cases of the pending position.

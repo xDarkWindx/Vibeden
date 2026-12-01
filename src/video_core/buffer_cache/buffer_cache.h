@@ -77,6 +77,23 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                      "lock-free mirror (GPU-modified, registered, not a list page) is answered held without the buffer "
                      "cache lock; anything else takes the lock (docs/draw-path-plan.md 11)");
         }
+        // docs/critical-path-study.md 10.145 (UB1): with sweep (the default) no owner exists and NoteUniformWrite tests a
+        // null pointer. Keeps are only set on this path, and only with uniform_keep_reuse other than off.
+        const auto keep_index = Core::Policy::Session().uniform_keep_index;
+        if (keep_index != Core::Policy::UniformKeepIndex::Sweep) {
+            if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+                keep_index_mode = static_cast<UniformKeepIndex::Mode>(keep_index);
+                uniform_keep_pages = VideoCommon::session_page_ledger.AttachUniformKeepPages();
+                LOG_INFO(HW_GPU,
+                         "[UniformKeepIndex] uniform_keep_index=page: a guest write asks the ledger's uniform keep owner "
+                         "and tests only the keeps on its pages; an index in doubt sweeps (docs/critical-path-study.md "
+                         "10.145 UB1); EDEN_KEEP_PAGE_FILTER does not act");
+            } else {
+                LOG_INFO(HW_GPU, "[UniformKeepIndex] uniform_keep_index is inactive: uniform_keep_reuse=off sets no keep");
+            }
+        }
+    } else if (Core::Policy::Session().uniform_keep_index != Core::Policy::UniformKeepIndex::Sweep) {
+        LOG_INFO(HW_GPU, "[UniformKeepIndex] uniform_keep_index is inactive: OpenGL sets no uniform keep");
     }
     // docs/critical-path-study.md 10.144 (HT2): the policy handle_table_read, said when it is not the default (the compare
     // needs the page copies of the Vulkan backend with gpu_written_lists on; said when it cannot run).

@@ -59,6 +59,7 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/memory_manager.h"
+#include "video_core/page_ledger.h"
 #include "video_core/surface.h"
 #include "video_core/list_diag/cmd.h"
 #include "video_core/texture_cache/types.h"
@@ -716,6 +717,9 @@ public:
         }
         kept_uniform_count = 0;
         kept_page_filter = 0;
+        if (uniform_keep_pages != nullptr) {
+            uniform_keep_pages->Clear();
+        }
     }
 
     void ClearUniformKeep(size_t stage, u32 slot, UniformCensus::Death cause = UniformCensus::Death::Other) noexcept {
@@ -728,6 +732,9 @@ public:
                 ++uniform_census.deaths[static_cast<size_t>(cause)];
             }
             k.kept = false;
+            if (uniform_keep_pages != nullptr) {
+                uniform_keep_pages->Remove(KeepSlot(stage, slot));
+            }
             if (--kept_uniform_count == 0) {
                 kept_page_filter = 0;
             }
@@ -775,6 +782,11 @@ public:
         k.addr = addr;
         k.size = size;
         k.kept = true;
+        if (uniform_keep_pages != nullptr) {
+            // 10.145 UB1 with 10.147 BW-B1: the keep's pages are owned in the ledger in the same place, under the same lock,
+            // as the keep goes live, so no write asked after this finds the page without its keep.
+            uniform_keep_pages->Add(KeepSlot(stage, slot), addr, size);
+        }
         if (KeepPageFilterEnabled()) {
             kept_page_filter |= KeepPageMask(addr, size);
         }
@@ -787,6 +799,10 @@ public:
         const DAddr write_end =
             size > (std::numeric_limits<DAddr>::max)() - addr ? (std::numeric_limits<DAddr>::max)()
                                                               : addr + size;
+        if (uniform_keep_pages != nullptr) {
+            NoteUniformWriteByIndex(addr, write_end);
+            return;
+        }
         if (KeepPageFilterEnabled()) {
             if ((KeepPageMask(addr, write_end - addr) & kept_page_filter) == 0) {
                 ++keep_filter_skips;
@@ -812,6 +828,28 @@ public:
                 }
             }
         }
+    }
+
+    /// docs/critical-path-study.md 10.145 (UB1), uniform_keep_index other than sweep: the keeps a write ends, found by the
+    /// ledger's uniform keep owner (UniformKeepIndex::Decide) instead of the sweep above. Under buffer_cache.mutex.
+    void NoteUniformWriteByIndex(DAddr addr, DAddr write_end) noexcept {
+        const auto overlaps = [&](size_t slot) {
+            const auto& k = uniform_keeps[slot / NUM_GRAPHICS_UNIFORM_BUFFERS][slot % NUM_GRAPHICS_UNIFORM_BUFFERS];
+            return k.kept && k.addr < write_end && addr < k.addr + k.size;
+        };
+        const UniformKeepIndex::Decision decision = UniformKeepIndex::Decide(
+            keep_index_mode, *uniform_keep_pages, addr, write_end - addr, KEEP_SLOTS, overlaps);
+        UniformKeepIndex::ForEachSlot(decision.ended, [&](size_t slot) {
+            auto& k = uniform_keeps[slot / NUM_GRAPHICS_UNIFORM_BUFFERS][slot % NUM_GRAPHICS_UNIFORM_BUFFERS];
+            if (UniformCensus::Enabled()) [[unlikely]] {
+                ++uniform_census.deaths[static_cast<size_t>(UniformCensus::Death::Write)];
+            }
+            k.kept = false;
+            uniform_keep_pages->Remove(slot);
+            if (--kept_uniform_count == 0) {
+                kept_page_filter = 0;
+            }
+        });
     }
 
     std::recursive_mutex mutex;
@@ -1367,6 +1405,15 @@ private:
         uniform_keeps{};
     u32 kept_uniform_count = 0;
     u64 kept_page_filter = 0; ///< EDEN_KEEP_PAGE_FILTER: superset of the pages of the live keeps
+    /// uniform_keep_index (10.145 UB1): the slots of uniform_keeps as the ledger's owner names them, and the owner (null
+    /// with sweep, or where no keep is ever set: OpenGL, uniform_keep_reuse=off). Guarded by mutex, as the keeps.
+    static constexpr size_t KEEP_SLOTS = size_t{NUM_STAGES} * NUM_GRAPHICS_UNIFORM_BUFFERS;
+    static_assert(KEEP_SLOTS <= UniformKeepPages::kSlots, "every keep slot has a bit in the owner's mask");
+    [[nodiscard]] static constexpr size_t KeepSlot(size_t stage, u32 slot) noexcept {
+        return stage * NUM_GRAPHICS_UNIFORM_BUFFERS + slot;
+    }
+    UniformKeepPages* uniform_keep_pages = nullptr;
+    UniformKeepIndex::Mode keep_index_mode = UniformKeepIndex::Mode::Sweep;
     u64 keep_filter_skips = 0;
     u64 keep_filter_sweeps = 0;
     const void* last_ubo_channel_state = nullptr;
