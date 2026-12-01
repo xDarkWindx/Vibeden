@@ -17,6 +17,7 @@
 #include "common/typed_address.h"
 #include "core/guest_memory.h"
 #include "core/hle/result.h"
+#include "core/read_trap_pages.h"
 
 namespace Common {
 enum class MemoryPermission : u32;
@@ -488,9 +489,17 @@ public:
     /**
      * docs/draw-path-plan.md 32.182 (native_read_back=trap): a GPU write of a native channel armed read traps on the
      * pages of the range. The cores drop their cached read areas; without reactive flushing the cached pages lose read
-     * permission until their first read.
+     * permission until their first read. docs/critical-path-study.md 10.164 (guest_read_protection=verify): an image
+     * that became GPU-modified arms the owner map only (`owner` Image).
      */
-    void RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size);
+    void RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size,
+                                ReadTraps::Owner owner = ReadTraps::Owner::Buffer);
+
+    /**
+     * docs/critical-path-study.md 10.168 GR-B4 (3) with 10.178 GR-B6: a run of the area a read was handed back; its pages
+     * leave the owner map unless an arm ran since the reader took `generation` (counted then).
+     */
+    void RasterizerDisarmReadTrapArea(Common::ProcessAddress vaddr, u64 size, u64 generation);
 
     /**
      * Marks each page within the specified address range as debug or non-debug.

@@ -696,12 +696,30 @@ inline constexpr std::array<Machine::Mode, 2> kSubmitInPacketModes{{
      "publishing a cap and waits for its recording tick on the device (render_thread=on; inactive otherwise, said in "
      "the log)"},
 }};
+// guest_read_protection (docs/critical-path-study.md 10.164 with 10.168 item 1 and 10.178; core/read_trap_pages.h
+// Protection, same values): who stops a guest read of a cached page. "blanket": every cached page traps every read
+// (reactive flushing), the path of before. "owner": only pages with a GPU owner trap (GR2; until it lands, and without
+// read traps (native_read_back=fence) or with reactive flushing off, it runs as blanket, said in the log). "verify":
+// blanket, with the owner map kept in shadow (buffer and image owners arm it and drop the cores' read areas, reads
+// disarm it) and every GetFlushArea
+// that finds a flush compared with it (a finding with no armed page under the read is disagree, counted and logged);
+// only with read traps and reactive flushing on, otherwise blanket, said in the log. Said once as [GuestReadProtection];
+// counters on the "Guest read protection" line. No alias.
+inline constexpr std::array<Machine::Mode, 3> kGuestReadProtectionModes{{
+    {"blanket", "compat", ""},
+    {"owner", "experimental",
+     "only guest pages with a GPU owner stop the guest's reads (critical-path-study.md 10.164 GR2; runs as blanket "
+     "until then, said in the log)"},
+    {"verify", "experimental",
+     "diagnostic: the blanket protection, with the owner map kept in shadow; a flush a read finds over no armed page "
+     "is counted (disagree) and logged (critical-path-study.md 10.164)"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 45> kEntries{{
+inline constexpr std::array<Machine::Entry, 46> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -754,6 +772,7 @@ inline constexpr std::array<Machine::Entry, 45> kEntries{{
     {"posted_dispatch", kPostedDispatchModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"download_lots", kDownloadLotsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"submit_in_packet", kSubmitInPacketModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"guest_read_protection", kGuestReadProtectionModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -884,6 +903,10 @@ enum class DownloadLots : std::uint8_t { Direct = 0, Positional = 1 };
 /// video_core/submit_in_packet.h Mode has the same values).
 enum class SubmitInPacket : std::uint8_t { Off = 0, On = 1 };
 
+/// Projection of guest_read_protection, in the order of its modes (docs/critical-path-study.md 10.164;
+/// core/read_trap_pages.h Protection has the same values).
+enum class GuestReadProtection : std::uint8_t { Blanket = 0, Owner = 1, Verify = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -970,6 +993,9 @@ struct Snapshot {
     DownloadLots download_lots;
     /// submit_in_packet (docs/critical-path-study.md 10.152 SB3): the mode (SubmitInPacket).
     SubmitInPacket submit_in_packet;
+    /// guest_read_protection (docs/critical-path-study.md 10.164): the mode asked for (GuestReadProtection); the one in
+    /// effect is the core's (core/read_trap_pages.h EffectiveProtection).
+    GuestReadProtection guest_read_protection;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -1069,6 +1095,8 @@ Snapshot Resolve(Reader&& reader) {
     const auto posted_dispatch = static_cast<PostedDispatch>(Sel(resolution, "posted_dispatch").mode);
     const auto download_lots = static_cast<DownloadLots>(Sel(resolution, "download_lots").mode);
     const auto submit_in_packet = static_cast<SubmitInPacket>(Sel(resolution, "submit_in_packet").mode);
+    const auto guest_read_protection =
+        static_cast<GuestReadProtection>(Sel(resolution, "guest_read_protection").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -1078,7 +1106,8 @@ Snapshot Resolve(Reader&& reader) {
             list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait,
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
             posted_fence, handle_table_read,
-            uniform_keep_index, render_marks, read_landing, posted_dispatch, download_lots, submit_in_packet};
+            uniform_keep_index, render_marks, read_landing, posted_dispatch, download_lots, submit_in_packet,
+            guest_read_protection};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

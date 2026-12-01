@@ -594,7 +594,16 @@ private:
     void DrainPendingFramebufferRemovals();
 
     /// Mark an image as modified from the GPU
-    void MarkModification(ImageBase& image) noexcept;
+    void MarkModification(ImageBase& image, ImageId image_id) noexcept;
+
+    /// docs/critical-path-study.md 10.164 "Quem arma" item 2 (GR1, verify): `image` became GPU-modified (MarkModification,
+    /// a join, an alias): unless forced_flushed, its guest pages arm the core's owner map, as TrackImage walks them
+    /// (sparse segments, sentinel addresses skipped).
+    void ArmImageReadTraps(ImageId image_id, ImageBase& image);
+
+    /// Whether ArmImageReadTraps runs: the protection in effect is verify (core/read_trap_pages.h DecideProtection, with
+    /// the inputs the core uses).
+    [[nodiscard]] static bool ImageReadTraps();
 
     /// Synchronize image aliases, copying data if needed
     void SynchronizeAliases(ImageId image_id);
@@ -657,6 +666,9 @@ private:
     /// Where images were discarded without a download (7.10.18): nothing leaves it but what UnmapMemory unmaps.
     /// Touched under `mutex` like the rest of the cache.
     DiscardedRanges::Set discarded_ranges;
+
+    /// docs/critical-path-study.md 10.164 (GR1): read once; frozen per process like the policy.
+    const bool image_read_traps{ImageReadTraps()};
 
     /// The superseded target sweep (7.10.37): the next image slot it visits, kept from frame to frame so that every
     /// image is visited once per pass, and the superseded images alive seen so far in this pass (statistics only).

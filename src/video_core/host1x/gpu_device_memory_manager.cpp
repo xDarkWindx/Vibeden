@@ -13,8 +13,14 @@ struct MaxwellDeviceMethods {
         interface->RasterizerMarkRegionCached(address, size, caching);
     }
 
-    static inline void MarkRegionReadTrap(Core::Memory::Memory* interface, VAddr address, size_t size) {
-        interface->RasterizerArmReadTraps(address, size);
+    static inline void MarkRegionReadTrap(Core::Memory::Memory* interface, VAddr address, size_t size,
+                                          Core::Memory::ReadTraps::Owner owner) {
+        interface->RasterizerArmReadTraps(address, size, owner);
+    }
+
+    static inline void DisarmRegionReadTrap(Core::Memory::Memory* interface, VAddr address, size_t size,
+                                            u64 generation) {
+        interface->RasterizerDisarmReadTrapArea(address, size, generation);
     }
 };
 

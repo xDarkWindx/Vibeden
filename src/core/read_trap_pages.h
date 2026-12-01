@@ -34,6 +34,61 @@ namespace Core::Memory::ReadTraps {
 /// owner (critical-path-study.md 10.164 GR2). Verify: blanket, with the owner map kept in shadow and compared.
 enum class Protection : u8 { Blanket = 0, Owner = 1, Verify = 2 };
 
+/// Why the protection in effect is not the one asked for.
+enum class ProtectionFallback : u8 {
+    None,                ///< the mode asked for runs
+    NoReadTraps,         ///< native_read_back=fence: no owner arms anything (10.168 GR-B3 b)
+    ReactiveFlushingOff, ///< no blanket protection to keep or to compare against (selective protection runs instead)
+    OwnerNotYet,         ///< owner lands with GR2 (critical-path-study.md 10.164)
+};
+
+struct EffectiveProtection {
+    Protection mode;
+    ProtectionFallback fallback;
+};
+
+/// docs/critical-path-study.md 10.164 with 10.168 GR-B3 (b): the protection in effect for the policy `requested`, with
+/// `read_traps` (native_read_back other than fence) and the player's `reactive_flushing`. Anything but blanket needs read
+/// traps and reactive flushing; owner runs as blanket until GR2. The core and the texture cache decide with the same call.
+[[nodiscard]] constexpr EffectiveProtection DecideProtection(Protection requested, bool read_traps,
+                                                             bool reactive_flushing) {
+    if (requested == Protection::Blanket) {
+        return {Protection::Blanket, ProtectionFallback::None};
+    }
+    if (!read_traps) {
+        return {Protection::Blanket, ProtectionFallback::NoReadTraps};
+    }
+    if (!reactive_flushing) {
+        return {Protection::Blanket, ProtectionFallback::ReactiveFlushingOff};
+    }
+    if (requested == Protection::Owner) {
+        return {Protection::Blanket, ProtectionFallback::OwnerNotYet};
+    }
+    return {Protection::Verify, ProtectionFallback::None};
+}
+
+/// Who armed a page (the sites of 10.164 "Quem arma", items 1 and 2).
+enum class Owner : u8 {
+    Buffer, ///< BufferCache::ArmReadTraps: a GPU write of a native channel
+    Image,  ///< TextureCache: an image that became GPU-modified without forced_flushed
+};
+
+/// The verify of one GetFlushArea call (10.168 GR-B5): what it found against whether a page under the read was armed
+/// before the read disarmed it.
+enum class Verdict : u8 {
+    NotFound, ///< nothing to flush
+    Agree,    ///< a flush on the read's pages, and the map had one of them armed
+    Disagree, ///< a flush on the read's pages and nothing armed: the owner mode would have served stale bytes
+    Beside,   ///< buffer bytes to flush only elsewhere in the area (an image's); the owner mode need not have stopped
+};
+
+[[nodiscard]] constexpr Verdict JudgeRead(bool found_on_read, bool found_beside, bool armed_before) {
+    if (found_on_read) {
+        return armed_before ? Verdict::Agree : Verdict::Disagree;
+    }
+    return found_beside ? Verdict::Beside : Verdict::NotFound;
+}
+
 /// The core's read sites of a cached page that call HandleRasterizerDownload (10.168 GR-B3 a: all of them decide through
 /// SiteAsksRasterizer).
 enum class ReadSite : u8 {
@@ -60,18 +115,18 @@ template <typename Armed>
 
 /// The runs of guest pages behind device pages [first, end) (port of DeviceMemoryManager::ArmReadTraps of xLichx 1d471c6,
 /// which walks them as UpdatePagesCachedCountNoLock does): `backing(device_page)` gives {process, guest page}, guest page 0
-/// meaning no CPU backing (skipped: nothing to trap there); `emit(process, first_guest_page, count)` runs for each run of
+/// meaning no CPU backing (skipped: nothing to trap there); `on_run(process, first_guest_page, count)` runs for each run of
 /// consecutive guest pages of one process, in device order. The arm and, since docs/critical-path-study.md 10.178 GR-B6,
 /// the disarm of a read's area (a device range, whose guest pages need not be contiguous) walk through it.
-template <typename Backing, typename Emit>
-void ForEachGuestRun(u64 first, u64 end, Backing&& backing, Emit&& emit) {
+template <typename Backing, typename OnRun>
+void ForEachGuestRun(u64 first, u64 end, Backing&& backing, OnRun&& on_run) {
     using Process = decltype(backing(first).first);
     Process run_process{};
     u64 run_begin = 0;
     u64 run_pages = 0;
     const auto release = [&] {
         if (run_pages != 0) {
-            emit(run_process, run_begin, run_pages);
+            on_run(run_process, run_begin, run_pages);
         }
         run_pages = 0;
     };

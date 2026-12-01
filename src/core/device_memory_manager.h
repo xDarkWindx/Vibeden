@@ -20,6 +20,7 @@
 #include "common/scratch_buffer.h"
 #include "common/sparse_large_vector.h"
 #include "core/deferred_unmaps.h"
+#include "core/read_trap_pages.h"
 
 namespace Core {
 
@@ -144,7 +145,13 @@ public:
 
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap): arms the read traps of the guest pages behind
     /// [addr, addr + size), one call per contiguous run of a process (Core::Memory::Memory::RasterizerArmReadTraps).
-    void ArmReadTraps(DAddr addr, size_t size);
+    /// docs/critical-path-study.md 10.164: `owner` says who armed (an image arms only the map, in verify).
+    void ArmReadTraps(DAddr addr, size_t size, Memory::ReadTraps::Owner owner = Memory::ReadTraps::Owner::Buffer);
+
+    /// docs/critical-path-study.md 10.168 GR-B4 (3) with 10.178 GR-B6: disarms the armed map of `process` over the guest
+    /// pages behind the device range a read was handed back (the same runs ArmReadTraps walks; runs of other processes are
+    /// left alone), only if no arm ran there since `generation` (Core::Memory::Memory::RasterizerDisarmReadTrapArea).
+    void DisarmReadTrapArea(DAddr addr, size_t size, const Memory::Memory* process, u64 generation);
 
 private:
     struct TranslationEntry {

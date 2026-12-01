@@ -707,7 +707,7 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedCountNoLock(DAddr addr, size_
 }
 
 template <typename Traits>
-void DeviceMemoryManager<Traits>::ArmReadTraps(DAddr addr, size_t size) {
+void DeviceMemoryManager<Traits>::ArmReadTraps(DAddr addr, size_t size, Memory::ReadTraps::Owner owner) {
     // Port of DeviceMemoryManager::ArmReadTraps of xLichx 1d471c6: the runs of guest pages behind the device range, as
     // UpdatePagesCachedCountNoLock walks them. A page with no CPU backing is skipped (nothing to trap there).
     const auto MarkRegionReadTrap = &DeviceMemoryManager<Traits>::DeviceMethods::MarkRegionReadTrap;
@@ -723,7 +723,29 @@ void DeviceMemoryManager<Traits>::ArmReadTraps(DAddr addr, size_t size) {
         },
         [&](Memory::Memory* inter, u64 run_begin, u64 run_pages) {
             if (inter != nullptr) {
-                MarkRegionReadTrap(inter, run_begin << Memory::YUZU_PAGEBITS, run_pages << Memory::YUZU_PAGEBITS);
+                MarkRegionReadTrap(inter, run_begin << Memory::YUZU_PAGEBITS, run_pages << Memory::YUZU_PAGEBITS, owner);
+            }
+        });
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::DisarmReadTrapArea(DAddr addr, size_t size, const Memory::Memory* process,
+                                                     u64 generation) {
+    const auto DisarmRegionReadTrap = &DeviceMemoryManager<Traits>::DeviceMethods::DisarmRegionReadTrap;
+    if (size == 0 || process == nullptr) {
+        return;
+    }
+    std::atomic_thread_fence(std::memory_order_acquire);
+    Memory::ReadTraps::ForEachGuestRun(
+        addr >> Memory::YUZU_PAGEBITS, Common::DivCeil(addr + size, Memory::YUZU_PAGESIZE),
+        [this](u64 page) {
+            const auto [asid, vaddr] = ExtractCPUBacking(page);
+            return std::pair<Memory::Memory*, u64>{registered_processes[asid.id], vaddr >> Memory::YUZU_PAGEBITS};
+        },
+        [&](Memory::Memory* inter, u64 run_begin, u64 run_pages) {
+            if (inter == process) {
+                DisarmRegionReadTrap(inter, run_begin << Memory::YUZU_PAGEBITS, run_pages << Memory::YUZU_PAGEBITS,
+                                     generation);
             }
         });
 }

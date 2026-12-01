@@ -19,6 +19,7 @@
 #include "common/log_budget.h"
 #include "common/settings.h"
 #include "core/policy_registry.h"
+#include "core/read_trap_pages.h"
 #include "common/slot_vector.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dirty_flags.h"
@@ -557,7 +558,7 @@ typename P::ImageView& TextureCache<P>::GetImageView(u32 index) noexcept {
 template <class P>
 void TextureCache<P>::MarkModification(ImageId id) noexcept {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcMarkModification);
-    MarkModification(slot_images[id]);
+    MarkModification(slot_images[id], id);
 }
 
 template <class P>
@@ -2571,7 +2572,11 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             continue;
         }
         if (True(overlap.flags & ImageFlagBits::GpuModified)) {
+            const bool was_modified = True(new_image.flags & ImageFlagBits::GpuModified);
             new_image.flags |= ImageFlagBits::GpuModified;
+            if (image_read_traps && !was_modified) [[unlikely]] {
+                ArmImageReadTraps(new_image_id, new_image); // docs/critical-path-study.md 10.164: the join
+            }
             const auto& resolution = Settings::values.resolution_info;
             const SubresourceBase base = new_image.TryFindBase(overlap.gpu_addr).value();
             const u32 up_scale = can_rescale ? resolution.up_scale : 1;
@@ -3486,10 +3491,54 @@ void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_vi
 }
 
 template <class P>
-void TextureCache<P>::MarkModification(ImageBase& image) noexcept {
+void TextureCache<P>::MarkModification(ImageBase& image, ImageId image_id) noexcept {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcMarkModification);
+    const bool was_modified = True(image.flags & ImageFlagBits::GpuModified);
     image.flags |= ImageFlagBits::GpuModified;
     image.modification_tick = ++modification_tick;
+    if (image_read_traps && !was_modified) [[unlikely]] {
+        ArmImageReadTraps(image_id, image);
+    }
+}
+
+template <class P>
+bool TextureCache<P>::ImageReadTraps() {
+    namespace RT = Core::Memory::ReadTraps;
+    const auto& session = Core::Policy::Session();
+    return RT::DecideProtection(static_cast<RT::Protection>(session.guest_read_protection),
+                                Core::Policy::NativeReadBackTraps(session.native_read_back),
+                                Settings::values.use_reactive_flushing.GetValue())
+               .mode == RT::Protection::Verify;
+}
+
+template <class P>
+void TextureCache<P>::ArmImageReadTraps(ImageId image_id, ImageBase& image) {
+    // The downloads of an image already read once are preemptive and its area too: no owner to arm (10.164).
+    if (image.info.forced_flushed) {
+        return;
+    }
+    if (BackStats::Probes(BackStatsSelection::Group::Storage, BackStatsSelection::Level::Medium)) {
+        BackStats::Add(BackStats::shared.grp_image_transitions, 1);
+    }
+    using Core::Memory::ReadTraps::Owner;
+    if (False(image.flags & ImageFlagBits::Sparse)) {
+        if (image.cpu_addr < ~(1ULL << 40)) {
+            device_memory.ArmReadTraps(image.cpu_addr, image.guest_size_bytes, Owner::Image);
+        }
+        return;
+    }
+    if (True(image.flags & ImageFlagBits::Registered)) {
+        if (const auto it = sparse_views.find(image_id); it != sparse_views.end()) {
+            for (const auto& map_view_id : it->second) {
+                const auto& map = slot_map_views[map_view_id];
+                device_memory.ArmReadTraps(map.cpu_addr, map.size, Owner::Image);
+            }
+            return;
+        }
+    }
+    ForEachSparseSegment(image, [this]([[maybe_unused]] GPUVAddr gpu_addr, DAddr cpu_addr, size_t size) {
+        device_memory.ArmReadTraps(cpu_addr, size, Owner::Image);
+    });
 }
 
 template <class P>
@@ -3523,7 +3572,11 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
     }
     image.modification_tick = most_recent_tick;
     if (any_modified) {
+        const bool was_modified = True(image.flags & ImageFlagBits::GpuModified);
         image.flags |= ImageFlagBits::GpuModified;
+        if (image_read_traps && !was_modified) [[unlikely]] {
+            ArmImageReadTraps(image_id, image); // docs/critical-path-study.md 10.164: the alias propagation
+        }
     }
     std::ranges::sort(aliased_images, [this](const AliasedImage* lhs, const AliasedImage* rhs) {
         const ImageBase& lhs_image = slot_images[lhs->id];
@@ -3566,7 +3619,7 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
         }
     }
     if (is_modification) {
-        MarkModification(image);
+        MarkModification(image, image_id);
     }
     if (image.lru_touched_tick != frame_tick) {
         image.lru_touched_tick = frame_tick;

@@ -60,6 +60,46 @@ TEST_CASE("policy native_read_back, read trap pages: the core protects armed pag
     CHECK_FALSE(RT::ReprotectAfterCache(true, true, false)); // no permission given: nothing to take back
 }
 
+TEST_CASE("policy guest_read_protection, mode in effect: anything but blanket needs read traps and reactive flushing; "
+          "owner runs as blanket until GR2 (critical-path-study.md 10.164, 10.168 GR-B3 b)",
+          "[policy-pure]") {
+    using RT::Protection;
+    using RT::ProtectionFallback;
+    const auto is = [](RT::EffectiveProtection effective, Protection mode, ProtectionFallback fallback) {
+        return effective.mode == mode && effective.fallback == fallback;
+    };
+    for (const bool traps : {false, true}) {
+        for (const bool reactive : {false, true}) {
+            CHECK(is(RT::DecideProtection(Protection::Blanket, traps, reactive), Protection::Blanket,
+                     ProtectionFallback::None));
+        }
+    }
+    CHECK(is(RT::DecideProtection(Protection::Verify, true, true), Protection::Verify, ProtectionFallback::None));
+    // native_read_back=fence: no owner arms; said first, whatever reactive flushing is.
+    CHECK(is(RT::DecideProtection(Protection::Verify, false, true), Protection::Blanket, ProtectionFallback::NoReadTraps));
+    CHECK(is(RT::DecideProtection(Protection::Verify, false, false), Protection::Blanket, ProtectionFallback::NoReadTraps));
+    CHECK(is(RT::DecideProtection(Protection::Owner, false, true), Protection::Blanket, ProtectionFallback::NoReadTraps));
+    // Reactive flushing off: the selective protection of before runs; no blanket protection to compare against.
+    CHECK(is(RT::DecideProtection(Protection::Verify, true, false), Protection::Blanket,
+             ProtectionFallback::ReactiveFlushingOff));
+    CHECK(is(RT::DecideProtection(Protection::Owner, true, false), Protection::Blanket,
+             ProtectionFallback::ReactiveFlushingOff));
+    CHECK(is(RT::DecideProtection(Protection::Owner, true, true), Protection::Blanket, ProtectionFallback::OwnerNotYet));
+}
+
+TEST_CASE("policy guest_read_protection, verify: a flush found on the read's pages with no armed page is disagree; "
+          "beside them it is not (critical-path-study.md 10.168 GR-B5)",
+          "[policy-pure]") {
+    using RT::Verdict;
+    CHECK(RT::JudgeRead(true, false, true) == Verdict::Agree);
+    CHECK(RT::JudgeRead(true, false, false) == Verdict::Disagree);
+    CHECK(RT::JudgeRead(true, true, false) == Verdict::Disagree); // on the read's pages wins over beside
+    CHECK(RT::JudgeRead(false, true, false) == Verdict::Beside);
+    CHECK(RT::JudgeRead(false, true, true) == Verdict::Beside);
+    CHECK(RT::JudgeRead(false, false, false) == Verdict::NotFound);
+    CHECK(RT::JudgeRead(false, false, true) == Verdict::NotFound); // armed and nothing found: a flush more, not a defect
+}
+
 TEST_CASE("policy guest_read_protection, read sites: every caller of HandleRasterizerDownload decides through one "
           "helper; blanket and verify keep today's path, owner asks only over an armed page (critical-path-study.md "
           "10.168 GR-B3 a)",

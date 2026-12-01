@@ -163,11 +163,15 @@ MUTATIONS = [
     ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "diag_ceiling").mode)'),
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
     # The retired e2_draw_path (docs/critical-path-study.md 10.55): an entry with its name back makes it a valid policy.
-    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 45> kEntries\{\{', 'Machine::Entry, 46> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
+    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 46> kEntries\{\{', 'Machine::Entry, 47> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
     # read_landing (docs/critical-path-study.md 10.163 LR1 and 10.171 item 2): batch is the default, entry the path of before.
     ("rl-default-entry", REGISTRY, r'kReadLandingModes, 1,', 'kReadLandingModes, 0,'),
     # download_lots (docs/critical-path-study.md 10.152 SB2): direct, the path of before, is the default.
     ("dlo-default-positional", REGISTRY, r'kDownloadLotsModes, 0,', 'kDownloadLotsModes, 1,'),
+    # guest_read_protection (docs/critical-path-study.md 10.164 GR1): blanket, the path of before, is the default.
+    ("grp-default-verify", REGISTRY, r'kGuestReadProtectionModes, 0,', 'kGuestReadProtectionModes, 2,'),
+    ("grp-projection-reads-neighbour", REGISTRY, r'static_cast<GuestReadProtection>\(Sel\(resolution, "guest_read_protection"\)\.mode\)', 'static_cast<GuestReadProtection>(Sel(resolution, "submit_in_packet").mode)'),
+    ("grp-enum-order-swapped", REGISTRY, r'Blanket = 0, Owner = 1, Verify = 2 \};\n\nstruct Snapshot', 'Blanket = 0, Owner = 2, Verify = 1 };\n\nstruct Snapshot'),
     # submit_in_packet (docs/critical-path-study.md 10.152 SB3): off, the path of before, is the default.
     ("sip-default-on", REGISTRY, r'kSubmitInPacketModes, 0,', 'kSubmitInPacketModes, 1,'),
     ("sip-projection-reads-neighbour", REGISTRY, r'static_cast<SubmitInPacket>\(Sel\(resolution, "submit_in_packet"\)\.mode\)', 'static_cast<SubmitInPacket>(Sel(resolution, "download_lots").mode)'),
@@ -509,6 +513,12 @@ MUTATIONS = [
     ("rtc-runs-device-pages", RTC, r'release\(\);\n            run_process = process;\n            run_begin = guest_page;', 'release();\n            run_process = process;\n            run_begin = page;'),
     ("rtc-runs-join-gaps", RTC, r' \|\| guest_page != run_begin \+ run_pages\) \{', ') {'),
     ("rtc-runs-keep-unbacked", RTC, r'if \(guest_page == 0\) \{\n            release\(\);\n            continue;\n        \}', ''),
+    # 10.164 and 10.168 GR-B3 (b), GR-B5: the mode in effect and the verdict of verify.
+    ("rtc-verify-without-traps", RTC, r'if \(!read_traps\) \{\n        return \{Protection::Blanket, ProtectionFallback::NoReadTraps\};\n    \}', '(void)read_traps;'),
+    ("rtc-verify-without-reactive", RTC, r'if \(!reactive_flushing\) \{\n        return \{Protection::Blanket, ProtectionFallback::ReactiveFlushingOff\};\n    \}', '(void)reactive_flushing;'),
+    ("rtc-owner-runs-early", RTC, r'return \{Protection::Blanket, ProtectionFallback::OwnerNotYet\};', 'return {Protection::Owner, ProtectionFallback::None};'),
+    ("rtc-verdict-ignores-armed", RTC, r'return armed_before \? Verdict::Agree : Verdict::Disagree;', 'return armed_before ? Verdict::Agree : Verdict::Agree;'),
+    ("rtc-verdict-beside-disagrees", RTC, r'return found_beside \? Verdict::Beside : Verdict::NotFound;', 'return found_beside ? (armed_before ? Verdict::Agree : Verdict::Disagree) : Verdict::NotFound;'),
     ("rtc-arm-past-uncounted", RTC, r'result\.outside = end - \(first > pages \? first : pages\);', 'result.outside = 0;'),
     # 32.188: the early downloads (trap-early, trap-early-check): the helpers, the fresh bytes, the newest entry, the bound.
     ("rdl-fresh-is-landing", RDL, r'entry\.clean\.ForEachInRange\(addr, size, fresh\);', 'entry.land.ForEachInRange(addr, size, fresh);'),

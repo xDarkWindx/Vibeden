@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -86,6 +87,54 @@ struct Memory::Impl {
         if (read_traps_policy) {
             read_trap_pages.Reset(u64{1} << (current_page_table->GetAddressSpaceBits() - YUZU_PAGEBITS));
         }
+        // docs/critical-path-study.md 10.164 (GR1): the protection in effect (the texture cache decides its image arms
+        // with the same call), said once per process.
+        const auto requested = static_cast<ReadTraps::Protection>(Core::Policy::Session().guest_read_protection);
+        const ReadTraps::EffectiveProtection effective = ReadTraps::DecideProtection(
+            requested, read_traps_policy, Settings::values.use_reactive_flushing.GetValue());
+        guest_read_protection = effective.mode;
+        LogGuestReadProtection(requested, effective);
+    }
+
+    /// docs/critical-path-study.md 10.164: what the protection of guest reads runs as, and why when it is not the mode
+    /// asked for.
+    void LogGuestReadProtection(ReadTraps::Protection requested, ReadTraps::EffectiveProtection effective) {
+        constexpr std::array<const char*, 3> names{"blanket", "owner", "verify"};
+        const char* const asked = names[static_cast<size_t>(requested)];
+        if (effective.mode == ReadTraps::Protection::Verify) {
+            VideoCommon::BackStats::shared.guest_read_verify_active.store(true, std::memory_order_relaxed);
+            LOG_INFO(HW_Memory,
+                     "[GuestReadProtection] guest_read_protection=verify: every read of a cached page traps (the blanket "
+                     "protection of reactive flushing); buffer and image owners arm a map of {} guest pages in shadow, "
+                     "reads disarm it, and each flush a read finds is compared with it (disagree must be 0; line "
+                     "\"Guest read protection\")",
+                     read_trap_pages.PageCount());
+            return;
+        }
+        if (effective.fallback == ReadTraps::ProtectionFallback::None) {
+            LOG_INFO(HW_Memory, "[GuestReadProtection] guest_read_protection=blanket: every read of a cached page traps{}",
+                     !read_traps_policy                                   ? ""
+                     : Settings::values.use_reactive_flushing.GetValue() ? " (reactive flushing)"
+                                                                          : " unless selective read traps leave it "
+                                                                            "unarmed (reactive flushing off)");
+            return;
+        }
+        const char* reason = "";
+        switch (effective.fallback) {
+        case ReadTraps::ProtectionFallback::NoReadTraps:
+            reason = "native_read_back=fence arms no read trap (critical-path-study.md 10.168 GR-B3)";
+            break;
+        case ReadTraps::ProtectionFallback::ReactiveFlushingOff:
+            reason = "reactive flushing is off: the selective read traps of before run, with no blanket protection to "
+                     "keep or compare against";
+            break;
+        case ReadTraps::ProtectionFallback::OwnerNotYet:
+            reason = "owner lands with GR2 (critical-path-study.md 10.164)";
+            break;
+        case ReadTraps::ProtectionFallback::None:
+            break;
+        }
+        LOG_WARNING(HW_Memory, "[GuestReadProtection] guest_read_protection={} asked, running blanket: {}", asked, reason);
     }
 
     void MapMemoryRegion(Common::PageTable& page_table, Common::ProcessAddress base, u64 size,
@@ -112,6 +161,10 @@ struct Memory::Impl {
 
         if (current_page_table->fastmem_arena) {
             host_buffer->Unmap(GetInteger(base), size, separate_heap);
+        }
+        if (&page_table == current_page_table) {
+            // docs/critical-path-study.md 10.168 GR-B4 (verify): after the entries became Unmapped.
+            ClearReadTrapPages(GetInteger(base) >> YUZU_PAGEBITS, (GetInteger(base) + size) >> YUZU_PAGEBITS);
         }
     }
 
@@ -532,6 +585,7 @@ struct Memory::Impl {
         // is different). This assumes the specified GPU address region is contiguous as well.
 
         const u64 num_pages = ((vaddr + size - 1) >> YUZU_PAGEBITS) - (vaddr >> YUZU_PAGEBITS) + 1;
+        const u64 first_page = vaddr >> YUZU_PAGEBITS;
         current_page_table->entries.CommitRegion(vaddr >> YUZU_PAGEBITS, (vaddr >> YUZU_PAGEBITS) + num_pages);
         for (u64 i = 0; i < num_pages; ++i, vaddr += YUZU_PAGESIZE) {
             auto& entry = current_page_table->entries.GetUnchecked(vaddr >> YUZU_PAGEBITS);
@@ -582,6 +636,27 @@ struct Memory::Impl {
                 }
             }
         }
+        if (!cached) {
+            // docs/critical-path-study.md 10.168 GR-B4, 10.177 GR-D6: after the entries left RasterizerCachedMemory.
+            ClearReadTrapPages(first_page, first_page + num_pages);
+        }
+    }
+
+    /// docs/critical-path-study.md 10.168 GR-B4 (verify): pages that left the rasterizer's cache or the address space
+    /// leave the owner map (no protection call: the caller set the permissions). Blanket keeps the path of before.
+    void ClearReadTrapPages(u64 first, u64 end) {
+        if (guest_read_protection != ReadTraps::Protection::Verify || read_trap_pages.Count() == 0) {
+            return;
+        }
+        u64 cleared = 0;
+        {
+            std::scoped_lock lock{read_trap_mutex};
+            cleared = read_trap_pages.Clear(first, end);
+        }
+        if (cleared != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                           VideoCommon::BackStatsSelection::Level::Medium)) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.grp_pages_cleared, cleared);
+        }
     }
 
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; port of ReadTrapsEnabled of xLichx 1d471c6): the
@@ -608,7 +683,7 @@ struct Memory::Impl {
     /// next read there asks the rasterizer; with selective protection the cached pages also lose read permission until
     /// that read. Port of RasterizerArmReadTraps of xLichx 1d471c6; the blanket protection of reactive flushing is used
     /// as it is instead of being turned off.
-    void RasterizerArmReadTraps(u64 vaddr, u64 size) {
+    void RasterizerArmReadTraps(u64 vaddr, u64 size, ReadTraps::Owner owner) {
         namespace BackStats = VideoCommon::BackStats;
         const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                              VideoCommon::BackStatsSelection::Level::Medium);
@@ -633,6 +708,10 @@ struct Memory::Impl {
             }
             return;
         }
+        if (owner == ReadTraps::Owner::Image) {
+            ArmImageReadTraps(vaddr, size, stats);
+            return;
+        }
         const bool selective = SelectiveReadTraps();
         static std::once_flag mode_logged;
         std::call_once(mode_logged, [selective] {
@@ -651,7 +730,10 @@ struct Memory::Impl {
             // bumps again when it protected): an area a core made while the pages were being protected is dropped too.
             read_trap_generation.fetch_add(1, std::memory_order_release);
         };
-        if (!selective) {
+        // docs/critical-path-study.md 10.164 (verify): without selective protection the map is the owner map in shadow,
+        // armed with no protection call and one bump, as before.
+        const bool shadow = !selective && guest_read_protection == ReadTraps::Protection::Verify;
+        if (!selective && !shadow) {
             bump();
             return;
         }
@@ -661,12 +743,7 @@ struct Memory::Impl {
         {
             std::scoped_lock lock{read_trap_mutex};
             armed = read_trap_pages.Arm(
-                first, end,
-                [this](u64 page) {
-                    return std::as_const(current_page_table->entries)[page].Type() ==
-                           Common::PageType::RasterizerCachedMemory;
-                },
-                true,
+                first, end, [this](u64 page) { return IsCachedPage(page); }, selective,
                 [this](u64 run_first, u64 run_pages) {
                     host_buffer->Protect(run_first << YUZU_PAGEBITS, run_pages << YUZU_PAGEBITS,
                                          Common::MemoryPermission{});
@@ -674,9 +751,77 @@ struct Memory::Impl {
                 bump);
         }
         if (stats) {
-            BackStats::Add(BackStats::shared.read_trap_pages_protected, armed.armed);
+            BackStats::Add(selective ? BackStats::shared.read_trap_pages_protected
+                                     : BackStats::shared.grp_buffer_pages_armed,
+                           armed.armed);
             if (armed.outside != 0) {
                 BackStats::Add(BackStats::shared.read_trap_arm_outside, 1);
+            }
+        }
+    }
+
+    [[nodiscard]] bool IsCachedPage(u64 page) const {
+        return std::as_const(current_page_table->entries)[page].Type() == Common::PageType::RasterizerCachedMemory;
+    }
+
+    /// docs/critical-path-study.md 10.164 "Quem arma" item 2 (verify): an image that became GPU-modified without
+    /// forced_flushed (TextureCache, under its mutex, through the device memory manager) arms the owner map with no
+    /// protection, and drops the cores' read areas as a buffer arm does (one bump): a read inside an area kept from before
+    /// would disarm the image's page without asking, and the owner mode bumps there too (10.168 GR-B2, arm row).
+    void ArmImageReadTraps(u64 vaddr, u64 size, bool stats) {
+        namespace BackStats = VideoCommon::BackStats;
+        if (guest_read_protection != ReadTraps::Protection::Verify) [[unlikely]] {
+            // The texture cache arms images only when DecideProtection gives verify, with the same inputs: a defect of
+            // the caller (or a setting that changed between the two), said and dropped.
+            BackStats::Add(BackStats::shared.grp_image_arms_dropped, 1);
+            static Common::LogBudget budget{4};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_Memory, "[GuestReadProtection] image read trap at {:#x} ({} bytes) while the protection in "
+                                     "effect is not verify; ignored; {} in this session", vaddr, size, note.total);
+            }
+            return;
+        }
+        ReadTraps::PageMap<TrapWords>::ArmResult armed{};
+        {
+            std::scoped_lock lock{read_trap_mutex};
+            armed = read_trap_pages.Arm(
+                vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1,
+                [this](u64 page) { return IsCachedPage(page); }, false, [](u64, u64) {},
+                [this] { read_trap_generation.fetch_add(1, std::memory_order_release); });
+        }
+        if (stats) {
+            BackStats::Add(BackStats::shared.grp_image_pages_armed, armed.armed);
+            if (armed.outside != 0) {
+                BackStats::Add(BackStats::shared.read_trap_arm_outside, 1);
+            }
+        }
+    }
+
+    /// docs/critical-path-study.md 10.168 GR-B4 (3) with 10.178 GR-B6: a run of guest pages of the area a read was handed
+    /// back (the device memory manager walks the area to runs) leaves the map unless an arm ran since `generation`.
+    void RasterizerDisarmReadTrapArea(u64 vaddr, u64 size, u64 generation) {
+        if (read_trap_pages.Count() == 0 || size == 0) {
+            return;
+        }
+        const bool selective = SelectiveReadTraps();
+        ReadTraps::PageMap<TrapWords>::AreaResult result{};
+        {
+            std::scoped_lock lock{read_trap_mutex};
+            result = read_trap_pages.DisarmArea(
+                vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1, generation,
+                [this, selective](u64 page) {
+                    if (selective) {
+                        host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE, Common::MemoryPermission::Read);
+                    }
+                });
+        }
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                           VideoCommon::BackStatsSelection::Level::Medium)) {
+            namespace BackStats = VideoCommon::BackStats;
+            BackStats::Add(BackStats::shared.grp_area_disarms, 1);
+            BackStats::Add(BackStats::shared.grp_area_pages_disarmed, result.disarmed);
+            if (result.refused) {
+                BackStats::Add(BackStats::shared.grp_area_refused, 1); // 10.178 GR-D5
             }
         }
     }
@@ -707,18 +852,24 @@ struct Memory::Impl {
         if (read_trap_pages.Count() == 0) {
             return;
         }
+        // In verify's shadow the pages keep the blanket protection: no permission is given back.
+        const bool selective = SelectiveReadTraps();
         u64 disarmed = 0;
         {
             std::scoped_lock lock{read_trap_mutex};
             disarmed = read_trap_pages.Disarm(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1,
-                                              [this](u64 page) {
-                                                  host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE,
-                                                                       Common::MemoryPermission::Read);
+                                              [this, selective](u64 page) {
+                                                  if (selective) {
+                                                      host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE,
+                                                                           Common::MemoryPermission::Read);
+                                                  }
                                               });
         }
         if (disarmed != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                             VideoCommon::BackStatsSelection::Level::Medium)) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_trap_pages_disarmed, disarmed);
+            VideoCommon::BackStats::Add(selective ? VideoCommon::BackStats::shared.read_trap_pages_disarmed
+                                                  : VideoCommon::BackStats::shared.grp_read_pages_disarmed,
+                                        disarmed);
         }
     }
 
@@ -934,6 +1085,14 @@ struct Memory::Impl {
         }
         const size_t core = system.GetCurrentHostThreadID();
         VideoCommon::BackStats::NoteGuestCore(core);
+        // docs/critical-path-study.md 10.168 GR-B5 (verify): whether a page under the read was armed, before this read
+        // disarms it, and the map's generation before OnCPURead (GR-B4 (3)).
+        ShadowRead shadow{};
+        if (guest_read_protection == ReadTraps::Protection::Verify) [[unlikely]] {
+            shadow.active = true;
+            shadow.armed_before = ReadTrapArmed(v_address & 0xffffffffffffULL, size);
+            shadow.generation = read_trap_pages.Generation();
+        }
         if (core >= rasterizer_read_areas.size()) [[unlikely]] {
             // docs/draw-path-plan.md 32.216 (D8): a thread that is not a guest core (a service thread, id at or above
             // NUM_CPU_CORES) indexed the per-core arrays past their end. It keeps no area and asks every time, with its
@@ -943,7 +1102,7 @@ struct Memory::Impl {
             }
             static thread_local Common::ScratchBuffer<u32> service_scratch;
             gpu_device_memory->ApplyOpOnPointer(p, service_scratch, [&](DAddr address) {
-                (void)system.GPU().OnCPURead(address, size);
+                (void)ReadThroughRasterizer(address, size, v_address, shadow);
             });
             return;
         }
@@ -969,8 +1128,74 @@ struct Memory::Impl {
                 [[likely]] {
                 return;
             }
-            current_area = system.GPU().OnCPURead(address, size);
+            current_area = ReadThroughRasterizer(address, size, v_address, shadow);
         });
+    }
+
+    /// What HandleRasterizerDownload took before the read disarmed its pages (verify only).
+    struct ShadowRead {
+        bool active{};
+        bool armed_before{};
+        u64 generation{};
+    };
+
+    /// One OnCPURead; in verify, its finding against the map (10.168 GR-B5) and the area it handed back disarmed
+    /// (GR-B4 (3), 10.178 GR-B6: through the device memory manager, by the guest pages behind the device range).
+    VideoCore::RasterizerDownloadArea ReadThroughRasterizer(DAddr address, size_t size, VAddr v_address,
+                                                            const ShadowRead& shadow) {
+        VideoCore::RasterizerDownloadArea area = system.GPU().OnCPURead(address, size);
+        if (!shadow.active) [[likely]] {
+            return area;
+        }
+        VerifyRead(area, v_address, size, shadow);
+        if (area.end_address > area.start_address && read_trap_pages.Count() != 0) {
+            gpu_device_memory->DisarmReadTrapArea(static_cast<DAddr>(area.start_address),
+                                                  static_cast<size_t>(area.end_address - area.start_address), self,
+                                                  shadow.generation);
+        }
+        return area;
+    }
+
+    /// docs/critical-path-study.md 10.164 (verify): a flush GetFlushArea found on the read's pages with none of them
+    /// armed before the read is what the owner mode would have read stale: counted (must be 0) and logged with the site
+    /// that should have armed.
+    void VerifyRead(const VideoCore::RasterizerDownloadArea& area, VAddr v_address, size_t size,
+                    const ShadowRead& shadow) {
+        namespace BackStats = VideoCommon::BackStats;
+        const bool image = area.found == VideoCore::FlushFound::Image;
+        const bool on_read = image || area.found == VideoCore::FlushFound::Buffer;
+        ReadTraps::Verdict verdict =
+            ReadTraps::JudgeRead(on_read, area.found == VideoCore::FlushFound::BufferBeside, shadow.armed_before);
+        if (verdict == ReadTraps::Verdict::Disagree && read_trap_pages.Generation() != shadow.generation &&
+            ReadTrapArmed(v_address & 0xffffffffffffULL, size)) {
+            // An owner armed the read's pages after the read looked (the GPU write raced the read, as with owner): the
+            // finding has its arm; counted apart.
+            verdict = ReadTraps::Verdict::Agree;
+            BackStats::Add(BackStats::shared.grp_armed_during, 1);
+        }
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                              VideoCommon::BackStatsSelection::Level::Medium)) {
+            BackStats::Add(BackStats::shared.grp_compared, 1);
+            if (on_read) {
+                BackStats::Add(image ? BackStats::shared.grp_found_image : BackStats::shared.grp_found_buffer, 1);
+            } else if (verdict == ReadTraps::Verdict::Beside) {
+                BackStats::Add(BackStats::shared.grp_found_beside, 1);
+            }
+        }
+        if (verdict != ReadTraps::Verdict::Disagree) [[likely]] {
+            return;
+        }
+        BackStats::Add(image ? BackStats::shared.grp_disagree_image : BackStats::shared.grp_disagree_buffer, 1);
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_Memory,
+                      "[GuestReadProtection] verify disagree: a read at {:#x} ({} bytes) found {} to flush with no armed "
+                      "page under it; the site that should have armed: {}; {} in this session",
+                      v_address, size, image ? "a GPU-modified image" : "GPU-written buffer bytes",
+                      image ? "TextureCache (MarkModification, a join or an alias that became GPU-modified)"
+                            : "BufferCache::ArmReadTraps (a GPU write of a native channel)",
+                      note.total);
+        }
     }
 
     /// docs/gpu-produced-data-plan.md 15.66 (LW-B1): HandleRasterizerWrite notifies before the store; once the store is
@@ -1156,8 +1381,11 @@ struct Memory::Impl {
     const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
-    /// docs/critical-path-study.md 10.164: who stops a guest read of a cached page (blanket until the policy is read).
+    /// docs/critical-path-study.md 10.164: who stops a guest read of a cached page, in effect (SetCurrentPageTable, before
+    /// the process runs; blanket until then).
     ReadTraps::Protection guest_read_protection{ReadTraps::Protection::Blanket};
+    /// The Memory this implements: the device memory manager keys its processes by it (DisarmReadTrapArea).
+    const Memory* self{};
     std::mutex read_trap_mutex;
     /// docs/critical-path-study.md 10.168 item 1 (GR-B1): the storage of the armed-page map, reserved for the whole address
     /// space and committed on demand (as PageTable::entries); a page never committed reads as zero.
@@ -1195,6 +1423,7 @@ Memory::~Memory() = default;
 
 void Memory::Reset() {
     impl = std::make_unique<Impl>(system);
+    impl->self = this;
 }
 
 void Memory::SetCurrentPageTable(Kernel::KProcess& process) {
@@ -1362,8 +1591,12 @@ void Memory::RasterizerMarkRegionCached(Common::ProcessAddress vaddr, u64 size, 
     impl->RasterizerMarkRegionCached(GetInteger(vaddr), size, cached);
 }
 
-void Memory::RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size) {
-    impl->RasterizerArmReadTraps(GetInteger(vaddr), size);
+void Memory::RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size, ReadTraps::Owner owner) {
+    impl->RasterizerArmReadTraps(GetInteger(vaddr), size, owner);
+}
+
+void Memory::RasterizerDisarmReadTrapArea(Common::ProcessAddress vaddr, u64 size, u64 generation) {
+    impl->RasterizerDisarmReadTrapArea(GetInteger(vaddr), size, generation);
 }
 
 void Memory::MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug) {
