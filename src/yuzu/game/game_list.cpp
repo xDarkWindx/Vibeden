@@ -974,7 +974,8 @@ void GameList::RequestVisibleLegacyIcons() {
     // What the current view paints, and therefore asks the media provider for:
     //  - Classic (no row fields, no text list): the entry icon at the global icon size, as the
     //    legacy DecorationRole every Classic delegate and accessibility read;
-    //  - themed cards (grid, carousel): cover then icon at the card's art size;
+    //  - themed cards (grid, carousel): cover then icon at the card's art size (only the icon, square,
+    //    when the fields name `icon`);
     //  - themed rows (tree, list) with an `icon` field: the icon at the field's size;
     //  - themed rows without an `icon` field and the plain text list: nothing at all.
     const qreal dpr = devicePixelRatioF();
@@ -989,7 +990,9 @@ void GameList::RequestVisibleLegacyIcons() {
         if (flat_cards) {
             logical = (m_currentView == carousel_view ? carousel_view->Card() : grid_view->Card())
                           ->ArtSize();
-            sources = {"cover", "icon"};
+            // A card with an `icon` field shows the icon even where a cover exists (8.8).
+            sources = collection_style.HasIconField() ? std::vector<std::string>{"icon"}
+                                                      : std::vector<std::string>{"cover", "icon"};
             wanted = true;
         } else {
             const int field = collection_style.IconFieldSize();

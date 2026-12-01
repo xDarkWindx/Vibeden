@@ -3549,7 +3549,9 @@ void ExerciseCardSize() {
         {"id": "strip", "type": "collection", "view": "carousel", "grow": 1, "cardSize": "fit",
          "rowFields": [{"field": "title"}]}]},
                   "variants": {"fixed": [{"target": "strip", "set": {"view": "grid", "cardSize": 72}}],
-                               "plain": [{"target": "strip", "set": {"cardSize": 120}}]}}
+                               "plain": [{"target": "strip", "set": {"cardSize": 120}}],
+                               "icons": [{"target": "strip", "set": {"cardSize": 72,
+                                   "rowFields": [{"field": "icon"}, {"field": "title"}]}}]}}
     })json"));
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic())), package};
     f.host->SetPackages(packages);
@@ -3585,6 +3587,14 @@ void ExerciseCardSize() {
     QApplication::processEvents();
     auto* grid = qobject_cast<GameGrid*>(f.base.list->CurrentView());
     CHECK(grid && grid->Card()->ArtSize() == QSize(72, 96));
+    CHECK(f.base.list->ArtDemand().ends_with("|cover|icon"));
+    // An `icon` field makes the card's art the square icon, asked for alone.
+    CHECK(f.Apply("sized", "icons"));
+    QApplication::processEvents();
+    strip = qobject_cast<GameCarousel*>(f.base.list->CurrentView());
+    CHECK(strip && strip->Card()->ArtSize() == QSize(72, 72));
+    CHECK(f.base.list->ArtDemand().find("72x72") != std::string::npos && f.base.list->ArtDemand().ends_with("|icon") &&
+          f.base.list->ArtDemand().find("cover") == std::string::npos);
     UISettings::values.game_icon_size = saved;
     CHECK(f.Apply("classic"));
 }

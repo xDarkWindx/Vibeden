@@ -106,6 +106,8 @@ Closed values:
 - `cardRows`: boolean, draws rows as cards.
 - `rowFields`: up to 16 objects `{field, line, align, size, look}`. `field`: `title`, `programId`, `fileType`, `size`,
   `playTime`, `icon`, `ordinal`. `line`: 1 or 2. `align`: `start` or `end`. `size`: 16 to 64, only for `icon`.
+  In a grid or carousel, an `icon` field makes each card's art the game's square icon instead of the cover (its
+  `size` does not apply there: `cardSize` sets the art).
 - `text.field`: `title`, `description`, `playTime`, `programId`, `fileType`, `size`, `ordinal`. `description` comes
   from local metadata; the node disappears when the game has none.
 - `image.sources`: nonempty array tried in order; each is `cover`, `screenshot`, `logo`, `icon` (the game's own art) or
