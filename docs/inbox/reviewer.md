@@ -18,6 +18,11 @@ Pareceres anteriores: `critical-path-study.md` 10.159, 10.165 (`10.164` bloquead
 - SB3 (`1ba0a3ea`..`299aa599`). O texto não nomeia a política: `submit_in_packet=off|on` é do codador. Só vale com
   a render tocando pacote postado; a espera do contador no pacote deixa de passar pelo teto (some o alarme
   `waits_without_cap` desse sítio, e a trás libera carimbos só no próximo teto).
+- DC3-F1 (`c8953647`..`1f69d20d`): `ResolveTextureEntry` comum ao cache e ao post (cache igual a antes); contador
+  `null_entries` além do pedido; `pages marked` e o tempo somam também em post recusado depois. **Achado (defeito
+  deduzido, fora do escopo):** `IsValidEntry` do cache monta `ImageInfo` da entrada crua quando o primeiro byte não tem
+  mapa; o assert de `BaseLayer` de 10.170 pode aparecer ali num caso raro.
+- N2-F1 e a regra de RTTI (`245ebc41`, `e1424e56`); LR1 `batch` padrão (`6c86fe84`).
 
 - **10.168, deltas:** item 1 fecha `GR-B1..B5` (mapa por endereço virtual, mutações sob a trava com tabela de estado,
   `owner` só com armadilhas, desarme da área pela geração, `verify` antes de desarmar); item 2 decide o DC3 e

@@ -11,7 +11,7 @@ Lugar único das pendências de Windows (`AGENTS.md` 10). A linha do `history/va
 fica com o usuário. (2) **N2 depois do N2-F1**: `list_cut_target=verify` nos dois jogos, depois pares `sync` contra
 `writer` no FE (a frente espera a trás ~490 ms/s no corte). (3) **U4**: um par `render_marks=ledger` contra `sticky` em
 cada jogo, com imagem. (4) **N1 `verify` no Ocarina** (no FE a render nunca fica atrás no corte: vale `disagree` 0 e
-`behind` dito, não `compared` acima de 0). (5) **DC3 depois do F1**: um par `posted_dispatch=on` contra
+`behind` dito, não `compared` acima de 0). (5) **DC3 depois do F1** (build `1f69d20d` ou depois; o caso de `image_overlap.cpp` só roda no `tests.exe`): um par `posted_dispatch=on` contra
 `compute_sides=split` no FE, lendo `compute` na linha `Back thread` (hoje 22,7% contra 6,3%), as páginas marcadas,
 `signal fence` em `E caught R up by entry` (185 contra 3.377/s) e 0 asserts `BaseLayer`. (6) Teto da leitura do jogo
 (10.164). HT2 `verify` não roda no FE.
