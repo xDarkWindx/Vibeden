@@ -7,16 +7,15 @@ as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalh
 **Fila (planejador, 2026-12-01, `critical-path-study.md` 10.163), nesta ordem:**
 1. TEST-B1 (10.159): o C4459 de `page_ledger.h` saiu (`d4bde560`); em `render_pages.h` a nuvem não acha sombra: falta o
    texto exato do aviso do testador. Rodar os casos do livro no `tests.exe`.
-2. W1 `carry` e B1 `on` como padrão, um commit cada (10.163 item 5).
-3. U4 com o tipo grudento por página e a contagem de reports ativos (10.163 itens 3 e 4, U4-B3); o [D] do U3 na imagem
+2. U4 com o tipo grudento por página e a contagem de reports ativos (10.163 itens 3 e 4, U4-B3); o [D] do U3 na imagem
    esparsa de `JoinImages` antes de ligar o consumidor.
-4. DC3, pelo texto de 10.153 com 10.163 item 4.
+3. DC3, pelo texto de 10.153 com 10.163 item 4.
 
-**Esperam:** SB2 (com SB2-B1 e SB2-B2 de 10.163) e SB3, depois do item 4; IU1 (depois do U4-B3 e do DC3); HT3, a fence
+**Esperam:** SB2 (com SB2-B1 e SB2-B2 de 10.163) e SB3, depois do item 3; IU1 (depois do U4-B3 e do DC3); HT3, a fence
 postada e o DC4 (depois do SB); UB2 (rodada do UB0); tudo de 10.143 (BW).
 
 **No `dev`, padrão no caminho de hoje (registro em `history/validation-log.md`):** leva 1, T1, T2, N1, N2, B1, B2, B2a,
 F1 (e o `Deferred` de 10.151), Q1, W1, E1 a E3, deltas de 10.135, U1 a U3, U4 em parte (10.161), FN1 encolhido com FN1-B4 (`595b7b19`), DC1,
-DC2, UB0, UB1, HD1, HD2, HT1 (com o conserto de 10.156), HT2, SB1, `EDEN_LOCK_HOLD_CENSUS=2`. LR1 (`read_landing`, `644df004`). `EDEN_SPECULATIVE_HANDLES` apagada (`98b75eb2`). U5 foi retirado (10.151).
+DC2, UB0, UB1, HD1, HD2, HT1 (com o conserto de 10.156), HT2, SB1, `EDEN_LOCK_HOLD_CENSUS=2`. LR1 (`read_landing`, `644df004`). W1 `carry` e B1 `on` padrão (`45ed15dc`, `86201417`; A/B antes do `main`). `EDEN_SPECULATIVE_HANDLES` apagada (`98b75eb2`). U5 foi retirado (10.151).
 
-**Não despachar:** os commits de padrão fora do item 2. O supervisor não desenha.
+**Não despachar:** commits de padrão fora da fila. O supervisor não desenha.
