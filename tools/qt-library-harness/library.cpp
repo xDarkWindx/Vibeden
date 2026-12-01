@@ -20,6 +20,7 @@
 #include <QTimer>
 
 #include "core/hle/service/am/applet_manager.h"
+#include "frontend_common/metadata_scraper/metadata_writer.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "qt_common/game_list/library_metadata.h"
@@ -831,7 +832,7 @@ void ExerciseMetadataSourceOrder() {
     // for the file names every refused field and unknown key.
     logged_warnings.clear();
     WriteText(scraped_json, R"({"title":"S","developer":5,"publisher":"S pub","releaseDate":"2023-02-29",
-        "players":"one two three four five six seven","rating":1.5,"genre":["x"],"source":"x","extra":1})");
+        "players":"one two three four five six seven","rating":1.5,"genre":["x"],"origin":"x","extra":1})");
     auto sources = QtCommon::GameList::FindLibraryMetadataSources(main_path, id, config_dir);
     CHECK(sources.scraper.title == QStringLiteral("S") && sources.scraper.publisher == QStringLiteral("S pub"));
     CHECK(sources.scraper.developer.isEmpty() && sources.scraper.release_date.isEmpty() &&
@@ -841,7 +842,7 @@ void ExerciseMetadataSourceOrder() {
     CHECK(WarnedAbout("'developer' (must be text)") && WarnedAbout("'releaseDate' (must be YYYY") &&
           WarnedAbout("'players' (must be text of at most 32 characters)") &&
           WarnedAbout("'rating' (must be a number from 0 to 1)") && WarnedAbout("'genre' (must be text)") &&
-          WarnedAbout("unknown keys [extra, source]"));
+          WarnedAbout("unknown keys [extra, origin]"));
     // The valid forms of releaseDate and rating's ends.
     for (const char* date : {"2024", "2024-05", "2024-02-29"}) {
         WriteText(scraped_json, QStringLiteral(R"({"releaseDate":"%1","rating":0})").arg(QLatin1String(date))
@@ -994,6 +995,45 @@ void ExerciseMetadataWrite() {
     CHECK(QtCommon::GameList::FindLibraryCover(media_dir, id).isEmpty());
 }
 
+// 8.24: what the scraper writes is read by the 8.16 chain. "source" is accepted without a warning,
+// a description cut to the 16 KiB limit is still read, and the manual field still wins.
+void ExerciseScrapedWriterChain() {
+    using QtCommon::GameList::MetadataSource;
+    constexpr u64 id = 0x0100ABCD00020000ULL;
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const std::filesystem::path config_dir =
+        QDir(temp.path()).filePath(QStringLiteral("config")).toStdString();
+    MetadataScraper::ScrapedFields fields;
+    fields.title = "S";
+    fields.description = std::string(20000, 'x') + "\xC3\xA9";
+    fields.publisher = "S pub";
+    fields.release_date = "2026-03-02";
+    fields.rating = 0.8;
+    fields.source = {{"title", "screenscraper"}, {"description", "screenscraper"},
+                     {"publisher", "thegamesdb"}, {"rating", "screenscraper"}};
+    std::string error;
+    const auto json = MetadataScraper::BuildMetadataJson(fields, error);
+    CHECK(json.has_value() && json->trim_note.has_value());
+    CHECK(!MetadataScraper::WriteScrapedGame(config_dir, id, json->bytes, {}).error);
+    WriteText(QString::fromStdString(
+                  (config_dir / "library-metadata" / "0100ABCD00020000" / "metadata.json").string()),
+              R"({"title":"M"})");
+
+    const auto warnings = logged_warnings.size();
+    const auto sources = QtCommon::GameList::FindLibraryMetadataSources("", id, config_dir);
+    CHECK(logged_warnings.size() == warnings && sources.scraper.problem_files == 0);
+    CHECK(sources.scraper.title == QStringLiteral("S") && sources.scraper.rating == 0.8 &&
+          sources.scraper.release_date == QStringLiteral("2026-03-02") &&
+          sources.scraper.description.size() > 16000);
+    const QtCommon::GameList::PackageTexts package{QStringLiteral("P"), QStringLiteral("P dev")};
+    const auto texts = QtCommon::GameList::ResolveLibraryTexts(
+        sources, package, QtCommon::GameList::DefaultTextSourceOrder());
+    CHECK(texts.values.title == QStringLiteral("M") && texts.title_source == MetadataSource::Manual);
+    CHECK(texts.values.publisher == QStringLiteral("S pub") &&
+          texts.description_source == MetadataSource::Scraper);
+}
+
 bool FilterListsPath(const QString& filter, const QString& path, const QString& title) {
     QStandardItemModel model;
     auto* item = new QStandardItem(title);
@@ -1030,11 +1070,12 @@ int main(int argc, char** argv) {
     ExerciseMetadataChain();
     ExerciseMetadataWrite();
     ExerciseMetadataSourceOrder();
+    ExerciseScrapedWriterChain();
     ExerciseFilterUsesFileName();
     ExerciseTheme();
     ExerciseValidateThemeCli();
     ExerciseOverlay();
     ExerciseGameSurface();
     ExerciseStatus();
-    std::printf("Qt library: 17 cases / %d assertions passed\n", checks);
+    std::printf("Qt library: 18 cases / %d assertions passed\n", checks);
 }
