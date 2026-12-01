@@ -474,17 +474,18 @@ inline constexpr std::array<Machine::Mode, 3> kListCutTargetModes{{
      "diagnostic: the wait of sync, the entry classified at the writer's target and again at the sync one; a "
      "difference is counted (disagree) and logged"},
 }};
-// posted_blit (docs/critical-path-study.md 10.129 B1; video_core/render_view.h PostedBlitMode, same values): a Fermi2D
-// surface copy whose answer is known before it runs (must_accelerate: the texture cache always finds or makes its
-// images). "off": E catches the render thread up and runs the copy, as before. "on": E marks both surfaces' pages and
-// posts the copy as a packet the render thread plays in stream order. "verify": the path of off, each copy that would be
+// posted_blit (docs/critical-path-study.md 10.129 B1 and 10.163 item 5; video_core/render_view.h PostedBlitMode, same
+// values): a Fermi2D surface copy whose answer is known before it runs (must_accelerate: the texture cache always finds
+// or makes its images). "off" (the default until 10.163 item 5): E catches the render thread up and runs the copy, as
+// before. "on" (the default since 10.163 item 5): E marks both surfaces' pages and posts the copy as a packet the render thread plays in stream order. "verify": the path of off, each copy that would be
 // posted checked to answer true (render_view.h PostedBlitDisagrees). Acts only with render_thread=on (inactive
 // otherwise, said in the log). No alias.
 inline constexpr std::array<Machine::Mode, 3> kPostedBlitModes{{
     {"off", "compat", ""},
     {"on", "experimental",
-     "relaxed, declared (critical-path-study.md 10.129 B1): a must_accelerate surface copy is posted to the render "
-     "thread instead of catching it up (render_thread=on; inactive otherwise, said in the log)"},
+     "default since critical-path-study.md 10.163 item 5, relaxed, declared (10.129 B1): a must_accelerate surface "
+     "copy is posted to the render thread instead of catching it up (render_thread=on; inactive otherwise, said in the "
+     "log); A/B against off owed before main"},
     {"verify", "experimental",
      "diagnostic: the path of off, each copy that would be posted checked to answer true; a false answer is counted "
      "(disagree) and logged"},
@@ -692,7 +693,7 @@ inline constexpr std::array<Machine::Entry, 42> kEntries{{
     {"payload_query_on_engine", kPayloadQueryOnEngineModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"list_cut_render_wait", kListCutRenderWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"list_cut_target", kListCutTargetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"posted_blit", kPostedBlitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"posted_blit", kPostedBlitModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"wfi_guest_sync", kWfiGuestSyncModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"coalesced_signal_wait", kCoalescedSignalWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_buffer_ops", kPostedBufferOpsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},

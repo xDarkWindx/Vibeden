@@ -98,9 +98,14 @@ const std::string wfi_guest_sync_carry_text =
     "inactive otherwise, said in the log); A/B against refuse owed before main; boundary: process)";
 const std::string wfi_guest_sync_default =
     ", wfi_guest_sync=carry (origin: default; " + wfi_guest_sync_carry_text + coalesced_signal_wait_default;
-// posted_blit (docs/critical-path-study.md 10.129 B1) at its default (off) comes before it.
+// posted_blit (docs/critical-path-study.md 10.129 B1 and 10.163 item 5) at its default (on since 10.163 item 5, off before)
+// comes before it.
+const std::string posted_blit_on_text =
+    "experimental: default since critical-path-study.md 10.163 item 5, relaxed, declared (10.129 B1): a must_accelerate "
+    "surface copy is posted to the render thread instead of catching it up (render_thread=on; inactive otherwise, said "
+    "in the log); A/B against off owed before main; boundary: process)";
 const std::string posted_blit_default =
-    ", posted_blit=off (origin: default; compat; boundary: process)" + wfi_guest_sync_default;
+    ", posted_blit=on (origin: default; " + posted_blit_on_text + wfi_guest_sync_default;
 // list_cut_target (docs/critical-path-study.md 10.129 N2) at its default (sync) comes before it.
 const std::string list_cut_target_default =
     ", list_cut_target=sync (origin: default; compat; boundary: process)" + posted_blit_default;
@@ -2417,12 +2422,14 @@ TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable
     CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 12);
 }
 
-TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in the effective line; no alias",
+TEST_CASE("policy posted_blit: on by default (10.163 item 5), off and verify selectable, said in the effective line; no "
+          "alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.129 B1: a must_accelerate surface copy posted to the render thread.
-    CHECK(Resolve().posted_blit == P::PostedBlit::Off);
+    // docs/critical-path-study.md 10.129 B1 and 10.163 item 5: a must_accelerate surface copy posted to the render
+    // thread; off is the path of before.
+    CHECK(Resolve().posted_blit == P::PostedBlit::On);
     CHECK(P::Sel(Resolve().resolution, "posted_blit").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "posted_blit").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "posted_blit").mode == 1);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(posted_blit_default));
     {
         const auto s = Resolve({{"EDEN_POLICY", "posted_blit=on"}});
@@ -2434,9 +2441,7 @@ TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in
         CHECK(s.list_cut_target == P::ListCutTarget::Sync);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", posted_blit=on (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md 10.129 B1): "
-            "a must_accelerate surface copy is posted to the render thread instead of catching it up "
-            "(render_thread=on; inactive otherwise, said in the log); boundary: process)" + wfi_guest_sync_default));
+            ", posted_blit=on (origin: EDEN_POLICY; " + posted_blit_on_text + wfi_guest_sync_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "posted_blit=verify"}});
@@ -2460,7 +2465,7 @@ TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in
                             "posted_blit=off,posted_blit=on"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.posted_blit == P::PostedBlit::Off); // an invalid value keeps the default, with an error
+        CHECK(s.posted_blit == P::PostedBlit::On); // an invalid value keeps the default, with an error
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2473,7 +2478,7 @@ TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "verify");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (video_core/render_view.h PostedBlitMode has the same values).
@@ -2499,7 +2504,7 @@ TEST_CASE("policy wfi_guest_sync: carry by default (10.163 item 5), refuse and v
         CHECK(P::Sel(s.resolution, "wfi_guest_sync").origin == M::Origin::Policy);
         // It moves no other policy (the render thread it needs above all).
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.posted_blit == P::PostedBlit::Off);
+        CHECK(s.posted_blit == P::PostedBlit::On);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", wfi_guest_sync=carry (origin: EDEN_POLICY; " + wfi_guest_sync_carry_text +
@@ -2571,7 +2576,7 @@ TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, sa
         CHECK(P::Sel(s.resolution, "coalesced_signal_wait").origin == M::Origin::Policy);
         // It moves no other policy (the render thread it needs above all).
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.posted_blit == P::PostedBlit::Off);
+        CHECK(s.posted_blit == P::PostedBlit::On);
         CHECK(s.wfi_guest_sync == P::WfiGuestSync::Carry);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
@@ -2636,7 +2641,7 @@ TEST_CASE("policy posted_buffer_ops: off by default, staged and on selectable, s
         CHECK(P::Sel(s.resolution, "posted_buffer_ops").origin == M::Origin::Policy);
         // It moves no other policy (the render thread it needs above all).
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.posted_blit == P::PostedBlit::Off);
+        CHECK(s.posted_blit == P::PostedBlit::On);
         CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::Catchup);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(

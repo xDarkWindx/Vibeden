@@ -265,9 +265,9 @@ MUTATIONS = [
     ("lct-projection-reads-neighbour", REGISTRY, r'static_cast<ListCutTarget>\(Sel\(resolution, "list_cut_target"\)\.mode\)', 'static_cast<ListCutTarget>(Sel(resolution, "list_cut_render_wait").mode)'),
     ("lct-enum-order-swapped", REGISTRY, r'ListCutTarget : std::uint8_t \{ Sync = 0, Writer = 1, Verify = 2 \}', 'ListCutTarget : std::uint8_t { Sync = 0, Writer = 2, Verify = 1 }'),
     # posted_blit (docs/critical-path-study.md 10.129 B1), the registry entry and the projection.
-    ("pb-default-on", REGISTRY, r'kPostedBlitModes, 0,', 'kPostedBlitModes, 1,'),
-    ("pb-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.129 B1\)', '{"on", "compat",\n     "relaxed, declared (critical-path-study.md 10.129 B1)'),
-    ("pb-on-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 B1\): a must_accelerate surface copy is posted to the render "\n     "thread instead of catching it up \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
+    ("pb-default-off", REGISTRY, r'kPostedBlitModes, 1,', 'kPostedBlitModes, 0,'),
+    ("pb-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "default since critical-path-study\.md 10\.163 item 5', '{"on", "compat",\n     "default since critical-path-study.md 10.163 item 5'),
+    ("pb-on-note-missing", REGISTRY, r'"default since critical-path-study\.md 10\.163 item 5, relaxed, declared \(10\.129 B1\)[^}]*?owed before main"', '""'),
     ("pb-projection-reads-neighbour", REGISTRY, r'static_cast<PostedBlit>\(Sel\(resolution, "posted_blit"\)\.mode\)', 'static_cast<PostedBlit>(Sel(resolution, "list_cut_target").mode)'),
     ("pb-enum-order-swapped", REGISTRY, r'PostedBlit : std::uint8_t \{ Off = 0, On = 1, Verify = 2 \}', 'PostedBlit : std::uint8_t { Off = 0, On = 2, Verify = 1 }'),
     # wfi_guest_sync (docs/critical-path-study.md 10.129 W1), the registry entry and the projection.
