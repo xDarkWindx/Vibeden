@@ -6,10 +6,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 0. O conserto do HT1 (10.156, itens 1 a 4) entrou em `fb401795` e `6d02143f`: o FE chega à praça no padrão. Falta a
    revisão do diff, e o caso novo mais os mutantes `twice`/`noreset` em `mutants.py` (rodaram só avulsos no `cl`).
 
-0b. **Próximo, antes da fila:** o diagnóstico `EDEN_LOCK_HOLD_CENSUS=2` de `critical-path-study.md` 10.158 item 1
-   (experimento de 4.1: para cada tomada acima de 1 ms, ciclos da thread durante a tomada e a repartição pousar / área /
-   resto; uma linha por janela; só Windows, `msvc-check` com 0 achados). A promoção de `speculate` (10.158 item 2)
-   espera o par alternado do testador.
+0b. O diagnóstico `EDEN_LOCK_HOLD_CENSUS=2` (10.158 item 1) entrou em `e898edb8`; a partida está em `windows-pending.md`.
 
 1. Fatia B2a entrou em `ece8a799`.
 
