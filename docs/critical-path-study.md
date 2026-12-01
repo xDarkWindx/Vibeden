@@ -6195,3 +6195,31 @@ Este delta **substitui** em 10.164 os trechos "A estrutura", "Quem arma" item 3,
 regra do tipo grudento (10.163 item 4).
 
 **Para o codador:** o DC3 volta à fila, à frente do SB2 (o IU1 depende dele).
+
+### 10.169 Relato: IU1 para antes do código; os dois donos que a condição de postar pede não recebem bits (codador, supervisão; 2026-12-01)
+
+**Nada entrou.** Lido: 10.141 (IU1), 10.142, 10.146/10.147 (IU1-B1), 10.153, 10.156, 10.159, 10.163 item 4, T-B1 e T2 em
+10.130/10.131. Verificado pelo codador no código, com `arquivo:linha`; as opções são hipóteses e são do planejador.
+
+1. **Dono de shaders.** 10.141 e 10.153 só postam com "dono de texturas e de shaders quietos na faixa". O T-B1 (10.131)
+   tirou o dono de shaders de todo consumidor até o T4 (armar antes da leitura, sem desenho; `plan.md`). No código o mapa
+   `Shader` é armado (`shader_cache.cpp:455`) e ninguém liga bits (os `SetBatch` em `vk_rasterizer.cpp:6076`, `:6373`,
+   `:7514` são do mapa geral e do dono de texturas; `quiet_pages.h:321` diz "the shader map has no reader yet"). Ao pé
+   da letra, o IU1 recusaria todo upload por "dono" e a medida pedida daria 0.
+2. **Dono de texturas.** Só `TextureWriteLocked` liga os bits (`vk_rasterizer.cpp:6363`), e só com
+   `cpu_write_texture_notice` fora do padrão `locked` (`:6300`; `policy_registry.h:553`). No padrão o dono nunca fica
+   quieto.
+
+**Opções lidas pelo codador:** (1) esperar o T4 e dizer quem alimenta o dono de texturas; (2) para shaders, manter o
+aviso na trás como hoje (`pipeline_cache.InvalidateRegion` depois da escrita, sem pular nada, fora do T-B1), com a guarda
+que já recusa entrada de shader ou remoção pendente (`shader_hit` em `ProbeStreamWrite`, `vk_rasterizer.cpp:2781`); (3)
+para texturas: (a) exigir `cpu_write_texture_notice=map`; (b) ligar os bits do dono de texturas na classificação do
+próprio upload (`WriteMemoryWouldMark` sob a trava de texturas, `:7484`); (c) só com `render_marks=ledger`, onde "corre
+adiante" já implica nenhuma imagem viva (`:2832`), com o resto declarado do `read_ahead`; (d) avisar o cache de texturas
+na trás sob a trava dele (espera nova contra a metade de texturas da render; fere a terceira regra).
+
+**Fechado na leitura:** a pergunta de query (índice de reports ativos alimentado com a render ligada,
+`vk_rasterizer.cpp:1794`); IU1-B1 pelo endereço de dispositivo sobre a faixa contígua e a geração de mapa do B2a; a
+política é a terceira operação de `posted_buffer_ops` (sem entrada nova no registro).
+
+**Estado:** `bloqueado`, com o planejador.
