@@ -74,11 +74,6 @@ private:
 
     void RetrieveVulkanDevices();
 
-    /* Turns a Vulkan present mode into a textual string for a UI
-     * (and eventually for a human to read) */
-    const QString TranslateVSyncMode(VkPresentModeKHR mode,
-                                     Settings::RendererBackend backend) const;
-
     Settings::RendererBackend GetCurrentGraphicsBackend() const;
 
     int FindIndex(u32 enumeration, int value) const;
@@ -90,7 +85,6 @@ private:
 
     std::vector<VkDeviceInfo::Record>& records;
     std::vector<QString> vulkan_devices;
-    std::vector<std::vector<VkPresentModeKHR>> device_present_modes;
     std::vector<VkPresentModeKHR>
         vsync_mode_combobox_enum_map{}; //< Keeps track of which present mode corresponds to which
                                         // selection in the combobox

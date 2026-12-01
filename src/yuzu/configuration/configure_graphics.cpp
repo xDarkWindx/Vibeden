@@ -148,19 +148,15 @@ void ConfigureGraphics::PopulateVSyncModeSelection(bool use_setting) {
     int index{};
     const int device{vulkan_device_combobox->currentIndex()}; //< current selected Vulkan device
 
-    const auto& present_modes = //< relevant vector of present modes for the selected device or API
-        backend == Settings::RendererBackend::Vulkan && device > -1 ? device_present_modes[device]
-                                                                    : default_present_modes;
+    // The same list the theme's VSync setting offers (qt_common/util/vk.h).
+    const auto offer = VkDeviceInfo::OfferVSyncModes(
+        backend, device > -1 ? std::optional<std::size_t>(static_cast<std::size_t>(device)) : std::nullopt,
+        records);
 
     vsync_mode_combobox->clear();
     vsync_mode_combobox_enum_map.clear();
-    vsync_mode_combobox_enum_map.reserve(present_modes.size());
-    for (const auto present_mode : present_modes) {
-        const auto mode_name = TranslateVSyncMode(present_mode, backend);
-        if (mode_name.isEmpty()) {
-            continue;
-        }
-
+    vsync_mode_combobox_enum_map.reserve(offer.modes.size());
+    for (const auto& [present_mode, mode_name] : offer.modes) {
         vsync_mode_combobox->insertItem(index, mode_name);
         vsync_mode_combobox_enum_map.push_back(present_mode);
         if (present_mode == current_mode) {
@@ -378,30 +374,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
     }
 }
 
-const QString ConfigureGraphics::TranslateVSyncMode(VkPresentModeKHR mode,
-                                                    Settings::RendererBackend backend) const {
-    switch (mode) {
-    case VK_PRESENT_MODE_IMMEDIATE_KHR:
-        return (backend == Settings::RendererBackend::OpenGL_GLSL ||
-                backend == Settings::RendererBackend::OpenGL_GLASM ||
-                backend == Settings::RendererBackend::OpenGL_SPIRV)
-                   ? tr("Off")
-                   : QStringLiteral("Immediate (%1)").arg(tr("VSync Off"));
-    case VK_PRESENT_MODE_MAILBOX_KHR:
-        return QStringLiteral("Mailbox (%1)").arg(tr("Recommended"));
-    case VK_PRESENT_MODE_FIFO_KHR:
-        return (backend == Settings::RendererBackend::OpenGL_GLSL ||
-                backend == Settings::RendererBackend::OpenGL_GLASM ||
-                backend == Settings::RendererBackend::OpenGL_SPIRV)
-                   ? tr("On")
-                   : QStringLiteral("FIFO (%1)").arg(tr("VSync On"));
-    case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
-        return QStringLiteral("FIFO Relaxed");
-    default:
-        return {};
-    }
-}
-
 int ConfigureGraphics::FindIndex(u32 enumeration, int value) const {
     for (u32 i = 0; enumeration < combobox_translations.size() &&
                     i < combobox_translations.at(enumeration).size();
@@ -482,11 +454,8 @@ void ConfigureGraphics::UpdateAPILayout() {
 void ConfigureGraphics::RetrieveVulkanDevices() {
     vulkan_devices.clear();
     vulkan_devices.reserve(records.size());
-    device_present_modes.clear();
-    device_present_modes.reserve(records.size());
     for (const auto& record : records) {
         vulkan_devices.push_back(QString::fromStdString(record.name));
-        device_present_modes.push_back(record.vsync_support);
 
         if (record.has_broken_compute) {
             expose_compute_option();

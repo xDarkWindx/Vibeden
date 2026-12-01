@@ -57,6 +57,7 @@
 #include "qt_common/config/shared_translation.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
+#include "qt_common/util/vk.h"
 #include "yuzu/game/carousel.h"
 #include "yuzu/game/game_card.h"
 #include "yuzu/game/game_grid.h"
@@ -6109,6 +6110,73 @@ void ExerciseNativeSettingSync() {
     Settings::values.audio_muted = false;
 }
 
+// 8.22 item 1: the VSync names and the offered modes left Configure -> Graphics for qt_common/util/vk;
+// the texts are the dialog's, in its translation context, and the list follows its rule.
+void ExerciseVSyncOffer() {
+    using Backend = Settings::RendererBackend;
+    using VkDeviceInfo::TranslateVSyncMode;
+    CHECK(TranslateVSyncMode(VK_PRESENT_MODE_IMMEDIATE_KHR, Backend::Vulkan) == QStringLiteral("Immediate (VSync Off)"));
+    CHECK(TranslateVSyncMode(VK_PRESENT_MODE_MAILBOX_KHR, Backend::Vulkan) == QStringLiteral("Mailbox (Recommended)"));
+    CHECK(TranslateVSyncMode(VK_PRESENT_MODE_FIFO_KHR, Backend::Vulkan) == QStringLiteral("FIFO (VSync On)"));
+    CHECK(TranslateVSyncMode(VK_PRESENT_MODE_FIFO_RELAXED_KHR, Backend::Vulkan) == QStringLiteral("FIFO Relaxed"));
+    for (const auto backend : {Backend::OpenGL_GLSL, Backend::OpenGL_GLASM, Backend::OpenGL_SPIRV}) {
+        CHECK(TranslateVSyncMode(VK_PRESENT_MODE_IMMEDIATE_KHR, backend) == QStringLiteral("Off"));
+        CHECK(TranslateVSyncMode(VK_PRESENT_MODE_FIFO_KHR, backend) == QStringLiteral("On"));
+    }
+    CHECK(TranslateVSyncMode(VK_PRESENT_MODE_SHARED_DEMAND_REFRESH_KHR, Backend::Vulkan).isEmpty());
+    // The dialog's existing translations still apply: same context, same source texts.
+    struct DialogTranslator : QTranslator {
+        QString translate(const char* context, const char* source, const char*, int) const override {
+            if (std::string_view(context) != "ConfigureGraphics") {
+                return {};
+            }
+            return QStringLiteral("<%1>").arg(QString::fromUtf8(source));
+        }
+        bool isEmpty() const override {
+            return false;
+        }
+    } translator;
+    QCoreApplication::installTranslator(&translator);
+    CHECK(TranslateVSyncMode(VK_PRESENT_MODE_IMMEDIATE_KHR, Backend::Vulkan) == QStringLiteral("Immediate (<VSync Off>)"));
+    CHECK(TranslateVSyncMode(VK_PRESENT_MODE_FIFO_KHR, Backend::OpenGL_GLSL) == QStringLiteral("<On>"));
+    CHECK(TranslateVSyncMode(VK_PRESENT_MODE_MAILBOX_KHR, Backend::Vulkan) == QStringLiteral("Mailbox (<Recommended>)"));
+    QCoreApplication::removeTranslator(&translator);
+
+    const auto modes = [](const VkDeviceInfo::VSyncOffer& offer) {
+        std::vector<VkPresentModeKHR> list;
+        for (const auto& [mode, text] : offer.modes) {
+            CHECK(!text.isEmpty());
+            list.push_back(mode);
+        }
+        return list;
+    };
+    std::vector<VkDeviceInfo::Record> records;
+    records.emplace_back("GPU A", std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR,
+                                                                 VK_PRESENT_MODE_SHARED_DEMAND_REFRESH_KHR},
+                         false);
+    records.emplace_back("GPU B", std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_IMMEDIATE_KHR,
+                                                                 VK_PRESENT_MODE_FIFO_RELAXED_KHR},
+                         false);
+    // Vulkan: the chosen device's own modes in its order, an unnamed one left out.
+    auto offer = VkDeviceInfo::OfferVSyncModes(Backend::Vulkan, 0, records);
+    CHECK((offer.reason.isEmpty() &&
+           modes(offer) == std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR}));
+    offer = VkDeviceInfo::OfferVSyncModes(Backend::Vulkan, 1, records);
+    CHECK((modes(offer) == std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_FIFO_RELAXED_KHR}));
+    // No device (the dialog's empty device list) and the other backends: the default pair.
+    offer = VkDeviceInfo::OfferVSyncModes(Backend::Vulkan, std::nullopt, records);
+    CHECK(offer.reason.isEmpty() && modes(offer) == default_present_modes);
+    offer = VkDeviceInfo::OfferVSyncModes(Backend::OpenGL_GLSL, 1, records);
+    CHECK(offer.reason.isEmpty() && modes(offer) == default_present_modes && offer.modes[0].second == QStringLiteral("Off"));
+    // A device outside the records and the Null renderer offer nothing, with the reason.
+    offer = VkDeviceInfo::OfferVSyncModes(Backend::Vulkan, 2, records);
+    CHECK(offer.modes.empty() && offer.reason.contains(QStringLiteral("(2)")));
+    offer = VkDeviceInfo::OfferVSyncModes(Backend::Vulkan, 0, {});
+    CHECK(offer.modes.empty() && !offer.reason.isEmpty());
+    offer = VkDeviceInfo::OfferVSyncModes(Backend::Null, 0, records);
+    CHECK(offer.modes.empty() && offer.reason == QStringLiteral("Not available with the Null renderer"));
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -6163,5 +6231,6 @@ void ExerciseTheme() {
     ExerciseJoinedLayersPicker();
     ExerciseThemeSettings();
     ExerciseNativeSettingSync();
+    ExerciseVSyncOffer();
     CaptureThemePreview();
 }
