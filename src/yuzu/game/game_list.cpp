@@ -394,7 +394,8 @@ DesktopTheme::EntrySnapshot GameList::CurrentEntry() const {
     entry.release_date = source.data(GameListItemPath::ReleaseDateRole).toString();
     entry.players = source.data(GameListItemPath::PlayersRole).toString();
     if (const auto rating = source.data(GameListItemPath::RatingRole); rating.isValid()) {
-        entry.rating = QtCommon::GameList::FormatLibraryRating(rating.toDouble());
+        entry.rating_value = rating.toDouble();
+        entry.rating = QtCommon::GameList::FormatLibraryRating(*entry.rating_value);
     }
     // Size and play time live in their own columns under one shared role; read each column's text.
     entry.file_type = source.data(GameListItemPath::FileTypeRole).toString();

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include <QByteArray>
 #include <QString>
@@ -31,6 +32,8 @@ struct EntrySnapshot {
     QString release_date;
     QString players;
     QString rating;
+    // The same rating as a number, 0 to 1, for `format: "stars"` (8.18): drawn, never reparsed.
+    std::optional<double> rating_value;
     QString icon_path;        // the manual icon file of the entry, if any
     QByteArray icon_bytes;    // the encoded icon the loader gave, if any
     QString scraped_icon_path; // the scraper's icon file, if any
@@ -47,6 +50,7 @@ struct EntrySnapshot {
                developer == other.developer && publisher == other.publisher &&
                genre == other.genre && release_date == other.release_date &&
                players == other.players && rating == other.rating &&
+               rating_value == other.rating_value &&
                icon_path == other.icon_path && icon_bytes == other.icon_bytes &&
                scraped_icon_path == other.scraped_icon_path;
     }
