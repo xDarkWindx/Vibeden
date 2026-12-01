@@ -154,7 +154,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | aprovado, com os ajustes `8.9` (revisão de 2026-12-01); falta o Windows e a tela cheia deslocada (aberta). |
 | 8.12 | Temas fora do executável (desenho fechado `8.12`) | aprovado (`8.12-B1` fechado em `0b6dac63`); falta o Windows. |
 | 8.14 | Ajuste do Lounge (relato `8.14`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
-| 8.1 | Prova "launcher" (desenho fechado `8.8`) | em código. |
+| 8.1 | Prova "launcher" (desenho fechado `8.8`) | entregue (relato 8.15); falta o Windows. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
@@ -221,6 +221,25 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Valor com leitura segura é corrigido, não recusado:** número fora da faixa vai ao limite mais próximo (`neighborScale`, `overlap`, `visibleNeighbors`, `tilt`, tamanhos, raios, alfas); `minSize` acima de `maxSize` vale o máximo. Cada correção dá uma linha de log com arquivo, caminho JSON, valor lido e valor usado, e um contador por pacote que Aparência mostra.
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
+
+### 8.15 Relato: prova "launcher" (codador, 2026-12-01; `89404f7a..77f996ed`; desenho 8.8)
+
+```text
+Item: 8.8, cinco peças gerais e o pacote launcher-demo. Commits: `89404f7a` (look em text e rowFields), `6eb0bf5f` (library-variant), `91e0531c` (radius e artRadius), `c2ce2ae7` (cardSize; Lounge fit), `a7d78f5c` (campo icon = arte quadrada), `d2be6c98` (imagem sem fonte recolhe), `27c3b34b` (align vertical do text), `b9141033` (Lounge), `c6cbf63d` (fonte do look vence a folha da camada), `acd29c88` (prévia de variantes e overlay), `77f996ed` (pacote).
+Harnesses: theme-manifest 798; schema_check 588; path_lint 57; qt-library 16/3579 (100%) e 16/3593 (150%), run.sh oficial.
+Mutações: 19 derrubadas, 2 sobreviveram e o código saiu (agendar arte no resize já existia; tamanho guardado ao recolher era redundante).
+qt-check `19415d33` 35 ok; msvc-check `19415d33` 0 achados.
+Só o Windows confirma: launcher-demo e Lounge em 1280×720 e tela cheia; Inter Medium no título; ícones PNG no trilho e na faixa de controles; "All games"/"Home" salvam a variante.
+Parei por: fim da entrega.
+```
+
+- **Dado:** `dist/themes/launcher-demo/` (trilho `panel` com moldura, faixa `visibleWhen: running`, destaque, faixa de ícones 72 px, variantes `home` e `grid`, overlay; Inter em duas instâncias estáticas, `fonts/SOURCES.md`); Lounge com `cardSize: fit`, título 26 pt que absorve o lugar do logo.
+- **Código, geral:** `look` em `text` (`font`, `size`, `color`, `align`, este também `[horizontal, vertical]`) e em `rowFields` (`font`, `size`, `color`); comando `library-variant:<nome>` (só na biblioteca, nome checado com caminho JSON, salva como o menu); `image.radius` e `collection.artRadius`; `cardSize` (`fit` só no carrossel, ou largura da arte 32 a 512); `image` sem nenhuma fonte some com o espaço.
+- **Lacunas decididas:** cantos da arte do cartão por `artRadius` (não pelo `radius` do estilo, para não mudar os pacotes atuais); um campo `icon` num cartão passa a ser a arte (antes ignorado em silêncio); voltar à base exige declará-la como variante (`"home": []`); `look` de `text` vai na folha do rótulo, porque a folha da raiz da biblioteca impunha a família; ícones em PNG (a build não tem o plugin SVG garantido).
+- **Coube:** trilho, destaque com capa 200 e cantos 18, título 22 pt Medium, Jogar violeta, faixa de ícones com título, "All games"/"Add folder", grade com detalhes, cartão do overlay, paleta e raio 8, chips.
+- **Virou peça:** os cinco itens da 8.8, o `align` vertical do `text` e o campo `icon` em cartões.
+- **Ficou fora:** links e doação, janela de saves e limpar cache de shaders, menu GRAPHICS único, barra que some sobre o jogo, "low" de 30 amostras, estado marcado do trilho; nó espaçador (contornado na biblioteca com imagem transparente; na interface não há, e o trilho fica centrado na vertical); tamanho do ícone dos botões (16 px; a referência usa 22); ícone para `library-variant` (chaves de `icons` são IDs simples); `look` em `actions` da biblioteca (Jogar sem Medium).
+- Prévia: `<id>-<variante>-*.png` e `<id>-overlay.png` no harness (`tools/README.md`).
 
 ### 8.14 Relato: tema Lounge (codador, 2026-12-01; `8aedca1c..ac9a022e`; pedido do usuário, print do Windows)
 
