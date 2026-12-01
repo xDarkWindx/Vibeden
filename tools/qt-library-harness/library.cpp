@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <vector>
 #include <fmt/format.h>
@@ -702,8 +703,8 @@ void ExerciseMetadataChain() {
     result = find();
     CHECK(result.title == QStringLiteral("ID Title") &&
           result.icon_path.endsWith(QStringLiteral("blue.png")));
-    CHECK(WarnedAbout("vibeden-game.json: field 'title' must be text"));
-    CHECK(WarnedAbout("vibeden-game.json: field 'icon' must be text"));
+    // 8.16 item 1: one line per file, naming the file and every refused field.
+    CHECK(WarnedAbout("vibeden-game.json: refused fields ['title' (must be text), 'icon' (must be text)]"));
 
     // A local icon that leaves its folder is refused: parent, absolute path and a symlink to outside.
     WritePng(root.filePath(QStringLiteral("game/outside.png")), Qt::green);
@@ -728,6 +729,169 @@ void ExerciseMetadataChain() {
     result = find();
     CHECK(result.icon_path.endsWith(QStringLiteral("blue.png")) &&
           WarnedAbout("Invalid library icon"));
+}
+
+std::size_t WarningsNaming(const std::string& needle) {
+    return static_cast<std::size_t>(std::ranges::count_if(logged_warnings, [&](const std::string& line) {
+        return line.find(needle) != std::string::npos;
+    }));
+}
+
+// 8.16: the same game in the three sources with a different value per field; the text order picks
+// each field from the first enabled source that has it, and a wrong field is refused alone.
+void ExerciseMetadataSourceOrder() {
+    using QtCommon::GameList::MetadataSource;
+    using QtCommon::GameList::SourceOrderOrigin;
+    constexpr u64 id = 0x0100ABCD00010000ULL;
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir root(temp.path());
+    const QString exefs = root.filePath(QStringLiteral("game/exefs"));
+    const QString by_id = root.filePath(QStringLiteral("config/library-metadata/0100ABCD00010000"));
+    const QString scraped = by_id + QStringLiteral("/scraped");
+    CHECK(QDir().mkpath(exefs) && QDir().mkpath(scraped));
+    const std::string main_path = QDir(exefs).filePath(QStringLiteral("main")).toStdString();
+    WriteText(QString::fromStdString(main_path), "main");
+    const std::filesystem::path config_dir = root.filePath(QStringLiteral("config")).toStdString();
+    const QString copy_json = QDir(exefs).filePath(QStringLiteral("vibeden-game.json"));
+    const QString scraped_json = QDir(scraped).filePath(QStringLiteral("metadata.json"));
+    CHECK(QtCommon::GameList::ScrapedMetadataPath(id, config_dir).has_value() &&
+          !QtCommon::GameList::ScrapedMetadataPath(0, config_dir).has_value());
+
+    WriteText(copy_json, R"({"title":"M","description":"M story","developer":"M dev",
+        "publisher":"M pub","genre":"M genre","releaseDate":"2001","players":"1","rating":0.9})");
+    WriteText(scraped_json, R"({"title":"S","description":"S story","developer":"S dev",
+        "publisher":"S pub","genre":"S genre","releaseDate":"2003-03-03","players":"1-4","rating":0.5})");
+    const QtCommon::GameList::PackageTexts package{QStringLiteral("P"), QStringLiteral("P dev")};
+    const auto resolve = [&](const char* order_text) {
+        const auto order = QtCommon::GameList::ParseMetadataSourceOrder(
+            order_text, QtCommon::GameList::DefaultTextSourceOrder(), "text");
+        return QtCommon::GameList::ResolveLibraryTexts(
+            QtCommon::GameList::FindLibraryMetadataSources(main_path, id, config_dir), package,
+            order.order);
+    };
+
+    // The three orders: each field from the first source that has it.
+    auto texts = resolve("manual,package,scraper");
+    CHECK(texts.values.title == QStringLiteral("M") && texts.values.developer == QStringLiteral("M dev") &&
+          texts.values.publisher == QStringLiteral("M pub") && texts.values.genre == QStringLiteral("M genre") &&
+          texts.values.release_date == QStringLiteral("2001") && texts.values.players == QStringLiteral("1") &&
+          texts.values.rating == 0.9 && texts.values.description == QStringLiteral("M story"));
+    CHECK(texts.title_source == MetadataSource::Manual && texts.description_source == MetadataSource::Manual);
+    texts = resolve("package,scraper,manual");
+    // The package has only a title and a developer: the rest comes from the next source.
+    CHECK(texts.values.title == QStringLiteral("P") && texts.values.developer == QStringLiteral("P dev") &&
+          texts.values.publisher == QStringLiteral("S pub") && texts.values.rating == 0.5 &&
+          texts.values.description == QStringLiteral("S story"));
+    CHECK(texts.title_source == MetadataSource::Package && texts.description_source == MetadataSource::Scraper);
+    texts = resolve("scraper, manual, package");
+    CHECK(texts.values.title == QStringLiteral("S") && texts.values.developer == QStringLiteral("S dev") &&
+          texts.values.genre == QStringLiteral("S genre") && texts.values.release_date == QStringLiteral("2003-03-03") &&
+          texts.values.players == QStringLiteral("1-4") && texts.title_source == MetadataSource::Scraper);
+
+    // Taking the field out of the first source falls to the second.
+    WriteText(copy_json, R"({"description":"M story","publisher":"M pub"})");
+    texts = resolve("manual,package,scraper");
+    CHECK(texts.values.title == QStringLiteral("P") && texts.values.developer == QStringLiteral("P dev") &&
+          texts.values.publisher == QStringLiteral("M pub") && texts.values.genre == QStringLiteral("S genre") &&
+          texts.values.rating == 0.5 && texts.title_source == MetadataSource::Package);
+
+    // A source left out is skipped, even when it has the field; "none" leaves only the chain end.
+    texts = resolve("manual,scraper");
+    CHECK(texts.values.title == QStringLiteral("S") && texts.values.developer == QStringLiteral("S dev"));
+    texts = resolve("none");
+    CHECK(texts.values.title.isEmpty() && !texts.title_source && !texts.values.rating);
+    CHECK(QtCommon::GameList::ResolveDisplayName(main_path, QString::fromStdString(main_path),
+                                                 texts.values.title, {}, id) ==
+          QStringLiteral("0100ABCD00010000"));
+
+    // An invalid order logs an error and gives the default; the origin says so.
+    for (const char* bad : {"manual,bogus", "manual,manual", "", "manual,,package", "none,manual"}) {
+        logged_errors.clear();
+        const auto parsed = QtCommon::GameList::ParseMetadataSourceOrder(
+            bad, QtCommon::GameList::DefaultTextSourceOrder(), "text");
+        CHECK(parsed.order == QtCommon::GameList::DefaultTextSourceOrder() &&
+              parsed.origin == SourceOrderOrigin::InvalidSetting);
+        CHECK(ErroredAbout(fmt::format("Library metadata text order '{}' is invalid", bad)));
+    }
+    logged_errors.clear();
+    const auto image_default = QtCommon::GameList::ParseMetadataSourceOrder(
+        "manual,scraper,package", QtCommon::GameList::DefaultImageSourceOrder(), "image");
+    const auto text_setting = QtCommon::GameList::ParseMetadataSourceOrder(
+        "scraper", QtCommon::GameList::DefaultTextSourceOrder(), "text");
+    CHECK(logged_errors.empty() && image_default.origin == SourceOrderOrigin::Default &&
+          text_setting.origin == SourceOrderOrigin::Setting);
+    CHECK(QtCommon::GameList::DescribeSourceOrders(text_setting, image_default) ==
+          "Library metadata order: texts scraper (setting), images manual,scraper,package (default)");
+    CHECK(QtCommon::GameList::FormatMetadataSourceOrder({}) == "none" &&
+          QtCommon::GameList::FormatMetadataSourceOrder(QtCommon::GameList::DefaultTextSourceOrder()) ==
+              "manual,package,scraper");
+
+    // A new field of the wrong type or form is refused alone; the others of the file stay. One line
+    // for the file names every refused field and unknown key.
+    logged_warnings.clear();
+    WriteText(scraped_json, R"({"title":"S","developer":5,"publisher":"S pub","releaseDate":"2023-02-29",
+        "players":"one two three four five six seven","rating":1.5,"genre":["x"],"source":"x","extra":1})");
+    auto sources = QtCommon::GameList::FindLibraryMetadataSources(main_path, id, config_dir);
+    CHECK(sources.scraper.title == QStringLiteral("S") && sources.scraper.publisher == QStringLiteral("S pub"));
+    CHECK(sources.scraper.developer.isEmpty() && sources.scraper.release_date.isEmpty() &&
+          sources.scraper.players.isEmpty() && !sources.scraper.rating && sources.scraper.genre.isEmpty());
+    CHECK(sources.scraper.problem_files == 1 && sources.manual.problem_files == 0);
+    CHECK(WarningsNaming("scraped/metadata.json") == 1);
+    CHECK(WarnedAbout("'developer' (must be text)") && WarnedAbout("'releaseDate' (must be YYYY") &&
+          WarnedAbout("'players' (must be text of at most 32 characters)") &&
+          WarnedAbout("'rating' (must be a number from 0 to 1)") && WarnedAbout("'genre' (must be text)") &&
+          WarnedAbout("unknown keys [extra, source]"));
+    // The valid forms of releaseDate and rating's ends.
+    for (const char* date : {"2024", "2024-05", "2024-02-29"}) {
+        WriteText(scraped_json, QStringLiteral(R"({"releaseDate":"%1","rating":0})").arg(QLatin1String(date))
+                                    .toUtf8().constData());
+        sources = QtCommon::GameList::FindLibraryMetadataSources(main_path, id, config_dir);
+        CHECK(sources.scraper.release_date == QLatin1String(date) && sources.scraper.rating == 0.0 &&
+              sources.scraper.problem_files == 0);
+    }
+    for (const char* date : {"24", "2024-13", "2024-5", "2024-05-1", "2024/05"}) {
+        WriteText(scraped_json, QStringLiteral(R"({"releaseDate":"%1"})").arg(QLatin1String(date))
+                                    .toUtf8().constData());
+        CHECK(QtCommon::GameList::FindLibraryMetadataSources(main_path, id, config_dir)
+                  .scraper.release_date.isEmpty());
+    }
+
+    // The copy wins over the ID file field by field for the new fields too.
+    WriteText(QDir(by_id).filePath(QStringLiteral("metadata.json")),
+              R"({"developer":"ID dev","genre":"ID genre","rating":0.2})");
+    WriteText(copy_json, R"({"genre":"M genre"})");
+    sources = QtCommon::GameList::FindLibraryMetadataSources(main_path, id, config_dir);
+    CHECK(sources.manual.developer == QStringLiteral("ID dev") &&
+          sources.manual.genre == QStringLiteral("M genre") && sources.manual.rating == 0.2);
+
+    // Rating text: round(rating * 50) / 10, no ".0".
+    CHECK(QtCommon::GameList::FormatLibraryRating(0.9) == QStringLiteral("4.5/5"));
+    CHECK(QtCommon::GameList::FormatLibraryRating(1.0) == QStringLiteral("5/5"));
+    CHECK(QtCommon::GameList::FormatLibraryRating(0.0) == QStringLiteral("0/5"));
+    CHECK(QtCommon::GameList::FormatLibraryRating(0.62) == QStringLiteral("3.1/5"));
+
+    // Item 6: the counter per field and source, the chain end and the files with a logged line.
+    QtCommon::GameList::MetadataSourceTally tally;
+    WriteText(scraped_json, R"({"title":"S","bogus":1})");
+    sources = QtCommon::GameList::FindLibraryMetadataSources(main_path, id, config_dir);
+    const auto& image_order = QtCommon::GameList::DefaultImageSourceOrder();
+    tally.Add(QtCommon::GameList::ResolveLibraryTexts(sources, package, {MetadataSource::Scraper}),
+              QtCommon::GameList::FirstIconSource(sources, true, image_order), sources);
+    tally.Add(QtCommon::GameList::ResolveLibraryTexts(sources, package, {}),
+              QtCommon::GameList::FirstIconSource(sources, false, image_order), sources);
+    CHECK(tally.Summary() ==
+          "Library metadata sources: title manual=0 package=0 scraper=1 end=1; description manual=0 "
+          "package=0 scraper=0 end=2; icon manual=0 package=1 scraper=0 end=1; files with refused "
+          "fields or unknown keys: 2");
+    // The icon chain follows the image order: a scraped icon beats the NACP by default.
+    WritePng(QDir(scraped).filePath(QStringLiteral("icon.png")), Qt::blue);
+    WriteText(scraped_json, R"({"icon":"icon.png"})");
+    sources = QtCommon::GameList::FindLibraryMetadataSources(main_path, id, config_dir);
+    CHECK(sources.scraper.icon_path.endsWith(QStringLiteral("scraped/icon.png")));
+    CHECK(QtCommon::GameList::FirstIconSource(sources, true, image_order) == MetadataSource::Scraper);
+    CHECK(QtCommon::GameList::FirstIconSource(sources, true, {MetadataSource::Package}) ==
+          MetadataSource::Package);
 }
 
 bool Failed(const std::optional<QString>& problem) {
@@ -865,11 +1029,12 @@ int main(int argc, char** argv) {
     ExerciseIdFilterMinimum();
     ExerciseMetadataChain();
     ExerciseMetadataWrite();
+    ExerciseMetadataSourceOrder();
     ExerciseFilterUsesFileName();
     ExerciseTheme();
     ExerciseValidateThemeCli();
     ExerciseOverlay();
     ExerciseGameSurface();
     ExerciseStatus();
-    std::printf("Qt library: 16 cases / %d assertions passed\n", checks);
+    std::printf("Qt library: 17 cases / %d assertions passed\n", checks);
 }

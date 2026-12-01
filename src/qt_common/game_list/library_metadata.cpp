@@ -3,17 +3,22 @@
 
 #include "qt_common/game_list/library_metadata.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include <fmt/format.h>
 #include <QCoreApplication>
+#include <QDate>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <QStringList>
 
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
@@ -32,6 +37,28 @@ std::u8string IdFolderName(u64 program_id) {
 constexpr qint64 max_metadata_bytes = 16 * 1024;
 constexpr qint64 max_image_bytes = 16 * 1024 * 1024;
 constexpr int max_image_side = 4096;
+constexpr qsizetype max_players_length = 32;
+
+// Every key the reader knows; any other is reported, never a reason to refuse the file.
+const std::array<QString, 9> known_keys{
+    QStringLiteral("title"),     QStringLiteral("description"), QStringLiteral("icon"),
+    QStringLiteral("developer"), QStringLiteral("publisher"),   QStringLiteral("genre"),
+    QStringLiteral("releaseDate"), QStringLiteral("players"),   QStringLiteral("rating"),
+};
+
+// YYYY, YYYY-MM or YYYY-MM-DD naming a real month and day.
+bool IsReleaseDate(const QString& text) {
+    static const QRegularExpression pattern(
+        QStringLiteral("^([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?$"));
+    const auto match = pattern.match(text);
+    if (!match.hasMatch()) {
+        return false;
+    }
+    const int year = match.captured(1).toInt();
+    const int month = match.hasCaptured(2) ? match.captured(2).toInt() : 1;
+    const int day = match.hasCaptured(3) ? match.captured(3).toInt() : 1;
+    return QDate::isValid(year, month, day);
+}
 
 QString FromPath(const std::filesystem::path& path) {
     return QString::fromStdString(Common::FS::PathToUTF8String(path));
@@ -103,29 +130,63 @@ LibraryMetadata ReadLibraryMetadata(const QString& path) {
 
     const auto metadata = json.object();
     LibraryMetadata result;
-    const auto title_value = metadata.value(QStringLiteral("title"));
-    if (title_value.isString()) {
-        result.title = title_value.toString().trimmed();
-    } else if (!title_value.isUndefined()) {
-        LOG_WARNING(Frontend, "Library metadata {}: field 'title' must be text, ignored",
-                    path.toStdString());
-    }
-    const auto desc_value = metadata.value(QStringLiteral("description"));
-    if (desc_value.isString()) {
-        result.description = desc_value.toString().trimmed();
-    } else if (!desc_value.isUndefined()) {
-        LOG_WARNING(Frontend, "Library metadata {}: field 'description' must be text, ignored",
-                    path.toStdString());
-    }
-    const auto icon_value = metadata.value(QStringLiteral("icon"));
-    if (!icon_value.isString()) {
-        if (!icon_value.isUndefined()) {
-            LOG_WARNING(Frontend, "Library metadata {}: field 'icon' must be text, ignored",
-                        path.toStdString());
+    // A wrong field is refused alone and an unknown key is skipped; both go into one line per
+    // file, so a large library with scraped files does not flood the log.
+    QStringList refused;
+    QStringList unknown;
+    for (auto it = metadata.begin(); it != metadata.end(); ++it) {
+        if (std::ranges::find(known_keys, it.key()) == known_keys.end()) {
+            unknown.append(it.key());
         }
-        return result;
     }
-    const auto icon_name = icon_value.toString();
+    const auto read_text = [&](const QString& key, QString& out, qsizetype max_length,
+                               const char* rule) {
+        const auto value = metadata.value(key);
+        if (value.isUndefined()) {
+            return;
+        }
+        const QString text = value.isString() ? value.toString().trimmed() : QString{};
+        if (!value.isString() || (max_length > 0 && text.size() > max_length)) {
+            refused.append(QStringLiteral("'%1' (%2)").arg(key, QLatin1String(rule)));
+            return;
+        }
+        out = text;
+    };
+    read_text(QStringLiteral("title"), result.title, 0, "must be text");
+    read_text(QStringLiteral("description"), result.description, 0, "must be text");
+    read_text(QStringLiteral("developer"), result.developer, 0, "must be text");
+    read_text(QStringLiteral("publisher"), result.publisher, 0, "must be text");
+    read_text(QStringLiteral("genre"), result.genre, 0, "must be text");
+    read_text(QStringLiteral("players"), result.players, max_players_length,
+              "must be text of at most 32 characters");
+    QString release_date;
+    read_text(QStringLiteral("releaseDate"), release_date, 0, "must be YYYY, YYYY-MM or YYYY-MM-DD");
+    if (!release_date.isEmpty()) {
+        if (IsReleaseDate(release_date)) {
+            result.release_date = release_date;
+        } else {
+            refused.append(QStringLiteral("'releaseDate' (must be YYYY, YYYY-MM or YYYY-MM-DD)"));
+        }
+    }
+    const auto rating_value = metadata.value(QStringLiteral("rating"));
+    if (rating_value.isDouble() && rating_value.toDouble() >= 0.0 &&
+        rating_value.toDouble() <= 1.0) {
+        result.rating = rating_value.toDouble();
+    } else if (!rating_value.isUndefined()) {
+        refused.append(QStringLiteral("'rating' (must be a number from 0 to 1)"));
+    }
+    // The icon name is used as written (not trimmed): it must name a file exactly.
+    const auto icon_value = metadata.value(QStringLiteral("icon"));
+    const QString icon_name = icon_value.isString() ? icon_value.toString() : QString{};
+    if (!icon_value.isString() && !icon_value.isUndefined()) {
+        refused.append(QStringLiteral("'icon' (must be text)"));
+    }
+    if (!refused.isEmpty() || !unknown.isEmpty()) {
+        result.problem_files = 1;
+        LOG_WARNING(Frontend, "Library metadata {}: refused fields [{}]; unknown keys [{}]",
+                    path.toStdString(), refused.join(QStringLiteral(", ")).toStdString(),
+                    unknown.join(QStringLiteral(", ")).toStdString());
+    }
     if (icon_name.isEmpty()) {
         return result;
     }
@@ -188,20 +249,231 @@ LibraryMetadata FindLibraryMetadata(const std::string& path, u64 program_id,
     }
     const auto shared =
         LibraryMetadataPath(path, program_id, config_dir, MetadataDestination::AllCopiesOfId);
-    if (shared && (metadata.title.isEmpty() || metadata.description.isEmpty() ||
-                   metadata.icon_path.isEmpty())) {
-        auto by_id = ReadLibraryMetadata(FromPath(*shared));
-        if (metadata.title.isEmpty()) {
-            metadata.title = std::move(by_id.title);
+    if (!shared) {
+        return metadata;
+    }
+    auto by_id = ReadLibraryMetadata(FromPath(*shared));
+    // Field by field: the copy's value wins, the ID file fills what the copy left out.
+    const auto fill = [](QString& field, QString& fallback) {
+        if (field.isEmpty()) {
+            field = std::move(fallback);
         }
-        if (metadata.description.isEmpty()) {
-            metadata.description = std::move(by_id.description);
+    };
+    fill(metadata.title, by_id.title);
+    fill(metadata.description, by_id.description);
+    fill(metadata.icon_path, by_id.icon_path);
+    fill(metadata.developer, by_id.developer);
+    fill(metadata.publisher, by_id.publisher);
+    fill(metadata.genre, by_id.genre);
+    fill(metadata.release_date, by_id.release_date);
+    fill(metadata.players, by_id.players);
+    if (!metadata.rating) {
+        metadata.rating = by_id.rating;
+    }
+    metadata.problem_files += by_id.problem_files;
+    return metadata;
+}
+
+std::optional<std::filesystem::path> ScrapedMetadataPath(u64 program_id,
+                                                         const std::filesystem::path& config_dir) {
+    if (program_id == 0) {
+        return std::nullopt;
+    }
+    return config_dir / "library-metadata" / std::u8string(IdFolderName(program_id)) / "scraped" /
+           "metadata.json";
+}
+
+LibraryMetadataSources FindLibraryMetadataSources(const std::string& path, u64 program_id,
+                                                  const std::filesystem::path& config_dir) {
+    LibraryMetadataSources sources;
+    sources.manual = FindLibraryMetadata(path, program_id, config_dir);
+    if (const auto scraped = ScrapedMetadataPath(program_id, config_dir)) {
+        sources.scraper = ReadLibraryMetadata(FromPath(*scraped));
+    }
+    return sources;
+}
+
+std::string_view MetadataSourceName(MetadataSource source) {
+    switch (source) {
+    case MetadataSource::Manual:
+        return "manual";
+    case MetadataSource::Package:
+        return "package";
+    case MetadataSource::Scraper:
+        return "scraper";
+    }
+    return "unknown";
+}
+
+const MetadataSourceOrder& DefaultTextSourceOrder() {
+    static const MetadataSourceOrder order{MetadataSource::Manual, MetadataSource::Package,
+                                           MetadataSource::Scraper};
+    return order;
+}
+
+const MetadataSourceOrder& DefaultImageSourceOrder() {
+    static const MetadataSourceOrder order{MetadataSource::Manual, MetadataSource::Scraper,
+                                           MetadataSource::Package};
+    return order;
+}
+
+std::string FormatMetadataSourceOrder(const MetadataSourceOrder& order) {
+    if (order.empty()) {
+        return "none";
+    }
+    std::string text;
+    for (const auto source : order) {
+        if (!text.empty()) {
+            text += ',';
         }
-        if (metadata.icon_path.isEmpty()) {
-            metadata.icon_path = std::move(by_id.icon_path);
+        text += MetadataSourceName(source);
+    }
+    return text;
+}
+
+ParsedSourceOrder ParseMetadataSourceOrder(std::string_view text,
+                                           const MetadataSourceOrder& fallback,
+                                           std::string_view group) {
+    const auto trim = [](std::string_view part) {
+        while (!part.empty() && (part.front() == ' ' || part.front() == '\t')) {
+            part.remove_prefix(1);
+        }
+        while (!part.empty() && (part.back() == ' ' || part.back() == '\t')) {
+            part.remove_suffix(1);
+        }
+        return part;
+    };
+    MetadataSourceOrder order;
+    bool valid = !trim(text).empty();
+    if (valid && trim(text) != "none") {
+        std::size_t start = 0;
+        while (valid && start <= text.size()) {
+            const auto comma = text.find(',', start);
+            const auto end = comma == std::string_view::npos ? text.size() : comma;
+            const auto name = trim(text.substr(start, end - start));
+            std::optional<MetadataSource> source;
+            for (const auto candidate :
+                 {MetadataSource::Manual, MetadataSource::Package, MetadataSource::Scraper}) {
+                if (name == MetadataSourceName(candidate)) {
+                    source = candidate;
+                }
+            }
+            valid = source && std::ranges::find(order, *source) == order.end();
+            if (valid) {
+                order.push_back(*source);
+            }
+            start = end + 1;
         }
     }
-    return metadata;
+    if (!valid) {
+        LOG_ERROR(Frontend,
+                  "Library metadata {} order '{}' is invalid (names: manual, package, scraper, "
+                  "each once, or none); using the default {}",
+                  group, text, FormatMetadataSourceOrder(fallback));
+        return {fallback, SourceOrderOrigin::InvalidSetting};
+    }
+    const auto origin = order == fallback ? SourceOrderOrigin::Default : SourceOrderOrigin::Setting;
+    return {std::move(order), origin};
+}
+
+std::string DescribeSourceOrders(const ParsedSourceOrder& texts, const ParsedSourceOrder& images) {
+    const auto origin = [](SourceOrderOrigin value) -> std::string_view {
+        switch (value) {
+        case SourceOrderOrigin::Default:
+            return "default";
+        case SourceOrderOrigin::Setting:
+            return "setting";
+        case SourceOrderOrigin::InvalidSetting:
+            return "default, setting invalid";
+        }
+        return "unknown";
+    };
+    return fmt::format("Library metadata order: texts {} ({}), images {} ({})",
+                       FormatMetadataSourceOrder(texts.order), origin(texts.origin),
+                       FormatMetadataSourceOrder(images.order), origin(images.origin));
+}
+
+ResolvedLibraryTexts ResolveLibraryTexts(const LibraryMetadataSources& sources,
+                                         const PackageTexts& package,
+                                         const MetadataSourceOrder& order) {
+    ResolvedLibraryTexts resolved;
+    // The value of one field in one source; the package has only a title and a developer.
+    const auto pick = [&](QString LibraryMetadata::* field, const QString* package_value,
+                          std::optional<MetadataSource>* picked_from) {
+        for (const auto source : order) {
+            const QString* value = nullptr;
+            switch (source) {
+            case MetadataSource::Manual:
+                value = &(sources.manual.*field);
+                break;
+            case MetadataSource::Package:
+                value = package_value;
+                break;
+            case MetadataSource::Scraper:
+                value = &(sources.scraper.*field);
+                break;
+            }
+            if (value != nullptr && !value->trimmed().isEmpty()) {
+                resolved.values.*field = *value;
+                if (picked_from != nullptr) {
+                    *picked_from = source;
+                }
+                return;
+            }
+        }
+    };
+    pick(&LibraryMetadata::title, &package.title, &resolved.title_source);
+    pick(&LibraryMetadata::description, nullptr, &resolved.description_source);
+    pick(&LibraryMetadata::developer, &package.developer, nullptr);
+    pick(&LibraryMetadata::publisher, nullptr, nullptr);
+    pick(&LibraryMetadata::genre, nullptr, nullptr);
+    pick(&LibraryMetadata::release_date, nullptr, nullptr);
+    pick(&LibraryMetadata::players, nullptr, nullptr);
+    for (const auto source : order) {
+        const auto& rating = source == MetadataSource::Manual    ? sources.manual.rating
+                             : source == MetadataSource::Scraper ? sources.scraper.rating
+                                                                 : std::optional<double>{};
+        if (rating) {
+            resolved.values.rating = rating;
+            break;
+        }
+    }
+    return resolved;
+}
+
+std::optional<MetadataSource> FirstIconSource(const LibraryMetadataSources& sources,
+                                              bool has_package_icon,
+                                              const MetadataSourceOrder& order) {
+    for (const auto source : order) {
+        const bool present = source == MetadataSource::Manual    ? !sources.manual.icon_path.isEmpty()
+                             : source == MetadataSource::Scraper ? !sources.scraper.icon_path.isEmpty()
+                                                                 : has_package_icon;
+        if (present) {
+            return source;
+        }
+    }
+    return std::nullopt;
+}
+
+void MetadataSourceTally::Add(const ResolvedLibraryTexts& texts, std::optional<MetadataSource> icon_from,
+                              const LibraryMetadataSources& sources) {
+    const auto slot = [](std::optional<MetadataSource> source) {
+        return source ? static_cast<std::size_t>(*source) : std::size_t{3};
+    };
+    ++title[slot(texts.title_source)];
+    ++description[slot(texts.description_source)];
+    ++icon[slot(icon_from)];
+    problem_files += sources.manual.problem_files + sources.scraper.problem_files;
+}
+
+std::string MetadataSourceTally::Summary() const {
+    const auto line = [](const Counts& counts) {
+        return fmt::format("manual={} package={} scraper={} end={}", counts[0], counts[1],
+                           counts[2], counts[3]);
+    };
+    return fmt::format("Library metadata sources: title {}; description {}; icon {}; files with "
+                       "refused fields or unknown keys: {}",
+                       line(title), line(description), line(icon), problem_files);
 }
 
 std::optional<QString> WriteLibraryMetadata(const std::filesystem::path& json_path,
@@ -262,6 +534,15 @@ std::optional<QString> WriteLibraryMetadata(const std::filesystem::path& json_pa
     }
     LOG_INFO(Frontend, "Library metadata written: {}", target.toStdString());
     return std::nullopt;
+}
+
+QString FormatLibraryRating(double rating) {
+    // Tenths of a five-point scale: 0.9 is 4.5, 1 is 5 (shown without ".0").
+    const long tenths = std::lround(std::clamp(rating, 0.0, 1.0) * 50.0);
+    if (tenths % 10 == 0) {
+        return QStringLiteral("%1/5").arg(tenths / 10);
+    }
+    return QStringLiteral("%1.%2/5").arg(tenths / 10).arg(tenths % 10);
 }
 
 QString FindLibraryCover(const std::filesystem::path& media_dir, u64 program_id) {

@@ -430,7 +430,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/yuzu/theme/package.cpp`, `src/yuzu/theme/package.h` | Descoberta de pacotes externos em `themes/`, colisões de ID e validação de recursos locais. |
 | `src/yuzu/theme/validate_cli.cpp`, `src/yuzu/theme/validate_cli.h` | `vibeden --validate-theme <pasta>`: `LoadPackage` do catálogo, uma linha `arquivo<TAB>caminho<TAB>mensagem` por problema, saída 0, 1 ou 2; despachado por `main.cpp` antes de qualquer janela. |
 | `dist/themes/THEMES.md`, `docs/config/theme-v1.schema.json` | Guia em inglês para colar num agente (vocabulário fechado, recursos, validador, três exemplos) e o schema com `description` e `examples` por campo; copiados ao lado do executável por `src/yuzu/CMakeLists.txt` (pós-build). |
-| `src/qt_common/game_list/library_metadata.cpp`, `src/qt_common/game_list/library_metadata.h` | Resolução de nomes, caminho de boot e metadados locais (`vibeden-game.json` e por ID) do catálogo: leitura, caminhos e gravação atômica (`WriteLibraryMetadata`, `WriteLibraryCover`). |
+| `src/qt_common/game_list/library_metadata.cpp`, `src/qt_common/game_list/library_metadata.h` | Resolução de nomes, caminho de boot e metadados locais (`vibeden-game.json`, por ID e `scraped/`) do catálogo: leitura, caminhos, gravação atômica (`WriteLibraryMetadata`, `WriteLibraryCover`) e ordem das fontes (`ParseMetadataSourceOrder`, `ResolveLibraryTexts`, `MetadataSourceTally`). |
 
 ## 3. Ferramentas nossas em `tools/`, por pasta
 
