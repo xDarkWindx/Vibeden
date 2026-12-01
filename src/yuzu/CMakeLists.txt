@@ -162,6 +162,7 @@ add_executable(yuzu
     theme/catalog.cpp theme/catalog.h
     theme/choice.cpp theme/choice.h
     theme/command_ids.h theme/commands.cpp theme/commands.h
+    theme/setting_ids.h theme/setting_registry.cpp theme/setting_registry.h
     theme/controller_router.cpp theme/controller_router.h theme/frontend_return.h
     theme/pad.h
     theme/search_keyboard.cpp theme/search_keyboard.h
