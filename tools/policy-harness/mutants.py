@@ -320,6 +320,11 @@ MUTATIONS = [
     ("uki-projection-reads-neighbour", REGISTRY, r'static_cast<UniformKeepIndex>\(Sel\(resolution, "uniform_keep_index"\)\.mode\)', 'static_cast<UniformKeepIndex>(Sel(resolution, "posted_fence").mode)'),
     ("uki-enum-order-swapped", REGISTRY, r'UniformKeepIndex : std::uint8_t \{ Sweep = 0, Page = 1, Verify = 2 \}', 'UniformKeepIndex : std::uint8_t { Sweep = 0, Page = 2, Verify = 1 }'),
     ("uki-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the sweep decides', '{"verify", "compat",\n     "diagnostic: the sweep decides'),
+    # render_marks (docs/critical-path-study.md 10.153 U4), the registry entry and the projection.
+    ("rm-default-ledger", REGISTRY, r'kRenderMarksModes, 0,', 'kRenderMarksModes, 1,'),
+    ("rm-ledger-classified-compat", REGISTRY, r'\{"ledger", "experimental",', '{"ledger", "compat",'),
+    ("rm-projection-reads-neighbour", REGISTRY, r'static_cast<RenderMarks>\(Sel\(resolution, "render_marks"\)\.mode\)', 'static_cast<RenderMarks>(Sel(resolution, "uniform_keep_index").mode)'),
+    ("rm-enum-order-swapped", REGISTRY, r'RenderMarks : std::uint8_t \{ Sticky = 0, Ledger = 1, Verify = 2 \}', 'RenderMarks : std::uint8_t { Sticky = 0, Ledger = 2, Verify = 1 }'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

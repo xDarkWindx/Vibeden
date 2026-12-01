@@ -613,12 +613,32 @@ inline constexpr std::array<Machine::Mode, 3> kUniformKeepIndexModes{{
      "diagnostic: the sweep decides, and the keeps the page index would have ended are compared with it; a difference "
      "is counted (disagree) and logged"},
 }};
+// render_marks (docs/critical-path-study.md 10.140 U4, 10.153; video_core/page_ledger.h RenderMarks::Mode, same values): what
+// the back thread's stream-write guard asks before a write while the render thread has packets to play (render_thread=on;
+// inactive otherwise, said in the log). "sticky": the render marks of before (a page that ever held an image, a pool or a
+// report catches the render thread up to everything posted). "ledger": the page ledger answers: a live image (or a shader
+// page, or a report made and not landed) catches it up to everything posted; otherwise the page's pending position, and
+// the kept pools' last use, catch it up only to that packet; a page with neither runs ahead, stamped. "verify": sticky
+// decides, and the ledger's answer is compared with it: the ledger waiting where the marks run ahead is counted (disagree,
+// must be 0) and logged; the ledger letting a write go that the marks hold is counted by reason, and the images the
+// render thread registered over it meanwhile are counted (shadow_read_ahead, must be 0); a report the render thread runs
+// over a page with no position is counted (uncovered, must be 0). Said once as [RenderMarks]; counters on the "Render
+// marks" line. No alias.
+inline constexpr std::array<Machine::Mode, 3> kRenderMarksModes{{
+    {"sticky", "compat", ""},
+    {"ledger", "experimental",
+     "the stream-write guard asks the page ledger: a live image catches the render thread up to everything posted, a "
+     "pending position only up to its packet (critical-path-study.md 10.153 U4; render_thread=on)"},
+    {"verify", "experimental",
+     "diagnostic: the sticky marks decide, and the ledger's answer is compared with them; the ledger waiting where the "
+     "marks run ahead is counted (disagree) and logged"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 40> kEntries{{
+inline constexpr std::array<Machine::Entry, 41> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -666,6 +686,7 @@ inline constexpr std::array<Machine::Entry, 40> kEntries{{
     {"posted_fence", kPostedFenceModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"handle_table_read", kHandleTableReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_keep_index", kUniformKeepIndexModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"render_marks", kRenderMarksModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -777,6 +798,10 @@ enum class UniformKeepIndex : std::uint8_t { Sweep = 0, Page = 1, Verify = 2 };
 /// Projection of handle_table_read, in the order of its modes (docs/critical-path-study.md 10.144 HT2).
 enum class HandleTableRead : std::uint8_t { Lend = 0, Verify = 1 };
 
+/// Projection of render_marks, in the order of its modes (docs/critical-path-study.md 10.153 U4;
+/// video_core/page_ledger.h RenderMarks::Mode has the same values).
+enum class RenderMarks : std::uint8_t { Sticky = 0, Ledger = 1, Verify = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -853,6 +878,8 @@ struct Snapshot {
     HandleTableRead handle_table_read;
     /// uniform_keep_index (docs/critical-path-study.md 10.145 UB1): the mode (UniformKeepIndex).
     UniformKeepIndex uniform_keep_index;
+    /// render_marks (docs/critical-path-study.md 10.153 U4): the mode (RenderMarks).
+    RenderMarks render_marks;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -947,6 +974,7 @@ Snapshot Resolve(Reader&& reader) {
     const auto posted_fence = static_cast<PostedFence>(Sel(resolution, "posted_fence").mode);
     const auto handle_table_read = static_cast<HandleTableRead>(Sel(resolution, "handle_table_read").mode);
     const auto uniform_keep_index = static_cast<UniformKeepIndex>(Sel(resolution, "uniform_keep_index").mode);
+    const auto render_marks = static_cast<RenderMarks>(Sel(resolution, "render_marks").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -956,7 +984,7 @@ Snapshot Resolve(Reader&& reader) {
             list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait,
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
             posted_fence, handle_table_read,
-            uniform_keep_index};
+            uniform_keep_index, render_marks};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
