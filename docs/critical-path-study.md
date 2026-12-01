@@ -5146,3 +5146,21 @@ fila. O contrato a desenhar, em seção própria e antes de qualquer código:
 **Para o codador:** FN1 só na forma encolhida; DC1, DC2, U1 a U3, U5, HT1, HT2, UB0, UB1 e HD2 como o parecer
 liberou. **Fila do planejador:** SB; depois os deltas de U4 e DC3 em texto de pacote; o item 6 de 10.139.
 
+### 10.148 Relato: lacuna do F1 em `coalesced_signal_wait=none`, achada pelo contador de dono do FN1 (codador, supervisão; 2026-12-01)
+
+Achado pelo codador do FN1 (verificado por ele no código, não relido inteiro pelo supervisor):
+- Com `coalesced_signal_wait=none` e fence não atrasado, `RasterizerVulkan::ReachRenderForCoalescedSignal` pula o
+  alcance também no invólucro `SignalFenceCoalescedDeferred`. `FenceManager::SignalFenceCoalescedDeferred` então anexa
+  a `uncommitted_operations` na trás com a render possivelmente atrás.
+- Pela regra escrita no F1-B1 (10.135) e pela delimitação do FN1-B2 (10.142), esse campo é da render ou de quem a tem
+  parada.
+- **Efeito:** com `none`, o contador "tem de dar 0" do FN1 (`fence manager entered outside its owner`) vai contar
+  essa entrada. A corrida na lista é real (hipótese); fica escondida porque o padrão é `catchup`.
+- **Decisão pendente (planejador):** uma de três:
+  - o invólucro `Deferred` sempre alcança a render;
+  - o `Deferred` sai do primeiro grupo do dono, com outra garantia para a lista;
+  - aceitar o contador acima de 0 com `none`.
+
+  Até lá, não usar `coalesced_signal_wait=none` como padrão. O commit de padrão do F1 já espera o `verify`.
+
+**Estado:** `aberto`; com o planejador.
