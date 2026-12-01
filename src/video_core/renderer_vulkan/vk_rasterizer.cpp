@@ -1564,11 +1564,11 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 // docs/draw-path-plan.md 29 (PD-2 E4): the view engine and posted draws. The buffer runtime records on E
                 // without touching the scheduler's gate; the gate catches the render thread up when E reaches it.
                 render_view = std::make_unique<RenderViewState>();
-                auto& render_marks = VideoCommon::session_page_ledger.CreateRenderMarks();
+                auto& ledger_marks = VideoCommon::session_page_ledger.CreateRenderMarks();
                 // 10.151 (U3): the live image's writer raises a leaving page to the packet after the last one posted.
                 VideoCommon::session_page_ledger.SetRetireSource(&render_thread->PostedPublishedCounter());
                 posted_draws =
-                    std::make_unique<PostedDraws>(render_marks, *VideoCommon::session_page_ledger.Pending());
+                    std::make_unique<PostedDraws>(ledger_marks, *VideoCommon::session_page_ledger.Pending());
                 lifecycle.ArmRenderPages(&posted_draws->marks, this);
                 lifecycle.ArmStreamWrite(
                     [](void* self, void* memory, std::uint64_t address, std::uint64_t size) {
