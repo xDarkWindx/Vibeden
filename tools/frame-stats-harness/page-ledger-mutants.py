@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutation check for docs/critical-path-study.md 10.140 (U1, U2, U3) and 10.145 (UB1): video_core/page_ledger.h, the one
+"""Mutation check for docs/critical-path-study.md 10.140 (U1, U2, U3, with 10.151) and 10.145 (UB1): video_core/page_ledger.h, the one
 owner of the session's per-page structures, its pending position, its live image bits and its uniform keep owner, the
 begin of it in video_core/session_lifecycle.h's Reset, and the serial maximum of video_core/render_pages.h the pending
 position uses. Mutates a COPY of the header and runs the [page-ledger] cases of src/tests/video_core/page_ledger.cpp alone through tools/common/header_mutants.py; only
@@ -84,6 +84,20 @@ MUTATIONS = {
                                     "        return source != nullptr ? source->load(std::memory_order_acquire) : 0;"),
     "retire-source-kept-at-begin": ("        retire_source.store(nullptr, std::memory_order_release); // the last session's channel is gone\n",
                                     ""),
+    # U3 (10.151): the texture cache's calls. A page going off with no position raised; a sparse image leaving by the
+    # GPU mapping now (ForEachSparseSegment) instead of its recorded segments; JoinImages' new image not held; the
+    # leaving image counted as its own staying view.
+    "leave-without-position": (
+        "    Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming, scratch.runs);",
+        "    Retire(sink, (void(ledger.RetirePosition()), std::uint64_t{0}), scratch.leaving, scratch.staying, incoming,\n"
+        "           scratch.runs);"),
+    "leave-sparse-by-mapping-now": ("        if (registered) {\n            cache.ForEachRecordedSegment(id, keep);",
+                                    "        if (registered && false) {\n            cache.ForEachRecordedSegment(id, keep);"),
+    "leave-drops-incoming": (
+        "    Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming, scratch.runs);",
+        "    Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming.first(0), scratch.runs);"),
+    "leave-own-view-stays": ("            if (owner != id) {\n                scratch.staying.push_back(view);",
+                             "            if (owner != id || true) {\n                scratch.staying.push_back(view);"),
     # UB1 (10.145): the owner "uniform keep" and its page index. A page with a live keep answering "no keep":
     "keep-add-sets-no-bit": ("            bits[page / 64] |= std::uint64_t{1} << (page % 64);\n            range = SlotRange",
                              "            range = SlotRange"),

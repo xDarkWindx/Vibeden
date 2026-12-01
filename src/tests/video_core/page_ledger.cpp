@@ -550,6 +550,247 @@ TEST_CASE("live image stress: the writer retires while a reader reads the bit, t
     CHECK(uncovered.load() == 0);
 }
 
+// docs/critical-path-study.md 10.140 (U3) with 10.151: the texture cache's calls (LiveImage::Arrive and Leave) over a
+// model of its registration, the cases of 10.150's findings.
+
+namespace {
+
+/// The texture cache's registration as TextureCache::LiveImageTable shows it: per image its contiguous range (written
+/// once, as ImageBase's constructor does), the segments its register recorded (sparse_views) and the GPU mapping now
+/// (ForEachSparseSegment), which a remap changes; the table lists the views of the registered images by 1 MiB bucket.
+struct ModelCache {
+    struct Image {
+        LI::Range contiguous;
+        bool sparse = false;
+        std::vector<LI::Range> now{};
+        std::vector<LI::Range> recorded{};
+        bool registered = false;
+    };
+    std::vector<Image> images;
+
+    [[nodiscard]] bool Sparse(int id) const {
+        return images[static_cast<std::size_t>(id)].sparse;
+    }
+    [[nodiscard]] LI::Range Contiguous(int id) const {
+        return images[static_cast<std::size_t>(id)].contiguous;
+    }
+    template <class Visit>
+    void ForEachRecordedSegment(int id, Visit&& visit) const {
+        for (const LI::Range& segment : images[static_cast<std::size_t>(id)].recorded) {
+            visit(segment);
+        }
+    }
+    template <class Visit>
+    void ForEachSegmentNow(int id, Visit&& visit) const {
+        for (const LI::Range& segment : images[static_cast<std::size_t>(id)].now) {
+            visit(segment);
+        }
+    }
+    template <class Visit>
+    void ForEachViewInBuckets(const LI::Range& range, Visit&& visit) const {
+        const std::uint64_t first = range.address / Bucket;
+        const std::uint64_t last = (range.address + range.size - 1) / Bucket;
+        for (std::size_t id = 0; id < images.size(); ++id) {
+            const Image& image = images[id];
+            if (!image.registered) {
+                continue;
+            }
+            const auto list = [&](const LI::Range& view) {
+                if (view.address / Bucket <= last && (view.address + view.size - 1) / Bucket >= first) {
+                    visit(view, static_cast<int>(id));
+                }
+            };
+            if (image.sparse) {
+                std::for_each(image.recorded.begin(), image.recorded.end(), list);
+            } else {
+                list(image.contiguous);
+            }
+        }
+    }
+
+    /// RegisterImage: the segments are recorded from the mapping now, then the image arrives.
+    void Register(PageLedger& ledger, int id, LI::Scratch& scratch) {
+        Image& image = images[static_cast<std::size_t>(id)];
+        image.recorded = image.sparse ? image.now : std::vector<LI::Range>{};
+        image.registered = true;
+        std::vector<LI::Range> out;
+        LI::Arrive(ledger, *this, id, true, scratch, out);
+    }
+    /// UnregisterImage: the image leaves while the table still lists it, then the table forgets it.
+    void Unregister(PageLedger& ledger, int id, LI::Scratch& scratch, std::span<const LI::Range> incoming = {}) {
+        LI::Leave(ledger, *this, id, incoming, scratch);
+        images[static_cast<std::size_t>(id)].registered = false;
+    }
+};
+
+/// The session ledger with its live bits and pending positions, and a render channel whose last published post is
+/// `posted`: the retire position is posted + 1.
+struct LiveLedger {
+    PageLedger& ledger = VideoCommon::session_page_ledger;
+    std::atomic<std::uint64_t> posted_published;
+
+    explicit LiveLedger(std::uint64_t posted) : posted_published{posted} {
+        ledger.BeginSession();
+        (void)ledger.CreateRenderMarks();
+        ledger.SetRetireSource(&posted_published);
+    }
+    ~LiveLedger() {
+        ledger.BeginSession();
+    }
+    LiveLedger(const LiveLedger&) = delete;
+    LiveLedger& operator=(const LiveLedger&) = delete;
+
+    [[nodiscard]] bool Live(std::uint64_t address, std::uint64_t size = 1) const {
+        return ledger.LiveImages()->Any(address, size);
+    }
+    /// The position a reader that played nothing finds.
+    [[nodiscard]] std::uint64_t Position(std::uint64_t address, std::uint64_t size = 1) const {
+        return ledger.Pending()->PendingUpTo(address, size, 0);
+    }
+};
+
+ModelCache::Image Plain(std::uint64_t address, std::uint64_t size) {
+    return ModelCache::Image{LI::Range{address, size}};
+}
+ModelCache::Image Sparse(std::uint64_t address, std::uint64_t size, std::vector<LI::Range> now) {
+    return ModelCache::Image{LI::Range{address, size}, true, std::move(now)};
+}
+
+} // namespace
+
+TEST_CASE("texture cache live image: a plain image is live by the range it registered with, and leaves with the "
+          "retire position",
+          "[page-ledger]") {
+    LiveLedger state{41};
+    ModelCache cache;
+    // 10.150: the address is written only by ImageBase's constructor; the mapping now is not the plain image's range.
+    ModelCache::Image image = Plain(0x10000, 0x3000);
+    image.now = {LI::Range{0x90000, 0x1000}};
+    cache.images.push_back(image);
+    LI::Scratch scratch;
+    cache.Register(state.ledger, 0, scratch);
+    CHECK(state.Live(0x10000, 0x3000));
+    CHECK_FALSE(state.Live(0x90000));
+    CHECK(state.Position(0x10000, 0x3000) == 0);
+    cache.Unregister(state.ledger, 0, scratch);
+    for (std::uint64_t page = 0x10000; page < 0x13000; page += 0x1000) {
+        CHECK_FALSE(state.Live(page));
+        CHECK(state.Position(page) == 42); // PostedPublished() + 1
+    }
+    CHECK(state.Position(0x90000) == 0);
+    CHECK(state.Position(0xf000) == 0);
+    CHECK(state.Position(0x13000) == 0);
+}
+
+TEST_CASE("texture cache live image: a remapped sparse image stays live by its recorded segments until it leaves, and "
+          "leaves by them",
+          "[page-ledger]") {
+    LiveLedger state{7};
+    ModelCache cache;
+    // Two segments on unrelated device pages, far from the contiguous range from the first one.
+    cache.images.push_back(Sparse(0x200000, 0x8000, {LI::Range{0x200000, 0x1000}, LI::Range{0x5000000, 0x2000}}));
+    LI::Scratch scratch;
+    cache.Register(state.ledger, 0, scratch);
+    CHECK(state.Live(0x200000));
+    CHECK(state.Live(0x5001000));
+    CHECK_FALSE(state.Live(0x201000)); // the contiguous range past the first segment is not the image's
+    // 10.150: UnmapGPUMemory only marks the image Remapped; the GPU now maps other pages there, and the image keeps
+    // its pages live (the side of waiting) until it leaves.
+    cache.images[0].now = {LI::Range{0x7000000, 0x3000}};
+    CHECK(state.Live(0x200000));
+    CHECK(state.Live(0x5000000, 0x2000));
+    cache.Unregister(state.ledger, 0, scratch);
+    // It leaves by the segments its register recorded (sparse_views), not by the mapping now.
+    CHECK_FALSE(state.Live(0x200000));
+    CHECK_FALSE(state.Live(0x5000000, 0x2000));
+    CHECK(state.Position(0x200000) == 8);
+    CHECK(state.Position(0x5000000) == 8);
+    CHECK(state.Position(0x5001000) == 8);
+    CHECK(state.Position(0x7000000, 0x3000) == 0);
+}
+
+TEST_CASE("texture cache live image: a view another image keeps in the same bucket holds its pages", "[page-ledger]") {
+    LiveLedger state{100};
+    ModelCache cache;
+    cache.images.push_back(Plain(0x400000, 0x4000)); // leaves
+    cache.images.push_back(Plain(0x402800, 0x2000)); // touches pages 0x402 to 0x404
+    LI::Scratch scratch;
+    cache.Register(state.ledger, 0, scratch);
+    cache.Register(state.ledger, 1, scratch);
+    cache.Unregister(state.ledger, 0, scratch);
+    CHECK_FALSE(state.Live(0x400000, 0x2000));
+    CHECK(state.Position(0x400000, 0x2000) == 101);
+    CHECK(state.Live(0x402000, 0x2000)); // the other image's pages stay live, with no position
+    CHECK(state.Position(0x402000, 0x2000) == 0);
+}
+
+TEST_CASE("texture cache live image: the image that leaves is not its own staying view", "[page-ledger]") {
+    LiveLedger state{5};
+    ModelCache cache;
+    cache.images.push_back(Plain(0x600000, 0x2000));
+    LI::Scratch scratch;
+    cache.Register(state.ledger, 0, scratch);
+    cache.Unregister(state.ledger, 0, scratch);
+    CHECK_FALSE(state.Live(0x600000, 0x2000));
+    CHECK(state.Position(0x600000, 0x2000) == 6);
+}
+
+TEST_CASE("texture cache live image: JoinImages' new image is live before the overlaps leave, and holds the pages it "
+          "shares with them",
+          "[page-ledger]") {
+    LiveLedger state{30};
+    ModelCache cache;
+    cache.images.push_back(Plain(0x800000, 0x4000)); // the overlap
+    cache.images.push_back(Plain(0x802000, 0x4000)); // the image JoinImages makes, not registered yet
+    LI::Scratch scratch;
+    cache.Register(state.ledger, 0, scratch);
+    // 10.150: the new image arrives before the loop over the overlaps (not registered: not in the table yet).
+    std::vector<LI::Range> incoming;
+    LI::Arrive(state.ledger, cache, 1, false, scratch, incoming);
+    REQUIRE(incoming.size() == 1);
+    CHECK(state.Live(0x804000, 0x2000));
+    cache.Unregister(state.ledger, 0, scratch, incoming);
+    CHECK_FALSE(state.Live(0x800000, 0x2000));
+    CHECK(state.Position(0x800000, 0x2000) == 31);
+    CHECK(state.Live(0x802000, 0x2000)); // shared with the new image: never left with no image
+    CHECK(state.Position(0x802000, 0x2000) == 0);
+    cache.Register(state.ledger, 1, scratch);
+    CHECK(state.Live(0x802000, 0x4000));
+}
+
+TEST_CASE("texture cache live image: a sparse image JoinImages makes arrives by its mapping now", "[page-ledger]") {
+    LiveLedger state{30};
+    ModelCache cache;
+    cache.images.push_back(Sparse(0xa00000, 0x8000, {LI::Range{0xa00000, 0x1000}, LI::Range{0x6000000, 0x1000}}));
+    LI::Scratch scratch;
+    std::vector<LI::Range> incoming;
+    LI::Arrive(state.ledger, cache, 0, false, scratch, incoming);
+    CHECK(incoming.size() == 2);
+    CHECK(state.Live(0xa00000));
+    CHECK(state.Live(0x6000000));
+    CHECK_FALSE(state.Live(0xa01000));
+}
+
+TEST_CASE("texture cache live image: with no retire source the page goes off and takes no position; with no live bits "
+          "the calls do nothing",
+          "[page-ledger]") {
+    LiveLedger state{50};
+    ModelCache cache;
+    cache.images.push_back(Plain(0xc00000, 0x1000));
+    LI::Scratch scratch;
+    cache.Register(state.ledger, 0, scratch);
+    state.ledger.SetRetireSource(nullptr); // the render thread stopped: R played every posted packet
+    cache.Unregister(state.ledger, 0, scratch);
+    CHECK_FALSE(state.Live(0xc00000));
+    CHECK(state.Position(0xc00000) == 0);
+    state.ledger.BeginSession(); // render_thread off: no live bits
+    std::vector<LI::Range> out{LI::Range{1, 1}};
+    LI::Arrive(state.ledger, cache, 0, true, scratch, out);
+    CHECK(out.empty());
+    cache.Unregister(state.ledger, 0, scratch);
+    CHECK(state.ledger.LiveImages() == nullptr);
+}
+
 // docs/critical-path-study.md 10.145 (UB1): the owner "uniform keep" and its page index.
 
 namespace {

@@ -40,6 +40,7 @@
 #include "video_core/texture_cache/clear_cover.h"
 #include "video_core/texture_cache/collector_budget.h"
 #include "video_core/engines/fermi_2d.h"
+#include "video_core/page_ledger.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/descriptor_table.h"
 #include "video_core/texture_cache/discarded_ranges.h"
@@ -508,8 +509,61 @@ private:
     /// Register image in the page table
     void RegisterImage(ImageId image);
 
-    /// Unregister image from the page table
-    void UnregisterImage(ImageId image);
+    /// Unregister image from the page table. `incoming`: the ranges of an image that replaces it and is not registered
+    /// yet (JoinImages), live already, so its pages stay live (docs/critical-path-study.md 10.140, U3).
+    void UnregisterImage(ImageId image, std::span<const LiveImage::Range> incoming = {});
+
+    /// docs/critical-path-study.md 10.140 (U3) with 10.151: the cache's registration as the live image's calls read it
+    /// (page_ledger.h, LiveImage::Arrive and Leave), under `mutex`.
+    struct LiveImageTable {
+        TextureCache& cache;
+
+        [[nodiscard]] bool Sparse(ImageId id) const {
+            return True(cache.slot_images[id].flags & ImageFlagBits::Sparse);
+        }
+        /// Written only by ImageBase's constructor: the range the image registered with.
+        [[nodiscard]] LiveImage::Range Contiguous(ImageId id) const {
+            const ImageBase& image = cache.slot_images[id];
+            return LiveImage::Range{image.cpu_addr, image.guest_size_bytes};
+        }
+        /// The segments RegisterImage mapped (sparse_views), whatever the GPU maps there now.
+        template <typename Visit>
+        void ForEachRecordedSegment(ImageId id, Visit&& visit) const {
+            const auto it = cache.sparse_views.find(id);
+            if (it == cache.sparse_views.end()) {
+                return;
+            }
+            for (const auto map_id : it->second) {
+                const ImageMapView& map = cache.slot_map_views[map_id];
+                visit(LiveImage::Range{map.cpu_addr, map.size});
+            }
+        }
+        /// The GPU mapping now, for an image not registered yet.
+        template <typename Visit>
+        void ForEachSegmentNow(ImageId id, Visit&& visit) const {
+            cache.ForEachSparseSegment(cache.slot_images[id],
+                                       [&visit]([[maybe_unused]] GPUVAddr gpu_addr, DAddr cpu_addr, size_t size) {
+                                           visit(LiveImage::Range{cpu_addr, size});
+                                       });
+        }
+        /// Every view `page_table` lists in the 1 MiB buckets of the range, with its image.
+        template <typename Visit>
+        void ForEachViewInBuckets(const LiveImage::Range& range, Visit&& visit) const {
+            if (range.size == 0) {
+                return;
+            }
+            ForEachCPUPage(range.address, range.size, [this, &visit](u64 page) {
+                const auto page_it = cache.page_table.find(page);
+                if (page_it == cache.page_table.end()) {
+                    return;
+                }
+                for (const ImageMapId map_id : page_it->second) {
+                    const ImageMapView& map = cache.slot_map_views[map_id];
+                    visit(LiveImage::Range{map.cpu_addr, map.size}, map.image_id);
+                }
+            });
+        }
+    };
 
     /// Track CPU reads and writes for image
     void TrackImage(ImageBase& image, ImageId image_id);
@@ -720,6 +774,12 @@ private:
 
     std::deque<PendingUnswizzle> unswizzle_queue;
     u8 current_unswizzle_frame{}; // read and decremented before the first unswizzle sets it
+
+    // The live image's buffers (U3, under `mutex`), and the ranges of the image JoinImages makes, live before its
+    // overlaps leave.
+    LiveImage::Scratch live_image_scratch;
+    std::vector<LiveImage::Range> live_registered;
+    std::vector<LiveImage::Range> live_incoming;
 
     // Join caching
     boost::container::small_vector<ImageId, 4> join_overlap_ids;

@@ -2438,6 +2438,11 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         new_info.is_sparse) {
         new_image.flags |= ImageFlagBits::Sparse;
     }
+    // docs/critical-path-study.md 10.140 (U3): the new image goes live before any overlap leaves, and each overlap
+    // leaves with it as incoming (it is not in the table until RegisterImage below), so a page the two share is never
+    // left with no image while the swap runs.
+    LiveImage::Arrive(session_page_ledger, LiveImageTable{*this}, new_image_id, false, live_image_scratch,
+                      live_incoming);
 
     for (const ImageId overlap_id : join_ignore_textures) {
         Image& overlap = slot_images[overlap_id];
@@ -2451,7 +2456,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         if (True(overlap.flags & ImageFlagBits::Tracked)) {
             UntrackImage(overlap, overlap_id);
         }
-        UnregisterImage(overlap_id);
+        UnregisterImage(overlap_id, live_incoming);
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
             delete_path_stats = ResolveStats::DeleteOverlapIgnored;
         }
@@ -2576,7 +2581,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         if (True(overlap.flags & ImageFlagBits::Tracked)) {
             UntrackImage(overlap, copy_object.id);
         }
-        UnregisterImage(copy_object.id);
+        UnregisterImage(copy_object.id, live_incoming);
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
             delete_path_stats = ResolveStats::DeleteOverlapResolved;
         }
@@ -2660,7 +2665,8 @@ void TextureCache<P>::DiscardContainedImages(const RenderTargetRequest& target,
         if (True(image.flags & ImageFlagBits::Tracked)) {
             UntrackImage(image, image_id);
         }
-        UnregisterImage(image_id);
+        // Called by JoinImages before it registers the new image, which is live already (U3): it is incoming here too.
+        UnregisterImage(image_id, live_incoming);
         DeleteImage(image_id);
         recorded = true;
     }
@@ -3120,6 +3126,9 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
         ForEachCPUPage(image.cpu_addr, image.guest_size_bytes,
                        [this, map_id](u64 page) { page_table[page].push_back(map_id); });
         image.map_view_id = map_id;
+        // docs/critical-path-study.md 10.140 (U3): the image's pages are live while it is registered.
+        LiveImage::Arrive(session_page_ledger, LiveImageTable{*this}, image_id, true, live_image_scratch,
+                          live_registered);
         return;
     }
     boost::container::small_vector<ImageViewId, 16> sparse_maps;
@@ -3136,13 +3145,20 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, image_id](u64 page) {
         (*channel_state->sparse_page_table)[page].push_back(image_id);
     });
+    // U3: a sparse image is live by the segments just recorded, which translate to unrelated device pages (the sticky
+    // mark above takes the contiguous range, 10.140's finding).
+    LiveImage::Arrive(session_page_ledger, LiveImageTable{*this}, image_id, true, live_image_scratch, live_registered);
 }
 
 template <class P>
-void TextureCache<P>::UnregisterImage(ImageId image_id) {
+void TextureCache<P>::UnregisterImage(ImageId image_id, std::span<const LiveImage::Range> incoming) {
     Image& image = slot_images[image_id];
     ASSERT_MSG(True(image.flags & ImageFlagBits::Registered),
                "Trying to unregister an already registered image");
+    // docs/critical-path-study.md 10.140 (U3) with 10.151: while the table still lists the image, each page no other
+    // registered view (nor `incoming`) touches takes the retire position, then goes off. A sparse image leaves by the
+    // segments its register recorded, not by the GPU mapping now.
+    LiveImage::Leave(session_page_ledger, LiveImageTable{*this}, image_id, incoming, live_image_scratch);
     image.flags &= ~ImageFlagBits::Registered;
     image.flags &= ~ImageFlagBits::BadOverlap;
     ++bank_generation;

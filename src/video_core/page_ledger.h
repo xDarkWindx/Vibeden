@@ -13,7 +13,8 @@
 // U2 adds the ledger's second part, the pending position (PendingPositions), written next to the render marks it will
 // replace as an answer (U4); nothing in the emulator reads it yet.
 // U3 adds the mirror owner "live image" (LiveImagePages, LiveImage::Retire): a page with an image registered now, which
-// hands the page to the pending position when its last image leaves. Nothing in the emulator reads it yet either.
+// hands the page to the pending position when its last image leaves. The texture cache writes it (LiveImage::Arrive and
+// Leave, under its lock); nothing in the emulator reads it yet (the consumers are U4's).
 // UB1 (10.145) adds the owner "uniform keep" (UniformKeepPages): the pages of the buffer cache's live uniform keeps, with
 // the slots of each, made only when the buffer cache is built with uniform_keep_index other than sweep.
 //
@@ -348,6 +349,9 @@ struct LedgerWriter {
         live.Set(range.address, range.size);
     }
     void Raise(const PageRun& run, std::uint64_t position) {
+        if (position == 0) {
+            return; // no source (RetirePosition): R played every posted packet, none is left to cover
+        }
         pending.Raise(run.first << RenderPages::kPageBits, (run.last - run.first + 1) << RenderPages::kPageBits,
                       position);
     }
@@ -935,6 +939,84 @@ inline void BeginSessionQuietPages() {
     session_page_ledger.ClearQuietIfAny();
     session_page_ledger.PublishQuiet();
 }
+
+/// docs/critical-path-study.md 10.140 (U3) with 10.151: the texture cache's calls, under its lock (the writer of the
+/// live image is whoever holds it). Each is a no-op while the ledger has no live image bits (render_thread off).
+///
+/// `Cache` is the cache's view of its own registration (TextureCache::LiveImageTable), with `Id` its image id:
+///   bool Sparse(Id); Range Contiguous(Id): the device range, written only by ImageBase's constructor;
+///   ForEachRecordedSegment(Id, visit(Range)): a registered sparse image's segments as its register mapped them
+///     (sparse_views); a later GPU remap only marks the image Remapped, so these stay the pages it holds;
+///   ForEachSegmentNow(Id, visit(Range)): the GPU mapping now (ForEachSparseSegment), only for an image not registered
+///     yet (the image JoinImages makes, live before the overlaps leave);
+///   ForEachViewInBuckets(Range, visit(Range, Id)): every view the cache's table (by 1 MiB) lists in the range's buckets.
+namespace LiveImage {
+
+/// The buffers the calls reuse, one per texture cache, under its lock.
+struct Scratch {
+    std::vector<Range> segments;
+    std::vector<Range> leaving;
+    std::vector<Range> staying;
+    std::vector<PageRun> runs;
+};
+
+/// The device ranges that hold the image's pages (ForEachImageRange): the recorded segments of a registered sparse
+/// image, the mapping now for one not registered yet. `out` is cleared first.
+template <class Cache, class Id>
+void CollectRanges(const Cache& cache, Id id, bool registered, Scratch& scratch, std::vector<Range>& out) {
+    out.clear();
+    scratch.segments.clear();
+    const bool sparse = cache.Sparse(id);
+    if (sparse) {
+        const auto keep = [&scratch](const Range& segment) { scratch.segments.push_back(segment); };
+        if (registered) {
+            cache.ForEachRecordedSegment(id, keep);
+        } else {
+            cache.ForEachSegmentNow(id, keep);
+        }
+    }
+    ForEachImageRange(cache.Contiguous(id), sparse, scratch.segments, [&out](const Range& range) { out.push_back(range); });
+}
+
+/// RegisterImage (registered: after it recorded the segments), and JoinImages for the image it makes, before the first
+/// overlap leaves (not registered: `out` then is the `incoming` of each Leave). The image's ranges go live; `out` keeps
+/// them.
+template <class Cache, class Id>
+void Arrive(PageLedger& ledger, const Cache& cache, Id id, bool registered, Scratch& scratch, std::vector<Range>& out) {
+    LiveImagePages* const live = ledger.LiveImages();
+    if (live == nullptr) {
+        out.clear();
+        return;
+    }
+    CollectRanges(cache, id, registered, scratch, out);
+    for (const Range& range : out) {
+        live->Set(range.address, range.size);
+    }
+}
+
+/// UnregisterImage, before the cache's table forgets the image: each page of the image that no other registered view
+/// (nor `incoming`) touches takes the retire position first and goes off after (Retire).
+template <class Cache, class Id>
+void Leave(PageLedger& ledger, const Cache& cache, Id id, std::span<const Range> incoming, Scratch& scratch) {
+    LiveImagePages* const live = ledger.LiveImages();
+    PendingPositions* const pending = ledger.Pending();
+    if (live == nullptr || pending == nullptr) {
+        return;
+    }
+    CollectRanges(cache, id, true, scratch, scratch.leaving);
+    scratch.staying.clear();
+    for (const Range& range : scratch.leaving) {
+        cache.ForEachViewInBuckets(range, [&scratch, id](const Range& view, Id owner) {
+            if (owner != id) {
+                scratch.staying.push_back(view);
+            }
+        });
+    }
+    LedgerWriter sink{*live, *pending};
+    Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming, scratch.runs);
+}
+
+} // namespace LiveImage
 
 /// The emulator, before the first Reset (core.cpp): Reset begins this ledger from then on.
 inline void AttachSessionPageLedger(SessionLifecycle& lifecycle) {
