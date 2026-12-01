@@ -9,8 +9,10 @@ Lugar único das pendências de Windows (`AGENTS.md` 10). A linha do `history/va
 **Prioridade (planejador, 2026-12-01, `critical-path-study.md` 10.163):** o ponto de parada da desserialização chegou.
 Nesta ordem: (1) **`EDEN_POLICY=render_thread=off` contra o padrão**, três pares alternados no FE na praça com o mod e
 dois no Ocarina (é o "derrubaria" da decisão de `plan.md`; linha 10.109 abaixo, item 1). (2) **Um `.etl` com troca de
-contexto do FE na praça** na build de hoje, como o de 10.124 (quem acorda o núcleo do jogo e a render). (3) **LR1** quando
-o codador entregar: `read_landing=batch` contra `entry` no FE, com `EDEN_LOCK_HOLD_CENSUS=2`. HT2 `verify` não roda no FE.
+contexto do FE na praça** na build de hoje, como o de 10.124 (quem acorda o núcleo do jogo e a render). (3) **N1 e N2 no FE**
+(linhas abaixo): a frente espera a trás no corte de lista ~460 ms/s na praça (`ab2eee48`), a maior espera entre threads
+que resta, e os dois consumidores dela nunca rodaram. (4) **LR1** quando o codador entregar: `read_landing=batch` contra
+`entry` no FE, com `EDEN_LOCK_HOLD_CENSUS=2`. HT2 `verify` não roda no FE.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
