@@ -1859,7 +1859,7 @@ void MainWindow::RestoreUIState() {
 
     ui->action_Show_Performance_Overlay->setChecked(
         UISettings::values.show_perf_overlay.GetValue());
-    if (perf_overlay)
+    if (perf_overlay != nullptr && perf_overlay->isWindow())
         perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
     ui->action_Show_Policies_Overlay->setChecked(
         UISettings::values.show_policies_overlay.GetValue());
@@ -3770,8 +3770,11 @@ void MainWindow::OnLoadComplete() {
 
     perf_overlay = new PerformanceOverlay(this, render_window);
 
-    connect(perf_overlay, &PerformanceOverlay::closed, perf_overlay,
-            [this]() { ui->action_Show_Performance_Overlay->setChecked(false); });
+    connect(perf_overlay, &PerformanceOverlay::closed, perf_overlay, [this]() {
+        if (perf_overlay != nullptr && perf_overlay->isWindow()) {
+            ui->action_Show_Performance_Overlay->setChecked(false);
+        }
+    });
     // A drop keeps the offset for the active overlay package (overlay_positions).
     connect(perf_overlay, &PerformanceOverlay::dragged, this, [this](QPoint offset) {
         std::vector<std::string> problems;
@@ -3786,7 +3789,6 @@ void MainWindow::OnLoadComplete() {
     // Styled before they show, so the first frame already has the theme.
     PushOverlayTheme();
     PlacePerformanceOverlay();
-    perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
     policies_overlay->setVisible(ui->action_Show_Policies_Overlay->isChecked());
 }
 
@@ -3957,9 +3959,32 @@ void MainWindow::ShowFullscreen() {
         statusBar()->hide();
 
         show_fullscreen(this);
+        const auto sync_fullscreen = [this](const char* phase) {
+            if (!game_fullscreen || !ui->action_Single_Window_Mode->isChecked()) {
+                return;
+            }
+            if (QLayout* layout = ui->centralwidget->layout()) {
+                layout->activate();
+            }
+            if (render_window != nullptr) {
+                render_window->OnFramebufferSizeChanged();
+                const QRect rw = render_window->QWidget::geometry();
+                const auto fb = render_window->GetFramebufferLayout();
+                LOG_INFO(Frontend,
+                         "Fullscreen {} geometry: window={}x{}+{}+{}, render={}x{}+{}+{}, "
+                         "fb={}x{} screen={},{}-{},{}",
+                         phase, width(), height(), x(), y(), rw.width(), rw.height(), rw.x(),
+                         rw.y(), fb.width, fb.height, fb.screen.left, fb.screen.top,
+                         fb.screen.right, fb.screen.bottom);
+            }
+            PlacePerformanceOverlay();
+        };
+        sync_fullscreen("immediate");
+        QTimer::singleShot(0, this, [sync_fullscreen] { sync_fullscreen("settled"); });
     } else {
         UISettings::values.renderwindow_geometry = render_window->saveGeometry();
         show_fullscreen(render_window);
+        PlacePerformanceOverlay();
     }
 }
 
@@ -3977,10 +4002,29 @@ void MainWindow::HideFullscreen() {
             show();
         }
 
-        statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
-        ui->menubar->show();
+        const bool show_status = (status_bar_gate == nullptr || !status_bar_gate->HiddenByTheme()) &&
+                                 ui->action_Show_Status_Bar->isChecked();
+        statusBar()->setVisible(show_status);
+        const bool show_menu = toggle_menu_bar_action != nullptr
+                                   ? toggle_menu_bar_action->isChecked()
+                                   : (theme_host != nullptr ? theme_host->NativeMenuBar() : true);
+        ui->menubar->setVisible(show_menu);
         // The composition comes back at the window's restored geometry, the game in its surface.
         PlaceGameSurface(emulation_running);
+        const auto sync_windowed = [this] {
+            if (game_fullscreen || !ui->action_Single_Window_Mode->isChecked()) {
+                return;
+            }
+            if (QLayout* layout = ui->centralwidget->layout()) {
+                layout->activate();
+            }
+            if (render_window != nullptr) {
+                render_window->OnFramebufferSizeChanged();
+            }
+            PlacePerformanceOverlay();
+        };
+        sync_windowed();
+        QTimer::singleShot(0, this, sync_windowed);
     } else {
         if (UsingExclusiveFullscreen()) {
             render_window->showNormal();
@@ -3992,6 +4036,7 @@ void MainWindow::HideFullscreen() {
             render_window->raise();
             render_window->show();
         }
+        PlacePerformanceOverlay();
     }
 }
 
@@ -4053,7 +4098,12 @@ void MainWindow::PlacePerformanceOverlay() {
     if (DesktopTheme::PlaceOverlay(*perf_overlay, target, *this, PerformanceOverlay::FloatingFlags())) {
         LOG_INFO(Frontend, "Performance overlay: {}", target != nullptr ? "theme slot" : "floating");
         perf_overlay->Placed();
+    } else if (target == nullptr) {
+        perf_overlay->Placed();
     }
+    // Docked skin overlays stay visible inside their panel; Ctrl+V toggles only the floating overlay
+    // so hiding it in fullscreen never leaves the skin's monitor panel blank.
+    perf_overlay->setVisible(target != nullptr || ui->action_Show_Performance_Overlay->isChecked());
 }
 
 void MainWindow::ResetWindowSize(u32 width, u32 height) {
@@ -5104,8 +5154,9 @@ void MainWindow::OnToggleStatusBar() {
 }
 
 void MainWindow::OnTogglePerfOverlay() {
-    if (perf_overlay)
+    if (perf_overlay != nullptr && perf_overlay->isWindow()) {
         perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
+    }
 }
 
 void MainWindow::OnTogglePoliciesOverlay() {

@@ -447,6 +447,9 @@ private:
                 button->setProperty("themeSettingsMenu", QString::fromUtf8(panel->data(), static_cast<qsizetype>(panel->size())));
                 if (node.look) {
                     button->setFont(LookFont(*node.look, button->font(), leaves));
+                    if (node.look->frame) {
+                        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+                    }
                 }
                 if (node.emphasis == Emphasis::Primary) {
                     button->setProperty("themeEmphasis", QStringLiteral("primary"));

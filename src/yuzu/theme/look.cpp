@@ -176,13 +176,20 @@ QString ActionsLookSheet(const Look& look, const LeafContext& context) {
     if (const auto background = LookColor(look.background)) {
         normal += QStringLiteral(" background: %1;").arg(background->name(QColor::HexArgb));
     }
+    const int vpad = look.padding.value_or(2);
+    const int hpad = std::max(4, vpad + 4);
     if (look.padding) {
-        normal += QStringLiteral(" padding: %1px;").arg(*look.padding);
+        normal += QStringLiteral(" padding: %1px %2px;").arg(vpad).arg(hpad);
     }
     QString sheet;
     if (!normal.isEmpty()) {
         sheet += QStringLiteral("QToolButton {%1 }\n").arg(normal);
     }
+    sheet += QStringLiteral(
+                 "QToolButton[popupMode=\"2\"] { padding-right: %1px; }\n"
+                 "QToolButton::menu-indicator { subcontrol-position: right center;"
+                 " subcontrol-origin: padding; right: 3px; width: 8px; height: 8px; }\n")
+                 .arg(hpad + 12);
     if (color) {
         QColor muted = *color;
         muted.setAlphaF(muted.alphaF() * 0.45);

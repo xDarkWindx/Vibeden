@@ -100,6 +100,9 @@ int GameSurfaceHost::Apply(const SurfacePlan& plan, QWidget* slot, QWidget* comp
     if (effective.game != GameHome::Slot) {
         slot = nullptr;
     }
+    if (composition != nullptr && effective.composition == CompositionAction::Hide) {
+        composition->hide();
+    }
     int moved = 0;
     const bool game_moved = MoveTo(game, effective.game, slot, true);
     moved += game_moved ? 1 : 0;
@@ -110,12 +113,8 @@ int GameSurfaceHost::Apply(const SurfacePlan& plan, QWidget* slot, QWidget* comp
             ++moved;
         }
     }
-    if (composition != nullptr) {
-        if (effective.composition == CompositionAction::Hide) {
-            composition->hide();
-        } else if (effective.composition == CompositionAction::Show) {
-            composition->show();
-        }
+    if (composition != nullptr && effective.composition == CompositionAction::Show) {
+        composition->show();
     }
     if (effective.game == GameHome::Slot) {
         used_slot = true;
