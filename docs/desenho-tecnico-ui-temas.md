@@ -158,7 +158,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | aprovado (revisão de 2026-12-01); falta o Windows |
 | 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | aprovado (revisão de 2026-12-01); falta o Windows |
 | 7a | AA e volume no tema (desenho fechado `8.20`) | aprovado (revisão de 2026-12-01); falta o Windows. |
-| 7b | VSync no tema (desenho fechado `8.22`) | desenho aprovado (revisão de 2026-12-01); em código |
+| 7b | VSync no tema (desenho fechado `8.22`) | entregue (relato 8.23); falta o Windows |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
 
@@ -254,6 +254,25 @@ Fora, com o motivo: "restaurar global" (fica no diálogo por jogo); forçar a re
 Testes: harness Qt com registro simulado: lista de opções trocada refaz a folha sem escrever; valor fora da lista aparece desligado e não escreve; indisponível desliga com motivo; escolha escreve uma vez. Teste da extração: os textos e a conversão em `qt_common/util/vk` dão o mesmo que o diálogo dava (casos dos quatro modos e de um modo sem nome). Manifesto: `video.vsync` aceito. Mutantes só no código tocado. Dado: o painel `quick` do EmuAmp ganha a folha `video.vsync`.
 
 Aceite no Windows: as opções do tema são as mesmas do diálogo no mesmo dispositivo; trocar no tema muda o diálogo e vice-versa; com o jogo rodando, anotar quando a troca aparece; num jogo com configuração própria, "(this game)".
+
+### 8.23 Relato: VSync no tema (codador, 2026-12-01; `472855be..b1b99371`)
+
+```text
+Item: 7b (desenho 8.22). Commits: `472855be..b1b99371` (4 commits de código; os docs no seguinte). Relato: `desenho-tecnico-ui-temas.md` 8.23.
+Harnesses: theme-manifest-harness: 836 asserções, schema_check 623 casos, path_lint 60 arquivos; qt-library-harness: 17 casos / 4004 asserções (100%) e 17 / 4021 (150%), na ponta; os commits intermediários não foram compilados um a um.
+Mutações: 13 de 13 derrubadas por asserção (12 no Qt: contexto da tradução, modo sem nome, lista refeita sempre no menu, item de fora ligado, escrita indisponível, aviso sem mudança, trilha imediata na folha, fim de gesto no fechar do menu e no destrutor, combo ligado indisponível, SetVSyncMode sem aviso, entrada nascida disponível; 1 no leitor: sem `video.vsync` nos IDs, cai na carga do EmuAmp); 1 fora da conta: índice de dispositivo `>` em vez de `>=` acaba em SIGKILL (leitura fora do vetor), não em asserção; controle: sem mutação, os dois runs passam.
+msvc-check: 12 arquivos, 1 checked, 11 not checked (Qt), 0 achados; qt-check `472855be`: 37 ok, 0 fail (clang++ com shadow e captura); `vk_modes.cpp` à parte: 1 ok.
+Não compilou na nuvem: `vk.cpp` (instância Vulkan; só perdeu o construtor de `Record`); `main_window.cpp` e `configure_graphics.cpp` só pelo qt-check (-fsyntax-only); `vk_modes.cpp` compila e liga no harness Qt; os três lidos à mão contra C4456–4459, C5233, C4189, C4062, C4388/4389, C5245.
+Só o Windows confirma: o aceite de 8.22 (linha em `windows-pending.md`), com o EmuAmp (VSync no painel oculto `quick`).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; `UpdateVSyncOptions` corre com `UpdateAPIText`, no fim das Propriedades e uma vez na abertura.
+Lacunas locais decididas: definições em `qt_common/util/vk_modes.cpp` (declarações em `vk.h`), não em `vk.cpp`, para o harness compilar sem a instância Vulkan; regra única `VkDeviceInfo::OfferVSyncModes` (o diálogo passou a usá-la e perdeu `device_present_modes`); `SettingEntry` ganhou `available`, `reason` e `value_text`; `SettingRegistry::SetOptions`, `Trail` e `EndGesture`; rótulo "VSync"; antes da leitura dos dispositivos a entrada fica indisponível ("Reading the Vulkan devices").
+Parei por: fim da entrega.
+```
+
+- Conversão modo ↔ `VSyncMode`: já estava em `vk.h` (`VSyncSettingToMode`, `PresentModeToSetting`); só `TranslateVSyncMode` saiu do diálogo. Os valores de `VkPresentModeKHR` e de `VSyncMode` coincidem nos quatro modos, então trocar um pelo outro na lista não cai no teste. (verificado em `vulkan_core.h` e `settings_enums.h`)
+- O registro só avisa e só loga quando a lista ou a disponibilidade mudam; o valor sai por `NotifyChanged` a cada `UpdateVSyncOptions`. (verificado, harness)
+- Gesto: na folha, arrasto loga ao soltar e tecla/clique loga na hora; no menu, loga ao soltar ou ao fechar o menu; a folha destruída no meio do arrasto loga no destrutor. Uma escrita `Now` descarrega antes o gesto pendente do mesmo ID. (verificado, harness)
+- Folha do combo refeita só quando a lista muda: a reconstrução a cada `Sync` não é visível ao teste (sinais bloqueados) e ficou sem mutante. (hipótese de impacto nulo)
 
 Os rascunhos 4.2 e 8.1b, o de vídeo e efeitos da v1.1 e, aprovados em 2026-12-01, o desenho 8.8, os relatos 8.14 e 8.15 e os pares 8.16/8.17 (4.2), 8.18/8.19 (8.1b) e 8.20/8.21 (7a) estão no [registro](history/desenho-tecnico-ui-temas-record.md).
 
