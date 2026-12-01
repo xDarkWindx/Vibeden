@@ -71,6 +71,10 @@ public:
                 text->ApplyLook(LookFamily(*node.look, leaves), node.look->size, LookColor(node.look->color),
                                 node.look->align, node.look->vertical_align);
             }
+            text->ApplyFormat(node);
+            if (!node.icon.empty()) {
+                text->SetIcon(LookImage(node.icon, leaves, path + ".icon", out.notes));
+            }
             out.texts.push_back(text);
             widget = text;
             break;

@@ -80,6 +80,10 @@ public:
     // it), color and alignment when given (vertical: where the text sits in a box taller than it).
     void ApplyLook(const QString& family, int point_size, std::optional<QColor> color,
                    std::optional<TextAlign> align, std::optional<Align> vertical);
+    // The node's 8.18 pieces: the stars format of the rating, the fixed prefix and the package icon
+    // left of the text, drawn at the label's line height. The icon and prefix collapse with the field.
+    void ApplyFormat(const Node& node);
+    void SetIcon(const QImage& image);
     [[nodiscard]] const std::string& Field() const {
         return field;
     }
@@ -87,12 +91,24 @@ public:
     [[nodiscard]] const QLabel* Label() const {
         return label;
     }
+    [[nodiscard]] const QLabel* IconLabel() const {
+        return icon_label;
+    }
 
 private:
     std::string field;
     bool node_visible;
     QLabel* label;
+    QLabel* icon_label = nullptr;
+    bool stars = false;
+    int star_count = 5;
+    std::array<QString, 3> star_glyphs; // full, half (empty: whole stars only), empty
+    QString prefix;
 };
+
+// The `stars` text of a rating from 0 to 1 (8.18 item 1): `count` glyphs, rounded to the nearest
+// whole star, or to the nearest half when `glyphs[1]` (half) is given.
+[[nodiscard]] QString StarText(double value, int count, const std::array<QString, 3>& glyphs);
 
 // One `image` node: asks the media provider for the selected entry's art in its own logical size and
 // DPR, paints it with the node's alignment, and drops it when the entry goes away. Decorative: it

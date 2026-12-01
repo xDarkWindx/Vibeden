@@ -3,6 +3,7 @@
 
 #include "yuzu/theme/leaves.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <QApplication>
@@ -87,7 +88,8 @@ int Offset(Align align, int space) {
 
 TextLeaf::TextLeaf(std::string field_, bool node_visible_, QWidget* parent)
     : SizedWidget(parent), field(std::move(field_)), node_visible(node_visible_) {
-    auto* layout = new QVBoxLayout(this);
+    // A row so an 8.18 icon can sit left of the text; with only the label it lays out as before.
+    auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     label = new QLabel(this);
     label->setObjectName(QStringLiteral("themeText"));
@@ -143,8 +145,64 @@ QString TextLeaf::Text() const {
     return label->text();
 }
 
+QString StarText(double value, int count, const std::array<QString, 3>& glyphs) {
+    const bool halves = !glyphs[1].isEmpty();
+    // In half steps: whole stars round to an even number of halves.
+    const double scaled = std::clamp(value, 0.0, 1.0) * count * (halves ? 2.0 : 1.0);
+    const long steps = std::lround(scaled);
+    const long full = halves ? steps / 2 : steps;
+    const bool half = halves && steps % 2 != 0;
+    QString text;
+    for (long i = 0; i < count; ++i) {
+        text += i < full ? glyphs[0] : (i == full && half) ? glyphs[1] : glyphs[2];
+    }
+    return text;
+}
+
+void TextLeaf::ApplyFormat(const Node& node) {
+    stars = node.stars;
+    star_count = node.star_count;
+    for (std::size_t i = 0; i < star_glyphs.size(); ++i) {
+        star_glyphs[i] = QString::fromStdString(node.star_glyphs[i]);
+    }
+    prefix = QString::fromStdString(node.prefix);
+}
+
+void TextLeaf::SetIcon(const QImage& image) {
+    if (image.isNull()) {
+        return; // LookImage already noted the missing or undecodable file
+    }
+    if (icon_label == nullptr) {
+        icon_label = new QLabel(this);
+        icon_label->setObjectName(QStringLiteral("themeTextIcon"));
+        icon_label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        static_cast<QHBoxLayout*>(layout())->insertWidget(0, icon_label, 0, Qt::AlignVCenter);
+        static_cast<QHBoxLayout*>(layout())->setSpacing(6);
+    }
+    // The line height of the label's own font, its look's sheet included.
+    label->ensurePolished();
+    const int line = std::max(1, label->fontMetrics().height());
+    const qreal ratio = devicePixelRatioF();
+    QPixmap pixmap = QPixmap::fromImage(image.scaledToHeight(
+        static_cast<int>(std::lround(line * ratio)), Qt::SmoothTransformation));
+    pixmap.setDevicePixelRatio(ratio);
+    icon_label->setPixmap(pixmap);
+    icon_label->setFixedSize(pixmap.deviceIndependentSize().toSize());
+}
+
 void TextLeaf::Update(const EntrySnapshot& entry) {
-    const QString text = FieldText(entry, field);
+    QString text;
+    if (stars) {
+        // The number, never the "x/5" text: nothing is reparsed (8.18-B1).
+        if (entry.valid && entry.rating_value) {
+            text = StarText(*entry.rating_value, star_count, star_glyphs);
+        }
+    } else {
+        text = FieldText(entry, field);
+    }
+    if (!text.isEmpty() && !prefix.isEmpty()) {
+        text.prepend(prefix);
+    }
     label->setText(text);
     // An empty field collapses with its spacing (a missing synopsis, an entry without an ID).
     setVisible(node_visible && !text.isEmpty());

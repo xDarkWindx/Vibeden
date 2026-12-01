@@ -3083,6 +3083,89 @@ void ExerciseMetadataSourceArt() {
     UISettings::values.game_icon_size.SetValue(previous_size);
 }
 
+// 8.18: the stars format of the rating draws from the number (whole stars, or halves when a half glyph
+// is given), and the icon and prefix of a text collapse with its field.
+void ExerciseTextFormat() {
+    QTemporaryDir dir;
+    CHECK(dir.isValid());
+    const QString icon_file = dir.filePath(QStringLiteral("players.png"));
+    {
+        QImage image(QSize(32, 32), QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        CHECK(image.save(icon_file, "PNG"));
+    }
+    ThemeFixture f;
+    const auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "text-format", "name": "Text format",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {"layout": {"type": "row", "children": [
+        {"id": "games", "type": "collection", "view": "list", "grow": 2},
+        {"type": "details", "grow": 1, "children": [
+          {"id": "whole", "type": "text", "field": "rating", "format": "stars"},
+          {"id": "halves", "type": "text", "field": "rating", "format": "stars", "count": 4,
+           "glyphs": {"full": "*", "half": "+", "empty": "-"}},
+          {"id": "players", "type": "text", "field": "players", "prefix": "Players: ",
+           "icon": "package:players.png"}]}]}}
+    })json"));
+    std::map<std::string, DesktopTheme::ResourceMap> resources;
+    resources["text-format"]["package:players.png"] = std::filesystem::path(icon_file.toStdString());
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package}, resources);
+    CHECK(f.Apply("text-format"));
+    const auto leaf = [&](const char* id) {
+        return f.host->HostWidget()->findChild<DesktopTheme::TextLeaf*>(QLatin1String(id));
+    };
+    CHECK(leaf("whole") != nullptr && leaf("halves") != nullptr && leaf("players") != nullptr);
+    CHECK(leaf("players")->IconLabel() != nullptr && !leaf("players")->IconLabel()->pixmap().isNull());
+    std::vector<QStandardItem*> items;
+    std::vector<std::unique_ptr<QTemporaryFile>> files;
+    const auto add = [&](const QString& title, std::optional<double> rating, const QString& players) {
+        files.push_back(std::make_unique<QTemporaryFile>());
+        CHECK(files.back()->open());
+        auto row = LeafRow(files.back()->fileName(), title, kProgram + 0x80 + files.size(), {}, {});
+        if (rating) {
+            row.front()->setData(*rating, GameListItemPath::RatingRole);
+        }
+        row.front()->setData(players, GameListItemPath::PlayersRole);
+        f.base.source->AddEntry(row, f.base.folder);
+    };
+    add(QStringLiteral("Zero"), 0.0, QStringLiteral("1-4"));
+    add(QStringLiteral("Half"), 0.5, {});
+    add(QStringLiteral("Full"), 1.0, {});
+    add(QStringLiteral("None"), std::nullopt, {});
+    f.base.source->DonePopulating({});
+    QApplication::processEvents();
+    auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    CHECK(view != nullptr);
+    if (view == nullptr) {
+        return;
+    }
+    const auto select = [&](const char* title) {
+        view->setCurrentIndex(RowTitled(view, QLatin1String(title)));
+        QApplication::processEvents();
+    };
+    const QString full(QChar(0x2605));
+    const QString empty(QChar(0x2606));
+    select("Zero");
+    CHECK(leaf("whole")->Text() == empty.repeated(5) && leaf("halves")->Text() == QStringLiteral("----"));
+    CHECK(leaf("players")->Text() == QStringLiteral("Players: 1-4") && leaf("players")->isVisible());
+    select("Half");
+    // 0.5 of five whole stars rounds up to three; of four with halves it is two exactly.
+    CHECK(leaf("whole")->Text() == full.repeated(3) + empty.repeated(2) &&
+          leaf("halves")->Text() == QStringLiteral("**--"));
+    // No players: the prefix and the icon collapse with the field.
+    CHECK(leaf("players")->Text().isEmpty() && !leaf("players")->isVisible() &&
+          !leaf("players")->IconLabel()->isVisible());
+    select("Full");
+    CHECK(leaf("whole")->Text() == full.repeated(5) && leaf("halves")->Text() == QStringLiteral("****"));
+    select("None");
+    CHECK(!leaf("whole")->isVisible() && !leaf("halves")->isVisible());
+    // A half step of its own: 0.35 of four is 2.8 halves, so one star and a half; whole, 1.4 rounds to one.
+    CHECK(DesktopTheme::StarText(0.35, 4, {QStringLiteral("*"), QStringLiteral("+"), QStringLiteral("-")}) ==
+          QStringLiteral("*+--"));
+    CHECK(DesktopTheme::StarText(0.35, 4, {QStringLiteral("*"), QString{}, QStringLiteral("-")}) ==
+          QStringLiteral("*---"));
+}
+
 void ExerciseNarrowLayout() {
     ThemeFixture f;
     auto package = ParseOrDie(Json::parse(R"json({
@@ -5791,6 +5874,7 @@ void ExerciseTheme() {
     ExerciseMetadataSourceArt();
     ExerciseThemeLeaves();
     ExerciseNarrowLayout();
+    ExerciseTextFormat();
     ExerciseLeafPackageArt();
     ExerciseTreeOrdinal();
     ExerciseRouterLabelLanguage();
