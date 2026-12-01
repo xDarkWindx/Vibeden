@@ -168,41 +168,26 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
     }
 }
 
-bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
-                                Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
-                                BufferCache& buffer_cache, TextureCache& texture_cache) {
-    // docs/draw-path-plan.md 24 (PD-0), statistics only: the sides of the dispatch, as in GraphicsPipeline::ConfigureImpl.
-    const bool sides_on = VideoCommon::BackStats::SidesProbes();
-    VideoCommon::BackStats::SidesDraw sides_draw{sides_on, VideoCommon::DrawSides::Path::Compute};
-    {
-        const VideoCommon::BackStats::SideScope acquire_side{sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedQueueAcquire};
-        guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
-    }
-
-    VideoCommon::BackStats::SideScope storage_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
-    buffer_cache.SetComputeUniformBufferState(info.constant_buffer_mask, &uniform_buffer_sizes);
-    buffer_cache.UnbindComputeStorageBuffers();
-    size_t ssbo_index{};
-    for (const auto& desc : info.storage_buffers_descriptors) {
-        ASSERT(desc.count == 1);
-        // The proven write extent goes with the descriptor; the cache resolves it for this dispatch (inventory 7.9.26).
-        // Inventory 7.9.42: a buffer behind a pointer table carries the entry's offset in it.
-        buffer_cache.BindComputeStorageBuffer(ssbo_index, desc.cbuf_index, desc.cbuf_offset,
-                                              desc.is_written, desc.write_extent, desc.indirect_offset);
-        ++ssbo_index;
-    }
-    storage_side.End();
-
-    VideoCommon::BackStats::SideScope handles_side{sides_on, VideoCommon::DrawSides::Side::Texture};
-    texture_cache.SynchronizeDescriptors(true);
-
+// docs/critical-path-study.md 10.141 DC1: what the parts of Configure hand each other. The handle words are captured once and
+// the texture side decodes them; the views and samplers go from the texture side's resolution to its descriptors (and, with
+// texel buffers, to the buffer cache's texel binds); the rescaling words are filled by the image descriptors.
+struct ComputePipeline::SidesScratch {
+    boost::container::small_vector<u32, 64> handle_words;
     boost::container::small_vector<VideoCommon::ImageViewInOut, 64> views;
     boost::container::small_vector<VideoCommon::SamplerId, 64> samplers;
+    RescalingPushConstant rescaling;
+    bool sides_on{};
+};
 
+// The handle words, one per array element, in the order of the descriptors (texture buffers, image buffers, textures,
+// images): the texture side's guest memory reads besides the tables, so that a later step can take them from the capture
+// instead of the memory. Raw: TexturePair splits them where they are used.
+void ComputePipeline::CaptureHandles(const Tegra::Engines::KeplerCompute& kepler_compute,
+                                     Tegra::MemoryManager& gpu_memory, SidesScratch& scratch) const {
+    const VideoCommon::BackStats::SideScope capture_side{scratch.sides_on, VideoCommon::DrawSides::Side::Texture};
     const auto& qmd{kepler_compute.launch_description};
     const auto& cbufs{qmd.const_buffer_config};
-    const bool via_header_index{qmd.linked_tsc != 0};
-    const auto read_handle{[&](const auto& desc, u32 index) {
+    const auto read_word{[&](const auto& desc, u32 index) -> u32 {
         ASSERT(((qmd.const_buffer_enable_mask >> desc.cbuf_index) & 1) != 0);
         const u32 index_offset{index << desc.size_shift};
         const u32 offset{desc.cbuf_offset + index_offset};
@@ -221,14 +206,60 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                 const u32 lhs_raw{word_in(desc.cbuf_index, offset, addr) << desc.shift_left};
                 const u32 rhs_raw{word_in(desc.secondary_cbuf_index, secondary_offset, separate_addr)
                                   << desc.secondary_shift_left};
-                return TexturePair(lhs_raw | rhs_raw, via_header_index);
+                return lhs_raw | rhs_raw;
             }
         }
-        return TexturePair(word_in(desc.cbuf_index, offset, addr), via_header_index);
+        return word_in(desc.cbuf_index, offset, addr);
     }};
+    const auto capture{[&](const auto& descriptors) {
+        for (const auto& desc : descriptors) {
+            for (u32 index = 0; index < desc.count; ++index) {
+                scratch.handle_words.push_back(read_word(desc, index));
+            }
+        }
+    }};
+    scratch.handle_words.clear();
+    capture(info.texture_buffer_descriptors);
+    capture(info.image_buffer_descriptors);
+    capture(info.texture_descriptors);
+    capture(info.image_descriptors);
+}
+
+// Buffer side, first part: the uniform state and the storage binds (their addresses are read from the constant buffers).
+void ComputePipeline::BindBufferSide(BufferCache& buffer_cache, SidesScratch& scratch) {
+    const VideoCommon::BackStats::SideScope storage_side{scratch.sides_on, VideoCommon::DrawSides::Side::Buffer};
+    buffer_cache.SetComputeUniformBufferState(info.constant_buffer_mask, &uniform_buffer_sizes);
+    buffer_cache.UnbindComputeStorageBuffers();
+    size_t ssbo_index{};
+    for (const auto& desc : info.storage_buffers_descriptors) {
+        ASSERT(desc.count == 1);
+        // The proven write extent goes with the descriptor; the cache resolves it for this dispatch (inventory 7.9.26).
+        // Inventory 7.9.42: a buffer behind a pointer table carries the entry's offset in it.
+        buffer_cache.BindComputeStorageBuffer(ssbo_index, desc.cbuf_index, desc.cbuf_offset,
+                                              desc.is_written, desc.write_extent, desc.indirect_offset);
+        ++ssbo_index;
+    }
+}
+
+// Texture side, first part: the compute tables of the texture cache (TIC and TSC from the engine).
+void ComputePipeline::SyncTextureTables(TextureCache& texture_cache, SidesScratch& scratch) {
+    const VideoCommon::BackStats::SideScope tables_side{scratch.sides_on, VideoCommon::DrawSides::Side::Texture};
+    texture_cache.SynchronizeDescriptors(true);
+}
+
+// Texture side, second part: the views and samplers of the captured words, the views resolved by the texture cache.
+void ComputePipeline::ResolveTextureSide(const Tegra::Engines::KeplerCompute& kepler_compute, TextureCache& texture_cache,
+                                         SidesScratch& scratch) {
+    const VideoCommon::BackStats::SideScope handles_side{scratch.sides_on, VideoCommon::DrawSides::Side::Texture};
+    const bool via_header_index{kepler_compute.launch_description.linked_tsc != 0};
+    const u32* word{scratch.handle_words.data()};
+    auto& views{scratch.views};
+    auto& samplers{scratch.samplers};
+    views.clear();
+    samplers.clear();
     const auto add_image{[&](const auto& desc, bool blacklist) {
         for (u32 index = 0; index < desc.count; ++index) {
-            const auto handle{read_handle(desc, index)};
+            const auto handle{TexturePair(*word++, via_header_index)};
             views.push_back({
                 .index = handle.first,
                 .blacklist = blacklist,
@@ -244,7 +275,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     }
     for (const auto& desc : info.texture_descriptors) {
         for (u32 index = 0; index < desc.count; ++index) {
-            const auto handle{read_handle(desc, index)};
+            const auto handle{TexturePair(*word++, via_header_index)};
             views.push_back({handle.first});
 
             VideoCommon::SamplerId sampler = texture_cache.GetSamplerId(handle.second, true);
@@ -254,24 +285,28 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     for (const auto& desc : info.image_descriptors) {
         add_image(desc, desc.is_written);
     }
+    ASSERT(word == scratch.handle_words.data() + scratch.handle_words.size());
     texture_cache.FillImageViews(std::span(views.data(), views.size()), true);
-    handles_side.End();
+}
 
+// Between the sides: the texel buffer binds. The view comes from the texture side and the binding goes to the buffer cache,
+// so a pipeline with texel buffers needs the texture side's resolution before the buffer side's update.
+void ComputePipeline::BindTexelBuffers(BufferCache& buffer_cache, TextureCache& texture_cache, SidesScratch& scratch) {
     {
-        const VideoCommon::BackStats::SideScope unbind_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        const VideoCommon::BackStats::SideScope unbind_side{scratch.sides_on, VideoCommon::DrawSides::Side::Buffer};
         buffer_cache.UnbindComputeTextureBuffers();
     }
     size_t index{};
     const auto add_buffer{[&](const auto& desc) {
         // The view comes from the texture cache and the binding goes to the buffer cache: Mixed.
-        const VideoCommon::BackStats::SideScope mixed_side{sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedTextureBufferBinds};
+        const VideoCommon::BackStats::SideScope mixed_side{scratch.sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedTextureBufferBinds};
         constexpr bool is_image = std::is_same_v<decltype(desc), const ImageBufferDescriptor&>;
         for (u32 i = 0; i < desc.count; ++i) {
             bool is_written{false};
             if constexpr (is_image) {
                 is_written = desc.is_written;
             }
-            ImageView& image_view = texture_cache.GetImageView(views[index].id);
+            ImageView& image_view = texture_cache.GetImageView(scratch.views[index].id);
             PixelFormat format{image_view.format};
             if constexpr (is_image) {
                 if (const auto explicit_format{PixelFormatFromImageFormat(desc.format)}) {
@@ -286,26 +321,50 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     }};
     std::ranges::for_each(info.texture_buffer_descriptors, add_buffer);
     std::ranges::for_each(info.image_buffer_descriptors, add_buffer);
+}
 
+// Buffer side, second part: the update (uploads, storage resolution), the buffer descriptors and the barrier after copies.
+void ComputePipeline::UpdateBufferSide(BufferCache& buffer_cache, SidesScratch& scratch) {
     {
-        const VideoCommon::BackStats::SideScope buffers_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        const VideoCommon::BackStats::SideScope buffers_side{scratch.sides_on, VideoCommon::DrawSides::Side::Buffer};
         buffer_cache.UpdateComputeBuffers();
         buffer_cache.BindHostComputeBuffers();
     }
     if (buffer_cache.any_buffer_uploaded) {
-        const VideoCommon::BackStats::SideScope barrier_side{sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedPostCopyBarrier};
+        const VideoCommon::BackStats::SideScope barrier_side{scratch.sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedPostCopyBarrier};
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
     }
+}
 
-    RescalingPushConstant rescaling;
-    const VideoCommon::SamplerId* samplers_it{samplers.data()};
-    const VideoCommon::ImageViewInOut* views_it{views.data()};
+// Texture side, last part: the texture and image descriptors, after the buffer descriptors in the queue.
+void ComputePipeline::PushTextureSide(TextureCache& texture_cache, SidesScratch& scratch) {
+    const VideoCommon::SamplerId* samplers_it{scratch.samplers.data()};
+    const VideoCommon::ImageViewInOut* views_it{scratch.views.data()};
+    const VideoCommon::BackStats::SideScope push_side{scratch.sides_on, VideoCommon::DrawSides::Side::Texture};
+    PushImageDescriptors(texture_cache, guest_descriptor_queue, info, scratch.rescaling, samplers_it, views_it);
+}
+
+bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
+                                Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
+                                BufferCache& buffer_cache, TextureCache& texture_cache) {
+    // docs/draw-path-plan.md 24 (PD-0), statistics only: the sides of the dispatch, as in GraphicsPipeline::ConfigureImpl.
+    SidesScratch scratch;
+    scratch.sides_on = VideoCommon::BackStats::SidesProbes();
+    VideoCommon::BackStats::SidesDraw sides_draw{scratch.sides_on, VideoCommon::DrawSides::Path::Compute};
     {
-        const VideoCommon::BackStats::SideScope push_side{sides_on, VideoCommon::DrawSides::Side::Texture};
-        PushImageDescriptors(texture_cache, guest_descriptor_queue, info, rescaling, samplers_it,
-                             views_it);
+        const VideoCommon::BackStats::SideScope acquire_side{scratch.sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedQueueAcquire};
+        guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
     }
+    // docs/critical-path-study.md 10.141 DC1: the parts in the order of before.
+    BindBufferSide(buffer_cache, scratch);
+    SyncTextureTables(texture_cache, scratch);
+    CaptureHandles(kepler_compute, gpu_memory, scratch);
+    ResolveTextureSide(kepler_compute, texture_cache, scratch);
+    BindTexelBuffers(buffer_cache, texture_cache, scratch);
+    UpdateBufferSide(buffer_cache, scratch);
+    PushTextureSide(texture_cache, scratch);
+    const RescalingPushConstant& rescaling{scratch.rescaling};
     sides_draw.End(); // the record of the dispatch is not part of the sides
 
     if (!is_built.load(std::memory_order::relaxed)) {

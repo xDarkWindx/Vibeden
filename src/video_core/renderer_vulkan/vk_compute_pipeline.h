@@ -62,6 +62,19 @@ public:
     }
 
 private:
+    // docs/critical-path-study.md 10.141 DC1: the parts of Configure (the handle capture, the buffer side and the texture
+    // side, each side in two steps, and the texel buffer binds between them) and what they hand each other.
+    struct SidesScratch;
+    void CaptureHandles(const Tegra::Engines::KeplerCompute& kepler_compute, Tegra::MemoryManager& gpu_memory,
+                        SidesScratch& scratch) const;
+    void BindBufferSide(BufferCache& buffer_cache, SidesScratch& scratch);
+    void SyncTextureTables(TextureCache& texture_cache, SidesScratch& scratch);
+    void ResolveTextureSide(const Tegra::Engines::KeplerCompute& kepler_compute, TextureCache& texture_cache,
+                            SidesScratch& scratch);
+    void BindTexelBuffers(BufferCache& buffer_cache, TextureCache& texture_cache, SidesScratch& scratch);
+    void UpdateBufferSide(BufferCache& buffer_cache, SidesScratch& scratch);
+    void PushTextureSide(TextureCache& texture_cache, SidesScratch& scratch);
+
     const Device& device;
     vk::PipelineCache& pipeline_cache;
     GuestDescriptorQueue& guest_descriptor_queue;
