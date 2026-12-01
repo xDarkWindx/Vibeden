@@ -334,6 +334,15 @@ struct GpuWrittenListCounters {
     std::array<std::atomic<u64>, 7> copy_fallbacks_stale{};
     std::atomic<u64> copy_fallbacks_tick{};       ///< ... downloaded: the copy's tick was not submitted (an error)
     std::atomic<u64> copy_wait_ticks{};           ///< Time waiting for copy ticks, with the cache's lock held (LW2-D4)
+    // docs/critical-path-study.md 10.144 (HT1): the handle table as the second reader of those copies; nobody reads them yet.
+    std::atomic<u64> ht_pages{};            ///< Gauge: pages registered for the handle table reader
+    std::atomic<u64> ht_refused{};          ///< Pages refused at the limit (BufferCache::HANDLE_TABLE_PAGE_LIMIT; also logged)
+    std::atomic<u64> ht_copies{};           ///< Page copies recorded for registered pages
+    std::atomic<u64> ht_copy_bytes{};       ///< ... the bytes of the buffers they hold
+    std::atomic<u64> ht_producer_no_copy{}; ///< Registered pages a producer wrote that got no copy (unordered, or on no buffer)
+    /// The tables of the lent draws by what HandleTableCopies::CheckRange says of them (Verdict order): current, covered in
+    /// part, not registered (first sight), registered with no copy, changed since the copy.
+    std::array<std::atomic<u64>, 5> ht_checks{};
     // Gauges (last writer), doubles stored as their bits: n_hat, then S, E and C in ticks, then b in entries.
     std::atomic<u64> auto_entries_per_epoch{};
     std::atomic<u64> auto_snapshot_ticks{};

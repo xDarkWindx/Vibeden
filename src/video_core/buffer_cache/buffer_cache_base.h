@@ -43,6 +43,7 @@
 #include "video_core/buffer_cache/compute_storage_mask.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
+#include "video_core/buffer_cache/handle_table_copies.h"
 #include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/buffer_cache/read_downloads.h"
 #include "video_core/buffer_cache/read_traps.h"

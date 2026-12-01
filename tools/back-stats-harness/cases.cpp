@@ -919,6 +919,32 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the producer c
                          "0/s; waits for copy ticks with the cache's lock held 0 us/s"));
 }
 
+TEST_CASE("BackStats levels: the basic GPU-written list line says the handle table copies and takes them (HT1, 10.144)",
+          "[back-stats]") {
+    // docs/critical-path-study.md 10.144 (HT1): pages registered is a gauge (it stays), the others per second and taken;
+    // the five verdicts of the lent draws' tables in the order of HandleTableCopies::Verdict.
+    NewGame("1");
+    auto& lists = shared.gpu_lists;
+    lists.ht_pages.store(12, std::memory_order_relaxed);
+    Add(lists.ht_refused, 30);
+    Add(lists.ht_copies, 40);
+    Add(lists.ht_copy_bytes, 500);
+    Add(lists.ht_producer_no_copy, 50);
+    for (size_t verdict = 0; verdict < lists.ht_checks.size(); ++verdict) {
+        Add(lists.ht_checks[verdict], 10 * (verdict + 1));
+    }
+    const std::string line = Find(Window(), "GPU-written command lists (15.13):");
+    REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, "handle table copies (HT1, critical-path-study 10.144, nobody reads them yet): pages registered "
+                         "12, refused at the limit 3/s, copies 4/s (50 B/s), producer pages left without a copy 5/s; "
+                         "the tables of lent draws found: current 1/s, covered in part 2/s, not registered 3/s, "
+                         "registered with no copy 4/s, changed since the copy 5/s"));
+    const std::string next = Find(Window(), "GPU-written command lists (15.13):");
+    CHECK(Contains(next, "pages registered 12, refused at the limit 0/s, copies 0/s (0 B/s), producer pages left "
+                         "without a copy 0/s; the tables of lent draws found: current 0/s, covered in part 0/s, not "
+                         "registered 0/s, registered with no copy 0/s, changed since the copy 0/s"));
+}
+
 TEST_CASE("BackStats levels: the auto fragment of the GPU-written list line says the decider's gauges in the report's "
           "microseconds and takes its counters (15.65)",
           "[back-stats]") {

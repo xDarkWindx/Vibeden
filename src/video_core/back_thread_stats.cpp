@@ -130,6 +130,7 @@ void BeginSession() {
     // not counts the report takes: the new game starts with none (its buffer cache is new).
     shared.gpu_lists.known_pages.store(0, std::memory_order_relaxed);
     shared.gpu_lists.word_intervals.store(0, std::memory_order_relaxed);
+    shared.gpu_lists.ht_pages.store(0, std::memory_order_relaxed); // HT1: the pages of the old game's tables
     // 15.65: the gauges of gpu_list_reads=auto belong to the old game's decider.
     StoreAutoGauges(0.0, 0.0, 0.0, 0.0, 0.0);
     // R5 (docs/architecture-plan.md 12.6.6): the health signs of the [Health] block start again with it too.
@@ -1612,7 +1613,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "copy {:.0f}/s (after CPU writes {:.0f}/s), downloaded instead: no copy {:.0f}/s, copy short of the GPU words {:.0f}/s, changed "
                    "since the producer {:.0f}/s (draw {:.0f}/s, inline {:.0f}/s, clear {:.0f}/s, upload {:.0f}/s, CPU "
                    "{:.0f}/s, delete {:.0f}/s), tick not submitted (an error) {:.0f}/s; waits for copy ticks with the "
-                   "cache's lock held {:.0f} us/s",
+                   "cache's lock held {:.0f} us/s; handle table copies (HT1, critical-path-study 10.144, nobody reads "
+                   "them yet): pages registered {}, refused at the limit {:.0f}/s, copies {:.0f}/s ({:.0f} B/s), "
+                   "producer pages left without a copy {:.0f}/s; the tables of lent draws found: current {:.0f}/s, "
+                   "covered in part {:.0f}/s, not registered {:.0f}/s, registered with no copy {:.0f}/s, changed since "
+                   "the copy {:.0f}/s",
                    per_s(Take(lists.positive)), per_s(Take(lists.unavailable)), per_s(Take(lists.resumed)),
                    per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), us_per_s(Take(lists.apply_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
@@ -1635,7 +1640,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(lists.copy_hits_after_cpu)), per_s(Take(lists.copy_fallbacks_new)),
                    per_s(Take(lists.copy_fallbacks_incomplete)), per_s(stale_total), per_s(stale[1]), per_s(stale[2]),
                    per_s(stale[3]), per_s(stale[4]), per_s(stale[5]), per_s(stale[6]),
-                   per_s(Take(lists.copy_fallbacks_tick)), us_per_s(Take(lists.copy_wait_ticks)));
+                   per_s(Take(lists.copy_fallbacks_tick)), us_per_s(Take(lists.copy_wait_ticks)),
+                   lists.ht_pages.load(std::memory_order_relaxed), per_s(Take(lists.ht_refused)),
+                   per_s(Take(lists.ht_copies)), per_s(Take(lists.ht_copy_bytes)), per_s(Take(lists.ht_producer_no_copy)),
+                   per_s(Take(lists.ht_checks[0])), per_s(Take(lists.ht_checks[1])), per_s(Take(lists.ht_checks[2])),
+                   per_s(Take(lists.ht_checks[3])), per_s(Take(lists.ht_checks[4])));
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "

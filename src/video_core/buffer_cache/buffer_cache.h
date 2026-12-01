@@ -3577,6 +3577,15 @@ bool BufferCache<P>::RecordListedPageCopies() {
             if (BackStats::Enabled()) {
                 BackStats::Add(BackStats::shared.gpu_lists.copy_skipped_unordered, 1);
             }
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Basic)) {
+                // HT1: the registered table pages this producer wrote are left with a copy older than the producer.
+                u64 table_pages = 0;
+                for (const u64 page : pages) {
+                    const auto* const entry = list_page_copies.Find(page);
+                    table_pages += entry != nullptr && entry->HasReader(C::Reader::HandleTable) ? 1 : 0;
+                }
+                BackStats::Add(BackStats::shared.gpu_lists.ht_producer_no_copy, table_pages);
+            }
             // AUD-D8: nothing fails silently; the log does not depend on the statistics (first 8 and powers of two).
             static Common::LogBudget budget{8};
             if (const auto note = budget.Next(); note.log) {
@@ -3620,13 +3629,26 @@ bool BufferCache<P>::RecordListedPageCopies() {
         }
         // Read after every copy is recorded: the chunk the producer flushes next holds them all.
         const u64 tick = runtime.CurrentTick();
-        u64 kept = 0;
+        u64 kept = 0;        // the copies of list pages: the caller flushes for them (the front waits for their tick)
+        u64 table_copies = 0; // HT1: the copies of registered table pages, and the bytes they hold
+        u64 table_bytes = 0;
+        u64 table_missing = 0; // HT1: registered table pages the producer wrote that got no copy
         for (Recorded& copy : recorded) {
+            const auto* const entry = list_page_copies.Find(copy.page);
+            const bool list_page = entry != nullptr && entry->HasReader(C::Reader::List);
+            const bool table_page = entry != nullptr && entry->HasReader(C::Reader::HandleTable);
             // AUD-D3: a page with a piece on no buffer is incomplete (its words there are not in `covered` either).
             if (list_page_copies.RecordCopy(copy.page, tick, copy.covered, copy.bytes == C::PageSize, copy.staging)) {
-                ++kept;
+                kept += list_page ? 1 : 0;
+                if (table_page) {
+                    // A page on no buffer holds nothing: the producer wrote it and no copy of it exists.
+                    table_copies += copy.bytes != 0 ? 1 : 0;
+                    table_bytes += copy.bytes;
+                    table_missing += copy.bytes == 0 ? 1 : 0;
+                }
             } else {
                 runtime.FreeDeferredStagingBuffer(copy.staging); // not queued by a producer: never expected
+                table_missing += table_page ? 1 : 0;
             }
         }
         namespace BackStats = VideoCommon::BackStats;
@@ -3634,6 +3656,14 @@ bool BufferCache<P>::RecordListedPageCopies() {
             BackStats::Add(BackStats::shared.gpu_lists.copy_flushes, 1);
             BackStats::Add(BackStats::shared.gpu_lists.copy_pages, kept);
         }
+        if ((table_copies | table_missing) != 0 &&
+            BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Basic)) {
+            BackStats::Add(BackStats::shared.gpu_lists.ht_copies, table_copies);
+            BackStats::Add(BackStats::shared.gpu_lists.ht_copy_bytes, table_bytes);
+            BackStats::Add(BackStats::shared.gpu_lists.ht_producer_no_copy, table_missing);
+        }
+        // HT1: only the copies of list pages ask the caller to flush; the copy of a table page nobody waits for stays in
+        // the open chunk until the next flush (HT3 decides how its tick gets submitted, 10.146 HT-B1).
         return kept != 0;
     }
 }
@@ -3659,6 +3689,14 @@ void BufferCache<P>::NoteListPageBufferMutation(DAddr device_addr, u64 size,
         gpu_written_registry.ForEachListPieceInRange(device_addr, size, [&](u64 start, u64 end) {
             list_page_copies.NoteMutation(start, end - start, kind);
         });
+        // HT1 (docs/critical-path-study.md 10.144): the pages of the handle table reader see the same mutations, so a
+        // producer's write queues its copy and any other write makes it stale. A page that is also a list page is noted
+        // twice: the count only grows, and the copy is the page's.
+        if (!handle_table_pages.Empty()) {
+            handle_table_pages.ForEachInRange(device_addr, size, [&](u64 start, u64 end) {
+                list_page_copies.NoteMutation(start, end - start, kind, VideoCommon::ListPageCopies::Reader::HandleTable);
+            });
+        }
     }
 }
 
@@ -3669,9 +3707,25 @@ void BufferCache<P>::NoteHandleTableRange(DAddr device_addr, u64 size) {
         if (!gpu_written_lists || size == 0) {
             return;
         }
+        namespace BackStats = VideoCommon::BackStats;
+        static_assert(VideoCommon::HandleTableCopies::NumVerdicts ==
+                      std::tuple_size_v<decltype(BackStats::shared.gpu_lists.ht_checks)>);
+        const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                             VideoCommon::BackStatsSelection::Level::Basic);
+        auto& lists = BackStats::shared.gpu_lists;
+        if (stats) {
+            // Before the pages are registered: how the lent draw finds the table's copies now (the first sight of a table
+            // is "not registered"; a later draw of it says whether a producer's copy is there, and current).
+            const auto verdict = VideoCommon::HandleTableCopies::CheckRange(list_page_copies, device_addr, size);
+            BackStats::Add(lists.ht_checks[static_cast<size_t>(verdict)], 1);
+        }
         const auto registered = list_page_copies.Register(
             device_addr, size, C::Reader::HandleTable, HANDLE_TABLE_PAGE_LIMIT,
             [&](u64 page) { handle_table_pages.Add(page * C::PageSize, C::PageSize); });
+        if (stats) {
+            BackStats::Add(lists.ht_refused, registered.refused);
+            lists.ht_pages.store(list_page_copies.RegisteredCount(C::Reader::HandleTable), std::memory_order_relaxed);
+        }
         if (registered.refused != 0) {
             // Nothing fails silently: the table stays lent, as before, and the log says why (first 8 and powers of two).
             static Common::LogBudget budget{8};
