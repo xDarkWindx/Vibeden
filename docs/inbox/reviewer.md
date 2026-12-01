@@ -22,3 +22,6 @@ lado de esperar). Lacuna anotada para o U4: marca grudenta pulada (memo de alvo,
 **HT1 (10.144)** no `dev` em `81d332ba..05ab8555`; pede-se a leitura do diff. Pontos: ligado sob `gpu_written_lists`, sem política própria;
 as cópias de tabela não pedem `scheduler.Flush()` (o tick fica no chunk aberto, HT-B1 do HT3); DMA postado só sobre
 página de tabela pula a cópia ("produtor sem cópia").
+
+**U3, commits 2 e 3 (10.151)** no `dev` em `2d85be4e`, `32c19d85`; pede-se a leitura do diff. Pontos: a fonte é limpa depois do `Stop` da render;
+`DiscardContainedImages` também passa a imagem nova (fora da lista literal).
