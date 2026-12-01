@@ -119,11 +119,13 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
         LOG_INFO(HW_GPU, "[HandleTableCopies] off: handle_table_read=lend registers no handle table page and copies none "
                          "(docs/critical-path-study.md 10.156)");
     }
-    // docs/critical-path-study.md 10.163 item 2 (LR1): the policy read_landing, said when it is not the default.
+    // docs/critical-path-study.md 10.163 item 2 (LR1) and 10.171 item 2: the policy read_landing, said once where read
+    // downloads exist: batch is the default, entry the path of before.
     if (Core::Policy::Session().read_landing == Core::Policy::ReadLanding::Batch) {
         if (read_landing_batch) {
             LOG_INFO(HW_GPU,
-                     "[ReadLanding] read_landing=batch (docs/critical-path-study.md 10.163 LR1): the read downloads a call "
+                     "[ReadLanding] read_landing=batch (default since docs/critical-path-study.md 10.171 item 2; select "
+                     "read_landing=entry for the path of before): the read downloads a call "
                      "lands take one photo of the CPU writes held before the first and one after the last, not two each; "
                      "a batch with a held write over any entry or an apply pending drops every early entry (counted, "
                      "'dropped for the batch'); counters on the \"Read landing\" line");
@@ -131,6 +133,10 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
             LOG_WARNING(HW_GPU, "[ReadLanding] read_landing=batch is inactive: no read download is landed here "
                                 "(native_read_back=fence, OpenGL, or no memory maps); nothing changes");
         }
+    } else if (read_back_async) {
+        LOG_INFO(HW_GPU, "[ReadLanding] read_landing=entry (docs/critical-path-study.md 10.163 LR1): each read download a "
+                         "call lands takes its own two photos of the CPU writes held, the path before 10.171 item 2 made "
+                         "batch the default");
     }
     if (download_lots_policy && IS_OPENGL) {
         // docs/critical-path-study.md 10.152 SB2: only the Vulkan rasterizer hands a seat (and says the mode itself).

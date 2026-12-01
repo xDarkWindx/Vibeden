@@ -72,9 +72,14 @@ const std::string download_lots_default =
 // posted_dispatch (docs/critical-path-study.md 10.153 DC3) at its default (off) comes before it.
 const std::string posted_dispatch_default =
     ", posted_dispatch=off (origin: default; compat; boundary: process)" + download_lots_default;
-// read_landing (docs/critical-path-study.md 10.163 LR1) at its default (entry) comes before it.
+// read_landing (docs/critical-path-study.md 10.163 LR1 and 10.171 item 2) at its default (batch since 10.171 item 2, entry
+// before) comes before it.
+const std::string read_landing_batch_text =
+    "experimental: default since critical-path-study.md 10.171 item 2: the read downloads a call lands take one photo of "
+    "the held CPU writes before the first and one after the last, not two each; a marked batch drops every early entry "
+    "(10.163 LR1); A/B against entry done (10.170, 10.173); boundary: process)";
 const std::string read_landing_default =
-    ", read_landing=entry (origin: default; compat; boundary: process)" + posted_dispatch_default;
+    ", read_landing=batch (origin: default; " + read_landing_batch_text + posted_dispatch_default;
 // render_marks (docs/critical-path-study.md 10.153 U4) at its default (sticky) comes before it.
 const std::string render_marks_default =
     ", render_marks=sticky (origin: default; compat; boundary: process)" + read_landing_default;
@@ -3109,12 +3114,13 @@ TEST_CASE("policy render_marks: sticky by default, ledger and verify selectable,
     CHECK(P::IndexOf("render_marks") == P::kEntries.size() - 5);
 }
 
-TEST_CASE("policy read_landing: entry by default, batch selectable, said in the effective line; no alias",
+TEST_CASE("policy read_landing: batch by default (10.171 item 2), entry selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.163 item 2 (LR1): how the buffer cache lands the read downloads a call pops.
-    CHECK(Resolve().read_landing == P::ReadLanding::Entry);
+    // docs/critical-path-study.md 10.163 item 2 (LR1) and 10.171 item 2: how the buffer cache lands the read downloads a
+    // call pops; entry is the path of before.
+    CHECK(Resolve().read_landing == P::ReadLanding::Batch);
     CHECK(P::Sel(Resolve().resolution, "read_landing").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "read_landing").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "read_landing").mode == 1);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(read_landing_default));
     {
         const auto s = Resolve({{"EDEN_POLICY", "read_landing=batch"}});
@@ -3124,10 +3130,7 @@ TEST_CASE("policy read_landing: entry by default, batch selectable, said in the 
         // It moves no other policy (the read-back mode it acts under stays at its default).
         CHECK(s.native_read_back == Resolve().native_read_back);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", read_landing=batch (origin: EDEN_POLICY; experimental: the read downloads a call lands take one photo of "
-            "the held CPU writes before the first and one after the last, not two each; a marked batch drops every "
-            "early entry (critical-path-study.md 10.163 LR1); boundary: process)" +
-            posted_dispatch_default));
+            ", read_landing=batch (origin: EDEN_POLICY; " + read_landing_batch_text + posted_dispatch_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "read_landing=entry"}});
@@ -3140,7 +3143,7 @@ TEST_CASE("policy read_landing: entry by default, batch selectable, said in the 
                             "read_landing=lot", "read_landing=batch,read_landing=entry"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.read_landing == P::ReadLanding::Entry); // an invalid value keeps the default
+        CHECK(s.read_landing == P::ReadLanding::Batch); // an invalid value keeps the default
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -3151,7 +3154,7 @@ TEST_CASE("policy read_landing: entry by default, batch selectable, said in the 
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.modes[1].name == "batch");
     CHECK(entry.modes[1].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::ReadLanding::Entry) == 0);

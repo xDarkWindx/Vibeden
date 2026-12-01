@@ -287,7 +287,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 71> LINES{{
+const std::array<ExpectedLine, 72> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Threads: ", Level::Basic, Group::Perf}, // 3.38: from Common::ThreadBudget, the report's own reader
@@ -335,6 +335,8 @@ const std::array<ExpectedLine, 71> LINES{{
     {"Read back (native_read_back=", Level::Medium, Group::Storage},
     {"Read back wait (native_read_back=", Level::Medium, Group::Storage},
     {"Read back early (native_read_back=", Level::Medium, Group::Storage},
+    // 10.163 LR1: printed while read_landing is batch, the default since 10.171 item 2.
+    {"Read landing (read_landing=batch):", Level::Medium, Group::Storage},
     {"Acquire equal (SL-3,", Level::Medium, Group::Split},
     {"Front release notes (SL-4,", Level::Medium, Group::Split},
     {"Render thread packets (XP-3,", Level::Medium, Group::Split},
@@ -500,7 +502,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 11}, {"2", Level::Medium, 39}, {"3", Level::Full, 71}}}) {
+             {{"1", Level::Basic, 11}, {"2", Level::Medium, 40}, {"3", Level::Full, 72}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -514,7 +516,7 @@ TEST_CASE("BackStats levels: each level prints the lines of the table, in the or
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 19);
+    CHECK(expected.size() == 20);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {
@@ -2226,10 +2228,38 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // always on (E1-B)
         CHECK_FALSE(Has(lines, "Fence post (")); // posted_fence=off by default (10.147 FN1)
         CHECK_FALSE(Has(lines, "Handle table read (")); // handle_table_read=lend by default (10.144 HT2)
-        CHECK_FALSE(Has(lines, "Read landing (")); // read_landing=entry by default (10.163 LR1)
+        CHECK(Has(lines, "Read landing (read_landing=batch):")); // read_landing=batch by default (10.171 item 2)
+        {
+            // docs/critical-path-study.md 10.163 LR1: the line prints at the medium level (storage) while read_landing=batch
+            // (the default since 10.171 item 2), and takes the window's counters (ticks over 3000 per microsecond, ten seconds).
+            REQUIRE(Core::Policy::Session().read_landing == Core::Policy::ReadLanding::Batch);
+            NewGame("2");
+            Add(shared.read_landing_batches, 20);
+            Add(shared.read_landing_entries, 60);
+            Max(shared.read_landing_entries_max, 7);
+            Add(shared.read_landing_photos, 30);
+            Add(shared.read_landing_held, 300);
+            Max(shared.read_landing_held_max, 40);
+            Add(shared.read_landing_ticks, 3000 * 500);
+            Max(shared.read_landing_ticks_max, 3000 * 90);
+            Add(shared.read_early_dropped_for_batch, 4);
+            Add(shared.read_early_dropped_for_batch_bytes, 256);
+            const std::string line = Find(Window(), "Read landing (read_landing=batch): ");
+            REQUIRE_FALSE(line.empty());
+            CHECK(Contains(line, "batches 2/s with 3.00 entries each (most 7); photos of the held CPU writes 3/s with 10.0 "
+                                 "runs each (most 40); 25.0 us per batch (longest 90.0 us), 0.05 ms/s; early copies dropped "
+                                 "for the batch 4 (256 bytes)"));
+            CHECK(shared.read_landing_batches.load() == 0);
+            CHECK(shared.read_landing_ticks_max.load() == 0);
+            CHECK(shared.read_early_dropped_for_batch.load() == 0);
+            CHECK(Contains(Find(Window(), "Read landing ("),
+                           "batches 0/s with 0.00 entries each (most 0); photos of the held CPU writes 0/s with 0.0 runs each "
+                           "(most 0); 0.0 us per batch (longest 0.0 us), 0.00 ms/s; early copies dropped for the batch 0 (0 "
+                           "bytes)"));
+        }
         const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
         for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence", "3 EDEN_POLICY=posted_fence=on",
-                                "4 EDEN_POLICY=handle_table_read=verify", "5 EDEN_POLICY=read_landing=batch"}) {
+                                "4 EDEN_POLICY=handle_table_read=verify", "5 EDEN_POLICY=read_landing=entry"}) {
             INFO(arm);
             const std::filesystem::path log =
                 std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
@@ -2299,32 +2329,15 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         return;
     }
     if (std::string_view{child} == "5") {
-        // docs/critical-path-study.md 10.163 LR1: the line prints at the medium level (storage) while read_landing=batch,
-        // and takes the window's counters (ticks over 3000 per microsecond, ten seconds).
-        REQUIRE(Core::Policy::Session().read_landing == Core::Policy::ReadLanding::Batch);
+        // docs/critical-path-study.md 10.163 LR1: with read_landing=entry (the path of before 10.171 item 2) the line does
+        // not print, and the window still takes the counters.
+        REQUIRE(Core::Policy::Session().read_landing == Core::Policy::ReadLanding::Entry);
         NewGame("2");
         Add(shared.read_landing_batches, 20);
-        Add(shared.read_landing_entries, 60);
-        Max(shared.read_landing_entries_max, 7);
-        Add(shared.read_landing_photos, 30);
-        Add(shared.read_landing_held, 300);
-        Max(shared.read_landing_held_max, 40);
-        Add(shared.read_landing_ticks, 3000 * 500);
-        Max(shared.read_landing_ticks_max, 3000 * 90);
         Add(shared.read_early_dropped_for_batch, 4);
-        Add(shared.read_early_dropped_for_batch_bytes, 256);
-        const std::string line = Find(Window(), "Read landing (read_landing=batch): ");
-        REQUIRE_FALSE(line.empty());
-        CHECK(Contains(line, "batches 2/s with 3.00 entries each (most 7); photos of the held CPU writes 3/s with 10.0 "
-                             "runs each (most 40); 25.0 us per batch (longest 90.0 us), 0.05 ms/s; early copies dropped "
-                             "for the batch 4 (256 bytes)"));
+        CHECK_FALSE(Has(Window(), "Read landing ("));
         CHECK(shared.read_landing_batches.load() == 0);
-        CHECK(shared.read_landing_ticks_max.load() == 0);
         CHECK(shared.read_early_dropped_for_batch.load() == 0);
-        CHECK(Contains(Find(Window(), "Read landing ("),
-                       "batches 0/s with 0.00 entries each (most 0); photos of the held CPU writes 0/s with 0.0 runs each "
-                       "(most 0); 0.0 us per batch (longest 0.0 us), 0.00 ms/s; early copies dropped for the batch 0 (0 "
-                       "bytes)"));
         return;
     }
     REQUIRE_FALSE(Core::Policy::Session().gpu_written_lists_cut);

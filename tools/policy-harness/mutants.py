@@ -164,8 +164,8 @@ MUTATIONS = [
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
     # The retired e2_draw_path (docs/critical-path-study.md 10.55): an entry with its name back makes it a valid policy.
     ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 45> kEntries\{\{', 'Machine::Entry, 46> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
-    # read_landing (docs/critical-path-study.md 10.163 LR1): entry, the path of before, is the default.
-    ("rl-default-batch", REGISTRY, r'kReadLandingModes, 0,', 'kReadLandingModes, 1,'),
+    # read_landing (docs/critical-path-study.md 10.163 LR1 and 10.171 item 2): batch is the default, entry the path of before.
+    ("rl-default-entry", REGISTRY, r'kReadLandingModes, 1,', 'kReadLandingModes, 0,'),
     # download_lots (docs/critical-path-study.md 10.152 SB2): direct, the path of before, is the default.
     ("dlo-default-positional", REGISTRY, r'kDownloadLotsModes, 0,', 'kDownloadLotsModes, 1,'),
     # submit_in_packet (docs/critical-path-study.md 10.152 SB3): off, the path of before, is the default.

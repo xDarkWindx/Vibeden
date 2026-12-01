@@ -635,10 +635,11 @@ inline constexpr std::array<Machine::Mode, 3> kRenderMarksModes{{
      "diagnostic: the sticky marks decide, and the ledger's answer is compared with them; the ledger waiting where the "
      "marks run ahead is counted (disagree) and logged"},
 }};
-// read_landing (docs/critical-path-study.md 10.163 item 2, LR1; video_core/buffer_cache/read_downloads.h LandBatchObserved): how
-// the buffer cache lands the read downloads a call pops (LandReadDownloads: the reading guest thread, TickFrame, the sync
-// operation). "entry": each entry takes two photos of the CPU writes held (every manager's ForEachHeld, before and after it
-// writes), the path of before. "batch": one photo before the first entry and one after the last; the conditions of the entry
+// read_landing (docs/critical-path-study.md 10.163 item 2, LR1, and 10.171 item 2; video_core/buffer_cache/read_downloads.h
+// LandBatchObserved): how the buffer cache lands the read downloads a call pops (LandReadDownloads: the reading guest
+// thread, TickFrame, the sync operation). "entry" (the default until 10.171 item 2): each entry takes two photos of the CPU
+// writes held (every manager's ForEachHeld, before and after it writes), the path of before. "batch" (the default since
+// 10.171 item 2): one photo before the first entry and one after the last; the conditions of the entry
 // landing hold for the whole batch (a held write over any entry or an apply pending drops every early entry whole; a race
 // or a Gather after takes every early entry that wrote out of early_landed), more conservative, never less. Acts only where
 // read downloads exist (native_read_back other than fence, Vulkan with memory maps); said once as [ReadLanding]; counters
@@ -646,8 +647,9 @@ inline constexpr std::array<Machine::Mode, 3> kRenderMarksModes{{
 inline constexpr std::array<Machine::Mode, 2> kReadLandingModes{{
     {"entry", "compat", ""},
     {"batch", "experimental",
-     "the read downloads a call lands take one photo of the held CPU writes before the first and one after the last, "
-     "not two each; a marked batch drops every early entry (critical-path-study.md 10.163 LR1)"},
+     "default since critical-path-study.md 10.171 item 2: the read downloads a call lands take one photo of the held "
+     "CPU writes before the first and one after the last, not two each; a marked batch drops every early entry "
+     "(10.163 LR1); A/B against entry done (10.170, 10.173)"},
 }};
 // posted_dispatch (docs/critical-path-study.md 10.153 DC3 with the decisions of 10.168 item 2; video_core/render_view.h
 // PostedDispatchMode, same values): a direct compute dispatch. "off": the dispatch catches the render thread up and runs
@@ -747,7 +749,7 @@ inline constexpr std::array<Machine::Entry, 45> kEntries{{
     {"handle_table_read", kHandleTableReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_keep_index", kUniformKeepIndexModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"render_marks", kRenderMarksModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"read_landing", kReadLandingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"read_landing", kReadLandingModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_dispatch", kPostedDispatchModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"download_lots", kDownloadLotsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"submit_in_packet", kSubmitInPacketModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
