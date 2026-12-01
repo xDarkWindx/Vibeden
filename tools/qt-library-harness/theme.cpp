@@ -5680,10 +5680,22 @@ void CaptureThemePreview() {
     for (int i = 0; i < 8; ++i) {
         const u64 id = kProgram + 1 + static_cast<u64>(i);
         WritePreviewMedia(media, id, games[i], i * 47);
-        f.base.source->AddEntry(LeafRow(f.base.file.fileName(), QString::fromLatin1(games[i].title), id,
-                                        QStringLiteral("A short synopsis of the game, as the local metadata gives it."),
-                                        games[i].icon ? icon : QByteArray()),
-                                f.base.folder);
+        auto row = LeafRow(f.base.file.fileName(), QString::fromLatin1(games[i].title), id,
+                           i == kBare ? QString{}
+                                      : QStringLiteral("A short synopsis of the game, as the local metadata gives it."),
+                           games[i].icon ? icon : QByteArray());
+        if (i == kWithArt) {
+            // Every local metadata field (8.16), as the worker writes them from scraped/metadata.json; the
+            // bare game keeps only its title and icon (8.18 acceptance).
+            auto* item = row.front();
+            item->setData(QStringLiteral("Preview Studio"), GameListItemPath::DeveloperRole);
+            item->setData(QStringLiteral("Preview Publishing"), GameListItemPath::PublisherRole);
+            item->setData(QStringLiteral("Racing"), GameListItemPath::GenreRole);
+            item->setData(QStringLiteral("2025-06-05"), GameListItemPath::ReleaseDateRole);
+            item->setData(QStringLiteral("1-8"), GameListItemPath::PlayersRole);
+            item->setData(0.9, GameListItemPath::RatingRole);
+        }
+        f.base.source->AddEntry(row, f.base.folder);
     }
     f.base.source->DonePopulating({});
     f.base.list->SetReduceMotion(true);
