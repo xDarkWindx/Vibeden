@@ -78,6 +78,12 @@ MUTATIONS = {
         "        live_images = new LiveImagePages();",
         "        marks = new RenderPages::Marks();\n        pending = new PendingPositions();\n"
         "        if (live_images == nullptr) {\n            live_images = new LiveImagePages();\n        }"),
+    # U3 (10.151): the retire position. 10.142 U3-B1: without the + 1, a page leaves at the last packet published while
+    # the back may be building the next one, which can re-create the image and read the memory.
+    "retire-position-no-plus-one": ("        return source != nullptr ? source->load(std::memory_order_acquire) + 1 : 0;",
+                                    "        return source != nullptr ? source->load(std::memory_order_acquire) : 0;"),
+    "retire-source-kept-at-begin": ("        retire_source.store(nullptr, std::memory_order_release); // the last session's channel is gone\n",
+                                    ""),
     # UB1 (10.145): the owner "uniform keep" and its page index. A page with a live keep answering "no keep":
     "keep-add-sets-no-bit": ("            bits[page / 64] |= std::uint64_t{1} << (page % 64);\n            range = SlotRange",
                              "            range = SlotRange"),

@@ -500,6 +500,23 @@ TEST_CASE("live image: the ledger makes the bits with the marks and drops them a
     CHECK(ledger.LiveImages() == nullptr);
 }
 
+TEST_CASE("retire position: 0 with no source, the published post counter + 1 with one, 0 again after a begin",
+          "[page-ledger]") {
+    PageLedger& ledger = VideoCommon::session_page_ledger;
+    ledger.BeginSession();
+    CHECK(ledger.RetirePosition() == 0); // no render thread: no posted packet to cover
+    std::atomic<std::uint64_t> posted_published{41};
+    ledger.SetRetireSource(&posted_published);
+    CHECK(ledger.RetirePosition() == 42); // the packet the back may be building after the last one published
+    posted_published.store(99, std::memory_order_release);
+    CHECK(ledger.RetirePosition() == 100); // read at the call, not kept
+    ledger.SetRetireSource(nullptr); // the rasterizer stops the render thread
+    CHECK(ledger.RetirePosition() == 0);
+    ledger.SetRetireSource(&posted_published);
+    ledger.BeginSession(); // a session that ends without the rasterizer's clear: the begin drops the source
+    CHECK(ledger.RetirePosition() == 0);
+}
+
 TEST_CASE("live image stress: the writer retires while a reader reads the bit, then the position (ThreadSanitizer)",
           "[page-ledger]") {
     LiveImagePages live{24};

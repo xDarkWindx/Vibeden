@@ -1364,6 +1364,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 // without touching the scheduler's gate; the gate catches the render thread up when E reaches it.
                 render_view = std::make_unique<RenderViewState>();
                 auto& render_marks = VideoCommon::session_page_ledger.CreateRenderMarks();
+                // 10.151 (U3): the live image's writer raises a leaving page to the packet after the last one posted.
+                VideoCommon::session_page_ledger.SetRetireSource(&render_thread->PostedPublishedCounter());
                 posted_draws =
                     std::make_unique<PostedDraws>(render_marks, *VideoCommon::session_page_ledger.Pending());
                 lifecycle.ArmRenderPages(&posted_draws->marks, this);
@@ -1791,6 +1793,9 @@ void RasterizerVulkan::StopThreads() {
     // plays what was posted and joins the render thread before any cache goes.
     if (render_thread) {
         render_thread->Stop();
+        // R is joined and played every posted packet: no position is left to cover, and the counter goes with the
+        // channel when the rasterizer is freed (an image leaving after this, at the cache's teardown, raises none).
+        VideoCommon::session_page_ledger.SetRetireSource(nullptr);
         if (render_thread_on) {
             scheduler.SetOwnerCheck(nullptr, nullptr);
             fence_manager.SetOwnerCheck(nullptr, nullptr); // the GPU threads are joined: no entry runs while it is cleared

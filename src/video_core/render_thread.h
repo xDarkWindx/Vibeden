@@ -337,6 +337,11 @@ public:
     [[nodiscard]] std::uint64_t PostedPublished() const {
         return posted_published.load(std::memory_order_acquire);
     }
+    /// The counter PostedPublished reads, for a reader that keeps a pointer to it (the page ledger's retire position,
+    /// docs/critical-path-study.md 10.151): the channel's owner hands it out and takes it back before the channel goes.
+    [[nodiscard]] const std::atomic<std::uint64_t>& PostedPublishedCounter() const noexcept {
+        return posted_published;
+    }
     /// Any thread but R (the split's front at a drain, E4e): waits until R retired every packet posted before the call.
     /// Returns whether it waited. A no-op without a running R.
     bool WaitForAllPosted() {

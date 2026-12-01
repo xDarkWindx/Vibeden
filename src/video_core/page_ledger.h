@@ -28,7 +28,8 @@
 // creator did before; counted in CreatorClears().
 //
 // Threads: every member function runs on the control thread while no other thread of the session exists (Reset, the
-// renderer's construction); the parts keep their own protocols for the threads that use them. Pure (standard library and
+// renderer's construction); the parts keep their own protocols for the threads that use them. The exceptions are the
+// retire position's source (SetRetireSource, RetirePosition), an atomic any thread reads. Pure (standard library and
 // the part headers); the tests are src/tests/video_core/page_ledger.cpp (frame-stats-harness).
 //
 // Include order: gpu_written_pages.h and quiet_pages.h include this header at their END, so that every file that reads
@@ -818,6 +819,25 @@ public:
         return live_images;
     }
 
+    // ---- The retire position (10.151, U3: the live image's writer reads it) -------------------------------------------
+
+    /// The rasterizer, where it creates the render marks (render_thread=on): `posted_published` is the render channel's
+    /// counter of the last packet posted, published for any thread (RenderThread::Channel::PostedPublished). Null: the
+    /// rasterizer stops the render thread (StopThreads, after the join and before the channel is freed with it).
+    /// Release: a reader that finds the pointer finds the counter built.
+    void SetRetireSource(const std::atomic<std::uint64_t>* posted_published) noexcept {
+        retire_source.store(posted_published, std::memory_order_release);
+    }
+    /// Any thread (the live image's writer, whoever holds the texture cache's lock: the render thread, the back when it
+    /// lends, a CPU core in UnmapMemory, the control thread at shutdown): the position a page takes when its last image
+    /// leaves, PostedPublished() + 1. 10.142 U3-B1: the back may be building the packet after the last one published,
+    /// which can re-create the image and read the memory; a waiter clips the position to Posted(). 0 with no source
+    /// (render thread off or stopped): no posted packet is left to cover.
+    [[nodiscard]] std::uint64_t RetirePosition() const noexcept {
+        const std::atomic<std::uint64_t>* const source = retire_source.load(std::memory_order_acquire);
+        return source != nullptr ? source->load(std::memory_order_acquire) + 1 : 0;
+    }
+
     // ---- The session ------------------------------------------------------------------------------------------------
 
     /// SessionLifecycle::Reset, with no thread of the session alive: every part that exists is cleared (the quiet maps,
@@ -842,6 +862,7 @@ public:
         pending = nullptr;
         delete live_images;
         live_images = nullptr;
+        retire_source.store(nullptr, std::memory_order_release); // the last session's channel is gone
         ++sessions;
     }
 
@@ -881,6 +902,8 @@ private:
     RenderPages::Marks* marks{};
     PendingPositions* pending{};
     LiveImagePages* live_images{};
+    /// The render channel's published post counter (SetRetireSource); null with no render thread running.
+    std::atomic<const std::atomic<std::uint64_t>*> retire_source{};
     GpuWrittenPages gpu_written;
     GpuWrittenPages gpu_reach;
     bool quiet_fresh{};
