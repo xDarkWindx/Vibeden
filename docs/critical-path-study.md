@@ -5833,3 +5833,20 @@ por página o pacote de cada registro de imagem, e a trás conta, depois de `Wai
 **Estado:** `entregue` na parte do guarda; `bloqueado` nos três consumidores e nos dois `uncovered`. O DC3 e o IU1
 dependem do U4: a caixa diz "depois do U4"; o supervisor não os despacha sem o planejador dizer se a parte entregue
 basta.
+### 10.162 Relato do testador: custo do U3 no Ocarina, `dfacc9d5` contra `ab2eee48` no mesmo executável (2026-12-01)
+- **Estado:** medido, a pedido do usuário (a ressalva de 10.160). Logs `d032f94`. Ocarina embaixo da sacada, `medio`, 60 s parado, janela do `quit` −61 ao −1.
+  - **Montagem:** as duas builds compiladas no checkout principal e instaladas como `vibeden.exe`. Não usei a árvore Pai: o usuário diz que ela roda com FPS menor por motivo não identificado.
+  - **Ordem:** velha, nova, nova, velha, velha. A 1ª partida depois de cada build às vezes demora mais para iniciar (usuário), então a comparação é entre as 2ªs partidas: 03 (nova) contra 05 (velha).
+  - **Log da partida 05:** saiu com `ab2eee4` no nome, porque o nome vem do checkout e o build de volta ao `dev` foi interrompido antes de compilar. A linha de versão do log diz `HEAD-dfacc9d5cf`; o arquivo foi renomeado para `20261201-091700_Main_medio_dfacc9d.txt`.
+
+| Partida | Build | Quadro (mediana / média) | `1% low` | `>40 ms/min` | `game` (`Threads`) |
+| --- | --- | --- | --- | --- | --- |
+| 01 (1ª depois do build) | `dfacc9d5` | 30,1 / 30,8 ms | 25,1 | 7 | 85,4% |
+| 02 (1ª depois do build) | `ab2eee48` | 29,9 / 30,7 ms | 24,6 | 13 | 87,9% |
+| 03 | `ab2eee48` | 29,7 / 30,5 ms | 25,0 | 7 | 86,7% |
+| 04 (1ª depois do build) | `dfacc9d5` | 29,9 / 30,7 ms | 24,2 | 10 | 86,4% |
+| 05 | `dfacc9d5` | 29,8 / 30,5 ms | 24,7 | 10 | 85,4% |
+
+- **Resultado:** não houve diferença entre as builds. Nas 2ªs partidas, a nova dá 30,5 ms de média e a velha 30,5 ms. Todas as cinco ficam entre 30,5 e 30,8 ms.
+- **Retirada (10.160):** o "+1,8 ms" do Ocarina em `ab2eee48` era aquela partida (32,5 ms, depois do lote do FE), não a build. Não foi demonstrada regressão do U3 na janela.
+- **Imagem:** igual à de sempre na partida 03 (`ab2eee48`).
