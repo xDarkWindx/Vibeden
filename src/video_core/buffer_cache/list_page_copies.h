@@ -67,6 +67,9 @@ public:
         bool cpu_touched_copy{};
         bool complete{};
         bool stale{};
+        /// The page is in the pending list (critical-path-study 10.156): membership at constant cost, so a write over many
+        /// registered pages does not search the list once per page.
+        bool queued{};
         MutationKind stale_kind{MutationKind::Draw};
         std::uint8_t readers{}; ///< the Reader kinds registered on the page, one bit each
         Staging staging{};
@@ -148,7 +151,8 @@ public:
             if (kind == MutationKind::ProducerCopy) {
                 entry.producer_writes = entry.writes;
                 entry.cpu_cleared_since_producer.reset();
-                if (std::find(pending.begin(), pending.end(), page) == pending.end()) {
+                if (!entry.queued) {
+                    entry.queued = true;
                     pending.push_back(page);
                 }
             } else {
@@ -165,6 +169,12 @@ public:
     [[nodiscard]] std::vector<std::uint64_t> TakePending() {
         std::vector<std::uint64_t> taken;
         taken.swap(pending);
+        for (const std::uint64_t page : taken) {
+            // A pending page always has its entry (NoteMutation made it); only Clear removes entries, and it empties the list.
+            if (const auto it = entries.find(page); it != entries.end()) {
+                it->second.queued = false;
+            }
+        }
         return taken;
     }
 

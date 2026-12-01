@@ -297,3 +297,24 @@ TEST_CASE("list page copies: a registered handle table page with no producer cop
     CHECK(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::FallbackStale);
     CHECK_FALSE(table.RecordCopy(PageIndex, 10, C::WordSet{}.set(), true, 1));
 }
+
+// docs/critical-path-study.md 10.156: a write over many registered pages queues each once, and the membership is reset by
+// TakePending (the FE load hang of 10.155 was a linear search of the list per page).
+TEST_CASE("list page copies: a write over 1024 registered pages queues each page once", "[list-page-copies]") {
+    Table table;
+    constexpr std::uint64_t Pages = 1024;
+    constexpr std::uint64_t Base = 0x100000;
+    CHECK(table.Register(Base, Pages * C::PageSize, Reader::HandleTable, Pages, [](std::uint64_t) {}).added == Pages);
+    table.NoteMutation(Base, Pages * C::PageSize, Kind::ProducerCopy, Reader::HandleTable);
+    table.NoteMutation(Base, Pages * C::PageSize, Kind::ProducerCopy, Reader::HandleTable); // the same pages again
+    auto pending = table.TakePending();
+    REQUIRE(pending.size() == Pages);
+    for (std::uint64_t i = 0; i < Pages; ++i) {
+        CHECK(pending[i] == Base / C::PageSize + i); // in the order first written, once each
+    }
+    CHECK(table.TakePending().empty());
+    // Taken pages are no longer queued: the next producer write queues them again.
+    table.NoteMutation(Base, 2 * C::PageSize, Kind::ProducerCopy, Reader::HandleTable);
+    pending = table.TakePending();
+    CHECK(pending == std::vector<std::uint64_t>{Base / C::PageSize, Base / C::PageSize + 1});
+}
