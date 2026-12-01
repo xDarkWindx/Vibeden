@@ -15,6 +15,9 @@ Pareceres anteriores: `critical-path-study.md` 10.159, 10.165 (`10.164` bloquead
   SB2-B1); quem comete fora da render usa `Played()`; no `positional`, baixa de leitura não adiantada também perde o
   `clean` sobre lotes pendentes (conservador); recusa de vaga vai ao lote do cache, contada; lotes do cache de queries
   fora.
+- SB3 (`1ba0a3ea`..`299aa599`). O texto não nomeia a política: `submit_in_packet=off|on` é do codador. Só vale com
+  a render tocando pacote postado; a espera do contador no pacote deixa de passar pelo teto (some o alarme
+  `waits_without_cap` desse sítio, e a trás libera carimbos só no próximo teto).
 
 - **10.168, deltas:** item 1 fecha `GR-B1..B5` (mapa por endereço virtual, mutações sob a trava com tabela de estado,
   `owner` só com armadilhas, desarme da área pela geração, `verify` antes de desarmar); item 2 decide o DC3 e
