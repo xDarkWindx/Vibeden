@@ -8,7 +8,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 2. De `critical-path-study.md` 10.140, com 10.142 e 10.147: U1 (no `dev`, `e2f83788`), U2 (no `dev`, `54b93bbc`), U3 (só a peça pura; o resto parado em lacuna, 10.150) (U5 parado em lacuna, 10.149) (as marcas de hoje seguem decidindo).
    **Não despachar U4** (espera o delta U4-B2 em texto de pacote).
 3. De `critical-path-study.md` 10.141, nesta ordem: FN1 encolhido (no `dev`, `92954afb`; lacuna do F1 em `none` em 10.148), DC1 (no `dev`, `515babf2`) e DC2 (no `dev`, `f2a6b2d7`). **Não despachar IU1, DC3 nem DC4** (deltas de 10.147 e o contrato SB).
-4. De `critical-path-study.md` 10.145: UB0 (no `dev`, `81892ca6`), HD1 (no `dev`, be8847eb) e HD2 (no `dev`, `8fc9eb9f`) e **UB1** (depois do U1). **Não despachar UB2.**
+4. De `critical-path-study.md` 10.145: UB0 (no `dev`, `81892ca6`), HD1 (no `dev`, be8847eb) e HD2 (no `dev`, `8fc9eb9f`) e UB1 (no `dev`, `6ce19817`). **Não despachar UB2.**
 5. De 10.144, com 10.147: HT1 (no `dev`, `05ab8555`) e HT2 (no `dev`, `65695253`) (mantêm o empréstimo; contam produtor sem cópia e faixa coberta em parte).
    **Não despachar HT3 nem nada de 10.143** (BW espera o delta BW-B1 e o UB1).
 
@@ -17,3 +17,5 @@ F1, Q1 e T2 aprovados no diff (10.137).
 
 **Não despachar:** os commits que viram padrão. O que falta para cada um está em 10.138 e em `windows-pending.md`.
 O supervisor não desenha: a fila de 10.129 é do planejador.
+
+**Fila liberada esvaziada (2026-12-01):** o que resta espera o planejador: U3 (commits 2 e 3, 10.150), U4, U5 (10.149), IU1, DC3, DC4, HT3, UB2, a lacuna do F1 em `none` (10.148).
