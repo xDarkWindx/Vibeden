@@ -254,6 +254,24 @@ void ExerciseView() {
                  QStringLiteral("Max: 61.000000")};
     docked.SetSnapshot(wide);
     CHECK(docked.Blocks()[0].block == OverlayBlock::Fps && docked.Blocks()[0].rect.height() > one_line);
+
+    // Side-by-side graphPosition (left and right): graph sits beside the metric stack at full height.
+    auto side = Settings({OverlayBlock::Graph, OverlayBlock::Fps, OverlayBlock::Frametime, OverlayBlock::Ram}, 1);
+    side.graph_position = DesktopTheme::OverlayGraphPosition::Left;
+    OverlayView wide_view;
+    wide_view.SetTheme(side, {});
+    CHECK(wide_view.Blocks().size() == 4);
+    const QRect graph_left = wide_view.Blocks()[0].rect;
+    const QRect fps_right = wide_view.Blocks()[1].rect;
+    const QRect ram_right = wide_view.Blocks()[3].rect;
+    CHECK(wide_view.Blocks()[0].block == OverlayBlock::Graph && fps_right.left() > graph_left.right());
+    CHECK(graph_left.top() == fps_right.top() && graph_left.bottom() >= ram_right.bottom());
+
+    side.graph_position = DesktopTheme::OverlayGraphPosition::Right;
+    wide_view.SetTheme(side, {});
+    const QRect graph_right = wide_view.Blocks()[0].rect;
+    const QRect fps_left = wide_view.Blocks()[1].rect;
+    CHECK(wide_view.Blocks()[0].block == OverlayBlock::Graph && graph_right.left() > fps_left.right());
 }
 
 void ExercisePresets() {

@@ -2807,5 +2807,32 @@ int main() {
                 "8.20: a setting leaf inside details is refused");
     }
 
+    // Generalized overlay graphPosition: inline, left, right accepted; unknown rejected.
+    {
+        const auto with_graph_pos = [](const char* pos) {
+            return Json{
+                {"formatVersion", 1},
+                {"id", "gp"},
+                {"name", "GP"},
+                {"overlay", {{"blocks", Json::array({"fps"})}, {"graphPosition", pos}}},
+            };
+        };
+        for (const auto& [val, expected] : std::vector<std::pair<const char*, OverlayGraphPosition>>{
+                 {"inline", OverlayGraphPosition::Inline},
+                 {"left", OverlayGraphPosition::Left},
+                 {"right", OverlayGraphPosition::Right},
+             }) {
+            const auto parsed = ParseManifest(with_graph_pos(val).dump());
+            const auto* ok = std::get_if<ParsedManifest>(&parsed);
+            check(ok != nullptr && ok->manifest.overlay.has_value() &&
+                      ok->manifest.overlay->base.graph_position == expected,
+                  std::string("graphPosition accepts ") + val);
+        }
+        const auto bad = ParseManifest(with_graph_pos("top").dump());
+        const auto* err = std::get_if<Error>(&bad);
+        check(err != nullptr && err->path == "$.overlay.graphPosition",
+              "graphPosition rejects invalid values at $.overlay.graphPosition");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

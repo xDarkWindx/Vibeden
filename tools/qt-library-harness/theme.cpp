@@ -3745,8 +3745,10 @@ void ExerciseDepthCarousel() {
     strip->viewport()->repaint();
     CHECK(renders > 0 && strip->CardRenders() == renders && strip->CacheBytes() <= GameCarousel::MaxCacheBytes);
     // Art arriving for a card renders it again.
+    QPixmap arrived(8, 8);
+    arrived.fill(Qt::darkCyan);
     f.base.source->setData(qobject_cast<QAbstractProxyModel*>(model)->mapToSource(model->index(2, 0)),
-                           QPixmap(8, 8), GameListItemPath::ArtRole);
+                           arrived, GameListItemPath::ArtRole);
     strip->viewport()->repaint();
     CHECK(strip->CardRenders() > renders);
 
@@ -6405,6 +6407,116 @@ void ExerciseNativeVSync() {
     Settings::values.vsync_mode.SetValue(saved_vsync);
 }
 
+void ExerciseThemeReviewFixes() {
+    // 1. StyleApplier::MakeStyleSheet emits interactive states, focus color, scrollbars, and notice styles.
+    {
+        DesktopTheme::Style s;
+        s.colors = {{"surface", "#181a24"}, {"text", "#e8eaf0"}, {"accent", "#314fef"}, {"focus", "#ffaa22"}};
+        s.radius = 6;
+        const auto resolved = DesktopTheme::ResolveStyle(s, DesktopTheme::StyleBase{});
+        const QString sheet = DesktopTheme::StyleApplier::MakeStyleSheet(resolved, std::nullopt);
+        CHECK(sheet.contains(QStringLiteral("rgba(255, 170, 34, 255)")));
+        CHECK(sheet.contains(QStringLiteral(":hover")));
+        CHECK(sheet.contains(QStringLiteral(":disabled")));
+        CHECK(sheet.contains(QStringLiteral("QScrollBar")));
+        CHECK(sheet.contains(QStringLiteral("themeNotice=\"warning\"")));
+    }
+
+    // 2. CardDecorCache caches hover state separately from normal state and produces distinct pixels.
+    {
+        CardDecorCache cache;
+        CardStyle style;
+        style.surface = QColor(0x20, 0x24, 0x30);
+        style.border = QColor(0x50, 0x58, 0x70);
+        style.accent = QColor(0x31, 0x4f, 0xef);
+        style.radius = 6;
+        const QPixmap normal = cache.Get(QSize(120, 80), 1.0, false, style, false, false);
+        CHECK(cache.Renders() == 1);
+        const QPixmap hovered = cache.Get(QSize(120, 80), 1.0, false, style, false, true);
+        CHECK(cache.Renders() == 2);
+        CHECK(normal.toImage() != hovered.toImage());
+        const QPixmap hovered_cached = cache.Get(QSize(120, 80), 1.0, false, style, false, true);
+        CHECK(cache.Renders() == 2);
+        CHECK(hovered.toImage() == hovered_cached.toImage());
+    }
+
+    // 3. ShowFilterMenu shows friendly option/choice names, selects by choice.id, and emits Committed.
+    {
+        ThemeFixture f;
+        auto pkg = ParseOrDie(Json::parse(R"json({
+          "formatVersion": 1, "id": "friendly", "name": "Friendly",
+          "ui": {"layout": {"type": "libraryHost"}},
+          "library": {
+            "layout": {"type": "collection", "id": "games", "view": "grid"},
+            "options": {
+              "palette": {
+                "name": "Color Palette",
+                "default": "calm",
+                "choices": {
+                  "calm": {"name": "Calm & Soft"},
+                  "vibrant": {"name": "Vibrant & Bold"}
+                }
+              }
+            }
+          }
+        })json"));
+        f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), pkg});
+        CHECK(f.Apply("friendly"));
+        int commits = 0;
+        DesktopTheme::ThemeChoice last_commit;
+        QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::Committed, f.host.get(),
+                         [&](const DesktopTheme::ThemeChoice& c) {
+                             ++commits;
+                             last_commit = c;
+                         });
+        f.host->ShowFilterMenu();
+        auto* menu = f.host->HostWidget()->findChild<QMenu*>(QStringLiteral("filterMenu"));
+        auto* sub = menu ? menu->findChild<QMenu*>(QStringLiteral("option:palette")) : nullptr;
+        CHECK(menu != nullptr && sub != nullptr);
+        CHECK(sub->title() == QStringLiteral("Color Palette"));
+        QAction* vibrant = nullptr;
+        for (QAction* act : sub->actions()) {
+            if (act->text() == QStringLiteral("Vibrant & Bold")) {
+                vibrant = act;
+                break;
+            }
+        }
+        CHECK(vibrant != nullptr);
+        vibrant->trigger();
+        CHECK(commits == 1);
+        CHECK(last_commit.library_options.at("palette") == "vibrant");
+        CHECK(f.host->Current().library_options.at("palette") == "vibrant");
+        menu->close();
+    }
+
+    // 4. AppearancePicker exposes appearanceReload button and sets themeNotice on recovery banner.
+    {
+        ThemeFixture f;
+        const DesktopTheme::Manifest classic = ParseOrDie(Json::parse(ShippedClassic()));
+        f.host->SetPackages({classic});
+        CHECK(f.Apply("classic"));
+        int reloads = 0;
+        DesktopTheme::AppearancePicker picker({
+            .packages = {f.host->Packages(), {}},
+            .current = f.host->Current(),
+            .apply = [](const DesktopTheme::ThemeChoice&) -> std::optional<QString> { return std::nullopt; },
+            .reload =
+                [&]() {
+                    ++reloads;
+                    return DesktopTheme::AppearancePicker::Packages{f.host->Packages(), {}};
+                },
+            .recovery_note = QStringLiteral("Recovered to Classic"),
+        });
+        auto* reload_btn = picker.findChild<QPushButton*>(QStringLiteral("appearanceReload"));
+        CHECK(reload_btn != nullptr);
+        reload_btn->click();
+        CHECK(reloads == 1);
+        auto* recovery_lbl = picker.findChild<QLabel*>(QStringLiteral("appearanceRecovery"));
+        CHECK(recovery_lbl != nullptr &&
+              recovery_lbl->property("themeNotice").toString() == QStringLiteral("warning"));
+    }
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -6462,5 +6574,6 @@ void ExerciseTheme() {
     ExerciseNativeSettingSync();
     ExerciseVSyncOffer();
     ExerciseNativeVSync();
+    ExerciseThemeReviewFixes();
     CaptureThemePreview();
 }
