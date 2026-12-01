@@ -898,6 +898,7 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     look_fonts = std::move(ui_fonts);
     library_look_fonts = std::move(library_fonts);
     native_status_bar = ui_package->ui->native_status_bar;
+    native_menu_bar = ui_package->ui->native_menu_bar;
     applied_ui_key = ui_res.key;
     applied_library_key = library_res.key;
     library_node = library_res.node;

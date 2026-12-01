@@ -820,8 +820,9 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
         const auto scale_ratio = devicePixelRatioF();
         web_applet->resize(layout.screen.GetWidth() / scale_ratio,
                            layout.screen.GetHeight() / scale_ratio);
+        const int menu_height = menuBar()->isVisible() ? menuBar()->height() : 0;
         web_applet->move(layout.screen.left / scale_ratio,
-                         (layout.screen.top / scale_ratio) + menuBar()->height());
+                         (layout.screen.top / scale_ratio) + menu_height);
         web_applet->setZoomFactor(static_cast<qreal>(layout.screen.GetWidth() / scale_ratio) /
                                   static_cast<qreal>(Layout::ScreenUndocked::Width));
 
@@ -1005,6 +1006,16 @@ void MainWindow::InitializeTheme() {
     mute_toggle_action->setChecked(Settings::values.audio_muted.GetValue());
     connect(mute_toggle_action, &QAction::triggered, this, &MainWindow::OnMute);
     theme_commands->Bind("mute-toggle", mute_toggle_action);
+    toggle_menu_bar_action = new QAction(tr("Show Menu Bar"), this);
+    toggle_menu_bar_action->setCheckable(true);
+    toggle_menu_bar_action->setChecked(true);
+    toggle_menu_bar_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+    toggle_menu_bar_action->setShortcutContext(Qt::WindowShortcut);
+    addAction(toggle_menu_bar_action);
+    connect(toggle_menu_bar_action, &QAction::triggered, this, [this](bool visible) {
+        menuBar()->setVisible(visible);
+    });
+    theme_commands->Bind("toggle-menu-bar", toggle_menu_bar_action);
     // Per-title art (cover, screenshot, logo) is read from <config>/media/<ID>/.
     game_list->SetMediaDirectory(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "media");
     ApplyImageSourceOrder();
@@ -1047,6 +1058,11 @@ void MainWindow::InitializeTheme() {
         [this] {
             PlaceGameSurface(theme_host->GameRunning());
             status_bar_gate->SetThemeAllows(theme_host->NativeStatusBar());
+            const bool show_menu = theme_host->NativeMenuBar();
+            menuBar()->setVisible(show_menu);
+            if (toggle_menu_bar_action != nullptr) {
+                toggle_menu_bar_action->setChecked(show_menu);
+            }
         },
         Qt::DirectConnection);
     connect(theme_host, &DesktopTheme::ThemeHost::VariantApplyFailed, this,
@@ -4048,7 +4064,8 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
     } else {
         const bool show_status_bar = ui->action_Show_Status_Bar->isChecked();
         const auto status_bar_height = show_status_bar ? statusBar()->height() : 0;
-        resize(height / aspect_ratio, height + menuBar()->height() + status_bar_height);
+        const auto menu_bar_height = menuBar()->isVisible() ? menuBar()->height() : 0;
+        resize(height / aspect_ratio, height + menu_bar_height + status_bar_height);
     }
 }
 
@@ -4419,6 +4436,9 @@ void MainWindow::PopulateThemesMenu() {
     }
 
     menu->addSeparator();
+    if (toggle_menu_bar_action != nullptr) {
+        menu->addAction(toggle_menu_bar_action);
+    }
     menu->addAction(ui->action_Reload_Theme);
     QAction* settings = menu->addAction(tr("&Appearance settings..."));
     connect(settings, &QAction::triggered, this, [this] { OpenConfigure(true); });

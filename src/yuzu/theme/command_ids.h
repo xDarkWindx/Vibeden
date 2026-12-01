@@ -12,11 +12,12 @@
 // registry (commands.h) read the same table, so a new reader command needs a registry entry.
 namespace DesktopTheme {
 
-inline constexpr std::array<std::string_view, 15> CommandIds{
+inline constexpr std::array<std::string_view, 16> CommandIds{
     "open-file", "add-directory", "settings", "play", "properties", "filter-favorites", "sort-title",
     "sort-playtime",
     // Emulation commands (8.4 item 1), bound to the window's own actions.
     "fullscreen", "restart", "stop", "pause-toggle", "speed-toggle", "screenshot", "mute-toggle",
+    "toggle-menu-bar",
 };
 
 [[nodiscard]] inline bool IsCommandId(std::string_view id) {

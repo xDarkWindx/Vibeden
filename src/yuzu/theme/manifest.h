@@ -273,6 +273,7 @@ struct Layer {
     std::string breakpoints_json;
     // UI layer only (8.6 item 4): false hides the window's own status bar while this layer is applied.
     bool native_status_bar{true};
+    bool native_menu_bar{true};
     mutable std::map<std::string, CachedLayout, std::less<>> resolved_cache;
 };
 

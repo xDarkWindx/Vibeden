@@ -567,6 +567,7 @@ private:
     // Theme commands without a menu entry of their own (8.4 item 1): the speed limit and the mute.
     QAction* speed_toggle_action = nullptr;
     QAction* mute_toggle_action = nullptr;
+    QAction* toggle_menu_bar_action = nullptr;
     // The one setting registry of the program (8.20 item 6), handed to theme_host when it is built.
     DesktopTheme::SettingRegistry* theme_settings = nullptr;
     DesktopTheme::ThemeHost* theme_host = nullptr;

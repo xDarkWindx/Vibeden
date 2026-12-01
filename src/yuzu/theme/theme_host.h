@@ -113,6 +113,10 @@ public:
     [[nodiscard]] bool NativeStatusBar() const {
         return native_status_bar;
     }
+    // False while the live interface hides the window's menu bar (`nativeMenuBar`).
+    [[nodiscard]] bool NativeMenuBar() const {
+        return native_menu_bar;
+    }
     // Shows the `visibleWhen` nodes for the run state, now and in every composition built after.
     void SetGameRunning(bool running);
     [[nodiscard]] bool GameRunning() const {
@@ -271,6 +275,7 @@ private:
     LookFonts look_fonts;
     LookFonts library_look_fonts;
     bool native_status_bar = true;
+    bool native_menu_bar = true;
 };
 
 } // namespace DesktopTheme

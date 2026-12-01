@@ -482,7 +482,8 @@
                       "pause-toggle",
                       "speed-toggle",
                       "screenshot",
-                      "mute-toggle"
+                      "mute-toggle",
+                      "toggle-menu-bar"
                     ]
                   },
                   {
@@ -510,7 +511,8 @@
                               "pause-toggle",
                               "speed-toggle",
                               "screenshot",
-                              "mute-toggle"
+                              "mute-toggle",
+                      "toggle-menu-bar"
                             ]
                           },
                           {
@@ -3297,6 +3299,13 @@
           "examples": [
             false
           ]
+        },
+        "nativeMenuBar": {
+          "type": "boolean",
+          "description": "UI layer only (refused in the library layer): false hides the window's own menu bar while this interface is applied; toggleable anytime with Ctrl+M or the toggle-menu-bar command, and restored by the next theme. Default true.",
+          "examples": [
+            false
+          ]
         }
       },
       "required": [],
@@ -3740,7 +3749,8 @@
                         "pause-toggle",
                         "speed-toggle",
                         "screenshot",
-                        "mute-toggle"
+                        "mute-toggle",
+                      "toggle-menu-bar"
                       ]
                     },
                     {
@@ -3768,7 +3778,8 @@
                                 "pause-toggle",
                                 "speed-toggle",
                                 "screenshot",
-                                "mute-toggle"
+                                "mute-toggle",
+                      "toggle-menu-bar"
                               ]
                             },
                             {

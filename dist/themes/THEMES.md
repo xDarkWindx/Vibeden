@@ -61,9 +61,11 @@ of `ui`, `library` and `overlay` is required.
 - `overlay` is the performance overlay shown over the game (section 8); it has no layout nodes.
 
 A layer has these keys (no others): `style`, `layout`, `variants`, `breakpoints`, `options`, and in `ui` only
-`nativeStatusBar`. `variants`, `breakpoints` and `options` need a `layout`. A layer may have only `style` and no
+`nativeStatusBar` and `nativeMenuBar`. `variants`, `breakpoints` and `options` need a `layout`. A layer may have only `style` and no
 `layout`. `nativeStatusBar: false` hides the window's own status bar while the interface is applied (the player's
 "Show Status Bar" shows unchecked and disabled, and comes back with the next theme); default `true`.
+`nativeMenuBar: false` hides the window's own menu bar while the interface is applied (toggleable anytime with
+`Ctrl+M` or the `toggle-menu-bar` command, and restored by the next theme); default `true`.
 
 ## 2. Layout nodes
 
@@ -105,7 +107,7 @@ Closed values:
 
 - Commands (`actions.items`): `open-file`, `add-directory`, `settings`, `play`, `properties`, `filter-favorites`,
   `sort-title`, `sort-playtime`; emulation: `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle` (the
-  speed limit), `screenshot`, `mute-toggle`. Each is the window's own action: its button is disabled when the menu
+  speed limit), `screenshot`, `mute-toggle`, `toggle-menu-bar`. Each is the window's own action: its button is disabled when the menu
   item is (no game running, for example). `panel-toggle:<id>` (UI layer only) collapses and expands the panel `<id>`
   of the same layout; it is an error when the layout has no such panel. `library-variant:<name>` (library layer
   only) makes `<name>` the active library layout, the choice the player's menus make and save; it is an error when

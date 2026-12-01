@@ -1223,12 +1223,19 @@ LayoutSet BuildLayoutSet(const Json& base, const Json* breakpoints, const std::s
 
 Layer ReadLayer(const Json& object, const std::string& path, bool library,
                 std::vector<Warning>* warnings = nullptr) {
-    CheckKeys(object, {"layout", "variants", "breakpoints", "options", "style", "nativeStatusBar"}, path);
+    CheckKeys(object,
+              {"layout", "variants", "breakpoints", "options", "style", "nativeStatusBar", "nativeMenuBar"},
+              path);
     Layer layer;
     if (const auto native = object.find("nativeStatusBar"); native != object.end()) {
         Require(!library, path + ".nativeStatusBar", "nativeStatusBar requires the UI layer");
         Require(native->is_boolean(), path + ".nativeStatusBar", "Expected a boolean");
         layer.native_status_bar = native->get<bool>();
+    }
+    if (const auto native_menu = object.find("nativeMenuBar"); native_menu != object.end()) {
+        Require(!library, path + ".nativeMenuBar", "nativeMenuBar requires the UI layer");
+        Require(native_menu->is_boolean(), path + ".nativeMenuBar", "Expected a boolean");
+        layer.native_menu_bar = native_menu->get<bool>();
     }
     if (object.contains("style")) {
         layer.style = ReadStyle(object.at("style"), path + ".style", library, warnings);
