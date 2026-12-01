@@ -287,7 +287,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 69> LINES{{
+const std::array<ExpectedLine, 71> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Threads: ", Level::Basic, Group::Perf}, // 3.38: from Common::ThreadBudget, the report's own reader
@@ -297,6 +297,10 @@ const std::array<ExpectedLine, 69> LINES{{
     {"Back thread draw spans", Level::Medium, Group::Perf}, // 3.38: the spans are measured from the medium level
     {"Texture spans by compact table (V10.3 item 3", Level::Full, Group::Textures},
     {"Draw sides (PD-0, draw-path-plan 24)", Level::Full, Group::Perf},
+    // 10.129 B1 and W1: printed at every level while posted_blit is not off and wfi_guest_sync is not refuse (the defaults
+    // are on and carry since 45ed15dc and 86201417), so they follow the Threads line at level 1 and the draw lines above.
+    {"Posted blit (docs/critical-path-study.md 10.129 B1", Level::Basic, Group::Perf},
+    {"WFI guest sync (docs/critical-path-study.md 10.129 W1", Level::Basic, Group::Perf},
     {"Back thread ring", Level::Full, Group::Engine},
     {"Back thread ring by engine (V10.3", Level::Full, Group::Engine},
     {"Fences:", Level::Medium, Group::Queries},
@@ -496,7 +500,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 9}, {"2", Level::Medium, 37}, {"3", Level::Full, 69}}}) {
+             {{"1", Level::Basic, 11}, {"2", Level::Medium, 39}, {"3", Level::Full, 71}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -510,7 +514,7 @@ TEST_CASE("BackStats levels: each level prints the lines of the table, in the or
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 17);
+    CHECK(expected.size() == 19);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {
