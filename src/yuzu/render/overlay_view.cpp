@@ -620,7 +620,7 @@ void OverlayView::PaintGraph(QPainter& painter, const QRect& rect) const {
     const QRectF plot = QRectF(rect).adjusted(axis + 2, 4, -4, -4);
     painter.setFont(line_font);
     QColor grid_color = colors.label;
-    grid_color.setAlphaF(0.22);
+    grid_color.setAlphaF(0.20);
     for (int tick = 0; tick <= 2; ++tick) {
         const double y = plot.bottom() - plot.height() * tick / 2.0;
         painter.setPen(grid_color);
@@ -629,6 +629,13 @@ void OverlayView::PaintGraph(QPainter& painter, const QRect& rect) const {
         painter.drawText(QRectF(rect.left() + 2, y - metrics.height() / 2.0, axis - 2, metrics.height()),
                          Qt::AlignRight | Qt::AlignVCenter,
                          QString::number(std::lround(top_value * tick / 2.0)));
+    }
+    // Subtle vertical divisions for a telemetry-scope feel.
+    grid_color.setAlphaF(0.11);
+    painter.setPen(grid_color);
+    for (int div = 1; div < 4; ++div) {
+        const double x = plot.left() + plot.width() * div / 4.0;
+        painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
     }
     const auto& samples = snapshot->graph;
     if (samples.size() < 2) {
@@ -643,8 +650,38 @@ void OverlayView::PaintGraph(QPainter& painter, const QRect& rect) const {
         line.append(QPointF(plot.left() + plot.width() * static_cast<double>(i) / span,
                             plot.bottom() - plot.height() * value));
     }
-    painter.setPen(QPen(colors.fps, std::max(1.0, 2.0 * settings.scale)));
+    // Translucent gradient fill under the waveform using the theme's FPS and frametime accents.
+    QPainterPath fill_path;
+    fill_path.moveTo(line.first().x(), plot.bottom());
+    for (const QPointF& pt : line) {
+        fill_path.lineTo(pt);
+    }
+    fill_path.lineTo(line.last().x(), plot.bottom());
+    fill_path.closeSubpath();
+    QLinearGradient fill_grad(plot.topLeft(), plot.bottomLeft());
+    QColor top_fill = colors.fps;
+    top_fill.setAlphaF(0.36);
+    QColor mid_fill = colors.frametime;
+    mid_fill.setAlphaF(0.16);
+    QColor bot_fill = colors.graph;
+    bot_fill.setAlphaF(0.02);
+    fill_grad.setColorAt(0.0, top_fill);
+    fill_grad.setColorAt(0.65, mid_fill);
+    fill_grad.setColorAt(1.0, bot_fill);
+    painter.fillPath(fill_path, fill_grad);
+
+    // Soft glow halo behind the main waveform stroke.
+    const double stroke = std::max(1.2, 1.9 * active_scale);
+    QColor halo = colors.fps;
+    halo.setAlphaF(0.28);
+    painter.setPen(QPen(halo, stroke * 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.drawPolyline(line);
+    painter.setPen(QPen(colors.fps, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPolyline(line);
+    // Live sample indicator dot.
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(colors.fps);
+    painter.drawEllipse(line.last(), stroke * 1.1, stroke * 1.1);
 }
 
 void OverlayView::paintEvent(QPaintEvent*) {
@@ -677,15 +714,30 @@ void OverlayView::paintEvent(QPaintEvent*) {
             painter.drawText(rect, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, line->text);
             if (block == OverlayBlock::Vram && snapshot->vram_fraction) {
                 const double fraction = std::clamp(*snapshot->vram_fraction, 0.0, 1.0);
-                const int bar = std::max(2, static_cast<int>(std::lround(4 * settings.scale)));
+                const int bar = std::max(3, static_cast<int>(std::lround(5 * active_scale)));
                 const QRectF track(rect.left(), rect.bottom() - bar + 1, rect.width(), bar);
                 painter.setPen(Qt::NoPen);
+                const int seg_step = 6;
+                const int seg_w = 4;
+                const int count = std::max(1, static_cast<int>(track.width()) / seg_step);
+                const int lit = static_cast<int>(std::lround(fraction * count));
                 QColor empty = colors.label;
-                empty.setAlphaF(empty.alphaF() * 0.3);
-                painter.setBrush(empty);
-                painter.drawRect(track);
-                painter.setBrush(LevelColor(line->level));
-                painter.drawRect(QRectF(track.left(), track.top(), track.width() * fraction, bar));
+                empty.setAlphaF(empty.alphaF() * 0.24);
+                const QColor start_col = colors.frametime;
+                const QColor end_col = LevelColor(line->level);
+                for (int s = 0; s < count; ++s) {
+                    const QRectF seg(track.left() + s * seg_step, track.top(), seg_w, bar);
+                    if (s < lit) {
+                        const double t = count > 1 ? static_cast<double>(s) / (count - 1) : 1.0;
+                        QColor c(static_cast<int>(start_col.red() * (1.0 - t) + end_col.red() * t),
+                                 static_cast<int>(start_col.green() * (1.0 - t) + end_col.green() * t),
+                                 static_cast<int>(start_col.blue() * (1.0 - t) + end_col.blue() * t));
+                        painter.setBrush(c);
+                    } else {
+                        painter.setBrush(empty);
+                    }
+                    painter.drawRect(seg);
+                }
             }
             break;
         }

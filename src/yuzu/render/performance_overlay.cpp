@@ -469,10 +469,10 @@ void PoliciesOverlay::updatePolicies() {
     const std::vector<std::string> env = F::EnvironmentSwitches(EnvironmentEntries());
     const bool no_policies = list.entries.empty();
     list.entries.insert(list.entries.end(), env.begin(), env.end());
-    // With nothing to list the panel stays empty and unpainted (8.9 item 6): "policies: default" alone repeats the
-    // performance overlay's policies line, and as a box apart from a docked overlay it looked stray over the game.
-    m_empty = list.entries.empty();
-    m_title->setVisible(!m_empty);
+    // Obey the menu toggle strictly: when shown by the user, always display the panel (including
+    // "policies: default" when no overrides or EDEN_* env switches are active).
+    m_empty = false;
+    m_title->setVisible(true);
     m_title->setText(list.entries.empty() ? tr("policies: default")
                      : no_policies          ? tr("policies: default; environment")
                      : env.empty()          ? tr("policies")
