@@ -272,7 +272,8 @@ MUTATIONS = {
     "fn1b2-owner-line-says-skipped": ("std::to_string(s.owner_outside)", "std::to_string(s.skipped)"),
     # docs/critical-path-study.md 10.133 B2 (posted_buffer_ops): the BufferOp packet and the decision. A mutant never drops
     # the use of a parameter (-Werror): the unused one is cast to void.
-    "b2-packet-bufferop-merged": ('CarriedOnly, WaitForIdle, Blit, BufferOp };', 'CarriedOnly, WaitForIdle, Blit, BufferOp = WaitForIdle };'),
+    "b2-packet-bufferop-merged": ('CarriedOnly, WaitForIdle, Blit, BufferOp, Dispatch };',
+                                  'CarriedOnly, WaitForIdle, Blit, BufferOp = WaitForIdle, Dispatch = WaitForIdle + 3 };'),
     "b2-list-page-ignored": ("    if (meets_list_page()) {\n        return {BufferOpRoute::CatchUp, BufferOpFallback::ListPage};",
                              "    if (((void)meets_list_page(), false)) {\n        return {BufferOpRoute::CatchUp, BufferOpFallback::ListPage};"),
     "b2-guard-destination-only": ("    if (in.kind == BufferOpKind::Copy && guard(BufferOpRange::Source) == BufferOpGuard::NeedsRender) {",
