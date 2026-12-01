@@ -231,6 +231,10 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     static constexpr std::size_t ActiveQueryMask = ActiveQueryBuckets - 1;
     std::array<std::atomic<u32>, ActiveQueryBuckets> active_query_buckets{};
     bool track_active_queries{};
+    /// docs/critical-path-study.md 10.147 U4-B2: the page ledger's active report owner, changed where the words are
+    /// (null: not fed). The ledger keeps it past this cache, until the next session begins.
+    ActiveReportPages* active_report_pages{};
+    bool count_report_feeds{};
 
     void NoteActiveQuery(DAddr cpu_addr, bool has_timestamp, bool add) noexcept {
         const u64 bytes = has_timestamp ? 16 : 4;
@@ -241,15 +245,29 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
                 active_query_buckets[w & ActiveQueryMask].fetch_sub(1, std::memory_order_release);
             }
         }
+        if (active_report_pages != nullptr) {
+            if (add) {
+                active_report_pages->Add(cpu_addr, bytes);
+            } else {
+                active_report_pages->Remove(cpu_addr, bytes);
+            }
+        }
+        if (add && count_report_feeds) {
+            RenderMarks::counters.report_feeds.fetch_add(1, std::memory_order_relaxed);
+        }
     }
     [[nodiscard]] bool HasActiveQueryInRange(DAddr addr, u64 size) const noexcept {
         if (size == 0) {
             return false;
         }
+        if (!track_active_queries) {
+            return true; // 10.147 U4-B2: an index not fed says nothing, so the report may be active
+        }
         const u64 first = addr >> 2;
         const u64 last = (addr + size - 1) >> 2;
         if (last - first >= 64) {
-            return true; // a wide range takes the exact path
+            // A wide range asks the ledger by page instead of answering "active" by size (U4-B2).
+            return active_report_pages == nullptr || active_report_pages->Any(addr, size);
         }
         for (u64 w = first; w <= last; ++w) {
             if (active_query_buckets[w & ActiveQueryMask].load(std::memory_order_acquire) != 0) {
@@ -328,8 +346,10 @@ void QueryCacheBase<Traits>::BindToChannel(s32 id) {
 }
 
 template <typename Traits>
-void QueryCacheBase<Traits>::SetTrackActiveQueries(bool on) noexcept {
+void QueryCacheBase<Traits>::SetTrackActiveQueries(bool on, ActiveReportPages* pages, bool count_feeds) noexcept {
     impl->track_active_queries = on;
+    impl->active_report_pages = on ? pages : nullptr;
+    impl->count_report_feeds = on && count_feeds;
 }
 
 template <typename Traits>

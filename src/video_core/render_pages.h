@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "video_core/map_generation.h"
@@ -211,13 +212,17 @@ public:
     };
 
     /// E, before the lookups of a marking: starts a new generation when `generation` is not the current one (every entry
-    /// goes). Returns whether it did (counted as a generation reset).
-    [[nodiscard]] bool Prepare(std::uint64_t generation) noexcept {
-        if (generation == current_generation) {
+    /// goes). Returns whether it did (counted as a generation reset). docs/critical-path-study.md 10.153 U4: `epoch` is the
+    /// page ledger's retire epoch under render_marks other than sticky (0 under sticky): an image that left since the
+    /// entries were inserted took its pages' guard to a position that a later draw's packet passes, so every range is
+    /// marked again (and its position raised to that draw) instead of answering Hit.
+    [[nodiscard]] bool Prepare(std::uint64_t generation, std::uint64_t epoch = 0) noexcept {
+        if (generation == current_generation && epoch == current_epoch) {
             return false;
         }
         entries = {};
         current_generation = generation;
+        current_epoch = epoch;
         return true;
     }
     [[nodiscard]] LookupOutcome Lookup(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) const noexcept {
@@ -267,6 +272,28 @@ private:
     }
     std::array<Entry, kSlots> entries{};
     std::uint64_t current_generation{~std::uint64_t{0}}; ///< none yet
+    std::uint64_t current_epoch{};
+};
+
+/// docs/critical-path-study.md 10.153 U4: the key of E's render target memo (the fast path of NoteRenderTargets, which
+/// skips the marking when the targets did not change): the address space, its mapping generation and, under render_marks
+/// other than sticky, the page ledger's retire epoch (0 under sticky). A retire moves the epoch before it raises the
+/// position and takes the live bit off, so a memo read before that misses at the next post. E's only.
+struct MarkingKey {
+    bool valid{};
+    std::uint64_t memory_id{};
+    std::uint64_t generation{};
+    std::uint64_t epoch{};
+
+    [[nodiscard]] bool Same(std::uint64_t memory_id_, std::uint64_t generation_, std::uint64_t epoch_) const noexcept {
+        return valid && memory_id == memory_id_ && generation == generation_ && epoch == epoch_;
+    }
+    void Take(std::uint64_t memory_id_, std::uint64_t generation_, std::uint64_t epoch_) noexcept {
+        valid = true;
+        memory_id = memory_id_;
+        generation = generation_;
+        epoch = epoch_;
+    }
 };
 
 // The session's marks: made by the Vulkan rasterizer under render_thread=on and armed in the session's registry
@@ -299,6 +326,12 @@ inline Counters counters;
 /// unmap), and E translates every kept pool again when it sees the generation move (at a post and before a guarded
 /// write). A remap keeping the kind, the base and the limits changes the device page under the same GPU address: the new
 /// page is marked before E's next write is checked. More distinct pools than kept: the oldest is dropped, counted.
+///
+/// docs/critical-path-study.md 10.153 U4: a kept pool is not marked again at each draw, so its pages keep the pending
+/// position of its marking. Each kept pool therefore keeps the device ranges it marked and the last packet that used it
+/// (one write per Note), and the position of a range is the maximum of its pages' and of the kept pools that touch it
+/// (PendingUpTo). A kept pool that stops guarding ranges (evicted, or translated again after a remap) hands them to the
+/// pages' positions first (`release(ranges, last_use)`), so nothing it covered falls out. E's only, written and read.
 struct PoolParams {
     std::uint64_t address{};
     std::uint32_t limit{};
@@ -309,42 +342,83 @@ struct PoolParams {
 class PoolSet {
 public:
     static constexpr std::size_t kKept = 8;
-    /// E, at a post: `mark(params)` translates and marks a pool's pages; called for a new pool and, when the generation
-    /// moved, for every kept one.
-    template <class Mark>
-    void Note(const PoolParams& params, std::uint64_t generation, Mark&& mark) {
-        Refresh(generation, mark);
+    /// A device range a kept pool marked.
+    struct DeviceRange {
+        std::uint64_t address{};
+        std::uint64_t size{};
+    };
+    /// E, at a post of packet `packet`: `mark(params, ranges)` translates and marks a pool's pages and appends the device
+    /// ranges it marked to `ranges` (emptied first by the set); called for a new pool and, when the generation moved, for
+    /// every kept one. `release(ranges, last_use)`: the ranges a kept pool stops guarding, with its last use.
+    template <class Mark, class Release>
+    void Note(const PoolParams& params, std::uint64_t generation, std::uint64_t packet, Mark&& mark, Release&& release) {
+        Refresh(generation, mark, release);
         for (std::size_t i = 0; i < count; ++i) {
-            if (kept[i] == params) {
+            if (kept[i].params == params) {
+                kept[i].last_use = packet; // U4: the one write per post
                 return;
             }
         }
         if (count == kKept) {
-            ++evicted; // its pages stay marked (sticky); a later remap of it is not followed
+            ++evicted; // its pages stay marked (sticky) and take its last use; a later remap of it is not followed
             counters.pool_evicted.fetch_add(1, std::memory_order_relaxed);
+            release(std::span<const DeviceRange>{kept[0].ranges}, kept[0].last_use);
+            Kept oldest = std::move(kept[0]);
             for (std::size_t i = 1; i < kKept; ++i) {
-                kept[i - 1] = kept[i];
+                kept[i - 1] = std::move(kept[i]);
             }
+            kept[kKept - 1] = std::move(oldest); // its vector's capacity is reused by the newcomer
             --count;
         }
-        kept[count++] = params;
-        mark(params);
+        Kept& entry = kept[count++];
+        entry.params = params;
+        entry.last_use = packet;
+        entry.ranges.clear();
+        mark(params, entry.ranges);
     }
-    /// E, before a guarded write: every kept pool again when the generation moved.
-    template <class Mark>
-    void Refresh(std::uint64_t generation, Mark&& mark) {
+    /// E, before a guarded write: every kept pool again when the generation moved, its old ranges released first.
+    template <class Mark, class Release>
+    void Refresh(std::uint64_t generation, Mark&& mark, Release&& release) {
         if (generation == marked_generation) {
             return;
         }
         marked_generation = generation;
         for (std::size_t i = 0; i < count; ++i) {
-            mark(kept[i]);
+            release(std::span<const DeviceRange>{kept[i].ranges}, kept[i].last_use);
+            kept[i].ranges.clear();
+            mark(kept[i].params, kept[i].ranges);
         }
+    }
+    /// E: the newest last use after `played` of a kept pool whose marked ranges touch [address, address + size), 0 when
+    /// none does.
+    [[nodiscard]] std::uint64_t PendingUpTo(std::uint64_t address, std::uint64_t size, std::uint64_t played) const {
+        std::uint64_t newest = 0;
+        if (size == 0) {
+            return newest;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            const Kept& entry = kept[i];
+            if (entry.last_use <= played || entry.last_use <= newest) {
+                continue;
+            }
+            for (const DeviceRange& range : entry.ranges) {
+                if (range.address < address + size && address < range.address + range.size) {
+                    newest = entry.last_use;
+                    break;
+                }
+            }
+        }
+        return newest;
     }
     std::uint64_t evicted{};
 
 private:
-    std::array<PoolParams, kKept> kept{};
+    struct Kept {
+        PoolParams params{};
+        std::vector<DeviceRange> ranges; ///< the device ranges its last marking named
+        std::uint64_t last_use{};        ///< the last packet posted that reads it
+    };
+    std::array<Kept, kKept> kept{};
     std::size_t count{};
     std::uint64_t marked_generation{~std::uint64_t{0}};
 };

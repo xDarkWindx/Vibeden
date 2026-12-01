@@ -370,13 +370,21 @@ private:
     enum class StreamGuardAnswer : u8 {
         Idle,      ///< not E, or nothing R has not played: no test made, nothing to stamp
         RunAhead,  ///< no page R may still use: the write may run ahead of R (stamped)
-        PostedUse, ///< a page with a posted use (image, pool, counter report) or a shader entry: R must play first
+        PostedUse, ///< a page with a posted use (image, pool, counter report) or a shader entry: R must play first,
+                   ///< up to wait_up_to (render_marks=ledger may give a packet before the last posted, 10.153 U4)
         Remapped,  ///< the mapping changed during the test: R must play first
     };
     struct StreamGuardProbe {
         StreamGuardAnswer answer{StreamGuardAnswer::Idle};
         bool contained{};                ///< the range lies in one device page, or is the device range the caller gave
         std::optional<DAddr> single_page; ///< contained: its device address (unset when unmapped), kept for the stamp
+        std::uint64_t wait_up_to{};       ///< PostedUse: the packet R must have played (Posted() at the test: all)
+        /// render_marks=verify (10.153 U4): the ledger's inputs and answer, compared by the guard with the sticky one.
+        bool compared{};
+        bool sticky_target{}; ///< a sticky render target mark on a page (the sticky guard does not ask it)
+        bool sticky_image{};  ///< a sticky image mark on a page
+        VideoCommon::RenderMarks::StreamInputs ledger_in{};
+        VideoCommon::RenderMarks::StreamDecision ledger{};
     };
     /// E: the guard's test alone. It waits for nothing, stamps nothing and counts nothing; it marks the pool pages of a
     /// remap made since the last post (RefreshPools), as the guard always did before testing (marks only make later tests
@@ -388,6 +396,13 @@ private:
     [[nodiscard]] static constexpr bool StreamWriteNeedsRender(StreamGuardAnswer answer) noexcept {
         return answer == StreamGuardAnswer::PostedUse || answer == StreamGuardAnswer::Remapped;
     }
+    /// render_marks=verify, E in the guard after the sticky answer was acted on (a PostedUse waited for everything): the
+    /// ledger's answer compared with it (render_marks counters; disagree and shadow_read_ahead logged).
+    void CompareRenderMarks(Tegra::MemoryManager& memory, GPUVAddr address, u64 size, const StreamGuardProbe& probe,
+                            bool sticky_waited);
+    /// render_marks=verify, R running a carried report in the packet it plays: the report's page must hold a pending
+    /// position at that packet (RenderMarks::ReportCovered); otherwise counted as uncovered and logged.
+    void NoteReportCoverage(DAddr address, u64 bytes);
     /// E, after a RunAhead answer: the range's mapped pages were written ahead of R; `first_after` is the first packet
     /// posted after the write (render_pages.h StampWrite).
     void StampStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size, const StreamGuardProbe& probe,
@@ -524,6 +539,9 @@ private:
     std::unique_ptr<RenderViewState> render_view;
     /// render_thread=on (E4): posted draws and the view engine.
     bool render_thread_on{};
+    /// render_marks in effect (docs/critical-path-study.md 10.153 U4; set once at creation): sticky unless
+    /// render_thread=on, said in the log.
+    VideoCommon::RenderMarks::Mode render_marks{VideoCommon::RenderMarks::Mode::Sticky};
     /// StopThreads ran (phase 3, or the destructor's fallback).
     bool threads_stopped{};
     /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): macro_query_reads=stale and render_thread=on (inactive, said in the

@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -1131,28 +1132,29 @@ TEST_CASE("render pages PD2-E4-B5: a remap keeping kind, base and limits moves t
     std::array<std::uint64_t, 4> table{0x10000, 0x11000, 0x12000, 0x13000};
     std::uint64_t generation = 7;
     int marked = 0;
-    const auto mark = [&](const P::PoolParams& params) {
+    const auto release = [](std::span<const P::PoolSet::DeviceRange>, std::uint64_t) {};
+    const auto mark = [&](const P::PoolParams& params, std::vector<P::PoolSet::DeviceRange>&) {
         ++marked;
         for (std::uint64_t at = params.address; at < params.address + (std::uint64_t{params.limit} + 1) * 32; at += 0x1000) {
             marks.MarkPool(table[at >> 12], 0x1000);
         }
     };
     const P::PoolParams tic{0x1000, 127, nullptr}; // 128 entries in GPU page 1
-    pools.Note(tic, generation, mark);
+    pools.Note(tic, generation, 1, mark, release);
     CHECK(marked == 1);
     CHECK(marks.AnyPool(0x11000, 4));
-    pools.Note(tic, generation, mark); // the same pool again: nothing to do
+    pools.Note(tic, generation, 2, mark, release); // the same pool again: nothing to do
     CHECK(marked == 1);
     // Remap: GPU page 1 now maps device page 0x13000 (an alias of other memory); kind, base and limits unchanged.
     table[1] = 0x13000;
     ++generation;
-    pools.Refresh(generation, mark); // before E's next guarded write
+    pools.Refresh(generation, mark, release); // before E's next guarded write
     CHECK(marked == 2);
     CHECK(marks.AnyPool(0x13000, 4)); // a write through any alias of the new page is caught
     // More distinct pools than kept: the oldest is dropped and counted.
     const auto before = P::counters.pool_evicted.load();
     for (std::uint32_t i = 0; i < P::PoolSet::kKept; ++i) {
-        pools.Note({0x2000, i, nullptr}, generation, mark);
+        pools.Note({0x2000, i, nullptr}, generation, 3, mark, release);
     }
     CHECK(pools.evicted == 1);
     CHECK(P::counters.pool_evicted.load() == before + 1);
@@ -1168,10 +1170,13 @@ TEST_CASE("render pages PD2-E4-B5: a remap between the pool refresh and the writ
     VideoCommon::MapGeneration map;
     std::uint64_t generation = map.Read(); // a real quiet value
     std::uint64_t pool_page = 0xA000;
-    const auto mark = [&](const P::PoolParams&) { marks.MarkPool(pool_page, 0x1000); };
-    pools.Note({0x1000, 127, nullptr}, generation, mark);
+    const auto release = [](std::span<const P::PoolSet::DeviceRange>, std::uint64_t) {};
+    const auto mark = [&](const P::PoolParams&, std::vector<P::PoolSet::DeviceRange>&) {
+        marks.MarkPool(pool_page, 0x1000);
+    };
+    pools.Note({0x1000, 127, nullptr}, generation, 1, mark, release);
     const std::uint64_t before = generation;
-    pools.Refresh(generation, mark);
+    pools.Refresh(generation, mark, release);
     {
         const auto change = map.Change(); // the remap: inside it the value names a change in progress
         const std::uint64_t inside = map.Read();
@@ -1188,7 +1193,7 @@ TEST_CASE("render pages PD2-E4-B5: a remap between the pool refresh and the writ
     VideoCommon::MapGeneration fresh;
     CHECK(P::GuardStable(fresh.Read(), fresh.Read()));
     // The next refresh moves the mark to B.
-    pools.Refresh(generation, mark);
+    pools.Refresh(generation, mark, release);
     CHECK(marks.AnyPool(0xB000, 4));
 }
 
@@ -4897,4 +4902,92 @@ TEST_CASE("compute tables: read from the engine as the texture cache read them, 
     CHECK(base == V::ComputeTables{1, 2, 3, 4});
     CHECK_FALSE(base == V::ComputeTables{1, 2, 3, 5});
     CHECK_FALSE(base == V::ComputeTables{9, 2, 3, 4});
+}
+
+// docs/critical-path-study.md 10.153 U4: the two gaps U2 left (a sticky mark skipped skips its position) closed in the
+// render marks' own structures: the render target memo keyed by the ledger's retire epoch, the kept pools' last use.
+
+TEST_CASE("render pages U4: the render target memo misses after a retire moved the epoch",
+          "[render-view][render-pages]") {
+    namespace RP = VideoCommon::RenderPages;
+    using Outcome = RP::MarkedRangeCache::LookupOutcome;
+    // The fast path's key: the same targets, address space and generation hit only in the same epoch.
+    RP::MarkingKey key;
+    CHECK_FALSE(key.Same(1, 7, 0)); // nothing marked yet
+    key.Take(1, 7, 3);
+    CHECK(key.Same(1, 7, 3));
+    CHECK_FALSE(key.Same(1, 7, 4)); // an image left since: mark again
+    CHECK_FALSE(key.Same(1, 8, 3));
+    CHECK_FALSE(key.Same(2, 7, 3));
+    key = {};
+    CHECK_FALSE(key.Same(1, 7, 3)); // a channel change drops it
+    // The per-range cache: a range marked in epoch 3 is a Hit there and a miss in epoch 4, in the same generation.
+    RP::MarkedRangeCache cache;
+    constexpr RP::MarkedRangeCache::Range range{0x10000, 0x2000};
+    CHECK(cache.Prepare(7, 3));
+    cache.InsertStable(1, &range, 1, true, 7, 7);
+    CHECK_FALSE(cache.Prepare(7, 3));
+    CHECK(cache.Lookup(1, range.gpu_addr, range.size) == Outcome::Hit);
+    CHECK(cache.Prepare(7, 4));
+    CHECK(cache.Lookup(1, range.gpu_addr, range.size) == Outcome::MissCold);
+    // Under sticky the epoch is always 0: only the generation drops the entries, as before.
+    RP::MarkedRangeCache sticky;
+    CHECK(sticky.Prepare(7));
+    sticky.InsertStable(1, &range, 1, true, 7, 7);
+    CHECK_FALSE(sticky.Prepare(7));
+    CHECK(sticky.Lookup(1, range.gpu_addr, range.size) == Outcome::Hit);
+}
+
+TEST_CASE("render pages U4: a kept pool answers its last use, not its marking, for a write after the marking packet "
+          "was played",
+          "[render-view][render-pages]") {
+    namespace RP = VideoCommon::RenderPages;
+    using Range = RP::PoolSet::DeviceRange;
+    RP::PoolSet pools;
+    std::vector<std::pair<Range, std::uint64_t>> released;
+    const auto release = [&](std::span<const Range> ranges, std::uint64_t last_use) {
+        for (const Range& range : ranges) {
+            released.push_back({range, last_use});
+        }
+    };
+    // The pool's GPU page 1 maps device pages 0x40000 and 0x41000 (two pages, joined by the marking).
+    std::uint64_t device = 0x40000;
+    int marked = 0;
+    const auto mark = [&](const RP::PoolParams&, std::vector<Range>& ranges) {
+        ++marked;
+        ranges.push_back({device, 0x2000});
+    };
+    const RP::PoolParams tic{0x1000, 255, nullptr};
+    pools.Note(tic, 1, 5, mark, release); // marked by packet 5 (its pages' position)
+    CHECK(marked == 1);
+    pools.Note(tic, 1, 9, mark, release); // used again by packet 9, not marked again
+    CHECK(marked == 1);
+    // R played packet 6: the pages' position (5) is passed, the kept pool's last use (9) is not.
+    CHECK(pools.PendingUpTo(0x41ff0, 4, 6) == 9);
+    CHECK(pools.PendingUpTo(0x40000, 0x10, 9) == 0); // played: free
+    CHECK(pools.PendingUpTo(0x42000, 4, 6) == 0);    // past the pool
+    CHECK(pools.PendingUpTo(0x3f000, 0x1000, 6) == 0);
+    CHECK(pools.PendingUpTo(0x3f000, 0x1001, 6) == 9); // a range that reaches its first byte
+    // A remap: the kept pool hands its old ranges to the pages' positions with its last use, then marks the new ones.
+    device = 0x80000;
+    pools.Refresh(2, mark, release);
+    REQUIRE(released.size() == 1);
+    CHECK(released[0].first.address == 0x40000);
+    CHECK(released[0].first.size == 0x2000);
+    CHECK(released[0].second == 9);
+    CHECK(pools.PendingUpTo(0x40000, 4, 6) == 0); // no longer the pool's: the pages' position (9) answers now
+    CHECK(pools.PendingUpTo(0x80000, 4, 6) == 9);
+    // Eviction: the oldest kept pool hands its ranges over with its last use before it goes.
+    released.clear();
+    for (std::uint32_t i = 0; i < RP::PoolSet::kKept; ++i) {
+        device = 0x100000 + 0x10000 * i;
+        pools.Note({0x2000, i, nullptr}, 2, 20 + i, mark, release);
+    }
+    REQUIRE(released.size() == 1);
+    CHECK(released[0].first.address == 0x80000);
+    CHECK(released[0].second == 9);
+    CHECK(pools.PendingUpTo(0x80000, 4, 6) == 0);
+    // The newcomer's ranges (it took the evicted entry's vector) are only its own.
+    CHECK(pools.PendingUpTo(0x100000 + 0x10000 * (RP::PoolSet::kKept - 1), 4, 6) == 20 + RP::PoolSet::kKept - 1);
+    CHECK(pools.PendingUpTo(0x100000, 4, 6) == 20);
 }

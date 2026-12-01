@@ -31,6 +31,8 @@ class GPU;
 
 namespace VideoCommon {
 
+class ActiveReportPages; // video_core/page_ledger.h
+
 struct LookupData {
     VAddr address;
     QueryBase* found_query;
@@ -138,10 +140,13 @@ public:
 
     void BindToChannel(s32 id) override;
 
-    /// exact_query_flush (policy): count report operations not yet finished, per address. Set once, before any
-    /// report.
-    void SetTrackActiveQueries(bool on) noexcept;
-    /// Whether a counted report operation over [addr, addr + size) has not finished yet (true for a wide range).
+    /// Count report operations not yet finished, per address (exact_query_flush), and per page in the page ledger's
+    /// active report owner `pages` when given (docs/critical-path-study.md 10.147 U4-B2: whenever the render thread runs).
+    /// `count_feeds`: each operation counted is also counted in RenderMarks::counters.report_feeds (the cost of feeding
+    /// with exact_query_flush off). Set once, before any report.
+    void SetTrackActiveQueries(bool on, ActiveReportPages* pages = nullptr, bool count_feeds = false) noexcept;
+    /// Whether a counted report operation over [addr, addr + size) has not finished yet. With no tracking it answers
+    /// true (nothing says otherwise); a range of 64 words or more asks the pages (true without them).
     [[nodiscard]] bool HasActiveQueryInRange(DAddr addr, u64 size) const noexcept;
 
 protected:

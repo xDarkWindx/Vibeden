@@ -17,6 +17,10 @@
 // Leave, under its lock); nothing in the emulator reads it yet (the consumers are U4's).
 // UB1 (10.145) adds the owner "uniform keep" (UniformKeepPages): the pages of the buffer cache's live uniform keeps, with
 // the slots of each, made only when the buffer cache is built with uniform_keep_index other than sweep.
+// U4 (10.153) adds the first reader: the policy render_marks (RenderMarks), with which the back's stream-write guard asks
+// the live image and the pending position instead of the sticky marks; the owner "active report" (ActiveReportPages, the
+// query cache's reports made and not landed, 10.147 U4-B2); the retire epoch (RetireEpoch), the key of the back's render
+// target memo; and, under render_marks=verify only, the registration shadow (CreateRegistrationShadow).
 //
 // One begin per session: SessionLifecycle::Reset (Load, control thread, before the kernel, the GPU or any thread of the
 // session exists) calls BeginSession, which clears every part that exists and drops the render marks. The parts whose
@@ -30,7 +34,8 @@
 //
 // Threads: every member function runs on the control thread while no other thread of the session exists (Reset, the
 // renderer's construction); the parts keep their own protocols for the threads that use them. The exceptions are the
-// retire position's source (SetRetireSource, RetirePosition), an atomic any thread reads. Pure (standard library and
+// retire position's source (SetRetireSource, RetirePosition) and the retire epoch (RetireEpoch, RetireEpochCounter),
+// atomics any thread reads. Pure (standard library and
 // the part headers); the tests are src/tests/video_core/page_ledger.cpp (frame-stats-harness).
 //
 // Include order: gpu_written_pages.h and quiet_pages.h include this header at their END, so that every file that reads
@@ -46,6 +51,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -341,14 +347,23 @@ void Retire(Sink& sink, std::uint64_t position, std::span<const Range> leaving, 
 }
 
 /// The emulator's sink: the ledger's live bits and pending positions (made and dropped together, with the render marks).
+/// `retire_epoch` (10.153 U4, the ledger's RetireEpoch): moved once per Retire that takes a page off, before the first
+/// position is raised, so that the back's render target memo (keyed by it) misses and marks again after an image left.
 struct LedgerWriter {
     LiveImagePages& live;
     PendingPositions& pending;
+    std::atomic<std::uint64_t>* retire_epoch{};
+    bool epoch_moved{};
 
     void Set(const Range& range) {
         live.Set(range.address, range.size);
     }
     void Raise(const PageRun& run, std::uint64_t position) {
+        if (retire_epoch != nullptr && !epoch_moved) {
+            // Release: a back that reads the new epoch (acquire) and marks again finds the bits as they are now.
+            retire_epoch->fetch_add(1, std::memory_order_release);
+            epoch_moved = true;
+        }
         if (position == 0) {
             return; // no source (RetirePosition): R played every posted packet, none is left to cover
         }
@@ -697,6 +712,72 @@ void ForEachSlot(const SlotMask& mask, Visit&& visit) {
 
 } // namespace UniformKeepIndex
 
+/// docs/critical-path-study.md 10.147 (U4-B2) with 10.153: the owner "active report". Per device page of 4 KiB, how many
+/// counter report operations of the query cache were made over the page and have not finished (landed, or dropped as
+/// invalidated). A report R already played may still land later, when its fence lets it: the pending position frees the
+/// page once R played the packet, this owner holds it until the value is in memory.
+///
+/// Writers: the query cache, where it counts the same operation in its index by word (QueryCacheBase NoteActiveQuery:
+/// made on whichever thread runs the report, finished on whichever runs its operation). Readers: any thread. A count,
+/// not a bit, because two reports may share a page and the first to land must not free the second; hashed by page into
+/// kBuckets counters, so a collision only answers "active" (on the side of waiting). Release on a change and acquire on
+/// a read, as the index by word.
+///
+/// Memory: kBuckets u32 (128 KiB), made with the render marks.
+class ActiveReportPages {
+public:
+    static constexpr std::size_t kBuckets = 32768;
+    static constexpr std::size_t kMask = kBuckets - 1;
+
+    ActiveReportPages() : counts(kBuckets) {}
+    ActiveReportPages(const ActiveReportPages&) = delete;
+    ActiveReportPages& operator=(const ActiveReportPages&) = delete;
+
+    /// A report operation of `bytes` at `address` was made.
+    void Add(std::uint64_t address, std::uint64_t bytes) {
+        ForEachBucket(address, bytes, [](std::atomic<std::uint32_t>& count) {
+            count.fetch_add(1, std::memory_order_release);
+            return false;
+        });
+    }
+    /// ... finished (landed or dropped).
+    void Remove(std::uint64_t address, std::uint64_t bytes) {
+        ForEachBucket(address, bytes, [](std::atomic<std::uint32_t>& count) {
+            count.fetch_sub(1, std::memory_order_release);
+            return false;
+        });
+    }
+    /// Any thread: whether a page of [address, address + size) may hold a report made and not finished.
+    [[nodiscard]] bool Any(std::uint64_t address, std::uint64_t size) const {
+        return ForEachBucket(address, size, [](std::atomic<std::uint32_t>& count) {
+            return count.load(std::memory_order_acquire) != 0;
+        });
+    }
+
+private:
+    /// Calls `visit(count)` for the bucket of each page of the range until it answers true (every bucket once at most:
+    /// a range of kBuckets pages or more visits all of them).
+    template <class Visit>
+    bool ForEachBucket(std::uint64_t address, std::uint64_t size, Visit&& visit) const {
+        if (size == 0) {
+            return false;
+        }
+        const std::uint64_t first = address >> RenderPages::kPageBits;
+        const std::uint64_t end = address + size - 1;
+        const std::uint64_t last =
+            end < address ? ~std::uint64_t{0} >> RenderPages::kPageBits : end >> RenderPages::kPageBits;
+        const std::uint64_t pages = (std::min)(last - first, std::uint64_t{kBuckets - 1}) + 1;
+        for (std::uint64_t i = 0; i < pages; ++i) {
+            if (visit(counts[static_cast<std::size_t>((first + i) & kMask)])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    mutable std::vector<std::atomic<std::uint32_t>> counts; ///< mutable: one walker for the writers and the readers
+};
+
 class PageLedger {
 public:
     constexpr PageLedger() = default;
@@ -792,6 +873,8 @@ public:
     /// has no clear, and a session starts with none marked), and with them the pending positions (U2: the same writer
     /// and the same life, so one hand-out) and the live image bits (U3: they hand a page to the pending position, so
     /// they live and die with it). Kept until the next BeginSession.
+    /// U4-B2 (10.147): and the active report owner, fed whenever the render thread runs. A registration shadow made
+    /// before is dropped (render_marks=verify makes it again after this, CreateRegistrationShadow).
     [[nodiscard]] RenderPages::Marks& CreateRenderMarks() {
         if (marks != nullptr) {
             delete marks;
@@ -799,9 +882,13 @@ public:
         }
         delete pending;
         delete live_images;
+        delete active_reports;
+        delete registrations;
+        registrations = nullptr;
         marks = new RenderPages::Marks();
         pending = new PendingPositions();
         live_images = new LiveImagePages();
+        active_reports = new ActiveReportPages();
         return *marks;
     }
     /// The ledger's render marks (null before CreateRenderMarks in this session).
@@ -821,6 +908,43 @@ public:
     /// The ledger's live image bits, made with the render marks (null before CreateRenderMarks in this session).
     [[nodiscard]] LiveImagePages* LiveImages() const noexcept {
         return live_images;
+    }
+
+    // ---- Owners: the active report (protocol: ActiveReportPages above) -----------------------------------------------
+
+    /// The ledger's active report owner, made with the render marks (null before CreateRenderMarks in this session).
+    [[nodiscard]] ActiveReportPages* ActiveReports() const noexcept {
+        return active_reports;
+    }
+
+    // ---- The registration shadow (10.153 U4, render_marks=verify only) -----------------------------------------------
+
+    /// The rasterizer under render_marks=verify, after CreateRenderMarks: per page, the newest packet R registered an
+    /// image over while playing it (a PendingPositions: the serial maximum, read against a reference). R writes it at
+    /// each registration (LiveImage::Arrive); E reads it after a guard wait that the ledger alone would have shortened,
+    /// to count the images that would have taken E's later bytes (RenderMarks::shadow_read_ahead). Dropped with the
+    /// render marks.
+    PendingPositions& CreateRegistrationShadow() {
+        delete registrations;
+        registrations = new PendingPositions();
+        return *registrations;
+    }
+    /// Null unless render_marks=verify made it in this session.
+    [[nodiscard]] PendingPositions* RegistrationShadow() const noexcept {
+        return registrations;
+    }
+
+    // ---- The retire epoch (10.153 U4: the key of the back's render target memo) --------------------------------------
+
+    /// Any thread: moved by each Retire that takes a page off (LedgerWriter), before the position is raised. The back
+    /// keys its render target memo by it, so a target whose image left is marked (and its position raised) again at the
+    /// next post instead of being skipped as already marked.
+    [[nodiscard]] std::uint64_t RetireEpoch() const noexcept {
+        return retire_epoch.load(std::memory_order_acquire);
+    }
+    /// The counter LedgerWriter moves (LiveImage::Leave).
+    [[nodiscard]] std::atomic<std::uint64_t>* RetireEpochCounter() noexcept {
+        return &retire_epoch;
     }
 
     // ---- The retire position (10.151, U3: the live image's writer reads it) -------------------------------------------
@@ -866,6 +990,10 @@ public:
         pending = nullptr;
         delete live_images;
         live_images = nullptr;
+        delete active_reports;
+        active_reports = nullptr;
+        delete registrations;
+        registrations = nullptr;
         retire_source.store(nullptr, std::memory_order_release); // the last session's channel is gone
         ++sessions;
     }
@@ -906,6 +1034,10 @@ private:
     RenderPages::Marks* marks{};
     PendingPositions* pending{};
     LiveImagePages* live_images{};
+    ActiveReportPages* active_reports{};
+    PendingPositions* registrations{}; ///< render_marks=verify only (CreateRegistrationShadow)
+    /// RetireEpoch: moved by the live image's writer, read by the back.
+    std::atomic<std::uint64_t> retire_epoch{};
     /// The render channel's published post counter (SetRetireSource); null with no render thread running.
     std::atomic<const std::atomic<std::uint64_t>*> retire_source{};
     GpuWrittenPages gpu_written;
@@ -989,7 +1121,15 @@ void Arrive(PageLedger& ledger, const Cache& cache, Id id, bool registered, Scra
         return;
     }
     CollectRanges(cache, id, registered, scratch, out);
+    // 10.153 U4 (render_marks=verify): the packet R registers the image for, by the same ranges; read by E after a guard
+    // wait (RenderMarks::ShadowReadAhead). Only inside a posted packet (R): a lent draw or E's own registration is E's,
+    // in order with its writes.
+    PendingPositions* const registrations = ledger.RegistrationShadow();
+    const std::uint64_t packet = RenderPages::playing_packet;
     for (const Range& range : out) {
+        if (registrations != nullptr && packet != 0) {
+            registrations->Raise(range.address, range.size, packet);
+        }
         live->Set(range.address, range.size);
     }
 }
@@ -1012,11 +1152,228 @@ void Leave(PageLedger& ledger, const Cache& cache, Id id, std::span<const Range>
             }
         });
     }
-    LedgerWriter sink{*live, *pending};
+    LedgerWriter sink{*live, *pending, ledger.RetireEpochCounter()};
     Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming, scratch.runs);
 }
 
 } // namespace LiveImage
+
+/// docs/critical-path-study.md 10.140 (U4) with 10.142, 10.147 and 10.153: the policy render_marks, what the back's
+/// stream-write guard asks before a write while R has packets to play. The pure decisions; the rasterizer reads the parts
+/// and acts (ProbeStreamWrite, GuardStreamWrite).
+namespace RenderMarks {
+
+/// The modes of render_marks (core/policy_registry.h RenderMarks has the same values). Sticky: the render marks of before
+/// decide (a page that ever held an image, a pool or a report: R plays everything first). Ledger: the ledger decides
+/// (DecideStreamWrite). Verify: sticky decides and the ledger's answer is compared with it (Compare).
+enum class Mode : std::uint8_t { Sticky = 0, Ledger = 1, Verify = 2 };
+
+/// What the ledger holds about a range, read in the order of 10.153: the live image first (acquire), then the pending
+/// position. A retire raises the position before it takes the bit off (release), so a reader that finds the bit gone
+/// finds the position raised; read the other way round, a retire in between would show neither.
+struct LedgerRead {
+    bool live_image{};        ///< a page of the range holds a registered image now
+    std::uint64_t position{}; ///< the newest pending position after `played`, 0 when none (not read with a live image)
+};
+/// `Live` has Any(address, size); `Pending` has PendingUpTo(address, size, played): LiveImagePages and PendingPositions.
+template <class Live, class Pending>
+[[nodiscard]] LedgerRead ReadRange(const Live& live, const Pending& pending, std::uint64_t address, std::uint64_t size,
+                                   std::uint64_t played) {
+    LedgerRead read;
+    read.live_image = live.Any(address, size);
+    if (read.live_image) {
+        return read; // everything posted is waited for: the position adds nothing
+    }
+    read.position = pending.PendingUpTo(address, size, played);
+    return read;
+}
+
+/// What the guard waits for before the write lands.
+enum class Wait : std::uint8_t {
+    None,  ///< R may play on: the write runs ahead (stamped)
+    UpTo,  ///< R plays up to `up_to`, a packet before the last posted; the write then runs ahead of the rest (stamped)
+    All,   ///< R plays every posted packet (and E drains its carried reports), as the sticky guard does
+};
+struct StreamInputs {
+    bool live_image{};        ///< ReadRange: an image registered now (any posted packet may sample it)
+    bool shader{};            ///< a shader entry on the pages (the pipeline cache's question, as before)
+    bool active_report{};     ///< a report made and not finished on a page (U4-B2), or the active index not fed
+    std::uint64_t position{}; ///< the newest pending position after `played` of the pages and the kept pools, 0 none
+    std::uint64_t played{};   ///< R's played count, read before the position
+    std::uint64_t posted{};   ///< the last packet posted (E's: only E posts)
+};
+struct StreamDecision {
+    Wait wait{Wait::None};
+    std::uint64_t up_to{}; ///< the packet R must have played (UpTo, All: Posted())
+};
+/// The ledger's answer (render_marks=ledger decides by it; verify compares it). 10.142 U3-B1: a position may name the
+/// packet after the last posted (a retire's PostedPublished() + 1, a carried report's Posted() + 1): it is clipped to
+/// `posted`, which waits for everything posted (and the caller then drains what is carried, as the sticky guard does).
+[[nodiscard]] constexpr StreamDecision DecideStreamWrite(const StreamInputs& in) noexcept {
+    if (in.live_image || in.shader || in.active_report) {
+        return {Wait::All, in.posted};
+    }
+    if (in.position > in.played) {
+        const std::uint64_t up_to = (std::min)(in.position, in.posted);
+        return {up_to >= in.posted ? Wait::All : Wait::UpTo, up_to};
+    }
+    return {Wait::None, in.played};
+}
+
+/// Why the ledger lets a write go (or waits less) where the sticky marks make R play everything (verify, by reason).
+enum class Freed : std::uint8_t {
+    ImageGone, ///< the sticky image mark holds a page whose image left (no live bit, no position after played)
+    Played,    ///< every packet that marked the pages was played already
+    Limited,   ///< the ledger waits, but only up to a packet before the last posted
+    Count,
+};
+/// Why the ledger waits where the sticky guard runs ahead, on a page some sticky mark still holds (verify, apart from
+/// disagree): the ledger asks what the sticky guard never asked.
+enum class Stricter : std::uint8_t {
+    RenderTarget,  ///< a render target position: the sticky guard does not ask the render target mark (AnyPostedUse)
+    ActiveReport,  ///< a report made and not finished that no posted packet carries (made on E): no sticky mark
+    Count,
+};
+/// render_marks=verify: the ledger's answer against the sticky one, for one write.
+struct Comparison {
+    bool disagree{};          ///< the ledger waits where no sticky mark holds a page (must never happen)
+    bool freed{};             ///< the sticky guard waits for everything and the ledger less (counted by `reason`)
+    Freed reason{Freed::Count};
+    bool stricter{};          ///< the ledger waits where the sticky guard runs ahead (counted by `stricter_reason`)
+    Stricter stricter_reason{Stricter::Count};
+};
+/// `sticky_waits`: the sticky guard's answer (AnyPostedUse: an image, pool or report mark; or a shader entry).
+/// `sticky_target`: the sticky render target mark, which the guard does not ask but which is written next to every
+/// render target position. `sticky_image`: the sticky image mark alone, for the reason.
+[[nodiscard]] constexpr Comparison Compare(bool sticky_waits, bool sticky_target, bool sticky_image,
+                                           const StreamInputs& in, const StreamDecision& ledger) noexcept {
+    Comparison c;
+    if (!sticky_waits) {
+        if (ledger.wait != Wait::None) {
+            if (sticky_target && !in.live_image && !in.shader && !in.active_report) {
+                c.stricter = true;
+                c.stricter_reason = Stricter::RenderTarget;
+            } else if (in.active_report && !in.live_image && !in.shader && in.position <= in.played) {
+                c.stricter = true;
+                c.stricter_reason = Stricter::ActiveReport;
+            } else {
+                c.disagree = true;
+            }
+        }
+        return c;
+    }
+    if (ledger.wait == Wait::All) {
+        return c;
+    }
+    c.freed = true;
+    if (ledger.wait == Wait::UpTo) {
+        c.reason = Freed::Limited;
+    } else {
+        c.reason = sticky_image && !in.live_image ? Freed::ImageGone : Freed::Played;
+    }
+    return c;
+}
+
+/// render_marks=verify, E after the sticky wait (R played every packet up to `posted` at the probe): whether R registered
+/// an image over the range for a packet the ledger would not have waited for, (ledger.up_to, posted]. Under the ledger
+/// that image would have taken E's later bytes: the shadow of the declared read_ahead leftover (10.142 U3-B2).
+/// `registrations` is the ledger's registration shadow (PendingUpTo answers a packet after `ledger.up_to`, or 0).
+template <class Registrations>
+[[nodiscard]] bool ShadowReadAhead(const Registrations& registrations, std::uint64_t address, std::uint64_t size,
+                                   const StreamDecision& ledger) {
+    const std::uint64_t registered = registrations.PendingUpTo(address, size, ledger.up_to);
+    return registered != 0;
+}
+
+/// render_marks=verify, R running a counter report while it plays `packet`: the report's page must be covered, its
+/// pending position at `packet` or later (the back raised it when it posted or carried the report). False: uncovered.
+template <class Pending>
+[[nodiscard]] bool ReportCovered(const Pending& pending, std::uint64_t address, std::uint64_t bytes,
+                                 std::uint64_t packet) {
+    return packet == 0 || pending.PendingUpTo(address, bytes, packet - 1) != 0;
+}
+
+/// The counters of render_marks (relaxed; the "Render marks" line). Rates are taken every window; the alarms (disagree,
+/// shadow_read_ahead, uncovered: each must be 0) are process totals.
+struct Counters {
+    std::atomic<std::uint64_t> waits_all{};      ///< guard waits for everything posted (ledger)
+    std::atomic<std::uint64_t> waits_up_to{};    ///< guard waits limited to a position (ledger)
+    std::atomic<std::uint64_t> runs_ahead{};     ///< writes the ledger lets run ahead with R behind (ledger)
+    std::atomic<std::uint64_t> compared{};       ///< writes compared (verify)
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Freed::Count)> freed{}; ///< verify, by reason
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Stricter::Count)> stricter{}; ///< verify, by reason
+    std::atomic<std::uint64_t> pool_uses{};      ///< kept pool last uses written at a post (not sticky)
+    std::atomic<std::uint64_t> rt_remarks{};     ///< render target markings the retire epoch forced (not sticky)
+    std::atomic<std::uint64_t> report_feeds{};   ///< reports fed to the active index with exact_query_flush off
+    std::atomic<std::uint64_t> disagree{};          ///< process: the ledger waits where sticky runs ahead
+    std::atomic<std::uint64_t> shadow_read_ahead{}; ///< process: images the ledger would have let read later bytes
+    std::atomic<std::uint64_t> uncovered{};         ///< process: reports R ran over a page with no position
+};
+inline Counters counters;
+
+struct Snapshot {
+    std::uint64_t waits_all{}, waits_up_to{}, runs_ahead{}, compared{}, pool_uses{}, rt_remarks{}, report_feeds{};
+    std::array<std::uint64_t, static_cast<std::size_t>(Freed::Count)> freed{};
+    std::array<std::uint64_t, static_cast<std::size_t>(Stricter::Count)> stricter{};
+    std::uint64_t disagree{}, shadow_read_ahead{}, uncovered{};
+    [[nodiscard]] bool Alarm() const noexcept {
+        return disagree + shadow_read_ahead + uncovered != 0;
+    }
+};
+[[nodiscard]] inline Snapshot Take(Counters& c = counters) {
+    const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+    Snapshot s;
+    s.waits_all = take(c.waits_all);
+    s.waits_up_to = take(c.waits_up_to);
+    s.runs_ahead = take(c.runs_ahead);
+    s.compared = take(c.compared);
+    s.pool_uses = take(c.pool_uses);
+    s.rt_remarks = take(c.rt_remarks);
+    s.report_feeds = take(c.report_feeds);
+    for (std::size_t i = 0; i < s.freed.size(); ++i) {
+        s.freed[i] = take(c.freed[i]);
+    }
+    for (std::size_t i = 0; i < s.stricter.size(); ++i) {
+        s.stricter[i] = take(c.stricter[i]);
+    }
+    s.disagree = c.disagree.load(std::memory_order_relaxed);
+    s.shadow_read_ahead = c.shadow_read_ahead.load(std::memory_order_relaxed);
+    s.uncovered = c.uncovered.load(std::memory_order_relaxed);
+    return s;
+}
+/// The "Render marks" line (rates per second of the window, alarms as process totals).
+[[nodiscard]] inline std::string FormatLine(const Snapshot& s, Mode mode, double seconds) {
+    const auto rate = [seconds](std::uint64_t value) {
+        return std::to_string(seconds > 0 ? static_cast<std::uint64_t>(static_cast<double>(value) / seconds + 0.5)
+                                          : value) +
+               "/s";
+    };
+    std::string line = "Render marks: mode=";
+    line += mode == Mode::Ledger ? "ledger" : mode == Mode::Verify ? "verify" : "sticky";
+    if (mode == Mode::Ledger) {
+        line += "; guard waits all " + rate(s.waits_all) + ", up to a position " + rate(s.waits_up_to) +
+                ", runs ahead " + rate(s.runs_ahead);
+    }
+    if (mode == Mode::Verify) {
+        line += "; compared " + rate(s.compared) + ", freed (image gone " +
+                rate(s.freed[static_cast<std::size_t>(Freed::ImageGone)]) + ", played " +
+                rate(s.freed[static_cast<std::size_t>(Freed::Played)]) + ", limited " +
+                rate(s.freed[static_cast<std::size_t>(Freed::Limited)]) + "), stricter (render target " +
+                rate(s.stricter[static_cast<std::size_t>(Stricter::RenderTarget)]) + ", active report " +
+                rate(s.stricter[static_cast<std::size_t>(Stricter::ActiveReport)]) + "); disagree " +
+                std::to_string(s.disagree) + ", shadow_read_ahead " +
+                std::to_string(s.shadow_read_ahead) + ", uncovered " + std::to_string(s.uncovered) +
+                " (process; each must be 0)";
+    }
+    if (mode != Mode::Sticky) {
+        line += "; marking: pool last uses " + rate(s.pool_uses) + ", targets marked again after a retire " +
+                rate(s.rt_remarks);
+    }
+    line += "; reports fed to the active index with exact_query_flush off " + rate(s.report_feeds);
+    return line;
+}
+
+} // namespace RenderMarks
 
 /// The emulator, before the first Reset (core.cpp): Reset begins this ledger from then on.
 inline void AttachSessionPageLedger(SessionLifecycle& lifecycle) {

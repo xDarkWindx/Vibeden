@@ -444,6 +444,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    RenderThread::FormatCutWait(
                        cut_wait, static_cast<RenderThread::CutRenderWait>(Core::Policy::Session().list_cut_render_wait),
                        seconds));
+        // docs/critical-path-study.md 10.153 U4: render_marks, with the render thread on. Printed at every level while the
+        // policy is not sticky, and under sticky while reports feed the active index with exact_query_flush off (the cost
+        // U4-B2 asks for); verify's disagree, shadow_read_ahead and uncovered (each must be 0) are the line's alarm.
+        if (const RenderMarks::Snapshot render_marks = RenderMarks::Take(); render.mode == RenderThread::Mode::On) {
+            const auto marks_mode = static_cast<RenderMarks::Mode>(Core::Policy::Session().render_marks);
+            if (marks_mode != RenderMarks::Mode::Sticky || render_marks.report_feeds != 0) {
+                STATS_LINE(Perf, Basic, render_marks.Alarm(), "{}",
+                           RenderMarks::FormatLine(render_marks, marks_mode, seconds));
+            }
+        }
     }
 
     // docs/critical-path-study.md 10.129 N2: printed at every level while list_cut_target is not sync (with or without the

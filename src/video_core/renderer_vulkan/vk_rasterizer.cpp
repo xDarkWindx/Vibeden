@@ -1000,11 +1000,15 @@ struct RasterizerVulkan::PostedDraws {
     /// object until the next session begins.
     VideoCommon::RenderPages::Marks& marks;
     /// critical-path-study.md 10.140 U2: the page ledger's pending positions, raised next to each mark below with the
-    /// packet that reads or writes the page (the marks still decide; nothing reads the positions before U4). E's
-    /// writes; the post that follows publishes them (render_thread.h, posted_published, release). Gap for U4: a mark
-    /// skipped because it is sticky (the render target memo's fast path, a pool already kept) skips the raise too, so a
-    /// page keeps the packet of its last marking, not of its last use.
+    /// packet that reads or writes the page (render_marks=ledger reads them, 10.153 U4). E's writes; the post that
+    /// follows publishes them (render_thread.h, posted_published, release). A mark skipped because it is sticky skips the
+    /// raise too; 10.153 closes both: the render target memo is keyed by the ledger's retire epoch (rt_marked), and a
+    /// kept pool keeps its last use (PoolSet::PendingUpTo).
     VideoCommon::PendingPositions& pending;
+    /// 10.153 U4: render_marks other than sticky (set once, before the first post): the render target memo takes the
+    /// retire epoch in its key, the targets are marked at every post (not only for the exact flush and the macro reads),
+    /// and the kept pools' last uses are counted.
+    bool ledger_marks{};
     /// PD2-E4-B5: the pools posted draws read (TIC and TSC as SynchronizeDescriptors reads them: the TSC takes the TIC's
     /// limit when bound through the header), followed through the memory manager's mapping generation. E's only.
     VideoCommon::RenderPages::PoolSet pools;
@@ -1065,8 +1069,8 @@ struct RasterizerVulkan::PostedDraws {
     /// PD2-RT-MEMO: the target ranges already marked in the current mapping generation (a change of one target does not
     /// translate the others again).
     VideoCommon::RenderPages::MarkedRangeCache rt_cache;
-    std::optional<std::uint64_t> rt_marked_memory_id; ///< the address space the last marking was made in
-    std::uint64_t rt_marked_generation{};           ///< its mapping generation
+    /// The address space, mapping generation and retire epoch (0 under sticky) of the last marking (10.153 U4).
+    VideoCommon::RenderPages::MarkingKey rt_marked;
     /// A target of a posted packet whose pages could not all be named: macro reads are exact until R is caught up (every
     /// posted packet then played), when it clears.
     bool rt_marking_uncertain{};
@@ -1076,15 +1080,22 @@ struct RasterizerVulkan::PostedDraws {
         namespace RP = VideoCommon::RenderPages;
         const std::uint64_t memory_id = memory.GetID();
         const std::uint64_t generation = memory.CommandMapGeneration();
+        // 10.153 U4: an image that left since the last marking moved the epoch; its pages' position is then passed by
+        // this draw's packet, so the targets are marked (and raised) again. A retire after this read raises its pages to
+        // PostedPublished() + 1, which covers this packet (10.142 U3-B1).
+        const std::uint64_t epoch = ledger_marks ? VideoCommon::session_page_ledger.RetireEpoch() : 0;
         // The fast path of every draw: the same targets in the same mapping, all of them named.
-        if (rt_marked_memory_id == memory_id && rt_marked_generation == generation && !rt_marking_uncertain &&
-            rt_key.Matches(regs)) {
+        if (rt_marked.Same(memory_id, generation, epoch) && !rt_marking_uncertain && rt_key.Matches(regs)) {
             return;
+        }
+        if (ledger_marks && rt_marked.Same(memory_id, generation, rt_marked.epoch) && !rt_marking_uncertain &&
+            rt_key.Matches(regs)) {
+            VideoCommon::RenderMarks::counters.rt_remarks.fetch_add(1, std::memory_order_relaxed);
         }
         bool uncertain = false;
         std::uint64_t segments = 0;
         const bool counting = VideoCommon::BackStats::Enabled();
-        if (rt_cache.Prepare(generation) && counting) {
+        if (rt_cache.Prepare(generation, epoch) && counting) {
             RV::CheckCounters::Add(RV::checks.rt_mark_range_gen_resets, 1);
         }
         // The ranges named in full this time, inserted into the cache only once the translation proved stable.
@@ -1163,8 +1174,7 @@ struct RasterizerVulkan::PostedDraws {
             rt_marking_uncertain = true; // retried at the next post, which does not take the fast path meanwhile
             return;
         }
-        rt_marked_memory_id = memory_id;
-        rt_marked_generation = generation;
+        rt_marked.Take(memory_id, generation, epoch);
         rt_key.Take(regs);
     }
 
@@ -1212,7 +1222,9 @@ struct RasterizerVulkan::PostedDraws {
         return named && VideoCommon::RenderPages::GuardStable(generation, memory.CommandMapGeneration());
     }
 
-    void MarkPool(const VideoCommon::RenderPages::PoolParams& params, std::uint64_t packet) {
+    /// `ranges`: the device ranges marked, contiguous ones joined (the kept pool's, 10.153 U4).
+    void MarkPool(const VideoCommon::RenderPages::PoolParams& params, std::uint64_t packet,
+                  std::vector<VideoCommon::RenderPages::PoolSet::DeviceRange>& ranges) {
         const auto& memory = *static_cast<const Tegra::MemoryManager*>(params.memory);
         const GPUVAddr end = params.address + (u64{params.limit} + 1) * 32;
         for (GPUVAddr page = params.address & ~GPUVAddr{Core::DEVICE_PAGEMASK}; page < end; page += Core::DEVICE_PAGESIZE) {
@@ -1221,29 +1233,55 @@ struct RasterizerVulkan::PostedDraws {
             if (const auto device_address = memory.GpuToCpuAddress(from)) {
                 marks.MarkPool(*device_address, length);
                 pending.Raise(*device_address, length, packet);
+                if (!ranges.empty() && ranges.back().address + ranges.back().size == *device_address) {
+                    ranges.back().size += length;
+                } else {
+                    ranges.push_back({*device_address, length});
+                }
             } else {
                 VideoCommon::RenderPages::counters.pool_unmapped.fetch_add(1, std::memory_order_relaxed);
             }
         }
     }
+    /// 10.153 U4: the ranges a kept pool stops guarding take its last use as their pages' position (a posted packet up to
+    /// it still reads them).
+    void ReleasePool(std::span<const VideoCommon::RenderPages::PoolSet::DeviceRange> ranges, std::uint64_t last_use) {
+        for (const auto& range : ranges) {
+            pending.Raise(range.address, range.size, last_use);
+        }
+    }
 
-    /// E, at a post: the device pages of the draw's pools join the guarded set (sticky). A page unmapped now is counted.
-    /// `packet`: the draw's.
+    /// E, at a post: the device pages of the draw's pools join the guarded set (sticky), and each kept pool takes this
+    /// packet as its last use. A page unmapped now is counted. `packet`: the draw's.
     void NotePools(Tegra::MemoryManager& memory, const Maxwell& regs, std::uint64_t packet) {
+        using PoolSet = VideoCommon::RenderPages::PoolSet;
         const bool linked = regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding;
         const u64 generation = memory.CommandMapGeneration();
-        const auto mark = [this, packet](const VideoCommon::RenderPages::PoolParams& params) {
-            MarkPool(params, packet);
+        const auto mark = [this, packet](const VideoCommon::RenderPages::PoolParams& params,
+                                         std::vector<PoolSet::DeviceRange>& ranges) {
+            MarkPool(params, packet, ranges);
         };
-        pools.Note({regs.tex_header.Address(), regs.tex_header.limit, &memory}, generation, mark);
+        const auto release = [this](std::span<const PoolSet::DeviceRange> ranges, std::uint64_t last_use) {
+            ReleasePool(ranges, last_use);
+        };
+        pools.Note({regs.tex_header.Address(), regs.tex_header.limit, &memory}, generation, packet, mark, release);
         pools.Note({regs.tex_sampler.Address(), linked ? regs.tex_header.limit : regs.tex_sampler.limit, &memory},
-                   generation, mark);
+                   generation, packet, mark, release);
+        if (ledger_marks) {
+            VideoCommon::RenderMarks::counters.pool_uses.fetch_add(2, std::memory_order_relaxed);
+        }
     }
     /// E, before a guarded write through `memory`: the kept pools follow a map change made meanwhile. `posted`: the
     /// last packet posted, the newest that may read a kept pool.
     void RefreshPools(Tegra::MemoryManager& memory, std::uint64_t posted) {
-        pools.Refresh(memory.CommandMapGeneration(),
-                      [this, posted](const VideoCommon::RenderPages::PoolParams& params) { MarkPool(params, posted); });
+        using PoolSet = VideoCommon::RenderPages::PoolSet;
+        pools.Refresh(
+            memory.CommandMapGeneration(),
+            [this, posted](const VideoCommon::RenderPages::PoolParams& params,
+                           std::vector<PoolSet::DeviceRange>& ranges) { MarkPool(params, posted, ranges); },
+            [this](std::span<const PoolSet::DeviceRange> ranges, std::uint64_t last_use) {
+                ReleasePool(ranges, last_use);
+            });
     }
 };
 
@@ -1491,8 +1529,6 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         if (render_thread_on) {
             exact_query_flush = exact_selected == Core::Policy::ExactQueryFlush::Verify ? ExactQueryFlushMode::Verify
                                                                                        : ExactQueryFlushMode::On;
-            // Once, before any report is made: the query cache counts a report in its buckets from its creation.
-            query_cache.SetTrackActiveQueries(true);
             LOG_INFO(Render_Vulkan, "[ExactQueryFlush] exact_query_flush={} (docs/critical-path-study.md 10.125): {}",
                      name,
                      exact_query_flush == ExactQueryFlushMode::On
@@ -1503,6 +1539,46 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "[ExactQueryFlush] exact_query_flush={} is inactive: it acts only with render_thread=on (here "
                         "render_thread is not running posted draws); every flush catches up as with off",
                         name);
+        }
+    }
+    if (render_thread_on) {
+        // docs/critical-path-study.md 10.147 U4-B2: the index of active reports is fed whenever the render thread runs,
+        // and the page ledger's active report owner with it (render_marks asks it by page). Once, before any report is
+        // made: the query cache counts a report from its creation. With exact_query_flush off its feeds are counted (the
+        // cost U4-B2 asks for, on the "Render marks" line).
+        query_cache.SetTrackActiveQueries(true, VideoCommon::session_page_ledger.ActiveReports(),
+                                          exact_query_flush == ExactQueryFlushMode::Off);
+    }
+    {
+        // docs/critical-path-study.md 10.153 U4: what the stream-write guard asks. Said once whatever the mode.
+        namespace RM = VideoCommon::RenderMarks;
+        static_assert(static_cast<int>(Core::Policy::RenderMarks::Ledger) == static_cast<int>(RM::Mode::Ledger));
+        static_assert(static_cast<int>(Core::Policy::RenderMarks::Verify) == static_cast<int>(RM::Mode::Verify));
+        const auto selected = static_cast<RM::Mode>(Core::Policy::Session().render_marks);
+        const char* const name = selected == RM::Mode::Ledger   ? "ledger"
+                                 : selected == RM::Mode::Verify ? "verify"
+                                                                : "sticky";
+        if (!render_thread_on) {
+            if (selected != RM::Mode::Sticky) {
+                LOG_WARNING(Render_Vulkan,
+                            "[RenderMarks] render_marks={} is inactive: it acts only with render_thread=on (here "
+                            "render_thread is not running posted draws)",
+                            name);
+            }
+        } else {
+            render_marks = selected;
+            posted_draws->ledger_marks = selected != RM::Mode::Sticky;
+            if (selected == RM::Mode::Verify) {
+                (void)VideoCommon::session_page_ledger.CreateRegistrationShadow();
+            }
+            LOG_INFO(Render_Vulkan, "[RenderMarks] render_marks={} (docs/critical-path-study.md 10.153 U4): {}", name,
+                     selected == RM::Mode::Ledger
+                         ? "the stream-write guard asks the page ledger (live image: everything posted; pending "
+                           "position: up to its packet); targets marked at every post"
+                     : selected == RM::Mode::Verify
+                         ? "the sticky marks decide; the ledger's answer is compared (disagree, shadow_read_ahead and "
+                           "uncovered must be 0)"
+                         : "the sticky marks decide, as before");
         }
     }
     if (const auto payload_selected =
@@ -2463,26 +2539,132 @@ RasterizerVulkan::StreamGuardProbe RasterizerVulkan::ProbeStreamWrite(Tegra::Mem
     const auto posted_use = [&](DAddr device_address, u64 length) {
         return posted.marks.AnyPostedUse(device_address, length) || shader_hit(device_address, length);
     };
+    // The pages of the write: `visit(device_address, length)` until it answers true; whether it did.
+    const auto for_each_range = [&](auto&& visit) {
+        if (device_range) {
+            // B2-B1: the caller translated a contiguous range; the test looks at exactly the bytes the operation touches.
+            probe.contained = true;
+            probe.single_page = device_range;
+            return visit(*device_range, size);
+        }
+        if ((address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
+            // Contained in one device page (the common stream write): one translation, kept for the stamp.
+            probe.contained = true;
+            probe.single_page = memory.GpuToCpuAddress(address); // an unmapped page is skipped: no cache holds it
+            return probe.single_page.has_value() && visit(*probe.single_page, size);
+        }
+        return ForEachStreamWriteRange(memory, address, size, visit);
+    };
     bool hit = false;
-    if (device_range) {
-        // B2-B1: the caller translated a contiguous range; the test looks at exactly the bytes the operation touches.
-        probe.contained = true;
-        probe.single_page = device_range;
-        hit = posted_use(*device_range, size);
-    } else if ((address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
-        // Contained in one device page (the common stream write): one translation, kept for the stamp.
-        probe.contained = true;
-        probe.single_page = memory.GpuToCpuAddress(address); // an unmapped page is skipped: no cache holds it
-        hit = probe.single_page && posted_use(*probe.single_page, size);
+    if (render_marks == VideoCommon::RenderMarks::Mode::Sticky) {
+        hit = for_each_range(posted_use);
     } else {
-        hit = ForEachStreamWriteRange(memory, address, size, posted_use);
+        // docs/critical-path-study.md 10.153 U4: the ledger's answer, over every page of the write (the live image
+        // first, then the position, RenderMarks::ReadRange); the kept pools' last uses count as the pages' positions.
+        // The parts exist with the render marks (CreateRenderMarks, before the first post).
+        namespace RM = VideoCommon::RenderMarks;
+        const auto& ledger = VideoCommon::session_page_ledger;
+        const VideoCommon::LiveImagePages& live = *ledger.LiveImages();
+        const VideoCommon::PendingPositions& pending = *ledger.Pending();
+        const VideoCommon::ActiveReportPages* const active = ledger.ActiveReports();
+        const bool verify = render_marks == RM::Mode::Verify;
+        RM::StreamInputs in;
+        in.played = render_thread->Played(); // before the positions: an older reference only waits longer
+        in.posted = render_thread->Posted();
+        bool sticky = false;
+        const auto visit = [&](DAddr device_address, u64 length) {
+            if (!in.live_image && !in.shader && !in.active_report) { // until the answer is "everything posted"
+                const RM::LedgerRead read = RM::ReadRange(live, pending, device_address, length, in.played);
+                in.live_image = read.live_image;
+                in.position = (std::max)({in.position, read.position,
+                                          posted.pools.PendingUpTo(device_address, length, in.played)});
+                // 10.147 U4-B2: a report made and not landed holds its page until its value is in memory; with no
+                // active report owner the answer is "active".
+                in.active_report = active == nullptr || active->Any(device_address, length);
+                if (!in.live_image && !in.active_report) {
+                    in.shader = shader_hit(device_address, length);
+                }
+            }
+            if (verify) {
+                sticky = sticky || posted_use(device_address, length);
+                probe.sticky_target = probe.sticky_target || posted.marks.AnyRenderTarget(device_address, length);
+                probe.sticky_image = probe.sticky_image || posted.marks.AnyImage(device_address, length);
+                return false; // verify reads every page for both answers
+            }
+            return in.live_image || in.shader || in.active_report;
+        };
+        (void)for_each_range(visit);
+        const RM::StreamDecision decision = RM::DecideStreamWrite(in);
+        if (verify) {
+            hit = sticky; // the sticky marks decide
+            probe.compared = true;
+            probe.ledger_in = in;
+            probe.ledger = decision;
+        } else {
+            hit = decision.wait != RM::Wait::None;
+            probe.wait_up_to = decision.up_to;
+        }
     }
     if (!RP::GuardStable(generation_before, memory.CommandMapGeneration())) [[unlikely]] {
         probe.answer = StreamGuardAnswer::Remapped;
     } else {
         probe.answer = hit ? StreamGuardAnswer::PostedUse : StreamGuardAnswer::RunAhead;
+        if (hit && probe.wait_up_to == 0) {
+            probe.wait_up_to = render_thread->Posted(); // the sticky answer (and verify's): everything posted
+        }
     }
     return probe;
+}
+
+void RasterizerVulkan::CompareRenderMarks(Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                                          const StreamGuardProbe& probe, bool sticky_waited) {
+    namespace RM = VideoCommon::RenderMarks;
+    if (!probe.compared) {
+        return;
+    }
+    auto& c = RM::counters;
+    c.compared.fetch_add(1, std::memory_order_relaxed);
+    const RM::Comparison comparison =
+        RM::Compare(sticky_waited, probe.sticky_target, probe.sticky_image, probe.ledger_in, probe.ledger);
+    if (comparison.disagree) {
+        const std::uint64_t total = c.disagree.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (total <= 8 || std::has_single_bit(total)) {
+            LOG_ERROR(Render_Vulkan,
+                      "[RenderMarks] verify disagree: the ledger waits (live {}, position {}, active report {}, shader "
+                      "{}; played {}) where no sticky mark holds the write at {:#x} ({} bytes); {} so far",
+                      probe.ledger_in.live_image, probe.ledger_in.position, probe.ledger_in.active_report,
+                      probe.ledger_in.shader, probe.ledger_in.played, address, size, total);
+        }
+        return;
+    }
+    if (comparison.stricter) {
+        c.stricter[static_cast<std::size_t>(comparison.stricter_reason)].fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (!comparison.freed) {
+        return;
+    }
+    c.freed[static_cast<std::size_t>(comparison.reason)].fetch_add(1, std::memory_order_relaxed);
+    // 10.142 U3-B2: the sticky wait let R play every packet the ledger would not have waited for; an image R registered
+    // over the write's pages for one of them would have taken this write's bytes under the ledger.
+    const VideoCommon::PendingPositions* const registrations = VideoCommon::session_page_ledger.RegistrationShadow();
+    if (registrations == nullptr) {
+        return;
+    }
+    const auto shadow = [&](DAddr device_address, u64 length) {
+        return RM::ShadowReadAhead(*registrations, device_address, length, probe.ledger);
+    };
+    const bool read_ahead = probe.contained ? probe.single_page.has_value() && shadow(*probe.single_page, size)
+                                            : ForEachStreamWriteRange(memory, address, size, shadow);
+    if (read_ahead) {
+        const std::uint64_t total = c.shadow_read_ahead.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (total <= 8 || std::has_single_bit(total)) {
+            LOG_WARNING(Render_Vulkan,
+                        "[RenderMarks] verify shadow_read_ahead: an image was registered over {:#x} ({} bytes) for a "
+                        "packet after {} that the ledger would not have waited for (reason {}); {} so far",
+                        address, size, probe.ledger.up_to, static_cast<int>(comparison.reason), total);
+        }
+    }
 }
 
 void RasterizerVulkan::StampStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
@@ -2521,19 +2703,41 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         }
         return;
     }
+    namespace RM = VideoCommon::RenderMarks;
     if (probe.answer == StreamGuardAnswer::PostedUse) {
-        // A page R may still read for an earlier draw (an image, a shader, a pool, a counter report it registers): R plays everything first.
+        // A page R may still read for an earlier draw (an image, a shader, a pool, a counter report it registers): R plays
+        // everything first, or (render_marks=ledger, 10.153 U4) up to the newest packet that uses the pages.
         NoteWaitInsideHalf();
+        // Only E posts, so Posted() here is the one of the test.
+        const bool all = probe.wait_up_to >= render_thread->Posted();
         RP::counters.guard_catch_ups.fetch_add(1, std::memory_order_relaxed);
-        const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::StreamGuard),
-                              &VideoCommon::BackStats::Stamp}; // L4-0
-        (void)render_thread->WaitPlayed(render_thread->Posted());
+        if (render_marks == RM::Mode::Ledger) {
+            (all ? RM::counters.waits_all : RM::counters.waits_up_to).fetch_add(1, std::memory_order_relaxed);
+        }
+        {
+            const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::StreamGuard),
+                                  &VideoCommon::BackStats::Stamp}; // L4-0
+            (void)render_thread->WaitPlayed(probe.wait_up_to);
+        }
         VideoCommon::RenderThread::ThrowIfFatalHalt();
+        if (!all) {
+            // Up to a position: R still has packets that use none of these pages (an image they create would read
+            // this write: the declared read_ahead leftover, stamped as a write ahead of R). Nothing carried is on them:
+            // a carried report raises its page to Posted() + 1, which waits for everything.
+            RP::counters.run_ahead_writes.fetch_add(1, std::memory_order_relaxed);
+            StampStreamWrite(memory, address, size, probe, render_thread->Posted() + 1);
+            return;
+        }
         if (!posted.pending_carried.Empty()) { // PD2-CARRY: the carried reports register before the write lands
             DrainCarriedOnEngine();
         }
+        CompareRenderMarks(memory, address, size, probe, true); // verify: R played everything; the shadow is complete
         return;
     }
+    if (render_marks == RM::Mode::Ledger) {
+        RM::counters.runs_ahead.fetch_add(1, std::memory_order_relaxed);
+    }
+    CompareRenderMarks(memory, address, size, probe, false);
     RP::counters.run_ahead_writes.fetch_add(1, std::memory_order_relaxed);
     // Only E posts, so Posted() here is the one before the test.
     StampStreamWrite(memory, address, size, probe, render_thread->Posted() + 1);
@@ -2757,7 +2961,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
             buffer_cache.runtime.FlushStorageWrites(); // clears the batch; records nothing
         }
     }
-    if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off) {
+    if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off || posted.ledger_marks) {
         posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs, slot.number); // PD2-E5-M1: the targets this draw writes
     }
     v.Fill(slot.update, *maxwell3d);
@@ -2934,6 +3138,22 @@ bool RasterizerVulkan::CarryOp(const VideoCommon::RenderView::CarriedOp& op) {
     return true;
 }
 
+void RasterizerVulkan::NoteReportCoverage(DAddr address, u64 bytes) {
+    namespace RM = VideoCommon::RenderMarks;
+    const VideoCommon::PendingPositions* const pending = VideoCommon::session_page_ledger.Pending();
+    const std::uint64_t packet = VideoCommon::RenderPages::playing_packet;
+    if (pending == nullptr || RM::ReportCovered(*pending, address, bytes, packet)) {
+        return;
+    }
+    const std::uint64_t total = RM::counters.uncovered.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (total <= 8 || std::has_single_bit(total)) {
+        LOG_ERROR(Render_Vulkan,
+                  "[RenderMarks] verify uncovered: R runs a report at {:#x} in packet {} over a page with no pending "
+                  "position at that packet; {} so far",
+                  address, packet, total);
+    }
+}
+
 void RasterizerVulkan::RunCarried(const VideoCommon::RenderView::CarriedOp& op) {
     namespace RV = VideoCommon::RenderView;
     switch (op.kind) {
@@ -2941,6 +3161,13 @@ void RasterizerVulkan::RunCarried(const VideoCommon::RenderView::CarriedOp& op) 
         query_cache.CounterReset(static_cast<VideoCommon::QueryType>(op.query.type));
         break;
     case RV::CarriedKind::Query:
+        if (render_marks == VideoCommon::RenderMarks::Mode::Verify && render_thread->OnRender()) {
+            // 10.153 U4: the back raised the report's page to the packet that carries it; R checks it plays no report
+            // the ledger did not cover (a report drained on E is E's, in order with its writes).
+            const bool timestamp = True(static_cast<VideoCommon::QueryPropertiesFlags>(op.query.flags) &
+                                        VideoCommon::QueryPropertiesFlags::HasTimeout);
+            NoteReportCoverage(static_cast<DAddr>(op.query.address), timestamp ? 16 : sizeof(u32));
+        }
         ReportAt(static_cast<DAddr>(op.query.address), static_cast<VideoCommon::QueryType>(op.query.type),
                  static_cast<VideoCommon::QueryPropertiesFlags>(op.query.flags), op.query.payload, op.query.subreport,
                  RV::CarriedReportFencesDelayed(op.query)); // the answer E took at the post (10.135 Q1-B1)
@@ -3217,8 +3444,8 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     gpu_memory->FlushCaching();
     slot->kind = VideoCommon::RenderView::PacketKind::Clear;
     slot->layer_count = layer_count;
-    if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off) {
-        // PD2-E5-M1: with the targets this clear writes.
+    if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off || posted_draws->ledger_marks) {
+        // PD2-E5-M1: with the targets this clear writes (10.153 U4: and their positions, under render_marks).
         posted_draws->NoteRenderTargets(*gpu_memory, maxwell3d->regs, slot->number);
     }
     EndPostedPacket(*slot);
@@ -7786,7 +8013,7 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     state_tracker.InvalidateState();
     if (render_thread_on) {
         AttachViewEngine(channel);
-        posted_draws->rt_marked_memory_id.reset(); // PD2-E5-M1: the next post marks the targets again
+        posted_draws->rt_marked = {}; // PD2-E5-M1: the next post marks the targets again
     }
 }
 

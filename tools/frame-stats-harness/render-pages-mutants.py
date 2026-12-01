@@ -18,6 +18,19 @@ HEADER = ROOT / "src/video_core/render_pages.h"
 TEST = ROOT / "src/tests/video_core/render_view.cpp"
 
 MUTATIONS = {
+    # docs/critical-path-study.md 10.153 U4: the retire epoch out of the render target memo's key (the fast path and the
+    # per-range cache), a kept pool without its last use, and a kept pool that drops its ranges without handing them over.
+    "memo-epoch-out-of-key": ("        return valid && memory_id == memory_id_ && generation == generation_ && epoch == epoch_;",
+                              "        return (void)epoch_, valid && memory_id == memory_id_ && generation == generation_;"),
+    "range-cache-epoch-out-of-key": ("        if (generation == current_generation && epoch == current_epoch) {",
+                                     "        if (generation == current_generation) {"),
+    "pool-no-last-use": ("                kept[i].last_use = packet; // U4: the one write per post", "                (void)packet;"),
+    "pool-evict-no-release": ("            release(std::span<const DeviceRange>{kept[0].ranges}, kept[0].last_use);\n", ""),
+    "pool-refresh-no-release": ("            release(std::span<const DeviceRange>{kept[i].ranges}, kept[i].last_use);\n", "            (void)release;\n"),
+    "pool-pending-inclusive": ("            if (entry.last_use <= played || entry.last_use <= newest) {",
+                               "            if (entry.last_use < played || entry.last_use <= newest) {"),
+    "pool-ranges-kept-on-refresh": ("            kept[i].ranges.clear();\n            mark(kept[i].params, kept[i].ranges);",
+                                    "            mark(kept[i].params, kept[i].ranges);"),
     "range-first-page-only": ("for (std::uint64_t page = first; page <= last && page < pages; ++page) {",
                               "for (std::uint64_t page = first; page <= last && page == first && page < pages; ++page) {"),
     "stamp-lowered": ("            (void)RaiseSerial(stamps[page], packet);",
@@ -36,16 +49,16 @@ MUTATIONS = {
     "pool-as-image": ("            return ((pool_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;",
                       "            return ((image_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;"),
     "pools-ignore-generation": ("        if (generation == marked_generation) {", "        if (true || generation == marked_generation) {"),
-    "pools-same-twice": ("            if (kept[i] == params) {\n                return;", "            if (false && kept[i] == params) {\n                return;"),
+    "pools-same-twice": ("            if (kept[i].params == params) {\n                kept[i].last_use", "            if (false && kept[i].params == params) {\n                kept[i].last_use"),
     "guard-stable-ignores-move": ("    return before == after && MapGeneration::Stable(before);",
                                   "    return static_cast<void>(after), MapGeneration::Stable(before);"),
     "g1-skip-ignores-pending": ("    return !all_quiet || has_pending_removals;", "    return !all_quiet || (has_pending_removals && !has_pending_removals);"),
     "g1-skip-ignores-quiet": ("    return !all_quiet || has_pending_removals;", "    return has_pending_removals || (all_quiet && !all_quiet);"),
     "guard-stable-accepts-in-progress": ("    return before == after && MapGeneration::Stable(before);", "    return before == after;"),
     # PD2-RT-MEMO: the marked range cache.
-    "rt-memo-prepare-no-reset": ("        entries = {};\n        current_generation = generation;\n        return true;", "        current_generation = generation;\n        return true;"),
-    "rt-memo-prepare-always-resets": ("        if (generation == current_generation) {\n            return false;\n        }\n        entries = {};", "        if (false && generation == current_generation) {\n            return false;\n        }\n        entries = {};"),
-    "rt-memo-prepare-silent": ("        current_generation = generation;\n        return true;", "        current_generation = generation;\n        return false;"),
+    "rt-memo-prepare-no-reset": ("        entries = {};\n        current_generation = generation;\n        current_epoch = epoch;\n        return true;", "        current_generation = generation;\n        current_epoch = epoch;\n        return true;"),
+    "rt-memo-prepare-always-resets": ("        if (generation == current_generation && epoch == current_epoch) {\n            return false;\n        }\n        entries = {};", "        if (false && generation == current_generation) {\n            return false;\n        }\n        entries = {};"),
+    "rt-memo-prepare-silent": ("        current_epoch = epoch;\n        return true;", "        current_epoch = epoch;\n        return false;"),
     "rt-memo-lookup-ignores-memory": ("return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size\n                   ? LookupOutcome::Hit", "return (void(memory_id), entry.gpu_addr == gpu_addr && entry.size == size) ? LookupOutcome::Hit"),
     "rt-memo-lookup-ignores-addr": ("return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size\n                   ? LookupOutcome::Hit", "return entry.memory_id == memory_id && entry.size == size\n                   ? LookupOutcome::Hit"),
     "rt-memo-lookup-ignores-size": ("return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size\n                   ? LookupOutcome::Hit", "return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr\n                   ? LookupOutcome::Hit"),

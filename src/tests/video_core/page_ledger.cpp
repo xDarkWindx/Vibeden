@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -1139,4 +1140,394 @@ TEST_CASE("uniform keep index: verify sweeps and decides, and an index that lost
     CHECK_FALSE(decision.compared);
     CHECK_FALSE(decision.disagree);
     CHECK(decision.ended == Slots({6}));
+}
+
+// docs/critical-path-study.md 10.140 (U4) with 10.142, 10.147 and 10.153: render_marks, the stream-write guard asking the
+// ledger. The parts it reads (active report owner, registration shadow, retire epoch) and the pure decisions.
+
+namespace {
+
+namespace RM = VideoCommon::RenderMarks;
+using VideoCommon::ActiveReportPages;
+
+/// A ledger read of one page, by hand: what ReadRange and the kept pools would hand the decision.
+RM::StreamInputs Inputs(std::uint64_t played, std::uint64_t posted, std::uint64_t position = 0, bool live = false,
+                        bool active = false, bool shader = false) {
+    RM::StreamInputs in;
+    in.played = played;
+    in.posted = posted;
+    in.position = position;
+    in.live_image = live;
+    in.active_report = active;
+    in.shader = shader;
+    return in;
+}
+
+/// Parts that record the order ReadRange asks them in.
+struct OrderedLive {
+    std::vector<char>* order;
+    bool live;
+    [[nodiscard]] bool Any(std::uint64_t, std::uint64_t) const {
+        order->push_back('L');
+        return live;
+    }
+};
+struct OrderedPending {
+    std::vector<char>* order;
+    std::uint64_t position;
+    [[nodiscard]] std::uint64_t PendingUpTo(std::uint64_t, std::uint64_t, std::uint64_t) const {
+        order->push_back('P');
+        return position;
+    }
+};
+
+} // namespace
+
+TEST_CASE("render marks: the live image is read before the position, and a live image needs no position",
+          "[page-ledger]") {
+    std::vector<char> order;
+    RM::LedgerRead read = RM::ReadRange(OrderedLive{&order, false}, OrderedPending{&order, 9}, 0x1000, 4, 5);
+    CHECK(order == std::vector<char>{'L', 'P'});
+    CHECK_FALSE(read.live_image);
+    CHECK(read.position == 9);
+    order.clear();
+    read = RM::ReadRange(OrderedLive{&order, true}, OrderedPending{&order, 9}, 0x1000, 4, 5);
+    CHECK(order == std::vector<char>{'L'});
+    CHECK(read.live_image);
+    CHECK(read.position == 0);
+    // Over the real parts: a retired page shows its position once its bit is gone.
+    LiveImagePages live{24};
+    PendingPositions pending{24};
+    live.Set(0x4000, 0x1000);
+    read = RM::ReadRange(live, pending, 0x4000, 4, 3);
+    CHECK(read.live_image);
+    std::vector<LI::PageRun> scratch;
+    LI::LedgerWriter writer{live, pending};
+    const std::array<LI::Range, 1> leaving{LI::Range{0x4000, 0x1000}};
+    LI::Retire(writer, 8, leaving, {}, {}, scratch);
+    read = RM::ReadRange(live, pending, 0x4000, 4, 3);
+    CHECK_FALSE(read.live_image);
+    CHECK(read.position == 8);
+}
+
+TEST_CASE("render marks: a live image, a shader page or an active report wait for everything posted", "[page-ledger]") {
+    for (const RM::StreamInputs& in : {Inputs(10, 20, 0, true), Inputs(10, 20, 0, false, false, true),
+                                       Inputs(10, 20, 0, false, true), Inputs(10, 20, 12, true)}) {
+        const RM::StreamDecision decision = RM::DecideStreamWrite(in);
+        CHECK(decision.wait == RM::Wait::All);
+        CHECK(decision.up_to == 20);
+    }
+}
+
+TEST_CASE("render marks: a position waits up to its packet, clipped to the last posted", "[page-ledger]") {
+    // A pool or a target of packet 14 with R at 10 and 20 posted: up to 14, not everything.
+    RM::StreamDecision decision = RM::DecideStreamWrite(Inputs(10, 20, 14));
+    CHECK(decision.wait == RM::Wait::UpTo);
+    CHECK(decision.up_to == 14);
+    // A position on the last posted packet is everything posted.
+    decision = RM::DecideStreamWrite(Inputs(10, 20, 20));
+    CHECK(decision.wait == RM::Wait::All);
+    CHECK(decision.up_to == 20);
+    // Played already: the write runs ahead.
+    decision = RM::DecideStreamWrite(Inputs(10, 20, 10));
+    CHECK(decision.wait == RM::Wait::None);
+    decision = RM::DecideStreamWrite(Inputs(10, 20, 0));
+    CHECK(decision.wait == RM::Wait::None);
+}
+
+TEST_CASE("render marks: a retire with a packet in preparation waits for everything posted, never for a packet that "
+          "does not exist",
+          "[page-ledger]") {
+    // 10.142 U3-B1: the retire raised the page to PostedPublished() + 1 = 21 while the back prepared packet 21. Before
+    // the back posts it, the guard waits for the 20 posted (min); once posted, for 21, the packet that may re-create the
+    // image.
+    LiveImagePages live{24};
+    PendingPositions pending{24};
+    live.Set(0x8000, 0x1000);
+    std::vector<LI::PageRun> scratch;
+    LI::LedgerWriter writer{live, pending};
+    const std::array<LI::Range, 1> leaving{LI::Range{0x8000, 0x1000}};
+    LI::Retire(writer, 21, leaving, {}, {}, scratch);
+    RM::StreamInputs in = Inputs(15, 20);
+    const RM::LedgerRead read = RM::ReadRange(live, pending, 0x8000, 4, in.played);
+    in.live_image = read.live_image;
+    in.position = read.position;
+    RM::StreamDecision decision = RM::DecideStreamWrite(in);
+    CHECK(decision.wait == RM::Wait::All);
+    CHECK(decision.up_to == 20); // not 21: WaitPlayed(21) would wait for a packet nobody posted
+    in.posted = 21;
+    decision = RM::DecideStreamWrite(in);
+    CHECK(decision.wait == RM::Wait::All);
+    CHECK(decision.up_to == 21);
+    in.posted = 25; // later packets use none of the page: up to 21 only
+    decision = RM::DecideStreamWrite(in);
+    CHECK(decision.wait == RM::Wait::UpTo);
+    CHECK(decision.up_to == 21);
+}
+
+TEST_CASE("render marks: a carried report not posted yet waits for everything posted", "[page-ledger]") {
+    // TryPostQuery raises the report's page to Posted() + 1 = 31 before any packet carries it: the guard waits for the
+    // 30 posted and then drains what is carried (the caller's step on Wait::All).
+    PendingPositions pending{24};
+    pending.Raise(0x9010, 4, 31);
+    RM::StreamInputs in = Inputs(28, 30);
+    in.position = pending.PendingUpTo(0x9000, 0x100, in.played);
+    const RM::StreamDecision decision = RM::DecideStreamWrite(in);
+    CHECK(decision.wait == RM::Wait::All);
+    CHECK(decision.up_to == 30);
+}
+
+TEST_CASE("render marks: a page dormant across the turn of the u32 does not hold the write", "[page-ledger]") {
+    PendingPositions pending{24};
+    const std::uint64_t old_packet = 5;
+    pending.Raise(0xa000, 4, old_packet);
+    // 2^32 packets later the low bits of packet 5 lie before the reference: dormant, no position.
+    std::uint64_t played = (std::uint64_t{1} << 32) + 100;
+    RM::StreamInputs in = Inputs(played, played + 40);
+    in.position = pending.PendingUpTo(0xa000, 4, played);
+    CHECK(in.position == 0);
+    CHECK(RM::DecideStreamWrite(in).wait == RM::Wait::None);
+    // The declared leftover of the serial window (render_pages.h kSerialWindow): when the low bits land just after the
+    // reference, the dormant page reads as pending, on the side of waiting, and only up to that packet.
+    played = (std::uint64_t{1} << 32) + 3;
+    in = Inputs(played, played + 40);
+    in.position = pending.PendingUpTo(0xa000, 4, played);
+    CHECK(in.position == played + 2);
+    const RM::StreamDecision decision = RM::DecideStreamWrite(in);
+    CHECK(decision.wait == RM::Wait::UpTo);
+    CHECK(decision.up_to == played + 2);
+    CHECK(pending.PendingUpTo(0xa000, 4, played + 2) == 0); // passed once R plays it
+}
+
+TEST_CASE("render marks: a report played but not landed holds its page through the active report owner",
+          "[page-ledger]") {
+    // 10.147 U4-B2: the report's packet was played (no position after played), its value lands with a fence later; the
+    // exact flush is off, and the owner is fed anyway.
+    ActiveReportPages active;
+    active.Add(0xb010, 16);
+    RM::StreamInputs in = Inputs(40, 45);
+    in.active_report = active.Any(0xb000, 4);
+    CHECK(in.active_report);
+    CHECK(RM::DecideStreamWrite(in).wait == RM::Wait::All);
+    active.Remove(0xb010, 16); // landed
+    in.active_report = active.Any(0xb000, 4);
+    CHECK_FALSE(in.active_report);
+    CHECK(RM::DecideStreamWrite(in).wait == RM::Wait::None);
+}
+
+TEST_CASE("active report owner: two reports on a page, by page, past 64 words, and a bucket collision answers active",
+          "[page-ledger]") {
+    ActiveReportPages active;
+    CHECK_FALSE(active.Any(0x10000, 0x1000));
+    active.Add(0x10000, 4);
+    active.Add(0x10ff0, 16);
+    active.Remove(0x10000, 4); // the first lands: the second still holds the page
+    CHECK(active.Any(0x10000, 4));
+    CHECK(active.Any(0x10800, 4)); // the page, not the word
+    // A range of more than 64 words answers by its pages, not "active" by its size.
+    CHECK_FALSE(active.Any(0x20000, 0x4000));
+    CHECK(active.Any(0xe000, 0x4000)); // reaches page 0x10
+    CHECK_FALSE(active.Any(0x11000, 0x1000));
+    active.Remove(0x10ff0, 16);
+    CHECK_FALSE(active.Any(0x10000, 0x1000));
+    // Pages kBuckets apart share a counter: the other answers "active" (on the side of waiting).
+    active.Add(0x5000, 4);
+    CHECK(active.Any(0x5000 + (ActiveReportPages::kBuckets << 12), 4));
+    active.Remove(0x5000, 4);
+    // A range over every bucket finds a report anywhere.
+    active.Add(0x7000, 4);
+    CHECK(active.Any(0x100000000, std::uint64_t{ActiveReportPages::kBuckets} << 13));
+    active.Remove(0x7000, 4);
+    CHECK_FALSE(active.Any(0x100000000, std::uint64_t{ActiveReportPages::kBuckets} << 13));
+}
+
+TEST_CASE("render marks: verify compares the ledger with the sticky guard", "[page-ledger]") {
+    // Agreeing: both wait for everything, or both run ahead.
+    RM::StreamInputs in = Inputs(10, 20, 0, true);
+    RM::Comparison c = RM::Compare(true, false, true, in, RM::DecideStreamWrite(in));
+    CHECK_FALSE(c.disagree);
+    CHECK_FALSE(c.freed);
+    CHECK_FALSE(c.stricter);
+    in = Inputs(10, 20);
+    c = RM::Compare(false, false, false, in, RM::DecideStreamWrite(in));
+    CHECK_FALSE(c.disagree);
+    CHECK_FALSE(c.freed);
+    // The ledger waits where no sticky mark holds the page: disagree.
+    in = Inputs(10, 20, 15);
+    c = RM::Compare(false, false, false, in, RM::DecideStreamWrite(in));
+    CHECK(c.disagree);
+    in = Inputs(10, 20, 0, true); // a live image on a page the sticky image mark never took (a later sparse segment)
+    c = RM::Compare(false, false, false, in, RM::DecideStreamWrite(in));
+    CHECK(c.disagree);
+    // ... unless a render target mark holds it (the guard never asked that mark) or only an active report holds it.
+    in = Inputs(10, 20, 15);
+    c = RM::Compare(false, true, false, in, RM::DecideStreamWrite(in));
+    CHECK_FALSE(c.disagree);
+    CHECK(c.stricter);
+    CHECK(c.stricter_reason == RM::Stricter::RenderTarget);
+    in = Inputs(10, 20, 0, false, true);
+    c = RM::Compare(false, false, false, in, RM::DecideStreamWrite(in));
+    CHECK_FALSE(c.disagree);
+    CHECK(c.stricter);
+    CHECK(c.stricter_reason == RM::Stricter::ActiveReport);
+    // The sticky guard waits for everything and the ledger less: freed, by reason.
+    in = Inputs(10, 20);
+    c = RM::Compare(true, false, true, in, RM::DecideStreamWrite(in));
+    CHECK(c.freed);
+    CHECK(c.reason == RM::Freed::ImageGone);
+    c = RM::Compare(true, false, false, in, RM::DecideStreamWrite(in));
+    CHECK(c.freed);
+    CHECK(c.reason == RM::Freed::Played);
+    in = Inputs(10, 20, 14);
+    c = RM::Compare(true, false, true, in, RM::DecideStreamWrite(in));
+    CHECK(c.freed);
+    CHECK(c.reason == RM::Freed::Limited);
+    CHECK_FALSE(c.disagree);
+}
+
+TEST_CASE("render marks: the registration shadow finds an image R registered for a packet the ledger would not have "
+          "waited for",
+          "[page-ledger]") {
+    PendingPositions registrations{24};
+    // R registered an image over page 0xc while playing packet 17; the ledger would have waited up to 14 (or not at all,
+    // with R at 12) before writing, and the sticky guard made R play everything up to 20.
+    registrations.Raise(0xc000, 0x1000, 17);
+    CHECK(RM::ShadowReadAhead(registrations, 0xc100, 4, RM::StreamDecision{RM::Wait::UpTo, 14}));
+    CHECK(RM::ShadowReadAhead(registrations, 0xc100, 4, RM::StreamDecision{RM::Wait::None, 12}));
+    // Registered for a packet the ledger waits for: its bytes were the ones before the write.
+    CHECK_FALSE(RM::ShadowReadAhead(registrations, 0xc100, 4, RM::StreamDecision{RM::Wait::UpTo, 17}));
+    CHECK_FALSE(RM::ShadowReadAhead(registrations, 0xd000, 4, RM::StreamDecision{RM::Wait::None, 12}));
+}
+
+TEST_CASE("render marks: a report R runs is covered by its page's position at its packet", "[page-ledger]") {
+    PendingPositions pending{24};
+    pending.Raise(0xe008, 4, 33); // the back carried it in packet 33
+    CHECK(RM::ReportCovered(pending, 0xe008, 4, 33));
+    CHECK(RM::ReportCovered(pending, 0xe008, 4, 30)); // a later raise covers an earlier packet too
+    CHECK_FALSE(RM::ReportCovered(pending, 0xe008, 4, 34));
+    CHECK_FALSE(RM::ReportCovered(pending, 0xf008, 4, 33)); // never raised
+    CHECK(RM::ReportCovered(pending, 0xf008, 4, 0));        // not inside a posted packet: nothing to check
+}
+
+TEST_CASE("render marks: the ledger makes the active report owner with the marks, the registration shadow on request, "
+          "and drops both",
+          "[page-ledger]") {
+    PageLedger& ledger = VideoCommon::session_page_ledger;
+    ledger.BeginSession();
+    CHECK(ledger.ActiveReports() == nullptr);
+    CHECK(ledger.RegistrationShadow() == nullptr);
+    (void)ledger.CreateRenderMarks();
+    REQUIRE(ledger.ActiveReports() != nullptr);
+    CHECK(ledger.RegistrationShadow() == nullptr); // only render_marks=verify asks for it
+    ledger.ActiveReports()->Add(0x3000, 4);
+    PendingPositions& shadow = ledger.CreateRegistrationShadow();
+    CHECK(ledger.RegistrationShadow() == &shadow);
+    (void)ledger.CreateRenderMarks(); // a second hand-out with no begin: new and empty, no shadow
+    REQUIRE(ledger.ActiveReports() != nullptr);
+    CHECK_FALSE(ledger.ActiveReports()->Any(0x3000, 4));
+    CHECK(ledger.RegistrationShadow() == nullptr);
+    (void)ledger.CreateRegistrationShadow();
+    ledger.BeginSession();
+    CHECK(ledger.ActiveReports() == nullptr);
+    CHECK(ledger.RegistrationShadow() == nullptr);
+}
+
+TEST_CASE("render marks: R's registration inside a posted packet is recorded in the shadow by the image's ranges",
+          "[page-ledger]") {
+    LiveLedger state{60};
+    ModelCache cache;
+    cache.images.push_back(Plain(0x400000, 0x2000));
+    cache.images.push_back(Sparse(0x600000, 0x4000, {LI::Range{0x600000, 0x1000}, LI::Range{0x900000, 0x1000}}));
+    cache.images.push_back(Plain(0x700000, 0x1000));
+    LI::Scratch scratch;
+    // No shadow (sticky, ledger): nothing recorded, the image goes live as before.
+    VideoCommon::RenderPages::playing_packet = 55;
+    cache.Register(state.ledger, 2, scratch);
+    CHECK(state.Live(0x700000));
+    const PendingPositions& shadow = state.ledger.CreateRegistrationShadow();
+    cache.Register(state.ledger, 0, scratch);
+    cache.Register(state.ledger, 1, scratch);
+    VideoCommon::RenderPages::playing_packet = 0;
+    CHECK(shadow.PendingUpTo(0x401000, 4, 50) == 55);
+    CHECK(shadow.PendingUpTo(0x900000, 4, 50) == 55); // the sparse image's second segment
+    CHECK(shadow.PendingUpTo(0x601000, 4, 50) == 0);  // past its first segment: not the image's
+    CHECK(shadow.PendingUpTo(0x700000, 4, 50) == 0);
+    // Outside a posted packet (a lent draw, E's own registration): not recorded.
+    cache.images.push_back(Plain(0x800000, 0x1000));
+    cache.Register(state.ledger, 3, scratch);
+    CHECK(shadow.PendingUpTo(0x800000, 4, 0) == 0);
+    CHECK(state.Live(0x800000));
+}
+
+TEST_CASE("retire epoch: moved once by each retire that takes a page off, before its position is raised",
+          "[page-ledger]") {
+    LiveLedger state{70};
+    ModelCache cache;
+    cache.images.push_back(Plain(0xa00000, 0x2000));
+    cache.images.push_back(Plain(0xa01000, 0x1000)); // a view inside the first one
+    LI::Scratch scratch;
+    cache.Register(state.ledger, 0, scratch);
+    cache.Register(state.ledger, 1, scratch);
+    const std::uint64_t before = state.ledger.RetireEpoch();
+    cache.Unregister(state.ledger, 1, scratch); // every page stays held by image 0: nothing goes off
+    CHECK(state.ledger.RetireEpoch() == before);
+    cache.Unregister(state.ledger, 0, scratch); // two pages go off: one move
+    CHECK(state.ledger.RetireEpoch() == before + 1);
+    // The order inside a retire: the epoch moves before the first position is raised.
+    LiveImagePages live{24};
+    PendingPositions pending{24};
+    std::atomic<std::uint64_t> epoch{3};
+    live.Set(0x1000, 0x3000);
+    struct EpochSink {
+        LI::LedgerWriter writer;
+        std::atomic<std::uint64_t>* epoch;
+        std::vector<std::uint64_t> seen{};
+        void Set(const LI::Range& range) {
+            writer.Set(range);
+        }
+        void Raise(const LI::PageRun& run, std::uint64_t position) {
+            writer.Raise(run, position);
+            seen.push_back(epoch->load());
+        }
+        void Clear(const LI::PageRun& run) {
+            writer.Clear(run);
+        }
+    } sink{LI::LedgerWriter{live, pending, &epoch}, &epoch};
+    const std::array<LI::Range, 2> leaving{LI::Range{0x1000, 0x1000}, LI::Range{0x3000, 0x1000}};
+    std::vector<LI::PageRun> runs;
+    LI::Retire(sink, 9, leaving, {}, {}, runs);
+    CHECK(sink.seen == std::vector<std::uint64_t>{4, 4});
+    // A retire with no source (render thread stopped) still moves it: the memo misses, which only marks again.
+    LI::LedgerWriter idle{live, pending, &epoch};
+    const std::array<LI::Range, 1> last{LI::Range{0x2000, 0x1000}};
+    LI::Retire(idle, 0, last, {}, {}, runs);
+    CHECK(epoch.load() == 5);
+}
+
+TEST_CASE("render marks: the line takes the window's rates and keeps the alarms as process totals", "[page-ledger]") {
+    RM::Counters c;
+    c.waits_all.store(20);
+    c.waits_up_to.store(40);
+    c.runs_ahead.store(60);
+    c.compared.store(10);
+    c.freed[static_cast<std::size_t>(RM::Freed::ImageGone)].store(2);
+    c.stricter[static_cast<std::size_t>(RM::Stricter::RenderTarget)].store(4);
+    c.report_feeds.store(8);
+    c.disagree.store(1);
+    RM::Snapshot s = RM::Take(c);
+    CHECK(s.Alarm());
+    const std::string ledger = RM::FormatLine(s, RM::Mode::Ledger, 2.0);
+    CHECK(ledger.find("mode=ledger; guard waits all 10/s, up to a position 20/s, runs ahead 30/s") != std::string::npos);
+    CHECK(ledger.find("reports fed to the active index with exact_query_flush off 4/s") != std::string::npos);
+    CHECK(ledger.find("disagree") == std::string::npos); // verify's part only in verify
+    const std::string verify = RM::FormatLine(s, RM::Mode::Verify, 2.0);
+    CHECK(verify.find("freed (image gone 1/s, played 0/s, limited 0/s), stricter (render target 2/s, active report "
+                      "0/s); disagree 1, shadow_read_ahead 0, uncovered 0") != std::string::npos);
+    s = RM::Take(c); // the rates were taken, the alarms stay
+    CHECK(s.waits_all == 0);
+    CHECK(s.report_feeds == 0);
+    CHECK(s.disagree == 1);
+    CHECK(s.Alarm());
+    CHECK(RM::FormatLine(s, RM::Mode::Sticky, 1.0) ==
+          "Render marks: mode=sticky; reports fed to the active index with exact_query_flush off 0/s");
 }

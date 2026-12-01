@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutation check for docs/critical-path-study.md 10.140 (U1, U2, U3, with 10.151) and 10.145 (UB1): video_core/page_ledger.h, the one
+"""Mutation check for docs/critical-path-study.md 10.140 (U1 to U4, with 10.151 and 10.153) and 10.145 (UB1): video_core/page_ledger.h, the one
 owner of the session's per-page structures, its pending position, its live image bits and its uniform keep owner, the
 begin of it in video_core/session_lifecycle.h's Reset, and the serial maximum of video_core/render_pages.h the pending
 position uses. Mutates a COPY of the header and runs the [page-ledger] cases of src/tests/video_core/page_ledger.cpp alone through tools/common/header_mutants.py; only
@@ -51,8 +51,11 @@ MUTATIONS = {
     "chunk-run-first-only": ("            page = run_end + 1;\n", "            page = last + 1;\n"),
     "pending-oldest-of-range": ("if (position > played && position > newest) {", "if (position > played && (newest == 0 || position < newest)) {"),
     "begin-keeps-pending": ("        delete pending;\n        pending = nullptr;\n", ""),
-    "create-keeps-pending": ("        delete pending;\n        delete live_images;\n        marks = new RenderPages::Marks();\n        pending = new PendingPositions();",
-                             "        delete live_images;\n        marks = new RenderPages::Marks();\n        if (pending == nullptr) {\n            pending = new PendingPositions();\n        }"),
+    "create-keeps-pending": ("        delete pending;\n        delete live_images;\n        delete active_reports;\n        delete registrations;\n"
+                             "        registrations = nullptr;\n        marks = new RenderPages::Marks();\n        pending = new PendingPositions();",
+                             "        delete live_images;\n        delete active_reports;\n        delete registrations;\n"
+                             "        registrations = nullptr;\n        marks = new RenderPages::Marks();\n"
+                             "        if (pending == nullptr) {\n            pending = new PendingPositions();\n        }"),
     "pending-chunk-per-write": ("        if (chunk != nullptr) {\n            return chunk;\n        }\n        Chunk* const fresh",
                                 "        if (chunk != nullptr && false) {\n            return chunk;\n        }\n        Chunk* const fresh"),
     # U3: the live image and the decision "this page is left with no image".
@@ -74,10 +77,19 @@ MUTATIONS = {
                                 "        sink.Clear(run);\n        sink.Raise(run, position);\n"),
     "begin-keeps-live": ("        delete live_images;\n        live_images = nullptr;\n", ""),
     "create-keeps-live": (
-        "        delete live_images;\n        marks = new RenderPages::Marks();\n        pending = new PendingPositions();\n"
-        "        live_images = new LiveImagePages();",
+        "        delete live_images;\n        delete active_reports;\n        delete registrations;\n        registrations = nullptr;\n"
+        "        marks = new RenderPages::Marks();\n        pending = new PendingPositions();\n        live_images = new LiveImagePages();",
+        "        delete active_reports;\n        delete registrations;\n        registrations = nullptr;\n"
         "        marks = new RenderPages::Marks();\n        pending = new PendingPositions();\n"
         "        if (live_images == nullptr) {\n            live_images = new LiveImagePages();\n        }"),
+    # U4: the active report owner kept across a second hand-out (a page of the last one reads active).
+    "create-keeps-active": (
+        "        delete active_reports;\n        delete registrations;\n        registrations = nullptr;\n"
+        "        marks = new RenderPages::Marks();\n        pending = new PendingPositions();\n        live_images = new LiveImagePages();\n"
+        "        active_reports = new ActiveReportPages();",
+        "        delete registrations;\n        registrations = nullptr;\n"
+        "        marks = new RenderPages::Marks();\n        pending = new PendingPositions();\n        live_images = new LiveImagePages();\n"
+        "        if (active_reports == nullptr) {\n            active_reports = new ActiveReportPages();\n        }"),
     # U3 (10.151): the retire position. 10.142 U3-B1: without the + 1, a page leaves at the last packet published while
     # the back may be building the next one, which can re-create the image and read the memory.
     "retire-position-no-plus-one": ("        return source != nullptr ? source->load(std::memory_order_acquire) + 1 : 0;",
@@ -137,6 +149,41 @@ MUTATIONS = {
     "keep-verify-no-compare": ("        decision.disagree = by_index != decision.ended;", "        decision.disagree = false;"),
     "keep-verify-decides-by-index": ("    if (mode == Mode::Verify) {\n        decision.ended = SweepSlots(slot_count, overlaps);",
                                      "    if (mode == Mode::Verify) {\n        decision.ended = by_index;"),
+    # U4 (10.153): render_marks. The guard waiting for a packet nobody posted (no min), ignoring a report played and not
+    # landed, reading the position before the live image:
+    "stream-wait-no-min": ("        const std::uint64_t up_to = (std::min)(in.position, in.posted);",
+                           "        const std::uint64_t up_to = in.position;"),
+    "stream-no-active-report": ("    if (in.live_image || in.shader || in.active_report) {\n        return {Wait::All, in.posted};",
+                                "    if (in.live_image || in.shader) {\n        return {Wait::All, in.posted};"),
+    "stream-position-inclusive": ("    if (in.position > in.played) {\n        const std::uint64_t up_to",
+                                  "    if (in.position >= in.played && in.position != 0) {\n        const std::uint64_t up_to"),
+    "read-position-before-live": (
+        "    read.live_image = live.Any(address, size);\n    if (read.live_image) {\n        return read; // everything posted is waited for: the position adds nothing\n    }\n    read.position = pending.PendingUpTo(address, size, played);",
+        "    read.position = pending.PendingUpTo(address, size, played);\n    read.live_image = live.Any(address, size);\n    if (read.live_image) {\n        read.position = 0;\n        return read;\n    }"),
+    # The retire epoch (the key of the back's render target memo): never moved, or moved per run instead of per retire.
+    "epoch-never-moved": ("            retire_epoch->fetch_add(1, std::memory_order_release);\n", "            (void)0;\n"),
+    "epoch-moved-per-run": ("            epoch_moved = true;\n", ""),
+    "leave-without-epoch": ("    LedgerWriter sink{*live, *pending, ledger.RetireEpochCounter()};",
+                            "    LedgerWriter sink{*live, *pending};"),
+    # The active report owner (U4-B2): a landing that frees nothing, a page read as its first word's only.
+    "active-remove-noop": ("            count.fetch_sub(1, std::memory_order_release);", "            (void)count;"),
+    "active-first-page-only": ("        const std::uint64_t pages = (std::min)(last - first, std::uint64_t{kBuckets - 1}) + 1;",
+                               "        const std::uint64_t pages = (void(last), 1);"),
+    "begin-keeps-active": ("        delete active_reports;\n        active_reports = nullptr;\n", ""),
+    # verify: the registration shadow not written, written outside a posted packet, read inclusively; the report check
+    # off by one; a disagreement never said; a limited wait counted as played; a shadow that outlives the marks.
+    "shadow-not-recorded": ("        if (registrations != nullptr && packet != 0) {", "        if (false && registrations != nullptr && packet != 0) {"),
+    "shadow-outside-packet": ("        if (registrations != nullptr && packet != 0) {", "        if (registrations != nullptr) {"),
+    "shadow-inclusive": ("    const std::uint64_t registered = registrations.PendingUpTo(address, size, ledger.up_to);",
+                         "    const std::uint64_t registered = registrations.PendingUpTo(address, size, ledger.up_to - 1);"),
+    "report-covered-off-by-one": ("    return packet == 0 || pending.PendingUpTo(address, bytes, packet - 1) != 0;",
+                                  "    return packet == 0 || pending.PendingUpTo(address, bytes, packet) != 0;"),
+    "compare-never-disagree": ("            } else {\n                c.disagree = true;\n            }", "            }"),
+    "compare-limited-as-played": ("        c.reason = Freed::Limited;", "        c.reason = Freed::Played;"),
+    "compare-target-not-stricter": ("            if (sticky_target && !in.live_image && !in.shader && !in.active_report) {",
+                                    "            if (false && sticky_target) {"),
+    "create-keeps-shadow": ("        delete registrations;\n        registrations = nullptr;\n        marks = new RenderPages::Marks();",
+                            "        marks = new RenderPages::Marks();"),
 }
 
 # U2: the serial maximum and its window (render_pages.h), killed by the [page-ledger] cases of the pending position.
