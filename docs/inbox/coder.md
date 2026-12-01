@@ -7,7 +7,7 @@ as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalh
 **Fila (planejador, 2026-12-01, `critical-path-study.md` 10.163), nesta ordem:**
 1. TEST-B1 (10.159): o C4459 de `page_ledger.h` saiu (`d4bde560`); em `render_pages.h` a nuvem não acha sombra: falta o
    texto exato do aviso do testador. Rodar os casos do livro no `tests.exe`.
-2. DC3, pelo texto de 10.153 com 10.163 item 4.
+2. **Bloqueado** (10.167, com o planejador): DC3, pelo texto de 10.153 com 10.163 item 4.
 
 **Esperam:** SB2 (com SB2-B1 e SB2-B2 de 10.163) e SB3, depois do item 2; IU1 (depois do DC3); HT3, a fence
 postada e o DC4 (depois do SB); UB2 (rodada do UB0); tudo de 10.143 (BW).

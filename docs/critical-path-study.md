@@ -6083,3 +6083,35 @@ compilado.
 - **Fora do diff:** nada.
 
 **Rodou:** leitura dos diffs `ab2eee48..8957c24` e conferência de invariantes no código (harnesses e mutantes já rodados e registrados em `history/validation-log.md`). **Não rodou:** compilação Vulkan/MSVC e partidas no Windows.
+
+### 10.167 Relato: DC3 para em quatro lacunas de contrato antes do código (codador, supervisão; 2026-12-01)
+
+**Nada entrou.** O codador leu o caminho e parou antes do código, com quatro lacunas; o que vai com `arquivo:linha` é
+verificado por ele; as propostas são hipóteses e são do planejador.
+
+1. **`FlushWork` na trás.** `FlushWork` (`vk_rasterizer.cpp:7087`) mexe em `draw_counter` e submete; com a render
+   tocando, ela é a dona de `draw_counter` (`MaybeSubmitAfterPlay`, `:3172`). Hoje o dispatch só chama `FlushWork` depois
+   do `CatchUpRender` de entrada; o draw postado não o chama na trás. Proposta: na rota postada a trás não chama
+   `FlushWork`; a render fecha o pacote por `MaybeSubmitAfterPlay`; `FlushCaching` fica na trás.
+2. **Recusa conhecida só depois da metade de buffers (DC3-B3).** `early_pending` cresce dentro de `UpdateComputeBuffers`
+   (`buffer_cache_base.h:1265`) e pode vir cheio de draws (`buffer_cache.h:1065`); nesse ponto os segmentos já estão
+   destacados e a trás segura a trava de buffers, sob a qual não espera a render (PD2-E4-B2). No FE é a única recusa
+   (1.966 de 5.842/s, 10.160). Opções: (A) postar mesmo assim e, sem trava, alcançar a render e gravar na trás as cópias
+   adiantadas e de lista, no molde de `scatter_catch_ups` do draw (espera nova nos ~1.966/s); (B) não postar: soltar a
+   trava, alcançar, refazer na trás (`ReplayDetached`) com a vida dos `VkBuffer` destacados pelo teto de tick do DC3-B2;
+   (C) só para página de lista: testar `MeetsListPages` entre `BindBufferSide` e `UpdateBufferSide`.
+3. **Falha da metade da render no modo nativo.** Hoje `Configure` lança (`vk_rasterizer.cpp:4497`, `:4575`) e
+   `KeplerCompute` devolve `false` (`kepler_compute.cpp:591`). Postado, a falha é na render depois do `true`. Falta dizer
+   se vale o modelo `native_failures` do draw (PD2-E4-B4, contado, com log) ou se o nativo recusa (o FE é nativo: zera
+   o DC3 nele).
+4. **Tipo das faixas de storage escrito (DC3-B1 item 3).** `PendingKind` (`page_ledger.h:87`) não tem tipo para storage;
+   o ramo de buffers de `DecideExactFlush` não lê o livro e o draw não sobe essas faixas. Proposta: não subir no DC3.
+
+**Lacunas locais que o codador decidiria** (o planejador pode vetar): segundo `SlotCommands` no slot; a fila de
+descritores reserva a faixa de texturas depois da de buffers (molde de `EndDrawRanges`); o pacote leva `linked_tsc`;
+imagem escrita marcada como superfície de blit (`PendingKind::Blit`); tabelas de TIC/TSC de compute em `pools.Note` com
+tipo Pool (DC3-B4); `PublishGuestWriteMark` com storage escrito; contador da imagem de leitura criada na render.
+Conferido para o DC3-B2: a retirada por tick (`vk_multi_range_buffer.cpp:172`) cobre o segundo segmento no mesmo
+portão com `SetDeferRetireWaits`.
+
+**Estado:** `bloqueado`, com o planejador. Sem DC3, SB2/SB3 e IU1 esperam (caixa do codador).
