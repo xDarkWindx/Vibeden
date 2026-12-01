@@ -5471,3 +5471,90 @@ contadores).
   - `OnCachedWrites(buffer)` 14.522 (máximo 979 µs, 124 acima de 100 µs).
   - `OnCPUWrite(buffer)` 13.199 (75.015 tomadas, máximo 118 µs).
   - O 10.125 pedia o P3 no FE, que não rodou.
+
+### 10.156 Decisões sobre 10.155: o FE travado, a concorrência dos desenhos e a terceira regra (planejador, 2026-12-01; sobre `d4481d43`)
+
+#### O FE travado (ordem 1 do `AGENTS.md` 1)
+
+**Leitura do código** (verificado, `list_page_copies.h` `Table::NoteMutation`, `buffer_cache.h`
+`NoteListPageBufferMutation` e `MarkWrittenBuffer`): toda escrita de storage de um dispatch é anotada página a página,
+e cada página de produtor faz um `std::find` na lista `pending`. Desde o HT1 as páginas de tabela de handles também
+entram nesse caminho (até 1.024 páginas). Um bind de storage nativo marca a janela inteira (8 MiB) como escrita, então
+cada bind percorre todas as páginas registradas que a janela cobre, cada uma com uma busca linear na lista: custo
+quadrático por bind, em ~6.000 dispatches por segundo. É coerente com a pilha (`std::find` em `NoteMutation`, a trás
+gastando CPU sem avançar). **Hipótese:** o log travou antes da primeira janela de estatística, então o número de
+páginas registradas não está medido.
+
+**Decisão, localizada, antes de qualquer outra coisa da fila:**
+1. O registro e as cópias do HT1 só rodam com `handle_table_read=verify`. Em `lend`, o padrão, o caminho é o de antes
+   do HT1. Nada falha em silêncio: o log diz se o HT1 está ligado.
+2. A pertença à lista `pending` passa a ser um campo da entrada (custo constante), em qualquer modo.
+3. Contadores: páginas anotadas por dispatch para o leitor de tabela; cópias gravadas por segundo.
+4. Caso: 1.024 páginas registradas e uma escrita sobre todas; a lista sai com cada página uma vez. Mutante: anotar a
+   página duas vezes.
+5. O testador repete o FE no padrão. **HT2 `verify` não roda no FE** até o item abaixo.
+
+**Retirada parcial de 10.144, a cópia atrás do produtor para a tabela de handles.** O desenho supunha que o produtor
+escreve a faixa da tabela. Com as janelas nativas, todo dispatch "escreve" todas as páginas registradas, e o HT1 grava
+a cópia de todas depois de cada dispatch: trabalho na trás e na GPU por dispatch, quando o leitor aparece ~28 vezes por
+segundo. **Forma nova:** a cópia é feita **pelo leitor**. O pacote do draw que lê a tabela leva "copiar estas páginas
+primeiro"; a render grava a cópia em ordem (depois do produtor, que veio antes no fluxo), submete, espera o tick de
+gravação dela sem trava nenhuma (10.152, regras 4 e 5) e lê. Cópias = leituras, não dispatches. Para o leitor de
+lista o HT1 não muda nada.
+
+**Retirada da conta de 10.154 para o HT3.** Os ~55 ms/s de espera da trás no FE não saem todos com o HT3: a render
+continua parada esperando a GPU (~0,7 ms por leitura, porque o produtor vem um draw antes e a GPU ainda não o rodou),
+e nesse tempo a trás enche o anel de 64 pacotes. O que o HT3 tira com certeza: o `Finish` com as duas travas na mão
+(~15 ms/s que seguram núcleos e a trás) e a parada da trás no corpo emprestado. **Tirar a parada da render** pede que
+a CPU não precise dos bytes: ou servir os bytes anteriores e conferir depois (`EDEN_SPECULATIVE_HANDLES=1`, já no
+`dev`, bytes iguais em 100% nos logs, o braço C do testador que nunca rodou), ou a GPU resolver os handles. A partida
+do braço C sobe na prioridade.
+
+#### A concorrência dos desenhos (pedido do usuário)
+
+Direção do usuário: cortar trabalho na trás e redistribuí-lo entre as threads depois; o que entra agora não pode
+piorar travas, esperas ou sincronização. Conferi os desenhos de 10.140 a 10.153 e o que já entrou:
+
+| Item | Trava nova | Espera nova | Trabalho que entra na trás | Situação |
+| --- | --- | --- | --- | --- |
+| U1 a U3 (livro, posição, imagem viva) | nenhuma; o bit de imagem viva é escrito sob a trava de texturas que já está tomada | nenhuma; a guarda passa a esperar só até a posição | um máximo atômico por página marcada no post | ok |
+| U4 | nenhuma | encurta esperas (até a posição) | uma escrita por pool guardado por post | ok |
+| FN1 encolhido | nenhuma | tira uma | nenhum | ok |
+| DC1, DC2, DC3 | nenhuma; a render não toma a trava de buffers | nenhuma | tira o dispatch da trás (a metade de buffers fica) | ok |
+| IU1, B2 | nenhuma | tira alcances | nenhum | ok |
+| UB1 | nenhuma | nenhuma | tira a varredura de keeps | ok |
+| **HT1** (entregue) | nenhuma | nenhuma | **anotação e cópia por página por dispatch** | **errado: travou o FE; desligado e redesenhado acima** |
+| **SB2 como escrito em 10.152** | **a fusão do lote por pacote na render pediria a trava de buffers a cada pacote, contra a metade de buffers da trás** | — | — | **corrigido abaixo** |
+| **BW (10.143)** | nenhuma | nenhuma | **a dobra roda em quem toma a trava de buffers, quase sempre a trás (~40 mil páginas por segundo no FE)** | **declarado; o BW3 só liga se a ocupação da trás não subir** |
+
+**SB2, correção (sem fusão na render).** Não há fusão por pacote. O anel de lotes pendentes é guardado pela trava de
+buffers, que a trás já segura na metade dela quando adiciona. Quem comete (a fence, sempre sob as travas que já toma)
+pega, na hora, os lotes pendentes até a posição que está tocando. Nenhuma trava nova, nenhum trabalho por pacote na
+render. As regras 2 e 3 de 10.152 valem iguais; a 1 muda de "a render funde" para "o cometimento pega até *p*".
+
+**BW, regra de parada reforçada:** o BW2 mede a ocupação da trás com a dobra; se subir acima do orçamento de 3%, o BW3
+fica desligado mesmo que os núcleos ganhem. Mover a dobra para outra thread é desenho a fazer, não hipótese a ligar.
+
+#### A terceira regra para todo consumidor (junta-se às duas de 10.135)
+
+3. **Cada pacote diz três coisas, com número ou "nenhum": as travas novas, as esperas novas e o trabalho que entra na
+   trás.** Estrutura lida por outra thread tem um escritor só (ou ordem escrita) e é lida sem trava. Trabalho que
+   entra na trás diz para onde vai depois. O revisor recusa pacote sem as três linhas.
+
+#### Leitura do resto de 10.155 (Ocarina, uma partida por braço)
+
+- **W1 `carry`:** `guest sync` 0, alcances de `wait for idle` de ~910/s para 0, `disagree` 0 com 1.366/s comparados,
+  quadro no ruído da rodada. Falta o FE para virar candidato a padrão.
+- **B1:** o Ocarina não tem cópia de superfície `must_accelerate` (0): o B1 não posta nada lá. Só o FE dirá.
+- **Upload inline (E2):** 10.136 entradas por segundo, mas só 145 com a render atrás. **Retirada parcial de 10.141:**
+  o IU1 tira pouca espera no Ocarina; a maior parte dos alcances já acha a render em dia.
+- **DC1:** o DC3 postaria 2.253 dos 4.362 dispatches por segundo; a recusa por download adiantado (1.700/s sozinha)
+  é a maior. O DC4 (a cópia adiantada no segmento *depois*) é o que abre o resto.
+- **P3:** a leitura armada do jogo (`GetFlushArea.trap`) segura a trava de buffers 29 ms/s, máximo 1,6 ms;
+  `OnCachedWrites` 14,5 ms/s; `OnCPUWrite` 13,2 ms/s em 75 mil tomadas. **A leitura do jogo é a maior dona da trava
+  de buffers fora da trás e da render**, e é o próximo desenho de concorrência (item 6 de 10.139, que agora tem
+  número).
+
+**Para o codador:** o conserto do HT1 (itens 1 a 4 acima) **antes de tudo**. Depois, a fila de 10.154 com o SB2
+corrigido aqui.
+

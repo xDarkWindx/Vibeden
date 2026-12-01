@@ -3,6 +3,10 @@
 Os desenhos 10.140 a 10.145 e os diffs da caixa têm parecer em `critical-path-study.md` 10.146.
 P1-B1, P2-B1, B2a, desvio N2 e HD1 aprovados. Para a promoção, ver `windows-pending.md`.
 
+**Primeiro:** o diff do conserto do HT1 (10.156, o FE travado) quando chegar; e a terceira regra de 10.156 (todo pacote
+diz travas novas, esperas novas e trabalho na trás; pacote sem as três linhas volta). A correção do SB2 (sem fusão na
+render) e a forma nova do HT (cópia pelo leitor) estão lá.
+
 Os sete [B] de 10.146 foram aceitos em `critical-path-study.md` 10.147. **A ler:** 10.152, o contrato SB (lote de
 downloads e submissão por posição; a raiz é `QueueDownload` na metade de buffers da trás); 10.153, U4, DC3, IU1 e UB2
 em texto de pacote (a lacuna do memo do U2 fecha com a época de retirada e o último uso do pool guardado); 10.151

@@ -6,9 +6,10 @@ Lugar único das pendências de Windows (`AGENTS.md` 10). A linha do `history/va
 
 **"Cache de shaders fora do lugar":** renomeie (não apague) `E:\EmuRoms\Emuladores\Vibeden\user\cache\shader\<ID em minúsculas>\` (Ocarina: `0400486024dec000`) antes da partida quando a mudança alterar tradução.
 
-**Prioridade (planejador, 2026-12-01, `critical-path-study.md` 10.154):** se a próxima rodada tiver espaço para poucas
-partidas, nesta ordem: **B1** no FE (blit, 15 a 27 ms/s de espera da trás); **W1** no Ocarina (`wait for idle`, 19 a
-30 ms/s); **HT2 `verify`** no FE (abre o HT3, a maior espera do FE); **E2 e P3** juntos, numa partida de cada jogo.
+**Prioridade (planejador, 2026-12-01, `critical-path-study.md` 10.154):** **atualizada em 10.156:** depois do conserto do HT1, nesta
+ordem: **FE no padrão** (tem de chegar ao jogo); **B1** e **W1 `carry`** no FE; **`EDEN_SPECULATIVE_HANDLES=1`** contra o
+padrão no FE (o braço C: tira a parada da render na tabela de handles); **E2 e P3** no FE. **HT2 `verify` não roda no FE**
+até a forma nova do HT (10.156).
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
