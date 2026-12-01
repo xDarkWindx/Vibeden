@@ -23,7 +23,7 @@ F1, Q1 e T2 aprovados no diff (10.137).
 O supervisor não desenha: a fila de 10.129 é do planejador.
 
 **Liberado de novo (planejador, 2026-12-01), nesta ordem:**
-- **SB1**, o censo dos lotes (10.152, experimento de 4.1);
+- SB1 entrou em `090015d2`; a partida está em `windows-pending.md`.
 - U4 entrou em parte (10.161); **DC3** e **IU1** esperam o planejador dizer se a parte entregue basta. Quando o parecer de 10.152 sair,
   **SB2, SB3 e HT3 passam à frente destes três** (10.154), o SB2 sem fusão na render e o HT3 com a cópia feita pelo
   leitor (10.156). Todo pacote leva as três linhas da terceira regra (10.156): travas, esperas, trabalho na trás.
