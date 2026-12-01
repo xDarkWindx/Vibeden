@@ -30,6 +30,7 @@
 #include "video_core/draw_sides.h"
 #include "video_core/renderer_vulkan/compute_write_order.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
+#include "video_core/submit_in_packet.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace VideoCommon {
@@ -267,6 +268,27 @@ public:
     void RefreshCommandCapture() {
         master_semaphore->Refresh();
     }
+
+    /// docs/critical-path-study.md 10.152 SB3 (policy submit_in_packet): the mode, set once by the rasterizer before any
+    /// draw, only with render_thread=on (Off otherwise: no posted packet is ever played).
+    void SetSubmitInPacket(VideoCommon::SubmitInPacket::Mode mode) noexcept {
+        submit_in_packet_mode = mode;
+    }
+    /// SB3: whether the samples counter's submission, by a thread playing `playing_packet` (0: none), is SubmitInPacket.
+    [[nodiscard]] bool CounterSubmitsInPacket(u64 playing_packet) const noexcept {
+        return VideoCommon::SubmitInPacket::CounterSubmitsInPacket(submit_in_packet_mode, playing_packet);
+    }
+    /// SB3 rule 4: the render thread submits inside a packet (a Flush) and publishes no cap; counted by reason. Returns the
+    /// tick it submitted.
+    u64 SubmitInPacket(VideoCommon::SubmitInPacket::Reason reason);
+    /// SB3 rule 5: the open tick as a recording tick, read by the thread that records, when it records.
+    [[nodiscard]] VideoCommon::SubmitInPacket::TickRecord RecordingTick() const noexcept {
+        return VideoCommon::SubmitInPacket::TickRecord::Recorded(CurrentTick());
+    }
+    /// SB3 rule 5, for the thread that records now: a recording tick is submitted first when it is open (SubmitInPacket,
+    /// counted under `reason`) and waited for on the device, never through the cap; a stamp waits as Wait does.
+    void WaitTick(VideoCommon::SubmitInPacket::TickRecord record, VideoCommon::SubmitInPacket::Reason reason);
+
 
     /// Waits for the given GPU tick, optionally pacing frames.
     void Wait(u64 tick, double target_fps = 0.0) {
@@ -556,6 +578,12 @@ private:
         VideoCommon::BufferCommands::PendingHook* inner{};
     };
     OwnerGate owner_gate;
+
+    /// SB3: the device's wait for a tick already submitted, with the statistics of Wait and without the cap.
+    void WaitOnDevice(u64 tick);
+
+    /// SB3 (submit_in_packet): set once before any draw (SetSubmitInPacket).
+    VideoCommon::SubmitInPacket::Mode submit_in_packet_mode{VideoCommon::SubmitInPacket::Mode::Off};
 
     /// PD2-E4-B3: E's capped completion (null with every other mode).
     VideoCommon::RenderThread::CappedTicks* capped_ticks{};

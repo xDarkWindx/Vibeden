@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <bit>
 #include <map>
 #include <cstdlib>
@@ -88,6 +89,41 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
     AllocateNewContext();
     submitted_serial = record_serial; // V3.1 item 1, as in Flush
     last_flush = std::chrono::steady_clock::now();
+}
+
+u64 Scheduler::SubmitInPacket(VideoCommon::SubmitInPacket::Reason reason) {
+    // docs/critical-path-study.md 10.152 SB3 rule 4: a Flush, never a Finish, and no cap: the back's stamps for later
+    // packets stay incomplete for it until a cap published at a caught-up moment covers them (10.159).
+    VideoCommon::SubmitInPacket::counters.NoteSubmit(reason);
+    return Flush();
+}
+
+void Scheduler::WaitTick(VideoCommon::SubmitInPacket::TickRecord record, VideoCommon::SubmitInPacket::Reason reason) {
+    namespace SIP = VideoCommon::SubmitInPacket;
+    const SIP::Route route = SIP::Wait(
+        record, CurrentTick(), reason, [this](SIP::Reason why) { (void)SubmitInPacket(why); },
+        [this](u64 tick) { WaitOnDevice(tick); }, [this](u64 tick) { Wait(tick); });
+    if (route == SIP::Route::Invalid) [[unlikely]] {
+        // Must be 0 (counted on the "Submit in packet" line): a recording tick is read when the thread records, so it is
+        // never past the open tick. It was waited for as before.
+        static std::atomic<u64> seen{0};
+        if (const u64 count = seen.fetch_add(1, std::memory_order_relaxed) + 1; count <= 8 || std::has_single_bit(count)) {
+            LOG_ERROR(Render_Vulkan,
+                      "[SubmitInPacket] a recording tick {} is past the open tick {}: waited for through the cap "
+                      "({} so far)",
+                      record.tick, CurrentTick(), count);
+        }
+    }
+}
+
+void Scheduler::WaitOnDevice(u64 tick) {
+    // The statistics of Wait, without the cap: the tick was recorded by this thread and is submitted (WaitTick).
+    const VideoCommon::BackStats::WaitTimer wait_timer{
+        VideoCommon::BackStats::is_draw_thread ? VideoCommon::BackStats::shared.wait_tick
+                                               : VideoCommon::BackStats::shared.wait_tick_other,
+        StatsQueued(), StatsRetained()};
+    const VideoCommon::BackStats::OriginWaitTimer origin_timer; // GW: by origin, off the draw thread
+    master_semaphore->Wait(tick);
 }
 
 bool Scheduler::IdleGpuAwaitsWork() {
