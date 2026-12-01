@@ -7,15 +7,14 @@ Atualizado: 2026-12-01 · `dev` no commit deste handoff · todas as frentes fora
   para codificar (`AGENTS.md` 2), pré-reviso a entrega no código e no branch juntado, e passo ao revisor final.
 - **Ordem** em `plan.md` 1. Duas chaves das notas de patch vão à promoção (desenho curto do Neon); três pequenas estão
   na rodada de grupo do testador (10.108). **Desserialização (10.123) à frente de tudo** (usuário, 2026-11-30); o desenho é meu, em pacotes para supervisor e codadores baratos; moldura em 10.126. No `dev`, padrão no caminho de hoje: leva 1, T1, T2, N1, N2, B1, B2, F1, Q1, W1, E1 a E3 e os deltas de 10.135. **F1, Q1 e T2 aprovados no diff (10.137); B2 fatiado (B2a, 10.138), com o codador.** Todo consumidor (10.135): dono único; uma decisão que viaja. **Desenhos 10.140-10.145; decisões 10.147, 10.151, 10.156; SB 10.152; pacotes 10.153.** 10.163: especulação sai; LR1 (pouso no núcleo do jogo); ponto de parada sem ganho: `render_thread=off` e `.etl` ordenam, não seguram (usuário, 2026-12-01); fila do codador com o supervisor; 10.164 (leitura do jogo) com o revisor.
-- **Direção de longo prazo em medida** (`10.109`): o Fortune's Eden roda a praça do FE mais rápido sem thread de
-  render. Pedidos: A/B `render_thread=off` × `on` e as chaves do binário deles. Só depois se decide o que portar.
+- **A thread de render fica** (10.171): `render_thread=off` perde nos dois jogos; as chaves do Fortune's Eden seguem sem medida.
 - **Mod `60 FPS` do FE** entregue como dado (`tools/windows/mods/04007EF01F8AE000/`), taxa fixa; não rodou no jogo.
   Com ele ligado o FE ganha base nova. Taxa medida pelo emulador (como na origem) pediria um mecanismo geral
   dirigido por dado do mod: classe contrato, sem desenho.
   **Páginas voláteis:** modo 2 recuperou o quadro, sem ganho frente ao controle histórico (10.116). Três [B] em 10.113.
 - **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia). `findings.md` no teto de 128 KiB: 193 linhas (64 KiB) só citam seção já no registro; movê-las para um registro do índice espera decisão do usuário. Referência clonada na sessão: `xFritchx` `15345d1`; `xLichx` não lido.
 
-- **10.171:** `render_thread=off` perde; LR1 `batch` a padrão; DC3-F1 (TIC crua); IU1 decidido. 10.172: F2 e fence antes do HT3. Devo: texto de fence, HT3 e DC4; delta do 10.164 após o parecer de 10.168.
+- **10.171:** `render_thread=off` perde; LR1 `batch` a padrão; DC3-F1 (TIC crua); IU1 decidido. 10.174: LR1 fechado; U4 `verify` ok; N2-F1 (`dynamic_cast`, `/GR-`). Devo: texto de fence, HT3 e DC4; delta do 10.164 após o parecer de 10.168.
 
 ## 2. Leia antes de agir
 - `critical-path-study.md` 10.163 a 10.146 primeiro, depois 10.145 a 10.138, depois 10.135 a 10.137 e 10.126; `plan.md`.

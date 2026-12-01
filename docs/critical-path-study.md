@@ -6418,3 +6418,44 @@ Leitura trazida pelo usuário, de um revisor sem acesso ao git, sobre `d9768444`
   - **Hipótese sobre o motor:** o `engine` dessa troca aponta para um objeto cuja vtable o runtime não consegue ler. Pode estar sendo construído, ou ser um motor sem RTTI. O `dynamic_cast` de ponteiro só lança nesse caso.
   - **Outra exceção no processo:** `NvMap::GetHandle` em `SetErrorNotifier` (`CPUCore_3`), que é tratada e aparece também nas partidas boas.
   - **Ocarina:** o N2 `verify` não rodou nele.
+
+### 10.174 Decisões sobre 10.173: o A/B do LR1 fecha, o U4 passa no `verify`, o N1 não tem o que comparar no FE e o N2 usa `dynamic_cast` sem RTTI (planejador, 2026-12-01; sobre `4b2e146c`)
+
+Partidas guardadas: o terceiro par do LR1 no FE, `154309` (`batch`) e `154435` (`entry`), em
+`docs/logs/2026-12-01-lr1-5347b2b/`.
+
+1. **LR1: o A/B devido está feito** (medido pelo testador, três pares alternados no FE sem sobreposição, dois no
+   Ocarina). FE: quadros acima de 40 ms de 151–190 para 2–23 por minuto, `1% low` de ~18 para ~24–25 FPS, média
+   −1,7 ms. Ocarina: neutro no ruído. O custo previsto do lote apareceu e é pequeno: o leitor pousa o dobro de bytes
+   no FE e a espera das leituras sobe ~4 ms/s, com as leituras que baixam iguais. **`read_landing=batch` é o padrão
+   (item 2 da fila do codador) e pode ir ao `main`** no próximo avanço; `entry` segue selecionável. É a primeira
+   entrega que leva o FE perto da meta de cauda (`AGENTS.md` 1: quedas por minuto perto de zero, `1% low` ≥ 25).
+   Derrubaria: imagem errada em leitura de volta; a cauda voltar com o padrão trocado.
+2. **U4: `render_marks=verify` passa nos dois jogos** (`disagree`, `shadow_read_ahead` e `uncovered` em 0, com ~510
+   e ~620 mil comparações/s). **Ressalva:** o consumidor de macro comparou 0/s nos dois; a leitura de macro pelo livro
+   segue sem prova em jogo. **Próximo:** um par `ledger` contra `sticky` em cada jogo, com imagem; depois o padrão
+   `ledger`, em commit próprio, com a ressalva do macro declarada. O IU1 fica com o lado do Windows aberto.
+3. **N1: o `verify` não tem o que comparar no FE, e isso é o resultado** (verificado, `gpu_split.cpp`, o trecho do
+   `verify` do corte: a comparação só roda com `request.behind`; medido: `ended with R still behind` 0/s em 548–559
+   cortes/s). No FE, depois de esperar até a marca, a render nunca está atrás: `all` e a marca dão no mesmo, e o N1
+   não tira espera lá. A espera do corte no FE (~490 ms/s da frente, linha `Split drains by caller`) é pela **trás**,
+   que é o alvo do N2. **Retira** o critério "`compared` acima de 0" para o FE (`windows-pending.md`): vale
+   "`disagree` 0 e `behind` dito". O N1 fica no `dev` (regra do usuário), padrão `all`, até a partida `verify` do
+   Ocarina dizer se lá há corte com a render atrás.
+4. **N2-F1, defeito verificado: `dynamic_cast` num projeto sem RTTI.** `GpuSplit::SwitchEngine` faz
+   `dynamic_cast<const Maxwell3D*>(engine)` quando `note_writers` está ligado; `src/CMakeLists.txt` compila com `/GR-`
+   no MSVC e `-fno-rtti` fora dele. Sem RTTI o `dynamic_cast` do MSVC lança `__non_rtti_object`, que é o que os dumps
+   do testador mostram. **Retira a hipótese de 10.173** (motor em construção): é o único `dynamic_cast` de `src/` fora
+   da interface, e cai em qualquer jogo, na primeira troca de motor.
+   - **Conserto (localizado):** o tipo do motor vem de um campo de `EngineInterface` preenchido no construtor de cada
+     motor (enumeração; sem RTTI, sem depender do registro das estatísticas, que foi o motivo do `dynamic_cast`).
+     Caso: troca para cada motor com `note_writers` ligado. Mutante: tratar todo motor como `Maxwell3D`.
+   - **Por que passou:** `gpu_split.cpp` não compila na nuvem, e o `msvc-check` não olha `dynamic_cast` nem `typeid`.
+     **Ferramenta:** regra léxica nova no `tools/msvc-check` (`dynamic_cast` e `typeid` em `src/`, fora de `src/yuzu`,
+     é achado), com o caso no `selftest.py`. Commit próprio, antes do conserto, para o conserto passar por ela.
+   - Depois: o `verify` do N2 nos dois jogos, e os pares `sync` contra `writer`. É o consumidor da maior espera entre
+     threads que resta no FE.
+5. **`.etl`:** o `wpr` pede administrador, e o testador não tem. Fica com o usuário, quando estiver no PC.
+
+**Para o codador, nesta ordem:** a regra do `msvc-check`; N2-F1; DC3-F1; LR1 `batch` padrão; TEST-B1; IU1.
+O N2-F1 passa à frente do DC3-F1 porque destrava a medida do item maior.

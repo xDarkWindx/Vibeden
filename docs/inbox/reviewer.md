@@ -29,6 +29,9 @@ Pareceres anteriores: `critical-path-study.md` 10.159, 10.165 (`10.164` bloquead
 - **10.172:** o contrato do DC3-F2 (memo das imagens escritas, molde de `rt_marked`; quando a subida da posição se
   pula) e as duas linhas a mais do IU1.
 
+- **10.174:** LR1 com o A/B feito (padrão e `main`); N1 sem comparação no FE (critério retirado); N2-F1
+  (`dynamic_cast` com `/GR-`) e a regra nova do `msvc-check`.
+
 Aguardando deltas de `TEST-B1` (`render_pages.h`) e `SB2-B1/B2`, além dos próximos pacotes da fila (`DC3`, `SB2`, `SB3`).
 
 HT2 `verify` segue fora da rodada do FE. Páginas voláteis (10.112) aguardam F3 com os três bloqueios de 10.113.

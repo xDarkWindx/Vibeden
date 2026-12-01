@@ -4,7 +4,11 @@ Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do 
 Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje e leva
 as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
-**Fila (planejador, 2026-12-01, `critical-path-study.md` 10.171), nesta ordem:**
+**Fila (planejador, 2026-12-01, `critical-path-study.md` 10.171 e 10.174), nesta ordem:**
+0a. **Regra do `msvc-check`** (10.174 item 4): `dynamic_cast` e `typeid` em `src/` fora de `src/yuzu` é achado; caso no
+   `selftest.py`. Commit próprio, primeiro.
+0b. **N2-F1** (10.174 item 4): o tipo do motor por um campo de `EngineInterface`, sem `dynamic_cast` (`/GR-`); caso e
+   mutante.
 1. **DC3-F1** (10.171 item 3): a TIC passa por `TextureViewHeader` antes de `ImageInfo` em `TryPostDispatch`, por um
    ajudante comum com o cache, que devolve a entrada convertida (endereço, `ImageInfo` e tamanho saem dela, 10.172
    item 1); contador de páginas marcadas e tempo da marcação; `slot waits` conta só espera de verdade; caso e mutante.
