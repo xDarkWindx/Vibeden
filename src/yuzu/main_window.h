@@ -274,6 +274,8 @@ private:
 
     void InitializeWidgets();
     void InitializeTheme();
+    // Hands the image source order of UISettings to the game list's media provider (8.16).
+    void ApplyImageSourceOrder();
     // Rebuilds the catalog when `reload_catalog`, then applies the saved choice to the window.
     DesktopTheme::ThemeChoice ReadThemeChoice(bool allow_layer_recovery) const;
     void ApplyTheme(bool reload_catalog, bool allow_layer_recovery = true);

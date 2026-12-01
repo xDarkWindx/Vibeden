@@ -219,6 +219,7 @@ void ImageLeaf::Request() {
     request.slot_id = QStringLiteral("image");
     request.program_id = entry.program_id;
     request.custom_icon_path = entry.icon_path;
+    request.scraped_icon_path = entry.scraped_icon_path;
     request.encoded_icon_bytes = entry.icon_bytes;
     request.sources = sources;
     request.package_resources = context.resources;

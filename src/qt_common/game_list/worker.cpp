@@ -187,11 +187,19 @@ QString FormatPatchNameVersions(const FileSys::PatchManager& patch_manager,
     return out;
 }
 
+// The metadata source orders of one scan and its counter (8.16).
+struct MetadataScan {
+    const QtCommon::GameList::MetadataSourceOrder& text_order;
+    const QtCommon::GameList::MetadataSourceOrder& image_order;
+    QtCommon::GameList::MetadataSourceTally& tally;
+};
+
 QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::string& name,
                                         const std::size_t size, const std::vector<u8>& icon,
                                         Loader::AppLoader& loader, u64 program_id,
                                         const PlayTime::PlayTimeManager& play_time_manager,
-                                        const FileSys::PatchManager& patch) {
+                                        const FileSys::PatchManager& patch,
+                                        const MetadataScan& metadata_scan) {
     auto const file_type = loader.GetFileType();
     auto const file_type_string = QString::fromStdString(Loader::GetFileTypeString(file_type));
 
@@ -202,9 +210,10 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
 
     // A NUP carries its update inside the container, so the patch manager does not see it;
     // show the version the container reports instead.
+    // A copy of the control data the loader already holds; it also gives the package developer.
     FileSys::NACP nacp{};
-    if (file_type == Loader::FileType::NUP &&
-        loader.ReadControlData(nacp) == Loader::ResultStatus::Success) {
+    const bool has_control = loader.ReadControlData(nacp) == Loader::ResultStatus::Success;
+    if (file_type == Loader::FileType::NUP && has_control) {
         const std::string version_string = nacp.GetVersionString();
         if (!version_string.empty()) {
             if (!patch_versions.isEmpty()) {
@@ -216,16 +225,36 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
     }
 
     const QString launch_path = QtCommon::GameList::FormatGameName(path);
-    const auto metadata = QtCommon::GameList::FindLibraryMetadata(
+    const auto sources = QtCommon::GameList::FindLibraryMetadataSources(
         path, program_id, Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir));
+    // Only the chosen value of each text goes into the item; the images stay apart per source
+    // and the MediaProvider orders them, so the Classic icon and the themes follow one order.
+    const auto texts = QtCommon::GameList::ResolveLibraryTexts(
+        sources,
+        {QString::fromStdString(name),
+         has_control ? QString::fromStdString(nacp.GetDeveloperName()) : QString{}},
+        metadata_scan.text_order);
+    metadata_scan.tally.Add(texts,
+                            QtCommon::GameList::FirstIconSource(sources, !icon.empty(),
+                                                                metadata_scan.image_order),
+                            sources);
     const QString display_name = QtCommon::GameList::ResolveDisplayName(
-        path, launch_path, metadata.title, name, program_id);
+        path, launch_path, texts.values.title, {}, program_id);
 
     u64 play_time = play_time_manager.GetPlayTime(program_id);
-    return QList<QStandardItem*>{
+    auto* path_item =
         new GameListItemPath(launch_path, icon, display_name, file_type_string, program_id,
-                             play_time, patch_versions, metadata.icon_path,
-                             metadata.description),
+                             play_time, patch_versions, sources.manual.icon_path,
+                             texts.values.description, sources.scraper.icon_path);
+    path_item->setData(texts.values.developer, GameListItemPath::DeveloperRole);
+    path_item->setData(texts.values.publisher, GameListItemPath::PublisherRole);
+    path_item->setData(texts.values.genre, GameListItemPath::GenreRole);
+    path_item->setData(texts.values.release_date, GameListItemPath::ReleaseDateRole);
+    path_item->setData(texts.values.players, GameListItemPath::PlayersRole);
+    path_item->setData(texts.values.rating ? QVariant(*texts.values.rating) : QVariant{},
+                       GameListItemPath::RatingRole);
+    return QList<QStandardItem*>{
+        path_item,
         new GameListItem(file_type_string),
         new GameListItemSize(size),
         new GameListItemPlayTime(play_time),
@@ -241,7 +270,13 @@ GameListWorker::GameListWorker(FileSys::VirtualFilesystem vfs_,
                                Core::System& system_)
     : vfs{std::move(vfs_)}, provider{provider_}, game_dirs{game_dirs_},
       play_time_manager{play_time_manager_},
-      system{system_} {
+      system{system_},
+      text_order{QtCommon::GameList::ParseMetadataSourceOrder(
+          UISettings::values.metadata_text_order.GetValue(),
+          QtCommon::GameList::DefaultTextSourceOrder(), "text")},
+      image_order{QtCommon::GameList::ParseMetadataSourceOrder(
+          UISettings::values.metadata_image_order.GetValue(),
+          QtCommon::GameList::DefaultImageSourceOrder(), "image")} {
     // We want the game list to manage our lifetime.
     setAutoDelete(false);
 }
@@ -336,7 +371,8 @@ void GameListWorker::AddTitlesToGameList(GameListDir* parent_dir) {
         }
 
         auto entry = MakeGameListEntry(file->GetFullPath(), name, file->GetSize(), icon, *loader,
-                                       program_id, play_time_manager, patch);
+                                       program_id, play_time_manager, patch,
+                                       {text_order.order, image_order.order, metadata_tally});
         RecordEvent([=](GameListModel* model) { model->AddEntry(entry, parent_dir); });
     }
 }
@@ -410,7 +446,8 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::string& dir_pa
 
                     auto entry = MakeGameListEntry(
                         physical_name, name, Common::FS::GetSize(physical_name), icon, *app_loader,
-                        id, play_time_manager, patch);
+                        id, play_time_manager, patch,
+                        {text_order.order, image_order.order, metadata_tally});
 
                     RecordEvent([=](GameListModel* model) { model->AddEntry(entry, parent_dir); });
                 };
@@ -453,6 +490,8 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::string& dir_pa
 void GameListWorker::run() {
     watch_list.clear();
     provider->ClearAllEntries();
+    metadata_tally = {};
+    LOG_INFO(Frontend, "{}", QtCommon::GameList::DescribeSourceOrders(text_order, image_order));
 
     const auto DirEntryReady = [&](GameListDir* game_list_dir) {
         RecordEvent([=](GameListModel* model) { model->AddDirEntry(game_list_dir); });
@@ -493,6 +532,7 @@ void GameListWorker::run() {
         }
     }
 
+    LOG_INFO(Frontend, "{}", metadata_tally.Summary());
     RecordEvent([this](GameListModel* model) { model->DonePopulating(watch_list); });
     processing_completed.Set();
 }

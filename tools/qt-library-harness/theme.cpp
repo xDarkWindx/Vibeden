@@ -2917,6 +2917,172 @@ void ExerciseThemeLeaves() {
 // 4b.3 item 5 (4b-B5): minSize is preferred, so the window shrinks across the breakpoint that folds
 // the details panel; a compression below minSize is logged once with its JSON path; the focus in the
 // folded panel moves to the collection and the panel stays reachable from the main menu.
+// 8.16 items 5 and 7: within each name of a theme's chain the image source order picks between the
+// player's files, the scraper's and the package; the Classic icon follows the same order; the six
+// metadata texts reach the text leaves; changing the order drops the provider's queue.
+void ExerciseMetadataSourceArt() {
+    using QtCommon::GameList::MetadataSource;
+    constexpr u64 kId = kProgram + 0x816;
+    const QString id_text = QStringLiteral("%1").arg(kId, 16, 16, QLatin1Char('0')).toUpper();
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir dir(temp.path());
+    const QString title_dir = dir.filePath(QStringLiteral("media/") + id_text);
+    CHECK(QDir().mkpath(title_dir + QStringLiteral("/scraped")));
+    const auto save = [](const QString& path, QColor color) {
+        QImage image(16, 16, QImage::Format_ARGB32);
+        image.fill(color);
+        CHECK(image.save(path, "PNG"));
+    };
+    save(title_dir + QStringLiteral("/cover.png"), Qt::red);
+    save(title_dir + QStringLiteral("/scraped/cover.png"), Qt::blue);
+    const QString manual_icon = dir.filePath(QStringLiteral("manual-icon.png"));
+    const QString scraped_icon = dir.filePath(QStringLiteral("scraped-icon.png"));
+    save(manual_icon, Qt::yellow);
+    save(scraped_icon, Qt::cyan);
+    const QByteArray nacp_icon = PngBytes(QSize(16, 16), Qt::green);
+
+    {
+        DesktopTheme::MediaProvider provider(dir.filePath(QStringLiteral("media")).toStdString());
+        QObject receiver;
+        const auto color_of = [&](std::vector<std::string> sources, const QString& manual,
+                                  const QString& scraped, const QByteArray& bytes) {
+            DesktopTheme::MediaResult got;
+            bool done = false;
+            provider.Request({
+                .receiver = &receiver,
+                .slot_id = QStringLiteral("order"),
+                .program_id = kId,
+                .custom_icon_path = manual,
+                .scraped_icon_path = scraped,
+                .encoded_icon_bytes = bytes,
+                .sources = std::move(sources),
+                .logical_width = 16,
+                .logical_height = 16,
+                .callback = [&](const DesktopTheme::MediaResult& result) {
+                    got = result;
+                    done = true;
+                },
+            });
+            provider.WaitForDone();
+            QApplication::processEvents();
+            CHECK(done);
+            return got.pixmap.isNull() ? QColor() : got.pixmap.toImage().pixelColor(8, 8);
+        };
+        // Manual and scraped cover both present: the order decides.
+        CHECK(color_of({"cover"}, {}, {}, {}) == QColor(Qt::red));
+        provider.SetImageSourceOrder({MetadataSource::Scraper, MetadataSource::Manual});
+        CHECK(color_of({"cover"}, {}, {}, {}) == QColor(Qt::blue));
+        provider.SetImageSourceOrder({MetadataSource::Manual});
+        // The theme's order between names stays: logo is missing, then cover from the manual files.
+        CHECK(color_of({"logo", "cover"}, {}, {}, {}) == QColor(Qt::red));
+        provider.SetImageSourceOrder({MetadataSource::Package});
+        CHECK(!color_of({"cover"}, {}, {}, {}).isValid()); // the package has no cover
+        // The icon chain: manual, scraper, package by default; each left out is skipped.
+        provider.SetImageSourceOrder(QtCommon::GameList::DefaultImageSourceOrder());
+        CHECK(color_of({"icon"}, manual_icon, scraped_icon, nacp_icon) == QColor(Qt::yellow));
+        CHECK(color_of({"icon"}, {}, scraped_icon, nacp_icon) == QColor(Qt::cyan));
+        provider.SetImageSourceOrder({MetadataSource::Package, MetadataSource::Scraper});
+        CHECK(color_of({"icon"}, manual_icon, scraped_icon, nacp_icon) == QColor(Qt::green));
+        // Only the NACP: its icon comes, unless the package is off.
+        provider.SetImageSourceOrder(QtCommon::GameList::DefaultImageSourceOrder());
+        CHECK(color_of({"icon"}, {}, {}, nacp_icon) == QColor(Qt::green));
+        provider.SetImageSourceOrder({MetadataSource::Manual, MetadataSource::Scraper});
+        CHECK(!color_of({"icon"}, {}, {}, nacp_icon).isValid());
+
+        // A new order drops the queue: two decode, the rest wait and are discarded.
+        provider.SetImageSourceOrder(QtCommon::GameList::DefaultImageSourceOrder());
+        int delivered = 0;
+        for (int slot = 0; slot < 6; ++slot) {
+            provider.Request({
+                .receiver = &receiver,
+                .slot_id = QStringLiteral("queue:%1").arg(slot),
+                .program_id = kId,
+                .sources = {"cover"},
+                .logical_width = 40 + slot, // sizes no earlier request cached
+                .logical_height = 16,
+                .callback = [&](const DesktopTheme::MediaResult&) { ++delivered; },
+            });
+        }
+        CHECK(provider.PendingCount() == 4);
+        const auto discarded = provider.DiscardedCount();
+        provider.SetImageSourceOrder({MetadataSource::Scraper});
+        CHECK(provider.PendingCount() == 0 && provider.DiscardedCount() == discarded + 4);
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(delivered == 0); // the two running were built for the old order
+    }
+
+    // The Classic icon asks through the same provider: the order changes what the entry shows.
+    const auto previous_size = UISettings::values.game_icon_size.GetValue();
+    UISettings::values.game_icon_size.SetValue(64);
+    ThemeFixture f;
+    f.base.list->SetMediaDirectory(dir.filePath(QStringLiteral("media")).toStdString());
+    const auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "metadata-order", "name": "Metadata order",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {"layout": {"type": "row", "children": [
+        {"id": "games", "type": "collection", "view": "grid", "grow": 2},
+        {"type": "details", "grow": 1, "children": [
+          {"type": "text", "field": "developer"}, {"type": "text", "field": "publisher"},
+          {"type": "text", "field": "genre"}, {"type": "text", "field": "releaseDate"},
+          {"type": "text", "field": "players"}, {"type": "text", "field": "rating"}]}]}}
+    })json"));
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package});
+    CHECK(f.Apply("metadata-order"));
+    auto row = LeafRow(f.base.file.fileName(), QStringLiteral("Ordered"), kId, {}, nacp_icon);
+    auto* item = row.front();
+    item->setData(QVariant::fromValue(GameListIconSource{{}, nacp_icon, scraped_icon}),
+                  GameListItemPath::IconSourceRole);
+    item->setData(QStringLiteral("Dev"), GameListItemPath::DeveloperRole);
+    item->setData(QStringLiteral("Pub"), GameListItemPath::PublisherRole);
+    item->setData(QStringLiteral("Genre"), GameListItemPath::GenreRole);
+    item->setData(QStringLiteral("2024-05"), GameListItemPath::ReleaseDateRole);
+    item->setData(QStringLiteral("1-4"), GameListItemPath::PlayersRole);
+    item->setData(0.9, GameListItemPath::RatingRole);
+    f.base.source->AddEntry(row, f.base.folder);
+    f.base.list->ResetViewMode();
+    const auto icon_color = [](const QStandardItem* entry) {
+        const auto pixmap = entry->QStandardItem::data(Qt::DecorationRole).value<QPixmap>();
+        return pixmap.isNull() ? QColor() : pixmap.toImage().pixelColor(pixmap.width() / 2,
+                                                                       pixmap.height() / 2);
+    };
+    CHECK(QTest::qWaitFor([&] { return icon_color(item) == QColor(Qt::cyan); }));
+    // A new order, then an entry made anew (what the rescan after Configure > UI does).
+    f.base.list->SetImageSourceOrder({MetadataSource::Package, MetadataSource::Scraper});
+    QTemporaryFile again_file;
+    CHECK(again_file.open());
+    auto again = LeafRow(again_file.fileName(), QStringLiteral("Again"), kId + 2, {}, nacp_icon);
+    again.front()->setData(QVariant::fromValue(GameListIconSource{{}, nacp_icon, scraped_icon}),
+                           GameListItemPath::IconSourceRole);
+    auto* again_item = again.front();
+    f.base.source->AddEntry(again, f.base.folder);
+    f.base.list->ResetViewMode();
+    CHECK(QTest::qWaitFor([&] { return icon_color(again_item) == QColor(Qt::green); }));
+
+    auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    CHECK(view != nullptr);
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Ordered")));
+    QApplication::processEvents();
+    CHECK(TextFor(*f.host, "developer")->Text() == QStringLiteral("Dev") &&
+          TextFor(*f.host, "publisher")->Text() == QStringLiteral("Pub") &&
+          TextFor(*f.host, "genre")->Text() == QStringLiteral("Genre") &&
+          TextFor(*f.host, "releaseDate")->Text() == QStringLiteral("2024-05") &&
+          TextFor(*f.host, "players")->Text() == QStringLiteral("1-4") &&
+          TextFor(*f.host, "rating")->Text() == QStringLiteral("4.5/5"));
+    CHECK(f.base.list->CurrentEntry().scraped_icon_path == scraped_icon);
+    // A field no source had collapses like description.
+    QTemporaryFile plain_file;
+    CHECK(plain_file.open());
+    f.base.source->AddEntry(LeafRow(plain_file.fileName(), QStringLiteral("Plain"), kId + 1, {}, {}),
+                            f.base.folder);
+    QApplication::processEvents();
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Plain")));
+    QApplication::processEvents();
+    CHECK(TextFor(*f.host, "rating")->Text().isEmpty() && !TextFor(*f.host, "rating")->isVisible());
+    UISettings::values.game_icon_size.SetValue(previous_size);
+}
+
 void ExerciseNarrowLayout() {
     ThemeFixture f;
     auto package = ParseOrDie(Json::parse(R"json({
@@ -5622,6 +5788,7 @@ void ExerciseTheme() {
     ExerciseReloadActiveVariant();
     ExerciseVisibleLegacyIcons();
     ExerciseMediaProviderAndRecovery();
+    ExerciseMetadataSourceArt();
     ExerciseThemeLeaves();
     ExerciseNarrowLayout();
     ExerciseLeafPackageArt();

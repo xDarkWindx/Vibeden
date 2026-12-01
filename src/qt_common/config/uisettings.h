@@ -194,6 +194,12 @@ struct Values {
     Setting<bool> show_game_name{linkage, true, "show_game_name", Category::UiGameList};
     // Versioned JSON of the chosen theme layers (yuzu/theme/choice.h); empty selects the built-in Classic.
     Setting<std::string> appearance_choice{linkage, {}, "appearance_choice", Category::UiGameList};
+    // The metadata source orders (8.16; qt_common/game_list/library_metadata.h): comma-separated
+    // names, a source left out is off, "none" turns all off. Read once per library scan.
+    Setting<std::string> metadata_text_order{linkage, "manual,package,scraper",
+                                             "metadata_text_order", Category::UiGameList};
+    Setting<std::string> metadata_image_order{linkage, "manual,scraper,package",
+                                              "metadata_image_order", Category::UiGameList};
 
     std::atomic_bool is_game_list_reload_pending{false};
     Setting<bool> cache_game_list{linkage, true, "cache_game_list", Category::UiGameList};

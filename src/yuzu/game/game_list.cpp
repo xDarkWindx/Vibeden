@@ -361,6 +361,14 @@ void GameList::SetMediaDirectory(std::filesystem::path media_dir) {
     ScheduleLegacyIcons();
 }
 
+void GameList::SetImageSourceOrder(QtCommon::GameList::MetadataSourceOrder order) {
+    media_provider->SetImageSourceOrder(std::move(order));
+    // The provider dropped its queue: free the slots it held. Icons already drawn stay until the
+    // rescan that follows a change of order (Configure > UI) makes the entries anew.
+    CancelLegacyIcons();
+    ScheduleLegacyIcons();
+}
+
 DesktopTheme::EntrySnapshot GameList::CurrentEntry() const {
     DesktopTheme::EntrySnapshot entry;
     if (m_currentView == nullptr) {
@@ -405,8 +413,9 @@ DesktopTheme::EntrySnapshot GameList::CurrentEntry() const {
         entry.ordinal = visual.row() + 1;
     }
     const auto icon = source.data(GameListItemPath::IconSourceRole).value<GameListIconSource>();
-    entry.icon_path = icon.file_path;
+    entry.icon_path = icon.manual_path;
     entry.icon_bytes = icon.encoded_bytes;
+    entry.scraped_icon_path = icon.scraped_path;
     return entry;
 }
 
@@ -1073,7 +1082,8 @@ void GameList::RequestVisibleLegacyIcons() {
         }
         const auto src = item->data(GameListItemPath::IconSourceRole).value<GameListIconSource>();
         // A cover may exist without an icon; only an icon-only demand has nothing to ask for.
-        if (icon_only && src.file_path.isEmpty() && src.encoded_bytes.isEmpty()) {
+        if (icon_only && src.manual_path.isEmpty() && src.scraped_path.isEmpty() &&
+            src.encoded_bytes.isEmpty()) {
             return true;
         }
         if (src.encoded_bytes.size() > DesktopTheme::MediaProvider::MaxInputBytes) {
@@ -1089,7 +1099,8 @@ void GameList::RequestVisibleLegacyIcons() {
         req.receiver = this;
         req.slot_id = QStringLiteral("legacy:%1").arg(slot_id);
         req.program_id = source.data(GameListItemPath::ProgramIdRole).toULongLong();
-        req.custom_icon_path = src.file_path;
+        req.custom_icon_path = src.manual_path;
+        req.scraped_icon_path = src.scraped_path;
         req.encoded_icon_bytes = src.encoded_bytes;
         req.sources = sources;
         req.logical_width = logical.width();

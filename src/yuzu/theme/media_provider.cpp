@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 
 #include <fmt/format.h>
 #include <QBuffer>
@@ -321,63 +322,86 @@ struct SourceCandidate {
 
 std::vector<SourceCandidate> BuildCandidates(
     const std::filesystem::path& media_dir, u64 program_id, const QString& custom_icon_path,
-    const QByteArray& encoded_icon_bytes, const std::vector<std::string>& sources,
-    const std::map<std::string, std::filesystem::path, std::less<>>& package_resources) {
+    const QString& scraped_icon_path, const QByteArray& encoded_icon_bytes,
+    const std::vector<std::string>& sources,
+    const std::map<std::string, std::filesystem::path, std::less<>>& package_resources,
+    const QtCommon::GameList::MetadataSourceOrder& image_order) {
+    using QtCommon::GameList::MetadataSource;
     std::vector<SourceCandidate> candidates;
     const QString id_dir =
         program_id != 0
             ? QStringFromPath(media_dir / PathFromUtf8(fmt::format("{:016X}", program_id)))
             : QString{};
+    const auto add_file = [&candidates](const std::string& name, const QString& path,
+                                        std::string_view kind) {
+        const QFileInfo fi(path);
+        if (fi.exists() && fi.isFile()) {
+            const std::string id = fmt::format("{}:{}:{}:{}", kind, path.toStdString(),
+                                               fi.lastModified().toMSecsSinceEpoch(), fi.size());
+            candidates.push_back({name, path, {}, id});
+        }
+    };
 
+    // The theme's order between names stays; the image source order applies within each name.
     for (const auto& src : sources) {
         if (src == "cover" || src == "screenshot" || src == "logo") {
             if (id_dir.isEmpty()) {
                 continue; // Program ID 0 skips per-title media folder lookup.
             }
-            for (const char* ext : {".png", ".jpg"}) {
-                const QString path = id_dir + QLatin1Char('/') + QString::fromStdString(src) +
-                                     QLatin1String(ext);
-                const QFileInfo fi(path);
-                if (fi.exists() && fi.isFile()) {
-                    const std::string id = fmt::format(
-                        "file:{}:{}:{}", path.toStdString(),
-                        fi.lastModified().toMSecsSinceEpoch(), fi.size());
-                    candidates.push_back({src, path, {}, id});
+            for (const auto source : image_order) {
+                QString folder;
+                switch (source) {
+                case MetadataSource::Manual:
+                    folder = id_dir;
+                    break;
+                case MetadataSource::Scraper:
+                    folder = id_dir + QStringLiteral("/scraped");
+                    break;
+                case MetadataSource::Package:
+                    break; // the package carries only an icon
+                }
+                if (folder.isEmpty()) {
+                    continue;
+                }
+                for (const char* ext : {".png", ".jpg"}) {
+                    add_file(src,
+                             folder + QLatin1Char('/') + QString::fromStdString(src) +
+                                 QLatin1String(ext),
+                             "file");
                 }
             }
             continue;
         }
         if (src == "icon") {
-            if (!custom_icon_path.isEmpty()) {
-                const QFileInfo fi(custom_icon_path);
-                if (fi.exists() && fi.isFile()) {
-                    const std::string id = fmt::format(
-                        "file:{}:{}:{}", custom_icon_path.toStdString(),
-                        fi.lastModified().toMSecsSinceEpoch(), fi.size());
-                    candidates.push_back({src, custom_icon_path, {}, id});
+            for (const auto source : image_order) {
+                switch (source) {
+                case MetadataSource::Manual:
+                    if (!custom_icon_path.isEmpty()) {
+                        add_file(src, custom_icon_path, "file");
+                    }
+                    break;
+                case MetadataSource::Scraper:
+                    if (!scraped_icon_path.isEmpty()) {
+                        add_file(src, scraped_icon_path, "file");
+                    }
+                    break;
+                case MetadataSource::Package:
+                    if (!encoded_icon_bytes.isEmpty()) {
+                        const u64 h = Fnv1a(encoded_icon_bytes.constData(),
+                                            static_cast<std::size_t>(encoded_icon_bytes.size()));
+                        const std::string id =
+                            fmt::format("bytes:{}:{}", h, encoded_icon_bytes.size());
+                        candidates.push_back({src, {}, encoded_icon_bytes, id});
+                    }
+                    break;
                 }
-            }
-            if (!encoded_icon_bytes.isEmpty()) {
-                const u64 h =
-                    Fnv1a(encoded_icon_bytes.constData(),
-                          static_cast<std::size_t>(encoded_icon_bytes.size()));
-                const std::string id =
-                    fmt::format("bytes:{}:{}", h, encoded_icon_bytes.size());
-                candidates.push_back({src, {}, encoded_icon_bytes, id});
             }
             continue;
         }
         if (src.starts_with("package:")) {
             const auto it = package_resources.find(src);
             if (it != package_resources.end()) {
-                const QString path = QStringFromPath(it->second);
-                const QFileInfo fi(path);
-                if (fi.exists() && fi.isFile()) {
-                    const std::string id = fmt::format(
-                        "pkg:{}:{}:{}", path.toStdString(),
-                        fi.lastModified().toMSecsSinceEpoch(), fi.size());
-                    candidates.push_back({src, path, {}, id});
-                }
+                add_file(src, QStringFromPath(it->second), "pkg");
             }
         }
     }
@@ -435,8 +459,8 @@ void MediaProvider::Request(MediaRequest request) {
     const std::string effects_hash = HashEffects(request.effects, request.dpr);
 
     auto candidates = BuildCandidates(media_dir, request.program_id, request.custom_icon_path,
-                                      request.encoded_icon_bytes, request.sources,
-                                      request.package_resources);
+                                      request.scraped_icon_path, request.encoded_icon_bytes,
+                                      request.sources, request.package_resources, image_order);
     if (candidates.empty()) {
         MediaResult empty;
         if (request.wants_accent && request.fallback_accent.isValid()) {
@@ -504,11 +528,14 @@ void MediaProvider::PumpQueue() {
         ++active_tasks;
 
         const auto media_root = media_dir;
-        pool.start([this, task = std::move(task), media_root]() mutable {
+        // A copy: the order may change on the UI thread while the decode runs.
+        auto source_order = image_order;
+        pool.start([this, task = std::move(task), media_root,
+                    source_order = std::move(source_order)]() mutable {
             auto candidates = BuildCandidates(
                 media_root, task.request.program_id, task.request.custom_icon_path,
-                task.request.encoded_icon_bytes, task.request.sources,
-                task.request.package_resources);
+                task.request.scraped_icon_path, task.request.encoded_icon_bytes,
+                task.request.sources, task.request.package_resources, source_order);
             QImage decoded;
             std::optional<QColor> dominant;
             std::string resolved_source;
@@ -639,6 +666,16 @@ void MediaProvider::CancelSlot(const QObject* receiver, QStringView slot_id) {
 
 void MediaProvider::SetMediaDirectory(std::filesystem::path media_dir_) {
     media_dir = std::move(media_dir_);
+    CancelAll();
+}
+
+void MediaProvider::SetImageSourceOrder(QtCommon::GameList::MetadataSourceOrder order) {
+    if (order == image_order) {
+        return;
+    }
+    LOG_INFO(Frontend, "Media image source order: {}",
+             QtCommon::GameList::FormatMetadataSourceOrder(order));
+    image_order = std::move(order);
     CancelAll();
 }
 

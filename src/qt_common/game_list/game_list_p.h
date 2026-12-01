@@ -41,9 +41,12 @@ enum class GameListItemType {
 
 Q_DECLARE_METATYPE(GameListItemType);
 
+// The icon of each source kept apart (8.16 item 7): the MediaProvider orders them by the image
+// source order, so the Classic icon and the themes follow the same order.
 struct GameListIconSource {
-    QString file_path;
-    QByteArray encoded_bytes;
+    QString manual_path;    // "icon" of vibeden-game.json or library-metadata/<ID>/metadata.json
+    QByteArray encoded_bytes; // the package's (NACP) icon
+    QString scraped_path;   // "icon" of library-metadata/<ID>/scraped/metadata.json
     bool operator==(const GameListIconSource&) const = default;
 };
 
@@ -113,7 +116,8 @@ public:
     GameListItemPath(const QString& game_path, const std::vector<u8>& picture_data,
                      const QString& game_name, const QString& game_type, u64 program_id,
                      u64 play_time, const QString& patch_versions,
-                     const QString& custom_icon_path = {}, const QString& description = {}) {
+                     const QString& custom_icon_path = {}, const QString& description = {},
+                     const QString& scraped_icon_path = {}) {
         setData(type(), TypeRole);
         setData(game_path, FullPathRole);
         setData(game_name, TitleRole);
@@ -126,7 +130,8 @@ public:
             encoded = QByteArray(reinterpret_cast<const char*>(picture_data.data()),
                                  static_cast<qsizetype>(picture_data.size()));
         }
-        setData(QVariant::fromValue(GameListIconSource{custom_icon_path, std::move(encoded)}),
+        setData(QVariant::fromValue(
+                    GameListIconSource{custom_icon_path, std::move(encoded), scraped_icon_path}),
                 IconSourceRole);
 
         const auto readable_play_time =

@@ -25,6 +25,7 @@
 #include "core/core.h"
 #include "frontend_common/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
+#include "qt_common/game_list/library_metadata.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/util/game.h"
 #include "yuzu/game/carousel.h"
@@ -200,6 +201,8 @@ public:
         return media_provider.get();
     }
     void SetMediaDirectory(std::filesystem::path media_dir);
+    // The image source order of the icons and the themes' art (8.16); icons in flight are redone.
+    void SetImageSourceOrder(QtCommon::GameList::MetadataSourceOrder order);
 
 public slots:
     void RefreshGameDirectory();

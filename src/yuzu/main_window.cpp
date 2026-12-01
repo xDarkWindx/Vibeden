@@ -951,6 +951,7 @@ void MainWindow::InitializeTheme() {
     theme_commands->Bind("mute-toggle", mute_toggle_action);
     // Per-title art (cover, screenshot, logo) is read from <config>/media/<ID>/.
     game_list->SetMediaDirectory(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "media");
+    ApplyImageSourceOrder();
     // The search field shows the filter command's shortcut, which the hotkey settings may change.
     game_list->SetSearchShortcutAction(ui->action_Show_Filter_Bar);
     // The structural sheet goes under every theme; no style sheet per style is loaded.
@@ -4520,6 +4521,7 @@ void MainWindow::OpenConfigure(bool appearance_tab) {
         game_list->UpdateIconSizes();
     }
 
+    ApplyImageSourceOrder();
     const auto reload = UISettings::values.is_game_list_reload_pending.exchange(false);
     if (reload || Settings::values.language_index.GetValue() != old_language_index) {
         game_list->PopulateAsync(UISettings::values.game_dirs);
@@ -5861,6 +5863,15 @@ void MainWindow::RequestGameExit() {
 void MainWindow::filterBarSetChecked(bool state) {
     ui->action_Show_Filter_Bar->setChecked(state);
     emit(OnToggleFilterBar());
+}
+
+void MainWindow::ApplyImageSourceOrder() {
+    // The text order is read by each scan's worker; the image order lives in the media provider.
+    game_list->SetImageSourceOrder(
+        QtCommon::GameList::ParseMetadataSourceOrder(
+            UISettings::values.metadata_image_order.GetValue(),
+            QtCommon::GameList::DefaultImageSourceOrder(), "image")
+            .order);
 }
 
 void MainWindow::UpdateUITheme() {

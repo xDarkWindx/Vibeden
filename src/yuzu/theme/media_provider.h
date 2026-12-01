@@ -23,6 +23,7 @@
 #include <QThreadPool>
 
 #include "common/common_types.h"
+#include "qt_common/game_list/library_metadata.h"
 #include "yuzu/theme/manifest.h"
 
 namespace DesktopTheme {
@@ -38,8 +39,9 @@ struct MediaRequest {
     QPointer<QObject> receiver;
     QString slot_id;
     u64 program_id = 0;
-    QString custom_icon_path;
-    QByteArray encoded_icon_bytes;
+    QString custom_icon_path;  // the manual source's icon
+    QString scraped_icon_path; // the scraper source's icon
+    QByteArray encoded_icon_bytes; // the package source's (NACP) icon
     std::vector<std::string> sources;
     std::map<std::string, std::filesystem::path, std::less<>> package_resources;
     int logical_width = 0;
@@ -75,6 +77,10 @@ public:
     void CancelSlot(const QObject* receiver, QStringView slot_id);
     // The `<user dir>/media/` root of the per-title files; work queued for the old root is discarded.
     void SetMediaDirectory(std::filesystem::path media_dir);
+    // The image source order (8.16): within each name of a theme's chain, the candidates follow
+    // it; a source left out is skipped. Queued work built for the old order is discarded; the
+    // cache stays, since its keys name the file or bytes decoded, not the order.
+    void SetImageSourceOrder(QtCommon::GameList::MetadataSourceOrder order);
     void CancelAll();
     void Suspend();
     void Resume();
@@ -138,6 +144,8 @@ private:
                      const std::optional<QColor>& accent, const std::string& resolved_source);
 
     std::filesystem::path media_dir;
+    QtCommon::GameList::MetadataSourceOrder image_order =
+        QtCommon::GameList::DefaultImageSourceOrder();
     QThreadPool pool;
     u64 generation = 1;
     u64 next_seq = 0;

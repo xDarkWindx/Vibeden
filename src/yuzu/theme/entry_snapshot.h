@@ -33,6 +33,7 @@ struct EntrySnapshot {
     QString rating;
     QString icon_path;        // the manual icon file of the entry, if any
     QByteArray icon_bytes;    // the encoded icon the loader gave, if any
+    QString scraped_icon_path; // the scraper's icon file, if any
 
     // Same entry (the art of an image leaf stays while only the position or the texts change).
     [[nodiscard]] bool SameEntry(const EntrySnapshot& other) const {
@@ -46,7 +47,8 @@ struct EntrySnapshot {
                developer == other.developer && publisher == other.publisher &&
                genre == other.genre && release_date == other.release_date &&
                players == other.players && rating == other.rating &&
-               icon_path == other.icon_path && icon_bytes == other.icon_bytes;
+               icon_path == other.icon_path && icon_bytes == other.icon_bytes &&
+               scraped_icon_path == other.scraped_icon_path;
     }
 };
 
