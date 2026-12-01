@@ -633,12 +633,26 @@ inline constexpr std::array<Machine::Mode, 3> kRenderMarksModes{{
      "diagnostic: the sticky marks decide, and the ledger's answer is compared with them; the ledger waiting where the "
      "marks run ahead is counted (disagree) and logged"},
 }};
+// read_landing (docs/critical-path-study.md 10.163 item 2, LR1; video_core/buffer_cache/read_downloads.h LandBatchObserved): how
+// the buffer cache lands the read downloads a call pops (LandReadDownloads: the reading guest thread, TickFrame, the sync
+// operation). "entry": each entry takes two photos of the CPU writes held (every manager's ForEachHeld, before and after it
+// writes), the path of before. "batch": one photo before the first entry and one after the last; the conditions of the entry
+// landing hold for the whole batch (a held write over any entry or an apply pending drops every early entry whole; a race
+// or a Gather after takes every early entry that wrote out of early_landed), more conservative, never less. Acts only where
+// read downloads exist (native_read_back other than fence, Vulkan with memory maps); said once as [ReadLanding]; counters
+// on the "Read landing" line. No alias.
+inline constexpr std::array<Machine::Mode, 2> kReadLandingModes{{
+    {"entry", "compat", ""},
+    {"batch", "experimental",
+     "the read downloads a call lands take one photo of the held CPU writes before the first and one after the last, "
+     "not two each; a marked batch drops every early entry (critical-path-study.md 10.163 LR1)"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 41> kEntries{{
+inline constexpr std::array<Machine::Entry, 42> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -687,6 +701,7 @@ inline constexpr std::array<Machine::Entry, 41> kEntries{{
     {"handle_table_read", kHandleTableReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_keep_index", kUniformKeepIndexModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"render_marks", kRenderMarksModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"read_landing", kReadLandingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -802,6 +817,9 @@ enum class HandleTableRead : std::uint8_t { Lend = 0, Verify = 1 };
 /// video_core/page_ledger.h RenderMarks::Mode has the same values).
 enum class RenderMarks : std::uint8_t { Sticky = 0, Ledger = 1, Verify = 2 };
 
+/// Projection of read_landing, in the order of its modes (docs/critical-path-study.md 10.163 item 2, LR1).
+enum class ReadLanding : std::uint8_t { Entry = 0, Batch = 1 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -880,6 +898,8 @@ struct Snapshot {
     UniformKeepIndex uniform_keep_index;
     /// render_marks (docs/critical-path-study.md 10.153 U4): the mode (RenderMarks).
     RenderMarks render_marks;
+    /// read_landing (docs/critical-path-study.md 10.163 item 2, LR1): the mode (ReadLanding).
+    ReadLanding read_landing;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -975,6 +995,7 @@ Snapshot Resolve(Reader&& reader) {
     const auto handle_table_read = static_cast<HandleTableRead>(Sel(resolution, "handle_table_read").mode);
     const auto uniform_keep_index = static_cast<UniformKeepIndex>(Sel(resolution, "uniform_keep_index").mode);
     const auto render_marks = static_cast<RenderMarks>(Sel(resolution, "render_marks").mode);
+    const auto read_landing = static_cast<ReadLanding>(Sel(resolution, "read_landing").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -984,7 +1005,7 @@ Snapshot Resolve(Reader&& reader) {
             list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait,
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
             posted_fence, handle_table_read,
-            uniform_keep_index, render_marks};
+            uniform_keep_index, render_marks, read_landing};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

@@ -460,6 +460,18 @@ public:
     /// The reader's side, under the cache's lock: lands every read download up to `tick`, oldest first. Returns the
     /// entries landed.
     std::size_t LandReadDownloads(u64 tick) {
+        if (read_landing_batch) {
+            // docs/critical-path-study.md 10.163 item 2 (LR1): popped first, then landed together (a landing does not
+            // touch read_downloads: the entries left in it are not seen by the ones landing).
+            std::vector<VideoCommon::ReadDownloads::Entry<Async_Buffer>> batch;
+            batch.reserve(read_downloads.Size());
+            const std::size_t popped =
+                read_downloads.PopUpTo(tick, [&batch](VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
+                    batch.push_back(std::move(entry));
+                });
+            LandReadDownloadBatch(batch);
+            return popped;
+        }
         return read_downloads.PopUpTo(tick, [this](VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
             LandReadDownload(entry);
         });
@@ -1313,6 +1325,9 @@ private:
     /// that recorded it (TakeReadDownloadTick).
     VideoCommon::ReadDownloads::Queue<Async_Buffer> read_downloads;
     u64 last_read_download_tick{};
+    /// docs/critical-path-study.md 10.163 item 2 (LR1): read_landing=batch, read once; only where read downloads exist.
+    const bool read_landing_batch{read_back_async &&
+                                  Core::Policy::Session().read_landing == Core::Policy::ReadLanding::Batch};
     /// docs/draw-path-plan.md 32.188 (native_read_back=trap-early or trap-early-check, read once; only with read_back_async):
     /// GPU writes over the pages read before are copied back early (RecordEarlyDownloads).
     const bool read_back_early{read_back_async &&
@@ -1341,6 +1356,12 @@ private:
     u64 RecordReadDownload(ReadCopies& copies, u64& groups, bool early = false);
     /// Writes an entry whose tick the device reached to guest memory and hands its staging to the death ring.
     void LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry);
+    /// docs/critical-path-study.md 10.163 item 2 (LR1, read_landing=batch): LandReadDownload for every entry a call popped,
+    /// oldest first, with one photo of the CPU writes held before the first and one after the last.
+    void LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads::Entry<Async_Buffer>> entries);
+    /// The counters and log lines of one entry's landing (LandReadDownload and LandReadDownloadBatch).
+    void ReportReadLanding(const VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry,
+                           const VideoCommon::ReadDownloads::LandedChecked& landed, bool stats);
     /// Arms the pages of a GPU write not copied back at fences: only the parts not armed yet go to the core.
     void ArmReadTraps(DAddr addr, u64 size) {
         const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
