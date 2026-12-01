@@ -300,6 +300,9 @@ struct MarkingKey {
 // (SessionLifecycle::Current().Hooks().render_pages), read by the texture cache's registration until shutdown phase 3.
 /// The packet the calling thread (R) plays; 0 outside a posted packet (nothing is checked then).
 inline thread_local std::uint64_t playing_packet{0};
+/// docs/critical-path-study.md 10.147 DC3-B4: R plays a posted dispatch's texture half. An image registered meanwhile was
+/// not registered when E posted (the first read of an image, the declared leftover): counted apart, dispatch_images.
+inline thread_local bool playing_dispatch{false};
 
 /// E's stream writes (the memory manager calls this before every write it makes): the rasterizer's guard under
 /// render_thread=on, armed in the session's registry (null otherwise: one acquire load per write). `memory` is the
@@ -318,6 +321,7 @@ struct Counters {
     std::atomic<std::uint64_t> read_ahead{};       ///< images registered over pages written after their packet (process)
     std::atomic<std::uint64_t> pool_unmapped{};    ///< PD2-E4-B5 leftover: pool pages unmapped when marked (process)
     std::atomic<std::uint64_t> pool_evicted{};     ///< PD2-E4-B5 leftover: kept pools dropped past PoolSet::kKept (process)
+    std::atomic<std::uint64_t> dispatch_images{};  ///< DC3-B4 leftover: images registered in a posted dispatch (process)
 };
 inline Counters counters;
 
@@ -431,6 +435,9 @@ private:
         return false;
     }
     marks->MarkImage(address, size);
+    if (playing_dispatch) {
+        counters.dispatch_images.fetch_add(1, std::memory_order_relaxed);
+    }
     if (playing_packet == 0 || !marks->WrittenAfter(address, size, playing_packet)) {
         return false;
     }

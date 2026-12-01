@@ -717,6 +717,44 @@ MUTATIONS = {
     "compute-tables-tic-limit-from-tsc": ("const std::uint32_t tic_limit = engine.regs.tic.limit;",
                                           "const std::uint32_t tic_limit = engine.regs.tsc.limit;"),
     "update-packet-size": ("    static constexpr std::size_t kPairs = 512;\n    Delta<kPairs> delta;", "    static constexpr std::size_t kPairs = 511;\n    Delta<kPairs> delta;"),
+    # docs/critical-path-study.md 10.153 DC3 (posted_dispatch), with 10.168 item 2: each refusal before the post.
+    "dc3-policy-ignored": ("    if (f.mode != PostedDispatchMode::On) {", "    if (false) {"),
+    "dc3-sides-ignored": ("    if (!f.split_sides) {", "    if (false) {"),
+    "dc3-view-ignored": ("    if (!f.view_ready) {", "    if (false) {"),
+    "dc3-diagnostic-ignored": ("    if (f.diagnostic) {\n        return DispatchPostRefusal::Diagnostic;",
+                               "    if (false) {\n        return DispatchPostRefusal::Diagnostic;"),
+    "dc3-buffer-sync-ignored": ("    if (f.buffer_sync) {\n        return DispatchPostRefusal::BufferSync;",
+                                "    if (false) {\n        return DispatchPostRefusal::BufferSync;"),
+    "dc3-indirect-ignored": ("    if (f.indirect) {\n        return DispatchPostRefusal::Indirect;",
+                             "    if (false) {\n        return DispatchPostRefusal::Indirect;"),
+    "dc3-pipeline-ignored": ("    if (!f.pipeline_ready) {\n        return DispatchPostRefusal::PipelineNotBuilt;",
+                             "    if (false) {\n        return DispatchPostRefusal::PipelineNotBuilt;"),
+    "dc3-texel-ignored": ("    if (f.texel_buffers) {\n        return DispatchPostRefusal::TexelBuffers;",
+                          "    if (false) {\n        return DispatchPostRefusal::TexelBuffers;"),
+    "dc3-grid-ignored": ("    if (!f.grid_in_limits) {", "    if (false) {"),
+    # 10.141's "do not mark the written image": a written image that cannot be named still posts.
+    "dc3-written-image-ignored": ("    if (!f.written_images_named) {", "    if (false) {"),
+    "dc3-tic-limit-off-by-one": ("    if (index > tables.tic_limit) {", "    if (index >= tables.tic_limit) {"),
+    # DC3-B4 (10.147): the compute tables out of the guarded pools.
+    "dc3-tsc-out-of-pools": ("    note(tables.tsc_address, tables.tsc_limit);\n", ""),
+    "dc3-tic-out-of-pools": ("    note(tables.tic_address, tables.tic_limit);\n", ""),
+    # 10.168 item 2 (option A): a list page or an early download left without the catch-up after the post.
+    "dc3-catch-up-list-ignored": ("    if (list_copies_pending) {\n        return DispatchCatchUp::ListCopies;",
+                                  "    if (false) {\n        return DispatchCatchUp::ListCopies;"),
+    "dc3-catch-up-early-ignored": ("    if (early_pending) {\n        return DispatchCatchUp::EarlyDownloads;",
+                                   "    if (false) {\n        return DispatchCatchUp::EarlyDownloads;"),
+    "dc3-catch-up-both-as-list": ("        return DispatchCatchUp::Both;", "        return DispatchCatchUp::ListCopies;"),
+    # 10.141: the segment after played before the dispatch; DC3-B2: a segment not detached when its half throws.
+    "dc3-after-before-dispatch": ("    before();\n    if (textures()) {\n        dispatch();\n    } else {\n        failed();\n    }\n    after();",
+                                  "    before();\n    after();\n    if (textures()) {\n        dispatch();\n    } else {\n        failed();\n    }"),
+    "dc3-after-skipped-on-failure": ("    } else {\n        failed();\n    }\n    after();\n    done();",
+                                     "    } else {\n        failed();\n        done();\n        return;\n    }\n    after();\n    done();"),
+    "dc3-before-not-detached-on-throw": ("        SCOPE_EXIT {\n            detach_before();\n        };\n        before();",
+                                         "        before();\n        detach_before();"),
+    "dc3-after-not-detached-on-throw": ("        SCOPE_EXIT {\n            detach_after();\n        };\n        after();",
+                                        "        after();\n        detach_after();"),
+    "dc3-line-no-replayed-early": ("per_s(s.replayed_early) + \" (must be 0); images registered",
+                                   "per_s(0 * s.replayed_early) + \" (must be 0); images registered"),
 }
 
 

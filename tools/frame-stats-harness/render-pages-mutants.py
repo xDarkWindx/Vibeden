@@ -24,6 +24,11 @@ MUTATIONS = {
                               "        return (void)epoch_, valid && memory_id == memory_id_ && generation == generation_;"),
     "range-cache-epoch-out-of-key": ("        if (generation == current_generation && epoch == current_epoch) {",
                                      "        if (generation == current_generation) {"),
+    # docs/critical-path-study.md 10.147 DC3-B4: the image a posted dispatch's texture half registers on R, counted apart.
+    "dc3-dispatch-images-not-counted": ("    if (playing_dispatch) {\n        counters.dispatch_images.fetch_add(1, std::memory_order_relaxed);",
+                                        "    if (false) {\n        counters.dispatch_images.fetch_add(1, std::memory_order_relaxed);"),
+    "dc3-dispatch-images-every-packet": ("    if (playing_dispatch) {\n        counters.dispatch_images.fetch_add(1, std::memory_order_relaxed);",
+                                         "    if (playing_dispatch || playing_packet != 0) {\n        counters.dispatch_images.fetch_add(1, std::memory_order_relaxed);"),
     "pool-no-last-use": ("                kept[i].last_use = packet; // U4: the one write per post", "                (void)packet;"),
     "pool-evict-no-release": ("            release(std::span<const DeviceRange>{kept[0].ranges}, kept[0].last_use);\n", ""),
     "pool-refresh-no-release": ("            release(std::span<const DeviceRange>{kept[i].ranges}, kept[i].last_use);\n", "            (void)release;\n"),

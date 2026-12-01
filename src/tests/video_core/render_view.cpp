@@ -809,6 +809,26 @@ TEST_CASE("render pages: images ever held, stamps of writes ahead, the read-ahea
     CHECK(marks.AnyImage(0x8000, 1)); // registered images mark their pages
 }
 
+TEST_CASE("render pages DC3-B4: an image registered while R plays a posted dispatch is counted apart, and only then",
+          "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    P::Marks marks{24};
+    VideoCommon::SessionLifecycle::Current().Hooks().render_pages.store(&marks);
+    const auto before = P::counters.dispatch_images.load();
+    const auto read_ahead_before = P::counters.read_ahead.load();
+    P::playing_packet = 7;
+    CHECK_FALSE(P::ImageRegistered(0x8000, 0x100)); // a draw or another packet: not this counter
+    CHECK(P::counters.dispatch_images.load() == before);
+    P::playing_dispatch = true;
+    CHECK_FALSE(P::ImageRegistered(0x9000, 0x100)); // not written ahead: no read-ahead, still a dispatch's image
+    CHECK(P::counters.dispatch_images.load() == before + 1);
+    P::playing_dispatch = false;
+    P::playing_packet = 0;
+    VideoCommon::SessionLifecycle::Current().Hooks().render_pages.store(nullptr);
+    CHECK(P::counters.read_ahead.load() == read_ahead_before);
+    CHECK(marks.AnyImage(0x9000, 1));
+}
+
 TEST_CASE("render pages: the stamp keeps growing across the turn of the u32 (10.140 U2)", "[render-view]") {
     namespace P = VideoCommon::RenderPages;
     constexpr std::uint64_t turn = std::uint64_t{1} << 32;
@@ -5062,6 +5082,194 @@ TEST_CASE("compute tables: read from the engine as the texture cache read them, 
     CHECK(base == V::ComputeTables{1, 2, 3, 4});
     CHECK_FALSE(base == V::ComputeTables{1, 2, 3, 5});
     CHECK_FALSE(base == V::ComputeTables{9, 2, 3, 4});
+}
+
+// docs/critical-path-study.md 10.153 DC3 (posted_dispatch), with the decisions of 10.168 item 2.
+
+TEST_CASE("posted dispatch: each fact refuses with its own reason, in the order asked; all clear posts",
+          "[render-view]") {
+    using R = V::DispatchPostRefusal;
+    // The defaults refuse by policy (off), and every other default is the answer that does not refuse.
+    CHECK(V::DecideDispatchPost({}) == R::Policy);
+    V::DispatchPostFacts clear;
+    clear.mode = V::PostedDispatchMode::On;
+    clear.split_sides = true;
+    clear.view_ready = true;
+    CHECK(V::DecideDispatchPost(clear) == R::Posted);
+    // Each fact alone, against the clear set.
+    const std::array<std::pair<void (*)(V::DispatchPostFacts&), R>, V::DispatchPostRefusalCount - 1> facts{{
+        {[](V::DispatchPostFacts& f) { f.mode = V::PostedDispatchMode::Off; }, R::Policy},
+        {[](V::DispatchPostFacts& f) { f.split_sides = false; }, R::Sides},
+        {[](V::DispatchPostFacts& f) { f.view_ready = false; }, R::RenderView},
+        {[](V::DispatchPostFacts& f) { f.diagnostic = true; }, R::Diagnostic},
+        {[](V::DispatchPostFacts& f) { f.buffer_sync = true; }, R::BufferSync},
+        {[](V::DispatchPostFacts& f) { f.indirect = true; }, R::Indirect},
+        {[](V::DispatchPostFacts& f) { f.pipeline_ready = false; }, R::PipelineNotBuilt},
+        {[](V::DispatchPostFacts& f) { f.texel_buffers = true; }, R::TexelBuffers},
+        {[](V::DispatchPostFacts& f) { f.grid_in_limits = false; }, R::GridLimit},
+        {[](V::DispatchPostFacts& f) { f.written_images_named = false; }, R::WrittenImageTable},
+    }};
+    for (const auto& [set, reason] : facts) {
+        INFO("refusal " << V::DispatchPostRefusalNames[static_cast<std::size_t>(reason)]);
+        V::DispatchPostFacts f = clear;
+        set(f);
+        CHECK(V::DecideDispatchPost(f) == reason);
+    }
+    // With every fact refusing, the first in the order answers; then each in turn once the ones before it are cleared.
+    V::DispatchPostFacts all;
+    all.diagnostic = all.buffer_sync = all.indirect = all.texel_buffers = true;
+    all.pipeline_ready = all.grid_in_limits = all.written_images_named = false;
+    for (const auto& entry : facts) {
+        const R reason = entry.second;
+        INFO("first refusal " << V::DispatchPostRefusalNames[static_cast<std::size_t>(reason)]);
+        CHECK(V::DecideDispatchPost(all) == reason);
+        // This fact takes its clear value before the next is asked.
+        switch (reason) {
+        case R::Policy:
+            all.mode = V::PostedDispatchMode::On;
+            break;
+        case R::Sides:
+            all.split_sides = true;
+            break;
+        case R::RenderView:
+            all.view_ready = true;
+            break;
+        case R::Diagnostic:
+            all.diagnostic = false;
+            break;
+        case R::BufferSync:
+            all.buffer_sync = false;
+            break;
+        case R::Indirect:
+            all.indirect = false;
+            break;
+        case R::PipelineNotBuilt:
+            all.pipeline_ready = true;
+            break;
+        case R::TexelBuffers:
+            all.texel_buffers = false;
+            break;
+        case R::GridLimit:
+            all.grid_in_limits = true;
+            break;
+        case R::WrittenImageTable:
+            all.written_images_named = true;
+            break;
+        default:
+            FAIL("unexpected reason");
+        }
+    }
+    CHECK(V::DecideDispatchPost(all) == R::Posted);
+    // The projection of the policy takes the mode's index (Core::Policy::PostedDispatch has the same values).
+    CHECK(static_cast<int>(V::PostedDispatchMode::Off) == 0);
+    CHECK(static_cast<int>(V::PostedDispatchMode::On) == 1);
+}
+
+TEST_CASE("posted dispatch: a written image's TIC entry is named up to the pool's limit, none past it; the pools are the "
+          "TIC's and the TSC's as the tables carry them",
+          "[render-view]") {
+    const V::ComputeTables tables{0x10'0000'0000ULL, 7, 0x20'0000'0000ULL, 3};
+    CHECK(V::ComputeTicEntryAddress(tables, 0) == std::optional<std::uint64_t>{0x10'0000'0000ULL});
+    CHECK(V::ComputeTicEntryAddress(tables, 5) == std::optional<std::uint64_t>{0x10'0000'0000ULL + 5 * 32});
+    // The limit is the last valid index (the texture cache's VisitImageView refuses index > limit).
+    CHECK(V::ComputeTicEntryAddress(tables, 7) == std::optional<std::uint64_t>{0x10'0000'0000ULL + 7 * 32});
+    CHECK_FALSE(V::ComputeTicEntryAddress(tables, 8).has_value());
+    CHECK_FALSE(V::ComputeTicEntryAddress(tables, 0xffff'ffffU).has_value());
+
+    // DC3-B4: both tables, with their own limits (the TSC's is the TIC's under linked_tsc: ReadComputeTables resolved it).
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> noted;
+    V::ForEachComputePool(tables, [&](std::uint64_t address, std::uint32_t limit) { noted.emplace_back(address, limit); });
+    REQUIRE(noted.size() == 2);
+    CHECK(noted[0] == std::pair<std::uint64_t, std::uint32_t>{0x10'0000'0000ULL, 7});
+    CHECK(noted[1] == std::pair<std::uint64_t, std::uint32_t>{0x20'0000'0000ULL, 3});
+}
+
+TEST_CASE("posted dispatch: option A catches R up after the post for list copies, early downloads or both, else not",
+          "[render-view]") {
+    using C = V::DispatchCatchUp;
+    CHECK(V::DecideDispatchCatchUp(false, false) == C::None);
+    CHECK(V::DecideDispatchCatchUp(true, false) == C::ListCopies);
+    CHECK(V::DecideDispatchCatchUp(false, true) == C::EarlyDownloads);
+    CHECK(V::DecideDispatchCatchUp(true, true) == C::Both);
+
+    V::PostedDispatchCounters counters;
+    counters.NoteCatchUp(C::None);
+    counters.NoteCatchUp(C::ListCopies);
+    counters.NoteCatchUp(C::EarlyDownloads);
+    counters.NoteCatchUp(C::EarlyDownloads);
+    counters.NoteCatchUp(C::Both);
+    const auto s = counters.Take();
+    CHECK(s.catch_up_list == 1);
+    CHECK(s.catch_up_early == 2);
+    CHECK(s.catch_up_both == 1);
+}
+
+TEST_CASE("posted dispatch: E detaches both segments in order, each even when it throws; R plays the segment after the "
+          "dispatch, also when the texture half fails",
+          "[render-view]") {
+    std::string order;
+    V::PreparePostedDispatch([&] { order += "b"; }, [&] { order += "B"; }, [&] { order += "a"; }, [&] { order += "A"; });
+    CHECK(order == "bBaA");
+
+    // The buffer half throws: its commands are still detached; the scatter never runs.
+    order.clear();
+    CHECK_THROWS_AS(V::PreparePostedDispatch([&] { order += "b"; throw std::runtime_error{"half"}; },
+                                             [&] { order += "B"; }, [&] { order += "a"; }, [&] { order += "A"; }),
+                    std::runtime_error);
+    CHECK(order == "bB");
+    // The scatter throws: detached too.
+    order.clear();
+    CHECK_THROWS_AS(V::PreparePostedDispatch([&] { order += "b"; }, [&] { order += "B"; },
+                                             [&] { order += "a"; throw std::runtime_error{"scatter"}; },
+                                             [&] { order += "A"; }),
+                    std::runtime_error);
+    CHECK(order == "bBaA");
+
+    for (const bool textures_ok : {true, false}) {
+        INFO("texture half " << textures_ok);
+        order.clear();
+        V::PlayPostedDispatch([&] { order += "c"; }, [&] { order += "b"; },
+                              [&] {
+                                  order += "t";
+                                  return textures_ok;
+                              },
+                              [&] { order += "d"; }, [&] { order += "f"; }, [&] { order += "a"; },
+                              [&] { order += "p"; });
+        CHECK(order == (textures_ok ? "cbtdap" : "cbtfap"));
+    }
+}
+
+TEST_CASE("posted dispatch: the counters by answer and the line, taken every window", "[render-view]") {
+    using R = V::DispatchPostRefusal;
+    V::PostedDispatchCounters counters;
+    counters.NoteDecision(R::Posted);
+    counters.NoteDecision(R::Posted);
+    counters.NoteDecision(R::Indirect);
+    counters.NoteDecision(R::WrittenImageTable);
+    V::PostedDispatchCounters::Add(counters.slot_waits, 3);
+    V::PostedDispatchCounters::Add(counters.room_catch_ups, 4);
+    V::PostedDispatchCounters::Add(counters.written_images, 5);
+    V::PostedDispatchCounters::Add(counters.e_half_failed, 6);
+    V::PostedDispatchCounters::Add(counters.play_failed, 7);
+    V::PostedDispatchCounters::Add(counters.native_failures, 8);
+    V::PostedDispatchCounters::Add(counters.replayed_early, 9);
+    const auto s = counters.Take();
+    CHECK(s.decided[static_cast<std::size_t>(R::Posted)] == 2);
+    CHECK(s.decided[static_cast<std::size_t>(R::Indirect)] == 1);
+    CHECK(s.decided[static_cast<std::size_t>(R::WrittenImageTable)] == 1);
+    CHECK(s.decided[static_cast<std::size_t>(R::Policy)] == 0);
+    const auto empty = counters.Take();
+    CHECK(empty.decided[static_cast<std::size_t>(R::Posted)] == 0);
+    CHECK(empty.replayed_early == 0);
+
+    const std::string line = V::FormatPostedDispatch(s, 11, 1.0);
+    CHECK(line ==
+          "Posted dispatch (docs/critical-path-study.md 10.153 DC3, posted_dispatch=on): posted 2/s; path of before by: "
+          "policy 0/s, sides 0/s, render view 0/s, diagnostic 0/s, buffer sync 0/s, indirect 1/s, pipeline not built 0/s, "
+          "texel buffers 0/s, grid limit 0/s, written image table 1/s; caught up after the post (option A): list copies "
+          "0/s, early downloads 0/s, both 0/s; slot waits 3/s, descriptor room catch-ups 4/s; written images marked 5/s; "
+          "E half failed 6/s, render half failed 7/s (native 8/s); replayed early 9/s (must be 0); images registered on "
+          "the render thread in a dispatch (process) 11");
 }
 
 // docs/critical-path-study.md 10.153 U4: the two gaps U2 left (a sticky mark skipped skips its position) closed in the

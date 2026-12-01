@@ -2646,6 +2646,243 @@ inline ComputeSidesCounters compute_sides_counters;
     return line + "; not counted: a written image's TIC unreadable";
 }
 
+/// docs/critical-path-study.md 10.153 DC3 (policy posted_dispatch; Core::Policy::PostedDispatch has the same values): a
+/// direct compute dispatch posted to the render thread (render_thread=on, compute_sides=split). E keeps the capture of the
+/// handle words, the buffer half (its commands detached in two segments, before and after the dispatch) and the marks; R
+/// plays the segment before, the texture half, the bind and the dispatch, then the segment after.
+enum class PostedDispatchMode : std::uint8_t { Off = 0, On = 1 };
+
+/// Why a dispatch takes the path of before (R caught up at the entry, everything recorded on E), in the order asked.
+enum class DispatchPostRefusal : std::uint8_t {
+    Posted = 0,        ///< none: posted
+    Policy,            ///< posted_dispatch=off
+    Sides,             ///< compute_sides is not split
+    RenderView,        ///< not E with the render thread on, or no view engine attached
+    Diagnostic,        ///< the posted draw's diagnostic set
+    BufferSync,        ///< GPU fence behavior Accurate (the buffer half would wait for buffer writes)
+    Indirect,          ///< the grid in GPU memory: an indirect address or a list slot (DC4)
+    PipelineNotBuilt,  ///< no pipeline, or its asynchronous build not finished
+    TexelBuffers,      ///< texture or image buffer descriptors (their binds take the texture half's views; DC4)
+    GridLimit,         ///< the grid past the device's limits (the path of before counts it and records nothing)
+    WrittenImageTable, ///< a written image's TIC entry past the pool, unreadable, or its pages not named in a stable map
+    Count,
+};
+inline constexpr std::size_t DispatchPostRefusalCount = static_cast<std::size_t>(DispatchPostRefusal::Count);
+inline constexpr std::array<const char*, DispatchPostRefusalCount> DispatchPostRefusalNames{
+    "posted", "policy", "sides", "render view", "diagnostic", "buffer sync", "indirect", "pipeline not built",
+    "texel buffers", "grid limit", "written image table",
+};
+
+/// What E knows of a dispatch before it posts it. A fact not known yet (before the pipeline lookup) keeps its default, the
+/// answer that does not refuse; the whole set is asked again once it is known.
+struct DispatchPostFacts {
+    PostedDispatchMode mode{PostedDispatchMode::Off};
+    bool split_sides{};
+    bool view_ready{};
+    bool diagnostic{};
+    bool buffer_sync{};
+    bool indirect{};
+    bool pipeline_ready{true};
+    bool texel_buffers{};
+    bool grid_in_limits{true};
+    bool written_images_named{true};
+};
+
+[[nodiscard]] constexpr DispatchPostRefusal DecideDispatchPost(const DispatchPostFacts& f) noexcept {
+    if (f.mode != PostedDispatchMode::On) {
+        return DispatchPostRefusal::Policy;
+    }
+    if (!f.split_sides) {
+        return DispatchPostRefusal::Sides;
+    }
+    if (!f.view_ready) {
+        return DispatchPostRefusal::RenderView;
+    }
+    if (f.diagnostic) {
+        return DispatchPostRefusal::Diagnostic;
+    }
+    if (f.buffer_sync) {
+        return DispatchPostRefusal::BufferSync;
+    }
+    if (f.indirect) {
+        return DispatchPostRefusal::Indirect;
+    }
+    if (!f.pipeline_ready) {
+        return DispatchPostRefusal::PipelineNotBuilt;
+    }
+    if (f.texel_buffers) {
+        return DispatchPostRefusal::TexelBuffers;
+    }
+    if (!f.grid_in_limits) {
+        return DispatchPostRefusal::GridLimit;
+    }
+    if (!f.written_images_named) {
+        return DispatchPostRefusal::WrittenImageTable;
+    }
+    return DispatchPostRefusal::Posted;
+}
+
+/// DC3: the address of TIC entry `index` in the compute tables, or none past the pool's limit (the texture cache binds the
+/// null view there, so the image cannot be named and the dispatch takes the path of before). Entries are 32 bytes.
+[[nodiscard]] constexpr std::optional<std::uint64_t> ComputeTicEntryAddress(const ComputeTables& tables,
+                                                                            std::uint32_t index) noexcept {
+    if (index > tables.tic_limit) {
+        return std::nullopt;
+    }
+    return tables.tic_address + std::uint64_t{index} * 32;
+}
+
+/// DC3-B4 (10.147): the pools a posted dispatch reads on R, TIC then TSC, each as the texture cache synchronizes it (the TSC
+/// with the TIC's limit under linked_tsc, as ComputeTables carries it): `note(address, limit)` for each, at the post, so
+/// that the pages join the guarded pools (the 3D's pools.Note) with this packet as their last use.
+template <class Note>
+void ForEachComputePool(const ComputeTables& tables, Note&& note) {
+    note(tables.tic_address, tables.tic_limit);
+    note(tables.tsc_address, tables.tsc_limit);
+}
+
+/// docs/critical-path-study.md 10.168 item 2 (option A): what E still records once a posted dispatch is posted. The copies
+/// of the list pages its storage wrote and the early downloads pending after its buffer half must enter the scheduler after
+/// the dispatch's commands, so E catches R up (no lock held) and records them as the path of before does. Goes when SB2 and
+/// SB3 carry the download lots by position (10.152).
+enum class DispatchCatchUp : std::uint8_t { None = 0, ListCopies, EarlyDownloads, Both };
+
+[[nodiscard]] constexpr DispatchCatchUp DecideDispatchCatchUp(bool list_copies_pending, bool early_pending) noexcept {
+    if (list_copies_pending && early_pending) {
+        return DispatchCatchUp::Both;
+    }
+    if (list_copies_pending) {
+        return DispatchCatchUp::ListCopies;
+    }
+    if (early_pending) {
+        return DispatchCatchUp::EarlyDownloads;
+    }
+    return DispatchCatchUp::None;
+}
+
+/// DC3-B2 (10.142): E's two segments of a posted dispatch, each in a command scope of its own detached into the slot, both
+/// inside the caller's prepare gate and SetDeferRetireWaits (so that one tick limit covers the life of every VkBuffer the
+/// commands name). `before`: the buffer half; `after`: the scatter of written grouped storage. Each segment is detached even
+/// when it throws (its scope's commands belong to the packet); the second does not run after a throw.
+template <class Before, class DetachBefore, class After, class DetachAfter>
+void PreparePostedDispatch(Before&& before, DetachBefore&& detach_before, After&& after, DetachAfter&& detach_after) {
+    {
+        SCOPE_EXIT {
+            detach_before();
+        };
+        before();
+    }
+    {
+        SCOPE_EXIT {
+            detach_after();
+        };
+        after();
+    }
+}
+
+/// R's play of a posted dispatch, in this order (10.141 DC3): the carried operations, E's segment before, the texture half
+/// (false: the dispatch is not recorded, `failed` counts it), the barrier and the dispatch, E's segment after (the scatter
+/// copies the dispatch's writes back; recorded whatever the texture half answered, since E's runtime already counts on it),
+/// and only then the packet's cap.
+template <class Carry, class Before, class Textures, class Dispatch, class Failed, class After, class Done>
+void PlayPostedDispatch(Carry&& carry, Before&& before, Textures&& textures, Dispatch&& dispatch, Failed&& failed,
+                        After&& after, Done&& done) {
+    carry();
+    before();
+    if (textures()) {
+        dispatch();
+    } else {
+        failed();
+    }
+    after();
+    done();
+}
+
+/// posted_dispatch=on, the counters of the "Posted dispatch" line. Written by E (decisions, catch-ups, waits, marks) and by R
+/// (play failures), relaxed; taken by the report every window.
+struct PostedDispatchCounters {
+    std::array<std::atomic<std::uint64_t>, DispatchPostRefusalCount> decided{}; ///< by answer (Posted: posted)
+    std::atomic<std::uint64_t> catch_up_list{};   ///< option A: posted, then R caught up for list page copies only
+    std::atomic<std::uint64_t> catch_up_early{};  ///< ... for early downloads only
+    std::atomic<std::uint64_t> catch_up_both{};   ///< ... for both
+    std::atomic<std::uint64_t> slot_waits{};      ///< E waited for a free slot
+    std::atomic<std::uint64_t> room_catch_ups{};  ///< E caught R up for descriptor room before the half
+    std::atomic<std::uint64_t> written_images{};  ///< written images whose pages E marked at a post
+    std::atomic<std::uint64_t> e_half_failed{};   ///< E's half threw (posted with its commands only, then rethrown)
+    std::atomic<std::uint64_t> play_failed{};     ///< R's texture half failed: the dispatch was not recorded
+    std::atomic<std::uint64_t> native_failures{}; ///< ... of them in native mode (handed to E through native_failures)
+    std::atomic<std::uint64_t> replayed_early{};  ///< forced replays inside E's half (must be 0: nothing records direct)
+
+    struct Snapshot {
+        std::array<std::uint64_t, DispatchPostRefusalCount> decided{};
+        std::uint64_t catch_up_list{}, catch_up_early{}, catch_up_both{}, slot_waits{}, room_catch_ups{},
+            written_images{}, e_half_failed{}, play_failed{}, native_failures{}, replayed_early{};
+    };
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        for (std::size_t i = 0; i < DispatchPostRefusalCount; ++i) {
+            s.decided[i] = take(decided[i]);
+        }
+        s.catch_up_list = take(catch_up_list);
+        s.catch_up_early = take(catch_up_early);
+        s.catch_up_both = take(catch_up_both);
+        s.slot_waits = take(slot_waits);
+        s.room_catch_ups = take(room_catch_ups);
+        s.written_images = take(written_images);
+        s.e_half_failed = take(e_half_failed);
+        s.play_failed = take(play_failed);
+        s.native_failures = take(native_failures);
+        s.replayed_early = take(replayed_early);
+        return s;
+    }
+    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.fetch_add(value, std::memory_order_relaxed);
+    }
+    void NoteDecision(DispatchPostRefusal answer) noexcept {
+        Add(decided[static_cast<std::size_t>(answer)], 1);
+    }
+    void NoteCatchUp(DispatchCatchUp reason) noexcept {
+        switch (reason) {
+        case DispatchCatchUp::None:
+            break;
+        case DispatchCatchUp::ListCopies:
+            Add(catch_up_list, 1);
+            break;
+        case DispatchCatchUp::EarlyDownloads:
+            Add(catch_up_early, 1);
+            break;
+        case DispatchCatchUp::Both:
+            Add(catch_up_both, 1);
+            break;
+        }
+    }
+};
+inline PostedDispatchCounters posted_dispatch_counters;
+
+/// The "Posted dispatch" line (printed while posted_dispatch=on). `dispatch_images`: the images R registered while it
+/// played posted dispatches (process; the declared leftover of 10.147 DC3-B4, render_pages.h). Its alarm (the caller's) is
+/// a forced replay inside E's half.
+[[nodiscard]] inline std::string FormatPostedDispatch(const PostedDispatchCounters::Snapshot& s,
+                                                      std::uint64_t dispatch_images, double seconds) {
+    using ShaderBuildStats::Fixed;
+    const auto per_s = [seconds](std::uint64_t count) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    std::string line = "Posted dispatch (docs/critical-path-study.md 10.153 DC3, posted_dispatch=on): posted " +
+                       per_s(s.decided[static_cast<std::size_t>(DispatchPostRefusal::Posted)]) + "; path of before by:";
+    for (std::size_t i = 1; i < DispatchPostRefusalCount; ++i) {
+        line += std::string{i == 1 ? " " : ", "} + DispatchPostRefusalNames[i] + " " + per_s(s.decided[i]);
+    }
+    return line + "; caught up after the post (option A): list copies " + per_s(s.catch_up_list) +
+           ", early downloads " + per_s(s.catch_up_early) + ", both " + per_s(s.catch_up_both) + "; slot waits " +
+           per_s(s.slot_waits) + ", descriptor room catch-ups " + per_s(s.room_catch_ups) + "; written images marked " +
+           per_s(s.written_images) + "; E half failed " + per_s(s.e_half_failed) + ", render half failed " +
+           per_s(s.play_failed) + " (native " + per_s(s.native_failures) + "); replayed early " +
+           per_s(s.replayed_early) + " (must be 0); images registered on the render thread in a dispatch (process) " +
+           std::to_string(dispatch_images);
+}
+
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
 /// writes no color and whose fragment stage has no other effect (the pipeline's IsFragmentOcclLeanEligible): an occlusion
 /// pass. `rt_active[i]`: target i is bound and has a format; `color_masks[i]`: its R, G, B, A write bits (bit 0..3); with
