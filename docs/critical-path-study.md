@@ -6459,3 +6459,36 @@ Partidas guardadas: o terceiro par do LR1 no FE, `154309` (`batch`) e `154435` (
 
 **Para o codador, nesta ordem:** a regra do `msvc-check`; N2-F1; DC3-F1; LR1 `batch` padrão; TEST-B1; IU1.
 O N2-F1 passa à frente do DC3-F1 porque destrava a medida do item maior.
+
+### 10.175 Relato do testador: `.etl` do FE na praça, N2 depois do N2-F1, par do U4 e N1 `verify` no Ocarina (`0a4f58f1`, 2026-12-01)
+- **Estado:** medido. Logs `dc7e55f` (`2026-12-01/vibeden-logs-20261201-185935.zip`, com `h3-map.txt` partida → log e `h3-01-etl-ledger-fe-0a4f58f.txt`). O `.etl` (576 MB) não vai ao `logs`: fica em `E:\EmuRoms\Emuladores\Vibeden\etl\h3-01-etl.etl`.
+  - **Montagem:** um executável `0a4f58f1` (N2-F1 e LR1 `batch` padrão), `medio`. FE na praça, `fe_arm.py`, janela do `quit` −35 ao −6; Ocarina embaixo da sacada, `oot-60.json`, janela −61 ao −1. A 1ª partida de cada jogo foi descartada.
+  - **O `.etl`** veio pelas tarefas agendadas do usuário (`WPR-Start`/`WPR-Stop`, perfil `CPU` do `wpr`, sem elevar a sessão). Partida `play`, como em 10.124; a captura durou 12,2 s com o FE parado na praça (~33 ms por quadro). Falha do testador: com `play` o `fe_arm.py` não acha a praça (não há relatório de estatística) e deixou o jogo aberto; a captura saiu mesmo assim, com o jogo parado na praça, e a partida seguinte, que se ligou a esse jogo, foi descartada e refeita.
+- **Ledger do `.etl` (`etl-ledger`, ms/s) contra 10.124 (`8584985f`):** uma captura de cada; a captura deixa o jogo mais lento.
+
+| Medida | 10.124 | 10.175 |
+| --- | --- | --- |
+| `GPUBack` na CPU / dormindo | 620 / 376 | 758 / 240 |
+| `GPUBack` acordada pela frente (anel seco) | 202 (27,8×/s, 7,3 ms) | 200 (35,7×/s, 5,6 ms) |
+| `GPUBack` acordada por núcleos do jogo | 95 | ~13 (4 núcleos, ~3,3 cada) |
+| `GPUBack` acordada pela render | 70 | 23 |
+| Frente na CPU / esperando a trás / esperando o jogo | 328 / 447 / 223 | 409 / 380 / 211 (`CPUCore_3` 166, `CPUCore_0` 44) |
+| `GPURender` esperando a trás | 397 | 319 |
+| `CPUCore_0` na CPU / dormindo | 600 / 395 | 694 / 300 |
+
+  - **O que mudou:** as esperas da trás por núcleos do jogo caem de 95 para ~13 ms/s; a trás fica mais tempo na CPU (758 ms/s). Hipótese: o pouso em lote do LR1 (padrão neste build) tira as esperas curtas da trás no pouso das leituras.
+  - **O que não mudou:** o anel seco segue em ~200 ms/s, e nesse tempo a frente espera o `CPUCore_3` (157) e o `CPUCore_0` (42). O limite do FE parado na praça continua no núcleo do jogo que alimenta a frente.
+- **N2 `list_cut_target`:** o N2-F1 resolve o crash.
+  - **`verify`, uma partida de cada jogo:** chega ao fim nos dois. FE: 205 cortes/s; Ocarina: 803/s. Em ambos, `the last writer before the sync position` 0/s, e `compared`, `not compared` e `disagree` em 0/s. O alvo do escritor nunca fica antes do `sync`: `writer` e `sync` esperam a mesma posição.
+  - **Pares `sync` contra `writer` no FE (três alternados):** iguais, como previsto pela linha acima.
+
+| Braço | Média | `>40 ms/min` | `1% low` |
+| --- | --- | --- | --- |
+| `sync` (03, 05, 07) | 34,2 / 34,2 / 34,2 ms | 4 / 14 / 8 | 25,1 / 24,5 / 24,8 |
+| `writer` (04, 06, 08) | 34,0 / 34,0 / 34,2 ms | 8 / 17 / 10 | 25,1 / 24,3 / 24,9 |
+
+- **U4 `render_marks=ledger` contra `sticky`, um par de cada jogo:**
+  - **FE:** 34,2 contra 34,1 ms; 10 contra 14/min acima de 40 ms. Na linha `Render marks` (`ledger`): esperas inteiras e limitadas 0/s, 552 mil/s correm adiante, 218 mil/s de último uso de pool marcados. Imagem certa.
+  - **Ocarina:** 33,5 contra 31,7 ms; 68 contra 36/min. Um par só, e o Ocarina variou de 31,1 a 33,5 ms nesta rodada entre partidas no padrão ou com chave de `verify`: não distingue. Linha `Render marks`: esperas 0/s, 625 mil/s adiante. Imagem certa.
+- **N1 `list_cut_render_wait=verify` no Ocarina:** 1.243 cortes/s, `ended with R still behind` 0/s, `compared` 0/s, `not compared` 0/s, `disagree` 0/s. Como no FE (10.173), a render nunca fica atrás no corte.
+- **Não rodou:** o par do DC3 (prioridade 5) e o teto da leitura do jogo (6).
