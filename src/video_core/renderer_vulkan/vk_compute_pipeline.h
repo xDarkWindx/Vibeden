@@ -9,6 +9,9 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <span>
+
+#include <boost/container/small_vector.hpp>
 
 #include "common/common_types.h"
 #include "common/thread_worker.h"
@@ -19,14 +22,12 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/render_view.h"
+#include "video_core/textures/texture.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace VideoCore {
 class ShaderNotify;
-}
-
-namespace VideoCommon::RenderView {
-enum class ComputeSidesMode : std::uint8_t; // render_view.h (docs/critical-path-study.md 10.141 DC1)
 }
 
 namespace Vulkan {
@@ -78,19 +79,73 @@ public:
         return info.storage_buffers_descriptors;
     }
 
+    /// docs/critical-path-study.md 10.153 DC3 (posted_dispatch=on): what E's half of a posted dispatch leaves for the
+    /// render thread's, by value. The texture half reads no compute engine state: the tables, the launch's linked_tsc and
+    /// the handle words travel here; the descriptor pointers point into the payload E's Acquire reserved (the queue's
+    /// slice stays put: E checked Fits before, as for a posted draw).
+    struct PostedHalf {
+        boost::container::small_vector<u32, 64> handle_words;
+        VideoCommon::RenderView::ComputeTables tables;
+        bool via_header_index{};                       ///< the launch's linked_tsc
+        DescriptorUpdateEntry* draw_start{};           ///< the first entry Acquire reserved
+        const DescriptorUpdateEntry* descriptor_data{}; ///< the payload the bind reads (UpdateData at E's Acquire)
+        size_t texture_offset{};                       ///< where the image descriptors go, after the buffer ones
+    };
+    /// DC3, E before its half (no lock held): the tables, linked_tsc and the handle words, read from the engine and from
+    /// guest memory in the order Configure reads them.
+    void CaptureForPost(const Tegra::Engines::KeplerCompute& kepler_compute, Tegra::MemoryManager& gpu_memory,
+                        PostedHalf& half) const;
+    /// DC3, E: the TIC index of each element of a written image descriptor, from the captured words.
+    template <class Function>
+    void ForEachWrittenImageIndex(const PostedHalf& half, Function&& function) const {
+        size_t word = Shader::NumDescriptors(info.texture_buffer_descriptors) +
+                      Shader::NumDescriptors(info.image_buffer_descriptors) +
+                      Shader::NumDescriptors(info.texture_descriptors);
+        for (const auto& desc : info.image_descriptors) {
+            for (u32 index = 0; index < desc.count; ++index, ++word) {
+                if (desc.is_written && word < half.handle_words.size()) {
+                    function(Tegra::Texture::TexturePair(half.handle_words[word], half.via_header_index).first);
+                }
+            }
+        }
+    }
+    /// DC3: the descriptor entries an Acquire reserves for this pipeline (E checks the queue's room before its half).
+    [[nodiscard]] u32 DescriptorEntryCount() const noexcept {
+        return num_descriptor_entries;
+    }
+    /// DC3: whether a storage descriptor is written (the dispatch writes guest memory through the buffer cache).
+    [[nodiscard]] bool WritesStorage() const noexcept {
+        for (const auto& desc : info.storage_buffers_descriptors) {
+            if (desc.is_written) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /// DC3, E under the buffer cache's lock, inside the slot's command scope: the descriptor queue's Acquire, the buffer
+    /// side (binds, update, buffer descriptors, barrier after copies), and the image descriptors' range reserved after
+    /// the buffer ones (the mold of a posted draw's EndDrawRanges). Never with texel buffers (refused before).
+    void ConfigureBufferHalf(Scheduler& scheduler, BufferCache& buffer_cache, PostedHalf& half);
+    /// DC3, R under the texture cache's lock: the tables, the views and samplers of the captured words, the image
+    /// descriptors into the range E reserved, and the bind. False: the dispatch is not recorded (as Configure's false).
+    [[nodiscard]] bool ConfigureTextureHalf(Scheduler& scheduler, TextureCache& texture_cache, const PostedHalf& half);
+
 private:
     // docs/critical-path-study.md 10.141 DC1: the parts of Configure (the handle capture, the buffer side and the texture
     // side, each side in two steps, and the texel buffer binds between them) and what they hand each other.
     struct SidesScratch;
     void CaptureHandles(const Tegra::Engines::KeplerCompute& kepler_compute, Tegra::MemoryManager& gpu_memory,
-                        SidesScratch& scratch) const;
+                        boost::container::small_vector<u32, 64>& handle_words, bool sides_on) const;
     void BindBufferSide(BufferCache& buffer_cache, SidesScratch& scratch);
     void SyncTextureTables(TextureCache& texture_cache, SidesScratch& scratch);
-    void ResolveTextureSide(const Tegra::Engines::KeplerCompute& kepler_compute, TextureCache& texture_cache,
+    void ResolveTextureSide(bool via_header_index, std::span<const u32> handle_words, TextureCache& texture_cache,
                             SidesScratch& scratch);
     void BindTexelBuffers(BufferCache& buffer_cache, TextureCache& texture_cache, SidesScratch& scratch);
     void UpdateBufferSide(BufferCache& buffer_cache, SidesScratch& scratch);
     void PushTextureSide(TextureCache& texture_cache, SidesScratch& scratch);
+    /// The end of Configure, after the sides: the wait for the build, the descriptor buffer and the bind, recorded.
+    [[nodiscard]] bool RecordBind(Scheduler& scheduler, const RescalingPushConstant& rescaling,
+                                  const DescriptorUpdateEntry* descriptor_data);
 
     const Device& device;
     vk::PipelineCache& pipeline_cache;

@@ -186,8 +186,9 @@ struct ComputePipeline::SidesScratch {
 // images): the texture side's guest memory reads besides the tables, so that a later step can take them from the capture
 // instead of the memory. Raw: TexturePair splits them where they are used.
 void ComputePipeline::CaptureHandles(const Tegra::Engines::KeplerCompute& kepler_compute,
-                                     Tegra::MemoryManager& gpu_memory, SidesScratch& scratch) const {
-    const VideoCommon::BackStats::SideScope capture_side{scratch.sides_on, VideoCommon::DrawSides::Side::Texture};
+                                     Tegra::MemoryManager& gpu_memory,
+                                     boost::container::small_vector<u32, 64>& handle_words, bool sides_on) const {
+    const VideoCommon::BackStats::SideScope capture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
     const auto& qmd{kepler_compute.launch_description};
     const auto& cbufs{qmd.const_buffer_config};
     const auto read_word{[&](const auto& desc, u32 index) -> u32 {
@@ -217,11 +218,11 @@ void ComputePipeline::CaptureHandles(const Tegra::Engines::KeplerCompute& kepler
     const auto capture{[&](const auto& descriptors) {
         for (const auto& desc : descriptors) {
             for (u32 index = 0; index < desc.count; ++index) {
-                scratch.handle_words.push_back(read_word(desc, index));
+                handle_words.push_back(read_word(desc, index));
             }
         }
     }};
-    scratch.handle_words.clear();
+    handle_words.clear();
     capture(info.texture_buffer_descriptors);
     capture(info.image_buffer_descriptors);
     capture(info.texture_descriptors);
@@ -251,11 +252,10 @@ void ComputePipeline::SyncTextureTables(TextureCache& texture_cache, SidesScratc
 }
 
 // Texture side, second part: the views and samplers of the captured words, the views resolved by the texture cache.
-void ComputePipeline::ResolveTextureSide(const Tegra::Engines::KeplerCompute& kepler_compute, TextureCache& texture_cache,
-                                         SidesScratch& scratch) {
+void ComputePipeline::ResolveTextureSide(bool via_header_index, std::span<const u32> handle_words,
+                                         TextureCache& texture_cache, SidesScratch& scratch) {
     const VideoCommon::BackStats::SideScope handles_side{scratch.sides_on, VideoCommon::DrawSides::Side::Texture};
-    const bool via_header_index{kepler_compute.launch_description.linked_tsc != 0};
-    const u32* word{scratch.handle_words.data()};
+    const u32* word{handle_words.data()};
     auto& views{scratch.views};
     auto& samplers{scratch.samplers};
     views.clear();
@@ -288,7 +288,7 @@ void ComputePipeline::ResolveTextureSide(const Tegra::Engines::KeplerCompute& ke
     for (const auto& desc : info.image_descriptors) {
         add_image(desc, desc.is_written);
     }
-    ASSERT(word == scratch.handle_words.data() + scratch.handle_words.size());
+    ASSERT(word == handle_words.data() + handle_words.size());
     texture_cache.FillImageViews(std::span(views.data(), views.size()), true);
 }
 
@@ -348,6 +348,46 @@ void ComputePipeline::PushTextureSide(TextureCache& texture_cache, SidesScratch&
     PushImageDescriptors(texture_cache, guest_descriptor_queue, info, scratch.rescaling, samplers_it, views_it);
 }
 
+// docs/critical-path-study.md 10.153 DC3 (posted_dispatch=on): Configure in two halves on two threads, in the split order
+// (kSplitComputeSteps): E captures and runs the buffer side, R runs the texture side and the bind. No sides probes: a
+// dispatch is not posted with them on (the diagnostic refusal).
+void ComputePipeline::CaptureForPost(const Tegra::Engines::KeplerCompute& kepler_compute,
+                                     Tegra::MemoryManager& gpu_memory, PostedHalf& half) const {
+    half.tables = VideoCommon::RenderView::ReadComputeTables(kepler_compute);
+    half.via_header_index = kepler_compute.launch_description.linked_tsc != 0;
+    CaptureHandles(kepler_compute, gpu_memory, half.handle_words, false);
+}
+
+void ComputePipeline::ConfigureBufferHalf(Scheduler& scheduler, BufferCache& buffer_cache, PostedHalf& half) {
+    ASSERT(!HasTexelBuffers());
+    guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+    half.draw_start = guest_descriptor_queue.DrawStart();
+    half.descriptor_data = guest_descriptor_queue.UpdateData();
+    SidesScratch scratch;
+    BindBufferSide(buffer_cache, scratch);
+    // BindTexelBuffers' part without texel buffers: the compute texture buffers of an earlier dispatch are unbound, so the
+    // update does not take them.
+    buffer_cache.UnbindComputeTextureBuffers();
+    UpdateBufferSide(buffer_cache, scratch);
+    // The buffer descriptors end where the image descriptors begin (the descriptor order of the layout); R writes those
+    // into the range reserved here, and the next Acquire starts after it.
+    half.texture_offset = guest_descriptor_queue.OffsetInDraw();
+    guest_descriptor_queue.EndDrawRanges(half.texture_offset + Shader::NumDescriptors(info.texture_descriptors) +
+                                         Shader::NumDescriptors(info.image_descriptors));
+}
+
+bool ComputePipeline::ConfigureTextureHalf(Scheduler& scheduler, TextureCache& texture_cache, const PostedHalf& half) {
+    SidesScratch scratch;
+    scratch.tables = half.tables;
+    SyncTextureTables(texture_cache, scratch);
+    ResolveTextureSide(half.via_header_index, half.handle_words, texture_cache, scratch);
+    const VideoCommon::SamplerId* samplers_it{scratch.samplers.data()};
+    const VideoCommon::ImageViewInOut* views_it{scratch.views.data()};
+    DescriptorRangeWriter writer{half.draw_start, half.draw_start + half.texture_offset};
+    PushImageDescriptors(texture_cache, writer, info, scratch.rescaling, samplers_it, views_it);
+    return RecordBind(scheduler, scratch.rescaling, half.descriptor_data);
+}
+
 bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                 Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
                                 BufferCache& buffer_cache, TextureCache& texture_cache,
@@ -372,7 +412,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     for (const RV::ComputeStep step : steps) {
         switch (step) {
         case RV::ComputeStep::CaptureHandles:
-            CaptureHandles(kepler_compute, gpu_memory, scratch);
+            CaptureHandles(kepler_compute, gpu_memory, scratch.handle_words, scratch.sides_on);
             break;
         case RV::ComputeStep::BindBuffers:
             BindBufferSide(buffer_cache, scratch);
@@ -381,7 +421,8 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
             SyncTextureTables(texture_cache, scratch);
             break;
         case RV::ComputeStep::ResolveTextures:
-            ResolveTextureSide(kepler_compute, texture_cache, scratch);
+            ResolveTextureSide(kepler_compute.launch_description.linked_tsc != 0, scratch.handle_words, texture_cache,
+                               scratch);
             break;
         case RV::ComputeStep::BindTexelBuffers:
             BindTexelBuffers(buffer_cache, texture_cache, scratch);
@@ -394,9 +435,12 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
             break;
         }
     }
-    const RescalingPushConstant& rescaling{scratch.rescaling};
     sides_draw.End(); // the record of the dispatch is not part of the sides
+    return RecordBind(scheduler, scratch.rescaling, guest_descriptor_queue.UpdateData());
+}
 
+bool ComputePipeline::RecordBind(Scheduler& scheduler, const RescalingPushConstant& rescaling,
+                                 const DescriptorUpdateEntry* descriptor_data) {
     if (!is_built.load(std::memory_order::relaxed)) {
         // Wait for the pipeline to be built
         scheduler.Record([this](vk::CommandBuffer) {
@@ -423,7 +467,6 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         GPU::Logging::GPULogger::GetInstance().LogPipelineBind(true, "compute pipeline");
     }
 
-    const DescriptorUpdateEntry* const descriptor_data{guest_descriptor_queue.UpdateData()};
     VkDeviceSize descriptor_buffer_offset{};
     u32 descriptor_buffer_chunk{};
     if (uses_descriptor_buffer) {
