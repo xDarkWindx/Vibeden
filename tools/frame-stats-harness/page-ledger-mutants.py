@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutation check for docs/critical-path-study.md 10.140 (U1): video_core/page_ledger.h, the one owner of the session's
-per-page structures, and the begin of it in video_core/session_lifecycle.h's Reset. Mutates a COPY of the header and
+"""Mutation check for docs/critical-path-study.md 10.140 (U1, U2): video_core/page_ledger.h, the one owner of the session's
+per-page structures and its pending position, the begin of it in video_core/session_lifecycle.h's Reset, and the serial
+maximum of video_core/render_pages.h the pending position uses. Mutates a COPY of the header and
 runs the [page-ledger] cases of src/tests/video_core/page_ledger.cpp alone through tools/common/header_mutants.py; only
 an assertion kills."""
 import os
@@ -39,6 +40,33 @@ MUTATIONS = {
     "publish-never-clears": ("        } else if (!quiet_fresh) {\n            ClearQuiet();",
                              "        } else if (!quiet_fresh) {\n            (void)0;"),
     "attach-always-clears": ("        } else if (!mirror_fresh) {", "        } else if (true) {"),
+    # U2: the pending position.
+    "pending-inclusive": ("if (position > played && position > newest) {", "if (position >= played && position > newest) {"),
+    "pending-raise-first-page-only": (
+        "            for (std::size_t page = first; page <= last; ++page) {\n                (void)RenderPages::RaiseSerial",
+        "            for (std::size_t page = first; page <= last && page == first; ++page) {\n                (void)RenderPages::RaiseSerial"),
+    "pending-read-first-page-only": (
+        "            for (std::size_t page = first; page <= last; ++page) {\n                const std::uint32_t distance",
+        "            for (std::size_t page = first; page <= last && page == first; ++page) {\n                const std::uint32_t distance"),
+    "chunk-run-first-only": ("            page = run_end + 1;\n", "            page = last + 1;\n"),
+    "pending-oldest-of-range": ("if (position > played && position > newest) {", "if (position > played && (newest == 0 || position < newest)) {"),
+    "begin-keeps-pending": ("        delete pending;\n        pending = nullptr;\n", ""),
+    "create-keeps-pending": ("        delete pending;\n        marks = new RenderPages::Marks();\n        pending = new PendingPositions();",
+                             "        marks = new RenderPages::Marks();\n        if (pending == nullptr) {\n            pending = new PendingPositions();\n        }"),
+    "pending-chunk-per-write": ("        if (chunk != nullptr) {\n            return chunk;\n        }\n        Chunk* const fresh",
+                                "        if (chunk != nullptr && false) {\n            return chunk;\n        }\n        Chunk* const fresh"),
+}
+
+# U2: the serial maximum and its window (render_pages.h), killed by the [page-ledger] cases of the pending position.
+SERIAL_HEADER = ROOT / "src/video_core/render_pages.h"
+SERIAL_MUTATIONS = {
+    "serial-lowers": ("    while (SerialDistance(seen, packet) > kSerialWindow) {", "    while (seen != value) {"),
+    "serial-u32-plain": ("    while (SerialDistance(seen, packet) > kSerialWindow) {", "    while (seen < value) {"),
+    "serial-window-half-space": ("inline constexpr std::uint32_t kSerialWindow = std::uint32_t{1} << 16;",
+                                 "inline constexpr std::uint32_t kSerialWindow = (std::uint32_t{1} << 31) - 1;"),
+    "serial-zero-is-a-packet": ("    return stored != 0 && distance <= kSerialWindow ? distance : kSerialWindow + 1;",
+                                "    return distance <= kSerialWindow ? distance : kSerialWindow + 1;"),
+    "serial-value-zero": ("    return value != 0 ? value : 1;", "    return value;"),
 }
 
 LIFECYCLE_MUTATIONS = {
@@ -48,7 +76,8 @@ LIFECYCLE_MUTATIONS = {
 if __name__ == "__main__":
     names = sys.argv[1:]
     lifecycle_names = [name for name in names if name in LIFECYCLE_MUTATIONS]
-    header_names = [name for name in names if name not in LIFECYCLE_MUTATIONS]
+    serial_names = [name for name in names if name in SERIAL_MUTATIONS]
+    header_names = [name for name in names if name not in LIFECYCLE_MUTATIONS and name not in SERIAL_MUTATIONS]
     status = 0
     if not names or header_names:
         status = header_mutants.main(ROOT, HEADER, "video_core/page_ledger.h", TEST, "[page-ledger]", MUTATIONS, OUT,
@@ -57,4 +86,8 @@ if __name__ == "__main__":
         status = header_mutants.main(ROOT, LIFECYCLE_HEADER, "video_core/session_lifecycle.h", TEST, "[page-ledger]",
                                      LIFECYCLE_MUTATIONS, OUT.parent / (OUT.name + "-lifecycle"),
                                      "page-ledger lifecycle mutants", lifecycle_names)
+    if status == 0 and (not names or serial_names):
+        status = header_mutants.main(ROOT, SERIAL_HEADER, "video_core/render_pages.h", TEST, "[page-ledger]",
+                                     SERIAL_MUTATIONS, OUT.parent / (OUT.name + "-serial"), "page-ledger serial mutants",
+                                     serial_names)
     sys.exit(status)

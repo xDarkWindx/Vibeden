@@ -5,9 +5,11 @@
 // The session accessors answer the ledger's parts, and the lifecycle's Reset clears all of them. Run by
 // tools/frame-stats-harness (-O2, ThreadSanitizer, ASan+UBSan) and its page-ledger-mutants.py.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <thread>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/gpu_written_pages.h"
@@ -161,4 +163,158 @@ TEST_CASE("page ledger: a lifecycle with no ledger begins none", "[page-ledger]"
     CHECK(ledger.Sessions() == sessions);
     CHECK(ledger.GpuWritten().Test(0x8000));
     ledger.BeginSession();
+}
+
+// docs/critical-path-study.md 10.140 (U2): the pending position, the ledger's second part.
+
+namespace {
+
+using VideoCommon::PendingPositions;
+namespace RP = VideoCommon::RenderPages;
+
+constexpr std::uint64_t Turn = std::uint64_t{1} << 32; ///< the first packet number whose u32 is 0 again
+
+} // namespace
+
+TEST_CASE("pending position: the serial maximum only grows, per page, and a played packet is not pending",
+          "[page-ledger]") {
+    std::atomic<std::uint32_t> slot{};
+    CHECK(RP::RaiseSerial(slot, 10));
+    CHECK_FALSE(RP::RaiseSerial(slot, 7));  // older: kept at 10
+    CHECK_FALSE(RP::RaiseSerial(slot, 10)); // the same packet stores nothing
+    CHECK(slot.load() == 10);
+    CHECK(RP::RaiseSerial(slot, 11));
+    CHECK(slot.load() == 11);
+
+    PendingPositions pending{24}; // 4096 pages of 4 KiB
+    pending.Raise(0x5000, 0x10, 10);
+    pending.Raise(0x5000, 0x10, 7); // a writer with an older packet (U3's R) never lowers it
+    CHECK(pending.PendingUpTo(0x5000, 1, 0) == 10);
+    CHECK(pending.PendingUpTo(0x5000, 1, 9) == 10);
+    CHECK(pending.PendingUpTo(0x5000, 1, 10) == 0); // R played 10: nothing left to wait for
+    CHECK(pending.PendingUpTo(0x5000, 1, 11) == 0);
+    CHECK(pending.PendingUpTo(0x6000, 0x1000, 0) == 0); // never written
+    CHECK(pending.PendingUpTo(0x5000, 0, 0) == 0);      // an empty range touches nothing
+    pending.Raise(0x5000, 0, 20);                       // nor is written
+    CHECK(pending.PendingUpTo(0x5000, 1, 0) == 10);
+    CHECK(pending.PendingUpTo(std::uint64_t{1} << 30, 0x1000, 0) == 0); // past the space: nothing
+    pending.Raise(std::uint64_t{1} << 30, 0x1000, 5);                    // and nothing written
+}
+
+TEST_CASE("pending position: a range that crosses pages and chunks, read as its newest page", "[page-ledger]") {
+    PendingPositions pending{24};
+    pending.Raise(0x3ff0, 0x20, 12); // crosses into the next page
+    CHECK(pending.PendingUpTo(0x3000, 1, 0) == 12);
+    CHECK(pending.PendingUpTo(0x4000, 1, 0) == 12);
+    CHECK(pending.PendingUpTo(0x5000, 1, 0) == 0);
+    pending.Raise(0x4000, 0x1000, 15);
+    CHECK(pending.PendingUpTo(0x3000, 0x2000, 0) == 15);  // the newest of the range
+    CHECK(pending.PendingUpTo(0x3000, 0x2000, 13) == 15); // the first page is played, the second is not
+    CHECK(pending.PendingUpTo(0x3000, 0x1000, 13) == 0);
+    // Across a chunk (kChunkPages pages): both sides are written and read.
+    constexpr std::uint64_t boundary = PendingPositions::kChunkPages << 12;
+    pending.Raise(boundary - 0x10, 0x20, 30);
+    CHECK(pending.PendingUpTo(boundary - 0x1000, 1, 0) == 30);
+    CHECK(pending.PendingUpTo(boundary, 1, 0) == 30);
+    CHECK(pending.PendingUpTo(boundary + 0x1000, 1, 0) == 0);
+    pending.Raise(boundary + 0x1000, 0x1000, 31);
+    CHECK(pending.PendingUpTo(boundary - 0x2000, 0x4000, 30) == 31); // a read across the chunk finds the far side
+}
+
+TEST_CASE("pending position: the turn of the u32", "[page-ledger]") {
+    PendingPositions pending{24};
+    pending.Raise(0x1000, 1, Turn - 2);
+    pending.Raise(0x1000, 1, Turn + 3); // truncates to 3: still newer than Turn - 2
+    CHECK(pending.PendingUpTo(0x1000, 1, Turn - 5) == Turn + 3);
+    CHECK(pending.PendingUpTo(0x1000, 1, Turn + 2) == Turn + 3);
+    CHECK(pending.PendingUpTo(0x1000, 1, Turn + 3) == 0);
+    pending.Raise(0x1000, 1, Turn - 1); // older across the turn: kept at Turn + 3
+    CHECK(pending.PendingUpTo(0x1000, 1, Turn) == Turn + 3);
+    // A position written before the turn, read after it.
+    pending.Raise(0x2000, 1, Turn - 1);
+    CHECK(pending.PendingUpTo(0x2000, 1, Turn - 3) == Turn - 1);
+    CHECK(pending.PendingUpTo(0x2000, 1, Turn + 1) == 0);
+    // A page never written is no position near a turn either; the packet whose low bits are 0 is recorded as the next.
+    CHECK(pending.PendingUpTo(0x3000, 1, Turn - 1) == 0);
+    pending.Raise(0x4000, 1, Turn);
+    CHECK(pending.PendingUpTo(0x4000, 1, Turn - 1) == Turn + 1);
+    CHECK(pending.PendingUpTo(0x4000, 1, Turn + 1) == 0);
+}
+
+TEST_CASE("pending position: a page dormant across the turn of the u32 is neither pending nor kept", "[page-ledger]") {
+    // 10.146 [D] U3/U4: a page last written at packet 10 and left alone for more than half the u32 space. The plain signed
+    // distance would read it as after the reference (a wait for a packet long played) and keep it over a newer write.
+    PendingPositions pending{24};
+    pending.Raise(0x1000, 1, 10);
+    const std::uint64_t later = 10 + (Turn >> 1) + 100;
+    CHECK(pending.PendingUpTo(0x1000, 1, later) == 0);
+    // The declared leftover: a reference just below the next turn of the dormant value (within kSerialWindow) reads it as
+    // pending at 10 + 2^32, on the side of waiting, until the reference passes it.
+    CHECK(pending.PendingUpTo(0x1000, 1, 10 + Turn - 100) == 10 + Turn);
+    CHECK(pending.PendingUpTo(0x1000, 1, 10 + Turn) == 0);
+    CHECK(pending.PendingUpTo(0x1000, 1, 10 + Turn - RP::kSerialWindow - 1) == 0);
+    pending.Raise(0x1000, 1, later + 1); // the newer packet replaces the dormant one
+    CHECK(pending.PendingUpTo(0x1000, 1, later) == later + 1);
+    std::atomic<std::uint32_t> slot{10};
+    CHECK(RP::RaiseSerial(slot, later));
+    CHECK(slot.load() == static_cast<std::uint32_t>(later));
+}
+
+TEST_CASE("pending position: a carried report not posted yet reads past Posted()", "[page-ledger]") {
+    // 10.146 [D] U3/U4: TryPostQuery accepts a report at Posted() == 40; it rides in the next packet, 41, which is not
+    // posted yet. The page reads 41, above Posted(), so a waiter knows it must post before it waits.
+    PendingPositions pending{24};
+    constexpr std::uint64_t posted = 40;
+    pending.Raise(0x7000, 4, posted + 1);
+    CHECK(pending.PendingUpTo(0x7000, 4, 38) == posted + 1);
+    CHECK(pending.PendingUpTo(0x7000, 4, posted) == posted + 1); // R played every posted packet: still pending
+    pending.Raise(0x7000, 4, posted + 1); // the draw that carries it writes the same number
+    CHECK(pending.PendingUpTo(0x7000, 4, posted + 1) == 0);
+}
+
+TEST_CASE("pending position: only the chunks a write reaches are made; the ledger makes and drops the part",
+          "[page-ledger]") {
+    PendingPositions pending; // the 34-bit device space: 16 MiB of positions if made at once
+    CHECK(pending.ChunksMade() == 0);
+    CHECK(pending.PendingUpTo(0, std::uint64_t{1} << 34, 0) == 0); // a read makes none
+    CHECK(pending.ChunksMade() == 0);
+    pending.Raise(0x1000, 0x10, 1);
+    pending.Raise(0x2000, 0x10, 2); // the same chunk
+    CHECK(pending.ChunksMade() == 1);
+    pending.Raise((std::uint64_t{1} << 34) - 0x1000, 0x10, 3); // the last page
+    CHECK(pending.ChunksMade() == 2);
+    CHECK(pending.PendingUpTo((std::uint64_t{1} << 34) - 0x1000, 1, 0) == 3);
+
+    PageLedger& ledger = VideoCommon::session_page_ledger;
+    ledger.BeginSession();
+    CHECK(ledger.Pending() == nullptr);
+    (void)ledger.CreateRenderMarks();
+    REQUIRE(ledger.Pending() != nullptr);
+    ledger.Pending()->Raise(0x5000, 1, 4);
+    const std::uint64_t creator_clears = ledger.CreatorClears();
+    (void)ledger.CreateRenderMarks(); // a second hand-out with no begin: new, empty, counted once with the marks
+    CHECK(ledger.CreatorClears() == creator_clears + 1);
+    CHECK(ledger.Pending()->PendingUpTo(0x5000, 1, 0) == 0);
+    ledger.BeginSession();
+    CHECK(ledger.Pending() == nullptr);
+}
+
+TEST_CASE("pending position stress: two writers and a reader (ThreadSanitizer)", "[page-ledger]") {
+    PendingPositions pending{24};
+    std::atomic<bool> stop{false};
+    // R (U3) writes older numbers (at most 100); E writes the newest. R also reads.
+    std::thread r([&] {
+        std::uint64_t packet = 1;
+        while (!stop.load(std::memory_order_relaxed)) {
+            pending.Raise((packet % 600) << 12, 0x1000, (std::min<std::uint64_t>)(packet / 2 + 1, 100));
+            (void)pending.PendingUpTo(0, 600 << 12, packet / 4);
+            ++packet;
+        }
+    });
+    for (std::uint64_t packet = 1; packet <= 20000; ++packet) {
+        pending.Raise((packet % 600) << 12, 0x2000, packet);
+    }
+    stop.store(true);
+    r.join();
+    CHECK(pending.PendingUpTo(0, 600 << 12, 19999) == 20000);
 }

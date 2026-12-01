@@ -29,6 +29,48 @@ inline constexpr std::size_t kPageBits = 12;
 /// The device address space (host1x/gpu_device_memory_manager.h, device_virtual_bits).
 inline constexpr std::size_t kAddressBits = 34;
 
+// docs/critical-path-study.md 10.140 (U2): the per-page records of a packet number (the pending position, the stamp) keep
+// its low 32 bits, so a page costs 4 bytes; the number itself is a u64 that passes 2^32 in a long session. A stored value
+// is read against a reference packet in serial arithmetic, but with a bounded window instead of the plain signed distance
+// (half the u32 space): every value a writer stores is at most Posted() + 1, and E never runs more than the ring's
+// capacity ahead of the packet R plays (RenderThread::RingCapacity, checked against this window in vk_rasterizer.cpp), so
+// a live value lies at most kSerialWindow after any reference a writer or a reader uses. A value farther "ahead" is a
+// dormant page from a past turn of the u32: the signed distance would call it newer for 2^31 packets out of every 2^32
+// (a writer then keeps it and drops a newer packet; a reader then waits or counts for nothing), the window only for
+// kSerialWindow of them, and then on the side of waiting (declared: a dormant page whose truncated value lands inside the
+// window reads as pending until the reference passes it, at most kSerialWindow packets later).
+inline constexpr std::uint32_t kSerialWindow = std::uint32_t{1} << 16;
+
+/// What a record stores for `packet`: its low 32 bits, but never 0, which means "no packet" (so a record never written
+/// does not read as packet 2^32 * k near each turn). A packet whose bits are 0 is recorded as the next one: one packet
+/// longer, on the side of waiting.
+[[nodiscard]] constexpr std::uint32_t SerialValue(std::uint64_t packet) noexcept {
+    const auto value = static_cast<std::uint32_t>(packet);
+    return value != 0 ? value : 1;
+}
+
+/// How far the truncated `stored` lies at or after `reference`, within the window. A value before the reference, or out
+/// of the window (dormant), or "no packet" (0) answers kSerialWindow + 1.
+[[nodiscard]] constexpr std::uint32_t SerialDistance(std::uint32_t stored, std::uint64_t reference) noexcept {
+    const std::uint32_t distance = stored - static_cast<std::uint32_t>(reference);
+    return stored != 0 && distance <= kSerialWindow ? distance : kSerialWindow + 1;
+}
+
+/// The serial maximum: `slot` takes `packet` (SerialValue) unless it already holds that packet or a later one (within the
+/// window).
+/// Relaxed: the value is published to other threads by the post that follows it (the channel's release of the packet
+/// number), as the sticky marks are. Returns whether it stored.
+inline bool RaiseSerial(std::atomic<std::uint32_t>& slot, std::uint64_t packet) noexcept {
+    const std::uint32_t value = SerialValue(packet);
+    std::uint32_t seen = slot.load(std::memory_order_relaxed);
+    while (SerialDistance(seen, packet) > kSerialWindow) {
+        if (slot.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 class Marks {
 public:
     explicit Marks(std::size_t address_bits = kAddressBits)
