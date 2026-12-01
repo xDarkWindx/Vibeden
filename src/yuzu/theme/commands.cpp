@@ -24,7 +24,8 @@ bool CommandRegistry::Bind(std::string_view id, QAction* action) {
 }
 
 bool CommandRegistry::IsBound(std::string_view id) const {
-    return bound.find(id) != bound.end() || PanelToggleTarget(id).has_value();
+    return bound.find(id) != bound.end() || PanelToggleTarget(id).has_value() ||
+           LibraryVariantTarget(id).has_value();
 }
 
 QAction* CommandRegistry::Resolve(std::string_view id) {
@@ -40,6 +41,17 @@ QAction* CommandRegistry::Resolve(std::string_view id) {
                     [this, name = QString::fromUtf8(panel->data(), static_cast<qsizetype>(panel->size()))] {
                         emit PanelToggleRequested(name);
                     });
+        }
+        return action;
+    }
+    if (const auto variant = LibraryVariantTarget(id)) {
+        auto& action = library_variants[std::string(id)];
+        if (action == nullptr) {
+            // The package's label names it on the button; this text is the tooltip and the menu item.
+            const auto name = QString::fromUtf8(variant->data(), static_cast<qsizetype>(variant->size()));
+            action = new QAction(tr("Show layout %1").arg(name), this);
+            connect(action, &QAction::triggered, this,
+                    [this, name] { emit LibraryVariantRequested(name); });
         }
         return action;
     }

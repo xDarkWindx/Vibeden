@@ -356,8 +356,16 @@ RowField ReadRowField(std::vector<Warning>* warnings, std::vector<PackageSource>
     return rf;
 }
 
+// What a layout is read against: its layer, and the library layer's variant names.
+struct LayoutScope {
+    bool library;
+    std::set<std::string, std::less<>> variants;
+};
+
 struct LayoutReader {
     bool library;
+    // The variant names a `library-variant:<name>` item may name (8.8 item 2).
+    const std::set<std::string, std::less<>>* variants = nullptr;
     std::vector<PackageSource>* package_sources;
     std::vector<Warning>* warnings = nullptr;
     int count{};
@@ -606,6 +614,11 @@ struct LayoutReader {
                     Require(!library, where, "panel-toggle requires the UI layer");
                     panel_refs.emplace_back(where, std::string(*panel));
                 }
+                if (const auto variant = LibraryVariantTarget(node.items[i])) {
+                    Require(library, where, "library-variant requires the library layer");
+                    Require(variants != nullptr && variants->contains(*variant), where,
+                            "library-variant names no variant of this layer");
+                }
             }
             if (object.contains("presentation")) {
                 node.presentation = Choice<Presentation>(
@@ -850,11 +863,11 @@ struct LayoutReader {
     }
 };
 
-Node ReadLayout(const Json& json, const std::string& path, bool library,
+Node ReadLayout(const Json& json, const std::string& path, const LayoutScope& scope,
                 std::vector<PackageSource>& package_sources,
                 std::vector<Warning>* warnings = nullptr) {
     LayoutReader reader{
-        .library = library, .package_sources = &package_sources, .warnings = warnings, .ids = {}, .panel_ids = {}, .panel_refs = {}};
+        .library = scope.library, .variants = &scope.variants, .package_sources = &package_sources, .warnings = warnings, .ids = {}, .panel_ids = {}, .panel_refs = {}};
     auto root = reader.Read(json, path, 1);
     Require(reader.required_nodes == 1, path, "Missing collection or library host");
     for (const auto& [where, panel] : reader.panel_refs) {
@@ -1042,7 +1055,7 @@ Style ReadStyle(const Json& object, const std::string& path, bool library,
 }
 
 std::vector<Breakpoint> ReadBreakpoints(const Json& points, const Json& base,
-                                        const std::string& path, bool library,
+                                        const std::string& path, const LayoutScope& scope,
                                         std::vector<PackageSource>& package_sources,
                                         std::vector<Warning>* warnings = nullptr) {
     std::vector<Breakpoint> result;
@@ -1070,20 +1083,20 @@ std::vector<Breakpoint> ReadBreakpoints(const Json& points, const Json& base,
         Require(point.contains("patches"), point_path + ".patches", "Missing patches");
         auto adjusted = base;
         ApplyPatches(adjusted, point.at("patches"), point_path + ".patches");
-        bp.layout = ReadLayout(adjusted, point_path, library, package_sources, warnings);
+        bp.layout = ReadLayout(adjusted, point_path, scope, package_sources, warnings);
         result.push_back(std::move(bp));
     }
     return result;
 }
 
 LayoutSet BuildLayoutSet(const Json& base, const Json* breakpoints, const std::string& where,
-                         const std::string& bp_path, bool library,
+                         const std::string& bp_path, const LayoutScope& scope,
                          std::vector<PackageSource>& package_sources,
                          std::vector<Warning>* warnings = nullptr) {
-    LayoutSet result{ReadLayout(base, where, library, package_sources, warnings), {}};
+    LayoutSet result{ReadLayout(base, where, scope, package_sources, warnings), {}};
     if (breakpoints != nullptr) {
         result.breakpoints =
-            ReadBreakpoints(*breakpoints, base, bp_path, library, package_sources, warnings);
+            ReadBreakpoints(*breakpoints, base, bp_path, scope, package_sources, warnings);
     }
     return result;
 }
@@ -1100,6 +1113,14 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
     if (object.contains("style")) {
         layer.style = ReadStyle(object.at("style"), path + ".style", library, warnings);
     }
+    // The variant names are known before any layout is read: a `library-variant:<name>` item in the
+    // base layout, a variant, a breakpoint or an option must name one of them.
+    LayoutScope scope{library, {}};
+    if (const auto variants = object.find("variants"); variants != object.end() && variants->is_object()) {
+        for (const auto& [key, _] : variants->items()) {
+            scope.variants.insert(key);
+        }
+    }
     const auto layout = object.find("layout");
     if (layout == object.end()) {
         Require(!object.contains("variants") && !object.contains("breakpoints") &&
@@ -1114,7 +1135,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
     }
     layer.base_layout_json = layout->dump();
     layer.layout = BuildLayoutSet(*layout, breakpoints, path + ".layout", path + ".breakpoints",
-                                  library, layer.package_sources, warnings);
+                                  scope, layer.package_sources, warnings);
 
     std::vector<std::pair<std::string, Json>> variant_layouts;
     std::vector<std::pair<std::string, Json>> custom_variant_layouts;
@@ -1131,7 +1152,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
                 variant_layouts.emplace_back(key, adjusted);
                 layer.variants.emplace(
                     key, BuildLayoutSet(adjusted, breakpoints, where, path + ".breakpoints",
-                                        library, layer.package_sources, warnings));
+                                        scope, layer.package_sources, warnings));
             } else {
                 CheckKeys(value, {"layout"}, where);
                 Require(value.contains("layout"), where + ".layout", "Missing variant layout");
@@ -1141,7 +1162,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
                 variant_layouts.emplace_back(key, vlayout);
                 layer.variants.emplace(
                     key, BuildLayoutSet(vlayout, breakpoints, where + ".layout",
-                                        path + ".breakpoints", library, layer.package_sources,
+                                        path + ".breakpoints", scope, layer.package_sources,
                                         warnings));
             }
         }
@@ -1189,13 +1210,13 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
                     auto base_copy = *layout;
                     ApplyPatches(base_copy, *p_it, patches_path);
                     (void)BuildLayoutSet(base_copy, breakpoints, patches_path,
-                                         path + ".breakpoints", library, layer.package_sources,
+                                         path + ".breakpoints", scope, layer.package_sources,
                                          warnings);
                     for (const auto& [vname, vlayout] : custom_variant_layouts) {
                         auto vcopy = vlayout;
                         ApplyPatches(vcopy, *p_it,
                                      patches_path + " (variant " + vname + ")");
-                        (void)ReadLayout(vcopy, patches_path, library, layer.package_sources);
+                        (void)ReadLayout(vcopy, patches_path, scope, layer.package_sources);
                     }
                     for (std::size_t pi = 0; pi < p_it->size(); ++pi) {
                         const auto& patch = (*p_it)[pi];
@@ -1260,7 +1281,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
                     ApplyPatches(composed, parsed, where + ".options." + g.id);
                 }
             }
-            (void)BuildLayoutSet(composed, breakpoints, where, path + ".breakpoints", library,
+            (void)BuildLayoutSet(composed, breakpoints, where, path + ".breakpoints", scope,
                                  layer.package_sources);
         };
         validate_defaults(*layout, path + ".layout");
@@ -1678,8 +1699,12 @@ ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
                                          ? layer_path + ".layout"
                                          : layer_path + ".variants." + std::string(variant);
             std::vector<Warning> warnings;
+            LayoutScope scope{!has_library_host, {}};
+            for (const auto& [name, _] : layer.variants) {
+                scope.variants.insert(name);
+            }
             auto built = BuildLayoutSet(composed, bps_ptr, layout_path, layer_path + ".breakpoints",
-                                        !has_library_host, ignored_sources, &warnings);
+                                        scope, ignored_sources, &warnings);
             cache_it = layer.resolved_cache
                            .emplace(combo_key, CachedLayout{std::move(built), std::move(warnings)})
                            .first;

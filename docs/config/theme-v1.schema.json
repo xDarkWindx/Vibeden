@@ -487,7 +487,7 @@
                   },
                   {
                     "type": "string",
-                    "pattern": "^panel-toggle:[a-z0-9-]+$"
+                    "pattern": "^(panel-toggle|library-variant):[a-z0-9-]+$"
                   },
                   {
                     "type": "object",
@@ -515,7 +515,7 @@
                           },
                           {
                             "type": "string",
-                            "pattern": "^panel-toggle:[a-z0-9-]+$"
+                            "pattern": "^(panel-toggle|library-variant):[a-z0-9-]+$"
                           }
                         ],
                         "description": "The command, from the same closed set as a plain item.",
@@ -550,7 +550,7 @@
                 ]
               },
               "minItems": 1,
-              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; and panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
+              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout; and library-variant:<name>, library layer only, which makes <name> (a variant of the same layer) the active library layout, as the player's menu does. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
               "examples": [
                 [
                   "open-file",
@@ -3503,7 +3503,7 @@
                     },
                     {
                       "type": "string",
-                      "pattern": "^panel-toggle:[a-z0-9-]+$"
+                      "pattern": "^(panel-toggle|library-variant):[a-z0-9-]+$"
                     },
                     {
                       "type": "object",
@@ -3531,7 +3531,7 @@
                             },
                             {
                               "type": "string",
-                              "pattern": "^panel-toggle:[a-z0-9-]+$"
+                              "pattern": "^(panel-toggle|library-variant):[a-z0-9-]+$"
                             }
                           ],
                           "description": "The command, from the same closed set as a plain item.",
@@ -3566,7 +3566,7 @@
                   ]
                 },
                 "minItems": 1,
-                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; and panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
+                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout; and library-variant:<name>, library layer only, which makes <name> (a variant of the same layer) the active library layout, as the player's menu does. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
                 "examples": [
                   [
                     "open-file",

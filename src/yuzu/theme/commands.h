@@ -30,19 +30,24 @@ public:
     bool Bind(std::string_view id, QAction* action);
 
     // The bound action, or the disabled placeholder; for `panel-toggle:<id>`, one action per panel
-    // that the registry owns and that emits PanelToggleRequested. Null for any other ID.
+    // that the registry owns and that emits PanelToggleRequested, and for `library-variant:<name>` one
+    // per variant that emits LibraryVariantRequested. Null for any other ID.
     [[nodiscard]] QAction* Resolve(std::string_view id);
-    // True for a bound ID and for every valid panel toggle (its operation is the signal below).
+    // True for a bound ID and for every valid panel toggle or library variant (their operation is
+    // the signal below).
     [[nodiscard]] bool IsBound(std::string_view id) const;
 
 signals:
     // A `panel-toggle:<id>` action ran (a button, a menu item or a panel's own "_").
     void PanelToggleRequested(const QString& panel);
+    // A `library-variant:<name>` action ran.
+    void LibraryVariantRequested(const QString& variant);
 
 private:
     std::map<std::string, QAction*, std::less<>> bound;
     std::map<std::string, QAction*, std::less<>> placeholders;
     std::map<std::string, QAction*, std::less<>> panel_toggles;
+    std::map<std::string, QAction*, std::less<>> library_variants;
 };
 
 } // namespace DesktopTheme

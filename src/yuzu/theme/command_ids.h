@@ -37,9 +37,24 @@ inline constexpr std::string_view PanelTogglePrefix = "panel-toggle:";
     return valid ? std::optional{panel} : std::nullopt;
 }
 
-// What an `actions` item may name: a fixed command or a panel toggle.
+// `library-variant:<name>` makes <name> the active variant of the library layer, the choice the
+// player's own menus make (8.8 item 2). The variant name, or nothing when `id` is not of that form or
+// names an invalid ID; the reader checks that the layer has the variant.
+inline constexpr std::string_view LibraryVariantPrefix = "library-variant:";
+[[nodiscard]] inline std::optional<std::string_view> LibraryVariantTarget(std::string_view id) {
+    if (!id.starts_with(LibraryVariantPrefix)) {
+        return std::nullopt;
+    }
+    const auto variant = id.substr(LibraryVariantPrefix.size());
+    const bool valid = !variant.empty() && std::ranges::all_of(variant, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+    });
+    return valid ? std::optional{variant} : std::nullopt;
+}
+
+// What an `actions` item may name: a fixed command, a panel toggle or a library variant.
 [[nodiscard]] inline bool IsLayoutCommand(std::string_view id) {
-    return IsCommandId(id) || PanelToggleTarget(id).has_value();
+    return IsCommandId(id) || PanelToggleTarget(id).has_value() || LibraryVariantTarget(id).has_value();
 }
 
 } // namespace DesktopTheme

@@ -63,6 +63,26 @@ ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry
     library.installEventFilter(this);
     connect(&commands, &CommandRegistry::PanelToggleRequested, this,
             [this](const QString& panel) { ChangePanel(panel.toStdString(), PanelEvent::Toggle); });
+    // A package's own button for a variant of its library (8.8 item 2): the same choice as the
+    // library's variant menu. The reader checked that the layer has it; a
+    // composition built from another package's library logs and keeps the current one.
+    connect(&commands, &CommandRegistry::LibraryVariantRequested, this, [this](const QString& variant) {
+        const auto* package = Find(current.library_id);
+        const std::string name = variant.toStdString();
+        if (package == nullptr || !package->library || !package->library->variants.contains(name)) {
+            LOG_WARNING(Frontend, "Theme '{}': library variant '{}' is not in this library", current.library_id, name);
+            return;
+        }
+        // From the loop: the button that ran it belongs to the composition the change replaces.
+        QTimer::singleShot(0, this, [this, name] {
+            SelectLibraryVariant(name);
+            // Saved like the player's own pick in Configure > UI (outside a preview, which saves on
+            // its own commit).
+            if (!preview_active && current.library_variant == name) {
+                emit Committed(current);
+            }
+        });
+    });
 }
 
 void ThemeHost::SetPanelStates(PanelStates states) {

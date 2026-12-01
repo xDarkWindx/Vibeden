@@ -4963,9 +4963,13 @@ const char* kLauncher = R"json({"formatVersion": 1, "id": "launch", "name": "Lau
               "layout": {"type": "column", "children": [
       {"type": "details", "children": [
           {"type": "text", "field": "title",
-           "look": {"font": "fonts/title.ttf", "size": 22, "color": "#a0b0c0", "align": "center"}}]},
+           "look": {"font": "fonts/title.ttf", "size": 22, "color": "#a0b0c0", "align": "center"}},
+          {"id": "go", "type": "actions", "items": [{"command": "library-variant:grid", "label": "All"}]}]},
       {"id": "strip", "type": "collection", "view": "carousel", "grow": 1,
-       "rowFields": [{"field": "title", "look": {"size": 16, "color": "#9a9aa8"}}]}]}}})json";
+       "rowFields": [{"field": "title", "look": {"size": 16, "color": "#9a9aa8"}}]}]},
+              "variants": {"home": [], "grid": [
+                  {"target": "strip", "set": {"view": "grid"}},
+                  {"target": "go", "set": {"items": [{"command": "library-variant:home", "label": "Home"}]}}]}}})json";
 
 // 8.8: the launcher pieces of the format, on a package read from disk like a player's.
 void ExerciseLauncherPieces() {
@@ -5024,8 +5028,49 @@ void ExerciseLauncherPieces() {
         CHECK(style.FieldFont(0, small).pointSize() == 16 && without.FieldFont(0, small).pointSize() == 9);
     }
 
+    // Item 2: the package's button picks a variant of its library and saves it like the player's pick.
+    int committed = 0;
+    QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::Committed, f.host.get(),
+                     [&committed](const DesktopTheme::ThemeChoice&) { ++committed; });
+    const auto button_titled = [&](const QString& text) -> QToolButton* {
+        for (auto* button : f.host->HostWidget()->findChildren<QToolButton*>()) {
+            if (button->text() == text && button->isVisibleTo(f.host->HostWidget())) {
+                return button;
+            }
+        }
+        return nullptr;
+    };
+    CHECK(f.registry.IsBound("library-variant:grid") && f.registry.Resolve("library-variant:grid") != nullptr &&
+          f.registry.Resolve("library-variant:grid") == f.registry.Resolve("library-variant:grid"));
+    auto* all = button_titled(QStringLiteral("All"));
+    CHECK(all != nullptr);
+    if (all != nullptr) {
+        all->click();
+        CHECK(f.host->Current().library_variant.empty()); // from the loop, not inside the click
+        QApplication::processEvents();
+        CHECK(f.host->Current().library_variant == "grid" && committed == 1 &&
+              qobject_cast<GameGrid*>(f.base.list->CurrentView()) != nullptr);
+    }
+    // The old composition goes at the next deferred delete; the new one shows from the loop.
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QApplication::processEvents();
+    auto* home = button_titled(QStringLiteral("Home"));
+    CHECK(home != nullptr && button_titled(QStringLiteral("All")) == nullptr);
+    if (home != nullptr) {
+        home->click();
+        QApplication::processEvents();
+        QApplication::processEvents();
+        CHECK(f.host->Current().library_variant == "home" && committed == 2 &&
+              qobject_cast<GameCarousel*>(f.base.list->CurrentView()) != nullptr);
+    }
+    // A library without the variant (Classic has no "home"): the action logs and changes nothing.
     CHECK(f.Apply("classic"));
     CHECK(f.host->LookFontCount() == 0);
+    logged_warnings_cleared();
+    f.registry.Resolve("library-variant:home")->trigger();
+    QApplication::processEvents();
+    CHECK(f.host->Current().library_id == "classic" && f.host->Current().library_variant.empty() && committed == 2 &&
+          WarnedAbout("Theme 'classic': library variant 'home' is not in this library"));
 }
 
 // 8.6 item 4: an interface with `nativeStatusBar: false` hides the window's status bar and greys

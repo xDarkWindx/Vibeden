@@ -89,7 +89,9 @@ Closed values:
   `sort-title`, `sort-playtime`; emulation: `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle` (the
   speed limit), `screenshot`, `mute-toggle`. Each is the window's own action: its button is disabled when the menu
   item is (no game running, for example). `panel-toggle:<id>` (UI layer only) collapses and expands the panel `<id>`
-  of the same layout; it is an error when the layout has no such panel.
+  of the same layout; it is an error when the layout has no such panel. `library-variant:<name>` (library layer
+  only) makes `<name>` the active library layout, the choice the player's menus make and save; it is an error when
+  the layer has no such variant. To come back to the base layout, declare it as a variant too (`"home": []`).
 - `presentation`: `buttons` (default), `menu`, `iconButtons`. `emphasis`: `normal` (default), `primary`.
 - `collection.view`: `tree`, `list`, `grid`, `carousel`.
 - Carousel only (refused with another view): `focusAnchor` 0 to 1 (default 0.5), `neighborScale` 0.05 to 1 (default

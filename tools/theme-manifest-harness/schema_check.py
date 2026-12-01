@@ -175,6 +175,10 @@ LAUNCHER_CASES = [
     (True, strip({"field": "title", "look": {"font": "Inter", "size": 12, "color": "#9a9aa8"}}), "row field look"),
     (False, strip({"field": "title", "look": {"align": "center"}}), "align on a row field look"),
     (False, strip({"field": "title", "look": {"background": "#000000"}}), "background on a row field look"),
+    (True, panel({"type": "actions", "items": ["library-variant:grid", {"command": "library-variant:home", "label": "Home"}]}),
+     "library-variant items"),
+    (False, panel({"type": "actions", "items": ["library-variant:Grid"]}), "malformed library-variant"),
+    (False, panel({"type": "actions", "items": ["library-variant:"]}), "empty library-variant"),
 ]
 for passes, doc, label in LAUNCHER_CASES:
     expect(passes, doc, label)

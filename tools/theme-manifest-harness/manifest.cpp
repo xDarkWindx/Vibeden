@@ -2509,5 +2509,47 @@ int main() {
               "8.8: a text look size above 48 is clamped with a warning");
     }
 
+    {
+        // 8.8 item 2: library-variant:<name> names a variant of the same library layer.
+        const auto library_doc = [](const Json& base_items, const Json& grid_items) {
+            return Json{{"formatVersion", 1}, {"id", "lv"}, {"name", "Lv"},
+                        {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                                         {{"id", "go"}, {"type", "actions"}, {"items", base_items}},
+                                         {{"id", "games"}, {"type", "collection"}, {"view", "carousel"}}})}}},
+                                     {"variants", {{"home", Json::array()},
+                                                   {"grid", Json::array({{{"target", "games"}, {"set", {{"view", "grid"}}}},
+                                                                         {{"target", "go"}, {"set", {{"items", grid_items}}}}})}}}}}};
+        };
+        const auto parsed = ParseManifest(library_doc(Json::array({"library-variant:grid", "add-directory"}),
+                                                      Json::array({{{"command", "library-variant:home"}, {"label", "Home"}}}))
+                                              .dump());
+        check(std::holds_alternative<ParsedManifest>(parsed), "8.8: library-variant items naming the layer's variants parse");
+        if (const auto* ok = std::get_if<ParsedManifest>(&parsed)) {
+            check(ok->manifest.library->layout->base.children[0].items[0] == "library-variant:grid" &&
+                      ok->manifest.library->variants.at("grid").base.children[0].items[0] == "library-variant:home",
+                  "8.8: the base and the variant keep their library-variant items");
+        }
+        const auto refused = [&](const Json& doc, std::string_view path, std::string_view message, const char* label) {
+            const auto result = ParseManifest(doc.dump());
+            const auto* error = std::get_if<Error>(&result);
+            check(error && error->path == path && error->message == message, label);
+        };
+        refused(library_doc(Json::array({"library-variant:list"}), Json::array({"play"})),
+                "$.library.layout.children[0].items[0]", "library-variant names no variant of this layer",
+                "8.8: a library-variant naming no variant is refused with its path");
+        refused(library_doc(Json::array({"play"}), Json::array({"library-variant:all"})),
+                "$.library.variants.grid.children[0].items[0]", "library-variant names no variant of this layer",
+                "8.8: a variant's library-variant is checked too");
+        refused(library_doc(Json::array({"library-variant:Grid"}), Json::array({"play"})),
+                "$.library.layout.children[0].items[0]", "Unknown command", "8.8: a malformed variant name is an unknown command");
+        const Json ui_doc = {{"formatVersion", 1}, {"id", "uv"}, {"name", "Uv"},
+                             {"ui", {{"layout", {{"type", "row"}, {"children", Json::array({
+                                        {{"type", "actions"}, {"items", {"library-variant:grid"}}},
+                                        {{"type", "libraryHost"}}})}}},
+                                     {"variants", {{"grid", Json::array()}}}}}};
+        refused(ui_doc, "$.ui.layout.children[0].items[0]", "library-variant requires the library layer",
+                "8.8: library-variant in the UI layer is refused");
+    }
+
     std::cout << checks << " assertions passed\n";
 }
