@@ -32,6 +32,7 @@ RTB = "video_core/buffer_cache/read_traps.h"
 RTC = "core/read_trap_pages.h"
 RDL = "video_core/buffer_cache/read_downloads.h"
 FRW = "video_core/buffer_cache/fence_rewrites.h"
+DLT = "video_core/buffer_cache/download_lots.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -445,6 +446,15 @@ MUTATIONS = [
     ("frw-commit-keeps-rewrite", FRW, r'if \(size != 0 && !rewritten\.Empty\(\)\) \{\n            rewritten\.Subtract\(addr, size\);', 'if (false) {\n            rewritten.Subtract(addr, size);'),
     ("frw-landing-remembers", FRW, r'        rewritten\.Subtract\(start, end - start\);\n        return kept;', '        return kept;'),
     ("frw-add-ignored", FRW, r'if \(size != 0\) \{\n            rewritten\.Add\(addr, size\);', 'if (false) {\n            rewritten.Add(addr, size);'),
+    # critical-path-study 10.152 SB2 (with 10.154 and SB2-B1 of 10.163): the download lots by packet position.
+    ("dlt-add-skips-fold", DLT, r'outcome\.folded = FoldUpTo\(played, cache_of\);', 'outcome.folded = 0;'),
+    ("dlt-collision-overwrites", DLT, r'if \(\(occupied & bit\) != 0 && slot\.number != number\) \{', 'if (false) {'),
+    ("dlt-render-subtracts-pending", DLT, r'return seat\.in_order \? seat\.position : kEverything;', 'return kEverything;'),
+    ("dlt-back-spares-pending", DLT, r'return seat\.in_order \? seat\.position : kEverything;', 'return seat.in_order ? seat.position : 0;'),
+    ("dlt-fold-before-done", DLT, r'return done \? playing : playing - 1;', 'return playing;'),
+    ("dlt-add-direct-while-preparing", DLT, r'return mode == Mode::Positional && seat\.preparing != 0;', 'return false;'),
+    ("dlt-fold-past-position", DLT, r'if \(slot\.number > position\) \{', 'if (slot.number > position + 1) {'),
+    ("dlt-pending-after-takes-position", DLT, r'if \(slot\.number <= after\) \{', 'if (slot.number < after) {'),
     # 32.186 step 2: trap-async has its name and its class.
     # The names are aligned by clang-format: the spaces before the '?' vary.
     ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap && (async_buffer_downloads || true);'),
@@ -530,6 +540,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/core/read_trap_pages.cpp"),
                str(ROOT / "src/tests/video_core/read_downloads.cpp"),
                str(ROOT / "src/tests/video_core/fence_rewrites.cpp"),
+               str(ROOT / "src/tests/video_core/download_lots.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
