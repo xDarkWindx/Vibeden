@@ -622,6 +622,17 @@ private:
     /// path of before with the catch-up. Returns what the operation returned to the DMA engine.
     bool AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind kind, GPUVAddr src_address, GPUVAddr dest_address,
                             u64 amount, u32 value);
+    /// posted_buffer_ops other than off, E: the decision and, when it takes the operation, its run (posted or staged),
+    /// returning what the operation returned; empty: the path of before, its reason counted and R not caught up yet (the
+    /// caller does both). An inline upload (docs/critical-path-study.md 10.141 IU1) passes its bytes in `inline_data`, its
+    /// size in `amount`, and `context_ok` false when its own context refuses (EDEN_INLINE_DEFER set, or the quiet
+    /// comparison's statistics level, which the posted route does not run).
+    std::optional<bool> TryPostedBufferOp(VideoCommon::RenderView::BufferOpKind kind, GPUVAddr src_address,
+                                          GPUVAddr dest_address, u64 amount, u32 value,
+                                          std::span<const u8> inline_data = {}, bool context_ok = true);
+    /// IU1, E after a taken inline upload wrote the guest words: the pipeline cache's notice of before (nothing for the
+    /// other two operations).
+    void NoteInlineShaders(bool inline_upload, DAddr device_address, u64 size);
     /// posted_buffer_ops, E, under the cache's lock: runs the operation in a detached command scope whose commands go to
     /// `out`, and counts a replay a caller forced before the scope ended (statistics on). `slot`: the posted slot (on: its
     /// E half, as a posted WFI's), null (staged).

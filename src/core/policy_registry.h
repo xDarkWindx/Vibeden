@@ -529,16 +529,17 @@ inline constexpr std::array<Machine::Mode, 2> kCoalescedSignalWaitModes{{
 // up, and runs in a detached command scope replayed on E (same thread). "on": as staged, but an operation that meets the
 // three conditions stamps its destination and posts its commands as a BufferOp packet without catching up. A failed
 // condition takes the path of before, counted by reason. Acts only with render_thread=on (inactive otherwise, said in the
-// log). No alias.
+// log). No alias. The third operation (docs/critical-path-study.md 10.141 IU1, 10.171 item 4): an inline upload over pages
+// a cache holds (RasterizerVulkan::AccelerateInlineToMemory), under the same conditions and only with render_marks=ledger.
 inline constexpr std::array<Machine::Mode, 3> kPostedBufferOpsModes{{
     {"off", "compat", ""},
     {"staged", "experimental",
-     "diagnostic: a DMA buffer copy or clear that could be posted runs in a detached command scope replayed on the back "
-     "thread after the catch-up of before"},
+     "diagnostic: a DMA buffer copy or clear (or, with render_marks=ledger, an inline upload) that could be posted runs in "
+     "a detached command scope replayed on the back thread after the catch-up of before"},
     {"on", "experimental",
-     "relaxed, declared (critical-path-study.md 10.133 B2): a DMA buffer copy or clear whose fences, guard and list pages "
-     "allow it is posted to the render thread instead of catching it up (render_thread=on; inactive otherwise, said in the "
-     "log)"},
+     "relaxed, declared (critical-path-study.md 10.133 B2, 10.141 IU1): a DMA buffer copy or clear (or, with "
+     "render_marks=ledger, an inline upload) whose fences, guard and list pages allow it is posted to the render thread "
+     "instead of catching it up (render_thread=on; inactive otherwise, said in the log)"},
 }};
 // cpu_write_texture_notice (docs/critical-path-study.md 10.126 G1 consumer 3, 10.133 T2; video_core/draw_shortcuts.h
 // NoteTextureNotice and CompleteTextureNotices): the texture half of a guest CPU write the buffer cache does not hold

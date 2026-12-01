@@ -2660,18 +2660,19 @@ TEST_CASE("policy posted_buffer_ops: off by default, staged and on selectable, s
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", posted_buffer_ops=on (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
-            "10.133 B2): a DMA buffer copy or clear whose fences, guard and list pages allow it is posted to the render "
-            "thread instead of catching it up (render_thread=on; inactive otherwise, said in the log); boundary: "
-            "process)" + cpu_write_texture_notice_default));
+            "10.133 B2, 10.141 IU1): a DMA buffer copy or clear (or, with render_marks=ledger, an inline upload) whose "
+            "fences, guard and list pages allow it is posted to the render thread instead of catching it up "
+            "(render_thread=on; inactive otherwise, said in the log); boundary: process)" +
+            cpu_write_texture_notice_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "posted_buffer_ops=staged"}});
         CHECK(s.posted_buffer_ops == P::PostedBufferOps::Staged);
         CHECK(s.resolution.problems.empty());
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", posted_buffer_ops=staged (origin: EDEN_POLICY; experimental: diagnostic: a DMA buffer copy or clear that "
-            "could be posted runs in a detached command scope replayed on the back thread after the catch-up of before; "
-            "boundary: process)" + cpu_write_texture_notice_default));
+            ", posted_buffer_ops=staged (origin: EDEN_POLICY; experimental: diagnostic: a DMA buffer copy or clear (or, "
+            "with render_marks=ledger, an inline upload) that could be posted runs in a detached command scope replayed "
+            "on the back thread after the catch-up of before; boundary: process)" + cpu_write_texture_notice_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "posted_buffer_ops=off"}});

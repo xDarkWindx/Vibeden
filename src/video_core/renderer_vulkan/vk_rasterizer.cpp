@@ -1959,6 +1959,14 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                             : "a DMA buffer copy or clear with the fences not delayed, no range the stream-write guard "
                               "holds and no list page at its destination is posted to the render thread; the copies with "
                               "an image catch up themselves");
+            // docs/critical-path-study.md 10.141 IU1 (10.171 item 4): the third operation, and whether it can act.
+            LOG_INFO(Render_Vulkan, "[PostedBufferOps] inline uploads over pages a cache holds: {}",
+                     render_marks == VideoCommon::RenderMarks::Mode::Ledger
+                         ? "taken like the other two with the same conditions (render_marks=ledger: the guard's answer "
+                           "means no live image and no active report on the pages, so no texture notice and no query "
+                           "invalidation; the shader notice stays on the back thread)"
+                         : "refused (render_marks is not ledger: counted as 'render marks not ledger'); they catch up "
+                           "as with off");
         } else {
             LOG_WARNING(Render_Vulkan,
                         "[PostedBufferOps] posted_buffer_ops={} is inactive: it acts only with render_thread=on (here "
@@ -7221,20 +7229,37 @@ bool RasterizerVulkan::RunBufferOpDetached(VideoCommon::BufferCommands::Packet& 
 
 bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind kind, GPUVAddr src_address,
                                           GPUVAddr dest_address, u64 amount, u32 value) {
+    if (const std::optional<bool> taken = TryPostedBufferOp(kind, src_address, dest_address, amount, value)) {
+        return *taken;
+    }
+    // The path of before: R caught up, the body of before.
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
+    return kind == VideoCommon::RenderView::BufferOpKind::Copy
+               ? accelerate_dma.BufferCopyCaughtUp(src_address, dest_address, amount)
+               : accelerate_dma.BufferClearCaughtUp(dest_address, amount, value);
+}
+
+std::optional<bool> RasterizerVulkan::TryPostedBufferOp(VideoCommon::RenderView::BufferOpKind kind, GPUVAddr src_address,
+                                                        GPUVAddr dest_address, u64 amount, u32 value,
+                                                        std::span<const u8> inline_data, bool context_ok) {
     namespace RV = VideoCommon::RenderView;
     namespace RT = VideoCommon::RenderThread;
     const bool copy = kind == RV::BufferOpKind::Copy;
-    const u64 dest_size = copy ? amount : amount * sizeof(u32); // a clear's amount is in words (BufferCache::DMAClear)
+    const bool inline_upload = kind == RV::BufferOpKind::Inline;
+    // A clear's amount is in words (BufferCache::DMAClear); a copy's and an inline upload's in bytes.
+    const u64 dest_size = kind == RV::BufferOpKind::Clear ? amount * sizeof(u32) : amount;
     RV::BufferOpInputs in;
     in.mode = posted_buffer_ops;
     in.kind = kind;
-    in.can_post = CanPostPacket();
+    // IU1 (10.171 item 4): only the ledger's guard says no image lives on the pages.
+    in.ledger = render_marks == VideoCommon::RenderMarks::Mode::Ledger;
+    in.can_post = context_ok && CanPostPacket();
     // Read once (as F1), and the decision travels into the operation: while it runs (posted or staged) the cache's write
     // synchronizations follow BeginBufferOpNoGpuWait instead of reading the fence settings again (10.135 B2-B2).
     in.fences_delayed = VideoCommon::FencesDelayed();
     PostedSlot* slot = nullptr;
     bool preparing = false;
-    if (in.mode == RV::PostedBufferOpsMode::On && in.can_post && !in.fences_delayed) {
+    if (in.mode == RV::PostedBufferOpsMode::On && in.can_post && !in.fences_delayed && (!inline_upload || in.ledger)) {
         // Before the cache's lock: the wait for a free slot may wait for R. An operation that then takes the path of
         // before leaves the slot unposted (as a refused WFI does).
         slot = BeginPostedPacket();
@@ -7312,7 +7337,29 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
         lock_mark.reset();
         lock.unlock();
     }
+    const auto run_inline = [&] {
+        const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
+        buffer_cache.BeginBufferOpNoGpuWait(); // B2-B2, as below
+        SCOPE_EXIT {
+            buffer_cache.EndBufferOpNoGpuWait();
+        };
+        // 10.147 IU1-B1: the guest write and the buffer cache's part on the one device range the guard, the list page test
+        // and the stamp checked; never the GPU address again (a remap after the last check would write pages nobody
+        // checked). The guest words first, as on the path of before. No texture notice and no query invalidation follow
+        // (10.172 item 4): the ledger's guard found no live image and no active report on the pages.
+        const DAddr device_address = dest_range->address;
+        VideoCommon::BackStats::NoteUnifiedMemoryWrite(device_address, amount); // UM-1, statistics only
+        device_memory.WriteBlockUnsafe(device_address, inline_data.data(), amount);
+        const bool uploaded = buffer_cache.InlineMemory(device_address, amount, inline_data);
+        if (!uploaded) {
+            buffer_cache.WriteMemory(device_address, amount);
+        }
+        return uploaded;
+    };
     const auto run = [&] {
+        if (inline_upload) {
+            return run_inline();
+        }
         const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
         // B2-B2: run only by the posted and staged routes, which decided "no GPU wait" (fences not delayed); set and
         // cleared under the take of the cache's lock the operation runs in.
@@ -7364,8 +7411,10 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
         if (took_carried) {
             posted.has_pending_carried.store(false, std::memory_order_release); // after the post (see TryPostDraw)
         }
+        NoteInlineShaders(inline_upload, dest_range->address, amount);
         RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.taken, 1);
         RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.copies, copy ? 1 : 0);
+        RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.inlines, inline_upload ? 1 : 0);
         return result;
     }
     case RV::BufferOpRoute::Staged: {
@@ -7381,23 +7430,31 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
             result = RunBufferOpDetached(packet, nullptr, run);
             buffer_cache.runtime.ReplayDetached(packet, {}, 0);
         }
+        NoteInlineShaders(inline_upload, dest_range->address, amount);
         RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.taken, 1);
         RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.copies, copy ? 1 : 0);
+        RV::PostedBufferOpCounters::Add(RV::posted_buffer_op_counters.inlines, inline_upload ? 1 : 0);
         return result;
     }
     case RV::BufferOpRoute::CatchUp:
         break;
     }
-    // The path of before: R caught up, the body of before (unposted slot left as it is).
+    // The path of before, the caller's (unposted slot left as it is).
     if (preparing) {
         submit_gate.EndPrepare();
         preparing = false;
     }
     RV::PostedBufferOpCounters::Add(
         RV::posted_buffer_op_counters.fallbacks[static_cast<std::size_t>(decision.fallback)], 1);
-    CatchUpRender(RV::CatchUpSite::BlitCopy);
-    return copy ? accelerate_dma.BufferCopyCaughtUp(src_address, dest_address, amount)
-                : accelerate_dma.BufferClearCaughtUp(dest_address, amount, value);
+    return std::nullopt;
+}
+
+void RasterizerVulkan::NoteInlineShaders(bool inline_upload, DAddr device_address, u64 size) {
+    // 10.171 item 4: the shader notice of an inline upload stays on E after the write, as on the path of before; the
+    // guard's shader test (ProbeStreamWrite) already refused a page with a shader entry or a removal pending.
+    if (inline_upload) {
+        pipeline_cache.InvalidateRegion(device_address, size);
+    }
 }
 
 namespace {
@@ -7426,11 +7483,12 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     // anything on (every page quiet, no shader removal pending, the statistics' comparison off) is written by E without
     // catching the render thread up: R's earlier packets reach those pages through no cache. Anything else catches up first,
     // as before. The bits are asked before the write (R must not see the new words if it is caught up).
-    if (render_thread_on && !EDEN_INLINE_DEFER_ON()) {
+    const bool without_defer = render_thread_on && !EDEN_INLINE_DEFER_ON();
+    const bool compare = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                                        VideoCommon::BackStatsSelection::Level::Full);
+    if (without_defer) {
         VideoCommon::QuietPages* const pages = VideoCommon::SessionQuietPages();
         const auto inline_device = gpu_memory->GpuToCpuAddress(address);
-        const bool compare = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
-                                                            VideoCommon::BackStatsSelection::Level::Full);
         if (pages != nullptr && inline_device && !compare && pages->AllQuiet(*inline_device, copy_size) &&
             !pipeline_cache.HasPendingRemovals()) {
             const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
@@ -7441,9 +7499,19 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
             }
             return;
         }
-        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_caught_up, 1);
+    }
+    // docs/critical-path-study.md 10.141 IU1 (posted_buffer_ops other than off, which needs render_thread=on): pages some
+    // cache holds, written by E and posted as a buffer operation when the decision allows it (render_marks=ledger, the
+    // guard, the fence, the list page, one verified device range); otherwise the path of before below, its reason counted.
+    if (posted_buffer_ops != VideoCommon::RenderView::PostedBufferOpsMode::Off) [[unlikely]] {
+        if (TryPostedBufferOp(VideoCommon::RenderView::BufferOpKind::Inline, 0, address, copy_size, 0, memory,
+                              without_defer && !compare)) {
+            return;
         }
+    }
+    if (without_defer && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                                        VideoCommon::BackStatsSelection::Level::Medium)) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_caught_up, 1);
     }
     CatchUpCensus::NoteBlit(CatchUpCensus::Blit::InlineToMemory, render_thread_on, render_thread.get(), false);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
