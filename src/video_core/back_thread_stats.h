@@ -579,6 +579,12 @@ struct Shared {
     std::atomic<u64> held_verify_checks{};      ///< Mirror hits re-asked under the lock (verify)
     std::atomic<u64> held_verify_disagree{};    ///< ... where the locked question did not say held
     std::atomic<u64> held_verify_disagree_total{}; ///< The same, never taken by a window: process total
+    // docs/critical-path-study.md 10.145 (UB1), uniform_keep_index other than sweep: the guest writes NoteUniformWrite asked
+    // the uniform keep owner about, by its answer (no keep on the pages, keeps by page, index in doubt and swept), the
+    // keeps they ended, and verify's comparisons and disagreements (must be 0). Counted by the buffer cache under its lock
+    // and added here once per TickFrame.
+    std::atomic<u64> keep_index_asked{}, keep_index_none{}, keep_index_some{}, keep_index_doubt{}, keep_index_ended{},
+        keep_index_compared{}, keep_index_disagree{};
     // BufferCache::IsRegionGpuModified (under the buffer cache lock, any thread).
     // Calls the front queues around command lists (any thread runs them without the split).
     std::atomic<u64> list_start{};   ///< GPU::InvalidateGPUCache: applying held guest writes

@@ -609,14 +609,18 @@ namespace UniformKeepIndex {
 
 /// The modes of uniform_keep_index (core/policy_registry.h UniformKeepIndex has the same values). Sweep: every slot is
 /// tested, the path of before. Page: the owner answers and only the slots it names are tested; in doubt, every slot.
-enum class Mode : std::uint8_t { Sweep = 0, Page = 1 };
+/// Verify: every slot is tested and decides, and the set page would have ended is compared with it (a difference is a
+/// disagreement: the index lost a keep or named a wrong one).
+enum class Mode : std::uint8_t { Sweep = 0, Page = 1, Verify = 2 };
 
 using SlotMask = UniformKeepPages::SlotMask;
 
 struct Decision {
     SlotMask ended{};                  ///< the slots whose keep the write ends
     UniformKeepPages::Answer answer{}; ///< what the owner answered (Sweep: not asked, None)
-    bool swept{};                      ///< every slot was tested (Sweep, or Page in doubt)
+    bool swept{};                      ///< every slot was tested (Sweep, Verify, or Page in doubt)
+    bool compared{};                   ///< Verify, with an owner that answered (not in doubt)
+    bool disagree{};                   ///< ... and the set by the index differed from the sweep's
 };
 
 /// The slots below `slot_count` whose keep `overlaps`.
@@ -664,7 +668,15 @@ template <class Overlaps>
         decision.swept = true;
         return decision;
     }
-    decision.ended = FilterSlots(candidates, slot_count, overlaps);
+    const SlotMask by_index = FilterSlots(candidates, slot_count, overlaps);
+    if (mode == Mode::Verify) {
+        decision.ended = SweepSlots(slot_count, overlaps);
+        decision.swept = true;
+        decision.compared = true;
+        decision.disagree = by_index != decision.ended;
+        return decision;
+    }
+    decision.ended = by_index;
     return decision;
 }
 

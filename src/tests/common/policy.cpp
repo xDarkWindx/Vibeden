@@ -2940,7 +2940,7 @@ TEST_CASE("policy handle_table_read: lend by default, verify selectable, said in
     CHECK(P::IndexOf("handle_table_read") == P::kEntries.size() - 2);
 }
 
-TEST_CASE("policy uniform_keep_index: sweep by default, page selectable, said in the effective line; no alias",
+TEST_CASE("policy uniform_keep_index: sweep by default, page and verify selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/critical-path-study.md 10.145 UB1: how a guest write finds the uniform keeps it ends.
     CHECK(Resolve().uniform_keep_index == P::UniformKeepIndex::Sweep);
@@ -2960,6 +2960,15 @@ TEST_CASE("policy uniform_keep_index: sweep by default, page selectable, said in
             "sweeps (critical-path-study.md 10.145 UB1; where keeps exist); boundary: process)"));
     }
     {
+        const auto s = Resolve({{"EDEN_POLICY", "uniform_keep_index=verify"}});
+        CHECK(s.uniform_keep_index == P::UniformKeepIndex::Verify);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", uniform_keep_index=verify (origin: EDEN_POLICY; experimental: diagnostic: the sweep decides, and the keeps "
+            "the page index would have ended are compared with it; a difference is counted (disagree) and logged; "
+            "boundary: process)"));
+    }
+    {
         const auto s = Resolve({{"EDEN_POLICY", "uniform_keep_index=sweep"}});
         CHECK(s.uniform_keep_index == P::UniformKeepIndex::Sweep);
         CHECK(P::Sel(s.resolution, "uniform_keep_index").origin == M::Origin::Policy);
@@ -2974,7 +2983,8 @@ TEST_CASE("policy uniform_keep_index: sweep by default, page selectable, said in
         CHECK(s.resolution.problems.empty());
     }
     for (const char* raw : {"uniform_keep_index=Page", "uniform_keep_index=1", "uniform_keep_index=",
-                            "uniform_keep_index=on", "uniform_keep_index=page,uniform_keep_index=sweep"}) {
+                            "uniform_keep_index=Verify", "uniform_keep_index=on",
+                            "uniform_keep_index=page,uniform_keep_index=sweep"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
         CHECK(s.uniform_keep_index == P::UniformKeepIndex::Sweep); // an invalid value keeps the default
@@ -2983,16 +2993,19 @@ TEST_CASE("policy uniform_keep_index: sweep by default, page selectable, said in
     }
     const auto& entry = P::kEntries[P::IndexOf("uniform_keep_index")];
     CHECK(entry.name == "uniform_keep_index");
-    REQUIRE(entry.modes.size() == 2);
+    REQUIRE(entry.modes.size() == 3);
     CHECK(entry.modes[0].name == "sweep");
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.modes[1].name == "page");
     CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.modes[2].name == "verify");
+    CHECK(entry.modes[2].classification == "experimental");
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (video_core/page_ledger.h UniformKeepIndex::Mode has the same values).
     CHECK(static_cast<int>(P::UniformKeepIndex::Sweep) == 0);
     CHECK(static_cast<int>(P::UniformKeepIndex::Page) == 1);
+    CHECK(static_cast<int>(P::UniformKeepIndex::Verify) == 2);
     CHECK(P::IndexOf("uniform_keep_index") == P::kEntries.size() - 1);
 }

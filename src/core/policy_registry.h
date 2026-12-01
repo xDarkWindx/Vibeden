@@ -601,13 +601,17 @@ inline constexpr std::array<Machine::Mode, 2> kHandleTableReadModes{{
 // how a guest write finds the uniform keeps it ends (BufferCache::NoteUniformWrite). "sweep": every slot is tested, the path
 // of before (with EDEN_KEEP_PAGE_FILTER's filter when that key is on). "page": the ledger's uniform keep owner answers
 // first, and only the keeps on the write's pages are tested; an index in doubt (full, or a range past the space) sweeps,
-// counted. Acts only where keeps exist (uniform_keep_reuse not off, the Vulkan backend); said once as [UniformKeepIndex].
-// No alias.
-inline constexpr std::array<Machine::Mode, 2> kUniformKeepIndexModes{{
+// counted. "verify": the sweep decides, and the set the index would have ended is compared with it (a difference is
+// counted, disagree, and logged). Acts only where keeps exist (uniform_keep_reuse not off, the Vulkan backend); said once
+// as [UniformKeepIndex]; counters on the "Uniform keep index" line. No alias.
+inline constexpr std::array<Machine::Mode, 3> kUniformKeepIndexModes{{
     {"sweep", "compat", ""},
     {"page", "experimental",
      "a guest write looks up the uniform keeps it ends by the pages of the ledger's uniform keep owner instead of "
      "testing every slot; an index in doubt sweeps (critical-path-study.md 10.145 UB1; where keeps exist)"},
+    {"verify", "experimental",
+     "diagnostic: the sweep decides, and the keeps the page index would have ended are compared with it; a difference "
+     "is counted (disagree) and logged"},
 }};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
@@ -768,7 +772,7 @@ enum class ComputeSides : std::uint8_t { Joint = 0, Split = 1 };
 enum class PostedFence : std::uint8_t { Off = 0, On = 1 };
 /// Projection of uniform_keep_index, in the order of its modes (docs/critical-path-study.md 10.145 UB1;
 /// video_core/page_ledger.h UniformKeepIndex::Mode has the same values).
-enum class UniformKeepIndex : std::uint8_t { Sweep = 0, Page = 1 };
+enum class UniformKeepIndex : std::uint8_t { Sweep = 0, Page = 1, Verify = 2 };
 
 /// Projection of handle_table_read, in the order of its modes (docs/critical-path-study.md 10.144 HT2).
 enum class HandleTableRead : std::uint8_t { Lend = 0, Verify = 1 };

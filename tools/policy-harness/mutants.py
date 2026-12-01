@@ -318,7 +318,8 @@ MUTATIONS = [
     ("uki-page-classified-compat", REGISTRY, r'\{"page", "experimental",', '{"page", "compat",'),
     ("uki-page-note-missing", REGISTRY, r'"a guest write looks up the uniform keeps it ends by the pages of the ledger\'s uniform keep owner instead of "\n     "testing every slot; an index in doubt sweeps \(critical-path-study\.md 10\.145 UB1; where keeps exist\)"', '""'),
     ("uki-projection-reads-neighbour", REGISTRY, r'static_cast<UniformKeepIndex>\(Sel\(resolution, "uniform_keep_index"\)\.mode\)', 'static_cast<UniformKeepIndex>(Sel(resolution, "posted_fence").mode)'),
-    ("uki-enum-order-swapped", REGISTRY, r'UniformKeepIndex : std::uint8_t \{ Sweep = 0, Page = 1 \}', 'UniformKeepIndex : std::uint8_t { Sweep = 1, Page = 0 }'),
+    ("uki-enum-order-swapped", REGISTRY, r'UniformKeepIndex : std::uint8_t \{ Sweep = 0, Page = 1, Verify = 2 \}', 'UniformKeepIndex : std::uint8_t { Sweep = 0, Page = 2, Verify = 1 }'),
+    ("uki-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the sweep decides', '{"verify", "compat",\n     "diagnostic: the sweep decides'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

@@ -85,9 +85,14 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                 keep_index_mode = static_cast<UniformKeepIndex::Mode>(keep_index);
                 uniform_keep_pages = VideoCommon::session_page_ledger.AttachUniformKeepPages();
                 LOG_INFO(HW_GPU,
-                         "[UniformKeepIndex] uniform_keep_index=page: a guest write asks the ledger's uniform keep owner "
-                         "and tests only the keeps on its pages; an index in doubt sweeps (docs/critical-path-study.md "
-                         "10.145 UB1); EDEN_KEEP_PAGE_FILTER does not act");
+                         "[UniformKeepIndex] uniform_keep_index={}: {}; an index in doubt sweeps "
+                         "(docs/critical-path-study.md 10.145 UB1); EDEN_KEEP_PAGE_FILTER does not act; counters on the "
+                         "\"Uniform keep index\" line",
+                         keep_index == Core::Policy::UniformKeepIndex::Verify ? "verify" : "page",
+                         keep_index == Core::Policy::UniformKeepIndex::Verify
+                             ? "every slot is swept and decides, and the keeps the page index would have ended are "
+                               "compared (a difference is a disagreement, logged)"
+                             : "a guest write asks the ledger's uniform keep owner and tests only the keeps on its pages");
             } else {
                 LOG_INFO(HW_GPU, "[UniformKeepIndex] uniform_keep_index is inactive: uniform_keep_reuse=off sets no keep");
             }
@@ -221,6 +226,19 @@ void BufferCache<P>::TickFrame() {
         return;
     }
     InvalidateAllUniformKeeps(UniformCensus::Death::Tick);
+    if (uniform_keep_pages != nullptr) {
+        // 10.145 UB1: the frame's counts, once per frame, to the statistics' window.
+        auto& shared = VideoCommon::BackStats::shared;
+        const auto add = [](std::atomic<u64>& total, u64 value) { total.fetch_add(value, std::memory_order_relaxed); };
+        add(shared.keep_index_asked, keep_index_counts.asked);
+        add(shared.keep_index_none, keep_index_counts.none);
+        add(shared.keep_index_some, keep_index_counts.some);
+        add(shared.keep_index_doubt, keep_index_counts.doubt);
+        add(shared.keep_index_ended, keep_index_counts.ended);
+        add(shared.keep_index_compared, keep_index_counts.compared);
+        add(shared.keep_index_disagree, keep_index_counts.disagree);
+        keep_index_counts = {};
+    }
     runtime.TickFrame(slot_buffers);
 
     // Calculate hits and shots and move hit bits to the right

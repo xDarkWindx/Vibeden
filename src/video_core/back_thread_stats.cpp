@@ -555,6 +555,27 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         }
     }
 
+    // docs/critical-path-study.md 10.145 UB1: printed at every level while uniform_keep_index is not sweep (zeros where no
+    // keep is set: OpenGL, uniform_keep_reuse=off, said at start as [UniformKeepIndex]); verify's disagreement (must be 0)
+    // is the line's alarm. Taken every window.
+    {
+        const u64 asked = Take(shared.keep_index_asked);
+        const u64 no_keep = Take(shared.keep_index_none);
+        const u64 some = Take(shared.keep_index_some);
+        const u64 doubt = Take(shared.keep_index_doubt);
+        const u64 ended = Take(shared.keep_index_ended);
+        const u64 compared = Take(shared.keep_index_compared);
+        const u64 disagree = Take(shared.keep_index_disagree);
+        if (const auto keep_mode = Core::Policy::Session().uniform_keep_index;
+            keep_mode != Core::Policy::UniformKeepIndex::Sweep) {
+            STATS_LINE(Perf, Basic, disagree != 0,
+                       "Uniform keep index ({}): writes asked {:.0f}/s: no keep on the pages {:.0f}/s, keeps by page "
+                       "{:.0f}/s, swept in doubt {:.0f}/s; keeps ended {:.0f}/s; verify compared {}, disagree {}",
+                       keep_mode == Core::Policy::UniformKeepIndex::Verify ? "verify" : "page", per_s(asked), per_s(no_keep),
+                       per_s(some), per_s(doubt), per_s(ended), compared, disagree);
+        }
+    }
+
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
     const u64 method_like = d.ring_ticks[0] + d.ring_ticks[1] + d.ring_ticks[2];

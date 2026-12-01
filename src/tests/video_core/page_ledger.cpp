@@ -854,3 +854,31 @@ TEST_CASE("uniform keep index: page and sweep end the same keeps, write after wr
     CHECK(differ == 0);
     CHECK(ended > 100); // the writes did end keeps
 }
+
+TEST_CASE("uniform keep index: verify sweeps and decides, and an index that lost a keep disagrees", "[page-ledger]") {
+    Keeps keeps;
+    keeps.Set(4, 0x30000, 0x100);
+    keeps.Set(70, 0x31000, 0x100);
+    // Agreeing: the write's keeps are the index's.
+    UKI::Decision decision = keeps.Write(UKI::Mode::Verify, 0x31000, 4);
+    CHECK(decision.swept);
+    CHECK(decision.compared);
+    CHECK_FALSE(decision.disagree);
+    CHECK(decision.ended == Slots({70}));
+    // A keep live in the buffer cache that the owner never heard of (what a missed publication would leave).
+    keeps.keeps[12] = Keep{0x30010, 8, true};
+    decision = keeps.Write(UKI::Mode::Verify, 0x30000, 0x100);
+    CHECK(decision.compared);
+    CHECK(decision.disagree);
+    CHECK(decision.ended == Slots({4, 12})); // the sweep decides: the lost keep ends too
+    CHECK_FALSE(keeps.keeps[12].kept);
+    // In doubt there is no index set to compare: swept, not compared.
+    keeps.Set(6, 0x32000, 0x10);
+    keeps.owner.Add(UniformKeepPages::kSlots, 0, 1);
+    decision = keeps.Write(UKI::Mode::Verify, 0x32000, 4);
+    CHECK(decision.answer == Answer::Doubt);
+    CHECK(decision.swept);
+    CHECK_FALSE(decision.compared);
+    CHECK_FALSE(decision.disagree);
+    CHECK(decision.ended == Slots({6}));
+}

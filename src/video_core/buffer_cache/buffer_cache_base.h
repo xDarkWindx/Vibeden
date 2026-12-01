@@ -839,7 +839,31 @@ public:
         };
         const UniformKeepIndex::Decision decision = UniformKeepIndex::Decide(
             keep_index_mode, *uniform_keep_pages, addr, write_end - addr, KEEP_SLOTS, overlaps);
+        ++keep_index_counts.asked;
+        switch (decision.answer) {
+        case UniformKeepPages::Answer::None:
+            ++keep_index_counts.none;
+            break;
+        case UniformKeepPages::Answer::Some:
+            ++keep_index_counts.some;
+            break;
+        case UniformKeepPages::Answer::Doubt:
+            ++keep_index_counts.doubt;
+            break;
+        }
+        keep_index_counts.compared += decision.compared ? 1 : 0;
+        if (decision.disagree) [[unlikely]] {
+            ++keep_index_counts.disagree;
+            static Common::LogBudget disagree_budget{20};
+            if (const auto note = disagree_budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[UniformKeepIndex] verify disagree #{}: write addr={:#x} size={:#x}: the page index would not "
+                          "have ended the same keeps as the sweep",
+                          note.total, addr, write_end - addr);
+            }
+        }
         UniformKeepIndex::ForEachSlot(decision.ended, [&](size_t slot) {
+            ++keep_index_counts.ended;
             auto& k = uniform_keeps[slot / NUM_GRAPHICS_UNIFORM_BUFFERS][slot % NUM_GRAPHICS_UNIFORM_BUFFERS];
             if (UniformCensus::Enabled()) [[unlikely]] {
                 ++uniform_census.deaths[static_cast<size_t>(UniformCensus::Death::Write)];
@@ -1414,6 +1438,17 @@ private:
     }
     UniformKeepPages* uniform_keep_pages = nullptr;
     UniformKeepIndex::Mode keep_index_mode = UniformKeepIndex::Mode::Sweep;
+    /// The writes NoteUniformWriteByIndex asked about, by answer, and what they ended; added to BackStats::shared by
+    /// TickFrame (the "Uniform keep index" line). Guarded by mutex.
+    struct KeepIndexCounts {
+        u64 asked{};
+        u64 none{};
+        u64 some{};
+        u64 doubt{};
+        u64 ended{};
+        u64 compared{};
+        u64 disagree{};
+    } keep_index_counts{};
     u64 keep_filter_skips = 0;
     u64 keep_filter_sweeps = 0;
     const void* last_ubo_channel_state = nullptr;

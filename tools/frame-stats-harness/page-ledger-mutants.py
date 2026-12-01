@@ -113,6 +113,10 @@ MUTATIONS = {
     "keep-page-neighbour-slot": ("            if (slot < slot_count && overlaps(slot)) {\n                ended[word]",
                                  "            if (slot < slot_count && overlaps(slot + 1)) {\n                ended[word]"),
     "keep-page-doubt-trusted": ("    if (decision.answer == UniformKeepPages::Answer::Doubt) {", "    if (false) {"),
+    # UB1: verify. Not comparing, and deciding by the index instead of the sweep:
+    "keep-verify-no-compare": ("        decision.disagree = by_index != decision.ended;", "        decision.disagree = false;"),
+    "keep-verify-decides-by-index": ("    if (mode == Mode::Verify) {\n        decision.ended = SweepSlots(slot_count, overlaps);",
+                                     "    if (mode == Mode::Verify) {\n        decision.ended = by_index;"),
 }
 
 # U2: the serial maximum and its window (render_pages.h), killed by the [page-ledger] cases of the pending position.
