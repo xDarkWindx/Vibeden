@@ -15,6 +15,7 @@ add_library(frontend_common STATIC
     play_time_manager.h
     settings_generator.h settings_generator.cpp
     mod_manager.h mod_manager.cpp
+    metadata_scraper/https_transport.cpp metadata_scraper/https_transport.h
     metadata_scraper/image.cpp metadata_scraper/image.h
     metadata_scraper/metadata_writer.cpp metadata_scraper/metadata_writer.h
     metadata_scraper/scraper.cpp metadata_scraper/scraper.h
@@ -22,7 +23,10 @@ add_library(frontend_common STATIC
     metadata_scraper/text.cpp metadata_scraper/text.h
     metadata_scraper/thegamesdb.cpp metadata_scraper/transport.h)
 
-target_link_libraries(frontend_common PRIVATE nlohmann_json::nlohmann_json)
+# The metadata scraper (8.24) speaks HTTPS through the httplib and OpenSSL that common already
+# links in every build (common/httplib.h turns TLS on), so it is not tied to ENABLE_WEB_SERVICE.
+target_link_libraries(frontend_common PRIVATE httplib::httplib nlohmann_json::nlohmann_json
+    OpenSSL::SSL OpenSSL::Crypto)
 
 if (ENABLE_UPDATE_CHECKER)
     target_link_libraries(frontend_common PRIVATE httplib::httplib)
