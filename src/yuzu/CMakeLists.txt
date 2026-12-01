@@ -474,9 +474,8 @@ endif ()
 
 # 8.12: the official theme packages are data, not resources. Each folder of dist/themes/ is copied to
 # <exe dir>/themes/<id>/ after every build (no install step needed to run from the build folder) and
-# installed next to the executable, where the catalog looks after the player's themes/ folder. The
-# list is read at configure time: a new package folder needs a CMake re-run.
-file(GLOB YUZU_THEME_ENTRIES LIST_DIRECTORIES true "${PROJECT_SOURCE_DIR}/dist/themes/*")
+# installed next to the executable, where the catalog looks after the player's themes/ folder.
+file(GLOB YUZU_THEME_ENTRIES LIST_DIRECTORIES true CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/dist/themes/*")
 set(YUZU_THEME_PACKAGES)
 foreach(entry IN LISTS YUZU_THEME_ENTRIES)
     if (IS_DIRECTORY "${entry}")
@@ -499,6 +498,16 @@ if(UNIX AND NOT APPLE)
     include(GNUInstallDirs)
     install(TARGETS yuzu)
     install(DIRECTORY ${YUZU_THEME_PACKAGES} DESTINATION "${CMAKE_INSTALL_BINDIR}/themes")
+    install(FILES
+        "${PROJECT_SOURCE_DIR}/dist/themes/THEMES.md"
+        "${PROJECT_SOURCE_DIR}/docs/config/theme-v1.schema.json"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}")
+elseif(WIN32)
+    install(DIRECTORY ${YUZU_THEME_PACKAGES} DESTINATION "themes")
+    install(FILES
+        "${PROJECT_SOURCE_DIR}/dist/themes/THEMES.md"
+        "${PROJECT_SOURCE_DIR}/docs/config/theme-v1.schema.json"
+        DESTINATION ".")
 endif()
 
 # The theme authoring files sit next to the executable: THEMES.md (the guide to paste into an AI agent)

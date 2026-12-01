@@ -627,6 +627,23 @@ function Invoke-Deploy($cfg, $tree) {
         $exclude = @('*.pdb', '*.ilk', '*.lib', '*.exp', 'eden.exe', 'eden-cli.exe', 'vibeden.exe', 'vibeden-cli.exe')
         & robocopy $bin $install /E /NFL /NDL /NJH /NJS /NP /XD (Join-Path $bin 'user') /XF @exclude | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)." }
+
+        # Ship official theme packages and authoring docs directly from the tree, so incremental builds
+        # or newly added dist/themes/* folders are always present next to the deployed executable.
+        $themesSrc = Join-Path $dir 'dist\themes'
+        if (Test-Path $themesSrc) {
+            $themesDst = Join-Path $install 'themes'
+            New-Item -ItemType Directory -Force $themesDst | Out-Null
+            Get-ChildItem $themesSrc -Directory | ForEach-Object {
+                $pkgDst = Join-Path $themesDst $_.Name
+                & robocopy $_.FullName $pkgDst /E /NFL /NDL /NJH /NJS /NP | Out-Null
+                if ($LASTEXITCODE -ge 8) { throw "robocopy theme '$($_.Name)' failed ($LASTEXITCODE)." }
+            }
+            $guide = Join-Path $themesSrc 'THEMES.md'
+            if (Test-Path $guide) { Copy-Item $guide $install -Force }
+        }
+        $schema = Join-Path $dir 'docs\config\theme-v1.schema.json'
+        if (Test-Path $schema) { Copy-Item $schema $install -Force }
     }
     Copy-Item $gui (Join-Path $install "$name.exe") -Force
     if ($cli) { Copy-Item $cli (Join-Path $install "$name-cli.exe") -Force }
