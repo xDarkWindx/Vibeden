@@ -523,7 +523,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         Core::Policy::Session().posted_dispatch == Core::Policy::PostedDispatch::On) {
         STATS_LINE(Perf, Basic, dispatch.replayed_early != 0, "{}",
                    RenderView::FormatPostedDispatch(
-                       dispatch, RenderPages::counters.dispatch_images.load(std::memory_order_relaxed), seconds));
+                       dispatch, RenderPages::counters.dispatch_images.load(std::memory_order_relaxed), seconds,
+                       ticks_per_us));
     }
 
     // docs/critical-path-study.md 10.133 T2: printed at every level while cpu_write_texture_notice is not locked (Vulkan

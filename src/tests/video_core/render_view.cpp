@@ -5239,6 +5239,17 @@ TEST_CASE("posted dispatch: E detaches both segments in order, each even when it
     }
 }
 
+TEST_CASE("posted dispatch: the pages a written image's range spans, partial ones included (DC3-F1)", "[render-view]") {
+    constexpr std::uint64_t bits = 12;
+    CHECK(V::PagesSpanned(0x10000, 0, bits) == 0);
+    CHECK(V::PagesSpanned(0x10000, 1, bits) == 1);
+    CHECK(V::PagesSpanned(0x10000, 0x1000, bits) == 1);
+    CHECK(V::PagesSpanned(0x10000, 0x1001, bits) == 2);
+    CHECK(V::PagesSpanned(0x10fff, 2, bits) == 2);    // straddles a page edge
+    CHECK(V::PagesSpanned(0x10800, 0x1000, bits) == 2); // a page's worth, not aligned
+    CHECK(V::PagesSpanned(0x10000, 0x400000, bits) == 0x400);
+}
+
 TEST_CASE("posted dispatch: the counters by answer and the line, taken every window", "[render-view]") {
     using R = V::DispatchPostRefusal;
     V::PostedDispatchCounters counters;
@@ -5250,6 +5261,8 @@ TEST_CASE("posted dispatch: the counters by answer and the line, taken every win
     V::PostedDispatchCounters::Add(counters.room_catch_ups, 4);
     V::PostedDispatchCounters::Add(counters.written_images, 5);
     V::PostedDispatchCounters::Add(counters.null_entries, 10);
+    V::PostedDispatchCounters::Add(counters.marked_pages, 12);
+    V::PostedDispatchCounters::Add(counters.marking_ticks, 2500000);
     V::PostedDispatchCounters::Add(counters.e_half_failed, 6);
     V::PostedDispatchCounters::Add(counters.play_failed, 7);
     V::PostedDispatchCounters::Add(counters.native_failures, 8);
@@ -5263,13 +5276,15 @@ TEST_CASE("posted dispatch: the counters by answer and the line, taken every win
     CHECK(empty.decided[static_cast<std::size_t>(R::Posted)] == 0);
     CHECK(empty.replayed_early == 0);
 
-    const std::string line = V::FormatPostedDispatch(s, 11, 1.0);
+    CHECK(empty.marked_pages == 0);
+    CHECK(empty.marking_ticks == 0);
+    const std::string line = V::FormatPostedDispatch(s, 11, 1.0, 1000.0);
     CHECK(line ==
           "Posted dispatch (docs/critical-path-study.md 10.153 DC3, posted_dispatch=on): posted 2/s; path of before by: "
           "policy 0/s, sides 0/s, render view 0/s, diagnostic 0/s, buffer sync 0/s, indirect 1/s, pipeline not built 0/s, "
           "texel buffers 0/s, grid limit 0/s, written image table 1/s; caught up after the post (option A): list copies "
           "0/s, early downloads 0/s, both 0/s; slot waits 3/s, descriptor room catch-ups 4/s; written images marked 5/s (null view "
-          "entries, not marked, 10/s); E half failed 6/s, render half failed 7/s (native 8/s); replayed early 9/s (must be 0); images registered on "
+          "entries, not marked, 10/s), pages marked 12/s, marking 2.50 ms/s; E half failed 6/s, render half failed 7/s (native 8/s); replayed early 9/s (must be 0); images registered on "
           "the render thread in a dispatch (process) 11");
 }
 

@@ -4659,6 +4659,9 @@ bool RasterizerVulkan::TryPostDispatch() {
     bool images_named = true;
     std::uint64_t written_images = 0;
     std::uint64_t null_entries = 0;
+    std::uint64_t marked_pages = 0;
+    // 10.172 item 1: the marking's size (pages, always) and time (with the statistics only: one relaxed load off).
+    const std::uint64_t marking_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     pipeline->ForEachWrittenImageIndex(slot.dispatch_half, [&](u32 index) {
         if (!images_named) {
             return;
@@ -4675,11 +4678,17 @@ bool RasterizerVulkan::TryPostDispatch() {
             return;
         }
         const VideoCommon::TextureEntryImage image = VideoCommon::ResolveTextureEntry(raw_entry, native_tiling);
-        images_named = posted.MarkSurfacePages(*gpu_memory, image.image_address,
-                                               VideoCommon::CalculateGuestSizeInBytes(image.info), number);
+        const std::uint64_t image_size = VideoCommon::CalculateGuestSizeInBytes(image.info);
+        marked_pages += RV::PagesSpanned(image.image_address, image_size, Core::DEVICE_PAGEBITS);
+        images_named = posted.MarkSurfacePages(*gpu_memory, image.image_address, image_size, number);
         ++written_images;
     });
+    // Counted at every post attempt that reached the marking, refused after it or not (what was marked stays).
     RV::PostedDispatchCounters::Add(counters.null_entries, null_entries);
+    RV::PostedDispatchCounters::Add(counters.marked_pages, marked_pages);
+    if (marking_start != 0) {
+        RV::PostedDispatchCounters::Add(counters.marking_ticks, BackStats::Stamp() - marking_start);
+    }
     // The generation again after the translations (the guard's rule, as NoteBlitSurfaces).
     std::atomic_thread_fence(std::memory_order_acquire);
     facts.written_images_named =

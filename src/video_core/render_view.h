@@ -2734,6 +2734,16 @@ struct DispatchPostFacts {
     return tables.tic_address + std::uint64_t{index} * 32;
 }
 
+/// DC3-F1 (docs/critical-path-study.md 10.172 item 1): the pages of `page_bits` a range spans, partial ones included (the
+/// size of a posted dispatch's marking: each written image's range is marked page by page). An empty range spans none.
+[[nodiscard]] constexpr std::uint64_t PagesSpanned(std::uint64_t address, std::uint64_t size,
+                                                   std::uint64_t page_bits) noexcept {
+    if (size == 0) {
+        return 0;
+    }
+    return ((address + size - 1) >> page_bits) - (address >> page_bits) + 1;
+}
+
 /// DC3-B4 (10.147): the pools a posted dispatch reads on R, TIC then TSC, each as the texture cache synchronizes it (the TSC
 /// with the TIC's limit under linked_tsc, as ComputeTables carries it): `note(address, limit)` for each, at the post, so
 /// that the pages join the guarded pools (the 3D's pools.Note) with this packet as their last use.
@@ -2811,6 +2821,8 @@ struct PostedDispatchCounters {
     std::atomic<std::uint64_t> room_catch_ups{};  ///< E caught R up for descriptor room before the half
     std::atomic<std::uint64_t> written_images{};  ///< written images whose pages E marked at a post
     std::atomic<std::uint64_t> null_entries{};    ///< written image entries the cache binds the null view for: not marked
+    std::atomic<std::uint64_t> marked_pages{};    ///< device pages of the written images' ranges E marked (DC3-F1)
+    std::atomic<std::uint64_t> marking_ticks{};   ///< Stamp ticks E spent reading entries and marking (statistics on)
     std::atomic<std::uint64_t> e_half_failed{};   ///< E's half threw (posted with its commands only, then rethrown)
     std::atomic<std::uint64_t> play_failed{};     ///< R's texture half failed: the dispatch was not recorded
     std::atomic<std::uint64_t> native_failures{}; ///< ... of them in native mode (handed to E through native_failures)
@@ -2819,7 +2831,7 @@ struct PostedDispatchCounters {
     struct Snapshot {
         std::array<std::uint64_t, DispatchPostRefusalCount> decided{};
         std::uint64_t catch_up_list{}, catch_up_early{}, catch_up_both{}, slot_waits{}, room_catch_ups{},
-            written_images{}, null_entries{}, e_half_failed{}, play_failed{}, native_failures{}, replayed_early{};
+            written_images{}, null_entries{}, marked_pages{}, marking_ticks{}, e_half_failed{}, play_failed{}, native_failures{}, replayed_early{};
     };
     [[nodiscard]] Snapshot Take() {
         const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
@@ -2834,6 +2846,8 @@ struct PostedDispatchCounters {
         s.room_catch_ups = take(room_catch_ups);
         s.written_images = take(written_images);
         s.null_entries = take(null_entries);
+        s.marked_pages = take(marked_pages);
+        s.marking_ticks = take(marking_ticks);
         s.e_half_failed = take(e_half_failed);
         s.play_failed = take(play_failed);
         s.native_failures = take(native_failures);
@@ -2866,12 +2880,19 @@ inline PostedDispatchCounters posted_dispatch_counters;
 
 /// The "Posted dispatch" line (printed while posted_dispatch=on). `dispatch_images`: the images R registered while it
 /// played posted dispatches (process; the declared leftover of 10.147 DC3-B4, render_pages.h). Its alarm (the caller's) is
-/// a forced replay inside E's half.
+/// a forced replay inside E's half. `ticks_per_us`: Stamp's calibration (0: the marking time reads 0).
 [[nodiscard]] inline std::string FormatPostedDispatch(const PostedDispatchCounters::Snapshot& s,
-                                                      std::uint64_t dispatch_images, double seconds) {
+                                                      std::uint64_t dispatch_images, double seconds,
+                                                      double ticks_per_us) {
     using ShaderBuildStats::Fixed;
     const auto per_s = [seconds](std::uint64_t count) {
         return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    const auto ms_per_s = [seconds, ticks_per_us](std::uint64_t ticks) {
+        return Fixed(seconds > 0.0 && ticks_per_us > 0.0 ? static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds
+                                                         : 0.0,
+                     2) +
+               " ms/s";
     };
     std::string line = "Posted dispatch (docs/critical-path-study.md 10.153 DC3, posted_dispatch=on): posted " +
                        per_s(s.decided[static_cast<std::size_t>(DispatchPostRefusal::Posted)]) + "; path of before by:";
@@ -2882,7 +2903,8 @@ inline PostedDispatchCounters posted_dispatch_counters;
            ", early downloads " + per_s(s.catch_up_early) + ", both " + per_s(s.catch_up_both) + "; slot waits " +
            per_s(s.slot_waits) + ", descriptor room catch-ups " + per_s(s.room_catch_ups) + "; written images marked " +
            per_s(s.written_images) + " (null view entries, not marked, " + per_s(s.null_entries) +
-           "); E half failed " + per_s(s.e_half_failed) + ", render half failed " +
+           "), pages marked " + per_s(s.marked_pages) + ", marking " +
+           ms_per_s(s.marking_ticks) + "; E half failed " + per_s(s.e_half_failed) + ", render half failed " +
            per_s(s.play_failed) + " (native " + per_s(s.native_failures) + "); replayed early " +
            per_s(s.replayed_early) + " (must be 0); images registered on the render thread in a dispatch (process) " +
            std::to_string(dispatch_images);
