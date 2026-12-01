@@ -457,7 +457,7 @@ MUTATIONS = [
     ("rdl-budget-ignores-frame", RDL, r'bytes <= kBytesPerFrame - frame_bytes', 'bytes <= kBytesPerFrame'),
     ("rdl-budget-not-reset", RDL, r'void NewFrame\(\) \{\n        frame_bytes = 0;', 'void NewFrame() {\n        frame_bytes = frame_bytes;'),
     # D1 (critical-path-study.md 10.42): the landing over CPU writes still held.
-    ("rdl-d1-early-ignores-held", RDL, r'if \(entry\.early && !held\.empty\(\)\) \{', 'if (false) {'),
+    ("rdl-d1-early-ignores-held", RDL, r'if \(entry\.early && !merged\.empty\(\)\) \{', 'if (false) {'),
     ("rdl-d1-early-lands-anyway", RDL, r'result\.dropped = true;\n            result\.written = 0;\n            return result;', 'result.dropped = true;'),
     ("rdl-d1-held-written", RDL, r'if \(!is_held\) \{\n                    write\(', 'if (true) {\n                    write('),
     ("rdl-d1-drop-bytes-zero", RDL, r'\{\n\s+result\.dropped_bytes \+= upper - lower;', '{\n                result.dropped_bytes += 0;'),
@@ -487,6 +487,14 @@ MUTATIONS = [
     ("rdl-d1-check-after-nothing-written", RDL, r'if \(out\.landing\.dropped \|\| out\.landing\.written == 0\) \{', 'if (out.landing.dropped) {'),
     ("rdl-d1-check-never", RDL, r'if \(out\.landing\.dropped \|\| out\.landing\.written == 0\) \{', 'if (true) {'),
     ("rdl-d1-written-not-recorded", RDL, r'written\.emplace_back\(addr, length\);', ''),
+    # critical-path-study.md 10.163 item 2 (LR1, read_landing=batch): the photo before taken after the first entry wrote; one
+    # photo for both checks; an early entry not dropped in a batch another entry marked.
+    ("rdl-lr1-photo-after-first-write", RDL, r'const auto before = photo\(\);',
+     '(void)Land(\n        entries.front(), [&](DAddr a, u64 o, u64 l) { write(std::size_t{0}, a, o, l); },\n'
+     '        [&](DAddr a, u64 l) { clean(std::size_t{0}, a, l); });\n    const auto before = photo();'),
+    ("rdl-lr1-one-photo", RDL, r'const auto second = observe\(\);', 'const auto& second = ((void)observe, before);'),
+    ("rdl-lr1-early-kept-in-marked-batch", RDL, r'if \(entry\.early && out\.marked_before\) \{',
+     'if (entry.early && (out.pending_apply || own[index].over_held != 0)) {'),
 
 
 ]

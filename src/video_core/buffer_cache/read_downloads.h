@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <deque>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -201,6 +202,10 @@ struct GuardedLanding {
     /// gone over the guest's newer ones), and the cache counts and says so.
     bool dropped_pending_apply{};
     bool landed_pending_apply{};
+    /// read_landing=batch only (critical-path-study.md 10.163 item 2, LR1): an early entry dropped whole (`dropped` is set
+    /// too) because its batch was marked by another entry: no byte of its own lay over a held write and no apply was
+    /// pending. The batch is more conservative than the entry landing, never less; this says what it cost.
+    bool dropped_for_batch{};
 };
 
 /// One held byte range, [lower, upper).
@@ -260,17 +265,28 @@ void SplitByHeld(DAddr lower, DAddr upper, const std::vector<HeldRange>& merged,
 ///    GPU-modified, so a read of them goes through the sync operation, which applies the held writes first.
 ///  - otherwise every piece lands except the bytes over a held write (the guest's newer bytes stay); `clean` as in Land.
 /// Residue (10.40, declared): a write a Gather already took and the caches have not applied yet is not in `held`.
+template <class Staging, class Write, class Clean>
+GuardedLanding LandGuardedMerged(const Entry<Staging>& entry, const std::vector<HeldRange>& merged, Write&& write,
+                                 Clean&& clean);
+
 template <class Staging, class Held, class Write, class Clean>
 GuardedLanding LandGuarded(const Entry<Staging>& entry, const Held& held, Write&& write, Clean&& clean) {
+    return LandGuardedMerged(entry, MergeHeld(held), write, clean);
+}
+
+/// LandGuarded with the held writes already merged (MergeHeld): the batch landing (read_landing=batch) merges its photo once
+/// for every entry of the batch.
+template <class Staging, class Write, class Clean>
+GuardedLanding LandGuardedMerged(const Entry<Staging>& entry, const std::vector<HeldRange>& merged, Write&& write,
+                                 Clean&& clean) {
     GuardedLanding result;
-    const std::vector<HeldRange> merged = MergeHeld(held);
     const auto count_over_held = [&](DAddr lower, DAddr upper, bool is_held) {
         if (is_held) {
             result.first_over_held = result.over_held == 0 ? lower : result.first_over_held;
             result.over_held += upper - lower;
         }
     };
-    if (entry.early && !held.empty()) {
+    if (entry.early && !merged.empty()) {
         for (const Copy& copy : entry.copies) {
             entry.land.ForEachInRange(copy.addr, copy.size, [&](DAddr lower, DAddr upper) {
                 result.dropped_bytes += upper - lower;
@@ -344,11 +360,22 @@ struct PostLandCheck {
 
 /// `written` and `held_after` are lists of (address, size); `epoch_*` the sum of the managers' GatherEpoch before ForEachHeld and
 /// after the landing; `pending_after_write` the PendingApplies read after it.
+template <class Written>
+PostLandCheck CheckAfterLandingMerged(const Written& written, const std::vector<HeldRange>& merged, bool pending_at_landing,
+                                      u64 epoch_before, u64 epoch_after, u32 pending_after_write);
+
 template <class Written, class HeldAfter>
 PostLandCheck CheckAfterLanding(const Written& written, const HeldAfter& held_after, bool pending_at_landing, u64 epoch_before,
                                 u64 epoch_after, u32 pending_after_write) {
-    PostLandCheck check;
     const std::vector<HeldRange> merged = MergeHeld(held_after);
+    return CheckAfterLandingMerged(written, merged, pending_at_landing, epoch_before, epoch_after, pending_after_write);
+}
+
+/// CheckAfterLanding with the held writes after the landing already merged (the batch merges its second photo once).
+template <class Written>
+PostLandCheck CheckAfterLandingMerged(const Written& written, const std::vector<HeldRange>& merged, bool pending_at_landing,
+                                      u64 epoch_before, u64 epoch_after, u32 pending_after_write) {
+    PostLandCheck check;
     if (!merged.empty()) {
         for (const auto& [addr, size] : written) {
             SplitByHeld(addr, addr + size, merged, [&](DAddr lower, DAddr upper, bool is_held) {
@@ -399,6 +426,133 @@ LandedChecked LandObserved(const Entry<Staging>& entry, const Held& held, bool p
     out.check = CheckAfterLanding(written, after.held, pending_apply, epoch_before, after.epoch, after.pending);
     if (out.check.Any() && entry.early) {
         entry.clean.ForEach([&](DAddr lower, DAddr upper) { retract(lower, upper - lower); });
+    }
+    return out;
+}
+
+/// What LandBatchObserved did (critical-path-study.md 10.163 item 2, LR1, read_landing=batch): one LandedChecked per entry, in
+/// the order given, and the marks of the batch.
+struct BatchLanding {
+    std::vector<LandedChecked> entries;
+    /// The photo before showed an apply pending (`pending_apply`) or a byte of some entry over a held write: every early
+    /// entry of the batch was dropped whole, every other one landed as LandGuarded lands it with that photo.
+    bool marked_before{};
+    bool pending_apply{};
+    /// The check after found a race or a Gather for some entry: every early entry that wrote left `early_landed`.
+    bool marked_after{};
+    /// The runs each photo held (before merging; 0 for the second when it was not taken) and whether it was taken (only
+    /// when some entry wrote, as LandObserved).
+    std::size_t held_before{};
+    std::size_t held_after{};
+    bool observed{};
+};
+
+/// The landing of every entry a call pops, with two photos of the CPU writes held instead of two per entry
+/// (critical-path-study.md 10.163 item 2, LR1): the entry landing walks every held write of every manager twice per entry,
+/// under the buffer cache's lock, on the thread of the guest that reads. The three windows of LandObserved become windows of
+/// the batch:
+///  - `photo()` (a PostState: the CPU writes held, the sum of the managers' GatherEpoch, `pending` not 0 when an apply was
+///    pending at either read around it) is taken once, before any entry writes. A batch with an apply pending, or with a
+///    byte of any entry over a held write, is marked: every early entry is dropped whole (as LandGuarded drops one that
+///    is itself over a held write or lands with an apply pending; `dropped_for_batch` when only the batch had it), every
+///    other entry lands without the held bytes (`landed_pending_apply` with the pending apply);
+///  - `observe()` is taken once, after the last entry wrote (only when some entry wrote). Each entry that wrote is checked
+///    against it (CheckAfterLanding): a write held at any moment between the two photos is held in the second or moved
+///    the epoch (a Gather took it), so the check sees it whatever entry it crossed. Any entry's race or Gather marks the
+///    batch: every early entry that wrote has its `clean` ranges given to `retract(index, addr, size)`.
+/// More conservative than the entry landing, never less, with one cost said: a write that arrives between two entries
+/// is not skipped by the later one (the entry landing would see it in that entry's own photo); it is caught by the
+/// check after, counted as a race, as a write that arrives during one entry's landing is today.
+/// `write(index, addr, offset, size)` and `clean(index, addr, size)` take the entry's index in `entries`.
+template <class Staging, class Photo, class Write, class Clean, class Observe, class Retract>
+BatchLanding LandBatchObserved(std::span<const Entry<Staging>> entries, Photo&& photo, Write&& write, Clean&& clean,
+                               Observe&& observe, Retract&& retract) {
+    BatchLanding out;
+    if (entries.empty()) {
+        return out;
+    }
+    const auto before = photo();
+    const std::vector<HeldRange> merged = MergeHeld(before.held);
+    out.held_before = before.held.size();
+    out.pending_apply = before.pending != 0;
+    // Each entry's own bytes over the photo, before any entry writes: an early entry must know whether a later entry
+    // marks the batch.
+    std::vector<GuardedLanding> own(entries.size());
+    bool over_any = false;
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        const Entry<Staging>& entry = entries[index];
+        GuardedLanding& counted = own[index];
+        for (const Copy& copy : entry.copies) {
+            entry.land.ForEachInRange(copy.addr, copy.size, [&](DAddr lower, DAddr upper) {
+                counted.dropped_bytes += upper - lower;
+                SplitByHeld(lower, upper, merged, [&](DAddr piece_lower, DAddr piece_upper, bool is_held) {
+                    if (is_held) {
+                        counted.first_over_held = counted.over_held == 0 ? piece_lower : counted.first_over_held;
+                        counted.over_held += piece_upper - piece_lower;
+                    }
+                });
+            });
+        }
+        over_any = over_any || counted.over_held != 0;
+    }
+    out.marked_before = out.pending_apply || over_any;
+    out.entries.resize(entries.size());
+    std::vector<std::pair<DAddr, u64>> written;
+    std::vector<std::size_t> written_end(entries.size());
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        const Entry<Staging>& entry = entries[index];
+        GuardedLanding& landing = out.entries[index].landing;
+        if (entry.early && out.marked_before) {
+            landing.dropped = true;
+            landing.dropped_bytes = own[index].dropped_bytes;
+            if (out.pending_apply) {
+                // As LandGuarded with `pending_apply`: the held writes were not the reason (over_held stays 0).
+                landing.dropped_pending_apply = true;
+            } else if (own[index].over_held != 0) {
+                landing.over_held = own[index].over_held;
+                landing.first_over_held = own[index].first_over_held;
+            } else {
+                landing.dropped_for_batch = true;
+            }
+        } else {
+            landing = LandGuardedMerged(
+                entry, merged,
+                [&](DAddr addr, u64 offset, u64 length) {
+                    write(index, addr, offset, length);
+                    written.push_back({addr, length});
+                },
+                [&](DAddr addr, u64 length) { clean(index, addr, length); });
+            // Only a read's entry lands with an apply pending (an early one was dropped above).
+            landing.landed_pending_apply = out.pending_apply;
+        }
+        written_end[index] = written.size();
+    }
+    if (written.empty()) {
+        return out;
+    }
+    const auto second = observe();
+    out.observed = true;
+    out.held_after = second.held.size();
+    const std::vector<HeldRange> merged_after = MergeHeld(second.held);
+    std::size_t begin = 0;
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        LandedChecked& landed = out.entries[index];
+        if (!landed.landing.dropped && landed.landing.written != 0) {
+            const std::span<const std::pair<DAddr, u64>> pieces(written.data() + begin, written_end[index] - begin);
+            landed.check = CheckAfterLandingMerged(pieces, merged_after, out.pending_apply, before.epoch, second.epoch,
+                                                   second.pending);
+            out.marked_after = out.marked_after || landed.check.Any();
+        }
+        begin = written_end[index];
+    }
+    if (out.marked_after) {
+        for (std::size_t index = 0; index < entries.size(); ++index) {
+            const GuardedLanding& landing = out.entries[index].landing;
+            if (entries[index].early && !landing.dropped && landing.written != 0) {
+                entries[index].clean.ForEach(
+                    [&](DAddr lower, DAddr upper) { retract(index, lower, upper - lower); });
+            }
+        }
     }
     return out;
 }

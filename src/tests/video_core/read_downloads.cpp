@@ -4,6 +4,8 @@
 // docs/draw-path-plan.md 32.186 (native_read_back=trap-async): video_core/buffer_cache/read_downloads.h, the read downloads
 // in flight between the GPU side's submission and the reader's landing. Run by tools/policy-harness (-O2, ASan+UBSan).
 
+#include <cstddef>
+#include <span>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -435,4 +437,265 @@ TEST_CASE("policy native_read_back, D1-B1 window 2: an entry that wrote nothing 
     CHECK(out.checked.landing.written == 0);
     CHECK(out.observed == 0);
     CHECK_FALSE(out.checked.check.Any());
+}
+
+// docs/critical-path-study.md 10.163 item 2 (LR1, read_landing=batch): the three windows of LandObserved as windows of a
+// batch of entries, with one photo of the held writes before the first entry and one after the last.
+namespace {
+using IndexedWrites = std::vector<std::tuple<std::size_t, u64, u64, u64>>; // entry, addr, offset, size
+using IndexedRanges = std::vector<std::tuple<std::size_t, u64, u64>>;      // entry, addr, size
+
+struct HeldState {
+    Held held;
+    u64 epoch = 7;
+    u32 pending = 0;
+};
+
+struct BatchRun {
+    RD::BatchLanding landed;
+    IndexedWrites writes;
+    IndexedRanges cleans;
+    IndexedRanges retracted;
+    int photos = 0;
+    int observed = 0;
+};
+
+// `before` is what the photo before reads, `after` what the photo after reads. With `gather_at_first_write` the first
+// write stands for a Gather that takes the held writes at that moment (they leave `before` and its epoch moves): a photo
+// taken after the first write would not see them.
+BatchRun LandBatch(const std::vector<Entry>& entries, HeldState before, const HeldState& after,
+                   bool gather_at_first_write = false) {
+    BatchRun out;
+    out.landed = RD::LandBatchObserved(
+        std::span<const Entry>(entries),
+        [&] {
+            ++out.photos;
+            return RD::PostState<Held>{before.held, before.epoch, before.pending};
+        },
+        [&](std::size_t index, u64 addr, u64 offset, u64 size) {
+            if (gather_at_first_write && out.writes.empty()) {
+                before.held.clear();
+                ++before.epoch;
+            }
+            out.writes.emplace_back(index, addr, offset, size);
+        },
+        [&](std::size_t index, u64 addr, u64 size) { out.cleans.emplace_back(index, addr, size); },
+        [&] {
+            ++out.observed;
+            return RD::PostState<Held>{after.held, after.epoch, after.pending};
+        },
+        [&](std::size_t index, u64 addr, u64 size) { out.retracted.emplace_back(index, addr, size); });
+    return out;
+}
+
+Entry MakeEarly(u64 tick, std::initializer_list<std::pair<u64, u64>> ranges) {
+    Entry entry = MakeEntry(tick, 1, ranges);
+    entry.early = true;
+    return entry;
+}
+
+// A read's entry over [0x1000, 0x1100), two early ones away from it, and an early one over [0x1080, 0x10a0).
+std::vector<Entry> FourEntries() {
+    std::vector<Entry> entries;
+    entries.reserve(4);
+    entries.push_back(MakeEntry(5, 1, {{0x1000, 0x100}}));
+    entries.push_back(MakeEarly(6, {{0x4000, 0x40}}));
+    entries.push_back(MakeEarly(7, {{0x6000, 0x20}, {0x6100, 0x10}}));
+    entries.push_back(MakeEarly(8, {{0x1080, 0x20}}));
+    return entries;
+}
+
+// An early entry, a read's entry and another early entry, apart from each other.
+std::vector<Entry> ThreeApart() {
+    std::vector<Entry> entries;
+    entries.reserve(3);
+    entries.push_back(MakeEarly(5, {{0x1000, 0x100}}));
+    entries.push_back(MakeEntry(6, 1, {{0x3000, 0x20}}));
+    entries.push_back(MakeEarly(7, {{0x5000, 0x40}}));
+    return entries;
+}
+} // namespace
+
+TEST_CASE("policy read_landing=batch, window 0: a write held before marks the batch; every early entry is dropped whole",
+          "[policy-pure]") {
+    const std::vector<Entry> entries = FourEntries();
+    const HeldState held{{{0x1010, 0x10}, {0x1090, 8}}, 7, 0};
+    const BatchRun out = LandBatch(entries, held, held);
+    CHECK(out.photos == 1);
+    CHECK(out.observed == 1); // the read's entry wrote: one check, after the last entry
+    CHECK(out.landed.marked_before);
+    CHECK_FALSE(out.landed.pending_apply);
+    CHECK(out.landed.held_before == 2);
+    REQUIRE(out.landed.entries.size() == 4);
+    // The read's entry lands without the held bytes, as LandGuarded.
+    const RD::GuardedLanding& read = out.landed.entries[0].landing;
+    CHECK_FALSE(read.dropped);
+    CHECK(read.written == 0x100 - 0x10 - 8);
+    CHECK(read.over_held == 0x18);
+    CHECK_FALSE(read.landed_pending_apply);
+    // The early entries with no byte over a held write are dropped for the batch.
+    for (const std::size_t index : {std::size_t{1}, std::size_t{2}}) {
+        INFO(index);
+        const RD::GuardedLanding& early = out.landed.entries[index].landing;
+        CHECK(early.dropped);
+        CHECK(early.dropped_for_batch);
+        CHECK_FALSE(early.dropped_pending_apply);
+        CHECK(early.over_held == 0);
+        CHECK(early.written == 0);
+    }
+    CHECK(out.landed.entries[1].landing.dropped_bytes == 0x40);
+    CHECK(out.landed.entries[2].landing.dropped_bytes == 0x30);
+    // The one over a held write is dropped for its own bytes.
+    const RD::GuardedLanding& own = out.landed.entries[3].landing;
+    CHECK(own.dropped);
+    CHECK_FALSE(own.dropped_for_batch);
+    CHECK(own.over_held == 8);
+    CHECK(own.first_over_held == 0x1090);
+    CHECK(own.dropped_bytes == 0x20);
+    // Nothing of a dropped entry is written or cleaned (its bytes stay GPU-modified).
+    for (const auto& written : out.writes) {
+        CHECK(std::get<0>(written) == 0);
+    }
+    CHECK(out.cleans == IndexedRanges{{0, 0x1000, 0x100}});
+    // The held writes were skipped, so the same writes after are not a race.
+    CHECK_FALSE(out.landed.marked_after);
+    CHECK(out.retracted.empty());
+}
+
+TEST_CASE("policy read_landing=batch, window 0: the photo is taken before the first entry writes", "[policy-pure]") {
+    const std::vector<Entry> entries = FourEntries();
+    // The held write over the read's entry is taken by a Gather at the first write; the check after sees the epoch moved.
+    const BatchRun out = LandBatch(entries, HeldState{{{0x1010, 0x10}}, 7, 0}, HeldState{{}, 8, 0}, true);
+    CHECK(out.photos == 1);
+    CHECK(out.landed.marked_before);
+    CHECK(out.landed.held_before == 1);
+    CHECK(out.landed.entries[0].landing.over_held == 0x10);
+    for (const std::size_t index : {std::size_t{1}, std::size_t{2}, std::size_t{3}}) {
+        INFO(index);
+        CHECK(out.landed.entries[index].landing.dropped);
+        CHECK(out.landed.entries[index].landing.dropped_for_batch);
+    }
+    // The read's entry crossed a Gather: counted on it.
+    CHECK(out.landed.entries[0].check.gather_during);
+    CHECK(out.landed.marked_after);
+    CHECK(out.retracted.empty()); // no early entry wrote
+}
+
+TEST_CASE("policy read_landing=batch, window 1: an apply pending drops every early entry and counts every other one",
+          "[policy-pure]") {
+    const std::vector<Entry> entries = FourEntries();
+    // Nothing visible is held; a Gather took writes the caches did not apply. The check after: the epoch moved, an apply
+    // still open; the batch already knew of one, so it is not a Gather during the landing.
+    const BatchRun out = LandBatch(entries, HeldState{{}, 7, 1}, HeldState{{}, 9, 2});
+    CHECK(out.landed.marked_before);
+    CHECK(out.landed.pending_apply);
+    const RD::GuardedLanding& read = out.landed.entries[0].landing;
+    CHECK_FALSE(read.dropped);
+    CHECK(read.landed_pending_apply);
+    CHECK(read.written == 0x100);
+    CHECK_FALSE(out.landed.entries[0].check.gather_during);
+    for (const std::size_t index : {std::size_t{1}, std::size_t{2}, std::size_t{3}}) {
+        INFO(index);
+        const RD::GuardedLanding& early = out.landed.entries[index].landing;
+        CHECK(early.dropped);
+        CHECK(early.dropped_pending_apply);
+        CHECK_FALSE(early.dropped_for_batch);
+        CHECK_FALSE(early.landed_pending_apply);
+        CHECK(early.over_held == 0);
+    }
+    CHECK(out.cleans == IndexedRanges{{0, 0x1000, 0x100}});
+    CHECK_FALSE(out.landed.marked_after);
+    // Without the apply pending, nothing marks the batch and every entry lands whole.
+    const BatchRun clear = LandBatch(entries, HeldState{}, HeldState{});
+    CHECK_FALSE(clear.landed.marked_before);
+    for (const RD::LandedChecked& landed : clear.landed.entries) {
+        CHECK_FALSE(landed.landing.dropped);
+        CHECK_FALSE(landed.landing.landed_pending_apply);
+    }
+    CHECK(clear.writes.size() == 5);
+}
+
+TEST_CASE("policy read_landing=batch, window 2: a write that arrives during the batch is a race, and every early entry "
+          "leaves early_landed",
+          "[policy-pure]") {
+    const std::vector<Entry> entries = ThreeApart();
+    // Nothing held before; after the last entry a write lies over the read's entry, and another beside every entry.
+    const BatchRun out = LandBatch(entries, HeldState{}, HeldState{{{0x3010, 8}, {0x9000, 0x40}}, 7, 0});
+    CHECK(out.photos == 1);
+    CHECK(out.observed == 1);
+    CHECK_FALSE(out.landed.marked_before);
+    CHECK(out.landed.held_after == 2);
+    CHECK(out.writes.size() == 3);
+    CHECK_FALSE(out.landed.entries[0].check.raced);
+    CHECK(out.landed.entries[1].check.raced);
+    CHECK(out.landed.entries[1].check.raced_bytes == 8);
+    CHECK_FALSE(out.landed.entries[2].check.raced);
+    CHECK(out.landed.marked_after);
+    // The early entries did not race themselves; the batch did: their bytes are not declared landed as the GPU had them.
+    CHECK(out.retracted == IndexedRanges{{0, 0x1000, 0x100}, {2, 0x5000, 0x40}});
+}
+
+TEST_CASE("policy read_landing=batch, window 2: a Gather that began during the batch marks every entry that wrote",
+          "[policy-pure]") {
+    const std::vector<Entry> entries = ThreeApart();
+    for (const HeldState& after : {HeldState{{}, 8, 0}, HeldState{{}, 7, 1}}) {
+        const BatchRun out = LandBatch(entries, HeldState{}, after);
+        for (const RD::LandedChecked& landed : out.landed.entries) {
+            CHECK(landed.check.gather_during);
+            CHECK_FALSE(landed.check.raced);
+        }
+        CHECK(out.landed.marked_after);
+        CHECK(out.retracted == IndexedRanges{{0, 0x1000, 0x100}, {2, 0x5000, 0x40}});
+    }
+    // Nothing happened: nothing counted, nothing retracted, still one check.
+    const BatchRun quiet = LandBatch(entries, HeldState{}, HeldState{});
+    CHECK_FALSE(quiet.landed.marked_after);
+    CHECK(quiet.retracted.empty());
+    CHECK(quiet.observed == 1);
+}
+
+TEST_CASE("policy read_landing=batch: an unmarked batch writes and cleans what the entry landing does, entry by entry",
+          "[policy-pure]") {
+    std::vector<Entry> entries;
+    entries.reserve(3);
+    entries.push_back(MakeEntry(5, 1, {{0x3000, 0x20}, {0x1000, 0x100}}));
+    entries.push_back(MakeEarly(6, {{0x1080, 0x40}}));
+    entries.push_back(MakeEntry(7, 1, {{0x7000, 0x10}}));
+    const BatchRun batch = LandBatch(entries, HeldState{}, HeldState{});
+    IndexedWrites writes;
+    IndexedRanges cleans;
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto [entry_writes, entry_cleans] = LandAll(entries[index]);
+        for (const auto& [addr, offset, size] : entry_writes) {
+            writes.emplace_back(index, addr, offset, size);
+        }
+        for (const auto& [addr, size] : entry_cleans) {
+            cleans.emplace_back(index, addr, size);
+        }
+        CHECK(batch.landed.entries[index].landing.written ==
+              LandChecked(entries[index], Held{}, false).checked.landing.written);
+    }
+    CHECK(batch.writes == writes);
+    CHECK(batch.cleans == cleans);
+    CHECK(batch.photos == 1);
+    CHECK(batch.observed == 1);
+}
+
+TEST_CASE("policy read_landing=batch: an empty batch takes no photo; a batch that wrote nothing is not checked",
+          "[policy-pure]") {
+    const BatchRun empty = LandBatch({}, HeldState{}, HeldState{});
+    CHECK(empty.photos == 0);
+    CHECK(empty.observed == 0);
+    CHECK(empty.landed.entries.empty());
+    std::vector<Entry> entries;
+    entries.reserve(2);
+    entries.push_back(MakeEntry(5, 1, {{0x1000, 0x10}}));
+    entries.push_back(MakeEarly(6, {{0x4000, 0x10}}));
+    // The read's entry is all held (writes nothing) and marks the batch (the early one is dropped): nothing to check.
+    const BatchRun held = LandBatch(entries, HeldState{{{0x1000, 0x10}}, 7, 0}, HeldState{{}, 9, 1});
+    CHECK(held.photos == 1);
+    CHECK(held.observed == 0);
+    CHECK(held.writes.empty());
+    CHECK_FALSE(held.landed.marked_after);
+    CHECK(held.landed.entries[1].landing.dropped_for_batch);
 }
