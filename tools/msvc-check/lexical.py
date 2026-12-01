@@ -10,6 +10,9 @@ compiles `!emit(x)` as a comma expression). Reachability is computed at the base
 Member hides a template parameter: in the out-of-class definition of a member template, a class member of the same name
 hides the template parameter (MSVC C2182/C2447, clang does not diagnose it).
 
+RTTI: the build compiles with /GR- (MSVC) and -fno-rtti, so `dynamic_cast` and `typeid` on a polymorphic object throw
+`std::__non_rtti_object` / `std::bad_typeid` at run time (the N2 `list_cut_target=verify` abort in the FE, 2026-12-01).
+
 Everything that cannot be decided is returned as a `not checked` or `failed` line, never dropped."""
 import collections
 import os
@@ -361,4 +364,34 @@ def template_step(tree, files, wanted_of):
                     out["findings"].append(f"{path}:{line}: template parameter '{p}' is hidden by member {cls}::{p} in "
                                            f"this out-of-class definition (MSVC C2182/C2447)")
     out["findings"] = list(dict.fromkeys(out["findings"]))
+    return out
+
+
+# ---- RTTI (the build has none) ---------------------------------------------------------------------------------------
+
+RTTI_WORDS = re.compile(r"\b(dynamic_cast|typeid)\b")
+RTTI_EXEMPT = "src/yuzu/"  # the Qt frontend is compiled with RTTI on its own terms; everything else follows src/CMakeLists.txt
+
+
+def rtti_step(tree, files, wanted_of):
+    """tree: working-tree Tree. files: changed paths (any suffix). wanted_of(path) -> set of changed lines or None (all).
+    Returns dict: examined, findings, notes, failures. Comments and literals are blanked, so a comment that names the
+    word is not a hit."""
+    out = {"examined": 0, "findings": [], "notes": [], "failures": []}
+    for path in files:
+        if not path.startswith("src/") or path.startswith(RTTI_EXEMPT) or path not in tree.files:
+            continue
+        try:
+            clean = tree.blanked(path)
+        except ReadError as e:
+            out["failures"].append(f"[failed] {e}")
+            continue
+        out["examined"] += 1
+        wanted = wanted_of(path)
+        for n, line in enumerate(clean.splitlines(), 1):
+            if wanted is not None and n not in wanted:
+                continue
+            for m in RTTI_WORDS.finditer(line):
+                out["findings"].append(f"{path}:{n}: '{m[1]}' needs RTTI and the build has none (/GR-, -fno-rtti): it throws "
+                                       f"std::__non_rtti_object / std::bad_typeid at run time; keep the type in a field")
     return out

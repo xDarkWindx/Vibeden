@@ -228,5 +228,24 @@ lex_case("template: only changed lines count (an old definition is not re-report
          {"src/v/r.cpp": TPL_HEAD + "template <typename Draw>\nvoid Rast::LendDraw(Draw&& draw) {}\nint z;\n"}, 0,
          ["0 finding(s)"], ["FINDING"])
 
+# RTTI rule (the build has /GR- and -fno-rtti; the N2 `dynamic_cast<const Maxwell3D*>` aborted the FE at run time).
+RTTI_BASE = {"src/yuzu/CMakeLists.txt": QT_CMAKE, "src/v/e.cpp": "int e;\n", "src/v/e.h": "int h;\n",
+             "src/yuzu/q.cpp": "int q;\n", "src/v/old.cpp": "struct B { virtual ~B(); };\nint* o(B* b) { return dynamic_cast<int*>(b); }\n"}
+lex_case("RTTI: dynamic_cast on a changed line of a .cpp outside src/yuzu -> finding",
+         RTTI_BASE, {"src/v/e.cpp": "int e;\nint* f(struct B* b) { return dynamic_cast<int*>(b); }\n"}, 1,
+         ["FINDING src/v/e.cpp:2: 'dynamic_cast' needs RTTI"])
+lex_case("RTTI: typeid on a changed line of a header -> finding", RTTI_BASE,
+         {"src/v/e.h": "int h;\nconst void* t = &typeid(int);\n"}, 1, ["FINDING src/v/e.h:2: 'typeid' needs RTTI"])
+lex_case("RTTI: the words in a comment, a string and as part of a longer name -> none", RTTI_BASE,
+         {"src/v/e.cpp": 'int e;\n// dynamic_cast typeid\nconst char* s = "typeid(x)";\nint my_typeid = 0;\nint dynamic_cast_count;\n'}, 0,
+         ["0 finding(s)"], ["FINDING"])
+lex_case("RTTI: a use under src/yuzu (Qt frontend) -> none", RTTI_BASE,
+         {"src/yuzu/q.cpp": "int q;\nint* f(struct B* b) { return dynamic_cast<int*>(b); }\n"}, 0, ["0 finding(s)"], ["FINDING"])
+lex_case("RTTI: an old use on an unchanged line of a file touched elsewhere -> none (changed lines only)", RTTI_BASE,
+         {"src/v/old.cpp": RTTI_BASE["src/v/old.cpp"] + "int z;\n"}, 0, ["0 finding(s)"], ["FINDING"])
+lex_case("RTTI: a changed line that keeps the old dynamic_cast -> finding", RTTI_BASE,
+         {"src/v/old.cpp": RTTI_BASE["src/v/old.cpp"].replace("int* o(", "int* o2(")}, 1,
+         ["FINDING src/v/old.cpp:2: 'dynamic_cast' needs RTTI"])
+
 print("msvc-check selftest:", "FAILED " + str(len(failures)) if failures else "all passed")
 sys.exit(1 if failures else 0)

@@ -9,7 +9,7 @@ sh tools/msvc-check/run.sh <base-commit>                 # changed lines of the 
 sh tools/msvc-check/run.sh <base> --all-lines -- <file>  # every line of the given files
 ```
 
-The last line is the result: files checked, partial, not checked, failed, findings, then the lexical rules (Qt keyword step, member hides a template parameter; see below). Exit 1 when there is a finding, 3 when a compiler run or a lexical rule failed (see MSVC-B1 closure below), 0 otherwise. About 20 s
+The last line is the result: files checked, partial, not checked, failed, findings, then the lexical rules (Qt keyword step, member hides a template parameter, RTTI; see below). Exit 1 when there is a finding, 3 when a compiler run or a lexical rule failed (see MSVC-B1 closure below), 0 otherwise. About 20 s
 for a usual delivery and 1 min for the 88 files changed between `main` and `dev` at `389d379`, on 4 cores.
 
 ## Mapping
@@ -241,3 +241,27 @@ with the rule altered): Qt step returns early 5; newly-reachable rule removed 1;
 old hits as findings 1; unreached files scanned 1; Qt-root files not exempt in the scan 1; unreadable-file failure swallowed at both
 sites 1 (at one site alone 0: the other site still reports it); template rule finds nothing 2; every parameter flagged 1; class
 not found silent 1; unqualified `Name(` accepted as a definition 1 (twice, two mutations); changed-line filter removed 1.
+
+## RTTI (coder, 2026-12-01; implemented in `lexical.py`, `rtti_step`)
+
+**Problem (verified).** `src/CMakeLists.txt` compiles with `/GR-` (MSVC) and `-fno-rtti`. A `dynamic_cast` or `typeid` on a
+polymorphic object then throws `std::__non_rtti_object` / `std::bad_typeid` at run time, not a compile error. `GpuSplit::SwitchEngine`
+used `dynamic_cast<const Maxwell3D*>(engine)` (N2 `list_cut_target=verify`) and aborted the FE at boot (`critical-path-study.md`
+10.173, 10.174 item 4). `gpu_split.cpp` does not compile in the cloud, so the clang pass could not see it either.
+
+**What runs** (every run, on the changed files, `.inc` includers included): in each changed file under `src/` and outside
+`src/yuzu/`, with comments, strings and character literals blanked, the whole words `dynamic_cast` and `typeid` on a changed line
+(any line for an untracked file and with `--all-lines`) are `FINDING <file>:<line>: 'dynamic_cast' needs RTTI ...`. A file that
+cannot be read is `[failed]` (exit 3), as for the other lexical rules. The summary line says `N file(s) scanned for RTTI`.
+Decision: `src/yuzu` is exempt as the task named it (the Qt frontend); the rule is by changed line, so the old uses below are
+not findings until a line of them is touched. Not covered: `std::dynamic_pointer_cast`, `std::any`/`type_info`
+(no use in `src/` today).
+
+**Existing uses at `origin/dev` (`4b2e146c`+, 2026-12-01):** one code use, `src/video_core/gpu_split.cpp:620` (the N2 one,
+replaced by the engine kind field in the next commit); `src/core/hle/service/hle_ipc.cpp:581` only names `dynamic_cast` in a
+comment (blanked, not a hit). No `typeid`.
+
+**Tests:** the 6 RTTI cases of `selftest.py` (31 in all): changed `dynamic_cast` in a `.cpp`; `typeid` in a header; the words in
+a comment, a string and inside longer names (none); `src/yuzu` (none); an old use on an unchanged line (none); a changed line
+that keeps an old use (finding). **3 of the 6 fail with the `origin/dev` `check.py`** (the three finding cases) and pass the three
+`none` controls.

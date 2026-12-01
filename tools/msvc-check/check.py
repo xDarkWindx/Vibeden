@@ -235,12 +235,17 @@ def main():
     # Lexical rules (lexical.py): what a compile without Qt and without MSVC's name lookup cannot see. A crash of either
     # is a tool failure, never an empty result.
     lex = {"qt": {"roots": [], "scanned": 0, "findings": [], "notes": [], "failures": []},
-           "tpl": {"examined": 0, "findings": [], "notes": [], "failures": []}}
+           "tpl": {"examined": 0, "findings": [], "notes": [], "failures": []},
+           "rtti": {"examined": 0, "findings": [], "notes": [], "failures": []}}
     try:
         lex["qt"] = lexical.qt_step(a.root, a.base, lambda p: changed_lines(a.root, a.base, p), a.all_lines)
         lex["tpl"] = lexical.template_step(lexical.Tree(a.root, None), files, wanted_of)
     except Exception as e:  # noqa: BLE001
         lex["tpl"]["failures"].append(f"[failed] lexical rules crashed: {type(e).__name__}: {e}")
+    try:
+        lex["rtti"] = lexical.rtti_step(lexical.Tree(a.root, None), files + skipped, wanted_of)
+    except Exception as e:  # noqa: BLE001
+        lex["rtti"]["failures"].append(f"[failed] RTTI rule crashed: {type(e).__name__}: {e}")
 
     counts = {"checked": 0, "partial": 0, "not checked": len(skipped), "failed": 0}
     total = 0
@@ -259,21 +264,21 @@ def main():
             print(f"info (C4244 is not an error in this target) {f}")
     for f in skipped:
         print(f"[not checked] {f}: compiles only inside its includer; check the includer")
-    qt, tpl = lex["qt"], lex["tpl"]
+    qt, tpl, rtti = lex["qt"], lex["tpl"], lex["rtti"]
     if qt["roots"]:
         print(f"msvc-check: Qt roots (CMakeLists.txt links Qt6::): {', '.join(qt['roots'])}")
-    lex_failed = len(qt["failures"]) + len(tpl["failures"])
-    lex_notchecked = sum(n.startswith("[not checked]") for n in qt["notes"] + tpl["notes"])
-    for line in qt["failures"] + tpl["failures"] + qt["notes"] + tpl["notes"]:
+    lex_failed = len(qt["failures"]) + len(tpl["failures"]) + len(rtti["failures"])
+    lex_notchecked = sum(n.startswith("[not checked]") for n in qt["notes"] + tpl["notes"] + rtti["notes"])
+    for line in qt["failures"] + tpl["failures"] + rtti["failures"] + qt["notes"] + tpl["notes"] + rtti["notes"]:
         print(line)
-    for f in qt["findings"] + tpl["findings"]:
+    for f in qt["findings"] + tpl["findings"] + rtti["findings"]:
         print(f"FINDING {f}")
-    total += len(qt["findings"]) + len(tpl["findings"])
+    total += len(qt["findings"]) + len(tpl["findings"]) + len(rtti["findings"])
     print(f"msvc-check: {len(results) + len(skipped)} file(s): {counts['checked']} checked, {counts['partial']} "
           f"partial, {counts['not checked']} not checked, {counts['failed']} failed; {total} finding(s); {len(ignored)} non-C++ file(s) out of scope; {infos} informational C4244 line(s)"
           f"{'' if a.verbose or not infos else ' (--verbose lists them)'}; "
           f"lexical rules: {qt['scanned']} Qt-reachable file(s) scanned, {tpl['examined']} template definition(s) "
-          f"examined, {lex_notchecked} not checked, {lex_failed} failed")
+          f"examined, {rtti['examined']} file(s) scanned for RTTI, {lex_notchecked} not checked, {lex_failed} failed")
     if counts["failed"] or lex_failed:
         print(f"msvc-check: TOOL FAILURE in {counts['failed'] + lex_failed} file(s)/rule(s): no verdict, this is not a clean run", file=sys.stderr)
         return 3
