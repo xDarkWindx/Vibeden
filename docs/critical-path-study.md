@@ -5558,3 +5558,34 @@ fica desligado mesmo que os núcleos ganhem. Mover a dobra para outra thread é 
 **Para o codador:** o conserto do HT1 (itens 1 a 4 acima) **antes de tudo**. Depois, a fila de 10.154 com o SB2
 corrigido aqui.
 
+### 10.157 Relato do testador: o FE no conserto do HT1 (`6d02143f`): B1, W1, E2 e P3, UB1, DC1 e o braço C (2026-12-01)
+- **Estado:** medido, a pedido do usuário. Logs `cd0d7f6` (o padrão, `072225`) e `bdb216f` (os 8 braços). Build `Release` em `6d02143f` (o conserto de 10.156), `medio`, mod `60 FPS`, FE na praça, 35 s parado, janela do `quit` −35 ao −6, uma partida por braço.
+  - **Roteiro:** `tester\fe_arm.py` com a rota `fe-35-60fps.json`. Ele espera o título pelo print; a rota sozinha perdeu o título uma vez e o jogo entrou na apresentação.
+  - **Controle:** a partida do padrão da mesma build, rodada 10 minutos antes (`072225`).
+- **Fora:** HT2 `verify` (10.156 item 5: não roda no FE até o leitor copiar).
+- **Imagem e contadores:** imagem certa nos prints da praça. `disagree`, `declined on the render thread`, `WFI target missing` e `failed on R` deram 0 em todas as partidas. Nenhum aviso `[SpeculativeHandles]` além da linha de início.
+- **Ruído:** o quadro caiu em patamar no meio do lote. As três primeiras partidas com chave ficaram em 35,8 a 36,6 ms, e as cinco últimas em 33,3 a 35,1 ms, inclusive os dois censos, que não mudam comportamento. Como em 10.39, os quadros desta rodada não decidem nada abaixo de ~3 ms.
+
+| Braço (`EDEN_POLICY=` ou chave) | Quadro | `1% low` | `>40 ms/min` | Linha própria (relatório do meio da janela) |
+| --- | --- | --- | --- | --- |
+| padrão (`072225`) | 36,8 ms | 16,5 | 308 | `Back thread waits: Finish` 26/s, 15,5 ms/s (todo na trava do draw); emprestados por `handle table GPU-modified` 26 a 27/s |
+| `posted_blit=verify` | 35,8 ms | 17,6 | 259 | caught up 526/s; verify: compared 131/s, disagree 0/s |
+| `posted_blit=on` | 36,3 ms | 17,1 | 300 | posted 130/s, caught up 391/s (pages not named 0/s), declined on R 0/s |
+| `wfi_guest_sync=verify` | 36,6 ms | 17,3 | 292 | compared 127/s, not compared 0/s, values changed 0/s, disagree 0/s |
+| `wfi_guest_sync=carry` | 33,9 ms | 18,8 | 147 | WFIs postados que carregaram valores 140/s, valores 1.079/s |
+| `EDEN_CATCHUP_CENSUS=1 EDEN_LOCK_HOLD_CENSUS=1` | 33,8 ms | 18,3 | 145 | linhas `[CatchUpCensus] window` e `[LockHoldCensus] window` (abaixo) |
+| `uniform_keep_index=verify` | 35,1 ms | 18,3 | 149 | escritas pedidas 396.122/s: sem keep nas páginas 372.988/s, keeps por página 23.134/s, varridas na dúvida 0/s; keeps encerrados 21.921/s; compared 1.589.150, disagree 0 |
+| `compute_sides=split` | 33,3 ms | 18,9 | 126 | split 5.842/s; DC3: would post 3.876/s; recusa só `early download` 1.966/s (any = alone); o resto 0 |
+| C: `EDEN_SPECULATIVE_HANDLES=1` | 33,6 ms | 18,5 | 265 | `Finish` 1,0/s, 0,5 ms/s (padrão: 26/s, 15,5 ms/s); emprestados por `handle table GPU-modified` 1/s (padrão 26 a 27/s) |
+
+- **E2 (FE), entradas por sítio por segundo:**
+  - signal fence 7.508, blit ou cópia 6.843 (upload inline 6.275, R atrás 13; surface copy 568, R atrás 342), dispatch compute 5.837, query 2.637, memory flush 1.084, wait for idle 142, lend draw 134.
+  - `TryPost` recusado: query report 2.152, counter reset 370.
+  - Surface copies `must_accelerate` 142/s (R atrás 82), nenhuma recusada pelo cache de texturas.
+- **P3 (FE), µs/s segurando:**
+  - `GetFlushArea.trap(buffer)` 45.426 (2.060 tomadas, máximo 16.779 µs, 93 acima de 100 µs).
+  - `OnCPUWrite(buffer)` 31.080 (161.083 tomadas, máximo 202 µs).
+  - `OnCPUWrite(texture)` 1.905 (122.454 tomadas).
+- **Braço C:** a chave tira quase todo o `Finish` da trás no FE: 15,5 → 0,5 ms/s, e os empréstimos por tabela de 27 → 1/s.
+  - **Quadro:** 33,6 contra 36,8 ms do controle (−3,2 ms). O controle foi rodado antes da queda de patamar, então a diferença é só uma indicação.
+  - **Falta:** um par alternado padrão/C no mesmo lote.
