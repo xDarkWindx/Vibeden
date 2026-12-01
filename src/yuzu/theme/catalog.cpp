@@ -136,6 +136,58 @@ std::string JoinedLayersNote(const InterfacePick& pick) {
     return "Theme '" + pick.choice.ui_id + "' interface picked; its " + layers + " came along";
 }
 
+PackagePick PickPackage(ThemeChoice choice, std::string_view package_id,
+                        const std::vector<Manifest>& manifests) {
+    PackagePick pick;
+    const auto package = std::ranges::find(manifests, package_id, &Manifest::id);
+    if (package != manifests.end()) {
+        if (package->ui) {
+            pick.ui = true;
+            choice.ui_id = std::string(package_id);
+            choice.ui_variant.clear();
+            choice.ui_options.clear();
+        }
+        if (package->library) {
+            pick.library = true;
+            choice.library_id = std::string(package_id);
+            choice.library_variant.clear();
+            choice.library_options.clear();
+        }
+        if (package->overlay) {
+            pick.overlay = true;
+            choice.overlay_id = std::string(package_id);
+            choice.overlay_variant.clear();
+            choice.overlay_options.clear();
+        }
+    }
+    pick.choice = std::move(choice);
+    return pick;
+}
+
+void SyncSharedOption(ThemeChoice& choice, std::string_view package_id, std::string_view group_id,
+                      std::string_view option_id, const std::vector<Manifest>& manifests) {
+    const auto package = std::ranges::find(manifests, package_id, &Manifest::id);
+    if (package == manifests.end()) {
+        return;
+    }
+    const auto has_choice = [&](const auto& options) {
+        const auto g = std::ranges::find(options, group_id, &std::decay_t<decltype(options[0])>::id);
+        if (g == options.end()) {
+            return false;
+        }
+        return std::ranges::any_of(g->choices, [&](const auto& c) { return c.id == option_id; });
+    };
+    if (choice.ui_id == package_id && package->ui && has_choice(package->ui->options)) {
+        choice.ui_options[std::string(group_id)] = std::string(option_id);
+    }
+    if (choice.library_id == package_id && package->library && has_choice(package->library->options)) {
+        choice.library_options[std::string(group_id)] = std::string(option_id);
+    }
+    if (choice.overlay_id == package_id && package->overlay && has_choice(package->overlay->options)) {
+        choice.overlay_options[std::string(group_id)] = std::string(option_id);
+    }
+}
+
 ThemeChoice ChoiceForMode(ThemeChoice choice, std::string_view mode_name,
                           const std::vector<Manifest>& manifests) {
     if (!choice.library_variant.empty() || (mode_name != "grid" && mode_name != "carousel")) {

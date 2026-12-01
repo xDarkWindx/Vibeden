@@ -8,6 +8,7 @@
 #include <iterator>
 #include <system_error>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -189,17 +190,24 @@ AppearancePicker::AppearancePicker(Context context_, QWidget* parent)
     recovery->setWordWrap(true);
     recovery->setVisible(!context.recovery_note.isEmpty());
     form->addRow(recovery);
+
+    unified_label = new QLabel(this);
+    unified_combo = new QComboBox(this);
+    unified_combo->setObjectName(QStringLiteral("unifiedTheme"));
+    form->addRow(unified_label, unified_combo);
+
+    customize_layers = new QCheckBox(this);
+    customize_layers->setObjectName(QStringLiteral("customizeLayers"));
+    form->addRow(QString{}, customize_layers);
+
     library_row.which = Which::Library;
     overlay_row.which = Which::Overlay;
-    bool first_row = true;
     for (auto* row : Rows()) {
-        if (!first_row) {
-            auto* divider = new QFrame(this);
-            divider->setFrameShape(QFrame::HLine);
-            divider->setFrameShadow(QFrame::Sunken);
-            form->addRow(divider);
-        }
-        first_row = false;
+        auto* divider = new QFrame(this);
+        divider->setFrameShape(QFrame::HLine);
+        divider->setFrameShadow(QFrame::Sunken);
+        row->divider = divider;
+        form->addRow(divider);
         const QString prefix = Prefix(row->which);
         row->label = new QLabel(this);
         row->package = new QComboBox(this);
@@ -225,11 +233,24 @@ AppearancePicker::AppearancePicker(Context context_, QWidget* parent)
             if (row->which == Which::Ui) {
                 TakeJoinedLayers();
             }
+            FillUnified();
+            SyncRowVisibility();
             ApplyPicked();
         });
         connect(row->copy, &QPushButton::clicked, this, [this, row] { CreateCopy(*row); });
         connect(row->open_folder, &QPushButton::clicked, this, [this, row] { OpenFolder(*row); });
     }
+    FillUnified();
+    customize_layers->setChecked(IsMixed());
+    SyncRowVisibility();
+    connect(unified_combo, &QComboBox::currentIndexChanged, this, [this] {
+        const std::string id = CurrentId(unified_combo);
+        if (!id.empty()) {
+            ApplyUnified(id);
+        }
+    });
+    connect(customize_layers, &QCheckBox::toggled, this, [this] { SyncRowVisibility(); });
+
     if (context.reload) {
         auto* footer = new QWidget(this);
         auto* footer_layout = new QHBoxLayout(footer);
@@ -441,7 +462,126 @@ void AppearancePicker::RebuildGroups(Row& row) {
         form->insertRow(++position, Text(group.name, group.id), combo);
         row.groups.emplace_back(group.id, combo);
         // Connected after the initial selection, so building the rows applies nothing.
-        connect(combo, &QComboBox::currentIndexChanged, this, [this] { ApplyPicked(); });
+        connect(combo, &QComboBox::currentIndexChanged, this, [this, &row, group_id = group.id, combo] {
+            SyncOptionAcrossLayers(row, group_id, CurrentId(combo));
+            ApplyPicked();
+        });
+    }
+}
+
+bool AppearancePicker::IsMixed() const {
+    const std::string ui_id = CurrentId(ui_row.package);
+    const std::string lib_id = CurrentId(library_row.package);
+    if (ui_id == lib_id) {
+        return false;
+    }
+    const auto lib_pkg = std::ranges::find(packages, lib_id, &Manifest::id);
+    if (lib_pkg != packages.end() && !lib_pkg->ui) {
+        return false; // Library-only package paired with any window interface is not a custom mix.
+    }
+    return true;
+}
+
+void AppearancePicker::FillUnified() {
+    if (unified_combo == nullptr) {
+        return;
+    }
+    const QSignalBlocker blocker(unified_combo);
+    unified_combo->clear();
+    for (const auto& manifest : packages) {
+        if (manifest.ui || manifest.library) {
+            unified_combo->addItem(Text(manifest.name, manifest.id), QString::fromStdString(manifest.id));
+        }
+    }
+    const std::string ui_id = CurrentId(ui_row.package);
+    const std::string lib_id = CurrentId(library_row.package);
+    std::string active_id;
+    if (ui_id == lib_id) {
+        active_id = ui_id;
+    } else if (const auto lib_pkg = std::ranges::find(packages, lib_id, &Manifest::id);
+               lib_pkg != packages.end() && !lib_pkg->ui) {
+        active_id = lib_id;
+    }
+    if (!active_id.empty()) {
+        const int idx = unified_combo->findData(QString::fromStdString(active_id));
+        if (idx >= 0) {
+            unified_combo->setCurrentIndex(idx);
+            return;
+        }
+    }
+    unified_combo->addItem(tr("Custom mix"), QString{});
+    unified_combo->setCurrentIndex(unified_combo->count() - 1);
+}
+
+void AppearancePicker::ApplyUnified(const std::string& package_id) {
+    const auto pick = PickPackage(Choice(), package_id, packages);
+    for (const auto& [changed, row] : {std::pair{pick.ui, &ui_row}, std::pair{pick.library, &library_row},
+                                       std::pair{pick.overlay, &overlay_row}}) {
+        if (!changed) {
+            continue;
+        }
+        FillPackages(*row, package_id);
+        RebuildGroups(*row);
+        UpdateButtons(*row);
+    }
+    FillUnified();
+    SyncRowVisibility();
+    ApplyPicked();
+}
+
+void AppearancePicker::SyncOptionAcrossLayers(const Row& source, const std::string& group_id,
+                                              const std::string& option_id) {
+    const std::string pkg_id = CurrentId(source.package);
+    if (pkg_id.empty()) {
+        return;
+    }
+    for (auto* row : Rows()) {
+        if (row == &source || CurrentId(row->package) != pkg_id) {
+            continue;
+        }
+        for (const auto& [gid, combo] : row->groups) {
+            if (gid != group_id) {
+                continue;
+            }
+            const int idx = combo->findData(QString::fromStdString(option_id));
+            if (idx >= 0 && combo->currentIndex() != idx) {
+                const QSignalBlocker blocker(combo);
+                combo->setCurrentIndex(idx);
+            }
+        }
+    }
+}
+
+void AppearancePicker::SyncRowVisibility() {
+    if (customize_layers == nullptr) {
+        return;
+    }
+    const bool expanded = customize_layers->isChecked();
+    std::vector<std::string> seen_groups;
+    for (auto* row : Rows()) {
+        const bool is_overlay = row->which == Which::Overlay;
+        const bool show_header = expanded || is_overlay;
+        if (row->divider != nullptr) {
+            row->divider->setVisible(show_header);
+        }
+        row->label->setVisible(show_header);
+        row->package->setVisible(show_header);
+        row->actions->setVisible(expanded);
+        const std::string pkg_id = CurrentId(row->package);
+        for (const auto& [gid, combo] : row->groups) {
+            bool show_group = expanded || is_overlay;
+            if (!show_group) {
+                const std::string key = pkg_id + ":" + gid;
+                if (std::ranges::find(seen_groups, key) == seen_groups.end()) {
+                    seen_groups.push_back(key);
+                    show_group = true;
+                }
+            }
+            combo->setVisible(show_group);
+            if (auto* lbl = form->labelForField(combo)) {
+                lbl->setVisible(show_group);
+            }
+        }
     }
 }
 
@@ -504,9 +644,13 @@ std::optional<QString> AppearancePicker::Apply() {
             RebuildGroups(*row);
             UpdateButtons(*row);
         }
+        FillUnified();
+        SyncRowVisibility();
         return problem;
     }
     applied = picked;
+    FillUnified();
+    SyncRowVisibility();
     ShowStatus({});
     return std::nullopt;
 }
@@ -539,6 +683,8 @@ void AppearancePicker::ReloadCatalog() {
         RebuildGroups(*row);
         UpdateButtons(*row);
     }
+    FillUnified();
+    SyncRowVisibility();
     ShowStatus(tr("Themes reloaded (%1 packages).").arg(packages.size()));
 }
 
@@ -549,6 +695,12 @@ void AppearancePicker::ApplyPicked() {
 }
 
 void AppearancePicker::Retranslate() {
+    if (unified_label != nullptr) {
+        unified_label->setText(tr("Theme:"));
+    }
+    if (customize_layers != nullptr) {
+        customize_layers->setText(tr("Customize layers separately"));
+    }
     ui_row.label->setText(tr("Interface theme:"));
     library_row.label->setText(tr("Library theme:"));
     overlay_row.label->setText(tr("Overlay theme:"));
@@ -561,6 +713,7 @@ void AppearancePicker::Retranslate() {
         reload_button->setText(tr("Reload themes"));
         reload_button->setToolTip(tr("Reload theme packages from disk without closing this dialog."));
     }
+    FillUnified();
 }
 
 void AppearancePicker::changeEvent(QEvent* event) {

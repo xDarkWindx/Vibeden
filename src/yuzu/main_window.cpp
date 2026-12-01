@@ -4234,8 +4234,110 @@ void MainWindow::PopulateThemesMenu() {
         return names;
     };
 
+    const auto apply_library_variant = [this](DesktopTheme::ThemeChoice choice, std::string name) {
+        // The list mode follows, so ChoiceForMode and the code that reads the mode agree
+        // with the variant picked here.
+        const auto previous_mode = UISettings::values.game_list_mode.GetValue();
+        UISettings::values.game_list_mode = GameListModeForVariant(name);
+        choice.library_variant = std::move(name);
+        if (const auto problem = ApplyThemeChoice(choice)) {
+            // The theme kept its old variant, so the list mode goes back with it.
+            UISettings::values.game_list_mode = previous_mode;
+            QMessageBox::warning(this, tr("Theme"), *problem);
+            return;
+        }
+        CheckIconSize();
+    };
+
+    // Unified themes at the top: every package that styles the window or the library. Picking one
+    // applies all layers it declares, and shared option groups stay in sync across its layers.
+    auto* unified_group = new QActionGroup(menu);
+    for (const auto& package : packages) {
+        if (!package.ui && !package.library) {
+            continue;
+        }
+        const bool active = (!package.ui || current.ui_id == package.id) &&
+                            (!package.library || current.library_id == package.id);
+        const auto pick_pkg = [this, id = package.id] {
+            return DesktopTheme::PickPackage(theme_host->Current(), id, theme_host->Packages()).choice;
+        };
+        const auto variants =
+            package.library ? variant_names_of(package.library->variants) : std::vector<std::string>{};
+        std::vector<DesktopTheme::OptionGroup> unified_options;
+        const auto append_unique = [&](const std::vector<DesktopTheme::OptionGroup>& src) {
+            for (const auto& g : src) {
+                if (std::ranges::none_of(unified_options, [&](const auto& e) { return e.id == g.id; })) {
+                    unified_options.push_back(g);
+                }
+            }
+        };
+        if (package.ui) {
+            append_unique(package.ui->options);
+        }
+        if (package.library) {
+            append_unique(package.library->options);
+        }
+        OptionMap active_options = current.library_options;
+        for (const auto& [k, v] : current.ui_options) {
+            active_options[k] = v;
+        }
+        const QString name = label(package.name, package.id);
+        if (variants.empty() && unified_options.empty()) {
+            QAction* action = add_checked(menu, unified_group, name, active);
+            connect(action, &QAction::triggered, this, [apply, pick_pkg] { apply(pick_pkg()); });
+            continue;
+        }
+        QMenu* package_menu = menu->addMenu(name);
+        package_menu->menuAction()->setCheckable(true);
+        package_menu->menuAction()->setChecked(active);
+        unified_group->addAction(package_menu->menuAction());
+        const auto base = [this, active, pick_pkg] { return active ? theme_host->Current() : pick_pkg(); };
+        const bool flat = variants.empty() || unified_options.empty();
+        if (!active && !(flat && unified_options.size() == 1)) {
+            QAction* use_default = package_menu->addAction(tr("Use %1").arg(name));
+            connect(use_default, &QAction::triggered, this, [apply, pick_pkg] { apply(pick_pkg()); });
+            package_menu->addSeparator();
+        }
+        if (!variants.empty()) {
+            QMenu* variants_menu = flat ? package_menu : package_menu->addMenu(tr("&Layout"));
+            auto* variants_group = new QActionGroup(variants_menu);
+            for (const auto& variant : variants) {
+                QAction* action = add_checked(
+                    variants_menu, variants_group,
+                    variant.empty() ? tr("Base layout") : QString::fromStdString(variant),
+                    active && current.library_variant == variant);
+                connect(action, &QAction::triggered, this,
+                        [base, apply_library_variant, variant] { apply_library_variant(base(), variant); });
+            }
+        }
+        for (const auto& group : unified_options) {
+            QMenu* group_menu = flat && unified_options.size() == 1
+                                    ? package_menu
+                                    : package_menu->addMenu(label(group.name, group.id));
+            auto* choices_group = new QActionGroup(group_menu);
+            const auto it = active_options.find(group.id);
+            const std::string& selected = it != active_options.end() ? it->second : group.default_choice;
+            for (const auto& option : group.choices) {
+                QAction* action = add_checked(group_menu, choices_group, label(option.name, option.id),
+                                              active && option.id == selected);
+                connect(action, &QAction::triggered, this,
+                        [this, apply, base, pkg_id = package.id, group_id = group.id,
+                         option_id = option.id] {
+                            DesktopTheme::ThemeChoice choice = base();
+                            DesktopTheme::SyncSharedOption(choice, pkg_id, group_id, option_id,
+                                                           theme_host->Packages());
+                            apply(choice);
+                        });
+            }
+        }
+    }
+
+    menu->addSeparator();
+
+    // Mix layers: independent Interface and Library pickers for combining different packages.
+    QMenu* mix_menu = menu->addMenu(tr("&Mix layers"));
     for (const bool library : {false, true}) {
-        QMenu* layer_menu = menu->addMenu(library ? tr("&Library") : tr("&Interface"));
+        QMenu* layer_menu = mix_menu->addMenu(library ? tr("&Library") : tr("&Interface"));
         auto* packages_group = new QActionGroup(layer_menu);
         const auto& current_id = library ? current.library_id : current.ui_id;
         for (const auto& package : packages) {
@@ -4258,20 +4360,6 @@ void MainWindow::PopulateThemesMenu() {
                     LOG_INFO(Frontend, "{}", note);
                 }
                 return picked.choice;
-            };
-            const auto apply_library_variant = [this](DesktopTheme::ThemeChoice choice, std::string name) {
-                // The list mode follows, so ChoiceForMode and the code that reads the mode agree
-                // with the variant picked here.
-                const auto previous_mode = UISettings::values.game_list_mode.GetValue();
-                UISettings::values.game_list_mode = GameListModeForVariant(name);
-                choice.library_variant = std::move(name);
-                if (const auto problem = ApplyThemeChoice(choice)) {
-                    // The theme kept its old variant, so the list mode goes back with it.
-                    UISettings::values.game_list_mode = previous_mode;
-                    QMessageBox::warning(this, tr("Theme"), *problem);
-                    return;
-                }
-                CheckIconSize();
             };
             add_package(layer_menu, packages_group, package, package.id == current_id,
                         library ? variant_names_of(layer->variants) : std::vector<std::string>{},

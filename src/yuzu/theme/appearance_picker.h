@@ -21,6 +21,7 @@
 #include "yuzu/theme/package.h"
 #include "yuzu/theme/theme_host.h"
 
+class QCheckBox;
 class QComboBox;
 class QFormLayout;
 class QLabel;
@@ -108,6 +109,7 @@ private:
 
     struct Row {
         Which which = Which::Ui;
+        QWidget* divider = nullptr;
         QLabel* label = nullptr;
         QComboBox* package = nullptr;
         QWidget* actions = nullptr; // the row under the combo with the two buttons
@@ -118,6 +120,12 @@ private:
     };
 
     void FillPackages(Row& row, const std::string& selected);
+    void FillUnified();
+    void ApplyUnified(const std::string& package_id);
+    void SyncRowVisibility();
+    void SyncOptionAcrossLayers(const Row& source, const std::string& group_id,
+                                const std::string& option_id);
+    [[nodiscard]] bool IsMixed() const;
     void RebuildGroups(Row& row);
     // Nullopt when the package does not declare the row's layer.
     std::optional<std::vector<GroupView>> GroupsOf(const Row& row, const std::string& package_id) const;
@@ -142,6 +150,9 @@ private:
     Context context;
     ThemeChoice applied;
     QFormLayout* form = nullptr;
+    QLabel* unified_label = nullptr;
+    QComboBox* unified_combo = nullptr;
+    QCheckBox* customize_layers = nullptr;
     QLabel* status = nullptr;
     QLabel* recovery = nullptr;
     QPushButton* reload_button = nullptr;

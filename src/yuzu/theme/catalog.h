@@ -83,6 +83,22 @@ struct InterfacePick {
 // The log line of a pick that took layers along; empty when none came.
 [[nodiscard]] std::string JoinedLayersNote(const InterfacePick& pick);
 
+// Picking a package as a unified theme applies every layer that package declares (ui, library,
+// overlay) on its defaults, leaving layers the package does not declare untouched.
+struct PackagePick {
+    ThemeChoice choice;
+    bool ui{false};
+    bool library{false};
+    bool overlay{false};
+};
+[[nodiscard]] PackagePick PickPackage(ThemeChoice choice, std::string_view package_id,
+                                      const std::vector<Manifest>& manifests);
+
+// Applies (group_id, option_id) to every active layer of `choice` that belongs to `package_id` and
+// declares that group and choice, keeping shared options (e.g. palette or light/dark scheme) in sync.
+void SyncSharedOption(ThemeChoice& choice, std::string_view package_id, std::string_view group_id,
+                      std::string_view option_id, const std::vector<Manifest>& manifests);
+
 // With no saved variant, the saved list mode picks one: "grid" and "carousel" name a variant of the
 // library layer when the package has one; "tree" (and any other mode) is the base layout.
 [[nodiscard]] ThemeChoice ChoiceForMode(ThemeChoice choice, std::string_view mode_name,
