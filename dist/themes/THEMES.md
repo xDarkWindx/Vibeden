@@ -118,11 +118,14 @@ Closed values:
   `playTime`, `icon`, `ordinal`. `line`: 1 or 2. `align`: `start` or `end`. `size`: 16 to 64, only for `icon`.
   In a grid or carousel, an `icon` field makes each card's art the game's square icon instead of the cover (its
   `size` does not apply there: `cardSize` sets the art).
-- `text.field`: `title`, `description`, `playTime`, `programId`, `fileType`, `size`, `ordinal`. `description` comes
-  from local metadata; the node disappears when the game has none.
+- `text.field`: `title`, `description`, `playTime`, `programId`, `fileType`, `size`, `ordinal`, `developer`,
+  `publisher`, `genre`, `releaseDate`, `players`, `rating`. `description` and the last six come from local metadata
+  (`developer` also from the game package), in the text source order the player sets in Configure > UI; the node
+  disappears when the game has none. `rating` shows on a five-point scale with one decimal (`4.5/5`, `5/5`).
 - `image.sources`: nonempty array tried in order; each is `cover`, `screenshot`, `logo`, `icon` (the game's own art) or
-  `package:<relative path>` (a file in the theme folder). When none exists for the selected game the node takes no
-  space, its gap included, like an empty `text`; end the list with a `package:` file to keep the space.
+  `package:<relative path>` (a file in the theme folder). Within each name the player's image source order picks
+  between their files, the scraper's and the game package (only `icon`). When none exists for the selected game the
+  node takes no space, its gap included, like an empty `text`; end the list with a `package:` file to keep the space.
 - `image.fit`: `contain` (default) or `cover`. `image.align`: `start`, `center` or `end`, or `[horizontal, vertical]`.
 - `image.effects`: up to 8, applied once when the image is decoded: `{"type":"fade","sides":[...],"width":N}`,
   `{"type":"fog","color":"#RRGGBB[AA]","sides":[...],"width":N}`, `{"type":"dim","amount":0 to 1}`. `sides` are

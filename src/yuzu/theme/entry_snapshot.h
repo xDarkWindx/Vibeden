@@ -24,7 +24,14 @@ struct EntrySnapshot {
     QString size_text;
     QString play_time_text;
     int ordinal = 0; // 1-based position in the active visible order, 0 when invalid
-    QString icon_path;        // the custom icon file of the entry, if any
+    // The local metadata texts the text source order chose (8.16); rating as "4.5/5".
+    QString developer;
+    QString publisher;
+    QString genre;
+    QString release_date;
+    QString players;
+    QString rating;
+    QString icon_path;        // the manual icon file of the entry, if any
     QByteArray icon_bytes;    // the encoded icon the loader gave, if any
 
     // Same entry (the art of an image leaf stays while only the position or the texts change).
@@ -36,6 +43,9 @@ struct EntrySnapshot {
         return SameEntry(other) && title == other.title && description == other.description &&
                file_type == other.file_type && size_text == other.size_text &&
                play_time_text == other.play_time_text && ordinal == other.ordinal &&
+               developer == other.developer && publisher == other.publisher &&
+               genre == other.genre && release_date == other.release_date &&
+               players == other.players && rating == other.rating &&
                icon_path == other.icon_path && icon_bytes == other.icon_bytes;
     }
 };

@@ -34,6 +34,7 @@
 #include "core/file_sys/registered_cache.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
+#include "qt_common/game_list/library_metadata.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
@@ -379,6 +380,14 @@ DesktopTheme::EntrySnapshot GameList::CurrentEntry() const {
         entry.title = QFileInfo(entry.full_path).completeBaseName();
     }
     entry.description = source.data(GameListItemPath::DescriptionRole).toString();
+    entry.developer = source.data(GameListItemPath::DeveloperRole).toString();
+    entry.publisher = source.data(GameListItemPath::PublisherRole).toString();
+    entry.genre = source.data(GameListItemPath::GenreRole).toString();
+    entry.release_date = source.data(GameListItemPath::ReleaseDateRole).toString();
+    entry.players = source.data(GameListItemPath::PlayersRole).toString();
+    if (const auto rating = source.data(GameListItemPath::RatingRole); rating.isValid()) {
+        entry.rating = QtCommon::GameList::FormatLibraryRating(rating.toDouble());
+    }
     // Size and play time live in their own columns under one shared role; read each column's text.
     entry.file_type = source.data(GameListItemPath::FileTypeRole).toString();
     if (entry.file_type.isEmpty()) {

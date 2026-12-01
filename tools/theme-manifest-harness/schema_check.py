@@ -70,7 +70,10 @@ LAYOUT_CASES = [
      "collection inside details"),
     (False, panel({"type": "details", "children": []}), "details with empty children"),
     (True, panel({"type": "text", "field": "fileType"}), "text field fileType"),
-    (False, panel({"type": "text", "field": "publisher"}), "text field publisher"),
+    (False, panel({"type": "text", "field": "studio"}), "text field studio"),
+    # 8.16: the six local metadata texts.
+    *[(True, panel({"type": "text", "field": field}), "text field " + field)
+      for field in ("developer", "publisher", "genre", "releaseDate", "players", "rating")],
     (True, panel({"type": "details", "visible": False}), "visible false"),
     (False, panel({"type": "details", "visible": "no"}), "visible as text"),
 ]

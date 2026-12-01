@@ -672,12 +672,16 @@ struct LayoutReader {
             }
             node.field = String(object, "field", path);
             {
+                // The last six are the local metadata texts (8.16); they collapse like description.
                 static constexpr std::string_view fields[] = {
-                    "title", "description", "playTime", "programId", "fileType", "size", "ordinal",
+                    "title",     "description", "playTime", "programId", "fileType",
+                    "size",      "ordinal",     "developer", "publisher", "genre",
+                    "releaseDate", "players",   "rating",
                 };
                 Require(std::ranges::find(fields, node.field) != std::end(fields), path + ".field",
                         "Unknown text field (accepted: title, description, playTime, programId, "
-                        "fileType, size, ordinal)");
+                        "fileType, size, ordinal, developer, publisher, genre, releaseDate, "
+                        "players, rating)");
             }
             break;
         case Kind::Image:

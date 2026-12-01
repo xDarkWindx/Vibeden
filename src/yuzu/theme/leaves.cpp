@@ -48,6 +48,25 @@ QString FieldText(const EntrySnapshot& entry, const std::string& field) {
     if (field == "ordinal") {
         return entry.ordinal > 0 ? QString::number(entry.ordinal) : QString{};
     }
+    // The local metadata texts (8.16): empty when no enabled source had them, so the node collapses.
+    if (field == "developer") {
+        return entry.developer;
+    }
+    if (field == "publisher") {
+        return entry.publisher;
+    }
+    if (field == "genre") {
+        return entry.genre;
+    }
+    if (field == "releaseDate") {
+        return entry.release_date;
+    }
+    if (field == "players") {
+        return entry.players;
+    }
+    if (field == "rating") {
+        return entry.rating;
+    }
     // The reader accepts only the fields above; a new one must be added here and to the reader.
     return {};
 }

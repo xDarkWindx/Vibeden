@@ -1573,9 +1573,15 @@
                 "programId",
                 "fileType",
                 "size",
-                "ordinal"
+                "ordinal",
+                "developer",
+                "publisher",
+                "genre",
+                "releaseDate",
+                "players",
+                "rating"
               ],
-              "description": "Which field of the selected game the text shows: title, description, playTime, programId, fileType, size or ordinal. description comes from the local metadata files and the node collapses when the game has none.",
+              "description": "Which field of the selected game the text shows: title, description, playTime, programId, fileType, size, ordinal, developer, publisher, genre, releaseDate, players or rating. description and the last six come from the local metadata files (developer also from the game package), in the text source order of Configure > UI; the node collapses when the game has none. rating shows as \"4.5/5\".",
               "examples": [
                 "title",
                 "description",
@@ -3695,9 +3701,15 @@
                   "programId",
                   "fileType",
                   "size",
-                  "ordinal"
+                  "ordinal",
+                  "developer",
+                  "publisher",
+                  "genre",
+                  "releaseDate",
+                  "players",
+                  "rating"
                 ],
-                "description": "Patch: replaces the target text node's field (title, description, playTime, programId, fileType, size or ordinal).",
+                "description": "Patch: replaces the target text node's field (title, description, playTime, programId, fileType, size, ordinal, developer, publisher, genre, releaseDate, players or rating).",
                 "examples": [
                   "description"
                 ]

@@ -97,6 +97,14 @@ public:
     // Art a themed view asked the media provider for (a cover card, a row icon at its own size); kept
     // apart from DecorationRole so the Classic icon of the same entry is never replaced by it.
     static constexpr int ArtRole = SortRole + 7;
+    // The text fields of the local metadata beyond title and description (8.16), each holding the
+    // value the text source order chose; empty (rating: invalid) when no source had it.
+    static constexpr int DeveloperRole = SortRole + 8;
+    static constexpr int PublisherRole = SortRole + 9;
+    static constexpr int GenreRole = SortRole + 10;
+    static constexpr int ReleaseDateRole = SortRole + 11;
+    static constexpr int PlayersRole = SortRole + 12;
+    static constexpr int RatingRole = SortRole + 13; // double, 0 to 1
 
     GameListItemPath() = default;
     GameListItemPath(const GameListItemPath& other)

@@ -1296,12 +1296,17 @@ int main() {
         }
         reject(details_of({{"type", "details"}, {"children", Json::array()}}),
                "$.library.layout.children[1].children");
+        // 8.16: the six local metadata texts join the accepted fields.
         for (const char* field :
-             {"title", "description", "playTime", "programId", "fileType", "size", "ordinal"}) {
+             {"title", "description", "playTime", "programId", "fileType", "size", "ordinal",
+              "developer", "publisher", "genre", "releaseDate", "players", "rating"}) {
             const auto doc = details_of({{"type", "text"}, {"field", field}});
             check(std::holds_alternative<ParsedManifest>(ParseManifest(doc.dump())), field);
         }
-        reject(details_of({{"type", "text"}, {"field", "publisher"}}),
+        // A name that is not a field is still refused, with its JSON path; so is a near miss.
+        reject(details_of({{"type", "text"}, {"field", "studio"}}),
+               "$.library.layout.children[1].field");
+        reject(details_of({{"type", "text"}, {"field", "release_date"}}),
                "$.library.layout.children[1].field");
         reject(details_of({{"type", "details"}, {"visible", "no"}}),
                "$.library.layout.children[1].visible");
