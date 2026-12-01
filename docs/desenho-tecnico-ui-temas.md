@@ -156,7 +156,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.14 | Ajuste do Lounge (relato `8.14`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 8.1 | Prova "launcher" (desenho fechado `8.8`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | aprovado (revisão de 2026-12-01); falta o Windows |
-| 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | desenho aprovado (`8.18-B1` fechado no item 1); em código. |
+| 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | entregue (relato 8.19); falta o Windows |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -243,6 +243,26 @@ Testes: esquema `theme-v1.schema.json` com as três chaves; manifesto (`format: 
 Aceite: prévia na nuvem com um jogo com todos os metadados (gravados à mão em `scraped/` no fixture) e outro só com título e ícone, os campos ausentes recolhidos; mandada ao usuário lado a lado com o print de referência.
 
 **Parecer (revisor, 2026-12-01):** um [B], `8.18-B1` (a estrela não tinha número), fechado pelo portador no item 1 (planejador, mesmo dia); as [D] de `rowFields`, faixa de `count`, `glyphs` parcial, esquema e `PackageRef` entraram no texto.
+
+### 8.19 Relato: prova lista com detalhes (codador, 2026-12-01; `95f8619a..324f7994`)
+
+```text
+Item: 8.1b (desenho 8.18). Commits: `95f8619a..324f7994` (5 commits) + docs. Relato: `desenho-tecnico-ui-temas.md` 8.19.
+Harnesses: qt-library-harness: 17 casos / 3807 e 3761 asserções, 1 build, 100% e 150% (`ExerciseTextFormat` novo; `--validate-theme` dos 5 pacotes de `dist/themes/`); theme-manifest-harness: 820 asserções, schema 610 casos, path_lint 57.
+Mutações: 13 de 13 derrubadas por asserção (8 no leitor, 2 no esquema, 3 na folha e no portador); controle 0 de 1.
+msvc-check: 0 achados (2 checked, 5 not checked: Qt). qt-check: 35 ok, 0 fail.
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: o pacote em View → Themes → Library a 100% e 150%, estrelas e ícones nítidos, e a fonte de reserva do ★ no Windows.
+Custo esperado: nenhum caminho por draw; por troca de seleção, a montagem do texto das estrelas e o prefixo.
+Lacunas locais decididas: `count` e `glyphs` ficam no nó `text` e pedem `format`; glifo 1 a 16 bytes; prefixo até 64 bytes; ícone com 6 px de espaço.
+Parei por: fim da entrega.
+```
+
+- Desvio: o "papel próprio" do portador é o `RatingRole` que já existe (`game_list_p.h`): o worker já grava ali o número de 0 a 1, e o texto `x/5` sai dele em `GameList::CurrentEntry`; um segundo papel com o mesmo número seria cópia (verificado).
+- Prévia: o worker não roda no harness, então os seis campos do jogo com arte entram pelos mesmos papéis que o worker grava do `scraped/metadata.json`; o jogo só com ícone ficou também sem sinopse.
+- Fonte: Barlow (OFL, google/fonts, estática, sem alteração); o ★ cai na fonte de reserva do sistema quando a família não tem o glifo.
+- Prévias: `list-details-demo-idle-*` e `-bare-*` a 1280×720 e 1920×1080; no jogo sem metadados as duas linhas de campos somem, mas o espaço das linhas (com a imagem `space.png` que segura a sobra) fica.
+- Reaproveitado: `PackageRef` e `package_sources` (ícone), `LookImage` (carga e nota), `ClampedNumber` (faixa de `count`), `LeafRow`/`RowTitled` e a prévia do harness.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
