@@ -40,6 +40,8 @@ for f in vulkan_video_codecs_common.h vulkan_video_codec_h264std.h vulkan_video_
 done
 fetch "GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/v3.3.0/include/vk_mem_alloc.h" "vk_mem_alloc.h"
 fetch "eden-emulator/sirit/v1.0.5/include/sirit/sirit.h" "sirit/sirit.h"
+# common/httplib.h includes <httplib.h> (TLS through the system OpenSSL headers, libssl-dev).
+fetch "yhirose/cpp-httplib/v0.46.0/httplib.h" "httplib.h"
 for f in spirv.hpp11 spirv.h GLSL.std.450.h; do
     fetch "KhronosGroup/SPIRV-Headers/vulkan-sdk-1.4.341.0/include/spirv/unified1/$f" "spirv/unified1/$f"
 done
