@@ -36,8 +36,8 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 ## 2. Em foco
 
-- **Desserialização:** F1, Q1 e T2 aprovados no diff (10.137); B2a fechou B2-B1 (10.146). Para os padrões faltam as partidas de 10.138: troca de precisão no meio da partida (F1, Q1), três pares do T2 no FE (a cauda piorou em dois), controle do Ocarina.
-  O build do Windows continua devido. Os desenhos e as fatias liberadas constam em 10.146.
+- **Desserialização:** Q1 e T2 aprovados no diff (10.137); F1 reaberto no caminho deferred em `none` (10.159); B2a fechou B2-B1 (10.146). Para os padrões faltam as partidas de 10.138: troca de precisão no meio da partida (F1, Q1), três pares do T2 no FE (a cauda piorou em dois), controle do Ocarina.
+  O build do Windows continua devido. Os desenhos e as fatias liberadas constam em 10.159.
 - **Piscar do Ocarina:** imagem certa com `exact` padrão; conferir no Windows; recuperar os ~5 ms vira item de desempenho
   quando o Neon trouxer o desenho (`10.84`).
 - **Lote 2 do porte:** a lista do item 3, como experimentos baratos (`AGENTS.md` 4.1).
@@ -53,7 +53,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D1, D2, D4, D7, D9 e D12 entram pelas fundações de 10.123; D10 e D16 caem pelo log de hoje | `critical-path-study.md` 10.121, 10.123 |
 | Testador / usuário | Para os padrões de F1, Q1 e T2: troca de precisão no meio da partida (com o usuário), um par isolado de F1 e de Q1 no FE, três pares do T2 no FE, um controle do Ocarina na mesma build | `critical-path-study.md` 10.138; `windows-pending.md` |
 | Codador | Diagnóstico das tomadas de 15 a 24 ms da trava de buffers por um núcleo do jogo (`EDEN_LOCK_HOLD_CENSUS=2`); o FE voltou a chegar ao jogo com o conserto do HT1 | `critical-path-study.md` 10.158 |
-| Planejador | Fila de 10.154 com 10.156; `speculate` (tabela de handles) desenhado para promoção, espera o par (10.158); a forma da correção da trava de buffers espera o diagnóstico | `critical-path-study.md` 10.158 |
+| Planejador | Deltas de SB2/U4/FN1 e testemunho de custo da terceira regra; SB3 pode andar separado. O `speculate` espera o par; a correção da trava de buffers espera o diagnóstico | `critical-path-study.md` 10.158, 10.159 |
 | Planejador | A fila de desenho de 10.139: unificação (10.140), fence, upload inline e dispatch postados (10.141) a escrita do jogo sem a trava de buffers (10.143), a tabela de handles (10.144) e a entrega do draw e UBO (10.145) desenhados, com as fatias sem mudança de comportamento no codador. Em seguida: o resto (item 6) | `critical-path-study.md` 10.139 |
 | Testador / usuário | Confirmações, sem segurar desenho nem código: M5 e M6 pelo testador; o ETL e os perfis de `8584985f` já foram lidos (10.124) | `critical-path-study.md` 10.123, 10.124; `handoff-tester.md` 1b |
 | Usuário (Windows) | Build do `dev` (primeira compilação dos `vk_*`, `memory.cpp`, `gpu.cpp` de tudo desde a leva 1) e as partidas `verify` e de chave de cada pacote (10.125 a 10.133) | `windows-pending.md` |

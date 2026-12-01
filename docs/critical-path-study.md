@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. F1, Q1, T2, P1, P2, B2a, desvio N2 e HD1 `aprovados` no diff. Desenhos de 10.140 a 10.145 com deltas ao planejador, e fatias liberadas em 10.146. Promoções aguardam validação Windows. | 10.137, 10.146 |
+| Desserialização (RFC externa) | **primeiro na fila**. HT1 corrigido e FE volta a jogar. Livro de páginas U1–U3, HD2, DC1/DC2 e UB1 `aprovados` no diff; SB2, FN1/F1 e U4 aguardam deltas. Promoções e teste integrado aguardam Windows. | 10.146, 10.157, 10.159 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -5666,3 +5666,105 @@ esperar**:
 **Para o codador, nesta ordem:** o diagnóstico `EDEN_LOCK_HOLD_CENSUS=2` (experimento, ~20 linhas, só Windows, uma
 linha por janela); depois a fila de 10.154 com 10.156. A promoção de `speculate` espera o par.
 
+
+### 10.159 Parecer do conserto do HT1, do livro e dos pacotes de concorrência sobre `ab2eee48` (revisor, 2026-12-01)
+
+**Veredito:** conserto do HT1, U1–U3, HD2, DC1/DC2 e UB1 `aprovados` no diff, com a pendência transversal
+TEST-B1. HT2 mantém o embargo de rodar `verify` no FE. FN1 reduzido bloqueado em FN1-B4. O F1 em `none` continua
+bloqueado até o diff de 10.151. Nos desenhos, SB2 e U4 voltam com deltas. SB3 pode andar separado, observado o
+teto existente. IU1, DC3 e UB2 mantêm os pré-requisitos e a terceira regra abaixo.
+
+#### HT1, regra de custo e novas medidas
+
+- **HT1.** No `lend`, o registro retorna antes de inserir página; a contribuição do HT1 à busca e à cópia fica
+  vazia. `NoteMutation` usa a pertença na entrada e `TakePending` limpa a marca dos itens que retirou
+  (`buffer_cache.h:3765`, `list_page_copies.h:151–178`). A busca quadrática saiu da rota de listas também.
+  Verificado no diff e na rodada 10.157: o FE chega à praça no padrão, imagem certa. O `verify` ainda pode
+  copiar por dispatch em janelas grandes e fica fora da rodada do FE. HT2 confere só cópias completas e prontas;
+  essa conferência continua útil em cargas cobertas, com contagem de comparadas acima de zero.
+- **Terceira regra aprovada.** Travas, esperas e trabalho na Trás são parte do pacote, inclusive quando o trabalho
+  acontece com a política no padrão. Para DC3, a tabela de 10.156 não cobre marcações de pools e storage,
+  montagem dos dois segmentos, vagas e descritores; faltam as linhas no fechamento, com a ocupação da render e
+  a cauda como contrapeso. IU1 deve dizer quanto custam a guarda, a tradução e o preparo por chamada admitida.
+  UB2 deve declarar quem administra o teto da arena e o custo do rebind/retirada; com teto cheio mantém a cópia
+  existente, sem espera. A tabela é suficiente onde explicita o custo e a prática confirma o caminho.
+- **[D] Gargalo.** No Ocarina são 145 uploads/s achando a render atrás, de 10.136 entradas/s (10.156). Isso reduz
+  o teto direto do IU1. No FE, o maior candidato a transferir trabalho é DC3 (3.876 de 5.842 dispatches/s no censo);
+  a próxima fatia de cópia é o que abre os demais 1.966/s. Oportunidade diferente é a cauda: a mesma trava fica
+  15–24 ms com um núcleo do jogo em algumas leituras, mesmo com o FE novamente jogável. Priorizar separar CPU de
+  parede nesses eventos antes de acelerar as 160 mil tomadas curtas de escrita. W1 e B1 têm cobertura em jogo;
+  o A/B ainda precisa de pares, dado o salto de patamar do FE da rodada.
+- **[D] Censo de leitura.** `LOCK_HOLD_CENSUS=2` lê ciclos no início de toda tomada instrumentada e amostra
+  a repartição mesmo nas curtas; a própria linha de log diz isso. Hipótese de preempção só se sustenta com amostra
+  válida e ciclos muito abaixo da parede. Separar tomadas sem ciclos e comparar a distribuição com o modo 1
+  antes de atribuir o tempo a preempção ou a uma fase do código. O censo de uniformes pode rodar como planejado.
+
+#### Fences e SB (10.151, 10.152 e 10.156)
+
+- **[B] FN1-B4, reincidência de FN1-B1.** `ReleaseFences(false)` amostra a marca pendente *antes* de ver se a
+  render terminou (`vk_rasterizer.cpp:5674–5695`). Um report tocado nesse intervalo liga a marca e publica que
+  terminou. A Trás junta «sem pendência» antigo com «render em dia» novo e pula a liberação; se já era hora de
+  emitir a fence, o valor só chega numa próxima oportunidade. Fecha lendo a marca depois de observar a render em
+  dia e ausência de carregados. Caso de integração: render começa atrás, liga a marca e termina entre as duas
+  leituras. Reaproveitar a guarda de dono e manter a atualização de época de uniformes que já consta no skip.
+- **F1 em `none`.** Confirmado o relato 10.148: o deferred chama a mesma decisão de alcançar do sinal imediato
+  (`vk_rasterizer.cpp:5583–5635`), mas anexa à fila de operações (`fence_manager.h`, `SignalFenceCoalescedDeferred`).
+  Aprovo a divisão proposta em 10.151: alcançar só no invólucro deferred, preservar o imediato. O diff ainda
+  falta. A validação é o contador de dono em zero com `none`, com execução do caso e o custo dos alcances mantidos.
+- **[B] SB2-B1.** Tirar a fusão da render é a direção certa, mas o anel de 64 de 10.152 era dimensionado para
+  pacotes por tocar. Depois de 10.156, um lote de pacote já tocado vive até o próximo commit. O produtor reutiliza
+  a vaga olhando `Played()` (`vk_rasterizer.cpp:2837–2864`), e nem toda sequência de draw, inclusive a de um quadro,
+  comete download a cada 64 pacotes. O 65º pode sobrescrever o 1º com o resultado da GPU ainda por baixar.
+  Fecha quando a vida do lote acompanhar consumo/cancelamento e houver armazenamento limitado com reação à
+  pressão. Eu começaria coalescendo na Trás, sob a trava já tomada, só o prefixo que ela observa como tocado e
+  que ficou antes da próxima fronteira de commit. Se a nova fronteira exigir outra fila, medir a pressão dela
+  antes de pôr espera no produtor. Caso: mais de 64 pacotes tocados entre commits, com e sem sobreposição.
+- **[B] SB2-B2.** Filtrar o lote pela posição resolve quem entra na fence, mas o pouso ainda apaga a marca global
+  da faixa quando acaba a última cópia pendente (`buffer_cache.h:1829–1847`). Um bind posterior sobre os mesmos
+  bytes já pode ter marcado outra escrita, separada no lote de posição. Pousar o download antigo pode apagar a
+  marca da escrita mais nova; a próxima fence consulta essa marca para escolher o que baixar
+  (`buffer_cache.h:1720–1766`). Fecha quando o pouso distinguir a versão coberta da que continua por baixar,
+  com teste de duas escritas na mesma faixa em lados opostos da fence. Usar o mesmo contrato para a cópia
+  adiantada; `RecordEarlyDownloads` hoje retira seu próprio conjunto, sem passar pelo commit da fence.
+- **SB3 e HT.** Distinguir tick de gravação real de tick carimbado pela Trás fecha a parte de submissão de
+  FN1-B3/HT-B1 no desenho, desde que submeter no pacote não publique o teto nem libere as referências dos
+  pacotes futuros. A cópia na hora da leitura é a forma correta para o FE: ~27 leitores/s em vez de anotar
+  páginas a cada ~6 mil dispatches/s. O HT3 ainda espera desenho de admissão/vida da cópia. A opção especulativa
+  já mexeu na espera (15,5 → 0,5 ms/s), mas o ganho de quadro ainda precisa do par alternado. A janela declarada
+  de 1–2 quadros precisa de prazo/fallback observável: comparar na próxima consulta da faixa sozinha não limita
+  a idade de uma comparação que nunca fica pronta nem o volume de referências pendentes.
+
+#### U1–U4, DC1/DC2 e uniformes
+
+- **U1.** O `Reset` aceito prepara o livro antes de construir a GPU e de publicar os ganchos. O recusado não
+  limpa o livro em uso. O caminho de recuperação da criação não é prova de sessões simultâneas; segue o fluxo
+  de uma sessão. A retirada de U5 é aprovada: as consultas específicas preservam suas respostas e ordens de
+  memória, inclusive a de lista.
+- **U2/U3.** Janela de 2^16, zero reservado e virada para a posição seguinte são conservadores. Nas texturas a
+  saída cobre a página antes de limpar o bit; a fonte é desligada após o join da render, e a saída esparsa usa os
+  segmentos que o registro guardou. A promoção de U4 exige cobertura ao aproveitar memo de alvo e pool.
+  **[D]** a imagem esparsa que entra em `JoinImages` tem uma tradução preliminar e é traduzida de novo no
+  registro. Um remapeamento entre elas pode deixar a faixa preliminar viva sem dono e devolver espera à Trás.
+  Antes de ativar o consumidor, usar os segmentos do mesmo registro ou cancelar a pré-marca que sobrou; testar
+  como caso de cobertura/custo. A saída percorre e ordena vistas dos baldes sob a trava de textura no padrão;
+  a rodada de custo no FE/Ocarina vale mesmo enquanto ninguém consome o bit.
+- **[B] U4-B3.** A alimentação independente fecha U4-B2 no desenho, mas o bit por página precisa representar
+  o **último** report ativo. Dois reports em palavras diferentes na mesma página podem estar vivos ao mesmo
+  tempo, como os contadores por palavra de `NoteActiveQuery` permitem (`query_cache.h:235–255,472–486`).
+  Limpar o bit quando o primeiro pousa libera a escrita diante do segundo. Fecha com contagem por página ou
+  resumo equivalente, incluindo cancelamento e report que cruza página, com teste de duas palavras e o flush
+  exato desligado. Medir a alimentação por report no modo que hoje mantém o índice desligado.
+- **DC1/DC2 e HD2.** O braço conjunto mantém a sequência, compute leva os dois limites já resolvidos e o
+  empacotamento plano deixa índices inline no caminho emprestado. O censo de DC1 já confirma onde o DC3 recusa,
+  sem atribuir ganho de quadro à separação. DC3 só segue com a cobertura do U4 e a contabilização da terceira regra.
+- **UB1 e UB2.** UB1 preserva a decisão de intervalo, mantém o sweep como padrão e reportou 1,59 milhão de
+  comparações sem divergência. Os ~94% sem keep na página justificam medir o modo que realmente troca a varredura
+  pelo índice (a verificação ainda varre). O contrato de posse da fatia resolve UB2-B1 no papel; o censo deve
+  quantificar perdas por tick e a nova arena pode esperar por essa medida.
+- **[B] TEST-B1, transversal a U2/U3.** A rodada do conserto do HT1 registrou `tests.exe` bloqueado por C4459 em
+  `render_pages.h` e `page_ledger.h` (registro de `fb401795..6d02143f`). A build Release da aplicação e os
+  harnesses avulsos passaram. A validação integrada no compilador do usuário fica bloqueada até a correção e
+  execução dos casos do livro e da publicação no binário de testes.
+
+**Rodou:** leitura dos diffs e dos desenhos da caixa e três sondas de sequência em modelo (liberação de fence,
+reuso da vaga de download, dois reports na mesma página). **Não rodou:** Windows, Vulkan, jogo ou A/B na nuvem.
