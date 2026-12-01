@@ -574,6 +574,11 @@ private:
     /// catchup otherwise (said in the log). Read once by the constructor; catchup: every coalesced signal catches R up.
     VideoCommon::RenderView::CoalescedSignalWaitMode coalesced_signal_wait{
         VideoCommon::RenderView::CoalescedSignalWaitMode::Catchup};
+    /// posted_fence (policy, docs/critical-path-study.md 10.147 FN1) as in effect: the selection with render_thread=on, off
+    /// otherwise (said in the log). Read once by the constructor; off: every entry of the fence manager reaches R as before.
+    VideoCommon::RenderView::PostedFenceMode posted_fence{VideoCommon::RenderView::PostedFenceMode::Off};
+    /// posted_fence: counts an entry that still reaches R (mode on only, a relaxed add).
+    void NoteFenceEntry(VideoCommon::RenderView::FenceEntry entry) noexcept;
     /// posted_buffer_ops (policy, docs/critical-path-study.md 10.133 B2) as in effect: the selection with render_thread=on,
     /// off otherwise (said in the log). Read once by the constructor; off: AccessAccelerateDMA catches R up as before.
     VideoCommon::RenderView::PostedBufferOpsMode posted_buffer_ops{VideoCommon::RenderView::PostedBufferOpsMode::Off};

@@ -300,6 +300,12 @@ MUTATIONS = [
     ("cs-split-note-missing", REGISTRY, r'"diagnostic: a compute dispatch configures its buffer side whole before its texture side, on the same thread "\n     "\(critical-path-study\.md 10\.141 DC1; texel buffer pipelines stay joint, counted\)"', '""'),
     ("cs-projection-reads-neighbour", REGISTRY, r'static_cast<ComputeSides>\(Sel\(resolution, "compute_sides"\)\.mode\)', 'static_cast<ComputeSides>(Sel(resolution, "coalesced_signal_wait").mode)'),
     ("cs-enum-order-swapped", REGISTRY, r'ComputeSides : std::uint8_t \{ Joint = 0, Split = 1 \}', 'ComputeSides : std::uint8_t { Joint = 1, Split = 0 }'),
+    # posted_fence (docs/critical-path-study.md 10.147 FN1), the registry entry and the projection.
+    ("pf-default-on", REGISTRY, r'kPostedFenceModes, 0,', 'kPostedFenceModes, 1,'),
+    ("pf-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.147 FN1\)', '{"on", "compat",\n     "relaxed, declared (critical-path-study.md 10.147 FN1)'),
+    ("pf-on-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.147 FN1\): ReleaseFences\(false\) with the pending-coalesced mark off and "\n     "the render thread caught up is skipped on the back thread, with no catch-up and no fence manager call "\n     "\(render_thread=on; inactive otherwise, said in the log\)"', '""'),
+    ("pf-projection-reads-neighbour", REGISTRY, r'static_cast<PostedFence>\(Sel\(resolution, "posted_fence"\)\.mode\)', 'static_cast<PostedFence>(Sel(resolution, "posted_blit").mode)'),
+    ("pf-enum-order-swapped", REGISTRY, r'PostedFence : std::uint8_t \{ Off = 0, On = 1 \}', 'PostedFence : std::uint8_t { Off = 1, On = 0 }'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

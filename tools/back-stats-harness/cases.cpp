@@ -2190,8 +2190,9 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         CHECK(Has(lines, "Read back (native_read_back=trap-early)")); // trap-early by default (32.215)
         CHECK(Has(lines, "Read back early (native_read_back=trap-early)"));
         CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // always on (E1-B)
+        CHECK_FALSE(Has(lines, "Fence post (")); // posted_fence=off by default (10.147 FN1)
         const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
-        for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence"}) {
+        for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence", "3 EDEN_POLICY=posted_fence=on"}) {
             INFO(arm);
             const std::filesystem::path log =
                 std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
@@ -2216,6 +2217,25 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         CHECK_FALSE(Has(lines, "Read back wait (native_read_back="));
         CHECK_FALSE(Has(lines, "Read back early (native_read_back="));
         CHECK(Has(lines, "GPU-written command lists (15.13):"));
+        return;
+    }
+    if (std::string_view{child} == "3") {
+        // docs/critical-path-study.md 10.147 FN1: the line prints at the basic level while posted_fence is on, and takes its
+        // counters; the order of the counters in the text is the table of render_view.h FormatFencePost's.
+        REQUIRE(Core::Policy::Session().posted_fence == Core::Policy::PostedFence::On);
+        NewGame("2");
+        RenderView::fence_post_counters.skipped.store(30);
+        RenderView::fence_post_counters.entries_reached[static_cast<size_t>(RenderView::FenceEntry::SyncPoint)].store(10);
+        const std::vector<std::string> lines = Window();
+        const std::string line = Find(lines, "Fence post (docs/critical-path-study.md 10.147 FN1, posted_fence=on): ");
+        REQUIRE_FALSE(line.empty());
+        CHECK(Contains(line, "ReleaseFences(false) skipped "));
+        std::smatch rate; // the window is about ten seconds of the wall clock: 30 skips are about 3/s
+        REQUIRE(std::regex_search(line, rate, std::regex{"skipped ([0-9]+)/s"}));
+        CHECK(std::abs(std::stoi(rate[1]) - 3) <= 1);
+        CHECK(RenderView::fence_post_counters.skipped.load() == 0);
+        CHECK(RenderView::fence_post_counters.entries_reached[static_cast<size_t>(RenderView::FenceEntry::SyncPoint)].load() == 0);
+        CHECK(Contains(Find(Window(), "Fence post ("), "skipped 0/s")); // the next window starts at zero
         return;
     }
     REQUIRE_FALSE(Core::Policy::Session().gpu_written_lists_cut);

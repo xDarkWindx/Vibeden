@@ -290,6 +290,13 @@ public:
         return coalesced_count.load(std::memory_order_relaxed);
     }
 
+    /// The mark of the coalesced signals whose fence is not created yet, for any thread (docs/critical-path-study.md 10.142
+    /// FN1-B2: a read, not a use of the queue). Relaxed, as the field: the caller that decides with it (posted_fence, a
+    /// skipped ReleaseFences(false)) also checks that R is caught up, because R is the thread that may set it late.
+    [[nodiscard]] bool CoalescedPending() const {
+        return coalesced_pending.load(std::memory_order_relaxed);
+    }
+
     /// Shutdown phase 3 (docs/critical-path-study.md 10.7.2), with no producer of fences left: joins the fence thread
     /// (it leaves without running what is still queued) and drops the fences still queued without running their
     /// operations. Returns how many were dropped. Idempotent; the destructor only joins.

@@ -126,7 +126,18 @@ RPU_LINE = ('BackStats levels: the split handoffs line says the front\'s publish
 VIDEO_MEMORY = 'BackStats levels: the basic video memory line says the device, the cache and the images of the window'
 IDLE_AS_QUIET = ('BackStats levels: the split drains line says the acquires where native_acquire_fences=idle was in effect as '
                  'quiet (32.202) and takes them')
+FENCE_POST = 'BackStats cost: the policy lines print only with their policy'
 MUTATIONS = [
+    # posted_fence (docs/critical-path-study.md 10.147 FN1): the line printed with the policy off, in a level the default
+    # selection does not print, its window not taken or not per second.
+    ('pf-line-when-off', 'Core::Policy::Session().posted_fence != Core::Policy::PostedFence::Off) {\n        STATS_LINE(Perf, Basic, false, "{}",\n                   RenderView::FormatFencePost(fence_post, static_cast<RenderView::PostedFenceMode>(Core::Policy::Session().posted_fence),',
+     'true) {\n        STATS_LINE(Perf, Basic, false, "{}",\n                   RenderView::FormatFencePost(fence_post, RenderView::PostedFenceMode::On,', [FENCE_POST]),
+    ('pf-line-full', 'STATS_LINE(Perf, Basic, false, "{}",\n                   RenderView::FormatFencePost(', 'STATS_LINE(Perf, Full, false, "{}",\n                   RenderView::FormatFencePost(', [FENCE_POST]),
+    ('pf-not-taken', 'const RenderView::FencePostCounters::Snapshot fence_post = RenderView::fence_post_counters.Take();',
+     'const RenderView::FencePostCounters::Snapshot fence_post = [] { auto t = RenderView::fence_post_counters.Take(); '
+     'RenderView::fence_post_counters.skipped.store(t.skipped); return t; }();', [FENCE_POST]),
+    ('pf-not-per-window', 'static_cast<RenderView::PostedFenceMode>(Core::Policy::Session().posted_fence),\n                                               seconds));',
+     'static_cast<RenderView::PostedFenceMode>(Core::Policy::Session().posted_fence),\n                                               1.0));', [FENCE_POST]),
     # docs/draw-path-plan.md 32.202: the acquires where idle was in effect as quiet, on the split drains line.
     ('naq-not-taken', 'const u64 acquire_idle_as_quiet = Take(shared.acquire_idle_as_quiet);',
      'const u64 acquire_idle_as_quiet = shared.acquire_idle_as_quiet.load();', [IDLE_AS_QUIET]),

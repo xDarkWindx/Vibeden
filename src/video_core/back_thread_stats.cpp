@@ -516,6 +516,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        seconds));
     }
 
+    // docs/critical-path-study.md 10.147 FN1: printed at every level while posted_fence is on (inactive without the render
+    // thread: zeros, said at start as [PostedFence]). No alarm yet: the counters are the finding. Taken every window.
+    if (const RenderView::FencePostCounters::Snapshot fence_post = RenderView::fence_post_counters.Take();
+        Core::Policy::Session().posted_fence != Core::Policy::PostedFence::Off) {
+        STATS_LINE(Perf, Basic, false, "{}",
+                   RenderView::FormatFencePost(fence_post, static_cast<RenderView::PostedFenceMode>(Core::Policy::Session().posted_fence),
+                                               seconds));
+    }
+
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
     const u64 method_like = d.ring_ticks[0] + d.ring_ticks[1] + d.ring_ticks[2];

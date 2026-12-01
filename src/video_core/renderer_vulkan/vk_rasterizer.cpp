@@ -1382,6 +1382,21 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "(here render_thread is not running posted draws); every coalesced signal catches up as with catchup");
         }
     }
+    // docs/critical-path-study.md 10.147 FN1: posted_fence acts only on the posted path (render_thread=on); said once either
+    // way when not off. Off: nothing is said and every entry of the fence manager reaches R as before.
+    if (Core::Policy::Session().posted_fence != Core::Policy::PostedFence::Off) {
+        if (render_thread_on) {
+            posted_fence = VideoCommon::RenderView::PostedFenceMode::On;
+            LOG_INFO(Render_Vulkan,
+                     "[PostedFence] posted_fence=on (docs/critical-path-study.md 10.147 FN1): a ReleaseFences(false) on the "
+                     "back thread with the pending-coalesced mark off and the render thread caught up is skipped; no fence "
+                     "is posted and every other entry of the fence manager reaches the render thread as before");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[PostedFence] posted_fence=on is inactive: it acts only with render_thread=on (here render_thread "
+                        "is not running posted draws); every entry of the fence manager reaches as with off");
+        }
+    }
     // docs/critical-path-study.md 10.133 B2: posted_buffer_ops acts only on the posted path (render_thread=on); said once
     // either way when not off. Off: nothing is said and every DMA catches R up when it asks for the accelerator.
     if (const auto ops_selected = Core::Policy::Session().posted_buffer_ops;
@@ -5309,7 +5324,14 @@ void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
     buffer_cache.UnmapGPUMemory(as_id, addr, size);
 }
 
+void RasterizerVulkan::NoteFenceEntry(VideoCommon::RenderView::FenceEntry entry) noexcept {
+    if (posted_fence == VideoCommon::RenderView::PostedFenceMode::On) [[unlikely]] {
+        VideoCommon::RenderView::fence_post_counters.NoteEntry(entry);
+    }
+}
+
 void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
+    NoteFenceEntry(VideoCommon::RenderView::FenceEntry::Plain);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
@@ -5373,6 +5395,7 @@ void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func
 }
 
 void RasterizerVulkan::SignalFenceBehind(std::function<void()>&& func) {
+    NoteFenceEntry(VideoCommon::RenderView::FenceEntry::Behind);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
@@ -5381,6 +5404,7 @@ void RasterizerVulkan::SignalFenceBehind(std::function<void()>&& func) {
 }
 
 void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
+    NoteFenceEntry(VideoCommon::RenderView::FenceEntry::SyncOperation);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
@@ -5389,6 +5413,7 @@ void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
 }
 
 void RasterizerVulkan::SignalSyncPoint(u32 value) {
+    NoteFenceEntry(VideoCommon::RenderView::FenceEntry::SyncPoint);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
@@ -5397,6 +5422,7 @@ void RasterizerVulkan::SignalSyncPoint(u32 value) {
 }
 
 void RasterizerVulkan::SignalReference() {
+    NoteFenceEntry(VideoCommon::RenderView::FenceEntry::Reference);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
@@ -5405,6 +5431,29 @@ void RasterizerVulkan::SignalReference() {
 }
 
 void RasterizerVulkan::ReleaseFences(bool force) {
+    namespace RV = VideoCommon::RenderView;
+    if (posted_fence == RV::PostedFenceMode::On) [[unlikely]] {
+        // docs/critical-path-study.md 10.147 FN1 (10.142 FN1-B1): the release is skipped only with the mark off and R caught
+        // up, on E. E is the only thread that posts, so with R caught up nothing sets the mark between this read and the
+        // return; R is the thread that may set it late (a report with a fence it touches), hence the second condition.
+        const bool coalesced_pending = fence_manager.CoalescedPending();
+        const RV::FencePostDecision decision = RV::DecideFencePost(
+            {.mode = posted_fence,
+             .render_on = render_thread_on,
+             .forced = force,
+             .on_back = render_thread_on && render_thread->OnLender() && !render_thread->OnRender(),
+             .coalesced_pending = coalesced_pending,
+             .render_behind = render_thread_on && HasUnplayedWork()});
+        RV::fence_post_counters.NoteRelease(decision);
+        if (decision.route == RV::FencePostRoute::Skip) {
+            // WaitPendingFences(false) with the fence thread (Vulkan's) and no mark does nothing (fence_manager.h): no
+            // fence is created and nothing is released. The epoch below still moves, as the path of before moved it.
+            if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+                buffer_cache.NoteExternalQuietUniformWrite();
+            }
+            return;
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
@@ -5413,6 +5462,7 @@ void RasterizerVulkan::ReleaseFences(bool force) {
 }
 
 std::optional<VideoCommon::FenceWaitStats::FenceWork> RasterizerVulkan::PendingFenceWork() {
+    NoteFenceEntry(VideoCommon::RenderView::FenceEntry::PendingWork);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
     return fence_manager.PendingFenceWork();
 }
