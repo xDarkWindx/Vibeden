@@ -43,6 +43,7 @@ struct CardStyle {
     QColor on_gradient; // text on a selected card's gradient, sampled along it (4b-D3)
     int glow = 0;                                  // focusGlow, logical pixels
     int art_radius = 0;                            // the collection's artRadius (8.8 item 3)
+    int card_size = 0; // cardSize (8.8 item 4): art width, DesktopTheme::CardSizeFit, 0 the icon size
     int radius = 10;
     QImage frame;                                  // nine-slice frame, already decoded
     std::array<int, 4> slice{};                    // top, right, bottom, left

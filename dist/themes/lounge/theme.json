@@ -24,7 +24,7 @@
           {"type": "actions", "items": ["play"], "emphasis": "primary"}
         ]},
         {"id": "strip", "type": "collection", "view": "carousel", "grow": 3, "focusAnchor": 0.5,
-         "neighborScale": 0.88, "overlap": 0, "visibleNeighbors": 4,
+         "neighborScale": 0.88, "overlap": 0, "visibleNeighbors": 4, "cardSize": "fit",
          "rowFields": [{"field": "title"}]}
       ]}
     ]},

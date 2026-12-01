@@ -192,6 +192,10 @@ public:
     DesktopTheme::EntrySnapshot CurrentEntry() const;
     // The media provider of the library (art of cards, icons and image leaves) and its root folder,
     // `<user dir>/media/` in the window; an empty root serves only the icons of the entries.
+    // What the current view last asked the media provider for (role, logical size, scale, sources).
+    [[nodiscard]] const std::string& ArtDemand() const {
+        return art_demand;
+    }
     DesktopTheme::MediaProvider* Media() const {
         return media_provider.get();
     }

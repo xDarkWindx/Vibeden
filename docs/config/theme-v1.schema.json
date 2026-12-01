@@ -1142,6 +1142,25 @@
                 12
               ]
             },
+            "cardSize": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "fit"
+                  ]
+                },
+                {
+                  "type": "integer",
+                  "minimum": 32,
+                  "maximum": 512
+                }
+              ],
+              "description": "Grid and carousel only: the size of each card. A number is the width in pixels of the card's art, 32 to 512 (clamped with a warning; the art is 3:4). fit (carousel only) makes the card as tall as the strip, the art shrinking with it to leave room for the fields. Omitted: the player's game icon size (Configure, UI), at least 96.",
+              "examples": [
+                "fit",
+                72
+              ]
+            },
             "rowFields": {
               "type": "array",
               "maxItems": 16,
@@ -3919,6 +3938,25 @@
                 "examples": [
                   0,
                   12
+                ]
+              },
+              "cardSize": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "fit"
+                    ]
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 32,
+                    "maximum": 512
+                  }
+                ],
+                "description": "Patch: replaces the target collection's cardSize. Grid and carousel only: the size of each card. A number is the width in pixels of the card's art, 32 to 512 (clamped with a warning; the art is 3:4). fit (carousel only) makes the card as tall as the strip, the art shrinking with it to leave room for the fields. Omitted: the player's game icon size (Configure, UI), at least 96.",
+                "examples": [
+                  "fit",
+                  72
                 ]
               }
             },

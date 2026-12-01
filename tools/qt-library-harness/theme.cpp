@@ -3537,6 +3537,58 @@ QRect BoundsOf(const QImage& image, Pick pick) {
 // 8.14: a cover card with a focus glow keeps its art and title inside the body, selected or not. The
 // glow's room is inside the cell, around the body: the art never touches the border, the title never
 // crosses the bottom edge, and the body does not move when the glow appears.
+// 8.8 item 4: cardSize. "fit" makes the strip's card as tall as the strip and its art follows a
+// resize; a number is the art's width; without it the player's icon size stays in charge.
+void ExerciseCardSize() {
+    ThemeFixture f;
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "sized", "name": "Sized",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {"style": {"focusGlow": 6},
+                  "layout": {"type": "column", "children": [
+        {"id": "strip", "type": "collection", "view": "carousel", "grow": 1, "cardSize": "fit",
+         "rowFields": [{"field": "title"}]}]},
+                  "variants": {"fixed": [{"target": "strip", "set": {"view": "grid", "cardSize": 72}}],
+                               "plain": [{"target": "strip", "set": {"cardSize": 120}}]}}
+    })json"));
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic())), package};
+    f.host->SetPackages(packages);
+    f.base.window.resize(900, 400);
+    CHECK(f.Apply("sized"));
+    QApplication::processEvents();
+    auto* strip = qobject_cast<GameCarousel*>(f.base.list->CurrentView());
+    CHECK(strip != nullptr);
+    if (strip == nullptr) {
+        return;
+    }
+    const auto fills = [&] {
+        const int cell = strip->viewport()->height() - 16;
+        return strip->Card()->ThemedContentSize(strip->font()).height() == cell;
+    };
+    const QSize low = strip->Card()->ArtSize();
+    CHECK(fills() && low.width() == low.height() * 3 / 4);
+    f.base.window.resize(900, 700);
+    QApplication::processEvents();
+    const QSize tall = strip->Card()->ArtSize();
+    CHECK(fills() && tall.height() > low.height() + 200);
+    // The art is asked for again at the new size (the demand names the art's size).
+    CHECK(f.base.list->ArtDemand().find(std::to_string(tall.width()) + "x" + std::to_string(tall.height())) !=
+          std::string::npos);
+    // A number is the art's width; the icon size setting no longer matters.
+    const auto saved = UISettings::values.game_icon_size.GetValue();
+    UISettings::values.game_icon_size = 256;
+    CHECK(f.Apply("sized", "plain"));
+    QApplication::processEvents();
+    strip = qobject_cast<GameCarousel*>(f.base.list->CurrentView());
+    CHECK(strip && strip->Card()->ArtSize() == QSize(120, 160));
+    CHECK(f.Apply("sized", "fixed"));
+    QApplication::processEvents();
+    auto* grid = qobject_cast<GameGrid*>(f.base.list->CurrentView());
+    CHECK(grid && grid->Card()->ArtSize() == QSize(72, 96));
+    UISettings::values.game_icon_size = saved;
+    CHECK(f.Apply("classic"));
+}
+
 // 8.8 item 3: a collection's artRadius cuts the corners of each card's art, and only the art's.
 void ExerciseCardArtCorners() {
     CardStyle style;
@@ -5531,6 +5583,7 @@ void ExerciseTheme() {
     ExerciseDepthCarousel();
     ExerciseCardGlowRoom();
     ExerciseCardArtCorners();
+    ExerciseCardSize();
     ExercisePrimaryContrast();
     ExerciseHintsAndDecoration();
     ExerciseOptionMenu();

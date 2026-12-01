@@ -529,7 +529,7 @@ struct LayoutReader {
             CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "view", "focusAnchor",
                        "neighborScale", "overlap", "visibleNeighbors", "rowFields", "cardRows",
-                       "tilt", "tiltStep", "artRadius"},
+                       "tilt", "tiltStep", "artRadius", "cardSize"},
                       path);
             node.view = Choice<View>(object, "view", path, {{"tree", View::Tree}, {"list", View::List},
                                                           {"grid", View::Grid}, {"carousel", View::Carousel}});
@@ -566,6 +566,19 @@ struct LayoutReader {
                 Require(node.view == View::Grid || node.view == View::Carousel, path + ".artRadius",
                         "artRadius requires a grid or a carousel (the views that draw cards)");
                 node.art_radius = static_cast<int>(ClampedNumber(warnings, object, "artRadius", path, 0, 64, true));
+            }
+            if (const auto size = object.find("cardSize"); size != object.end()) {
+                const auto where = path + ".cardSize";
+                Require(node.view == View::Grid || node.view == View::Carousel, where,
+                        "cardSize requires a grid or a carousel (the views that draw cards)");
+                if (size->is_string()) {
+                    Require(size->get<std::string>() == "fit", where, "Expected \"fit\" or a width in pixels");
+                    Require(node.view == View::Carousel, where, "cardSize fit requires a carousel");
+                    node.card_size = CardSizeFit;
+                } else {
+                    Require(size->is_number(), where, "Expected \"fit\" or a width in pixels");
+                    node.card_size = static_cast<int>(ClampedNumber(warnings, object, "cardSize", path, 32, 512, true));
+                }
             }
             if (object.contains("cardRows")) {
                 const auto& cr = object.at("cardRows");

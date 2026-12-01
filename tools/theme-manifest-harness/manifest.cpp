@@ -2580,5 +2580,32 @@ int main() {
               "8.8: artRadius needs a view that draws cards");
     }
 
+    {
+        // 8.8 item 4: cardSize, "fit" on a carousel or the art's width on a grid or carousel.
+        const auto doc = [](const Json& view, const Json& size) {
+            return Json{{"formatVersion", 1}, {"id", "cs"}, {"name", "Cs"},
+                        {"library", {{"layout", {{"type", "collection"}, {"view", view}, {"cardSize", size}}}}}};
+        };
+        const auto size_of = [](const std::variant<ParsedManifest, Error>& result) {
+            const auto* ok = std::get_if<ParsedManifest>(&result);
+            return ok ? ok->manifest.library->layout->base.card_size : -100;
+        };
+        check(size_of(ParseManifest(doc("carousel", "fit").dump())) == CardSizeFit, "8.8: cardSize fit on a carousel");
+        check(size_of(ParseManifest(doc("grid", 72).dump())) == 72, "8.8: cardSize in pixels on a grid");
+        const auto clamped = ParseManifest(doc("carousel", 4000).dump());
+        check(size_of(clamped) == 512 && std::get<ParsedManifest>(clamped).warnings.size() == 1 &&
+                  std::get<ParsedManifest>(clamped).warnings[0].json_path == "$.library.layout.cardSize",
+              "8.8: a cardSize above 512 is clamped with a warning");
+        const auto refused = [&](const Json& document, std::string_view message, const char* label) {
+            const auto result = ParseManifest(document.dump());
+            const auto* error = std::get_if<Error>(&result);
+            check(error && error->path == "$.library.layout.cardSize" && error->message == message, label);
+        };
+        refused(doc("grid", "fit"), "cardSize fit requires a carousel", "8.8: cardSize fit on a grid is refused");
+        refused(doc("list", 72), "cardSize requires a grid or a carousel (the views that draw cards)",
+                "8.8: cardSize on a list is refused");
+        refused(doc("carousel", "big"), "Expected \"fit\" or a width in pixels", "8.8: an unknown cardSize word is refused");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

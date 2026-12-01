@@ -88,6 +88,8 @@ struct RowField {
     std::optional<Look> look;
 };
 
+inline constexpr int CardSizeFit = -1;
+
 struct Node {
     Kind kind{};
     std::string id;
@@ -113,6 +115,9 @@ struct Node {
     bool card_rows{false};
     // `collection` (grid and carousel cards): the corner radius of each card's art (8.8 item 3).
     int art_radius{0};
+    // `collection` (8.8 item 4): the width of each card's art in pixels; CardSizeFit (carousel) makes
+    // the card as tall as the strip; 0 takes the player's game icon size.
+    int card_size{0};
     double focus_anchor{0.5};
     double neighbor_scale{1.0};
     double overlap{};

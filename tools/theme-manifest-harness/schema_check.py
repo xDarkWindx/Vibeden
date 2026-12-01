@@ -183,6 +183,10 @@ LAUNCHER_CASES = [
     (False, panel({"type": "image", "sources": ["cover"], "radius": -1}), "negative image radius"),
     (True, strip({"field": "title"}, artRadius=12), "card art radius"),
     (False, strip({"field": "title"}, artRadius="12"), "card art radius as text"),
+    (True, strip({"field": "title"}, cardSize="fit"), "cardSize fit"),
+    (True, strip({"field": "title"}, cardSize=72), "cardSize in pixels"),
+    (False, strip({"field": "title"}, cardSize="large"), "unknown cardSize word"),
+    (False, strip({"field": "title"}, cardSize=8), "cardSize below 32"),
 ]
 for passes, doc, label in LAUNCHER_CASES:
     expect(passes, doc, label)

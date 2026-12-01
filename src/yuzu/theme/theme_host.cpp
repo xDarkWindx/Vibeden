@@ -743,6 +743,7 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
         }
         card.card_rows = node->card_rows;
         card.art_radius = node->art_radius;
+        card.card_size = node->card_size;
         card.surface = qcolor(library_resolved.surface_alt);
         card.border = qcolor(library_resolved.border);
         card.text = qcolor(library_resolved.text);

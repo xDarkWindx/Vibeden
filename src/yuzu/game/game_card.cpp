@@ -90,9 +90,20 @@ void GameCard::SetStyle(CardStyle style) {
 }
 
 QSize GameCard::ArtSize() const {
-    // Cover art is portrait; the configured icon size sets its width (zero, "no icons", still needs one).
-    const int width = std::max(96, static_cast<int>(UISettings::values.game_icon_size.GetValue()));
+    // Cover art is portrait. The collection's cardSize sets its width, or with "fit" its height from
+    // the strip; without it the configured icon size does (zero, "no icons", still needs one).
+    if (card_style.card_size == DesktopTheme::CardSizeFit && fit_art_height > 0) {
+        return {std::max(1, fit_art_height * 3 / 4), fit_art_height};
+    }
+    const int width = card_style.card_size > 0
+                          ? card_style.card_size
+                          : std::max(96, static_cast<int>(UISettings::values.game_icon_size.GetValue()));
     return {width, width * 4 / 3};
+}
+
+void GameCard::SetFitHeight(int height, const QFont& font) {
+    // Never below a thumbnail: a strip too low for it cuts the card instead of drawing a speck.
+    fit_art_height = std::max(48, height - TextChrome(font) - card_style.glow * 2);
 }
 
 QSize GameCard::ThemedContentSize(const QFont& font) const {

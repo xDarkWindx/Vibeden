@@ -123,6 +123,10 @@ void GameCarousel::UpdateIconSize() {
     int min_item_width = icon_size + widthMargin;
     int min_item_height = icon_size + heightMargin;
     if (m_gameCard->Style().Themed()) {
+        if (m_gameCard->Style().card_size == DesktopTheme::CardSizeFit) {
+            // The card fills the strip's height (less the cell's margin); its art follows.
+            m_gameCard->SetFitHeight(viewport()->height() - 16, font());
+        }
         const QSize content = m_gameCard->ThemedContentSize(font());
         min_item_width = content.width() + 16;
         min_item_height = content.height() + 16;

@@ -64,6 +64,9 @@ public:
     [[nodiscard]] QSize ThemedContentSize(const QFont& font) const;
     // The height a themed card adds to its art: margins and the field lines in their fonts.
     [[nodiscard]] int TextChrome(const QFont& font) const;
+    // cardSize "fit" (8.8 item 4): the height a card may take, so that its art shrinks to leave room for
+    // the fields and the glow.
+    void SetFitHeight(int height, const QFont& font);
     [[nodiscard]] const CardDecorCache& Decor() const {
         return decor;
     }
@@ -79,5 +82,6 @@ private:
     int m_padding;
     int m_columns;
     CardStyle card_style;
+    int fit_art_height = 0; // cardSize "fit": the art height the last SetFitHeight left
     mutable CardDecorCache decor;
 };

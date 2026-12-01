@@ -98,8 +98,11 @@ Closed values:
   1), `overlap` 0 to 0.95 (default 0), `visibleNeighbors` integer 0 to 12 (default 5), `tilt` and `tiltStep`
   -45 to 45 (default 0). Out of range values are clamped with a warning (the validator does not print warnings; only
   the app logs them). A carousel with any of these keys off
-  its default draws no frame, scrollbar or background of its own, so the layer's art shows behind the cards. The
-  focused card's size is the player's game icon size (Configure, UI), not a key; neighbors shrink from it.
+  its default draws no frame, scrollbar or background of its own, so the layer's art shows behind the cards.
+- `cardSize` (grid and carousel): the width in pixels of each card's art, 32 to 512 (the art is 3:4), or `fit`
+  (carousel only): the card is as tall as the strip and its art shrinks to leave room for the fields, following the
+  window. Omitted, the player's game icon size (Configure, UI; at least 96) sets it. Carousel neighbors shrink from
+  the focused card.
 - `cardRows`: boolean, draws rows as cards.
 - `rowFields`: up to 16 objects `{field, line, align, size, look}`. `field`: `title`, `programId`, `fileType`, `size`,
   `playTime`, `icon`, `ordinal`. `line`: 1 or 2. `align`: `start` or `end`. `size`: 16 to 64, only for `icon`.
