@@ -31,6 +31,7 @@ GTP = "video_core/gpu_thread_placement.h"
 RTB = "video_core/buffer_cache/read_traps.h"
 RTC = "core/read_trap_pages.h"
 RDL = "video_core/buffer_cache/read_downloads.h"
+FRW = "video_core/buffer_cache/fence_rewrites.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -438,6 +439,12 @@ MUTATIONS = [
     # Anchored on the plain Land (its clean pass ends in `return written;`): LandGuarded and the retract in
     # LandGuardedChecked have the same lambda, and entry.clean.ForEachInRange (CleanIn) shares the prefix.
     ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach\(\[&\]\(DAddr lower, DAddr upper\) \{ clean\(lower, upper - lower\); \}\);\n    return written;', 'entry.land.ForEach([&](DAddr lower, DAddr upper) { clean(lower, upper - lower); });\n    return written;'),
+    # critical-path-study 10.159 SB2-B2: the GPU writes over a fence copy in flight keep their mark when it lands.
+    ("frw-landing-clears-all", FRW, r'if \(rewritten\.Empty\(\) \|\| !rewritten\.Intersects\(start, end - start\)\) \{', 'if (true) {'),
+    ("frw-write-not-noted", FRW, r'if \(count > 0\) \{\n                rewritten\.Add', 'if (false) {\n                rewritten.Add'),
+    ("frw-commit-keeps-rewrite", FRW, r'if \(size != 0 && !rewritten\.Empty\(\)\) \{\n            rewritten\.Subtract\(addr, size\);', 'if (false) {\n            rewritten.Subtract(addr, size);'),
+    ("frw-landing-remembers", FRW, r'        rewritten\.Subtract\(start, end - start\);\n        return kept;', '        return kept;'),
+    ("frw-add-ignored", FRW, r'if \(size != 0\) \{\n            rewritten\.Add\(addr, size\);', 'if (false) {\n            rewritten.Add(addr, size);'),
     # 32.186 step 2: trap-async has its name and its class.
     # The names are aligned by clang-format: the spaces before the '?' vary.
     ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap && (async_buffer_downloads || true);'),
@@ -522,6 +529,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/read_traps.cpp"),
                str(ROOT / "src/tests/core/read_trap_pages.cpp"),
                str(ROOT / "src/tests/video_core/read_downloads.cpp"),
+               str(ROOT / "src/tests/video_core/fence_rewrites.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
