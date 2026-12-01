@@ -5768,3 +5768,37 @@ teto existente. IU1, DC3 e UB2 mantêm os pré-requisitos e a terceira regra aba
 
 **Rodou:** leitura dos diffs e dos desenhos da caixa e três sondas de sequência em modelo (liberação de fence,
 reuso da vaga de download, dois reports na mesma página). **Não rodou:** Windows, Vulkan, jogo ou A/B na nuvem.
+### 10.160 Relato do testador: pares padrão/C, W1 `carry`, B1 `on`, `LOCK_HOLD_CENSUS=2` no FE e o custo do U3 (`ab2eee48`, 2026-12-01)
+- **Estado:** medido, pela prioridade de 10.158. Logs `8cc8497`. Build `Release` em `ab2eee48`, `medio`.
+  - **FE:** na praça com o mod `60 FPS`, 35 s parado (`tester\fe_arm.py`, rota `fe-35-60fps.json`), janela do `quit` −35 ao −6. Ordem: D, C, W1, D, C, B1, D, C, `LOCK_HOLD_CENSUS=2`.
+  - **Ocarina:** embaixo da sacada, 60 s parado, janela do `quit` −61 ao −1.
+- **Imagem e contadores:** imagem certa nos prints. `declined on the render thread` 0. Nenhum aviso `[SpeculativeHandles]` além da linha de início.
+
+| Braço | Quadro (mediana / média) | `1% low` | `>40 ms/min` | Linha própria (relatório do meio da janela) |
+| --- | --- | --- | --- | --- |
+| D 1 (padrão) | 34,1 / 35,4 ms | 17,8 | 188 | `Finish` 27,7/s, 14,5 ms/s |
+| C 1 (`EDEN_SPECULATIVE_HANDLES=1`) | 33,9 / 36,6 ms | 18,0 | 370 | `Finish` 1,0/s, 0,5 ms/s |
+| `wfi_guest_sync=carry` | 34,6 / 35,4 ms | 18,7 | 151 | WFIs que carregaram valores 140/s, valores 1.077/s |
+| D 2 | 33,5 / 34,9 ms | 18,7 | 120 | `Finish` 28,2/s, 15,4 ms/s |
+| C 2 | 35,2 / 37,2 ms | 18,6 | 385 | `Finish` 1,0/s, 0,6 ms/s |
+| `posted_blit=on` | 33,7 / 35,4 ms | 18,5 | 180 | posted 138/s, caught up 414/s, pages not named 0/s, declined on R 0/s |
+| D 3 | 33,8 / 35,3 ms | 18,6 | 166 | `Finish` 27,7/s, 15,0 ms/s |
+| C 3 | 33,4 / 36,4 ms | 17,9 | 331 | `Finish` 1,0/s, 0,5 ms/s |
+| `EDEN_LOCK_HOLD_CENSUS=2` | 36,1 / 37,0 ms | 18,1 | 240 | abaixo |
+| Ocarina, padrão (custo do U3) | 31,6 / 32,5 ms | 21,6 | 72 | — |
+
+- **C contra D (três pares):** o C tira o `Finish` da trás (de ~15 para ~0,5 ms/s), mas a cauda piora nos três pares.
+  - **Mediana do quadro:** C 33,9 contra D 33,8 ms (igual).
+  - **Média:** C 36,6 contra D 35,3 ms (+1,3).
+  - **`>40 ms/min`:** C 331 a 385 contra D 120 a 188, o dobro.
+  - Em 10.157 o C deu 33,6 contra um D rodado antes da mudança de patamar. Com os pares alternados, o ganho no quadro não aparece.
+- **`LOCK_HOLD_CENSUS=2`:**
+  - **Calibração:** 3,391 ciclos/ns.
+  - **Tomadas acima de 1 ms:** 7 a 25 por janela de 4 s, 106 a 371 ms de parede, todas em `GetFlushArea.trap(buffer)`.
+  - **Repartição:** a thread fica com 99 a 100% de CPU, nenhuma abaixo de 10% de CPU, todo o tempo em `landing` (`area` e `rest` 0). É trabalho dentro da trava, não preempção.
+  - **Custo:** `OnCPUWrite(buffer)` segurada 28,3 a 30,1 ms/s, contra 31,1 ms/s com `=1` em 10.157, outra build e uma partida. Não houve custo visível da leitura de ciclos.
+- **Custo do U3 no Ocarina:** uma partida só, sem build anterior nesta rodada.
+  - **Contra os padrões de `dfacc9d5` desta manhã** (10.155, mesma rota): média 32,5 contra 30,7 ms, e `>40 ms/min` 72 contra 14.
+  - **Ressalva:** entre as duas builds entraram também o conserto do HT1, o U3 commits 2 e 3, e o `LOCK_HOLD_CENSUS=2` (desligado). Com uma partida, não separa ruído de regressão.
+  - **Falta:** um par alternado `dfacc9d5` (árvore Pai) contra `ab2eee48`.
+  - O FE do U3 não tem comparação própria: os D desta rodada (33,5 a 34,1 ms) ficam no patamar baixo de 10.157 (33,3 a 35,1).
