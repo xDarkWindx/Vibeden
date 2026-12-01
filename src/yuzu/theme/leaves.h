@@ -126,6 +126,7 @@ private:
     Fit fit;
     std::array<Align, 2> align;
     std::vector<ImageEffect> effects;
+    int radius;
     LeafContext context;
     EntrySnapshot entry;
     QPixmap pixmap;

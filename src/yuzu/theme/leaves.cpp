@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
+#include <QPainterPath>
 #include <QResizeEvent>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -111,7 +112,7 @@ void TextLeaf::Update(const EntrySnapshot& entry) {
 
 ImageLeaf::ImageLeaf(const Node& node, const LeafContext& context_, QWidget* parent)
     : SizedWidget(parent), sources(node.sources), fit(node.fit), align(node.align),
-      effects(node.effects), context(context_) {
+      effects(node.effects), radius(node.radius), context(context_) {
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -230,7 +231,15 @@ void ImageLeaf::paintEvent(QPaintEvent*) {
     }
     const int x = Offset(align[0], width() - static_cast<int>(std::lround(target.width())));
     const int y = Offset(align[1], height() - static_cast<int>(std::lround(target.height())));
-    painter.drawPixmap(QRectF(QPointF(x, y), target), pixmap, QRectF(QPointF(0, 0), pixmap.size()));
+    const QRectF drawn(QPointF(x, y), target);
+    if (radius > 0) {
+        // The corners of the picture as drawn (its fit, not the leaf's box).
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPainterPath corners;
+        corners.addRoundedRect(drawn, radius, radius);
+        painter.setClipPath(corners);
+    }
+    painter.drawPixmap(drawn, pixmap, QRectF(QPointF(0, 0), pixmap.size()));
 }
 
 void ImageLeaf::resizeEvent(QResizeEvent* event) {

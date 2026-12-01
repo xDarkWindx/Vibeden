@@ -179,6 +179,10 @@ LAUNCHER_CASES = [
      "library-variant items"),
     (False, panel({"type": "actions", "items": ["library-variant:Grid"]}), "malformed library-variant"),
     (False, panel({"type": "actions", "items": ["library-variant:"]}), "empty library-variant"),
+    (True, panel({"type": "image", "sources": ["cover"], "radius": 18}), "image radius"),
+    (False, panel({"type": "image", "sources": ["cover"], "radius": -1}), "negative image radius"),
+    (True, strip({"field": "title"}, artRadius=12), "card art radius"),
+    (False, strip({"field": "title"}, artRadius="12"), "card art radius as text"),
 ]
 for passes, doc, label in LAUNCHER_CASES:
     expect(passes, doc, label)

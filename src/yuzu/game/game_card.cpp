@@ -135,7 +135,16 @@ void GameCard::PaintThemed(QPainter* painter, const QStyleOptionViewItem& option
         const QPointF at(art_rect.left() + (art_rect.width() - fit.width()) / 2,
                          art_rect.top() + (art_rect.height() - fit.height()) / 2);
         painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
-        painter->drawPixmap(QRectF(at, fit), art, QRectF(QPointF(0, 0), art.size()));
+        if (card_style.art_radius > 0) {
+            painter->save();
+            QPainterPath corners;
+            corners.addRoundedRect(QRectF(at, fit), card_style.art_radius, card_style.art_radius);
+            painter->setClipPath(corners, Qt::IntersectClip);
+            painter->drawPixmap(QRectF(at, fit), art, QRectF(QPointF(0, 0), art.size()));
+            painter->restore();
+        } else {
+            painter->drawPixmap(QRectF(at, fit), art, QRectF(QPointF(0, 0), art.size()));
+        }
     }
 
     // The gradient's text was chosen over the whole gradient, not its first stop (4b-D3).

@@ -1132,6 +1132,16 @@
                 false
               ]
             },
+            "artRadius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 64,
+              "description": "Grid and carousel only: corner radius in pixels of each card's art, 0 to 64 (clamped with a warning). Default 0.",
+              "examples": [
+                0,
+                12
+              ]
+            },
             "rowFields": {
               "type": "array",
               "maxItems": 16,
@@ -1925,6 +1935,16 @@
                     "width": 160
                   }
                 ]
+              ]
+            },
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 64,
+              "description": "Corner radius in pixels of the picture as drawn (after its fit), 0 to 64 (clamped with a warning). Default 0, square corners.",
+              "examples": [
+                0,
+                18
               ]
             }
           },
@@ -3851,6 +3871,16 @@
                         32,
                         48
                       ]
+                    },
+                    "look": {
+                      "$ref": "#/$defs/rowFieldLook",
+                      "description": "The field's font, size and color when not selected (8.8).",
+                      "examples": [
+                        {
+                          "size": 16,
+                          "color": "#9a9aa8"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -3869,6 +3899,26 @@
                       "line": 2
                     }
                   ]
+                ]
+              },
+              "radius": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64,
+                "description": "Patch: replaces the target image's radius. Corner radius in pixels of the picture as drawn, 0 to 64.",
+                "examples": [
+                  0,
+                  18
+                ]
+              },
+              "artRadius": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64,
+                "description": "Patch: replaces the target collection's artRadius. Corner radius in pixels of each card's art, 0 to 64; grid and carousel only.",
+                "examples": [
+                  0,
+                  12
                 ]
               }
             },

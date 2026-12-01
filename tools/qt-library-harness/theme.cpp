@@ -3537,6 +3537,49 @@ QRect BoundsOf(const QImage& image, Pick pick) {
 // 8.14: a cover card with a focus glow keeps its art and title inside the body, selected or not. The
 // glow's room is inside the cell, around the body: the art never touches the border, the title never
 // crosses the bottom edge, and the body does not move when the glow appears.
+// 8.8 item 3: a collection's artRadius cuts the corners of each card's art, and only the art's.
+void ExerciseCardArtCorners() {
+    CardStyle style;
+    style.fields = {{.field = "title", .line = 1}};
+    style.surface = QColor(0x20, 0x20, 0x20);
+    style.border = QColor(0x50, 0x50, 0x50);
+    style.text = Qt::white;
+    style.text_muted = Qt::gray;
+    style.accent = QColor(0xff, 0xb8, 0x4d);
+    GameCard card;
+    QStandardItemModel model;
+    auto* item = new QStandardItem;
+    item->setData(QStringLiteral("Title"), GameListItemPath::TitleRole);
+    model.appendRow(item);
+    const auto render = [&](int radius) {
+        style.art_radius = radius;
+        card.SetStyle(style);
+        QPixmap art(card.ArtSize());
+        art.fill(Qt::magenta);
+        item->setData(art, GameListItemPath::ArtRole);
+        const QSize content = card.ThemedContentSize(QFont()) + QSize(16, 16);
+        card.setSize(content, content, 0, 0);
+        QImage image(content, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        QStyleOptionViewItem option;
+        option.rect = QRect(QPoint(0, 0), content);
+        option.font = QFont();
+        card.paint(&painter, option, model.index(0, 0));
+        painter.end();
+        return image;
+    };
+    const auto magenta = [](const QColor& c, int) { return c == QColor(Qt::magenta); };
+    const QImage square = render(0);
+    const QImage round = render(12);
+    const QRect art = BoundsOf(square, magenta);
+    CHECK(!art.isNull() && BoundsOf(round, magenta) == art);
+    CHECK(square.pixelColor(art.topLeft()) == QColor(Qt::magenta) && round.pixelColor(art.topLeft()) != QColor(Qt::magenta) &&
+          round.pixelColor(art.bottomRight()) != QColor(Qt::magenta) && round.pixelColor(art.center()) == QColor(Qt::magenta));
+    // Outside the art the card is the same.
+    CHECK(square.pixelColor(art.left() - 4, art.top() - 4) == round.pixelColor(art.left() - 4, art.top() - 4));
+}
+
 void ExerciseCardGlowRoom() {
     constexpr int kGlow = 8;
     CardStyle style;
@@ -4962,6 +5005,8 @@ const char* kLauncher = R"json({"formatVersion": 1, "id": "launch", "name": "Lau
   "library": {"style": {"surface": "#111113", "text": "#ececf1"},
               "layout": {"type": "column", "children": [
       {"type": "details", "children": [
+          {"id": "cover", "type": "image", "sources": ["package:art/solid.png"], "radius": 18,
+           "minSize": [120, 120], "maxSize": [120, 120]},
           {"type": "text", "field": "title",
            "look": {"font": "fonts/title.ttf", "size": 22, "color": "#a0b0c0", "align": "center"}},
           {"id": "go", "type": "actions", "items": [{"command": "library-variant:grid", "label": "All"}]}]},
@@ -4976,7 +5021,8 @@ void ExerciseLauncherPieces() {
     QTemporaryDir temp;
     CHECK(temp.isValid());
     const QDir dir(temp.path());
-    CHECK(dir.mkpath(QStringLiteral("launch/fonts")));
+    CHECK(dir.mkpath(QStringLiteral("launch/fonts")) && dir.mkpath(QStringLiteral("launch/art")));
+    CHECK(Solid(QSize(64, 64), QColor(0, 0xc0, 0)).save(dir.filePath(QStringLiteral("launch/art/solid.png")), "PNG"));
     CHECK(QFile::copy(QStringLiteral("dist/themes/emuamp/fonts/VT323-Regular.ttf"),
                       dir.filePath(QStringLiteral("launch/fonts/title.ttf"))));
     {
@@ -5026,6 +5072,21 @@ void ExerciseLauncherPieces() {
         small.setPointSize(9);
         CHECK(strip->Card()->TextChrome(small) > plain.TextChrome(small));
         CHECK(style.FieldFont(0, small).pointSize() == 16 && without.FieldFont(0, small).pointSize() == 9);
+    }
+
+    // Item 3: the image's corners are cut at its radius; the middle is the picture.
+    if (strip != nullptr) {
+        strip->setCurrentIndex(strip->model()->index(0, 0));
+    }
+    QTest::qWait(300);
+    QApplication::processEvents();
+    const auto images = LeavesOf<DesktopTheme::ImageLeaf>(*f.host);
+    CHECK(images.size() == 1 && !images.front()->Pixmap().isNull());
+    if (!images.empty() && !images.front()->Pixmap().isNull()) {
+        const QImage shot = images.front()->grab().toImage();
+        const QColor green(0, 0xc0, 0);
+        CHECK(shot.pixelColor(shot.width() / 2, shot.height() / 2) == green && shot.pixelColor(1, 1) != green &&
+              shot.pixelColor(shot.width() - 2, shot.height() - 2) != green && shot.pixelColor(shot.width() / 2, 1) == green);
     }
 
     // Item 2: the package's button picks a variant of its library and saves it like the player's pick.
@@ -5469,6 +5530,7 @@ void ExerciseTheme() {
     ExerciseThemedViews();
     ExerciseDepthCarousel();
     ExerciseCardGlowRoom();
+    ExerciseCardArtCorners();
     ExercisePrimaryContrast();
     ExerciseHintsAndDecoration();
     ExerciseOptionMenu();

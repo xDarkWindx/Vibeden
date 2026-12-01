@@ -2551,5 +2551,34 @@ int main() {
                 "8.8: library-variant in the UI layer is refused");
     }
 
+    {
+        // 8.8 item 3: the corners of an image and of a card's art.
+        const auto doc = [](const Json& image, const Json& collection) {
+            return Json{{"formatVersion", 1}, {"id", "rc"}, {"name", "Rc"},
+                        {"library", {{"layout", {{"type", "column"}, {"children", Json::array({image, collection})}}}}}};
+        };
+        const Json image = {{"type", "image"}, {"sources", {"cover"}}, {"radius", 18}};
+        const Json strip = {{"type", "collection"}, {"view", "carousel"}, {"artRadius", 12}};
+        const auto parsed = ParseManifest(doc(image, strip).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed) &&
+                  std::get<ParsedManifest>(parsed).manifest.library->layout->base.children[0].radius == 18 &&
+                  std::get<ParsedManifest>(parsed).manifest.library->layout->base.children[1].art_radius == 12,
+              "8.8: an image radius and a card art radius parse");
+        auto big = image;
+        big["radius"] = 99;
+        const auto clamped = ParseManifest(doc(big, strip).dump());
+        check(std::holds_alternative<ParsedManifest>(clamped) &&
+                  std::get<ParsedManifest>(clamped).manifest.library->layout->base.children[0].radius == 64 &&
+                  std::get<ParsedManifest>(clamped).warnings.size() == 1 &&
+                  std::get<ParsedManifest>(clamped).warnings[0].json_path == "$.library.layout.children[0].radius",
+              "8.8: an image radius above 64 is clamped with a warning");
+        auto list = strip;
+        list["view"] = "list";
+        const auto refused = ParseManifest(doc(image, list).dump());
+        check(std::holds_alternative<Error>(refused) &&
+                  std::get<Error>(refused).path == "$.library.layout.children[1].artRadius",
+              "8.8: artRadius needs a view that draws cards");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

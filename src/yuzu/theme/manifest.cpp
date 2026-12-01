@@ -529,7 +529,7 @@ struct LayoutReader {
             CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "view", "focusAnchor",
                        "neighborScale", "overlap", "visibleNeighbors", "rowFields", "cardRows",
-                       "tilt", "tiltStep"},
+                       "tilt", "tiltStep", "artRadius"},
                       path);
             node.view = Choice<View>(object, "view", path, {{"tree", View::Tree}, {"list", View::List},
                                                           {"grid", View::Grid}, {"carousel", View::Carousel}});
@@ -561,6 +561,11 @@ struct LayoutReader {
             if (object.contains("tiltStep")) {
                 node.tilt_step =
                     ClampedNumber(warnings, object, "tiltStep", path, -45.0, 45.0, false);
+            }
+            if (object.contains("artRadius")) {
+                Require(node.view == View::Grid || node.view == View::Carousel, path + ".artRadius",
+                        "artRadius requires a grid or a carousel (the views that draw cards)");
+                node.art_radius = static_cast<int>(ClampedNumber(warnings, object, "artRadius", path, 0, 64, true));
             }
             if (object.contains("cardRows")) {
                 const auto& cr = object.at("cardRows");
@@ -651,8 +656,11 @@ struct LayoutReader {
             Require(library, path + ".type", "Image requires a library layer");
             CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "fit", "sources",
-                       "align", "effects"},
+                       "align", "effects", "radius"},
                       path);
+            if (object.contains("radius")) {
+                node.radius = static_cast<int>(ClampedNumber(warnings, object, "radius", path, 0, 64, true));
+            }
             node.sources = Strings(object, "sources", path);
             for (std::size_t i = 0; i < node.sources.size(); ++i) {
                 const auto& source = node.sources[i];

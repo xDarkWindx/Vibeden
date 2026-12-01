@@ -107,8 +107,12 @@ struct Node {
     Fit fit{Fit::Contain};
     std::array<Align, 2> align{Align::Center, Align::Center};
     std::vector<ImageEffect> effects;
+    // `image`: the corner radius of the drawn picture (8.8 item 3); 0 keeps square corners.
+    int radius{0};
     std::vector<RowField> row_fields;
     bool card_rows{false};
+    // `collection` (grid and carousel cards): the corner radius of each card's art (8.8 item 3).
+    int art_radius{0};
     double focus_anchor{0.5};
     double neighbor_scale{1.0};
     double overlap{};
