@@ -18,8 +18,8 @@
       {"id": "front", "type": "column", "padding": 32, "gap": 8, "children": [
         {"id": "info", "type": "details", "grow": 2, "gap": 10, "maxSize": [760, 0], "children": [
           {"id": "logo", "type": "image", "sources": ["logo"], "fit": "contain", "align": ["start", "end"],
-           "grow": 1, "maxSize": [520, 0]},
-          {"type": "text", "field": "title"},
+           "grow": 1000, "maxSize": [520, 0]},
+          {"type": "text", "field": "title", "grow": 1, "look": {"size": 26, "align": ["left", "bottom"]}},
           {"type": "text", "field": "description"},
           {"type": "actions", "items": ["play"], "emphasis": "primary"}
         ]},
