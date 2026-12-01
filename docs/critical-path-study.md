@@ -5962,3 +5962,90 @@ basta.
 **Para o codador, nesta ordem:** apagar `EDEN_SPECULATIVE_HANDLES`; TEST-B1; LR1; FN1-B4; W1 `carry` e B1 `on` como
 padrão; U4 com o tipo grudento e U4-B3; DC3. Depois SB2 com SB2-B1 e SB2-B2, SB3.
 
+
+### 10.164 Desenho: a leitura do jogo só para em página com dono de GPU (consumidor 4 de 10.126; rascunho do planejador, 2026-12-01; sobre `34536aaf`)
+
+Sai de "adiado" (10.128) pela condição que ele mesmo fixou: o núcleo do jogo é a thread mais ocupada do Ocarina
+(86 a 89%, 10.163 item 1). Primeira peça do item 6 de 10.139, escolhida por rodar **no núcleo do jogo**.
+
+**Hoje (verificado, `src/core/memory.cpp` e `src/core/read_trap_pages.h`):**
+
+- `RasterizerMarkRegionCached`: com `use_reactive_flushing` ligado (o padrão fora do Android, `settings.h`) a página
+  rastreada fica **sem permissão alguma**. Toda leitura do jogo em página rastreada sai do fastmem, e a instrução
+  passa a chamar `Read<T>` para sempre.
+- `Read<T>` chama `HandleRasterizerDownload`, salvo com `SelectiveReadTraps()` e a página não armada. Lá: contadores,
+  `DisarmReadTraps`, `ApplyOpOnPointer` e o teste da área guardada do núcleo. Fora da área: `GPU::OnCPURead` →
+  `RasterizerVulkan::GetFlushArea`, que alcança a render (`CatchUpRender`) e toma `texture_cache.mutex` e
+  `buffer_cache.mutex`.
+- A proteção seletiva já existe (`ReadTraps::Pages`: `Arm`, `Disarm`, `Reprotect`, porte de `xLichx` `1d471c6`), mas
+  `ReadTraps::SelectiveProtection` só a liga com o flush reativo **desligado**, e só `BufferCache::ArmReadTraps`
+  arma (escrita da GPU de canal nativo).
+- O que a leitura acha quando chega (`GetFlushArea`, ramo com armadilhas): imagem com `ImageFlagBits::GpuModified`
+  (`TextureCache::GetFlushArea`; a primeira leitura devolve área não preemptiva e liga `forced_flushed` e
+  `PreemtiveDownload`), bytes de buffer escritos pela GPU em canal nativo (`ReadTrapFlushArea`) e, em canal não
+  nativo, só `ForgetReadTraps`. Sem armadilhas, `NoteCpuRead` decide quais buffers a fence baixa.
+
+**Tamanho (medido em 10.128, ETL e estatísticas do Ocarina; não remedido hoje):** 3,4 M leituras lentas por segundo
+em página rastreada, das quais ~12/s acham escrita da GPU; ~6% da CPU do núcleo 0; `other` de 231 a 282 ms/s nas
+travas de cache, quase todo giro. **Hipótese:** 1,5 a 2 ms do quadro do Ocarina pelo lado do jogo.
+
+**Depois.** A página rastreada mantém a leitura; perde-a só quando ganha **dono de GPU**, e a recupera na primeira
+leitura que chega ao rasterizador. É a mesma estrutura do G1 (dono por página), com a proteção de página como efeito.
+
+- **Quem arma** (todo sítio que hoje faz `GetFlushArea` responder outra coisa que "nada"):
+  1. buffer escrito pela GPU em canal nativo: `BufferCache::ArmReadTraps`, como hoje;
+  2. imagem que passa a `GpuModified` sem `forced_flushed`: `TextureCache::MarkModification` e os dois sítios que
+     herdam a marca (junção de imagens e a propagação por apelido); arma as páginas da imagem pelo mesmo caminho do
+     gerente de memória do dispositivo que o item 1 usa. Imagem já com `forced_flushed` não arma (os downloads dela já
+     são preemptivos e a área devolvida é preemptiva);
+  3. buffer escrito pela GPU em canal não nativo, **só no modo sem armadilhas**: a marca em `gpu_modified_ranges`
+     arma, para `NoteCpuRead` continuar vendo a leitura.
+- **Quem lê:** `Read<T>`, `ReadBlockImpl` e a exclusiva, pelo `AsksRasterizer` que já existe. Página não armada:
+  leitura direta, no fastmem. Página armada: o caminho de hoje inteiro.
+- **Quem desarma:** `DisarmReadTraps`, como hoje, antes de `OnCPURead`.
+- **A estrutura:** `ReadTraps::Pages` é um `std::set` sob `read_trap_mutex`, dimensionado para dezenas de páginas.
+  Com imagens passa a milhares (uma imagem 1080p são ~2 mil páginas). Vira um mapa de bits por página no molde de
+  `QuietPages` (10.126, G1): o núcleo testa sem trava; quem arma liga o bit, protege e sobe a geração, nessa ordem.
+  Dois escritores (a trás para buffers, a render para imagens): o bit é `fetch_or`, a proteção é idempotente.
+- **Por que é correto:** com o bit desligado ninguém escreveu pela GPU ali desde a última leitura servida, e a
+  leitura direta é a que `use_reactive_flushing=false` já faz. A corrida "o núcleo lê enquanto a GPU escreve" existe
+  hoje e está dita em `RasterizerArmReadTraps` (a geração sobe antes da proteção); não cresce.
+- **Não muda:** a escrita do jogo (a página rastreada segue sem escrita); `blanket` é o código de hoje; NCE e sem
+  fastmem ficam em `blanket`; o `use_reactive_flushing` desligado pelo jogador continua valendo como hoje.
+
+**Política:** `guest_read_protection` = `blanket` | `owner` | `verify`, padrão `blanket`. Em `verify` a proteção é a
+de hoje e o mapa roda em sombra: toda chamada de `GetFlushArea` que **acha** algo (área não preemptiva, bytes de
+buffer baixados, `NoteCpuRead` com faixa marcada) confere que alguma página lida estava armada no mapa; o contrário é
+`disagree`, contado e logado com o sítio que deveria ter armado. Linha `Guest read protection`: leituras lentas/s,
+armadas por dono (buffer, imagem, não nativo), desarmadas, `disagree`, e as transições de imagem por segundo.
+
+**Terceira regra (10.156):** trava nova, nenhuma (o `read_trap_mutex` sai do caminho do núcleo). Espera nova,
+nenhuma. Trabalho que entra: na render, uma chamada de proteção por imagem que vira `GpuModified` sem
+`forced_flushed` (contagem desconhecida; o `verify` a mede antes do `owner`); na trás, nada além de hoje. Sai do
+núcleo do jogo a leitura lenta; saem das travas de cache os núcleos que só perguntavam.
+
+**Teto antes do código (`AGENTS.md` 4.2), sem build nova:** `use_reactive_flushing` desligado na configuração, com o
+`native_read_back` padrão, já dá a proteção seletiva só para buffers. Dois pares alternados no Ocarina embaixo da
+sacada, lendo o núcleo do jogo mais ocupado, as leituras lentas/s e `Cache locks: other`. A imagem pode errar onde o
+jogo lê imagem escrita pela GPU: é teto, não previsão. Pela regra do usuário o consumidor entra mesmo com teto
+pequeno (tira o `std::set` com trava do núcleo e fecha o G1 para a leitura); o teto só decide a posição na fila.
+
+**Pacotes:**
+- **GR1**, sem mudança de comportamento: a política, o mapa de bits no lugar do `std::set` (os casos de
+  `src/tests/core/read_trap_pages.cpp` passam a valer para ele; mutantes: proteger antes de ligar o bit, não subir a
+  geração), os sítios de imagem armando o mapa em sombra, o `verify` e a linha de log. Arquivos: `read_trap_pages.h`,
+  `memory.cpp` e `memory.h`, `policy_registry.h`, `texture_cache.h` (CRLF), `buffer_cache.h`, `vk_rasterizer.cpp`.
+- **GR2**, o modo `owner`: `SelectiveProtection` e `RasterizerMarkRegionCached` passam a ler a política. Casos: página
+  rastreada sem dono mantém a leitura; imagem que vira `GpuModified` tira; `Reprotect` depois de recachear.
+- **GR3**, o padrão `owner`, em commit próprio, depois de `verify` com `disagree` 0 nos quatro jogos e do par.
+
+**Grandeza direta:** leituras lentas por segundo e a ocupação do núcleo do jogo mais ocupado no Ocarina.
+**Derruba:** `disagree` que não se explica; imagem errada em leitura de volta (o Ocarina lê alvos de render);
+proteções na render acima de 1 ms por quadro.
+
+**Lacunas declaradas:** o cache de queries não foi lido (se escreve na memória do jogo sem passar pelos três sítios,
+é um quarto dono); a propagação de `GpuModified` por apelido foi vista só nas linhas da marca; `xLichx` `nx2` não foi
+relido para saber se a ponta nova já arma imagens; o Bananza e o Pokopia não têm número de leitura lenta; nada foi
+compilado.
+
+**Estado:** `em desenho`; rascunho ao revisor. Código só depois do parecer.
