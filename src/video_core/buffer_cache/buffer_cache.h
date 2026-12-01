@@ -114,6 +114,10 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                         "[HandleTableRead] handle_table_read=verify is inactive: it needs the Vulkan backend with "
                         "gpu_written_lists on (the page copies); the draws stay lent and nothing is compared");
         }
+    } else if (LIST_PAGE_COPIES && gpu_written_lists) {
+        // critical-path-study 10.156: the handle table copies of HT1 run only with verify; said, so a log shows it.
+        LOG_INFO(HW_GPU, "[HandleTableCopies] off: handle_table_read=lend registers no handle table page and copies none "
+                         "(docs/critical-path-study.md 10.156)");
     }
     // docs/draw-path-plan.md 32.30 item 2 (BC-G1, always on since E1-B): the geometry memos, said.
     LOG_INFO(HW_GPU,
@@ -3743,9 +3747,16 @@ void BufferCache<P>::NoteListPageBufferMutation(DAddr device_addr, u64 size,
         // producer's write queues its copy and any other write makes it stale. A page that is also a list page is noted
         // twice: the count only grows, and the copy is the page's.
         if (!handle_table_pages.Empty()) {
+            u64 noted_pages = 0;
             handle_table_pages.ForEachInRange(device_addr, size, [&](u64 start, u64 end) {
                 list_page_copies.NoteMutation(start, end - start, kind, VideoCommon::ListPageCopies::Reader::HandleTable);
+                noted_pages += (end - start + VideoCommon::ListPageCopies::PageSize - 1) / VideoCommon::ListPageCopies::PageSize;
             });
+            namespace BackStats = VideoCommon::BackStats;
+            if (noted_pages != 0 && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                                      VideoCommon::BackStatsSelection::Level::Basic)) {
+                BackStats::Add(BackStats::shared.gpu_lists.ht_noted, noted_pages);
+            }
         }
     }
 }
@@ -3754,7 +3765,11 @@ template <class P>
 void BufferCache<P>::NoteHandleTableRange(DAddr device_addr, u64 size) {
     if constexpr (LIST_PAGE_COPIES) {
         namespace C = VideoCommon::ListPageCopies;
-        if (!gpu_written_lists || size == 0) {
+        // critical-path-study 10.156: the table pages are registered (and so copied after every producer) only for the
+        // reader that compares them, handle_table_read=verify. With lend, the default, nothing reads the copies, and a
+        // native storage bind marks its whole window written: registering made every dispatch note and copy every table
+        // page (the FE load hang of 10.155).
+        if (!handle_table_verify || size == 0) {
             return;
         }
         namespace BackStats = VideoCommon::BackStats;

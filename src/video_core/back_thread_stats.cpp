@@ -1664,7 +1664,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "since the producer {:.0f}/s (draw {:.0f}/s, inline {:.0f}/s, clear {:.0f}/s, upload {:.0f}/s, CPU "
                    "{:.0f}/s, delete {:.0f}/s), tick not submitted (an error) {:.0f}/s; waits for copy ticks with the "
                    "cache's lock held {:.0f} us/s; handle table copies (HT1, critical-path-study 10.144, read only by "
-                   "handle_table_read=verify): pages registered {}, refused at the limit {:.0f}/s, copies {:.0f}/s ({:.0f} B/s), "
+                   "handle_table_read=verify): pages registered {}, refused at the limit {:.0f}/s, pages noted by writes {:.0f}/s, copies {:.0f}/s ({:.0f} B/s), "
                    "producer pages left without a copy {:.0f}/s; the tables of lent draws found: current {:.0f}/s, "
                    "covered in part {:.0f}/s, not registered {:.0f}/s, registered with no copy {:.0f}/s, changed since "
                    "the copy {:.0f}/s",
@@ -1691,7 +1691,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(lists.copy_fallbacks_incomplete)), per_s(stale_total), per_s(stale[1]), per_s(stale[2]),
                    per_s(stale[3]), per_s(stale[4]), per_s(stale[5]), per_s(stale[6]),
                    per_s(Take(lists.copy_fallbacks_tick)), us_per_s(Take(lists.copy_wait_ticks)),
-                   lists.ht_pages.load(std::memory_order_relaxed), per_s(Take(lists.ht_refused)),
+                   lists.ht_pages.load(std::memory_order_relaxed), per_s(Take(lists.ht_refused)), per_s(Take(lists.ht_noted)),
                    per_s(Take(lists.ht_copies)), per_s(Take(lists.ht_copy_bytes)), per_s(Take(lists.ht_producer_no_copy)),
                    per_s(Take(lists.ht_checks[0])), per_s(Take(lists.ht_checks[1])), per_s(Take(lists.ht_checks[2])),
                    per_s(Take(lists.ht_checks[3])), per_s(Take(lists.ht_checks[4])));

@@ -337,6 +337,7 @@ struct GpuWrittenListCounters {
     // docs/critical-path-study.md 10.144 (HT1): the handle table as the second reader of those copies; nobody reads them yet.
     std::atomic<u64> ht_pages{};            ///< Gauge: pages registered for the handle table reader
     std::atomic<u64> ht_refused{};          ///< Pages refused at the limit (BufferCache::HANDLE_TABLE_PAGE_LIMIT; also logged)
+    std::atomic<u64> ht_noted{};            ///< Registered pages a write noted for the handle table reader (10.156)
     std::atomic<u64> ht_copies{};           ///< Page copies recorded for registered pages
     std::atomic<u64> ht_copy_bytes{};       ///< ... the bytes of the buffers they hold
     std::atomic<u64> ht_producer_no_copy{}; ///< Registered pages a producer wrote that got no copy (unordered, or on no buffer)
