@@ -43,11 +43,11 @@ MUTATIONS = {
     # U2: the pending position.
     "pending-inclusive": ("if (position > played && position > newest) {", "if (position >= played && position > newest) {"),
     "pending-raise-first-page-only": (
-        "            for (std::size_t page = first; page <= last; ++page) {\n                (void)RenderPages::RaiseSerial",
-        "            for (std::size_t page = first; page <= last && page == first; ++page) {\n                (void)RenderPages::RaiseSerial"),
+        "            for (std::size_t page = first; page <= last; ++page) {\n                std::atomic<std::uint8_t>& kind",
+        "            for (std::size_t page = first; page <= last && page == first; ++page) {\n                std::atomic<std::uint8_t>& kind"),
     "pending-read-first-page-only": (
-        "            for (std::size_t page = first; page <= last; ++page) {\n                const std::uint32_t distance",
-        "            for (std::size_t page = first; page <= last && page == first; ++page) {\n                const std::uint32_t distance"),
+        "            for (std::size_t page = first; page <= last; ++page) {\n                if (kinds != PendingKind::All &&",
+        "            for (std::size_t page = first; page <= last && page == first; ++page) {\n                if (kinds != PendingKind::All &&"),
     "chunk-run-first-only": ("            page = run_end + 1;\n", "            page = last + 1;\n"),
     "pending-oldest-of-range": ("if (position > played && position > newest) {", "if (position > played && (newest == 0 || position < newest)) {"),
     "begin-keeps-pending": ("        delete pending;\n        pending = nullptr;\n", ""),
@@ -58,6 +58,15 @@ MUTATIONS = {
                              "        if (pending == nullptr) {\n            pending = new PendingPositions();\n        }"),
     "pending-chunk-per-write": ("        if (chunk != nullptr) {\n            return chunk;\n        }\n        Chunk* const fresh",
                                 "        if (chunk != nullptr && false) {\n            return chunk;\n        }\n        Chunk* const fresh"),
+    # 10.163 U4: the sticky kind. Not set, read as "any kind", the fetch_or skipped for a page that has another kind
+    # already, the retire raising no Image kind, the type alone never found.
+    "kind-not-set": ("                    kind.fetch_or(kinds, std::memory_order_relaxed);\n", "                    (void)0;\n"),
+    "kind-filter-ignored": ("                if (kinds != PendingKind::All &&\n", "                if (false &&\n"),
+    "kind-skip-when-any": ("                if ((kind.load(std::memory_order_relaxed) & kinds) != kinds) {",
+                           "                if (kind.load(std::memory_order_relaxed) == 0) {"),
+    "retire-kind-pool": ("                      position, PendingKind::Image);", "                      position, PendingKind::Pool);"),
+    "has-kind-never": ("                found = (chunk->kinds[page % kChunkPages].load(std::memory_order_relaxed) & kinds) != 0;",
+                       "                found = (void(kinds), false);"),
     # U3: the live image and the decision "this page is left with no image".
     "live-clear-under-neighbour": (
         "    for (const Range& range : staying) {\n        if (range.size != 0) {\n            scratch.push_back(PagesTouched(range));",

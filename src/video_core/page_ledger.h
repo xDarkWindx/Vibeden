@@ -72,11 +72,27 @@ class HeldWriteMirror; // video_core/buffer_cache/held_write_mirror.h
 /// adds no reader in the emulator: the consumers are U4's). U3 adds R when it takes an image away; the maximum makes the
 /// two writers' order irrelevant. Readers: any thread, PendingUpTo, with the reference it waits from (Played()).
 ///
+/// 10.163 (U4): the position does not say which use raised it, so each page also keeps a sticky kind (PendingKind: pool,
+/// render target, report, blit, retired image), set in the same step that raises the position. "A pending use of kind
+/// K" is kind(P) has K and position(P) after the reference; the kind only over-states (a page that once held a pool and
+/// now holds a report waits for both), never frees a page earlier than the position alone. The kind is set before the
+/// position, and both are published the same way (the post that follows; for a retire, the live bit's release).
+///
 /// Memory: 2^22 pages for the 34-bit device space would be 16 MiB of u32. The table is split into chunks of
-/// kChunkPages positions (4 KiB, one host page), made the first time a write reaches them: an untouched chunk costs a
+/// kChunkPages positions and kinds (5 KiB), made the first time a write reaches them: an untouched chunk costs a
 /// null pointer (4096 of them, 32 KiB) and reads as no position. A chunk is published by a compare-exchange
 /// (acq_rel: its zeroed positions are seen before it) and the loser frees its own; chunks live until the part is freed
 /// (BeginSession, when no reader is left).
+/// The uses a pending position may stand for (PendingPositions, 10.163 U4), a mask.
+namespace PendingKind {
+inline constexpr std::uint8_t Pool = 1;         ///< a descriptor pool (TIC or TSC) a posted draw reads, a kept pool's last use
+inline constexpr std::uint8_t RenderTarget = 2; ///< a render target a posted draw or clear writes
+inline constexpr std::uint8_t Report = 4;       ///< a counter report a posted packet registers and writes
+inline constexpr std::uint8_t Blit = 8;         ///< a surface of a posted copy (source or destination)
+inline constexpr std::uint8_t Image = 16;       ///< a page whose last image left (the retire position, LiveImage::Retire)
+inline constexpr std::uint8_t All = 31;
+} // namespace PendingKind
+
 class PendingPositions {
 public:
     static constexpr std::size_t kChunkPages = 1024;
@@ -88,24 +104,31 @@ public:
     PendingPositions& operator=(const PendingPositions&) = delete;
     ~PendingPositions() {
         for (std::atomic<Chunk*>& chunk : chunks) {
-            delete[] chunk.load(std::memory_order_relaxed);
+            delete chunk.load(std::memory_order_relaxed);
         }
     }
 
-    /// A writer: every page of [address, address + size) is pending until at least `packet`. Pages past the space: none.
-    void Raise(std::uint64_t address, std::uint64_t size, std::uint64_t packet) {
+    /// A writer: every page of [address, address + size) is pending until at least `packet`, for a use of `kinds`
+    /// (PendingKind). Pages past the space: none. The kind first (a load, and a fetch_or only for a bit not set yet: the
+    /// kinds only grow), then the position.
+    void Raise(std::uint64_t address, std::uint64_t size, std::uint64_t packet, std::uint8_t kinds) {
         ForEachChunkRun(address, size, [&](std::size_t chunk_index, std::size_t first, std::size_t last) {
             Chunk* const chunk = TakeChunk(chunk_index);
             for (std::size_t page = first; page <= last; ++page) {
-                (void)RenderPages::RaiseSerial(chunk[page % kChunkPages], packet);
+                std::atomic<std::uint8_t>& kind = chunk->kinds[page % kChunkPages];
+                if ((kind.load(std::memory_order_relaxed) & kinds) != kinds) {
+                    kind.fetch_or(kinds, std::memory_order_relaxed);
+                }
+                (void)RenderPages::RaiseSerial(chunk->positions[page % kChunkPages], packet);
             }
         });
     }
 
     /// Any thread: the newest position of the range still after `played` (a packet R has not played yet), or 0 when
     /// none is. A position above Posted() names a packet not posted yet (a carried report): the caller posts before it
-    /// waits.
-    [[nodiscard]] std::uint64_t PendingUpTo(std::uint64_t address, std::uint64_t size, std::uint64_t played) const {
+    /// waits. `kinds` (10.163 U4): only the pages whose sticky kind has one of them count; All reads every page.
+    [[nodiscard]] std::uint64_t PendingUpTo(std::uint64_t address, std::uint64_t size, std::uint64_t played,
+                                            std::uint8_t kinds = PendingKind::All) const {
         std::uint64_t newest = 0;
         ForEachChunkRun(address, size, [&](std::size_t chunk_index, std::size_t first, std::size_t last) {
             const Chunk* const chunk = chunks[chunk_index].load(std::memory_order_acquire);
@@ -113,8 +136,12 @@ public:
                 return; // never written: no position
             }
             for (std::size_t page = first; page <= last; ++page) {
+                if (kinds != PendingKind::All &&
+                    (chunk->kinds[page % kChunkPages].load(std::memory_order_relaxed) & kinds) == 0) {
+                    continue; // no use of these kinds ever raised the page
+                }
                 const std::uint32_t distance =
-                    RenderPages::SerialDistance(chunk[page % kChunkPages].load(std::memory_order_relaxed), played);
+                    RenderPages::SerialDistance(chunk->positions[page % kChunkPages].load(std::memory_order_relaxed), played);
                 if (distance > RenderPages::kSerialWindow) {
                     continue; // before the reference, or dormant from a past turn of the u32
                 }
@@ -127,25 +154,40 @@ public:
         return newest;
     }
 
-    /// Chunks made so far (each 4 KiB of positions); what the part occupies past its pointer table.
+    /// Any thread: whether a page of the range ever took a use of `kinds` (the sticky kind alone, whatever its position).
+    [[nodiscard]] bool HasKind(std::uint64_t address, std::uint64_t size, std::uint8_t kinds) const {
+        bool found = false;
+        ForEachChunkRun(address, size, [&](std::size_t chunk_index, std::size_t first, std::size_t last) {
+            const Chunk* const chunk = chunks[chunk_index].load(std::memory_order_acquire);
+            for (std::size_t page = first; chunk != nullptr && !found && page <= last; ++page) {
+                found = (chunk->kinds[page % kChunkPages].load(std::memory_order_relaxed) & kinds) != 0;
+            }
+        });
+        return found;
+    }
+
+    /// Chunks made so far (each 4 KiB of positions and 1 KiB of kinds); what the part occupies past its pointer table.
     [[nodiscard]] std::uint64_t ChunksMade() const noexcept {
         return chunks_made.load(std::memory_order_relaxed);
     }
 
 private:
-    using Chunk = std::atomic<std::uint32_t>;
+    struct Chunk {
+        std::array<std::atomic<std::uint32_t>, kChunkPages> positions{};
+        std::array<std::atomic<std::uint8_t>, kChunkPages> kinds{};
+    };
 
     Chunk* TakeChunk(std::size_t chunk_number) {
         Chunk* chunk = chunks[chunk_number].load(std::memory_order_acquire);
         if (chunk != nullptr) {
             return chunk;
         }
-        Chunk* const fresh = new Chunk[kChunkPages]{};
+        Chunk* const fresh = new Chunk{};
         if (chunks[chunk_number].compare_exchange_strong(chunk, fresh, std::memory_order_acq_rel, std::memory_order_acquire)) {
             chunks_made.fetch_add(1, std::memory_order_relaxed);
             return fresh;
         }
-        delete[] fresh; // another writer made it first
+        delete fresh; // another writer made it first
         return chunk;
     }
 
@@ -368,7 +410,7 @@ struct LedgerWriter {
             return; // no source (RetirePosition): R played every posted packet, none is left to cover
         }
         pending.Raise(run.first << RenderPages::kPageBits, (run.last - run.first + 1) << RenderPages::kPageBits,
-                      position);
+                      position, PendingKind::Image);
     }
     void Clear(const PageRun& run) {
         live.ClearPages(run.first, run.last);
@@ -1130,7 +1172,7 @@ void Arrive(PageLedger& ledger, const Cache& cache, Id id, bool registered, Scra
     const std::uint64_t packet = RenderPages::playing_packet;
     for (const Range& range : out) {
         if (registrations != nullptr && packet != 0) {
-            registrations->Raise(range.address, range.size, packet);
+            registrations->Raise(range.address, range.size, packet, PendingKind::Image);
         }
         live->Set(range.address, range.size);
     }

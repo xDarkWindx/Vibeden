@@ -1260,7 +1260,7 @@ struct RasterizerVulkan::PostedDraws {
                     return;
                 }
                 marks.MarkRenderTarget(*device, segment_size);
-                pending.Raise(*device, segment_size, packet);
+                pending.Raise(*device, segment_size, packet, VideoCommon::PendingKind::RenderTarget);
                 ++segments;
                 expected += segment_size;
             }
@@ -1335,7 +1335,7 @@ struct RasterizerVulkan::PostedDraws {
                 }
                 marks.MarkImage(*device_address, segment_size);
                 marks.MarkRenderTarget(*device_address, segment_size);
-                pending.Raise(*device_address, segment_size, packet);
+                pending.Raise(*device_address, segment_size, packet, VideoCommon::PendingKind::Blit);
                 expected += segment_size;
             }
             if (expected != gpu_addr + size) {
@@ -1361,7 +1361,7 @@ struct RasterizerVulkan::PostedDraws {
             const u64 length = (std::min)(page + Core::DEVICE_PAGESIZE, end) - from;
             if (const auto device_address = memory.GpuToCpuAddress(from)) {
                 marks.MarkPool(*device_address, length);
-                pending.Raise(*device_address, length, packet);
+                pending.Raise(*device_address, length, packet, VideoCommon::PendingKind::Pool);
                 if (!ranges.empty() && ranges.back().address + ranges.back().size == *device_address) {
                     ranges.back().size += length;
                 } else {
@@ -1376,7 +1376,7 @@ struct RasterizerVulkan::PostedDraws {
     /// it still reads them).
     void ReleasePool(std::span<const VideoCommon::RenderPages::PoolSet::DeviceRange> ranges, std::uint64_t last_use) {
         for (const auto& range : ranges) {
-            pending.Raise(range.address, range.size, last_use);
+            pending.Raise(range.address, range.size, last_use, VideoCommon::PendingKind::Pool);
         }
     }
 
@@ -3634,7 +3634,8 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     // have posted the full list first; every Post takes pending_carried, so this op travels in Posted() + 1.
     if (CarryOp(op)) {
         // 10.140 U2: after CarryOp, as the word index below: the op travels in Posted() + 1, maybe not posted yet.
-        posted_draws->pending.Raise(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
+        posted_draws->pending.Raise(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1,
+                                    VideoCommon::PendingKind::Report);
         if (exact_query_flush != ExactQueryFlushMode::Off) {
             posted_draws->posted_queries.Mark(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
         }
@@ -6215,7 +6216,7 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
 
     for (const auto& [first, end] : ranges) {
         posted.marks.MarkQuery(first, end - first);
-        posted.pending.Raise(first, end - first, slot->number);
+        posted.pending.Raise(first, end - first, slot->number, VideoCommon::PendingKind::Report);
     }
     const bool took_carried = !posted.pending_carried.Empty();
     if (took_carried) {
