@@ -12,3 +12,7 @@ As fatias que podem seguir estão no parecer. Páginas voláteis (10.112) aguard
 **U2 (10.140)** no `dev` em `521352cc..54b93bbc`. Desvios a ler: janela de 2^16 em vez da distância com sinal pura (página dormente
 na virada); 0 como "nenhum pacote"; o carimbo do `StampWrite` passa a crescer depois de 2^32 (muda o caminho de hoje,
 lado de esperar). Lacuna anotada para o U4: marca grudenta pulada (memo de alvo, pool guardado) também pula a posição.
+
+**HT1 (10.144)** no `dev` em `81d332ba..05ab8555`; pede-se a leitura do diff. Pontos: ligado sob `gpu_written_lists`, sem política própria;
+as cópias de tabela não pedem `scheduler.Flush()` (o tick fica no chunk aberto, HT-B1 do HT3); DMA postado só sobre
+página de tabela pula a cópia ("produtor sem cópia").
