@@ -156,7 +156,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.14 | Ajuste do Lounge (relato `8.14`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 8.1 | Prova "launcher" (desenho fechado `8.8`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | aprovado (revisão de 2026-12-01); falta o Windows |
-| 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | desenho em revisão; em código depois. |
+| 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | desenho aprovado (`8.18-B1` fechado no item 1); em código. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -230,17 +230,19 @@ Classe: **localizada** (três peças pequenas do formato e um pacote). Usa a 8.8
 Pacote `list-details-demo` em `dist/themes/`: biblioteca com a lista de títulos à esquerda (`collection` `list`, `rowFields` `title` com `look` grande e cor apagada para o item não selecionado) e, à direita, `details` com um `stack` (captura `screenshot`, `cover` como reserva, e por cima a capa pequena encostada no canto inferior direito), o título, uma linha de metadados e a sinopse. Cores e fonte próprias; a interface usa a do Clássico.
 
 Peças gerais:
-1. **`text.format: "stars"`** (só com `field: "rating"`): desenha `count` símbolos (padrão 5) em vez do texto `x/5` da 8.16; `glyphs` opcional `{full, half, empty}`, padrão `★` e `☆`, sem meia estrela, arredondando para a estrela inteira mais próxima; com `half` declarado, arredonda para a meia. `format` em outro campo é erro com caminho JSON. A cor vem do `look`.
+1. **`text.format: "stars"`** (só com `field: "rating"`): desenha `count` símbolos (3 a 10, padrão 5; fora da faixa, o limite mais próximo com log, como na 4.0e) em vez do texto `x/5` da 8.16; `glyphs` opcional `{full, half, empty}`, cada chave opcional com padrão `★`, nenhum e `☆`: sem `half`, arredonda para a estrela inteira mais próxima; com `half`, para a meia. Chave desconhecida em `glyphs` ou `format` em outro campo é erro com caminho JSON. A cor vem do `look`. **Portador** (fecha `8.18-B1`): `EntrySnapshot` ganha `std::optional<double> rating_value` (0 a 1) ao lado do texto, que `GameList::CurrentEntry` lê de um papel próprio gravado pelo worker junto do `RatingRole`; `TextLeaf` usa o número com `stars` e o texto sem ele; nada se reparseia.
 2. **`text.icon`:** uma imagem `package:` desenhada à esquerda do texto, na altura da linha; recolhe junto do texto quando o campo falta. Arquivo ausente ou inválido segue a regra de recurso do pacote (recusa na carga, como as outras imagens `package:`).
 3. **`text.prefix`:** texto fixo do pacote antes do valor (`"Players: "`), não traduzido, como os rótulos de `actions` (8.9 item 1); recolhe com o campo.
 
+As três valem só no nó `text`; `rowFields` (`ReadRowField`) continua recusando chave desconhecida. O `icon` reaproveita `PackageRef` e o registro de `package_sources` das outras imagens `package:`.
+
 Fora, com o motivo no `THEMES.md`: logo de sistema (o Vibeden tem uma plataforma só), vídeo (1.1), destaque animado da linha selecionada (o QSS da lista já marca a seleção).
 
-Testes: manifesto (`format: "stars"` em `rating` e recusado em outro campo; `glyphs` com chave desconhecida recusado; `icon` fora de `package:` recusado; `prefix` aceito); harness Qt (estrelas para 0, 0,5 e 1 com e sem `half`; `icon` e `prefix` recolhendo com o campo ausente); o pacote passa no `--validate-theme`.
+Testes: esquema `theme-v1.schema.json` com as três chaves; manifesto (`format: "stars"` em `rating` e recusado em outro campo; `glyphs` com chave desconhecida recusado; `count` fora da faixa corrigido com log; as três chaves recusadas em `rowFields`; `icon` fora de `package:` recusado; `prefix` aceito); harness Qt (estrelas para 0, 0,5 e 1 com e sem `half`; `icon` e `prefix` recolhendo com o campo ausente); o pacote passa no `--validate-theme`.
 
 Aceite: prévia na nuvem com um jogo com todos os metadados (gravados à mão em `scraped/` no fixture) e outro só com título e ícone, os campos ausentes recolhidos; mandada ao usuário lado a lado com o print de referência.
 
-**Parecer (revisor, 2026-12-01):** `8.18-B1` — a estrela não tem número: `EntrySnapshot::rating` (`src/yuzu/theme/entry_snapshot.h`) é o texto `x/5` que `GameList::CurrentEntry` monta com `FormatLibraryRating`, e `FieldText` (`leaves.cpp`) só devolve texto; dizer o portador do valor de 0 a 1 até `TextLeaf` (por exemplo `std::optional<double>` ao lado do texto, lido de `RatingRole`), senão o codador para ou reparseia texto formatado.
+**Parecer (revisor, 2026-12-01):** um [B], `8.18-B1` (a estrela não tinha número), fechado pelo portador no item 1 (planejador, mesmo dia); as [D] de `rowFields`, faixa de `count`, `glyphs` parcial, esquema e `PackageRef` entraram no texto.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
