@@ -8,15 +8,17 @@
 #include "qt_common/config/uisettings.h"
 
 QPixmap CardDecorCache::Get(QSize logical, qreal dpr, bool selected, const CardStyle& s,
-                            bool glow_room) {
+                            bool glow_room, bool hovered) {
     if (logical.isEmpty()) {
         return {};
     }
-    const QString key = QStringLiteral("%1x%2@%3|%4|%5|%6|%7|%8|%9|%10|%11|%12")
+    const bool hover = !selected && hovered;
+    const QString key = QStringLiteral("%1x%2@%3|%4|%5|%6|%7|%8|%9|%10|%11|%12|%13")
                             .arg(logical.width())
                             .arg(logical.height())
                             .arg(dpr)
                             .arg(selected)
+                            .arg(hover)
                             .arg(s.surface.rgba())
                             .arg(s.border.rgba())
                             .arg(s.accent.rgba())
@@ -69,6 +71,15 @@ QPixmap CardDecorCache::Get(QSize logical, qreal dpr, bool selected, const CardS
         } else if (selected) {
             fill = QBrush(s.accent);
             pen = QPen(s.accent.lighter(130), 2);
+        } else if (hover) {
+            const QColor tint = s.accent.isValid() ? s.accent : s.text;
+            const auto blend = [](const QColor& a, const QColor& b, qreal t) {
+                return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
+                                        a.greenF() + (b.greenF() - a.greenF()) * t,
+                                        a.blueF() + (b.blueF() - a.blueF()) * t, a.alphaF());
+            };
+            fill = QBrush(blend(s.surface, tint, 0.12));
+            pen = QPen(blend(s.border, tint, 0.55), 1.5);
         }
         painter.setPen(pen);
         painter.setBrush(fill);
@@ -128,9 +139,10 @@ int GameCard::TextChrome(const QFont& font) const {
 void GameCard::PaintThemed(QPainter* painter, const QStyleOptionViewItem& option,
                            const QModelIndex& index) const {
     const bool selected = option.state & QStyle::State_Selected;
+    const bool hovered = option.state & QStyle::State_MouseOver;
     const QRect card = getCardRect(option, index);
     const qreal dpr = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
-    painter->drawPixmap(card.topLeft(), decor.Get(card.size(), dpr, selected, card_style, true));
+    painter->drawPixmap(card.topLeft(), decor.Get(card.size(), dpr, selected, card_style, true, hovered));
 
     // Art and title sit in the body, which leaves the glow's room around it.
     const QRect body = card.adjusted(card_style.glow, card_style.glow, -card_style.glow, -card_style.glow);

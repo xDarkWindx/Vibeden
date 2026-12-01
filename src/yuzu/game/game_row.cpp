@@ -91,8 +91,9 @@ void GameRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& optio
     painter->setRenderHint(QPainter::Antialiasing);
     const qreal dpr = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
     if (style.card_rows) {
+        const bool hovered = opt.state & QStyle::State_MouseOver;
         const QRect card = opt.rect.adjusted(2, 1, -2, -1);
-        painter->drawPixmap(card.topLeft(), decor.Get(card.size(), dpr, selected, style));
+        painter->drawPixmap(card.topLeft(), decor.Get(card.size(), dpr, selected, style, false, hovered));
     } else {
         // The view's own selection and hover background, without its text and icon.
         opt.text.clear();

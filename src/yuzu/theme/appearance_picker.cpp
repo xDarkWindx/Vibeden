@@ -15,10 +15,12 @@
 #include <QEvent>
 #include <QFile>
 #include <QFormLayout>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QRandomGenerator>
+#include <QStyle>
 #include <QUrl>
 #include <nlohmann/json.hpp>
 
@@ -179,14 +181,25 @@ AppearancePicker::AppearancePicker(Context context_, QWidget* parent)
       external_roots(std::move(context_.packages.external_roots)), context(std::move(context_)),
       applied(context.current), form(new QFormLayout(this)) {
     form->setContentsMargins(0, 0, 0, 0);
+    form->setVerticalSpacing(8);
+    form->setHorizontalSpacing(12);
     recovery = new QLabel(context.recovery_note, this);
     recovery->setObjectName(QStringLiteral("appearanceRecovery"));
+    recovery->setProperty("themeNotice", QStringLiteral("warning"));
     recovery->setWordWrap(true);
     recovery->setVisible(!context.recovery_note.isEmpty());
     form->addRow(recovery);
     library_row.which = Which::Library;
     overlay_row.which = Which::Overlay;
+    bool first_row = true;
     for (auto* row : Rows()) {
+        if (!first_row) {
+            auto* divider = new QFrame(this);
+            divider->setFrameShape(QFrame::HLine);
+            divider->setFrameShadow(QFrame::Sunken);
+            form->addRow(divider);
+        }
+        first_row = false;
         const QString prefix = Prefix(row->which);
         row->label = new QLabel(this);
         row->package = new QComboBox(this);
@@ -194,6 +207,7 @@ AppearancePicker::AppearancePicker(Context context_, QWidget* parent)
         row->actions = new QWidget(this);
         auto* buttons = new QHBoxLayout(row->actions);
         buttons->setContentsMargins(0, 0, 0, 0);
+        buttons->setSpacing(6);
         row->copy = new QPushButton(row->actions);
         row->copy->setObjectName(prefix + QStringLiteral("Copy"));
         row->open_folder = new QPushButton(row->actions);
@@ -216,8 +230,20 @@ AppearancePicker::AppearancePicker(Context context_, QWidget* parent)
         connect(row->copy, &QPushButton::clicked, this, [this, row] { CreateCopy(*row); });
         connect(row->open_folder, &QPushButton::clicked, this, [this, row] { OpenFolder(*row); });
     }
+    if (context.reload) {
+        auto* footer = new QWidget(this);
+        auto* footer_layout = new QHBoxLayout(footer);
+        footer_layout->setContentsMargins(0, 4, 0, 0);
+        reload_button = new QPushButton(footer);
+        reload_button->setObjectName(QStringLiteral("appearanceReload"));
+        connect(reload_button, &QPushButton::clicked, this, [this] { ReloadCatalog(); });
+        footer_layout->addWidget(reload_button);
+        footer_layout->addStretch();
+        form->addRow(QString{}, footer);
+    }
     status = new QLabel(this);
     status->setObjectName(QStringLiteral("appearanceStatus"));
+    status->setProperty("themeNotice", QStringLiteral("info"));
     status->setWordWrap(true);
     status->hide();
     form->addRow(status);
@@ -239,7 +265,13 @@ QString AppearancePicker::LayerRecoveryNote(const ApplyProblem& problem,
         .arg(QString::fromStdString(problem.package), reason);
 }
 
-void AppearancePicker::ShowStatus(const QString& text) {
+void AppearancePicker::ShowStatus(const QString& text, bool is_error) {
+    const QString kind = is_error ? QStringLiteral("warning") : QStringLiteral("info");
+    if (status->property("themeNotice").toString() != kind) {
+        status->setProperty("themeNotice", kind);
+        status->style()->unpolish(status);
+        status->style()->polish(status);
+    }
     status->setText(text);
     status->setVisible(!text.isEmpty());
 }
@@ -494,9 +526,25 @@ void AppearancePicker::TakeJoinedLayers() {
     }
 }
 
+void AppearancePicker::ReloadCatalog() {
+    if (!context.reload) {
+        return;
+    }
+    auto reloaded = context.reload();
+    packages = std::move(reloaded.manifests);
+    external_roots = std::move(reloaded.external_roots);
+    for (auto* row : Rows()) {
+        const std::string selected = CurrentId(row->package);
+        FillPackages(*row, selected.empty() ? IdOf(row->which, applied) : selected);
+        RebuildGroups(*row);
+        UpdateButtons(*row);
+    }
+    ShowStatus(tr("Themes reloaded (%1 packages).").arg(packages.size()));
+}
+
 void AppearancePicker::ApplyPicked() {
     if (auto problem = Apply()) {
-        ShowStatus(*problem);
+        ShowStatus(*problem, true);
     }
 }
 
@@ -508,6 +556,10 @@ void AppearancePicker::Retranslate() {
         row->copy->setText(tr("Create editable copy"));
         row->open_folder->setText(tr("Open folder"));
         UpdateButtons(*row);
+    }
+    if (reload_button != nullptr) {
+        reload_button->setText(tr("Reload themes"));
+        reload_button->setToolTip(tr("Reload theme packages from disk without closing this dialog."));
     }
 }
 

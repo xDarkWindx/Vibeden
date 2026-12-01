@@ -306,25 +306,163 @@ QPalette StyleApplier::MakePalette(const ResolvedStyle& s, const QPalette& base)
 QString StyleApplier::MakeStyleSheet(const ResolvedStyle& s,
                                      const std::optional<std::filesystem::path>& frame_file) {
     const int pad = Padding(s.density);
+    const int hpad = pad + 4;
+    const int item_radius = std::max(0, s.radius - 2);
+    const Rgba on_accent = OnColor(s.accent, s.text, s.surface);
+    const Rgba hover_bg = Mix(s.surface_alt, s.text, 0.09);
+    const Rgba pressed_bg = Mix(s.surface_alt, s.accent, 0.20);
+    const Rgba hover_border = Mix(s.border, s.accent, 0.45);
+    const Rgba disabled_bg = Mix(s.surface, s.surface_alt, 0.45);
+    const Rgba disabled_border = Mix(s.surface, s.border, 0.55);
+    const Rgba item_hover = Mix(s.surface, s.text, 0.08);
+    const Rgba scroll_handle = Mix(s.surface, s.text, 0.28);
+    const Rgba scroll_hover = Mix(s.surface, s.text, 0.48);
+
     QString sheet;
     sheet += QStringLiteral(
-        "QLineEdit, QComboBox, QSpinBox, QPushButton, QToolButton {"
-        " border: 1px solid %1; border-radius: %2px; padding: %3px; }\n"
-        "QAbstractItemView { background: %4; alternate-background-color: %5; color: %6;"
-        " border: 1px solid %1; selection-background-color: %7; selection-color: %8; outline: none; }\n"
-        "QAbstractItemView::item { padding: %3px; }\n"
-        "QHeaderView::section { background: %5; color: %6; border: 1px solid %1; padding: %3px; }\n"
-        "QMenu { background: %4; color: %6; border: 1px solid %1; }\n"
-        "QMenu::item:selected { background: %7; color: %8; }\n"
-        "QToolTip { background: %5; color: %6; border: 1px solid %1; }\n")
+        "QPushButton, QToolButton {"
+        " background: %1; color: %2; border: 1px solid %3; border-radius: %4px;"
+        " padding: %5px %6px; }\n"
+        "QPushButton:hover, QToolButton:hover {"
+        " background: %7; border-color: %8; }\n"
+        "QPushButton:pressed, QPushButton:checked, QToolButton:pressed, QToolButton:checked {"
+        " background: %9; border-color: %10; }\n"
+        "QPushButton:focus, QToolButton:focus {"
+        " border-color: %11; outline: none; }\n"
+        "QPushButton:disabled, QToolButton:disabled {"
+        " background: %12; color: %13; border-color: %14; }\n")
+                 .arg(Css(s.surface_alt))
+                 .arg(Css(s.text))
                  .arg(Css(s.border))
                  .arg(s.radius)
                  .arg(pad)
+                 .arg(hpad)
+                 .arg(Css(hover_bg))
+                 .arg(Css(hover_border))
+                 .arg(Css(pressed_bg))
+                 .arg(Css(s.accent))
+                 .arg(Css(s.focus))
+                 .arg(Css(disabled_bg))
+                 .arg(Css(s.text_muted))
+                 .arg(Css(disabled_border));
+
+    sheet += QStringLiteral(
+        "QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {"
+        " background: %1; color: %2; border: 1px solid %3; border-radius: %4px;"
+        " padding: %5px %6px; selection-background-color: %7; selection-color: %8; }\n"
+        "QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {"
+        " border-color: %9; }\n"
+        "QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {"
+        " border-color: %10; }\n"
+        "QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {"
+        " background: %11; color: %12; border-color: %13; }\n"
+        "QComboBox::drop-down { border: none; width: 20px; }\n"
+        "QComboBox QAbstractItemView {"
+        " background: %1; color: %2; border: 1px solid %3; border-radius: %4px;"
+        " selection-background-color: %7; selection-color: %8; outline: none; padding: 2px; }\n")
+                 .arg(Css(s.surface))
+                 .arg(Css(s.text))
+                 .arg(Css(s.border))
+                 .arg(s.radius)
+                 .arg(pad)
+                 .arg(pad + 2)
+                 .arg(Css(s.accent))
+                 .arg(Css(on_accent))
+                 .arg(Css(hover_border))
+                 .arg(Css(s.focus))
+                 .arg(Css(disabled_bg))
+                 .arg(Css(s.text_muted))
+                 .arg(Css(disabled_border));
+
+    sheet += QStringLiteral(
+        "QAbstractItemView { background: %1; alternate-background-color: %2; color: %3;"
+        " border: 1px solid %4; selection-background-color: %5;"
+        " selection-color: %6; outline: none; }\n"
+        "QAbstractItemView::item { padding: %7px; }\n"
+        "QHeaderView::section { background: %2; color: %3; border: none;"
+        " border-bottom: 1px solid %4; border-right: 1px solid %4; padding: %7px %8px; }\n")
                  .arg(Css(s.surface))
                  .arg(Css(s.surface_alt))
                  .arg(Css(s.text))
+                 .arg(Css(s.border))
                  .arg(Css(s.accent))
-                 .arg(Css(OnColor(s.accent, s.text, s.surface)));
+                 .arg(Css(on_accent))
+                 .arg(pad)
+                 .arg(hpad);
+
+    sheet += QStringLiteral(
+        "QMenu { background: %1; color: %2; border: 1px solid %3; border-radius: %4px; padding: 4px; }\n"
+        "QMenu::item { padding: 5px 24px 5px 12px; border-radius: %5px; }\n"
+        "QMenu::item:selected { background: %6; color: %7; }\n"
+        "QMenu::item:disabled { color: %8; }\n"
+        "QMenu::separator { height: 1px; background: %3; margin: 4px 8px; }\n"
+        "QToolTip { background: %9; color: %2; border: 1px solid %3; border-radius: %5px;"
+        " padding: 4px 8px; }\n")
+                 .arg(Css(s.surface))
+                 .arg(Css(s.text))
+                 .arg(Css(s.border))
+                 .arg(s.radius)
+                 .arg(item_radius)
+                 .arg(Css(s.accent))
+                 .arg(Css(on_accent))
+                 .arg(Css(s.text_muted))
+                 .arg(Css(s.surface_alt));
+
+    const int scroll_radius = std::min(s.radius, 4);
+    const int groove_radius = std::min(s.radius, 2);
+    const int handle_radius = s.radius > 0 ? 6 : 0;
+
+    sheet += QStringLiteral(
+        "QScrollBar:vertical { background: %5; width: 10px; margin: 2px; }\n"
+        "QScrollBar::handle:vertical { background: %1; border-radius: %4px; min-height: 24px; }\n"
+        "QScrollBar::handle:vertical:hover { background: %2; }\n"
+        "QScrollBar::handle:vertical:pressed { background: %3; }\n"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }\n"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }\n"
+        "QScrollBar:horizontal { background: %5; height: 10px; margin: 2px; }\n"
+        "QScrollBar::handle:horizontal { background: %1; border-radius: %4px; min-width: 24px; }\n"
+        "QScrollBar::handle:horizontal:hover { background: %2; }\n"
+        "QScrollBar::handle:horizontal:pressed { background: %3; }\n"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }\n"
+        "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }\n")
+                 .arg(Css(scroll_handle))
+                 .arg(Css(scroll_hover))
+                 .arg(Css(s.accent))
+                 .arg(scroll_radius)
+                 .arg(Css(s.surface));
+
+    sheet += QStringLiteral(
+        "QTabWidget::pane { border: 1px solid %1; border-radius: %2px; background: %3; }\n"
+        "QTabBar::tab { background: %4; color: %8; border: 1px solid %1; padding: %5px %6px;"
+        " margin-right: 2px; border-top-left-radius: %2px; border-top-right-radius: %2px; }\n"
+        "QTabBar::tab:hover { background: %7; color: %8; }\n"
+        "QTabBar::tab:selected { background: %3; color: %8; border-bottom-color: %3;"
+        " border-top: 2px solid %9; }\n"
+        "QSlider::groove:horizontal { background: %4; border: 1px solid %1; height: 4px;"
+        " border-radius: %12px; }\n"
+        "QSlider::sub-page:horizontal { background: %9; border-radius: %12px; }\n"
+        "QSlider::handle:horizontal { background: %8; border: 1px solid %9; width: 12px;"
+        " height: 12px; margin: -5px 0; border-radius: %13px; }\n"
+        "QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {"
+        " border: 2px solid %10; }\n"
+        "QLabel[themeNotice=\"info\"] { background: %4; color: %8; border: 1px solid %1;"
+        " border-left: 3px solid %9; border-radius: %11px; padding: 6px 8px; }\n"
+        "QLabel[themeNotice=\"warning\"] { background: %4; color: %8; border: 1px solid %1;"
+        " border-left: 3px solid %10; border-radius: %11px; padding: 6px 8px; }\n")
+                 .arg(Css(s.border))
+                 .arg(s.radius)
+                 .arg(Css(s.surface))
+                 .arg(Css(s.surface_alt))
+                 .arg(pad + 1)
+                 .arg(hpad + 2)
+                 .arg(Css(hover_bg))
+                 .arg(Css(s.text))
+                 .arg(Css(s.accent))
+                 .arg(Css(s.focus))
+                 .arg(item_radius)
+                 .arg(groove_radius)
+                 .arg(handle_radius);
+
     {
         // The primary button: the accent (or its gradient), with text that keeps AA contrast.
         const auto primary = PrimaryButtonColors(s);
@@ -333,9 +471,27 @@ QString StyleApplier::MakeStyleSheet(const ResolvedStyle& s,
                 ? QStringLiteral("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, stop:1 %2)")
                       .arg(Css(primary.start), Css(primary.end))
                 : Css(primary.start);
-        sheet += QStringLiteral("QToolButton[themeEmphasis=\"primary\"] { background: %1; color: %2;"
-                                " font-weight: bold; }\n")
-                     .arg(fill, Css(primary.text));
+        const Rgba primary_hover = Mix(primary.start, Rgba{255, 255, 255, 255}, 0.14);
+        const Rgba primary_hover_end = Mix(primary.end, Rgba{255, 255, 255, 255}, 0.14);
+        const QString hover_fill =
+            primary.gradient
+                ? QStringLiteral("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, stop:1 %2)")
+                      .arg(Css(primary_hover), Css(primary_hover_end))
+                : Css(primary_hover);
+        const Rgba primary_press = Mix(primary.start, Rgba{0, 0, 0, 255}, 0.16);
+        sheet += QStringLiteral(
+                     "QToolButton[themeEmphasis=\"primary\"] { background: %1; color: %2;"
+                     " font-weight: bold; border-color: %3; padding: %4px %5px; }\n"
+                     "QToolButton[themeEmphasis=\"primary\"]:hover { background: %6; }\n"
+                     "QToolButton[themeEmphasis=\"primary\"]:pressed { background: %7; }\n"
+                     "QToolButton[themeEmphasis=\"primary\"]:focus { border: 2px solid %8; }\n"
+                     "QToolButton[themeEmphasis=\"primary\"]:disabled {"
+                     " background: %9; color: %10; border-color: %11; }\n")
+                     .arg(fill, Css(primary.text), Css(primary.start))
+                     .arg(pad + 2)
+                     .arg(hpad + 6)
+                     .arg(hover_fill, Css(primary_press), Css(s.focus), Css(disabled_bg),
+                          Css(s.text_muted), Css(disabled_border));
     }
     for (const auto& [id, colors] : s.status_chips) {
         // Chips are tagged by a dynamic property, so the existing object names stay as they are.

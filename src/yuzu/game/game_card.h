@@ -19,7 +19,7 @@ public:
     // `glow_room`: the body is inset by the style's glow whether selected or not (cover cards,
     // whose content must not move when the glow appears); rows leave it off.
     [[nodiscard]] QPixmap Get(QSize logical, qreal dpr, bool selected, const CardStyle& style,
-                              bool glow_room = false);
+                              bool glow_room = false, bool hovered = false);
     void Clear() {
         cache.clear();
     }

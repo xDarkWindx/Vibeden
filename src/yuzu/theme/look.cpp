@@ -169,7 +169,8 @@ QString ActionsLookSheet(const Look& look, const LeafContext& context) {
     if (look.frame) {
         normal += BorderImage(*look.frame, context);
     }
-    if (const auto color = LookColor(look.color)) {
+    const auto color = LookColor(look.color);
+    if (color) {
         normal += QStringLiteral(" color: %1;").arg(color->name(QColor::HexArgb));
     }
     if (const auto background = LookColor(look.background)) {
@@ -181,6 +182,15 @@ QString ActionsLookSheet(const Look& look, const LeafContext& context) {
     QString sheet;
     if (!normal.isEmpty()) {
         sheet += QStringLiteral("QToolButton {%1 }\n").arg(normal);
+    }
+    if (color) {
+        QColor muted = *color;
+        muted.setAlphaF(muted.alphaF() * 0.45);
+        sheet += QStringLiteral("QToolButton:disabled { color: rgba(%1, %2, %3, %4); }\n")
+                     .arg(muted.red())
+                     .arg(muted.green())
+                     .arg(muted.blue())
+                     .arg(muted.alpha());
     }
     if (look.pressed_frame) {
         sheet += QStringLiteral("QToolButton:pressed, QToolButton:checked {%1 }\n")

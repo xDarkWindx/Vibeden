@@ -130,7 +130,8 @@ private:
     void UpdateButtons(Row& row);
     void CreateCopy(Row& row);
     void OpenFolder(const Row& row);
-    void ShowStatus(const QString& text);
+    void ReloadCatalog();
+    void ShowStatus(const QString& text, bool is_error = false);
     void ApplyPicked();
     // 8.6 item 5: after the interface combo changed, the chosen package's library and overlay layers
     // (when it has them) are selected in their rows too.
@@ -143,6 +144,7 @@ private:
     QFormLayout* form = nullptr;
     QLabel* status = nullptr;
     QLabel* recovery = nullptr;
+    QPushButton* reload_button = nullptr;
     Row ui_row;
     Row library_row;
     Row overlay_row;
