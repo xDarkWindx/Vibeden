@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. HT1 corrigido e FE volta a jogar. U1–U3, HD2, DC1/DC2, UB1, F1 `Deferred`, FN1-B4, LR1, SB1, guarda U4 e padrões W1/B1 `aprovados` no diff; `U4-B3`, `TEST-B1` (`render_pages.h`) e `SB2-B1/B2` aguardam deltas; desenho `10.164` `bloqueado` (`GR-B1`–`GR-B5`). Validação aguarda Windows. | 10.146, 10.159, 10.165, 10.166 |
+| Desserialização (RFC externa) | **primeiro na fila**. U4 completo, DC3+DC3-F1, SB2+SB2-B2, SB3, N2-F1, IU1 e LR1 `batch` padrão `aprovados` no diff (LR1 apto ao `main`); `TEST-B1` (`render_pages.h`) segue aberto; delta `10.164` (`GR-B6`), `FN2` (`FN2-B1`) e `HT3` (`HT3-B1`/`HT3-B2`) `bloqueados` (`10.177`). | 10.165, 10.166, 10.176, 10.177 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -6168,7 +6168,7 @@ Este delta **substitui** em 10.164 os trechos "A estrutura", "Quem arma" item 3,
   núcleo do jogo mais ocupado de 86 a 89% para 80 a 84%. Diferença para as páginas voláteis (10.110): aquelas
   tratam a **escrita** do jogo em página de buffer; isto trata a **leitura**, e as duas não dividem estrutura.
 
-**Estado do 10.164:** `em revisão` (delta ao revisor). Código (GR1) só depois do parecer do delta.
+**Estado do 10.164:** `bloqueado` (`GR-B6`, `10.177`; `GR-B1..B5` fechados). Código (GR1) só depois do parecer do delta de `GR-B6`.
 
 #### 2. O DC3 (10.167): as quatro lacunas
 
@@ -6657,3 +6657,32 @@ antes: não dá para pedir a cópia sem os bytes.
 - **Revisor:** os textos do FN2 (item 2) e do HT3 (item 3), antes do código; o DC4 e o BW, para registro.
 - **Windows:** (5) o par do DC3 depois do F1, como está; (6) o teto da leitura do jogo; (7) o censo do UB0; (8) dois
   pares `ledger` contra `sticky` no Ocarina.
+
+### 10.177 Parecer dos desenhos (`10.168`, `10.172`, `10.176`) e diffs (`920f3f3..7bb688a`) sobre `7bb688a` (revisor, 2026-12-01)
+
+**Veredito:**
+- **Diffs `920f3f3..7bb688a`:** **`aprovados`** — U4 completo (`6c31a7c..9ac2ec5`, fecha `U4-B3` e `[D]` de `JoinImages`), DC3 + DC3-F1 (`48c82bb..14b8e93`, `c895364..d19ac2f`; fica `off` até o par pós-F1), SB2 + SB2-B2 (`384a544..da6e0b5`, fecha `SB2-B1`/`SB2-B2`), SB3 (`8b03b38..cc23429`), N2-F1 + regra RTTI no `msvc-check` (`245ebc4`, `e1424e5`), LR1 `batch` padrão (`6c86fe8`, apto ao `main` pelo A/B `10.173` e `.etl` `10.175`) e IU1 (`dcfb075`, `1e6352a`, `c4f1073`). Segue aberto o pré-existente `TEST-B1` (`render_pages.h`).
+- **Desenhos e deltas:** delta DC3 (`10.168` item 2), contrato DC3-F2 (`10.172` item 2), DC4 split e BW1/BW2 (`10.176` itens 4–5) **`aprovados`**; delta `10.164` (`10.168` item 1: fecha `GR-B1..B5`, abre **`GR-B6`**), `FN2` (`10.176` item 2: **`FN2-B1`**) e `HT3` (`10.176` item 3: **`HT3-B1`**, **`HT3-B2`**) **`bloqueados`**. **[B] abertos:** `GR-B6`, `FN2-B1`, `HT3-B1`, `HT3-B2` (mais `TEST-B1`).
+
+#### Bloqueantes `[B]` nos desenhos
+
+- **[B] GR-B6 (`10.168` item 1):** Desarme de `raster_area` mistura `DAddr` com bitmap indexado por `VAddr`. Evidência: `GR-B1` indexa o bitmap por `VAddr`, mas `GR-B4` (3) (`10.168:6156-6158`) manda desarmar a área devolvida por `OnCPURead` (`memory.cpp:937-943`, `RasterizerDownloadArea` em `DAddr` de `texture_cache.h:1170-1171`). Indexar o mapa `VAddr` com `DAddr` desarma endereços errados e mantém a imagem armada. Fecha quando: especificar a tradução `DAddr → VAddr` via `ExtractCPUBacking` (`device_memory_manager.inc:727-741`), desarmando cada trecho contíguo de `VAddr` do processo.
+- **[B] FN2-B1 (`10.176` item 2):** Corrida de dados destrutiva no `QueryCache` (`GuestStreamer::pending_sync` e `HasUnsyncedQueries`) com `R` executando `SignalFencePosted` → `CommitAsyncFlushes()`. Evidência: `FenceManager::CommitAsyncFlushes` (`fence_manager.h:512`) chama `query_cache.CommitAsyncFlushes()` → `NotifyWFI()` (`query_cache.h:723`) → `GuestStreamer::SyncWrites()` (`query_cache.h:76-111`), mutando `std::deque<size_t> pending_sync` e `slot_queries` sem trava; `GuestStreamer` é exclusivamente de `E` (`query_cache.h:91-93`, escrito em `PayloadOnEngine` e drenado em `TryPostWFI` com `wfi_guest_sync=carry`, já padrão no `dev`). Com `R` em `SignalFencePosted(p)` e `E` em `q > p`: data race/crash no `std::deque` e commit de reports de `q > p` em `p`; `HasUncommittedFlushes()` (`:767`) também percorre streamers sem trava. Fecha quando: tirar `GuestStreamer` do caminho de `R` em `SignalFencePosted` (ex.: `E` drena `TakePendingSync` e carrega os `SyncValues` no `PacketKind::Fence`, no molde do W1 `carry`, e `R` chama variante de `QueryCache::CommitAsyncFlushes`/`HasUncommittedFlushes` só nos streamers da render + valores carregados, provando que nenhum outro streamer é escrito por `E` sem catch-up).
+- **[B] HT3-B1 (`10.176` item 3):** Cópia direta do `VkBuffer` na GPU descarta bytes `CpuModified` da tabela de handles. Evidência: `download_table` (`vk_graphics_pipeline.cpp:2096`) → `DownloadBufferMemory` (`buffer_cache.h:4787-4820`) baixa para a memória do convidado só `gpu_modified_ranges` e `prepare_buffer_table` (`:2125`) lê a união CPU+GPU de `ReadBlockUnsafe`. Copiar direto do `VkBuffer` ("achado sem criar", sem `SynchronizeBuffer`) e fazer `BlockBytes` ler a fatia inteira lê bytes velhos/lixo onde a tabela tem partes `CpuModified` ou fora de `gpu_modified_ranges`. Fecha quando: garantir equivalência de bytes — recusando admissão com páginas `CpuModified` (`IsRegionCpuModified`) ou cobertura parcial de `gpu_modified_ranges`, ou sincronizando o buffer antes da cópia na metade de buffers / mesclando `gpu_modified_ranges` sobre a memória do convidado.
+- **[B] HT3-B2 (`10.176` item 3):** Vazamento permanente de staging `deferred` em draws recusados após `CaptureHandles` e gravação fora do `DrawCommandsScope`. Evidência: em `TryPostDraw` (`vk_rasterizer.cpp:3121-3144`), `CaptureHandles` roda antes de `ClassifyTwoStage(..., true)`, `CheckPostedMesh`, `samples_budget.TryReserveDraw`, `BeginPrepare()` e `ConfigureBufferHalf`; uma fatia `deferred` (`tick = UINT64_MAX`, ignorada por `TickFrame`/`ReleaseIdleBuffers`, `vk_staging_buffer_pool.h:69`) alocada na captura e não liberada em recusa posterior ou `HandleCapture::Clear()` vaza VRAM permanentemente. Fecha quando: mover alocação `deferred` + gravação da cópia para dentro da metade de buffers (após todas as recusas e dentro de `BeginPrepare()`, ou com RAII/`Clear()` chamando `FreeDeferred` em toda saída), dizer a posição relativa a `UpdateGraphicsBuffers` e exigir `StagingBufferPool::Invalidate(ref)` antes da leitura na render.
+
+#### Deixas `[D]` e conferências
+
+- **[D] GR-D5:** testar `read_trap_generation` através da espera de ~2 ms de `OnCPURead` falha quase sempre no Ocarina (~1.500 armas/s), forçando segunda ida a `GetFlushArea`. Alternativa: desarmar `v_address` e condicionar só o resto de `raster_area` à geração (ou checar antes da espera de GPU).
+- **[D] GR-D6:** em `SparseLargeVector` (`sparse_large_vector.h:180`), não usar `ZeroRegion` (`std::memset` é UB em `std::atomic<u64>`); limpar com stores atômicos em `SetCurrentPageTable`/`Reset`, e em `cached=false`/`UnmapRegion` limpar bits depois de `PageTable::entries` sair de `RasterizerCachedMemory`.
+- **[D] FN2-D1:** `BufferCache::HasUncommittedFlushes()` (`buffer_cache.h:1864`) retorna `true` para lotes em `q > p`, causando fence não-stubbed e `SubmitInPacket` extras; alternativa: `HasUncommittedFlushesAt(position)`.
+- **[D] FN2-D2:** medir "postadas seguidas de alcance por escrita segurada" no par do DC3 para confirmar que os 3.377/s de `signal fence` somem em vez de só migrar para `memory invalidate`.
+- **[D] HT3-D1 (lacunas verificadas):** `StagingBufferPool::FreeDeferred` (`vk_staging_buffer_pool.cpp:119`) já usa `guard.Lock()`; `Invalidate` (`:168`) é thread-safe e obrigatória antes de ler `mapped_span`; `download_table` roda no `PreStep` (`vk_graphics_pipeline.cpp:2580`); conferir thread-safety de `memory_allocator.CreateBuffer(..., MemoryUsage::Download)` sob `buffer_cache.mutex`.
+- **[D] DC3F2-D1:** no memo `DC3-F2` (`10.172` item 2), usar a chave com `RetireEpoch()` de `NoteRenderTargets` (`vk_rasterizer.cpp:1252-1256`), não `LiveImagePages::Any` (`Any` testa se alguma página está viva, não todas).
+- **[D] U4-D2:** `MacroRead` comparou 0/s nos dois jogos (`10.173`); `render_marks=ledger` aguarda os 2 pares extras no Ocarina (`10.176`). Ordem do tipo grudento `relaxed` (`page_ledger.h:120-144`) verificada sã.
+- **[D] SB2-D1:** `ClearDownload` (`buffer_cache.h:1337`) subtrai `Download` e não `Early` (consistente com `early_pending` hoje, pois `RecordEarlyDownloads` caminha `gpu_modified_ranges`).
+- **[D] IU1-D1:** em `TryPostedBufferOp` (`vk_rasterizer.cpp:7353-7356`), `!uploaded` (`WriteMemory`) ainda posta `PacketKind::BufferOp` vazio; se frequente, pular o post com `slot->cont.commands` vazio.
+- **[D] Gargalos irmãos (`.etl` `10.175`):** `GPUBack` (758 ms/s) e núcleo do jogo (200 ms/s de anel seco) são os dois muros do FE; `GR-B6` + teto `10.164`, `BW1`/`BW2` e par `DC3-F1` (para decidir `DC3-F2` + `FN2`) têm retorno muito maior que `HT3`.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura dos desenhos (`10.168`, `10.172`, `10.176`), diffs `920f3f3..7bb688a` e conferência direta dos contratos no código (harnesses/mutantes já registrados em `history/validation-log.md`). **Não rodou:** compilação Vulkan/MSVC e partidas no Windows.

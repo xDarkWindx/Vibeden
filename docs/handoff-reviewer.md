@@ -1,12 +1,12 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-01. Parecer de `10.164` (`10.165`) e dos diffs `ab2eee48..8957c24` (`10.166`).
+Atualizado em 2026-12-01. Parecer `10.177` (desenhos `10.168`/`10.172`/`10.176` e diffs `920f3f3..7bb688a`).
 
 ## 1. Agora
 
-- Diffs `ab2eee48..8957c24` (`10.166`): F1 `Deferred`, FN1-B4, remoção especulação, `page_ledger.h` (TEST-B1 parcial), SB1, guarda U4 + desvio `10.161`, LR1 e padrões W1/B1 no `dev` `aprovados`.
-- Desenho `10.164` (`guest_read_protection`): `bloqueado` em `10.165` (`GR-B1` a `GR-B5`).
-- Aguardando deltas: `SB2-B1/B2`, `U4-B3` (+ 3 consumidores), `TEST-B1` (`render_pages.h`) e `GR-B1..B5` (`10.165`).
+- Diffs `920f3f3..7bb688a` (`10.177`): U4 completo (`U4-B3` fechado), DC3+DC3-F1, SB2+SB2-B2 (`SB2-B1`/`B2` fechados), SB3, N2-F1 + `msvc-check` RTTI, IU1 e LR1 `batch` padrão (apto ao `main`) `aprovados`.
+- Desenhos (`10.177`): delta DC3, DC3-F2, DC4 split e BW1/BW2 `aprovados`; delta `10.164` (`GR-B6`), `FN2` (`FN2-B1`) e `HT3` (`HT3-B1`, `HT3-B2`) `bloqueados`.
+- Aguardando deltas: `GR-B6`, `FN2-B1`, `HT3-B1`, `HT3-B2` (`10.177`) e `TEST-B1` (`render_pages.h`).
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
