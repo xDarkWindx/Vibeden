@@ -5164,3 +5164,25 @@ Achado pelo codador do FN1 (verificado por ele no código, não relido inteiro p
   Até lá, não usar `coalesced_signal_wait=none` como padrão. O commit de padrão do F1 já espera o `verify`.
 
 **Estado:** `aberto`; com o planejador.
+
+### 10.149 Relato: U5 parou em lacuna de contrato (codador, supervisão; 2026-12-01, sobre `22e39a14`)
+
+Nenhum commit. O codador parou antes do código (verificado por ele; o supervisor conferiu o `grep`):
+- **`AnyOwner` não existe** (`grep` em `src/` e `tools/`: 0) e 10.140 só dá a forma `AnyOwner(máscara, faixa)`. Faltam
+  o tipo da máscara, os donos incluídos e a resposta para faixa fora do espaço. O espelho tem três mapas: `allowed`,
+  `held` e `listed`.
+- **As leituras de hoje não são intercambiáveis:**
+  - o espelho responde por **todas** as páginas (`AllHeld`; bit limpo não afirma nada);
+  - "a GPU já escreveu" responde por **alguma** (`Any`/`Test`);
+  - `Any` dá verdadeiro fora do espaço, e `Test` dá falso;
+  - a releitura do LW-B1 exige `AnySynchronized` (acq_rel), em par com o `Mark` de `ListPages`. Uma consulta única
+    relaxada quebraria o par.
+- **"A resposta composta" não está definida:** hoje há duas, `AnswerHeld` e `CompleteHeldAnswers`. Também não se diz
+  quem guarda os mapas. Mover os mapas para o livro muda o dono no `WordManager` e no `MemoryTrackerBase`.
+- **Custo nos sítios por entrada** (`puller.cpp`, `ClassifyEntry`) sem orçamento dito.
+
+**Estado:** `bloqueado`; U5 volta ao planejador, para fechar a assinatura e a semântica de `AnyOwner`, a resposta
+que fica no espelho e o dono dos mapas. Lista dos leitores de hoje: relato do codador. Os principais:
+`SessionGpuWrittenPages` em `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`, `maxwell_3d.cpp`, `puller.cpp`,
+`kepler_compute.cpp`, `buffer_cache_base.h` e `dma_pusher.cpp`; o espelho em `HeldWriteMirrorCovers` e
+`CompleteGuestCpuWrite`.
