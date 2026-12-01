@@ -1092,17 +1092,32 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
     DAddr device_addr, u64 size, const std::optional<VideoCore::RasterizerDownloadArea>& texture_area) {
     // docs/draw-path-plan.md 32.188 (trap-early): the reading guest thread lands what the device already ran (early copies
     // among them) before it asks: GPU-modified bytes they bring are then in guest memory and need no sync operation.
+    // EDEN_LOCK_HOLD_CENSUS=2: the stamps of the take's split (buffer_cache_base.h, LockHoldSplit); false in every other case.
+    VideoCommon::LockHoldSplit::Split& split = VideoCommon::LockHoldSplit::split;
+    const bool stamp = split.active;
+    split.entered = stamp;
     bool modified_before_landing = false;
     if (read_back_early && !read_downloads.Empty()) {
         const DAddr page_begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
         const DAddr page_end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
+        const u64 check_start = stamp ? VideoCommon::LockHoldSplit::NowNs() : 0;
         modified_before_landing = IsRegionGpuModified(page_begin, page_end - page_begin);
+        const u64 land_start = stamp ? VideoCommon::LockHoldSplit::NowNs() : 0;
         LandDoneReadDownloads();
+        if (stamp) [[unlikely]] {
+            const u64 land_end = VideoCommon::LockHoldSplit::NowNs();
+            split.area_ns += land_start - check_start;
+            split.land_ns += land_end - land_start;
+        }
     }
+    const u64 area_start = stamp ? VideoCommon::LockHoldSplit::NowNs() : 0;
     VideoCore::RasterizerDownloadArea area =
         VideoCommon::ReadTraps::ReadArea(device_addr, size, texture_area, [this](DAddr start, u64 length) {
             return IsRegionGpuModified(start, length);
         });
+    if (stamp) [[unlikely]] {
+        split.area_ns += VideoCommon::LockHoldSplit::NowNs() - area_start;
+    }
     if (read_back_early && area.preemtive && area.end_address > area.start_address) {
         const DAddr area_begin = static_cast<DAddr>(area.start_address);
         const u64 area_size = static_cast<u64>(area.end_address - area.start_address);

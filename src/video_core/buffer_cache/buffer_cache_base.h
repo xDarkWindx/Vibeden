@@ -71,6 +71,28 @@ using BufferId = Common::SlotId;
 using VideoCore::Surface::PixelFormat;
 using namespace Common::Literals;
 
+/// EDEN_LOCK_HOLD_CENSUS=2 (docs/critical-path-study.md 10.158 item 1; measurement counter of AGENTS.md 4.1, removed with
+/// the census): where the time of one GetFlushArea.trap(buffer) take goes inside ReadTrapFlushArea. The rasterizer's
+/// LockHoldCensus::Hold arms `split` on the reading thread for that one take (and only with the key at 2); the stamps below
+/// run only while `active`. Off: one thread_local bool read per ReadTrapFlushArea call and nothing else. On: two
+/// steady_clock reads around the landing and two or four around the area (the stamps are inside the cache's lock, so they
+/// lengthen the take by their own cost, a few tens of ns each).
+namespace LockHoldSplit {
+struct Split {
+    bool active{};  ///< armed by the Hold of the GetFlushArea.trap(buffer) take, cleared by its destructor
+    bool entered{}; ///< ReadTrapFlushArea ran inside this take (the take can also leave through the other channels' path)
+    u64 land_ns{};  ///< LandDoneReadDownloads, when it ran
+    u64 area_ns{};  ///< the early check IsRegionGpuModified before the landing plus ReadTraps::ReadArea (the area itself)
+};
+inline thread_local Split split{};
+
+[[nodiscard]] inline u64 NowNs() {
+    return static_cast<u64>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+} // namespace LockHoldSplit
+
 /// EDEN_UNIFORM_CENSUS=1 (docs/critical-path-study.md 10.145 UB0; measurement counter of AGENTS.md 4.1, removed once UB1 and
 /// UB2 are decided): per statistics window, how the graphics uniform bindings were served, the bytes copied, why the uniform
 /// keeps died, and the time of BindHostStageBuffers split into uniform, storage and texture-buffer parts.

@@ -430,6 +430,18 @@ struct Counters {
 };
 std::array<Counters, static_cast<std::size_t>(Site::Count)> counters{};
 
+/// Mode 2, the GetFlushArea.trap(buffer) takes above LONG_TAKE_NS that went through BufferCache::ReadTrapFlushArea: their
+/// wall time split by the stamps of VideoCommon::LockHoldSplit (buffer_cache.h). land: LandDoneReadDownloads. area: the
+/// early IsRegionGpuModified check before the landing plus ReadTraps::ReadArea. rest: wall minus the two (the
+/// ReadTrapsActive test, the early-served accounting, Forget, cpu_read_ranges, and any time off the CPU between stamps).
+struct TrapSplit {
+    std::atomic<u64> takes{};
+    std::atomic<u64> wall_ns{};
+    std::atomic<u64> land_ns{};
+    std::atomic<u64> area_ns{};
+};
+TrapSplit trap_split{};
+
 constexpr u64 LONG_TAKE_NS = 1'000'000;
 constexpr double LOW_CPU_FRACTION = 0.1;
 /// Cycles per nanosecond of the unit QueryThreadCycleTime counts in, found by CalibrateCyclesPerNs in Mode(); 0 when
@@ -525,6 +537,17 @@ void Report(double seconds) {
     LOG_INFO(Render_Vulkan, "[LockHoldCensus] window {:.1f} s, takes off the back and render threads: {}", seconds,
              text.empty() ? std::string{"none"} : text);
     if (Mode() >= 2) {
+        const u64 split_takes = trap_split.takes.exchange(0, std::memory_order_relaxed);
+        const u64 split_wall = trap_split.wall_ns.exchange(0, std::memory_order_relaxed);
+        const u64 split_land = trap_split.land_ns.exchange(0, std::memory_order_relaxed);
+        const u64 split_area = trap_split.area_ns.exchange(0, std::memory_order_relaxed);
+        const u64 split_rest = split_wall > split_land + split_area ? split_wall - split_land - split_area : 0;
+        const std::string split_text =
+            split_takes == 0
+                ? std::string{"no long take went through ReadTrapFlushArea"}
+                : fmt::format("{} long takes, wall {:.1f} ms = landing {:.1f} ms + area {:.1f} ms + rest {:.1f} ms",
+                              split_takes, static_cast<double>(split_wall) / 1e6, static_cast<double>(split_land) / 1e6,
+                              static_cast<double>(split_area) / 1e6, static_cast<double>(split_rest) / 1e6);
         // cpu = cycles / cycles_per_ns (measured at start-up): the time the thread ran during the takes, off the CPU
         // (preempted or blocked) otherwise.
         const double wall_ms = static_cast<double>(all_wall) / 1e6;
@@ -535,8 +558,9 @@ void Report(double seconds) {
                                     : std::string{"n/a (no cycles on this platform)"};
         LOG_INFO(Render_Vulkan,
                  "[LockHoldCensus] window {:.1f} s, long takes (over 1 ms): {}, wall {:.1f} ms, thread cpu {}, under 10% "
-                 "cpu: {}, without cycles: {}; by site: {}",
-                 seconds, all_long, wall_ms, cpu, all_low, all_none, long_text.empty() ? std::string{"none"} : long_text);
+                 "cpu: {}, without cycles: {}; by site: {}; GetFlushArea.trap(buffer) split: {}",
+                 seconds, all_long, wall_ms, cpu, all_low, all_none, long_text.empty() ? std::string{"none"} : long_text,
+                 split_text);
     }
 }
 
@@ -565,9 +589,11 @@ int Mode() {
             cycles_per_ns = CalibrateCyclesPerNs();
             LOG_INFO(Render_Vulkan,
                      "[LockHoldCensus] mode 2: per take over 1 ms, the thread's own cpu time (QueryThreadCycleTime) "
-                     "against the wall time. Interference, on top of mode 1: one cycle read at "
-                     "the start of every counted take and one more at the end of each take over 1 ms (estimated at "
-                     "0.2 to 1 us each, not measured), and a "
+                     "against the wall time, and for GetFlushArea.trap(buffer) the wall split into landing the read "
+                     "downloads, computing the area (early check plus ReadArea) and the rest. Interference, on top of "
+                     "mode 1: one cycle read at the start of every counted take and one more at the end of each take "
+                     "over 1 ms (estimated at 0.2 to 1 us each, not measured), two to six clock stamps inside "
+                     "ReadTrapFlushArea per GetFlushArea.trap(buffer) take (inside the lock, tens of ns each), and a "
                      "one-time 12 ms spin to calibrate the cycle unit: {:.3f} cycles per ns measured (cycles / that "
                      "= time; the unit is not promised to be the core clock). Under 10% cpu means cycles under 10% of "
                      "the take's wall time",
@@ -606,6 +632,12 @@ public:
         if (mode >= 2) {
             cycles_on = true;
             have_start_cycles = ReadCycles(start_cycles);
+            if (site_ == Site::GetFlushAreaTrapBuffer) {
+                // ReadTrapFlushArea stamps its parts while this is set (buffer_cache_base.h, LockHoldSplit).
+                VideoCommon::LockHoldSplit::split = {};
+                VideoCommon::LockHoldSplit::split.active = true;
+                arm_split = true;
+            }
         }
         start = std::chrono::steady_clock::now();
     }
@@ -615,6 +647,11 @@ public:
         }
         const u64 ns = static_cast<u64>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+        VideoCommon::LockHoldSplit::Split split{};
+        if (arm_split) [[unlikely]] {
+            split = VideoCommon::LockHoldSplit::split;
+            VideoCommon::LockHoldSplit::split.active = false;
+        }
         site->takes.fetch_add(1, std::memory_order_relaxed);
         site->hold_ns.fetch_add(ns, std::memory_order_relaxed);
         if (ns > 100'000) {
@@ -636,6 +673,12 @@ public:
             } else {
                 site->long_no_cycles.fetch_add(1, std::memory_order_relaxed);
             }
+            if (arm_split && split.entered) {
+                trap_split.takes.fetch_add(1, std::memory_order_relaxed);
+                trap_split.wall_ns.fetch_add(ns, std::memory_order_relaxed);
+                trap_split.land_ns.fetch_add(split.land_ns, std::memory_order_relaxed);
+                trap_split.area_ns.fetch_add(split.area_ns, std::memory_order_relaxed);
+            }
         }
     }
     Hold(const Hold&) = delete;
@@ -647,6 +690,7 @@ private:
     unsigned long long start_cycles{};
     bool cycles_on{};
     bool have_start_cycles{};
+    bool arm_split{}; ///< this take armed VideoCommon::LockHoldSplit::split (the GetFlushArea.trap(buffer) site, mode 2)
 };
 } // namespace LockHoldCensus
 
