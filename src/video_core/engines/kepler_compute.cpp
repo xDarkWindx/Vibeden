@@ -142,7 +142,8 @@ struct ListCallContext {
 } // Anonymous namespace
 
 KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
-    : memory_manager{memory_manager_}
+    : EngineInterface{EngineTypes::KeplerCompute}
+    , memory_manager{memory_manager_}
     , upload_state{memory_manager, regs.upload}
 {
     execution_mask.reset();

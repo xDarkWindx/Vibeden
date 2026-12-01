@@ -131,7 +131,7 @@ inline VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommo
     else split.Method(this,method,value,last,nullptr);
     return VideoCommon::DrawPathStats::WriteOutcome::ExecutableSent;
 }
-inline Maxwell3D::Maxwell3D() : state_owner{std::make_unique<FrontState>()}, state{*state_owner} {}
+inline Maxwell3D::Maxwell3D() : EngineInterface{EngineTypes::Maxwell3D}, state_owner{std::make_unique<FrontState>()}, state{*state_owner} {}
 inline Maxwell3D::~Maxwell3D() = default;
 inline void Maxwell3D::ApplyQuietMacroWrite(u32 method, u32 value) { state.regs[method] = value; }
 }

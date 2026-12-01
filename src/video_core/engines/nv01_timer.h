@@ -26,7 +26,7 @@ class MemoryManager;
 namespace Tegra::Engines {
 class Nv01Timer final : public EngineInterface {
 public:
-    explicit Nv01Timer(MemoryManager& memory_manager) noexcept {}
+    explicit Nv01Timer(MemoryManager& memory_manager) noexcept : EngineInterface{EngineTypes::Nv01Timer} {}
     ~Nv01Timer() noexcept override {}
 
     /// Write the value to the register identified by method.

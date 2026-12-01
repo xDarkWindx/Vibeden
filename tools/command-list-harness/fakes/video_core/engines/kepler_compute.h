@@ -8,6 +8,7 @@
 namespace Tegra::Engines {
 class KeplerCompute : public EngineInterface {
 public:
+    KeplerCompute() : EngineInterface{EngineTypes::KeplerCompute} {}
     // gpu_split.cpp NoteComputeEntryClass ties its constants to these three register indices and to NUM_REGS (the real
     // layout is src/video_core/engines/kepler_compute.h; only the positions the split reads are modelled here).
     struct Regs {

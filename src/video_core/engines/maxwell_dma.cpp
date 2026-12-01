@@ -25,7 +25,8 @@ namespace Tegra::Engines {
 using namespace Texture;
 
 MaxwellDMA::MaxwellDMA(MemoryManager& memory_manager_)
-    : memory_manager{memory_manager_}
+    : EngineInterface{EngineTypes::MaxwellDMA}
+    , memory_manager{memory_manager_}
 {
     execution_mask.reset();
     execution_mask[offsetof(Regs, launch_dma) / sizeof(u32)] = true;

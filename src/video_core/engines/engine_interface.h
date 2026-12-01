@@ -33,6 +33,10 @@ class EngineInterface {
 public:
     virtual ~EngineInterface() = default;
 
+    /// The engine's class, set by each engine's constructor. The build has no RTTI (/GR-, -fno-rtti), so a
+    /// dynamic_cast on an engine throws std::__non_rtti_object at run time (N2, docs/critical-path-study.md 10.174).
+    const EngineTypes engine_type;
+
     /// Write the value to the register identified by method.
     virtual void CallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call) = 0;
 
@@ -63,6 +67,8 @@ public:
     using NativeFailureFlags = std::array<bool*, 2>;
     NativeFailureFlags native_failure_flags{};
 protected:
+    explicit EngineInterface(EngineTypes engine_type_) noexcept : engine_type{engine_type_} {}
+
     virtual void ConsumeSinkImpl(Core::System& system) {
         for (auto [method, value] : method_sink) {
             CallMethod(system, method, value, true);

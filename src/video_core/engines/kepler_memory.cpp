@@ -15,7 +15,8 @@
 namespace Tegra::Engines {
 
 KeplerMemory::KeplerMemory(MemoryManager& memory_manager)
-    : upload_state{memory_manager, regs.upload}
+    : EngineInterface{EngineTypes::KeplerMemory}
+    , upload_state{memory_manager, regs.upload}
 {}
 
 KeplerMemory::~KeplerMemory() = default;

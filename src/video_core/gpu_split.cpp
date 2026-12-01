@@ -615,9 +615,10 @@ void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
         NoteEngineSwitch(engine);
     }
     if (note_writers) [[unlikely]] {
-        // docs/critical-path-study.md 10.129 N2: by the engine's type, not by the statistics' registry (it is filled
-        // only with the engine statistics or the macro memory reads mechanism on).
-        front_engine_other = dynamic_cast<const Tegra::Engines::Maxwell3D*>(engine) == nullptr;
+        // docs/critical-path-study.md 10.129 N2: by the engine's own type, not by the statistics' registry (it is filled
+        // only with the engine statistics or the macro memory reads mechanism on), and not by a dynamic_cast: the build
+        // has no RTTI, and the cast threw std::__non_rtti_object in the FE (10.174 item 4). No engine counts as another.
+        front_engine_other = engine == nullptr || engine->engine_type != Tegra::Engines::EngineTypes::Maxwell3D;
     }
     u64* const entry = Reserve(2);
     entry[0] = static_cast<u64>(Kind::Engine);

@@ -93,6 +93,7 @@ struct CommandListDiagnosticHarness {
         s.cut_writer_target = 0;
     }
     static u64 LastWriter(GpuSplit& s) { return s.last_writer_position; }
+    static bool FrontEngineOther(GpuSplit& s) { return s.front_engine_other; }
     static u64 CutTarget(GpuSplit& s) { return s.cut_target; }
     static u64 CutWriterTarget(GpuSplit& s) { return s.cut_writer_target; }
     // N2 verify: the two targets of a cut, as NoteListCut leaves them, and whether the front sleeps in a wait.
@@ -113,6 +114,8 @@ struct CommandListDiagnosticHarness {
 }
 namespace {
 struct Engine : Tegra::Engines::EngineInterface {
+    // Another engine than the 3D one unless a case says its kind (the kind is what N2 reads, with no RTTI).
+    explicit Engine(Tegra::Engines::EngineTypes type = Tegra::Engines::EngineTypes::Fermi2D) : EngineInterface{type} {}
     std::vector<u32> consumed;
     std::function<void()> on_word;
     void CallMethod(Core::System&,u32,u32 value,bool) override { consumed.push_back(value); if (on_word) on_word(); }
@@ -795,6 +798,37 @@ TEST_CASE("N2: the front notes the last entry that may write guest memory, and a
             }
         }
     }
+}
+
+TEST_CASE("N2: the engine kind a switch reads is the engine's own field, for every engine class",
+          "[cmd-integration][n2][n2-engine-kind]") {
+    // docs/critical-path-study.md 10.174 item 4: the build has no RTTI, so the kind is EngineInterface::engine_type, set by
+    // each engine's constructor (the real ones are not built here; the fakes and Engine name theirs). Only the 3D kind is
+    // not "another engine": a register write of it that the back sinks is no writer, any other engine's entry is.
+    namespace E = Tegra::Engines;
+    using T = RT::CutTarget;
+    const E::EngineTypes kinds[]{E::EngineTypes::Nv01Timer,   E::EngineTypes::KeplerCompute, E::EngineTypes::Maxwell3D,
+                                 E::EngineTypes::Fermi2D,     E::EngineTypes::MaxwellDMA,    E::EngineTypes::KeplerMemory};
+    for (const T mode : {T::Writer, T::Verify}) {
+        for (const E::EngineTypes kind : kinds) {
+            DYNAMIC_SECTION("list_cut_target=" << RT::CutTargetName(mode) << " kind=" << static_cast<u32>(kind)) {
+                Fixture fixture;
+                auto& split = fixture.split;
+                SplitHarness::CutTargetMode(split, mode);
+                Engine engine{kind};
+                REQUIRE(static_cast<E::EngineInterface&>(engine).engine_type == kind);
+                const bool is_3d = kind == E::EngineTypes::Maxwell3D;
+                split.Method(&engine, 0x40, 1, true, nullptr); // a register the back sinks (the mask of Engine is empty)
+                CHECK(SplitHarness::FrontEngineOther(split) == !is_3d);
+                CHECK(SplitHarness::LastWriter(split) == (is_3d ? 0 : SplitHarness::WritePosition(split)));
+            }
+        }
+    }
+    // The real 3D stand-in carries the 3D kind from its constructor too.
+    Tegra::Engines::Maxwell3D maxwell3d;
+    CHECK(static_cast<E::EngineInterface&>(maxwell3d).engine_type == E::EngineTypes::Maxwell3D);
+    Tegra::Engines::KeplerCompute compute;
+    CHECK(static_cast<E::EngineInterface&>(compute).engine_type == E::EngineTypes::KeplerCompute);
 }
 
 TEST_CASE("N2 verify: the entry is classified past the last writer and again after the one wait of sync",

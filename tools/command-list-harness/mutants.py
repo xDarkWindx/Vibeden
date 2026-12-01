@@ -104,8 +104,11 @@ MUTANTS={
                       "[ListCutRenderWait]'''),
  'n1-behind-uncounted':('gpu_split.cpp','        counters.behind.fetch_add(1, std::memory_order_relaxed);\n',''),
  # docs/critical-path-study.md 10.129 N2: the front's writer notes and the cut's target.
- 'n2-other-engine-entry-uncounted':('gpu_split.cpp','        front_engine_other = dynamic_cast<const Tegra::Engines::Maxwell3D*>(engine) == nullptr;',
+ 'n2-other-engine-entry-uncounted':('gpu_split.cpp','        front_engine_other = engine == nullptr || engine->engine_type != Tegra::Engines::EngineTypes::Maxwell3D;',
                                     '        front_engine_other = engine == nullptr;'),
+ # 10.174 item 4: the 3D engine taken for another (an inverted compare). The one above takes every engine for the 3D one.
+ 'n2-3d-engine-is-other':('gpu_split.cpp','        front_engine_other = engine == nullptr || engine->engine_type != Tegra::Engines::EngineTypes::Maxwell3D;',
+                          '        front_engine_other = engine == nullptr || engine->engine_type == Tegra::Engines::EngineTypes::Maxwell3D;'),
  'n2-method-not-noted':('gpu_split.h','        NoteCutWriter(RenderThread::CutRingEntry::Method, engine, method);\n',''),
  'n2-macro-write-not-noted':('gpu_split.h','        NoteCutWriter(RenderThread::CutRingEntry::MacroWrite, engine, method);\n',''),
  'n2-multi-not-noted':('gpu_split.cpp','    NoteCutWriter(RenderThread::CutRingEntry::Multi, engine, noted_method);\n',''),

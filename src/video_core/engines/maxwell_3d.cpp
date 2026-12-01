@@ -158,7 +158,8 @@ static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(shadow_ram_control), tr
 static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(load_mme.instruction_ptr), true));
 
 Maxwell3D::Maxwell3D(MemoryManager& memory_manager_)
-    : draw_manager()
+    : EngineInterface{EngineTypes::Maxwell3D}
+    , draw_manager()
     , memory_manager{memory_manager_}
 #ifdef ARCHITECTURE_x86_64
     , macro_engine(bool(Settings::values.disable_macro_jit))
