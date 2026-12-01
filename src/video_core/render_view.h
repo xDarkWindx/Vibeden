@@ -2265,6 +2265,67 @@ inline PostedBufferOpCounters posted_buffer_op_counters;
            "; replayed early by caller " + per_s(s.replayed_early) + " (must be 0)";
 }
 
+/// docs/critical-path-study.md 10.141 DC1 (policy compute_sides; Core::Policy::ComputeSides has the same values): the order
+/// of the parts of a compute dispatch's configuration (Vulkan ComputePipeline::Configure), all on the thread of before.
+enum class ComputeSidesMode : std::uint8_t { Joint = 0, Split = 1 };
+
+/// The parts of the configuration. The buffer side: BindBuffers (uniform state, storage binds), BindTexelBuffers (their
+/// unbind, and the binds of texel buffers, whose views come from ResolveTextures), UpdateBuffers (UpdateComputeBuffers,
+/// BindHostComputeBuffers, the barrier after copies). The texture side: SyncTables (the compute TIC and TSC),
+/// ResolveTextures (views and samplers of the captured words, FillImageViews), PushTextures (the image descriptors, after
+/// the buffer descriptors in the queue). CaptureHandles reads the handle words from guest memory, before both sides.
+enum class ComputeStep : std::uint8_t {
+    CaptureHandles,
+    BindBuffers,
+    SyncTables,
+    ResolveTextures,
+    BindTexelBuffers,
+    UpdateBuffers,
+    PushTextures,
+};
+inline constexpr std::size_t ComputeStepCount = 7;
+using ComputeSteps = std::array<ComputeStep, ComputeStepCount>;
+
+/// Joint, the order of before: the texture side's resolution between the buffer side's binds and its update.
+inline constexpr ComputeSteps kJointComputeSteps{
+    ComputeStep::BindBuffers,      ComputeStep::SyncTables,    ComputeStep::CaptureHandles, ComputeStep::ResolveTextures,
+    ComputeStep::BindTexelBuffers, ComputeStep::UpdateBuffers, ComputeStep::PushTextures,
+};
+/// Split: the capture, then the buffer side whole, then the texture side, as a posted draw (E's half, then R's): the order
+/// DC3 posts in, with the texture side on the render thread.
+inline constexpr ComputeSteps kSplitComputeSteps{
+    ComputeStep::CaptureHandles, ComputeStep::BindBuffers,     ComputeStep::BindTexelBuffers, ComputeStep::UpdateBuffers,
+    ComputeStep::SyncTables,     ComputeStep::ResolveTextures, ComputeStep::PushTextures,
+};
+
+/// Why a dispatch takes the order it takes. Split: none.
+enum class ComputeSidesReason : std::uint8_t {
+    Split = 0,    ///< the split order
+    Policy,       ///< compute_sides=joint
+    TexelBuffers, ///< split asked, the pipeline has texel buffers: their binds need the texture side's views first
+    Count,
+};
+
+struct ComputeSidesPlan {
+    ComputeSidesMode mode{ComputeSidesMode::Joint};
+    ComputeSidesReason reason{ComputeSidesReason::Policy};
+
+    [[nodiscard]] constexpr const ComputeSteps& Steps() const noexcept {
+        return mode == ComputeSidesMode::Split ? kSplitComputeSteps : kJointComputeSteps;
+    }
+};
+
+/// The order of one dispatch: the policy's, except that a pipeline with texel buffers stays joint.
+[[nodiscard]] constexpr ComputeSidesPlan DecideComputeSides(ComputeSidesMode policy, bool texel_buffers) noexcept {
+    if (policy == ComputeSidesMode::Joint) {
+        return {ComputeSidesMode::Joint, ComputeSidesReason::Policy};
+    }
+    if (texel_buffers) {
+        return {ComputeSidesMode::Joint, ComputeSidesReason::TexelBuffers};
+    }
+    return {ComputeSidesMode::Split, ComputeSidesReason::Split};
+}
+
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
 /// writes no color and whose fragment stage has no other effect (the pipeline's IsFragmentOcclLeanEligible): an occlusion
 /// pass. `rt_active[i]`: target i is bound and has a format; `color_masks[i]`: its R, G, B, A write bits (bit 0..3); with

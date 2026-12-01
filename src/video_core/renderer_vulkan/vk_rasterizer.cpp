@@ -3898,8 +3898,13 @@ void RasterizerVulkan::DispatchCompute() {
             }
         }
     };
+    // docs/critical-path-study.md 10.141 DC1 (compute_sides): the order of the configuration's parts; a pipeline with texel
+    // buffers stays joint.
+    const VideoCommon::RenderView::ComputeSidesPlan sides_plan = VideoCommon::RenderView::DecideComputeSides(
+        static_cast<VideoCommon::RenderView::ComputeSidesMode>(Core::Policy::Session().compute_sides),
+        pipeline->HasTexelBuffers());
     if (!pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache,
-                             texture_cache)) {
+                             texture_cache, sides_plan.mode)) {
         VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchConfigure);
         note_outcome(WorkEvent::DispatchConfigure);
         if (kepler_compute->IsNativeMode()) throw Shader::RuntimeError("Native compute resources unavailable");

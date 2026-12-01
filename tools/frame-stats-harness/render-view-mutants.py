@@ -638,6 +638,13 @@ MUTATIONS = {
     "stages-change-count-lost": ("        update.cbuf_change_count = count;\n", ""),
     "stages-delta-count-zero": ("        Stats::StagesDelta(count);", "        Stats::StagesDelta(0);"),
     "stages-delta-not-counted": ("        Stats::StagesDelta(count);\n", "        (void)count;\n"),
+    # docs/critical-path-study.md 10.141 DC1 (compute_sides): the order of a dispatch's configuration.
+    "compute-sides-texel-split": ("    if (texel_buffers) {\n        return {ComputeSidesMode::Joint, ComputeSidesReason::TexelBuffers};",
+                                  "    if (false && texel_buffers) {\n        return {ComputeSidesMode::Joint, ComputeSidesReason::TexelBuffers};"),
+    "compute-sides-textures-first": ("    ComputeStep::CaptureHandles, ComputeStep::BindBuffers,     ComputeStep::BindTexelBuffers, ComputeStep::UpdateBuffers,\n    ComputeStep::SyncTables,     ComputeStep::ResolveTextures, ComputeStep::PushTextures,",
+                                     "    ComputeStep::CaptureHandles, ComputeStep::SyncTables, ComputeStep::ResolveTextures, ComputeStep::BindBuffers,\n    ComputeStep::BindTexelBuffers, ComputeStep::UpdateBuffers, ComputeStep::PushTextures,"),
+    "compute-sides-reason-swapped": ("return {ComputeSidesMode::Joint, ComputeSidesReason::TexelBuffers};",
+                                     "return {ComputeSidesMode::Joint, ComputeSidesReason::Policy};"),
     "update-packet-size": ("    static constexpr std::size_t kPairs = 512;\n    Delta<kPairs> delta;", "    static constexpr std::size_t kPairs = 511;\n    Delta<kPairs> delta;"),
 }
 

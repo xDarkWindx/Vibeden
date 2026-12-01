@@ -4501,3 +4501,96 @@ TEST_CASE("view feed bindings: a new view engine or a policy that is not on gets
     CHECK(ViewStats::whole == 0);
     CHECK(ViewStats::delta == 0);
 }
+
+
+// docs/critical-path-study.md 10.141 DC1 (compute_sides): the order of a compute dispatch's configuration.
+namespace {
+enum class StepSide { Capture, Buffer, Texture };
+StepSide SideOfStep(V::ComputeStep step) {
+    switch (step) {
+    case V::ComputeStep::CaptureHandles:
+        return StepSide::Capture;
+    case V::ComputeStep::BindBuffers:
+    case V::ComputeStep::BindTexelBuffers:
+    case V::ComputeStep::UpdateBuffers:
+        return StepSide::Buffer;
+    case V::ComputeStep::SyncTables:
+    case V::ComputeStep::ResolveTextures:
+    case V::ComputeStep::PushTextures:
+        return StepSide::Texture;
+    }
+    return StepSide::Capture;
+}
+std::size_t PositionOf(const V::ComputeSteps& steps, V::ComputeStep step) {
+    return static_cast<std::size_t>(std::find(steps.begin(), steps.end(), step) - steps.begin());
+}
+// Every step exactly once.
+bool EachStepOnce(const V::ComputeSteps& steps) {
+    for (std::size_t i = 0; i < V::ComputeStepCount; ++i) {
+        if (std::count(steps.begin(), steps.end(), static_cast<V::ComputeStep>(i)) != 1) {
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
+TEST_CASE("compute sides: joint keeps the order of before; split runs the capture, the buffer side whole, then the texture "
+          "side",
+          "[render-view]") {
+    // Joint: the order Configure had before DC1, statement by statement.
+    const V::ComputeSteps before{V::ComputeStep::BindBuffers,      V::ComputeStep::SyncTables,
+                                 V::ComputeStep::CaptureHandles,   V::ComputeStep::ResolveTextures,
+                                 V::ComputeStep::BindTexelBuffers, V::ComputeStep::UpdateBuffers,
+                                 V::ComputeStep::PushTextures};
+    CHECK(V::kJointComputeSteps == before);
+    CHECK(EachStepOnce(V::kJointComputeSteps));
+    CHECK(EachStepOnce(V::kSplitComputeSteps));
+
+    const V::ComputeSteps& split = V::kSplitComputeSteps;
+    CHECK(split.front() == V::ComputeStep::CaptureHandles);
+    for (std::size_t i = 0; i < split.size(); ++i) {
+        for (std::size_t j = i + 1; j < split.size(); ++j) {
+            INFO("steps " << i << " and " << j);
+            // No texture step before a buffer step.
+            CHECK_FALSE((SideOfStep(split[i]) == StepSide::Texture && SideOfStep(split[j]) == StepSide::Buffer));
+        }
+    }
+    // In both orders the buffer descriptors go to the queue before the image descriptors, and the views are resolved before
+    // the image descriptors use them; in joint the texel binds take the views resolved before them.
+    for (const V::ComputeSteps* steps : {&V::kJointComputeSteps, &V::kSplitComputeSteps}) {
+        CHECK(PositionOf(*steps, V::ComputeStep::UpdateBuffers) < PositionOf(*steps, V::ComputeStep::PushTextures));
+        CHECK(PositionOf(*steps, V::ComputeStep::SyncTables) < PositionOf(*steps, V::ComputeStep::ResolveTextures));
+        CHECK(PositionOf(*steps, V::ComputeStep::CaptureHandles) < PositionOf(*steps, V::ComputeStep::ResolveTextures));
+        CHECK(PositionOf(*steps, V::ComputeStep::ResolveTextures) < PositionOf(*steps, V::ComputeStep::PushTextures));
+        CHECK(PositionOf(*steps, V::ComputeStep::BindBuffers) < PositionOf(*steps, V::ComputeStep::UpdateBuffers));
+        CHECK(PositionOf(*steps, V::ComputeStep::BindTexelBuffers) < PositionOf(*steps, V::ComputeStep::UpdateBuffers));
+    }
+    CHECK(PositionOf(V::kJointComputeSteps, V::ComputeStep::ResolveTextures) <
+          PositionOf(V::kJointComputeSteps, V::ComputeStep::BindTexelBuffers));
+}
+
+TEST_CASE("compute sides: the policy decides, a pipeline with texel buffers stays joint with its own reason",
+          "[render-view]") {
+    using M = V::ComputeSidesMode;
+    using Reason = V::ComputeSidesReason;
+    for (const bool texel : {false, true}) {
+        INFO("texel buffers " << texel);
+        const V::ComputeSidesPlan joint = V::DecideComputeSides(M::Joint, texel);
+        CHECK(joint.mode == M::Joint);
+        CHECK(joint.reason == Reason::Policy);
+        CHECK(&joint.Steps() == &V::kJointComputeSteps);
+    }
+    const V::ComputeSidesPlan split = V::DecideComputeSides(M::Split, false);
+    CHECK(split.mode == M::Split);
+    CHECK(split.reason == Reason::Split);
+    CHECK(&split.Steps() == &V::kSplitComputeSteps);
+    // Split asked with texel buffers: the joint order, counted apart from the policy's joint.
+    const V::ComputeSidesPlan texel = V::DecideComputeSides(M::Split, true);
+    CHECK(texel.mode == M::Joint);
+    CHECK(texel.reason == Reason::TexelBuffers);
+    CHECK(&texel.Steps() == &V::kJointComputeSteps);
+    // The projection of the policy takes the mode's index (Core::Policy::ComputeSides has the same values).
+    CHECK(static_cast<int>(M::Joint) == 0);
+    CHECK(static_cast<int>(M::Split) == 1);
+}

@@ -558,12 +558,23 @@ inline constexpr std::array<Machine::Mode, 3> kCpuWriteTextureNoticeModes{{
      "diagnostic: the path of locked, each range the texture owner's bits call quiet judged against the classification "
      "under the lock; a difference is counted (disagree) and logged"},
 }};
+// compute_sides (docs/critical-path-study.md 10.141 DC1; video_core/render_view.h ComputeSidesMode, same values): the order
+// of the parts of a compute dispatch's configuration (Vulkan ComputePipeline::Configure), on the thread of before, nothing
+// posted. "joint": the order of before (the texture side's resolution between the buffer side's binds and its update).
+// "split": the buffer side whole before the texture side, as a posted draw; a pipeline with texel buffers stays joint
+// (counted). No verify (the same dispatch is not configured twice). Vulkan only. No alias.
+inline constexpr std::array<Machine::Mode, 2> kComputeSidesModes{{
+    {"joint", "compat", ""},
+    {"split", "experimental",
+     "diagnostic: a compute dispatch configures its buffer side whole before its texture side, on the same thread "
+     "(critical-path-study.md 10.141 DC1; texel buffer pipelines stay joint, counted)"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 36> kEntries{{
+inline constexpr std::array<Machine::Entry, 37> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -607,6 +618,7 @@ inline constexpr std::array<Machine::Entry, 36> kEntries{{
     {"coalesced_signal_wait", kCoalescedSignalWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_buffer_ops", kPostedBufferOpsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"cpu_write_texture_notice", kCpuWriteTextureNoticeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"compute_sides", kComputeSidesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -705,6 +717,10 @@ enum class PostedBufferOps : std::uint8_t { Off = 0, Staged = 1, On = 2 };
 /// Projection of cpu_write_texture_notice, in the order of its modes (docs/critical-path-study.md 10.133 T2).
 enum class CpuWriteTextureNotice : std::uint8_t { Locked = 0, Map = 1, Verify = 2 };
 
+/// Projection of compute_sides, in the order of its modes (docs/critical-path-study.md 10.141 DC1;
+/// video_core/render_view.h ComputeSidesMode has the same values).
+enum class ComputeSides : std::uint8_t { Joint = 0, Split = 1 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -773,6 +789,8 @@ struct Snapshot {
     PostedBufferOps posted_buffer_ops;
     /// cpu_write_texture_notice (docs/critical-path-study.md 10.133 T2): the mode (CpuWriteTextureNotice).
     CpuWriteTextureNotice cpu_write_texture_notice;
+    /// compute_sides (docs/critical-path-study.md 10.141 DC1): the mode (ComputeSides).
+    ComputeSides compute_sides;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -863,6 +881,7 @@ Snapshot Resolve(Reader&& reader) {
     const auto posted_buffer_ops = static_cast<PostedBufferOps>(Sel(resolution, "posted_buffer_ops").mode);
     const auto cpu_write_texture_notice =
         static_cast<CpuWriteTextureNotice>(Sel(resolution, "cpu_write_texture_notice").mode);
+    const auto compute_sides = static_cast<ComputeSides>(Sel(resolution, "compute_sides").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -870,7 +889,7 @@ Snapshot Resolve(Reader&& reader) {
             gpu_written_lists_indirect, native_read_back,
             diag_ceiling, e2_samples_budget, uniform_keep_reuse, exact_query_flush, payload_query_on_engine,
             list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait,
-            posted_buffer_ops, cpu_write_texture_notice};
+            posted_buffer_ops, cpu_write_texture_notice, compute_sides};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

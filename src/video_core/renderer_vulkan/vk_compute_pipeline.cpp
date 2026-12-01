@@ -22,6 +22,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/render_view.h"
 #include "video_core/shader_notify.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -347,7 +348,8 @@ void ComputePipeline::PushTextureSide(TextureCache& texture_cache, SidesScratch&
 
 bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                 Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
-                                BufferCache& buffer_cache, TextureCache& texture_cache) {
+                                BufferCache& buffer_cache, TextureCache& texture_cache,
+                                VideoCommon::RenderView::ComputeSidesMode sides) {
     // docs/draw-path-plan.md 24 (PD-0), statistics only: the sides of the dispatch, as in GraphicsPipeline::ConfigureImpl.
     SidesScratch scratch;
     scratch.sides_on = VideoCommon::BackStats::SidesProbes();
@@ -356,14 +358,37 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         const VideoCommon::BackStats::SideScope acquire_side{scratch.sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedQueueAcquire};
         guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
     }
-    // docs/critical-path-study.md 10.141 DC1: the parts in the order of before.
-    BindBufferSide(buffer_cache, scratch);
-    SyncTextureTables(texture_cache, scratch);
-    CaptureHandles(kepler_compute, gpu_memory, scratch);
-    ResolveTextureSide(kepler_compute, texture_cache, scratch);
-    BindTexelBuffers(buffer_cache, texture_cache, scratch);
-    UpdateBufferSide(buffer_cache, scratch);
-    PushTextureSide(texture_cache, scratch);
+    // docs/critical-path-study.md 10.141 DC1: the parts in the order the plan gives (joint: the order of before; split: the
+    // buffer side whole before the texture side). A split plan never has texel buffers: their binds read the views.
+    namespace RV = VideoCommon::RenderView;
+    ASSERT(sides != RV::ComputeSidesMode::Split || !HasTexelBuffers());
+    const RV::ComputeSteps& steps =
+        sides == RV::ComputeSidesMode::Split ? RV::kSplitComputeSteps : RV::kJointComputeSteps;
+    for (const RV::ComputeStep step : steps) {
+        switch (step) {
+        case RV::ComputeStep::CaptureHandles:
+            CaptureHandles(kepler_compute, gpu_memory, scratch);
+            break;
+        case RV::ComputeStep::BindBuffers:
+            BindBufferSide(buffer_cache, scratch);
+            break;
+        case RV::ComputeStep::SyncTables:
+            SyncTextureTables(texture_cache, scratch);
+            break;
+        case RV::ComputeStep::ResolveTextures:
+            ResolveTextureSide(kepler_compute, texture_cache, scratch);
+            break;
+        case RV::ComputeStep::BindTexelBuffers:
+            BindTexelBuffers(buffer_cache, texture_cache, scratch);
+            break;
+        case RV::ComputeStep::UpdateBuffers:
+            UpdateBufferSide(buffer_cache, scratch);
+            break;
+        case RV::ComputeStep::PushTextures:
+            PushTextureSide(texture_cache, scratch);
+            break;
+        }
+    }
     const RescalingPushConstant& rescaling{scratch.rescaling};
     sides_draw.End(); // the record of the dispatch is not part of the sides
 

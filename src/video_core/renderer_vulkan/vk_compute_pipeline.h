@@ -25,6 +25,10 @@ namespace VideoCore {
 class ShaderNotify;
 }
 
+namespace VideoCommon::RenderView {
+enum class ComputeSidesMode : std::uint8_t; // render_view.h (docs/critical-path-study.md 10.141 DC1)
+}
+
 namespace Vulkan {
 
 class Device;
@@ -48,12 +52,25 @@ public:
     ComputePipeline& operator=(const ComputePipeline&) = delete;
     ComputePipeline(const ComputePipeline&) = delete;
 
+    /// `sides`: the order of the parts (render_view.h DecideComputeSides; Split only without texel buffers).
     [[nodiscard]] bool Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                  Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
-                                 BufferCache& buffer_cache, TextureCache& texture_cache);
+                                 BufferCache& buffer_cache, TextureCache& texture_cache,
+                                 VideoCommon::RenderView::ComputeSidesMode sides);
 
     bool IsBound() const noexcept {
         return static_cast<bool>(pipeline);
+    }
+
+    /// docs/critical-path-study.md 10.141 DC1: texture or image buffer descriptors (their binds take the texture side's
+    /// views, so the pipeline stays in the joint order).
+    [[nodiscard]] bool HasTexelBuffers() const noexcept {
+        return !info.texture_buffer_descriptors.empty() || !info.image_buffer_descriptors.empty();
+    }
+
+    /// Whether the asynchronous build finished (relaxed: a census reads it; Configure's wait does not depend on it).
+    [[nodiscard]] bool IsBuilt() const noexcept {
+        return is_built.load(std::memory_order::relaxed);
     }
 
     /// The storage descriptors the pipeline binds (inventory 7.9.50 point 8: the shader dump reads their words).
