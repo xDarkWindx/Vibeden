@@ -3310,6 +3310,7 @@ void ExerciseDepthCarousel() {
       "formatVersion": 1, "id": "depth", "name": "Depth",
       "ui": {"layout": {"type": "libraryHost"}},
       "library": {
+        "style": {"surface": "#202020", "border": "#ff0000"},
         "layout": {"type": "collection", "id": "strip", "view": "carousel", "focusAnchor": 0.3,
                    "neighborScale": 0.8, "overlap": 0.3, "visibleNeighbors": 3, "tilt": 0, "tiltStep": 45,
                    "rowFields": [{"field": "title"}]},
@@ -3325,6 +3326,13 @@ void ExerciseDepthCarousel() {
     CHECK(f.Apply("depth"));
     auto* strip = f.base.list->findChild<GameCarousel*>();
     CHECK(f.base.list->CurrentView() == strip && strip->DepthMode());
+    // 8.14: the depth strip is not a widget of its own: no frame, no scrollbar (the background: below).
+    CHECK(strip->frameShape() == QFrame::NoFrame && strip->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff &&
+          strip->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
+    // The theme's rule for item views (a border and a fill) does not box the strip: its viewport is the
+    // whole widget and a point away from every card is transparent, so the art behind shows.
+    const auto away = [&] { return strip->grab().toImage().pixelColor(2, 2); };
+    CHECK(strip->viewport()->geometry() == strip->rect() && away().alpha() == 0);
     auto* model = strip->model();
     CHECK(model->rowCount() >= 8);
     strip->setCurrentIndex(model->index(3, 0));
@@ -3440,6 +3448,9 @@ void ExerciseDepthCarousel() {
     // Flat variant and back: the same selection, the plain strip's geometry, then depth again.
     CHECK(f.Apply("depth", "flat"));
     CHECK(!strip->DepthMode() && strip->currentIndex().row() == 2);
+    // The flat strip keeps its scrollbar (still without a frame).
+    CHECK(strip->frameShape() == QFrame::NoFrame && strip->horizontalScrollBarPolicy() == Qt::ScrollBarAsNeeded);
+    CHECK(strip->viewport()->geometry().left() == 0 && away().alpha() == 255); // the flat strip keeps the fill
     const QRect flat_rect = strip->visualRect(model->index(2, 0));
     CHECK(strip->indexAt(flat_rect.center()).row() == 2 && strip->ItemGeometry(2).transform.isIdentity());
     // With motion on, the restored cursor still settles at once (a restore is a jump).

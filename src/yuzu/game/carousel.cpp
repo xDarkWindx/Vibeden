@@ -13,6 +13,15 @@
 #include "yuzu/game/game_card.h"
 #include "yuzu/game/carousel.h"
 
+namespace {
+
+QString StripSheet(bool transparent) {
+    return transparent ? QStringLiteral("GameCarousel { border: none; background: transparent; }")
+                       : QStringLiteral("GameCarousel { border: none; }");
+}
+
+} // namespace
+
 GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     m_gameCard = new GameCard(this);
     setItemDelegate(m_gameCard);
@@ -26,6 +35,10 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
 
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // A strip is not a framed widget: the theme's art behind it must not end at a border, and the
+    // application-wide rule of the theme's style for item views (a border and a fill) must not box it.
+    setFrameShape(QFrame::NoFrame);
+    setStyleSheet(StripSheet(false));
 
     setEditTriggers(QAbstractItemView::NoEditTriggers);
     setContextMenuPolicy(Qt::CustomContextMenu);
@@ -142,6 +155,11 @@ void GameCarousel::SetDepth(const Depth& next) {
         return;
     }
     depth = next;
+    // The focused position replaces the scroll position, so the depth strip has no scrollbar to show
+    // and nothing of its own to paint behind the cards: the theme's backdrop shows between and
+    // around them (the flat strip keeps its scrollbar and the fill of the theme's item view rule).
+    setHorizontalScrollBarPolicy(DepthMode() ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    setStyleSheet(StripSheet(DepthMode()));
     motion->stop();
     position = currentIndex().isValid() ? currentIndex().row() : 0.0;
     ClearCards();
