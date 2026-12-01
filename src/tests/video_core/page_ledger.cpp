@@ -9,7 +9,10 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <initializer_list>
+#include <span>
 #include <thread>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/gpu_written_pages.h"
@@ -317,4 +320,215 @@ TEST_CASE("pending position stress: two writers and a reader (ThreadSanitizer)",
     stop.store(true);
     r.join();
     CHECK(pending.PendingUpTo(0, 600 << 12, 19999) == 20000);
+}
+
+// docs/critical-path-study.md 10.140 (U3), 10.142 (U3-B1), 10.147: the live image and the decision "this page is left
+// with no image".
+namespace {
+
+using VideoCommon::LiveImagePages;
+namespace LI = VideoCommon::LiveImage;
+
+constexpr std::uint64_t Bucket = std::uint64_t{1} << 20; ///< the texture cache's table (YUZU_PAGEBITS 20)
+
+std::vector<LI::PageRun> Uncovered(std::span<const LI::Range> leaving, std::span<const LI::Range> staying,
+                                   std::span<const LI::Range> incoming = {}) {
+    std::vector<LI::PageRun> scratch;
+    std::vector<LI::PageRun> runs;
+    LI::ForEachUncoveredRun(leaving, staying, incoming, scratch, [&](const LI::PageRun& run) { runs.push_back(run); });
+    return runs;
+}
+
+bool SameRuns(const std::vector<LI::PageRun>& runs, std::initializer_list<LI::PageRun> expected) {
+    return std::equal(runs.begin(), runs.end(), expected.begin(), expected.end(),
+                      [](const LI::PageRun& a, const LI::PageRun& b) { return a.first == b.first && a.last == b.last; });
+}
+
+/// A sink over the real ledger parts that checks the order of the steps as they happen: when a page goes off, its
+/// position is already raised and the incoming image is already live.
+struct CheckingSink {
+    LiveImagePages& live;
+    PendingPositions& pending;
+    std::span<const LI::Range> incoming;
+    std::uint64_t played; ///< the reference a reader would use
+    std::vector<char> steps{};
+    bool position_before_clear = true;
+    bool incoming_before_clear = true;
+
+    void Set(const LI::Range& range) {
+        steps.push_back('S');
+        live.Set(range.address, range.size);
+    }
+    void Raise(const LI::PageRun& run, std::uint64_t position) {
+        steps.push_back('R');
+        LI::LedgerWriter{live, pending}.Raise(run, position);
+    }
+    void Clear(const LI::PageRun& run) {
+        steps.push_back('C');
+        const std::uint64_t address = run.first << 12;
+        const std::uint64_t size = (run.last - run.first + 1) << 12;
+        position_before_clear = position_before_clear && pending.PendingUpTo(address, size, played) != 0;
+        for (const LI::Range& range : incoming) {
+            incoming_before_clear = incoming_before_clear && live.Any(range.address, range.size);
+        }
+        live.ClearPages(run.first, run.last);
+    }
+};
+
+} // namespace
+
+TEST_CASE("live image: set, clear by page and read, across words and past the space", "[page-ledger]") {
+    LiveImagePages live{24}; // 4096 pages
+    CHECK_FALSE(live.Any(0, std::uint64_t{1} << 24));
+    live.Set(0x3f800, 0x2000); // pages 0x3f to 0x41: crosses a word of 64 pages
+    CHECK(live.Any(0x3f000, 1));
+    CHECK(live.Any(0x40000, 1));
+    CHECK(live.Any(0x41000, 1));
+    CHECK_FALSE(live.Any(0x3e000, 0x1000));
+    CHECK_FALSE(live.Any(0x42000, 0x1000));
+    CHECK_FALSE(live.Any(0x3f000, 0)); // an empty range touches nothing
+    live.ClearPages(0x40, 0x40);
+    CHECK(live.Any(0x3f000, 0x1000));
+    CHECK_FALSE(live.Any(0x40000, 0x1000));
+    CHECK(live.Any(0x41000, 0x1000));
+    live.ClearPages(0x3f, 0x41);
+    CHECK_FALSE(live.Any(0, std::uint64_t{1} << 24));
+    live.Set(0, 0x40000); // pages 0 to 0x3f: one whole word
+    CHECK(live.Any(0x3f000, 1));
+    CHECK_FALSE(live.Any(0x40000, 1));
+    live.Set((std::uint64_t{1} << 24) - 0x1000, 0x3000); // the last page, and past the space: nothing more
+    CHECK(live.Any((std::uint64_t{1} << 24) - 0x1000, 1));
+    CHECK_FALSE(live.Any(std::uint64_t{1} << 24, 0x1000));
+    live.ClearPages(0, 0xfff);
+    CHECK_FALSE(live.Any(0, std::uint64_t{1} << 24));
+}
+
+TEST_CASE("live image: a neighbour view that touches a page keeps it; the rest of the leaving view goes",
+          "[page-ledger]") {
+    // The leaving view: pages 0x10 to 0x12. A neighbour covers the second half of page 0x12 and page 0x13; another ends
+    // in the first half of page 0x10.
+    const std::array<LI::Range, 1> leaving{LI::Range{0x10000, 0x3000}};
+    const std::array<LI::Range, 2> staying{LI::Range{0x12800, 0x1800}, LI::Range{0xf000, 0x1400}};
+    CHECK(SameRuns(Uncovered(leaving, staying), {LI::PageRun{0x11, 0x11}}));
+    // With no neighbour, every page of the view goes, as one run.
+    CHECK(SameRuns(Uncovered(leaving, {}), {LI::PageRun{0x10, 0x12}}));
+    // A neighbour inside the view splits it.
+    const std::array<LI::Range, 1> inside{LI::Range{0x11100, 0x10}};
+    CHECK(SameRuns(Uncovered(leaving, inside), {LI::PageRun{0x10, 0x10}, LI::PageRun{0x12, 0x12}}));
+    // A view of the same pages stays: nothing goes.
+    CHECK(Uncovered(leaving, leaving).empty());
+    // An empty view leaves nothing and covers nothing.
+    const std::array<LI::Range, 1> empty{LI::Range{0x11000, 0}};
+    CHECK(Uncovered(empty, {}).empty());
+    CHECK(SameRuns(Uncovered(leaving, empty), {LI::PageRun{0x10, 0x12}}));
+}
+
+TEST_CASE("live image: the same page in two buckets of the cache's table", "[page-ledger]") {
+    // The leaving view crosses the 1 MiB boundary of the cache's table; the staying views come from both buckets, and a
+    // view that crosses it too is listed in both (it arrives twice).
+    const std::uint64_t edge = 3 * Bucket;
+    const std::array<LI::Range, 1> leaving{LI::Range{edge - 0x2000, 0x4000}}; // two pages on each side
+    const LI::Range crossing{edge - 0x1000, 0x2000};                          // one page on each side of the edge
+    const std::array<LI::Range, 2> staying{crossing, crossing};
+    const std::uint64_t first = (edge >> 12) - 2;
+    CHECK(SameRuns(Uncovered(leaving, staying), {LI::PageRun{first, first}, LI::PageRun{first + 3, first + 3}}));
+    // A staying view only in the far bucket covers the far side only.
+    const std::array<LI::Range, 1> far{LI::Range{edge, 0x2000}};
+    CHECK(SameRuns(Uncovered(leaving, far), {LI::PageRun{first, first + 1}}));
+}
+
+TEST_CASE("live image: a sparse image is live by segment, and leaves by segment", "[page-ledger]") {
+    LiveImagePages live{24};
+    PendingPositions pending{24};
+    LI::LedgerWriter writer{live, pending};
+    // A sparse image of 0x4000 bytes in two segments that translate to unrelated device pages.
+    const LI::Range contiguous{0x20000, 0x4000};
+    const std::array<LI::Range, 2> segments{LI::Range{0x20000, 0x2000}, LI::Range{0x90000, 0x2000}};
+    LI::ForEachImageRange(contiguous, true, segments, [&](const LI::Range& range) { writer.Set(range); });
+    CHECK(live.Any(0x20000, 0x2000));
+    CHECK(live.Any(0x90000, 0x1000));
+    CHECK(live.Any(0x91000, 0x1000));
+    CHECK_FALSE(live.Any(0x22000, 0x2000)); // past the first segment: not the image's
+    // A plain image takes its contiguous range.
+    LI::ForEachImageRange(LI::Range{0x50000, 0x1000}, false, segments,
+                          [&](const LI::Range& range) { writer.Set(range); });
+    CHECK(live.Any(0x50000, 1));
+    // It leaves by segment: both go, the position on each.
+    std::vector<LI::PageRun> scratch;
+    LI::Retire(writer, 41, segments, {}, {}, scratch);
+    CHECK_FALSE(live.Any(0x20000, 0x2000));
+    CHECK_FALSE(live.Any(0x90000, 0x2000));
+    CHECK(pending.PendingUpTo(0x91000, 1, 40) == 41);
+    CHECK(pending.PendingUpTo(0x20000, 1, 40) == 41);
+    CHECK(pending.PendingUpTo(0x22000, 0x2000, 40) == 0);
+    CHECK(live.Any(0x50000, 1));
+}
+
+TEST_CASE("live image: the position is raised before the bit goes, and a swap sets the new image first",
+          "[page-ledger]") {
+    LiveImagePages live{24};
+    PendingPositions pending{24};
+    // The old image at pages 0x30 to 0x33 is replaced by a new one at pages 0x32 to 0x35 (JoinImages: the new image is
+    // not in the cache's table while the overlaps leave).
+    live.Set(0x30000, 0x4000);
+    const std::array<LI::Range, 1> leaving{LI::Range{0x30000, 0x4000}};
+    const std::array<LI::Range, 1> incoming{LI::Range{0x32000, 0x4000}};
+    CheckingSink sink{live, pending, incoming, 20};
+    std::vector<LI::PageRun> scratch;
+    LI::Retire(sink, 21, leaving, {}, incoming, scratch); // PostedPublished() == 20: the caller gives 21
+    CHECK(sink.position_before_clear);
+    CHECK(sink.incoming_before_clear);
+    CHECK(sink.steps == std::vector<char>{'S', 'R', 'C'});
+    CHECK_FALSE(live.Any(0x30000, 0x2000));
+    CHECK(live.Any(0x32000, 0x4000)); // the pages both images hold never went off
+    CHECK(pending.PendingUpTo(0x30000, 0x2000, 20) == 21);
+    CHECK(pending.PendingUpTo(0x32000, 0x4000, 20) == 0); // nor took a position
+    CHECK(pending.PendingUpTo(0x30000, 0x2000, 21) == 0); // R past the position: free
+}
+
+TEST_CASE("live image: the ledger makes the bits with the marks and drops them at a begin", "[page-ledger]") {
+    PageLedger& ledger = VideoCommon::session_page_ledger;
+    ledger.BeginSession();
+    CHECK(ledger.LiveImages() == nullptr);
+    (void)ledger.CreateRenderMarks();
+    REQUIRE(ledger.LiveImages() != nullptr);
+    ledger.LiveImages()->Set(0x5000, 1);
+    (void)ledger.CreateRenderMarks(); // a second hand-out with no begin: new and empty
+    REQUIRE(ledger.LiveImages() != nullptr);
+    CHECK_FALSE(ledger.LiveImages()->Any(0x5000, 1));
+    ledger.BeginSession();
+    CHECK(ledger.LiveImages() == nullptr);
+}
+
+TEST_CASE("live image stress: the writer retires while a reader reads the bit, then the position (ThreadSanitizer)",
+          "[page-ledger]") {
+    LiveImagePages live{24};
+    PendingPositions pending{24};
+    std::atomic<bool> stop{false};
+    std::atomic<std::uint64_t> uncovered{0};
+    live.Set(0, 64 << 12);
+    // The reader, in the consumers' order: a page with no bit must show the position raised before the bit went.
+    std::thread reader([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            for (std::uint64_t page = 0; page < 64; ++page) {
+                if (!live.Any(page << 12, 1) && pending.PendingUpTo(page << 12, 1, 0) == 0) {
+                    uncovered.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        }
+    });
+    LI::LedgerWriter writer{live, pending};
+    std::vector<LI::PageRun> scratch;
+    for (std::uint64_t round = 1; round <= 2000; ++round) {
+        const std::uint64_t page = round % 64;
+        const std::array<LI::Range, 1> leaving{LI::Range{page << 12, 0x1000}};
+        const std::array<LI::Range, 1> incoming{LI::Range{page << 12, 0x1000}};
+        const std::span<const LI::Range> swap = (round % 2) != 0 ? std::span<const LI::Range>{incoming}
+                                                                  : std::span<const LI::Range>{};
+        LI::Retire(writer, round, leaving, {}, swap, scratch);
+        writer.Set(LI::Range{page << 12, 0x1000});
+    }
+    stop.store(true);
+    reader.join();
+    CHECK(uncovered.load() == 0);
 }

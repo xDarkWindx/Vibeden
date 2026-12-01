@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutation check for docs/critical-path-study.md 10.140 (U1, U2): video_core/page_ledger.h, the one owner of the session's
-per-page structures and its pending position, the begin of it in video_core/session_lifecycle.h's Reset, and the serial
+"""Mutation check for docs/critical-path-study.md 10.140 (U1, U2, U3): video_core/page_ledger.h, the one owner of the
+session's per-page structures, its pending position and its live image bits, the begin of it in video_core/session_lifecycle.h's Reset, and the serial
 maximum of video_core/render_pages.h the pending position uses. Mutates a COPY of the header and
 runs the [page-ledger] cases of src/tests/video_core/page_ledger.cpp alone through tools/common/header_mutants.py; only
 an assertion kills."""
@@ -51,10 +51,33 @@ MUTATIONS = {
     "chunk-run-first-only": ("            page = run_end + 1;\n", "            page = last + 1;\n"),
     "pending-oldest-of-range": ("if (position > played && position > newest) {", "if (position > played && (newest == 0 || position < newest)) {"),
     "begin-keeps-pending": ("        delete pending;\n        pending = nullptr;\n", ""),
-    "create-keeps-pending": ("        delete pending;\n        marks = new RenderPages::Marks();\n        pending = new PendingPositions();",
-                             "        marks = new RenderPages::Marks();\n        if (pending == nullptr) {\n            pending = new PendingPositions();\n        }"),
+    "create-keeps-pending": ("        delete pending;\n        delete live_images;\n        marks = new RenderPages::Marks();\n        pending = new PendingPositions();",
+                             "        delete live_images;\n        marks = new RenderPages::Marks();\n        if (pending == nullptr) {\n            pending = new PendingPositions();\n        }"),
     "pending-chunk-per-write": ("        if (chunk != nullptr) {\n            return chunk;\n        }\n        Chunk* const fresh",
                                 "        if (chunk != nullptr && false) {\n            return chunk;\n        }\n        Chunk* const fresh"),
+    # U3: the live image and the decision "this page is left with no image".
+    "live-clear-under-neighbour": (
+        "    for (const Range& range : staying) {\n        if (range.size != 0) {\n            scratch.push_back(PagesTouched(range));",
+        "    for (const Range& range : staying) {\n        if (range.size != 0) {\n            scratch.push_back(PageRun{"
+        "(range.address + 0xfff) >> RenderPages::kPageBits, ((range.address + range.size) >> RenderPages::kPageBits) - 1});"),
+    "live-sparse-contiguous-only": (
+        "    for (const Range& segment : segments) {\n        visit(segment);\n    }\n",
+        "    visit(Range{segments.empty() ? contiguous.address : segments.front().address, contiguous.size});\n"),
+    "live-clear-before-set-on-swap": (
+        "    for (const Range& range : incoming) {\n        sink.Set(range);\n    }\n"
+        "    ForEachUncoveredRun(leaving, staying, incoming, scratch, [&](const PageRun& run) {\n"
+        "        sink.Raise(run, position);\n        sink.Clear(run);\n    });\n",
+        "    ForEachUncoveredRun(leaving, staying, incoming, scratch, [&](const PageRun& run) {\n"
+        "        sink.Raise(run, position);\n        sink.Clear(run);\n    });\n"
+        "    for (const Range& range : incoming) {\n        sink.Set(range);\n    }\n"),
+    "live-clear-before-raise": ("        sink.Raise(run, position);\n        sink.Clear(run);\n",
+                                "        sink.Clear(run);\n        sink.Raise(run, position);\n"),
+    "begin-keeps-live": ("        delete live_images;\n        live_images = nullptr;\n", ""),
+    "create-keeps-live": (
+        "        delete live_images;\n        marks = new RenderPages::Marks();\n        pending = new PendingPositions();\n"
+        "        live_images = new LiveImagePages();",
+        "        marks = new RenderPages::Marks();\n        pending = new PendingPositions();\n"
+        "        if (live_images == nullptr) {\n            live_images = new LiveImagePages();\n        }"),
 }
 
 # U2: the serial maximum and its window (render_pages.h), killed by the [page-ledger] cases of the pending position.
