@@ -155,7 +155,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.12 | Temas fora do executável (desenho fechado `8.12`) | aprovado (`8.12-B1` fechado em `0b6dac63`); falta o Windows. |
 | 8.14 | Ajuste do Lounge (relato `8.14`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 8.1 | Prova "launcher" (desenho fechado `8.8`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
-| 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | entregue (relato 8.17); falta o Windows |
+| 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | aprovado (revisão de 2026-12-01); falta o Windows |
 | 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | desenho em revisão; em código depois. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
@@ -239,6 +239,8 @@ Fora, com o motivo no `THEMES.md`: logo de sistema (o Vibeden tem uma plataforma
 Testes: manifesto (`format: "stars"` em `rating` e recusado em outro campo; `glyphs` com chave desconhecida recusado; `icon` fora de `package:` recusado; `prefix` aceito); harness Qt (estrelas para 0, 0,5 e 1 com e sem `half`; `icon` e `prefix` recolhendo com o campo ausente); o pacote passa no `--validate-theme`.
 
 Aceite: prévia na nuvem com um jogo com todos os metadados (gravados à mão em `scraped/` no fixture) e outro só com título e ícone, os campos ausentes recolhidos; mandada ao usuário lado a lado com o print de referência.
+
+**Parecer (revisor, 2026-12-01):** `8.18-B1` — a estrela não tem número: `EntrySnapshot::rating` (`src/yuzu/theme/entry_snapshot.h`) é o texto `x/5` que `GameList::CurrentEntry` monta com `FormatLibraryRating`, e `FieldText` (`leaves.cpp`) só devolve texto; dizer o portador do valor de 0 a 1 até `TextLeaf` (por exemplo `std::optional<double>` ao lado do texto, lido de `RatingRole`), senão o codador para ou reparseia texto formatado.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
