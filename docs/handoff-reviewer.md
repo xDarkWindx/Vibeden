@@ -1,12 +1,13 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-01. Parecer dos desenhos, conserto HT1 e livro em 10.159.
+Atualizado em 2026-12-01. Parecer do desenho `10.164` (`guest_read_protection`) em `10.165`.
 
 ## 1. Agora
 
+- Desenho `10.164` (`guest_read_protection`): `bloqueado` em `10.165` (`GR-B1` a `GR-B5`).
 - P1-B1, P2-B1, B2a, desvio N2 e HD1 aprovados no diff (10.146). Q1 e T2 aprovados em 10.137; F1 reaberto em `none`.
 - HT1 corrigido, U1–U3, HD2, DC1/DC2 e UB1 aprovados no diff (10.159).
-- Aguardando deltas: FN1-B4, F1 deferred, SB2-B1/B2, U4-B3 e TEST-B1 (10.159).
+- Aguardando deltas: FN1-B4, F1 deferred, SB2-B1/B2, U4-B3, TEST-B1 (10.159) e GR-B1..B5 (10.165).
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
