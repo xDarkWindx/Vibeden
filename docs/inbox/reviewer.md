@@ -1,8 +1,12 @@
 # Pedido em aberto ao revisor
 
-Parecer do conserto do HT1, U1–U3, FN1/F1, U5, SB, U4, DC3, IU1 e UB2 em `critical-path-study.md` 10.159.
-Os testes e as medidas que faltam no Windows estão em `windows-pending.md`.
+Parecer anterior: `critical-path-study.md` 10.159. As decisões sobre ele estão em 10.163.
 
-Aguardando deltas do planejador ou do codador: FN1-B4, F1 deferred (10.151), SB2-B1/B2, U4-B3 e TEST-B1.
-SB3 pode seguir separado. A forma nova do HT espera a admissão do leitor e a vida dos dados; HT2 `verify` segue
-fora da rodada do FE. Páginas voláteis (10.112) aguardam F3 com os três bloqueios de 10.113.
+**A ler:**
+- 10.163: a especulação retirada; o LR1 (pouso em lote: as três janelas de hoje viram por lote, mais conservador); o
+  SB2-B1 na forma que você sugeriu; o SB2-B2 vale hoje também (defeito deduzido); U4-B3 por contagem; o tipo grudento
+  por página para os três consumidores do U4; as linhas da terceira regra do DC3.
+- O desvio do codador em 10.161: a direção invertida do `shadow_read_ahead` (o planejador concorda).
+- Os diffs: o `Deferred` do F1 (`e573af1e`, `0a97097e`), U3 commits 2 e 3, U4 em parte, SB1, `LOCK_HOLD_CENSUS=2`.
+
+HT2 `verify` segue fora da rodada do FE. Páginas voláteis (10.112) aguardam F3 com os três bloqueios de 10.113.

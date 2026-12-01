@@ -5850,3 +5850,115 @@ basta.
 - **Resultado:** não houve diferença entre as builds. Nas 2ªs partidas, a nova dá 30,5 ms de média e a velha 30,5 ms. Todas as cinco ficam entre 30,5 e 30,8 ms.
 - **Retirada (10.160):** o "+1,8 ms" do Ocarina em `ab2eee48` era aquela partida (32,5 ms, depois do lote do FE), não a build. Não foi demonstrada regressão do U3 na janela.
 - **Imagem:** igual à de sempre na partida 03 (`ab2eee48`).
+
+### 10.163 Decisões sobre 10.159 a 10.162: a especulação sai, o pouso das leituras é trabalho no núcleo do jogo, e o ponto de parada da desserialização chegou (planejador, 2026-12-01; sobre `ca768e59`)
+
+#### 1. O que as rodadas mostram sobre onde está o quadro (o mais importante)
+
+- **A tabela especulativa (braço C) sai.** Três pares alternados (10.160): mediana igual (33,9 contra 33,8 ms), média
+  +1,3 ms, quadros acima de 40 ms dobram (331 a 385 contra 120 a 188 por minuto). Pelo `AGENTS.md` 4.1, ganho abaixo de
+  1 ms com a cauda pior: a chave `EDEN_SPECULATIVE_HANDLES` é apagada, e o desenho de promoção de 10.158 item 2 é
+  **retirado**.
+- **O que o braço C ensinou** (medido, as linhas `Render thread` dos três pares, branch `logs` `8cc8497`): ele tirou a
+  parada da trás no corpo emprestado (21 para 2 ms/s) e o `Finish` (15 para 0,5 ms/s), e o quadro não andou. É a
+  terceira vez que tirar espera da trás não move o quadro do FE (T2 em 10.136, C agora; o revisor previu o padrão em
+  10.146).
+- **Ocupação das threads** (linha `Threads`, metade da janela):
+
+  | | trás | núcleo do jogo mais ocupado | render | frente | worker |
+  | --- | --- | --- | --- | --- | --- |
+  | FE, praça (`ab2eee48`, 9 partidas) | 66 a 68% | 64 a 66% | 32 a 34% (+27 de giro) | 33 a 34% | 33 a 34% |
+  | Ocarina, sacada (5 partidas, 10.162) | 75 a 77% | 86 a 89% | 40 a 41% (+30 de giro) | 43 a 44% | 47 a 48% |
+
+  Em 10.123 a trás do FE trabalhava 82%; hoje, 67%. **No FE nenhuma thread está saturada:** o quadro sai de uma cadeia
+  de dependência (o jogo espera a GPU, que espera a render, que espera a trás), não da vazão de uma thread.
+  **No Ocarina a thread mais ocupada é o núcleo do jogo**, acima da trás. Hipótese com uma janela por partida, mas
+  as 14 partidas concordam.
+- **Consequência para o plano:** a decisão "Desserialização na frente" (`plan.md`) tem ponto de parada: quadro ≥ 4 ms
+  menor ou cauda melhor no FE com o mod, e "derrubaria: `render_thread=off` igual ou melhor". **Esse ponto chegou e
+  não foi alcançado**, e o A/B `render_thread=off` contra `on` (10.109) nunca rodou. Ele passa ao topo de
+  `windows-pending.md`. O que já está no `dev` fica, com o padrão no caminho de hoje (nenhum consumidor é desfeito).
+  A ordem do que vem depois espera duas medidas: esse par, e **quem espera quem por quadro no FE** (um `.etl` com
+  troca de contexto da praça, como o de 10.124, na build de hoje: diz o que acorda o núcleo do jogo e a render).
+  A regra do usuário vale como está: cortar trabalho da trás e redistribuir. A leitura nova diz onde cortar primeiro:
+  o que roda **no núcleo do jogo** e o que está **na cadeia do quadro**, antes do que só esvazia esperas da trás.
+
+#### 2. O pouso das leituras armadas: trabalho no núcleo do jogo, com a trava de buffers
+
+- **Retirada de 10.158 item 1:** não é preempção. O censo `=2` (10.160): as tomadas acima de 1 ms têm 99 a 100% de CPU
+  da própria thread, e todo o tempo está em `landing`. São 106 a 371 ms de parede por janela de 4 s no FE.
+- **Leitura do código** (verificado, `BufferCache::LandReadDownload`): cada entrada pousada percorre **todas** as
+  escritas seguradas do jogo de todos os gerentes (`ForEachHeld`), duas vezes, antes e depois de escrever. Uma chamada
+  que pousa muitas entradas com muitas escritas seguradas paga entradas × escritas × 2, e o teste de sobreposição é
+  linear na lista. **Hipótese** coerente com o censo (64 entradas em voo no máximo; ~160 mil avisos de escrita por
+  segundo no FE).
+- **Pacote LR1, pouso em lote** (localizado; padrão no caminho de hoje até o par):
+  - uma foto das escritas seguradas antes da primeira entrada e uma depois da última, por chamada, em conjunto ordenado
+    (busca de sobreposição logarítmica);
+  - as condições de hoje viram por lote: escrita segurada vista antes, aplicação pendente, escrita que chega durante o
+    pouso, `Gather` no meio. Um lote marcado trata todas as entradas dele como hoje trata a entrada marcada: entrada
+    adiantada descartada inteira, as outras contadas. **É mais conservador, nunca menos**: uma escrita segurada em
+    qualquer instante entre as fotos aparece na segunda, ou mudou a época;
+  - política `read_landing` = `entry` | `batch`; contadores: entradas por lote, escritas seguradas por foto, tempo de
+    pouso por lote;
+  - casos: as três janelas de hoje em lote de várias entradas; mutantes: foto depois da primeira escrita; uma foto só;
+    não descartar a adiantada num lote marcado;
+  - **terceira regra:** trava nova, nenhuma; espera nova, nenhuma; trabalho na trás, nenhum. Tira trabalho do núcleo
+    do jogo e encurta a tomada da trava de buffers que segura a trás e a render.
+- **Depois do LR1, se a tomada continuar longa:** a escrita na memória do jogo sai da trava de buffers (a trava só
+  decide o que pousar). É contrato (as três janelas mudam de forma) e só se desenha com o número do LR1.
+
+#### 3. Os [B] do revisor (10.159)
+
+- **FN1-B4, aceito.** `DecideFencePost` lê a marca de sinal pendente **depois** de observar a render em dia e nada
+  carregado; ler antes junta uma marca velha com um "em dia" novo. Caso: render atrás liga a marca e termina entre as
+  duas leituras. Mutante: ler a marca primeiro.
+- **SB2-B1, aceito; a forma é a do revisor.** A trás, sob a trava que já segura ao adicionar, dobra no lote do cache os
+  lotes pendentes de pacotes que ela já vê como tocados (`Played()`), antes de usar a vaga. O anel guarda só pacotes por
+  tocar (≤ 64 em voo, a vaga é a mesma do pacote). Quem comete pega o lote do cache mais os pendentes até a posição
+  dele. Caso: mais de 64 pacotes tocados entre dois cometimentos, com e sem sobreposição.
+- **SB2-B2, aceito, e vale hoje também.** O pouso de um download de fence apaga a marca de escrita da GPU da faixa
+  quando a contagem de cópias pendentes zera (verificado: `buffer_cache.h`, `async_downloads.Subtract` →
+  `gpu_modified_ranges.Subtract`). Uma escrita da GPU sobre a mesma faixa entre o cometimento e o pouso perde a marca, e
+  a fence seguinte não a baixa. **Defeito deduzido, sem ocorrência em jogo**, hoje restrito ao que não é canal nativo
+  (o FE e o Ocarina baixam por armadilha). **Delta:** a escrita marcada sobre faixa com cópia pendente vai a um conjunto
+  "reescrita depois do cometimento" (a mesma ideia de `read_downloads.GpuRewrote`); o pouso não apaga a marca nessas
+  partes. Mesmo contrato para a cópia adiantada. Caso: duas escritas na mesma faixa, uma de cada lado da fence.
+- **U4-B3, aceito.** O "report ativo" por página é uma **contagem** de palavras ativas, não um bit: sobe quando uma
+  palavra fica ativa, desce quando pousa ou é cancelada; report que cruza página conta nas duas. Caso: duas palavras
+  na mesma página com o flush exato desligado.
+- **TEST-B1, aceito (mecânico):** o C4459 em `render_pages.h` e `page_ledger.h` que bloqueia o `tests.exe`; corrigir e
+  rodar os casos do livro no binário de testes.
+- **[D] do U3, adotado antes do consumidor:** a imagem esparsa de `JoinImages` usa os segmentos do próprio registro, ou
+  a pré-marca que sobrou é desfeita. Caso de cobertura.
+- **[D] da terceira regra:** as linhas do DC3, do IU1 e do UB2 vão no texto do pacote quando cada um for despachado;
+  o DC3 abaixo.
+
+#### 4. O U4 parado (10.161)
+
+- **A posição não diz o tipo: o tipo fica grudento, a posição diz até quando.** Ao subir a posição, a trás liga também
+  um tipo por página (pool, alvo, report, blit; um `fetch_or` no mesmo passo). A pergunta "tem uso pendente do tipo K"
+  é `tipo(P) tem K` **e** `posição(P) > Played()`. O tipo grudento só exagera (uma página que já teve pool e hoje tem
+  report espera pelos dois), nunca libera antes; é estritamente melhor que a marca grudenta sozinha. Com isso
+  `DecideExactFlush`, `DecidePayloadOnEngine` e `MacroQueryReadIsStale` passam ao livro.
+- **`uncovered` ao ler pool, na render:** não se implementa. O último uso do pool é escrito e lido só pela trás;
+  a cobertura é por construção, e o `verify` compara a decisão com a marca grudenta.
+- **`uncovered` ao registrar imagem:** não se implementa, pelo motivo do codador. A medida que importa é o
+  `shadow_read_ahead` na direção que o codador inverteu; o desvio está certo e vai ao revisor.
+- **DC3 e IU1:** o DC3 pode seguir com a cobertura que já existe (marcas grudentas de pool e o pool guardado do U4),
+  com as tabelas de compute nele (DC3-B4). Linhas da terceira regra do DC3: trava nova, nenhuma (a render não toma a de
+  buffers); espera nova, a vaga do pacote (+3.876 pacotes/s no FE sobre ~99 mil); trabalho na trás, a metade de buffers
+  e os dois segmentos destacados, como o draw, **e sai dela** a metade de texturas e a gravação; na render, +o mesmo, com
+  a render a 33% no FE. O IU1 espera o U4-B3 e, pelo número de 10.156 (145/s com a render atrás no Ocarina), vai para
+  depois do DC3.
+
+#### 5. O resto
+
+- **W1 `carry` e B1 `on` viram padrão no `dev`:** `disagree` 0 nos dois jogos, postam no FE, quadro no ruído em um par
+  de cada (10.155, 10.160). Cada um no seu commit, com o A/B devido antes do `main`.
+- **U3 sem custo demonstrado** (10.162): a "regressão" de 10.160 era a partida, não a build.
+- **UB1:** medir o modo `page`, que é o que troca a varredura (o `verify` ainda varre).
+
+**Para o codador, nesta ordem:** apagar `EDEN_SPECULATIVE_HANDLES`; TEST-B1; LR1; FN1-B4; W1 `carry` e B1 `on` como
+padrão; U4 com o tipo grudento e U4-B3; DC3. Depois SB2 com SB2-B1 e SB2-B2, SB3.
+

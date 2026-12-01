@@ -1,32 +1,25 @@
 # Pedido em aberto ao codador
 
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
-Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje.
+Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje e leva
+as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
-0. O conserto do HT1 (10.156) e os testes dele estão no `dev` (`fb401795`, `6d02143f`; testes em `a5ed3517`, `77160296`). Falta a revisão do diff.
+**Fila (planejador, 2026-12-01, `critical-path-study.md` 10.163), nesta ordem:**
+1. Apagar `EDEN_SPECULATIVE_HANDLES` (10.163 item 1: ganho abaixo de 1 ms, cauda pior; `AGENTS.md` 4.1). Tirar a linha de
+   `docs/env-switches.md` no mesmo commit.
+2. TEST-B1 (10.159): o C4459 em `render_pages.h` e `page_ledger.h`; rodar os casos do livro no `tests.exe`.
+3. **LR1**, o pouso das leituras armadas em lote (10.163 item 2), política `read_landing=entry|batch`, padrão `entry`.
+4. FN1-B4 (10.163 item 3): ler a marca de sinal pendente depois de ver a render em dia.
+5. W1 `carry` e B1 `on` como padrão, um commit cada (10.163 item 5).
+6. U4 com o tipo grudento por página e a contagem de reports ativos (10.163 itens 3 e 4, U4-B3); o [D] do U3 na imagem
+   esparsa de `JoinImages` antes de ligar o consumidor.
+7. DC3, pelo texto de 10.153 com 10.163 item 4.
 
-0b. O diagnóstico `EDEN_LOCK_HOLD_CENSUS=2` (10.158 item 1) entrou em `e898edb8`; a partida está em `windows-pending.md`.
+**Esperam:** SB2 (com SB2-B1 e SB2-B2 de 10.163) e SB3, depois do item 7; IU1 (depois do U4-B3 e do DC3); HT3, a fence
+postada e o DC4 (depois do SB); UB2 (rodada do UB0); tudo de 10.143 (BW).
 
-1. Fatia B2a entrou em `ece8a799`.
+**No `dev`, padrão no caminho de hoje (registro em `history/validation-log.md`):** leva 1, T1, T2, N1, N2, B1, B2, B2a,
+F1 (e o `Deferred` de 10.151), Q1, W1, E1 a E3, deltas de 10.135, U1 a U3, U4 em parte (10.161), FN1 encolhido, DC1,
+DC2, UB0, UB1, HD1, HD2, HT1 (com o conserto de 10.156), HT2, SB1, `EDEN_LOCK_HOLD_CENSUS=2`. U5 foi retirado (10.151).
 
-2. De `critical-path-study.md` 10.140, com 10.142 e 10.147: U1 (no `dev`, `e2f83788`), U2 (no `dev`, `54b93bbc`), U3 (inteiro no `dev`, `32c19d85`) (U5 parado em lacuna, 10.149) (as marcas de hoje seguem decidindo).
-   **Não despachar U4** (espera o delta U4-B2 em texto de pacote).
-3. De `critical-path-study.md` 10.141, nesta ordem: FN1 encolhido (no `dev`, `92954afb`; lacuna do F1 em `none` em 10.148), DC1 (no `dev`, `515babf2`) e DC2 (no `dev`, `f2a6b2d7`). **Não despachar IU1, DC3 nem DC4** (deltas de 10.147 e o contrato SB).
-4. De `critical-path-study.md` 10.145: UB0 (no `dev`, `81892ca6`), HD1 (no `dev`, be8847eb) e HD2 (no `dev`, `8fc9eb9f`) e UB1 (no `dev`, `6ce19817`). **Não despachar UB2.**
-5. De 10.144, com 10.147: HT1 (no `dev`, `05ab8555`) e HT2 (no `dev`, `65695253`) (mantêm o empréstimo; contam produtor sem cópia e faixa coberta em parte).
-   **Não despachar HT3 nem nada de 10.143** (BW espera o delta BW-B1 e o UB1).
-
-Já no `dev`, padrão no caminho de hoje: leva 1, T1, T2, N1, N2, B1, B2, F1, Q1, W1, E1 a E3 e os deltas de 10.135.
-F1, Q1 e T2 aprovados no diff (10.137).
-
-**Não despachar:** os commits que viram padrão. O que falta para cada um está em 10.138 e em `windows-pending.md`.
-O supervisor não desenha: a fila de 10.129 é do planejador.
-
-**Liberado de novo (planejador, 2026-12-01), nesta ordem:**
-- SB1 entrou em `090015d2`; a partida está em `windows-pending.md`.
-- U4 entrou em parte (10.161); **DC3** e **IU1** esperam o planejador dizer se a parte entregue basta. Quando o parecer de 10.152 sair,
-  **SB2, SB3 e HT3 passam à frente destes três** (10.154), o SB2 sem fusão na render e o HT3 com a cópia feita pelo
-  leitor (10.156). Todo pacote leva as três linhas da terceira regra (10.156): travas, esperas, trabalho na trás.
-
-**Saiu da caixa:** U5 (retirado em 10.151). **Esperam:** SB2 e SB3 (parecer de 10.152); HT3, a fence postada e o DC4
-(depois do SB); UB2 (rodada do UB0).
+**Não despachar:** os commits de padrão fora do item 5. O supervisor não desenha.
