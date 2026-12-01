@@ -3663,10 +3663,37 @@ void BufferCache<P>::NoteListPageBufferMutation(DAddr device_addr, u64 size,
 }
 
 template <class P>
+void BufferCache<P>::NoteHandleTableRange(DAddr device_addr, u64 size) {
+    if constexpr (LIST_PAGE_COPIES) {
+        namespace C = VideoCommon::ListPageCopies;
+        if (!gpu_written_lists || size == 0) {
+            return;
+        }
+        const auto registered = list_page_copies.Register(
+            device_addr, size, C::Reader::HandleTable, HANDLE_TABLE_PAGE_LIMIT,
+            [&](u64 page) { handle_table_pages.Add(page * C::PageSize, C::PageSize); });
+        if (registered.refused != 0) {
+            // Nothing fails silently: the table stays lent, as before, and the log says why (first 8 and powers of two).
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_WARNING(HW_GPU,
+                            "[HandleTableCopies] {} page(s) of a handle table not registered: the limit of {} pages is "
+                            "reached (total {}); the draw stays lent",
+                            registered.refused, HANDLE_TABLE_PAGE_LIMIT, note.total);
+            }
+        }
+    } else {
+        (void)device_addr;
+        (void)size;
+    }
+}
+
+template <class P>
 void BufferCache<P>::FreeListPageCopies(bool all) {
     if constexpr (LIST_PAGE_COPIES) {
         if (all) {
             list_page_copies.Clear();
+            handle_table_pages.Clear();
         }
         if (list_page_copies.RetiredCount() == 0) {
             return;

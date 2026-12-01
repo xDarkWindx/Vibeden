@@ -526,6 +526,12 @@ public:
     /// page, i.e. whether it would leave a page copy for RecordListedPageCopies (the test of NoteListPageBufferMutation).
     /// Changes nothing. Under the cache's lock, by E.
     [[nodiscard]] bool MeetsListPages(DAddr device_addr, u64 size) const;
+    /// docs/critical-path-study.md 10.144 (HT1): [device_addr, + size) is a table of texture handles (or a record) over bytes
+    /// the GPU wrote, found by a draw that stays lent as before. Registers its pages as read by the handle table: the
+    /// pages a producer writes from now on get their copy (nobody reads it yet). Idempotent, bounded by
+    /// HANDLE_TABLE_PAGE_LIMIT pages (the rest is refused and logged). Under the cache's lock, by E; only with
+    /// gpu_written_lists, as the copies of the list pages.
+    void NoteHandleTableRange(DAddr device_addr, u64 size);
     /// docs/critical-path-study.md 10.135 B2-B2: the decision "no GPU wait" of a posted or staged DMA buffer operation,
     /// valid only while it runs (DMACopy, DMAClear): set and cleared by E under the cache's lock, in the same take. While
     /// set, the write synchronizations of the body (WriteSyncWaits) follow it instead of the fence settings, so a change
@@ -1104,6 +1110,12 @@ private:
     static constexpr bool LIST_PAGE_COPIES = USE_MEMORY_MAPS && !IS_OPENGL;
     using ListCopyStaging = std::conditional_t<LIST_PAGE_COPIES, Async_Buffer, int>;
     VideoCommon::ListPageCopies::Table<ListCopyStaging> list_page_copies;
+    /// HT1: the pages registered for the handle table reader (the same pages as list_page_copies' HandleTable bits, as a
+    /// range set so that a write over a big range finds them without walking its pages). Written under the cache's lock.
+    Common::RangeSet<DAddr> handle_table_pages;
+    /// HT1: the most pages the handle table reader registers (4 MiB of tables, 4 MiB of copies at most); a table past it is
+    /// refused, logged and stays lent. A table of handles is some KiB (FE: tens of descriptors).
+    static constexpr u64 HANDLE_TABLE_PAGE_LIMIT = 1024;
     bool list_copy_producer{};
     /// B2-B2: BeginBufferOpNoGpuWait to EndBufferOpNoGpuWait, under the cache's lock.
     bool buffer_op_no_gpu_wait{};

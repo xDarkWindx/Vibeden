@@ -707,6 +707,21 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
         }
         return expected == address + size;
     };
+    // docs/critical-path-study.md 10.144 (HT1): a table or record found over GPU-written bytes is registered as read by the
+    // handle table (BufferCache::NoteHandleTableRange), by its device ranges, under the buffer cache's mutex; the draw is
+    // lent as before, nobody reads the copies yet.
+    const auto register_handle_table = [&](GPUVAddr address, u64 size) {
+        if (size == 0) {
+            return;
+        }
+        std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark;
+        for (const auto& [range_address, range_size] : memory.GetSubmappedRange(address, size)) {
+            if (const auto device_address = memory.GpuToCpuAddress(range_address)) {
+                buffer_cache.NoteHandleTableRange(*device_address, range_size);
+            }
+        }
+    };
     // A table or record over GPU-written bytes is lent with its own reason; a path the capture cannot take wins over it
     // (the draw could not be posted even with the bytes clean).
     bool any_gpu_modified = false;
@@ -778,11 +793,14 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                         record = VideoCommon::ResolveSingleRecord(
                             index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
                             [&](GPUVAddr address, u64 bytes) -> bool {
-                                if (single_page(address, bytes)) {
-                                    return gpu_modified(address, bytes, modified) && !modified;
+                                const bool was_modified = modified;
+                                const bool known = single_page(address, bytes) ||
+                                                   memory.IsFullyMappedRange(address, bytes);
+                                const bool walked = known && gpu_modified(address, bytes, modified);
+                                if (modified && !was_modified) {
+                                    register_handle_table(address, bytes); // the first range the GPU wrote ends the record
                                 }
-                                return memory.IsFullyMappedRange(address, bytes) &&
-                                       gpu_modified(address, bytes, modified) && !modified;
+                                return walked && !modified;
                             },
                             [&](GPUVAddr address) -> u32 { return memory.Read<u32>(address); },
                             [&](u32 raw) { return TexturePair(raw, via_header_index); });
@@ -852,6 +870,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 }
                 const auto& source = desc.buffer_source;
                 GPUVAddr base{};
+                // The bytes of the table the draw reads (a capture copies them; HT1 registers them when the GPU wrote them).
+                const u64 span = (std::min)(u64{source.size}, u64{desc.count} * source.stride +
+                                                                  (std::max)(source.offset, source.stride) + 8);
                 // The root, the proof and the copy through one stable translation (PD2-E4e-B1).
                 const RV::LendReason taken = RV::CaptureCleanRange(
                     map_generation,
@@ -869,8 +890,6 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                         return modified ? RV::LendReason::HandleTableGpuModified : RV::LendReason::Posted;
                     },
                     [&] {
-                        const u64 span = (std::min)(u64{source.size}, u64{desc.count} * source.stride +
-                                                                          (std::max)(source.offset, source.stride) + 8);
                         RV::BlockCapture& block = capture.AddBlock(desc_key);
                         block.base = base;
                         const std::span<u8> dst = capture.AllocateBlockBytes(block, span);
@@ -882,6 +901,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 }
                 if (taken == RV::LendReason::HandleTableGpuModified) {
                     any_gpu_modified = true;
+                    register_handle_table(base, span);
                 }
                 continue;
             }
