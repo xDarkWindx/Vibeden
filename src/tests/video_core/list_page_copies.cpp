@@ -51,9 +51,13 @@ TEST_CASE("list page copies: a page nobody wrote as a producer has no copy", "[l
 TEST_CASE("list page copies: ProducerCopy (compute or DMA) makes a hit; DMA over two pages queues both",
           "[list-page-copies]") {
     Table table;
+    CHECK_FALSE(table.HasPending());
     Produce(table, 10, 1);
+    CHECK_FALSE(table.HasPending()); // taken by Produce
     CHECK(table.CanUseCopy(PageIndex, Words(0, 16)) == V::Hit);
     table.NoteMutation(0x7FF8, 16, Kind::ProducerCopy); // crosses into the next page
+    // docs/critical-path-study.md 10.168 item 2: a posted dispatch asks this before it catches R up for the copies.
+    CHECK(table.HasPending());
     const auto pending = table.TakePending();
     REQUIRE(pending.size() == 2);
     CHECK(pending[0] == PageIndex);

@@ -217,6 +217,9 @@ GROUPS = [
             # noreset: TakePending leaves the field set, so a taken page is never queued again).
             "lpc-producer-queued-twice": ("                if (!entry.queued) {", "                if (true) {"),
             "lpc-take-pending-keeps-queued": ("                it->second.queued = false;", "                (void)it;"),
+            # docs/critical-path-study.md 10.168 item 2 (DC3, option A): the posted dispatch's question.
+            "lpc-has-pending-never": ("        return !pending.empty();", "        return false;"),
+            "lpc-has-pending-always": ("        return !pending.empty();", "        return true;"),
             "lpc-other-kind-not-stale": ("                entry.stale = true;\n                entry.stale_kind = kind;", "                entry.stale_kind = kind;"),
             "lpc-stale-kind-lost": ("                entry.stale_kind = kind;\n                if (kind", "                if (kind"),
             "lpc-delete-keeps-staging": ("                if (kind == MutationKind::Delete && entry.has_copy) {\n                    Retire(entry);\n                }", "                (void)entry;"),

@@ -165,6 +165,10 @@ public:
         }
     }
 
+    /// Whether a page waits for RecordCopy (docs/critical-path-study.md 10.168 item 2: a posted dispatch's catch-up).
+    [[nodiscard]] bool HasPending() const noexcept {
+        return !pending.empty();
+    }
     /// The pages waiting for RecordCopy, in the order they were first written; empties the list.
     [[nodiscard]] std::vector<std::uint64_t> TakePending() {
         std::vector<std::uint64_t> taken;
