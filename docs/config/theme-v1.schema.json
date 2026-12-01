@@ -487,7 +487,7 @@
                   },
                   {
                     "type": "string",
-                    "pattern": "^(panel-toggle|library-variant):[a-z0-9-]+$"
+                    "pattern": "^(panel-toggle|library-variant|settings-menu):[a-z0-9-]+$"
                   },
                   {
                     "type": "object",
@@ -515,7 +515,7 @@
                           },
                           {
                             "type": "string",
-                            "pattern": "^(panel-toggle|library-variant):[a-z0-9-]+$"
+                            "pattern": "^(panel-toggle|library-variant|settings-menu):[a-z0-9-]+$"
                           }
                         ],
                         "description": "The command, from the same closed set as a plain item.",
@@ -550,7 +550,7 @@
                 ]
               },
               "minItems": 1,
-              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout; and library-variant:<name>, library layer only, which makes <name> (a variant of the same layer) the active library layout, as the player's menu does. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
+              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout; and library-variant:<name>, library layer only, which makes <name> (a variant of the same layer) the active library layout, as the player's menu does; and settings-menu:<id>, UI layer only, which opens a menu with the setting leaves of the panel <id> of the same layout, in declared order (an enum is a submenu with the value checked, a range a slider), so a hidden panel (visible false) can feed only the menu. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
               "examples": [
                 [
                   "open-file",
@@ -2457,7 +2457,7 @@
                     "close": {
                       "type": "string",
                       "pattern": "^package:.+",
-                      "description": "Image of the close button, as package:<relative path>. Omitted: the text ×.",
+                      "description": "Image of the close button, as package:<relative path>. Omitted: the text \u00d7.",
                       "examples": [
                         "package:art/glyph-close.png"
                       ]
@@ -2829,6 +2829,126 @@
           "required": [
             "type",
             "field"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "setting",
+              "description": "Node type setting. UI layer only: one emulator setting the player changes from the theme, in any container (a panel too). An enum setting is a combo, a range a slider with its value beside it. The label is the emulator's text, with \"(this game)\" while the write goes to the running game's own configuration. Opening, switching themes and previews never write; only the player's change does, through the same operation as the native control.",
+              "examples": [
+                "setting"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
+            },
+            "visible": {
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
+            },
+            "key": {
+              "enum": [
+                "video.antialiasing",
+                "audio.volume"
+              ],
+              "description": "Public ID of the setting. Closed set: video.antialiasing (enum: the anti-aliasing methods), audio.volume (range 0 to 200, step 1, page 5; choosing a volume unmutes, like the native slider). Scope of both: global, or the running game's own configuration while it uses one. Another key is refused with its JSON path.",
+              "examples": [
+                "video.antialiasing",
+                "audio.volume"
+              ]
+            },
+            "look": {
+              "$ref": "#/$defs/rowFieldLook",
+              "description": "The look of the leaf's label and value: font, size and color.",
+              "examples": [
+                {
+                  "size": 10,
+                  "color": "#58ff74"
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "key"
           ],
           "additionalProperties": false
         }
@@ -3623,7 +3743,7 @@
                     },
                     {
                       "type": "string",
-                      "pattern": "^(panel-toggle|library-variant):[a-z0-9-]+$"
+                      "pattern": "^(panel-toggle|library-variant|settings-menu):[a-z0-9-]+$"
                     },
                     {
                       "type": "object",
@@ -3651,7 +3771,7 @@
                             },
                             {
                               "type": "string",
-                              "pattern": "^(panel-toggle|library-variant):[a-z0-9-]+$"
+                              "pattern": "^(panel-toggle|library-variant|settings-menu):[a-z0-9-]+$"
                             }
                           ],
                           "description": "The command, from the same closed set as a plain item.",
@@ -3686,7 +3806,7 @@
                   ]
                 },
                 "minItems": 1,
-                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout; and library-variant:<name>, library layer only, which makes <name> (a variant of the same layer) the active library layout, as the player's menu does. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
+                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout; and library-variant:<name>, library layer only, which makes <name> (a variant of the same layer) the active library layout, as the player's menu does; and settings-menu:<id>, UI layer only, which opens a menu with the setting leaves of the panel <id> of the same layout, in declared order (an enum is a submenu with the value checked, a range a slider), so a hidden panel (visible false) can feed only the menu. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
                 "examples": [
                   [
                     "open-file",

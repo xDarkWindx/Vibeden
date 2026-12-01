@@ -118,6 +118,20 @@ PANEL_CASES = [
 for passes, doc, label in PANEL_CASES:
     expect(passes, doc, label)
 
+# 8.20 items 3 and 4: the setting leaf and settings-menu items.
+QUICK = {"type": "panel", "id": "quick", "visible": False, "children": [
+    {"type": "setting", "key": "video.antialiasing"},
+    {"type": "setting", "key": "audio.volume", "look": {"size": 10, "color": "#58ff74"}}]}
+SETTING_CASES = [
+    (True, ui_row(QUICK, {"type": "actions", "items": ["settings-menu:quick"]}), "settings panel and its menu"),
+    (False, ui_row({"type": "setting", "key": "video.vsync"}), "unknown setting key"),
+    (False, ui_row({"type": "setting"}), "setting without key"),
+    (False, ui_row({"type": "setting", "key": "audio.volume", "look": {"frame": {"image": "package:a.png", "slice": [1, 1, 1, 1]}}}), "setting look with a frame"),
+    (False, ui_row({"type": "actions", "items": ["settings-menu:Quick"]}), "malformed settings-menu"),
+]
+for passes, doc, label in SETTING_CASES:
+    expect(passes, doc, label)
+
 # 8.4 items 3 to 5: the status leaf and the host blocks of the overlay.
 STATUS_CASES = [
     (True, ui_row({"type": "status", "field": "shaderState", "label": "SHD",

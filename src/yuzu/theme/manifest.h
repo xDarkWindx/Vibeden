@@ -24,6 +24,8 @@ enum class Kind {
     Panel,
     // UI layer only: one figure of the running game or the host (8.4 item 3), in `field`.
     Status,
+    // UI layer only: one emulator setting the player can change (8.20 item 3), in `key`.
+    Setting,
 };
 // When a UI node shows: with no game, with a game running, or always (6b). It narrows `visible`.
 enum class VisibleWhen { Always, Idle, Running };
@@ -156,6 +158,8 @@ struct Node {
     std::array<std::string, 3> star_glyphs{"\xE2\x98\x85", "", "\xE2\x98\x86"}; // U+2605 and U+2606 in UTF-8
     std::string icon;
     std::string prefix;
+    // `setting` only (8.20 item 3): the public setting ID (setting_ids.h).
+    std::string key;
 };
 
 struct Breakpoint {

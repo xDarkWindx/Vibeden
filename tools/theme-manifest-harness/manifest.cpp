@@ -2719,5 +2719,87 @@ int main() {
         refused(status, "$.ui.layout.children[0].look.align", "8.8: a status look keeps a single alignment");
     }
 
+    {
+        // 8.20 items 3 and 4: the `setting` leaf and `settings-menu:<panel>`.
+        const auto ui_with = [](const Json& children) {
+            return Json{{"formatVersion", 1}, {"id", "set"}, {"name", "Set"},
+                        {"ui", {{"layout", {{"type", "column"}, {"children", children}}}}}};
+        };
+        const Json quick = {{"type", "panel"}, {"id", "quick"}, {"visible", false},
+                            {"children", Json::array({
+                                {{"type", "row"}, {"children", Json::array({
+                                    {{"type", "setting"}, {"key", "video.antialiasing"}}})}},
+                                {{"type", "setting"}, {"key", "audio.volume"},
+                                 {"look", {{"font", "Mono"}, {"size", 9}, {"color", "#58ff74"}}}}})}};
+        const auto menu = [](const char* item) {
+            return Json{{"type", "actions"}, {"items", Json::array({item})}};
+        };
+        const auto parsed = ParseManifest(
+            ui_with(Json::array({quick, menu("settings-menu:quick"), {{"type", "libraryHost"}}})).dump());
+        const auto* ok = std::get_if<ParsedManifest>(&parsed);
+        check(ok != nullptr, "8.20: a hidden panel with setting leaves and its settings-menu parse");
+        if (ok != nullptr) {
+            const auto& panel = ok->manifest.ui->layout->base.children[0];
+            check(!panel.visible && panel.children[0].children[0].kind == Kind::Setting &&
+                      panel.children[0].children[0].key == "video.antialiasing" &&
+                      panel.children[1].key == "audio.volume" && panel.children[1].look &&
+                      panel.children[1].look->size == 9 && panel.children[1].look->color == "#58ff74",
+                  "8.20: setting leaves keep their key and look, nested or not");
+            check(ok->manifest.ui->layout->base.children[1].items[0] == "settings-menu:quick",
+                  "8.20: the settings-menu item is kept as written");
+        }
+        const auto refused = [&](const Json& doc, std::string_view path, std::string_view message,
+                                 const char* label) {
+            const auto result = ParseManifest(doc.dump());
+            const auto* error = std::get_if<Error>(&result);
+            check(error != nullptr && error->path == path &&
+                      (message.empty() || error->message.starts_with(message)),
+                  label);
+        };
+        refused(ui_with(Json::array({{{"type", "setting"}, {"key", "video.vsync"}}, {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[0].key", "Unknown setting; accepted: video.antialiasing, audio.volume",
+                "8.20: a setting key outside the registry is refused at its key");
+        refused(ui_with(Json::array({{{"type", "setting"}}, {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[0].key", "", "8.20: a setting without a key is refused");
+        refused(ui_with(Json::array({{{"type", "setting"}, {"key", "audio.volume"}, {"label", "Vol"}},
+                                     {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[0].label", "Unknown property", "8.20: an unknown setting property is refused");
+        refused(ui_with(Json::array({{{"type", "setting"}, {"key", "audio.volume"}, {"look", {{"frame", 1}}}},
+                                     {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[0].look.frame", "", "8.20: a setting look takes font, size and color only");
+        refused(ui_with(Json::array({quick, menu("settings-menu:nope"), {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[1].items[0]", "settings-menu names no node of this layout",
+                "8.20: settings-menu naming no node is refused");
+        refused(ui_with(Json::array({quick, menu("settings-menu:host"), {{"type", "libraryHost"}, {"id", "host"}}})),
+                "$.ui.layout.children[1].items[0]", "settings-menu names a node that is not a panel",
+                "8.20: settings-menu naming a node that is not a panel is refused");
+        const Json bare = {{"type", "panel"}, {"id", "bare"}, {"children", Json::array({{{"type", "hints"}}})}};
+        refused(ui_with(Json::array({bare, menu("settings-menu:bare"), {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[1].items[0]", "settings-menu names a panel without a setting leaf",
+                "8.20: settings-menu naming a panel without setting leaves is refused");
+        for (const char* item : {"settings-menu:", "settings-menu:Quick"}) {
+            refused(ui_with(Json::array({quick, menu(item), {{"type", "libraryHost"}}})),
+                    "$.ui.layout.children[1].items[0]", "Unknown command", "8.20: a malformed settings-menu is refused");
+        }
+        const Json library_setting = {{"formatVersion", 1}, {"id", "ls"}, {"name", "Ls"},
+                                      {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                                          {{"type", "setting"}, {"key", "audio.volume"}},
+                                          {{"type", "collection"}, {"view", "grid"}}})}}}}}};
+        refused(library_setting, "$.library.layout.children[0].type", "",
+                "8.20: a setting leaf in the library layer is refused");
+        const Json library_menu = {{"formatVersion", 1}, {"id", "lm"}, {"name", "Lm"},
+                                   {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                                       menu("settings-menu:quick"), {{"type", "collection"}, {"view", "grid"}}})}}}}}};
+        refused(library_menu, "$.library.layout.children[0].items[0]", "settings-menu requires the UI layer",
+                "8.20: settings-menu in the library layer is refused");
+        const Json details_setting = {{"formatVersion", 1}, {"id", "ds"}, {"name", "Ds"},
+                                      {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                                          {{"type", "details"}, {"children", Json::array({
+                                              {{"type", "setting"}, {"key", "audio.volume"}}})}},
+                                          {{"type", "collection"}, {"view", "grid"}}})}}}}}};
+        refused(details_setting, "$.library.layout.children[0].children[0].type", "",
+                "8.20: a setting leaf inside details is refused");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

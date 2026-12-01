@@ -52,9 +52,26 @@ inline constexpr std::string_view LibraryVariantPrefix = "library-variant:";
     return valid ? std::optional{variant} : std::nullopt;
 }
 
-// What an `actions` item may name: a fixed command, a panel toggle or a library variant.
+// `settings-menu:<id>` opens a menu with the `setting` leaves of the `panel` node <id>, in declared
+// order (8.20 item 4). The panel ID, or nothing when `id` is not of that form or names an invalid
+// layout ID; the reader checks that the layout has that panel and that it holds a setting leaf.
+inline constexpr std::string_view SettingsMenuPrefix = "settings-menu:";
+[[nodiscard]] inline std::optional<std::string_view> SettingsMenuTarget(std::string_view id) {
+    if (!id.starts_with(SettingsMenuPrefix)) {
+        return std::nullopt;
+    }
+    const auto panel = id.substr(SettingsMenuPrefix.size());
+    const bool valid = !panel.empty() && std::ranges::all_of(panel, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+    });
+    return valid ? std::optional{panel} : std::nullopt;
+}
+
+// What an `actions` item may name: a fixed command, a panel toggle, a library variant or a settings
+// menu.
 [[nodiscard]] inline bool IsLayoutCommand(std::string_view id) {
-    return IsCommandId(id) || PanelToggleTarget(id).has_value() || LibraryVariantTarget(id).has_value();
+    return IsCommandId(id) || PanelToggleTarget(id).has_value() || LibraryVariantTarget(id).has_value() ||
+           SettingsMenuTarget(id).has_value();
 }
 
 } // namespace DesktopTheme

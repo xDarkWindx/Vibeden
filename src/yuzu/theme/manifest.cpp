@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include "yuzu/theme/command_ids.h"
+#include "yuzu/theme/setting_ids.h"
 #include "yuzu/theme/status.h"
 #include "yuzu/theme/status_chips.h"
 
@@ -429,6 +430,10 @@ struct LayoutReader {
     // `panel` IDs, and the `panel-toggle:<id>` items (JSON path, panel ID) that must name one of them.
     std::set<std::string, std::less<>> panel_ids;
     std::vector<std::pair<std::string, std::string>> panel_refs;
+    // The panels holding a `setting` leaf, and the `settings-menu:<id>` items (JSON path, panel ID)
+    // that must name one of them (8.20 item 4).
+    std::set<std::string, std::less<>> setting_panels;
+    std::vector<std::pair<std::string, std::string>> settings_menu_refs;
 
     // `visibleWhen` is read for every node before its kind's keys are checked.
     static void CheckNodeKeys(const Json& object, std::initializer_list<std::string_view> keys,
@@ -443,6 +448,11 @@ struct LayoutReader {
     static bool HoldsGameSurface(const Node& node) {
         return node.kind == Kind::GameSurface ||
                std::ranges::any_of(node.children, [](const Node& child) { return HoldsGameSurface(child); });
+    }
+
+    static bool HoldsSetting(const Node& node) {
+        return node.kind == Kind::Setting ||
+               std::ranges::any_of(node.children, [](const Node& child) { return HoldsSetting(child); });
     }
 
     static bool HoldsLibraryHost(const Node& node) {
@@ -473,7 +483,8 @@ struct LayoutReader {
              {"collection", Kind::Collection}, {"search", Kind::Search},
              {"details", Kind::Details}, {"text", Kind::Text}, {"image", Kind::Image},
              {"hints", Kind::Hints}, {"gameSurface", Kind::GameSurface},
-             {"overlay", Kind::Overlay}, {"panel", Kind::Panel}, {"status", Kind::Status}});
+             {"overlay", Kind::Overlay}, {"panel", Kind::Panel}, {"status", Kind::Status},
+             {"setting", Kind::Setting}});
         if (details_depth > 0) {
             // A details panel describes the selected entry; it never hosts the library or a collection.
             static constexpr Kind allowed[] = {Kind::Row,  Kind::Column, Kind::Stack,
@@ -683,6 +694,10 @@ struct LayoutReader {
                     Require(!library, where, "panel-toggle requires the UI layer");
                     panel_refs.emplace_back(where, std::string(*panel));
                 }
+                if (const auto panel = SettingsMenuTarget(node.items[i])) {
+                    Require(!library, where, "settings-menu requires the UI layer");
+                    settings_menu_refs.emplace_back(where, std::string(*panel));
+                }
                 if (const auto variant = LibraryVariantTarget(node.items[i])) {
                     Require(library, where, "library-variant requires the library layer");
                     Require(variants != nullptr && variants->contains(*variant), where,
@@ -874,6 +889,9 @@ struct LayoutReader {
             if (std::ranges::any_of(node.children, HoldsGameSurface)) {
                 RequireShownWhileRunning(node, path);
             }
+            if (std::ranges::any_of(node.children, HoldsSetting)) {
+                setting_panels.insert(node.id);
+            }
             // The player can fold a collapsible or closable panel away: the game would go with it,
             // and the library with nothing to bring it back.
             if (node.collapsible || node.closable) {
@@ -932,6 +950,23 @@ struct LayoutReader {
             }
             break;
         }
+        case Kind::Setting: {
+            Require(!library, path + ".type", "Component is not allowed in this layer");
+            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "key", "look"}, path);
+            node.key = String(object, "key", path);
+            if (FindSettingId(node.key) == nullptr) {
+                std::string message = "Unknown setting; accepted: ";
+                for (const auto& setting : SettingIds) {
+                    message += std::string(setting.id) + ", ";
+                }
+                message.resize(message.size() - 2);
+                Fail(path + ".key", std::move(message));
+            }
+            if (const auto look = object.find("look"); look != object.end()) {
+                node.look = ReadLook(warnings, *package_sources, *look, path + ".look", LookKeys::RowField);
+            }
+            break;
+        }
         case Kind::Search:
             Require(library, path + ".type", "Component requires a library layer");
             [[fallthrough]];
@@ -947,11 +982,16 @@ Node ReadLayout(const Json& json, const std::string& path, const LayoutScope& sc
                 std::vector<PackageSource>& package_sources,
                 std::vector<Warning>* warnings = nullptr) {
     LayoutReader reader{
-        .library = scope.library, .variants = &scope.variants, .package_sources = &package_sources, .warnings = warnings, .ids = {}, .panel_ids = {}, .panel_refs = {}};
+        .library = scope.library, .variants = &scope.variants, .package_sources = &package_sources, .warnings = warnings, .ids = {}, .panel_ids = {}, .panel_refs = {}, .setting_panels = {}, .settings_menu_refs = {}};
     auto root = reader.Read(json, path, 1);
     Require(reader.required_nodes == 1, path, "Missing collection or library host");
     for (const auto& [where, panel] : reader.panel_refs) {
         Require(reader.panel_ids.contains(panel), where, "panel-toggle names no panel of this layout");
+    }
+    for (const auto& [where, panel] : reader.settings_menu_refs) {
+        Require(reader.ids.contains(panel), where, "settings-menu names no node of this layout");
+        Require(reader.panel_ids.contains(panel), where, "settings-menu names a node that is not a panel");
+        Require(reader.setting_panels.contains(panel), where, "settings-menu names a panel without a setting leaf");
     }
     return root;
 }

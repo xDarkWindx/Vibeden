@@ -82,6 +82,7 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 | `gameSurface` | ui | none; at most one. In the single window the running game is drawn here and the rest stays. It is a native window that covers anything on top: a `stack` holding it has no other child. It and every ancestor must stay shown while the game runs: `visible: false` or `visibleWhen: idle` on any of them is an error, in the base layout and in every variant, option and breakpoint. Without it the game takes the whole window, and fullscreen always shows only the game |
 | `panel` | ui | `id` (required), `children` (nonempty), `title`, `collapsible`, `closable`, `frame`, `titleBar`, `gap`, `padding`. A column of children under a title bar: `title` (text as written, up to 128 bytes), "_" (`collapsible: true`: collapsed shows only the title bar) and "×" (`closable: true`: hidden until View → Themes → Panels shows it again). The player's state is saved per package. `frame` is a nine-slice like the style's (section 4); the bar and children sit inside its cuts. `titleBar`: `background` and `text` (`#RRGGBB[AA]`), `height` 12 to 96, `frame` (nine-slice art of the whole bar; with it `background` fills only behind the title, so the art's stripes stop at the text), `glyphs` (`collapse`, `close`: `package:<path>` images for "_" and "×") and `look` (of the title). A collapsible or closable panel cannot hold `gameSurface` or `libraryHost`. `maxSize` caps it (an EmuAmp-like top strip) |
 | `status` | ui | `field` (required), `label`, `states`. One figure, refreshed every 500 ms while on screen (never per frame); without a value (no game) a dash. `label` is text before it (up to 64 bytes). `field`: `gameTitle`, `activeTime`, `buildName`, `backend`, `dockedMode`, `scale`, `resolution`, `fps`, `frameTime`, `speed`, `vram`, `vramFree`, `ram` (the emulator's memory), `ramFree` (free in the system), `cpu` (the emulator's share), `clock`, `controller` (player 1's type, or Keyboard), `battery` (four bars, "Charging"; Keyboard without a controller; the input layer gives levels, not a percent) and `shaderState`: a light, in priority `stall` (a draw waited for a pipeline compile in the last half second), `compiling` (pipelines building), `cache` (the disk cache loads, or loaded less than 5 s ago), `idle`. `states` (shaderState only) gives each `{text, color, image}`; `{n}` in the text is the count; `image` (`package:<path>`) replaces the painted light at the text's height. `look` (below) |
+| `setting` | ui | `key` (required), `look` (`font`, `size`, `color` only). One emulator setting the player changes from the theme, in any container (a `panel` too, not `details`): an enum is a combo, a range a slider with its value beside it. The label is the emulator's text, with "(this game)" while a change goes to the running game's own configuration. Opening the theme, switching themes, a preview and the theme following a change made elsewhere never write; only the player's change does, through the same operation as the native status bar control, so both always show the same value. `key`: see "Settings" below; another key is an error with its JSON path |
 | `overlay` | ui | none; at most one. The performance overlay (section 8, same blocks and style) sits here instead of floating over the game, while a game runs and View → Show Performance Overlay is on |
 | `collection` | library | `view` (required), `rowFields`, `cardRows`, `artRadius` (grid and carousel: corner radius 0 to 64 of each card's art), carousel keys; exactly one |
 | `search` | library | none |
@@ -109,6 +110,17 @@ Closed values:
   of the same layout; it is an error when the layout has no such panel. `library-variant:<name>` (library layer
   only) makes `<name>` the active library layout, the choice the player's menus make and save; it is an error when
   the layer has no such variant. To come back to the base layout, declare it as a variant too (`"home": []`).
+  `settings-menu:<id>` (UI layer only) opens a menu with the `setting` leaves of the panel `<id>` of the same layout,
+  in declared order: an enum is a submenu with the value checked, a range a slider. It is an error when the layout has
+  no node `<id>`, when that node is not a `panel` or when the panel holds no `setting`. One panel feeds both: shown,
+  it is the surface; with `visible: false` it only feeds the menu.
+- Settings (`setting.key`), with type and scope; the scope of each is global, or the running game's own configuration
+  while it uses one (the label then says "(this game)"):
+
+  | key | type | values |
+  | --- | --- | --- |
+  | `video.antialiasing` | enum | the emulator's anti-aliasing methods (None, FXAA, SMAA) |
+  | `audio.volume` | range | 0 to 200, step 1, page 5; choosing a volume unmutes, like the native slider |
 - `presentation`: `buttons` (default), `menu`, `iconButtons`. `emphasis`: `normal` (default), `primary`.
 - `collection.view`: `tree`, `list`, `grid`, `carousel`.
 - Carousel only (refused with another view): `focusAnchor` 0 to 1 (default 0.5), `neighborScale` 0.05 to 1 (default

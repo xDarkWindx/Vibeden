@@ -121,6 +121,9 @@ public:
             widget = status;
             break;
         }
+        case Kind::Setting:
+            // A build without the window's setting registry cannot show a setting: say so, at the node.
+            Fail(path + ".key", "The setting '" + node.key + "' is not registered in this program");
         case Kind::Hints: {
             // The router is bound by ThemeHost after the swap; until then the bar is empty.
             auto* hints = new HintsBar;
