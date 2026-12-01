@@ -159,6 +159,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | aprovado (revisão de 2026-12-01); falta o Windows |
 | 7a | AA e volume no tema (desenho fechado `8.20`) | aprovado (revisão de 2026-12-01); falta o Windows. |
 | 7b | VSync no tema (desenho fechado `8.22`) | entregue (relato 8.23); falta o Windows |
+| 4.1a | Buscador de metadados, núcleo e linha de comando (desenho fechado `8.24`) | desenho em revisão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
 
@@ -224,20 +225,6 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
 
-### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
-
-Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embutido" (no registro) cai; o usuário quer o cliente pronto, e só o cadastro de desenvolvedor fica com quem precisar dele.
-
-- **Forma:** opção desligada por padrão; ação explícita "Buscar metadados" (por jogo e para a coleção), nunca na varredura nem ao abrir a biblioteca. Grava na camada `scraper` de 4.2 (`library-metadata/<ID>/scraped/metadata.json` e `media/<ID>/scraped/`), separada do que o usuário escreveu, então a biblioteca continua offline e nada editado é sobrescrito. O log e um resumo dizem o que veio de qual serviço.
-- **Mapeamento:** capa 2D → `cover`, captura → `screenshot`, logotipo (wheel) → `logo`, fanart → `fanart`, sinopse → `description`; também `developer`, `publisher`, `genre`, `releaseDate`, `players`, e `source` para o rastro. Imagem salva em PNG ou JPEG, reduzida a 4096 por eixo; vídeo fica para a 1.1.
-- **Casamento:** pelo título do NACP e pelo ID do programa; sem hash do arquivo (XCI e NSP têm gigabytes). Resultado ambíguo pede escolha, não adivinha.
-- **Credenciais, todas de quem usa; o Vibeden não tem conta nem registra aplicativo.** Campos em Ajustes: conta do ScreenScraper, chave do TheGamesDB e, se a API exigir (hipótese, a conferir), a credencial de desenvolvedor do ScreenScraper, que o build distribui **vazia**: quem quiser se cadastra como desenvolvedor e a preenche, ou a põe no seu fork. Guardadas no armazenamento de segredos do sistema, nunca em texto puro. Serviço sem o que precisa não aparece como ativo, e a ação diz qual campo falta e onde se obtém.
-- **Limites:** respeitar cota e número de threads de cada serviço; cancelar e retomar; sem rede, a ação diz que não há rede e não toca em nada.
-- **Porta aberta para fork e script:** a mesma camada `scraper` aceita arquivos gravados por fora. `METADATA.md` (entrega 5, junto de `THEMES.md`) publica o esquema do `metadata.json`, a regra do ID em 16 hexadecimais maiúsculos, os tetos de imagem e um exemplo; `vibeden --validate-metadata <pasta>` valida sem janela. Arquivo inválido é recusado por campo, com linha de log, e a cadeia segue.
-- **A decidir antes do desenho fechado:** o que a API do ScreenScraper exige de fato; ordem entre os dois serviços por campo; se a primeira forma é uma ferramenta de linha de comando (que agentes também usam) antes da tela.
-
-Aceite: respostas gravadas dos dois serviços no harness (sem rede) preenchem `scraped/`; campo editado à mão continua; sem credencial, a ação diz qual falta; `scraped/` escrito à mão também é lido; apagar `scraped/` cai na fonte seguinte, sem erro.
-
 ### 8.22 Desenho fechado: VSync no tema (entrega 7b; planejador, 2026-12-01)
 
 Classe: **contrato** (opções que dependem do dispositivo, escopo, momento de aplicação). Rodada única de desenho, revisão do diff. Sobre o registro, a folha `setting` e o `settings-menu` da 8.20; nada novo no formato além da chave `video.vsync`.
@@ -274,7 +261,28 @@ Parei por: fim da entrega.
 - Gesto: na folha, arrasto loga ao soltar e tecla/clique loga na hora; no menu, loga ao soltar ou ao fechar o menu; a folha destruída no meio do arrasto loga no destrutor. Uma escrita `Now` descarrega antes o gesto pendente do mesmo ID. (verificado, harness)
 - Folha do combo refeita só quando a lista muda: a reconstrução a cada `Sync` não é visível ao teste (sinais bloqueados) e ficou sem mutante. (hipótese de impacto nulo)
 
-Os rascunhos 4.2 e 8.1b, o de vídeo e efeitos da v1.1 e, aprovados em 2026-12-01, o desenho 8.8, os relatos 8.14 e 8.15 e os pares 8.16/8.17 (4.2), 8.18/8.19 (8.1b) e 8.20/8.21 (7a) estão no [registro](history/desenho-tecnico-ui-temas-record.md).
+### 8.24 Desenho fechado: buscador de metadados, núcleo e linha de comando (entrega 4.1a; planejador, 2026-12-01; substitui o rascunho 4.1)
+
+Classe: **contrato** (rede, credenciais, escrita em disco). Rodada única de desenho, revisão do diff. A 4.1 sai em duas: **4.1a** (este desenho), uma biblioteca e um comando `vibeden --scrape-metadata`, que agentes também usam e que a nuvem testa com respostas gravadas; **4.1b**, a tela (campos em Ajustes, guarda das credenciais, ação "Buscar metadados" por jogo e para a coleção, progresso e cancelar), com desenho próprio depois da 4.1a. Fatos dos serviços (pesquisa de 2026-12-01, documentação das APIs, código do ES-DE e do Skyscraper; linhas em `findings.md`): ScreenScraper Switch `systemeid` 225, busca por nome em `jeuRecherche.php` (até 30), mídias `box-2D`, `ss`, `wheel`, `fanart`, nota de 0 a 20, limites lidos em `ssuserInfos.php`; TheGamesDB Switch 4971, `/v1.1/Games/ByGameName` e `/v1/Games/Images`, cota em `remaining_monthly_allowance`; nenhum dos dois busca pelo ID do programa.
+
+**Credenciais: a decisão do usuário (2026-11-19) fica.** Tudo é de quem usa; o build não traz conta nem credencial de desenvolvedor. Fato que pesa nela (pesquisa, verificado na documentação da API): o ScreenScraper exige `devid`, `devpassword` e `softname` em toda chamada; conta de usuário (`ssid`, `sspassword`) é opcional e só aumenta limites. Logo, sem credencial de desenvolvedor o ScreenScraper fica inativo, e o comando diz isso; o TheGamesDB só pede a chave (`apikey`) do usuário. Registrar o Vibeden como desenvolvedor (o que ES-DE e Skyscraper fizeram) é decisão do usuário, não deste desenho.
+
+1. **Onde:** `src/frontend_common/metadata_scraper/` (sem Qt), HTTP pelo `httplib` que o `web_service` já usa (o codador confere TLS no build do Windows; sem TLS, para e avisa). JSON pelo `nlohmann_json` já presente. O comando entra em `src/yuzu/main.cpp` como o `--validate-theme`, e sai sem abrir janela.
+2. **Entrada:** `--id <16 hex> --title <nome>` para um jogo, ou `--list <arquivo>` (uma linha `ID<TAB>título` por jogo). Credenciais por variáveis de ambiente (`VIBEDEN_TGDB_APIKEY`, `VIBEDEN_SS_DEVID`, `VIBEDEN_SS_DEVPASSWORD`, `VIBEDEN_SS_USER`, `VIBEDEN_SS_PASSWORD`), nunca por argumento (fica no histórico do shell) e nunca no log. Serviço sem o que precisa aparece como inativo, com a variável que falta.
+3. **Casamento:** por nome, filtrado pela plataforma Switch (TheGamesDB 4971; ScreenScraper `systemeid` 225, `jeuRecherche.php`); nenhum dos dois indexa pelo ID do programa. Normaliza (caixa, pontuação, "™/®", espaços); um único resultado com nome normalizado igual é aceito; mais de um, ou nenhum igual, é **ambíguo**: lista os candidatos com o ID do serviço e não grava nada; `--pick <serviço>:<id>` escolhe. Sem hash do arquivo.
+4. **Saída:** a camada `scraper` da 8.16: `library-metadata/<ID>/scraped/metadata.json` (`title`, `description`, `developer`, `publisher`, `genre`, `releaseDate`, `players`, `rating` de 0 a 1, e `source`, mapa campo → serviço, que o leitor da 8.16 passa a aceitar sem mostrar) e `media/<ID>/scraped/{cover,screenshot,logo}.png|jpg`, reduzidas a 4096 por eixo (o ScreenScraper com `maxwidth`/`maxheight`). Gravação atômica por arquivo (temporário e renomear). Só a pasta `scraped/` é tocada; o que o usuário escreveu fica, por construção.
+5. **Ordem entre serviços por campo:** ScreenScraper primeiro, TheGamesDB depois, para arte e para texto (o ScreenScraper tem mais tipos de arte, sinopse por idioma e nota; o TheGamesDB devolve desenvolvedor, editora e gênero como IDs a resolver e não tem nota). Sinopse no idioma da interface, depois inglês. `--service tgdb|ss` limita a um.
+6. **Limites:** um pedido por vez. ScreenScraper: lê `ssuserInfos.php` antes, espera 1,2 s entre pedidos e para em 401, 403, 426, 429, 430 e 431 com a mensagem do código. TheGamesDB: lê `remaining_monthly_allowance` de cada resposta, para em zero e em 403 ou 429. Parar não apaga o que já foi gravado; o resumo diz onde parou para retomar.
+7. **Sem rede ou serviço fora:** a mensagem diz qual e nada é tocado. Erro de rede no meio: o jogo em curso não grava nada, e o resumo conta.
+8. **Rastro:** uma linha por jogo (ID, serviço, campos e arquivos gravados, ou o motivo de não gravar) e um resumo no fim (gravados, ambíguos, sem resultado, parados por limite). `--dry-run` faz tudo menos gravar.
+
+Fora, com o motivo: a tela e a guarda das credenciais (4.1b); vídeo e `fanart` (1.1); casamento por hash (arquivos de gigabytes); `--validate-metadata` e o `METADATA.md` (entram com a 4.1b, junto da tela).
+
+Testes (sem rede): respostas gravadas dos dois serviços num harness novo ou no da biblioteca (o codador escolhe e diz): extrai cada campo e cada arte; nota do ScreenScraper (de 0 a 20) vira 0 a 1; único, ambíguo e nenhum; `--pick`; para em cada código de limite e em `remaining_monthly_allowance` zero; sem credencial, a mensagem diz qual falta; `scraped/` gravado é lido pela cadeia da 8.16 e o campo manual continua vencendo; gravação atômica (falha no meio não deixa arquivo pela metade); nada das credenciais aparece no log. Mutantes só no código tocado.
+
+Aceite no Windows: com a chave do TheGamesDB do usuário, `vibeden --scrape-metadata --id <ID do FE> --title "Fire Emblem: Fortune's Weave"` grava `scraped/`, e a biblioteca mostra os campos e a arte depois de atualizar; com a credencial de desenvolvedor do ScreenScraper, se o usuário tiver uma, o mesmo pelos dois serviços.
+
+Os rascunhos 4.2 e 8.1b, o de vídeo e efeitos da v1.1 e, aprovados em 2026-12-01, o rascunho 4.1, o desenho 8.8, os relatos 8.14 e 8.15 e os pares 8.16/8.17 (4.2), 8.18/8.19 (8.1b) e 8.20/8.21 (7a) estão no [registro](history/desenho-tecnico-ui-temas-record.md).
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
