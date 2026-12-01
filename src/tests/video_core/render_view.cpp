@@ -4784,3 +4784,66 @@ TEST_CASE("compute sides census: each fact is its refusal, a dispatch with one r
                                                  "/ 0/s, list page 2/s / 1/s, early download 0/s / 0/s"));
     CHECK_THAT(line, Catch::Matchers::EndsWith("render view 0/s / 0/s; not counted: a written image's TIC unreadable"));
 }
+
+namespace {
+// A stand-in for Tegra::Engines::KeplerCompute with the fields ReadComputeTables reads, the TSC's address and limit
+// different from the TIC's so that one read in place of the other shows.
+struct FakeComputeEngine {
+    struct {
+        std::uint32_t linked_tsc{};
+    } launch_description;
+    struct Table {
+        std::uint32_t address_high{};
+        std::uint32_t address_low{};
+        std::uint32_t limit{};
+        [[nodiscard]] std::uint64_t Address() const {
+            return std::uint64_t{address_high} << 32 | address_low;
+        }
+    };
+    struct {
+        Table tic;
+        Table tsc;
+    } regs;
+};
+
+// What TextureCache::SynchronizeDescriptors(true) passed to the compute tables before DC2, written out from it.
+struct CacheReadBefore {
+    std::uint64_t sampler_address;
+    std::uint32_t sampler_limit;
+    std::uint64_t image_address;
+    std::uint32_t image_limit;
+};
+CacheReadBefore ReadAsTheCacheDid(const FakeComputeEngine& engine) {
+    const bool linked_tsc = engine.launch_description.linked_tsc;
+    const std::uint32_t tic_limit = engine.regs.tic.limit;
+    const std::uint32_t tsc_limit = linked_tsc ? tic_limit : engine.regs.tsc.limit;
+    return {engine.regs.tsc.Address(), tsc_limit, engine.regs.tic.Address(), tic_limit};
+}
+} // namespace
+
+TEST_CASE("compute tables: read from the engine as the texture cache read them, linked_tsc on and off",
+          "[render-view]") {
+    FakeComputeEngine engine;
+    engine.regs.tic = {0x12, 0x3400'0000, 0x7f};
+    engine.regs.tsc = {0x56, 0x7800'0000, 0x1f};
+    for (const std::uint32_t linked : {0u, 1u}) {
+        INFO("linked_tsc " << linked);
+        engine.launch_description.linked_tsc = linked;
+        const V::ComputeTables tables = V::ReadComputeTables(engine);
+        const CacheReadBefore before = ReadAsTheCacheDid(engine);
+        CHECK(tables.tsc_address == before.sampler_address);
+        CHECK(tables.tsc_limit == before.sampler_limit);
+        CHECK(tables.tic_address == before.image_address);
+        CHECK(tables.tic_limit == before.image_limit);
+        // The values themselves, so that the written-out reference cannot drift with the function.
+        CHECK(tables.tic_address == 0x12'3400'0000ULL);
+        CHECK(tables.tsc_address == 0x56'7800'0000ULL);
+        CHECK(tables.tic_limit == 0x7f);
+        CHECK(tables.tsc_limit == (linked != 0 ? 0x7fu : 0x1fu));
+    }
+    // Equality compares every field.
+    const V::ComputeTables base{1, 2, 3, 4};
+    CHECK(base == V::ComputeTables{1, 2, 3, 4});
+    CHECK_FALSE(base == V::ComputeTables{1, 2, 3, 5});
+    CHECK_FALSE(base == V::ComputeTables{9, 2, 3, 4});
+}

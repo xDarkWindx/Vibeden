@@ -177,6 +177,8 @@ struct ComputePipeline::SidesScratch {
     boost::container::small_vector<VideoCommon::ImageViewInOut, 64> views;
     boost::container::small_vector<VideoCommon::SamplerId, 64> samplers;
     RescalingPushConstant rescaling;
+    /// DC2: the compute TIC and TSC, read from the engine before the steps; the texture side takes them from here.
+    VideoCommon::RenderView::ComputeTables tables;
     bool sides_on{};
 };
 
@@ -245,7 +247,7 @@ void ComputePipeline::BindBufferSide(BufferCache& buffer_cache, SidesScratch& sc
 // Texture side, first part: the compute tables of the texture cache (TIC and TSC from the engine).
 void ComputePipeline::SyncTextureTables(TextureCache& texture_cache, SidesScratch& scratch) {
     const VideoCommon::BackStats::SideScope tables_side{scratch.sides_on, VideoCommon::DrawSides::Side::Texture};
-    texture_cache.SynchronizeDescriptors(true);
+    texture_cache.SynchronizeComputeDescriptors(scratch.tables);
 }
 
 // Texture side, second part: the views and samplers of the captured words, the views resolved by the texture cache.
@@ -362,6 +364,9 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     // buffer side whole before the texture side). A split plan never has texel buffers: their binds read the views.
     namespace RV = VideoCommon::RenderView;
     ASSERT(sides != RV::ComputeSidesMode::Split || !HasTexelBuffers());
+    // docs/critical-path-study.md 10.141 DC2: the tables are read here, on the thread that owns the engine, so that the
+    // texture side reads no compute engine state (DC3 carries them to the render thread).
+    scratch.tables = RV::ReadComputeTables(kepler_compute);
     const RV::ComputeSteps& steps =
         sides == RV::ComputeSidesMode::Split ? RV::kSplitComputeSteps : RV::kJointComputeSteps;
     for (const RV::ComputeStep step : steps) {

@@ -1020,7 +1020,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
 
     {
         const VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
-        texture_cache.SynchronizeDescriptors(false);
+        texture_cache.SynchronizeGraphicsDescriptors();
     }
 
     const bool stats = VideoCommon::CompactTextureStats::Enabled();
@@ -2045,7 +2045,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // The descriptor tables are synchronized before the downloads below, as the legacy body does: a download writes the guest
     // memory the tables are read from.
     if (run_texture) {
-        texture_cache.SynchronizeDescriptors(false);
+        texture_cache.SynchronizeGraphicsDescriptors();
     }
 
     const bool stats = VideoCommon::CompactTextureStats::Enabled();

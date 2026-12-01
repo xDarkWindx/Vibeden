@@ -60,6 +60,10 @@ struct ChannelState;
 }
 } // namespace Tegra
 
+namespace VideoCommon::RenderView {
+struct ComputeTables;
+}
+
 namespace VideoCommon::FrameStats {
 class Recorder;
 }
@@ -216,8 +220,12 @@ public:
     /// Return a reference to the given sampler id
     [[nodiscard]] Sampler& GetSampler(SamplerId id) noexcept;
 
-    /// Refresh the state for graphics/compute image view and sampler descriptors
-    void SynchronizeDescriptors(bool compute);
+    /// Refresh the state for graphics image view and sampler descriptors
+    void SynchronizeGraphicsDescriptors();
+
+    /// Refresh the state for compute image view and sampler descriptors from the tables the caller read from the engine
+    /// (docs/critical-path-study.md 10.141 DC2: the cache reads no compute engine state)
+    void SynchronizeComputeDescriptors(const RenderView::ComputeTables& tables);
 
     /// Updates the Render Targets if they can be rescaled
     /// @retval True if the Render Targets have been rescaled.

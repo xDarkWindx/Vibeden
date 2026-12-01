@@ -3547,7 +3547,7 @@ void RasterizerVulkan::DrawTexture() {
     }
     std::scoped_lock l{texture_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark l_mark; // PD2-E4-B2: waits for R check it
-    texture_cache.SynchronizeDescriptors(false);
+    texture_cache.SynchronizeGraphicsDescriptors();
     texture_cache.UpdateRenderTargets(false);
 
     UpdateDynamicStates(pipeline_cache.CurrentGraphicsPipeline());

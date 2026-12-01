@@ -9,6 +9,8 @@
 #include <numeric>
 #include "common/cityhash.h"
 #include "common/settings.h"
+#include "video_core/engines/kepler_compute.h"
+#include "video_core/render_view.h"
 #include "video_core/renderer_opengl/gl_compute_pipeline.h"
 #include "video_core/renderer_opengl/gl_shader_manager.h"
 #include "video_core/renderer_opengl/gl_shader_util.h"
@@ -91,7 +93,8 @@ void ComputePipeline::Configure() {
                                               desc.is_written, {}, desc.indirect_offset);
         ++ssbo_index;
     }
-    texture_cache.SynchronizeDescriptors(true);
+    // docs/critical-path-study.md 10.141 DC2: the tables are read from the engine here, not by the texture cache.
+    texture_cache.SynchronizeComputeDescriptors(VideoCommon::RenderView::ReadComputeTables(*kepler_compute));
 
     boost::container::static_vector<VideoCommon::ImageViewInOut, MAX_TEXTURES + MAX_IMAGES> views;
     boost::container::static_vector<VideoCommon::SamplerId, MAX_TEXTURES> samplers;

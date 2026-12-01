@@ -690,6 +690,11 @@ MUTATIONS = {
     "census-alone-counts-many": ("const bool single = std::has_single_bit(refusals);", "const bool single = refusals != 0;"),
     "census-would-post-not-counted": ("            would_post.fetch_add(1, std::memory_order_relaxed);\n            return;",
                                       "            return;"),
+    # DC2: the compute tables read by the caller.
+    "compute-tables-linked-tsc-ignored": (".tsc_limit = linked_tsc ? tic_limit : static_cast<std::uint32_t>(engine.regs.tsc.limit),",
+                                          ".tsc_limit = (void(linked_tsc), static_cast<std::uint32_t>(engine.regs.tsc.limit)),"),
+    "compute-tables-tic-limit-from-tsc": ("const std::uint32_t tic_limit = engine.regs.tic.limit;",
+                                          "const std::uint32_t tic_limit = engine.regs.tsc.limit;"),
     "update-packet-size": ("    static constexpr std::size_t kPairs = 512;\n    Delta<kPairs> delta;", "    static constexpr std::size_t kPairs = 511;\n    Delta<kPairs> delta;"),
 }
 

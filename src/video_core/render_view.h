@@ -2474,6 +2474,32 @@ struct ComputeSidesPlan {
     return {ComputeSidesMode::Split, ComputeSidesReason::Split};
 }
 
+/// docs/critical-path-study.md 10.141 DC2: the compute TIC and TSC as the texture cache synchronizes them, read from the
+/// engine by the caller so that the cache reads no compute engine state (DC3 carries them in the posted dispatch).
+struct ComputeTables {
+    std::uint64_t tic_address{};
+    std::uint32_t tic_limit{};
+    std::uint64_t tsc_address{};
+    std::uint32_t tsc_limit{};
+
+    [[nodiscard]] constexpr bool operator==(const ComputeTables&) const noexcept = default;
+};
+
+/// The tables of a compute engine (Tegra::Engines::KeplerCompute, or a test's stand-in with the same fields). With
+/// linked_tsc the samplers are indexed through the header index, so the TSC takes the TIC's limit; its address stays
+/// the TSC register's, as the cache read it before DC2.
+template <class Engine>
+[[nodiscard]] ComputeTables ReadComputeTables(const Engine& engine) {
+    const bool linked_tsc = engine.launch_description.linked_tsc != 0;
+    const std::uint32_t tic_limit = engine.regs.tic.limit;
+    return ComputeTables{
+        .tic_address = engine.regs.tic.Address(),
+        .tic_limit = tic_limit,
+        .tsc_address = engine.regs.tsc.Address(),
+        .tsc_limit = linked_tsc ? tic_limit : static_cast<std::uint32_t>(engine.regs.tsc.limit),
+    };
+}
+
 /// docs/critical-path-study.md 10.141 DC1, the census of DC3: the reasons a direct dispatch would take the path of today
 /// once dispatches are posted (10.141 DC3 with the delta DC3-B3 of 10.142). Counted by E with compute_sides=split.
 /// Not counted here: "TIC of a written image unreadable or without a mapping" (the read DC3 adds).
