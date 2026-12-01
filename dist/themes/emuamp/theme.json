@@ -62,7 +62,7 @@
        "frame": {"image": "package:art/panel-frame.png", "slice": [4, 4, 4, 4]},
        "children": [
          {"type": "row", "gap": 3, "children": [
-           {"type": "actions", "items": [{"command": "settings", "label": "SETTINGS"}],
+           {"type": "actions", "items": [{"command": "settings", "label": "SETTINGS"}, {"command": "settings-menu:quick", "label": "AA/VOL"}],
             "look": {"font": "fonts/VT323-Regular.ttf", "size": 14, "color": "#e4e6ea", "padding": 1,
                      "frame": {"image": "package:art/button.png", "slice": [4, 4, 4, 4]},
                      "pressedFrame": {"image": "package:art/button-pressed.png", "slice": [4, 4, 4, 4]}}},
@@ -82,7 +82,11 @@
             "look": {"font": "fonts/VT323-Regular.ttf", "size": 15, "color": "#58ff74", "padding": 2, "frame": {"image": "package:art/chip-inset.png", "slice": [3, 3, 3, 3]}}},
            {"type": "status", "field": "clock",
             "look": {"font": "fonts/DSEG7Classic-Regular.ttf", "size": 15, "color": "#58ff74", "background": "#06110a", "padding": 2,
-                     "frame": {"image": "package:art/lcd-inset.png", "slice": [3, 3, 3, 3]}}}]}]}]}
+                     "frame": {"image": "package:art/lcd-inset.png", "slice": [3, 3, 3, 3]}}}]}]},
+      {"type": "panel", "id": "quick", "visible": false,
+       "children": [
+         {"type": "setting", "key": "video.antialiasing"},
+         {"type": "setting", "key": "audio.volume"}]}]}
   },
   "library": {
     "style": {"surface": "#06110a", "surfaceAlt": "#0b1d10", "border": "#1c3a22", "text": "#58ff74",
