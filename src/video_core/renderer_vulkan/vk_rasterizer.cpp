@@ -1106,6 +1106,15 @@ struct RasterizerVulkan::PostedSlot {
         Tegra::Engines::Fermi2D::Surface dst{};
         Tegra::Engines::Fermi2D::Config config{};
     } blit{};
+    /// Dispatch (docs/critical-path-study.md 10.153 DC3): the pipeline, what E's half leaves for R's (handle words, tables,
+    /// linked_tsc, descriptor range), the grid, whether the compute engine was in native mode (R's failure then goes to E,
+    /// the native_failures model of PD2-E4-B4), and E's segment after the dispatch (DC3-B2; `cont.commands` holds the
+    /// segment before).
+    ComputePipeline* compute_pipeline{};
+    ComputePipeline::PostedHalf dispatch_half;
+    std::array<u32, 3> grid{};
+    bool native_dispatch{};
+    VideoCommon::BufferCommands::SlotCommands after_commands;
     /// PD2-CARRY: the counter resets and reports E accepted before this packet; R plays them first, in order.
     VideoCommon::RenderView::CarriedQueue<> carried{};
 };
@@ -1317,38 +1326,59 @@ struct RasterizerVulkan::PostedDraws {
     [[nodiscard]] bool NoteBlitSurfaces(Tegra::MemoryManager& memory, const Tegra::Engines::Fermi2D::Surface& src,
                                         const Tegra::Engines::Fermi2D::Surface& dst, std::uint64_t packet) {
         const std::uint64_t generation = memory.CommandMapGeneration();
-        bool named = true;
         const auto mark = [&](const Tegra::Engines::Fermi2D::Surface& surface) {
-            const GPUVAddr gpu_addr = surface.Address();
             const VideoCommon::ImageInfo info(surface);
-            const std::uint64_t size = VideoCommon::CalculateGuestSizeInBytes(info);
-            if (gpu_addr == 0 || size == 0) {
-                named = false;
-                return;
-            }
-            GPUVAddr expected = gpu_addr;
-            for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_addr, size)) {
-                const auto device_address = memory.GpuToCpuAddress(segment_gpu);
-                if (segment_gpu != expected || segment_size == 0 || !device_address) {
-                    named = false; // a hole or an unmapped segment
-                    return;
-                }
-                marks.MarkImage(*device_address, segment_size);
-                marks.MarkRenderTarget(*device_address, segment_size);
-                pending.Raise(*device_address, segment_size, packet, VideoCommon::PendingKind::Blit);
-                expected += segment_size;
-            }
-            if (expected != gpu_addr + size) {
-                named = false; // an unmapped tail
-            }
+            return MarkSurfacePages(memory, surface.Address(), VideoCommon::CalculateGuestSizeInBytes(info), packet);
         };
-        mark(src);
-        if (named) {
-            mark(dst);
-        }
+        const bool named = mark(src) && mark(dst);
         // The generation again after the translations (the guard's rule, as NoteRenderTargets).
         std::atomic_thread_fence(std::memory_order_acquire);
         return named && VideoCommon::RenderPages::GuardStable(generation, memory.CommandMapGeneration());
+    }
+
+    /// One surface's device pages as an image's and a render target's (sticky), with `packet` as their pending position
+    /// of kind Blit (a written compute image too: the sticky kind only exaggerates, 10.163 item 4). False: a page not named
+    /// (a hole, an unmapped segment or tail); what was marked stays, which only makes later checks stricter. The caller
+    /// reads the mapping generation before and after (the guard's rule).
+    [[nodiscard]] bool MarkSurfacePages(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, std::uint64_t size,
+                                        std::uint64_t packet) {
+        if (gpu_addr == 0 || size == 0) {
+            return false;
+        }
+        GPUVAddr expected = gpu_addr;
+        for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_addr, size)) {
+            const auto device_address = memory.GpuToCpuAddress(segment_gpu);
+            if (segment_gpu != expected || segment_size == 0 || !device_address) {
+                return false; // a hole or an unmapped segment
+            }
+            marks.MarkImage(*device_address, segment_size);
+            marks.MarkRenderTarget(*device_address, segment_size);
+            pending.Raise(*device_address, segment_size, packet, VideoCommon::PendingKind::Blit);
+            expected += segment_size;
+        }
+        return expected == gpu_addr + size; // false: an unmapped tail
+    }
+
+    /// docs/critical-path-study.md 10.147 DC3-B4, E at a posted dispatch: the compute TIC and TSC join the guarded pools as
+    /// the 3D's do (NotePools: sticky marks, kind Pool), with this packet as their last use, so that a stream write E makes
+    /// over them before R played the dispatch waits for it.
+    void NoteComputePools(Tegra::MemoryManager& memory, const VideoCommon::RenderView::ComputeTables& tables,
+                          std::uint64_t packet) {
+        using PoolSet = VideoCommon::RenderPages::PoolSet;
+        const u64 generation = memory.CommandMapGeneration();
+        const auto mark = [this, packet](const VideoCommon::RenderPages::PoolParams& params,
+                                         std::vector<PoolSet::DeviceRange>& ranges) {
+            MarkPool(params, packet, ranges);
+        };
+        const auto release = [this](std::span<const PoolSet::DeviceRange> ranges, std::uint64_t last_use) {
+            ReleasePool(ranges, last_use);
+        };
+        VideoCommon::RenderView::ForEachComputePool(tables, [&](std::uint64_t address, std::uint32_t limit) {
+            pools.Note({address, limit, &memory}, generation, packet, mark, release);
+        });
+        if (ledger_marks) {
+            VideoCommon::RenderMarks::counters.pool_uses.fetch_add(2, std::memory_order_relaxed);
+        }
     }
 
     /// `ranges`: the device ranges marked, contiguous ones joined (the kept pool's, 10.153 U4).
@@ -1597,6 +1627,27 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             LOG_WARNING(Render_Vulkan,
                         "[RenderThread] macro_query_reads=stale is inactive: it acts only with render_thread=on (here "
                         "render_thread is not running posted draws); macro reads stay exact");
+        }
+    }
+    // docs/critical-path-study.md 10.153 DC3: posted_dispatch=on acts only with render_thread=on and compute_sides=split;
+    // said once either way when it is on (off: nothing is said and every dispatch runs as before).
+    static_assert(static_cast<int>(VideoCommon::RenderView::PostedDispatchMode::On) ==
+                  static_cast<int>(Core::Policy::PostedDispatch::On));
+    if (Core::Policy::Session().posted_dispatch == Core::Policy::PostedDispatch::On) {
+        const bool split = Core::Policy::Session().compute_sides == Core::Policy::ComputeSides::Split;
+        posted_dispatch_on = render_thread_on && split;
+        if (posted_dispatch_on) {
+            LOG_INFO(Render_Vulkan,
+                     "[PostedDispatch] posted_dispatch=on (relaxed, declared; docs/critical-path-study.md 10.153 DC3): a "
+                     "direct compute dispatch is posted to the render thread (buffer half and marks on the back thread, "
+                     "texture half and dispatch on the render thread); refusals take the path of before, counted on the "
+                     "\"Posted dispatch\" line; list copies and early downloads it leaves catch the render thread up after "
+                     "the post (10.168 option A)");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[PostedDispatch] posted_dispatch=on is inactive: it needs render_thread=on (here {}) and "
+                        "compute_sides=split (here {}); every dispatch runs as before",
+                        render_thread_on ? "on" : "not running posted draws", split ? "split" : "joint");
         }
     }
     // docs/critical-path-study.md 10.37.2 and 10.40: e2_samples_budget acts only on the posted path (render_thread=on);
@@ -3192,6 +3243,8 @@ void RasterizerVulkan::PlayPosted(void* slot) {
     PostedSlot& posted_slot = *static_cast<PostedSlot*>(slot);
     if (posted_slot.kind == VideoCommon::RenderView::PacketKind::Draw) {
         posted_slot.rasterizer->PlayDraw(posted_slot);
+    } else if (posted_slot.kind == VideoCommon::RenderView::PacketKind::Dispatch) {
+        posted_slot.rasterizer->PlayDispatch(posted_slot);
     } else {
         posted_slot.rasterizer->PlayOutsideDraw(posted_slot);
     }
@@ -3545,6 +3598,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     case RV::PacketKind::WaitForIdle:
     case RV::PacketKind::Draw:
     case RV::PacketKind::BufferOp: // played above
+    case RV::PacketKind::Dispatch: // PlayDispatch
         break;
     }
 }
@@ -4452,7 +4506,364 @@ void RecordDispatchBarrier(Scheduler& scheduler) {
 }
 } // Anonymous namespace
 
+// docs/critical-path-study.md 10.153 DC3 with the decisions of 10.168 item 2. The third rule (10.156): new locks, none (R
+// takes only the texture cache's, as for a posted draw, never the buffer cache's); new waits, the packet's slot (as a draw's)
+// and nothing else (the option A catch-up below is the entry catch-up of before, in fewer dispatches and later); work that
+// leaves E, the texture half, the bind and the dispatch's record (to R), while the capture, the buffer half, the scatter's
+// record and the marks stay on E.
+// DC3-B1 (10.142): every reader of a buffer range, on any thread, decides by the marks E puts at the post (the GPU-written
+// marks of the storage binds, set by the buffer half below at E's place in the stream), never by R's state.
+bool RasterizerVulkan::TryPostDispatch() {
+    namespace RV = VideoCommon::RenderView;
+    namespace RT = VideoCommon::RenderThread;
+    namespace BackStats = VideoCommon::BackStats;
+    RT::ThrowIfFatalHalt();
+    auto& counters = RV::posted_dispatch_counters;
+    const auto refuse = [](RV::DispatchPostRefusal reason) {
+        RV::posted_dispatch_counters.NoteDecision(reason);
+        return false;
+    };
+    // posted_dispatch_on: the policy, render_thread=on and compute_sides=split, settled at creation.
+    RV::DispatchPostFacts facts;
+    facts.mode = RV::PostedDispatchMode::On;
+    facts.split_sides = true;
+    // Only E posts, with R's view attached (as BeginPostedPacket).
+    facts.view_ready = render_thread->OnLender() && !render_thread->OnRender() && render_view->engine != nullptr &&
+                       maxwell3d != nullptr;
+    // The posted draw's set (TryPostDraw): what reads E's state from the body, or a statistic that reaches the buffer cache
+    // from the texture side.
+    facts.diagnostic = diag_skip != VideoCommon::DiagSkip::Mode::Off ||
+                       VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed) || BackStats::SidesProbes() ||
+                       VideoCommon::CompactTextureStats::Enabled() ||
+                       BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors,
+                                         VideoCommon::BackStatsSelection::Level::Full) ||
+                       BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures,
+                                         VideoCommon::BackStatsSelection::Level::Full);
+    facts.buffer_sync = Settings::IsGPUFenceBehaviorAccurate();
+    facts.indirect =
+        kepler_compute->GetIndirectListSlot().has_value() || kepler_compute->GetIndirectComputeAddress().has_value();
+    if (const RV::DispatchPostRefusal reason = RV::DecideDispatchPost(facts); reason != RV::DispatchPostRefusal::Posted) {
+        return refuse(reason);
+    }
+    const VideoCommon::BackStats::ScopedSharedTime compute_time{VideoCommon::BackStats::shared.compute};
+    // 10.168 item 3: R's native failures reach the shared context at E's next post or catch-up (PD2-E4-B4).
+    TakeNativeFailures();
+    Scheduler::MarkCappedThread(); // PD2-E4-B3: E's waits past the cap catch the render thread up
+    auto& posted = *posted_draws;
+    // A shader removal may destroy a pipeline an unplayed packet holds: R plays everything first (as TryPostDraw).
+    if (pipeline_cache.HasPendingRemovals()) {
+        CatchUpRender(RV::CatchUpSite::Other);
+    }
+    // 10.168 item 1: E's part of the entry of before is its memory manager's cache; no FlushWork here (R owns draw_counter
+    // and closes the packet's submission by MaybeSubmitAfterPlay).
+    gpu_memory->FlushCaching();
+    ComputePipeline* const pipeline = pipeline_cache.CurrentComputePipeline();
+    facts.pipeline_ready = pipeline != nullptr && pipeline->IsBuilt();
+    facts.texel_buffers = pipeline != nullptr && pipeline->HasTexelBuffers();
+    const auto& qmd = kepler_compute->launch_description;
+    const std::array<u32, 3> grid{qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z};
+    const std::array<u32, 3> max_grid{device.GetMaxComputeWorkGroupCount()};
+    facts.grid_in_limits = grid[0] <= max_grid[0] && grid[1] <= max_grid[1] && grid[2] <= max_grid[2];
+    if (const RV::DispatchPostRefusal reason = RV::DecideDispatchPost(facts); reason != RV::DispatchPostRefusal::Posted) {
+        return refuse(reason);
+    }
+    // The slot of the next packet must be free before E writes into it.
+    const std::uint64_t number = render_thread->Posted() + 1;
+    if (number > posted.slots.size()) {
+        RV::PostedDispatchCounters::Add(counters.slot_waits, 1);
+        NoteWaitInsideHalf();
+        const TimedWait timed{OtherWaitCounter(RV::OtherWait::PacketSlot), &BackStats::Stamp}; // L4-0
+        if (const std::uint64_t slept = render_thread->WaitPlayedSlept(number - posted.slots.size()); slept != 0) {
+            RV::CheckCounters::Add(RV::checks.slot_wait_sleep_ticks, slept); // PD2-E5-D1
+        }
+        RT::ThrowIfFatalHalt();
+    }
+    PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
+    // 10.141: the handle words before the post, with no cache lock held (the capture reads guest memory only).
+    pipeline->CaptureForPost(*kepler_compute, *gpu_memory, slot.dispatch_half);
+    // 10.141 DC3: each written image's pages, read from its TIC entry, are marked as a blit's surfaces (NoteBlitSurfaces;
+    // the position of kind Blit, 10.168 item 4: the sticky kind only exaggerates), so that E's stream writes over them
+    // wait for this packet. An entry past the pool, unmapped or naming pages not all mapped refuses the post (what was
+    // marked stays: stricter later checks only).
+    const std::uint64_t generation = gpu_memory->CommandMapGeneration();
+    bool images_named = true;
+    std::uint64_t written_images = 0;
+    pipeline->ForEachWrittenImageIndex(slot.dispatch_half, [&](u32 index) {
+        if (!images_named) {
+            return;
+        }
+        const std::optional<std::uint64_t> entry_address = RV::ComputeTicEntryAddress(slot.dispatch_half.tables, index);
+        if (!entry_address || !gpu_memory->GpuToCpuAddress(*entry_address, sizeof(Tegra::Texture::TICEntry))) {
+            images_named = false;
+            return;
+        }
+        Tegra::Texture::TICEntry entry{};
+        gpu_memory->ReadBlockUnsafe(*entry_address, &entry, sizeof(entry));
+        const VideoCommon::ImageInfo info(entry);
+        images_named = posted.MarkSurfacePages(*gpu_memory, entry.Address(), VideoCommon::CalculateGuestSizeInBytes(info),
+                                               number);
+        ++written_images;
+    });
+    // The generation again after the translations (the guard's rule, as NoteBlitSurfaces).
+    std::atomic_thread_fence(std::memory_order_acquire);
+    facts.written_images_named =
+        images_named && VideoCommon::RenderPages::GuardStable(generation, gpu_memory->CommandMapGeneration());
+    if (const RV::DispatchPostRefusal reason = RV::DecideDispatchPost(facts); reason != RV::DispatchPostRefusal::Posted) {
+        return refuse(reason);
+    }
+    // PD2-E4-B2: E's half holds the buffer cache's mutex and must not wait for R inside it: descriptor room is made first.
+    if (!guest_descriptor_queue.Fits(pipeline->DescriptorEntryCount())) [[unlikely]] {
+        RV::PostedDispatchCounters::Add(counters.room_catch_ups, 1);
+        CatchUpRender(RV::CatchUpSite::DescriptorRoom);
+    }
+    // PD2-E4-B3: a caught-up moment before E stamps for this dispatch moves the cap to the open tick (the first arms it);
+    // from here to the post no submission (E stamps ticks for the dispatch's buffers and staging).
+    if (render_thread->CaughtUp()) {
+        capped_ticks.Arm(scheduler.CurrentTick());
+    }
+    submit_gate.BeginPrepare();
+    struct PrepareScope {
+        RT::SubmitGate& gate;
+        bool open{true};
+        void End() {
+            if (std::exchange(open, false)) {
+                gate.EndPrepare();
+            }
+        }
+        ~PrepareScope() {
+            End();
+        }
+    } prepare{submit_gate};
+    slot.kind = RV::PacketKind::Dispatch;
+    slot.rasterizer = this;
+    slot.pipeline = nullptr;
+    slot.compute_pipeline = pipeline;
+    slot.number = number;
+    slot.grid = grid;
+    slot.native_dispatch = kepler_compute->IsNativeMode();
+    slot.cont.commands.Begin(number);
+    slot.cont.retained_wfi_joins.clear();
+    slot.cont.number = number;
+    slot.cont.replayed = false;
+    slot.cont.descriptor_data = nullptr;
+    slot.cont.draw_start = nullptr;
+    slot.after_commands.Begin(number);
+    slot.configured = false;
+    const bool writes_storage = pipeline->WritesStorage();
+    std::exception_ptr half_error; ///< a Shader::Exception of E's half: posted with its commands, rethrown after
+    bool list_pending = false;
+    bool early_pending = false;
+    {
+        // E's half: the buffer side and the scatter, each segment detached into the slot, inside the prepare gate and one
+        // SetDeferRetireWaits (DC3-B2).
+        std::scoped_lock lock{buffer_cache.mutex};
+        const RT::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        buffer_cache.runtime.BeginStorageBatch(kepler_compute->IsNativeMode());
+        buffer_cache.BeginListCopyProducer();
+        RenderHalves::phase = RenderHalves::Phase::EHalf;
+        RenderHalves::continuation = &slot.cont;
+        buffer_cache.runtime.SetDeferRetireWaits(true); // PD2-E4-B3: nothing in the half waits for a tick
+        SCOPE_EXIT {
+            buffer_cache.runtime.SetDeferRetireWaits(false);
+            RenderHalves::continuation = nullptr;
+            RenderHalves::phase = RenderHalves::Phase::Whole;
+            buffer_cache.EndListCopyProducer();
+        };
+        namespace BC = VideoCommon::BufferCommands;
+        // A forced replay inside the half reached the scheduler on E: the line's alarm (counted with the statistics on).
+        const bool counting = VideoCommon::BackStats::Enabled();
+        const auto forced = [] {
+            u64 total = 0;
+            for (const u64 count : BC::stats.forced) {
+                total += count;
+            }
+            return total;
+        };
+        const u64 forced_before = counting ? forced() : 0;
+        std::optional<BufferCacheRuntime::DrawCommandsScope> scope;
+        const auto detach_into = [&scope](BC::SlotCommands& commands) {
+            if (scope) {
+                (void)scope->Detach(commands.Target());
+                scope.reset();
+            }
+        };
+        try {
+            RV::PreparePostedDispatch(
+                [&] {
+                    scope.emplace(buffer_cache.runtime);
+                    pipeline->ConfigureBufferHalf(scheduler, buffer_cache, slot.dispatch_half);
+                },
+                [&] { detach_into(slot.cont.commands); },
+                [&] {
+                    // After the dispatch on R: the scatter of written grouped storage (nothing without one).
+                    scope.emplace(buffer_cache.runtime);
+                    buffer_cache.runtime.FlushStorageWrites();
+                },
+                [&] { detach_into(slot.after_commands); });
+            slot.configured = true;
+        } catch (const Shader::Exception&) {
+            half_error = std::current_exception();
+        } catch (...) {
+            // Anything else leaves E's runtime with commands no packet carries: the session stops (as a posted WFI's).
+            RT::PublishFatalHalt();
+            slot.cont.commands.Begin(number);
+            slot.after_commands.Begin(number);
+            LOG_CRITICAL(Render_Vulkan, "[PostedDispatch] the buffer half failed after opening its command scope");
+            throw;
+        }
+        if (counting) {
+            RV::PostedDispatchCounters::Add(counters.replayed_early, forced() - forced_before);
+        }
+        // 10.168 item 2 (option A): what this dispatch leaves to record after it, read under the lock it was made in.
+        list_pending = buffer_cache.HasPendingListCopies();
+        early_pending = buffer_cache.HasEarlyPending();
+    }
+    if (slot.configured) {
+        // DC3-B4: the compute TIC and TSC R reads join the guarded pools, this packet their last use.
+        posted.NoteComputePools(*gpu_memory, slot.dispatch_half.tables, number);
+    }
+    // PD2-CARRY: the pending resets and reports ride in this packet (R plays them first).
+    const bool took_carried = !posted.pending_carried.Empty();
+    if (took_carried) {
+        posted.pending_carried.TakeAll(slot.carried);
+        RV::CheckCounters::Add(RV::checks.carried_in_other, slot.carried.Size());
+    } else {
+        slot.carried.Clear();
+    }
+    const std::uint64_t posted_number = render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
+    if (took_carried) {
+        posted.has_pending_carried.store(false, std::memory_order_release); // after the post (see TryPostDraw)
+    }
+    prepare.End(); // the packet is known to R: a submission now waits for it (MaybeSubmitAfterPlay)
+    // DC3-B1 item 2: storage written by the dispatch reaches guest memory through this packet; a list cut of the split's
+    // front waits up to it (N1). 10.168 item 4: its ranges raise no pending position (no reader asks for that kind yet).
+    if (writes_storage && posted_number != 0) {
+        render_thread->PublishGuestWriteMark(posted_number);
+    }
+    counters.NoteDecision(RV::DispatchPostRefusal::Posted);
+    RV::PostedDispatchCounters::Add(counters.written_images, written_images);
+    if (BackStats::Enabled()) {
+        BackStats::NoteWorkOutcome(VideoCommon::WorkOutcomes::Event::DispatchRecorded);
+    }
+    if (half_error) {
+        // As the path of before: the exception reaches the engine (native mode: the dispatch refused, logged there); the
+        // list copies and early downloads stay queued for the next producer.
+        RV::PostedDispatchCounters::Add(counters.e_half_failed, 1);
+        std::rethrow_exception(half_error);
+    }
+    // 10.168 item 2, option A: the copies of the list pages the dispatch wrote and the early downloads pending must enter
+    // the scheduler after its commands. E catches R up with no lock held, then records them as the path of before does.
+    const RV::DispatchCatchUp catch_up = RV::DecideDispatchCatchUp(list_pending, early_pending);
+    if (catch_up != RV::DispatchCatchUp::None) {
+        counters.NoteCatchUp(catch_up);
+        CatchUpRender(RV::CatchUpSite::DispatchCompute);
+        bool flush = false;
+        {
+            std::scoped_lock lock{buffer_cache.mutex};
+            const RT::CacheLockMark lock_mark;
+            const bool list_flush = buffer_cache.RecordListedPageCopies();
+            const bool early_flush = buffer_cache.RecordEarlyDownloads();
+            flush = VideoCommon::DiagCeiling::Flushes(diag_ceiling, early_flush, list_flush);
+            NoteDiagCeilingSkipped(VideoCommon::DiagCeiling::CountsSkippedFlush(diag_ceiling, early_flush, list_flush));
+        }
+        if (flush) {
+            // R caught up: E owns the scheduler again, as on the path of before (docs/draw-path-plan.md 32.42).
+            const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::DispatchListCopies};
+            scheduler.Flush();
+        }
+    }
+    return true;
+}
+
+void RasterizerVulkan::PlayDispatch(PostedSlot& slot) {
+    namespace RV = VideoCommon::RenderView;
+    namespace RP = VideoCommon::RenderPages;
+    auto& counters = RV::posted_dispatch_counters;
+    Scheduler::MarkCappedThread(); // the render thread records: its waits follow the cap
+    RP::playing_packet = slot.number;
+    SCOPE_EXIT {
+        RP::playing_dispatch = false;
+        RP::playing_packet = 0;
+    };
+    // PD2-E4-B3: until Done below, a wait R makes publishes no cap; the submission comes after every command of the packet.
+    VideoCommon::RenderThread::RenderCap::Played played;
+    SCOPE_EXIT {
+        MaybeSubmitAfterPlay(slot.number);
+    };
+    std::unique_lock texture_lock{texture_cache.mutex, std::defer_lock};
+    std::optional<VideoCommon::RenderThread::CacheLockMark> lock_mark; // PD2-E4-B2: waits for R check it
+    RV::PlayPostedDispatch(
+        [&] { PlayCarried(slot); }, // PD2-CARRY: before the lock, as a posted draw's
+        [&] {
+            // Under the texture cache's lock only, as a posted draw's half (never the buffer cache's).
+            texture_lock.lock();
+            lock_mark.emplace();
+            buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number), {}, slot.number);
+        },
+        [&] {
+            if (!slot.configured) {
+                return false; // E's half threw: counted and rethrown there; only its commands are replayed
+            }
+            RP::playing_dispatch = true;
+            bool configured = false;
+            try {
+                configured = slot.compute_pipeline->ConfigureTextureHalf(scheduler, texture_cache, slot.dispatch_half);
+            } catch (const Shader::Exception& exception) {
+                static std::atomic<u64> failures{};
+                if (const u64 count = ++failures; count <= 8 || std::has_single_bit(count)) {
+                    LOG_ERROR(Render_Vulkan, "Compute descriptor binding failed on a posted dispatch: {} ({} so far)",
+                              exception.what(), count);
+                }
+            }
+            RP::playing_dispatch = false;
+            return configured;
+        },
+        [&] {
+            scheduler.RequestOutsideRenderPassOperationContext();
+            RecordDispatchBarrier(scheduler);
+            scheduler.Record([pipeline = slot.compute_pipeline, dim = slot.grid](vk::CommandBuffer cmdbuf) {
+                if (!pipeline->IsBound()) {
+                    return;
+                }
+                cmdbuf.Dispatch(dim[0], dim[1], dim[2]);
+            });
+            scheduler.NoteComputeDispatch();
+            if (GPU::Logging::IsActive() && Settings::values.gpu_log_vulkan_calls.GetValue()) {
+                GPU::Logging::GPULogger::GetInstance().LogVulkanCall(
+                    "vkCmdDispatch",
+                    fmt::format("groupCountX={}, groupCountY={}, groupCountZ={}", slot.grid[0], slot.grid[1],
+                                slot.grid[2]),
+                    VK_SUCCESS);
+            }
+        },
+        [&] {
+            if (!slot.configured) {
+                return;
+            }
+            // As Configure's false on the path of before: counted, with the health sign; in native mode the failure goes
+            // to E, the owner of the shared native context, which sets the flag at its next post or catch-up (10.168
+            // item 3, PD2-E4-B4). Residual risk, as the draw's: the engine already answered this dispatch true.
+            RV::PostedDispatchCounters::Add(counters.play_failed, 1);
+            VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchConfigure);
+            if (slot.native_dispatch) {
+                RV::PostedDispatchCounters::Add(counters.native_failures, 1);
+                native_failures.fetch_add(1, std::memory_order_release);
+            }
+        },
+        [&] {
+            // The scatter of written grouped storage, after the dispatch (DC3-B2: the joins of retained buffers recorded
+            // with the packet's last commands).
+            buffer_cache.runtime.ReplayDetached(slot.after_commands.For(slot.number), slot.cont.retained_wfi_joins,
+                                                slot.number);
+        },
+        [&] { played.Done(); });
+}
+
 void RasterizerVulkan::DispatchCompute() {
+    // docs/critical-path-study.md 10.153 DC3: a posted dispatch does not catch R up; a refusal takes the path of before.
+    if (posted_dispatch_on && TryPostDispatch()) {
+        return;
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::DispatchCompute);
     if (VideoCommon::DiagSkip::SkipsDispatch(diag_skip)) [[unlikely]] {
         NoteDiagSkipped(false);

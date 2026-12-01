@@ -515,6 +515,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         STATS_LINE(Perf, Basic, false, "{}", RenderView::FormatComputeSides(sides, seconds));
     }
 
+    // docs/critical-path-study.md 10.153 DC3: printed at every level while posted_dispatch=on (inactive without the render
+    // thread or the split order: zeros, said at start as [PostedDispatch]); a forced replay inside the back thread's half
+    // (must be 0) is the line's alarm. Taken every window.
+    if (const RenderView::PostedDispatchCounters::Snapshot dispatch = RenderView::posted_dispatch_counters.Take();
+        Core::Policy::Session().posted_dispatch == Core::Policy::PostedDispatch::On) {
+        STATS_LINE(Perf, Basic, dispatch.replayed_early != 0, "{}",
+                   RenderView::FormatPostedDispatch(
+                       dispatch, RenderPages::counters.dispatch_images.load(std::memory_order_relaxed), seconds));
+    }
+
     // docs/critical-path-study.md 10.133 T2: printed at every level while cpu_write_texture_notice is not locked (Vulkan
     // only: zeros on the other renderers); verify's disagreement (must be 0) is the line's alarm. Map counts only with the
     // statistics on, verify always. Taken every window.

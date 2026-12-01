@@ -310,6 +310,11 @@ private:
     /// PD2-E4-B4, E: the render thread's native failures reach the shared context.
     void TakeNativeFailures();
     void PlayDraw(PostedSlot& slot);
+    /// docs/critical-path-study.md 10.153 DC3 (posted_dispatch=on), E: posts a direct dispatch; false: the refusal is
+    /// counted and the caller takes the path of before (R caught up at its entry).
+    bool TryPostDispatch();
+    /// DC3, R: plays a posted dispatch from its slot.
+    void PlayDispatch(PostedSlot& slot);
     /// docs/draw-path-plan.md 32 (PD-2 E5), E: the next slot for a packet outside draws (waits for room like a draw), or
     /// null when E cannot post here (not E, no view engine); then EndPostedPacket fills the view update and posts it.
     PostedSlot* BeginPostedPacket();
@@ -547,6 +552,9 @@ private:
     /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): macro_query_reads=stale and render_thread=on (inactive, said in the
     /// log, otherwise).
     bool macro_query_reads_stale{};
+    /// docs/critical-path-study.md 10.153 DC3: posted_dispatch=on with render_thread=on and compute_sides=split (inactive,
+    /// said in the log, otherwise; set once at creation).
+    bool posted_dispatch_on{};
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; read once, the policy is frozen per process): guest
     /// reads of native channels take the buffer cache's read traps (GetFlushArea, FlushRegionForRead).
     const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};

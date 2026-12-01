@@ -1147,7 +1147,9 @@ enum class CatchUpSite : std::uint8_t {
 /// Blit (docs/critical-path-study.md 10.129 B1, posted_blit=on): a Fermi2D surface copy whose answer E knows before it runs.
 /// BufferOp (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=on): a DMA buffer copy or clear E ran in a detached
 /// command scope; R replays its commands.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit, BufferOp };
+/// Dispatch (docs/critical-path-study.md 10.153 DC3, posted_dispatch=on): a direct compute dispatch whose buffer half E ran;
+/// R replays E's segment before, runs the texture half and the dispatch, then replays the segment after.
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit, BufferOp, Dispatch };
 
 /// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): a samples-counter reset or report E accepted for R that rides in the
 /// next packet E posts, instead of a packet of its own. R plays them first, in the order E accepted them. The values are the

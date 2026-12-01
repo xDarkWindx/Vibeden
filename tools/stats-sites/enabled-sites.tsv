@@ -42,10 +42,10 @@ src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	5	alarm	if (VideoCommon::Ba
 src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	1	frame-stats	if (frame_stats == nullptr || !VideoCommon::BackStats::Enabled()) {	D2 refusals
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr, RT::DefaultSpins,	render thread: the clock of E sleeps and the counts (per packet from medium)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime clear_time{VideoCommon::BackStats::shared.clear};	Back thread: clear (per command)
-src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	basic-wait	const VideoCommon::BackStats::ScopedSharedTime compute_time{VideoCommon::BackStats::shared.compute};	Back thread: compute (per command)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime compute_time{VideoCommon::BackStats::shared.compute};	Back thread: compute (per command; a posted dispatch too)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	4	basic-wait	const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};	Back thread: dma (per command)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};	Back thread: inline upload (per command)
-src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	policy-line	const bool counting = VideoCommon::BackStats::Enabled();	render thread: marks; posted buffer ops: replayed early
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	3	policy-line	const bool counting = VideoCommon::BackStats::Enabled();	render thread: marks; posted buffer ops and posted dispatch: replayed early
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_begin = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	basic-line	const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	Back thread: draws and prepare (two stamps per draw)
@@ -53,7 +53,7 @@ src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (!samples_budg
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (skipped && VideoCommon::BackStats::Enabled()) {	diag_ceiling=early-no-flush: counts the early-copy flushes not made (only with the policy on)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (split_sides && BackStats::Enabled()) {	compute_sides=split: the orders and the DC3 census (Compute sides line; only with the policy on)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	alarm	if (BackStats::Enabled() && !outcome_noted) {	Work outcomes: exceptions
-src/video_core/renderer_vulkan/vk_rasterizer.cpp	8	basic-line+alarm+policy-line+verify	if (BackStats::Enabled()) {	draws of skipped diagnostics; Work outcomes and mesh refusals (alarm); render thread checks; held mirror verify
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	9	basic-line+alarm+policy-line+verify	if (BackStats::Enabled()) {	draws of skipped diagnostics; Work outcomes and mesh refusals (alarm), a posted dispatch's outcome; render thread checks; held mirror verify
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	11	basic-line+policy-line	if (VideoCommon::BackStats::Enabled()) {	Vulkan worker: empty flushes skipped; render thread checks (carried packets, WFI, conditional rendering, macro reads, exact flush clean, payload reports on E)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	policy-line	VideoCommon::DrawShortcuts::texture_notice_counters, VideoCommon::BackStats::Enabled());	CPU write texture notice: map before and after the store (the component's count argument)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (posted_draws->wfi_sync_pages.Note(address, width) && VideoCommon::BackStats::Enabled()) {	render thread checks
