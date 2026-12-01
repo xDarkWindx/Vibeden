@@ -190,3 +190,110 @@ TEST_CASE("list page copies: the front waits only for a tick of a closed chunk",
     CHECK_FALSE(C::TickSubmitted(10, 10)); // the open chunk
     CHECK_FALSE(C::TickSubmitted(11, 10));
 }
+
+// docs/critical-path-study.md 10.144 (HT1): the second reader of the copies, the table of texture handles.
+namespace {
+using Reader = C::Reader;
+
+/// A producer wrote the page and its copy was recorded, as Produce, over a page registered for the handle table.
+void ProduceForTable(Table& table, std::uint64_t tick, int staging) {
+    table.NoteMutation(Page, 4, Kind::ProducerCopy, Reader::HandleTable);
+    const auto pending = table.TakePending();
+    REQUIRE(pending.size() == 1);
+    REQUIRE(table.RecordCopy(pending[0], tick, C::WordSet{}.set(), true, staging));
+}
+} // namespace
+
+TEST_CASE("list page copies: Register makes pages of a reader, once, up to its limit", "[list-page-copies]") {
+    Table table;
+    std::vector<std::uint64_t> added;
+    const auto on_new = [&](std::uint64_t page) { added.push_back(page); };
+    // 0x7FF0 to 0x8010 crosses two pages.
+    auto registered = table.Register(0x7FF0, 0x20, Reader::HandleTable, 8, on_new);
+    CHECK(registered.added == 2);
+    CHECK(registered.refused == 0);
+    CHECK(added == std::vector<std::uint64_t>{0x7, 0x8});
+    CHECK(table.RegisteredCount(Reader::HandleTable) == 2);
+    CHECK(table.RegisteredCount(Reader::List) == 0);
+    // Again, and one page more: only the new one is told.
+    added.clear();
+    registered = table.Register(0x7FF0, 0x1020, Reader::HandleTable, 8, on_new);
+    CHECK(registered.added == 1);
+    CHECK(added == std::vector<std::uint64_t>{0x9});
+    // The limit refuses the pages past it and counts them, never registers them.
+    added.clear();
+    registered = table.Register(0x20000, 0x4000, Reader::HandleTable, 5, on_new);
+    CHECK(registered.added == 2);
+    CHECK(registered.refused == 2);
+    CHECK(added == std::vector<std::uint64_t>{0x20, 0x21});
+    CHECK(table.RegisteredCount(Reader::HandleTable) == 5);
+    CHECK(table.CanUseCopy(0x22, Words(0, 4), Reader::HandleTable) == V::FallbackUnregistered);
+    CHECK(table.Register(0x30000, 0, Reader::HandleTable, 100, on_new).added == 0); // an empty range registers nothing
+    table.Clear();
+    CHECK(table.RegisteredCount(Reader::HandleTable) == 0);
+}
+
+TEST_CASE("list page copies: a page registered for one reader does not answer for the other", "[list-page-copies]") {
+    Table table;
+    Produce(table, 10, 1); // a list page
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 16)) == V::Hit);
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 16), Reader::HandleTable) == V::FallbackUnregistered);
+    CHECK(table.RegisteredCount(Reader::List) == 1);
+
+    Table handles;
+    handles.Register(Page, 16, Reader::HandleTable, 8, [](std::uint64_t) {});
+    ProduceForTable(handles, 10, 1);
+    CHECK(handles.CanUseCopy(PageIndex, Words(0, 16), Reader::HandleTable) == V::Hit);
+    // The page is not a list page: the list reader finds no copy for it, and a page nobody registered is no one's.
+    CHECK(handles.CanUseCopy(PageIndex, Words(0, 16)) == V::FallbackNew);
+    CHECK(handles.CanUseCopy(PageIndex + 5, Words(0, 16), Reader::HandleTable) == V::FallbackUnregistered);
+}
+
+TEST_CASE("list page copies: a mutation is one for every reader of the page; the copy is the page's", "[list-page-copies]") {
+    Table table;
+    table.Register(Page, 16, Reader::HandleTable, 8, [](std::uint64_t) {});
+    table.NoteMutation(Page, 4, Kind::ProducerCopy); // noted for the list reader: the table reads the same page
+    const auto pending = table.TakePending();
+    REQUIRE(pending.size() == 1);
+    REQUIRE(table.RecordCopy(pending[0], 10, C::WordSet{}.set(), true, 1));
+    CHECK(table.Find(PageIndex)->readers == 3); // both
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 4)) == V::Hit);
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::Hit);
+    table.NoteMutation(Page + 8, 4, Kind::Draw, Reader::HandleTable);
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 4)) == V::FallbackStale);
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::FallbackStale);
+    CHECK(table.StaleKind(PageIndex) == Kind::Draw);
+}
+
+TEST_CASE("list page copies: the handle table's copy is refused after a mutation, and before its producer's copy",
+          "[list-page-copies]") {
+    for (const Kind kind : {Kind::Draw, Kind::Inline, Kind::Clear, Kind::Upload, Kind::Delete}) {
+        INFO(static_cast<int>(kind));
+        Table table;
+        table.Register(Page, 16, Reader::HandleTable, 8, [](std::uint64_t) {});
+        ProduceForTable(table, 10, 1);
+        REQUIRE(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::Hit);
+        table.NoteMutation(Page + 8, 4, kind, Reader::HandleTable);
+        CHECK(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::FallbackStale);
+        ProduceForTable(table, 20, 2); // a new producer's copy makes it current again
+        CHECK(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::Hit);
+    }
+    // The producer wrote again and its copy is not recorded yet (the page is pending, or was dropped as unordered): the
+    // copy of the earlier producer is older than the producer and does not stand for the page.
+    Table table;
+    table.Register(Page, 16, Reader::HandleTable, 8, [](std::uint64_t) {});
+    ProduceForTable(table, 10, 1);
+    table.NoteMutation(Page + 64, 4, Kind::ProducerCopy, Reader::HandleTable);
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::FallbackStale);
+    CHECK(table.TakePending().size() == 1);
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::FallbackStale); // taken, never recorded
+}
+
+TEST_CASE("list page copies: a registered handle table page with no producer copy is new, not current", "[list-page-copies]") {
+    Table table;
+    table.Register(Page, 16, Reader::HandleTable, 8, [](std::uint64_t) {});
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::FallbackNew);
+    table.NoteMutation(Page, 4, Kind::Draw, Reader::HandleTable); // a draw is not a producer
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 4), Reader::HandleTable) == V::FallbackStale);
+    CHECK_FALSE(table.RecordCopy(PageIndex, 10, C::WordSet{}.set(), true, 1));
+}

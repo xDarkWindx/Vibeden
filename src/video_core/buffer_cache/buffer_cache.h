@@ -3490,6 +3490,7 @@ bool BufferCache<P>::ServeListPagesFromCopies() {
                                                    stats && entry->cpu_touched_copy});
                     break;
                 }
+                case C::Verdict::FallbackUnregistered: // only a reader other than the list one gets it; counted as new
                 case C::Verdict::FallbackNew:
                     if (stats) {
                         BackStats::Add(lists.copy_fallbacks_new, 1);

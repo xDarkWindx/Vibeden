@@ -31,8 +31,16 @@ using WordSet = std::bitset<WordsPerPage>;
 enum class MutationKind : std::uint8_t { ProducerCopy, Draw, Inline, Clear, Upload, Cpu, Delete };
 inline constexpr std::size_t NumMutationKinds = 7;
 
-/// Why a page did not serve its bytes from a copy (the fallback counters of LW2-D1 and LW2-D5).
-enum class Verdict : std::uint8_t { Hit, FallbackNew, FallbackIncomplete, FallbackStale };
+/// Who reads the bytes of a page through its copy (docs/critical-path-study.md 10.144, HT1). A page may have both: the
+/// copy, its staging and the mutation count belong to the page, so a mutation is one for every reader. The list reader is
+/// the front's snapshot of the command list pages; the handle table reader is the draw that reads a table of texture
+/// handles the GPU wrote (nobody consumes it yet, HT3).
+enum class Reader : std::uint8_t { List, HandleTable };
+inline constexpr std::size_t NumReaders = 2;
+
+/// Why a page did not serve its bytes from a copy (the fallback counters of LW2-D1 and LW2-D5). FallbackUnregistered:
+/// the page was never registered for that reader (only a reader other than List can get it, see CanUseCopy).
+enum class Verdict : std::uint8_t { Hit, FallbackNew, FallbackIncomplete, FallbackStale, FallbackUnregistered };
 
 /// The tick of a copy may be waited by the front only when its chunk was already closed and queued (32.40 item 2): a
 /// tick the semaphore has not reached as "current" is still an open chunk nobody has flushed.
@@ -60,11 +68,55 @@ public:
         bool complete{};
         bool stale{};
         MutationKind stale_kind{MutationKind::Draw};
+        std::uint8_t readers{}; ///< the Reader kinds registered on the page, one bit each
         Staging staging{};
+
+        [[nodiscard]] bool HasReader(Reader reader) const noexcept {
+            return (readers & (1U << static_cast<unsigned>(reader))) != 0;
+        }
     };
 
-    /// A mutation of [address, address + size) of a list page.
-    void NoteMutation(std::uint64_t address, std::uint64_t size, MutationKind kind) {
+    /// What Register did: the pages it newly registered, and those it refused for the limit.
+    struct Registered {
+        std::uint64_t added{};
+        std::uint64_t refused{};
+    };
+
+    /// Registers [address, address + size) as pages `reader` reads through copies: the pages get an entry (the mutations
+    /// the caller notes for that reader reach it from now on) and `on_new(page)` is told each page newly registered. At
+    /// most `limit` pages are registered for the reader: past it the page is refused and counted, never registered.
+    template <class OnNew>
+    Registered Register(std::uint64_t address, std::uint64_t size, Reader reader, std::uint64_t limit, OnNew&& on_new) {
+        Registered result;
+        if (size == 0) {
+            return result;
+        }
+        const std::uint64_t first = address / PageSize;
+        const std::uint64_t last = (address + size - 1) / PageSize;
+        for (std::uint64_t page = first; page <= last; ++page) {
+            const auto it = entries.find(page);
+            if (it != entries.end() && it->second.HasReader(reader)) {
+                continue;
+            }
+            if (registered[static_cast<std::size_t>(reader)] >= limit) {
+                ++result.refused;
+                continue;
+            }
+            Mark(entries[page], reader);
+            ++result.added;
+            on_new(page);
+        }
+        return result;
+    }
+
+    /// The pages registered for `reader` (by Register, or by a mutation noted for it).
+    [[nodiscard]] std::uint64_t RegisteredCount(Reader reader) const noexcept {
+        return registered[static_cast<std::size_t>(reader)];
+    }
+
+    /// A mutation of [address, address + size) of a page registered for `reader` (the list pages of the registry for List,
+    /// the pages of Register for HandleTable): the caller notes it once per reader whose pages it meets.
+    void NoteMutation(std::uint64_t address, std::uint64_t size, MutationKind kind, Reader reader = Reader::List) {
         if (size == 0) {
             return;
         }
@@ -73,6 +125,7 @@ public:
         const std::uint64_t last = last_byte / PageSize;
         for (std::uint64_t page = first; page <= last; ++page) {
             Entry& entry = entries[page];
+            Mark(entry, reader);
             if (kind == MutationKind::Cpu) {
                 const auto from = page == first ? address % PageSize : 0;
                 const auto to = page == last ? last_byte % PageSize + 1 : PageSize;
@@ -140,11 +193,15 @@ public:
         return true;
     }
 
-    /// Whether the copy of `page` is the page's content for the words the GPU wrote (`gpu_words`).
-    [[nodiscard]] Verdict CanUseCopy(std::uint64_t page, const WordSet& gpu_words) const {
+    /// Whether the copy of `page` is the page's content for the words `reader` reads (`gpu_words`: for the list reader the
+    /// words the GPU wrote, for the handle table the words of the table it reads). A page `reader` never registered has no
+    /// copy to use for it: FallbackNew for the list reader (its pages are known by the registry, not here), and
+    /// FallbackUnregistered for the others, so a page registered for one reader never answers for another.
+    [[nodiscard]] Verdict CanUseCopy(std::uint64_t page, const WordSet& gpu_words, Reader reader = Reader::List) const {
         const auto it = entries.find(page);
-        if (it == entries.end()) {
-            return Verdict::FallbackNew;
+        const bool registered_for_reader = it != entries.end() && it->second.HasReader(reader);
+        if (!registered_for_reader) {
+            return reader == Reader::List ? Verdict::FallbackNew : Verdict::FallbackUnregistered;
         }
         const Entry& entry = it->second;
         if (entry.stale || (entry.has_copy && entry.copy_writes != entry.writes)) {
@@ -199,6 +256,7 @@ public:
         }
         entries.clear();
         pending.clear();
+        registered.fill(0);
     }
 
     [[nodiscard]] std::size_t PageCount() const noexcept {
@@ -209,6 +267,13 @@ public:
     }
 
 private:
+    void Mark(Entry& entry, Reader reader) {
+        if (!entry.HasReader(reader)) {
+            entry.readers = static_cast<std::uint8_t>(entry.readers | (1U << static_cast<unsigned>(reader)));
+            ++registered[static_cast<std::size_t>(reader)];
+        }
+    }
+
     void Retire(Entry& entry) {
         retired.emplace_back(entry.copy_tick, std::move(entry.staging));
         entry.staging = Staging{};
@@ -220,6 +285,7 @@ private:
     std::unordered_map<std::uint64_t, Entry> entries;
     std::vector<std::uint64_t> pending;
     std::vector<std::pair<std::uint64_t, Staging>> retired;
+    std::array<std::uint64_t, NumReaders> registered{};
 };
 
 } // namespace VideoCommon::ListPageCopies
