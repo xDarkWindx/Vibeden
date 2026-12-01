@@ -24,7 +24,6 @@ F1, Q1 e T2 aprovados no diff (10.137).
 O supervisor não desenha: a fila de 10.129 é do planejador.
 
 **Liberado de novo (planejador, 2026-12-01), nesta ordem:**
-- a correção do F1 em `none` (10.151: o `Deferred` sempre alcança);
 - **SB1**, o censo dos lotes (10.152, experimento de 4.1);
 - **U4** depois do U3 inteiro, **DC3** e **IU1** depois do U4, pelo texto de 10.153. Quando o parecer de 10.152 sair,
   **SB2, SB3 e HT3 passam à frente destes três** (10.154), o SB2 sem fusão na render e o HT3 com a cópia feita pelo
