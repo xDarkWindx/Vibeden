@@ -3971,7 +3971,7 @@ void MainWindow::HideFullscreen() {
             render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
         } else {
             render_window->hide();
-            render_window->setWindowFlags(windowFlags() & ~Qt::FramelessWindowHint);
+            render_window->setWindowFlags(render_window->windowFlags() & ~Qt::FramelessWindowHint);
             render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
             render_window->raise();
             render_window->show();
@@ -5427,10 +5427,17 @@ void MainWindow::PublishThemeStatus(const Core::PerfStatsResults* results, int s
         }
     }
     // Settings and the host: known with or without a game.
+    const auto lookup_text = [](const auto& map, const auto key, const char* name) -> QString {
+        if (const auto it = map.find(key); it != map.end()) {
+            return it->second;
+        }
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in {}", static_cast<int>(key), name);
+        return {};
+    };
     snap[StatusField::BuildName] = QString::fromUtf8(Common::g_build_fullname);
-    snap[StatusField::Backend] =
-        ConfigurationShared::renderer_backend_texts_map.find(Settings::values.renderer_backend.GetValue())
-            ->second;
+    snap[StatusField::Backend] = lookup_text(ConfigurationShared::renderer_backend_texts_map,
+                                             Settings::values.renderer_backend.GetValue(),
+                                             "renderer_backend_texts_map");
     snap[StatusField::DockedMode] = Settings::IsDockedMode() ? tr("Docked") : tr("Handheld");
     snap[StatusField::Clock] = QTime::currentTime().toString(QStringLiteral("HH:mm"));
     if (const auto host = SampleHostMetrics(wants(StatusField::Ram) || wants(StatusField::RamFree) ||
@@ -5507,8 +5514,13 @@ void MainWindow::PublishThemeStatus(const Core::PerfStatsResults* results, int s
 
 void MainWindow::UpdateGPUAccuracyButton() {
     const auto gpu_accuracy = Settings::values.gpu_accuracy.GetValue();
-    const auto gpu_accuracy_text =
-        ConfigurationShared::gpu_accuracy_texts_map.find(gpu_accuracy)->second;
+    const auto it = ConfigurationShared::gpu_accuracy_texts_map.find(gpu_accuracy);
+    const QString gpu_accuracy_text =
+        it != ConfigurationShared::gpu_accuracy_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::gpu_accuracy_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in gpu_accuracy_texts_map",
+                    static_cast<int>(gpu_accuracy));
+    }
     gpu_accuracy_button->setText(gpu_accuracy_text.toUpper());
     gpu_accuracy_button->setChecked(gpu_accuracy != Settings::GpuAccuracy::Low);
 }
@@ -5516,14 +5528,25 @@ void MainWindow::UpdateGPUAccuracyButton() {
 void MainWindow::UpdateDockedButton() {
     const auto console_mode = Settings::values.use_docked_mode.GetValue();
     dock_status_button->setChecked(Settings::IsDockedMode());
-    dock_status_button->setText(
-        ConfigurationShared::use_docked_mode_texts_map.find(console_mode)->second.toUpper());
+    const auto it = ConfigurationShared::use_docked_mode_texts_map.find(console_mode);
+    const QString text =
+        it != ConfigurationShared::use_docked_mode_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::use_docked_mode_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in use_docked_mode_texts_map",
+                    static_cast<int>(console_mode));
+    }
+    dock_status_button->setText(text.toUpper());
 }
 
 void MainWindow::UpdateAPIText() {
     const auto api = Settings::values.renderer_backend.GetValue();
-    const auto renderer_status_text =
-        ConfigurationShared::renderer_backend_texts_map.find(api)->second;
+    const auto it = ConfigurationShared::renderer_backend_texts_map.find(api);
+    const QString renderer_status_text =
+        it != ConfigurationShared::renderer_backend_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::renderer_backend_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in renderer_backend_texts_map",
+                    static_cast<int>(api));
+    }
     renderer_status_button->setText(renderer_status_text.toUpper());
     // The backend decides which VSync modes exist (8.22 item 5).
     UpdateVSyncOptions();
@@ -5531,13 +5554,25 @@ void MainWindow::UpdateAPIText() {
 
 void MainWindow::UpdateFilterText() {
     const auto filter = Settings::values.scaling_filter.GetValue();
-    const auto filter_text = ConfigurationShared::scaling_filter_texts_map.find(filter)->second;
+    const auto it = ConfigurationShared::scaling_filter_texts_map.find(filter);
+    const QString filter_text =
+        it != ConfigurationShared::scaling_filter_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::scaling_filter_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in scaling_filter_texts_map",
+                    static_cast<int>(filter));
+    }
     filter_status_button->setText(filter_text.toUpper());
 }
 
 void MainWindow::UpdateAAText() {
     const auto aa_mode = Settings::values.anti_aliasing.GetValue();
-    const auto aa_text = ConfigurationShared::anti_aliasing_texts_map.find(aa_mode)->second;
+    const auto it = ConfigurationShared::anti_aliasing_texts_map.find(aa_mode);
+    const QString aa_text =
+        it != ConfigurationShared::anti_aliasing_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::anti_aliasing_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in anti_aliasing_texts_map",
+                    static_cast<int>(aa_mode));
+    }
     {
         // A sync, not a gesture: nothing connected to the button may run from here (8.20 item 7).
         const QSignalBlocker blocker(aa_status_button);

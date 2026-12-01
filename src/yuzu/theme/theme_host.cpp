@@ -197,11 +197,15 @@ void ThemeHost::ShowFilterMenu() {
             group->addAction(action);
             connect(action, &QAction::triggered, this, [this, name] {
                 SelectLibraryVariant(name);
+                if (!preview_active && current.library_variant == name) {
+                    emit Committed(current);
+                }
             });
         }
         // The option groups of the library layer, in declared order, one submenu each.
         for (const auto& option : package->library->options) {
-            auto* submenu = menu->addMenu(QString::fromStdString(option.id));
+            const auto& group_label = option.name.empty() ? option.id : option.name;
+            auto* submenu = menu->addMenu(QString::fromStdString(group_label));
             submenu->setObjectName(QStringLiteral("option:%1").arg(QString::fromStdString(option.id)));
             auto* choices = new QActionGroup(submenu);
             const auto selected = current.library_options.find(option.id);
@@ -209,22 +213,30 @@ void ThemeHost::ShowFilterMenu() {
                                            ? selected->second
                                            : option.default_choice;
             QAction* active_action = nullptr;
+            std::vector<std::pair<QAction*, std::string>> created;
+            created.reserve(option.choices.size());
             for (const auto& choice : option.choices) {
-                auto* action = submenu->addAction(QString::fromStdString(choice.id));
+                const auto& choice_label = choice.name.empty() ? choice.id : choice.name;
+                auto* action = submenu->addAction(QString::fromStdString(choice_label));
                 action->setCheckable(true);
                 action->setChecked(choice.id == active);
                 choices->addAction(action);
                 if (choice.id == active) {
                     active_action = action;
                 }
+                created.emplace_back(action, choice.id);
             }
-            for (auto* action : choices->actions()) {
+            for (const auto& [action, choice_id] : created) {
                 connect(action, &QAction::triggered, this,
-                        [this, group = option.id, value = action->text().toStdString(),
+                        [this, group_id = option.id, value = choice_id,
                          active_action = QPointer<QAction>(active_action)] {
-                            if (!SelectLibraryOption(group, value) && active_action) {
-                                // The composition stayed: so does the mark.
-                                active_action->setChecked(true);
+                            if (!SelectLibraryOption(group_id, value)) {
+                                if (active_action) {
+                                    // The composition stayed: so does the mark.
+                                    active_action->setChecked(true);
+                                }
+                            } else if (!preview_active) {
+                                emit Committed(current);
                             }
                         });
             }
@@ -807,7 +819,11 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     for (auto* panel : ui_layer.panels) {
         panel->SetState(LookupPanelState(panel_states, choice.ui_id, panel->Id()));
         connect(panel, &PanelWidget::CollapseClicked, this, [this, id = panel->Id()] {
-            commands.Resolve(std::string(PanelTogglePrefix) + id)->trigger();
+            if (auto* action = commands.Resolve(std::string(PanelTogglePrefix) + id)) {
+                action->trigger();
+            } else {
+                ChangePanel(id, PanelEvent::Toggle);
+            }
         });
         connect(panel, &PanelWidget::CloseClicked, this,
                 [this, id = panel->Id()] { ChangePanel(id, PanelEvent::Close); });
