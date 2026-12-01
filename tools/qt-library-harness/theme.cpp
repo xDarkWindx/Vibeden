@@ -6190,10 +6190,10 @@ void ExerciseSettingOptions() {
     CHECK(trail_lines() == 4 && logged_infos.back() == "Theme setting 'audio.volume' = 113 (global) from theme");
 }
 
-// 8.20 items 2 and 7: MainWindow's SetVolume, SetAntiAliasing and their native syncs, compiled from
-// main_window.cpp into this fixture (the window itself does not build here). The slider is wired as
-// the window wires it.
-struct NativeSettings {
+// 8.20 items 2 and 7 and 8.22: MainWindow's registry entries, SetVolume, SetAntiAliasing,
+// SetVSyncMode, UpdateVSyncOptions and the native syncs, compiled from main_window.cpp into this
+// fixture (the window itself does not build here). The slider is wired as the window wires it.
+struct NativeSettings : QObject {
     static QString tr(const char* text, const char* = nullptr, int = -1) {
         return QString::fromUtf8(text);
     }
@@ -6202,6 +6202,10 @@ struct NativeSettings {
     QPushButton* volume_button = nullptr;
     QPushButton* aa_status_button = nullptr;
     DesktopTheme::SettingRegistry* theme_settings = nullptr;
+    std::vector<VkDeviceInfo::Record> vk_device_records;
+    void InitializeThemeSettings();
+    void UpdateVSyncOptions();
+    void SetVSyncMode(Settings::VSyncMode mode);
     void SetVolume(int percent);
     void SetAntiAliasing(Settings::AntiAliasing mode);
     void UpdateAAText();
@@ -6219,7 +6223,12 @@ void ExerciseNativeSettingSync() {
     QPushButton aa_button;
     aa_button.setCheckable(true);
     DesktopTheme::SettingRegistry registry;
-    NativeSettings window{&slider, &mute, &volume_button, &aa_button, &registry};
+    NativeSettings window;
+    window.volume_slider = &slider;
+    window.mute_toggle_action = &mute;
+    window.volume_button = &volume_button;
+    window.aa_status_button = &aa_button;
+    window.theme_settings = &registry;
     QObject::connect(&slider, &QSlider::valueChanged, [&window](int value) { window.SetVolume(value); });
     QStringList changes;
     QObject::connect(&registry, &DesktopTheme::SettingRegistry::Changed,
@@ -6327,6 +6336,75 @@ void ExerciseVSyncOffer() {
     CHECK(offer.modes.empty() && offer.reason == QStringLiteral("Not available with the Null renderer"));
 }
 
+// 8.22 items 1, 2, 4 and 5 in the window's own code (InitializeThemeSettings, UpdateVSyncOptions and
+// SetVSyncMode from main_window.cpp): the theme's list is the dialog's, held as VSyncMode values; the
+// write is the setting's; a new list or an unavailable renderer never writes.
+void ExerciseNativeVSync() {
+    const auto saved_backend = Settings::values.renderer_backend.GetValue();
+    const auto saved_device = Settings::values.vulkan_device.GetValue();
+    const auto saved_vsync = Settings::values.vsync_mode.GetValue();
+    Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Vulkan);
+    Settings::values.vulkan_device.SetValue(1);
+    Settings::values.vsync_mode.SetValue(Settings::VSyncMode::Mailbox);
+    NativeSettings window;
+    window.InitializeThemeSettings();
+    auto& registry = *window.theme_settings;
+    const auto* entry = registry.Find("video.vsync");
+    // Before the devices are read the setting is off, with the reason.
+    CHECK(entry && !entry->available && entry->options.empty() && entry->label == QStringLiteral("VSync"));
+    QStringList changes;
+    QObject::connect(&registry, &DesktopTheme::SettingRegistry::Changed,
+                     [&changes](const QString& id) { changes.push_back(id); });
+    window.vk_device_records.emplace_back("GPU A", std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_FIFO_KHR}, false);
+    window.vk_device_records.emplace_back(
+        "GPU B", std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR,
+                                               VK_PRESENT_MODE_FIFO_KHR},
+        false);
+    window.UpdateVSyncOptions();
+    const auto values = [entry] {
+        std::vector<int> list;
+        for (const auto& option : entry->options) {
+            list.push_back(option.value);
+        }
+        return list;
+    };
+    const std::vector<int> all_three{static_cast<int>(Settings::VSyncMode::Immediate),
+                                     static_cast<int>(Settings::VSyncMode::Mailbox),
+                                     static_cast<int>(Settings::VSyncMode::Fifo)};
+    CHECK(entry->available && entry->reason.isEmpty() && values() == all_three &&
+          entry->options[1].text == QStringLiteral("Mailbox (Recommended)") &&
+          entry->read() == static_cast<int>(Settings::VSyncMode::Mailbox) && !entry->per_game());
+    // Device A lacks Mailbox: the value stays, named for the "(not supported here)" item.
+    Settings::values.vulkan_device.SetValue(0);
+    window.UpdateVSyncOptions();
+    const std::vector<int> fifo_only{static_cast<int>(Settings::VSyncMode::Fifo)};
+    CHECK(values() == fifo_only &&
+          Settings::values.vsync_mode.GetValue() == Settings::VSyncMode::Mailbox &&
+          DesktopTheme::SettingRegistry::OutsideText(*entry, entry->read()) ==
+              QStringLiteral("Mailbox (Recommended) (not supported here)") &&
+          entry->value_text(9).isEmpty());
+    // The Null renderer and a device the enumeration did not return: off, nothing written.
+    Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Null);
+    window.UpdateVSyncOptions();
+    CHECK(!entry->available && entry->reason == QStringLiteral("Not available with the Null renderer"));
+    Settings::values.renderer_backend.SetValue(Settings::RendererBackend::Vulkan);
+    Settings::values.vulkan_device.SetValue(5);
+    window.UpdateVSyncOptions();
+    CHECK(!entry->available && entry->reason.contains(QStringLiteral("(5)")) &&
+          Settings::values.vsync_mode.GetValue() == Settings::VSyncMode::Mailbox);
+    // The write path: the setting itself, announced once.
+    Settings::values.vulkan_device.SetValue(1);
+    window.UpdateVSyncOptions();
+    changes.clear();
+    registry.Write("video.vsync", static_cast<int>(Settings::VSyncMode::Immediate));
+    CHECK(Settings::values.vsync_mode.GetValue() == Settings::VSyncMode::Immediate &&
+          changes == QStringList{QStringLiteral("video.vsync")});
+
+    Settings::values.renderer_backend.SetValue(saved_backend);
+    Settings::values.vulkan_device.SetValue(saved_device);
+    Settings::values.vsync_mode.SetValue(saved_vsync);
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -6383,5 +6461,6 @@ void ExerciseTheme() {
     ExerciseSettingOptions();
     ExerciseNativeSettingSync();
     ExerciseVSyncOffer();
+    ExerciseNativeVSync();
     CaptureThemePreview();
 }

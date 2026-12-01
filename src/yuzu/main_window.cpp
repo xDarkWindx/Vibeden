@@ -492,6 +492,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     } else {
         VkDeviceInfo::PopulateRecords(vk_device_records, this->window()->windowHandle());
     }
+    UpdateVSyncOptions(); // the device list is known now
 
 #if !defined(_WIN32)
     SDL_InitSubSystem(SDL_INIT_VIDEO);
@@ -941,6 +942,38 @@ void MainWindow::InitializeThemeSettings() {
     volume.write = [this](int percent) { SetVolume(percent); };
     volume.per_game = [] { return !Settings::values.volume.UsingGlobal(); };
     theme_settings->Register(std::move(volume));
+    // The modes depend on the Vulkan devices, read later in the constructor: off until
+    // UpdateVSyncOptions gives the list.
+    DesktopTheme::SettingEntry vsync{.id = "video.vsync", .label = tr("VSync"), .available = false,
+                                     .reason = tr("Reading the Vulkan devices")};
+    vsync.value_text = [](int mode) {
+        if (mode < 0 || mode > static_cast<int>(Settings::VSyncMode::FifoRelaxed)) {
+            return QString{}; // not a mode at all: the registry shows the number
+        }
+        return VkDeviceInfo::TranslateVSyncMode(VSyncSettingToMode(static_cast<Settings::VSyncMode>(mode)),
+                                                Settings::values.renderer_backend.GetValue());
+    };
+    vsync.read = [] { return static_cast<int>(Settings::values.vsync_mode.GetValue()); };
+    vsync.write = [this](int mode) { SetVSyncMode(static_cast<Settings::VSyncMode>(mode)); };
+    vsync.per_game = [] { return !Settings::values.vsync_mode.UsingGlobal(); };
+    theme_settings->Register(std::move(vsync));
+}
+
+void MainWindow::UpdateVSyncOptions() {
+    if (theme_settings == nullptr) {
+        return;
+    }
+    const auto offer = VkDeviceInfo::OfferVSyncModes(Settings::values.renderer_backend.GetValue(),
+                                                     Settings::values.vulkan_device.GetValue(),
+                                                     vk_device_records);
+    // The registry holds Settings::VSyncMode values, what read and write use (8.22, review [D] 2).
+    std::vector<DesktopTheme::SettingOption> options;
+    options.reserve(offer.modes.size());
+    for (const auto& [present_mode, text] : offer.modes) {
+        options.push_back({static_cast<int>(PresentModeToSetting(present_mode)), text});
+    }
+    theme_settings->SetOptions("video.vsync", std::move(options), offer.reason.isEmpty(), offer.reason);
+    theme_settings->NotifyChanged("video.vsync");
 }
 
 void MainWindow::InitializeTheme() {
@@ -4706,6 +4739,15 @@ void MainWindow::SetVolume(int percent) {
     UpdateVolumeUI();
 }
 
+void MainWindow::SetVSyncMode(Settings::VSyncMode mode) {
+    // In the scope the setting is in (global, or the running game's own config); applied when the
+    // swapchain is next created, as after OK in Configure -> Graphics (8.22 item 4).
+    Settings::values.vsync_mode.SetValue(mode);
+    if (theme_settings != nullptr) {
+        theme_settings->NotifyChanged("video.vsync");
+    }
+}
+
 void MainWindow::SetAntiAliasing(Settings::AntiAliasing mode) {
     Settings::values.anti_aliasing.SetValue(mode);
     aa_status_button->setChecked(true);
@@ -4790,6 +4832,8 @@ void MainWindow::OpenPerGameConfiguration(u64 title_id, const std::string& file_
     if (!is_powered_on) {
         config->SaveAllValues();
     }
+    // The game's own VSync, or the global one again (8.22 item 5).
+    UpdateVSyncOptions();
 }
 
 void MainWindow::OnLoadAmiibo() {
@@ -5481,6 +5525,8 @@ void MainWindow::UpdateAPIText() {
     const auto renderer_status_text =
         ConfigurationShared::renderer_backend_texts_map.find(api)->second;
     renderer_status_button->setText(renderer_status_text.toUpper());
+    // The backend decides which VSync modes exist (8.22 item 5).
+    UpdateVSyncOptions();
 }
 
 void MainWindow::UpdateFilterText() {

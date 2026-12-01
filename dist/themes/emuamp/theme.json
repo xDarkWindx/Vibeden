@@ -86,6 +86,7 @@
       {"type": "panel", "id": "quick", "visible": false,
        "children": [
          {"type": "setting", "key": "video.antialiasing"},
+         {"type": "setting", "key": "video.vsync"},
          {"type": "setting", "key": "audio.volume"}]}]}
   },
   "library": {

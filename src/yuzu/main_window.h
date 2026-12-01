@@ -499,6 +499,12 @@ private:
     // slider, menus, wheel and hotkeys, and a theme control through the registry, all call these.
     void SetAntiAliasing(Settings::AntiAliasing mode);
     void SetVolume(int percent);
+    // The theme's only VSync write (8.22 item 4): saved as Configure -> Graphics saves it, read when the
+    // swapchain is next created.
+    void SetVSyncMode(Settings::VSyncMode mode);
+    // Gives the theme the VSync modes the active backend and Vulkan device offer, the same list the
+    // dialog shows (8.22 items 1, 2 and 5), and the current value. Never writes.
+    void UpdateVSyncOptions();
     // Put the current value on the native control (signals blocked, 8.20 item 7) and tell the
     // theme's setting registry, so a theme control shows the same value.
     void UpdateAAText();
