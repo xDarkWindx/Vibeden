@@ -429,13 +429,14 @@ const char* kLateral = R"json({"formatVersion": 1, "id": "lateral", "name": "Lat
       {"id": "games", "type": "collection", "view": "carousel", "grow": 1},
       {"id": "find", "type": "search"}]}}})json";
 
-// The registry the harness injects (8.20 item 6): the two public settings, kept here and counting
+// The registry the harness injects (8.20 item 6): the public settings, kept here and counting
 // every write. A write announces the change as the window's own operation does, so a test sees what
 // the program would show after it.
 struct SimulatedSettings {
     DesktopTheme::SettingRegistry registry;
     int antialiasing = 1;
     int volume = 100;
+    int vsync = 2;
     bool per_game = false;
     int writes = 0;
     std::vector<std::pair<std::string, int>> written;
@@ -454,6 +455,14 @@ struct SimulatedSettings {
         volume_entry.write = [this](int value) { Write("audio.volume", volume, value); };
         volume_entry.per_game = [this] { return per_game; };
         CHECK(registry.Register(std::move(volume_entry)));
+        DesktopTheme::SettingEntry vsync_entry{.id = "video.vsync", .label = QStringLiteral("VSync"),
+                                               .options = {{0, QStringLiteral("Immediate")},
+                                                           {1, QStringLiteral("Mailbox")},
+                                                           {2, QStringLiteral("FIFO")}}};
+        vsync_entry.read = [this] { return vsync; };
+        vsync_entry.write = [this](int value) { Write("video.vsync", vsync, value); };
+        vsync_entry.per_game = [this] { return per_game; };
+        CHECK(registry.Register(std::move(vsync_entry)));
     }
 
     void Write(const char* id, int& slot, int value) {
@@ -5994,9 +6003,9 @@ void ExerciseThemeSettings() {
     // The registry refuses a value outside the setting and an unknown ID, without writing.
     sim.registry.Write("video.antialiasing", 7);
     sim.registry.Write("audio.volume", 201);
-    sim.registry.Write("video.vsync", 1);
+    sim.registry.Write("video.unknown", 1);
     CHECK(sim.writes == 4);
-    DesktopTheme::SettingEntry stray{.id = "video.vsync", .label = QStringLiteral("VSync"), .options = {{0, {}}}};
+    DesktopTheme::SettingEntry stray{.id = "video.unknown", .label = QStringLiteral("VSync"), .options = {{0, {}}}};
     stray.read = [] { return 0; };
     stray.write = [](int) {};
     stray.per_game = [] { return false; };

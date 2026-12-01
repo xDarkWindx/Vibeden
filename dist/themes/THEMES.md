@@ -121,6 +121,7 @@ Closed values:
   | --- | --- | --- |
   | `video.antialiasing` | enum | the emulator's anti-aliasing methods (None, FXAA, SMAA) |
   | `audio.volume` | range | 0 to 200, step 1, page 5; choosing a volume unmutes, like the native slider |
+  | `video.vsync` | enum | the present modes the active renderer and Vulkan device offer, as in Configure, Graphics; off with the reason under the Null renderer; a mode this device lacks shows as "(not supported here)" and is not written; applied when the swapchain is next created |
 - `presentation`: `buttons` (default), `menu`, `iconButtons`. `emphasis`: `normal` (default), `primary`.
 - `collection.view`: `tree`, `list`, `grid`, `carousel`.
 - Carousel only (refused with another view): `focusAnchor` 0 to 1 (default 0.5), `neighborScale` 0.05 to 1 (default

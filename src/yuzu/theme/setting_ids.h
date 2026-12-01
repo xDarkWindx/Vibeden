@@ -22,9 +22,10 @@ struct SettingId {
     SettingType type;
 };
 
-inline constexpr std::array<SettingId, 2> SettingIds{{
+inline constexpr std::array<SettingId, 3> SettingIds{{
     {"video.antialiasing", SettingType::Enum},
     {"audio.volume", SettingType::Range},
+    {"video.vsync", SettingType::Enum}, // the modes the active device offers (8.22)
 }};
 
 [[nodiscard]] inline const SettingId* FindSettingId(std::string_view id) {

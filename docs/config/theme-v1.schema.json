@@ -2927,12 +2927,14 @@
             "key": {
               "enum": [
                 "video.antialiasing",
-                "audio.volume"
+                "audio.volume",
+                "video.vsync"
               ],
-              "description": "Public ID of the setting. Closed set: video.antialiasing (enum: the anti-aliasing methods), audio.volume (range 0 to 200, step 1, page 5; choosing a volume unmutes, like the native slider). Scope of both: global, or the running game's own configuration while it uses one. Another key is refused with its JSON path.",
+              "description": "Public ID of the setting. Closed set: video.antialiasing (enum: the anti-aliasing methods), audio.volume (range 0 to 200, step 1, page 5; choosing a volume unmutes, like the native slider), video.vsync (enum: the present modes the active renderer and Vulkan device offer, as in Configure, Graphics; off with the reason under the Null renderer; applied when the swapchain is next created). Scope of each: global, or the running game's own configuration while it uses one. Another key is refused with its JSON path.",
               "examples": [
                 "video.antialiasing",
-                "audio.volume"
+                "audio.volume",
+                "video.vsync"
               ]
             },
             "look": {

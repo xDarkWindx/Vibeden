@@ -2756,9 +2756,15 @@ int main() {
                       (message.empty() || error->message.starts_with(message)),
                   label);
         };
-        refused(ui_with(Json::array({{{"type", "setting"}, {"key", "video.vsync"}}, {{"type", "libraryHost"}}})),
-                "$.ui.layout.children[0].key", "Unknown setting; accepted: video.antialiasing, audio.volume",
+        refused(ui_with(Json::array({{{"type", "setting"}, {"key", "video.unknown"}}, {{"type", "libraryHost"}}})),
+                "$.ui.layout.children[0].key",
+                "Unknown setting; accepted: video.antialiasing, audio.volume, video.vsync",
                 "8.20: a setting key outside the registry is refused at its key");
+        const auto vsync = ParseManifest(
+            ui_with(Json::array({{{"type", "setting"}, {"key", "video.vsync"}}, {{"type", "libraryHost"}}})).dump());
+        const auto* vsync_ok = std::get_if<ParsedManifest>(&vsync);
+        check(vsync_ok != nullptr && vsync_ok->manifest.ui->layout->base.children[0].key == "video.vsync",
+              "8.22: video.vsync is a setting key");
         refused(ui_with(Json::array({{{"type", "setting"}}, {{"type", "libraryHost"}}})),
                 "$.ui.layout.children[0].key", "", "8.20: a setting without a key is refused");
         refused(ui_with(Json::array({{{"type", "setting"}, {"key", "audio.volume"}, {"label", "Vol"}},
