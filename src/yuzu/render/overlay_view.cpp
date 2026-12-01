@@ -24,9 +24,10 @@ using DesktopTheme::OverlayBlock;
 
 // The look before the themes: the panel took the window color at this alpha, under the window text.
 constexpr int DefaultBackgroundAlpha = 170;
-// The panel width of one column at scale 1 (the old .ui form), and of two columns.
+// The panel width of one column at scale 1 (the old .ui form), two columns, and side-by-side graph.
 constexpr int OneColumnWidth = 225;
 constexpr int TwoColumnWidth = 300;
+constexpr int WideColumnWidth = 460;
 constexpr int GraphHeight = 100;
 // The lowest graph a docked overlay keeps when it has to give up height (8.9 item 5).
 constexpr int MinGraphHeight = 24;
@@ -160,7 +161,7 @@ void OverlayView::UpdateFonts() {
     value_font.setPointSizeF(12.0 * scale);
     value_font.setWeight(QFont::DemiBold);
     small_font = QFont(family);
-    small_font.setPointSizeF(10.0 * scale);
+    small_font.setPointSizeF(8.5 * scale);
     line_font = QFont(family);
     line_font.setPointSizeF(8.0 * scale);
 }
@@ -235,12 +236,103 @@ int OverlayView::BlockHeight(OverlayBlock block, int width) const {
 }
 
 void OverlayView::Relayout() {
+    const bool has_graph =
+        std::ranges::find(settings.blocks, OverlayBlock::Graph) != settings.blocks.end() &&
+        std::ranges::find(hidden, OverlayBlock::Graph) == hidden.end();
+    const bool side_graph =
+        settings.graph_position != DesktopTheme::OverlayGraphPosition::Inline && has_graph;
+
+    glow_margin = colors.glow ? colors.glow_radius : 0;
+
+    if (side_graph) {
+        std::vector<OverlayBlock> other_blocks;
+        other_blocks.reserve(settings.blocks.size());
+        for (const auto block : settings.blocks) {
+            if (block != OverlayBlock::Graph) {
+                other_blocks.push_back(block);
+            }
+        }
+        const auto new_rows = DesktopTheme::LayoutOverlayRows(other_blocks, settings.columns, hidden);
+        if (new_rows != rows) {
+            rows = new_rows;
+            row_heights.clear();
+        }
+        const int natural_width = static_cast<int>(std::lround(WideColumnWidth * settings.scale));
+        const bool docked = parentWidget() != nullptr && !parentWidget()->isWindow();
+        const int width = docked && fit_width > 0
+                              ? std::max(220, fit_width - 2 * glow_margin)
+                              : natural_width;
+        const int inner = std::max(1, width - 2 * colors.padding);
+        const int graph_w = rows.empty() ? inner : std::max(80, (inner - colors.gap) * 46 / 100);
+        const int metrics_w = rows.empty() ? 0 : std::max(80, inner - colors.gap - graph_w);
+
+        row_heights.resize(rows.size(), 0);
+        std::vector<int> cell_widths(rows.size(), 0);
+        int metrics_h = 0;
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            const auto& cells = rows[r].cells;
+            const int count = static_cast<int>(cells.size());
+            cell_widths[r] = std::max(1, (metrics_w - colors.gap * (count - 1)) / count);
+            int h = 0;
+            for (const auto block : cells) {
+                h = std::max(h, BlockHeight(block, cell_widths[r]));
+            }
+            row_heights[r] = std::max(row_heights[r], h);
+            metrics_h += row_heights[r] + (r + 1 < rows.size() ? colors.gap : 0);
+        }
+        const int min_graph_h = static_cast<int>(std::lround(MinGraphHeight * settings.scale));
+        const int natural_content_h =
+            std::max({metrics_h, min_graph_h, static_cast<int>(std::lround(64 * settings.scale))});
+        int content_h = natural_content_h;
+        if (docked && fit_height > 0) {
+            const int avail = std::max(min_graph_h, fit_height - 2 * colors.padding - 2 * glow_margin);
+            content_h = std::max(metrics_h, avail);
+        }
+        const bool graph_left = settings.graph_position == DesktopTheme::OverlayGraphPosition::Left;
+        const int graph_x = glow_margin + colors.padding + (graph_left ? 0 : metrics_w + colors.gap);
+        const int metrics_x = glow_margin + colors.padding + (graph_left ? graph_w + colors.gap : 0);
+        const int top_y = glow_margin + colors.padding;
+
+        std::vector<Placed> new_placed;
+        new_placed.push_back(Placed{OverlayBlock::Graph, QRect(graph_x, top_y, graph_w, content_h)});
+        int y = top_y;
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            if (r > 0) {
+                y += colors.gap;
+            }
+            int x = metrics_x;
+            for (const auto block : rows[r].cells) {
+                new_placed.push_back(Placed{block, QRect(x, y, cell_widths[r], row_heights[r])});
+                x += cell_widths[r] + colors.gap;
+            }
+            y += row_heights[r];
+        }
+        const int panel_height = std::max(content_h, 0) + 2 * colors.padding;
+        const QRect new_panel(glow_margin, glow_margin, width, panel_height);
+        const QSize new_needed(natural_width + 2 * glow_margin,
+                               natural_content_h + 2 * colors.padding + 2 * glow_margin);
+        const bool moved = new_panel != panel ||
+                           !std::ranges::equal(new_placed, placed, [](const Placed& a, const Placed& b) {
+                               return a.block == b.block && a.rect == b.rect;
+                           });
+        placed = std::move(new_placed);
+        panel = new_panel;
+        if (moved) {
+            static_dirty = true;
+        }
+        if (new_needed != needed) {
+            needed = new_needed;
+            updateGeometry();
+            emit SizeHintChanged();
+        }
+        return;
+    }
+
     const auto new_rows = DesktopTheme::LayoutOverlayRows(settings.blocks, settings.columns, hidden);
     if (new_rows != rows) {
         rows = new_rows;
         row_heights.clear();
     }
-    glow_margin = colors.glow ? colors.glow_radius : 0;
     const int width = static_cast<int>(
         std::lround((settings.columns >= 2 ? TwoColumnWidth : OneColumnWidth) * settings.scale));
     const int inner = std::max(1, width - 2 * colors.padding);
@@ -357,7 +449,7 @@ void OverlayView::RenderStatic(qreal dpr) {
             painter.drawText(rect, Qt::AlignLeft | Qt::AlignTop,
                              block == OverlayBlock::Fps ? tr("FPS") : tr("Frametime"));
         } else if (block == OverlayBlock::Graph) {
-            painter.setPen(Qt::NoPen);
+            painter.setPen(colors.border ? QPen(*colors.border, 1) : QPen(Qt::NoPen));
             painter.setBrush(colors.graph);
             painter.drawRect(rect);
         }
@@ -389,9 +481,11 @@ void OverlayView::PaintGraph(QPainter& painter, const QRect& rect) const {
     const int axis = metrics.horizontalAdvance(QString::number(std::lround(top_value))) + 4;
     const QRectF plot = QRectF(rect).adjusted(axis + 2, 4, -4, -4);
     painter.setFont(line_font);
+    QColor grid_color = colors.label;
+    grid_color.setAlphaF(0.22);
     for (int tick = 0; tick <= 2; ++tick) {
         const double y = plot.bottom() - plot.height() * tick / 2.0;
-        painter.setPen(QColor(50, 50, 50));
+        painter.setPen(grid_color);
         painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
         painter.setPen(colors.label);
         painter.drawText(QRectF(rect.left() + 2, y - metrics.height() / 2.0, axis - 2, metrics.height()),
@@ -463,8 +557,9 @@ void OverlayView::paintEvent(QPaintEvent*) {
 
 void OverlayView::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    // A slot may give the panel less height than it asks for; the layout fits that height.
-    if (height() != fit_height) {
+    // A slot may give the panel a different width or height than its natural size; refit cleanly.
+    if (width() != fit_width || height() != fit_height) {
+        fit_width = width();
         fit_height = height();
         Relayout();
         update();

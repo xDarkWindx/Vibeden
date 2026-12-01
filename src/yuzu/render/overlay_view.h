@@ -154,6 +154,7 @@ private:
     QRect panel;
     QSize needed;
     int glow_margin = 0;
+    int fit_width = 0;  // the widget's width, used by side-by-side docked layouts (resizeEvent)
     int fit_height = 0; // the widget's height, which the rows fit (resizeEvent)
     QPixmap static_layer;
     bool static_dirty = true;

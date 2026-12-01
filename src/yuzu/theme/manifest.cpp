@@ -1470,7 +1470,8 @@ OverlayStyle ReadOverlayStyle(const Json& object, const std::string& path,
 OverlayPatch ReadOverlayPatch(const Json& object, const std::string& path,
                               std::vector<Warning>* warnings,
                               std::initializer_list<std::string_view> extra_keys) {
-    std::vector<std::string_view> keys{"blocks", "columns", "anchor", "margin", "scale", "font", "style"};
+    std::vector<std::string_view> keys{"blocks", "columns", "graphPosition", "anchor",
+                                       "margin", "scale",   "font",          "style"};
     keys.insert(keys.end(), extra_keys.begin(), extra_keys.end());
     Require(object.is_object(), path, "Expected an object");
     for (const auto& [key, _] : object.items()) {
@@ -1501,6 +1502,19 @@ OverlayPatch ReadOverlayPatch(const Json& object, const std::string& path,
     }
     if (object.contains("columns")) {
         patch.columns = static_cast<int>(ClampedNumber(warnings, object, "columns", path, 1, 2, true));
+    }
+    if (object.contains("graphPosition")) {
+        const auto name = String(object, "graphPosition", path);
+        const auto position = OverlayGraphPositionFromName(name);
+        if (!position) {
+            std::string message = "Unknown value; accepted: ";
+            for (const auto& [_, label] : OverlayGraphPositionNames) {
+                message += std::string(label) + ", ";
+            }
+            message.resize(message.size() - 2);
+            Fail(path + ".graphPosition", std::move(message));
+        }
+        patch.graph_position = *position;
     }
     if (object.contains("anchor")) {
         const auto name = String(object, "anchor", path);

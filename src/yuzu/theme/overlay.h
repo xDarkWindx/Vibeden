@@ -52,10 +52,20 @@ inline constexpr std::array<std::pair<OverlayAnchor, std::string_view>, 8> Overl
     {OverlayAnchor::BottomRight, "bottomRight"},
 }};
 
+enum class OverlayGraphPosition { Inline, Left, Right };
+inline constexpr std::array<std::pair<OverlayGraphPosition, std::string_view>, 3>
+    OverlayGraphPositionNames{{
+        {OverlayGraphPosition::Inline, "inline"},
+        {OverlayGraphPosition::Left, "left"},
+        {OverlayGraphPosition::Right, "right"},
+    }};
+
 [[nodiscard]] std::string_view OverlayBlockName(OverlayBlock block);
 [[nodiscard]] std::optional<OverlayBlock> OverlayBlockFromName(std::string_view name);
 [[nodiscard]] std::string_view OverlayAnchorName(OverlayAnchor anchor);
 [[nodiscard]] std::optional<OverlayAnchor> OverlayAnchorFromName(std::string_view name);
+[[nodiscard]] std::string_view OverlayGraphPositionName(OverlayGraphPosition position);
+[[nodiscard]] std::optional<OverlayGraphPosition> OverlayGraphPositionFromName(std::string_view name);
 
 struct OverlayBorder {
     std::string color;
@@ -90,6 +100,7 @@ inline constexpr std::array<std::string_view, 8> OverlayColorRoles{
 struct OverlayPatch {
     std::optional<std::vector<OverlayBlock>> blocks;
     std::optional<int> columns;
+    std::optional<OverlayGraphPosition> graph_position;
     std::optional<OverlayAnchor> anchor;
     std::optional<int> margin;
     std::optional<double> scale;
@@ -120,6 +131,7 @@ struct OverlayLayer {
 struct OverlaySettings {
     std::vector<OverlayBlock> blocks;
     int columns{1};
+    OverlayGraphPosition graph_position{OverlayGraphPosition::Inline};
     OverlayAnchor anchor{OverlayAnchor::TopLeft};
     int margin{10};
     double scale{1.0};

@@ -70,6 +70,9 @@ void ApplyPatch(OverlaySettings& settings, const OverlayPatch& patch) {
     if (patch.columns) {
         settings.columns = *patch.columns;
     }
+    if (patch.graph_position) {
+        settings.graph_position = *patch.graph_position;
+    }
     if (patch.anchor) {
         settings.anchor = *patch.anchor;
     }
@@ -111,6 +114,22 @@ std::optional<OverlayAnchor> OverlayAnchorFromName(std::string_view name) {
     const auto it = std::ranges::find(OverlayAnchorNames, name,
                                       &std::pair<OverlayAnchor, std::string_view>::second);
     if (it == OverlayAnchorNames.end()) {
+        return std::nullopt;
+    }
+    return it->first;
+}
+
+std::string_view OverlayGraphPositionName(OverlayGraphPosition position) {
+    return std::ranges::find(OverlayGraphPositionNames, position,
+                             &std::pair<OverlayGraphPosition, std::string_view>::first)
+        ->second;
+}
+
+std::optional<OverlayGraphPosition> OverlayGraphPositionFromName(std::string_view name) {
+    const auto it =
+        std::ranges::find(OverlayGraphPositionNames, name,
+                          &std::pair<OverlayGraphPosition, std::string_view>::second);
+    if (it == OverlayGraphPositionNames.end()) {
         return std::nullopt;
     }
     return it->first;

@@ -296,8 +296,8 @@ compact two column panel with a size option.
 ## 8. Overlay layer
 
 `overlay` styles the performance overlay over the game. It only picks and styles the overlay's own figures; it adds
-no metric. Keys (no others): `blocks` (required), `columns`, `anchor`, `margin`, `scale`, `font`, `style`, `variants`,
-`options`.
+no metric. Keys (no others): `blocks` (required), `columns`, `graphPosition`, `anchor`, `margin`, `scale`, `font`,
+`style`, `variants`, `options`.
 
 - `blocks`: nonempty ordered list, each at most once: `header` (time up), `fps` (current, min, avg, max),
   `frametime`, `graph` (FPS line), `threads` (front, back, render, worker, fence, game), `tail` (1% low and
@@ -305,9 +305,10 @@ no metric. Keys (no others): `blocks` (required), `columns`, `anchor`, `margin`,
   (the emulator's memory), `ramFree` (free in the system, of the total), `cpu` (the emulator's share of all
   processors), `vramFree` (budget less use). Any other name is refused. The built-in `overlay-padrao` does not show
   the last four; one system call each, every 500 ms, only while one of them is shown.
-- `columns`: 1 (default) or 2; with 2, `fps` and `frametime` share one row. `anchor`: `topLeft` (default), `top`,
-  `topRight`, `left`, `right`, `bottomLeft`, `bottom`, `bottomRight`. `margin` 0 to 256 (default 10), `scale` 0.5
-  to 2 (default 1), `font` a family name (no file).
+- `columns`: 1 (default) or 2; with 2, `fps` and `frametime` share one row. `graphPosition`: `inline` (default,
+  graph in the vertical stack), `left` or `right` (graph beside the other blocks, taking the panel's full height).
+  `anchor`: `topLeft` (default), `top`, `topRight`, `left`, `right`, `bottomLeft`, `bottom`, `bottomRight`. `margin`
+  0 to 256 (default 10), `scale` 0.5 to 2 (default 1), `font` a family name (no file).
 - `style`, all optional: `background` (`#RRGGBB[AA]`, no blur), `border` `{color, width 0 to 8}`, `radius`,
   `padding`, `gap` (0 to 32), `glow` `{color, radius 0 to 32}` (drawn once per size), and the colors `text`,
   `label`, `graph`, `fps`, `frametime`, `good`, `warn`, `bad` (`#RRGGBB[AA]`).

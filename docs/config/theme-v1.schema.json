@@ -4414,6 +4414,19 @@
             2
           ]
         },
+        "graphPosition": {
+          "enum": [
+            "inline",
+            "left",
+            "right"
+          ],
+          "description": "Where the graph block sits relative to the other blocks: inline in the stack (default), or beside them on the left or right.",
+          "examples": [
+            "inline",
+            "left",
+            "right"
+          ]
+        },
         "anchor": {
           "enum": [
             "topLeft",
@@ -4520,6 +4533,19 @@
           "examples": [
             1,
             2
+          ]
+        },
+        "graphPosition": {
+          "enum": [
+            "inline",
+            "left",
+            "right"
+          ],
+          "description": "Where the graph block sits relative to the other blocks: inline in the stack (default), or beside them on the left or right.",
+          "examples": [
+            "inline",
+            "left",
+            "right"
           ]
         },
         "anchor": {
@@ -4682,6 +4708,19 @@
                       "examples": [
                         1,
                         2
+                      ]
+                    },
+                    "graphPosition": {
+                      "enum": [
+                        "inline",
+                        "left",
+                        "right"
+                      ],
+                      "description": "Where the graph block sits relative to the other blocks: inline in the stack (default), or beside them on the left or right.",
+                      "examples": [
+                        "inline",
+                        "left",
+                        "right"
                       ]
                     },
                     "anchor": {
