@@ -151,9 +151,10 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | aprovado (revisão de 2026-11-30, `validation-log.md`); falta o Windows. |
 | 8.4 | Peças do EmuAmp (comandos, `panel`, `status`, métricas, LED de shaders) | aprovado (revisão de 2026-11-30, em 8.5); falta o Windows. |
-| 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | aprovado; ajustes `8.9` entregues (relato 8.10); falta o Windows. |
-| 8.12 | Temas fora do executável (desenho fechado `8.12`) | entregue (relato `8.13`); falta o Windows. |
-| 8.1 | Prova "launcher" (desenho fechado `8.8`) | depois da `8.12`. |
+| 8.1c | Prova principal "EmuAmp" (desenho fechado `8.6`) | aprovado, com os ajustes `8.9` (revisão de 2026-12-01); falta o Windows e a tela cheia deslocada (aberta). |
+| 8.12 | Temas fora do executável (desenho fechado `8.12`) | aprovado (`8.12-B1` fechado em `0b6dac63`); falta o Windows. |
+| 8.14 | Ajuste do Lounge (relato `8.14`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
+| 8.1 | Prova "launcher" (desenho fechado `8.8`) | em código. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
@@ -221,80 +222,6 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
 
-### 8.6 Desenho fechado: pacote EmuAmp e peças de pele (planejador, 2026-11-30; substitui o rascunho 8.1c)
-
-Classe: **localizada** (peças de estilo no formato e um pacote). Usa a 6b e a 8.4. A maquete do usuário é inspiração (8.1c, no registro): faixa de cima com ~4× a altura da barra de status, o jogo com o resto; tela cheia igual (só o jogo).
-
-Peças gerais (qualquer tema usa):
-1. **`look`** em `status`, `actions` e `panel.titleBar`: `font` (família ou arquivo do pacote, validado como o `style.font`), `size` (pt, 6 a 48), `color`, `background`, `frame` (9-slice do pacote), `padding`, `align` (`left`, `center`, `right`); em `actions`, também `pressedFrame`. Cada arquivo de fonte carrega uma vez por camada aplicada e sai na troca, como a fonte da camada; fonte que não carrega dá `LOG_ERROR` e fica a da camada.
-2. **Barra de título com arte:** `titleBar.frame` e `titleBar.glyphs` (`collapse`, `close`; imagens do pacote; sem elas, "_" e "×"). Com `frame`, o `background` pinta só atrás do título (as listras param no texto).
-3. **LED por imagem:** `states.<estado>.image` no `shaderState`; sem imagem, o LED pintado.
-4. **Barra de status própria:** `nativeStatusBar: false` no layout de `ui` esconde a barra de status da janela enquanto ele está ativo, sem mudar o ajuste do jogador ("Show Status Bar" desmarcado e desabilitado, com dica); trocar de tema devolve o ajuste. Padrão `true`.
-5. **Pacote com várias camadas:** escolher a Interface de um pacote que também traz Biblioteca ou Overlay troca essas camadas junto, uma vez, na escolha (Configurar → UI e View → Themes); depois cada uma muda à parte. O log diz quais vieram juntas.
-6. **Fonte em pacote embutido:** hoje recusada (`package.cpp:438`, "name an installed font family"). Passa a valer arquivo de fonte no `qrc`, conferido pela assinatura nos bytes do recurso (a mesma regra do `ValidateFontFile`) e carregado pelo caminho `:/`; pacote distribuído não muda.
-
-Pacote `emuamp` (`ui`, `library`, `overlay`; arte de `tools/theme-art/emuamp.py`; VT323 nos rótulos, DSEG7 nos dígitos):
-- **Faixa de cima** (`row`, `maxSize` ~4 barras de status): painel "EMUAMP" (visor com `gameTitle`, `activeTime`, `buildName`; LOAD `open-file`, FULL `fullscreen`, RESET `restart`, CLOSE `stop`) e painel "MONITOR" com a folha `overlay` (gráfico, FPS, tempo de quadro, `ram`, `ramFree`); os dois com "_" e "×".
-- **Tela:** painel com a moldura `game-frame`, `gameSurface` e, sem jogo, `libraryHost` (`visibleWhen`); sem "_" nem "×".
-- **Barra de baixo** (`nativeStatusBar: false`): SETTINGS `settings`; chips `backend`, `dockedMode`, `scale`, `resolution`; INPUT com `controller` e `battery`; `vram`, `fps`, `shaderState` com LED e `clock`.
-- **Biblioteca:** lista estilo playlist (verde sobre preto; título e tempo jogado). **Overlay:** variante LCD dos blocos, escolhível também com outra interface.
-- Tela pequena: breakpoint por altura só se o jogo ficar com menos da metade da janela.
-
-Testes: manifesto (`look`, `glyphs`, `image` de estado, `nativeStatusBar`, fonte por arquivo e recusas); harness Qt (fonte do `look` aplicada e solta na troca, `pressedFrame`, barra nativa escondida e devolvida, camadas juntas, LED por imagem); o pacote passa no `--validate-theme`. **Prévia na nuvem:** captura offscreen da composição pelo harness Qt, sem jogo e com um `QWidget` no papel do jogo, mandada ao usuário antes do Windows. Windows: visual, botões por mouse e controle, tela cheia igual, custo em janela medido uma vez e dito no `THEMES.md`.
-
-### 8.9 Desenho curto: ajustes visuais do EmuAmp (planejador, 2026-11-30; prévia de `a3ae13b`)
-
-Classe: **localizada**. O que a prévia mostrou e o formato não dava:
-1. **Rótulo por botão:** item de `actions` pode ser `{"command": …, "label": …}` (texto do pacote, até 24 bytes); a dica mostra o texto da ação. EmuAmp: LOAD, FULL, RESET, CLOSE, SETTINGS.
-2. **Fonte da camada Biblioteca** (`library.style.font`, defeito anterior à 8.6): sob a folha de estilo da aplicação não chega à lista; vai também aos rótulos, como o look. A playlist sai em VT323.
-3. **Campo sem valor recolhe:** a coluna da direita da playlist repete o título quando falta `playTime`; um `rowFields` sem valor fica vazio, nunca mostra outro campo.
-4. **MONITOR sem vão:** o overlay encaixado ocupa a largura que sobra no painel (pacote ou `grow` da folha `overlay`).
-
-Testes: manifesto (`label`, tamanho, item string ou objeto); harness Qt (rótulo e dica; fonte da Biblioteca no rótulo da lista; campo vazio). Prévia nova ao usuário.
-
-### 8.10 Relato: ajustes visuais do EmuAmp (codador, 2026-11-30; `e7825d66..d38be431`)
-
-```text
-Item: 8.9 (1 a 6; 7 retirado pelo usuário). Commits: `e7825d66` (rótulo em `actions`), `7994714f` (fonte da Biblioteca), `337817ad` (campo vazio), `4225558e` (rótulos EmuAmp, MONITOR pelo conteúdo), `b277d350` (harness com os nomes em inglês de `4e2d2980`), `34931fdf` (overlay encaixado cabe na altura; mín/máx/méd quebra linha), `d38be431` (painel de políticas vazio não pinta).
-Harnesses: theme-manifest 758 → 767; schema_check 542 → 550; path_lint 57; qt-library 16/3436 e 16/3450 → 16/3406 e 16/3420 sobre a `8.12` (16/3433 com a prévia).
-Mutações: 2 derrubadas (sem encaixe na altura; sem quebra de linha). Painel de políticas: sem harness (precisa da `MainWindow`), só `qt-check`.
-qt-check `f16a8925` 35 ok, mais `overlay_view.cpp` e `performance_overlay.cpp` ok; msvc-check `f16a8925` 0 achados.
-Só o Windows confirma: MONITOR inteiro com jogo, painel de políticas sumido no perfil padrão.
-Parei por: fim da entrega.
-```
-
-- Lacunas decididas: o gráfico cede a altura que falta e sai abaixo de 24 px (× escala); o `sizeHint` continua o natural, para o encaixe não realimentar o tamanho da vaga. Com política ou chave `EDEN_*` ativa, o painel de políticas aparece como antes (é o retrato do perfil). Item 7 (translucidez) não muda: o LCD opaco fica.
-- Prévia: `emuamp-running-*.png` mostra o MONITOR com o gráfico inteiro e os números sem "...".
-
-### 8.12 Desenho fechado: temas fora do executável (planejador, 2026-11-30; usuário: "tirando o padrão, é tudo dado fora do exe")
-
-Classe: **contrato** (onde os pacotes moram e em que ordem se acham). Hoje oito pacotes estão no `themes.qrc`, dentro do executável.
-
-1. **Embutidos só os padrões** (usuário, 2026-11-30): `classic` com as cores, e os overlays (`overlay-padrao`, `neon`, `flat`, `compacto`, `vidro`). São o recurso de recuperação; nada mais no `qrc`.
-2. **Os oficiais viram dado distribuído:** `studio`, `lounge` e `emuamp` passam para `dist/themes/<id>/` e o build os copia ao lado do executável (`<pasta do exe>/themes/`), na compilação e na instalação. Carregam pelo mesmo caminho e com a mesma validação dos pacotes do jogador (imagens, fontes por arquivo, contenção de caminhos).
-3. **Ordem:** `themes/` da configuração (do jogador, editável) e depois `<pasta do exe>/themes/` (enviado com o build). Mesmo ID nos dois: vale o do jogador, com linha de log dizendo qual e de onde. Duplicar um enviado copia para a configuração.
-4. **Recuperação:** escolha salva que aponta para pacote que sumiu cai no padrão da camada pelo caminho de recuperação que já existe, com log.
-5. **Sem legado:** a fonte em pacote embutido (8.6 item 6) sai, porque nenhum embutido a usa mais. Nenhum código conhece ID de pacote além dos embutidos.
-6. **Montável só com o formato:** os oficiais são a prova de que o formato basta; o que um deles pedir vira peça geral (`plan.md` 4).
-
-Testes: catálogo com as duas pastas (sobreposição, ausente, inválido numa e válido na outra); `--validate-theme` em cada pasta de `dist/themes/` no harness; a prévia lê o pacote da pasta distribuída. No Windows: os temas aparecem a partir do build, sem copiar nada à mão.
-
-### 8.13 Relato: temas fora do executável (codador, 2026-11-30; `4e06eb28..32bfa3b1`)
-
-```text
-Item: 8.12 (1 a 5). Commits: `4e06eb28` (ordem de busca e sobreposição), `f9642f60` (Studio, Lounge e EmuAmp em `dist/themes/`, cópia no build e instalação), `32bfa3b1` (sai a fonte em embutido).
-Harnesses: theme-manifest 758 → 770; schema_check 550; path_lint 57; qt-library 16/3402 (100%) e 16/3416 (150%).
-Mutações: 4 derrubadas (manifesto): a enviada vence, sem sobreposição (os dois listados), pasta enviada ignorada, fonte de arquivo em embutido aceita.
-msvc-check `96916858` 0 achados (7 arquivos, 4 conferidos, 3 Qt não conferidos); qt-check `96916858` 35 ok. `--validate-theme` em cada pasta de `dist/themes/` no harness Qt (verificado, `validate_cli.cpp`).
-Só o Windows confirma: o CMake (lido duas vezes; o trecho rodou num projeto de teste com Ninja no Linux, cópia e instalação), os temas a partir de um build novo, a sobreposição por cópia na configuração.
-Parei por: fim da entrega.
-```
-
-- Lacunas decididas: a lista de pastas de `dist/themes/` é lida na configuração do CMake (pasta nova pede reconfigurar); a cópia é `POST_BUILD`, então uma edição em `dist/themes/` só chega à pasta do build quando o executável religa, e pasta apagada no repositório fica na do build; no Linux a instalação vai a `bin/themes/`, ao lado do executável, como a busca pede. Ordem na lista: embutidos, enviados, do jogador; o enviado sobreposto sai e o do jogador fica no lugar dele. Pacote inválido numa pasta não esconde o válido na outra. Embutido que nomeia arquivo de fonte é recusado com o caminho JSON (não aceito em silêncio). "Abrir pasta" vale também para o enviado.
-- Os PNG @2x do EmuAmp ficam: o emulador nunca os leu (fora do `qrc` e do `theme.json`), mas são saída de `tools/theme-art/emuamp.py` (byte a byte igual, conferido) e o `slices.json` os nomeia; 52 KB.
-- Recuperação (item 4): o caminho que já existe (`ApplyWithLayerRecovery`, `LayerRecoveryNote`, linha de log em `main_window.cpp`), coberto pelo caso "gone" do harness Qt; nada novo.
-- Fora do código: `choice.h` e `panel_state.h` citam `studio` e `emuamp` só como exemplo do formato em comentário.
-
 ### 8.14 Relato: tema Lounge (codador, 2026-12-01; `8aedca1c..ac9a022e`; pedido do usuário, print do Windows)
 
 ```text
@@ -321,6 +248,8 @@ Peças gerais:
 1. **`look` em `text` da biblioteca** (`font`, `size`, `color`, `align`; mesma validação da 8.6): título grande no destaque (30 px, Medium). Vale também para `rowFields` (tamanho e cor do item não selecionado, lacuna da 8.1b).
 2. **Comando `library-variant:<nome>`:** troca a variante ativa da camada `library` (a mesma escolha que Configurar → UI guarda em `libv`). Só em `actions` da camada `library`; o nome tem de existir nas variantes do pacote, senão erro com caminho JSON. Cobre o "Todos os jogos" e a volta.
 3. **Cantos da imagem:** `image` respeita o `radius` do estilo; se hoje não respeita, ganha a chave `radius` (capa do destaque com 18, ícones da faixa com 12).
+4. **Cartão do tamanho da faixa** (lacuna da 8.14): `collection` ganha `cardSize` (`fit`: a altura do cartão segue a da faixa e a arte encolhe junto; ou px); sem a chave, o tamanho de ícone do jogador, como hoje. O Lounge passa a usar `fit`.
+5. **Imagem sem fonte recolhe** (lacuna da 8.14): `image` sem nenhuma das `sources` disponível não ocupa espaço (o logo ausente do Lounge deixa de ser um vão em cima do título).
 
 Pacote:
 - **`ui`:** trilho de 64 px à esquerda (`actions` `iconButtons`: `open-file`, `add-directory`, `settings`), `libraryHost` e `gameSurface`; com o jogo rodando, uma faixa `visibleWhen: running` acima do jogo com `pause-toggle`, `restart`, `stop`, `fullscreen` (no lugar da barra flutuante: nada fica sobre a superfície nativa, 6b item 5). Barra de status nativa mantida.
