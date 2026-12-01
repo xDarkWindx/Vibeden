@@ -8,8 +8,9 @@ as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalh
 1. TEST-B1 (10.159): o C4459 de `page_ledger.h` saiu (`d4bde560`); em `render_pages.h` a nuvem não acha sombra: falta o
    texto exato do aviso do testador. Rodar os casos do livro no `tests.exe`.
 2. **Bloqueado** (10.167, com o planejador): DC3, pelo texto de 10.153 com 10.163 item 4.
+3. SB2 (10.152 com a correção de 10.154 e SB2-B1 e SB2-B2 de 10.163), sem dependência técnica do DC3; depois SB3.
 
-**Esperam:** SB2 (com SB2-B1 e SB2-B2 de 10.163) e SB3, depois do item 2; IU1 (depois do DC3); HT3, a fence
+**Esperam:** IU1 (depois do DC3); HT3, a fence
 postada e o DC4 (depois do SB); UB2 (rodada do UB0); tudo de 10.143 (BW).
 
 **No `dev`, padrão no caminho de hoje (registro em `history/validation-log.md`):** leva 1, T1, T2, N1, N2, B1, B2, B2a,

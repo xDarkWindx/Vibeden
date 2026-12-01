@@ -6114,4 +6114,5 @@ tipo Pool (DC3-B4); `PublishGuestWriteMark` com storage escrito; contador da ima
 Conferido para o DC3-B2: a retirada por tick (`vk_multi_range_buffer.cpp:172`) cobre o segundo segmento no mesmo
 portão com `SetDeferRetireWaits`.
 
-**Estado:** `bloqueado`, com o planejador. Sem DC3, SB2/SB3 e IU1 esperam (caixa do codador).
+**Estado:** `bloqueado`, com o planejador. O IU1 espera o DC3 (10.163 item 4); o SB2, sem dependência técnica do DC3,
+segue na fila (supervisor).
