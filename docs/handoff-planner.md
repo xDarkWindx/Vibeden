@@ -12,7 +12,6 @@ Atualizado: 2026-12-01 · `dev` no commit deste handoff · todas as frentes fora
 - **Mod `60 FPS` do FE** entregue como dado (`tools/windows/mods/04007EF01F8AE000/`), taxa fixa; não rodou no jogo.
   Com ele ligado o FE ganha base nova. Taxa medida pelo emulador (como na origem) pediria um mecanismo geral
   dirigido por dado do mod: classe contrato, sem desenho.
-- **`EDEN_SPECULATIVE_HANDLES=1`** (`afa2b149`, experimento 4.1): braço C do FE na rodada de grupo; teto direto ~0,5 ms.
   **Páginas voláteis:** modo 2 recuperou o quadro, sem ganho frente ao controle histórico (10.116). Três [B] em 10.113.
 - **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia). `findings.md` no teto de 128 KiB: 193 linhas (64 KiB) só citam seção já no registro; movê-las para um registro do índice espera decisão do usuário. Referência clonada na sessão: `xFritchx` `15345d1`; `xLichx` não lido.
 

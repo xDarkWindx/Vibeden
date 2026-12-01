@@ -9,7 +9,7 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - **A** = `EDEN_EXACT_QUERY_FLUSH=1; EDEN_PAYLOAD_QUERY_NO_CATCHUP=1`; desde `fe8471cb`, o padrão.
   **B** = A mais `EDEN_SAMPLES_UNIFORM_ALIGN=1; EDEN_CAPTURE_FAST=1; EDEN_UBO_GPU_PAGE_FILTER=1`.
 - Ocarina embaixo da sacada, 60 s parado: A, B, A, B, A, B (três pares alternados, sem instância empilhada: espere o
-  `quit` fechar antes de abrir a seguinte). FE na praça, 35 s parado: A, B, C, A, B, C, com **C** = B mais `EDEN_SPECULATIVE_HANDLES=1` (build em `a01f525f` ou depois; no C, o motivo `handle table GPU-modified` de `lend draw` e avisos `[SpeculativeHandles]`). De uma partida A de cada jogo, copie três linhas `Write page census` da janela da cena.
+  `quit` fechar antes de abrir a seguinte). FE na praça, 35 s parado: A, B, C, A, B, C, com **C** = B mais `EDEN_SPECULATIVE_HANDLES=1` (build de `a01f525f` até antes de `98b75eb2`, que apaga a chave; no C, o motivo `handle table GPU-modified` de `lend draw` e avisos `[SpeculativeHandles]`). De uma partida A de cada jogo, copie três linhas `Write page census` da janela da cena.
 - Em cada partida: quadro, `1% low`, `>40 ms/min`, `Threads:`, `Back thread` e, da linha `Render thread`, os alcances
   `query`, `memory flush` e `wait for idle` por segundo. Imagem: já conferida pelo usuário com todas juntas.
 - **Mande:** `logs -Push`; relato numa subseção nova de `critical-path-study.md` (rótulo 10.x livre do `origin/dev`),
@@ -19,7 +19,7 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - **Mod `60 FPS` do FE** (`tools/windows/mods/04007EF01F8AE000/README.md`): instale e confira as duas linhas de log do README e o FPS acima de 30. Funcionou: fica ligado nas partidas do FE abaixo, nos dois braços.
 - **Nosso build, `medio`:** `EDEN_POLICY=render_thread=off` contra o padrão, alternados. FE na praça 35 s: off, on, off, on. Ocarina embaixo da sacada 60 s: off, on, off, on. Confira a linha `[RenderThread]` de cada braço.
 - **Binário do Fortune's Eden** (o usuário diz a pasta; se não disser, pule e relate): FE na praça, 35 s, com `EDEN_BACK_THREAD_STATS=1`: padrão; depois uma partida com cada chave em `0`: `EDEN_SPECULATIVE_HANDLES`, `EDEN_CPU_WRITE_HOLD`, `EDEN_MACRO_WRITE_SINK`, `EDEN_INLINE_DEFER`. De cada log: `Back thread:` e o FPS. Relato: 10.x nova.
-- **Confirmações da desserialização** (`critical-path-study.md` 10.123; não seguram nada): no FE com o mod, `EDEN_SPECULATIVE_HANDLES=1` contra o padrão, alternados (é o braço C do item 1); o par `render_thread` é o da linha abaixo. Relato: 10.x nova.
+- **Confirmações da desserialização** (`critical-path-study.md` 10.123; não seguram nada): M5 rodou e saiu (10.163); o par `render_thread` é o da linha abaixo. Relato: 10.x nova.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
