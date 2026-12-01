@@ -702,9 +702,7 @@ int main() {
             const auto elem = std::ranges::find(with_builtins.shipped, std::string("elementerial"),
                                                 [](const PackageEntry& e) { return e.manifest.id; });
             check(elem != with_builtins.shipped.end() && elem->manifest.ui && elem->manifest.library &&
-                      elem->manifest.overlay && elem->manifest.library->variants.contains("boxes") &&
-                      elem->manifest.library->variants.contains("detailed") &&
-                      elem->manifest.library->variants.contains("elementflix-depth"),
+                      elem->manifest.overlay && elem->manifest.library->variants.contains("flat"),
                   "elementerial package loads with all three layers and variants");
             if (elem != with_builtins.shipped.end() && elem->manifest.overlay) {
                 check(std::holds_alternative<OverlaySettings>(

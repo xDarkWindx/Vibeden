@@ -4,11 +4,11 @@
   "name": "Elementerial",
   "ui": {
     "style": {
-      "surface": "#171a1f",
-      "surfaceAlt": "#20242c",
-      "border": "#323844",
+      "surface": "#1d1616",
+      "surfaceAlt": "#291e1e",
+      "border": "#423030",
       "text": "#ffffff",
-      "textMuted": "#b4bcc8",
+      "textMuted": "#ccb8b8",
       "accent": "#ed5353",
       "focus": "#ff8c82",
       "radius": 10,
@@ -21,27 +21,28 @@
         {
           "id": "topbar",
           "type": "row",
-          "padding": 8,
-          "gap": 10,
+          "padding": 6,
+          "gap": 12,
           "children": [
             {
               "id": "top-title",
               "type": "status",
               "field": "buildName",
               "grow": 1,
-              "look": {"size": 13, "align": "left"}
+              "look": {"size": 12, "align": "left"}
             },
             {
               "id": "top-battery",
               "type": "status",
               "field": "battery",
-              "look": {"size": 13}
+              "look": {"size": 12}
             },
             {
               "id": "top-clock",
               "type": "status",
               "field": "clock",
-              "look": {"size": 13}
+              "minSize": [52, 0],
+              "look": {"size": 12, "align": "right"}
             }
           ]
         },
@@ -111,15 +112,15 @@
   },
   "library": {
     "style": {
-      "surface": "#171a1f",
-      "surfaceAlt": "#20242c",
-      "border": "#323844",
+      "surface": "#1d1616",
+      "surfaceAlt": "#291e1e",
+      "border": "#423030",
       "text": "#ffffff",
-      "textMuted": "#b4bcc8",
+      "textMuted": "#ccb8b8",
       "accent": "#ed5353",
       "focus": "#ff8c82",
-      "focusGlow": 12,
-      "radius": 10
+      "focusGlow": 14,
+      "radius": 12
     },
     "layout": {
       "id": "scene",
@@ -131,15 +132,15 @@
           "sources": ["screenshot", "cover", "icon"],
           "fit": "cover",
           "effects": [
-            {"type": "dim", "amount": 0.56},
-            {"type": "fade", "sides": ["bottom", "left"], "width": 260}
+            {"type": "dim", "amount": 0.50},
+            {"type": "fade", "sides": ["bottom", "left"], "width": 280}
           ]
         },
         {
           "id": "front",
           "type": "column",
           "padding": 28,
-          "gap": 12,
+          "gap": 10,
           "children": [
             {
               "id": "hero",
@@ -178,9 +179,12 @@
                 },
                 {"id": "desc", "type": "text", "field": "description"},
                 {
-                  "type": "actions",
-                  "items": [{"command": "play", "label": "Play"}, {"command": "properties", "label": "Details"}],
-                  "emphasis": "primary"
+                  "type": "row",
+                  "gap": 10,
+                  "children": [
+                    {"type": "actions", "items": [{"command": "play", "label": "Play"}], "emphasis": "primary"},
+                    {"type": "actions", "items": [{"command": "properties", "label": "Details"}]}
+                  ]
                 }
               ]
             },
@@ -189,6 +193,12 @@
               "type": "collection",
               "view": "carousel",
               "grow": 3,
+              "focusAnchor": 0.22,
+              "neighborScale": 0.88,
+              "overlap": 0,
+              "visibleNeighbors": 5,
+              "cardSize": "fit",
+              "artRadius": 10,
               "rowFields": [{"field": "title"}]
             }
           ]
@@ -196,26 +206,15 @@
       ]
     },
     "variants": {
-      "elementflix-depth": [
+      "flat": [
         {
           "target": "games",
           "set": {
-            "focusAnchor": 0.22,
-            "neighborScale": 0.88,
-            "overlap": 0,
-            "visibleNeighbors": 5,
-            "cardSize": "fit",
-            "artRadius": 8
+            "focusAnchor": 0.5,
+            "neighborScale": 1,
+            "overlap": 0
           }
         }
-      ],
-      "boxes": [
-        {"target": "logo", "set": {"visible": false}},
-        {"target": "games", "set": {"view": "grid", "cardSize": 168, "artRadius": 8}}
-      ],
-      "detailed": [
-        {"target": "logo", "set": {"visible": false}},
-        {"target": "games", "set": {"view": "list", "rowFields": [{"field": "title"}, {"field": "playTime", "align": "end"}]}}
       ]
     },
     "options": {
@@ -273,16 +272,16 @@
     "anchor": "topLeft",
     "margin": 12,
     "style": {
-      "background": "#16191de6",
-      "border": {"color": "#363c46", "width": 1},
+      "background": "#1d1616e6",
+      "border": {"color": "#423030", "width": 1},
       "radius": 10,
       "padding": 8,
       "gap": 4,
       "text": "#ffffff",
-      "label": "#b6beca",
-      "graph": "#0e1014",
+      "label": "#ccb8b8",
+      "graph": "#120d0d",
       "fps": "#ed5353",
-      "frametime": "#8cd5ff",
+      "frametime": "#ff8c82",
       "good": "#68b723",
       "warn": "#f9c440",
       "bad": "#ed5353"
