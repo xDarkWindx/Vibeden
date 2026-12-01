@@ -445,17 +445,17 @@ MUTATIONS = [
     ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach\(\[&\]\(DAddr lower, DAddr upper\) \{ clean\(lower, upper - lower\); \}\);\n    return written;', 'entry.land.ForEach([&](DAddr lower, DAddr upper) { clean(lower, upper - lower); });\n    return written;'),
     # critical-path-study 10.159 SB2-B2: the GPU writes over a fence copy in flight keep their mark when it lands.
     ("frw-landing-clears-all", FRW, r'if \(rewritten\.Empty\(\) \|\| !rewritten\.Intersects\(start, end - start\)\) \{', 'if (true) {'),
-    ("frw-write-not-noted", FRW, r'if \(count > 0\) \{\n                rewritten\.Add', 'if (false) {\n                rewritten.Add'),
+    ("frw-write-not-noted", FRW, r'if \(count > 0\) \{\n                rewritten\.Add', 'if (count > 0 && false) {\n                rewritten.Add'),
     ("frw-commit-keeps-rewrite", FRW, r'if \(size != 0 && !rewritten\.Empty\(\)\) \{\n            rewritten\.Subtract\(addr, size\);', 'if (false) {\n            rewritten.Subtract(addr, size);'),
     ("frw-landing-remembers", FRW, r'        rewritten\.Subtract\(start, end - start\);\n        return kept;', '        return kept;'),
     ("frw-add-ignored", FRW, r'if \(size != 0\) \{\n            rewritten\.Add\(addr, size\);', 'if (false) {\n            rewritten.Add(addr, size);'),
     # critical-path-study 10.152 SB2 (with 10.154 and SB2-B1 of 10.163): the download lots by packet position.
-    ("dlt-add-skips-fold", DLT, r'outcome\.folded = FoldUpTo\(played, cache_of\);', 'outcome.folded = 0;'),
+    ("dlt-add-skips-fold", DLT, r'outcome\.folded = FoldUpTo\(played, cache_of\);', 'outcome.folded = FoldUpTo(0, cache_of) + static_cast<std::uint32_t>(played * 0);'),
     ("dlt-collision-overwrites", DLT, r'if \(\(occupied & bit\) != 0 && slot\.number != number\) \{', 'if (false) {'),
-    ("dlt-render-subtracts-pending", DLT, r'return seat\.in_order \? seat\.position : kEverything;', 'return kEverything;'),
+    ("dlt-render-subtracts-pending", DLT, r'return seat\.in_order \? seat\.position : kEverything;', 'return seat.in_order ? kEverything : kEverything;'),
     ("dlt-back-spares-pending", DLT, r'return seat\.in_order \? seat\.position : kEverything;', 'return seat.in_order ? seat.position : 0;'),
-    ("dlt-fold-before-done", DLT, r'return done \? playing : playing - 1;', 'return playing;'),
-    ("dlt-add-direct-while-preparing", DLT, r'return mode == Mode::Positional && seat\.preparing != 0;', 'return false;'),
+    ("dlt-fold-before-done", DLT, r'return done \? playing : playing - 1;', 'return done ? playing : playing;'),
+    ("dlt-add-direct-while-preparing", DLT, r'return mode == Mode::Positional && seat\.preparing != 0;', 'return mode == Mode::Positional && seat.preparing != 0 && false;'),
     ("dlt-fold-past-position", DLT, r'if \(slot\.number > position\) \{', 'if (slot.number > position + 1) {'),
     ("dlt-pending-after-takes-position", DLT, r'if \(slot\.number <= after\) \{', 'if (slot.number < after) {'),
     # 32.186 step 2: trap-async has its name and its class.
