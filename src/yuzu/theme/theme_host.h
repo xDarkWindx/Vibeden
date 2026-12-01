@@ -36,6 +36,7 @@ namespace DesktopTheme {
 class CommandRegistry;
 class ControllerRouter;
 class PanelWidget;
+class SettingRegistry;
 class StyleApplier;
 
 struct ApplyProblem {
@@ -54,8 +55,12 @@ public:
     // `ui_layout` is the window layout that holds the game list today; the UI composition takes the
     // list's place in it.
     // `style` (optional) receives the resolved UI and library styles after each successful swap.
+    // `settings` is the window's setting registry (8.20 item 6), fixed for the host's life: every
+    // composition, preview included, shows the same settings; without it a `setting` leaf or a
+    // `settings-menu` item does not build.
     ThemeHost(GameList& library, QBoxLayout& ui_layout, CommandRegistry& commands,
-              StyleApplier* style = nullptr, QObject* parent = nullptr);
+              StyleApplier* style = nullptr, SettingRegistry* settings = nullptr,
+              QObject* parent = nullptr);
     ~ThemeHost() override;
 
     // `resources` holds, per package ID, the validated canonical paths of its local files (package.h);
@@ -225,6 +230,7 @@ private:
     QBoxLayout& ui_layout;
     CommandRegistry& commands;
     StyleApplier* style;
+    SettingRegistry* const setting_registry;
     std::vector<Manifest> packages;
     std::map<std::string, ResourceMap> resources;
     ThemeChoice current;

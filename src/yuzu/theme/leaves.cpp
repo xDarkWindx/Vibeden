@@ -5,18 +5,26 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
+#include <QActionGroup>
 #include <QApplication>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QResizeEvent>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 #include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/media_provider.h"
+#include "yuzu/theme/setting_registry.h"
 
 namespace DesktopTheme {
 namespace {
@@ -441,6 +449,161 @@ void HintsBar::changeEvent(QEvent* event) {
         Schedule();
     }
     SizedWidget::changeEvent(event);
+}
+
+SettingLeaf::SettingLeaf(std::string key_, SettingRegistry& registry_, QWidget* parent)
+    : SizedWidget(parent), key(std::move(key_)), registry(&registry_) {
+    auto* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    label = new QLabel(this);
+    layout->addWidget(label);
+    const auto* entry = registry_.Find(key);
+    if (entry != nullptr && FindSettingId(key)->type == SettingType::Enum) {
+        combo = new QComboBox(this);
+        combo->setObjectName(QStringLiteral("settingCombo"));
+        for (const auto& option : entry->options) {
+            combo->addItem(option.text, option.value);
+        }
+        layout->addWidget(combo, 1);
+        // activated, not currentIndexChanged: only the player's pick, never a programmatic one.
+        connect(combo, &QComboBox::activated, this, [this](int index) {
+            if (registry && index >= 0) {
+                registry->Write(key, combo->itemData(index).toInt());
+            }
+        });
+    } else if (entry != nullptr) {
+        slider = new QSlider(Qt::Horizontal, this);
+        slider->setObjectName(QStringLiteral("settingSlider"));
+        slider->setRange(entry->minimum, entry->maximum);
+        slider->setSingleStep(entry->step);
+        slider->setPageStep(entry->page_step);
+        value_label = new QLabel(this);
+        layout->addWidget(slider, 1);
+        layout->addWidget(value_label);
+        // Sync blocks the slider's signals, so this only runs for the player's drag, key or click.
+        connect(slider, &QSlider::valueChanged, this, [this](int value) {
+            if (registry) {
+                registry->Write(key, value);
+            }
+        });
+    }
+    label->setBuddy(combo != nullptr ? static_cast<QWidget*>(combo) : slider);
+    connect(&registry_, &SettingRegistry::Changed, this, [this](const QString& id) {
+        if (id.toStdString() == key) {
+            Sync();
+        }
+    });
+    Sync();
+}
+
+void SettingLeaf::ApplyLook(const QFont& font, std::optional<QColor> color) {
+    // On each label: under an application style sheet a parent's font does not reach its children.
+    for (QLabel* text : {label, value_label}) {
+        if (text == nullptr) {
+            continue;
+        }
+        text->setFont(font);
+        if (color) {
+            QPalette colors = text->palette();
+            colors.setColor(QPalette::WindowText, *color);
+            text->setPalette(colors);
+        }
+    }
+}
+
+void SettingLeaf::Sync() {
+    const auto* entry = registry ? registry->Find(key) : nullptr;
+    if (entry == nullptr) {
+        return;
+    }
+    label->setText(SettingRegistry::ScopedLabel(*entry));
+    const int value = entry->read();
+    if (combo != nullptr) {
+        const QSignalBlocker blocker(combo);
+        combo->setCurrentIndex(combo->findData(value));
+    }
+    if (slider != nullptr) {
+        const QSignalBlocker blocker(slider);
+        slider->setValue(value);
+        value_label->setText(QString::number(value));
+    }
+}
+
+void FillSettingsMenu(QMenu& menu, const std::vector<std::string>& keys, SettingRegistry& registry) {
+    // Each refresh reads the values and the scope again; run when the menu opens and on a change.
+    std::vector<std::function<void()>> refreshes;
+    for (const auto& key : keys) {
+        const auto* entry = registry.Find(key);
+        if (entry == nullptr) {
+            continue;
+        }
+        if (FindSettingId(key)->type == SettingType::Enum) {
+            auto* submenu = menu.addMenu(entry->label);
+            submenu->setObjectName(QString::fromStdString(key));
+            auto* group = new QActionGroup(submenu);
+            group->setExclusive(true);
+            for (const auto& option : entry->options) {
+                auto* action = submenu->addAction(option.text);
+                action->setCheckable(true);
+                action->setData(option.value);
+                group->addAction(action);
+                // triggered comes only from the player's pick; setChecked below does not emit it.
+                QObject::connect(action, &QAction::triggered, action,
+                                 [registry = QPointer<SettingRegistry>(&registry), key, value = option.value] {
+                                     if (registry) {
+                                         registry->Write(key, value);
+                                     }
+                                 });
+            }
+            refreshes.push_back([submenu, entry] {
+                submenu->setTitle(SettingRegistry::ScopedLabel(*entry));
+                const int value = entry->read();
+                for (auto* action : submenu->actions()) {
+                    const QSignalBlocker blocker(action);
+                    action->setChecked(action->data().toInt() == value);
+                }
+            });
+            continue;
+        }
+        auto* holder = new QWidget(&menu);
+        auto* row = new QHBoxLayout(holder);
+        auto* text = new QLabel(holder);
+        auto* slider = new QSlider(Qt::Horizontal, holder);
+        slider->setObjectName(QString::fromStdString(key));
+        slider->setRange(entry->minimum, entry->maximum);
+        slider->setSingleStep(entry->step);
+        slider->setPageStep(entry->page_step);
+        slider->setMinimumWidth(120);
+        auto* value_text = new QLabel(holder);
+        row->addWidget(text);
+        row->addWidget(slider, 1);
+        row->addWidget(value_text);
+        auto* action = new QWidgetAction(&menu);
+        action->setDefaultWidget(holder);
+        menu.addAction(action);
+        QObject::connect(slider, &QSlider::valueChanged, slider,
+                         [registry = QPointer<SettingRegistry>(&registry), key, value_text](int value) {
+                             value_text->setText(QString::number(value));
+                             if (registry) {
+                                 registry->Write(key, value);
+                             }
+                         });
+        refreshes.push_back([text, slider, value_text, entry] {
+            text->setText(SettingRegistry::ScopedLabel(*entry));
+            const int value = entry->read();
+            const QSignalBlocker blocker(slider);
+            slider->setValue(value);
+            value_text->setText(QString::number(value));
+        });
+    }
+    const auto refresh_all = [refreshes] {
+        for (const auto& refresh : refreshes) {
+            refresh();
+        }
+    };
+    refresh_all();
+    QObject::connect(&menu, &QMenu::aboutToShow, &menu, refresh_all);
+    QObject::connect(&registry, &SettingRegistry::Changed, &menu, refresh_all);
 }
 
 } // namespace DesktopTheme

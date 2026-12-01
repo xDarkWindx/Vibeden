@@ -977,7 +977,7 @@ void MainWindow::InitializeTheme() {
         },
         nullptr, std::move(structure));
     theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands,
-                                             style_applier.get(), this);
+                                             style_applier.get(), nullptr, this);
     // Applying a previewed choice saves both layers together.
     connect(theme_host, &DesktopTheme::ThemeHost::Committed, this,
             [this](const DesktopTheme::ThemeChoice& choice) {

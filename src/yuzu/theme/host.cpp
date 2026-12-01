@@ -20,6 +20,7 @@
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/look.h"
 #include "yuzu/theme/panel.h"
+#include "yuzu/theme/setting_registry.h"
 #include "yuzu/theme/status_leaf.h"
 
 namespace DesktopTheme {
@@ -28,8 +29,10 @@ namespace {
 class Builder {
 public:
     Builder(CommandRegistry& commands_, BuiltLayer& out_, const IconMap& icons_,
-            const LeafContext& leaves_)
-        : commands(commands_), out(out_), icons(icons_), leaves(leaves_) {}
+            const LeafContext& leaves_, const Node& root)
+        : commands(commands_), out(out_), icons(icons_), leaves(leaves_) {
+        IndexPanels(root);
+    }
 
     // Returns null for a node that builds nothing; the caller skips it. Throws BuildProblem.
     QWidget* Build(const Node& node, const std::string& path, Kind parent) {
@@ -121,9 +124,18 @@ public:
             widget = status;
             break;
         }
-        case Kind::Setting:
+        case Kind::Setting: {
             // A build without the window's setting registry cannot show a setting: say so, at the node.
-            Fail(path + ".key", "The setting '" + node.key + "' is not registered in this program");
+            if (leaves.settings == nullptr || leaves.settings->Find(node.key) == nullptr) {
+                Fail(path + ".key", "The setting '" + node.key + "' is not registered in this program");
+            }
+            auto* setting = new SettingLeaf(node.key, *leaves.settings);
+            if (node.look) {
+                setting->ApplyLook(LookFont(*node.look, setting->font(), leaves), LookColor(node.look->color));
+            }
+            widget = setting;
+            break;
+        }
         case Kind::Hints: {
             // The router is bound by ThemeHost after the swap; until then the bar is empty.
             auto* hints = new HintsBar;
@@ -321,6 +333,48 @@ private:
         }
     }
 
+    // `settings-menu:<id>` items name a panel anywhere in the layout, built before or after them.
+    void IndexPanels(const Node& node) {
+        if (node.kind == Kind::Panel) {
+            panels_by_id.emplace(node.id, &node);
+        }
+        for (const auto& child : node.children) {
+            IndexPanels(child);
+        }
+    }
+
+    static void CollectSettings(const Node& node, std::vector<std::string>& keys) {
+        if (node.kind == Kind::Setting) {
+            keys.push_back(node.key);
+        }
+        for (const auto& child : node.children) {
+            CollectSettings(child, keys);
+        }
+    }
+
+    // The menu of a `settings-menu:<panel>` item (8.20 item 4): the panel's setting leaves in declared
+    // order. The reader checked the panel and its leaves; a missing registry or a key it lacks is a
+    // problem here, at the item.
+    QMenu* BuildSettingsMenu(std::string_view panel, const std::string& where, QWidget* parent) {
+        const auto found = panels_by_id.find(std::string(panel));
+        std::vector<std::string> keys;
+        if (found != panels_by_id.end()) {
+            CollectSettings(*found->second, keys);
+        }
+        if (keys.empty()) {
+            Fail(where, "settings-menu names no panel with a setting leaf");
+        }
+        for (const auto& key : keys) {
+            if (leaves.settings == nullptr || leaves.settings->Find(key) == nullptr) {
+                Fail(where, "The setting '" + key + "' is not registered in this program");
+            }
+        }
+        auto* menu = new QMenu(parent);
+        menu->setObjectName(QStringLiteral("settingsMenu"));
+        FillSettingsMenu(*menu, keys, *leaves.settings);
+        return menu;
+    }
+
     void NoteUnbound(const std::string& id) {
         if (!commands.IsBound(id)) {
             unbound.insert(id);
@@ -336,7 +390,20 @@ private:
         if (node.presentation == Presentation::Menu) {
             auto* button = new QToolButton(holder);
             auto* menu = new QMenu(button);
-            for (const auto& id : node.items) {
+            for (std::size_t index = 0; index < node.items.size(); ++index) {
+                const auto& id = node.items[index];
+                if (const auto panel = SettingsMenuTarget(id)) {
+                    QMenu* settings_menu = nullptr;
+                    try {
+                        settings_menu = BuildSettingsMenu(*panel, path + ".items[" + std::to_string(index) + "]", menu);
+                    } catch (...) {
+                        delete holder;
+                        throw;
+                    }
+                    settings_menu->setTitle(SettingsMenuText(node, index));
+                    menu->addMenu(settings_menu);
+                    continue;
+                }
                 auto* action = commands.Resolve(id);
                 if (action == nullptr) {
                     delete holder;
@@ -363,6 +430,30 @@ private:
         }
         for (std::size_t index = 0; index < node.items.size(); ++index) {
             const auto& id = node.items[index];
+            if (const auto panel = SettingsMenuTarget(id)) {
+                auto* button = new QToolButton(holder);
+                QMenu* settings_menu = nullptr;
+                try {
+                    settings_menu = BuildSettingsMenu(*panel, path + ".items[" + std::to_string(index) + "]", button);
+                } catch (...) {
+                    delete holder;
+                    throw;
+                }
+                button->setMenu(settings_menu);
+                button->setPopupMode(QToolButton::InstantPopup);
+                button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+                button->setText(SettingsMenuText(node, index));
+                button->setAccessibleName(QCoreApplication::translate("DesktopTheme", "Quick settings"));
+                button->setProperty("themeSettingsMenu", QString::fromUtf8(panel->data(), static_cast<qsizetype>(panel->size())));
+                if (node.look) {
+                    button->setFont(LookFont(*node.look, button->font(), leaves));
+                }
+                if (node.emphasis == Emphasis::Primary) {
+                    button->setProperty("themeEmphasis", QStringLiteral("primary"));
+                }
+                layout->addWidget(button);
+                continue;
+            }
             auto* action = commands.Resolve(id);
             if (action == nullptr) {
                 delete holder;
@@ -423,11 +514,20 @@ private:
         return holder;
     }
 
+    // The package's label of item `index`, or the emulator's text for a settings menu.
+    static QString SettingsMenuText(const Node& node, std::size_t index) {
+        if (index < node.item_labels.size() && !node.item_labels[index].empty()) {
+            return QString::fromStdString(node.item_labels[index]);
+        }
+        return QCoreApplication::translate("DesktopTheme", "Quick settings");
+    }
+
     CommandRegistry& commands;
     BuiltLayer& out;
     const IconMap& icons;
     const LeafContext& leaves;
     std::set<std::string> unbound;
+    std::map<std::string, const Node*, std::less<>> panels_by_id;
 
 public:
     // One note per layer naming the commands that have no operation and are shown disabled.
@@ -457,7 +557,7 @@ std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root, std::string_v
                                                  CommandRegistry& commands, const IconMap& icons,
                                                  const LeafContext& leaves) {
     BuiltLayer result;
-    Builder builder(commands, result, icons, leaves);
+    Builder builder(commands, result, icons, leaves, root);
     try {
         result.root = builder.Build(root, std::string(base_path), Kind::Column);
         builder.ApplyVisibility(result.root, root);

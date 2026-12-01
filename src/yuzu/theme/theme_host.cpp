@@ -50,9 +50,9 @@ Settings::GameListMode ModeFor(View view) {
 } // namespace
 
 ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry& commands_,
-                     StyleApplier* style_, QObject* parent)
+                     StyleApplier* style_, SettingRegistry* settings_, QObject* parent)
     : QObject(parent), library(library_), ui_layout(ui_layout_), commands(commands_),
-      style(style_) {
+      style(style_), setting_registry(settings_) {
     if (style != nullptr) {
         // The window's background is painted on the widget that holds the composition.
         style->SetBackgroundHost(ui_layout.parentWidget());
@@ -667,8 +667,10 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
         library_fonts.Register(*library_res.node, "$.library.layout", library_files->second, choice.library_id);
         leaf_context.look_families = library_fonts.Families();
     }
-    // The UI layer's leaves only read the package's files (a panel's frame).
+    // The UI layer's leaves read the package's files (a panel's frame) and the window's setting
+    // registry, the same one in a preview and after it (8.20 item 6).
     LeafContext ui_leaves;
+    ui_leaves.settings = setting_registry;
     // The looks' font files, registered for this composition; released with it if it does not build.
     LookFonts ui_fonts;
     if (ui_files != resources.end()) {

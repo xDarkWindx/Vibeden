@@ -21,13 +21,17 @@
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
 
+class QComboBox;
 class QHBoxLayout;
 class QLabel;
+class QMenu;
+class QSlider;
 
 namespace DesktopTheme {
 
 class ControllerRouter;
 class MediaProvider;
+class SettingRegistry;
 
 // A built widget whose `minSize` is a preferred size, not a hard minimum: the layout gives it at least
 // that much when there is room and compresses it when there is not, so a minimum never stops the
@@ -66,6 +70,9 @@ struct LeafContext {
     // The family of each look font file registered for this composition (LookFonts, 8.6 item 1;
     // library texts and row fields too, 8.8 item 1), keyed by the look's `font` text.
     std::map<std::string, QString, std::less<>> look_families;
+    // The window's setting registry (8.20 item 6), UI layer only; without it a `setting` leaf or a
+    // `settings-menu` item is a build problem at its JSON path.
+    SettingRegistry* settings = nullptr;
 };
 
 // One `text` node: the field of the selected entry, collapsed (hidden, with its spacing) when empty.
@@ -195,5 +202,52 @@ private:
     bool scheduled = false;
     int refreshes = 0;
 };
+
+// One `setting` node (8.20 item 3): the emulator's label (with "(this game)" while a write goes to the
+// game's own config) over a combo (enum) or a slider with its value (range). Every value put on the
+// control by the program goes in with its signals blocked, so building, a theme switch, a preview and
+// a change made elsewhere never write; only the player's own choice reaches the registry's Write.
+class SettingLeaf : public SizedWidget {
+    Q_OBJECT
+
+public:
+    SettingLeaf(std::string key, SettingRegistry& registry, QWidget* parent = nullptr);
+
+    // The node's look: font and text color of the label and the value.
+    void ApplyLook(const QFont& font, std::optional<QColor> color);
+    // Reads the effective value and the scope again; never writes.
+    void Sync();
+
+    [[nodiscard]] const std::string& Key() const {
+        return key;
+    }
+    [[nodiscard]] QLabel* Label() const {
+        return label;
+    }
+    // One of the two is null: the combo for an enum, the slider and its value for a range.
+    [[nodiscard]] QComboBox* Combo() const {
+        return combo;
+    }
+    [[nodiscard]] QSlider* Slider() const {
+        return slider;
+    }
+    [[nodiscard]] QLabel* ValueLabel() const {
+        return value_label;
+    }
+
+private:
+    std::string key;
+    QPointer<SettingRegistry> registry;
+    QLabel* label = nullptr;
+    QComboBox* combo = nullptr;
+    QSlider* slider = nullptr;
+    QLabel* value_label = nullptr;
+};
+
+// Fills `menu` with one item per setting in `keys`, in order (8.20 item 4): an enum is a submenu with
+// the value checked, a range a slider in the menu. The items read the value again whenever the menu
+// opens and whenever the registry announces a change, with signals blocked; only the player's pick
+// writes. Every key must be registered (the caller checked).
+void FillSettingsMenu(QMenu& menu, const std::vector<std::string>& keys, SettingRegistry& registry);
 
 } // namespace DesktopTheme

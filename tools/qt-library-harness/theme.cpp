@@ -48,6 +48,8 @@
 #include <QTemporaryFile>
 #include <QTest>
 #include <QToolButton>
+#include <QSlider>
+#include <QWidgetAction>
 
 #include "common/logging.h"
 #include "core/core.h"
@@ -78,6 +80,7 @@
 #include "yuzu/theme/catalog.h"
 #include "yuzu/theme/package.h"
 #include "yuzu/theme/panel.h"
+#include "yuzu/theme/setting_registry.h"
 #include "yuzu/theme/status_leaf.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/status_bar_gate.h"
@@ -424,8 +427,44 @@ const char* kLateral = R"json({"formatVersion": 1, "id": "lateral", "name": "Lat
       {"id": "games", "type": "collection", "view": "carousel", "grow": 1},
       {"id": "find", "type": "search"}]}}})json";
 
+// The registry the harness injects (8.20 item 6): the two public settings, kept here and counting
+// every write. A write announces the change as the window's own operation does, so a test sees what
+// the program would show after it.
+struct SimulatedSettings {
+    DesktopTheme::SettingRegistry registry;
+    int antialiasing = 1;
+    int volume = 100;
+    bool per_game = false;
+    int writes = 0;
+    std::vector<std::pair<std::string, int>> written;
+
+    SimulatedSettings() {
+        DesktopTheme::SettingEntry aa{.id = "video.antialiasing", .label = QStringLiteral("Anti-aliasing"),
+                                      .options = {{0, QStringLiteral("None")}, {1, QStringLiteral("FXAA")},
+                                                  {2, QStringLiteral("SMAA")}}};
+        aa.read = [this] { return antialiasing; };
+        aa.write = [this](int value) { Write("video.antialiasing", antialiasing, value); };
+        aa.per_game = [this] { return per_game; };
+        CHECK(registry.Register(std::move(aa)));
+        DesktopTheme::SettingEntry volume_entry{.id = "audio.volume", .label = QStringLiteral("Volume"),
+                                                .minimum = 0, .maximum = 200, .step = 1, .page_step = 5};
+        volume_entry.read = [this] { return volume; };
+        volume_entry.write = [this](int value) { Write("audio.volume", volume, value); };
+        volume_entry.per_game = [this] { return per_game; };
+        CHECK(registry.Register(std::move(volume_entry)));
+    }
+
+    void Write(const char* id, int& slot, int value) {
+        ++writes;
+        written.emplace_back(id, value);
+        slot = value;
+        registry.NotifyChanged(id);
+    }
+};
+
 struct ThemeFixture {
     Fixture base;
+    SimulatedSettings simulated;
     DesktopTheme::CommandRegistry registry;
     QAction open_file{QStringLiteral("Open File")};
     QAction settings{QStringLiteral("Settings")};
@@ -455,7 +494,8 @@ struct ThemeFixture {
         CHECK(registry.Bind("add-directory", base.list->AddDirectoryAction()));
         QObject::connect(base.source, &GameListModel::PopulatingStarted, base.list.get(),
                          [this] { ++scans; });
-        host = std::make_unique<DesktopTheme::ThemeHost>(*base.list, *base.hbox, registry, &applier);
+        host = std::make_unique<DesktopTheme::ThemeHost>(*base.list, *base.hbox, registry, &applier,
+                                                         &simulated.registry);
         std::vector<DesktopTheme::Manifest> packages;
         packages.push_back(ParseOrDie(Json::parse(ShippedClassic())));
         for (const char* json : {kTop, kLateral, kNoSearch}) {
@@ -5858,6 +5898,146 @@ void CaptureThemePreview() {
     CHECK(f.Apply("classic"));
 }
 
+// 8.20: the `setting` leaf and `settings-menu:<panel>` over the injected registry. Only the player's
+// gesture writes; building, syncing, a theme switch and a preview read.
+constexpr const char* kSettings = R"json({
+  "formatVersion": 1, "id": "settings", "name": "Settings",
+  "ui": {"layout": {"type": "column", "children": [
+    {"type": "panel", "id": "quick", "title": "QUICK", "children": [
+      {"type": "setting", "key": "video.antialiasing"},
+      {"type": "row", "children": [{"type": "setting", "key": "audio.volume", "look": {"size": 9, "color": "#58ff74"}}]}
+    ]},
+    {"type": "actions", "items": ["settings-menu:quick", {"command": "settings-menu:quick", "label": "QS"}]},
+    {"type": "libraryHost", "grow": 1}
+  ]}},
+  "library": {"layout": {"type": "collection", "view": "grid"}}
+})json";
+
+void ExerciseThemeSettings() {
+    ThemeFixture f;
+    auto& sim = f.simulated;
+    auto packages = f.host->Packages();
+    packages.push_back(ParseOrDie(Json::parse(kSettings)));
+    f.host->SetPackages(std::move(packages));
+    CHECK(f.Apply("settings"));
+    CHECK(sim.writes == 0);
+    const auto leaves = f.host->HostWidget()->findChildren<DesktopTheme::SettingLeaf*>();
+    CHECK(leaves.size() == 2);
+    DesktopTheme::SettingLeaf* aa = nullptr;
+    DesktopTheme::SettingLeaf* volume = nullptr;
+    for (auto* leaf : leaves) {
+        (leaf->Key() == "video.antialiasing" ? aa : volume) = leaf;
+    }
+    CHECK(aa && volume && aa->Combo() && !aa->Slider() && volume->Slider() && !volume->Combo());
+    CHECK(aa->Label()->text() == QStringLiteral("Anti-aliasing") && aa->Combo()->count() == 3 &&
+          aa->Combo()->currentData().toInt() == 1 && aa->Combo()->currentText() == QStringLiteral("FXAA"));
+    CHECK(volume->Slider()->value() == 100 && volume->ValueLabel()->text() == QStringLiteral("100") &&
+          volume->Slider()->maximum() == 200 && volume->Slider()->pageStep() == 5);
+    CHECK(volume->Label()->font().pointSize() == 9 &&
+          volume->Label()->palette().color(QPalette::WindowText) == QColor(0x58, 0xff, 0x74));
+
+    // Two buttons for the same panel, each with its own menu; the package's label names the second.
+    QList<QToolButton*> menu_buttons;
+    for (auto* button : f.Buttons()) {
+        if (button->property("themeSettingsMenu").toString() == QStringLiteral("quick")) {
+            menu_buttons.push_back(button);
+        }
+    }
+    CHECK(menu_buttons.size() == 2 && menu_buttons[0]->menu() && menu_buttons[1]->menu() &&
+          menu_buttons[0]->menu() != menu_buttons[1]->menu() && menu_buttons[1]->text() == QStringLiteral("QS") &&
+          menu_buttons[0]->popupMode() == QToolButton::InstantPopup);
+    QMenu* menu = menu_buttons[0]->menu();
+    auto* aa_menu = menu->findChild<QMenu*>(QStringLiteral("video.antialiasing"));
+    auto* volume_slider = menu->findChild<QSlider*>(QStringLiteral("audio.volume"));
+    CHECK(aa_menu && volume_slider && menu->actions().size() == 2 &&
+          menu->actions()[0]->menu() == aa_menu && qobject_cast<QWidgetAction*>(menu->actions()[1]));
+    const auto checked_value = [&] {
+        for (auto* action : aa_menu->actions()) {
+            if (action->isChecked()) {
+                return action->data().toInt();
+            }
+        }
+        return -1;
+    };
+    // The leaf and the menu show the same value.
+    CHECK(checked_value() == aa->Combo()->currentData().toInt() && volume_slider->value() == volume->Slider()->value());
+
+    // The player's pick on the leaf writes once, and the menu follows.
+    emit aa->Combo()->activated(2);
+    CHECK(sim.writes == 1 && sim.antialiasing == 2 && checked_value() == 2);
+    volume->Slider()->triggerAction(QAbstractSlider::SliderPageStepAdd);
+    CHECK(sim.writes == 2 && sim.volume == 105 && volume_slider->value() == 105 &&
+          volume->ValueLabel()->text() == QStringLiteral("105"));
+    // The player's pick in the menu writes once, and the leaf follows.
+    aa_menu->actions()[0]->trigger();
+    CHECK(sim.writes == 3 && sim.antialiasing == 0 && aa->Combo()->currentData().toInt() == 0);
+    volume_slider->triggerAction(QAbstractSlider::SliderSingleStepSub);
+    CHECK(sim.writes == 4 && sim.volume == 104 && volume->Slider()->value() == 104);
+
+    // A change made elsewhere (the native control, a hotkey) updates both without writing.
+    sim.antialiasing = 1;
+    sim.volume = 30;
+    sim.registry.NotifyChanged("video.antialiasing");
+    sim.registry.NotifyChanged("audio.volume");
+    CHECK(sim.writes == 4 && aa->Combo()->currentData().toInt() == 1 && checked_value() == 1 &&
+          volume->Slider()->value() == 30 && volume_slider->value() == 30);
+
+    // Scope: while the game has its own config, the label says so (leaf and menu).
+    sim.per_game = true;
+    sim.registry.NotifyChanged("video.antialiasing");
+    CHECK(aa->Label()->text() == QStringLiteral("Anti-aliasing (this game)") &&
+          aa_menu->title() == QStringLiteral("Anti-aliasing (this game)") && sim.writes == 4);
+    sim.per_game = false;
+
+    // The registry refuses a value outside the setting and an unknown ID, without writing.
+    sim.registry.Write("video.antialiasing", 7);
+    sim.registry.Write("audio.volume", 201);
+    sim.registry.Write("video.vsync", 1);
+    CHECK(sim.writes == 4);
+    DesktopTheme::SettingEntry stray{.id = "video.vsync", .label = QStringLiteral("VSync"), .options = {{0, {}}}};
+    stray.read = [] { return 0; };
+    stray.write = [](int) {};
+    stray.per_game = [] { return false; };
+    CHECK(!sim.registry.Register(stray));
+    stray.id = "audio.volume";
+    CHECK(!sim.registry.Register(stray));
+
+    // Switching themes, a preview and its cancel only read.
+    CHECK(f.Apply("top"));
+    CHECK(f.Apply("settings"));
+    CHECK(!f.host->Preview({"lateral", "", "lateral", ""}, QSize(900, 900), QSize(900, 900)));
+    f.host->Cancel();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(!f.host->Preview({"settings", "", "settings", ""}, QSize(900, 900), QSize(900, 900)));
+    f.host->Cancel();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(sim.writes == 4);
+    const auto rebuilt = f.host->HostWidget()->findChildren<DesktopTheme::SettingLeaf*>();
+    CHECK(rebuilt.size() == 2);
+    for (auto* leaf : rebuilt) {
+        CHECK(leaf->Key() == "video.antialiasing" ? leaf->Combo()->currentData().toInt() == 1
+                                                  : leaf->Slider()->value() == 30);
+    }
+
+    // Without the window's registry a setting leaf and a settings menu are build problems at their path.
+    const auto package = ParseOrDie(Json::parse(kSettings));
+    const auto& layout = package.ui->layout->base;
+    const auto no_registry = DesktopTheme::BuildHost(layout, "$.ui.layout", f.registry);
+    const auto* problem = std::get_if<DesktopTheme::BuildProblem>(&no_registry);
+    CHECK(problem && problem->json_path == "$.ui.layout.children[0].children[0].key");
+    DesktopTheme::Node menu_only = layout;
+    menu_only.children.erase(menu_only.children.begin());
+    DesktopTheme::Node panel = layout.children[0];
+    panel.visible = false;
+    menu_only.children.push_back(panel);
+    DesktopTheme::SettingRegistry partial;
+    DesktopTheme::LeafContext partial_leaves;
+    partial_leaves.settings = &partial;
+    const auto lacking = DesktopTheme::BuildHost(menu_only, "$.ui.layout", f.registry, {}, partial_leaves);
+    problem = std::get_if<DesktopTheme::BuildProblem>(&lacking);
+    CHECK(problem && problem->json_path == "$.ui.layout.children[0].items[0]");
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -5910,5 +6090,6 @@ void ExerciseTheme() {
     ExerciseLauncherPieces();
     ExerciseStatusBarGate();
     ExerciseJoinedLayersPicker();
+    ExerciseThemeSettings();
     CaptureThemePreview();
 }
