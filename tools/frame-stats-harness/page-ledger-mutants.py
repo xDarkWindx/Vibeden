@@ -155,8 +155,8 @@ MUTATIONS = {
                               "                bits[page / 64] &="),
     "keep-clear-keeps-table": ("        if (++generation == 0) {", "        if (generation == 0) {"),
     # UB1: the decision of uniform_keep_index=page. The index ending the wrong keep:
-    "keep-page-unfiltered": ("    decision.ended = FilterSlots(candidates, slot_count, overlaps);",
-                             "    decision.ended = candidates;"),
+    "keep-page-unfiltered": ("    const SlotMask by_index = FilterSlots(candidates, slot_count, overlaps);",
+                             "    const SlotMask by_index = candidates;"),
     "keep-page-neighbour-slot": ("            if (slot < slot_count && overlaps(slot)) {\n                ended[word]",
                                  "            if (slot < slot_count && overlaps(slot + 1)) {\n                ended[word]"),
     "keep-page-doubt-trusted": ("    if (decision.answer == UniformKeepPages::Answer::Doubt) {", "    if (false) {"),
