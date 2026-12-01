@@ -155,7 +155,8 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.12 | Temas fora do executável (desenho fechado `8.12`) | aprovado (`8.12-B1` fechado em `0b6dac63`); falta o Windows. |
 | 8.14 | Ajuste do Lounge (relato `8.14`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 8.1 | Prova "launcher" (desenho fechado `8.8`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
-| 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
+| 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | desenho fechado; em código. |
+| 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -304,25 +305,32 @@ Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embut
 
 Aceite: respostas gravadas dos dois serviços no harness (sem rede) preenchem `scraped/`; campo editado à mão continua; sem credencial, a ação diz qual falta; `scraped/` escrito à mão também é lido; apagar `scraped/` cai na fonte seguinte, sem erro.
 
-### Entrega 4.2 Prioridade das fontes de metadados (em desenho; usuário, 2026-11-19)
+### 8.16 Desenho fechado: prioridade das fontes de metadados (entrega 4.2; planejador, 2026-12-01; substitui o rascunho 4.2)
 
-Rascunho do planejador, sem revisão. Três fontes, e o jogador decide a ordem; na falta de um campo numa fonte, vale a seguinte.
+Classe: **contrato** (formato do `metadata.json` e precedência do catálogo). Rodada única de desenho, revisão do diff. Sem mudança para quem não tem arquivos `scraped/`: o padrão de textos repete a precedência de "Metadados locais" (cópia > ID > loader) e só acrescenta o `scraper` no fim; o de imagens põe o `scraper` entre o arquivo do usuário e o ícone do NACP, onde hoje não há nada.
 
-| Fonte | O que dá | Onde |
+**Fontes** (verificado: `FindLibraryMetadata` em `src/qt_common/game_list/library_metadata.cpp`, `BuildCandidates` em `src/yuzu/theme/media_provider.cpp`):
+
+| Fonte | Textos | Imagens |
 | --- | --- | --- |
-| `manual` | o que o usuário escreveu | `vibeden-game.json` da cópia, depois `library-metadata/<ID>/metadata.json`, e `media/<ID>/` |
-| `package` | título, editora e ícone do NACP (NUP, NSP, XCI, pasta extraída) | loader, como hoje |
-| `scraper` | o que o buscador de 4.1, um fork ou um script gravou | `library-metadata/<ID>/scraped/` e `media/<ID>/scraped/` |
+| `manual` | `vibeden-game.json` da cópia, depois `library-metadata/<ID>/metadata.json` | `icon` do JSON; `media/<ID>/<fonte>.png\|jpg` |
+| `package` | título e desenvolvedor do loader (NACP) | ícone do NACP |
+| `scraper` | `library-metadata/<ID>/scraped/metadata.json` | `icon` desse JSON; `media/<ID>/scraped/<fonte>.png\|jpg` |
 
-- **Ordem em dois grupos:** textos (`title`, `description`, `developer`, `publisher`, `genre`, `releaseDate`, `players`) e imagens (`icon`, `cover`, `screenshot`, `logo`, `fanart`). Padrão: textos `manual → package → scraper`, porque o título do NACP é o do jogo; imagens `manual → scraper → package`, porque o ícone do NACP é pequeno. ID e nome da pasta continuam no fim da cadeia de título, e o ícone padrão no fim da de imagem.
-- **Onde se escolhe:** em Aparência, uma lista ordenável por grupo (global); a cópia pode fixar a sua ordem num campo `priority` de `vibeden-game.json`. Uma fonte pode ser desligada tirando-a da lista.
-- **O que não muda:** boot e configuração por jogo usam o caminho e o ID da entrada; a ordem só muda o que a biblioteca mostra. Trocar a ordem não refaz a varredura, só a apresentação (seção 10, "Cursor e custo de aplicação").
-- **Rastro:** o log da varredura diz a ordem efetiva e de onde ela veio (padrão, Aparência ou cópia), e Propriedades mostra de qual fonte veio cada campo.
-- **Teste:** mesmo jogo com as três fontes diferentes em cada campo; cada ordem mostra a fonte certa; tirar o campo da primeira cai na segunda; ordem inválida no JSON é erro com caminho e volta ao padrão, com log.
+1. **Campos de texto novos** no `metadata.json` (as duas camadas, mesmo leitor): `developer`, `publisher`, `genre`, `releaseDate` (`AAAA`, `AAAA-MM` ou `AAAA-MM-DD`), `players` (texto curto, `"1-4"`), `rating` (número de 0 a 1). Campo com tipo ou forma errados é recusado sozinho, com linha de log (arquivo e chave), e a cadeia segue; chave desconhecida dá linha de log e não recusa o arquivo. O editor "Edit Metadata" continua com título, descrição, ícone e capa; os novos só por arquivo ou pelo buscador (4.1).
+2. **`text.field` aceita os seis**, com o recolhimento que `description` já tem quando falta. `rating` sai como texto `4.5/5` até a folha de estrelas da 8.1b. O leitor e o esquema conhecem os nomes; nome desconhecido continua erro com caminho JSON.
+3. **Ordem em dois grupos**, textos e imagens, cada um uma lista de fontes. Padrão: textos `manual, package, scraper`; imagens `manual, scraper, package`. Fonte fora da lista fica desligada; lista vazia deixa só o fim da cadeia (ID e nome da pasta para o título, ícone padrão para a imagem). Guardada em `UISettings` como texto (`"manual,package,scraper"`); nome desconhecido ou repetido é erro de log e vale o padrão.
+4. **Onde se escolhe:** Configurar → UI, no grupo da lista de jogos, duas listas com arrastar para ordenar e caixa para ligar e desligar a fonte. Ao salvar, se a ordem mudou, a biblioteca refaz a varredura uma vez (`PopulateAsync`), com linha de log. Não guardar as três fontes por entrada para reordenar sem varredura: troca rara, e o caminho simples basta.
+5. **Imagens:** `MediaProvider` recebe a ordem de imagens (como recebe a pasta de mídia) e `BuildCandidates` monta, para cada nome da cadeia do tema (`cover`, `screenshot`, `logo`, `icon`), os candidatos na ordem das fontes. A ordem do tema entre nomes não muda; a das fontes vale dentro de cada nome. Trocar a ordem esvazia a fila e o cache do provedor.
+6. **Rastro:** uma linha por varredura com as duas ordens e a origem (padrão ou ajuste) e, no fim, um contador por grupo de quantas entradas tiraram o título, a descrição e o ícone de cada fonte e do fim da cadeia.
 
-Muda a precedência de "Metadados locais" (cópia > ID > loader): ela vira o padrão de textos, `manual → package`, com o `scraper` acrescentado no fim.
+Fora, com o motivo: `priority` por cópia em `vibeden-game.json` (ninguém pediu; entra se pedirem); Propriedades mostrando a fonte de cada campo (o log e o contador bastam por ora); `fanart` e vídeo (4.1 e 1.1); editar os campos novos no diálogo.
 
-O rascunho de vídeo e efeitos da v1.1 está no [registro](history/desenho-tecnico-ui-temas-record.md).
+Testes: harness da biblioteca (`tools/qt-library-harness`) com o mesmo jogo nas três fontes, cada campo diferente: as três ordens de texto mostram a fonte certa; tirar o campo da primeira cai na segunda; fonte desligada é pulada; ordem inválida volta ao padrão com log; campo novo de tipo errado é recusado sozinho. Provedor: `cover` manual e `scraped` presentes, a ordem decide; só o NACP, o ícone dele vem. Manifesto: os seis campos em `text.field`; um nome inválido continua recusado. Mutantes só no que cobre o código tocado.
+
+Aceite no Windows: um jogo com `scraped/metadata.json` e `media/<ID>/scraped/cover.png` escritos à mão aparece com eles; trocar a ordem em Configurar → UI muda o que a biblioteca mostra depois da varredura; o log mostra a linha da ordem e o contador.
+
+O rascunho 4.2 e o de vídeo e efeitos da v1.1 estão no [registro](history/desenho-tecnico-ui-temas-record.md).
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
