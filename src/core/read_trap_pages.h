@@ -4,14 +4,14 @@
 #pragma once
 
 #include <atomic>
-#include <set>
+#include <bit>
 
 #include "common/common_types.h"
 
 // docs/draw-path-plan.md 32.182 (policy native_read_back=trap, experiment; port of Memory::RasterizerArmReadTraps,
 // DisarmReadTraps and ProtectArmedPages of xLichx 1d471c6, src/core/memory.cpp): the core's side of the read traps. Pure
-// bookkeeping of guest pages (page numbers, not addresses); Core::Memory holds one under its own mutex and does the
-// protection through the callbacks. The tests drive it alone (src/tests/core/read_trap_pages.cpp).
+// bookkeeping of guest pages (page numbers, not addresses); Core::Memory holds one and does the protection through the
+// callbacks. The tests drive it alone (src/tests/core/read_trap_pages.cpp).
 namespace Core::Memory::ReadTraps {
 
 /// Whether the core protects armed pages itself (selective protection): only with reactive flushing off, since its
@@ -29,24 +29,65 @@ namespace Core::Memory::ReadTraps {
     return !selective || armed;
 }
 
-/// The guest pages armed and not read since (selective protection only).
-class Pages {
+/// docs/critical-path-study.md 10.168 GR-B2 (recache row): RasterizerMarkRegionCached gave cached pages a permission
+/// (read, with reactive flushing off) while the traps are on: the armed ones among them lose it again (PageMap::Reprotect,
+/// under the mutex), or a fastmem read of an armed page would skip its flush.
+[[nodiscard]] constexpr bool ReprotectAfterCache(bool traps, bool cached, bool gives_permission) {
+    return traps && cached && gives_permission;
+}
+
+/// docs/critical-path-study.md 10.164 with 10.168 item 1 (GR1): the armed guest pages as one bit per page of the
+/// process's address space (39 bits: 2^27 pages, 16 MiB of bits), in memory reserved once and committed on demand
+/// (`Words`: Reset(word_count), Load(word) and At(word), the second committing). Every mutation runs under the owner's
+/// mutex (read_trap_mutex); only Armed, Count and Generation are read without it (10.168 GR-B2). States of a page with
+/// selective protection: (0, read) at rest and (1, none) armed; (1, read) only between the protection of a recache and its
+/// Reprotect; (0, none) never outside the mutex.
+template <typename Words>
+class PageMap {
 public:
-    /// Arms pages [first, end). Pages already armed and pages `is_cached(page)` refuses are left out; `protect(first, count)`
-    /// is called for each run of pages newly armed, in order. Returns how many pages it armed.
-    template <typename IsCached, typename Protect>
-    u64 Arm(u64 first, u64 end, IsCached&& is_cached, Protect&& protect) {
+    struct ArmResult {
+        u64 armed{};   ///< pages that went from 0 to 1
+        u64 outside{}; ///< pages of the range past the map, not armed
+    };
+    struct AreaResult {
+        u64 disarmed{}; ///< pages that went from 1 to 0
+        bool refused{}; ///< an arm ran since `generation_seen`: nothing disarmed (one flush more, never one less)
+    };
+
+    /// A map of `page_count` pages with nothing armed, on fresh storage (zero pages, no store into atomics: 10.177 GR-D6).
+    /// Not concurrent with anything: the owner calls it before the process runs.
+    void Reset(u64 page_count) {
+        words.Reset((page_count + 63) / 64);
+        pages = page_count;
+        count.store(0, std::memory_order_relaxed);
+        generation.store(0, std::memory_order_relaxed);
+    }
+
+    /// Arms pages [first, end), in the order of 10.168 GR-B2: `bump()` (the cores drop the read areas they keep); each page
+    /// `is_cached(page)` accepts and not armed goes from 0 to 1; with `protects`, `protect(first, count)` for each run of
+    /// pages just armed, in order, after their bits; then `bump()` again if one did. Pages past the map are counted in
+    /// `outside` and left out. Every call moves Generation, whether a page changed or not (a GPU write arrived there).
+    template <typename IsCached, typename Protect, typename Bump>
+    ArmResult Arm(u64 first, u64 end, IsCached&& is_cached, bool protects, Protect&& protect, Bump&& bump) {
+        ArmResult result{};
+        generation.fetch_add(1, std::memory_order_release);
+        bump();
+        if (end > pages) {
+            result.outside = end - (first > pages ? first : pages);
+            end = first > pages ? first : pages;
+        }
         u64 run_first = 0;
         u64 run_count = 0;
-        u64 armed_now = 0;
         const auto flush = [&] {
             if (run_count != 0) {
-                protect(run_first, run_count);
+                if (protects) {
+                    protect(run_first, run_count);
+                }
                 run_count = 0;
             }
         };
         for (u64 page = first; page < end; ++page) {
-            if (!is_cached(page) || !pages.insert(page).second) {
+            if (!is_cached(page) || !SetBit(page)) {
                 flush();
                 continue;
             }
@@ -54,32 +95,60 @@ public:
                 run_first = page;
             }
             ++run_count;
-            ++armed_now;
+            ++result.armed;
         }
         flush();
-        count.store(pages.size(), std::memory_order_relaxed);
-        return armed_now;
+        if (result.armed != 0) {
+            count.fetch_add(result.armed, std::memory_order_relaxed);
+            if (protects) {
+                bump();
+            }
+        }
+        return result;
     }
 
-    /// Whether a page of [first, end) is armed.
+    /// Whether a page of [first, end) is armed. Without the mutex: a reader that sees a stale zero skips a page armed at
+    /// the same time, which is a read racing the GPU write that armed it (said in Core::Memory::RasterizerArmReadTraps).
     [[nodiscard]] bool Armed(u64 first, u64 end) const {
-        const auto it = pages.lower_bound(first);
-        return it != pages.end() && *it < end;
+        if (end > pages) {
+            end = pages;
+        }
+        while (first < end) {
+            const u64 word = first >> 6;
+            const u64 low = first & 63;
+            const u64 high = (end - (word << 6)) < 64 ? (end - (word << 6)) : 64;
+            const u64 mask = (high == 64 ? ~u64{0} : ((u64{1} << high) - 1)) & ~((u64{1} << low) - 1);
+            if ((words.Load(word) & mask) != 0) {
+                return true;
+            }
+            first = (word + 1) << 6;
+        }
+        return false;
     }
 
-    /// A read of pages [first, end) reached the rasterizer: each armed page among them is given back its read permission
-    /// (`unprotect(page)`) and leaves the set. Returns how many.
+    /// A read of pages [first, end) reached the rasterizer: each armed page among them goes from 1 to 0 and then gets its
+    /// read permission back (`unprotect(page)`, only for the pages that changed). Returns how many.
     template <typename Unprotect>
     u64 Disarm(u64 first, u64 end, Unprotect&& unprotect) {
         u64 disarmed = 0;
-        auto it = pages.lower_bound(first);
-        while (it != pages.end() && *it < end) {
-            unprotect(*it);
-            it = pages.erase(it);
+        ForEachArmed(first, end, [&](u64 page) {
+            ClearBit(page);
+            unprotect(page);
             ++disarmed;
-        }
-        count.store(pages.size(), std::memory_order_relaxed);
+        });
+        count.fetch_sub(disarmed, std::memory_order_relaxed);
         return disarmed;
+    }
+
+    /// 10.168 GR-B4 (3) with 10.178 GR-B6: the area the rasterizer handed back for a read (in guest pages, one run of it)
+    /// is disarmed as Disarm does only when no arm ran since the reader took `generation_seen` (before OnCPURead): an arm
+    /// in between may be a GPU write the flush did not see, and its pages stay armed.
+    template <typename Unprotect>
+    AreaResult DisarmArea(u64 first, u64 end, u64 generation_seen, Unprotect&& unprotect) {
+        if (generation.load(std::memory_order_relaxed) != generation_seen) {
+            return {.disarmed = 0, .refused = true};
+        }
+        return {.disarmed = Disarm(first, end, unprotect), .refused = false};
     }
 
     /// Pages [first, end) were cached again with read permission: the armed ones among them lose it again
@@ -87,22 +156,84 @@ public:
     template <typename Protect>
     u64 Reprotect(u64 first, u64 end, Protect&& protect) const {
         u64 protected_pages = 0;
-        for (auto it = pages.lower_bound(first); it != pages.end() && *it < end; ++it) {
-            protect(*it);
+        ForEachArmed(first, end, [&](u64 page) {
+            protect(page);
             ++protected_pages;
-        }
+        });
         return protected_pages;
     }
 
-    /// The armed pages, readable without the owner's mutex (relaxed: a reader that sees a stale zero skips a page armed
-    /// at the same time, which is a read racing the GPU write that armed it).
+    /// 10.168 GR-B4: pages [first, end) left the rasterizer's cache or the address space (their page table entries are no
+    /// longer RasterizerCachedMemory): their bits go to 0, with no protection call (the caller set the permissions).
+    /// Returns how many were armed.
+    u64 Clear(u64 first, u64 end) {
+        u64 cleared = 0;
+        ForEachArmed(first, end, [&](u64 page) {
+            ClearBit(page);
+            ++cleared;
+        });
+        count.fetch_sub(cleared, std::memory_order_relaxed);
+        return cleared;
+    }
+
+    /// The armed pages, readable without the mutex (relaxed, as Armed).
     [[nodiscard]] u64 Count() const {
         return count.load(std::memory_order_relaxed);
     }
 
+    /// Moved by every Arm, before its bits; read by a reader before OnCPURead and given back to DisarmArea.
+    [[nodiscard]] u64 Generation() const {
+        return generation.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] u64 PageCount() const {
+        return pages;
+    }
+
 private:
-    std::set<u64> pages;
+    /// 0 to 1; false when it was 1 already. Under the mutex: the load and the store do not race another writer.
+    bool SetBit(u64 page) {
+        std::atomic<u64>& word = words.At(page >> 6);
+        const u64 mask = u64{1} << (page & 63);
+        const u64 old = word.load(std::memory_order_relaxed);
+        if ((old & mask) != 0) {
+            return false;
+        }
+        word.store(old | mask, std::memory_order_release);
+        return true;
+    }
+
+    void ClearBit(u64 page) {
+        std::atomic<u64>& word = words.At(page >> 6);
+        word.store(word.load(std::memory_order_relaxed) & ~(u64{1} << (page & 63)), std::memory_order_release);
+    }
+
+    /// Each armed page of [first, end), in order; `func` may clear the page it is given.
+    template <typename Func>
+    void ForEachArmed(u64 first, u64 end, Func&& func) const {
+        if (end > pages) {
+            end = pages;
+        }
+        for (u64 page = first; page < end;) {
+            const u64 word = page >> 6;
+            u64 bits = words.Load(word) >> (page & 63);
+            if (bits == 0) {
+                page = (word + 1) << 6;
+                continue;
+            }
+            page += static_cast<u64>(std::countr_zero(bits));
+            if (page >= end) {
+                break;
+            }
+            func(page);
+            ++page;
+        }
+    }
+
+    Words words{};
+    u64 pages{};
     std::atomic<u64> count{};
+    std::atomic<u64> generation{};
 };
 
 } // namespace Core::Memory::ReadTraps

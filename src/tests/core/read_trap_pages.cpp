@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// docs/draw-path-plan.md 32.182 (native_read_back=trap): core/read_trap_pages.h, the core's side of the read traps.
-// Run by tools/policy-harness (-O2, ASan+UBSan).
+// docs/draw-path-plan.md 32.182 (native_read_back=trap) and docs/critical-path-study.md 10.164 with 10.168 item 1 (GR1):
+// core/read_trap_pages.h, the core's side of the read traps. Run by tools/policy-harness (-O2, ASan+UBSan).
 
+#include <atomic>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -16,6 +18,25 @@ namespace {
 namespace RT = Core::Memory::ReadTraps;
 using Runs = std::vector<std::pair<u64, u64>>;
 using PageList = std::vector<u64>;
+
+/// The storage of the tests: a plain vector of words (the core's is reserved and committed on demand).
+struct VectorWords {
+    std::vector<std::atomic<u64>> words;
+    void Reset(u64 count) {
+        words = std::vector<std::atomic<u64>>(count);
+    }
+    [[nodiscard]] u64 Load(u64 index) const {
+        return words[index].load(std::memory_order_acquire);
+    }
+    std::atomic<u64>& At(u64 index) {
+        return words[index];
+    }
+};
+using Map = RT::PageMap<VectorWords>;
+
+constexpr auto all_cached = [](u64) { return true; };
+constexpr auto no_protect = [](u64, u64) {};
+constexpr auto no_bump = [] {};
 } // namespace
 
 TEST_CASE("policy native_read_back, read trap pages: the core protects armed pages only without reactive flushing, with fastmem, never under NCE",
@@ -30,50 +51,181 @@ TEST_CASE("policy native_read_back, read trap pages: the core protects armed pag
     CHECK(RT::AsksRasterizer(false, true));
     CHECK(RT::AsksRasterizer(true, true));
     CHECK_FALSE(RT::AsksRasterizer(true, false));
+    // A recache that gives cached pages a permission with the traps on reprotects the armed ones (10.168 GR-B2).
+    CHECK(RT::ReprotectAfterCache(true, true, true));
+    CHECK_FALSE(RT::ReprotectAfterCache(false, true, true)); // no traps: no armed page
+    CHECK_FALSE(RT::ReprotectAfterCache(true, false, true)); // uncached: the pages leave the map (PageMap::Clear)
+    CHECK_FALSE(RT::ReprotectAfterCache(true, true, false)); // no permission given: nothing to take back
 }
 
 TEST_CASE("policy native_read_back, read trap pages: arming protects runs of cached pages not armed yet", "[policy-pure]") {
-    RT::Pages pages;
+    Map map;
+    map.Reset(1024);
     const std::set<u64> uncached{13};
     Runs runs;
     const auto is_cached = [&](u64 page) { return !uncached.contains(page); };
     const auto protect = [&](u64 first, u64 count) { runs.emplace_back(first, count); };
-    CHECK(pages.Arm(10, 16, is_cached, protect) == 5);
+    CHECK(map.Arm(10, 16, is_cached, true, protect, no_bump).armed == 5);
     CHECK(runs == Runs{{10, 3}, {14, 2}}); // page 13 is not cached: left out, the run splits
-    CHECK(pages.Count() == 5);
-    CHECK(pages.Armed(10, 11));
-    CHECK_FALSE(pages.Armed(13, 14));
-    CHECK_FALSE(pages.Armed(16, 100));
-    CHECK_FALSE(pages.Armed(0, 10));
+    CHECK(map.Count() == 5);
+    CHECK(map.Armed(10, 11));
+    CHECK_FALSE(map.Armed(13, 14));
+    CHECK_FALSE(map.Armed(16, 100));
+    CHECK_FALSE(map.Armed(0, 10));
     // Armed again with a neighbour: only the neighbour is protected.
     runs.clear();
-    CHECK(pages.Arm(9, 12, is_cached, protect) == 1);
+    CHECK(map.Arm(9, 12, is_cached, true, protect, no_bump).armed == 1);
     CHECK(runs == Runs{{9, 1}});
-    CHECK(pages.Count() == 6);
+    CHECK(map.Count() == 6);
     // Nothing new: no protection call.
     runs.clear();
-    CHECK(pages.Arm(10, 13, is_cached, protect) == 0);
+    CHECK(map.Arm(10, 13, is_cached, true, protect, no_bump).armed == 0);
     CHECK(runs.empty());
+    // In shadow (no protection asked) the bits move and nothing is protected.
+    CHECK(map.Arm(100, 103, is_cached, false, protect, no_bump).armed == 3);
+    CHECK(runs.empty());
+    CHECK(map.Armed(102, 103));
 }
 
 TEST_CASE("policy native_read_back, read trap pages: a read disarms its armed pages and gives each its read permission back", "[policy-pure]") {
-    RT::Pages pages;
-    pages.Arm(
-        20, 25, [](u64) { return true; }, [](u64, u64) {});
+    Map map;
+    map.Reset(1024);
+    map.Arm(20, 25, all_cached, true, no_protect, no_bump);
     PageList unprotected;
-    CHECK(pages.Disarm(21, 23, [&](u64 page) { unprotected.push_back(page); }) == 2);
+    CHECK(map.Disarm(21, 23, [&](u64 page) { unprotected.push_back(page); }) == 2);
     CHECK(unprotected == PageList{21, 22});
-    CHECK(pages.Count() == 3);
-    CHECK_FALSE(pages.Armed(21, 23));
-    CHECK(pages.Armed(20, 21));
-    CHECK(pages.Armed(23, 25));
+    CHECK(map.Count() == 3);
+    CHECK_FALSE(map.Armed(21, 23));
+    CHECK(map.Armed(20, 21));
+    CHECK(map.Armed(23, 25));
     unprotected.clear();
-    CHECK(pages.Disarm(0, 20, [&](u64 page) { unprotected.push_back(page); }) == 0);
+    CHECK(map.Disarm(0, 20, [&](u64 page) { unprotected.push_back(page); }) == 0);
     CHECK(unprotected.empty());
     // A page cached again with read permission loses it again while it stays armed.
     PageList reprotected;
-    CHECK(pages.Reprotect(19, 30, [&](u64 page) { reprotected.push_back(page); }) == 3);
+    CHECK(map.Reprotect(19, 30, [&](u64 page) { reprotected.push_back(page); }) == 3);
     CHECK(reprotected == PageList{20, 23, 24});
-    CHECK(pages.Disarm(0, 100, [](u64) {}) == 3);
-    CHECK(pages.Count() == 0);
+    CHECK(map.Disarm(0, 100, [](u64) {}) == 3);
+    CHECK(map.Count() == 0);
+}
+
+TEST_CASE("policy guest_read_protection, page map: arming moves the generation, sets the bit, protects, and moves the "
+          "generation again, in that order (critical-path-study.md 10.168 GR-B2, arm row)",
+          "[policy-pure]") {
+    Map map;
+    map.Reset(4096);
+    std::vector<std::string> events;
+    const auto bump = [&] { events.push_back("bump"); };
+    const auto protect = [&](u64 first, u64 count) {
+        // The bits are set before the protection: a reader that finds the page without read permission asks, and a
+        // fault on a page whose bit is still 0 would be served from guest memory.
+        CHECK(map.Armed(first, first + count));
+        events.push_back("protect " + std::to_string(first) + "+" + std::to_string(count));
+    };
+    const u64 before = map.Generation();
+    const auto result = map.Arm(64, 70, all_cached, true, protect, bump);
+    CHECK(result.armed == 6);
+    CHECK(events == std::vector<std::string>{"bump", "protect 64+6", "bump"});
+    CHECK(map.Generation() != before);
+    // Nothing changed: one bump (the GPU write still drops the cores' areas), no protection, no second bump; the map's
+    // generation moves anyway (a disarm of an area taken before this arm must be refused).
+    events.clear();
+    const u64 middle = map.Generation();
+    CHECK(map.Arm(64, 70, all_cached, true, protect, bump).armed == 0);
+    CHECK(events == std::vector<std::string>{"bump"});
+    CHECK(map.Generation() != middle);
+    // In shadow: one bump, no protection and no second bump, the bits set.
+    events.clear();
+    CHECK(map.Arm(200, 202, all_cached, false, protect, bump).armed == 2);
+    CHECK(events == std::vector<std::string>{"bump"});
+    CHECK(map.Armed(200, 202));
+}
+
+TEST_CASE("policy guest_read_protection, page map: a read disarms the bit before the read permission comes back, only "
+          "on the pages that changed (10.168 GR-B2, disarm row)",
+          "[policy-pure]") {
+    Map map;
+    map.Reset(4096);
+    map.Arm(130, 133, all_cached, true, no_protect, no_bump);
+    PageList unprotected;
+    CHECK(map.Disarm(128, 140, [&](u64 page) {
+        // Read permission on a page whose bit is still 1 would let a fastmem read skip the flush the bit stands for.
+        CHECK_FALSE(map.Armed(page, page + 1));
+        unprotected.push_back(page);
+    }) == 3);
+    CHECK(unprotected == PageList{130, 131, 132});
+    // Disarming again changes nothing and calls nothing.
+    unprotected.clear();
+    CHECK(map.Disarm(128, 140, [&](u64 page) { unprotected.push_back(page); }) == 0);
+    CHECK(unprotected.empty());
+    CHECK(map.Count() == 0);
+}
+
+TEST_CASE("policy guest_read_protection, page map: a recache reprotects only the armed pages; leaving the cache clears "
+          "bits with no protection call (10.168 GR-B2, recache and uncache rows)",
+          "[policy-pure]") {
+    Map map;
+    map.Reset(4096);
+    map.Arm(10, 12, all_cached, true, no_protect, no_bump);
+    map.Arm(70, 71, all_cached, true, no_protect, no_bump);
+    PageList reprotected;
+    CHECK(map.Reprotect(0, 128, [&](u64 page) { reprotected.push_back(page); }) == 3);
+    CHECK(reprotected == PageList{10, 11, 70});
+    CHECK(map.Count() == 3);
+    // Uncached or unmapped: the bits go, the count with them, and a later read finds nothing armed.
+    CHECK(map.Clear(11, 71) == 2);
+    CHECK(map.Count() == 1);
+    CHECK(map.Armed(10, 11));
+    CHECK_FALSE(map.Armed(11, 128));
+    CHECK(map.Clear(0, 4096) == 1);
+    CHECK(map.Count() == 0);
+}
+
+TEST_CASE("policy guest_read_protection, page map: the area a read hands back is disarmed only when no arm ran since the "
+          "reader took the generation (10.168 GR-B4 item 3, 10.178 GR-B6)",
+          "[policy-pure]") {
+    Map map;
+    map.Reset(4096);
+    map.Arm(300, 310, all_cached, false, no_protect, no_bump);
+    const u64 seen = map.Generation();
+    auto area = map.DisarmArea(300, 305, seen, [](u64) {});
+    CHECK_FALSE(area.refused);
+    CHECK(area.disarmed == 5);
+    CHECK_FALSE(map.Armed(300, 305));
+    // An arm since: refused, the pages stay armed (the next read flushes again: one flush more, never one less).
+    const u64 stale = map.Generation();
+    map.Arm(400, 401, all_cached, false, no_protect, no_bump);
+    area = map.DisarmArea(305, 310, stale, [](u64) {});
+    CHECK(area.refused);
+    CHECK(area.disarmed == 0);
+    CHECK(map.Armed(305, 310));
+    area = map.DisarmArea(305, 310, map.Generation(), [](u64) {});
+    CHECK_FALSE(area.refused);
+    CHECK(area.disarmed == 5);
+}
+
+TEST_CASE("policy guest_read_protection, page map: words and their edges, and pages past the map are counted, not armed",
+          "[policy-pure]") {
+    Map map;
+    map.Reset(200); // four words, the last one partial
+    CHECK(map.PageCount() == 200);
+    CHECK(map.Arm(63, 65, all_cached, false, no_protect, no_bump).armed == 2); // across a word edge
+    CHECK(map.Armed(63, 64));
+    CHECK(map.Armed(64, 65));
+    CHECK_FALSE(map.Armed(0, 63));
+    CHECK_FALSE(map.Armed(65, 200));
+    CHECK(map.Armed(0, 200));
+    const auto past = map.Arm(198, 205, all_cached, false, no_protect, no_bump);
+    CHECK(past.armed == 2);
+    CHECK(past.outside == 5);
+    CHECK(map.Armed(199, 300));
+    CHECK(map.Arm(500, 510, all_cached, false, no_protect, no_bump).outside == 10);
+    CHECK(map.Count() == 4);
+    PageList all;
+    map.Reprotect(0, 1000, [&](u64 page) { all.push_back(page); });
+    CHECK(all == PageList{63, 64, 198, 199});
+    // A reset gives a fresh map: nothing armed.
+    map.Reset(200);
+    CHECK(map.Count() == 0);
+    CHECK_FALSE(map.Armed(0, 200));
 }

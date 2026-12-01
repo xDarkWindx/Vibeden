@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <thread>
@@ -80,6 +81,11 @@ struct Memory::Impl {
 #else
         host_buffer = std::addressof(system.DeviceMemory().buffer);
 #endif
+        // docs/critical-path-study.md 10.168 item 1 (GR-B1): one bit per page of this process's address space, fresh
+        // storage (10.177 GR-D6: no memset over atomics). Before the process runs: no reader and no arm yet.
+        if (read_traps_policy) {
+            read_trap_pages.Reset(u64{1} << (current_page_table->GetAddressSpaceBits() - YUZU_PAGEBITS));
+        }
     }
 
     void MapMemoryRegion(Common::PageTable& page_table, Common::ProcessAddress base, u64 size,
@@ -507,7 +513,8 @@ struct Memory::Impl {
             }
             host_buffer->Protect(vaddr, size, perm);
             // docs/draw-path-plan.md 32.182: a page armed by a read trap that is cached again with read permission loses it.
-            if (read_traps_policy && cached && perm != Common::MemoryPermission{}) [[unlikely]] {
+            if (ReadTraps::ReprotectAfterCache(read_traps_policy, cached, perm != Common::MemoryPermission{}))
+                [[unlikely]] {
                 ProtectArmedPages(vaddr, size);
             }
         }
@@ -620,43 +627,48 @@ struct Memory::Impl {
         if (stats) {
             BackStats::Add(BackStats::shared.read_trap_core_arms, 1);
         }
-        // Before the protection: a read inside an area a core keeps would skip the flush of this trap. A read between the
-        // two reads guest memory directly, racing the GPU write that armed it.
-        read_trap_generation.fetch_add(1, std::memory_order_release);
+        const auto bump = [this] {
+            // Before the protection: a read inside an area a core keeps would skip the flush of this trap. A read between
+            // the two reads guest memory directly, racing the GPU write that armed it. After it (ReadTraps::PageMap::Arm
+            // bumps again when it protected): an area a core made while the pages were being protected is dropped too.
+            read_trap_generation.fetch_add(1, std::memory_order_release);
+        };
         if (!selective) {
+            bump();
             return;
         }
         const u64 first = vaddr >> YUZU_PAGEBITS;
         const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
-        u64 protected_pages = 0;
+        ReadTraps::PageMap<TrapWords>::ArmResult armed{};
         {
             std::scoped_lock lock{read_trap_mutex};
-            protected_pages = read_trap_pages.Arm(
+            armed = read_trap_pages.Arm(
                 first, end,
                 [this](u64 page) {
                     return std::as_const(current_page_table->entries)[page].Type() ==
                            Common::PageType::RasterizerCachedMemory;
                 },
+                true,
                 [this](u64 run_first, u64 run_pages) {
                     host_buffer->Protect(run_first << YUZU_PAGEBITS, run_pages << YUZU_PAGEBITS,
                                          Common::MemoryPermission{});
-                });
-        }
-        if (protected_pages != 0) {
-            // As the reference: an area a core made while the pages were being protected is dropped too.
-            read_trap_generation.fetch_add(1, std::memory_order_release);
+                },
+                bump);
         }
         if (stats) {
-            BackStats::Add(BackStats::shared.read_trap_pages_protected, protected_pages);
+            BackStats::Add(BackStats::shared.read_trap_pages_protected, armed.armed);
+            if (armed.outside != 0) {
+                BackStats::Add(BackStats::shared.read_trap_arm_outside, 1);
+            }
         }
     }
 
-    /// Whether a page of [vaddr, vaddr + size) is armed (selective protection only). Without the mutex when none is.
-    [[nodiscard]] bool ReadTrapArmed(u64 vaddr, u64 size) {
+    /// Whether a page of [vaddr, vaddr + size) is armed. Without the mutex (docs/critical-path-study.md 10.168 GR-B2: the
+    /// only lock-free operation of the map; a stale zero is a read racing the GPU write that armed it).
+    [[nodiscard]] bool ReadTrapArmed(u64 vaddr, u64 size) const {
         if (read_trap_pages.Count() == 0) {
             return false;
         }
-        std::scoped_lock lock{read_trap_mutex};
         return read_trap_pages.Armed(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1);
     }
 
@@ -1128,7 +1140,21 @@ struct Memory::Impl {
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
     std::mutex read_trap_mutex;
-    ReadTraps::Pages read_trap_pages;
+    /// docs/critical-path-study.md 10.168 item 1 (GR-B1): the storage of the armed-page map, reserved for the whole address
+    /// space and committed on demand (as PageTable::entries); a page never committed reads as zero.
+    struct TrapWords {
+        std::unique_ptr<Common::SparseLargeVector<std::atomic<u64>>> words;
+        void Reset(u64 count) {
+            words = std::make_unique<Common::SparseLargeVector<std::atomic<u64>>>(count);
+        }
+        [[nodiscard]] u64 Load(u64 index) const {
+            return (*words)[index].load(std::memory_order_acquire);
+        }
+        std::atomic<u64>& At(u64 index) {
+            return words->GetAndFault(index);
+        }
+    };
+    ReadTraps::PageMap<TrapWords> read_trap_pages;
     std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES> rasterizer_write_areas{};
     std::array<Common::ScratchBuffer<u32>, Core::Hardware::NUM_CPU_CORES> scratch_buffers{};
     std::span<Core::GPUDirtyMemoryManager> gpu_dirty_managers;
