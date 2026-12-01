@@ -369,6 +369,21 @@ void NoteSurfaceCopyDeclined(bool must_accelerate) {
 /// EDEN_LOCK_HOLD_CENSUS=1 (docs/critical-path-study.md 10.125 P3, measurement counter of AGENTS.md 4.1, removed once
 /// 10.124 item 4 is answered): how long threads that are neither the back nor the render thread hold the buffer or
 /// texture cache mutex, per site. Off: one read of a static bool per site. On: two steady_clock reads per counted take.
+///
+/// =2 (docs/critical-path-study.md 10.158 item 1) does all of that and also asks, for every take above 1 ms, whether the
+/// thread was running during it: the thread's own CPU time over the take (QueryThreadCycleTime) against the wall time.
+/// Cycles much below wall mean the thread was off the CPU with the lock in hand (preempted, or blocked in a page fault or
+/// a wait); cycles near wall mean the work is inside the take. The cycles are read at the start of every counted take,
+/// because whether it will pass 1 ms is not known then: two reads per long take (start and end), one per short take,
+/// inside the lock. Estimate, not measured here: one QueryThreadCycleTime call is a kernel transition of the order of
+/// 0.2 to 1 us, so every counted take, long or short, is that much longer in mode 2 (OnCPUWrite(buffer), ~160 thousand
+/// takes per second in the FE, feels it most; mode 2 is for finding the long takes, not for timing the short ones).
+/// The calibration spins the starting thread for about 12 ms once.
+#ifdef _WIN32
+// Declared by hand, not through <windows.h>, which defines min, max and CreateEvent (core_timing.cpp link break, 2026-11-30).
+// Same signature as realtimeapiset.h: BOOL(HANDLE, PULONG64), found in kernel32.
+extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void* thread, unsigned long long* cycles);
+#endif
 namespace LockHoldCensus {
 enum class Site : u32 {
     OnCPUWriteBuffer,
@@ -406,12 +421,66 @@ struct Counters {
     std::atomic<u64> hold_ns{};
     std::atomic<u64> max_ns{};
     std::atomic<u64> over_100us{};
+    // Mode 2, takes above LONG_TAKE_NS.
+    std::atomic<u64> long_takes{};
+    std::atomic<u64> long_wall_ns{};
+    std::atomic<u64> long_cycles{};
+    std::atomic<u64> long_low_cpu{};   ///< cycles under LOW_CPU_FRACTION of the wall time
+    std::atomic<u64> long_no_cycles{}; ///< no cycles for the take: the read failed, or this platform has none
 };
 std::array<Counters, static_cast<std::size_t>(Site::Count)> counters{};
 
+constexpr u64 LONG_TAKE_NS = 1'000'000;
+constexpr double LOW_CPU_FRACTION = 0.1;
+/// Cycles per nanosecond of the unit QueryThreadCycleTime counts in, found by CalibrateCyclesPerNs in Mode(); 0 when
+/// there are no cycles (not Windows, or the read failed). Written once inside Mode()'s initializer, read after it.
+double cycles_per_ns = 0.0;
+
+/// The calling thread's CPU cycles so far (Windows: the pseudo handle GetCurrentThread() returns, -2, so no call to it
+/// and no <windows.h>). False where there are no cycles.
+bool ReadCycles(unsigned long long& cycles) {
+#ifdef _WIN32
+    return QueryThreadCycleTime(reinterpret_cast<void*>(static_cast<std::intptr_t>(-2)), &cycles) != 0;
+#else
+    static_cast<void>(cycles);
+    return false;
+#endif
+}
+
+#ifdef _WIN32
+/// Cycles per nanosecond while the thread runs flat out. QueryThreadCycleTime does not say what its unit is (it is not
+/// guaranteed to be the core clock; on current Windows it follows the TSC), so the unit is measured instead of assumed:
+/// spin 4 ms three times and keep the highest ratio (a preemption inside a spin only lowers it). Cycles to time later
+/// is cycles / this value. Returns 0 when the cycles cannot be read.
+double CalibrateCyclesPerNs() {
+    double best = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        unsigned long long c0{};
+        unsigned long long c1{};
+        if (!ReadCycles(c0)) {
+            return 0.0;
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        auto t1 = t0;
+        while (t1 - t0 < std::chrono::milliseconds{4}) {
+            t1 = std::chrono::steady_clock::now();
+        }
+        if (!ReadCycles(c1)) {
+            return 0.0;
+        }
+        const double ns = std::chrono::duration<double, std::nano>(t1 - t0).count();
+        best = (std::max)(best, static_cast<double>(c1 - c0) / ns);
+    }
+    return best;
+}
+#endif
+
 /// Called by the statistics report (draw thread), once per window: reads and empties the counters. The report hook holds
 /// one function, so this one also runs the E2 report (CatchUpCensus) when that key is on.
-bool Enabled();
+int Mode();
+bool Enabled() {
+    return Mode() != 0;
+}
 void Report(double seconds) {
     if (CatchUpCensus::Enabled()) {
         CatchUpCensus::Report(seconds);
@@ -420,12 +489,32 @@ void Report(double seconds) {
         return; // only the E2 key registered the hook
     }
     std::string text;
+    std::string long_text;
+    u64 all_long = 0;
+    u64 all_wall = 0;
+    u64 all_cycles = 0;
+    u64 all_low = 0;
+    u64 all_none = 0;
     for (std::size_t i = 0; i < counters.size(); ++i) {
         Counters& c = counters[i];
         const u64 takes = c.takes.exchange(0, std::memory_order_relaxed);
         const u64 hold = c.hold_ns.exchange(0, std::memory_order_relaxed);
         const u64 max = c.max_ns.exchange(0, std::memory_order_relaxed);
         const u64 over = c.over_100us.exchange(0, std::memory_order_relaxed);
+        const u64 long_takes = c.long_takes.exchange(0, std::memory_order_relaxed);
+        const u64 long_wall = c.long_wall_ns.exchange(0, std::memory_order_relaxed);
+        const u64 long_cycles = c.long_cycles.exchange(0, std::memory_order_relaxed);
+        const u64 long_low = c.long_low_cpu.exchange(0, std::memory_order_relaxed);
+        const u64 long_none = c.long_no_cycles.exchange(0, std::memory_order_relaxed);
+        if (long_takes != 0) {
+            all_long += long_takes;
+            all_wall += long_wall;
+            all_cycles += long_cycles;
+            all_low += long_low;
+            all_none += long_none;
+            long_text += fmt::format("{}{} {} (wall {:.1f} ms, under 10% cpu {})", long_text.empty() ? "" : ", ",
+                                     NAMES[i], long_takes, static_cast<double>(long_wall) / 1e6, long_low);
+        }
         if (takes == 0) {
             continue;
         }
@@ -435,23 +524,67 @@ void Report(double seconds) {
     }
     LOG_INFO(Render_Vulkan, "[LockHoldCensus] window {:.1f} s, takes off the back and render threads: {}", seconds,
              text.empty() ? std::string{"none"} : text);
+    if (Mode() >= 2) {
+        // cpu = cycles / cycles_per_ns (measured at start-up): the time the thread ran during the takes, off the CPU
+        // (preempted or blocked) otherwise.
+        const double wall_ms = static_cast<double>(all_wall) / 1e6;
+        const double cpu_ms = cycles_per_ns > 0.0 ? static_cast<double>(all_cycles) / cycles_per_ns / 1e6 : 0.0;
+        const std::string cpu = cycles_per_ns > 0.0
+                                    ? fmt::format("{:.1f} ms ({:.0f}% of wall)", cpu_ms,
+                                                  wall_ms > 0.0 ? 100.0 * cpu_ms / wall_ms : 0.0)
+                                    : std::string{"n/a (no cycles on this platform)"};
+        LOG_INFO(Render_Vulkan,
+                 "[LockHoldCensus] window {:.1f} s, long takes (over 1 ms): {}, wall {:.1f} ms, thread cpu {}, under 10% "
+                 "cpu: {}, without cycles: {}; by site: {}",
+                 seconds, all_long, wall_ms, cpu, all_low, all_none, long_text.empty() ? std::string{"none"} : long_text);
+    }
 }
 
-bool Enabled() {
-    static const bool enabled = [] {
+/// 0 off (no key, "0", or an unknown value, which is logged), 1 the census of docs/critical-path-study.md 10.125 P3, 2 the
+/// census plus the cycles of every long take. Read once.
+int Mode() {
+    static const int mode = [] {
         const char* const value = std::getenv("EDEN_LOCK_HOLD_CENSUS");
-        const bool on = value != nullptr && value[0] == '1';
-        if (on) {
-            LOG_INFO(Render_Vulkan,
-                     "[LockHoldCensus] on (EDEN_LOCK_HOLD_CENSUS=1): per site, takes of the buffer/texture cache mutex "
-                     "by threads that are neither the back nor the render thread, the time held (sum, max) and the "
-                     "takes over 100 us, one line per statistics report (needs the statistics on). Interference: two "
-                     "steady_clock reads per counted take, inside the lock");
-            VideoCommon::BackStats::SetLockHoldCensusReport(&Report);
+        if (value == nullptr || value[0] == '\0' || (value[0] == '0' && value[1] == '\0')) {
+            return 0;
         }
+        if (!((value[0] == '1' || value[0] == '2') && value[1] == '\0')) {
+            LOG_WARNING(Render_Vulkan, "[LockHoldCensus] EDEN_LOCK_HOLD_CENSUS={} is not 0, 1 or 2: the census stays off",
+                        value);
+            return 0;
+        }
+        const int on = value[0] - '0';
+        LOG_INFO(Render_Vulkan,
+                 "[LockHoldCensus] on (EDEN_LOCK_HOLD_CENSUS={}): per site, takes of the buffer/texture cache mutex "
+                 "by threads that are neither the back nor the render thread, the time held (sum, max) and the "
+                 "takes over 100 us, one line per statistics report (needs the statistics on). Interference: two "
+                 "steady_clock reads per counted take, inside the lock",
+                 on);
+        if (on >= 2) {
+#ifdef _WIN32
+            cycles_per_ns = CalibrateCyclesPerNs();
+            LOG_INFO(Render_Vulkan,
+                     "[LockHoldCensus] mode 2: per take over 1 ms, the thread's own cpu time (QueryThreadCycleTime) "
+                     "against the wall time. Interference, on top of mode 1: one cycle read at "
+                     "the start of every counted take and one more at the end of each take over 1 ms (estimated at "
+                     "0.2 to 1 us each, not measured), and a "
+                     "one-time 12 ms spin to calibrate the cycle unit: {:.3f} cycles per ns measured (cycles / that "
+                     "= time; the unit is not promised to be the core clock). Under 10% cpu means cycles under 10% of "
+                     "the take's wall time",
+                     cycles_per_ns);
+            if (cycles_per_ns <= 0.0) {
+                LOG_ERROR(Render_Vulkan, "[LockHoldCensus] mode 2: the cycle read failed, takes are counted without it");
+            }
+#else
+            LOG_WARNING(Render_Vulkan,
+                        "[LockHoldCensus] mode 2: thread cycles do not exist on this platform (QueryThreadCycleTime is "
+                        "Windows only): only the wall time and the GetFlushArea.trap(buffer) split are reported");
+#endif
+        }
+        VideoCommon::BackStats::SetLockHoldCensusReport(&Report);
         return on;
     }();
-    return enabled;
+    return mode;
 }
 
 /// Built right after the lock (and its CacheLockMark), so it is destroyed before the unlock: it measures the time held,
@@ -460,7 +593,8 @@ bool Enabled() {
 class Hold {
 public:
     Hold(Site site_, const VideoCommon::RenderThread::Channel<>* render_thread) {
-        if (!Enabled()) [[likely]] {
+        const int mode = Mode();
+        if (mode == 0) [[likely]] {
             return;
         }
         if (VideoCommon::BackStats::is_draw_thread ||
@@ -468,6 +602,11 @@ public:
             return;
         }
         site = &counters[static_cast<std::size_t>(site_)];
+        // Cycles before the clock, so the cycle window contains the wall window (the end reads them in the other order).
+        if (mode >= 2) {
+            cycles_on = true;
+            have_start_cycles = ReadCycles(start_cycles);
+        }
         start = std::chrono::steady_clock::now();
     }
     ~Hold() {
@@ -484,6 +623,20 @@ public:
         u64 max = site->max_ns.load(std::memory_order_relaxed);
         while (ns > max && !site->max_ns.compare_exchange_weak(max, ns, std::memory_order_relaxed)) {
         }
+        if (cycles_on && ns > LONG_TAKE_NS) [[unlikely]] {
+            site->long_takes.fetch_add(1, std::memory_order_relaxed);
+            site->long_wall_ns.fetch_add(ns, std::memory_order_relaxed);
+            unsigned long long end_cycles{};
+            if (have_start_cycles && cycles_per_ns > 0.0 && ReadCycles(end_cycles) && end_cycles >= start_cycles) {
+                const u64 cycles = end_cycles - start_cycles;
+                site->long_cycles.fetch_add(cycles, std::memory_order_relaxed);
+                if (static_cast<double>(cycles) < LOW_CPU_FRACTION * static_cast<double>(ns) * cycles_per_ns) {
+                    site->long_low_cpu.fetch_add(1, std::memory_order_relaxed);
+                }
+            } else {
+                site->long_no_cycles.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
     }
     Hold(const Hold&) = delete;
     Hold& operator=(const Hold&) = delete;
@@ -491,6 +644,9 @@ public:
 private:
     Counters* site{};
     std::chrono::steady_clock::time_point start{};
+    unsigned long long start_cycles{};
+    bool cycles_on{};
+    bool have_start_cycles{};
 };
 } // namespace LockHoldCensus
 
