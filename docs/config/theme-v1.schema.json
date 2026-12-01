@@ -4072,6 +4072,16 @@
                   }
                 ]
               },
+              "titleBar": {
+                "type": "object",
+                "description": "Patch: replaces a panel's titleBar (background, text, height, frame, glyphs, look).",
+                "examples": [
+                  {
+                    "background": "#160b26",
+                    "height": 16
+                  }
+                ]
+              },
               "rowFields": {
                 "type": "array",
                 "maxItems": 16,
