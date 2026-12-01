@@ -782,9 +782,13 @@ struct RasterizerVulkan::PostedSlot {
 };
 
 struct RasterizerVulkan::PostedDraws {
-    explicit PostedDraws(VideoCommon::RenderPages::Marks& marks_) : marks{marks_} {}
+    PostedDraws(VideoCommon::RenderPages::Marks& marks_, VideoCommon::PendingPositions& pending_)
+        : marks{marks_}, pending{pending_} {}
 
     std::array<PostedSlot, VideoCommon::RenderThread::RingCapacity> slots;
+    // 10.140 U2: E posts at most RingCapacity packets past the one R plays, and a record may hold Posted() + 1, so a
+    // live packet number lies within the serial window of any reference (render_pages.h kSerialWindow).
+    static_assert(VideoCommon::RenderThread::RingCapacity + 1 < VideoCommon::RenderPages::kSerialWindow);
     /// PD2-CARRY: the resets and reports E accepted that no packet carries yet (E's only), and whether any is pending, for
     /// the split's front (release on every change to or from empty). `draining_carried`: E is running them (BC1-B2).
     VideoCommon::RenderView::CarriedQueue<> pending_carried;
@@ -795,6 +799,12 @@ struct RasterizerVulkan::PostedDraws {
     /// The session's render marks, owned by the page ledger (critical-path-study.md 10.140 U1), which keeps them past this
     /// object until the next session begins.
     VideoCommon::RenderPages::Marks& marks;
+    /// critical-path-study.md 10.140 U2: the page ledger's pending positions, raised next to each mark below with the
+    /// packet that reads or writes the page (the marks still decide; nothing reads the positions before U4). E's
+    /// writes; the post that follows publishes them (render_thread.h, posted_published, release). Gap for U4: a mark
+    /// skipped because it is sticky (the render target memo's fast path, a pool already kept) skips the raise too, so a
+    /// page keeps the packet of its last marking, not of its last use.
+    VideoCommon::PendingPositions& pending;
     /// PD2-E4-B5: the pools posted draws read (TIC and TSC as SynchronizeDescriptors reads them: the TSC takes the TIC's
     /// limit when bound through the header), followed through the memory manager's mapping generation. E's only.
     VideoCommon::RenderPages::PoolSet pools;
@@ -861,7 +871,7 @@ struct RasterizerVulkan::PostedDraws {
     /// posted packet then played), when it clears.
     bool rt_marking_uncertain{};
 
-    void NoteRenderTargets(Tegra::MemoryManager& memory, const Maxwell& regs) {
+    void NoteRenderTargets(Tegra::MemoryManager& memory, const Maxwell& regs, std::uint64_t packet) {
         namespace RV = VideoCommon::RenderView;
         namespace RP = VideoCommon::RenderPages;
         const std::uint64_t memory_id = memory.GetID();
@@ -910,6 +920,7 @@ struct RasterizerVulkan::PostedDraws {
                     return;
                 }
                 marks.MarkRenderTarget(*device, segment_size);
+                pending.Raise(*device, segment_size, packet);
                 ++segments;
                 expected += segment_size;
             }
@@ -965,7 +976,7 @@ struct RasterizerVulkan::PostedDraws {
     /// Returns whether every page was named in a stable mapping generation; false: the caller takes the path of before
     /// (what was marked stays, which only makes later checks stricter).
     [[nodiscard]] bool NoteBlitSurfaces(Tegra::MemoryManager& memory, const Tegra::Engines::Fermi2D::Surface& src,
-                                        const Tegra::Engines::Fermi2D::Surface& dst) {
+                                        const Tegra::Engines::Fermi2D::Surface& dst, std::uint64_t packet) {
         const std::uint64_t generation = memory.CommandMapGeneration();
         bool named = true;
         const auto mark = [&](const Tegra::Engines::Fermi2D::Surface& surface) {
@@ -985,6 +996,7 @@ struct RasterizerVulkan::PostedDraws {
                 }
                 marks.MarkImage(*device_address, segment_size);
                 marks.MarkRenderTarget(*device_address, segment_size);
+                pending.Raise(*device_address, segment_size, packet);
                 expected += segment_size;
             }
             if (expected != gpu_addr + size) {
@@ -1000,7 +1012,7 @@ struct RasterizerVulkan::PostedDraws {
         return named && VideoCommon::RenderPages::GuardStable(generation, memory.CommandMapGeneration());
     }
 
-    void MarkPool(const VideoCommon::RenderPages::PoolParams& params) {
+    void MarkPool(const VideoCommon::RenderPages::PoolParams& params, std::uint64_t packet) {
         const auto& memory = *static_cast<const Tegra::MemoryManager*>(params.memory);
         const GPUVAddr end = params.address + (u64{params.limit} + 1) * 32;
         for (GPUVAddr page = params.address & ~GPUVAddr{Core::DEVICE_PAGEMASK}; page < end; page += Core::DEVICE_PAGESIZE) {
@@ -1008,6 +1020,7 @@ struct RasterizerVulkan::PostedDraws {
             const u64 length = (std::min)(page + Core::DEVICE_PAGESIZE, end) - from;
             if (const auto device_address = memory.GpuToCpuAddress(from)) {
                 marks.MarkPool(*device_address, length);
+                pending.Raise(*device_address, length, packet);
             } else {
                 VideoCommon::RenderPages::counters.pool_unmapped.fetch_add(1, std::memory_order_relaxed);
             }
@@ -1015,18 +1028,22 @@ struct RasterizerVulkan::PostedDraws {
     }
 
     /// E, at a post: the device pages of the draw's pools join the guarded set (sticky). A page unmapped now is counted.
-    void NotePools(Tegra::MemoryManager& memory, const Maxwell& regs) {
+    /// `packet`: the draw's.
+    void NotePools(Tegra::MemoryManager& memory, const Maxwell& regs, std::uint64_t packet) {
         const bool linked = regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding;
         const u64 generation = memory.CommandMapGeneration();
-        const auto mark = [this](const VideoCommon::RenderPages::PoolParams& params) { MarkPool(params); };
+        const auto mark = [this, packet](const VideoCommon::RenderPages::PoolParams& params) {
+            MarkPool(params, packet);
+        };
         pools.Note({regs.tex_header.Address(), regs.tex_header.limit, &memory}, generation, mark);
         pools.Note({regs.tex_sampler.Address(), linked ? regs.tex_header.limit : regs.tex_sampler.limit, &memory},
                    generation, mark);
     }
-    /// E, before a guarded write through `memory`: the kept pools follow a map change made meanwhile.
-    void RefreshPools(Tegra::MemoryManager& memory) {
+    /// E, before a guarded write through `memory`: the kept pools follow a map change made meanwhile. `posted`: the
+    /// last packet posted, the newest that may read a kept pool.
+    void RefreshPools(Tegra::MemoryManager& memory, std::uint64_t posted) {
         pools.Refresh(memory.CommandMapGeneration(),
-                      [this](const VideoCommon::RenderPages::PoolParams& params) { MarkPool(params); });
+                      [this, posted](const VideoCommon::RenderPages::PoolParams& params) { MarkPool(params, posted); });
     }
 };
 
@@ -1146,7 +1163,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 // docs/draw-path-plan.md 29 (PD-2 E4): the view engine and posted draws. The buffer runtime records on E
                 // without touching the scheduler's gate; the gate catches the render thread up when E reaches it.
                 render_view = std::make_unique<RenderViewState>();
-                posted_draws = std::make_unique<PostedDraws>(VideoCommon::session_page_ledger.CreateRenderMarks());
+                auto& render_marks = VideoCommon::session_page_ledger.CreateRenderMarks();
+                posted_draws =
+                    std::make_unique<PostedDraws>(render_marks, *VideoCommon::session_page_ledger.Pending());
                 lifecycle.ArmRenderPages(&posted_draws->marks, this);
                 lifecycle.ArmStreamWrite(
                     [](void* self, void* memory, std::uint64_t address, std::uint64_t size) {
@@ -2223,7 +2242,7 @@ RasterizerVulkan::StreamGuardProbe RasterizerVulkan::ProbeStreamWrite(Tegra::Mem
     // generation is read before that and again after the write's page lookup: a remap in between (the alias of the new
     // page already mapped) leaves the marks behind, so E catches R up before writing.
     const u64 generation_before = memory.CommandMapGeneration();
-    posted.RefreshPools(memory);
+    posted.RefreshPools(memory, render_thread->Posted());
     // PD2-E5-G1: quiet pages hold no shader entry (draw-path-plan.md 20.1); with no entry waiting for removal the pipeline
     // cache is not asked. The map is null with the policy off: the cache is asked, as before.
     VideoCommon::QuietPages* const quiet_pages = VideoCommon::SessionQuietPages();
@@ -2534,7 +2553,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         }
     }
     if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off) {
-        posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this draw writes
+        posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs, slot.number); // PD2-E5-M1: the targets this draw writes
     }
     v.Fill(slot.update, *maxwell3d);
     // The shared flags (FlagOwner::Both): this draw's pipeline lookup (CurrentGraphicsPipeline above), E's only reader of
@@ -2542,7 +2561,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     // with dynamic vertex input, VertexBinding* at all, or Blending with dynamic blending (only R's view did): every
     // packet raised them on R again and no catch-up skipped the view sync (docs/critical-path-study.md 10.118).
     maxwell3d->dirty.flags &= ~v.both_bits;
-    posted.NotePools(*gpu_memory, maxwell3d->regs);
+    posted.NotePools(*gpu_memory, maxwell3d->regs, slot.number);
     // PD2-CARRY: past every early return, the pending resets and reports ride in this packet (R plays them first).
     const bool took_carried = !posted.pending_carried.Empty();
     if (took_carried) {
@@ -2994,7 +3013,8 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     slot->kind = VideoCommon::RenderView::PacketKind::Clear;
     slot->layer_count = layer_count;
     if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off) {
-        posted_draws->NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this clear writes
+        // PD2-E5-M1: with the targets this clear writes.
+        posted_draws->NoteRenderTargets(*gpu_memory, maxwell3d->regs, slot->number);
     }
     EndPostedPacket(*slot);
     VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.posted_clears, 1);
@@ -3045,6 +3065,8 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     // PD2-CARRY: in the next packet, not a packet of its own. exact_query_flush: marked after CarryOp, which may
     // have posted the full list first; every Post takes pending_carried, so this op travels in Posted() + 1.
     if (CarryOp(op)) {
+        // 10.140 U2: after CarryOp, as the word index below: the op travels in Posted() + 1, maybe not posted yet.
+        posted_draws->pending.Raise(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
         if (exact_query_flush != ExactQueryFlushMode::Off) {
             posted_draws->posted_queries.Mark(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
         }
@@ -5611,6 +5633,7 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
 
     for (const auto& [first, end] : ranges) {
         posted.marks.MarkQuery(first, end - first);
+        posted.pending.Raise(first, end - first, slot->number);
     }
     const bool took_carried = !posted.pending_carried.Empty();
     if (took_carried) {
@@ -5907,7 +5930,8 @@ bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surf
         in.can_post = CanPostPacket();
         bool unnamed = false;
         route = RV::DecidePostedBlit(in, [&] {
-            unnamed = !posted_draws->NoteBlitSurfaces(*gpu_memory, src, dst);
+            // The copy rides in the next packet (TryPostBlit posts nothing before it).
+            unnamed = !posted_draws->NoteBlitSurfaces(*gpu_memory, src, dst, render_thread->Posted() + 1);
             return !unnamed;
         });
         if (route == RV::BlitRoute::Post && TryPostBlit(src, dst, copy_config)) {
