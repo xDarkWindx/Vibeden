@@ -583,12 +583,26 @@ inline constexpr std::array<Machine::Mode, 2> kPostedFenceModes{{
      "the render thread caught up is skipped on the back thread, with no catch-up and no fence manager call "
      "(render_thread=on; inactive otherwise, said in the log)"},
 }};
+// handle_table_read (docs/critical-path-study.md 10.144 HT2, 10.147 HT-B1): how a draw whose table of texture handles (or
+// record) lies over bytes the GPU wrote gets them. "lend": the draw is lent to the render thread, which downloads the
+// bytes and waits for the GPU, as before. "verify": the same, and after each download the bytes the draw reads are
+// compared with the page copies the producers (dispatch, DMA copy) left of that table, when they are current
+// (video_core/buffer_cache/handle_table_copies.h CompareRange): a difference is counted (disagree, must be 0) and logged;
+// a range with no current copy, or whose copy tick is not known done, is counted by reason and not compared (nothing
+// waits for it). Needs gpu_written_lists on (the copies are made with it), said in the log otherwise. There is no
+// "staged" yet (HT3, which waits for the submission contract): naming it is an error. Vulkan only. No alias.
+inline constexpr std::array<Machine::Mode, 2> kHandleTableReadModes{{
+    {"lend", "compat", ""},
+    {"verify", "experimental",
+     "diagnostic: the path of lend, each downloaded table range compared with the producers' page copies when they are "
+     "current; a difference is counted (disagree) and logged (critical-path-study.md 10.144 HT2)"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 38> kEntries{{
+inline constexpr std::array<Machine::Entry, 39> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -634,6 +648,7 @@ inline constexpr std::array<Machine::Entry, 38> kEntries{{
     {"cpu_write_texture_notice", kCpuWriteTextureNoticeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"compute_sides", kComputeSidesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_fence", kPostedFenceModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"handle_table_read", kHandleTableReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -739,6 +754,9 @@ enum class ComputeSides : std::uint8_t { Joint = 0, Split = 1 };
 /// video_core/render_view.h PostedFenceMode has the same values).
 enum class PostedFence : std::uint8_t { Off = 0, On = 1 };
 
+/// Projection of handle_table_read, in the order of its modes (docs/critical-path-study.md 10.144 HT2).
+enum class HandleTableRead : std::uint8_t { Lend = 0, Verify = 1 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -811,6 +829,8 @@ struct Snapshot {
     ComputeSides compute_sides;
     /// posted_fence (docs/critical-path-study.md 10.147 FN1): the mode (PostedFence).
     PostedFence posted_fence;
+    /// handle_table_read (docs/critical-path-study.md 10.144 HT2): the mode (HandleTableRead).
+    HandleTableRead handle_table_read;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -903,6 +923,7 @@ Snapshot Resolve(Reader&& reader) {
         static_cast<CpuWriteTextureNotice>(Sel(resolution, "cpu_write_texture_notice").mode);
     const auto compute_sides = static_cast<ComputeSides>(Sel(resolution, "compute_sides").mode);
     const auto posted_fence = static_cast<PostedFence>(Sel(resolution, "posted_fence").mode);
+    const auto handle_table_read = static_cast<HandleTableRead>(Sel(resolution, "handle_table_read").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -911,7 +932,7 @@ Snapshot Resolve(Reader&& reader) {
             diag_ceiling, e2_samples_budget, uniform_keep_reuse, exact_query_flush, payload_query_on_engine,
             list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait,
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
-            posted_fence};
+            posted_fence, handle_table_read};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

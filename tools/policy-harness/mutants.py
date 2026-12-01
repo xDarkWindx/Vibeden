@@ -160,7 +160,7 @@ MUTATIONS = [
     ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "diag_ceiling").mode)'),
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
     # The retired e2_draw_path (docs/critical-path-study.md 10.55): an entry with its name back makes it a valid policy.
-    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 38> kEntries\{\{', 'Machine::Entry, 39> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
+    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 39> kEntries\{\{', 'Machine::Entry, 40> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
     # diag_skip (docs/draw-path-plan.md 16.1), the registry entry and the pure decisions.
     ("dsk-default-draws", REGISTRY, r'kDiagSkipModes, 0,', 'kDiagSkipModes, 2,'),
     ("dsk-draws-classified-compat", REGISTRY, r'\{"draws", "experimental",', '{"draws", "compat",'),
@@ -306,6 +306,13 @@ MUTATIONS = [
     ("pf-on-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.147 FN1\): ReleaseFences\(false\) with the pending-coalesced mark off and "\n     "the render thread caught up is skipped on the back thread, with no catch-up and no fence manager call "\n     "\(render_thread=on; inactive otherwise, said in the log\)"', '""'),
     ("pf-projection-reads-neighbour", REGISTRY, r'static_cast<PostedFence>\(Sel\(resolution, "posted_fence"\)\.mode\)', 'static_cast<PostedFence>(Sel(resolution, "posted_blit").mode)'),
     ("pf-enum-order-swapped", REGISTRY, r'PostedFence : std::uint8_t \{ Off = 0, On = 1 \}', 'PostedFence : std::uint8_t { Off = 1, On = 0 }'),
+    # handle_table_read (docs/critical-path-study.md 10.144 HT2), the registry entry and the projection.
+    ("htr-default-verify", REGISTRY, r'kHandleTableReadModes, 0,', 'kHandleTableReadModes, 1,'),
+    ("htr-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of lend', '{"verify", "compat",\n     "diagnostic: the path of lend'),
+    ("htr-verify-note-missing", REGISTRY, r'"diagnostic: the path of lend, each downloaded table range compared with the producers\' page copies when they are "\n     "current; a difference is counted \(disagree\) and logged \(critical-path-study\.md 10\.144 HT2\)"', '""'),
+    ("htr-projection-reads-neighbour", REGISTRY, r'static_cast<HandleTableRead>\(Sel\(resolution, "handle_table_read"\)\.mode\)', 'static_cast<HandleTableRead>(Sel(resolution, "posted_fence").mode)'),
+    ("htr-enum-order-swapped", REGISTRY, r'HandleTableRead : std::uint8_t \{ Lend = 0, Verify = 1 \}', 'HandleTableRead : std::uint8_t { Lend = 1, Verify = 0 }'),
+    ("htr-staged-named", REGISTRY, r'std::array<Machine::Mode, 2> kHandleTableReadModes\{\{\n    \{"lend", "compat", ""\},', 'std::array<Machine::Mode, 3> kHandleTableReadModes{{\n    {"lend", "compat", ""},\n    {"staged", "experimental", "x"},'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),
