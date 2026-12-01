@@ -6,10 +6,10 @@ Lugar único das pendências de Windows (`AGENTS.md` 10). A linha do `history/va
 
 **"Cache de shaders fora do lugar":** renomeie (não apague) `E:\EmuRoms\Emuladores\Vibeden\user\cache\shader\<ID em minúsculas>\` (Ocarina: `0400486024dec000`) antes da partida quando a mudança alterar tradução.
 
-**Prioridade (planejador, 2026-12-01, `critical-path-study.md` 10.154):** **atualizada em 10.156:** depois do conserto do HT1, nesta
-ordem: **FE no padrão** (tem de chegar ao jogo); **B1** e **W1 `carry`** no FE; **`EDEN_SPECULATIVE_HANDLES=1`** contra o
-padrão no FE (o braço C: tira a parada da render na tabela de handles); **E2 e P3** no FE. **HT2 `verify` não roda no FE**
-até a forma nova do HT (10.156).
+**Prioridade (planejador, 2026-12-01, `critical-path-study.md` 10.154):** **atualizada em 10.158:** FE na praça com o mod, nesta ordem:
+**`EDEN_SPECULATIVE_HANDLES=1` contra o padrão, três pares alternados** (decide a promoção); **`EDEN_LOCK_HOLD_CENSUS=2`**
+quando o codador entregar (as tomadas de 15 a 24 ms da trava de buffers); **W1 `carry`** e **B1 `on`**, um par alternado
+de cada. **HT2 `verify` não roda no FE** até a forma nova do HT (10.156).
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |

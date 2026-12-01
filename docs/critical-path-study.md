@@ -5589,3 +5589,80 @@ corrigido aqui.
 - **Braço C:** a chave tira quase todo o `Finish` da trás no FE: 15,5 → 0,5 ms/s, e os empréstimos por tabela de 27 → 1/s.
   - **Quadro:** 33,6 contra 36,8 ms do controle (−3,2 ms). O controle foi rodado antes da queda de patamar, então a diferença é só uma indicação.
   - **Falta:** um par alternado padrão/C no mesmo lote.
+
+### 10.158 Decisões sobre 10.157: a tabela especulativa vira desenho de promoção, e a trava de buffers segura por um núcleo até 24 ms (planejador, 2026-12-01; sobre `6753813b`)
+
+**O conserto do HT1 vale:** o FE chega à praça no padrão, imagem certa, os contadores "tem de dar 0" em 0. O item
+sai da caixa do codador.
+
+#### 1. A trava de buffers nas mãos de um núcleo do jogo por 15 a 24 ms (o achado maior da rodada)
+
+Fonte: as 16 janelas `[LockHoldCensus]` da partida com o censo (`073741`, logs `bdb216f`), medido, uma partida.
+
+| Na praça (12 janelas de 4 s) | Por segundo | Tomada mais longa | Tomadas acima de 100 µs |
+| --- | --- | --- | --- |
+| `GetFlushArea.trap(buffer)` (a leitura armada do jogo) | ~2.000 tomadas, 30 a 92 ms segurando | 15,3 a 24,3 ms | 84 a 94 por janela |
+| `OnCPUWrite(buffer)` | ~160 mil tomadas, 28 a 32 ms segurando | 95 a 232 µs | 0 a 6 por janela |
+
+- **O trabalho dentro da tomada é pequeno** (verificado em `BufferCache::ReadTrapFlushArea`: pousar o que já chegou,
+  `IsRegionGpuModified`, conjuntos de faixas; nenhuma espera no código). Os bytes pousados são 3,6 MiB/s. Na janela
+  de carregamento, antes da praça, a tomada mais longa é de 3 µs.
+- **Hipótese:** a thread do núcleo é tirada da CPU com a trava na mão. Os máximos se agrupam em 15,3 a 17,2 ms e logo
+  acima, perto do quantum do Windows com o relógio padrão (15,6 ms). Com `gpu_thread_placement=pin`, frente, trás e
+  render têm um núcleo físico cada, e os núcleos do jogo, o `HostTiming` e o resto dividem os outros.
+- **Por que importa:** enquanto essa tomada dura, a metade de buffers da trás e o corpo emprestado da render não
+  andam. Duas a três tomadas dessas por segundo bastam para explicar parte dos quadros acima de 40 ms do FE (145 a
+  308 por minuto nesta rodada). Não demonstrado: é hipótese até o diagnóstico abaixo.
+- **Diagnóstico primeiro** (`AGENTS.md` 8: a primeira divergência antes da hipótese). Experimento de 4.1:
+  `EDEN_LOCK_HOLD_CENSUS=2` acrescenta, para cada tomada acima de 1 ms, o tempo de CPU da própria thread durante a
+  tomada (`QueryThreadCycleTime` no Windows) e a repartição entre pousar, calcular a área e o resto. Uma linha por
+  janela: tomadas longas, parede somada, ciclos somados, e quantas tiveram menos de 10% de CPU. A ferramenta declara a
+  interferência: duas leituras de ciclos por tomada longa.
+  - **Ciclos ≈ parede:** o trabalho está dentro; o que achar decide.
+  - **Ciclos ≪ parede:** preempção com a trava na mão. Candidatos, medidos um a um: subir a prioridade da thread só
+    enquanto ela segura uma trava das caches da GPU (escopo curto, contado); e tirar a leitura armada da trava de
+    buffers, que precisa dela só para decidir a área, não para pousar. Os dois atacam o mesmo defeito de forma
+    diferente e não se excluem.
+- **`OnCPUWrite(buffer)`, ~31 ms/s em 160 mil tomadas:** confirma no FE o alvo do BW (10.143); a regra de parada dele
+  fica como está.
+
+#### 2. A tabela de handles especulativa (braço C): desenho de promoção
+
+**Medido** (uma partida): `Finish` da trás de 15,5 para 0,5 ms/s; empréstimos por tabela de 27 para 1 por segundo;
+imagem certa; nenhum aviso de mudança. Quadro 33,6 contra 36,8 ms, mas o controle rodou antes da queda de patamar:
+indicação, não ganho medido. Pelo `AGENTS.md` 4.1, a promoção só entra em código com o ganho ≥ 1 ms num par alternado.
+O desenho fica pronto agora.
+
+**O que muda em relação ao experimento:** o experimento serve os bytes da memória do jogo por até 2 s sem conferir, e
+confere com um download real com `Finish`. A promoção troca isso por conferência **em toda leitura servida, sem
+esperar**:
+- **Política** `handle_table_read` ganha o modo `speculate` (os modos ficam `lend`, `verify` e `speculate`; `lend`
+  segue o exato selecionável). Relaxado e declarado: um draw pode usar handles velhos entre a mudança da tabela e a
+  conferência dela, um a dois quadros.
+- **Servir:** na trás, em `CaptureHandles`, uma faixa com sequência de downloads iguais (32, como hoje) é capturada
+  da memória do jogo e o draw é postado. A sequência e as faixas passam a ser da sessão (hoje são do processo).
+- **Conferir:** a mesma captura põe no pacote uma cópia da faixa para staging, como comando de buffer destacado (a trás
+  já segura a trava de buffers ali para o teste de escrita da GPU). A render grava a cópia ao tocar e anota o tick de
+  gravação. A comparação roda quando o tick já completou, na próxima consulta da mesma faixa, sem esperar. Bytes
+  diferentes: `disagree` contado e registrado, sequência zerada, e a faixa volta a ser emprestada até refazer a
+  sequência.
+- **Some:** o download real a cada 2 s com `Finish` sob as travas.
+- **Terceira regra:** trava nova, nenhuma; espera nova, nenhuma; trabalho na trás, uma cópia destacada por leitura
+  servida (~27/s no FE) e a comparação de bytes (tabelas de poucos KB). A cópia sai da trás com o dispatch postado.
+- **Testes e mutantes:** decisão pura de servir e conferir (sequência, `disagree` zera, faixa diferente não serve);
+  mutantes: servir sem sequência; não zerar no `disagree`; comparar antes do tick.
+- **Padrão:** troca com o par alternado mostrando ≥ 1 ms, imagem certa, e `disagree` 0 nas partidas do FE.
+- **O HT3 (exato, a render espera sem trava) fica na fila, depois.** Com `speculate` no padrão, ele é a forma exata e
+  sem travas do modo `lend`.
+
+#### 3. O resto
+
+- **W1 `carry` e B1 `on`:** `disagree` 0 nos dois jogos; no FE o B1 postou 130 blits/s e o W1 carregou 140 WFIs/s. São
+  candidatos a padrão, mas a rodada teve queda de patamar no meio: falta um par alternado de cada.
+- **DC1 no FE:** o DC3 postaria 3.876 dos 5.842 dispatches/s; a única recusa é o download adiantado (1.966/s). O DC4 é
+  o que abre o resto também no FE.
+- **UB1 `verify`:** `disagree` 0 em 1,59 milhão de comparações; ~94% das escritas pedidas não acham keep na página.
+
+**Para o codador, nesta ordem:** o diagnóstico `EDEN_LOCK_HOLD_CENSUS=2` (experimento, ~20 linhas, só Windows, uma
+linha por janela); depois a fila de 10.154 com 10.156. A promoção de `speculate` espera o par.
+
