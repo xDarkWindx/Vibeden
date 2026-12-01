@@ -7,7 +7,7 @@ apaga: ganha "**retirada:**" e o motivo. Rótulo que não está no doc citado es
 
 Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 
-**Primeira versão (2026-11-14):** conferida por script e amostra (170 de 181 linhas batem). Fork citado por commit ou nota de versão: `hipótese`. Na dúvida, vale a seção citada.
+**Primeira versão (2026-11-14):** conferida por script e amostra (170/181). Fork citado por commit ou nota: `hipótese`.
 
 ## Desempenho: onde o tempo vai
 
@@ -414,6 +414,7 @@ Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 | Que opções do menu mudam o FPS do Ocarina (sacada, referência 27)? | Todas as testadas pioram: `use_reactive_flushing` desligado 20 FPS e imagem estourada; `force_max_clock` desligado 24; `cpu_accuracy=Unsafe` 21; resolução 0,5x 23. | medido (usuário, 1 captura de cada, `8294e9bd`, ±1 FPS) | `settings-audit.md` 2 |
 | Partida de ~60 s mede o Zelda ou o DK num build novo? | Não: o quadro ainda cai (Zelda 111 → 63,5 → 53,2 ms por trecho de 10 s; DK 45,4 → 39,5 → 37,6) e o custo da trás por draw cai dentro da partida; o `perf_report` não avisa. Ficar 60 s parado. | medido (2 partidas) | `gpu-produced-data-plan.md` 15.63 |
 | Por que um header do `video_core` quebra só o build do `yuzu`? | O Qt define `emit`, `slots`, `signals`, `foreach` e `forever` como macros; header alcançado por TU do Qt que usa essas palavras como identificador é reescrito (`70b45c3`); `!emit(x)` compila calado. O `msvc-check` não vê: compila sem Qt. | verificado | `tools/msvc-check/README.md` "Qt keyword step" |
+| O que o `msvc-check` não via? | C4458 em linha não mudada (corrigido); C4459 de local que esconde função global (clang cala). | verificado | `tools/msvc-check/README.md` |
 
 ## Referências disponíveis
 
@@ -469,7 +470,6 @@ Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 
 ## Lacunas desta versão
 
-Não entraram, por não terem sido lidos: `native-shader-gaps.md` S13.1 a S13.22, S15.44 e S16.1 a S16.42 fora os citados;
-`ocarina-walk-design.md` 38 a 44; a parte do FE de `perf-ledger.md` 2 além da âncora; `history/code-smells-2026-11-12.md`.
-Lidas só pelo título ou pelo resumo de outro doc: `gpu-contract-inventory.md` 7.5.52, 7.9.9 e 7.9.20; o item K2 de
-`ocarina-plan.md`. Quem passar por essas seções acrescenta a linha.
+Não lidos: `native-shader-gaps.md` S13.1 a S13.22, S15.44, S16.1 a S16.42 (sem os citados); `ocarina-walk-design.md` 38 a 44;
+o FE de `perf-ledger.md` 2 após a âncora; `history/code-smells-2026-11-12.md`. Só pelo título: `gpu-contract-inventory.md`
+7.5.52, 7.9.9, 7.9.20; item K2 de `ocarina-plan.md`. Quem passar, acrescenta a linha.

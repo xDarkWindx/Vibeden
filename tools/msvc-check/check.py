@@ -61,6 +61,9 @@ CLANG_FLAGS = ["-std=c++20", "-fsyntax-only", "-fno-color-diagnostics", "-ferror
 
 DIAG = re.compile(r"^(?P<path>[^:\s][^:]*):(?P<line>\d+):(?P<col>\d+): (?P<kind>fatal error|error|warning): "
                   r"(?P<msg>.*?)(?: \[(?P<flag>-W[^,\]]+)[^\]]*\])?$")
+NOTE = re.compile(r"^(?P<path>[^:\s][^:]*):(?P<line>\d+):(?P<col>\d+): note: previous declaration is here$")
+# The flags whose diagnostic is "this declaration hides that one" and carries a note pointing at the hidden one.
+SHADOW_FLAGS = {"-Wshadow", "-Wshadow-field", "-Wshadow-field-in-constructor", "-Wshadow-field-in-constructor-modified"}
 MISSING = re.compile(r"'([^']+)' file not found")
 SOURCES = (".cpp", ".cc")
 HEADERS = (".h", ".hpp")
@@ -97,11 +100,15 @@ def source_line(path, number):
     return ""
 
 
-def check(root, include, path, wanted, deletion_only=False):
+def check(root, include, path, wanted, deletion_only=False, changed_of=None):
     """Returns (status, reason, findings, info). status: checked | partial | not checked | failed.
 
     deletion_only: the file has removed lines and no added ones; it is compiled and an error on any line is a finding
-    (a removed brace breaks lines that did not change), warnings are not reported (no line was added)."""
+    (a removed brace breaks lines that did not change), warnings are not reported (no line was added).
+
+    changed_of(relative path) -> changed line numbers (None = every line) of any file of the change: a shadow warning on
+    an unchanged line is a finding when the declaration it hides is on a changed line (a member added to a header, a
+    global added elsewhere): the changed line broke the unchanged one, and it is the change that must be checked."""
     full = os.path.join(root, path)
     includes = ["-I", os.path.join(root, "src"), "-I", include, "-I", os.path.join(root, "externals")]
     # Headers the repository itself carries under their own include roots (glad for the OpenGL files, tz for
@@ -126,10 +133,21 @@ def check(root, include, path, wanted, deletion_only=False):
         if tu:
             os.unlink(tu.name)
     findings, info, other_errors, missing = [], [], [], None
+    hiding = None  # text of an unchanged-line shadow warning whose "previous declaration" note has not come yet
+    root_real = os.path.realpath(root)
     for raw in out.splitlines():
+        n = NOTE.match(raw)
+        if n and hiding:
+            hidden = os.path.relpath(os.path.realpath(n["path"]), root_real)
+            hidden_lines = changed_of(hidden) if hidden.startswith("src" + os.sep) else set()  # system headers never change
+            if hidden_lines is None or int(n["line"]) in hidden_lines:
+                findings.append(f"{hiding} (the declaration it hides is on the changed line {hidden}:{n['line']})")
+            hiding = None
+            continue
         m = DIAG.match(raw)
         if not m:
             continue
+        hiding = None
         diag_path = os.path.realpath(m["path"])
         in_file = diag_path == os.path.realpath(full)
         on_changed = in_file and (wanted is None or int(m["line"]) in wanted)
@@ -141,13 +159,16 @@ def check(root, include, path, wanted, deletion_only=False):
             (findings if on_changed or (deletion_only and in_file) else other_errors).append(f"{path}:{m['line']}: error: {m['msg']}")
             continue
         flag = m["flag"]
-        if not on_changed or flag not in FLAG_TO_MSVC:
+        if flag not in FLAG_TO_MSVC or not (on_changed or (in_file and flag in SHADOW_FLAGS and changed_of and wanted is not None)):
             continue
         if flag == "-Wshadow" and ("type alias" in m["msg"] or "typedef" in m["msg"]):
             continue  # MSVC has no counterpart: native_shader.cpp builds with a local hiding a namespace alias
         if flag == "-Wshadow-field" and "static " in source_line(full, int(m["line"])):
             continue  # a static member function has no object: MSVC built nx2_audio_services.h:464 with this
         text = f"{path}:{m['line']}: {FLAG_TO_MSVC[flag]} ({flag}): {m['msg']}"
+        if not on_changed:
+            hiding = text  # reported only if the note says the hidden declaration is a changed line
+            continue
         if flag in CONVERSION_FLAGS and path.endswith(SOURCES) and not path.startswith(CONVERSION_TARGETS):
             info.append(text)
         else:
@@ -188,12 +209,22 @@ def main():
     ignored = [f for f in files if not f.endswith(SOURCES + HEADERS) and f not in skipped]
     files = [f for f in files if f.endswith(SOURCES + HEADERS) and os.path.exists(os.path.join(a.root, f))]
 
+    line_cache = {}
+
+    def changed_of(path):
+        """Changed lines of any file of the change (None = all of them: --all-lines or a new file)."""
+        if a.all_lines or path in untracked:
+            return None
+        if path not in line_cache:
+            line_cache[path] = changed_lines(a.root, a.base, path)
+        return line_cache[path]
+
     def job(path):
         wanted = None if (a.all_lines or path in untracked) else changed_lines(a.root, a.base, path)
         if wanted is not None and not wanted:
             # Deletion-only (or mode-only) change: compile it. A removed brace breaks lines that did not change.
             return path, check(a.root, a.include, path, wanted, deletion_only=True)
-        return path, check(a.root, a.include, path, wanted)
+        return path, check(a.root, a.include, path, wanted, changed_of=changed_of)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
         results = sorted(pool.map(job, files))

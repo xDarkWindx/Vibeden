@@ -48,6 +48,20 @@ of a static member function hiding an inherited member (`nx2_audio_services.h:46
 ## What it does not see
 
 - The cases of the calibration table that it misses.
+- A local that hides a global *function* (C4459 on `index`, `read`: `page_ledger.h`, fixed by `d4bde560`). clang's
+  `-Wshadow` warns for a local hiding a global variable, a field or a type, never a function (checked with clang 18: a
+  `int index` / `int read` local under `<cstring>`, `<strings.h>`, `<unistd.h>` is silent), and which names exist as globals
+  depends on the Windows headers. Keep locals off plain C library names (`index`, `read`, `write`, `time`, `remove`, `link`,
+  `abs`, `div`); no lexical rule, since the set of names is the MSVC build's, not ours.
+- A shadow whose cause is in a file that is not part of the change. The rule below covers a changed line that creates the
+  hidden declaration (a member added to a header makes an old local of a changed `.cpp` hide it, `7446e295` against
+  `vk_rasterizer.cpp`); but a `.cpp` that the change does not touch is not compiled at all, so a member added to a header
+  can still break the locals of the includers that are not in the diff.
+
+A shadow warning on an unchanged line is a finding when clang's "previous declaration is here" note points at a changed
+line (any file of the change, `check()` `changed_of`): the changed declaration is what made the old line wrong. Before
+2026-12-01 only the line of the warning was looked at, so the C4458 of `vk_rasterizer.cpp` (`render_marks` local from
+`af807862`, member added by `7446e295`, fixed by `13f8e182`) passed the check of both commits.
 - Files it cannot parse: they are listed as `not checked` with the missing header (today FFmpeg and Opus, which pull in
   `core/memory.cpp`, `video_core/gpu.cpp` and others). `.inc` files are checked only through their includer.
 - `#ifdef _WIN32` branches, MSVC STL and `/permissive-` differences, templates never instantiated in the parsed file,

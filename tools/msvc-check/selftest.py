@@ -105,6 +105,42 @@ with tempfile.TemporaryDirectory() as tmp:
         expect("real clang available", False, "clang++ not found")
 
 
+# ---- A shadow that a changed line causes on an unchanged line (commit 7446e295 added the member render_marks to a header;
+# the local of that name in vk_rasterizer.cpp, from an older commit, became C4458 on a line the diff did not touch).
+if subprocess.run(["which", "clang++"], capture_output=True).returncode == 0:
+    SHADOW_BASE = {"src/s/h.h": "struct S { void f(); };\n",
+                   "src/s/c.cpp": '#include "s/h.h"\nvoid S::f() {\n    int count = 0;\n    (void)count;\n}\n'}
+
+    def shadow_case(name, work_files, rc, present=(), absent=(), base=SHADOW_BASE):
+        repo = os.path.join(tmp, "shadow-" + str(abs(hash(name))))
+        subprocess.run(["git", "init", "-q", repo], check=True)
+
+        def put(files):
+            for path, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(repo, path)), exist_ok=True)
+                with open(os.path.join(repo, path), "w") as f:
+                    f.write(text)
+        put(base)
+        subprocess.run(["git", "-C", repo, "add", "-A"], check=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"], check=True)
+        put(work_files)
+        run = subprocess.run([sys.executable, "-I", CHECK, "--root", repo, "--include", tmp, "HEAD"], capture_output=True,
+                             text=True)
+        ok = run.returncode == rc and all(x in run.stdout for x in present) and not any(x in run.stdout for x in absent)
+        expect(name, ok, f"rc={run.returncode} out={run.stdout!r}")
+
+    NEW_HEADER = "struct S { void f(); int count; };\n"
+    TOUCHED_CPP = SHADOW_BASE["src/s/c.cpp"] + "int unrelated;\n"
+    # Fails without the fix: the warning lands on c.cpp:3, an unchanged line, and was dropped (exit 0, no finding).
+    shadow_case("shadow: a member added in a header hides an unchanged local of the changed .cpp -> finding",
+                {"src/s/h.h": NEW_HEADER, "src/s/c.cpp": TOUCHED_CPP}, 1,
+                ["FINDING src/s/c.cpp:3: C4456/C4457/C4458/C4459 (-Wshadow): declaration shadows a field",
+                 "the declaration it hides is on the changed line src/s/h.h:1"])
+    # Not this change's problem: member and local both at the base, the .cpp touched elsewhere (an old shadow stays quiet).
+    shadow_case("shadow: member and local both at the base, the .cpp touched elsewhere -> none",
+                {"src/s/c.cpp": TOUCHED_CPP}, 0, ["0 finding(s)"], ["FINDING"],
+                base={**SHADOW_BASE, "src/s/h.h": NEW_HEADER})
+
 # ---- Lexical rules (lexical.py): each case builds its own repository; a fake clang that accepts everything isolates them.
 QT_CMAKE = "target_link_libraries(yuzu PRIVATE Qt6::Widgets)\n"
 TPL_CLASS = "struct Rast {\n    void Draw(int a);\n    int Body;\n    template <typename T> void InClass(T&& t);\n};\n"
