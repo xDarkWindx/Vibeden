@@ -1707,10 +1707,11 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             LOG_INFO(Render_Vulkan, "[RenderMarks] render_marks={} (docs/critical-path-study.md 10.153 U4): {}", name,
                      selected == RM::Mode::Ledger
                          ? "the stream-write guard asks the page ledger (live image: everything posted; pending "
-                           "position: up to its packet); targets marked at every post"
+                           "position: up to its packet); targets marked at every post; the exact flush, a Payload "
+                           "report on E and a macro's report read ask its pending uses by kind (10.163)"
                      : selected == RM::Mode::Verify
-                         ? "the sticky marks decide; the ledger's answer is compared (disagree, shadow_read_ahead and "
-                           "uncovered must be 0)"
+                         ? "the sticky marks decide; the ledger's answer is compared, in the guard and in the three "
+                           "other consumers (disagree, shadow_read_ahead and uncovered must be 0)"
                          : "the sticky marks decide, as before");
         }
     }
@@ -2800,6 +2801,28 @@ void RasterizerVulkan::CompareRenderMarks(Tegra::MemoryManager& memory, GPUVAddr
                         "packet after {} that the ledger would not have waited for (reason {}); {} so far",
                         address, size, probe.ledger.up_to, static_cast<int>(comparison.reason), total);
         }
+    }
+}
+
+void RasterizerVulkan::CompareConsumer(VideoCommon::RenderMarks::Consumer consumer, bool sticky_free, bool ledger_free) {
+    namespace RM = VideoCommon::RenderMarks;
+    auto& c = RM::counters;
+    const auto index = static_cast<std::size_t>(consumer);
+    c.consumer_compared[index].fetch_add(1, std::memory_order_relaxed);
+    const RM::ConsumerComparison comparison = RM::CompareConsumer(sticky_free, ledger_free);
+    if (comparison.freed) {
+        c.consumer_freed[index].fetch_add(1, std::memory_order_relaxed);
+    }
+    if (!comparison.disagree) {
+        return;
+    }
+    const std::uint64_t total = c.consumer_disagree[index].fetch_add(1, std::memory_order_relaxed) + 1;
+    if (total <= 8 || std::has_single_bit(total)) {
+        static constexpr const char* names[] = {"exact flush", "payload on engine", "macro read"};
+        LOG_ERROR(Render_Vulkan,
+                  "[RenderMarks] verify disagree ({}): the ledger catches R up where the sticky marks go on "
+                  "(docs/critical-path-study.md 10.163); {} so far",
+                  names[index], total);
     }
 }
 
@@ -4700,17 +4723,40 @@ struct RasterizerVulkan::QueryFlushProbe {
     RasterizerVulkan& r;
     DAddr addr;
     u64 size;
+    /// docs/critical-path-study.md 10.163 U4: the image, pool and render target questions answered by the page ledger
+    /// (render_marks=ledger, and verify's second answer) instead of the sticky marks. R's played count is read before the
+    /// positions (an older reference only waits longer); a ledger part missing answers "used".
+    bool ledger{};
     [[nodiscard]] bool rt_marking_uncertain() const {
         return r.posted_draws->rt_marking_uncertain;
     }
     [[nodiscard]] bool any_image() const {
-        return r.posted_draws->marks.AnyImage(addr, size);
+        if (!ledger) {
+            return r.posted_draws->marks.AnyImage(addr, size);
+        }
+        const auto& book = VideoCommon::session_page_ledger;
+        const VideoCommon::LiveImagePages* const live = book.LiveImages();
+        const VideoCommon::PendingPositions* const pending = book.Pending();
+        return live == nullptr || pending == nullptr ||
+               VideoCommon::RenderMarks::LedgerImage(*live, *pending, addr, size, r.render_thread->Played());
     }
     [[nodiscard]] bool any_pool() const {
-        return r.posted_draws->marks.AnyPool(addr, size);
+        if (!ledger) {
+            return r.posted_draws->marks.AnyPool(addr, size);
+        }
+        const std::uint64_t played = r.render_thread->Played();
+        const VideoCommon::PendingPositions* const pending = VideoCommon::session_page_ledger.Pending();
+        // The kept pools' last uses are E's, as this probe (10.153: a kept pool does not raise its pages at each post).
+        return pending == nullptr || VideoCommon::RenderMarks::LedgerPool(*pending, addr, size, played) ||
+               r.posted_draws->pools.PendingUpTo(addr, size, played) != 0;
     }
     [[nodiscard]] bool any_render_target() const {
-        return r.posted_draws->marks.AnyRenderTarget(addr, size);
+        if (!ledger) {
+            return r.posted_draws->marks.AnyRenderTarget(addr, size);
+        }
+        const VideoCommon::PendingPositions* const pending = VideoCommon::session_page_ledger.Pending();
+        return pending == nullptr ||
+               VideoCommon::RenderMarks::LedgerRenderTarget(*pending, addr, size, r.render_thread->Played());
     }
     [[nodiscard]] bool pending_posted_query() const {
         return r.posted_draws->posted_queries.HasPending(addr, size, r.render_thread->Played());
@@ -4775,9 +4821,16 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
     in.on_lender = render_thread && render_thread->OnLender();
     in.on_render = render_thread && render_thread->OnRender();
     in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
-    const VideoCommon::RenderView::PayloadRoute route = VideoCommon::RenderView::RoutePayloadOnEngine(
-        payload_query_on_engine,
-        VideoCommon::RenderView::DecidePayloadOnEngine(in, QueryFlushProbe{*this, device_addr, bytes}));
+    namespace RM = VideoCommon::RenderMarks;
+    // 10.163 U4: render_marks=ledger asks the page ledger; verify decides by the sticky marks and compares.
+    const bool on_engine = VideoCommon::RenderView::DecidePayloadOnEngine(
+        in, QueryFlushProbe{*this, device_addr, bytes, render_marks == RM::Mode::Ledger});
+    if (render_marks == RM::Mode::Verify && in.enabled) { // with the policy off no mark is asked
+        CompareConsumer(RM::Consumer::PayloadOnEngine, on_engine,
+                        VideoCommon::RenderView::DecidePayloadOnEngine(in, QueryFlushProbe{*this, device_addr, bytes, true}));
+    }
+    const VideoCommon::RenderView::PayloadRoute route =
+        VideoCommon::RenderView::RoutePayloadOnEngine(payload_query_on_engine, on_engine);
     if (route == VideoCommon::RenderView::PayloadRoute::CatchUp) {
         return false;
     }
@@ -4917,14 +4970,40 @@ bool RasterizerVulkan::MacroQueryReadIsStale(DAddr addr, u64 size) {
     // Only with the GPU-written page bits fed is a clean bit evidence: as acquire_answer's, the same policy.
     in.lists_fed = Core::Policy::Session().gpu_written_lists_cut;
     in.rt_marking_uncertain = posted.rt_marking_uncertain;
+    // A range past the address space answers true there (the caller cannot rule it out).
+    in.any_buffer_gpu_written = VideoCommon::SessionGpuWrittenPages().Any(addr, size);
+    in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
+    namespace RM = VideoCommon::RenderMarks;
+    // docs/critical-path-study.md 10.163 U4: "a report's page and nothing else" by the page ledger (render_marks=ledger,
+    // and verify's second answer): the report qualifier is the sticky kind, the rest pending uses by kind.
+    const auto by_ledger = [&] {
+        RV::MacroQueryReadInputs ledger_in = in;
+        const auto& book = VideoCommon::session_page_ledger;
+        const VideoCommon::LiveImagePages* const live = book.LiveImages();
+        const VideoCommon::PendingPositions* const pending = book.Pending();
+        if (live == nullptr || pending == nullptr) {
+            return RV::MacroQueryReadVerdict::CatchUp;
+        }
+        const std::uint64_t played = render_thread->Played();
+        ledger_in.any_query = RM::LedgerReportPage(*pending, addr, size);
+        ledger_in.any_image = RM::LedgerImage(*live, *pending, addr, size, played);
+        ledger_in.any_pool =
+            RM::LedgerPool(*pending, addr, size, played) || posted.pools.PendingUpTo(addr, size, played) != 0;
+        ledger_in.any_render_target = RM::LedgerRenderTarget(*pending, addr, size, played);
+        return RV::DecideMacroQueryRead(ledger_in);
+    };
+    if (render_marks == RM::Mode::Ledger) {
+        return by_ledger() == RV::MacroQueryReadVerdict::StaleHit;
+    }
     in.any_query = posted.marks.AnyQuery(addr, size);
     in.any_image = posted.marks.AnyImage(addr, size);
     in.any_pool = posted.marks.AnyPool(addr, size);
     in.any_render_target = posted.marks.AnyRenderTarget(addr, size);
-    // A range past the address space answers true there (the caller cannot rule it out).
-    in.any_buffer_gpu_written = VideoCommon::SessionGpuWrittenPages().Any(addr, size);
-    in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
-    return RV::DecideMacroQueryRead(in) == RV::MacroQueryReadVerdict::StaleHit;
+    const bool stale = RV::DecideMacroQueryRead(in) == RV::MacroQueryReadVerdict::StaleHit;
+    if (render_marks == RM::Mode::Verify) {
+        CompareConsumer(RM::Consumer::MacroRead, stale, by_ledger() == RV::MacroQueryReadVerdict::StaleHit);
+    }
+    return stale;
 }
 
 bool RasterizerVulkan::ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::CacheType which) {
@@ -4939,9 +5018,18 @@ bool RasterizerVulkan::ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::Cach
     in.query = True(which & VideoCommon::CacheType::QueryCache);
     in.buffer = True(which & VideoCommon::CacheType::BufferCache);
     in.lists_fed = Core::Policy::Session().gpu_written_lists_cut;
-    const RV::ExactFlushDecision decision = RV::DecideExactFlush(in, QueryFlushProbe{*this, addr, size});
+    namespace RM = VideoCommon::RenderMarks;
+    // docs/critical-path-study.md 10.163 U4: the texture branch asks the page ledger under render_marks=ledger; verify
+    // decides by the sticky marks and compares (the query and buffer branches are the same in both answers).
+    const RV::ExactFlushDecision decision =
+        RV::DecideExactFlush(in, QueryFlushProbe{*this, addr, size, render_marks == RM::Mode::Ledger});
     if (decision.reason == RV::ExactFlushReason::Thread) {
         return false;
+    }
+    if (render_marks == RM::Mode::Verify) {
+        const RV::ExactFlushDecision by_ledger = RV::DecideExactFlush(in, QueryFlushProbe{*this, addr, size, true});
+        CompareConsumer(RM::Consumer::ExactFlush, decision.verdict != RV::ExactFlushVerdict::CatchUp,
+                        by_ledger.verdict != RV::ExactFlushVerdict::CatchUp);
     }
     const bool verify = exact_query_flush == ExactQueryFlushMode::Verify;
     auto& counts = exact_flush_counts; // E's only, as the probe's bookkeeping

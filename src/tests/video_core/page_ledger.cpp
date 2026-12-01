@@ -1615,6 +1615,74 @@ TEST_CASE("retire epoch: moved once by each retire that takes a page off, before
     CHECK(epoch.load() == 5);
 }
 
+TEST_CASE("render marks (10.163): the consumers' questions by kind; a pending use of kind K is kind K and a position "
+          "after played",
+          "[page-ledger]") {
+    namespace PK = VideoCommon::PendingKind;
+    VideoCommon::LiveImagePages live;
+    PendingPositions pending;
+    // A report page that once held a pool too: the pool's packet was played, the report's was not.
+    pending.Raise(0x50000, 0x1000, 10, PK::Pool);
+    pending.Raise(0x50010, 4, 14, PK::Report);
+    CHECK(RM::LedgerReportPage(pending, 0x50000, 0x1000));
+    // Shared position: the pool question over-states while the report is pending, and frees once it is played.
+    CHECK(RM::LedgerPool(pending, 0x50000, 0x1000, 12));
+    CHECK_FALSE(RM::LedgerPool(pending, 0x50000, 0x1000, 14));
+    CHECK(RM::LedgerReportPage(pending, 0x50000, 0x1000)); // the qualifier is sticky, whatever the position
+    CHECK_FALSE(RM::LedgerImage(live, pending, 0x50000, 0x1000, 0)); // never an image nor a target
+    CHECK_FALSE(RM::LedgerRenderTarget(pending, 0x50000, 0x1000, 0));
+    // A render target: pending until its packet is played; never a pool nor an image.
+    pending.Raise(0x60000, 0x2000, 20, PK::RenderTarget);
+    CHECK(RM::LedgerRenderTarget(pending, 0x61000, 4, 19));
+    CHECK_FALSE(RM::LedgerRenderTarget(pending, 0x61000, 4, 20));
+    CHECK_FALSE(RM::LedgerImage(live, pending, 0x60000, 0x2000, 0));
+    CHECK_FALSE(RM::LedgerPool(pending, 0x60000, 0x2000, 0));
+    CHECK_FALSE(RM::LedgerReportPage(pending, 0x60000, 0x2000));
+    pending.Raise(0x90000, 0x1000, 5, PK::Pool); // a pool alone is no report's page
+    CHECK_FALSE(RM::LedgerReportPage(pending, 0x90000, 0x1000));
+    // A posted copy's surface is both an image and a render target, as the sticky marks NoteBlitSurfaces writes.
+    pending.Raise(0x70000, 0x1000, 30, PK::Blit);
+    CHECK(RM::LedgerImage(live, pending, 0x70000, 4, 29));
+    CHECK(RM::LedgerRenderTarget(pending, 0x70000, 4, 29));
+    CHECK_FALSE(RM::LedgerImage(live, pending, 0x70000, 4, 30));
+    // An image: live now (whatever the position), or retired for a packet not played yet.
+    live.Set(0x80000, 0x1000);
+    CHECK(RM::LedgerImage(live, pending, 0x80000, 4, 1000));
+    VideoCommon::LiveImage::LedgerWriter writer{live, pending};
+    writer.Raise(VideoCommon::LiveImage::PageRun{0x80, 0x80}, 40);
+    writer.Clear(VideoCommon::LiveImage::PageRun{0x80, 0x80});
+    CHECK(RM::LedgerImage(live, pending, 0x80000, 4, 39));
+    CHECK_FALSE(RM::LedgerImage(live, pending, 0x80000, 4, 40));
+    CHECK_FALSE(RM::LedgerRenderTarget(pending, 0x80000, 4, 39)); // a retired image is not a render target
+}
+
+TEST_CASE("render marks (10.163): verify compares each consumer; the ledger catching up where sticky goes on disagrees",
+          "[page-ledger]") {
+    CHECK_FALSE(RM::CompareConsumer(true, true).disagree);
+    CHECK_FALSE(RM::CompareConsumer(true, true).freed);
+    CHECK_FALSE(RM::CompareConsumer(false, false).disagree);
+    CHECK_FALSE(RM::CompareConsumer(false, false).freed);
+    CHECK(RM::CompareConsumer(false, true).freed);
+    CHECK_FALSE(RM::CompareConsumer(false, true).disagree);
+    CHECK(RM::CompareConsumer(true, false).disagree);
+    CHECK_FALSE(RM::CompareConsumer(true, false).freed);
+
+    RM::Counters c;
+    c.consumer_compared[static_cast<std::size_t>(RM::Consumer::ExactFlush)].store(6);
+    c.consumer_freed[static_cast<std::size_t>(RM::Consumer::PayloadOnEngine)].store(4);
+    c.consumer_disagree[static_cast<std::size_t>(RM::Consumer::MacroRead)].store(3);
+    RM::Snapshot s = RM::Take(c);
+    CHECK(s.Alarm());
+    CHECK(RM::FormatLine(s, RM::Mode::Verify, 2.0)
+              .find("; consumers compared (flush 3/s, payload 0/s, macro 0/s), freed (flush 0/s, payload 2/s, macro "
+                    "0/s), disagree (flush 0, payload 0, macro 3; process, each must be 0)") != std::string::npos);
+    CHECK(RM::FormatLine(s, RM::Mode::Ledger, 2.0).find("consumers") == std::string::npos);
+    s = RM::Take(c); // the rates were taken, the alarm stays
+    CHECK(s.consumer_compared[static_cast<std::size_t>(RM::Consumer::ExactFlush)] == 0);
+    CHECK(s.consumer_disagree[static_cast<std::size_t>(RM::Consumer::MacroRead)] == 3);
+    CHECK(s.Alarm());
+}
+
 TEST_CASE("render marks: the line takes the window's rates and keeps the alarms as process totals", "[page-ledger]") {
     RM::Counters c;
     c.waits_all.store(20);

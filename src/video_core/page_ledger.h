@@ -1357,6 +1357,52 @@ template <class Pending>
     return packet == 0 || pending.PendingUpTo(address, bytes, packet - 1) != 0;
 }
 
+/// 10.163 (U4): the sticky marks' questions of the other three consumers (the rasterizer's DecideExactFlush,
+/// DecidePayloadOnEngine and MacroQueryReadIsStale), answered by the ledger: the live image first, then the positions by
+/// their sticky kind ("a pending use of kind K": kind K and a position after `played`). Each answer is at most the sticky
+/// mark's (the kinds are written next to those marks, the live bit next to the image mark), so the ledger only frees.
+/// An image: one registered now, a page whose last image left for a packet R has not played, or a posted copy's surface.
+template <class Live, class Pending>
+[[nodiscard]] bool LedgerImage(const Live& live, const Pending& pending, std::uint64_t address, std::uint64_t size,
+                               std::uint64_t played) {
+    return live.Any(address, size) ||
+           pending.PendingUpTo(address, size, played, PendingKind::Image | PendingKind::Blit) != 0;
+}
+/// A render target of a posted draw or clear, or a posted copy's surface, that R has not played.
+template <class Pending>
+[[nodiscard]] bool LedgerRenderTarget(const Pending& pending, std::uint64_t address, std::uint64_t size,
+                                      std::uint64_t played) {
+    return pending.PendingUpTo(address, size, played, PendingKind::RenderTarget | PendingKind::Blit) != 0;
+}
+/// A descriptor pool of a posted draw R has not played (the caller adds the kept pools' last uses, which are E's).
+template <class Pending>
+[[nodiscard]] bool LedgerPool(const Pending& pending, std::uint64_t address, std::uint64_t size, std::uint64_t played) {
+    return pending.PendingUpTo(address, size, played, PendingKind::Pool) != 0;
+}
+/// "A report's page" (the macro read's qualifier, a classification and not a pending use): a page that ever took a
+/// posted report, as the sticky report mark, which is written in the same places.
+template <class Pending>
+[[nodiscard]] bool LedgerReportPage(const Pending& pending, std::uint64_t address, std::uint64_t size) {
+    return pending.HasKind(address, size, PendingKind::Report);
+}
+
+/// The consumers render_marks moves to the ledger besides the stream-write guard (10.163).
+enum class Consumer : std::uint8_t {
+    ExactFlush,      ///< FlushRegion's exact_query_flush (DecideExactFlush)
+    PayloadOnEngine, ///< a Payload report run on E (DecidePayloadOnEngine)
+    MacroRead,       ///< a macro's stale read of a report page (MacroQueryReadIsStale)
+    Count,
+};
+/// render_marks=verify, one consumer's decision: `sticky_free` and `ledger_free` say whether each answer lets E go on
+/// without catching R up. The ledger catching up where the sticky marks go on is a disagreement (must never happen).
+struct ConsumerComparison {
+    bool disagree{};
+    bool freed{}; ///< the sticky marks catch up and the ledger goes on (what the ledger mode would gain)
+};
+[[nodiscard]] constexpr ConsumerComparison CompareConsumer(bool sticky_free, bool ledger_free) noexcept {
+    return {sticky_free && !ledger_free, !sticky_free && ledger_free};
+}
+
 /// The counters of render_marks (relaxed; the "Render marks" line). Rates are taken every window; the alarms (disagree,
 /// shadow_read_ahead, uncovered: each must be 0) are process totals.
 struct Counters {
@@ -1372,6 +1418,11 @@ struct Counters {
     std::atomic<std::uint64_t> disagree{};          ///< process: the ledger waits where sticky runs ahead
     std::atomic<std::uint64_t> shadow_read_ahead{}; ///< process: images the ledger would have let read later bytes
     std::atomic<std::uint64_t> uncovered{};         ///< process: reports R ran over a page with no position
+    /// verify, by Consumer: decisions compared, and those the ledger would have let go on (rates).
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Consumer::Count)> consumer_compared{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Consumer::Count)> consumer_freed{};
+    /// process, by Consumer: the ledger catches up where the sticky marks go on (each must be 0)
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Consumer::Count)> consumer_disagree{};
 };
 inline Counters counters;
 
@@ -1380,8 +1431,14 @@ struct Snapshot {
     std::array<std::uint64_t, static_cast<std::size_t>(Freed::Count)> freed{};
     std::array<std::uint64_t, static_cast<std::size_t>(Stricter::Count)> stricter{};
     std::uint64_t disagree{}, shadow_read_ahead{}, uncovered{};
+    std::array<std::uint64_t, static_cast<std::size_t>(Consumer::Count)> consumer_compared{}, consumer_freed{},
+        consumer_disagree{};
     [[nodiscard]] bool Alarm() const noexcept {
-        return disagree + shadow_read_ahead + uncovered != 0;
+        std::uint64_t consumers = 0;
+        for (const std::uint64_t value : consumer_disagree) {
+            consumers += value;
+        }
+        return disagree + shadow_read_ahead + uncovered + consumers != 0;
     }
 };
 [[nodiscard]] inline Snapshot Take(Counters& c = counters) {
@@ -1403,6 +1460,11 @@ struct Snapshot {
     s.disagree = c.disagree.load(std::memory_order_relaxed);
     s.shadow_read_ahead = c.shadow_read_ahead.load(std::memory_order_relaxed);
     s.uncovered = c.uncovered.load(std::memory_order_relaxed);
+    for (std::size_t i = 0; i < s.consumer_compared.size(); ++i) {
+        s.consumer_compared[i] = take(c.consumer_compared[i]);
+        s.consumer_freed[i] = take(c.consumer_freed[i]);
+        s.consumer_disagree[i] = c.consumer_disagree[i].load(std::memory_order_relaxed);
+    }
     return s;
 }
 /// The "Render marks" line (rates per second of the window, alarms as process totals).
@@ -1428,6 +1490,19 @@ struct Snapshot {
                 std::to_string(s.disagree) + ", shadow_read_ahead " +
                 std::to_string(s.shadow_read_ahead) + ", uncovered " + std::to_string(s.uncovered) +
                 " (process; each must be 0)";
+        const auto by_consumer = [&rate](const std::array<std::uint64_t, static_cast<std::size_t>(Consumer::Count)>& values,
+                                         bool as_rate) {
+            static constexpr const char* names[] = {"flush ", ", payload ", ", macro "};
+            std::string out;
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                out += names[i];
+                out += as_rate ? rate(values[i]) : std::to_string(values[i]);
+            }
+            return out;
+        };
+        line += "; consumers compared (" + by_consumer(s.consumer_compared, true) + "), freed (" +
+                by_consumer(s.consumer_freed, true) + "), disagree (" + by_consumer(s.consumer_disagree, false) +
+                "; process, each must be 0)";
     }
     if (mode != Mode::Sticky) {
         line += "; marking: pool last uses " + rate(s.pool_uses) + ", targets marked again after a retire " +

@@ -24,6 +24,7 @@
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/buffer_commands.h"
+#include "video_core/page_ledger.h"
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_thread.h"
@@ -2210,6 +2211,94 @@ TEST_CASE("DecidePayloadOnEngine: on E only when every condition holds, each one
 }
 
 // docs/critical-path-study.md 10.129 Q1.
+namespace {
+/// docs/critical-path-study.md 10.163 U4: the rasterizer's QueryFlushProbe under render_marks=ledger, over real ledger
+/// parts: the image, pool and render target questions by the live bit and the pending positions' kinds, read against
+/// R's played count (the kept pools apart: E's, a fixed answer here). The query and buffer questions are FlushProbe's.
+struct LedgerFlushProbe {
+    const VideoCommon::LiveImagePages& live;
+    const VideoCommon::PendingPositions& pending;
+    std::uint64_t addr;
+    std::uint64_t size;
+    std::uint64_t played;
+    bool kept_pool{};
+    bool rt_marking_uncertain() const {
+        return false;
+    }
+    bool any_image() const {
+        return VideoCommon::RenderMarks::LedgerImage(live, pending, addr, size, played);
+    }
+    bool any_pool() const {
+        return VideoCommon::RenderMarks::LedgerPool(pending, addr, size, played) || kept_pool;
+    }
+    bool any_render_target() const {
+        return VideoCommon::RenderMarks::LedgerRenderTarget(pending, addr, size, played);
+    }
+    bool pending_posted_query() const {
+        return false;
+    }
+    bool active_query() const {
+        return false;
+    }
+    bool any_gpu_written_page() const {
+        return false;
+    }
+};
+} // namespace
+
+TEST_CASE("render_marks=ledger (10.163): the exact flush, a Payload report on E and a macro read free a page once R "
+          "played the packets of the kinds they ask",
+          "[render-view]") {
+    namespace PK = VideoCommon::PendingKind;
+    namespace RM = VideoCommon::RenderMarks;
+    VideoCommon::LiveImagePages live;
+    VideoCommon::PendingPositions pending;
+    // A counter report's page that a posted draw also used as a render target, for packet 20; the report travels in 22.
+    pending.Raise(0x40000, 0x1000, 20, PK::RenderTarget);
+    pending.Raise(0x40010, 4, 22, PK::Report);
+    const auto flush = [&](std::uint64_t played) {
+        return V::DecideExactFlush(AllCachesOnE(), LedgerFlushProbe{live, pending, 0x40010, 4, played}).verdict;
+    };
+    V::PayloadOnEngineInputs payload;
+    payload.enabled = payload.exact_query_flush = payload.payload = payload.on_lender = true;
+    const auto on_engine = [&](std::uint64_t played) {
+        return V::DecidePayloadOnEngine(payload, LedgerFlushProbe{live, pending, 0x40010, 4, played});
+    };
+    const auto macro = [&](std::uint64_t played) {
+        V::MacroQueryReadInputs in;
+        in.render_thread_on = in.stale_policy = in.in_macro_read = in.on_lender = in.lists_fed = true;
+        const LedgerFlushProbe probe{live, pending, 0x40010, 4, played};
+        in.any_query = RM::LedgerReportPage(pending, 0x40010, 4);
+        in.any_image = probe.any_image();
+        in.any_pool = probe.any_pool();
+        in.any_render_target = probe.any_render_target();
+        return V::DecideMacroQueryRead(in);
+    };
+    // R behind the target's packet: the kinds asked are pending (the position is shared, so 22 keeps them too).
+    CHECK(flush(19) == V::ExactFlushVerdict::CatchUp);
+    CHECK_FALSE(on_engine(19));
+    CHECK(macro(19) == V::MacroQueryReadVerdict::CatchUp);
+    CHECK(flush(21) == V::ExactFlushVerdict::CatchUp); // over-states while the report's packet is unplayed
+    // Every packet played: the sticky render target mark would still catch up; the ledger lets each go on.
+    CHECK(flush(22) == V::ExactFlushVerdict::Clean);
+    CHECK(on_engine(22));
+    CHECK(macro(22) == V::MacroQueryReadVerdict::StaleHit); // still a report's page: the sticky kind
+    // A kept pool on the page (E's last use) holds the payload and the macro read, not the flush's texture branch.
+    CHECK_FALSE(V::DecidePayloadOnEngine(payload, LedgerFlushProbe{live, pending, 0x40010, 4, 22, true}));
+    // A live image holds all three whatever R played; once it leaves, its retire position holds them until played.
+    live.Set(0x40000, 0x1000);
+    CHECK(flush(1000) == V::ExactFlushVerdict::CatchUp);
+    CHECK_FALSE(on_engine(1000));
+    CHECK(macro(1000) == V::MacroQueryReadVerdict::CatchUp);
+    VideoCommon::LiveImage::LedgerWriter writer{live, pending};
+    writer.Raise(VideoCommon::LiveImage::PageRun{0x40, 0x40}, 30);
+    writer.Clear(VideoCommon::LiveImage::PageRun{0x40, 0x40});
+    CHECK(flush(29) == V::ExactFlushVerdict::CatchUp);
+    CHECK(flush(30) == V::ExactFlushVerdict::Clean);
+    // A page that never took a report is no report's page: the macro read catches up, as with the sticky marks.
+    CHECK_FALSE(RM::LedgerReportPage(pending, 0x41000, 4));
+}
+
 TEST_CASE("DecidePayloadOnEngine Q1: a report with a fence runs on E only in mode fence, with the fence not delayed and "
           "coalesced_signal_wait=none",
           "[render-view][q1]") {

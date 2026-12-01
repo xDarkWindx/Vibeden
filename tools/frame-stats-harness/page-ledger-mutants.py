@@ -204,6 +204,23 @@ MUTATIONS = {
                                     "            if (false && sticky_target) {"),
     "create-keeps-shadow": ("        delete registrations;\n        registrations = nullptr;\n        marks = new RenderPages::Marks();",
                             "        marks = new RenderPages::Marks();"),
+    # 10.163 U4: the consumers' questions by kind, and verify's comparison of them. An image without the live bit or
+    # without a copy's surface, a render target without the copy's, a pool asked of every kind, the report qualifier of
+    # another kind, a disagreement never said or never an alarm.
+    "ledger-image-no-live": ("    return live.Any(address, size) ||\n           pending.PendingUpTo(address, size, played, PendingKind::Image | PendingKind::Blit) != 0;",
+                             "    return (void(live), false) ||\n           pending.PendingUpTo(address, size, played, PendingKind::Image | PendingKind::Blit) != 0;"),
+    "ledger-image-no-blit": ("pending.PendingUpTo(address, size, played, PendingKind::Image | PendingKind::Blit) != 0;",
+                             "pending.PendingUpTo(address, size, played, PendingKind::Image) != 0;"),
+    "ledger-target-no-blit": ("    return pending.PendingUpTo(address, size, played, PendingKind::RenderTarget | PendingKind::Blit) != 0;",
+                              "    return pending.PendingUpTo(address, size, played, PendingKind::RenderTarget) != 0;"),
+    "ledger-pool-any-kind": ("    return pending.PendingUpTo(address, size, played, PendingKind::Pool) != 0;",
+                             "    return pending.PendingUpTo(address, size, played) != 0;"),
+    "ledger-report-page-other-kind": ("    return pending.HasKind(address, size, PendingKind::Report);",
+                                      "    return pending.HasKind(address, size, PendingKind::Pool);"),
+    "consumer-never-disagree": ("    return {sticky_free && !ledger_free, !sticky_free && ledger_free};",
+                                "    return {false, !sticky_free && ledger_free};"),
+    "consumer-disagree-no-alarm": ("        return disagree + shadow_read_ahead + uncovered + consumers != 0;",
+                                   "        return disagree + shadow_read_ahead + uncovered + (void(consumers), 0) != 0;"),
 }
 
 # U2: the serial maximum and its window (render_pages.h), killed by the [page-ledger] cases of the pending position.

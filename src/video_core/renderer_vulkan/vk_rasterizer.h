@@ -563,6 +563,9 @@ private:
     VideoCommon::RenderView::ExactFlushVerifyCounts exact_flush_counts;
     /// E's bookkeeping for one range, as render_view.h DecideExactFlush and DecidePayloadOnEngine ask it.
     struct QueryFlushProbe;
+    /// render_marks=verify (docs/critical-path-study.md 10.163 U4), E: one consumer's sticky decision against the
+    /// ledger's (render_marks counters; a disagreement is logged).
+    void CompareConsumer(VideoCommon::RenderMarks::Consumer consumer, bool sticky_free, bool ledger_free);
     /// payload_query_on_engine in effect (render_view.h ResolvePayloadOnEngine; set once at creation): off unless
     /// render_thread=on and exact_query_flush other than off.
     VideoCommon::RenderView::PayloadOnEngineMode payload_query_on_engine{VideoCommon::RenderView::PayloadOnEngineMode::Off};
