@@ -16,7 +16,10 @@
 // only blitted. Nothing of it is computed per frame (4.0b, 4.0d).
 class CardDecorCache {
 public:
-    [[nodiscard]] QPixmap Get(QSize logical, qreal dpr, bool selected, const CardStyle& style);
+    // `glow_room`: the body is inset by the style's glow whether selected or not (cover cards,
+    // whose content must not move when the glow appears); rows leave it off.
+    [[nodiscard]] QPixmap Get(QSize logical, qreal dpr, bool selected, const CardStyle& style,
+                              bool glow_room = false);
     void Clear() {
         cache.clear();
     }

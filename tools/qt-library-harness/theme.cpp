@@ -32,6 +32,8 @@
 #include <QTreeView>
 #include <QPainter>
 #include <QPointer>
+#include <QStandardItemModel>
+#include <QStyleOptionViewItem>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QLineEdit>
@@ -53,6 +55,7 @@
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "yuzu/game/carousel.h"
+#include "yuzu/game/game_card.h"
 #include "yuzu/game/game_grid.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/game/game_list_projection.h"
@@ -3506,6 +3509,84 @@ void ExerciseDepthCarousel() {
 
 // 4b.3 item 5 (4b-D2): the generated sheet paints the primary button with the gradient only when one
 // text color reaches AA on both ends; a light-to-dark gradient gets the solid accent.
+// The bounding box of the pixels that satisfy `pick`, in the image's own pixels; null when none.
+template <typename Pick>
+QRect BoundsOf(const QImage& image, Pick pick) {
+    QRect bounds;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            if (pick(image.pixelColor(x, y), y)) {
+                bounds = bounds.isNull() ? QRect(x, y, 1, 1) : bounds.united(QRect(x, y, 1, 1));
+            }
+        }
+    }
+    return bounds;
+}
+
+// 8.14: a cover card with a focus glow keeps its art and title inside the body, selected or not. The
+// glow's room is inside the cell, around the body: the art never touches the border, the title never
+// crosses the bottom edge, and the body does not move when the glow appears.
+void ExerciseCardGlowRoom() {
+    constexpr int kGlow = 8;
+    CardStyle style;
+    style.fields = {{.field = "title", .line = 1}};
+    style.surface = QColor(0x20, 0x20, 0x20);
+    style.border = QColor(0x50, 0x50, 0x50);
+    style.text = Qt::white;
+    style.text_muted = Qt::gray;
+    style.accent = QColor(0xff, 0xb8, 0x4d);
+    style.radius = 6;
+    style.glow = kGlow;
+    GameCard card;
+    card.SetStyle(style);
+    const QFont font;
+    const QSize art_size = card.ArtSize();
+    const QSize content = card.ThemedContentSize(font) + QSize(16, 16);
+    CHECK(content.width() >= art_size.width() + 16 + 2 * kGlow); // the glow adds to the cell, not to the art's share
+    card.setSize(content, content, 0, 0);
+    QStandardItemModel model;
+    auto* item = new QStandardItem;
+    QPixmap art(art_size);
+    art.fill(Qt::magenta);
+    item->setData(QStringLiteral("A title long enough to be elided at the card's width"),
+                  GameListItemPath::TitleRole);
+    item->setData(art, GameListItemPath::ArtRole);
+    model.appendRow(item);
+    const auto render = [&](bool selected) {
+        QImage image(content, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        QStyleOptionViewItem option;
+        option.rect = QRect(QPoint(0, 0), content);
+        option.font = font;
+        option.state = selected ? QStyle::State_Selected : QStyle::State_None;
+        card.paint(&painter, option, model.index(0, 0));
+        painter.end();
+        return image;
+    };
+    const auto opaque = [](const QColor& c) { return c.alpha() == 255; };
+    const QImage selected = render(true);
+    const QImage plain = render(false);
+    // The body is what is opaque: the glow around it is partly transparent.
+    const QRect outline = BoundsOf(selected, [&](const QColor& c, int) { return opaque(c); });
+    const QRect art_bounds = BoundsOf(selected, [&](const QColor& c, int) { return c == QColor(Qt::magenta); });
+    CHECK(!outline.isNull() && !art_bounds.isNull());
+    // The card margin (8) keeps the art off the border, on the sides and on top, with a pixel to spare.
+    CHECK(art_bounds.left() >= outline.left() + 7 && art_bounds.right() <= outline.right() - 7 &&
+          art_bounds.top() >= outline.top() + 7);
+    const QRect title_bounds = BoundsOf(selected, [&](const QColor& c, int y) {
+        return y > art_bounds.bottom() && c.alpha() == 255 && c.value() < 90;
+    });
+    CHECK(!title_bounds.isNull() && title_bounds.bottom() <= outline.bottom() - 3 &&
+          title_bounds.left() >= outline.left() + 7 && title_bounds.right() <= outline.right() - 7);
+    // The body keeps its rectangle when the glow appears (the unselected one has no glow around it).
+    const QRect body = BoundsOf(plain, [&](const QColor& c, int) { return opaque(c); });
+    CHECK(!body.isNull() && std::abs(body.left() - outline.left()) <= 2 && std::abs(body.top() - outline.top()) <= 2 &&
+          std::abs(body.right() - outline.right()) <= 2 && std::abs(body.bottom() - outline.bottom()) <= 2);
+    // The title is elided inside the body, not clipped by it.
+    CHECK(title_bounds.width() < art_bounds.width() + 8);
+}
+
 void ExercisePrimaryContrast() {
     const auto sheet_for = [](const char* style) {
         const auto manifest = ParseOrDie(Json::parse(std::string(R"({"formatVersion": 1, "id": "p",
@@ -5260,6 +5341,7 @@ void ExerciseTheme() {
     ExerciseRouterLabelLanguage();
     ExerciseThemedViews();
     ExerciseDepthCarousel();
+    ExerciseCardGlowRoom();
     ExercisePrimaryContrast();
     ExerciseHintsAndDecoration();
     ExerciseOptionMenu();
