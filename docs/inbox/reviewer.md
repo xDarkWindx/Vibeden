@@ -10,6 +10,11 @@ Pareceres anteriores: `critical-path-study.md` 10.159, 10.165 (`10.164` bloquead
   na metade da trás posta os comandos destacados sem dispatch e relança depois; a metade da render não aplica a
   atualização da vista; o segmento depois toca mesmo com a metade de texturas falha; `dispatch_images` conta leitura
   e escrita.
+- SB2 (`384a544d`..`da6e0b53`). SB2-B2 entrou sem política (10.163: vale hoje). Desvios do codador: a render e a
+  fence subtraem do cache **e** dos pendentes até a posição delas (regra 2 de 10.152 lida pelo motivo, por causa do
+  SB2-B1); quem comete fora da render usa `Played()`; no `positional`, baixa de leitura não adiantada também perde o
+  `clean` sobre lotes pendentes (conservador); recusa de vaga vai ao lote do cache, contada; lotes do cache de queries
+  fora.
 
 - **10.168, deltas:** item 1 fecha `GR-B1..B5` (mapa por endereço virtual, mutações sob a trava com tabela de estado,
   `owner` só com armadilhas, desarme da área pela geração, `verify` antes de desarmar); item 2 decide o DC3 e
