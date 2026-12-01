@@ -147,6 +147,15 @@ struct Node {
     std::array<std::string, 4> state_image;
     // `status` and `actions` (8.6 item 1), library `text` (8.8 item 1).
     std::optional<Look> look;
+    // Library `text` only (8.18). `stars` (rating only) draws `star_count` glyphs from the rating
+    // number instead of its text; `star_glyphs` are full, half (empty: round to whole stars) and
+    // empty. `icon` is a package image (relative path) left of the text; `prefix` is the package's
+    // text before the value. Both collapse with the field.
+    bool stars{false};
+    int star_count{5};
+    std::array<std::string, 3> star_glyphs{"\xE2\x98\x85", "", "\xE2\x98\x86"}; // U+2605 and U+2606 in UTF-8
+    std::string icon;
+    std::string prefix;
 };
 
 struct Breakpoint {

@@ -275,6 +275,42 @@ Frame ReadFrame(const Json& frame, const std::string& where) {
     return result;
 }
 
+// The 8.18 pieces of a library `text`: the stars format of the rating (`format`, `count`,
+// `glyphs`), the package icon left of the text and the fixed prefix. Row fields do not take them.
+void ReadTextFormat(std::vector<Warning>* warnings, std::vector<PackageSource>& sources,
+                    const Json& object, const std::string& path, Node& node) {
+    if (object.contains("format")) {
+        node.stars = Choice<bool>(object, "format", path, {{"stars", true}});
+        Require(node.field == "rating", path + ".format", "format \"stars\" requires the rating field");
+    }
+    if (object.contains("count")) {
+        Require(node.stars, path + ".count", "count requires format \"stars\"");
+        node.star_count = static_cast<int>(ClampedNumber(warnings, object, "count", path, 3, 10, true,
+                                                         "Star count clamped to [3, 10]"));
+    }
+    if (const auto glyphs = object.find("glyphs"); glyphs != object.end()) {
+        const auto where = path + ".glyphs";
+        Require(node.stars, where, "glyphs requires format \"stars\"");
+        CheckKeys(*glyphs, {"full", "half", "empty"}, where);
+        static constexpr const char* keys[] = {"full", "half", "empty"};
+        for (std::size_t i = 0; i < node.star_glyphs.size(); ++i) {
+            if (glyphs->contains(keys[i])) {
+                node.star_glyphs[i] = String(*glyphs, keys[i], where);
+                Require(!node.star_glyphs[i].empty() && node.star_glyphs[i].size() <= 16,
+                        where + "." + keys[i], "Expected 1 to 16 bytes");
+            }
+        }
+    }
+    if (object.contains("icon")) {
+        node.icon = PackageRef(object, "icon", path);
+        sources.push_back({path + ".icon", node.icon});
+    }
+    if (object.contains("prefix")) {
+        node.prefix = String(object, "prefix", path);
+        Require(node.prefix.size() <= 64, path + ".prefix", "Prefix longer than 64 bytes");
+    }
+}
+
 // Which keys a look accepts where it is declared.
 enum class LookKeys {
     Leaf,     // a status leaf or a panel title (8.6)
@@ -666,7 +702,10 @@ struct LayoutReader {
             break;
         case Kind::Text:
             Require(library, path + ".type", "Text requires a library layer");
-            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "field", "look"}, path);
+            CheckNodeKeys(object,
+                          {"type", "id", "grow", "minSize", "maxSize", "visible", "field", "look",
+                           "format", "count", "glyphs", "icon", "prefix"},
+                          path);
             if (const auto look = object.find("look"); look != object.end()) {
                 node.look = ReadLook(warnings, *package_sources, *look, path + ".look", LookKeys::Text);
             }
@@ -683,6 +722,7 @@ struct LayoutReader {
                         "fileType, size, ordinal, developer, publisher, genre, releaseDate, "
                         "players, rating)");
             }
+            ReadTextFormat(warnings, *package_sources, object, path, node);
             break;
         case Kind::Image:
             Require(library, path + ".type", "Image requires a library layer");

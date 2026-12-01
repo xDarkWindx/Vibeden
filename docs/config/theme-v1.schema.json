@@ -1639,6 +1639,81 @@
                   "size": 22
                 }
               ]
+            },
+            "format": {
+              "enum": [
+                "stars"
+              ],
+              "description": "rating only (8.18): stars draws count glyphs from the rating instead of the \"4.5/5\" text; any other field is refused. The color comes from look.",
+              "examples": [
+                "stars"
+              ]
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 10,
+              "description": "With format stars: how many glyphs, 3 to 10, default 5. Outside the range the nearest bound is used with a warning.",
+              "examples": [
+                5,
+                10
+              ]
+            },
+            "glyphs": {
+              "type": "object",
+              "properties": {
+                "full": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16,
+                  "description": "Glyph of a full star; default U+2605.",
+                  "examples": [
+                    "\u2605"
+                  ]
+                },
+                "half": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16,
+                  "description": "Glyph of a half star; with it the rating rounds to the nearest half, without it to the nearest whole star.",
+                  "examples": [
+                    "\u2bea"
+                  ]
+                },
+                "empty": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16,
+                  "description": "Glyph of an empty star; default U+2606.",
+                  "examples": [
+                    "\u2606"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "description": "With format stars: the full, half and empty glyphs, each optional (at most 16 bytes). Another key is refused.",
+              "examples": [
+                {
+                  "full": "\u2605",
+                  "empty": "\u2606"
+                }
+              ]
+            },
+            "icon": {
+              "type": "string",
+              "pattern": "^package:.+$",
+              "description": "A package:<relative path> PNG or JPEG drawn left of the text at its line height (8.18); it collapses with the field. A missing or invalid file is refused at load, like the other package images.",
+              "examples": [
+                "package:icons/players.png"
+              ]
+            },
+            "prefix": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "The package's fixed text before the value (8.18), not translated; it collapses with the field. At most 64 bytes.",
+              "examples": [
+                "Players: "
+              ]
             }
           },
           "required": [

@@ -79,7 +79,7 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 | `collection` | library | `view` (required), `rowFields`, `cardRows`, `artRadius` (grid and carousel: corner radius 0 to 64 of each card's art), carousel keys; exactly one |
 | `search` | library | none |
 | `details` | library | `children` (optional), `gap`, `padding`. Children may only be `row`, `column`, `stack`, `text`, `image`, `actions`. Without children: title, synopsis, play time, play button |
-| `text` | library | `field` (required), `look` (below) |
+| `text` | library | `field` (required), `look` (below), `format`, `count`, `glyphs`, `icon`, `prefix` (below; not on row fields) |
 | `image` | library | `sources` (required), `fit`, `align`, `effects`, `radius` (0 to 64: corners of the picture as drawn) |
 
 `look` (UI layer, on `status`, `actions` and `titleBar`), all keys optional, no others: `font` (a family name or a
@@ -122,6 +122,13 @@ Closed values:
   `publisher`, `genre`, `releaseDate`, `players`, `rating`. `description` and the last six come from local metadata
   (`developer` also from the game package), in the text source order the player sets in Configure > UI; the node
   disappears when the game has none. `rating` shows on a five-point scale with one decimal (`4.5/5`, `5/5`).
+- `text.format`: `stars` (on `rating` only; another field is an error) draws `count` glyphs (3 to 10, default 5;
+  outside, the nearest bound with a warning) instead of `4.5/5`, colored by `look`. `glyphs` `{full, half, empty}`,
+  each optional (1 to 16 bytes; default `★`, none and `☆`; another key is an error): without `half` the rating rounds
+  to the nearest whole star, with it to the nearest half. `count` and `glyphs` need `format`.
+- `text.icon`: a `package:<relative path>` PNG or JPEG drawn left of the text at its line height; `text.prefix`: the
+  package's fixed text before the value (up to 64 bytes, not translated, like action labels). Both disappear with the
+  field. A missing or invalid icon file refuses the package at load, like the other `package:` images.
 - `image.sources`: nonempty array tried in order; each is `cover`, `screenshot`, `logo`, `icon` (the game's own art) or
   `package:<relative path>` (a file in the theme folder). Within each name the player's image source order picks
   between their files, the scraper's and the game package (only `icon`). When none exists for the selected game the

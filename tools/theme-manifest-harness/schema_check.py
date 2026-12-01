@@ -199,6 +199,23 @@ LAUNCHER_CASES = [
 for passes, doc, label in LAUNCHER_CASES:
     expect(passes, doc, label)
 
+# 8.18: stars, icon and prefix on a library text; row fields do not take them.
+STARS = {"type": "text", "field": "rating", "format": "stars"}
+LIST_DETAILS_CASES = [
+    (True, panel({**STARS, "count": 10, "glyphs": {"full": "*", "half": "+", "empty": "-"}}), "stars with glyphs"),
+    (False, panel({**STARS, "format": "number"}), "unknown text format"),
+    (False, panel({**STARS, "glyphs": {"quarter": "x"}}), "unknown glyphs key"),
+    (False, panel({**STARS, "glyphs": {"full": ""}}), "empty glyph"),
+    (True, panel({"type": "text", "field": "players", "prefix": "Players: ", "icon": "package:icons/p.png"}),
+     "text prefix and icon"),
+    (False, panel({"type": "text", "field": "players", "icon": "icons/p.png"}), "icon outside package:"),
+    (False, strip({"field": "title", "prefix": "x"}), "prefix on a row field"),
+    (False, strip({"field": "title", "icon": "package:icons/p.png"}), "icon on a row field"),
+    (False, strip({"field": "title", "format": "stars"}), "format on a row field"),
+]
+for passes, doc, label in LIST_DETAILS_CASES:
+    expect(passes, doc, label)
+
 # 5a item 1: option groups and choices may carry a nonempty name.
 def named_options(group_name, choice_name):
     group = {"choices": {"a": {} if choice_name is None else {"name": choice_name}}}

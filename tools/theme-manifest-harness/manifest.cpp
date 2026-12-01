@@ -2515,6 +2515,86 @@ int main() {
     }
 
     {
+        // 8.18: the stars format, icon and prefix of a library text; row fields keep refusing them.
+        const auto library_with = [](const Json& text, const Json& field) {
+            return Json{{"formatVersion", 1}, {"id", "ld"}, {"name", "Ld"},
+                        {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                            {{"type", "details"}, {"children", Json::array({text})}},
+                            {{"type", "collection"}, {"view", "list"}, {"rowFields", Json::array({field})}}})}}}}}};
+        };
+        const Json field = {{"field", "title"}};
+        const Json stars = {{"type", "text"}, {"field", "rating"}, {"format", "stars"}, {"count", 4},
+                            {"glyphs", {{"full", "*"}, {"half", "+"}}}};
+        const auto parsed = ParseManifest(library_with(stars, field).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed) && std::get<ParsedManifest>(parsed).warnings.empty(),
+              "8.18: format stars with count and partial glyphs parses on rating");
+        if (const auto* ok = std::get_if<ParsedManifest>(&parsed)) {
+            const auto& node = ok->manifest.library->layout->base.children[0].children[0];
+            check(node.stars && node.star_count == 4 && node.star_glyphs[0] == "*" && node.star_glyphs[1] == "+" &&
+                      node.star_glyphs[2] == "\xE2\x98\x86",
+                  "8.18: the given glyphs replace their defaults and the omitted one keeps it");
+        }
+        const auto refused = [&](const Json& doc, std::string_view path, const char* label) {
+            const auto result = ParseManifest(doc.dump());
+            check(std::holds_alternative<Error>(result) && std::get<Error>(result).path == path, label);
+        };
+        auto on_title = stars;
+        on_title["field"] = "title";
+        refused(library_with(on_title, field), "$.library.layout.children[0].children[0].format",
+                "8.18: format stars on another field is refused");
+        auto bad_format = stars;
+        bad_format["format"] = "number";
+        refused(library_with(bad_format, field), "$.library.layout.children[0].children[0].format",
+                "8.18: an unknown format is refused");
+        auto bad_glyph = stars;
+        bad_glyph["glyphs"]["quarter"] = "x";
+        refused(library_with(bad_glyph, field), "$.library.layout.children[0].children[0].glyphs.quarter",
+                "8.18: an unknown glyphs key is refused with its path");
+        auto loose_count = Json{{"type", "text"}, {"field", "rating"}, {"count", 5}};
+        refused(library_with(loose_count, field), "$.library.layout.children[0].children[0].count",
+                "8.18: count without format stars is refused");
+        for (const auto& [raw, used] : {std::pair{2, 3}, std::pair{12, 10}}) {
+            auto out_of_range = stars;
+            out_of_range["count"] = raw;
+            const auto clamped = ParseManifest(library_with(out_of_range, field).dump());
+            const auto* ok = std::get_if<ParsedManifest>(&clamped);
+            check(ok != nullptr && ok->manifest.library->layout->base.children[0].children[0].star_count == used &&
+                      ok->warnings.size() == 1 &&
+                      ok->warnings[0].json_path == "$.library.layout.children[0].children[0].count",
+                  "8.18: a count outside 3 to 10 takes the nearest bound with a warning");
+        }
+        const Json players = {{"type", "text"}, {"field", "players"}, {"prefix", "Players: "},
+                              {"icon", "package:icons/players.png"}};
+        const auto with_icon = ParseManifest(library_with(players, field).dump());
+        check(std::holds_alternative<ParsedManifest>(with_icon), "8.18: a prefix and a package icon parse");
+        if (const auto* ok = std::get_if<ParsedManifest>(&with_icon)) {
+            const auto& node = ok->manifest.library->layout->base.children[0].children[0];
+            check(node.prefix == "Players: " && node.icon == "icons/players.png" &&
+                      std::ranges::any_of(ok->manifest.library->package_sources, [](const PackageSource& source) {
+                          return source.json_path == "$.library.layout.children[0].children[0].icon" &&
+                                 source.resource == "icons/players.png" && !source.font;
+                      }),
+                  "8.18: the icon is listed for the loader like the other package images");
+        }
+        auto long_prefix = players;
+        long_prefix["prefix"] = std::string(65, 'x');
+        refused(library_with(long_prefix, field), "$.library.layout.children[0].children[0].prefix",
+                "8.18: a prefix longer than 64 bytes is refused");
+        auto loose_icon = players;
+        loose_icon["icon"] = "icons/players.png";
+        refused(library_with(loose_icon, field), "$.library.layout.children[0].children[0].icon",
+                "8.18: an icon outside package: is refused");
+        for (const char* key : {"format", "icon", "prefix"}) {
+            auto row_field = field;
+            row_field[key] = key == std::string_view("format") ? "stars"
+                             : key == std::string_view("icon") ? "package:icons/players.png"
+                                                               : "Players: ";
+            refused(library_with(players, row_field), "$.library.layout.children[1].rowFields[0]." + std::string(key),
+                    "8.18: a row field refuses format, icon and prefix");
+        }
+    }
+
+    {
         // 8.8 item 2: library-variant:<name> names a variant of the same library layer.
         const auto library_doc = [](const Json& base_items, const Json& grid_items) {
             return Json{{"formatVersion", 1}, {"id", "lv"}, {"name", "Lv"},
