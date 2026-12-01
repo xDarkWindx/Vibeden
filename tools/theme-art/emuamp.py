@@ -29,28 +29,37 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 # --- Colors -----------------------------------------------------------------------------------------
-BLACK = "#050506"             # outermost 1 px outline
-PANEL_LIGHT = "#8c9099"       # raised bevel, top and left
-PANEL_FILL = "#3c3f46"        # panel body
-PANEL_SHADOW = "#22242a"      # raised bevel, bottom and right
-GROOVE_DARK = "#17181c"       # sunken groove lines
-GROOVE_LIGHT = "#5d616b"
-TITLE_BAR_FILL = "#2a2c33"    # title bar body (the title label paints this behind its text)
-BRASS_LIGHT = "#d6b45a"       # thin gold stripes
-BRASS_DARK = "#7d6226"
-LCD_FILL = "#06110a"          # dark inset display
-LCD_EDGE_DARK = "#000000"
-LCD_EDGE_LIGHT = "#6a6e78"
-LCD_TEXT = "#58ff74"          # green LCD text (preview, and the value the package uses for the text)
-BUTTON_LIGHT = "#b3b6be"
-BUTTON_FILL = "#6f727b"
-BUTTON_SHADOW = "#2c2e34"
-BUTTON_PRESSED_FILL = "#5b5e66"
-CHIP_FILL = "#0e1013"
-CHIP_EDGE_LIGHT = "#555964"
-GLYPH_LIGHT = "#d4d6dc"
-GLYPH_SHADOW = "#0a0a0c"
-LED_BEZEL = "#0a0a0c"
+BLACK = "#06070b"             # outermost 1 px outline
+PANEL_LIGHT = "#4e546a"       # raised bevel, top and left (cool brushed gunmetal)
+PANEL_FILL = "#1e202c"        # panel body (deep indigo-slate)
+PANEL_FILL_TOP = "#272a38"    # subtle top sheen
+PANEL_FILL_BOT = "#181a24"    # subtle bottom shade
+PANEL_SHADOW = "#0e1018"      # raised bevel, bottom and right
+GROOVE_DARK = "#0c0d13"       # sunken groove lines
+GROOVE_LIGHT = "#3a3f52"
+TITLE_BAR_FILL = "#222532"    # title bar body (the title label paints this behind its text)
+TITLE_BAR_TOP = "#2f3344"
+TITLE_BAR_BOT = "#191b26"
+BRASS_LIGHT = "#eed282"       # bright warm gold stripes
+BRASS_MID = "#c49b44"
+BRASS_DARK = "#5c461a"
+LCD_FILL = "#060a0e"          # deep OLED/LCD display
+LCD_SCANLINE = "#0a1016"      # subtle CRT/LCD horizontal texture
+LCD_EDGE_DARK = "#020305"
+LCD_EDGE_LIGHT = "#43485c"
+LCD_TEXT = "#6dff90"          # neon mint LCD text
+BUTTON_LIGHT = "#f2f4f8"      # bright chrome button top-left highlight
+BUTTON_TOP = "#dce0e8"        # brushed silver top
+BUTTON_BOT = "#a8aebc"        # brushed silver bottom
+BUTTON_SHADOW = "#3b404e"     # chrome button bottom-right bevel
+BUTTON_PRESSED_TOP = "#8b919f"
+BUTTON_PRESSED_BOT = "#a8aebc"
+BUTTON_INK = "#14161c"        # dark charcoal icon/text ink on chrome buttons
+CHIP_FILL = "#080b10"
+CHIP_EDGE_LIGHT = "#3e4356"
+GLYPH_LIGHT = "#d6dae6"
+GLYPH_SHADOW = "#08090d"
+LED_BEZEL = "#08090d"
 # (dark edge, body, bright center) per LED state.
 LED_COLORS = {
     "off": ("#101512", "#2a3029", "#3c453b"),
@@ -61,20 +70,42 @@ LED_COLORS = {
 
 SCALES = (1, 2)
 LED_PX = 12
+ICON_PX = 14
 MAX_PNG_BYTES = 32 * 1024  # per-file ceiling from the task; the theme limit is 4096 px per axis
 MAX_AXIS = 4096
 
 # name -> (width, height, slice top/right/bottom/left in 1x px, what the center holds)
 SLICED = {
     "panel-frame": (24, 24, (4, 4, 4, 4), "opaque"),
-    "title-bar": (24, 16, (3, 6, 3, 6), "opaque"),
+    "title-bar": (24, 22, (4, 6, 4, 6), "opaque"),
     "lcd-inset": (16, 16, (3, 3, 3, 3), "opaque"),
-    "button": (16, 16, (4, 4, 4, 4), "opaque"),
-    "button-pressed": (16, 16, (4, 4, 4, 4), "opaque"),
+    "button": (20, 20, (4, 4, 4, 4), "opaque"),
+    "button-pressed": (20, 20, (4, 4, 4, 4), "opaque"),
     "chip-inset": (12, 12, (3, 3, 3, 3), "opaque"),
     "game-frame": (24, 24, (6, 6, 6, 6), "transparent"),
 }
 GLYPHS = {"glyph-minimize": (12, 12), "glyph-close": (12, 12)}
+
+
+def _rgb(hex_color):
+    h = hex_color.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _lerp_color(c0, c1, t):
+    r0, g0, b0 = _rgb(c0)
+    r1, g1, b1 = _rgb(c1)
+    return (int(round(r0 + (r1 - r0) * t)), int(round(g0 + (g1 - g0) * t)),
+            int(round(b0 + (b1 - b0) * t)), 255)
+
+
+def _vgrad(d, s, x0, y0, x1, y1, top_hex, bot_hex):
+    """Fills [x0, x1) x [y0, y1) (1x coords) with a vertical gradient."""
+    rows = max(1, (y1 - y0) * s)
+    for dy in range(rows):
+        t = dy / max(1, rows - 1)
+        y = y0 * s + dy
+        d.line([(x0 * s, y), (x1 * s - 1, y)], fill=_lerp_color(top_hex, bot_hex, t))
 
 
 def _fill(d, s, x0, y0, x1, y1, color):
@@ -100,8 +131,8 @@ def _new(w, h, s):
 def draw_panel_frame(s):
     w, h, _, _ = SLICED["panel-frame"]
     img, d = _new(w, h, s)
-    d.rectangle([0, 0, w * s - 1, h * s - 1], fill=PANEL_FILL)
-    _ring(d, s, w, h, [(BLACK, BLACK), (PANEL_LIGHT, PANEL_SHADOW), (PANEL_FILL, PANEL_FILL),
+    _vgrad(d, s, 0, 0, w, h, PANEL_FILL_TOP, PANEL_FILL_BOT)
+    _ring(d, s, w, h, [(BLACK, BLACK), (PANEL_LIGHT, PANEL_SHADOW), (PANEL_FILL, PANEL_SHADOW),
                        (GROOVE_DARK, GROOVE_LIGHT)])
     return img
 
@@ -109,13 +140,12 @@ def draw_panel_frame(s):
 def draw_title_bar(s):
     w, h, _, _ = SLICED["title-bar"]
     img, d = _new(w, h, s)
-    d.rectangle([0, 0, w * s - 1, h * s - 1], fill=TITLE_BAR_FILL)
+    _vgrad(d, s, 0, 0, w, h, TITLE_BAR_TOP, TITLE_BAR_BOT)
     _ring(d, s, w, h, [(BLACK, BLACK), (PANEL_LIGHT, GROOVE_DARK)])
-    # Two thin brass stripes (light line over a dark line) that run across the width; the cap columns
-    # (left and right slice) keep the ring clean.
-    for y in (5, 10):
-        _fill(d, s, 2, y, w - 2, y + 1, BRASS_LIGHT)
-        _fill(d, s, 2, y + 1, w - 2, y + 2, BRASS_DARK)
+    # Three warm brass/gold horizontal bars (highlight + mid + shadow), matching classic deck styling.
+    for y in (5, 10, 15):
+        _fill(d, s, 3, y, w - 3, y + 1, BRASS_LIGHT)
+        _fill(d, s, 3, y + 1, w - 3, y + 2, BRASS_DARK)
     return img
 
 
@@ -123,6 +153,8 @@ def draw_lcd_inset(s):
     w, h, _, _ = SLICED["lcd-inset"]
     img, d = _new(w, h, s)
     d.rectangle([0, 0, w * s - 1, h * s - 1], fill=LCD_FILL)
+    for y in range(3, h - 3, 2):
+        _fill(d, s, 3, y, w - 3, y + 1, LCD_SCANLINE)
     _ring(d, s, w, h, [(BLACK, BLACK), (LCD_EDGE_DARK, LCD_EDGE_LIGHT), (GROOVE_DARK, GROOVE_DARK)])
     return img
 
@@ -130,12 +162,14 @@ def draw_lcd_inset(s):
 def _button(s, pressed):
     w, h, _, _ = SLICED["button"]
     img, d = _new(w, h, s)
-    d.rectangle([0, 0, w * s - 1, h * s - 1], fill=BUTTON_PRESSED_FILL if pressed else BUTTON_FILL)
     if pressed:
-        _ring(d, s, w, h, [(BLACK, BLACK), (BUTTON_SHADOW, BUTTON_LIGHT), (GROOVE_DARK, BUTTON_FILL)])
+        _vgrad(d, s, 0, 0, w, h, BUTTON_PRESSED_TOP, BUTTON_PRESSED_BOT)
+        _ring(d, s, w, h, [(BLACK, BLACK), (BUTTON_SHADOW, BUTTON_LIGHT), (GROOVE_DARK, BUTTON_BOT),
+                           (BUTTON_PRESSED_TOP, BUTTON_PRESSED_BOT)])
     else:
-        _ring(d, s, w, h, [(BLACK, BLACK), (BUTTON_LIGHT, BUTTON_SHADOW), (BUTTON_FILL, BUTTON_SHADOW),
-                           (BUTTON_FILL, BUTTON_FILL)])
+        _vgrad(d, s, 0, 0, w, h, BUTTON_TOP, BUTTON_BOT)
+        _ring(d, s, w, h, [(BLACK, BLACK), (BUTTON_LIGHT, BUTTON_SHADOW), (BUTTON_TOP, BUTTON_SHADOW),
+                           (BUTTON_TOP, BUTTON_BOT)])
     return img
 
 
@@ -159,7 +193,7 @@ def draw_game_frame(s):
     w, h, _, _ = SLICED["game-frame"]
     img, d = _new(w, h, s)  # center stays transparent: only the ring is painted
     _ring(d, s, w, h, [(BLACK, BLACK), (PANEL_LIGHT, PANEL_SHADOW), (PANEL_FILL, PANEL_FILL),
-                       (PANEL_FILL, PANEL_FILL), (GROOVE_DARK, GROOVE_LIGHT), (BLACK, BLACK)])
+                       (PANEL_FILL_BOT, PANEL_FILL_BOT), (GROOVE_DARK, GROOVE_LIGHT), (BLACK, BLACK)])
     return img
 
 
@@ -202,6 +236,53 @@ def draw_led(state, s):
     return big.resize((size, size), Image.LANCZOS)
 
 
+def draw_icon(kind, s):
+    """Crisp dark hardware-button icon (folder, fullscreen, reset, close, settings)."""
+    k = 8
+    size = ICON_PX * s
+    n = size * k
+    big = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(big)
+    ink = _rgb(BUTTON_INK) + (255,)
+    lw = max(1, int(round(n * 0.12)))
+    if kind == "load":
+        # Folder tab + body outline
+        d.rectangle([n * 0.12, n * 0.22, n * 0.48, n * 0.38], fill=ink)
+        d.rectangle([n * 0.12, n * 0.32, n * 0.88, n * 0.80], outline=ink, width=lw)
+        d.rectangle([n * 0.18, n * 0.42, n * 0.82, n * 0.74], fill=ink)
+    elif kind == "fullscreen":
+        # Four corner brackets
+        p0, p1, arm = n * 0.14, n * 0.86, n * 0.28
+        for cx, cy, dx, dy in ((p0, p0, 1, 1), (p1, p0, -1, 1), (p0, p1, 1, -1), (p1, p1, -1, -1)):
+            d.line([(cx, cy), (cx + dx * arm, cy)], fill=ink, width=lw)
+            d.line([(cx, cy), (cx, cy + dy * arm)], fill=ink, width=lw)
+    elif kind == "reset":
+        # Circular arrow
+        pad = n * 0.18
+        d.arc([pad, pad, n - pad, n - pad], start=45, end=330, fill=ink, width=lw)
+        # Arrowhead at top-right
+        d.polygon([(n * 0.64, n * 0.14), (n * 0.88, n * 0.26), (n * 0.66, n * 0.42)], fill=ink)
+    elif kind == "close":
+        p0, p1 = n * 0.20, n * 0.80
+        d.line([(p0, p0), (p1, p1)], fill=ink, width=lw)
+        d.line([(p1, p0), (p0, p1)], fill=ink, width=lw)
+    elif kind == "settings":
+        # Gear: outer teeth + ring + center hole
+        import math
+        cx = cy = n / 2.0
+        for i in range(8):
+            ang = i * math.pi / 4.0
+            tx = cx + math.cos(ang) * n * 0.36
+            ty = cy + math.sin(ang) * n * 0.36
+            tr = n * 0.11
+            d.ellipse([tx - tr, ty - tr, tx + tr, ty + tr], fill=ink)
+        r_out = n * 0.30
+        r_in = n * 0.13
+        d.ellipse([cx - r_out, cy - r_out, cx + r_out, cy + r_out], fill=ink)
+        d.ellipse([cx - r_in, cy - r_in, cx + r_in, cy + r_in], fill=(0, 0, 0, 0))
+    return big.resize((size, size), Image.LANCZOS)
+
+
 def build():
     """Returns {file name: PIL image} for everything the package ships, and the slices.json content."""
     drawers = {
@@ -228,6 +309,11 @@ def build():
         for s in SCALES:
             images[f"led-{state}{'' if s == 1 else '@2x'}.png"] = draw_led(state, s)
         slices[f"led-{state}.png"] = {"slice": [0, 0, 0, 0], "size": [LED_PX, LED_PX], "center": "n/a"}
+    for kind in ("load", "fullscreen", "reset", "close", "settings"):
+        for s in SCALES:
+            images[f"icon-{kind}{'' if s == 1 else '@2x'}.png"] = draw_icon(kind, s)
+        slices[f"icon-{kind}.png"] = {"slice": [0, 0, 0, 0], "size": [ICON_PX, ICON_PX], "center": "n/a"}
+    images["space.png"] = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
     return images, slices
 
 

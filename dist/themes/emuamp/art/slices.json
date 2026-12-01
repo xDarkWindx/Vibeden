@@ -22,14 +22,14 @@
   },
   "title-bar.png": {
     "slice": [
-      3,
+      4,
       6,
-      3,
+      4,
       6
     ],
     "size": [
       24,
-      16
+      22
     ],
     "center": "opaque"
   },
@@ -54,8 +54,8 @@
       4
     ],
     "size": [
-      16,
-      16
+      20,
+      20
     ],
     "center": "opaque"
   },
@@ -67,8 +67,8 @@
       4
     ],
     "size": [
-      16,
-      16
+      20,
+      20
     ],
     "center": "opaque"
   },
@@ -173,6 +173,71 @@
     "size": [
       12,
       12
+    ],
+    "center": "n/a"
+  },
+  "icon-load.png": {
+    "slice": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "size": [
+      14,
+      14
+    ],
+    "center": "n/a"
+  },
+  "icon-fullscreen.png": {
+    "slice": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "size": [
+      14,
+      14
+    ],
+    "center": "n/a"
+  },
+  "icon-reset.png": {
+    "slice": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "size": [
+      14,
+      14
+    ],
+    "center": "n/a"
+  },
+  "icon-close.png": {
+    "slice": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "size": [
+      14,
+      14
+    ],
+    "center": "n/a"
+  },
+  "icon-settings.png": {
+    "slice": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "size": [
+      14,
+      14
     ],
     "center": "n/a"
   }
