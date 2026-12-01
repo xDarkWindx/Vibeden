@@ -271,9 +271,9 @@ MUTATIONS = [
     ("pb-projection-reads-neighbour", REGISTRY, r'static_cast<PostedBlit>\(Sel\(resolution, "posted_blit"\)\.mode\)', 'static_cast<PostedBlit>(Sel(resolution, "list_cut_target").mode)'),
     ("pb-enum-order-swapped", REGISTRY, r'PostedBlit : std::uint8_t \{ Off = 0, On = 1, Verify = 2 \}', 'PostedBlit : std::uint8_t { Off = 0, On = 2, Verify = 1 }'),
     # wfi_guest_sync (docs/critical-path-study.md 10.129 W1), the registry entry and the projection.
-    ("wgs-default-carry", REGISTRY, r'kWfiGuestSyncModes, 0,', 'kWfiGuestSyncModes, 1,'),
-    ("wgs-carry-classified-compat", REGISTRY, r'\{"carry", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.129 W1\)', '{"carry", "compat",\n     "relaxed, declared (critical-path-study.md 10.129 W1)'),
-    ("wgs-carry-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 W1\): a posted wait for idle carries the guest streamer\'s pending "\n     "values instead of catching the render thread up \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
+    ("wgs-default-refuse", REGISTRY, r'kWfiGuestSyncModes, 1,', 'kWfiGuestSyncModes, 0,'),
+    ("wgs-carry-classified-compat", REGISTRY, r'\{"carry", "experimental",\n     "default since critical-path-study\.md 10\.163 item 5', '{"carry", "compat",\n     "default since critical-path-study.md 10.163 item 5'),
+    ("wgs-carry-note-missing", REGISTRY, r'"default since critical-path-study\.md 10\.163 item 5, relaxed, declared \(10\.129 W1\)[^}]*?owed before main"', '""'),
     ("wgs-projection-reads-neighbour", REGISTRY, r'static_cast<WfiGuestSync>\(Sel\(resolution, "wfi_guest_sync"\)\.mode\)', 'static_cast<WfiGuestSync>(Sel(resolution, "posted_blit").mode)'),
     ("wgs-enum-order-swapped", REGISTRY, r'WfiGuestSync : std::uint8_t \{ Refuse = 0, Carry = 1, Verify = 2 \}', 'WfiGuestSync : std::uint8_t { Refuse = 0, Carry = 2, Verify = 1 }'),
     # coalesced_signal_wait (docs/critical-path-study.md 10.129 F1), the registry entry and the projection.

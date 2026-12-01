@@ -90,9 +90,14 @@ const std::string posted_buffer_ops_default =
 // coalesced_signal_wait (docs/critical-path-study.md 10.129 F1) at its default (catchup) comes before it.
 const std::string coalesced_signal_wait_default =
     ", coalesced_signal_wait=catchup (origin: default; compat; boundary: process)" + posted_buffer_ops_default;
-// wfi_guest_sync (docs/critical-path-study.md 10.129 W1) at its default (refuse) comes before it.
+// wfi_guest_sync (docs/critical-path-study.md 10.129 W1 and 10.163 item 5) at its default (carry since 10.163 item 5, refuse
+// before) comes before it.
+const std::string wfi_guest_sync_carry_text =
+    "experimental: default since critical-path-study.md 10.163 item 5, relaxed, declared (10.129 W1): a posted wait for "
+    "idle carries the guest streamer's pending values instead of catching the render thread up (render_thread=on; "
+    "inactive otherwise, said in the log); A/B against refuse owed before main; boundary: process)";
 const std::string wfi_guest_sync_default =
-    ", wfi_guest_sync=refuse (origin: default; compat; boundary: process)" + coalesced_signal_wait_default;
+    ", wfi_guest_sync=carry (origin: default; " + wfi_guest_sync_carry_text + coalesced_signal_wait_default;
 // posted_blit (docs/critical-path-study.md 10.129 B1) at its default (off) comes before it.
 const std::string posted_blit_default =
     ", posted_blit=off (origin: default; compat; boundary: process)" + wfi_guest_sync_default;
@@ -2478,12 +2483,14 @@ TEST_CASE("policy posted_blit: off by default, on and verify selectable, said in
     CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 11);
 }
 
-TEST_CASE("policy wfi_guest_sync: refuse by default, carry and verify selectable, said in the effective line; no alias",
+TEST_CASE("policy wfi_guest_sync: carry by default (10.163 item 5), refuse and verify selectable, said in the effective "
+          "line; no alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.129 W1: a posted wait for idle carries the guest streamer's pending values.
-    CHECK(Resolve().wfi_guest_sync == P::WfiGuestSync::Refuse);
+    // docs/critical-path-study.md 10.129 W1 and 10.163 item 5: a posted wait for idle carries the guest streamer's
+    // pending values; refuse is the path of before.
+    CHECK(Resolve().wfi_guest_sync == P::WfiGuestSync::Carry);
     CHECK(P::Sel(Resolve().resolution, "wfi_guest_sync").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "wfi_guest_sync").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "wfi_guest_sync").mode == 1);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(wfi_guest_sync_default));
     {
         const auto s = Resolve({{"EDEN_POLICY", "wfi_guest_sync=carry"}});
@@ -2495,9 +2502,8 @@ TEST_CASE("policy wfi_guest_sync: refuse by default, carry and verify selectable
         CHECK(s.posted_blit == P::PostedBlit::Off);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", wfi_guest_sync=carry (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
-            "10.129 W1): a posted wait for idle carries the guest streamer's pending values instead of catching the "
-            "render thread up (render_thread=on; inactive otherwise, said in the log); boundary: process)" + coalesced_signal_wait_default));
+            ", wfi_guest_sync=carry (origin: EDEN_POLICY; " + wfi_guest_sync_carry_text +
+            coalesced_signal_wait_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "wfi_guest_sync=verify"}});
@@ -2528,7 +2534,7 @@ TEST_CASE("policy wfi_guest_sync: refuse by default, carry and verify selectable
                             "wfi_guest_sync=refuse,wfi_guest_sync=carry"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Refuse); // an invalid value keeps the default, with an error
+        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Carry); // an invalid value keeps the default, with an error
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2541,7 +2547,7 @@ TEST_CASE("policy wfi_guest_sync: refuse by default, carry and verify selectable
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "verify");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (video_core/render_view.h WfiGuestSyncMode has the same values).
@@ -2566,7 +2572,7 @@ TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, sa
         // It moves no other policy (the render thread it needs above all).
         CHECK(s.render_thread == P::RenderThread::On);
         CHECK(s.posted_blit == P::PostedBlit::Off);
-        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Refuse);
+        CHECK(s.wfi_guest_sync == P::WfiGuestSync::Carry);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", coalesced_signal_wait=none (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "

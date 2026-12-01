@@ -489,18 +489,19 @@ inline constexpr std::array<Machine::Mode, 3> kPostedBlitModes{{
      "diagnostic: the path of off, each copy that would be posted checked to answer true; a false answer is counted "
      "(disagree) and logged"},
 }};
-// wfi_guest_sync (docs/critical-path-study.md 10.129 W1; video_core/render_view.h WfiGuestSyncMode, same values): the
-// values the guest (Payload) streamer has still to copy into the host buffers when a wait for idle is posted to the render
-// thread. "refuse": the WFI is not posted, E catches the render thread up and synchronizes them, as before. "carry": E
-// takes them with SyncWrites' filter and the posted WFI carries them; the render thread copies them from a staging buffer
+// wfi_guest_sync (docs/critical-path-study.md 10.129 W1 and 10.163 item 5; video_core/render_view.h WfiGuestSyncMode, same
+// values): the values the guest (Payload) streamer has still to copy into the host buffers when a wait for idle is posted
+// to the render thread. "refuse" (the default until 10.163 item 5): the WFI is not posted, E catches the render thread up
+// and synchronizes them, as before. "carry" (the default since 10.163 item 5): E takes them with SyncWrites' filter and the posted WFI carries them; the render thread copies them from a staging buffer
 // into the targets E obtained. "verify": refused as with refuse, the list carry would take compared with the one
 // SyncWrites writes after the catch-up (render_view.h CompareWfiGuestValues). Acts only with render_thread=on (inactive
 // otherwise, said in the log). No alias.
 inline constexpr std::array<Machine::Mode, 3> kWfiGuestSyncModes{{
     {"refuse", "compat", ""},
     {"carry", "experimental",
-     "relaxed, declared (critical-path-study.md 10.129 W1): a posted wait for idle carries the guest streamer's pending "
-     "values instead of catching the render thread up (render_thread=on; inactive otherwise, said in the log)"},
+     "default since critical-path-study.md 10.163 item 5, relaxed, declared (10.129 W1): a posted wait for idle carries "
+     "the guest streamer's pending values instead of catching the render thread up (render_thread=on; inactive "
+     "otherwise, said in the log); A/B against refuse owed before main"},
     {"verify", "experimental",
      "diagnostic: the path of refuse, the values carry would take compared with the ones synchronized after the "
      "catch-up; a difference is counted (disagree) and logged"},
@@ -692,7 +693,7 @@ inline constexpr std::array<Machine::Entry, 42> kEntries{{
     {"list_cut_render_wait", kListCutRenderWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"list_cut_target", kListCutTargetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_blit", kPostedBlitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"wfi_guest_sync", kWfiGuestSyncModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"wfi_guest_sync", kWfiGuestSyncModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"coalesced_signal_wait", kCoalescedSignalWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_buffer_ops", kPostedBufferOpsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"cpu_write_texture_notice", kCpuWriteTextureNoticeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
