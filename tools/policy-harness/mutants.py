@@ -497,6 +497,10 @@ MUTATIONS = [
     ("rtc-area-ignores-generation", RTC, r'if \(generation\.load\(std::memory_order_relaxed\) != generation_seen\)', 'if (false && generation_seen != 0)'),
     ("rtc-clear-nothing", RTC, r'ClearBit\(page\);\n            \+\+cleared;', '(void)page;\n            ++cleared;'),
     ("rtc-armed-ignores-low-edge", RTC, r'& ~\(\(u64\{1\} << low\) - 1\);', '& ~(u64{0} * low);'),
+    # 10.168 GR-B3 (a): the one decision of the five read sites.
+    ("rtc-site-owner-asks-always", RTC, r'if \(mode == Protection::Owner\) \{\n        return armed\(\);', 'if (mode == Protection::Owner) {\n        return true;'),
+    ("rtc-site-block-reads-map", RTC, r'if \(site != ReadSite::Value \|\| !selective\) \{', 'if (!selective || (site != ReadSite::Value && false)) {'),
+    ("rtc-site-map-without-selective", RTC, r'if \(site != ReadSite::Value \|\| !selective\) \{', 'if (site != ReadSite::Value) {'),
     ("rtc-arm-past-uncounted", RTC, r'result\.outside = end - \(first > pages \? first : pages\);', 'result.outside = 0;'),
     # 32.188: the early downloads (trap-early, trap-early-check): the helpers, the fresh bytes, the newest entry, the bound.
     ("rdl-fresh-is-landing", RDL, r'entry\.clean\.ForEachInRange\(addr, size, fresh\);', 'entry.land.ForEachInRange(addr, size, fresh);'),

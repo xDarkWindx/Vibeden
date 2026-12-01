@@ -190,7 +190,9 @@ struct Memory::Impl {
             return false;
         }
         auto* pointer = GetPointerImpl(GetInteger(addr), [] {}, [&] {
-            HandleRasterizerDownload(GetInteger(addr), sizeof(u32));
+            if (ReadAsksRasterizer(GetInteger(addr), sizeof(u32), ReadTraps::ReadSite::Acquire)) {
+                HandleRasterizerDownload(GetInteger(addr), sizeof(u32));
+            }
         });
         if (!pointer) {
             return false;
@@ -333,7 +335,8 @@ struct Memory::Impl {
             std::memcpy(reinterpret_cast<u8*>(buffer) + offset, ptr, copy_amount);
         },
         [&](const Common::ProcessAddress current_vaddr, const std::size_t offset, const std::size_t copy_amount, const u8* const ptr) {
-            if (!unsafe) {
+            if (!unsafe &&
+                ReadAsksRasterizer(GetInteger(current_vaddr), copy_amount, ReadTraps::ReadSite::Block)) {
                 HandleRasterizerDownload(GetInteger(current_vaddr), copy_amount);
             }
             std::memcpy(reinterpret_cast<u8*>(buffer) + offset, ptr, copy_amount);
@@ -393,7 +396,9 @@ struct Memory::Impl {
             WriteBlockImpl(dest_addr + offset, ptr, copy_amount, false);
         },
         [&](const Common::ProcessAddress current_vaddr, const std::size_t offset, const std::size_t copy_amount, u8* const ptr) {
-            HandleRasterizerDownload(GetInteger(current_vaddr), copy_amount);
+            if (ReadAsksRasterizer(GetInteger(current_vaddr), copy_amount, ReadTraps::ReadSite::Copy)) {
+                HandleRasterizerDownload(GetInteger(current_vaddr), copy_amount);
+            }
             WriteBlockImpl(dest_addr + offset, ptr, copy_amount, false);
         });
     }
@@ -416,7 +421,9 @@ struct Memory::Impl {
         auto on_rasterizer = [&](const Common::ProcessAddress current_vaddr, const std::size_t offset, const std::size_t block_size) {
             // dc ivac: Invalidate to point of coherency
             // GPU flush -> CPU invalidate
-            HandleRasterizerDownload(GetInteger(current_vaddr), block_size);
+            if (ReadAsksRasterizer(GetInteger(current_vaddr), block_size, ReadTraps::ReadSite::CacheInvalidate)) {
+                HandleRasterizerDownload(GetInteger(current_vaddr), block_size);
+            }
         };
         return PerformCacheOperation(dest_addr, size, on_rasterizer);
     }
@@ -583,6 +590,17 @@ struct Memory::Impl {
         return ReadTraps::SelectiveProtection(read_traps_policy, Settings::values.use_reactive_flushing.GetValue(),
                                               current_page_table != nullptr && current_page_table->fastmem_arena != nullptr,
                                               Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::Nce);
+    }
+
+    /// docs/critical-path-study.md 10.168 GR-B3 (a): the one decision of every caller of HandleRasterizerDownload
+    /// (core/read_trap_pages.h SiteAsksRasterizer). Without read traps nothing is armed and every read asks, as before.
+    [[nodiscard]] bool ReadAsksRasterizer(u64 vaddr, u64 size, ReadTraps::ReadSite site) const {
+        if (!read_traps_policy) {
+            return true;
+        }
+        // AARCH64 masks the upper 16 bits, as GetPointerImpl.
+        return ReadTraps::SiteAsksRasterizer(guest_read_protection, SelectiveReadTraps(), site,
+                                             [&] { return ReadTrapArmed(vaddr & 0xffffffffffffULL, size); });
     }
 
     /// A GPU write of a native channel armed read traps on [vaddr, vaddr + size) (BufferCache::ArmReadTraps, through the
@@ -817,8 +835,7 @@ struct Memory::Impl {
         }, [&](u8* host_ptr) {
             // docs/draw-path-plan.md 32.182: with selective read traps, a read of a cached page none armed is served
             // from guest memory, as the fastmem read of it is (reactive flushing off).
-            if (!read_traps_policy ||
-                ReadTraps::AsksRasterizer(SelectiveReadTraps(), ReadTrapArmed(addr & 0xffffffffffffULL, sizeof(T)))) {
+            if (ReadAsksRasterizer(addr, sizeof(T), ReadTraps::ReadSite::Value)) {
                 HandleRasterizerDownload(addr, sizeof(T), host_ptr);
             }
         }); ptr) [[likely]] {
@@ -1139,6 +1156,8 @@ struct Memory::Impl {
     const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
+    /// docs/critical-path-study.md 10.164: who stops a guest read of a cached page (blanket until the policy is read).
+    ReadTraps::Protection guest_read_protection{ReadTraps::Protection::Blanket};
     std::mutex read_trap_mutex;
     /// docs/critical-path-study.md 10.168 item 1 (GR-B1): the storage of the armed-page map, reserved for the whole address
     /// space and committed on demand (as PageTable::entries); a page never committed reads as zero.

@@ -29,6 +29,35 @@ namespace Core::Memory::ReadTraps {
     return !selective || armed;
 }
 
+/// docs/critical-path-study.md 10.164 (policy guest_read_protection, same values and order): who stops a guest read of a
+/// cached page. Blanket: every cached page traps every read (reactive flushing), today's path. Owner: only pages with a GPU
+/// owner (critical-path-study.md 10.164 GR2). Verify: blanket, with the owner map kept in shadow and compared.
+enum class Protection : u8 { Blanket = 0, Owner = 1, Verify = 2 };
+
+/// The core's read sites of a cached page that call HandleRasterizerDownload (10.168 GR-B3 a: all of them decide through
+/// SiteAsksRasterizer).
+enum class ReadSite : u8 {
+    Value,           ///< Read<T> (the JIT's slow path and the HLE's typed reads)
+    Block,           ///< ReadBlockImpl
+    Copy,            ///< CopyBlock's source
+    Acquire,         ///< Read32Acquire
+    CacheInvalidate, ///< InvalidateDataCache (dc ivac)
+};
+
+/// 10.168 GR-B3 (a): whether a read of a cached page at `site` asks the rasterizer, `armed()` saying whether a page under
+/// it is armed (asked only when the answer depends on it). Owner: only over an armed page, at every site. Blanket and
+/// verify keep today's path: Read<T> asks unless selective protection left the page unarmed; the other sites always ask.
+template <typename Armed>
+[[nodiscard]] constexpr bool SiteAsksRasterizer(Protection mode, bool selective, ReadSite site, Armed&& armed) {
+    if (mode == Protection::Owner) {
+        return armed();
+    }
+    if (site != ReadSite::Value || !selective) {
+        return true;
+    }
+    return AsksRasterizer(selective, armed());
+}
+
 /// docs/critical-path-study.md 10.168 GR-B2 (recache row): RasterizerMarkRegionCached gave cached pages a permission
 /// (read, with reactive flushing off) while the traps are on: the armed ones among them lose it again (PageMap::Reprotect,
 /// under the mutex), or a fastmem read of an armed page would skip its flush.

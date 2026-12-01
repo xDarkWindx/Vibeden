@@ -4,6 +4,7 @@
 // docs/draw-path-plan.md 32.182 (native_read_back=trap) and docs/critical-path-study.md 10.164 with 10.168 item 1 (GR1):
 // core/read_trap_pages.h, the core's side of the read traps. Run by tools/policy-harness (-O2, ASan+UBSan).
 
+#include <array>
 #include <atomic>
 #include <set>
 #include <string>
@@ -56,6 +57,46 @@ TEST_CASE("policy native_read_back, read trap pages: the core protects armed pag
     CHECK_FALSE(RT::ReprotectAfterCache(false, true, true)); // no traps: no armed page
     CHECK_FALSE(RT::ReprotectAfterCache(true, false, true)); // uncached: the pages leave the map (PageMap::Clear)
     CHECK_FALSE(RT::ReprotectAfterCache(true, true, false)); // no permission given: nothing to take back
+}
+
+TEST_CASE("policy guest_read_protection, read sites: every caller of HandleRasterizerDownload decides through one "
+          "helper; blanket and verify keep today's path, owner asks only over an armed page (critical-path-study.md "
+          "10.168 GR-B3 a)",
+          "[policy-pure]") {
+    using RT::Protection;
+    using RT::ReadSite;
+    constexpr std::array sites{ReadSite::Value, ReadSite::Block, ReadSite::Copy, ReadSite::Acquire,
+                               ReadSite::CacheInvalidate};
+    int asked = 0;
+    const auto armed = [&asked](bool value) {
+        return [&asked, value] {
+            ++asked;
+            return value;
+        };
+    };
+    for (const ReadSite site : sites) {
+        INFO(static_cast<int>(site));
+        // Owner: the map decides at every site.
+        CHECK(RT::SiteAsksRasterizer(Protection::Owner, true, site, armed(true)));
+        CHECK_FALSE(RT::SiteAsksRasterizer(Protection::Owner, true, site, armed(false)));
+        CHECK_FALSE(RT::SiteAsksRasterizer(Protection::Owner, false, site, armed(false)));
+        // Blanket and verify without selective protection: every read asks, and the map is not read.
+        for (const Protection mode : {Protection::Blanket, Protection::Verify}) {
+            asked = 0;
+            CHECK(RT::SiteAsksRasterizer(mode, false, site, armed(false)));
+            CHECK(asked == 0);
+        }
+    }
+    // Blanket with selective protection (reactive flushing off): Read<T> asks only over an armed page, as before; the
+    // block, copy, acquire and cache sites keep asking every time, as before.
+    CHECK(RT::SiteAsksRasterizer(Protection::Blanket, true, ReadSite::Value, armed(true)));
+    CHECK_FALSE(RT::SiteAsksRasterizer(Protection::Blanket, true, ReadSite::Value, armed(false)));
+    for (const ReadSite site : {ReadSite::Block, ReadSite::Copy, ReadSite::Acquire, ReadSite::CacheInvalidate}) {
+        CHECK(RT::SiteAsksRasterizer(Protection::Blanket, true, site, armed(false)));
+    }
+    CHECK(static_cast<int>(Protection::Blanket) == 0);
+    CHECK(static_cast<int>(Protection::Owner) == 1);
+    CHECK(static_cast<int>(Protection::Verify) == 2);
 }
 
 TEST_CASE("policy native_read_back, read trap pages: arming protects runs of cached pages not armed yet", "[policy-pure]") {
