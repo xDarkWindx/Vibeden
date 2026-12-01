@@ -33,6 +33,7 @@ RTC = "core/read_trap_pages.h"
 RDL = "video_core/buffer_cache/read_downloads.h"
 FRW = "video_core/buffer_cache/fence_rewrites.h"
 DLT = "video_core/buffer_cache/download_lots.h"
+SIP = "video_core/submit_in_packet.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -458,6 +459,15 @@ MUTATIONS = [
     ("dlt-add-direct-while-preparing", DLT, r'return mode == Mode::Positional && seat\.preparing != 0;', 'return mode == Mode::Positional && seat.preparing != 0 && false;'),
     ("dlt-fold-past-position", DLT, r'if \(slot\.number > position\) \{', 'if (slot.number > position + 1) {'),
     ("dlt-pending-after-takes-position", DLT, r'if \(slot\.number <= after\) \{', 'if (slot.number < after) {'),
+    # critical-path-study 10.152 SB3 (with 10.159 "SB3 e HT"): the submission in the packet and the recording tick.
+    ("sip-recorded-through-cap", SIP, r'if \(record\.kind == TickKind::Stamped\) \{', 'if (true) {'),
+    ("sip-stamped-on-device", SIP, r'        return Route::Cap;\n', '        return Route::Device;\n'),
+    ("sip-open-not-submitted", SIP, r'return record\.tick == open_tick \? Route::SubmitThenDevice : Route::Device;', 'return Route::Device;'),
+    ("sip-past-open-accepted", SIP, r'if \(record\.tick > open_tick\) \{', 'if (false) {'),
+    ("sip-zero-waits", SIP, r'if \(record\.tick == 0\) \{', 'if (false) {'),
+    ("sip-submit-after-wait", SIP, r'        submit\(reason\);\n        wait_device\(record\.tick\);', '        wait_device(record.tick);\n        submit(reason);'),
+    ("sip-counter-ignores-packet", SIP, r'return mode == Mode::On && playing_packet != 0;', 'return (static_cast<void>(playing_packet), mode == Mode::On);'),
+    ("sip-counter-ignores-mode", SIP, r'return mode == Mode::On && playing_packet != 0;', 'return (static_cast<void>(mode), playing_packet != 0);'),
     # 32.186 step 2: trap-async has its name and its class.
     # The names are aligned by clang-format: the spaces before the '?' vary.
     ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap && (async_buffer_downloads || true);'),
@@ -544,6 +554,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/read_downloads.cpp"),
                str(ROOT / "src/tests/video_core/fence_rewrites.cpp"),
                str(ROOT / "src/tests/video_core/download_lots.cpp"),
+               str(ROOT / "src/tests/video_core/submit_in_packet.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

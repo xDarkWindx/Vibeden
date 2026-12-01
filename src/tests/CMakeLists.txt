@@ -123,6 +123,7 @@ add_executable(tests
     video_core/read_downloads.cpp
     video_core/fence_rewrites.cpp
     video_core/download_lots.cpp
+    video_core/submit_in_packet.cpp
     video_core/read_traps.cpp
     video_core/pipeline_cache_owner.cpp
     video_core/shader_build_stats.cpp
