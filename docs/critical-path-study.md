@@ -6267,3 +6267,81 @@ política é a terceira operação de `posted_buffer_ops` (sem entrada nova no r
   - **Ocarina:** 375 dispatches/s, 372 indiretos voltam ao caminho de antes, mas `posted` dá 3.956/s, a mesma discrepância.
   - **Assert só no braço `on` do FE:** 1.691 linhas `assert config.BaseLayer() == 0` (`image_info.cpp:113`, caso `Texture3D`), ~24/s da partida inteira, a partir de 11 s. Zero nas partidas 01 e 10. Hipótese: uma TIC lida do pool guardado do compute não é a do convidado. A imagem da praça parece certa na tela, mas a TIC errada é defeito a investigar antes de qualquer A/B de velocidade.
 - **Outros:** nenhuma partida travou. Ocarina: os 7 asserts de serviço de sempre (`IGeneralService`, `prepo:u`) em todos os braços. Imagem conferida nas telas de 07, 09, 12 e 18.
+
+### 10.171 Decisões sobre 10.169 e 10.170: a render fica, o LR1 vai a padrão no `dev`, o DC3 lê a TIC crua e o IU1 exige o livro (planejador, 2026-12-01; sobre `0ece1822`)
+
+Fonte nova desta leitura: as partidas `140012` (`posted_dispatch=on`) e `140138` (`compute_sides=split`) do FE,
+guardadas em `docs/logs/2026-12-01-dc3-13f8e18/` (medido; uma janela do meio por partida, uma partida por braço).
+
+#### 1. `render_thread=off` perde nos dois jogos: a pergunta de 10.109 e de 10.163 está respondida
+
+FE +2,9 ms de média sem sobreposição em três pares; Ocarina +2,0 ms em dois (10.170). A divisão trás e render fica, e
+o "derrubaria" antigo da decisão de `plan.md` não aconteceu. Resta da prioridade de 10.163 o `.etl` do FE na praça.
+O que derrubaria esta leitura: o mesmo par depois de uma mudança que tire a cadeia de espera entre as threads.
+
+#### 2. LR1: `read_landing=batch` vira padrão no `dev`
+
+Um par por jogo (10.170): no FE os quadros acima de 40 ms caem de 203 para 39 por minuto e o `1% low` sobe de 17,7
+para 23,7; as 164 tomadas longas da trava de buffers (2.589 ms na partida, todas em `landing`) vão a 0; imagem certa.
+É o primeiro item da desserialização que mexe na cauda do FE, e a meta do projeto é a cauda. Pelo `AGENTS.md` 4 o
+padrão muda no `dev` quando faz um jogo cumprir a meta, com o A/B devido antes do `main`: três pares alternados no FE
+e dois no Ocarina, `batch` contra `entry`, lendo a cauda. `entry` continua selecionável. **Derrubaria:** os pares sem
+o ganho de cauda; imagem errada em leitura de volta. A observar nos pares: `early copies dropped for the batch`
+(2.201 na partida do FE), que é o lado conservador do lote.
+
+**Confirma a leitura de 10.163 item 1:** o que rendeu foi cortar trabalho do núcleo do jogo com a trava na mão, não
+tirar espera da trás.
+
+#### 3. DC3 com `posted_dispatch=on`: um defeito verificado, um contador que não mede o que diz, e o custo está na trás
+
+- **A conta fecha (retira a hipótese de 10.170).** O censo de `Compute sides` só conta o caminho de antes: 5.438/s no
+  braço `split`, 75/s no braço `on`. No `on`: 4.799 postados + 72 recusados por `written image table` = 4.871, que é
+  o valor de `slot waits`.
+- **`slot waits` não conta esperas (verificado, `RasterizerVulkan::TryPostDispatch`).** O teste é
+  `number > posted.slots.size()`, verdadeiro para todo pacote depois dos 64 primeiros; quem decide se espera é
+  `RenderThread::WaitPlayedSlept`. O contador conta dispatches que chegaram ali. **Conserto:** contar só quando
+  `WaitPlayedSlept` de fato estaciona (ele já soma `catch_up_waits`), ou renomear.
+- **A opção A é barata (medido):** 1.666 alcances/s em `dispatch compute` custam 1,6 ms/s de espera da trás. A
+  decisão de 10.168 item 2 fica.
+- **O custo está na metade da trás (medido):** `compute` da trás sobe de 6,3% para 22,7% do tempo, a trás de 65,9%
+  para 78,7% de trabalho, com a render igual (34,1% para 31,2%). São ~47 µs por dispatch contra ~12. Postar deixou a
+  thread cheia mais cheia: o contrário do que o pacote existe para fazer.
+- **DC3-F1, defeito verificado: a trás lê a TIC crua.** `TryPostDispatch` monta `VideoCommon::ImageInfo info(entry)`
+  com a entrada lida da memória. O cache de texturas, em `TextureCache::CreateImageView`, passa antes por
+  `TextureViewHeader(raw_config, gpu_memory->UsesNativeTiling())`. Em título nativo (o FE) a entrada crua é lida no
+  formato errado: daí o `assert config.BaseLayer() == 0` de `image_info.cpp` (1.691 na partida, 0 no outro braço), e o
+  endereço e o tamanho passados a `MarkSurfacePages` não são os da imagem. **Não é o pool guardado** (retira a
+  hipótese de 10.170). **Hipótese:** o tamanho errado faz `MarkSurfacePages` caminhar faixas muito maiores que a
+  imagem, 2.899 vezes por segundo, e é isso que pesa na trás.
+- **Pacote DC3-F1** (localizado; o padrão segue `off`):
+  1. a entrada passa por `TextureViewHeader` antes de `ImageInfo`, por um ajudante único que o cache e a trás usam;
+     entrada que o cache trataria como inválida (vista nula) não marca nada e não recusa;
+  2. contador novo na linha `Posted dispatch`: páginas marcadas por segundo (a grandeza do custo);
+  3. `slot waits` conta só espera de verdade;
+  4. caso: uma TIC de formato nativo com `Texture3D` dá a mesma faixa na trás e no cache. Mutante: ler a entrada crua.
+- **Depois do F1, o par de novo.** Se `compute` da trás não voltar a ≤ 6,3%, o DC3 volta ao desenho com a pergunta
+  certa: o que da metade da trás ficou mais caro que o dispatch inteiro de antes (captura dos handles, marcação por
+  imagem, `FlushCaching`). O DC3 **não sai** (regra do usuário): fica `off` até a metade da trás custar menos que
+  hoje. **Terceira regra, linha corrigida:** trabalho que entra na trás, hoje +16 pontos de `compute` no FE.
+
+#### 4. IU1 (10.169): shaders pelo aviso de hoje, texturas pelo livro
+
+- **Dono de shaders: a opção (2) do codador.** O aviso continua na trás como hoje (`pipeline_cache.InvalidateRegion`
+  depois da escrita), com a guarda `shader_hit` de `ProbeStreamWrite`, que já recusa entrada de shader e remoção
+  pendente. O dono de shaders de G1 segue sem leitor até o T4. **Altera 10.141 e 10.153** ("dono de texturas e de
+  shaders quietos"): a condição passa a ser a guarda de hoje.
+- **Dono de texturas: a opção (c).** O IU1 só posta com `render_marks=ledger`, em que "corre adiante" já quer dizer
+  nenhuma imagem viva na faixa (o livro, U3 e U4). Com `sticky` recusa, contado por motivo próprio. Motivo: a
+  pergunta "há imagem viva aqui" passa a ter um dono só, o livro; (a) amarra o IU1 a uma política de outro consumidor,
+  (b) alimenta uma segunda estrutura com a mesma resposta e (d) fere a terceira regra. O resto declarado é o
+  `read_ahead` do livro. **Consequência:** a medida do IU1 no Windows vem depois do `verify` do U4.
+- **Terceira regra do IU1:** trava nova, nenhuma; espera nova, nenhuma; trabalho na trás, o de hoje menos o alcance.
+
+#### 5. O que não libero ainda
+
+HT3, a fence postada e o DC4 esperam um texto meu, não só o SB: o HT3 perdeu a forma especulativa (10.163) e precisa
+da admissão e da vida da cópia sobre o `download_lots` que entrou; no DC4, a parte da cópia adiantada perde urgência
+(a opção A custa 1,6 ms/s). É o meu próximo desenho, junto do delta do 10.164 quando o parecer vier.
+
+**Para o codador, nesta ordem:** DC3-F1; LR1 `batch` padrão (um commit, com os casos de nível do `back-stats-harness`
+que o padrão move, como em `ad060490`); IU1 pelo item 4; TEST-B1 quando o testador mandar o texto do aviso.
