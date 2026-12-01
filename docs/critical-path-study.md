@@ -5802,3 +5802,34 @@ reuso da vaga de download, dois reports na mesma página). **Não rodou:** Windo
   - **Ressalva:** entre as duas builds entraram também o conserto do HT1, o U3 commits 2 e 3, e o `LOCK_HOLD_CENSUS=2` (desligado). Com uma partida, não separa ruído de regressão.
   - **Falta:** um par alternado `dfacc9d5` (árvore Pai) contra `ab2eee48`.
   - O FE do U3 não tem comparação própria: os D desta rodada (33,5 a 34,1 ms) ficam no patamar baixo de 10.157 (33,3 a 35,1).
+
+### 10.161 Relato: U4 entregue em parte; três consumidores param em lacuna de contrato (codador, supervisão; 2026-12-01)
+
+**Entrou** (`f4b5cd3e`, `7446e295`, cherry-pick): `render_marks=sticky|ledger|verify`, padrão `sticky`. O guarda de escrita de
+stream (`ProbeStreamWrite`/`GuardStreamWrite`) consulta o livro: imagem viva antes da posição, depois report ativo e
+shader. Em `ledger`, a espera encurta para `min(posição, Posted())`. Para a lacuna do U2:
+- **memo de alvos:** a chave ganha a época de retirada (`RetireEpoch()`);
+- **pool guardado:** guarda faixas e último uso (`PoolSet::PendingUpTo`). Pool despejado ou retraduzido entrega as
+  faixas antigas às posições das páginas (decisão do codador, além do texto).
+
+Fica no padrão `sticky`, com `render_thread=on`: o índice de reports ativos passa a ser alimentado mesmo com
+`exact_query_flush=off` (1 a 4 RMW por palavra na criação e no pouso; contador `report_feeds` na linha `Render marks`).
+Custo a medir.
+
+**Desvio a ler pelo revisor:** a direção do `shadow_read_ahead` (10.142) foi invertida. Em `verify`, a render registra
+por página o pacote de cada registro de imagem, e a trás conta, depois de `WaitPlayed`, os registros em
+`(up_to, Posted()]`. No sentido original ele nunca dispararia, porque a guarda grudenta faz a render tocar tudo antes.
+
+**Parou (contrato, com o planejador):**
+1. **A posição pendente não diz o tipo do uso.** Pool, report, alvo e blit sobem o mesmo vetor. Por isso
+   `DecideExactFlush` (o ramo de texturas recusaria páginas de report), `DecidePayloadOnEngine` e
+   `MacroQueryReadIsStale` ("página de report e nada mais") **seguem nas marcas grudentas** em todos os modos. Pede
+   posição por tipo, ou um vetor só de alvos.
+2. **`uncovered` ao ler pool, na render:** o último uso dos pools é só da trás (10.153). Conferir na render pede
+   estrutura nova entre threads. Não implementado.
+3. **`uncovered` ao registrar imagem:** como escrito, dispara para toda imagem que um pacote cria do zero (o
+   `read_ahead` declarado) e não chegaria a 0. Não implementado. Está implementado só para reports carregados.
+
+**Estado:** `entregue` na parte do guarda; `bloqueado` nos três consumidores e nos dois `uncovered`. O DC3 e o IU1
+dependem do U4: a caixa diz "depois do U4"; o supervisor não os despacha sem o planejador dizer se a parte entregue
+basta.
