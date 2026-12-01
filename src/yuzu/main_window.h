@@ -54,6 +54,7 @@ class EmuThread;
 class GameList;
 namespace DesktopTheme {
 class CommandRegistry;
+class SettingRegistry;
 class ThemeHost;
 struct ThemeChoice;
 class StyleApplier;
@@ -163,7 +164,8 @@ public:
     }
 
 signals:
-    void VolumeChanged();
+    // The volume a wheel turn asks for; the window writes it.
+    void VolumeRequested(int percent);
 
 protected:
     void wheelEvent(QWheelEvent* event) override;
@@ -274,6 +276,7 @@ private:
 
     void InitializeWidgets();
     void InitializeTheme();
+    void InitializeThemeSettings();
     // Hands the image source order of UISettings to the game list's media provider (8.16).
     void ApplyImageSourceOrder();
     // Rebuilds the catalog when `reload_catalog`, then applies the saved choice to the window.
@@ -492,6 +495,12 @@ private:
     void UpdateDockedButton();
     void UpdateAPIText();
     void UpdateFilterText();
+    // The single write path of each setting a theme can show (8.20 item 2): the status bar button,
+    // slider, menus, wheel and hotkeys, and a theme control through the registry, all call these.
+    void SetAntiAliasing(Settings::AntiAliasing mode);
+    void SetVolume(int percent);
+    // Put the current value on the native control (signals blocked, 8.20 item 7) and tell the
+    // theme's setting registry, so a theme control shows the same value.
     void UpdateAAText();
     void UpdatePostShaderText();
     void UpdateVolumeUI();
@@ -552,6 +561,8 @@ private:
     // Theme commands without a menu entry of their own (8.4 item 1): the speed limit and the mute.
     QAction* speed_toggle_action = nullptr;
     QAction* mute_toggle_action = nullptr;
+    // The one setting registry of the program (8.20 item 6), handed to theme_host when it is built.
+    DesktopTheme::SettingRegistry* theme_settings = nullptr;
     DesktopTheme::ThemeHost* theme_host = nullptr;
     // Root folder of each external theme package of the loaded catalog (Configure -> UI opens and
     // copies from it), and the opening-time layer recovery the settings tab names until a commit.

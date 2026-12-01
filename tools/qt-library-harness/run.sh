@@ -41,6 +41,11 @@ def wiring(signal, fixture):
     + method(properties, "void ConfigurePerGame::LoadFromFile", "ConfigurePerGame", "PropertiesDialog") + "\n"
     + method(properties, "void ConfigurePerGame::LoadConfiguration", "ConfigurePerGame", "PropertiesDialog") + "\n"
 )
+# 8.20 items 2 and 7: the window's single write paths and the native syncs, as written in main_window.cpp.
+(output / "native_settings.inc").write_text(
+    "".join(method(main, "void MainWindow::" + name, "MainWindow", "NativeSettings") + "\n"
+            for name in ("SetVolume", "SetAntiAliasing", "UpdateAAText", "UpdateVolumeUI"))
+)
 (output / "theme_choice.inc").write_text(
     method(main, "static const char* GameListModeName", "MainWindow", "MainWindow") + "\n"
     + method(main, "DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice",

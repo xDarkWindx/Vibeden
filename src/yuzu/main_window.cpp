@@ -8,6 +8,7 @@
 #undef VMA_IMPLEMENTATION
 #endif
 
+#include <algorithm>
 #include <boost/algorithm/string/split.hpp>
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
@@ -50,6 +51,7 @@
 #include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_bar_gate.h"
 #include "yuzu/theme/search_keyboard.h"
+#include "yuzu/theme/setting_registry.h"
 #include "yuzu/theme/status.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/status_leaf.h"
@@ -99,6 +101,7 @@
 #include <QProgressDialog>
 #include <QScreen>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTime>
 #include <QtConcurrentRun>
@@ -920,6 +923,26 @@ QWidget* MainWindow::LibrarySurface() const {
     return theme_host != nullptr ? theme_host->HostWidget() : static_cast<QWidget*>(game_list);
 }
 
+void MainWindow::InitializeThemeSettings() {
+    // The settings a theme can show (8.20 item 1): the same reads and write paths as the status bar
+    // buttons, and the scope the option itself reports.
+    theme_settings = new DesktopTheme::SettingRegistry(this);
+    DesktopTheme::SettingEntry aa{.id = "video.antialiasing", .label = tr("Anti-aliasing")};
+    for (const auto& [mode, text] : ConfigurationShared::anti_aliasing_texts_map) {
+        aa.options.push_back({static_cast<int>(mode), tr(text.toUtf8().constData())});
+    }
+    aa.read = [] { return static_cast<int>(Settings::values.anti_aliasing.GetValue()); };
+    aa.write = [this](int mode) { SetAntiAliasing(static_cast<Settings::AntiAliasing>(mode)); };
+    aa.per_game = [] { return !Settings::values.anti_aliasing.UsingGlobal(); };
+    theme_settings->Register(std::move(aa));
+    DesktopTheme::SettingEntry volume{.id = "audio.volume", .label = tr("Volume"), .minimum = 0,
+                                      .maximum = 200, .step = 1, .page_step = 5};
+    volume.read = [] { return static_cast<int>(Settings::values.volume.GetValue()); };
+    volume.write = [this](int percent) { SetVolume(percent); };
+    volume.per_game = [] { return !Settings::values.volume.UsingGlobal(); };
+    theme_settings->Register(std::move(volume));
+}
+
 void MainWindow::InitializeTheme() {
     // Window commands and the game list's own actions: one QAction per format command, bound once.
     theme_commands = new DesktopTheme::CommandRegistry(this);
@@ -976,8 +999,9 @@ void MainWindow::InitializeTheme() {
 #endif
         },
         nullptr, std::move(structure));
+    InitializeThemeSettings();
     theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands,
-                                             style_applier.get(), nullptr, this);
+                                             style_applier.get(), theme_settings, this);
     // Applying a previewed choice saves both layers together.
     connect(theme_host, &DesktopTheme::ThemeHost::Committed, this,
             [this](const DesktopTheme::ThemeChoice& choice) {
@@ -1387,12 +1411,8 @@ void MainWindow::InitializeWidgets() {
     volume_button->setFocusPolicy(Qt::NoFocus);
     volume_button->setCheckable(true);
     UpdateVolumeUI();
-    connect(volume_slider, &QSlider::valueChanged, this, [this](int percentage) {
-        Settings::values.audio_muted = false;
-        const auto volume = static_cast<u8>(percentage);
-        Settings::values.volume.SetValue(volume);
-        UpdateVolumeUI();
-    });
+    // UpdateVolumeUI puts values on the slider with its signals blocked, so this is the player's move.
+    connect(volume_slider, &QSlider::valueChanged, this, &MainWindow::SetVolume);
     connect(volume_button, &QPushButton::clicked, this, [&] {
         UpdateVolumeUI();
         volume_popup->setVisible(!volume_popup->isVisible());
@@ -1411,15 +1431,12 @@ void MainWindow::InitializeWidgets() {
                         UpdateVolumeUI();
                     });
 
-                context_menu.addAction(tr("Reset Volume"), [this] {
-                    Settings::values.volume.SetValue(100);
-                    UpdateVolumeUI();
-                });
+                context_menu.addAction(tr("Reset Volume"), [this] { SetVolume(100); });
 
                 context_menu.exec(volume_button->mapToGlobal(menu_location));
                 volume_button->repaint();
             });
-    connect(volume_button, &VolumeButton::VolumeChanged, this, &MainWindow::UpdateVolumeUI);
+    connect(volume_button, &VolumeButton::VolumeRequested, this, &MainWindow::SetVolume);
 
     statusBar()->insertPermanentWidget(0, volume_button);
 
@@ -1468,9 +1485,7 @@ void MainWindow::InitializeWidgets() {
         aa_mode = Settings::AntiAliasing(u32(aa_mode) + 1);
         if (u32(aa_mode) > u32(Settings::EnumMetadata<Settings::AntiAliasing>::GetLast()))
             aa_mode = Settings::EnumMetadata<Settings::AntiAliasing>::GetFirst();
-        Settings::values.anti_aliasing.SetValue(aa_mode);
-        aa_status_button->setChecked(true);
-        UpdateAAText();
+        SetAntiAliasing(aa_mode);
     });
     UpdateAAText();
     aa_status_button->setCheckable(true);
@@ -1481,8 +1496,7 @@ void MainWindow::InitializeWidgets() {
                 QMenu context_menu;
                 for (auto const& aa_text_pair : ConfigurationShared::anti_aliasing_texts_map) {
                     context_menu.addAction(aa_text_pair.second, [this, aa_text_pair] {
-                        Settings::values.anti_aliasing.SetValue(aa_text_pair.first);
-                        UpdateAAText();
+                        SetAntiAliasing(aa_text_pair.first);
                     });
                 }
                 context_menu.exec(aa_status_button->mapToGlobal(menu_location));
@@ -4662,7 +4676,6 @@ void MainWindow::OnMute() {
 }
 
 void MainWindow::OnDecreaseVolume() {
-    Settings::values.audio_muted = false;
     const auto current_volume = static_cast<s32>(Settings::values.volume.GetValue());
     int step = 5;
     if (current_volume <= 30) {
@@ -4671,12 +4684,10 @@ void MainWindow::OnDecreaseVolume() {
     if (current_volume <= 6) {
         step = 1;
     }
-    Settings::values.volume.SetValue((std::max)(current_volume - step, 0));
-    UpdateVolumeUI();
+    SetVolume((std::max)(current_volume - step, 0));
 }
 
 void MainWindow::OnIncreaseVolume() {
-    Settings::values.audio_muted = false;
     const auto current_volume = static_cast<s32>(Settings::values.volume.GetValue());
     int step = 5;
     if (current_volume < 30) {
@@ -4685,8 +4696,20 @@ void MainWindow::OnIncreaseVolume() {
     if (current_volume < 6) {
         step = 1;
     }
-    Settings::values.volume.SetValue(current_volume + step);
+    SetVolume(current_volume + step);
+}
+
+void MainWindow::SetVolume(int percent) {
+    // Choosing a volume unmutes, as the slider always did; the hotkeys and the wheel did the same.
+    Settings::values.audio_muted = false;
+    Settings::values.volume.SetValue(static_cast<u8>(std::clamp(percent, 0, 200)));
     UpdateVolumeUI();
+}
+
+void MainWindow::SetAntiAliasing(Settings::AntiAliasing mode) {
+    Settings::values.anti_aliasing.SetValue(mode);
+    aa_status_button->setChecked(true);
+    UpdateAAText();
 }
 
 void MainWindow::OnToggleAdaptingFilter() {
@@ -5469,9 +5492,16 @@ void MainWindow::UpdateFilterText() {
 void MainWindow::UpdateAAText() {
     const auto aa_mode = Settings::values.anti_aliasing.GetValue();
     const auto aa_text = ConfigurationShared::anti_aliasing_texts_map.find(aa_mode)->second;
-    aa_status_button->setText(aa_mode == Settings::AntiAliasing::None
-                                  ? QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "NO AA"))
-                                  : aa_text.toUpper());
+    {
+        // A sync, not a gesture: nothing connected to the button may run from here (8.20 item 7).
+        const QSignalBlocker blocker(aa_status_button);
+        aa_status_button->setText(aa_mode == Settings::AntiAliasing::None
+                                      ? QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "NO AA"))
+                                      : aa_text.toUpper());
+    }
+    if (theme_settings != nullptr) {
+        theme_settings->NotifyChanged("video.antialiasing");
+    }
 }
 
 #ifdef HAS_RESHADE
@@ -5496,7 +5526,12 @@ void MainWindow::UpdatePostShaderText() {
 
 void MainWindow::UpdateVolumeUI() {
     const auto volume_value = static_cast<int>(Settings::values.volume.GetValue());
-    volume_slider->setValue(volume_value);
+    {
+        // A sync, not a gesture: the slider's valueChanged is SetVolume, which unmutes, so a value put
+        // here (a mute, the background auto-mute, a dialog) must not reach it (8.20-B2).
+        const QSignalBlocker blocker(volume_slider);
+        volume_slider->setValue(volume_value);
+    }
     if (mute_toggle_action != nullptr) {
         mute_toggle_action->setChecked(Settings::values.audio_muted.GetValue());
     }
@@ -5506,6 +5541,9 @@ void MainWindow::UpdateVolumeUI() {
     } else {
         volume_button->setChecked(true);
         volume_button->setText(tr("VOLUME: %1%", "Volume percentage (e.g. 50%)").arg(volume_value));
+    }
+    if (theme_settings != nullptr) {
+        theme_settings->NotifyChanged("audio.volume");
     }
 }
 
@@ -5980,18 +6018,13 @@ void VolumeButton::wheelEvent(QWheelEvent* event) {
     // Stated in QT docs: Most mouse types work in steps of 15 degrees, in which case the delta
     // value is a multiple of 120; i.e., 120 units * 1/8 = 15 degrees.
 
-    if (num_steps > 0) {
-        Settings::values.volume.SetValue(
-            (std::min)(200, Settings::values.volume.GetValue() + num_steps));
-    } else {
-        Settings::values.volume.SetValue(
-            (std::max)(0, Settings::values.volume.GetValue() + num_steps));
-    }
+    // The window writes it (SetVolume), like every other volume control.
+    const int requested = std::clamp(static_cast<int>(Settings::values.volume.GetValue()) + num_steps, 0, 200);
 
     scroll_multiplier = (std::min)(MaxMultiplier, scroll_multiplier * 2);
     scroll_timer.start(100); // reset the multiplier if no scroll event occurs within 100 ms
 
-    emit VolumeChanged();
+    emit VolumeRequested(requested);
     event->accept();
 }
 

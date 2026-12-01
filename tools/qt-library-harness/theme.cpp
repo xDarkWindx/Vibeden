@@ -54,6 +54,7 @@
 #include "common/logging.h"
 #include "core/core.h"
 #include "frontend_common/play_time_manager.h"
+#include "qt_common/config/shared_translation.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "yuzu/game/carousel.h"
@@ -6038,6 +6039,76 @@ void ExerciseThemeSettings() {
     CHECK(problem && problem->json_path == "$.ui.layout.children[0].items[0]");
 }
 
+// 8.20 items 2 and 7: MainWindow's SetVolume, SetAntiAliasing and their native syncs, compiled from
+// main_window.cpp into this fixture (the window itself does not build here). The slider is wired as
+// the window wires it.
+struct NativeSettings {
+    static QString tr(const char* text, const char* = nullptr, int = -1) {
+        return QString::fromUtf8(text);
+    }
+    QSlider* volume_slider = nullptr;
+    QAction* mute_toggle_action = nullptr;
+    QPushButton* volume_button = nullptr;
+    QPushButton* aa_status_button = nullptr;
+    DesktopTheme::SettingRegistry* theme_settings = nullptr;
+    void SetVolume(int percent);
+    void SetAntiAliasing(Settings::AntiAliasing mode);
+    void UpdateAAText();
+    void UpdateVolumeUI();
+};
+
+#include "native_settings.inc"
+
+void ExerciseNativeSettingSync() {
+    QSlider slider(Qt::Horizontal);
+    slider.setMaximum(200);
+    QAction mute(QStringLiteral("Mute"));
+    mute.setCheckable(true);
+    QPushButton volume_button;
+    QPushButton aa_button;
+    aa_button.setCheckable(true);
+    DesktopTheme::SettingRegistry registry;
+    NativeSettings window{&slider, &mute, &volume_button, &aa_button, &registry};
+    QObject::connect(&slider, &QSlider::valueChanged, [&window](int value) { window.SetVolume(value); });
+    QStringList changes;
+    QObject::connect(&registry, &DesktopTheme::SettingRegistry::Changed,
+                     [&changes](const QString& id) { changes.push_back(id); });
+    const auto saved_volume = Settings::values.volume.GetValue();
+    const auto saved_aa = Settings::values.anti_aliasing.GetValue();
+    Settings::values.audio_muted = false;
+    Settings::values.volume.SetValue(100);
+
+    window.SetVolume(50);
+    CHECK(changes == QStringList{QStringLiteral("audio.volume")} && Settings::values.volume.GetValue() == 50 &&
+          slider.value() == 50 && !Settings::values.audio_muted.GetValue());
+    // A sync with another value (the background auto-mute, a dialog) keeps the mute (8.20-B2).
+    Settings::values.audio_muted = true;
+    Settings::values.volume.SetValue(80);
+    changes.clear();
+    window.UpdateVolumeUI();
+    CHECK(Settings::values.audio_muted.GetValue() && slider.value() == 80 && changes.size() == 1 &&
+          volume_button.text() == QStringLiteral("VOLUME: MUTE") && mute.isChecked());
+    // The player's move on the slider writes and unmutes, once.
+    changes.clear();
+    slider.triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    CHECK(!Settings::values.audio_muted.GetValue() && Settings::values.volume.GetValue() == 81 &&
+          changes.size() == 1);
+    window.SetVolume(260);
+    CHECK(Settings::values.volume.GetValue() == 200 && slider.value() == 200);
+
+    changes.clear();
+    window.SetAntiAliasing(Settings::AntiAliasing::Smaa);
+    CHECK(changes == QStringList{QStringLiteral("video.antialiasing")} &&
+          Settings::values.anti_aliasing.GetValue() == Settings::AntiAliasing::Smaa &&
+          aa_button.text() == QStringLiteral("SMAA") && aa_button.isChecked());
+    window.SetAntiAliasing(Settings::AntiAliasing::None);
+    CHECK(aa_button.text() == QStringLiteral("NO AA") && changes.size() == 2);
+
+    Settings::values.volume.SetValue(saved_volume);
+    Settings::values.anti_aliasing.SetValue(saved_aa);
+    Settings::values.audio_muted = false;
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -6091,5 +6162,6 @@ void ExerciseTheme() {
     ExerciseStatusBarGate();
     ExerciseJoinedLayersPicker();
     ExerciseThemeSettings();
+    ExerciseNativeSettingSync();
     CaptureThemePreview();
 }
