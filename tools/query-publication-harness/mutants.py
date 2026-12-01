@@ -366,10 +366,16 @@ def q1b1_source_mutants(names):
         return 2
 
 
+F1N_RET = "        return entry == CoalescedSignalEntry::Deferred ? CoalescedSignalRoute::CatchUpForOwner : CoalescedSignalRoute::Skip;"
+F1N_MUTATIONS = {
+    "f1n-deferred-skips": (F1N_RET, "        return ((void)entry, CoalescedSignalRoute::Skip);"),
+}
+
+
 if __name__ == "__main__":
     names = set(sys.argv[1:])
     shutdown = {"shutdown-stop-outside-guard": ("        std::scoped_lock lock{guard};", "        /* stop outside guard */")}
-    known = {m for g in GROUPS.values() for m in g} | set(FENCE_MUTATIONS) | set(shutdown) | set(KEPLER_MUTATIONS) | set(Q1B1_SOURCE_MUTATIONS)
+    known = {m for g in GROUPS.values() for m in g} | set(FENCE_MUTATIONS) | set(F1N_MUTATIONS) | set(shutdown) | set(KEPLER_MUTATIONS) | set(Q1B1_SOURCE_MUTATIONS)
     if names - known:
         print(f"EXECUTOR ERROR: unknown: {names - known}", file=sys.stderr)
         raise SystemExit(2)
@@ -379,6 +385,15 @@ if __name__ == "__main__":
             raise SystemExit(code)
     if not names or names & set(Q1B1_SOURCE_MUTATIONS):
         code = q1b1_source_mutants(names)
+        if code:
+            raise SystemExit(code)
+    # docs/critical-path-study.md 10.151: the decision the fence harness's owner-count case composes with the real manager.
+    sel_f1n = [m for m in F1N_MUTATIONS if not names or m in names]
+    if sel_f1n:
+        code = header_mutants.main(ROOT, ROOT / "src/video_core/render_view.h", "video_core/render_view.h", FENCE_TEST,
+                                   "[f1n]", F1N_MUTATIONS, OUT / "f1n", "10.151 render_view.h", sel_f1n,
+                                   warnings=["-Wall", "-Wextra", "-Wno-unused-parameter"], compile_args=["-O2"],
+                                   extra_includes=[HERE / "stub"])
         if code:
             raise SystemExit(code)
     sel_shutdown = [m for m in shutdown if not names or m in names]

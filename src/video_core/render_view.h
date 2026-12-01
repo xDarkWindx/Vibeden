@@ -2051,20 +2051,29 @@ inline WfiGuestSyncCounters wfi_guest_sync_counters;
 
 /// coalesced_signal_wait (docs/critical-path-study.md 10.129 F1, 10.133): the rasterizer's wrappers of
 /// FenceManager::SignalFenceCoalesced and SignalFenceCoalescedDeferred catch R up before the signal. With the fences not
-/// delayed (the relaxed default) the fence manager only runs the operation, or appends it to a list of E's, and sets a mark:
-/// it touches neither the scheduler nor anything else R owns, so E need not wait for R there. With the fences delayed the
-/// signal is a regular fence (it queues in the scheduler) and R is caught up as always. The values are core/policy_registry.h
-/// CoalescedSignalWait's.
+/// delayed (the relaxed default) SignalFenceCoalesced only runs the operation and sets a mark: it touches neither the
+/// scheduler nor anything else R owns, so with none E need not wait for R there. SignalFenceCoalescedDeferred appends to a
+/// list that is R's, so it reaches R in every mode (10.151). With the fences delayed the signal is a regular fence (it queues
+/// in the scheduler) and R is caught up as always. The values are core/policy_registry.h CoalescedSignalWait's.
 enum class CoalescedSignalWaitMode : std::uint8_t { Catchup = 0, None = 1 };
+/// Which wrapper the signal came through. Now (SignalFenceCoalesced) runs the operation at once on E and touches nothing of R's;
+/// Deferred (SignalFenceCoalescedDeferred) appends it to FenceManager::uncommitted_operations, which is R's (10.135 F1-B1).
+enum class CoalescedSignalEntry : std::uint8_t { Now, Deferred };
 /// What a wrapper does at one coalesced signal.
 enum class CoalescedSignalRoute : std::uint8_t {
-    CatchUp, ///< the path of before: R caught up, then the signal
-    Skip,    ///< the signal without reaching R
+    CatchUp,         ///< the path of before: R caught up, then the signal
+    Skip,            ///< the signal without reaching R
+    CatchUpForOwner, ///< R caught up although none and a fence not delayed would skip: the entry is the queue's (Deferred)
 };
 /// `fences_delayed` is the answer the wrapper read once (VideoCommon::FencesDelayed()) and also hands to the fence manager:
-/// the two must act on the same answer.
-[[nodiscard]] constexpr CoalescedSignalRoute DecideCoalescedSignal(bool fences_delayed, CoalescedSignalWaitMode mode) noexcept {
-    return mode == CoalescedSignalWaitMode::None && !fences_delayed ? CoalescedSignalRoute::Skip : CoalescedSignalRoute::CatchUp;
+/// the two must act on the same answer. The skip of none is for the Now entry only: the Deferred entry appends to a list that
+/// belongs to R (or to whoever has R parked), so it always reaches R (10.151, the owner check of FN1-B2 counts it otherwise).
+[[nodiscard]] constexpr CoalescedSignalRoute DecideCoalescedSignal(bool fences_delayed, CoalescedSignalWaitMode mode,
+                                                                    CoalescedSignalEntry entry) noexcept {
+    if (mode == CoalescedSignalWaitMode::None && !fences_delayed) {
+        return entry == CoalescedSignalEntry::Deferred ? CoalescedSignalRoute::CatchUpForOwner : CoalescedSignalRoute::Skip;
+    }
+    return CoalescedSignalRoute::CatchUp;
 }
 
 /// coalesced_signal_wait, the counters of the "Coalesced signal" line (printed while the mode is not catchup). Written by E

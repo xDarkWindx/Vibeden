@@ -260,8 +260,9 @@ private:
     void CatchUpRender(VideoCommon::RenderView::CatchUpSite site);
     /// docs/critical-path-study.md 10.129 F1, E at a coalesced signal: what the wrappers of FenceManager::SignalFenceCoalesced*
     /// do about R before the signal, by coalesced_signal_wait and the delayed answer they read once (the same one they hand
-    /// to the fence manager): CatchUpRender(SignalFence), or nothing (counted).
-    void ReachRenderForCoalescedSignal(bool fences_delayed);
+    /// to the fence manager) and the wrapper's entry: CatchUpRender(SignalFence), or nothing (counted; only the Now entry
+    /// skips, the Deferred one appends to a list that is R's, 10.151).
+    void ReachRenderForCoalescedSignal(bool fences_delayed, VideoCommon::RenderView::CoalescedSignalEntry entry);
     /// render_thread=verify, E, before lending a draw: the delta of the bound engine's written words (render_view.h Pack).
     void PackRenderView();
     /// render_thread=verify, R inside the lent packet (E parked): applies the delta, compares the view with the engine

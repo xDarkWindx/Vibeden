@@ -25,6 +25,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/fence_manager.h"
 #include "video_core/query_cache/query_publication.h"
+#include "video_core/render_view.h"
 
 // QC-1: the allocations of at least 1 KiB (an operation list is 2 KiB at its first reserve) made while a test counts them.
 namespace {
@@ -423,6 +424,69 @@ TEST_CASE("FN1-B2: with no owner check set nothing is called and the entries wor
     manager.SignalOrdering();
     CHECK(ran == 1);
     CHECK(probe.calls == 0);
+}
+
+// docs/critical-path-study.md 10.148, 10.151 (acceptance): the owner count of FN1-B2 is 0 with coalesced_signal_wait=none. The real
+// manager and the real owner check (FenceOwnerOk) with the rasterizer's wrapper modelled by its one decision
+// (DecideCoalescedSignal): the wrapper reaches R (it is then caught up) unless the decision says Skip, and the owner check
+// asks whether R is caught up when E enters. R is behind at every signal. The wrapper itself (vk_rasterizer.cpp) is Windows only.
+namespace {
+struct ReachModel {
+    bool caught_up = false;
+    int outside = 0;
+    static void Hook(void* self) noexcept {
+        auto& model = *static_cast<ReachModel*>(self);
+        if (!VideoCommon::RenderView::FenceOwnerOk(false, true, model.caught_up, model.caught_up)) {
+            ++model.outside;
+        }
+    }
+};
+} // namespace
+
+TEST_CASE("F1 none: the Deferred entry never enters the queue with R behind (owner count 0)", "[fence-deferred][f1n]") {
+    namespace RV = VideoCommon::RenderView;
+    FenceMode fence_mode{Settings::FenceMode::RelaxedDefault};
+    for (const RV::CoalescedSignalWaitMode wait : {RV::CoalescedSignalWaitMode::Catchup, RV::CoalescedSignalWaitMode::None}) {
+        for (const bool delayed : {false, true}) {
+            INFO("wait " << static_cast<int>(wait) << " delayed " << delayed);
+            Rig rig;
+            TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+            ReachModel model;
+            manager.SetOwnerCheck(&ReachModel::Hook, &model);
+            int ran = 0;
+            for (int i = 0; i < 3; ++i) {
+                model.caught_up = false; // R behind at the signal
+                if (RV::DecideCoalescedSignal(delayed, wait, RV::CoalescedSignalEntry::Deferred) != RV::CoalescedSignalRoute::Skip) {
+                    model.caught_up = true; // the wrapper reached R
+                }
+                manager.SignalFenceCoalescedDeferred([&] { ++ran; }, delayed);
+            }
+            CHECK(model.outside == 0);
+            model.caught_up = true; // the entries below are made with R caught up: they are not what this case counts
+            manager.FlushCoalesced();
+            manager.CompleteAll();
+            manager.WaitPendingFences(false);
+            CHECK(ran == 3);
+        }
+    }
+}
+
+TEST_CASE("F1 none: the Now entry may skip R, it is not an entry of the queue; the probe does count a Deferred entry with R behind", "[fence-deferred][f1n]") {
+    namespace RV = VideoCommon::RenderView;
+    FenceMode fence_mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    ReachModel model;
+    manager.SetOwnerCheck(&ReachModel::Hook, &model);
+    int ran = 0;
+    CHECK(RV::DecideCoalescedSignal(false, RV::CoalescedSignalWaitMode::None, RV::CoalescedSignalEntry::Now) ==
+          RV::CoalescedSignalRoute::Skip);
+    manager.SignalFenceCoalesced([&] { ++ran; }, false); // R stays behind
+    CHECK(ran == 1);
+    CHECK(model.outside == 0);
+    // The probe is live: the entry the wrapper no longer lets through is counted.
+    manager.SignalFenceCoalescedDeferred([&] { ++ran; }, false);
+    CHECK(model.outside == 1);
 }
 
 TEST_CASE("Deferred coalesced sample runs on the fencing thread after a delayed completion, no other trigger", "[fence-deferred]") {

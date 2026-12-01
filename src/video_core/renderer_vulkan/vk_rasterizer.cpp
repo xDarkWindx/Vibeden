@@ -5580,19 +5580,26 @@ void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
     fence_manager.SignalFence(std::move(func));
 }
 
-void RasterizerVulkan::ReachRenderForCoalescedSignal(bool fences_delayed) {
+void RasterizerVulkan::ReachRenderForCoalescedSignal(bool fences_delayed, VideoCommon::RenderView::CoalescedSignalEntry entry) {
     namespace RV = VideoCommon::RenderView;
     if (coalesced_signal_wait != RV::CoalescedSignalWaitMode::Catchup) [[unlikely]] {
         // none (render_thread=on). On a thread that is neither E nor R (the front) CatchUpRender's own rule stays: no entry
         // of the front passes while R is still playing.
         const bool on_other_thread = !render_thread->OnLender() && !render_thread->OnRender();
-        if (!on_other_thread &&
-            RV::DecideCoalescedSignal(fences_delayed, coalesced_signal_wait) == RV::CoalescedSignalRoute::Skip) {
-            RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.skipped, 1);
-            if (HasUnplayedWork()) {
-                RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.skipped_behind, 1);
+        if (!on_other_thread) {
+            switch (RV::DecideCoalescedSignal(fences_delayed, coalesced_signal_wait, entry)) {
+            case RV::CoalescedSignalRoute::Skip:
+                RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.skipped, 1);
+                if (HasUnplayedWork()) {
+                    RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.skipped_behind, 1);
+                }
+                return;
+            case RV::CoalescedSignalRoute::CatchUpForOwner:
+                // The Deferred entry appends to the fence manager's list of the queue, which is R's (10.151): it reaches R as
+                // it does with catchup.
+            case RV::CoalescedSignalRoute::CatchUp:
+                break;
             }
-            return;
         }
         RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.kept, 1);
     }
@@ -5610,7 +5617,7 @@ void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
     // Q1 (10.129): the decision of a Payload report with a fence arrives handed (TryPayloadQueryOnEngine) and is taken here,
     // not read again.
     const bool fences_delayed = handed_fence_decision.Take([] { return VideoCommon::FencesDelayed(); });
-    ReachRenderForCoalescedSignal(fences_delayed);
+    ReachRenderForCoalescedSignal(fences_delayed, VideoCommon::RenderView::CoalescedSignalEntry::Now);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }
@@ -5628,7 +5635,7 @@ void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func
     // Q1 (10.129): the decision of a Payload report with a fence arrives handed (TryPayloadQueryOnEngine) and is taken here,
     // not read again.
     const bool fences_delayed = handed_fence_decision.Take([] { return VideoCommon::FencesDelayed(); });
-    ReachRenderForCoalescedSignal(fences_delayed);
+    ReachRenderForCoalescedSignal(fences_delayed, VideoCommon::RenderView::CoalescedSignalEntry::Deferred);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }

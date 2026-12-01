@@ -1425,27 +1425,53 @@ TEST_CASE("render view B1: the posted blit line, by mode; the counters are a win
           "6/s, disagree 2/s (must be 0)");
 }
 
-TEST_CASE("render view F1: a coalesced signal skips R only with none and the fences not delayed", "[render-view][f1]") {
+TEST_CASE("render view F1: a coalesced signal skips R only with none, the fences not delayed and the Now entry", "[render-view][f1]") {
     using M = V::CoalescedSignalWaitMode;
     using R = V::CoalescedSignalRoute;
+    using E = V::CoalescedSignalEntry;
     struct Row {
         bool fences_delayed;
         M mode;
+        E entry;
         R route;
     };
     const Row rows[] = {
-        {false, M::Catchup, R::CatchUp}, // the default: the path of before
-        {true, M::Catchup, R::CatchUp},
-        {false, M::None, R::Skip},       // the one case that does not reach R
-        {true, M::None, R::CatchUp},     // a delayed fence queues in the scheduler: R caught up as before
+        {false, M::Catchup, E::Now, R::CatchUp}, // the default: the path of before
+        {true, M::Catchup, E::Now, R::CatchUp},
+        {false, M::None, E::Now, R::Skip},       // the one case that does not reach R
+        {true, M::None, E::Now, R::CatchUp},     // a delayed fence queues in the scheduler: R caught up as before
+        // 10.151: the Deferred entry appends to a list that is R's, so it never skips.
+        {false, M::Catchup, E::Deferred, R::CatchUp},
+        {true, M::Catchup, E::Deferred, R::CatchUp},
+        {false, M::None, E::Deferred, R::CatchUpForOwner}, // none, not delayed: the case the Now entry skips
+        {true, M::None, E::Deferred, R::CatchUp},
     };
     for (const Row& row : rows) {
-        INFO("fences_delayed " << row.fences_delayed << " mode " << static_cast<int>(row.mode));
-        CHECK(V::DecideCoalescedSignal(row.fences_delayed, row.mode) == row.route);
+        INFO("fences_delayed " << row.fences_delayed << " mode " << static_cast<int>(row.mode) << " entry "
+                               << static_cast<int>(row.entry));
+        CHECK(V::DecideCoalescedSignal(row.fences_delayed, row.mode, row.entry) == row.route);
     }
     // The mode's values are the policy's (core/policy_registry.h CoalescedSignalWait).
     CHECK(static_cast<int>(M::Catchup) == 0);
     CHECK(static_cast<int>(M::None) == 1);
+}
+
+// docs/critical-path-study.md 10.151 (F1 in none, found by the owner count of FN1-B2): with R behind, the Deferred entry is
+// the queue's and may only enter with R caught up, in every mode and with the fences delayed or not. Composed from the two
+// real decisions: what the wrapper does about R, then the owner's answer for E at the entry.
+TEST_CASE("render view F1: with R behind the Deferred entry always reaches R before it enters the queue", "[render-view][f1]") {
+    for (const V::CoalescedSignalWaitMode mode : {V::CoalescedSignalWaitMode::Catchup, V::CoalescedSignalWaitMode::None}) {
+        for (const bool fences_delayed : {false, true}) {
+            INFO("mode " << static_cast<int>(mode) << " fences_delayed " << fences_delayed);
+            const bool caught_up_after = V::DecideCoalescedSignal(fences_delayed, mode, V::CoalescedSignalEntry::Deferred) !=
+                                         V::CoalescedSignalRoute::Skip; // R was behind: only a reach leaves it caught up
+            CHECK(V::FenceOwnerOk(false, true, caught_up_after, caught_up_after));
+        }
+    }
+    // The Now entry that skips is not an entry of the queue (it runs the operation and moves two atomics), so it may.
+    CHECK(V::DecideCoalescedSignal(false, V::CoalescedSignalWaitMode::None, V::CoalescedSignalEntry::Now) ==
+          V::CoalescedSignalRoute::Skip);
+    CHECK_FALSE(V::FenceOwnerOk(false, true, false, false)); // the check itself counts an entry made with R behind
 }
 
 TEST_CASE("render view F1: the coalesced signal line, by mode; the counters are a window's", "[render-view][f1]") {
