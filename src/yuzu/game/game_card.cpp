@@ -96,20 +96,20 @@ QSize GameCard::ArtSize() const {
 }
 
 QSize GameCard::ThemedContentSize(const QFont& font) const {
-    int lines = 0;
-    for (const auto& field : card_style.fields) {
-        if (field.field != "icon") {
-            lines = std::max(lines, field.line);
-        }
-    }
-    const QFontMetrics metrics(font);
     const QSize art = ArtSize();
     // The focus glow lives inside the cell, around the body (PaintThemed): it adds to the size
     // instead of eating into the art and the title.
     const int glow = card_style.glow;
-    return {art.width() + cardMargin * 2 + glow * 2,
-            art.height() + cardMargin * 2 + lines * metrics.lineSpacing() + (lines > 0 ? cardMargin : 0) +
-                glow * 2};
+    return {art.width() + cardMargin * 2 + glow * 2, art.height() + TextChrome(font) + glow * 2};
+}
+
+int GameCard::TextChrome(const QFont& font) const {
+    const int lines = card_style.TextLines();
+    int height = cardMargin * 2 + (lines > 0 ? cardMargin : 0);
+    for (int line = 1; line <= lines; ++line) {
+        height += card_style.LineHeight(line, font);
+    }
+    return height;
 }
 
 void GameCard::PaintThemed(QPainter* painter, const QStyleOptionViewItem& option,
@@ -143,32 +143,20 @@ void GameCard::PaintThemed(QPainter* painter, const QStyleOptionViewItem& option
                            : card_style.gradient && card_style.on_gradient.isValid()
                                ? card_style.on_gradient
                                : ReadableOn(card_style.accent, card_style.text, card_style.surface);
-    const QFontMetrics metrics(option.font);
     const int ordinal = index.row() + 1;
-    for (int line = 1; line <= 2; ++line) {
-        QString start, end;
-        for (const auto& field : card_style.fields) {
-            if (field.line != line || field.field == "icon") {
-                continue;
+    int top = art_rect.bottom() + cardMargin;
+    for (int line = 1; line <= card_style.TextLines(); ++line) {
+        const int height = card_style.LineHeight(line, option.font);
+        const QRect text_rect(body.left() + cardMargin, top, body.width() - cardMargin * 2, height);
+        top += height;
+        // A field's look colors it when the card is not selected; a selected card's text reads on
+        // its fill.
+        DrawFieldLine(*painter, text_rect, line, card_style, index, ordinal, option.font, [&](std::size_t i) {
+            if (selected) {
+                return on_card;
             }
-            const auto text = RowFieldText(index, field.field, ordinal);
-            if (text.isEmpty()) {
-                continue;
-            }
-            auto& side = field.align == DesktopTheme::Align::End ? end : start;
-            side += (side.isEmpty() ? QString{} : QStringLiteral("  ")) + text;
-        }
-        if (start.isEmpty() && end.isEmpty()) {
-            continue;
-        }
-        const QRect text_rect(body.left() + cardMargin,
-                              art_rect.bottom() + cardMargin + (line - 1) * metrics.lineSpacing(),
-                              body.width() - cardMargin * 2, metrics.lineSpacing());
-        painter->setPen(line == 1 ? on_card : (selected ? on_card : card_style.text_muted));
-        painter->setFont(option.font);
-        painter->drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter,
-                          metrics.elidedText(start, Qt::ElideRight, text_rect.width()));
-        painter->drawText(text_rect, Qt::AlignRight | Qt::AlignVCenter, end);
+            return card_style.FieldColor(i).value_or(line == 1 ? on_card : card_style.text_muted);
+        });
     }
 }
 

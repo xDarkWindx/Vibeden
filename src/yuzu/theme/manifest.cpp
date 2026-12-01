@@ -245,29 +245,6 @@ ImageEffect ReadImageEffect(std::vector<Warning>* warnings, const Json& object,
     return effect;
 }
 
-RowField ReadRowField(std::vector<Warning>* warnings, const Json& object, const std::string& path) {
-    CheckKeys(object, {"field", "line", "align", "size"}, path);
-    RowField rf;
-    rf.field = String(object, "field", path);
-    static constexpr std::string_view allowed[] = {
-        "title", "programId", "fileType", "size", "playTime", "icon", "ordinal",
-    };
-    Require(std::ranges::find(allowed, rf.field) != std::end(allowed), path + ".field",
-            "Unknown row field");
-    if (object.contains("line")) {
-        rf.line = static_cast<int>(Number(object, "line", path, 1, 2, true));
-    }
-    if (object.contains("align")) {
-        rf.align = Choice<Align>(object, "align", path,
-                                 {{"start", Align::Start}, {"end", Align::End}});
-    }
-    if (object.contains("size")) {
-        Require(rf.field == "icon", path + ".size", "Size requires icon row field");
-        rf.size = static_cast<int>(ClampedNumber(warnings, object, "size", path, 16, 64, true));
-    }
-    return rf;
-}
-
 // "package:<relative path>" names a file inside the package; the relative path is returned.
 std::string PackageRef(const Json& object, const char* key, const std::string& path) {
     const auto text = String(object, key, path);
@@ -293,15 +270,32 @@ Frame ReadFrame(const Json& frame, const std::string& where) {
     return result;
 }
 
-// The look of a status leaf, an actions group or a panel title (8.6 item 1). Its frames and a font
-// that names a file go to `sources`, so the loader checks them like the style's.
+// Which keys a look accepts where it is declared.
+enum class LookKeys {
+    Leaf,     // a status leaf or a panel title (8.6)
+    Buttons,  // an actions group: pressed frame, no alignment (buttons center their text)
+    Text,     // a library text (8.8): font, size, color and alignment; the panel draws no frame
+    RowField, // a row field (8.8): font, size and color; its side is the field's own `align`
+};
+
+// The look of a status leaf, an actions group, a panel title (8.6 item 1), a library text or a row
+// field (8.8 item 1). Its frames and a font that names a file go to `sources`, so the loader checks
+// them like the style's.
 Look ReadLook(std::vector<Warning>* warnings, std::vector<PackageSource>& sources, const Json& object,
-              const std::string& where, bool pressed_frame) {
-    if (pressed_frame) {
-        // Buttons center their text: an `align` there would be ignored, so it is refused.
+              const std::string& where, LookKeys keys) {
+    switch (keys) {
+    case LookKeys::Buttons:
         CheckKeys(object, {"font", "size", "color", "background", "frame", "pressedFrame", "padding"}, where);
-    } else {
+        break;
+    case LookKeys::Leaf:
         CheckKeys(object, {"font", "size", "color", "background", "frame", "padding", "align"}, where);
+        break;
+    case LookKeys::Text:
+        CheckKeys(object, {"font", "size", "color", "align"}, where);
+        break;
+    case LookKeys::RowField:
+        CheckKeys(object, {"font", "size", "color"}, where);
+        break;
     }
     Look look;
     if (object.contains("font")) {
@@ -333,6 +327,33 @@ Look ReadLook(std::vector<Warning>* warnings, std::vector<PackageSource>& source
                                         {"right", TextAlign::Right}});
     }
     return look;
+}
+
+RowField ReadRowField(std::vector<Warning>* warnings, std::vector<PackageSource>& sources,
+                      const Json& object, const std::string& path) {
+    CheckKeys(object, {"field", "line", "align", "size", "look"}, path);
+    RowField rf;
+    rf.field = String(object, "field", path);
+    static constexpr std::string_view allowed[] = {
+        "title", "programId", "fileType", "size", "playTime", "icon", "ordinal",
+    };
+    Require(std::ranges::find(allowed, rf.field) != std::end(allowed), path + ".field",
+            "Unknown row field");
+    if (object.contains("line")) {
+        rf.line = static_cast<int>(Number(object, "line", path, 1, 2, true));
+    }
+    if (object.contains("align")) {
+        rf.align = Choice<Align>(object, "align", path,
+                                 {{"start", Align::Start}, {"end", Align::End}});
+    }
+    if (object.contains("size")) {
+        Require(rf.field == "icon", path + ".size", "Size requires icon row field");
+        rf.size = static_cast<int>(ClampedNumber(warnings, object, "size", path, 16, 64, true));
+    }
+    if (const auto look = object.find("look"); look != object.end()) {
+        rf.look = ReadLook(warnings, sources, *look, path + ".look", LookKeys::RowField);
+    }
+    return rf;
 }
 
 struct LayoutReader {
@@ -542,8 +563,8 @@ struct LayoutReader {
                 Require(rfs->is_array() && rfs->size() <= 16, path + ".rowFields",
                         "Expected an array of up to 16 row fields");
                 for (std::size_t i = 0; i < rfs->size(); ++i) {
-                    node.row_fields.push_back(ReadRowField(
-                        warnings, (*rfs)[i], path + ".rowFields[" + std::to_string(i) + "]"));
+                    node.row_fields.push_back(ReadRowField(warnings, *package_sources, (*rfs)[i],
+                                                           path + ".rowFields[" + std::to_string(i) + "]"));
                 }
             }
             break;
@@ -552,7 +573,7 @@ struct LayoutReader {
                                "presentation", "emphasis", "look"}, path);
             if (const auto look = object.find("look"); look != object.end()) {
                 Require(!library, path + ".look", "look requires the UI layer");
-                node.look = ReadLook(warnings, *package_sources, *look, path + ".look", true);
+                node.look = ReadLook(warnings, *package_sources, *look, path + ".look", LookKeys::Buttons);
             }
             {
                 // An item is a command, or {"command", "label"} with the package's text (8.9 item 1).
@@ -599,7 +620,10 @@ struct LayoutReader {
             break;
         case Kind::Text:
             Require(library, path + ".type", "Text requires a library layer");
-            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "field"}, path);
+            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "field", "look"}, path);
+            if (const auto look = object.find("look"); look != object.end()) {
+                node.look = ReadLook(warnings, *package_sources, *look, path + ".look", LookKeys::Text);
+            }
             node.field = String(object, "field", path);
             {
                 static constexpr std::string_view fields[] = {
@@ -726,7 +750,7 @@ struct LayoutReader {
                     }
                 }
                 if (const auto look = bar->find("look"); look != bar->end()) {
-                    node.title_bar.look = ReadLook(warnings, *package_sources, *look, where + ".look", false);
+                    node.title_bar.look = ReadLook(warnings, *package_sources, *look, where + ".look", LookKeys::Leaf);
                 }
                 for (const auto& [key, color] : {std::pair{"background", &node.title_bar.background},
                                                  std::pair{"text", &node.title_bar.text}}) {
@@ -774,7 +798,7 @@ struct LayoutReader {
                            "look"},
                           path);
             if (const auto look = object.find("look"); look != object.end()) {
-                node.look = ReadLook(warnings, *package_sources, *look, path + ".look", false);
+                node.look = ReadLook(warnings, *package_sources, *look, path + ".look", LookKeys::Leaf);
             }
             node.field = String(object, "field", path);
             if (!StatusFieldFromName(node.field)) {

@@ -63,8 +63,8 @@ struct LeafContext {
     bool accent_from_cover = false;
     QColor text;   // the text color the cover accent must keep AA contrast with
     QColor accent; // the layer's accent, used when the cover gives none
-    // UI layer (8.6 item 1): the family of each look font file registered for this composition
-    // (LookFonts), keyed by the look's `font` text.
+    // The family of each look font file registered for this composition (LookFonts, 8.6 item 1;
+    // library texts and row fields too, 8.8 item 1), keyed by the look's `font` text.
     std::map<std::string, QString, std::less<>> look_families;
 };
 
@@ -76,10 +76,15 @@ public:
     TextLeaf(std::string field, bool node_visible, QWidget* parent = nullptr);
 
     void Update(const EntrySnapshot& entry);
+    // The node's look (8.8 item 1): its font, its color when one is given, its alignment when given.
+    void ApplyLook(const QFont& font, std::optional<QColor> color, std::optional<TextAlign> align);
     [[nodiscard]] const std::string& Field() const {
         return field;
     }
     [[nodiscard]] QString Text() const;
+    [[nodiscard]] const QLabel* Label() const {
+        return label;
+    }
 
 private:
     std::string field;

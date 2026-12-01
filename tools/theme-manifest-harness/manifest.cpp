@@ -2452,5 +2452,62 @@ int main() {
               "8.6: only the layers the package has come along");
     }
 
+    {
+        // 8.8 item 1: the look of a library text and of a row field.
+        const auto library_with = [](const Json& text, const Json& field) {
+            return Json{{"formatVersion", 1}, {"id", "ln"}, {"name", "Ln"},
+                        {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                            {{"type", "details"}, {"children", Json::array({text})}},
+                            {{"type", "collection"}, {"view", "carousel"}, {"rowFields", Json::array({field})}}})}}}}}};
+        };
+        const Json title = {{"type", "text"}, {"field", "title"},
+                            {"look", {{"font", "fonts/Inter-Medium.ttf"}, {"size", 22}, {"color", "#ececf1"}, {"align", "center"}}}};
+        const Json field = {{"field", "title"}, {"look", {{"font", "Inter"}, {"size", 12}, {"color", "#9a9aa8"}}}};
+        const auto parsed = ParseManifest(library_with(title, field).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed), "8.8: a text look and a row field look parse");
+        if (const auto* ok = std::get_if<ParsedManifest>(&parsed)) {
+            const auto& root = ok->manifest.library->layout->base;
+            const auto& look = root.children[0].children[0].look;
+            check(look && look->font == "fonts/Inter-Medium.ttf" && look->size == 22 && look->color == "#ececf1" &&
+                      look->align == TextAlign::Center,
+                  "8.8: the text look keeps its font, size, color and alignment");
+            const auto& field_look = root.children[1].row_fields[0].look;
+            check(field_look && field_look->font == "Inter" && field_look->size == 12 && field_look->color == "#9a9aa8",
+                  "8.8: the row field look keeps its font, size and color");
+            const auto& sources = ok->manifest.library->package_sources;
+            check(std::ranges::any_of(sources, [](const PackageSource& source) {
+                      return source.json_path == "$.library.layout.children[0].children[0].look.font" && source.font &&
+                             source.resource == "fonts/Inter-Medium.ttf";
+                  }) && std::ranges::any_of(sources, [](const PackageSource& source) {
+                      return source.json_path == "$.library.layout.children[1].rowFields[0].look.font" && source.font;
+                  }),
+                  "8.8: the text and row field fonts are listed for the loader");
+        }
+        const auto refused = [&](const Json& doc, std::string_view path, const char* label) {
+            const auto result = ParseManifest(doc.dump());
+            check(std::holds_alternative<Error>(result) && std::get<Error>(result).path == path, label);
+        };
+        auto framed = title;
+        framed["look"]["frame"] = {{"image", "package:art/frame.png"}, {"slice", {4, 4, 4, 4}}};
+        refused(library_with(framed, field), "$.library.layout.children[0].children[0].look.frame",
+                "8.8: a text look has no frame");
+        auto aligned = field;
+        aligned["look"]["align"] = "center";
+        refused(library_with(title, aligned), "$.library.layout.children[1].rowFields[0].look.align",
+                "8.8: a row field look has no alignment (the field's align is its side)");
+        auto bad_color = field;
+        bad_color["look"]["color"] = "grey";
+        refused(library_with(title, bad_color), "$.library.layout.children[1].rowFields[0].look.color",
+                "8.8: a row field look color must be hexadecimal");
+        auto big = title;
+        big["look"]["size"] = 72;
+        const auto clamped = ParseManifest(library_with(big, field).dump());
+        check(std::holds_alternative<ParsedManifest>(clamped) &&
+                  std::get<ParsedManifest>(clamped).manifest.library->layout->base.children[0].children[0].look->size == 48 &&
+                  std::get<ParsedManifest>(clamped).warnings.size() == 1 &&
+                  std::get<ParsedManifest>(clamped).warnings[0].json_path == "$.library.layout.children[0].children[0].look.size",
+              "8.8: a text look size above 48 is clamped with a warning");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

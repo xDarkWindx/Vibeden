@@ -170,9 +170,14 @@ public:
     [[nodiscard]] const StatusSnapshot& LastStatus() const {
         return last_status;
     }
-    // Font files the live composition's looks registered (8.6 item 1), released at the next swap.
+    // Font files the live composition's looks registered (8.6 item 1; the library's too, 8.8 item 1),
+    // released at the next swap.
     [[nodiscard]] std::size_t LookFontCount() const {
-        return look_fonts.Count();
+        return look_fonts.Count() + library_look_fonts.Count();
+    }
+    // The library layer's (texts and row fields, 8.8 item 1).
+    [[nodiscard]] const std::map<std::string, QString, std::less<>>& LibraryLookFamilies() const {
+        return library_look_fonts.Families();
     }
     [[nodiscard]] const std::map<std::string, QString, std::less<>>& LookFamilies() const {
         return look_fonts.Families();
@@ -258,6 +263,7 @@ private:
     std::vector<QPointer<StatusLeaf>> status_leaves;
     StatusSnapshot last_status;
     LookFonts look_fonts;
+    LookFonts library_look_fonts;
     bool native_status_bar = true;
 };
 

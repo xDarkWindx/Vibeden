@@ -1185,6 +1185,16 @@
                       32,
                       48
                     ]
+                  },
+                  "look": {
+                    "$ref": "#/$defs/rowFieldLook",
+                    "description": "The field's font, size and color when not selected (8.8).",
+                    "examples": [
+                      {
+                        "size": 16,
+                        "color": "#9a9aa8"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -1583,6 +1593,16 @@
                   0,
                   300
                 ]
+              ]
+            },
+            "look": {
+              "$ref": "#/$defs/textLook",
+              "description": "The text's font, size, color and alignment (8.8).",
+              "examples": [
+                {
+                  "font": "fonts/Inter-Medium.ttf",
+                  "size": 22
+                }
               ]
             }
           },
@@ -4799,6 +4819,99 @@
               4
             ]
           }
+        }
+      ]
+    },
+    "textLook": {
+      "type": "object",
+      "properties": {
+        "font": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Font of this element: a family name, or a font file inside the package (a relative path ending in .ttf, .otf, .ttc, .woff or .woff2, as style.font). The file is registered once per applied layer and released on the next change; one that fails to load is logged and the layer's font stays.",
+          "examples": [
+            "fonts/VT323-Regular.ttf",
+            "Segoe UI"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 48,
+          "description": "Font size in points, 6 to 48 (clamped with a warning). Omitted: the inherited size.",
+          "examples": [
+            11,
+            16
+          ]
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "description": "Text color, #RRGGBB or #RRGGBBAA. Omitted: the layer's text color.",
+          "examples": [
+            "#58ff74"
+          ]
+        },
+        "align": {
+          "type": "string",
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "description": "Horizontal alignment of the text: left, center or right. Omitted: left.",
+          "examples": [
+            "center"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Look of a library text (8.8): font, size in points, color and alignment. Every field is optional; an omitted one keeps the layer's.",
+      "examples": [
+        {
+          "font": "fonts/Inter-Medium.ttf",
+          "size": 22,
+          "color": "#ececf1"
+        }
+      ]
+    },
+    "rowFieldLook": {
+      "type": "object",
+      "properties": {
+        "font": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Font of this element: a family name, or a font file inside the package (a relative path ending in .ttf, .otf, .ttc, .woff or .woff2, as style.font). The file is registered once per applied layer and released on the next change; one that fails to load is logged and the layer's font stays.",
+          "examples": [
+            "fonts/VT323-Regular.ttf",
+            "Segoe UI"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 48,
+          "description": "Font size in points, 6 to 48 (clamped with a warning). Omitted: the inherited size.",
+          "examples": [
+            11,
+            16
+          ]
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "description": "Text color, #RRGGBB or #RRGGBBAA. Omitted: the layer's text color.",
+          "examples": [
+            "#58ff74"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Look of one row field (8.8): font, size in points, and the color of an entry that is not selected (a selected one keeps the text that reads on its fill). Fields of one line in different sizes share the line, which takes the tallest.",
+      "examples": [
+        {
+          "size": 16,
+          "color": "#9a9aa8"
         }
       ]
     }

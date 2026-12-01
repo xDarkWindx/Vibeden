@@ -82,6 +82,22 @@ TextLeaf::TextLeaf(std::string field_, bool node_visible_, QWidget* parent)
     setVisible(false); // shown by the first entry that has the field
 }
 
+void TextLeaf::ApplyLook(const QFont& font, std::optional<QColor> color, std::optional<TextAlign> align) {
+    // On the label: under an application style sheet a parent's font does not reach its children.
+    label->setFont(font);
+    if (color) {
+        QPalette colors = label->palette();
+        colors.setColor(QPalette::WindowText, *color);
+        label->setPalette(colors);
+    }
+    if (align) {
+        const Qt::Alignment horizontal = *align == TextAlign::Center ? Qt::AlignHCenter
+                                         : *align == TextAlign::Right ? Qt::AlignRight
+                                                                      : Qt::AlignLeft;
+        label->setAlignment(horizontal | Qt::AlignVCenter);
+    }
+}
+
 QString TextLeaf::Text() const {
     return label->text();
 }

@@ -84,6 +84,8 @@ struct RowField {
     int line{1};
     Align align{Align::Start};
     int size{24};
+    // 8.8 item 1: font, size and color of the field (the color of an entry that is not selected).
+    std::optional<Look> look;
 };
 
 struct Node {
@@ -132,7 +134,7 @@ struct Node {
     // shaderState only (8.6 item 3): the package image of the light per state (relative path; empty
     // paints the light).
     std::array<std::string, 4> state_image;
-    // `status` and `actions` (8.6 item 1).
+    // `status` and `actions` (8.6 item 1), library `text` (8.8 item 1).
     std::optional<Look> look;
 };
 

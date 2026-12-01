@@ -62,6 +62,8 @@ public:
     // provider for (times the screen scale); the content size adds the field lines and margins.
     [[nodiscard]] QSize ArtSize() const;
     [[nodiscard]] QSize ThemedContentSize(const QFont& font) const;
+    // The height a themed card adds to its art: margins and the field lines in their fonts.
+    [[nodiscard]] int TextChrome(const QFont& font) const;
     [[nodiscard]] const CardDecorCache& Decor() const {
         return decor;
     }

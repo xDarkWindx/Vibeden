@@ -67,6 +67,10 @@ public:
             break;
         case Kind::Text: {
             auto* text = new TextLeaf(node.field, node.visible);
+            if (node.look) {
+                text->ApplyLook(LookFont(*node.look, text->font(), leaves), LookColor(node.look->color),
+                                node.look->align);
+            }
             out.texts.push_back(text);
             widget = text;
             break;

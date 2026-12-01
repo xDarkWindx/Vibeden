@@ -36,7 +36,8 @@ public:
     LookFonts& operator=(LookFonts&& other) noexcept;
     ~LookFonts();
 
-    // Registers every file `root` names in a look (keys "font:<text>" of `resources`).
+    // Registers every file `root` names in a look, row field looks included (keys "font:<text>" of
+    // `resources`).
     void Register(const Node& root, std::string_view base_path, const ResourceMap& resources,
                   const std::string& package);
     // Font text -> the family the registered file holds.
@@ -55,6 +56,9 @@ private:
     std::vector<int> ids;
     std::map<std::string, QString, std::less<>> families;
 };
+
+// The family a look names (a registered file's or the family named); empty keeps the inherited one.
+[[nodiscard]] QString LookFamily(const Look& look, const LeafContext& context);
 
 // `base` with the look's family (a registered file's or the family named) and size.
 [[nodiscard]] QFont LookFont(const Look& look, const QFont& base, const LeafContext& context);

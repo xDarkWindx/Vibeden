@@ -160,6 +160,25 @@ SKIN_CASES = [
 for passes, doc, label in SKIN_CASES:
     expect(passes, doc, label)
 
+# 8.8: the launcher pieces of the format (looks on library texts and row fields, ...).
+def strip(*fields, **extra):
+    return base(library={"layout": {"type": "row", "children": [
+        {"type": "collection", "view": "carousel", "rowFields": list(fields), **extra}]}})
+
+
+LAUNCHER_CASES = [
+    (True, panel({"type": "text", "field": "title",
+                  "look": {"font": "fonts/Inter-Medium.ttf", "size": 22, "color": "#ececf1", "align": "center"}}),
+     "text look"),
+    (False, panel({"type": "text", "field": "title", "look": {"frame": FRAME}}), "frame on a text look"),
+    (False, panel({"type": "text", "field": "title", "look": {"padding": 2}}), "padding on a text look"),
+    (True, strip({"field": "title", "look": {"font": "Inter", "size": 12, "color": "#9a9aa8"}}), "row field look"),
+    (False, strip({"field": "title", "look": {"align": "center"}}), "align on a row field look"),
+    (False, strip({"field": "title", "look": {"background": "#000000"}}), "background on a row field look"),
+]
+for passes, doc, label in LAUNCHER_CASES:
+    expect(passes, doc, label)
+
 # 5a item 1: option groups and choices may carry a nonempty name.
 def named_options(group_name, choice_name):
     group = {"choices": {"a": {} if choice_name is None else {"name": choice_name}}}
@@ -279,7 +298,7 @@ for index, block in enumerate(GUIDE_BLOCKS):
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
-total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(OVERLAY_CASES) + len(PANEL_CASES) + len(STATUS_CASES) + len(SKIN_CASES) + len(SHIPPED) + len(FIELDS) +
+total = (len(CASES) + len(LAYOUT_CASES) + len(OPTION_CASES) + len(OVERLAY_CASES) + len(PANEL_CASES) + len(STATUS_CASES) + len(SKIN_CASES) + len(LAUNCHER_CASES) + len(SHIPPED) + len(FIELDS) +
          len(SYNTHETIC) + GUIDE_CHECKS + len(GUIDE_BLOCKS))
 print(f"schema_check: {total} cases passed ({len(FIELDS)} fields annotated, "
       f"{GUIDE_CHECKS} schema values named in THEMES.md)")

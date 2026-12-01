@@ -73,8 +73,10 @@ QStringList GameRowDelegate::LineTexts(const QModelIndex& index) const {
 }
 
 QSize GameRowDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const {
-    const QFontMetrics metrics(option.font);
-    const int text_height = Lines() * metrics.lineSpacing();
+    int text_height = 0;
+    for (int line = 1; line <= Lines(); ++line) {
+        text_height += style.LineHeight(line, option.font);
+    }
     const int icon = IsGame(index) ? style.IconFieldSize() : 0;
     return {option.rect.width() > 0 ? option.rect.width() : 200,
             std::max(text_height, icon) + RowPadding * 2};
@@ -129,17 +131,39 @@ void GameRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& optio
                                         : ReadableOn(background, style.text, style.surface))
                                  : opt.palette.color(selected ? QPalette::HighlightedText
                                                               : QPalette::Text);
+    const auto line_color = [&](int line) {
+        return line == 1 || selected ? main_text
+                                     : (style.text_muted.isValid() ? style.text_muted : main_text);
+    };
+    const int width = opt.rect.right() - RowPadding - left;
+    if (IsGame(index) && !style.fields.empty()) {
+        // Each field in its own font; a field's look colors it when the row is not selected (8.8).
+        int text_height = 0;
+        for (int line = 1; line <= Lines(); ++line) {
+            text_height += style.LineHeight(line, opt.font);
+        }
+        const int ordinal = ordinal_of ? ordinal_of(index) : index.row() + 1;
+        int top = opt.rect.top() + (opt.rect.height() - text_height) / 2;
+        for (int line = 1; line <= Lines(); ++line) {
+            const int height = style.LineHeight(line, opt.font);
+            DrawFieldLine(*painter, QRect(left, top, width, height), line, style, index, ordinal, opt.font,
+                          [&](std::size_t i) {
+                              return selected ? main_text : style.FieldColor(i).value_or(line_color(line));
+                          });
+            top += height;
+        }
+        painter->restore();
+        return;
+    }
+    // Folders, favorites, the add-folder entry and rows without fields: the view's font.
     const QFontMetrics metrics(opt.font);
     const QStringList lines = LineTexts(index);
     const int top = opt.rect.top() + (opt.rect.height() - lines.size() * metrics.lineSpacing()) / 2;
     painter->setFont(opt.font);
     for (int line = 0; line < lines.size(); ++line) {
-        const QRect text_rect(left, top + line * metrics.lineSpacing(),
-                              opt.rect.right() - RowPadding - left, metrics.lineSpacing());
+        const QRect text_rect(left, top + line * metrics.lineSpacing(), width, metrics.lineSpacing());
         const auto parts = lines[line].split(QLatin1Char('\t'));
-        painter->setPen(line == 0 || selected ? main_text
-                                              : (style.text_muted.isValid() ? style.text_muted
-                                                                            : main_text));
+        painter->setPen(line_color(line + 1));
         painter->drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter,
                           metrics.elidedText(parts.value(0), Qt::ElideRight, text_rect.width()));
         if (parts.size() > 1) {

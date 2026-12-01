@@ -641,6 +641,12 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     const auto qcolor = [](Rgba c) { return QColor(c.r, c.g, c.b, c.a); };
     leaf_context.text = qcolor(library_resolved.text);
     leaf_context.accent = qcolor(library_resolved.accent);
+    // The library's look fonts (texts and row fields, 8.8 item 1), registered like the UI layer's.
+    LookFonts library_fonts;
+    if (library_files != resources.end()) {
+        library_fonts.Register(*library_res.node, "$.library.layout", library_files->second, choice.library_id);
+        leaf_context.look_families = library_fonts.Families();
+    }
     // The UI layer's leaves only read the package's files (a panel's frame).
     LeafContext ui_leaves;
     // The looks' font files, registered for this composition; released with it if it does not build.
@@ -706,6 +712,15 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
                                node->visible_neighbors, node->tilt, node->tilt_step};
         auto& card = collection.style;
         card.fields = node->row_fields;
+        for (const auto& field : node->row_fields) {
+            FieldLook look;
+            if (field.look) {
+                look.family = LookFamily(*field.look, leaf_context);
+                look.point_size = field.look->size;
+                look.color = LookColor(field.look->color);
+            }
+            card.field_looks.push_back(std::move(look));
+        }
         card.card_rows = node->card_rows;
         card.surface = qcolor(library_resolved.surface_alt);
         card.border = qcolor(library_resolved.border);
@@ -841,6 +856,7 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     current = choice;
     // The previous composition's look fonts go now; its widgets are already hidden for deletion.
     look_fonts = std::move(ui_fonts);
+    library_look_fonts = std::move(library_fonts);
     native_status_bar = ui_package->ui->native_status_bar;
     applied_ui_key = ui_res.key;
     applied_library_key = library_res.key;

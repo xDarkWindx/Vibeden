@@ -70,7 +70,7 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 | `collection` | library | `view` (required), `rowFields`, `cardRows`, carousel keys; exactly one |
 | `search` | library | none |
 | `details` | library | `children` (optional), `gap`, `padding`. Children may only be `row`, `column`, `stack`, `text`, `image`, `actions`. Without children: title, synopsis, play time, play button |
-| `text` | library | `field` (required) |
+| `text` | library | `field` (required), `look` (below) |
 | `image` | library | `sources` (required), `fit`, `align`, `effects` |
 
 `look` (UI layer, on `status`, `actions` and `titleBar`), all keys optional, no others: `font` (a family name or a
@@ -78,7 +78,10 @@ font file of the package, as `style.font`; the file is registered once per appli
 change, and one that does not load is logged while the layer's font stays), `size` (points, 6 to 48), `color` and
 `background` (`#RRGGBB[AA]`), `frame` (nine-slice drawn behind; the text sits inside its cuts), `padding` (0 to 64),
 `align` (`left`, `center`, `right`); `actions` also take `pressedFrame` (a pressed or checked button) and refuse
-`align` (buttons center their text); buttons with a look `frame` share the group's width.
+`align` (buttons center their text); buttons with a look `frame` share the group's width. In `library`, `look` goes on
+`text` (`font`, `size`, `color`, `align`) and on a row field (`font`, `size`, `color`: its color when the entry is not
+selected; a selected one keeps the text that reads on its fill); a font file there is registered with the library
+layer, and a line of fields takes the height of its tallest font.
 
 Closed values:
 
@@ -96,7 +99,7 @@ Closed values:
   its default draws no frame, scrollbar or background of its own, so the layer's art shows behind the cards. The
   focused card's size is the player's game icon size (Configure, UI), not a key; neighbors shrink from it.
 - `cardRows`: boolean, draws rows as cards.
-- `rowFields`: up to 16 objects `{field, line, align, size}`. `field`: `title`, `programId`, `fileType`, `size`,
+- `rowFields`: up to 16 objects `{field, line, align, size, look}`. `field`: `title`, `programId`, `fileType`, `size`,
   `playTime`, `icon`, `ordinal`. `line`: 1 or 2. `align`: `start` or `end`. `size`: 16 to 64, only for `icon`.
 - `text.field`: `title`, `description`, `playTime`, `programId`, `fileType`, `size`, `ordinal`. `description` comes
   from local metadata; the node disappears when the game has none.

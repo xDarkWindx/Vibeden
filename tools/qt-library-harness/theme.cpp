@@ -4957,6 +4957,77 @@ void ExerciseSkinLooks() {
     CHECK(f.Apply("classic"));
 }
 
+const char* kLauncher = R"json({"formatVersion": 1, "id": "launch", "name": "Launch",
+  "ui": {"layout": {"type": "libraryHost"}},
+  "library": {"style": {"surface": "#111113", "text": "#ececf1"},
+              "layout": {"type": "column", "children": [
+      {"type": "details", "children": [
+          {"type": "text", "field": "title",
+           "look": {"font": "fonts/title.ttf", "size": 22, "color": "#a0b0c0", "align": "center"}}]},
+      {"id": "strip", "type": "collection", "view": "carousel", "grow": 1,
+       "rowFields": [{"field": "title", "look": {"size": 16, "color": "#9a9aa8"}}]}]}}})json";
+
+// 8.8: the launcher pieces of the format, on a package read from disk like a player's.
+void ExerciseLauncherPieces() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir dir(temp.path());
+    CHECK(dir.mkpath(QStringLiteral("launch/fonts")));
+    CHECK(QFile::copy(QStringLiteral("dist/themes/emuamp/fonts/VT323-Regular.ttf"),
+                      dir.filePath(QStringLiteral("launch/fonts/title.ttf"))));
+    {
+        QFile manifest(dir.filePath(QStringLiteral("launch/theme.json")));
+        CHECK(manifest.open(QIODevice::WriteOnly));
+        manifest.write(kLauncher);
+    }
+    const auto decode = +[](const std::filesystem::path& path, std::string& error) {
+        return !DesktopTheme::ReadPackageImage(path, error).isNull();
+    };
+    auto loaded = DesktopTheme::LoadPackage(std::filesystem::path(dir.filePath(QStringLiteral("launch")).toStdString()), decode);
+    CHECK(std::holds_alternative<DesktopTheme::PackageEntry>(loaded));
+    if (!std::holds_alternative<DesktopTheme::PackageEntry>(loaded)) {
+        return;
+    }
+    auto entry = std::get<DesktopTheme::PackageEntry>(std::move(loaded));
+    ThemeFixture f;
+    auto packages = f.host->Packages();
+    packages.push_back(entry.manifest);
+    f.host->SetPackages(std::move(packages), {{"launch", entry.resources}});
+    CHECK(f.Apply("launch"));
+    f.base.window.resize(900, 500);
+    QApplication::processEvents();
+
+    // Item 1: the library's look font is registered with the composition; the text takes the look.
+    CHECK(f.host->LookFontCount() == 1 && f.host->LibraryLookFamilies().at("fonts/title.ttf") == QStringLiteral("VT323"));
+    const auto texts = LeavesOf<DesktopTheme::TextLeaf>(*f.host);
+    CHECK(texts.size() == 1);
+    if (!texts.empty()) {
+        const QLabel* label = texts.front()->Label();
+        CHECK(label->font().family() == QStringLiteral("VT323") && label->font().pointSize() == 22 &&
+              label->palette().color(QPalette::WindowText) == QColor(0xa0, 0xb0, 0xc0) &&
+              (label->alignment() & Qt::AlignHCenter));
+    }
+    // The row field's look reaches the cards: its size and color, and a taller line under the art.
+    auto* strip = f.base.list->findChild<GameCarousel*>();
+    CHECK(strip != nullptr);
+    if (strip != nullptr) {
+        const auto& style = strip->Card()->Style();
+        CHECK(style.field_looks.size() == 1 && style.field_looks[0].point_size == 16 &&
+              style.field_looks[0].family.isEmpty() && style.field_looks[0].color == QColor(0x9a, 0x9a, 0xa8));
+        GameCard plain;
+        CardStyle without = style;
+        without.field_looks.clear();
+        plain.SetStyle(without);
+        QFont small = strip->font();
+        small.setPointSize(9);
+        CHECK(strip->Card()->TextChrome(small) > plain.TextChrome(small));
+        CHECK(style.FieldFont(0, small).pointSize() == 16 && without.FieldFont(0, small).pointSize() == 9);
+    }
+
+    CHECK(f.Apply("classic"));
+    CHECK(f.host->LookFontCount() == 0);
+}
+
 // 8.6 item 4: an interface with `nativeStatusBar: false` hides the window's status bar and greys
 // "Show Status Bar" out unchecked; the player's choice is saved as it was and comes back with the
 // next theme, also when the setting is read while the theme hides the bar.
@@ -5365,6 +5436,7 @@ void ExerciseTheme() {
     ExercisePanels();
     ExerciseStatusHost();
     ExerciseSkinLooks();
+    ExerciseLauncherPieces();
     ExerciseStatusBarGate();
     ExerciseJoinedLayersPicker();
     CaptureThemePreview();

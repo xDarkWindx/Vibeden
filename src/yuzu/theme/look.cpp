@@ -74,6 +74,12 @@ void LookFonts::Register(const Node& root, std::string_view base_path, const Res
         if (node.title_bar.look) {
             RegisterOne(*node.title_bar.look, path + ".titleBar.look", resources, package);
         }
+        for (std::size_t i = 0; i < node.row_fields.size(); ++i) {
+            if (node.row_fields[i].look) {
+                RegisterOne(*node.row_fields[i].look, path + ".rowFields[" + std::to_string(i) + "].look",
+                            resources, package);
+            }
+        }
         for (std::size_t i = 0; i < node.children.size(); ++i) {
             self(self, node.children[i], path + ".children[" + std::to_string(i) + "]");
         }
@@ -81,16 +87,21 @@ void LookFonts::Register(const Node& root, std::string_view base_path, const Res
     walk(walk, root, std::string(base_path));
 }
 
+QString LookFamily(const Look& look, const LeafContext& context) {
+    if (look.font.empty()) {
+        return {};
+    }
+    if (const auto family = context.look_families.find(look.font); family != context.look_families.end()) {
+        return family->second;
+    }
+    // A file that did not load (logged by LookFonts) keeps the inherited family.
+    return context.resources.contains("font:" + look.font) ? QString{} : QString::fromStdString(look.font);
+}
+
 QFont LookFont(const Look& look, const QFont& base, const LeafContext& context) {
     QFont font = base;
-    if (!look.font.empty()) {
-        if (const auto family = context.look_families.find(look.font);
-            family != context.look_families.end()) {
-            font.setFamily(family->second);
-        } else if (!context.resources.contains("font:" + look.font)) {
-            font.setFamily(QString::fromStdString(look.font));
-        }
-        // Otherwise a file that did not load (logged by LookFonts): the inherited family stays.
+    if (const QString family = LookFamily(look, context); !family.isEmpty()) {
+        font.setFamily(family);
     }
     if (look.size > 0) {
         font.setPointSize(look.size);
