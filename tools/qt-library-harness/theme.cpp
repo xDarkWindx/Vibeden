@@ -4634,7 +4634,7 @@ void ExerciseAppearanceDialog() {
     };
     ThemeFixture f;
     auto catalog = build();
-    CHECK(catalog.builtins.size() == DesktopTheme::BuiltinIds.size() && catalog.shipped.size() == 5 &&
+    CHECK(catalog.builtins.size() == DesktopTheme::BuiltinIds.size() && catalog.shipped.size() == 6 &&
           catalog.externals.size() == 1 && !catalog.problems.empty());
     f.host->SetPackages(catalog.manifests, DesktopTheme::ResourceIndex(catalog));
     CHECK(f.Apply("classic"));

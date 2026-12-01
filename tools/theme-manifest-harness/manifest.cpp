@@ -694,10 +694,24 @@ int main() {
         const auto with_builtins = BuildCatalog(shipped, themes_dir, "dist/themes", decoder);
         check(!with_builtins.builtin_error && with_builtins.builtins.size() == BuiltinIds.size() &&
                   with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "overlay-padrao" &&
-                  with_builtins.shipped.size() == 5 && with_builtins.overrides.empty() &&
+                  with_builtins.shipped.size() == 6 && with_builtins.overrides.empty() &&
                   with_builtins.warning_counts.empty() &&
                   with_builtins.problems.size() == discovered.problems.size(),
               "the built-in and the dist/themes packages load, without warnings or problems");
+        {
+            const auto elem = std::ranges::find(with_builtins.shipped, std::string("elementerial"),
+                                                [](const PackageEntry& e) { return e.manifest.id; });
+            check(elem != with_builtins.shipped.end() && elem->manifest.ui && elem->manifest.library &&
+                      elem->manifest.overlay && elem->manifest.library->variants.contains("boxes") &&
+                      elem->manifest.library->variants.contains("detailed") &&
+                      elem->manifest.library->variants.contains("elementflix-depth"),
+                  "elementerial package loads with all three layers and variants");
+            if (elem != with_builtins.shipped.end() && elem->manifest.overlay) {
+                check(std::holds_alternative<OverlaySettings>(
+                          ResolveOverlay("elementerial", *elem->manifest.overlay, "", {})),
+                      "elementerial overlay resolves");
+            }
+        }
         {
             // 8.6: EmuAmp carries the three layers, its own status bar, art and two font files.
             const auto emuamp = std::ranges::find(with_builtins.shipped, std::string("emuamp"),
