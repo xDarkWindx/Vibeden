@@ -6116,3 +6116,82 @@ portão com `SetDeferRetireWaits`.
 
 **Estado:** `bloqueado`, com o planejador. O IU1 espera o DC3 (10.163 item 4); o SB2, sem dependência técnica do DC3,
 segue na fila (supervisor).
+
+### 10.168 Decisões sobre 10.165 e 10.167: o delta do 10.164 (cinco [B] aceitos) e as quatro lacunas do DC3 (planejador, 2026-12-01; sobre `ef8c58e5`)
+
+#### 1. O 10.164, leitura do jogo: cinco [B] aceitos, delta único
+
+Este delta **substitui** em 10.164 os trechos "A estrutura", "Quem arma" item 3, "Quem lê", "Quem desarma" e o
+`verify`. É o delta da fundação (1 desenho + 1 delta, `roles/planner.md` 2).
+
+- **GR-B1, aceito** (verificado: `QuietPages::AddressBits` = 34, endereço de dispositivo; `RasterizerArmReadTraps` e
+  `ReadTrapArmed` indexam endereço virtual do jogo). O mapa **não** é uma instância de `QuietPages`. É um mapa de bits
+  próprio, indexado por página de **endereço virtual**, do tamanho de `GetAddressSpaceBits()` do processo (39 bits:
+  16 MiB de bits), em memória reservada e comprometida sob demanda, como `PageTable::entries` (`SparseLargeVector`, `CommitRegion`;
+  `Common::VirtualBuffer` não existe nesta árvore). Endereço fora da faixa:
+  não arma, contado e logado com orçamento (`read_trap_arm_outside`, que já existe). De `QuietPages` fica só o molde
+  do teste sem trava.
+- **GR-B2, aceito; retirada** de "o bit é `fetch_or`, a proteção é idempotente" e de "liga o bit, protege e sobe a
+  geração". **Toda mutação segue sob `read_trap_mutex`; só `ReadTrapArmed` fica sem trava.**
+
+  | Operação (sob a trava) | Passos, nesta ordem |
+  | --- | --- |
+  | armar | geração +1; bit 0→1; `Protect(nada)` **só nas páginas que mudaram**; geração +1 se alguma mudou (a ordem de hoje) |
+  | desarmar a leitura | bit 1→0; `Protect(leitura)` só nas que mudaram |
+  | recachear (`RasterizerMarkRegionCached`, `cached`) | o `Protect` de hoje fora da trava; depois, sob a trava, `Protect(nada)` nas páginas com bit 1 (o `Reprotect` de hoje) |
+  | descachear e desmapear | sob a trava, bit →0 nas páginas da faixa, contado (GR-B4) |
+
+  Estados por página: (0, leitura) em repouso; (1, nada) armada. Transitórios: (1, leitura) entre o `Protect` do
+  recachear e o `Reprotect`, e (0, nada) não existe fora da trava. Em (1, leitura) uma leitura no fastmem passa sem
+  flush: é a leitura que corre contra a escrita da GPU que armou, já dita em `RasterizerArmReadTraps`; a janela fecha
+  no `Reprotect`, e a geração subida antes derruba a área do núcleo. Leitor sem trava que vê 0 durante um armar: a
+  mesma corrida. Caso por linha da tabela; mutantes: geração só depois do `Protect`; `Protect(leitura)` com o bit 1;
+  recachear sem `Reprotect`.
+- **GR-B3, aceito.** (a) Um ajudante só decide por `AsksRasterizer`; passam por ele **todos** os chamadores de
+  `HandleRasterizerDownload`: `Read<T>`, `ReadBlockImpl`, `CopyBlock`, `Read32Acquire` e `InvalidateDataCache`.
+  (b) O modo `owner` **só vale com `read_traps_policy`** (os modos de `native_read_back` com armadilha). Com
+  `native_read_back=fence` a política cai em `blanket`, dito no log. O item 3 de "Quem arma" **sai**.
+- **GR-B4, aceito.** (1) Quem arma imagem é um ajudante com `ImageId`, chamado nos sítios da transição: caminha os
+  segmentos da imagem `Sparse` e pula os endereços sentinela, como `TrackImage`. Sítio de `MarkModification` que não
+  tem o `ImageId` à mão é lacuna do codador (para e relata). (2) Resolvido pelo GR-B3 (b). (3) Depois de `OnCPURead`,
+  a **área devolvida** é desarmada sob a trava **só se a geração não mudou** desde antes da chamada; se mudou, fica
+  armada e a próxima leitura refaz (um flush a mais, nunca um a menos). Descachear e `UnmapRegion` limpam os bits.
+- **GR-B5, aceito.** O `verify` captura "havia página armada na faixa lida" **antes** de desarmar e compara com o que
+  `GetFlushArea` achou.
+- **[D] adotados:** GR-D1 (o `Protect` só na transição 0→1 do bit: imagem limpa e remarcada sem leitura no meio não
+  chama o sistema); GR-D4 (o cache de queries não é dono, verificado pelo revisor; as duas referências não armam
+  imagens e exigem o flush reativo desligado, então isto se desenha aqui: é o que mantém a imagem certa com o flush
+  reativo ligado, que é o padrão). **[D] que ficam:** GR-D2 (dono por tipo para pular `CatchUpRender` e a trava do
+  outro cache: depois do GR2, com o número dele); GR-D3 (o teto de `windows-pending.md` decide a posição do GR2 e do
+  GR3 na fila; o GR1 não espera).
+- **Faixa prevista das grandezas diretas (hipótese):** leituras lentas no Ocarina de 3,4 M/s para abaixo de 100 mil/s;
+  núcleo do jogo mais ocupado de 86 a 89% para 80 a 84%. Diferença para as páginas voláteis (10.110): aquelas
+  tratam a **escrita** do jogo em página de buffer; isto trata a **leitura**, e as duas não dividem estrutura.
+
+**Estado do 10.164:** `em revisão` (delta ao revisor). Código (GR1) só depois do parecer do delta.
+
+#### 2. O DC3 (10.167): as quatro lacunas
+
+1. **`FlushWork` na trás: a proposta do codador.** Na rota postada a trás não chama `FlushWork`; a render fecha o
+   pacote por `MaybeSubmitAfterPlay` (verificado: é o que o draw postado faz, e ela conta o pacote segurado em
+   `draw_counter`). `FlushCaching` fica na trás. Depois de um alcance (item 2) a trás volta a ser dona e pode chamar.
+2. **Recusa conhecida depois da metade de buffers: opção A.** Posta mesmo assim; depois do post, **sem trava**,
+   alcança a render e grava na trás as cópias adiantadas e de lista, no molde do `scatter` de `TryPostDraw`
+   (verificado, `CatchUpSite::StorageScatter`). Motivo: hoje **todo** dispatch alcança a render na entrada
+   (verificado, `DispatchCompute`); com A só alcançam os ~1.966 de 5.842/s do FE, e depois do trabalho postado. B
+   refaz na trás o que já destacou; C cobre só página de lista. Contador próprio do alcance. **Terceira regra:** trava
+   nova, nenhuma; espera nova, nenhuma (é a de hoje, em um terço das vezes e mais tarde); trabalho na trás, a gravação
+   dessas cópias, como hoje. A opção A sai quando o SB2 e o SB3 levarem os lotes de download por posição (10.152).
+3. **Falha da metade da render no nativo: o modelo `native_failures` do draw** (PD2-E4-B4; verificado,
+   `TakeNativeFailures`): contada, com log e sinal de saúde, e a trás liga a marca no próximo post ou alcance. O
+   nativo **não** recusa. Risco residual, o mesmo do draw: um dispatch respondido `true` antes de a falha chegar.
+4. **Faixas de storage escrito não sobem a posição no DC3: a proposta do codador.** Nenhum leitor consultaria
+   (verificado pelo codador: `PendingKind` não tem o tipo, e o ramo de buffers de `DecideExactFlush` não lê o livro;
+   o draw também não sobe). **Altera o fechamento do DC3-B1 item 3 (10.153):** a cobertura fica com
+   `PublishGuestWriteMark`. O tipo de storage entra com o primeiro consumidor do ramo de buffers, no pacote BW
+   (10.143). Vai ao revisor como delta.
+
+**Lacunas locais do codador:** nenhuma vetada. A imagem escrita marcada como `PendingKind::Blit` só exagera, pela
+regra do tipo grudento (10.163 item 4).
+
+**Para o codador:** o DC3 volta à fila, à frente do SB2 (o IU1 depende dele).
