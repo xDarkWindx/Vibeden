@@ -182,16 +182,16 @@
     }
   },
   "overlay": {
-    "blocks": ["graph", "fps", "frametime", "ram"],
-    "columns": 1,
+    "blocks": ["graph", "fps", "vram", "frametime", "ram", "shaders"],
+    "columns": 2,
     "graphPosition": "left",
     "anchor": "topLeft",
     "margin": 8,
-    "scale": 0.72,
+    "scale": 0.78,
     "font": "Monospace",
-    "style": {"background": "#04070af2", "border": {"color": "#3e4356", "width": 1}, "radius": 0, "padding": 3,
-              "gap": 1, "text": "#eef2fa", "label": "#9aa4b8", "graph": "#000000", "fps": "#ff5a52",
-              "frametime": "#6ca8ff", "good": "#6dff90", "warn": "#ffc145", "bad": "#ff5a52"},
+    "style": {"background": "#040a07f2", "border": {"color": "#267346", "width": 1}, "radius": 0, "padding": 5,
+              "gap": 6, "text": "#d8ffe4", "label": "#5ea878", "graph": "#020604", "fps": "#39ff14",
+              "frametime": "#5ceeff", "good": "#39ff14", "warn": "#ffd04a", "bad": "#ff5268"},
     "options": {
       "palette": {
         "name": "Color scheme",
@@ -200,9 +200,9 @@
           "phosphor": {"name": "Phosphor Green"},
           "vibecoded": {
             "name": "Vibecoded Magenta",
-            "style": {"background": "#090612f2", "border": {"color": "#ff3ec8", "width": 1},
-                      "text": "#ffe6fa", "label": "#c888d8", "graph": "#04020a", "fps": "#ff3ec8",
-                      "frametime": "#39ff14", "good": "#39ff14", "warn": "#ff5ee0", "bad": "#ff3ec8"}
+            "style": {"background": "#080412f2", "border": {"color": "#ff3ec8", "width": 1},
+                      "text": "#f5e8ff", "label": "#a878c4", "graph": "#05020d", "fps": "#39ff14",
+                      "frametime": "#ff3ec8", "good": "#39ff14", "warn": "#ff5ee0", "bad": "#ff3ec8"}
           }
         }
       }
