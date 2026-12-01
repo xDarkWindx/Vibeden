@@ -6492,3 +6492,168 @@ O N2-F1 passa à frente do DC3-F1 porque destrava a medida do item maior.
   - **Ocarina:** 33,5 contra 31,7 ms; 68 contra 36/min. Um par só, e o Ocarina variou de 31,1 a 33,5 ms nesta rodada entre partidas no padrão ou com chave de `verify`: não distingue. Linha `Render marks`: esperas 0/s, 625 mil/s adiante. Imagem certa.
 - **N1 `list_cut_render_wait=verify` no Ocarina:** 1.243 cortes/s, `ended with R still behind` 0/s, `compared` 0/s, `not compared` 0/s, `disagree` 0/s. Como no FE (10.173), a render nunca fica atrás no corte.
 - **Não rodou:** o par do DC3 (prioridade 5) e o teto da leitura do jogo (6).
+
+### 10.176 Decisões sobre 10.175; o texto da fence postada, do HT3 e do DC4; UB2 e BW na fila (planejador, 2026-12-01; sobre `5e9abea0`)
+
+#### 1. Leitura de 10.175
+
+- **O `.etl` do FE na praça** (medido, uma captura de 12 s; a captura deixa o jogo mais lento): a trás passa 758 ms/s
+  na CPU; a frente espera a trás 380 ms/s, a trás espera a frente (anel seco) ~200 ms/s, e no anel seco a frente
+  espera os núcleos do jogo (157 e 42). **Leitura (hipótese):** o fluxo anda em rajadas. O núcleo solta a lista, a
+  trás a trabalha com a frente parada no corte (os ~490 ms/s de `Split drains by caller`, 10.174), depois fica sem
+  nada até a próxima. As duas pontas pesam: o trabalho da trás, a thread mais ocupada, e o do núcleo do jogo.
+  - **Consequência 1:** a terceira regra (10.156) fica mais dura para a trás. Pacote que põe trabalho nela sem tirar
+    outro igual não vira padrão; o DC3 (+16 pontos de `compute`, 10.171) é o caso.
+  - **Consequência 2:** os itens do núcleo do jogo sobem: a leitura do jogo (10.164, com o revisor) e o BW (item 5).
+    O LR1 aparece aqui também: as esperas da trás por núcleos caem de 95 para ~13 ms/s.
+  - **Derrubaria:** uma captura em que a trás trabalhe menos e a frente não espere menos por ela.
+- **N2 fecha sem efeito** (medido: `verify` nos dois jogos com o escritor nunca antes do `sync`; três pares iguais no
+  FE). **N1 fecha igual:** no Ocarina a render também nunca está atrás no corte. Os dois ficam no `dev` com o padrão de
+  hoje (`sync`, `all`), sem trabalho a mais, e saem de `windows-pending.md`. A espera do corte é pela trás: só
+  trabalho a menos nela a encurta.
+- **U4 `ledger`:** FE neutro, imagem certa. O Ocarina teve um par só (33,5 contra 31,7 ms; 68 contra 36 quadros
+  acima de 40 ms por minuto), dentro da variação da rodada (31,1 a 33,5), com as esperas da linha `Render marks` em
+  0/s: não decide. **O padrão `ledger` espera mais dois pares alternados no Ocarina**, lendo a cauda. Se a cauda do
+  `ledger` repetir pior, o U4 volta ao desenho com a pergunta de onde vem a espera que a linha não mostra. O lado do
+  Windows do IU1 segue atrás disso.
+
+#### 2. FN2, a fence postada (texto de pacote; consumidor do SB)
+
+Base: FN1 (10.141, encolhido em 10.147, FN1-B4 em 10.163) e o SB (10.152, com 10.154 e 10.163). Verificado nesta
+leitura: `FenceManager::SignalFenceBody` (`fence_manager.h:191`) zera a marca de sinal agrupado (`:197`), comete os
+lotes sob as duas travas, cria e enfileira a fence (`InnerFence::Queue` submete, `vk_fence_manager.cpp:24`), roda a
+operação se a fence não é atrasada, chama `FlushCommands` (`:227`, que alcança a render) e `InvalidateGPUCache`
+(`:241`, que alcança a render quando há escrita segurada: `RasterizerVulkan::OnCachedWrites`, `vk_rasterizer.cpp:6193`).
+A render já toma as duas travas das caches dentro de pacote postado (o dreno de queries chega a `ShouldFlush`), e a
+regra "ninguém espera a render segurando trava de cache" já é cobrada (`render_thread.h`, `CacheLockMark`).
+
+- **Política:** `posted_fence` ganha `post` (`off` | `on` | `post`); `post` inclui o pulo do `on`. Só age com
+  `render_thread=on` **e** `download_lots=positional`; senão age como `on`, dito no log.
+- **Entradas que postam:** `SignalSyncPoint`, `SignalReference` e `ReleaseFences(false)` com a fence agrupada devida.
+  As outras seguem alcançando, contadas por entrada como hoje.
+- **Na trás, no post, nesta ordem:** a decisão pura (`DecideFencePost` estendida: posta, pula ou alcança com motivo;
+  motivos novos: lotes não posicionais, sem vaga); `IncrementGuest` do sync point; **zerar a marca de sinal agrupado,
+  a contagem e a hora da última fence agrupada** (ver abaixo); o pacote (`PacketKind::Fence`: tipo e valor);
+  `NoteExternalQuietUniformWrite`; `InvalidateGPUCache`, como hoje e no mesmo lugar da ordem. Com escrita segurada,
+  esse `InvalidateGPUCache` alcança a render no sítio `memory invalidate`: nesse caso o alcance muda de sítio, contado
+  à parte.
+- **Por que a trás zera a marca** (o texto de 10.141 deixava a render zerar): a render, ao tocar a fence *p*, apagaria
+  um sinal agrupado que a trás já anotou num pacote *q* > *p*, e a liberação seguinte pularia com uma fence devida (o
+  FN1-B1 pelo outro lado). Zerada pela trás no post, a marca só perde sinais de antes de *p*, que a fence *p* cobre.
+  Um sinal posto pela render num pacote < *p* depois do post só pede uma fence a mais.
+- **`ReleaseFences(false)` em `post`:** marca desligada e render em dia, pula (FN1); marca ligada e devida (contagem
+  ≥ 256 ou 4 ms, a regra de `WaitPendingFences`, `fence_manager.h:252`), posta uma fence de referência; marca ligada e
+  não devida, pula (com a thread de fences, `WaitPendingFences(false)` não faria mais nada); marca desligada e render
+  atrás, alcança (FN1-B1, sem mudança).
+- **Na render, ao tocar:** uma entrada nova do gerenciador, `SignalFencePosted(tipo, valor)`: o corpo de hoje menos
+  três passos. Não zera a marca (a trás zerou), não chama `FlushCommands` (a submissão é a do `Queue`) e não chama
+  `InvalidateGPUCache` (a trás chamou). Lê `FencesDelayed()` uma vez, ali. Comete os lotes na posição do pacote (regra
+  3 de 10.152; a fence não tem comandos, então *p* e *p* − 1 dão o mesmo). A operação do sync point (`IncrementHost`)
+  é criada ali e roda como hoje: na hora, depois da submissão, ou na thread de fences com fence atrasada. O host só
+  sobe depois de a render gravar tudo o que veio antes.
+- **Submissão:** o `Queue` da fence dentro de pacote postado é `SubmitInPacket` (motivo novo `fence`), sem teto; fora
+  de pacote, o `Flush` de hoje. A thread de fences espera o tick dela sem teto (só a trás e a render têm teto,
+  `vk_scheduler.h`, `MarkCappedThread`): o tick que a render lê ao gravar é exato.
+- **Dono (FN1-B2):** a render é dona da fila, e o contador "entrada fora do dono" segue tendo de dar 0.
+  `uncommitted_operations` só é escrita pela trás depois de alcançar (`SyncOperation`, o `Deferred`): nada muda nela.
+- **Terceira regra.** Trava nova: nenhuma, a render já toma as duas no dreno de queries; muda a frequência (~800
+  fences/s no FE, ~410 no Ocarina, 10.141), que hoje a trás toma com a render parada. Espera nova: a render espera a
+  trava de buffers quando a trás está na metade de buffers (contada: vezes e tempo). Trabalho na trás: sai o corpo da
+  fence e o alcance; ficam o pacote e o `InvalidateGPUCache`. Na render: entra o corpo, com a render a ~33% no FE.
+- **Contadores** (linha `Fence post`): postadas por tipo; puladas por motivo (marca desligada, não devida); alcançadas
+  por motivo; submissões `fence` dentro de pacote; espera da render pelas travas; postadas seguidas de alcance por
+  escrita segurada.
+- **Casos:** sync point postado com a render atrás (convidado no post, host depois do toque); adição da trás em
+  *q* > *p* fora do cometimento de *p*; marca ligada pela trás em *q* > *p* sobrevive ao toque de *p*;
+  `ReleaseFences(false)` com marca ligada e não devida pula; com `download_lots=direct` não posta.
+- **Mutantes:** a render zerar a marca; postar com lotes diretos; `IncrementHost` na trás; a render chamar
+  `InvalidateGPUCache`; pular com a marca ligada e devida.
+- **Arquivos:** `render_view.h`, `vk_rasterizer.cpp`/`.h`, `fence_manager.h`, `vk_fence_manager.cpp`,
+  `submit_in_packet.h` (o motivo), o registro de políticas, `docs/env-switches.md`, e os testes de `render_view`,
+  `fence_manager_deferred.cpp` e `submit_in_packet.cpp`.
+- **Medir:** o par do DC3 (prioridade 5 de `windows-pending.md`) repetido com `post` e `download_lots=positional`:
+  `signal fence` em `E caught R up by entry` (3.377/s com o DC3) tem de cair, e `memory invalidate` só subir pelo que
+  tem escrita segurada. Um par `post` contra `on` sem o DC3 no FE (185 alcances/s, ~1 ms/s: espera-se ruído; mostra
+  que não custa). **Derrubaria:** a render esperando as travas mais do que a trás deixou de esperar.
+
+#### 3. HT3, a tabela de handles lida pela render (texto de pacote; consumidor do SB)
+
+Base: 10.144, com a forma de 10.156 (a cópia é do leitor) e o HT-B1. Desde então a especulação saiu (10.163) e o SB3
+entrou com `WaitTick` (`vk_scheduler.cpp:101`). **Expectativa, dita antes:** o braço C tirou a mesma espera da trás
+(21 para 2 ms/s) e o `Finish` sob as travas (15 para 0,5 ms/s) sem mover o quadro (10.163). O HT3 entra pela regra do
+usuário e por tirar o `Finish` com as duas travas na mão, não por ganho previsto; vai por último na fila.
+
+Verificado: a captura (`GraphicsPipeline::CaptureHandles`) testa a escrita da GPU sob a trava de buffers
+(`vk_graphics_pipeline.cpp:577`); a tabela (`buffer_source`) tem base e tamanho lidos da raiz, fora dos bytes da GPU;
+no corpo emprestado, `download_table` baixa com `DownloadMemory` (`:2096`) e `prepare_buffer_table` lê da memória ou,
+com captura, de `BlockBytes` (`:2121`). O registro (`SingleRecord`) encadeia leituras cujo endereço sai de bytes lidos
+antes: não dá para pedir a cópia sem os bytes.
+
+- **Política:** `handle_table_read` = `lend` | `staged`. O `verify` do HT2 e a cópia atrás do produtor do HT1 para o
+  leitor "tabela" **saem** no primeiro commit (a forma foi retirada em 10.156, e o HT2 nunca rodou no FE). O leitor de
+  lista não muda.
+- **Admissão, na trás, na captura:** só a tabela; o registro segue emprestado, contado à parte (é o número que diz se
+  ele vale outro pacote). Faixa por uma tradução estável (a de hoje), contígua dentro de um buffer do cache achado sem
+  criar, até 64 KiB por draw, e o resto do draw postável. Recusa conta por motivo e empresta como hoje.
+- **Na trás:** sob a trava que a captura já toma, pede uma fatia de staging de download **adiada** (`Request` com
+  `deferred`): a fatia é presa aqui (HT-B1). Grava a cópia do buffer para a fatia como comando destacado da metade de
+  buffers do draw, dentro do portão de preparo (a mesma vida do `VkBuffer`, DC3-B2), no ponto em que o corpo
+  emprestado baixaria. O bloco da captura guarda fatia, deslocamento e tamanho, não bytes. A faixa continua escrita
+  pela GPU: nada pousa na memória do jogo e nenhum lote de download ganha ou perde. Por isso o HT3 não depende de
+  `download_lots`.
+- **Na render, ao tocar:** toca a metade de buffers, com a cópia; **antes de qualquer trava** lê o tick em que gravou
+  (`RecordingTick`, tipo gravação) e espera por `WaitTick` (motivo novo `handle table`: submete se o tick está aberto,
+  espera o dispositivo sem teto). Lê a fatia pela vista (`BlockBytes` aponta para ela; o pacote não é escrito depois
+  do post) e a solta (`FreeDeferred`) depois da metade de texturas. Não toca o cache de buffers.
+- **Descarte:** pacote descartado sem tocar (parada da sessão) solta a fatia, contado.
+- **Terceira regra.** Trava nova: nenhuma. Espera nova: a render espera a GPU no tick da cópia, ~28 leituras/s no FE a
+  ~0,7 ms cada pela distância do produtor (10.156; ~20 ms/s, hipótese), em troca da parada da trás no corpo emprestado
+  (~21 ms/s) e do `Finish` com as duas travas (~15 ms/s). Trabalho na trás: uma fatia e um comando destacado por draw
+  admitido; sai o corpo emprestado.
+- **Contadores:** admitidos; emprestados por motivo (registro, faixa partida, acima do teto, não postável); espera da
+  render pelo tick (vezes, tempo); fatias soltas no descarte; "lida antes do tick", que tem de dar 0 (`IsFree` do tick
+  antes de ler).
+- **Mutantes:** os de 10.144 (esperar com trava; ler antes do tick; tocar o cache de buffers na render), e: gravar a
+  cópia fora da metade de buffers do próprio draw; soltar a fatia antes da metade de texturas; admitir um registro.
+- **Lacunas do codador** (para e relata): o pool de staging aceitar `FreeDeferred` pela render com o `Share` de hoje;
+  a fatia precisar de invalidação do cache do hospedeiro antes da leitura (o download de hoje diz como); o ponto
+  relativo do `download_table` no corpo emprestado contra a metade de buffers.
+- **Medir:** um par `staged` contra `lend` no FE: `Finish` da trás, parada por `HandleTableGpuModified`, espera da
+  render pelo tick, imagem. Sem ganho de quadro esperado; vira padrão sem custo medido e com imagem certa.
+
+#### 4. DC4 em duas partes; a primeira não é liberada
+
+- **DC4a, a cópia adiantada no segmento *depois*: não liberada.** Verificado: quem grava a cópia adiantada submete
+  logo depois de soltar as travas, e o leitor só submete como recurso "nunca esperado" (`buffer_cache.h:571-575`).
+  Gravada pela render no tick aberto dela, a cópia pediria uma submissão por dispatch (~2 mil/s no FE) ou um pedido de
+  submissão do leitor à render (mecanismo novo). A opção A custa 1,6 ms/s de espera da trás (10.171): não vale o
+  mecanismo agora. **Reabre se,** com o F1 e o FN2, o alcance da opção A for a maior espera da trás que restar.
+- **DC4b, indireto, slot de lista, buffers de texel e página de lista:** vale o texto de 10.141. Censo do DC1: 0/s no
+  FE; no Ocarina, indireto 378/s (95 sozinho) e página de lista 315/s (0 sozinha). Espera o par do DC3 depois do F1: se
+  o DC3 seguir `off` pelo custo da metade da trás, o DC4b não tem o que abrir.
+
+#### 5. UB2 e BW
+
+- **UB2** segue esperando o censo do UB0, que nunca rodou; o censo entra na próxima rodada (uma partida de cada jogo
+  com a chave).
+- **BW: BW1 e BW2 vão ao codador.** O desenho (10.143) passou pelo revisor (10.146), com os deltas de 10.147 (BW-B1) e
+  10.151 (consulta composta escrita no consumidor). O `.etl` põe o núcleo do jogo na cadeia do quadro, e `OnCPUWrite`
+  segura a trava de buffers ~31 ms/s em ~160 mil tomadas no FE (10.158). BW1 e BW2 não mudam o que o jogo faz; o BW2
+  dá o teto (escritas que tomariam e que pulariam) antes de qualquer `self` (`AGENTS.md` 4.2).
+  - **`quiet` só com o índice de keeps por página** (`uniform_keep_index=page`, do UB1) ou sem keep
+    (`uniform_keep_reuse=off`): é onde a consulta composta do BW-B1 (dono "buffers" quieto **e** nenhum keep na página)
+    tem resposta. Com `sweep`, o padrão, só `clean` vale, dito no log.
+  - **Retirada de 10.168, item 2.4:** o tipo de storage no livro não entra no BW, que não lê posição. Fica com o
+    primeiro consumidor do ramo de buffers de `DecideExactFlush`, que não tem desenho.
+  - **Terceira regra do BW1 e do BW2.** Trava nova: nenhuma (a trava de buffers ganha um tipo com ganchos na tomada e
+    na soltura mais externas). Espera nova: nenhuma. Trabalho na trás: os ganchos com `locked` (um teste de modo por
+    tomada, medido no BW2: `AGENTS.md` 5.10) e, em `verify`, a comparação. O BW3 põe a dobra na trás, a thread mais
+    ocupada no `.etl`: a regra de parada de 10.156 fica como está.
+
+#### 6. Para o codador, o revisor e o Windows
+
+- **Codador, nesta ordem:** TEST-B1; BW1; BW2; FN2 e HT3 depois da leitura do revisor destes textos (uma rodada; o que
+  ela trouxer entra como delta).
+- **Revisor:** os textos do FN2 (item 2) e do HT3 (item 3), antes do código; o DC4 e o BW, para registro.
+- **Windows:** (5) o par do DC3 depois do F1, como está; (6) o teto da leitura do jogo; (7) o censo do UB0; (8) dois
+  pares `ledger` contra `sticky` no Ocarina.

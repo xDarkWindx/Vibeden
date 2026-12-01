@@ -4,10 +4,14 @@ Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do 
 Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje e leva
 as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
-**Fila (planejador, 2026-12-01, `critical-path-study.md` 10.171 e 10.174), nesta ordem:**
+**Fila (planejador, 2026-12-01, `critical-path-study.md` 10.176 item 6), nesta ordem:**
 1. TEST-B1 (10.159): em `render_pages.h` falta o texto exato do aviso do testador; rodar os casos do livro no `tests.exe`.
+2. BW1 e depois BW2 (10.143, com BW-B1 de 10.147, 10.151 e 10.176 item 5: `quiet` só com `uniform_keep_index=page` ou
+   sem keep; o tipo de storage no livro fica fora).
+3. FN2 (10.176 item 2) e HT3 (10.176 item 3), **depois da leitura do revisor desses textos**.
 
-**Esperam:** DC3-F2 (memo das imagens escritas, 10.172 item 2: gatilho no contador do F1 e parecer do revisor); HT3, a fence postada e o DC4: esperam texto do planejador (10.171 item 5); UB2 (rodada do UB0); tudo de 10.143 (BW).
+**Esperam:** DC3-F2 (memo das imagens escritas, 10.172 item 2: gatilho no contador do F1 e parecer do revisor); DC4b
+(o par do DC3 depois do F1); DC4a não liberado (10.176 item 4); UB2 (censo do UB0); BW3 (o teto do BW2).
 
 **No `dev`, padrão no caminho de hoje (registro em `history/validation-log.md`):** leva 1, T1, T2, N1, N2, B1, B2, B2a,
 F1 (e o `Deferred` de 10.151), Q1, W1, E1 a E3, deltas de 10.135, U1 a U3, U4 (10.161; o resto em `6c31a7ce`..`9ac2ec5d`), FN1 encolhido com FN1-B4 (`595b7b19`), DC1,
