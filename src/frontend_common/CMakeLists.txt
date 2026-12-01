@@ -17,6 +17,7 @@ add_library(frontend_common STATIC
     mod_manager.h mod_manager.cpp
     metadata_scraper/image.cpp metadata_scraper/image.h
     metadata_scraper/metadata_writer.cpp metadata_scraper/metadata_writer.h
+    metadata_scraper/scraper.cpp metadata_scraper/scraper.h
     metadata_scraper/screenscraper.cpp metadata_scraper/services.h
     metadata_scraper/text.cpp metadata_scraper/text.h
     metadata_scraper/thegamesdb.cpp metadata_scraper/transport.h)
