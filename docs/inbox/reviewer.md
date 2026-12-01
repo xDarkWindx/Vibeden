@@ -23,6 +23,9 @@ Pareceres anteriores: `critical-path-study.md` 10.159, 10.165 (`10.164` bloquead
   deduzido, fora do escopo):** `IsValidEntry` do cache monta `ImageInfo` da entrada crua quando o primeiro byte não tem
   mapa; o assert de `BaseLayer` de 10.170 pode aparecer ali num caso raro.
 - N2-F1 e a regra de RTTI (`245ebc41`, `e1424e56`); LR1 `batch` padrão (`6c86fe84`).
+- IU1 (`dcfb0754`, `1e6352aa`). Decisões do codador: guarda `Idle` (livro não lido) recusa o inline como `Unread`;
+  `EDEN_INLINE_DEFER` ou estatística Held/Full recusa como `context`; `render_marks=verify` recusa como `Marks`; `staged`
+  também pula os avisos de texturas e queries; a cópia de memória passa a correr sob a trava de buffers.
 
 - **10.168, deltas:** item 1 fecha `GR-B1..B5` (mapa por endereço virtual, mutações sob a trava com tabela de estado,
   `owner` só com armadilhas, desarme da área pela geração, `verify` antes de desarmar); item 2 decide o DC3 e
