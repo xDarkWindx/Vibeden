@@ -453,11 +453,21 @@ public:
     /// PD2-E5-D1: WaitPlayed, returning the ticks E slept inside it (0 when it did not wait, spun only, or the statistics
     /// clock is off), for the caller to charge to its site.
     std::uint64_t WaitPlayedSlept(std::uint64_t number) {
+        return WaitPlayedTimed(number).slept;
+    }
+    /// WaitPlayedSlept, also saying whether E waited at all (R was behind: counted as catch_up_waits), which the slept
+    /// ticks cannot tell (0 also for a spin or with the clock off). DC3-F1 (docs/critical-path-study.md 10.171 item 3):
+    /// a caller's wait counter counts only these.
+    struct Waited {
+        bool waited{};
+        std::uint64_t slept{};
+    };
+    Waited WaitPlayedTimed(std::uint64_t number) {
         if (number == 0 || !Running() || played.load(std::memory_order_acquire) >= number) {
-            return 0;
+            return {};
         }
         Detail::Add(counters.catch_up_waits, 1);
-        return Park(number);
+        return {true, Park(number)};
     }
     /// Whether R played everything E posted (E only).
     [[nodiscard]] bool CaughtUp() const {

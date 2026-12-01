@@ -1377,6 +1377,22 @@ TEST_CASE("render thread: E's sleep ticks are counted with the statistics clock 
         // Already played: no wait, no ticks, not counted again.
         CHECK(channel.WaitPlayedSlept(channel.Posted()) == 0);
         CHECK(counters.Take().catch_up_waits == 0);
+        // DC3-F1: WaitPlayedTimed says whether E waited, which the ticks cannot (0 without the clock either way).
+        const auto none = channel.WaitPlayedTimed(channel.Posted());
+        CHECK_FALSE(none.waited);
+        CHECK(none.slept == 0);
+        CHECK(counters.Take().catch_up_waits == 0);
+        gate.store(0, std::memory_order_release);
+        channel.Post(blocked, &gate);
+        std::thread second([&gate] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+            gate.store(1, std::memory_order_release);
+        });
+        const auto waited = channel.WaitPlayedTimed(channel.Posted());
+        second.join();
+        CHECK(waited.waited);
+        CHECK((waited.slept != 0) == with_clock);
+        CHECK(counters.Take().catch_up_waits == 1);
         channel.Drain();
     }
     R::Counters counters;

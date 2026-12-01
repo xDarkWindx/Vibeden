@@ -2817,7 +2817,7 @@ struct PostedDispatchCounters {
     std::atomic<std::uint64_t> catch_up_list{};   ///< option A: posted, then R caught up for list page copies only
     std::atomic<std::uint64_t> catch_up_early{};  ///< ... for early downloads only
     std::atomic<std::uint64_t> catch_up_both{};   ///< ... for both
-    std::atomic<std::uint64_t> slot_waits{};      ///< E waited for a free slot
+    std::atomic<std::uint64_t> slot_waits{};      ///< E waited for a free slot (R had not played it: a real wait)
     std::atomic<std::uint64_t> room_catch_ups{};  ///< E caught R up for descriptor room before the half
     std::atomic<std::uint64_t> written_images{};  ///< written images whose pages E marked at a post
     std::atomic<std::uint64_t> null_entries{};    ///< written image entries the cache binds the null view for: not marked

@@ -4636,11 +4636,16 @@ bool RasterizerVulkan::TryPostDispatch() {
     // The slot of the next packet must be free before E writes into it.
     const std::uint64_t number = render_thread->Posted() + 1;
     if (number > posted.slots.size()) {
-        RV::PostedDispatchCounters::Add(counters.slot_waits, 1);
         NoteWaitInsideHalf();
         const TimedWait timed{OtherWaitCounter(RV::OtherWait::PacketSlot), &BackStats::Stamp}; // L4-0
-        if (const std::uint64_t slept = render_thread->WaitPlayedSlept(number - posted.slots.size()); slept != 0) {
-            RV::CheckCounters::Add(RV::checks.slot_wait_sleep_ticks, slept); // PD2-E5-D1
+        const auto wait = render_thread->WaitPlayedTimed(number - posted.slots.size());
+        // DC3-F1 (10.171 item 3): only a slot R had not freed yet is a wait (every packet past the ring's first lap
+        // reached here and was counted before).
+        if (wait.waited) {
+            RV::PostedDispatchCounters::Add(counters.slot_waits, 1);
+        }
+        if (wait.slept != 0) {
+            RV::CheckCounters::Add(RV::checks.slot_wait_sleep_ticks, wait.slept); // PD2-E5-D1
         }
         RT::ThrowIfFatalHalt();
     }
