@@ -15,11 +15,11 @@ Atualizado: 2026-11-30 · `dev` no commit deste handoff · todas as frentes fora
 - **`EDEN_SPECULATIVE_HANDLES=1`** (`afa2b149`, experimento 4.1): braço C do FE na rodada de grupo; teto direto ~0,5 ms.
   **Páginas voláteis:** modo 2 recuperou o quadro, sem ganho frente ao controle histórico (10.116). Três [B] em 10.113.
 - **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia).
-- **Temas Qt** (`ui/temas-v1`): entregas 1 a 6, 6b, 8, 8.4, 8.6, 8.9, 8.12, 8.14 e 8.8 (launcher) aprovadas na nuvem
-  (`desenho-tecnico-ui-temas.md` 8, quadro). Falta o Windows: linhas "Temas Qt" de `windows-pending.md`; aberta a
-  tela cheia deslocada do EmuAmp (espera o log). O `dev` avança por `--ff-only` quando o usuário liberar.
-  Ordem (usuário, 2026-11-30: "até o final", validação depois): 4.2 (metadados, desenho fechado `8.16`, em código),
-  8.1b (lista com detalhes), resto da 7 (painéis), 4.1 (buscador).
+- **Temas Qt** (`ui/temas-v1`): entregas 1 a 6, 6b, 8, 8.4, 8.6, 8.9, 8.12, 8.14, 8.8 (launcher), 4.2 (metadados),
+  8.1b (lista com detalhes), 7a (AA e volume), 7b (VSync) e 4.1a (buscador, `--scrape-metadata`) aprovadas na nuvem
+  (`desenho-tecnico-ui-temas.md` 8, quadro). Falta o Windows: linhas "Temas Qt" de `windows-pending.md`; abertas a
+  tela cheia deslocada do EmuAmp e o "This copy" do FE (esperam o log). O `dev` avança por `--ff-only` quando o
+  usuário liberar. Próximo: 4.1b (tela do buscador), desenhar depois da rodada do `--scrape-metadata` no Windows.
 - `critical-path-study.md` 10.108 e 10.109; `plan.md`.
 
 ## 3. Aguardando validação
