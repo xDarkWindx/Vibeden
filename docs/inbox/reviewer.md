@@ -8,3 +8,7 @@ por posição), que FN1-B3 e HT-B1 pedem, e os diffs das fatias liberadas.
 As fatias que podem seguir estão no parecer. Páginas voláteis (10.112) aguardam F3 com os três bloqueios de 10.113.
 
 **U1 (10.140)** no `dev` em `c3732f2f..e2f83788`; pede-se a leitura do diff (dono único; limpeza no `Reset`; o caminho do `Reset` recusado).
+
+**U2 (10.140)** no `dev` em `521352cc..54b93bbc`. Desvios a ler: janela de 2^16 em vez da distância com sinal pura (página dormente
+na virada); 0 como "nenhum pacote"; o carimbo do `StampWrite` passa a crescer depois de 2^32 (muda o caminho de hoje,
+lado de esperar). Lacuna anotada para o U4: marca grudenta pulada (memo de alvo, pool guardado) também pula a posição.

@@ -5,7 +5,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 
 1. Fatia B2a entrou em `ece8a799`.
 
-2. De `critical-path-study.md` 10.140, com 10.142 e 10.147: U1 (no `dev`, `e2f83788`), **U2 e U3** (U5 parado em lacuna, 10.149) (as marcas de hoje seguem decidindo).
+2. De `critical-path-study.md` 10.140, com 10.142 e 10.147: U1 (no `dev`, `e2f83788`), U2 (no `dev`, `54b93bbc`), **U3** (U5 parado em lacuna, 10.149) (as marcas de hoje seguem decidindo).
    **Não despachar U4** (espera o delta U4-B2 em texto de pacote).
 3. De `critical-path-study.md` 10.141, nesta ordem: FN1 encolhido (no `dev`, `92954afb`; lacuna do F1 em `none` em 10.148), DC1 (no `dev`, `515babf2`) e DC2 (no `dev`, `f2a6b2d7`). **Não despachar IU1, DC3 nem DC4** (deltas de 10.147 e o contrato SB).
 4. De `critical-path-study.md` 10.145: UB0 (no `dev`, `81892ca6`), HD1 (no `dev`, be8847eb) e HD2 (no `dev`, `8fc9eb9f`) e **UB1** (depois do U1). **Não despachar UB2.**
