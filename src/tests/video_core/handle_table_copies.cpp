@@ -1,14 +1,18 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// docs/critical-path-study.md 10.144 (HT1), against the real video_core/buffer_cache/handle_table_copies.h over the real
+// docs/critical-path-study.md 10.144 (HT1, HT2), against the real video_core/buffer_cache/handle_table_copies.h over the real
 // list_page_copies.h table: the words a range reads on a page, the fold of the page verdicts into the range's, and the
 // check of a range with the handle table reader (a copy older than its mutation, a page nobody registered, a copy
 // recorded before the producer's last write, a range covered in part).
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <initializer_list>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -167,4 +171,232 @@ TEST_CASE("handle table copies: the names of the verdicts", "[handle-table-copie
     CHECK(std::string{H::VerdictName(H::Verdict::Unregistered)} == "not registered");
     CHECK(std::string{H::VerdictName(H::Verdict::NoCopy)} == "registered, no copy");
     CHECK(std::string{H::VerdictName(H::Verdict::Stale)} == "changed since the copy");
+}
+
+// docs/critical-path-study.md 10.144 (HT2): the comparison of a range, as the download brought it, with its copies.
+namespace {
+/// The bytes of the copies and of the guest's memory, as a test sees them: both start as the same pattern, and the
+/// copy of a page is the page of `copies` at the same address (the first two pages of the arrays are below Base).
+struct Memory {
+    static constexpr std::uint64_t Pages = 8;
+    static constexpr std::uint64_t Origin = Base - 2 * C::PageSize;
+    std::array<std::uint8_t, Pages * C::PageSize> copies{};
+    std::array<std::uint8_t, Pages * C::PageSize> guest{};
+    std::uint64_t unreadable_page{~std::uint64_t{0}};
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> guest_reads; ///< (address, length)
+
+    Memory() {
+        for (std::size_t i = 0; i < copies.size(); ++i) {
+            copies[i] = guest[i] = static_cast<std::uint8_t>((i * 31 + 7) & 0xFF);
+        }
+    }
+    [[nodiscard]] static std::size_t Index(std::uint64_t address) {
+        REQUIRE(address >= Origin);
+        return static_cast<std::size_t>(address - Origin);
+    }
+    H::Comparison Compare(const Table& table, std::uint64_t address, std::uint64_t size) {
+        return H::CompareRange(
+            table, address, size,
+            [&](std::uint64_t page) -> const std::uint8_t* {
+                return page == unreadable_page ? nullptr : copies.data() + Index(page * C::PageSize);
+            },
+            [&](std::uint64_t at, std::uint8_t* destination, std::uint64_t length) {
+                guest_reads.emplace_back(at, length);
+                std::copy_n(guest.data() + Index(at), length, destination);
+            });
+    }
+};
+} // namespace
+
+TEST_CASE("handle table copies: a current range whose bytes equal the download's agrees", "[handle-table-copies]") {
+    Table table;
+    Memory memory;
+    const std::uint64_t size = 3 * C::PageSize;
+    Register(table, Base, size);
+    Produce(table, Base, size, 10);
+    const auto comparison = memory.Compare(table, Base, size);
+    CHECK(comparison.outcome == H::Outcome::Agree);
+    CHECK(comparison.bytes == size);
+    // A range inside a page, and one that starts in a page and ends in the next, are compared by their own bytes.
+    CHECK(memory.Compare(table, Base + 100, 40).bytes == 40);
+    CHECK(memory.Compare(table, Base + C::PageSize - 8, 16).bytes == 16);
+}
+
+TEST_CASE("handle table copies: a difference in any page of a current range disagrees", "[handle-table-copies]") {
+    const std::uint64_t size = 3 * C::PageSize;
+    for (const std::uint64_t at :
+         {Base + 5, Base + C::PageSize + 9, Base + 2 * C::PageSize + C::PageSize - 1, Base + size - 1}) {
+        INFO(at);
+        Table table;
+        Memory memory;
+        Register(table, Base, size);
+        Produce(table, Base, size, 10);
+        memory.guest[Memory::Index(at)] ^= 0x40;
+        const auto comparison = memory.Compare(table, Base, size);
+        CHECK(comparison.outcome == H::Outcome::Disagree);
+        CHECK(comparison.first_difference == at);
+        CHECK(comparison.bytes == at - Base);
+    }
+    // The copy is the one that differs: the same.
+    Table table;
+    Memory memory;
+    Register(table, Base, size);
+    Produce(table, Base, size, 10);
+    memory.copies[Memory::Index(Base + C::PageSize)] ^= 1;
+    CHECK(memory.Compare(table, Base, size).outcome == H::Outcome::Disagree);
+}
+
+TEST_CASE("handle table copies: only the bytes of the range are compared and read", "[handle-table-copies]") {
+    Table table;
+    Memory memory;
+    Register(table, Base, 2 * C::PageSize);
+    Produce(table, Base, 2 * C::PageSize, 10);
+    // The rest of the pages differ: it is not the range's.
+    memory.guest[Memory::Index(Base)] ^= 1;
+    memory.guest[Memory::Index(Base + C::PageSize + 100)] ^= 1;
+    memory.guest[Memory::Index(Base + 2 * C::PageSize - 1)] ^= 1;
+    const auto comparison = memory.Compare(table, Base + 4, C::PageSize + 10);
+    CHECK(comparison.outcome == H::Outcome::Agree);
+    CHECK(comparison.bytes == C::PageSize + 10);
+    // The guest was asked for the range's bytes only, page by page.
+    REQUIRE(memory.guest_reads.size() == 2);
+    CHECK(memory.guest_reads[0] == std::pair<std::uint64_t, std::uint64_t>{Base + 4, C::PageSize - 4});
+    CHECK(memory.guest_reads[1] == std::pair<std::uint64_t, std::uint64_t>{Base + C::PageSize, 14});
+}
+
+TEST_CASE("handle table copies: a range that is not current is not compared, whatever its bytes say",
+          "[handle-table-copies]") {
+    const std::uint64_t size = 2 * C::PageSize;
+    const auto differing = [](Memory& memory) {
+        memory.guest[Memory::Index(Base + 3)] ^= 1;
+        memory.guest[Memory::Index(Base + C::PageSize + 3)] ^= 1;
+    };
+    {
+        Table table; // never registered
+        Memory memory;
+        differing(memory);
+        CHECK(memory.Compare(table, Base, size).outcome == H::Outcome::Unregistered);
+        CHECK(memory.guest_reads.empty());
+    }
+    {
+        Table table; // registered, no producer
+        Memory memory;
+        differing(memory);
+        Register(table, Base, size);
+        CHECK(memory.Compare(table, Base, size).outcome == H::Outcome::NoCopy);
+        CHECK(memory.guest_reads.empty());
+    }
+    {
+        Table table; // a write after the copy
+        Memory memory;
+        differing(memory);
+        Register(table, Base, size);
+        Produce(table, Base, size, 10);
+        table.NoteMutation(Base + 3, 4, Kind::Draw, C::Reader::HandleTable);
+        table.NoteMutation(Base + C::PageSize + 3, 4, Kind::Draw, C::Reader::HandleTable);
+        CHECK(memory.Compare(table, Base, size).outcome == H::Outcome::Stale);
+        CHECK(memory.guest_reads.empty());
+    }
+    {
+        Table table; // one page current, the other changed: covered in part
+        Memory memory;
+        differing(memory);
+        Register(table, Base, size);
+        Produce(table, Base, size, 10);
+        table.NoteMutation(Base + C::PageSize + 3, 4, Kind::Inline, C::Reader::HandleTable);
+        const auto comparison = memory.Compare(table, Base, size);
+        CHECK(comparison.outcome == H::Outcome::Partial);
+        CHECK(comparison.bytes == 0);
+        CHECK(memory.guest_reads.empty());
+    }
+    {
+        Table table; // an empty range
+        Memory memory;
+        CHECK(memory.Compare(table, Base, 0).outcome == H::Outcome::Unregistered);
+    }
+}
+
+TEST_CASE("handle table copies: a copy that cannot be read yet is not compared, and a difference before it still counts",
+          "[handle-table-copies]") {
+    const std::uint64_t size = 3 * C::PageSize;
+    Table table;
+    Register(table, Base, size);
+    Produce(table, Base, size, 10);
+    {
+        Memory memory;
+        memory.unreadable_page = Base / C::PageSize + 1;
+        const auto comparison = memory.Compare(table, Base, size);
+        CHECK(comparison.outcome == H::Outcome::Unreadable);
+        CHECK(comparison.bytes == C::PageSize); // the page before it was compared and equal
+        CHECK(memory.guest_reads.size() == 1);  // nothing from the unreadable page on is read
+    }
+    {
+        Memory memory;
+        memory.unreadable_page = Base / C::PageSize + 1;
+        memory.guest[Memory::Index(Base + 20)] ^= 1;
+        const auto comparison = memory.Compare(table, Base, size);
+        CHECK(comparison.outcome == H::Outcome::Disagree);
+        CHECK(comparison.first_difference == Base + 20);
+    }
+    {
+        Memory memory;
+        memory.unreadable_page = Base / C::PageSize;
+        const auto comparison = memory.Compare(table, Base, size);
+        CHECK(comparison.outcome == H::Outcome::Unreadable);
+        CHECK(comparison.bytes == 0);
+    }
+}
+
+TEST_CASE("handle table copies: a comparison counts what it found", "[handle-table-copies]") {
+    using K = H::Counter;
+    const auto count = [](H::Outcome outcome, std::uint64_t bytes) {
+        std::array<std::uint64_t, H::NumCounters> counters{};
+        H::Count(H::Comparison{outcome, bytes, 0},
+                 [&](K counter, std::uint64_t amount) { counters[static_cast<std::size_t>(counter)] += amount; });
+        return counters;
+    };
+    const auto at = [](const auto& counters, K counter) { return counters[static_cast<std::size_t>(counter)]; };
+    {
+        const auto counters = count(H::Outcome::Agree, 100);
+        CHECK(at(counters, K::Compared) == 1);
+        CHECK(at(counters, K::Disagree) == 0);
+        CHECK(at(counters, K::Bytes) == 100);
+        CHECK(at(counters, K::Unreadable) == 0);
+    }
+    {
+        const auto counters = count(H::Outcome::Disagree, 30);
+        CHECK(at(counters, K::Compared) == 1);
+        CHECK(at(counters, K::Disagree) == 1);
+        CHECK(at(counters, K::Bytes) == 30);
+    }
+    const std::pair<H::Outcome, K> reasons[] = {{H::Outcome::Partial, K::Partial},
+                                                {H::Outcome::Unregistered, K::Unregistered},
+                                                {H::Outcome::NoCopy, K::NoCopy},
+                                                {H::Outcome::Stale, K::Stale},
+                                                {H::Outcome::Unreadable, K::Unreadable}};
+    for (const auto& [outcome, counter] : reasons) {
+        INFO(H::OutcomeName(outcome));
+        const auto counters = count(outcome, 0);
+        for (std::size_t i = 0; i < H::NumCounters; ++i) {
+            CHECK(counters[i] == (i == static_cast<std::size_t>(counter) ? 1 : 0)); // one reason, and not compared
+        }
+    }
+    // The bytes of the pages compared before an unreadable one are counted, and the range is not compared.
+    const auto unreadable = count(H::Outcome::Unreadable, 4096);
+    CHECK(at(unreadable, K::Bytes) == 4096);
+    CHECK(at(unreadable, K::Compared) == 0);
+}
+
+TEST_CASE("handle table copies: the names of the outcomes and the outcome a verdict gives", "[handle-table-copies]") {
+    CHECK(std::string{H::OutcomeName(H::Outcome::Agree)} == "agree");
+    CHECK(std::string{H::OutcomeName(H::Outcome::Disagree)} == "disagree");
+    CHECK(std::string{H::OutcomeName(H::Outcome::Partial)} == "covered in part");
+    CHECK(std::string{H::OutcomeName(H::Outcome::Unregistered)} == "not registered");
+    CHECK(std::string{H::OutcomeName(H::Outcome::NoCopy)} == "registered, no copy");
+    CHECK(std::string{H::OutcomeName(H::Outcome::Stale)} == "changed since the copy");
+    CHECK(std::string{H::OutcomeName(H::Outcome::Unreadable)} == "copy tick not done");
+    CHECK(H::NotComparedOutcome(H::Verdict::Partial) == H::Outcome::Partial);
+    CHECK(H::NotComparedOutcome(H::Verdict::Unregistered) == H::Outcome::Unregistered);
+    CHECK(H::NotComparedOutcome(H::Verdict::NoCopy) == H::Outcome::NoCopy);
+    CHECK(H::NotComparedOutcome(H::Verdict::Stale) == H::Outcome::Stale);
 }
