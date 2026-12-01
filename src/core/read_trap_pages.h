@@ -58,6 +58,39 @@ template <typename Armed>
     return AsksRasterizer(selective, armed());
 }
 
+/// The runs of guest pages behind device pages [first, end) (port of DeviceMemoryManager::ArmReadTraps of xLichx 1d471c6,
+/// which walks them as UpdatePagesCachedCountNoLock does): `backing(device_page)` gives {process, guest page}, guest page 0
+/// meaning no CPU backing (skipped: nothing to trap there); `emit(process, first_guest_page, count)` runs for each run of
+/// consecutive guest pages of one process, in device order. The arm and, since docs/critical-path-study.md 10.178 GR-B6,
+/// the disarm of a read's area (a device range, whose guest pages need not be contiguous) walk through it.
+template <typename Backing, typename Emit>
+void ForEachGuestRun(u64 first, u64 end, Backing&& backing, Emit&& emit) {
+    using Process = decltype(backing(first).first);
+    Process run_process{};
+    u64 run_begin = 0;
+    u64 run_pages = 0;
+    const auto release = [&] {
+        if (run_pages != 0) {
+            emit(run_process, run_begin, run_pages);
+        }
+        run_pages = 0;
+    };
+    for (u64 page = first; page < end; ++page) {
+        const auto [process, guest_page] = backing(page);
+        if (guest_page == 0) {
+            release();
+            continue;
+        }
+        if (run_pages == 0 || process != run_process || guest_page != run_begin + run_pages) {
+            release();
+            run_process = process;
+            run_begin = guest_page;
+        }
+        ++run_pages;
+    }
+    release();
+}
+
 /// docs/critical-path-study.md 10.168 GR-B2 (recache row): RasterizerMarkRegionCached gave cached pages a permission
 /// (read, with reactive flushing off) while the traps are on: the armed ones among them lose it again (PageMap::Reprotect,
 /// under the mutex), or a fastmem read of an armed page would skip its flush.

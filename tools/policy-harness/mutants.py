@@ -505,6 +505,10 @@ MUTATIONS = [
     ("rtc-site-owner-asks-always", RTC, r'if \(mode == Protection::Owner\) \{\n        return armed\(\);', 'if (mode == Protection::Owner) {\n        return true;'),
     ("rtc-site-block-reads-map", RTC, r'if \(site != ReadSite::Value \|\| !selective\) \{', 'if (!selective || (site != ReadSite::Value && false)) {'),
     ("rtc-site-map-without-selective", RTC, r'if \(site != ReadSite::Value \|\| !selective\) \{', 'if (site != ReadSite::Value) {'),
+    # 10.178 GR-B6: the area of a read is a device range; the map is disarmed by the guest pages behind it.
+    ("rtc-runs-device-pages", RTC, r'release\(\);\n            run_process = process;\n            run_begin = guest_page;', 'release();\n            run_process = process;\n            run_begin = page;'),
+    ("rtc-runs-join-gaps", RTC, r' \|\| guest_page != run_begin \+ run_pages\) \{', ') {'),
+    ("rtc-runs-keep-unbacked", RTC, r'if \(guest_page == 0\) \{\n            release\(\);\n            continue;\n        \}', ''),
     ("rtc-arm-past-uncounted", RTC, r'result\.outside = end - \(first > pages \? first : pages\);', 'result.outside = 0;'),
     # 32.188: the early downloads (trap-early, trap-early-check): the helpers, the fresh bytes, the newest entry, the bound.
     ("rdl-fresh-is-landing", RDL, r'entry\.clean\.ForEachInRange\(addr, size, fresh\);', 'entry.land.ForEachInRange(addr, size, fresh);'),

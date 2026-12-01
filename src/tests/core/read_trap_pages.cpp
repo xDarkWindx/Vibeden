@@ -8,6 +8,7 @@
 #include <atomic>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -97,6 +98,37 @@ TEST_CASE("policy guest_read_protection, read sites: every caller of HandleRaste
     CHECK(static_cast<int>(Protection::Blanket) == 0);
     CHECK(static_cast<int>(Protection::Owner) == 1);
     CHECK(static_cast<int>(Protection::Verify) == 2);
+}
+
+TEST_CASE("policy guest_read_protection, guest runs: a device range walks to runs of guest pages, skipping pages with "
+          "no CPU backing; two runs that are not contiguous stay two (critical-path-study.md 10.178 GR-B6)",
+          "[policy-pure]") {
+    // Device pages 100..108: 100-102 back guest pages 500-502 of process 1, 103 has no backing, 104-105 back 900-901 of
+    // process 1 (not contiguous with 502), 106 backs 902 of process 2, 107 backs 903 of process 2.
+    const auto backing = [](u64 device_page) -> std::pair<int, u64> {
+        switch (device_page) {
+        case 100: return {1, 500};
+        case 101: return {1, 501};
+        case 102: return {1, 502};
+        case 103: return {1, 0};
+        case 104: return {1, 900};
+        case 105: return {1, 901};
+        case 106: return {2, 902};
+        case 107: return {2, 903};
+        default: return {0, 0};
+        }
+    };
+    std::vector<std::tuple<int, u64, u64>> runs;
+    RT::ForEachGuestRun(100, 108, backing, [&](int process, u64 first, u64 count) { runs.emplace_back(process, first, count); });
+    // Guest pages, not device pages: disarming the map with the device range would clear pages 100..107 of the process.
+    CHECK(runs == std::vector<std::tuple<int, u64, u64>>{{1, 500, 3}, {1, 900, 2}, {2, 902, 2}});
+    runs.clear();
+    RT::ForEachGuestRun(103, 104, backing, [&](int process, u64 first, u64 count) { runs.emplace_back(process, first, count); });
+    CHECK(runs.empty());
+    // Guest pages that go backwards are a new run too.
+    const auto backwards = [](u64 device_page) { return std::pair<int, u64>{1, 50 - device_page}; };
+    RT::ForEachGuestRun(0, 2, backwards, [&](int process, u64 first, u64 count) { runs.emplace_back(process, first, count); });
+    CHECK(runs == std::vector<std::tuple<int, u64, u64>>{{1, 50, 1}, {1, 49, 1}});
 }
 
 TEST_CASE("policy native_read_back, read trap pages: arming protects runs of cached pages not armed yet", "[policy-pure]") {
