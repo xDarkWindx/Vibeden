@@ -27,7 +27,11 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "common/fs/path_util.h"
+#include "frontend_common/metadata_scraper/https_transport.h"
+#include "frontend_common/metadata_scraper/scraper.h"
 #include "main_window.h"
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/validate_cli.h"
@@ -42,18 +46,8 @@
 #include <windows.h>
 #endif
 
-// `--validate-theme <folder>` or `--validate-theme=<folder>`: validates a theme package and exits
-// before any window, settings or Vulkan check. Returns -1 when the command line does not ask for it.
-static int RunValidateTheme(int argc, char* argv[]) {
-    constexpr std::string_view option = "--validate-theme";
-    bool requested = false;
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view arg = argv[i];
-        requested = requested || arg == option || arg.starts_with("--validate-theme=");
-    }
-    if (!requested) {
-        return -1;
-    }
+// The command-line modes print to the shell that started them.
+static void AttachParentConsole() {
 #ifdef _WIN32
     // vibeden.exe is a GUI-subsystem program: take the console of the shell that started it, unless
     // the output is already redirected to a file or a pipe. The check must happen BEFORE
@@ -77,6 +71,21 @@ static int RunValidateTheme(int argc, char* argv[]) {
         }
     }
 #endif
+}
+
+// `--validate-theme <folder>` or `--validate-theme=<folder>`: validates a theme package and exits
+// before any window, settings or Vulkan check. Returns -1 when the command line does not ask for it.
+static int RunValidateTheme(int argc, char* argv[]) {
+    constexpr std::string_view option = "--validate-theme";
+    bool requested = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        requested = requested || arg == option || arg.starts_with("--validate-theme=");
+    }
+    if (!requested) {
+        return -1;
+    }
+    AttachParentConsole();
     // The folder is read from the Qt arguments: argv is the ANSI code page on Windows.
     QCoreApplication app(argc, argv);
     const QStringList args = app.arguments();
@@ -98,6 +107,43 @@ static int RunValidateTheme(int argc, char* argv[]) {
         return !DesktopTheme::ReadPackageImage(path, error).isNull();
     };
     const int code = DesktopTheme::ValidateThemeFolder(folder, std::cout, image_validator);
+    std::cout.flush();
+    return code;
+}
+
+// `--scrape-metadata ...` (8.24): fills the scraper's layer (scraped/) of the library metadata
+// from ScreenScraper and TheGamesDB and exits, before settings are loaded (hence --lang). Returns
+// -1 when the command line does not ask for it.
+static int RunScrapeMetadata(int argc, char* argv[]) {
+    bool requested = false;
+    for (int i = 1; i < argc; ++i) {
+        requested = requested || std::string_view(argv[i]) == "--scrape-metadata";
+    }
+    if (!requested) {
+        return -1;
+    }
+    AttachParentConsole();
+    // Titles and the list path come from the Qt arguments as UTF-8: argv is the ANSI code page
+    // on Windows.
+    QCoreApplication app(argc, argv);
+    const QStringList qt_args = app.arguments();
+    std::vector<std::string> args;
+    for (qsizetype i = 1; i < qt_args.size(); ++i) {
+        args.push_back(qt_args[i].toStdString());
+    }
+    const auto transport = MetadataScraper::MakeHttpsTransport();
+    const auto clock = MetadataScraper::MakeSystemClock();
+    const MetadataScraper::Environment environment{
+        Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir), *transport, *clock,
+        [](const char* name) -> std::optional<std::string> {
+            // Read as UTF-16 on Windows and handed over as UTF-8.
+            const QString value = qEnvironmentVariable(name);
+            if (value.isEmpty()) {
+                return std::nullopt;
+            }
+            return value.toStdString();
+        }};
+    const int code = MetadataScraper::RunScrapeCommand(args, environment, std::cout);
     std::cout.flush();
     return code;
 }
@@ -158,6 +204,9 @@ static Qt::HighDpiScaleFactorRoundingPolicy GetHighDpiRoundingPolicy() {
 int main(int argc, char* argv[]) {
     if (const int validate_code = RunValidateTheme(argc, argv); validate_code >= 0) {
         return validate_code;
+    }
+    if (const int scrape_code = RunScrapeMetadata(argc, argv); scrape_code >= 0) {
+        return scrape_code;
     }
 #if YUZU_ROOM
     bool launch_room = false;
