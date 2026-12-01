@@ -4814,6 +4814,7 @@ void ExerciseAppearanceDialog() {
         };
         const auto baseline_orphans = orphans();
         const auto picker_widgets = picker.findChildren<QComboBox*>().size();
+        const auto initial_overlay = combo(picker, "overlayTheme")->currentData().toString().toStdString();
         // The built-in and shipped packages that declare each layer (the overlay packages declare
         // neither; the copies made above are left out).
         const auto with_layer = [&](bool library_layer) {
@@ -4845,7 +4846,8 @@ void ExerciseAppearanceDialog() {
                       (previous_root.isNull() || previous_root == f.host->HostWidget()));
             }
         }
-        CHECK(pick(picker, "interfaceTheme", "classic") && pick(picker, "libraryTheme", "classic") && !picker.Apply());
+        CHECK(pick(picker, "interfaceTheme", "classic") && pick(picker, "libraryTheme", "classic") &&
+              pick(picker, "overlayTheme", initial_overlay.c_str()) && !picker.Apply());
         settle();
         CHECK(f.WidgetCounts().first == baseline.first && orphans() == baseline_orphans);
         // Option rows are rebuilt, not stacked up.
@@ -6623,6 +6625,30 @@ void ExerciseThemeReviewFixes() {
             QApplication::processEvents();
             CHECK(f.host->HostWidget()->isHidden());
             CHECK(game.geometry().x() == 0 && game.width() == f.base.window.width());
+
+            // EmuAmp idle metadata preview in the monitor panel + Vibecoded Magenta palette sync.
+            auto* idle_meta = f.host->HostWidget()->findChild<QWidget*>(QStringLiteral("idle-meta"));
+            auto* meta_title = f.host->HostWidget()->findChild<DesktopTheme::TextLeaf*>(QStringLiteral("meta-title"));
+            CHECK(idle_meta != nullptr && meta_title != nullptr);
+            if (idle_meta != nullptr && meta_title != nullptr) {
+                f.host->SetGameRunning(false);
+                QApplication::processEvents();
+                CHECK(!idle_meta->isHidden());
+                auto* lbl = meta_title->findChild<QLabel*>();
+                CHECK(lbl != nullptr && !lbl->text().isEmpty());
+                f.host->SetGameRunning(true);
+                QApplication::processEvents();
+                CHECK(idle_meta->isHidden());
+                f.host->SetGameRunning(false);
+            }
+            auto vibecoded_pick = DesktopTheme::PickPackage(f.host->Current(), "emuamp", f.host->Packages());
+            DesktopTheme::SyncSharedOption(vibecoded_pick.choice, "emuamp", "palette", "vibecoded",
+                                           f.host->Packages());
+            CHECK(vibecoded_pick.choice.ui_options.at("palette") == "vibecoded" &&
+                  vibecoded_pick.choice.library_options.at("palette") == "vibecoded" &&
+                  vibecoded_pick.choice.overlay_options.at("palette") == "vibecoded");
+            CHECK(!f.host->Apply(vibecoded_pick.choice, f.base.window.size(), f.base.window.size())
+                       .has_value());
         }
     }
 }

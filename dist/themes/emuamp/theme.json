@@ -5,9 +5,9 @@
   "ui": {
     "nativeStatusBar": false,
     "nativeMenuBar": false,
-    "style": {"surface": "#1a1c26", "surfaceAlt": "#232634", "border": "#0b0c12", "text": "#e8ebf4",
-              "textMuted": "#8e94a8", "accent": "#5ceeff", "focus": "#eed282", "radius": 0,
-              "widgetStyle": "fusion", "iconSet": "colorful-dark",
+    "style": {"surface": "#070a0f", "surfaceAlt": "#0f151e", "border": "#1f3a2a", "text": "#6dff90",
+              "textMuted": "#45a862", "accent": "#1c5e3a", "focus": "#eed282", "radius": 0,
+              "font": "Monospace", "widgetStyle": "fusion", "iconSet": "colorful-dark",
               "icons": {"open-file": "art/icon-load.png", "fullscreen": "art/icon-fullscreen.png",
                         "restart": "art/icon-reset.png", "stop": "art/icon-close.png",
                         "settings": "art/icon-settings.png"}},
@@ -22,15 +22,15 @@
                       "look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#eef1f8", "align": "center"}},
          "children": [
            {"type": "row", "gap": 3, "grow": 1, "children": [
-             {"type": "status", "field": "buildName", "minSize": [96, 0], "maxSize": [145, 0],
+             {"type": "status", "id": "lcd-build", "field": "buildName", "minSize": [96, 0], "maxSize": [145, 0],
               "look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#6dff90", "background": "#04070a",
                        "frame": {"image": "package:art/lcd-inset.png", "slice": [3, 3, 3, 3]}, "padding": 2,
                        "align": "left"}},
              {"type": "column", "gap": 1, "grow": 1, "children": [
-               {"type": "status", "field": "activeTime", "label": "ACTIVE:",
+               {"type": "status", "id": "lcd-active", "field": "activeTime", "label": "ACTIVE:",
                 "look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#6dff90", "background": "#04070a",
                          "frame": {"image": "package:art/lcd-inset.png", "slice": [3, 3, 3, 3]}, "padding": 1}},
-               {"type": "status", "field": "gameTitle",
+               {"type": "status", "id": "lcd-title", "field": "gameTitle",
                 "look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#6dff90", "background": "#04070a",
                          "frame": {"image": "package:art/lcd-inset.png", "slice": [3, 3, 3, 3]}, "padding": 1}}]}]},
            {"type": "row", "gap": 14, "children": [
@@ -50,7 +50,22 @@
                       "glyphs": {"collapse": "package:art/glyph-minimize.png", "close": "package:art/glyph-close.png"},
                       "look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#eef1f8", "align": "center"}},
          "children": [
-           {"type": "overlay", "grow": 1}]}]},
+           {"type": "row", "id": "idle-meta", "grow": 1, "gap": 8, "padding": 2, "visibleWhen": "idle", "children": [
+             {"type": "image", "id": "meta-art", "sources": ["cover", "screenshot", "icon"], "fit": "contain",
+              "minSize": [64, 52], "maxSize": [128, 74], "radius": 2},
+             {"type": "column", "grow": 1, "gap": 1, "children": [
+               {"type": "text", "id": "meta-title", "field": "title",
+                "look": {"font": "fonts/VT323-Regular.ttf", "size": 15, "color": "#6dff90"}},
+               {"type": "row", "gap": 10, "children": [
+                 {"type": "text", "id": "meta-dev", "field": "developer",
+                  "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#45a862"}},
+                 {"type": "text", "id": "meta-type", "field": "fileType",
+                  "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#45a862"}},
+                 {"type": "text", "id": "meta-time", "field": "playTime",
+                  "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#5ceeff"}}]},
+               {"type": "text", "id": "meta-desc", "field": "description",
+                "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#9ef7b2"}}]}]},
+           {"type": "overlay", "grow": 1, "visibleWhen": "running"}]}]},
       {"type": "panel", "id": "screen", "title": "VIBEDEN SCREEN", "grow": 1,
        "frame": {"image": "package:art/game-frame.png", "slice": [6, 6, 6, 6]},
        "titleBar": {"background": "#1f222e", "height": 16,
@@ -72,24 +87,56 @@
            {"type": "status", "field": "scale", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#eef2fa", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
            {"type": "status", "field": "resolution", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#eef2fa", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
            {"type": "status", "field": "controller", "label": "INPUT:", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#a8b2c8", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
-           {"type": "status", "field": "battery", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#6dff90", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
-           {"type": "status", "field": "vram", "label": "VRAM:", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#5ceeff", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
-           {"type": "status", "field": "fps", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#5ceeff", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
+           {"type": "status", "id": "chip-battery", "field": "battery", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#6dff90", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
+           {"type": "status", "id": "chip-vram", "field": "vram", "label": "VRAM:", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#5ceeff", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
+           {"type": "status", "id": "chip-fps", "field": "fps", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#5ceeff", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
            {"type": "row", "grow": 1, "children": [
-             {"type": "status", "field": "shaderState", "maxSize": [168, 0],
+             {"type": "status", "id": "chip-shader", "field": "shaderState", "maxSize": [168, 0],
               "states": {"stall": {"text": "SHADERS: STALL", "image": "package:art/led-red.png"},
                          "compiling": {"text": "SHADERS: COMPILING {n}", "image": "package:art/led-orange.png"},
                          "cache": {"text": "SHADERS: CACHE {n}", "image": "package:art/led-green.png"},
                          "idle": {"text": "SHADERS: IDLE", "image": "package:art/led-off.png"}},
               "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#ff9252", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}}]},
-           {"type": "status", "field": "clock", "minSize": [46, 0],
+           {"type": "status", "id": "chip-clock", "field": "clock", "minSize": [46, 0],
             "look": {"font": "fonts/DSEG7Classic-Regular.ttf", "size": 10, "color": "#64f4ff", "background": "#04070a", "padding": 0,
                      "frame": {"image": "package:art/lcd-inset.png", "slice": [2, 3, 2, 3]}}}]}]},
       {"type": "panel", "id": "quick", "visible": false,
        "children": [
          {"type": "setting", "key": "video.antialiasing"},
          {"type": "setting", "key": "video.vsync"},
-         {"type": "setting", "key": "audio.volume"}]}]}
+         {"type": "setting", "key": "audio.volume"}]}]},
+    "options": {
+      "palette": {
+        "name": "Color scheme",
+        "default": "phosphor",
+        "choices": {
+          "phosphor": {"name": "Phosphor Green"},
+          "vibecoded": {
+            "name": "Vibecoded Magenta",
+            "style": {"surface": "#090612", "surfaceAlt": "#150e26", "border": "#4a1b5c",
+                      "text": "#ff5ee0", "textMuted": "#b066c4", "accent": "#6a145c", "focus": "#3bffb0"},
+            "patches": [
+              {"target": "lcd-build", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#ff5ee0", "background": "#07040e",
+                "frame": {"image": "package:art/lcd-inset.png", "slice": [3, 3, 3, 3]}, "padding": 2, "align": "left"}}},
+              {"target": "lcd-active", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#3bffb0", "background": "#07040e",
+                "frame": {"image": "package:art/lcd-inset.png", "slice": [3, 3, 3, 3]}, "padding": 1}}},
+              {"target": "lcd-title", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#ff5ee0", "background": "#07040e",
+                "frame": {"image": "package:art/lcd-inset.png", "slice": [3, 3, 3, 3]}, "padding": 1}}},
+              {"target": "meta-title", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 15, "color": "#ff5ee0"}}},
+              {"target": "meta-dev", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#b066c4"}}},
+              {"target": "meta-type", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#b066c4"}}},
+              {"target": "meta-time", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#3bffb0"}}},
+              {"target": "meta-desc", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f6b8ec"}}},
+              {"target": "chip-battery", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#3bffb0", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}}},
+              {"target": "chip-vram", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#ff5ee0", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}}},
+              {"target": "chip-fps", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#3bffb0", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}}},
+              {"target": "chip-shader", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#ffbe3b", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}}},
+              {"target": "chip-clock", "set": {"look": {"font": "fonts/DSEG7Classic-Regular.ttf", "size": 10, "color": "#ff5ee0", "background": "#07040e", "padding": 0, "frame": {"image": "package:art/lcd-inset.png", "slice": [2, 3, 2, 3]}}}}
+            ]
+          }
+        }
+      }
+    }
   },
   "library": {
     "style": {"surface": "#04070a", "surfaceAlt": "#0d131a", "border": "#222938", "text": "#6dff90",
@@ -98,7 +145,21 @@
     "layout": {"type": "column", "gap": 3, "children": [
       {"type": "search"},
       {"id": "games", "type": "collection", "view": "list", "grow": 1,
-       "rowFields": [{"field": "title"}, {"field": "playTime", "align": "end"}]}]}
+       "rowFields": [{"field": "title"}, {"field": "playTime", "align": "end"}]}]},
+    "options": {
+      "palette": {
+        "name": "Color scheme",
+        "default": "phosphor",
+        "choices": {
+          "phosphor": {"name": "Phosphor Green"},
+          "vibecoded": {
+            "name": "Vibecoded Magenta",
+            "style": {"surface": "#06040d", "surfaceAlt": "#140b24", "border": "#3c1952",
+                      "text": "#ff5ee0", "textMuted": "#b066c4", "accent": "#5c1252", "focus": "#3bffb0"}
+          }
+        }
+      }
+    }
   },
   "overlay": {
     "blocks": ["graph", "fps", "frametime", "ram"],
@@ -110,6 +171,21 @@
     "font": "Monospace",
     "style": {"background": "#04070af2", "border": {"color": "#3e4356", "width": 1}, "radius": 0, "padding": 3,
               "gap": 1, "text": "#eef2fa", "label": "#9aa4b8", "graph": "#000000", "fps": "#ff5a52",
-              "frametime": "#6ca8ff", "good": "#6dff90", "warn": "#ffc145", "bad": "#ff5a52"}
+              "frametime": "#6ca8ff", "good": "#6dff90", "warn": "#ffc145", "bad": "#ff5a52"},
+    "options": {
+      "palette": {
+        "name": "Color scheme",
+        "default": "phosphor",
+        "choices": {
+          "phosphor": {"name": "Phosphor Green"},
+          "vibecoded": {
+            "name": "Vibecoded Magenta",
+            "style": {"background": "#090612f2", "border": {"color": "#ff3ec8", "width": 1},
+                      "text": "#ffe6fa", "label": "#c888d8", "graph": "#04020a", "fps": "#ff3ec8",
+                      "frametime": "#3bffb0", "good": "#3bffb0", "warn": "#ffbe3b", "bad": "#ff3ec8"}
+          }
+        }
+      }
+    }
   }
 }

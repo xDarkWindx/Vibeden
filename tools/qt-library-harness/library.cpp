@@ -797,6 +797,20 @@ void ExerciseMetadataSourceOrder() {
           texts.values.publisher == QStringLiteral("M pub") && texts.values.genre == QStringLiteral("S genre") &&
           texts.values.rating == 0.5 && texts.title_source == MetadataSource::Package);
 
+    // ROM/NUP publisher fallback: fills publisher only when manual and scraper have none.
+    {
+        const QtCommon::GameList::PackageTexts pkg_with_pub{
+            QStringLiteral("P"), QStringLiteral("P dev"), QStringLiteral("P pub")};
+        const auto no_pub_sources = QtCommon::GameList::LibraryMetadataSources{};
+        const auto fallback_pub = QtCommon::GameList::ResolveLibraryTexts(
+            no_pub_sources, pkg_with_pub, QtCommon::GameList::DefaultTextSourceOrder());
+        CHECK(fallback_pub.values.publisher == QStringLiteral("P pub"));
+        const auto with_pub = QtCommon::GameList::ResolveLibraryTexts(
+            QtCommon::GameList::FindLibraryMetadataSources(main_path, id, config_dir), pkg_with_pub,
+            QtCommon::GameList::DefaultTextSourceOrder());
+        CHECK(with_pub.values.publisher == QStringLiteral("M pub"));
+    }
+
     // A source left out is skipped, even when it has the field; "none" leaves only the chain end.
     texts = resolve("manual,scraper");
     CHECK(texts.values.title == QStringLiteral("S") && texts.values.developer == QStringLiteral("S dev"));
