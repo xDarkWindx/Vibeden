@@ -21,7 +21,7 @@ Install by putting the folder inside the `themes` folder of the Vibeden data dir
 (explicit action) or restart Vibeden; the player picks it in Appearance.
 
 Where packages live: only `classic` and the overlay packages are inside the executable. The official themes
-(`studio`, `lounge`, `emuamp`) are folders in `themes/` next to the executable, copied there by the build. Lookup
+(`studio`, `lounge`, `emuamp`, `launcher-demo`) are folders in `themes/` next to the executable, copied there by the build. Lookup
 order: the data directory's `themes/` first, then the one next to the executable; both go through the same checks.
 A folder in the data directory with the ID of a shipped one replaces it (the log names both paths): copy the shipped
 folder there and edit it. "Copy" in Appearance makes an editable copy under a new ID in the data directory. A saved
@@ -37,6 +37,15 @@ of `ui`, `library` and `overlay` is required.
   bar art, `look` on every status leaf and button, LED images, the font files `fonts/VT323-Regular.ttf` and
   `fonts/DSEG7Classic-Regular.ttf` (OFL), a playlist-like `library` and an LCD `overlay`. Fullscreen shows only the
   game, as with any theme. Its cost in windowed mode is measured once on Windows and written here.
+- The shipped `launcher-demo` (Launcher) is a launcher home to copy from: a 64 px rail of icon buttons (a `panel`
+  with a nine-slice fill), a control band shown only while a game runs (`visibleWhen: running`, beside the game, not
+  over it), a hero (200 px cover with `radius`, a 22 pt Medium title from `fonts/Inter-Medium.ttf`, Play), a strip of
+  72 px icon cards (`cardSize`, an `icon` field, `artRadius`), "All games" and "Home" through `library-variant`, an
+  overlay card, and Inter (OFL) as two static files. A transparent `package:` image with `grow` holds the free space
+  where the layout should not stretch (the format has no spacer node). Left out on purpose: links to web pages (no
+  URL command), a saves window and a shader cache eraser (not theme features), a single graphics menu (menus are
+  not themed), a bar that hides itself over the game (the game is a native surface), a 30-sample "low" figure (`tail`
+  shows the 1% low) and a checked state for the rail's icons.
 - Picking the interface of a package that also has `library` or `overlay` layers (View → Themes or Configure → UI)
   takes those along once, each on its defaults; afterwards each layer changes on its own.
 - `ui` is the window layer; its layout must contain exactly one `libraryHost` node, and may hold one `gameSurface`

@@ -4332,7 +4332,7 @@ void ExerciseAppearanceDialog() {
     };
     ThemeFixture f;
     auto catalog = build();
-    CHECK(catalog.builtins.size() == DesktopTheme::BuiltinIds.size() && catalog.shipped.size() == 3 &&
+    CHECK(catalog.builtins.size() == DesktopTheme::BuiltinIds.size() && catalog.shipped.size() == 4 &&
           catalog.externals.size() == 1 && !catalog.problems.empty());
     f.host->SetPackages(catalog.manifests, DesktopTheme::ResourceIndex(catalog));
     CHECK(f.Apply("classic"));
@@ -4528,7 +4528,7 @@ void ExerciseAppearanceDialog() {
             }
             return ids;
         };
-        CHECK(with_layer(false).size() == 4 && with_layer(true).size() == 4);
+        CHECK(with_layer(false).size() == 5 && with_layer(true).size() == 5);
         for (const auto& ui : with_layer(false)) {
             for (const auto& library : with_layer(true)) {
                 QPointer<QWidget> previous_root = f.host->HostWidget();

@@ -40,6 +40,7 @@ SHIPPED = ["src/yuzu/theme/packages/classic/theme.json",
            "dist/themes/studio/theme.json",
            "dist/themes/lounge/theme.json",
            "dist/themes/emuamp/theme.json",
+           "dist/themes/launcher-demo/theme.json",
            "tools/theme-manifest-harness/fixtures/vitrine.json",
            "tools/theme-manifest-harness/fixtures/painel-jogo.json",
            "tools/theme-manifest-harness/fixtures/pecas-emuamp.json"] + [

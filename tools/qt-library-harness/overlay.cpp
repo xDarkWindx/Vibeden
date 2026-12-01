@@ -314,8 +314,9 @@ void ExercisePresets() {
     };
     DesktopTheme::AppearancePicker picker(context);
     auto* combo = picker.findChild<QComboBox*>(QStringLiteral("overlayTheme"));
-    // The five overlay packages and EmuAmp's overlay layer.
-    CHECK(combo != nullptr && combo->count() == 6 && combo->findData(QStringLiteral("emuamp")) >= 0 &&
+    // The five overlay packages and the overlay layers of EmuAmp and the launcher demo.
+    CHECK(combo != nullptr && combo->count() == 7 && combo->findData(QStringLiteral("emuamp")) >= 0 &&
+          combo->findData(QStringLiteral("launcher-demo")) >= 0 &&
           combo->currentData().toString() == QStringLiteral("overlay-padrao"));
     CHECK(picker.findChild<QComboBox*>(QStringLiteral("overlayOption:cor")) == nullptr);
     combo->setCurrentIndex(combo->findData(QStringLiteral("neon")));

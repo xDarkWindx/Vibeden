@@ -1,0 +1,89 @@
+{
+  "formatVersion": 1,
+  "id": "launcher-demo",
+  "name": "Launcher",
+  "ui": {
+    "style": {"surface": "#111113", "surfaceAlt": "#1b1b1f", "border": "#2a2a30", "text": "#ececf1",
+              "textMuted": "#9a9aa8", "accent": "#a78bfa", "focus": "#a78bfa", "radius": 8,
+              "widgetStyle": "fusion", "font": "fonts/Inter-Regular.ttf",
+              "icons": {"open-file": "icons/open-file.png", "add-directory": "icons/add-folder.png",
+                        "settings": "icons/settings.png", "pause-toggle": "icons/pause.png",
+                        "restart": "icons/restart.png", "stop": "icons/stop.png",
+                        "fullscreen": "icons/fullscreen.png"},
+              "statusChips": {"renderer": {"border": "#2a2a30", "text": "#9a9aa8"},
+                              "gpu-accuracy": {"border": "#2a2a30", "text": "#9a9aa8"},
+                              "dock-mode": {"border": "#2a2a30", "text": "#9a9aa8"},
+                              "filter": {"border": "#2a2a30", "text": "#9a9aa8"},
+                              "aa": {"border": "#2a2a30", "text": "#9a9aa8"},
+                              "volume": {"border": "#2a2a30", "text": "#9a9aa8"}}},
+    "layout": {"type": "row", "children": [
+      {"id": "rail", "type": "panel", "minSize": [64, 0], "maxSize": [64, 0], "padding": 11,
+       "frame": {"image": "package:art/rail.png", "slice": [1, 1, 1, 1]}, "children": [
+        {"type": "column", "children": [
+          {"type": "actions", "presentation": "iconButtons", "maxSize": [0, 120],
+           "items": ["open-file", "add-directory", "settings"],
+           "look": {"padding": 0, "frame": {"image": "package:art/key.png", "slice": [8, 8, 8, 8]},
+                    "pressedFrame": {"image": "package:art/key-down.png", "slice": [8, 8, 8, 8]}}}]}]},
+      {"id": "main", "type": "column", "grow": 1, "children": [
+        {"id": "controls", "type": "row", "visibleWhen": "running", "padding": 8, "children": [
+          {"type": "actions", "presentation": "iconButtons", "maxSize": [200, 0],
+           "items": ["pause-toggle", "restart", "stop", "fullscreen"],
+           "look": {"padding": 0, "frame": {"image": "package:art/key.png", "slice": [8, 8, 8, 8]},
+                    "pressedFrame": {"image": "package:art/key-down.png", "slice": [8, 8, 8, 8]}}}]},
+        {"type": "libraryHost", "grow": 1, "visibleWhen": "idle"},
+        {"type": "gameSurface", "grow": 1, "visibleWhen": "running"}]}]}
+  },
+  "library": {
+    "style": {"surface": "#111113", "surfaceAlt": "#1b1b1f", "border": "#2a2a30", "text": "#ececf1",
+              "textMuted": "#9a9aa8", "accent": "#a78bfa", "focus": "#a78bfa", "radius": 8,
+              "font": "fonts/Inter-Regular.ttf",
+              "icons": {"play": "icons/play.png", "add-directory": "icons/add-folder-light.png"}},
+    "layout": {"id": "page", "type": "column", "padding": 40, "gap": 32, "children": [
+      {"id": "hero", "type": "details", "children": [
+        {"type": "row", "gap": 36, "children": [
+          {"id": "cover", "type": "image", "sources": ["cover", "icon", "package:art/placeholder.png"],
+           "fit": "cover", "radius": 18,
+           "minSize": [200, 200], "maxSize": [200, 200]},
+          {"type": "column", "gap": 20, "grow": 1, "children": [
+            {"type": "text", "field": "title", "grow": 1,
+             "look": {"font": "fonts/Inter-Medium.ttf", "size": 22, "align": ["left", "bottom"]}},
+            {"type": "actions", "items": [{"command": "play", "label": "Play"}], "emphasis": "primary"}]}]}]},
+      {"id": "shelf", "type": "row", "gap": 16, "children": [
+        {"type": "column", "children": [
+          {"id": "more", "type": "actions", "maxSize": [0, 76],
+           "items": [{"command": "library-variant:grid", "label": "All games"},
+                     {"command": "add-directory", "label": "Add folder"}]}]},
+        {"id": "games", "type": "collection", "view": "carousel", "grow": 1, "visibleNeighbors": 7,
+         "cardSize": 72, "artRadius": 12,
+         "rowFields": [{"field": "icon"}, {"field": "title", "look": {"size": 9, "color": "#c9c9d3"}}]}]},
+      {"id": "rest", "type": "image", "grow": 1, "sources": ["package:art/space.png"]}]},
+    "variants": {
+      "home": [],
+      "grid": {"layout": {"type": "row", "padding": 24, "gap": 24, "children": [
+        {"type": "column", "grow": 3, "gap": 12, "children": [
+          {"type": "row", "gap": 8, "children": [
+            {"type": "actions", "items": [{"command": "library-variant:home", "label": "Home"},
+                                          {"command": "add-directory", "label": "Add folder"}]},
+            {"type": "search", "grow": 1}]},
+          {"id": "games", "type": "collection", "view": "grid", "grow": 1, "cardSize": 96, "artRadius": 12,
+           "rowFields": [{"field": "icon"}, {"field": "title", "look": {"size": 9, "color": "#c9c9d3"}}]}]},
+        {"id": "side", "type": "details", "grow": 1, "gap": 12, "maxSize": [360, 0], "children": [
+          {"type": "image", "sources": ["cover", "icon", "package:art/placeholder.png"], "fit": "contain",
+           "radius": 18, "align": ["start", "start"], "minSize": [0, 300], "maxSize": [0, 300]},
+          {"type": "text", "field": "title", "look": {"font": "fonts/Inter-Medium.ttf", "size": 16}},
+          {"type": "text", "field": "description", "look": {"color": "#c9c9d3"}},
+          {"type": "actions", "items": [{"command": "play", "label": "Play"}], "emphasis": "primary"},
+          {"type": "image", "grow": 1, "sources": ["package:art/space.png"]}]}]}}
+    }
+  },
+  "overlay": {
+    "blocks": ["fps", "frametime", "graph", "tail", "ram", "ramFree", "vram", "vramFree"],
+    "anchor": "topRight",
+    "margin": 16,
+    "font": "Inter",
+    "style": {"background": "#16161ae8", "border": {"color": "#ffffff16", "width": 1}, "radius": 16,
+              "padding": 12, "gap": 6, "text": "#ececf1", "label": "#9a9aa8", "graph": "#1b1b1f",
+              "fps": "#a78bfa", "frametime": "#ececf1", "good": "#ececf1", "warn": "#f5b04b",
+              "bad": "#f87171"}
+  }
+}

@@ -694,7 +694,7 @@ int main() {
         const auto with_builtins = BuildCatalog(shipped, themes_dir, "dist/themes", decoder);
         check(!with_builtins.builtin_error && with_builtins.builtins.size() == BuiltinIds.size() &&
                   with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "overlay-padrao" &&
-                  with_builtins.shipped.size() == 3 && with_builtins.overrides.empty() &&
+                  with_builtins.shipped.size() == 4 && with_builtins.overrides.empty() &&
                   with_builtins.warning_counts.empty() &&
                   with_builtins.problems.size() == discovered.problems.size(),
               "the built-in and the dist/themes packages load, without warnings or problems");
