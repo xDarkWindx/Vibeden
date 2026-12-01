@@ -4,6 +4,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 #include <QWidget>
 #include "common/settings_enums.h"
@@ -16,6 +17,8 @@ class System;
 namespace Ui {
 class ConfigureUi;
 }
+
+class QListWidget;
 
 class ConfigureUi : public QWidget {
     Q_OBJECT
@@ -53,6 +56,10 @@ private:
     void UpdateSecondRowComboBox(bool init = false);
 
     void UpdateWidthText();
+
+    // The two metadata source lists (8.16): checked items in their order form the setting.
+    void FillSourceOrderList(QListWidget* list, const std::string& setting, bool images);
+    [[nodiscard]] static std::string SourceOrderText(const QListWidget* list);
 
     std::unique_ptr<Ui::ConfigureUi> ui;
     DesktopTheme::AppearancePicker* appearance = nullptr;
