@@ -1,6 +1,6 @@
 # Handoff: codador
 
-Atualizado: 2026-11-30 · branch `ui/temas-v1`
+Atualizado: 2026-12-01 · branch `ui/temas-v1`
 
 ## 1. Agora
 
@@ -16,7 +16,7 @@ Atualizado: 2026-11-30 · branch `ui/temas-v1`
 - **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).
 - Micro-delta final **BC4-B5** (QC-1) entregue em `0991ef8` (`draw-path-plan.md` 32.112); aguarda revisão do diff. BC3-B7 e BC4-B1 aprovados (32.113).
 - Próximo na fila: Bloco Crítico 4 (32.100).
-- **Temas Qt** (`ui/temas-v1`, `desenho-tecnico-ui-temas.md` 8): `5a`, `5b`, `6`, `8`, `6b` e `8.4` entregues (relatos 6.3, 8.3, 6b.1, 8.5); aguardam revisor e Windows. Depois: `8.1c`.
+- **Temas Qt** (`ui/temas-v1`, `desenho-tecnico-ui-temas.md` 8): `4.2` (prioridade das fontes de metadados) entregue no relato 8.17; aguarda revisor e Windows. Depois: `8.1b`.
 
 ## 2. Leia antes de agir
 

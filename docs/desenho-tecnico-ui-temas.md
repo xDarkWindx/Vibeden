@@ -155,7 +155,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.12 | Temas fora do executável (desenho fechado `8.12`) | aprovado (`8.12-B1` fechado em `0b6dac63`); falta o Windows. |
 | 8.14 | Ajuste do Lounge (relato `8.14`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 8.1 | Prova "launcher" (desenho fechado `8.8`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
-| 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | desenho aprovado (`8.16-B1` fechado no item 7); em código. |
+| 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | entregue (relato 8.17); falta o Windows |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
@@ -174,7 +174,7 @@ Para uma cópia extraída, crie `vibeden-game.json` ao lado do arquivo `main` ef
 }
 ```
 
-Os campos são independentes e opcionais. A imagem fica ao lado do JSON, em PNG ou JPEG. O arquivo específico da cópia tem precedência por campo sobre o arquivo por ID. Depois vêm os metadados do loader. Para jogos abertos pelo `main` sem título, mostrar o ID real do programa quando disponível. Se o ID for zero, usar o nome da pasta. Para o ícone, usar o padrão quando nenhuma imagem estiver disponível. Atualize a lista de jogos após editar o arquivo. Os campos só afetam a apresentação do catálogo. O boot e a configuração por jogo continuam usando o caminho e o ID da entrada.
+Os campos são independentes e opcionais: `title`, `description`, `icon`, `developer`, `publisher`, `genre`, `releaseDate` (`AAAA`, `AAAA-MM` ou `AAAA-MM-DD`), `players` (texto de até 32 caracteres) e `rating` (número de 0 a 1). Campo de tipo ou forma errados é recusado sozinho; chave desconhecida não recusa o arquivo; os dois dão uma linha de log por arquivo. A imagem fica ao lado do JSON, em PNG ou JPEG. O arquivo específico da cópia tem precedência por campo sobre o arquivo por ID. A camada do buscador, `library-metadata/<ID>/scraped/metadata.json` e `media/<ID>/scraped/`, tem o mesmo formato; a ordem entre as fontes (8.16) se escolhe em Configurar → UI e fica em `metadata_text_order` e `metadata_image_order` (`none` desliga todas). Sem mudar a ordem, vêm depois os metadados do loader. Para jogos abertos pelo `main` sem título, mostrar o ID real do programa quando disponível. Se o ID for zero, usar o nome da pasta. Para o ícone, usar o padrão quando nenhuma imagem estiver disponível. Atualize a lista de jogos após editar o arquivo. Os campos só afetam a apresentação do catálogo. O boot e a configuração por jogo continuam usando o caminho e o ID da entrada.
 
 Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que aponta para `updates/655360/exefs/main`. Com o exemplo acima, conferir título pesquisável e ícone sob árvore, grade e carrossel, e confirmar o mesmo programa no boot. Repetir com ícone inválido, título omitido e JSON removido. Para um `main` sem título, conferir o ID pesquisável e, numa entrada sem ID, o nome da pasta.
 
@@ -334,6 +334,26 @@ Aceite no Windows: um jogo com `scraped/metadata.json` e `media/<ID>/scraped/cov
 **Parecer de desenho (revisor, 2026-12-01):** um [B], `8.16-B1` (faltava o portador por fonte), fechado pelo item 7 (planejador, mesmo dia); as [D] de log por arquivo, arredondamento do `rating` e cache entraram nos itens 1, 2 e 5.
 
 O rascunho 4.2 e o de vídeo e efeitos da v1.1 estão no [registro](history/desenho-tecnico-ui-temas-record.md).
+
+### 8.17 Relato: prioridade das fontes de metadados (codador, 2026-12-01; `6b486c3d..d685455d`)
+
+```text
+Item: 4.2 (desenho 8.16). Commits: `6b486c3d..d685455d` (4 commits) + docs. Relato: `desenho-tecnico-ui-temas.md` 8.17.
+Harnesses: qt-library-harness: 17 casos / 3694 e 3708 asserções (antes 16 / 3579 e 3593), 1 build, 100% e 150%; theme-manifest-harness: 805 asserções (antes 798), schema 600 casos (antes 588), path_lint 57.
+Mutações: 17 de 17 derrubadas por asserção (15 em library_metadata, media_provider, game_list, leaves; 2 no manifesto); controle 0 de 1.
+msvc-check: 0 achados (1 checked, 16 not checked: Qt). qt-check: 36 ok, mais worker.cpp, library_metadata.cpp e model.cpp ok.
+Não compilou na nuvem: nenhum (configure_ui.ui só pelo uic local).
+Só o Windows confirma: o aceite de 8.16 e as duas listas de Configurar → UI (arrastar, caixa, rescan).
+Custo esperado: nenhum caminho por draw; por entrada da varredura, uma leitura a mais (`scraped/metadata.json`) e a cópia do NACP que o loader já tem.
+Lacunas locais decididas: `none` guarda a lista vazia; `players` até 32 caracteres; contador conta o ícone pela primeira fonte presente.
+Parei por: fim da entrega.
+```
+
+- Lista vazia: `Setting::LoadString("")` (`src/common/settings_setting.h`) devolve o padrão, então o texto vazio voltaria ao padrão no reinício; `none` é a lista vazia e texto vazio é inválido (erro e padrão).
+- Desenvolvedor do pacote: `ReadControlData` do loader; títulos instalados na NAND/SD (`AddTitlesToGameList`) não dão desenvolvedor, porque o loader do NCA de programa não traz o NACP.
+- Trocar a ordem de imagens não redesenha ícone já pintado no Clássico (`RequestVisibleLegacyIcons` pula pixmap do mesmo tamanho); vale a varredura que Configurar → UI pede. O teste segue esse caminho.
+- O aviso por campo da leitura virou uma linha por arquivo (`refused fields [...]; unknown keys [...]`); o teste antigo de 2.3-D6 mudou para o formato novo.
+- Reaproveitado: `RequestGameListUpdate` (o `ApplyConfiguration` já pedia varredura a cada aplicar), `CancelAll` do provedor, `LeafRow`/`TextFor` do harness.
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
