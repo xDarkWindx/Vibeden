@@ -156,7 +156,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.14 | Ajuste do Lounge (relato `8.14`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 8.1 | Prova "launcher" (desenho fechado `8.8`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | entregue (relato 8.17); falta o Windows |
-| 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 4.2. |
+| 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | desenho em revisão; em código depois. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -223,73 +223,22 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
 
-### 8.15 Relato: prova "launcher" (codador, 2026-12-01; `89404f7a..77f996ed`; desenho 8.8)
+### 8.18 Desenho fechado: prova "lista com detalhes" (planejador, 2026-12-01; substitui o rascunho 8.1b)
 
-```text
-Item: 8.8, cinco peças gerais e o pacote launcher-demo. Commits: `89404f7a` (look em text e rowFields), `6eb0bf5f` (library-variant), `91e0531c` (radius e artRadius), `c2ce2ae7` (cardSize; Lounge fit), `a7d78f5c` (campo icon = arte quadrada), `d2be6c98` (imagem sem fonte recolhe), `27c3b34b` (align vertical do text), `b9141033` (Lounge), `c6cbf63d` (fonte do look vence a folha da camada), `acd29c88` (prévia de variantes e overlay), `77f996ed` (pacote).
-Harnesses: theme-manifest 798; schema_check 588; path_lint 57; qt-library 16/3579 (100%) e 16/3593 (150%), run.sh oficial.
-Mutações: 19 derrubadas, 2 sobreviveram e o código saiu (agendar arte no resize já existia; tamanho guardado ao recolher era redundante).
-qt-check `19415d33` 35 ok; msvc-check `19415d33` 0 achados.
-Só o Windows confirma: launcher-demo e Lounge em 1280×720 e tela cheia; Inter Medium no título; ícones PNG no trilho e na faixa de controles; "All games"/"Home" salvam a variante.
-Parei por: fim da entrega.
-```
+Classe: **localizada** (três peças pequenas do formato e um pacote). Usa a 8.8 (`look` em `text` e `rowFields`) e a 4.2 (`8.16`: campos `developer`, `publisher`, `genre`, `releaseDate`, `players`, `rating`). Referência: o print de um tema do EmulationStation que o usuário mandou; nada dele entra no pacote (logo de sistema, arte, fonte), só a ideia de layout.
 
-- **Dado:** `dist/themes/launcher-demo/` (trilho `panel` com moldura, faixa `visibleWhen: running`, destaque, faixa de ícones 72 px, variantes `home` e `grid`, overlay; Inter em duas instâncias estáticas, `fonts/SOURCES.md`); Lounge com `cardSize: fit`, título 26 pt que absorve o lugar do logo.
-- **Código, geral:** `look` em `text` (`font`, `size`, `color`, `align`, este também `[horizontal, vertical]`) e em `rowFields` (`font`, `size`, `color`); comando `library-variant:<nome>` (só na biblioteca, nome checado com caminho JSON, salva como o menu); `image.radius` e `collection.artRadius`; `cardSize` (`fit` só no carrossel, ou largura da arte 32 a 512); `image` sem nenhuma fonte some com o espaço.
-- **Lacunas decididas:** cantos da arte do cartão por `artRadius` (não pelo `radius` do estilo, para não mudar os pacotes atuais); um campo `icon` num cartão passa a ser a arte (antes ignorado em silêncio); voltar à base exige declará-la como variante (`"home": []`); `look` de `text` vai na folha do rótulo, porque a folha da raiz da biblioteca impunha a família; ícones em PNG (a build não tem o plugin SVG garantido).
-- **Coube:** trilho, destaque com capa 200 e cantos 18, título 22 pt Medium, Jogar violeta, faixa de ícones com título, "All games"/"Add folder", grade com detalhes, cartão do overlay, paleta e raio 8, chips.
-- **Virou peça:** os cinco itens da 8.8, o `align` vertical do `text` e o campo `icon` em cartões.
-- **Ficou fora:** links e doação, janela de saves e limpar cache de shaders, menu GRAPHICS único, barra que some sobre o jogo, "low" de 30 amostras, estado marcado do trilho; nó espaçador (contornado na biblioteca com imagem transparente; na interface não há, e o trilho fica centrado na vertical); tamanho do ícone dos botões (16 px; a referência usa 22); ícone para `library-variant` (chaves de `icons` são IDs simples); `look` em `actions` da biblioteca (Jogar sem Medium).
-- Prévia: `<id>-<variante>-*.png` e `<id>-overlay.png` no harness (`tools/README.md`).
-
-### 8.14 Relato: tema Lounge (codador, 2026-12-01; `8aedca1c..ac9a022e`; pedido do usuário, print do Windows)
-
-```text
-Item: Lounge feio no print do usuário (faixa com caixa e barra, foco à esquerda, vizinhos miúdos, título sobre a borda, destaque vazio, sem fundo sem captura). Commits: `8aedca1c` (prévia de qualquer pacote), `6c005a0d` (cartão: sala para o brilho), `c8b3f82a` (carrossel: sem moldura, barra nem fundo), `ac9a022e` (dado do Lounge).
-Harnesses: theme-manifest 771; schema_check 550; path_lint 57; qt-library 16/3465 (100%) e 16/3479 (150%), com 2 casos novos de verificação em `ExerciseDepthCarousel` e `ExerciseCardGlowRoom`.
-Mutações: 3 derrubadas (cartão sem a sala do brilho; carrossel sem folha própria; carrossel sem a barra desligada).
-qt-check `ffa3b0ec` 35 ok; msvc-check `ffa3b0ec` 0 achados (2 conferidos, 4 Qt não conferidos).
-Só o Windows confirma: o Lounge com tamanho de ícone Grande (128) e Tamanho total (256) numa janela de 1280×720 e em tela cheia; o padrão (64) deixa a arte do cartão em 96×128 e o Lounge continua miúdo.
-Parei por: fim da entrega.
-```
-
-- **Dado** (`dist/themes/lounge/theme.json`, nada de código por tema): `focusAnchor` 0,5; `neighborScale` 0,88 (era 0,85), `overlap` 0 (era 0,4), `tiltStep` fora (era 8), `visibleNeighbors` 4; o título do cartão não é mais coberto pelo vizinho; `focusGlow` 16 e `radius` 14, `surfaceAlt` e `border` escolhidos; fundo `["screenshot", "cover", "icon"]` (o jogo sempre tem ícone); destaque (`info`) com `maxSize` 760 de largura, logo `grow: 1` encostado embaixo (`align: ["start", "end"]`, sem teto de altura) para o texto ficar colado à faixa e o espaço que sobra ficar em cima, sobre o fundo; faixa `grow` 3 e destaque `grow` 2.
-- **Código, só o que é defeito geral do formato** (todo tema com carrossel e `focusGlow` os teria): (a) `GameCarousel` ganha folha própria `border: none` (e `background: transparent` em profundidade), porque a regra `QAbstractItemView` da folha do tema (borda e fundo opacos, `style_apply.cpp`) o fechava numa caixa que escondia o fundo; em profundidade a barra horizontal também sai (a posição do foco substitui a rolagem). A faixa plana mantém a barra e o fundo da regra do tema. (b) `GameCard`: o corpo do cartão fica recuado do brilho também sem seleção, arte e título ficam no corpo, e o tamanho do cartão soma o brilho (`CardDecorCache::Get(..., glow_room)`, linhas da árvore e da lista não mudam).
-- Lacunas decididas: o tamanho do cartão focado vem só de Configurar → UI → tamanho do ícone (largura da arte = máx(96, tamanho), 3:4); o formato não tem chave de tamanho de cartão, então o Lounge com o padrão 64 tem cartões pequenos e o "cartão focado grande" depende da configuração do jogador. Janela mais baixa que o cartão (256 em 720p) corta o cartão embaixo (`BaseSize` limita à altura da faixa, a arte não encolhe).
-- Fora (peças gerais já desenhadas): título grande do destaque pede `look` em `text` da biblioteca (8.8 item 1); sem ele, o jogo sem logo mostra o título pequeno. A imagem do destaque não recolhe quando falta (a vaga do logo fica vazia em cima).
-- Pré-existente neste ambiente: o binário incremental da prévia (`qtfast`) falha em `overlay.cpp:242` (também sem as mudanças); o `run.sh` oficial passa.
-- Prévia: `THEME_PREVIEW_PACKAGE=<id>` (padrão `emuamp`) e `THEME_PREVIEW_ICON_SIZE=<n>` no harness Qt (`tools/README.md`); oito jogos com arte parcial e foco no meio, `lounge-idle-*.png` (com arte), `lounge-bare-*.png` (só ícone). O harness acrescenta o jogo "Sample" da própria fixture, então a lista tem nove.
-
-### 8.8 Desenho fechado: prova "launcher" (planejador, 2026-11-30; substitui o rascunho 8.1)
-
-Classe: **localizada** (duas peças pequenas do formato e um pacote). Usa a 6b, a 8.4 e a 8.6. Referência: tela inicial do Fritchii v6.5 (`15345d1`, `src/yuzu/fritchii/home.cpp`, `style.qss`, `game_controls.cpp`, `perf_overlay.cpp`), inventário em `findings.md` (tela inicial do Fritchii). Pacote `launcher-demo`: nome genérico, sem marca, logo, ícone ou link do Fritchii; ícones e arte nossos, fonte Inter (OFL) Regular e Medium por `look.font`.
+Pacote `list-details-demo` em `dist/themes/`: biblioteca com a lista de títulos à esquerda (`collection` `list`, `rowFields` `title` com `look` grande e cor apagada para o item não selecionado) e, à direita, `details` com um `stack` (captura `screenshot`, `cover` como reserva, e por cima a capa pequena encostada no canto inferior direito), o título, uma linha de metadados e a sinopse. Cores e fonte próprias; a interface usa a do Clássico.
 
 Peças gerais:
-1. **`look` em `text` da biblioteca** (`font`, `size`, `color`, `align`; mesma validação da 8.6): título grande no destaque (30 px, Medium). Vale também para `rowFields` (tamanho e cor do item não selecionado, lacuna da 8.1b).
-2. **Comando `library-variant:<nome>`:** troca a variante ativa da camada `library` (a mesma escolha que Configurar → UI guarda em `libv`). Só em `actions` da camada `library`; o nome tem de existir nas variantes do pacote, senão erro com caminho JSON. Cobre o "Todos os jogos" e a volta.
-3. **Cantos da imagem:** `image` respeita o `radius` do estilo; se hoje não respeita, ganha a chave `radius` (capa do destaque com 18, ícones da faixa com 12).
-4. **Cartão do tamanho da faixa** (lacuna da 8.14): `collection` ganha `cardSize` (`fit`: a altura do cartão segue a da faixa e a arte encolhe junto; ou px); sem a chave, o tamanho de ícone do jogador, como hoje. O Lounge passa a usar `fit`.
-5. **Imagem sem fonte recolhe** (lacuna da 8.14): `image` sem nenhuma das `sources` disponível não ocupa espaço (o logo ausente do Lounge deixa de ser um vão em cima do título).
+1. **`text.format: "stars"`** (só com `field: "rating"`): desenha `count` símbolos (padrão 5) em vez do texto `x/5` da 8.16; `glyphs` opcional `{full, half, empty}`, padrão `★` e `☆`, sem meia estrela, arredondando para a estrela inteira mais próxima; com `half` declarado, arredonda para a meia. `format` em outro campo é erro com caminho JSON. A cor vem do `look`.
+2. **`text.icon`:** uma imagem `package:` desenhada à esquerda do texto, na altura da linha; recolhe junto do texto quando o campo falta. Arquivo ausente ou inválido segue a regra de recurso do pacote (recusa na carga, como as outras imagens `package:`).
+3. **`text.prefix`:** texto fixo do pacote antes do valor (`"Players: "`), não traduzido, como os rótulos de `actions` (8.9 item 1); recolhe com o campo.
 
-Pacote:
-- **`ui`:** trilho de 64 px à esquerda (`actions` `iconButtons`: `open-file`, `add-directory`, `settings`), `libraryHost` e `gameSurface`; com o jogo rodando, uma faixa `visibleWhen: running` acima do jogo com `pause-toggle`, `restart`, `stop`, `fullscreen` (no lugar da barra flutuante: nada fica sobre a superfície nativa, 6b item 5). Barra de status nativa mantida.
-- **`library`**, variante `home` (padrão): destaque (capa 200×200, título, Jogar `emphasis: primary` violeta), faixa de até 7 ícones de 72 px com o título embaixo (`carousel` plano, `visibleNeighbors` 7), e `actions` com `library-variant:grid` e `add-directory`. Variante `grid`: grade com detalhes e `library-variant:home`. O destaque segue o foco; nenhum padrão por ID (o Fritchii põe o Ocarina, proibido aqui).
-- **`overlay`:** cartão escuro de cantos 16 com fps, tempo de quadro, gráfico violeta, `tail`, `ram`, `ramFree`, `vram`, `vramFree`.
-- **Cores e medidas** do `style.qss` deles: fundo #111113, trilho #0c0c0e, elevado #1b1b1f, borda #2a2a30, texto #ececf1, apagado #9a9aa8, acento #a78bfa, sobre o acento #1c1433, raio 8.
+Fora, com o motivo no `THEMES.md`: logo de sistema (o Vibeden tem uma plataforma só), vídeo (1.1), destaque animado da linha selecionada (o QSS da lista já marca a seleção).
 
-Fora, com o motivo dito no `THEMES.md`: links externos e doação (marca; não existe comando de URL), janela de saves e "Delete Shader Cache" (recursos do fork), menu GRAPHICS único (mudança de menu, não de tema), barra que some sozinha sobre o jogo (superfície nativa), "low" de 30 amostras (o nosso `1% low` já é melhor), estado "marcado" do ícone do trilho.
+Testes: manifesto (`format: "stars"` em `rating` e recusado em outro campo; `glyphs` com chave desconhecida recusado; `icon` fora de `package:` recusado; `prefix` aceito); harness Qt (estrelas para 0, 0,5 e 1 com e sem `half`; `icon` e `prefix` recolhendo com o campo ausente); o pacote passa no `--validate-theme`.
 
-Testes: manifesto (`look` em `text` e `rowFields`, `library-variant` válido, inexistente e fora da `library`); harness Qt (troca de variante pelo comando, `look` aplicado, raio da imagem); o pacote passa no `--validate-theme`. Prévia na nuvem pela captura da 8.6 (sem jogo, com jogo simulado, variante `grid`), mandada ao usuário para comparar com os prints do Fritchii.
-
-Aceite: lista final do que coube, do que virou peça e do que ficou fora, no relato.
-
-### 8.1b Prova "lista com detalhes" (planejador, 2026-11-30; pedido do usuário, com print de um tema do EmulationStation)
-
-Depois da 8.1 e da 4.2. Pacote `list-details-demo`, sem logo de sistema nem recurso do tema de origem: à esquerda a lista de títulos em fonte grande (o selecionado em `text`, os outros apagados); à direita a captura com a capa pequena sobreposta no canto, a sinopse e os metadados.
-
-- **Já cabe:** `collection` `list` com `rowFields` `title`; `details` com `stack` de duas `image` (`screenshot` e `cover`, a segunda pequena e encostada no canto), `text` `description`.
-- **Lacunas, a fechar na 4.2 ou como peça do formato:** campos `rating`, `genre`, `players`, `releaseDate`, `developer` e `publisher` em `text.field` (vêm das fontes da 4.2); folha `rating` em estrelas; ícone do pacote ao lado de um campo (`text` com `icon`); `rowFields` com tamanho de fonte e cor do item não selecionado.
-- **Aceite:** passa no `--validate-theme`; um jogo com todos os metadados e outro só com título e ícone (os campos ausentes recolhem); print lado a lado com a referência.
+Aceite: prévia na nuvem com um jogo com todos os metadados (gravados à mão em `scraped/` no fixture) e outro só com título e ícone, os campos ausentes recolhidos; mandada ao usuário lado a lado com o print de referência.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
@@ -333,7 +282,7 @@ Aceite no Windows: um jogo com `scraped/metadata.json` e `media/<ID>/scraped/cov
 
 **Parecer de desenho (revisor, 2026-12-01):** um [B], `8.16-B1` (faltava o portador por fonte), fechado pelo item 7 (planejador, mesmo dia); as [D] de log por arquivo, arredondamento do `rating` e cache entraram nos itens 1, 2 e 5.
 
-O rascunho 4.2 e o de vídeo e efeitos da v1.1 estão no [registro](history/desenho-tecnico-ui-temas-record.md).
+Os rascunhos 4.2 e 8.1b, o de vídeo e efeitos da v1.1 e, aprovados em 2026-12-01, o desenho 8.8 e os relatos 8.14 e 8.15 estão no [registro](history/desenho-tecnico-ui-temas-record.md).
 
 ### 8.17 Relato: prioridade das fontes de metadados (codador, 2026-12-01; `6b486c3d..d685455d`)
 
