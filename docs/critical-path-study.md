@@ -5186,3 +5186,30 @@ que fica no espelho e o dono dos mapas. Lista dos leitores de hoje: relato do co
 `SessionGpuWrittenPages` em `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`, `maxwell_3d.cpp`, `puller.cpp`,
 `kepler_compute.cpp`, `buffer_cache_base.h` e `dma_pusher.cpp`; o espelho em `HeldWriteMirrorCovers` e
 `CompleteGuestCpuWrite`.
+
+### 10.150 Relato: U3 entregou a peça pura e parou em lacuna de contrato (codador, supervisão; 2026-12-01)
+
+**Entrou** `937aeda9` (cherry-pick de `d59ef040`): o bit de imagem viva no livro (`LiveImagePages`), criado e largado junto
+com a posição pendente, e a decisão pura `LiveImage::ForEachUncoveredRun` / `Retire`. Testado com vistas vizinhas,
+imagem esparsa e a mesma página em dois baldes; 6 mutantes mortos. Ninguém liga nem lê o bit ainda.
+
+**Parou antes do cache de texturas** (verificado pelo codador):
+- O desligar grava `PostedPublished() + 1` (10.142, U3-B1), mas o cache de texturas não alcança esse número: só
+  inclui `render_pages.h`, e `Detail::render_of` é um `const void*`. Ligar uma fonte ao livro pede arquivo fora da
+  lista: uma linha em `vk_rasterizer.cpp`, junto do `CreateRenderMarks`, ou um gancho em `session_lifecycle.h`.
+- Quem desliga vai além do desenho. Além da render (e da trás quando empresta), um núcleo da CPU desliga por
+  `UnmapMemory` → `UnregisterImage`, sob `texture_cache.mutex` e depois do alcance, e a thread de controle no
+  desligamento também. A fonte tem de ser legível de qualquer thread e viver enquanto o cache viver.
+- **Perguntas ao planejador:**
+  - a fonte é um ponteiro para o número publicado, entregue pelo rasterizador ao livro, ou um gancho de sessão?
+  - o núcleo da CPU é escritor legítimo do bit?
+
+**Anotado pelo codador para o resto do U3:**
+- O `grep` de 10.140 não acha troca de endereço sem `UnregisterImage`: os endereços só são escritos no construtor de
+  `ImageBase`.
+- `UnmapGPUMemory` só marca `Remapped`; o bit fica até a imagem sair, o que é o lado de esperar.
+- A esparsa desliga pelos segmentos gravados no registro (`sparse_views`).
+- Em `JoinImages`, a imagem nova liga antes do laço de sobreposições.
+- `texture_cache.h` hoje é LF: a nota de CRLF de 10.140 e do `AGENTS.md` 3 está velha para esse arquivo.
+
+**Estado:** `bloqueado` nos commits 2 e 3 do U3; com o planejador.
