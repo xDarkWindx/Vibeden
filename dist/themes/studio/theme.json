@@ -12,7 +12,16 @@
          "items": ["filter-favorites", "sort-title", "sort-playtime"]}
       ]},
       {"type": "libraryHost", "grow": 1}
-    ]}
+    ]},
+    "options": {
+      "scheme": {"name": "Scheme", "default": "dark", "choices": {
+        "dark": {"name": "Dark"},
+        "light": {"name": "Light", "style": {"surface": "#f3f4f7", "surfaceAlt": "#e8ebf2",
+                                             "border": "#cdd3df", "text": "#15171c",
+                                             "textMuted": "#5c6475", "accent": "#2f5fd0",
+                                             "focus": "#2f5fd0", "iconSet": "colorful"}}
+      }}
+    }
   },
   "library": {
     "style": {"surface": "#181b22", "surfaceAlt": "#212631", "border": "#303645", "text": "#eaedf4",

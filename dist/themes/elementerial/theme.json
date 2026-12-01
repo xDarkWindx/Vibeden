@@ -18,34 +18,6 @@
     "layout": {
       "type": "column",
       "children": [
-        {
-          "id": "topbar",
-          "type": "row",
-          "padding": 6,
-          "gap": 12,
-          "children": [
-            {
-              "id": "top-title",
-              "type": "status",
-              "field": "buildName",
-              "grow": 1,
-              "look": {"size": 12, "align": "left"}
-            },
-            {
-              "id": "top-battery",
-              "type": "status",
-              "field": "battery",
-              "look": {"size": 12}
-            },
-            {
-              "id": "top-clock",
-              "type": "status",
-              "field": "clock",
-              "minSize": [52, 0],
-              "look": {"size": 12, "align": "right"}
-            }
-          ]
-        },
         {"type": "libraryHost", "grow": 1},
         {"id": "hints", "type": "hints"}
       ]
@@ -96,16 +68,6 @@
           "small": {"name": "Compact", "style": {"density": "compact"}},
           "medium": {"name": "Normal", "style": {"density": "normal"}},
           "large": {"name": "Large", "style": {"density": "large"}}
-        }
-      },
-      "status-bar": {
-        "name": "Status Bar",
-        "default": "complete",
-        "choices": {
-          "complete": {"name": "Clock + Battery"},
-          "clock": {"name": "Clock", "patches": [{"target": "top-battery", "set": {"visible": false}}]},
-          "battery": {"name": "Battery", "patches": [{"target": "top-clock", "set": {"visible": false}}]},
-          "hidden": {"name": "Hidden", "patches": [{"target": "topbar", "set": {"visible": false}}]}
         }
       }
     }
