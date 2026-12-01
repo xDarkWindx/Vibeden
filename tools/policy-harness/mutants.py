@@ -163,11 +163,14 @@ MUTATIONS = [
     ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "diag_ceiling").mode)'),
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
     # The retired e2_draw_path (docs/critical-path-study.md 10.55): an entry with its name back makes it a valid policy.
-    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 44> kEntries\{\{', 'Machine::Entry, 45> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
+    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 45> kEntries\{\{', 'Machine::Entry, 46> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
     # read_landing (docs/critical-path-study.md 10.163 LR1): entry, the path of before, is the default.
     ("rl-default-batch", REGISTRY, r'kReadLandingModes, 0,', 'kReadLandingModes, 1,'),
     # download_lots (docs/critical-path-study.md 10.152 SB2): direct, the path of before, is the default.
     ("dlo-default-positional", REGISTRY, r'kDownloadLotsModes, 0,', 'kDownloadLotsModes, 1,'),
+    # submit_in_packet (docs/critical-path-study.md 10.152 SB3): off, the path of before, is the default.
+    ("sip-default-on", REGISTRY, r'kSubmitInPacketModes, 0,', 'kSubmitInPacketModes, 1,'),
+    ("sip-projection-reads-neighbour", REGISTRY, r'static_cast<SubmitInPacket>\(Sel\(resolution, "submit_in_packet"\)\.mode\)', 'static_cast<SubmitInPacket>(Sel(resolution, "download_lots").mode)'),
     ("dlo-projection-reads-neighbour", REGISTRY, r'static_cast<DownloadLots>\(Sel\(resolution, "download_lots"\)\.mode\)', 'static_cast<DownloadLots>(Sel(resolution, "posted_dispatch").mode)'),
     # posted_dispatch (docs/critical-path-study.md 10.153 DC3): off, the path of before, is the default.
     ("pd-default-on", REGISTRY, r'kPostedDispatchModes, 0,', 'kPostedDispatchModes, 1,'),

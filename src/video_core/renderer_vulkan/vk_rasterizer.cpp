@@ -1694,6 +1694,23 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         render_thread_on ? "on" : "not running posted draws", split ? "split" : "joint");
         }
     }
+    // docs/critical-path-study.md 10.152 SB3: submit_in_packet=on acts only with render_thread=on (posted packets exist only
+    // there); said once either way when it is on (off: nothing is said and the samples counter finishes as before).
+    static_assert(static_cast<int>(VideoCommon::SubmitInPacket::Mode::On) ==
+                  static_cast<int>(Core::Policy::SubmitInPacket::On));
+    if (Core::Policy::Session().submit_in_packet == Core::Policy::SubmitInPacket::On) {
+        if (render_thread_on) {
+            scheduler.SetSubmitInPacket(VideoCommon::SubmitInPacket::Mode::On);
+            LOG_INFO(Render_Vulkan,
+                     "[SubmitInPacket] submit_in_packet=on (foundation; docs/critical-path-study.md 10.152 SB3): inside a "
+                     "posted packet the samples counter's Finish submits without a cap (SubmitInPacket) and waits for the "
+                     "tick it recorded into on the device; counted on the \"Submit in packet\" line");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[SubmitInPacket] submit_in_packet=on is inactive: it acts only with render_thread=on (here "
+                        "render_thread is not running posted draws); the samples counter finishes as before");
+        }
+    }
     // docs/critical-path-study.md 10.37.2 and 10.40: e2_samples_budget acts only on the posted path (render_thread=on);
     // said once either way when it is not off. Off: nothing is said and every path runs as before.
     static_assert(static_cast<int>(VideoCommon::E2SamplesBudget::Mode::Zpass) ==

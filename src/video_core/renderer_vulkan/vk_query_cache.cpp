@@ -308,7 +308,13 @@ public:
             Count(BackStats::shared.sample_drains_banks);
             Drain();
             const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::QueryCounterDrain}; // EDEN_LOT_CENSUS (SB1)
-            scheduler.Finish();
+            if (scheduler.CounterSubmitsInPacket(VideoCommon::RenderPages::playing_packet)) {
+                // docs/critical-path-study.md 10.152 SB3 (submit_in_packet=on): inside a posted packet the submission is
+                // SubmitInPacket (no cap), and the wait is for the tick this thread recorded into, on the device.
+                scheduler.WaitTick(scheduler.RecordingTick(), VideoCommon::SubmitInPacket::Reason::SamplesCounterDrain);
+            } else {
+                scheduler.Finish();
+            }
         }
     }
 

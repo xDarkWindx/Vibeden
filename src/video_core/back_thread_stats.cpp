@@ -23,6 +23,7 @@
 #include "video_core/render_thread.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
+#include "video_core/submit_in_packet.h"
 #include "video_core/front_wake.h"
 #include "video_core/engines/front_release_notes.h"
 #include "video_core/buffer_cache/binding_memo.h"
@@ -1510,6 +1511,27 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                                                                                        : "direct",
                        per_s(lots_pending_adds), per_s(lots_back_folds), per_s(lots_taken), mib(lots_later_bytes),
                        lots_slot_refusals, lots_left_played);
+        }
+        // docs/critical-path-study.md 10.152 SB3: taken every window; printed with submit_in_packet=on, or when the "must
+        // be 0" counter is not.
+        {
+            namespace SIP = VideoCommon::SubmitInPacket;
+            auto& sip = SIP::counters;
+            const u64 sip_counter_drains = Take(sip.submits[static_cast<std::size_t>(SIP::Reason::SamplesCounterDrain)]);
+            const u64 sip_recorded_open = Take(sip.recorded_open);
+            const u64 sip_recorded_submitted = Take(sip.recorded_submitted);
+            const u64 sip_stamped = Take(sip.stamped);
+            const u64 sip_invalid = Take(sip.invalid);
+            const bool sip_on = Core::Policy::Session().submit_in_packet == Core::Policy::SubmitInPacket::On;
+            if (sip_on || sip_invalid != 0) {
+                STATS_LINE(Split, Medium, sip_invalid != 0,
+                           "Submit in packet (submit_in_packet={}): submissions inside a packet by reason: {} {} "
+                           "({:.1f}/s); waits for a recording tick: open, submitted first {}, already submitted {}; "
+                           "stamped, through the cap {}; must be 0: recording ticks past the open tick {}",
+                           sip_on ? "on" : "off", SIP::REASON_NAMES[static_cast<std::size_t>(SIP::Reason::SamplesCounterDrain)],
+                           sip_counter_drains, per_s(sip_counter_drains), sip_recorded_open, sip_recorded_submitted,
+                           sip_stamped, sip_invalid);
+            }
         }
         // docs/draw-path-plan.md 32.186: where a read's wait goes, on average per read that flushed.
         const u64 queue_ticks = Take(shared.read_back_queue_ticks);
