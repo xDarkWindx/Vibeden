@@ -2234,3 +2234,96 @@ Testes: manifesto (`look` em `text` e `rowFields`, `library-variant` válido, in
 
 Aceite: lista final do que coube, do que virou peça e do que ficou fora, no relato.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 8.18 Desenho fechado: prova "lista com detalhes" (planejador, 2026-12-01; substitui o rascunho 8.1b)
+
+Classe: **localizada** (três peças pequenas do formato e um pacote). Usa a 8.8 (`look` em `text` e `rowFields`) e a 4.2 (`8.16`: campos `developer`, `publisher`, `genre`, `releaseDate`, `players`, `rating`). Referência: o print de um tema do EmulationStation que o usuário mandou; nada dele entra no pacote (logo de sistema, arte, fonte), só a ideia de layout.
+
+Pacote `list-details-demo` em `dist/themes/`: biblioteca com a lista de títulos à esquerda (`collection` `list`, `rowFields` `title` com `look` grande e cor apagada para o item não selecionado) e, à direita, `details` com um `stack` (captura `screenshot`, `cover` como reserva, e por cima a capa pequena encostada no canto inferior direito), o título, uma linha de metadados e a sinopse. Cores e fonte próprias; a interface usa a do Clássico.
+
+Peças gerais:
+1. **`text.format: "stars"`** (só com `field: "rating"`): desenha `count` símbolos (3 a 10, padrão 5; fora da faixa, o limite mais próximo com log, como na 4.0e) em vez do texto `x/5` da 8.16; `glyphs` opcional `{full, half, empty}`, cada chave opcional com padrão `★`, nenhum e `☆`: sem `half`, arredonda para a estrela inteira mais próxima; com `half`, para a meia. Chave desconhecida em `glyphs` ou `format` em outro campo é erro com caminho JSON. A cor vem do `look`. **Portador** (fecha `8.18-B1`): `EntrySnapshot` ganha `std::optional<double> rating_value` (0 a 1) ao lado do texto, que `GameList::CurrentEntry` lê de um papel próprio gravado pelo worker junto do `RatingRole`; `TextLeaf` usa o número com `stars` e o texto sem ele; nada se reparseia.
+2. **`text.icon`:** uma imagem `package:` desenhada à esquerda do texto, na altura da linha; recolhe junto do texto quando o campo falta. Arquivo ausente ou inválido segue a regra de recurso do pacote (recusa na carga, como as outras imagens `package:`).
+3. **`text.prefix`:** texto fixo do pacote antes do valor (`"Players: "`), não traduzido, como os rótulos de `actions` (8.9 item 1); recolhe com o campo.
+
+As três valem só no nó `text`; `rowFields` (`ReadRowField`) continua recusando chave desconhecida. O `icon` reaproveita `PackageRef` e o registro de `package_sources` das outras imagens `package:`.
+
+Fora, com o motivo no `THEMES.md`: logo de sistema (o Vibeden tem uma plataforma só), vídeo (1.1), destaque animado da linha selecionada (o QSS da lista já marca a seleção).
+
+Testes: esquema `theme-v1.schema.json` com as três chaves; manifesto (`format: "stars"` em `rating` e recusado em outro campo; `glyphs` com chave desconhecida recusado; `count` fora da faixa corrigido com log; as três chaves recusadas em `rowFields`; `icon` fora de `package:` recusado; `prefix` aceito); harness Qt (estrelas para 0, 0,5 e 1 com e sem `half`; `icon` e `prefix` recolhendo com o campo ausente); o pacote passa no `--validate-theme`.
+
+Aceite: prévia na nuvem com um jogo com todos os metadados (gravados à mão em `scraped/` no fixture) e outro só com título e ícone, os campos ausentes recolhidos; mandada ao usuário lado a lado com o print de referência.
+
+**Parecer (revisor, 2026-12-01):** um [B], `8.18-B1` (a estrela não tinha número), fechado pelo portador no item 1 (planejador, mesmo dia); as [D] de `rowFields`, faixa de `count`, `glyphs` parcial, esquema e `PackageRef` entraram no texto.
+
+### 8.19 Relato: prova lista com detalhes (codador, 2026-12-01; `95f8619a..324f7994`)
+
+```text
+Item: 8.1b (desenho 8.18). Commits: `95f8619a..324f7994` (5 commits) + docs. Relato: `desenho-tecnico-ui-temas.md` 8.19.
+Harnesses: qt-library-harness: 17 casos / 3807 e 3761 asserções, 1 build, 100% e 150% (`ExerciseTextFormat` novo; `--validate-theme` dos 5 pacotes de `dist/themes/`); theme-manifest-harness: 820 asserções, schema 610 casos, path_lint 57.
+Mutações: 13 de 13 derrubadas por asserção (8 no leitor, 2 no esquema, 3 na folha e no portador); controle 0 de 1.
+msvc-check: 0 achados (2 checked, 5 not checked: Qt). qt-check: 35 ok, 0 fail.
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: o pacote em View → Themes → Library a 100% e 150%, estrelas e ícones nítidos, e a fonte de reserva do ★ no Windows.
+Custo esperado: nenhum caminho por draw; por troca de seleção, a montagem do texto das estrelas e o prefixo.
+Lacunas locais decididas: `count` e `glyphs` ficam no nó `text` e pedem `format`; glifo 1 a 16 bytes; prefixo até 64 bytes; ícone com 6 px de espaço.
+Parei por: fim da entrega.
+```
+
+- Desvio: o "papel próprio" do portador é o `RatingRole` que já existe (`game_list_p.h`): o worker já grava ali o número de 0 a 1, e o texto `x/5` sai dele em `GameList::CurrentEntry`; um segundo papel com o mesmo número seria cópia (verificado).
+- Prévia: o worker não roda no harness, então os seis campos do jogo com arte entram pelos mesmos papéis que o worker grava do `scraped/metadata.json`; o jogo só com ícone ficou também sem sinopse.
+- Fonte: Barlow (OFL, google/fonts, estática, sem alteração); o ★ cai na fonte de reserva do sistema quando a família não tem o glifo.
+- Prévias: `list-details-demo-idle-*` e `-bare-*` a 1280×720 e 1920×1080; no jogo sem metadados as duas linhas de campos somem, mas o espaço das linhas (com a imagem `space.png` que segura a sobra) fica.
+- Reaproveitado: `PackageRef` e `package_sources` (ícone), `LookImage` (carga e nota), `ClampedNumber` (faixa de `count`), `LeafRow`/`RowTitled` e a prévia do harness.
+
+### 8.16 Desenho fechado: prioridade das fontes de metadados (entrega 4.2; planejador, 2026-12-01; substitui o rascunho 4.2)
+
+Classe: **contrato** (formato do `metadata.json` e precedência do catálogo). Rodada única de desenho, revisão do diff. Sem mudança para quem não tem arquivos `scraped/`: o padrão de textos repete a precedência de "Metadados locais" (cópia > ID > loader) e só acrescenta o `scraper` no fim; o de imagens põe o `scraper` entre o arquivo do usuário e o ícone do NACP, onde hoje não há nada.
+
+**Fontes** (verificado: `FindLibraryMetadata` em `src/qt_common/game_list/library_metadata.cpp`, `BuildCandidates` em `src/yuzu/theme/media_provider.cpp`):
+
+| Fonte | Textos | Imagens |
+| --- | --- | --- |
+| `manual` | `vibeden-game.json` da cópia, depois `library-metadata/<ID>/metadata.json` | `icon` do JSON; `media/<ID>/<fonte>.png\|jpg` |
+| `package` | título e desenvolvedor do loader (NACP) | ícone do NACP |
+| `scraper` | `library-metadata/<ID>/scraped/metadata.json` | `icon` desse JSON; `media/<ID>/scraped/<fonte>.png\|jpg` |
+
+1. **Campos de texto novos** no `metadata.json` (as duas camadas, mesmo leitor): `developer`, `publisher`, `genre`, `releaseDate` (`AAAA`, `AAAA-MM` ou `AAAA-MM-DD`), `players` (texto curto, `"1-4"`), `rating` (número de 0 a 1). Campo com tipo ou forma errados é recusado sozinho e a cadeia segue; chave desconhecida não recusa o arquivo. Os dois dão **uma** linha de log por arquivo (caminho e chaves) e entram no contador do item 6, para não inundar o log numa biblioteca grande. O editor "Edit Metadata" continua com título, descrição, ícone e capa; os novos só por arquivo ou pelo buscador (4.1).
+2. **`text.field` aceita os seis**, com o recolhimento que `description` já tem quando falta. `rating` sai como texto com uma casa decimal, `round(rating × 50) / 10` (0,9 → `4.5/5`; 1 → `5/5`, sem `.0`), até a folha de estrelas da 8.1b. O leitor e o esquema conhecem os nomes; nome desconhecido continua erro com caminho JSON.
+3. **Ordem em dois grupos**, textos e imagens, cada um uma lista de fontes. Padrão: textos `manual, package, scraper`; imagens `manual, scraper, package`. Fonte fora da lista fica desligada; lista vazia deixa só o fim da cadeia (ID e nome da pasta para o título, ícone padrão para a imagem). Guardada em `UISettings` como texto (`"manual,package,scraper"`); nome desconhecido ou repetido é erro de log e vale o padrão.
+4. **Onde se escolhe:** Configurar → UI, no grupo da lista de jogos, duas listas com arrastar para ordenar e caixa para ligar e desligar a fonte. Ao salvar, se a ordem mudou, a biblioteca refaz a varredura uma vez (`PopulateAsync`), com linha de log. Não guardar as três fontes por entrada para reordenar sem varredura: troca rara, e o caminho simples basta.
+5. **Imagens:** `MediaProvider` recebe a ordem de imagens (como recebe a pasta de mídia) e `BuildCandidates` monta, para cada nome da cadeia do tema (`cover`, `screenshot`, `logo`, `icon`), os candidatos na ordem das fontes. A ordem do tema entre nomes não muda; a das fontes vale dentro de cada nome. Trocar a ordem esvazia a fila do provedor; o cache já separa as imagens pelo arquivo e fica.
+6. **Rastro:** uma linha por varredura com as duas ordens e a origem (padrão ou ajuste) e, no fim, um contador por grupo de quantas entradas tiraram o título, a descrição e o ícone de cada fonte e do fim da cadeia.
+7. **Portador por fonte** (fecha `8.16-B1`): o leitor devolve as camadas separadas (`manual`, com cópia sobre ID como hoje, e `scraper`), e o worker aplica a ordem de textos e grava no item só o valor escolhido de cada campo, com um papel por campo novo ao lado de `DescriptionRole` em `game_list_p.h`, que `leaves.cpp` lê. Imagens não se fundem no worker: `GameListIconSource` e `SelectedEntry` levam o ícone `manual` e o ícone `scraper` em campos próprios, ao lado dos bytes do NACP, e `BuildCandidates` os ordena pela ordem de imagens. O Clássico pede o ícone pelo mesmo caminho, então segue a ordem também.
+
+Fora, com o motivo: `priority` por cópia em `vibeden-game.json` (ninguém pediu; entra se pedirem); Propriedades mostrando a fonte de cada campo (o log e o contador bastam por ora); `fanart` e vídeo (4.1 e 1.1); editar os campos novos no diálogo.
+
+Testes: harness da biblioteca (`tools/qt-library-harness`) com o mesmo jogo nas três fontes, cada campo diferente: as três ordens de texto mostram a fonte certa; tirar o campo da primeira cai na segunda; fonte desligada é pulada; ordem inválida volta ao padrão com log; campo novo de tipo errado é recusado sozinho. Provedor: `cover` manual e `scraped` presentes, a ordem decide; só o NACP, o ícone dele vem. Manifesto: os seis campos em `text.field`; um nome inválido continua recusado. Mutantes só no que cobre o código tocado.
+
+Aceite no Windows: um jogo com `scraped/metadata.json` e `media/<ID>/scraped/cover.png` escritos à mão aparece com eles; trocar a ordem em Configurar → UI muda o que a biblioteca mostra depois da varredura; o log mostra a linha da ordem e o contador.
+
+**Parecer de desenho (revisor, 2026-12-01):** um [B], `8.16-B1` (faltava o portador por fonte), fechado pelo item 7 (planejador, mesmo dia); as [D] de log por arquivo, arredondamento do `rating` e cache entraram nos itens 1, 2 e 5.
+
+
+### 8.17 Relato: prioridade das fontes de metadados (codador, 2026-12-01; `6b486c3d..d685455d`)
+
+```text
+Item: 4.2 (desenho 8.16). Commits: `6b486c3d..d685455d` (4 commits) + docs. Relato: `desenho-tecnico-ui-temas.md` 8.17.
+Harnesses: qt-library-harness: 17 casos / 3694 e 3708 asserções (antes 16 / 3579 e 3593), 1 build, 100% e 150%; theme-manifest-harness: 805 asserções (antes 798), schema 600 casos (antes 588), path_lint 57.
+Mutações: 17 de 17 derrubadas por asserção (15 em library_metadata, media_provider, game_list, leaves; 2 no manifesto); controle 0 de 1.
+msvc-check: 0 achados (1 checked, 16 not checked: Qt). qt-check: 36 ok, mais worker.cpp, library_metadata.cpp e model.cpp ok.
+Não compilou na nuvem: nenhum (configure_ui.ui só pelo uic local).
+Só o Windows confirma: o aceite de 8.16 e as duas listas de Configurar → UI (arrastar, caixa, rescan).
+Custo esperado: nenhum caminho por draw; por entrada da varredura, uma leitura a mais (`scraped/metadata.json`) e a cópia do NACP que o loader já tem.
+Lacunas locais decididas: `none` guarda a lista vazia; `players` até 32 caracteres; contador conta o ícone pela primeira fonte presente.
+Parei por: fim da entrega.
+```
+
+- Lista vazia: `Setting::LoadString("")` (`src/common/settings_setting.h`) devolve o padrão, então o texto vazio voltaria ao padrão no reinício; `none` é a lista vazia e texto vazio é inválido (erro e padrão).
+- Desenvolvedor do pacote: `ReadControlData` do loader; títulos instalados na NAND/SD (`AddTitlesToGameList`) não dão desenvolvedor, porque o loader do NCA de programa não traz o NACP.
+- Trocar a ordem de imagens não redesenha ícone já pintado no Clássico (`RequestVisibleLegacyIcons` pula pixmap do mesmo tamanho); vale a varredura que Configurar → UI pede. O teste segue esse caminho.
+- O aviso por campo da leitura virou uma linha por arquivo (`refused fields [...]; unknown keys [...]`); o teste antigo de 2.3-D6 mudou para o formato novo.
+- Reaproveitado: `RequestGameListUpdate` (o `ApplyConfiguration` já pedia varredura a cada aplicar), `CancelAll` do provedor, `LeafRow`/`TextFor` do harness.
+
