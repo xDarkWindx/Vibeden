@@ -5377,7 +5377,9 @@ void WritePreviewMedia(const QDir& media, u64 program_id, const PreviewGame& gam
 // place, the overlay and the status fields fed by hand). THEME_PREVIEW_PACKAGE picks the package (default
 // emuamp). Eight games, some with art and some without; the focus sits on a game with art (idle) and then
 // on one without (<package>-bare-*.png). Only at a scale of 1, so the 150% run does not write the same files
-// again. Not a test: nothing is checked beyond the theme applying, and no case is counted.
+// again. Each library variant is grabbed too, as <package>-<variant>-*.png, and an overlay that floats (no
+// overlay slot) as <package>-overlay.png. Not a test: nothing is checked beyond the theme applying, and no
+// case is counted.
 void CaptureThemePreview() {
     const QString out = qEnvironmentVariable("THEME_PREVIEW_DIR");
     if (out.isEmpty() || qApp->devicePixelRatio() != 1.0) {
@@ -5552,6 +5554,20 @@ void CaptureThemePreview() {
         CHECK(f.base.window.grab().save(prefix + QStringLiteral("-idle-") + suffix));
         focus(games[kBare].title);
         CHECK(f.base.window.grab().save(prefix + QStringLiteral("-bare-") + suffix));
+        // Each library variant of the package (8.8): <package>-<variant>-<size>.png, then the base again.
+        if (package->library) {
+            for (const auto& [variant, unused] : package->library->variants) {
+                auto shown = choice;
+                shown.library_variant = variant;
+                CHECK(!f.host->Apply(shown, size, size));
+                settle();
+                focus(games[kWithArt].title);
+                CHECK(f.base.window.grab().save(prefix + QLatin1Char('-') + QString::fromStdString(variant) +
+                                                QLatin1Char('-') + suffix));
+            }
+            CHECK(!f.host->Apply(choice, size, size));
+            settle();
+        }
         focus(games[kWithArt].title);
         if (f.host->GameSlot() == nullptr) {
             continue; // an interface without a game surface: the game takes the whole window
@@ -5566,6 +5582,14 @@ void CaptureThemePreview() {
         f.host->SetStatus(status);
         settle();
         CHECK(f.base.window.grab().save(prefix + QStringLiteral("-running-") + suffix));
+        if (f.host->OverlaySlot() == nullptr && size.width() == 1280) {
+            // The overlay floats over the game in the app: grabbed on its own, over the game's gray.
+            overlay.setParent(&game);
+            overlay.adjustSize();
+            overlay.show();
+            settle();
+            CHECK(overlay.grab().save(prefix + QStringLiteral("-overlay.png")));
+        }
         game.setParent(nullptr);
         overlay.setParent(nullptr);
     }
