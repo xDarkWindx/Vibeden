@@ -588,7 +588,7 @@ inline constexpr std::array<Machine::Mode, 2> kPostedFenceModes{{
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 37> kEntries{{
+inline constexpr std::array<Machine::Entry, 38> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
