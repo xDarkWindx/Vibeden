@@ -22,7 +22,8 @@ O supervisor não desenha: a fila de 10.129 é do planejador.
 - a correção do F1 em `none` (10.151: o `Deferred` sempre alcança);
 - o resto do U3, commits 2 e 3 (10.151 responde as duas perguntas de 10.150);
 - **SB1**, o censo dos lotes (10.152, experimento de 4.1);
-- **U4** depois do U3 inteiro, **DC3** e **IU1** depois do U4, pelo texto de 10.153.
+- **U4** depois do U3 inteiro, **DC3** e **IU1** depois do U4, pelo texto de 10.153. Quando o parecer de 10.152 sair,
+  **SB2, SB3 e HT3 passam à frente destes três** (10.154: o HT3 é a maior espera da trás no FE).
 
 **Saiu da caixa:** U5 (retirado em 10.151). **Esperam:** SB2 e SB3 (parecer de 10.152); HT3, a fence postada e o DC4
 (depois do SB); UB2 (rodada do UB0).

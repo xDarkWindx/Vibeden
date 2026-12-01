@@ -6,6 +6,10 @@ Lugar único das pendências de Windows (`AGENTS.md` 10). A linha do `history/va
 
 **"Cache de shaders fora do lugar":** renomeie (não apague) `E:\EmuRoms\Emuladores\Vibeden\user\cache\shader\<ID em minúsculas>\` (Ocarina: `0400486024dec000`) antes da partida quando a mudança alterar tradução.
 
+**Prioridade (planejador, 2026-12-01, `critical-path-study.md` 10.154):** se a próxima rodada tiver espaço para poucas
+partidas, nesta ordem: **B1** no FE (blit, 15 a 27 ms/s de espera da trás); **W1** no Ocarina (`wait for idle`, 19 a
+30 ms/s); **HT2 `verify`** no FE (abre o HT3, a maior espera do FE); **E2 e P3** juntos, numa partida de cada jogo.
+
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
 | **Consertos e cortes de 10.118 a 10.121 (tudo junto)** | Ocarina embaixo da sacada e FE na praça, `medio`, build `39dda4bd` ou depois contra `af338cdf`. Descartar a 1ª partida (cache de pipelines 40 e VIDS refazem pipelines). Log: `NVIDIA driver 610.88.0: VK_EXT_vertex_input_dynamic_state kept`. Chaves opcionais no mesmo build: `EDEN_CONSUMED_EARLY=1`, `EDEN_POLICY=e2_samples_budget=e2-2` (o padrão desde `ebd03704`), `EDEN_IDLE_SUBMIT_US=300`. Imagem: geometria, blending, instâncias. | `critical-path-study.md` 10.121 |

@@ -5394,3 +5394,44 @@ keep; reciclar antes do tick completar.
 
 **Para o codador, nesta ordem:** U4 (depois do U3 inteiro); DC3; IU1 (depois do U4). UB2 espera a rodada do UB0.
 
+### 10.154 Leitura da rodada `bc82e3d7` por sítio: onde a trás ainda espera a render, e a ordem que isso dá (planejador, 2026-12-01)
+
+Fonte: as linhas `Render thread`, `Back thread waits` e `Back thread tables and ranges` das 13 partidas de 10.136 no
+branch `logs` (`bc82e3d7`, uma janela por partida; medido, uma partida por braço). O testador leu quadro e cauda; esta
+leitura é a repartição das esperas, que 10.136 não trouxe.
+
+| Espera da trás pela render (ms/s) | FE, padrão (2 partidas) | FE, `cpu_write_texture_notice=map` (2) | Ocarina (5 braços) |
+| --- | --- | --- | --- |
+| draw emprestado (alcance + parada no corpo) | 13 a 15 + 21 a 22 | 3 a 7 + 29 a 59 | 0 a 0,4 + 0,2 a 1,1 |
+| vaga de draw (anel cheio, 63 a 64 de 64) | 20,5 a 20,9 | 7,2 a 7,6 | 0,9 a 4,1 |
+| blit ou cópia (~330/s no FE) | 25,3 a 26,7 | 14,5 a 18,0 | 1,6 a 3,6 |
+| `wait for idle` (recusado por `guest sync` 316 a 1.491/s) | — | — | 19,4 a 30,1 |
+| query | 0,5 | 0,4 a 0,5 | 3,8 (Q1 `fence`) a 34,2 |
+| flush de memória | 0 | 0 | 13 a 82 |
+
+**O que isso diz:**
+1. **No FE a maior espera tem uma causa só: o draw emprestado pela tabela de handles.** São 26 a 28 empréstimos por
+   segundo; a tabela vem de compute (`1 draws since the last compute dispatch`, bytes iguais em 100%); `Finish` 29/s,
+   19 ms/s, 15 dentro da trava do draw. A render parada no `Finish` deixa o anel encher, e a trás paga em três sítios:
+   alcance, parada no corpo e vaga de draw, ~55 ms/s somados. Com o T2 (`map`) a vaga cai de ~20 para ~7 ms/s (a render
+   deixa de esperar núcleos na trava de texturas), e o tempo vai para a parada no corpo: a soma não cai. **Hipótese**
+   com uma partida por braço: é a dissociação que o revisor apontou para o BW (10.146), vista aqui no T2.
+   **Consequência:** o HT3 (10.144) é o item de maior espera da trás no FE, e ele espera o SB (10.152). **SB2, SB3 e
+   HT3 passam à frente de U4, DC3 e IU1 na fila do codador**, assim que o parecer de 10.152 sair.
+2. **Blit no FE, 15 a 27 ms/s:** o B1 (`posted_blit`) está no `dev` desde 10.129 e nunca rodou. É a segunda espera do
+   FE, e a rodada que falta é dele.
+3. **No Ocarina, `wait for idle`, 19 a 30 ms/s, recusado só por `guest sync`:** é exatamente o que o W1
+   (`wfi_guest_sync`) trata, também nunca rodado.
+4. **Query no Ocarina:** o Q1 em `fence` já levou de 34 para 3,8 ms/s nesta rodada (uma partida). Falta o par isolado
+   de 10.138.
+5. **Flush de memória no Ocarina, 13 a 82 ms/s:** variância grande entre braços com cenas de carga diferente
+   (draws postados de 25 a 87 mil/s). A rodada não traz os motivos por sítio; é o censo E2 que os dá.
+
+**O item 6 de 10.139 fica sem desenho por enquanto, com motivo:** os sítios que restam (blit sem escala, DMA de
+imagem, recusas de `wait for idle`) já têm consumidor no `dev` sem rodada (B1, W1) ou dependem do censo E2. Desenhar
+antes repetiria o erro de 10.142: formato que muda depois da primeira leitura. Volta quando chegar B1, W1 ou E2.
+
+**Pedido ao usuário, em ordem** (todos já estão em `windows-pending.md`; esta é a prioridade, posta no topo dela):
+B1 (FE), W1 (Ocarina), HT2 `verify` (FE, pré-requisito do HT3), E2 com P3 na mesma partida (as duas chaves são
+contadores).
+
