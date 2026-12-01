@@ -645,6 +645,12 @@ MUTATIONS = {
                                      "    ComputeStep::CaptureHandles, ComputeStep::SyncTables, ComputeStep::ResolveTextures, ComputeStep::BindBuffers,\n    ComputeStep::BindTexelBuffers, ComputeStep::UpdateBuffers, ComputeStep::PushTextures,"),
     "compute-sides-reason-swapped": ("return {ComputeSidesMode::Joint, ComputeSidesReason::TexelBuffers};",
                                      "return {ComputeSidesMode::Joint, ComputeSidesReason::Policy};"),
+    # DC1's census of DC3's refusals.
+    "census-list-page-ignored": ("bit(f.list_page, DispatchRefusal::ListPage)", "bit(false, DispatchRefusal::ListPage)"),
+    "census-reason-swapped": ("bit(f.indirect, DispatchRefusal::Indirect)", "bit(f.indirect, DispatchRefusal::ListPage)"),
+    "census-alone-counts-many": ("const bool single = std::has_single_bit(refusals);", "const bool single = refusals != 0;"),
+    "census-would-post-not-counted": ("            would_post.fetch_add(1, std::memory_order_relaxed);\n            return;",
+                                      "            return;"),
     "update-packet-size": ("    static constexpr std::size_t kPairs = 512;\n    Delta<kPairs> delta;", "    static constexpr std::size_t kPairs = 511;\n    Delta<kPairs> delta;"),
 }
 

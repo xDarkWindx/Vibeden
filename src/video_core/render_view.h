@@ -2326,6 +2326,121 @@ struct ComputeSidesPlan {
     return {ComputeSidesMode::Split, ComputeSidesReason::Split};
 }
 
+/// docs/critical-path-study.md 10.141 DC1, the census of DC3: the reasons a direct dispatch would take the path of today
+/// once dispatches are posted (10.141 DC3 with the delta DC3-B3 of 10.142). Counted by E with compute_sides=split.
+/// Not counted here: "TIC of a written image unreadable or without a mapping" (the read DC3 adds).
+enum class DispatchRefusal : std::uint8_t {
+    TexelBuffers,     ///< texture or image buffer descriptors
+    Indirect,         ///< the grid in GPU memory: an indirect address or a list slot
+    ListPage,         ///< the dispatch's writes left list page copies (RecordListedPageCopies recorded some)
+    EarlyDownload,    ///< early downloads pending after the dispatch (trap-early; recorded or dropped by the bound)
+    PipelineNotBuilt, ///< the asynchronous build had not finished at the configuration
+    BufferSync,       ///< GPU fence behavior Accurate (the buffer side would wait for buffer writes)
+    Diagnostic,       ///< the posted draw's diagnostic set (diag_skip, command diagnostics, sides, full texture stats)
+    RenderView,       ///< no render thread, or its view has no seed
+    Count,
+};
+inline constexpr std::size_t DispatchRefusalCount = static_cast<std::size_t>(DispatchRefusal::Count);
+inline constexpr std::array<const char*, DispatchRefusalCount> DispatchRefusalNames{
+    "texel buffers", "indirect", "list page", "early download", "pipeline not built", "buffer sync", "diagnostic",
+    "render view",
+};
+
+/// What E knows of one recorded dispatch, for the census.
+struct DispatchCensusFacts {
+    bool texel_buffers{};
+    bool indirect{};
+    bool list_page{};
+    bool early_download{};
+    bool pipeline_not_built{};
+    bool buffer_sync{};
+    bool diagnostic{};
+    bool render_view_missing{};
+};
+
+/// Every refusal that applies, one bit per DispatchRefusal (none: DC3 would post it).
+[[nodiscard]] constexpr std::uint32_t DispatchRefusals(const DispatchCensusFacts& f) noexcept {
+    const auto bit = [](bool on, DispatchRefusal reason) {
+        return on ? std::uint32_t{1} << static_cast<unsigned>(reason) : std::uint32_t{0};
+    };
+    return bit(f.texel_buffers, DispatchRefusal::TexelBuffers) | bit(f.indirect, DispatchRefusal::Indirect) |
+           bit(f.list_page, DispatchRefusal::ListPage) | bit(f.early_download, DispatchRefusal::EarlyDownload) |
+           bit(f.pipeline_not_built, DispatchRefusal::PipelineNotBuilt) |
+           bit(f.buffer_sync, DispatchRefusal::BufferSync) | bit(f.diagnostic, DispatchRefusal::Diagnostic) |
+           bit(f.render_view_missing, DispatchRefusal::RenderView);
+}
+
+/// compute_sides=split, the counters of the "Compute sides" line. Written by E at its dispatches (relaxed), taken by the
+/// report every window.
+struct ComputeSidesCounters {
+    std::atomic<std::uint64_t> split{};         ///< configurations in the split order
+    std::atomic<std::uint64_t> joint_texel{};   ///< ... kept joint by texel buffers
+    std::atomic<std::uint64_t> dispatches{};    ///< recorded dispatches the census saw
+    std::atomic<std::uint64_t> would_post{};    ///< ... with no refusal
+    /// ... with each refusal, whatever the others (any), and with it as the only one (alone: what removing it frees)
+    std::array<std::atomic<std::uint64_t>, DispatchRefusalCount> any{};
+    std::array<std::atomic<std::uint64_t>, DispatchRefusalCount> alone{};
+
+    struct Snapshot {
+        std::uint64_t split{}, joint_texel{}, dispatches{}, would_post{};
+        std::array<std::uint64_t, DispatchRefusalCount> any{}, alone{};
+    };
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.split = take(split);
+        s.joint_texel = take(joint_texel);
+        s.dispatches = take(dispatches);
+        s.would_post = take(would_post);
+        for (std::size_t i = 0; i < DispatchRefusalCount; ++i) {
+            s.any[i] = take(any[i]);
+            s.alone[i] = take(alone[i]);
+        }
+        return s;
+    }
+    void NotePlan(ComputeSidesReason reason) noexcept {
+        if (reason == ComputeSidesReason::Split) {
+            split.fetch_add(1, std::memory_order_relaxed);
+        } else if (reason == ComputeSidesReason::TexelBuffers) {
+            joint_texel.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    void NoteDispatch(std::uint32_t refusals) noexcept {
+        dispatches.fetch_add(1, std::memory_order_relaxed);
+        if (refusals == 0) {
+            would_post.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        const bool single = std::has_single_bit(refusals);
+        for (std::size_t i = 0; i < DispatchRefusalCount; ++i) {
+            if ((refusals >> i & 1u) != 0) {
+                any[i].fetch_add(1, std::memory_order_relaxed);
+                if (single) {
+                    alone[i].fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        }
+    }
+};
+inline ComputeSidesCounters compute_sides_counters;
+
+/// The "Compute sides" line (printed while compute_sides=split).
+[[nodiscard]] inline std::string FormatComputeSides(const ComputeSidesCounters::Snapshot& s, double seconds) {
+    using ShaderBuildStats::Fixed;
+    const auto per_s = [seconds](std::uint64_t count) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    std::string line = "Compute sides (docs/critical-path-study.md 10.141 DC1, compute_sides=split): split " +
+                       per_s(s.split) + ", joint for texel buffers " + per_s(s.joint_texel) +
+                       "; DC3 census: dispatches " + per_s(s.dispatches) + ", would post " + per_s(s.would_post) +
+                       "; refused by (any / alone):";
+    for (std::size_t i = 0; i < DispatchRefusalCount; ++i) {
+        line += std::string{i == 0 ? " " : ", "} + DispatchRefusalNames[i] + " " + per_s(s.any[i]) + " / " +
+                per_s(s.alone[i]);
+    }
+    return line + "; not counted: a written image's TIC unreadable";
+}
+
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
 /// writes no color and whose fragment stage has no other effect (the pipeline's IsFragmentOcclLeanEligible): an occlusion
 /// pass. `rt_active[i]`: target i is bound and has a format; `color_masks[i]`: its R, G, B, A write bits (bit 0..3); with

@@ -496,6 +496,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        seconds));
     }
 
+    // docs/critical-path-study.md 10.141 DC1: printed at every level while compute_sides=split (Vulkan only: zeros on the
+    // other renderers); the orders taken and the census of DC3's refusals. No alarm. Taken every window.
+    if (const RenderView::ComputeSidesCounters::Snapshot sides = RenderView::compute_sides_counters.Take();
+        Core::Policy::Session().compute_sides == Core::Policy::ComputeSides::Split) {
+        STATS_LINE(Perf, Basic, false, "{}", RenderView::FormatComputeSides(sides, seconds));
+    }
+
     // docs/critical-path-study.md 10.133 T2: printed at every level while cpu_write_texture_notice is not locked (Vulkan
     // only: zeros on the other renderers); verify's disagreement (must be 0) is the line's alarm. Map counts only with the
     // statistics on, verify always. Taken every window.

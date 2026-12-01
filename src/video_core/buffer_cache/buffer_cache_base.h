@@ -446,6 +446,12 @@ public:
     /// up (after a dispatch, at TickFrame), under the cache's lock: the work that wrote the bytes is recorded before the
     /// copies. Returns true when it recorded copies: the caller flushes once the locks are released (PD2-E4-B2).
     [[nodiscard]] bool RecordEarlyDownloads();
+    /// docs/critical-path-study.md 10.141 DC1 (census of DC3, delta DC3-B3 of 10.142): whether early downloads are
+    /// pending (trap-early noted GPU writes over pages read before), whatever RecordEarlyDownloads records or drops.
+    /// Changes nothing. Under the cache's lock, by E.
+    [[nodiscard]] bool HasEarlyPending() const {
+        return !early_pending.Empty();
+    }
 
     /// EDEN_UBO_GPU_PAGE_FILTER=1 (experiment): a uniform buffer on pages the session's GPU-written bits never saw skips
     /// the memory tracker's walk. Hole, declared: a buffer copy marks its whole destination GPU-modified in the tracker

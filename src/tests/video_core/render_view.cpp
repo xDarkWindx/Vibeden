@@ -4594,3 +4594,56 @@ TEST_CASE("compute sides: the policy decides, a pipeline with texel buffers stay
     CHECK(static_cast<int>(M::Joint) == 0);
     CHECK(static_cast<int>(M::Split) == 1);
 }
+
+TEST_CASE("compute sides census: each fact is its refusal, a dispatch with one refusal counts alone, none would post",
+          "[render-view]") {
+    using Reason = V::DispatchRefusal;
+    const auto bit = [](Reason reason) { return std::uint32_t{1} << static_cast<unsigned>(reason); };
+    CHECK(V::DispatchRefusals({}) == 0);
+    // Each fact alone sets its own bit and no other.
+    const std::array<std::pair<bool V::DispatchCensusFacts::*, Reason>, V::DispatchRefusalCount> facts{{
+        {&V::DispatchCensusFacts::texel_buffers, Reason::TexelBuffers},
+        {&V::DispatchCensusFacts::indirect, Reason::Indirect},
+        {&V::DispatchCensusFacts::list_page, Reason::ListPage},
+        {&V::DispatchCensusFacts::early_download, Reason::EarlyDownload},
+        {&V::DispatchCensusFacts::pipeline_not_built, Reason::PipelineNotBuilt},
+        {&V::DispatchCensusFacts::buffer_sync, Reason::BufferSync},
+        {&V::DispatchCensusFacts::diagnostic, Reason::Diagnostic},
+        {&V::DispatchCensusFacts::render_view_missing, Reason::RenderView},
+    }};
+    for (const auto& [member, reason] : facts) {
+        INFO("refusal " << V::DispatchRefusalNames[static_cast<std::size_t>(reason)]);
+        V::DispatchCensusFacts f;
+        f.*member = true;
+        CHECK(V::DispatchRefusals(f) == bit(reason));
+    }
+
+    V::ComputeSidesCounters counters;
+    counters.NoteDispatch(0);
+    counters.NoteDispatch(bit(Reason::ListPage));
+    counters.NoteDispatch(bit(Reason::ListPage) | bit(Reason::Indirect));
+    counters.NotePlan(V::ComputeSidesReason::Split);
+    counters.NotePlan(V::ComputeSidesReason::Split);
+    counters.NotePlan(V::ComputeSidesReason::TexelBuffers);
+    counters.NotePlan(V::ComputeSidesReason::Policy); // joint by policy: not this line's
+    const auto s = counters.Take();
+    CHECK(s.dispatches == 3);
+    CHECK(s.would_post == 1);
+    CHECK(s.any[static_cast<std::size_t>(Reason::ListPage)] == 2);
+    CHECK(s.alone[static_cast<std::size_t>(Reason::ListPage)] == 1);
+    CHECK(s.any[static_cast<std::size_t>(Reason::Indirect)] == 1);
+    CHECK(s.alone[static_cast<std::size_t>(Reason::Indirect)] == 0);
+    CHECK(s.split == 2);
+    CHECK(s.joint_texel == 1);
+    // Taken: the next window starts from zero.
+    const auto empty = counters.Take();
+    CHECK(empty.dispatches == 0);
+    CHECK(empty.any[static_cast<std::size_t>(Reason::ListPage)] == 0);
+
+    const std::string line = V::FormatComputeSides(s, 1.0);
+    CHECK_THAT(line, Catch::Matchers::StartsWith("Compute sides (docs/critical-path-study.md 10.141 DC1, compute_sides=split): "
+                                                 "split 2/s, joint for texel buffers 1/s; DC3 census: dispatches 3/s, would "
+                                                 "post 1/s; refused by (any / alone): texel buffers 0/s / 0/s, indirect 1/s "
+                                                 "/ 0/s, list page 2/s / 1/s, early download 0/s / 0/s"));
+    CHECK_THAT(line, Catch::Matchers::EndsWith("render view 0/s / 0/s; not counted: a written image's TIC unreadable"));
+}

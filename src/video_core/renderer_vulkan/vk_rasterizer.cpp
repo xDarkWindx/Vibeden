@@ -3873,6 +3873,26 @@ void RasterizerVulkan::DispatchCompute() {
             scheduler.Flush();
         }
     };
+    // docs/critical-path-study.md 10.141 DC1, statistics only (compute_sides=split): the census of what DC3 would refuse,
+    // noted once the dispatch is recorded (the list page copies and early downloads are known after it).
+    const bool split_sides = Core::Policy::Session().compute_sides == Core::Policy::ComputeSides::Split;
+    std::optional<VideoCommon::RenderView::DispatchCensusFacts> census;
+    if (split_sides && BackStats::Enabled()) {
+        census.emplace();
+        census->texel_buffers = pipeline->HasTexelBuffers();
+        census->pipeline_not_built = !pipeline->IsBuilt();
+        census->buffer_sync = Settings::IsGPUFenceBehaviorAccurate();
+        // The posted draw's set (TryPostDraw): what reads E's state from the body, or a statistic that reaches the
+        // buffer cache from the texture side.
+        census->diagnostic = diag_skip != VideoCommon::DiagSkip::Mode::Off ||
+                             VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed) || BackStats::SidesProbes() ||
+                             VideoCommon::CompactTextureStats::Enabled() ||
+                             BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors,
+                                               VideoCommon::BackStatsSelection::Level::Full) ||
+                             BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures,
+                                               VideoCommon::BackStatsSelection::Level::Full);
+        census->render_view_missing = !render_thread_on || render_view == nullptr || render_view->engine == nullptr;
+    }
     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     buffer_cache.runtime.BeginStorageBatch(kepler_compute->IsNativeMode());
@@ -3892,9 +3912,17 @@ void RasterizerVulkan::DispatchCompute() {
             // pages read before, right behind it (R caught up at the entry: nothing posted to it is left unrecorded).
             // diag_ceiling=early-no-flush (critical-path-study.md 10.3) leaves out only the flush the early copies add.
             if (dispatched) {
+                // DC3-B3 (10.142): the refusal is a pending early download, recorded or dropped by the bound.
+                const bool early_pending = census && buffer_cache.HasEarlyPending();
                 const bool early_flush = buffer_cache.RecordEarlyDownloads();
                 flush_list_copies = VideoCommon::DiagCeiling::Flushes(diag_ceiling, early_flush, list_flush);
                 NoteDiagCeilingSkipped(VideoCommon::DiagCeiling::CountsSkippedFlush(diag_ceiling, early_flush, list_flush));
+                if (census) {
+                    census->list_page = list_flush;
+                    census->early_download = early_pending;
+                    VideoCommon::RenderView::compute_sides_counters.NoteDispatch(
+                        VideoCommon::RenderView::DispatchRefusals(*census));
+                }
             }
         }
     };
@@ -3903,6 +3931,9 @@ void RasterizerVulkan::DispatchCompute() {
     const VideoCommon::RenderView::ComputeSidesPlan sides_plan = VideoCommon::RenderView::DecideComputeSides(
         static_cast<VideoCommon::RenderView::ComputeSidesMode>(Core::Policy::Session().compute_sides),
         pipeline->HasTexelBuffers());
+    if (census) {
+        VideoCommon::RenderView::compute_sides_counters.NotePlan(sides_plan.reason);
+    }
     if (!pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache,
                              texture_cache, sides_plan.mode)) {
         VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchConfigure);
@@ -3915,6 +3946,9 @@ void RasterizerVulkan::DispatchCompute() {
     if (const std::optional<u32> list_slot = kepler_compute->GetIndirectListSlot()) [[unlikely]] {
         // docs/critical-path-study.md 8.6, SL-5: the grid is a carried entry's words, which the host GPU copied into the
         // slot at the entry's place (in the dispatch form, DispatchNativeCompute's masks applied).
+        if (census) {
+            census->indirect = true;
+        }
         const std::pair<VkBuffer, VkDeviceSize> arguments =
             list_slots ? list_slots->DispatchArguments(*list_slot) : std::pair{VkBuffer{VK_NULL_HANDLE}, VkDeviceSize{}};
         const VkBuffer slot_buffer = arguments.first;
@@ -3948,6 +3982,9 @@ void RasterizerVulkan::DispatchCompute() {
     auto indirect_address = kepler_compute->GetIndirectComputeAddress();
     if (indirect_address) {
         // DispatchIndirect
+        if (census) {
+            census->indirect = true;
+        }
         // Observation 2 of docs/gpu-contract-inventory.md 7.10.18: the host reads the dispatch arguments from the
         // buffer synchronized below from the guest memory.
         VideoCommon::DiscardWatch::ObserveGpuRead(*gpu_memory, *indirect_address, 12,
