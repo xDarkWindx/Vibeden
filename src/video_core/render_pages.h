@@ -139,21 +139,22 @@ public:
     [[nodiscard]] bool AnyPostedUse(std::uint64_t address, std::uint64_t size) const {
         return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);
     }
-    /// E: the range was written ahead of R; `packet` is the first packet posted after the write.
+    /// E: the range was written ahead of R; `packet` is the first packet posted after the write. The serial maximum
+    /// (10.140 U2): a plain u32 comparison stopped recording once the packet number passed 2^32, and a stamp from
+    /// before the turn then read as after every packet.
     void StampWrite(std::uint64_t address, std::uint64_t size, std::uint64_t packet) {
-        const auto value = static_cast<std::uint32_t>(packet);
         ForEachPage(address, size, [&](std::size_t page) {
-            std::uint32_t seen = stamps[page].load(std::memory_order_relaxed);
-            while (seen < value && !stamps[page].compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
-            }
+            (void)RaiseSerial(stamps[page], packet);
             return false;
         });
     }
-    /// R, playing packet `packet`: whether a page of the range was written by E after that packet was posted.
+    /// R, playing packet `packet`: whether a page of the range was written by E after that packet was posted. A stamp
+    /// is at most Posted() + 1, within the serial window of the packet R plays.
     [[nodiscard]] bool WrittenAfter(std::uint64_t address, std::uint64_t size, std::uint64_t packet) const {
-        const auto value = static_cast<std::uint32_t>(packet);
-        return ForEachPage(address, size,
-                           [&](std::size_t page) { return stamps[page].load(std::memory_order_relaxed) > value; });
+        return ForEachPage(address, size, [&](std::size_t page) {
+            const std::uint32_t distance = SerialDistance(stamps[page].load(std::memory_order_relaxed), packet);
+            return distance != 0 && distance <= kSerialWindow;
+        });
     }
 
 private:

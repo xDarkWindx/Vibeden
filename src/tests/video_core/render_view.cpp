@@ -807,6 +807,26 @@ TEST_CASE("render pages: images ever held, stamps of writes ahead, the read-ahea
     CHECK(marks.AnyImage(0x8000, 1)); // registered images mark their pages
 }
 
+TEST_CASE("render pages: the stamp keeps growing across the turn of the u32 (10.140 U2)", "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    constexpr std::uint64_t turn = std::uint64_t{1} << 32;
+    P::Marks marks{24};
+    marks.StampWrite(0x8000, 0x10, turn - 2);
+    CHECK(marks.WrittenAfter(0x8000, 1, turn - 3));
+    CHECK_FALSE(marks.WrittenAfter(0x8000, 1, turn - 2));
+    marks.StampWrite(0x8000, 0x10, turn + 3); // its u32 is 3: still the newer stamp
+    CHECK(marks.WrittenAfter(0x8000, 1, turn + 2));
+    CHECK_FALSE(marks.WrittenAfter(0x8000, 1, turn + 3));
+    marks.StampWrite(0x8000, 0x10, turn - 1); // older across the turn: kept
+    CHECK(marks.WrittenAfter(0x8000, 1, turn + 2));
+    // A stamp from before the turn, left alone, is not after a packet played past the turn.
+    marks.StampWrite(0x9000, 0x10, turn - 1);
+    CHECK_FALSE(marks.WrittenAfter(0x9000, 1, turn + 5));
+    CHECK_FALSE(marks.WrittenAfter(0x9000, 1, turn + (turn >> 1)));
+    // A page never stamped is not after any packet near a turn.
+    CHECK_FALSE(marks.WrittenAfter(0xa000, 1, turn - 1));
+}
+
 TEST_CASE("render pages stress: E stamps while R marks and asks (ThreadSanitizer)", "[render-view]") {
     namespace P = VideoCommon::RenderPages;
     P::Marks marks{22};
