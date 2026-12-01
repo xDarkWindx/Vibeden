@@ -1,0 +1,38 @@
+{
+  "formatVersion": 1,
+  "id": "list-details-demo",
+  "name": "List with details",
+  "library": {
+    "style": {"surface": "#12161d", "surfaceAlt": "#1a2029", "border": "#283040", "text": "#e8ecf2",
+              "textMuted": "#7d8798", "accent": "#e0a33a", "focus": "#e0a33a", "radius": 4,
+              "font": "fonts/Barlow-Regular.ttf"},
+    "layout": {"type": "row", "children": [
+      {"type": "column", "grow": 2, "padding": 20, "maxSize": [520, 0], "children": [
+        {"id": "games", "type": "collection", "view": "list", "grow": 1,
+         "rowFields": [{"field": "title", "look": {"font": "fonts/Barlow-SemiBold.ttf", "size": 15, "color": "#7d8798"}}]}]},
+      {"id": "side", "type": "details", "grow": 3, "padding": 24, "gap": 10, "children": [
+        {"type": "stack", "grow": 1, "minSize": [0, 220], "children": [
+          {"type": "image", "sources": ["screenshot", "cover", "package:art/backdrop.png"], "fit": "cover", "radius": 6},
+          {"type": "column", "padding": 14, "children": [
+            {"type": "image", "grow": 1, "sources": ["package:art/space.png"]},
+            {"type": "row", "children": [
+              {"type": "image", "grow": 1, "sources": ["package:art/space.png"]},
+              {"type": "image", "sources": ["cover"], "fit": "contain", "align": ["end", "end"], "radius": 4,
+               "minSize": [120, 160], "maxSize": [120, 160]}]}]}]},
+        {"type": "text", "field": "title", "look": {"font": "fonts/Barlow-SemiBold.ttf", "size": 24}},
+        {"type": "row", "gap": 22, "children": [
+          {"type": "text", "field": "developer", "icon": "package:icons/studio.png", "look": {"color": "#c3cad6"}},
+          {"type": "text", "field": "publisher", "prefix": "Published by ", "look": {"color": "#c3cad6"}},
+          {"type": "image", "grow": 1, "sources": ["package:art/space.png"]}]},
+        {"type": "row", "gap": 22, "children": [
+          {"type": "text", "field": "releaseDate", "icon": "package:icons/calendar.png", "look": {"color": "#c3cad6"}},
+          {"type": "text", "field": "genre", "icon": "package:icons/genre.png", "look": {"color": "#c3cad6"}},
+          {"type": "text", "field": "players", "prefix": "Players: ", "icon": "package:icons/players.png",
+           "look": {"color": "#c3cad6"}},
+          {"type": "text", "field": "rating", "format": "stars", "glyphs": {"half": "⯪"},
+           "look": {"size": 15, "color": "#e0a33a"}},
+          {"type": "image", "grow": 1, "sources": ["package:art/space.png"]}]},
+        {"type": "text", "field": "description", "look": {"color": "#aab3c0"}},
+        {"type": "actions", "items": [{"command": "play", "label": "Play"}], "emphasis": "primary"}]}]}
+  }
+}
