@@ -330,6 +330,8 @@ Testes: harness da biblioteca (`tools/qt-library-harness`) com o mesmo jogo nas 
 
 Aceite no Windows: um jogo com `scraped/metadata.json` e `media/<ID>/scraped/cover.png` escritos à mão aparece com eles; trocar a ordem em Configurar → UI muda o que a biblioteca mostra depois da varredura; o log mostra a linha da ordem e o contador.
 
+**Parecer de desenho (revisor, 2026-12-01).** `8.16-B1`: falta o portador por fonte. `FindLibraryMetadata` devolve um `LibraryMetadata` já fundido (um `icon_path`, `src/qt_common/game_list/library_metadata.h:17-21`), `GameListIconSource` leva um só `file_path` (`src/qt_common/game_list/game_list_p.h:121`), que a seleção (`src/yuzu/game/game_list.cpp:398`) e os ícones do Clássico (`game_list.cpp:1065`) passam ao `MediaProvider`, e não há papel de item para os seis campos novos (`game_list_p.h:91-99`). Com isso o ícone `scraper` não chega ao `BuildCandidates` separado do manual, a ordem de imagens não tem como valer e o aceite "trocar a ordem muda o que a biblioteca mostra" falha. Fechar: o leitor devolve as camadas separadas (manual e scraper) e a ordem de textos se aplica no worker; o item ganha o ícone do scraper ao lado do manual (no `GameListIconSource` e no `SelectedEntry`) e um papel por campo novo, que `leaves.cpp` lê.
+
 O rascunho 4.2 e o de vídeo e efeitos da v1.1 estão no [registro](history/desenho-tecnico-ui-temas-record.md).
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
