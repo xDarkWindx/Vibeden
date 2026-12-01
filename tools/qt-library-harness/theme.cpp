@@ -6556,6 +6556,75 @@ void ExerciseThemeReviewFixes() {
         CHECK(last_applied.ui_options.at("tone") == "light" &&
               last_applied.library_options.at("tone") == "light");
     }
+
+    // 6. ActionsLookSheet reserves room for InstantPopup menu indicators, EmuAmp status bar stays
+    // compact (Classic height, bounded shaderState chip), and fullscreen hides composition cleanly.
+    {
+        DesktopTheme::Look look;
+        look.padding = 0;
+        const DesktopTheme::LeafContext empty_ctx;
+        const QString sheet = DesktopTheme::ActionsLookSheet(look, empty_ctx);
+        CHECK(sheet.contains(QStringLiteral("QToolButton[popupMode=\"2\"] { padding-right: 16px; }")));
+        CHECK(sheet.contains(QStringLiteral("QToolButton::menu-indicator")));
+
+        const auto decode = +[](const std::filesystem::path& path, std::string& error) {
+            return !DesktopTheme::ReadPackageImage(path, error).isNull();
+        };
+        auto loaded = DesktopTheme::LoadPackage(std::filesystem::path("dist/themes/emuamp"), decode);
+        CHECK(std::holds_alternative<DesktopTheme::PackageEntry>(loaded));
+        if (std::holds_alternative<DesktopTheme::PackageEntry>(loaded)) {
+            auto entry = std::get<DesktopTheme::PackageEntry>(std::move(loaded));
+            ThemeFixture f;
+            auto packages = f.host->Packages();
+            packages.push_back(entry.manifest);
+            f.host->SetPackages(std::move(packages), {{"emuamp", entry.resources}});
+            CHECK(f.Apply("emuamp"));
+            f.base.window.resize(1280, 720);
+            f.base.window.show();
+            QApplication::processEvents();
+
+            auto* status = f.host->HostWidget()->findChild<DesktopTheme::PanelWidget*>(QStringLiteral("status"));
+            CHECK(status != nullptr);
+            if (status != nullptr) {
+                CHECK(status->height() > 0 && status->height() <= 30);
+                QToolButton* quick_btn = nullptr;
+                for (auto* btn : status->findChildren<QToolButton*>()) {
+                    if (btn->property("themeSettingsMenu").toString() == QStringLiteral("quick")) {
+                        quick_btn = btn;
+                    }
+                }
+                CHECK(quick_btn != nullptr);
+                if (quick_btn != nullptr) {
+                    CHECK(quick_btn->popupMode() == QToolButton::InstantPopup);
+                    CHECK(quick_btn->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding);
+                    CHECK(quick_btn->width() >= quick_btn->sizeHint().width());
+                }
+                DesktopTheme::StatusLeaf* shader_leaf = nullptr;
+                for (auto* leaf : status->findChildren<DesktopTheme::StatusLeaf*>()) {
+                    if (leaf->Field() == DesktopTheme::StatusField::ShaderState) {
+                        shader_leaf = leaf;
+                    }
+                }
+                CHECK(shader_leaf != nullptr && shader_leaf->width() > 0 && shader_leaf->width() <= 170);
+            }
+
+            f.before.hide();
+            f.after.hide();
+            f.base.hbox->setContentsMargins(0, 0, 0, 0);
+            QWidget game;
+            DesktopTheme::GameSurfaceHost surface(game, *f.base.hbox);
+            const auto windowed_plan = DesktopTheme::PlanGameSurface({true, true, false, true});
+            surface.Apply(windowed_plan, f.host->GameSlot(), f.host->HostWidget());
+            game.show();
+            QApplication::processEvents();
+            const auto fullscreen_plan = DesktopTheme::PlanGameSurface({true, true, true, true});
+            surface.Apply(fullscreen_plan, f.host->GameSlot(), f.host->HostWidget());
+            f.base.hbox->activate();
+            QApplication::processEvents();
+            CHECK(f.host->HostWidget()->isHidden());
+            CHECK(game.geometry().x() == 0 && game.width() == f.base.window.width());
+        }
+    }
 }
 
 void ExerciseTheme() {
