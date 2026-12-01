@@ -12,14 +12,14 @@
                         "restart": "art/icon-reset.png", "stop": "art/icon-close.png",
                         "settings": "art/icon-settings.png"}},
     "layout": {"type": "column", "gap": 2, "padding": 2, "children": [
-      {"type": "row", "id": "top", "gap": 3, "maxSize": [0, 78], "children": [
+      {"type": "row", "id": "top", "gap": 3, "maxSize": [0, 108], "children": [
         {"type": "panel", "id": "emuamp", "title": "CONTROLS / MENU", "collapsible": true, "closable": true, "grow": 1,
-         "gap": 2, "padding": 2,
+         "gap": 3, "padding": 3,
          "frame": {"image": "package:art/panel-frame.png", "slice": [4, 4, 4, 4]},
-         "titleBar": {"background": "#1f222e", "height": 15,
+         "titleBar": {"background": "#1f222e", "height": 16,
                       "frame": {"image": "package:art/title-bar.png", "slice": [4, 6, 4, 6]},
                       "glyphs": {"collapse": "package:art/glyph-minimize.png", "close": "package:art/glyph-close.png"},
-                      "look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#eef1f8", "align": "center"}},
+                      "look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#eef1f8", "align": "center"}},
          "children": [
            {"type": "row", "gap": 3, "grow": 1, "children": [
              {"type": "status", "field": "buildName", "minSize": [96, 0], "maxSize": [145, 0],
@@ -43,19 +43,19 @@
                        "frame": {"image": "package:art/button.png", "slice": [4, 4, 4, 4]},
                        "pressedFrame": {"image": "package:art/button-pressed.png", "slice": [4, 4, 4, 4]}}}]}]},
         {"type": "panel", "id": "monitor", "title": "VIBEDEN OVERLAY MONITOR", "collapsible": true, "closable": true, "grow": 1,
-         "padding": 2,
+         "padding": 3,
          "frame": {"image": "package:art/panel-frame.png", "slice": [4, 4, 4, 4]},
-         "titleBar": {"background": "#1f222e", "height": 15,
+         "titleBar": {"background": "#1f222e", "height": 16,
                       "frame": {"image": "package:art/title-bar.png", "slice": [4, 6, 4, 6]},
                       "glyphs": {"collapse": "package:art/glyph-minimize.png", "close": "package:art/glyph-close.png"},
-                      "look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#eef1f8", "align": "center"}},
+                      "look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#eef1f8", "align": "center"}},
          "children": [
            {"type": "overlay", "grow": 1}]}]},
       {"type": "panel", "id": "screen", "title": "VIBEDEN SCREEN", "grow": 1,
        "frame": {"image": "package:art/game-frame.png", "slice": [6, 6, 6, 6]},
-       "titleBar": {"background": "#1f222e", "height": 15,
+       "titleBar": {"background": "#1f222e", "height": 16,
                     "frame": {"image": "package:art/title-bar.png", "slice": [4, 6, 4, 6]},
-                    "look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#eef1f8", "align": "center"}},
+                    "look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#eef1f8", "align": "center"}},
        "children": [
          {"type": "libraryHost", "grow": 1, "visibleWhen": "idle"},
          {"type": "gameSurface", "grow": 1, "visibleWhen": "running"}]},
@@ -105,9 +105,9 @@
     "graphPosition": "left",
     "anchor": "topLeft",
     "margin": 8,
-    "scale": 0.65,
+    "scale": 0.72,
     "font": "Monospace",
-    "style": {"background": "#04070af2", "border": {"color": "#3e4356", "width": 1}, "radius": 0, "padding": 2,
+    "style": {"background": "#04070af2", "border": {"color": "#3e4356", "width": 1}, "radius": 0, "padding": 3,
               "gap": 1, "text": "#eef2fa", "label": "#9aa4b8", "graph": "#000000", "fps": "#ff5a52",
               "frametime": "#6ca8ff", "good": "#6dff90", "warn": "#ffc145", "bad": "#ff5a52"}
   }
