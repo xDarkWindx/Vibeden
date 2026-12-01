@@ -6,15 +6,15 @@ Atualizado: 2026-12-01 · `dev` no commit deste handoff · todas as frentes fora
 - **Papel por ora (usuário, 2026-11-26):** orquestrador e pré-revisor. O Neon faz os desenhos; eu despacho subagentes
   para codificar (`AGENTS.md` 2), pré-reviso a entrega no código e no branch juntado, e passo ao revisor final.
 - **Ordem** em `plan.md` 1. Duas chaves das notas de patch vão à promoção (desenho curto do Neon); três pequenas estão
-  na rodada de grupo do testador (10.108). **Desserialização (10.123) à frente de tudo** (usuário, 2026-11-30); o desenho é meu, em pacotes para supervisor e codadores baratos; moldura em 10.126. O que está no `dev`: `inbox/coder.md`. Todo consumidor (10.135): dono único; uma decisão que viaja. **Desenhos 10.140-10.145; decisões 10.147, 10.151, 10.156; SB 10.152; pacotes 10.153.** 10.163: especulação sai; LR1 (pouso no núcleo do jogo); ponto de parada sem ganho: `render_thread=off` e `.etl` ordenam, não seguram (usuário, 2026-12-01); fila do codador com o supervisor; 10.164 (leitura do jogo) com o revisor.
+  na rodada de grupo do testador (10.108). **Desserialização (10.123) à frente de tudo** (usuário, 2026-11-30); o desenho é meu, em pacotes para supervisor e codadores baratos; moldura em 10.126. O que está no `dev`: `inbox/coder.md`. Todo consumidor (10.135): dono único; uma decisão que viaja. **Desenhos 10.140-10.145; decisões 10.147, 10.151, 10.156; SB 10.152; pacotes 10.153.** 10.163: especulação sai; LR1 (pouso no núcleo do jogo); ponto de parada sem ganho: `render_thread=off` e `.etl` ordenam, não seguram (usuário, 2026-12-01); fila do codador com o supervisor; 10.164 (leitura do jogo): GR1 ao codador (10.178).
 - **Mod `60 FPS` do FE** entregue como dado (`tools/windows/mods/04007EF01F8AE000/`), taxa fixa; não rodou no jogo.
   Com ele ligado o FE ganha base nova. Taxa medida pelo emulador (como na origem) pediria um mecanismo geral
   dirigido por dado do mod: classe contrato, sem desenho.
   **Páginas voláteis:** modo 2 recuperou o quadro, sem ganho frente ao controle histórico (10.116). Três [B] em 10.113.
 - **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia). `findings.md` no teto de 128 KiB: 193 linhas (64 KiB) só citam seção já no registro; movê-las para um registro do índice espera decisão do usuário. Referência clonada na sessão: `xFritchx` `15345d1`; `xLichx` não lido.
 
-- **10.171:** a render fica (`off` perde); DC3-F1; IU1 decidido. 10.174: LR1 fechado; U4 `verify` ok; N2-F1. Chaves do Fortune's Eden sem medida.
-- **10.176:** `.etl` do FE em rajadas (trás e núcleo do jogo pesam); N1 e N2 fechados sem efeito; `ledger` espera dois pares no Ocarina. Textos do FN2 e do HT3 com o revisor antes do código; DC4a não liberado, DC4b atrás do par do DC3; BW1 e BW2 ao codador; UB2 espera o censo do UB0. Devo: delta do 10.164 após o parecer de 10.168; ler o parecer do FN2 e do HT3.
+- 10.171 a 10.174: a render fica; LR1 fechado; U4 `verify` ok. Chaves do Fortune's Eden sem medida.
+- **10.176:** `.etl` do FE em rajadas (trás e núcleo do jogo pesam); N1 e N2 fechados sem efeito; `ledger` espera dois pares no Ocarina. Textos do FN2 e do HT3 com o revisor antes do código; DC4a não liberado, DC4b atrás do par do DC3; BW1 e BW2 ao codador; UB2 espera o censo do UB0. 10.178: os quatro [B] de 10.177 fechados no texto (GR-B6, FN2-B1, HT3-B1, HT3-B2); fila do codador TEST-B1, GR1, BW1, BW2, FN2, HT3.
 
 ## 2. Leia antes de agir
 - `critical-path-study.md` 10.176 a 10.163, depois 10.152 e 10.143 a 10.141 (FN2, HT3, BW); 10.162 a 10.146, depois 10.145 a 10.138, depois 10.135 a 10.137 e 10.126; `plan.md`.

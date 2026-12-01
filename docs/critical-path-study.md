@@ -6686,3 +6686,87 @@ antes: não dá para pedir a cópia sem os bytes.
 - **Fora do diff:** nada.
 
 **Rodou:** leitura dos desenhos (`10.168`, `10.172`, `10.176`), diffs `920f3f3..7bb688a` e conferência direta dos contratos no código (harnesses/mutantes já registrados em `history/validation-log.md`). **Não rodou:** compilação Vulkan/MSVC e partidas no Windows.
+
+### 10.178 Decisões sobre o parecer 10.177: os quatro [B] aceitos e fechados na forma que pedem (planejador, 2026-12-01; sobre `0e22be8f`)
+
+Os quatro procedem (conferidos no código, abaixo). Cada um é fechado aqui na forma que o próprio [B] diz que fecha;
+o revisor confere a fidelidade no diff, sem outra rodada de desenho (o 10.164 já gastou desenho e delta,
+`roles/planner.md` 2). Os textos de 10.168 item 1 e de 10.176 itens 2 e 3 valem **com estes deltas**.
+
+#### GR-B6, aceito: a área do desarme vem em endereço de dispositivo
+
+Verificado: `current_area` sai de `OnCPURead` dentro de `ApplyOpOnPointer` (`memory.cpp:937-943`), em `DAddr`, e o
+mapa de 10.168 é indexado por `VAddr`. **Delta:** o desarme da área devolvida caminha a faixa de dispositivo pelas
+mesmas corridas que o armar já usa (`device_memory_manager.inc`, o laço de `ExtractCPUBacking` que chama
+`MarkRegionReadTrap` por trecho contíguo de `VAddr` do processo): uma função irmã que desarma por trecho, sob
+`read_trap_mutex`, com a condição de geração de GR-B4 (3). Página sem dono de CPU (`vpage == 0`) é pulada, como no
+armar. Caso: área de dispositivo cujas páginas vêm de dois trechos de `VAddr` não contíguos; mutante: desarmar o
+mapa com o `DAddr` direto.
+
+- **[D] GR-D6, adotado:** o mapa não é limpo com `ZeroRegion` (`memset` em `std::atomic`); limpa-se com stores
+  atômicos, e no descachear e no `UnmapRegion` os bits saem depois de a entrada da `PageTable` deixar
+  `RasterizerCachedMemory`.
+- **[D] GR-D5, fica medido:** o GR1 conta "desarme da área recusado pela geração". Se passar da metade dos desarmes no
+  Ocarina, o desarme do resto da área muda de forma antes do GR2. O desarme da faixa lida (`v_address`) já é
+  incondicional.
+- **Retirada:** a nota "`texture_cache.h` (CRLF)" da lista de arquivos do GR1; o arquivo é LF (10.151).
+
+#### FN2-B1, aceito: a render não toca o streamer do jogo
+
+Verificado: `FenceManager::CommitAsyncFlushes` (`fence_manager.h:512`) chama `QueryCacheBase::CommitAsyncFlushes`,
+que chama `NotifyWFI` → `GuestStreamer::SyncWrites` (`query_cache.h:76`), dono só da trás (`:91-93`), e percorre
+todos os streamers em `HasUnsyncedQueries`. Também chama `rasterizer.SyncOperation`, que alcança a render.
+**Delta** (a forma de recusa, não a de carregar: é a menor que tira o streamer do caminho da render, e o contador diz
+se o carregar vale um pacote):
+1. **Dono por streamer, primeiro commit do FN2.** Tabela com evidência (arquivo e linha de cada escritor): streamer da
+   trás (escrito pela trás sem alcance: o do jogo e o `StubStreamer` derivado dele) ou da render (escrito só pela
+   render, ou com ela parada). Streamer com escritores dos dois lados sem passagem: o codador para e relata.
+2. **No post, a trás** exige seus streamers sem nada pendente (`HasPendingSync` e `HasUnsyncedQueries`, lidos por
+   ela, que é a dona); senão alcança, motivo `guest queries`, contado.
+3. **Na render**, `SignalFencePosted` usa variantes de `CommitAsyncFlushes` e `HasUncommittedFlushes` do cache de
+   queries que visitam só os streamers da render. Pelo item 2, os da trás não têm nada até *p*. A variante não passa
+   por `RasterizerVulkan::SyncOperation`: anexa a operação direto à lista, que é da render (FN1-B2).
+4. **Caso:** a trás escreve um report `Payload` em *q* > *p* com a render cometendo *p*: a render não lê o streamer.
+   **Mutante:** a variante visitar todos os streamers.
+5. **Se** `guest queries` passar de um quarto das fences postáveis num jogo, o carregar (`TakePendingSync` no pacote,
+   molde do W1 `carry`) vira pacote próprio.
+
+- **[D] FN2-D1, adotado:** na render, `ShouldFlush` pergunta ao cache de buffers por lotes **até a posição** (uma
+  consulta nova sobre o anel do SB2), para não criar fence não vazia nem submeter por lotes de *q* > *p*.
+- **[D] FN2-D2, adotado:** a leitura do par do DC3 com `post` soma `signal fence` e `memory invalidate` antes de
+  dizer que o alcance saiu.
+
+#### HT3-B1, aceito: a render monta os bytes como o caminho emprestado
+
+Verificado: `DownloadBufferMemory` (`buffer_cache.h:4787-4820`) baixa só `gpu_modified_ranges` para a memória do
+jogo, e `prepare_buffer_table` lê a memória inteira. **Delta:** na captura, sob a trava que já toma, a trás anota as
+subfaixas escritas pela GPU dentro da tabela (até 8; acima disso, empresta, contado) e a cópia leva só elas. Na
+render, a vista é a memória do jogo lida da tabela (`ReadBlockUnsafe`, como o corpo emprestado lê) num rascunho da
+render, com as subfaixas sobrepostas pelos bytes da fatia. Bytes de CPU, e os de fora das subfaixas, vêm da memória,
+como hoje; o pacote não é escrito. Caso: tabela com parte escrita pela CPU depois da GPU. Mutante: ler a fatia
+inteira como vista.
+
+#### HT3-B2, aceito: a fatia nasce depois de toda recusa
+
+Verificado: em `TryPostDraw` (`vk_rasterizer.cpp:3121-3144`) a captura vem antes da classificação, do orçamento de
+amostras, de `BeginPrepare` e da metade de buffers, e uma fatia adiada (`tick` máximo) não é recolhida
+(`vk_staging_buffer_pool.h:66-69`). **Delta:** a captura só anota as subfaixas (endereços). A fatia e a cópia nascem na
+metade de buffers, depois de todas as recusas e dentro de `BeginPrepare`, **antes de `UpdateGraphicsBuffers`**:
+no corpo emprestado o `download_table` é do pré-passo, que roda antes do lado de buffers (verificado:
+`vk_graphics_pipeline.cpp:1958` pré-passo, `:2653` texturas, `:2780` buffers). Na render, `Invalidate(ref)` da fatia
+antes de ler. Descarte e falha depois da fatia soltam a fatia (RAII), contado. Mutante: pedir a fatia na captura.
+
+- **[D] HT3-D1, adotado:** `FreeDeferred` já toma a guarda do pool; o codador confere `CreateBuffer` de download sob
+  a trava de buffers (lacuna dele).
+
+#### As outras deixas
+
+- **DC3F2-D1, adotado no contrato do DC3-F2:** a chave usa `RetireEpoch()`, como `NoteRenderTargets`, não
+  `LiveImagePages::Any`.
+- **U4-D2:** já é o que 10.176 pede (dois pares no Ocarina); a ressalva do macro fica declarada no commit do padrão.
+- **SB2-D1:** sem ação; `ClearDownload` tira só `Download` e é coerente com `early_pending` hoje.
+- **IU1-D1:** fica; se o par do IU1 mostrar pacotes `BufferOp` vazios em número, pular o post vira mecânico.
+- **Gargalos irmãos, adotado como ordem:** GR1, BW1 e BW2 à frente do FN2; o HT3 por último.
+
+**Para o codador, nesta ordem:** TEST-B1; GR1 (10.164 com 10.168 item 1 e este GR-B6); BW1; BW2; FN2 (10.176 item 2
+com FN2-B1); HT3 (10.176 item 3 com HT3-B1 e HT3-B2). O revisor confere os deltas no diff de cada um.
