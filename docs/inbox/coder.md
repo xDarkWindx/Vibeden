@@ -7,7 +7,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 
 2. De `critical-path-study.md` 10.140, com 10.142 e 10.147: U1 (no `dev`, `e2f83788`), **U2, U3 e U5** (as marcas de hoje seguem decidindo).
    **Não despachar U4** (espera o delta U4-B2 em texto de pacote).
-3. De `critical-path-study.md` 10.141, nesta ordem: **FN1 só na forma encolhida de 10.147** (pular o release sem nada pendente e a delimitação de dono; **nenhuma fence é postada**), DC1 (no `dev`, `515babf2`) e **DC2** (as tabelas de compute viajam). **Não despachar IU1, DC3 nem DC4** (deltas de 10.147 e o contrato SB).
+3. De `critical-path-study.md` 10.141, nesta ordem: FN1 encolhido (no `dev`, `92954afb`; lacuna do F1 em `none` em 10.148), DC1 (no `dev`, `515babf2`) e **DC2** (as tabelas de compute viajam). **Não despachar IU1, DC3 nem DC4** (deltas de 10.147 e o contrato SB).
 4. De `critical-path-study.md` 10.145: UB0 (no `dev`, `81892ca6`), HD1 (no `dev`, be8847eb) e HD2 (no `dev`, `8fc9eb9f`) e **UB1** (depois do U1). **Não despachar UB2.**
 5. De 10.144, com 10.147: **HT1 e HT2** (mantêm o empréstimo; contam produtor sem cópia e faixa coberta em parte).
    **Não despachar HT3 nem nada de 10.143** (BW espera o delta BW-B1 e o UB1).
