@@ -36,7 +36,9 @@ public:
             client.set_connection_timeout(std::chrono::seconds(15));
             client.set_read_timeout(std::chrono::seconds(30));
             client.set_write_timeout(std::chrono::seconds(15));
-            client.set_follow_location(true);
+            // No redirects: following one could resend the query, credentials included, to another
+            // host or over plain HTTP. Neither API redirects today; a 3xx is reported, not followed.
+            client.set_follow_location(false);
 #ifdef YUZU_BUNDLED_OPENSSL
             client.load_ca_cert_store(kCert, sizeof(kCert));
 #endif
@@ -44,6 +46,9 @@ public:
             if (!result) {
                 // httplib's error names the failure kind only, never the request.
                 return {0, {}, httplib::to_string(result.error())};
+            }
+            if (result->status >= 300 && result->status < 400) {
+                return {0, {}, fmt::format("refused: redirect (HTTP {}) not followed", result->status)};
             }
             return {result->status, result->body, {}};
         } catch (const std::exception& e) {
