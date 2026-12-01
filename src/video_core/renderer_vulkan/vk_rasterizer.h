@@ -579,6 +579,11 @@ private:
     VideoCommon::RenderView::PostedFenceMode posted_fence{VideoCommon::RenderView::PostedFenceMode::Off};
     /// posted_fence: counts an entry that still reaches R (mode on only, a relaxed add).
     void NoteFenceEntry(VideoCommon::RenderView::FenceEntry entry) noexcept;
+    /// posted_fence, the owner contract of the fence manager's queue (docs/critical-path-study.md 10.142 FN1-B2): called by
+    /// FenceManager::SetOwnerCheck's hook at each entry of the queue, it counts (must be 0) an entry on a thread that is
+    /// neither R nor one that has R caught up. R is `render_thread->OnRender()`; E (`OnLender()`) has R when
+    /// `CaughtUp()`; another thread when R played every published packet.
+    void CheckFenceOwner() noexcept;
     /// posted_buffer_ops (policy, docs/critical-path-study.md 10.133 B2) as in effect: the selection with render_thread=on,
     /// off otherwise (said in the log). Read once by the constructor; off: AccessAccelerateDMA catches R up as before.
     VideoCommon::RenderView::PostedBufferOpsMode posted_buffer_ops{VideoCommon::RenderView::PostedBufferOpsMode::Off};

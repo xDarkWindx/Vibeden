@@ -88,6 +88,7 @@ public:
     // Unlike other fences, this one doesn't
     void SignalOrdering() {
         if constexpr (!can_async_check) {
+            NoteOwnerEntry(); // the release without a fence thread pops the queue (with the fence thread there is none here)
             TryReleasePendingFences<false>();
         }
         std::scoped_lock lock{buffer_cache.mutex};
@@ -95,12 +96,31 @@ public:
     }
 
     void SignalReference() {
+        NoteOwnerEntry();
         std::function<void()> do_nothing([] {});
-        SignalFence(std::move(do_nothing));
+        SignalFenceBody(std::move(do_nothing), false);
     }
 
     void SyncOperation(std::function<void()>&& func) {
+        NoteOwnerEntry();
         uncommitted_operations.emplace_back(std::move(func));
+    }
+
+    /// docs/critical-path-study.md 10.142 FN1-B2, 10.147: who may enter. The render's (or whoever has it parked, with it
+    /// caught up before the call) are the queue and what moves it: SignalFence, SignalSyncPoint, SignalReference,
+    /// SyncOperation, SignalFenceCoalescedDeferred, WaitPendingFences, FlushCoalesced, SignalOrdering's release (only a
+    /// manager with no fence thread has one; with the fence thread the release pops under `guard`, which is not an entry),
+    /// and the fields uncommitted_operations, pending_operations, fences, last_coalesced_fence and last_signal_stubbed.
+    /// Any thread may enter SignalFenceCoalesced without a delay (it runs the operation and moves two atomics; with a delay
+    /// it is a regular fence, so a SignalFence entry) and read CoalescedPending and CoalescedSignals. `check` is called once
+    /// at each entry of the first group, with the context given, before the entry does anything, and the owner decides and
+    /// counts: the manager has no idea of the threads. An entry that calls another entry (WaitPendingFences to the fence it
+    /// creates) is one call of it. Set before any entry; null (the default): nothing is called, a null test at each entry.
+    /// The second group never calls it.
+    using OwnerCheck = void (*)(void* context) noexcept;
+    void SetOwnerCheck(OwnerCheck check, void* context) noexcept {
+        owner_check = check;
+        owner_context = context;
     }
 
     /// With the default fence behaviour the operation runs immediately and the backend fence only
@@ -115,7 +135,7 @@ public:
             if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium fences line (3.38)
                 BackStats::Add(BackStats::shared.coalesced_delayed, 1);
             }
-            SignalFence(std::move(func), true);
+            SignalFence(std::move(func), true); // a regular fence, so the entry of the first group
             return;
         }
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
@@ -140,8 +160,9 @@ public:
     /// (SyncOperation, this function, SignalFence's own delayed operation), and only a regular fence (SignalFence), made
     /// with the render caught up, empties it. SignalFenceCoalesced with `fences_delayed` false never touches it.
     void SignalFenceCoalescedDeferred(std::function<void()>&& func, bool fences_delayed) {
+        NoteOwnerEntry();
         if (fences_delayed) {
-            SignalFence(std::move(func), true);
+            SignalFenceBody(std::move(func), true);
             return;
         }
         uncommitted_operations.emplace_back(std::move(func));
@@ -151,12 +172,21 @@ public:
 
     /// Creates the fence that covers pending coalesced signals, if any.
     void FlushCoalesced() {
+        NoteOwnerEntry();
         if (coalesced_pending.load(std::memory_order_relaxed)) {
-            SignalFence([] {});
+            SignalFenceBody([] {}, false);
         }
     }
 
     void SignalFence(std::function<void()>&& func, bool force_delay = false) {
+        NoteOwnerEntry();
+        SignalFenceBody(std::move(func), force_delay);
+    }
+
+private:
+    /// The fence itself, with no owner check: what the entries above call once they checked (an entry that calls another is
+    /// one call of the owner check).
+    void SignalFenceBody(std::function<void()>&& func, bool force_delay) {
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.fences_signaled, 1);
         }
@@ -209,19 +239,22 @@ public:
         rasterizer.InvalidateGPUCache();
     }
 
+public:
     void SignalSyncPoint(u32 value) {
+        NoteOwnerEntry();
         syncpoint_manager.IncrementGuest(value);
         std::function<void()> func([this, value] { syncpoint_manager.IncrementHost(value); });
-        SignalFence(std::move(func));
+        SignalFenceBody(std::move(func), false);
     }
 
     void WaitPendingFences([[maybe_unused]] bool force) {
+        NoteOwnerEntry();
         if (coalesced_pending.load(std::memory_order_relaxed)) {
             // Every list end would otherwise cost a fence and a submit; sync points and the
             // regular fences cover whatever is still pending when they arrive.
             const auto now = std::chrono::steady_clock::now();
             if (force || coalesced_count.load(std::memory_order_relaxed) >= 256 || now - last_coalesced_fence >= std::chrono::milliseconds{4}) {
-                SignalFence([] {});
+                SignalFenceBody([] {}, false);
             }
         }
         if constexpr (!can_async_check) {
@@ -249,7 +282,7 @@ public:
                 wait_finished.store(true, std::memory_order_relaxed);
                 wait_cv.notify_all();
             });
-            SignalFence(std::move(func), true);
+            SignalFenceBody(std::move(func), true);
             if (tail_probe) {
                 // The front's own fields only: the fence thread may be writing `done` and `prev_finished` now, and its
                 // writes are ordered before the front's read of the flag below.
@@ -520,6 +553,15 @@ private:
             return;
         }
         spare_operations[num_spare_operations++] = std::move(list);
+    }
+
+    /// SetOwnerCheck's: null (the default) means no check, a null test at each entry of the first group.
+    OwnerCheck owner_check{};
+    void* owner_context{};
+    void NoteOwnerEntry() const noexcept {
+        if (owner_check != nullptr) [[unlikely]] {
+            owner_check(owner_context);
+        }
     }
 
     std::mutex guard;

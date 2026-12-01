@@ -93,13 +93,14 @@ COALESCED_DECISION = """    void SignalFenceCoalesced(std::function<void()>&& fu
             if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium fences line (3.38)
                 BackStats::Add(BackStats::shared.coalesced_delayed, 1);
             }
-            SignalFence(std::move(func), true);
+            SignalFence(std::move(func), true); // a regular fence, so the entry of the first group
             return;
         }
 """
 DEFERRED_DECISION = """    void SignalFenceCoalescedDeferred(std::function<void()>&& func, bool fences_delayed) {
+        NoteOwnerEntry();
         if (fences_delayed) {
-            SignalFence(std::move(func), true);
+            SignalFenceBody(std::move(func), true);
             return;
         }
 """
@@ -116,11 +117,11 @@ FENCE_MUTATIONS = {
     "deferred-count-not-advanced": (DEFERRED, DEFERRED.replace("        coalesced_count.fetch_add(1, std::memory_order_relaxed);\n", "")),
     # With the delayed behaviour the operation must ride a fence of its own.
     "deferred-delayed-not-fenced": ("""        if (fences_delayed) {
-            SignalFence(std::move(func), true);
+            SignalFenceBody(std::move(func), true);
             return;
         }
         uncommitted_operations.emplace_back(std::move(func));""", """        if (((void)fences_delayed, false)) {
-            SignalFence(std::move(func), true);
+            SignalFenceBody(std::move(func), true);
             return;
         }
         uncommitted_operations.emplace_back(std::move(func));"""),
@@ -135,7 +136,7 @@ FENCE_MUTATIONS = {
     "f1-coalesced-delayed-fence-rereads": (COALESCED_DECISION, COALESCED_DECISION.replace(
         "SignalFence(std::move(func), true);", "SignalFence(std::move(func));")),
     "f1-deferred-delayed-fence-rereads": (DEFERRED_DECISION, DEFERRED_DECISION.replace(
-        "SignalFence(std::move(func), true);", "SignalFence(std::move(func));")),
+        "SignalFenceBody(std::move(func), true);", "SignalFenceBody(std::move(func), FencesDelayed());")),
     # docs/critical-path-study.md 10.135 F1-B1: the count of the two coalesced signals is one read-modify-write; as a load and a
     # store two threads lose signals (killed by the sum the parallel case checks).
     "f1b1-coalesced-count-not-atomic": (IMMEDIATE_COUNT, IMMEDIATE_COUNT.replace(
@@ -182,6 +183,30 @@ FENCE_MUTATIONS = {
     "bc3-fence-texture-write-not-noted": ("                buffer_cache.NoteGuestWrite(addr, size);\n", ""),
     "bc3-fence-texture-write-wrong-extent": ("                buffer_cache.NoteGuestWrite(addr, size);", "                buffer_cache.NoteGuestWrite(addr, size + 1);"),
     "in-flight-not-read": (".fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,", ".fences_in_flight = false,"),
+    # docs/critical-path-study.md 10.142 FN1-B2, 10.147: the owner check at each entry of the queue (the first group), once, before
+    # the entry does anything; the second group (SignalFenceCoalesced with no delay) never calls it.
+    "fn1b2-signal-fence-unchecked": ("        NoteOwnerEntry();\n        SignalFenceBody(std::move(func), force_delay);",
+                                     "        SignalFenceBody(std::move(func), force_delay);"),
+    "fn1b2-signal-fence-checks-after": ("        NoteOwnerEntry();\n        SignalFenceBody(std::move(func), force_delay);",
+                                        "        SignalFenceBody(std::move(func), force_delay);\n        NoteOwnerEntry();"),
+    "fn1b2-fence-body-checks": ("    void SignalFenceBody(std::function<void()>&& func, bool force_delay) {\n",
+                                "    void SignalFenceBody(std::function<void()>&& func, bool force_delay) {\n        NoteOwnerEntry();\n"),
+    "fn1b2-sync-point-unchecked": ("    void SignalSyncPoint(u32 value) {\n        NoteOwnerEntry();\n", "    void SignalSyncPoint(u32 value) {\n"),
+    "fn1b2-reference-unchecked": ("    void SignalReference() {\n        NoteOwnerEntry();\n", "    void SignalReference() {\n"),
+    "fn1b2-sync-operation-unchecked": ("    void SyncOperation(std::function<void()>&& func) {\n        NoteOwnerEntry();\n",
+                                       "    void SyncOperation(std::function<void()>&& func) {\n"),
+    "fn1b2-deferred-unchecked": (DEFERRED_DECISION, DEFERRED_DECISION.replace("        NoteOwnerEntry();\n", "")),
+    "fn1b2-flush-unchecked": ("    void FlushCoalesced() {\n        NoteOwnerEntry();\n", "    void FlushCoalesced() {\n"),
+    "fn1b2-flush-fence-checks-again": ("    void FlushCoalesced() {\n        NoteOwnerEntry();\n        if (coalesced_pending.load(std::memory_order_relaxed)) {\n            SignalFenceBody([] {}, false);",
+                                       "    void FlushCoalesced() {\n        NoteOwnerEntry();\n        if (coalesced_pending.load(std::memory_order_relaxed)) {\n            SignalFence([] {}, false);"),
+    "fn1b2-wait-unchecked": ("    void WaitPendingFences([[maybe_unused]] bool force) {\n        NoteOwnerEntry();\n",
+                             "    void WaitPendingFences([[maybe_unused]] bool force) {\n"),
+    "fn1b2-wait-fence-checks-again": ("now - last_coalesced_fence >= std::chrono::milliseconds{4}) {\n                SignalFenceBody([] {}, false);",
+                                      "now - last_coalesced_fence >= std::chrono::milliseconds{4}) {\n                SignalFence([] {}, false);"),
+    "fn1b2-ordering-release-unchecked": ("            NoteOwnerEntry(); // the release without a fence thread pops the queue (with the fence thread there is none here)\n", ""),
+    "fn1b2-ordering-checks-with-fence-thread": ("    void SignalOrdering() {\n", "    void SignalOrdering() {\n        NoteOwnerEntry();\n"),
+    # The second group counted: an immediate coalesced signal is no entry of the queue (it runs the operation, moves two atomics).
+    "fn1b2-coalesced-immediate-checks": (IMMEDIATE_COUNT, IMMEDIATE_COUNT.replace("        func();\n", "        NoteOwnerEntry();\n        func();\n")),
 }
 # docs/critical-path-study.md 10.135 F1-B2: the QMD release that adds (src/video_core/engines/kepler_compute.cpp). The test
 # reads the source of the lambda (no harness compiles the file), so a mutation is a mutated COPY the test is pointed to

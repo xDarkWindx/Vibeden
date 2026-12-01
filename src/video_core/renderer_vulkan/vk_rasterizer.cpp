@@ -1387,6 +1387,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     if (Core::Policy::Session().posted_fence != Core::Policy::PostedFence::Off) {
         if (render_thread_on) {
             posted_fence = VideoCommon::RenderView::PostedFenceMode::On;
+            // The owner contract of the queue is checked while the policy is on (a null test per entry otherwise).
+            fence_manager.SetOwnerCheck([](void* self) noexcept { static_cast<RasterizerVulkan*>(self)->CheckFenceOwner(); },
+                                        this);
             LOG_INFO(Render_Vulkan,
                      "[PostedFence] posted_fence=on (docs/critical-path-study.md 10.147 FN1): a ReleaseFences(false) on the "
                      "back thread with the pending-coalesced mark off and the render thread caught up is skipped; no fence "
@@ -1571,6 +1574,7 @@ void RasterizerVulkan::StopThreads() {
         render_thread->Stop();
         if (render_thread_on) {
             scheduler.SetOwnerCheck(nullptr, nullptr);
+            fence_manager.SetOwnerCheck(nullptr, nullptr); // the GPU threads are joined: no entry runs while it is cleared
         }
     }
     VideoCommon::RenderThread::fatal_halt.store(false, std::memory_order_relaxed);
@@ -5327,6 +5331,16 @@ void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
 void RasterizerVulkan::NoteFenceEntry(VideoCommon::RenderView::FenceEntry entry) noexcept {
     if (posted_fence == VideoCommon::RenderView::PostedFenceMode::On) [[unlikely]] {
         VideoCommon::RenderView::fence_post_counters.NoteEntry(entry);
+    }
+}
+
+void RasterizerVulkan::CheckFenceOwner() noexcept {
+    namespace RV = VideoCommon::RenderView;
+    // CaughtUp reads E's own count of posted packets: only E asks it. Any other thread asks for the published count.
+    const bool on_back = render_thread->OnLender() && !render_thread->OnRender();
+    if (!RV::FenceOwnerOk(render_thread->OnRender(), on_back, on_back && render_thread->CaughtUp(),
+                          render_thread->Played() >= render_thread->PostedPublished())) {
+        RV::fence_post_counters.NoteOwnerOutside();
     }
 }
 

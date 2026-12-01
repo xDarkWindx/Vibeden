@@ -2178,8 +2178,12 @@ struct FencePostCounters {
     std::atomic<std::uint64_t> skipped{}; ///< ReleaseFences(false) skipped
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(FenceReachReason::Count)> release_reached{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(FenceEntry::Count)> entries_reached{};
+    /// 10.142 FN1-B2 (must be 0): an entry of the fence manager's queue (FenceManager::SetOwnerCheck lists them) on a thread
+    /// that is neither R nor one that has R parked. A process total: Take reads it and does not clear it.
+    std::atomic<std::uint64_t> owner_outside{};
 
     struct Snapshot {
+        std::uint64_t owner_outside{};
         std::uint64_t skipped{};
         std::array<std::uint64_t, static_cast<std::size_t>(FenceReachReason::Count)> release_reached{};
         std::array<std::uint64_t, static_cast<std::size_t>(FenceEntry::Count)> entries_reached{};
@@ -2187,6 +2191,7 @@ struct FencePostCounters {
     [[nodiscard]] Snapshot Take() {
         const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
         Snapshot s;
+        s.owner_outside = owner_outside.load(std::memory_order_relaxed);
         s.skipped = take(skipped);
         for (std::size_t i = 0; i < release_reached.size(); ++i) {
             s.release_reached[i] = take(release_reached[i]);
@@ -2210,7 +2215,21 @@ struct FencePostCounters {
     void NoteEntry(FenceEntry entry) noexcept {
         Add(entries_reached[static_cast<std::size_t>(entry)], 1);
     }
+    void NoteOwnerOutside() noexcept {
+        Add(owner_outside, 1);
+    }
 };
+
+/// Whether a thread may enter the fence manager's queue (10.142 FN1-B2): R (the thread the queue belongs to), or a thread that
+/// has R parked, which is R having played every packet posted before the call. `on_render`: the thread is R. `on_back`: it is
+/// E, the only poster, so its own count of posted packets is current and `caught_up_e` (R played all of them) decides.
+/// Any other thread (the front after a drain, a service thread) reads the packets posted and published, `caught_up_published`.
+[[nodiscard]] constexpr bool FenceOwnerOk(bool on_render, bool on_back, bool caught_up_e, bool caught_up_published) noexcept {
+    if (on_render) {
+        return true;
+    }
+    return on_back ? caught_up_e : caught_up_published;
+}
 inline FencePostCounters fence_post_counters;
 
 /// The "Fence post" line: empty with the mode off (nothing is counted then). `skipped` is the number of ReleaseFences(false)
@@ -2232,7 +2251,8 @@ inline FencePostCounters fence_post_counters;
            ", release without the render thread " + per_s(release(FenceReachReason::RenderOff)) + ", sync point " +
            per_s(entry(FenceEntry::SyncPoint)) + ", reference " + per_s(entry(FenceEntry::Reference)) + ", pending work " +
            per_s(entry(FenceEntry::PendingWork)) + ", sync operation " + per_s(entry(FenceEntry::SyncOperation)) +
-           ", fence behind " + per_s(entry(FenceEntry::Behind)) + ", other fence " + per_s(entry(FenceEntry::Plain));
+           ", fence behind " + per_s(entry(FenceEntry::Behind)) + ", other fence " + per_s(entry(FenceEntry::Plain)) +
+           "; fence manager entered outside its owner " + std::to_string(s.owner_outside) + " (process, must be 0)";
 }
 
 /// posted_buffer_ops (docs/critical-path-study.md 10.133 B2): a DMA buffer copy or clear (AccelerateDMA::BufferCopy and

@@ -1547,7 +1547,40 @@ TEST_CASE("render view FN1: the fence post counters count what the decision said
           "Fence post (docs/critical-path-study.md 10.147 FN1, posted_fence=on): ReleaseFences(false) skipped 40/s, "
           "reached R: forced release 1/s, release with the mark on 1/s, release with R behind 2/s, release off E 1/s, "
           "release without the render thread 1/s, sync point 6/s, reference 1/s, pending work 1/s, sync operation 1/s, "
-          "fence behind 1/s, other fence 1/s");
+          "fence behind 1/s, other fence 1/s; fence manager entered outside its owner 0 (process, must be 0)");
+    // The owner counter is a process total: Take reads it and does not clear it, the line says it twice the same.
+    counters.NoteOwnerOutside();
+    counters.NoteOwnerOutside();
+    counters.NoteOwnerOutside();
+    const V::FencePostCounters::Snapshot with_owner = counters.Take();
+    CHECK(with_owner.owner_outside == 3);
+    CHECK(counters.Take().owner_outside == 3);
+    CHECK(V::FormatFencePost(with_owner, V::PostedFenceMode::On, 1.0).ends_with("; fence manager entered outside its owner 3 (process, must be 0)"));
+    CHECK(V::FormatFencePost(with_owner, V::PostedFenceMode::Off, 1.0).empty());
+}
+
+// docs/critical-path-study.md 10.142 FN1-B2: who may enter the fence manager's queue. R always; E (the back) only with R caught up
+// by its own count of posted packets; any other thread (the front after a drain, a service thread) only with R caught up
+// by the packets posted and published. Each thread asks its own question: the other answer does not count for it.
+TEST_CASE("render view FN1: the owner of the fence manager's queue is R, or the thread that has R caught up", "[render-view][fn1]") {
+    struct Row {
+        const char* what;
+        bool on_render, on_back, caught_up_e, caught_up_published, ok;
+    };
+    const Row rows[] = {
+        {"R, whatever the counts say", true, false, false, false, true},
+        {"R with E's count behind", true, true, false, false, true},
+        {"E with R caught up", false, true, true, false, true},
+        {"E with R behind (its own count decides, not the published one)", false, true, false, true, false},
+        {"E with R behind and nothing published", false, true, false, false, false},
+        {"another thread with everything published played", false, false, false, true, true},
+        {"another thread: E's count does not answer for it", false, false, true, false, false},
+        {"another thread with R behind", false, false, false, false, false},
+    };
+    for (const Row& row : rows) {
+        INFO(row.what);
+        CHECK(V::FenceOwnerOk(row.on_render, row.on_back, row.caught_up_e, row.caught_up_published) == row.ok);
+    }
 }
 
 // docs/critical-path-study.md 10.133 B2 (posted_buffer_ops): the BufferOp packet and the decision to post a DMA buffer

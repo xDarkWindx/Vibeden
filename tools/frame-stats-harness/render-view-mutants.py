@@ -239,6 +239,16 @@ MUTATIONS = {
     "fn1-line-off-printed": ("    if (mode == PostedFenceMode::Off) {\n        return {};\n    }\n    using ShaderBuildStats::Fixed;\n    const auto per_s = [seconds](std::uint64_t count) {\n        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + \"/s\";\n    };\n    const auto release",
                             "    if (((void)mode, false)) {\n        return {};\n    }\n    using ShaderBuildStats::Fixed;\n    const auto per_s = [seconds](std::uint64_t count) {\n        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + \"/s\";\n    };\n    const auto release"),
     "fn1-line-sync-point-as-reference": ("per_s(entry(FenceEntry::SyncPoint)) + \", reference \"", "per_s(entry(FenceEntry::Reference)) + \", reference \""),
+    # docs/critical-path-study.md 10.142 FN1-B2: who may enter the fence manager's queue, and the counter (must be 0).
+    "fn1b2-owner-render-refused": ("    if (on_render) {\n        return true;\n    }\n    return on_back ?",
+                                   "    if (false && on_render) {\n        return true;\n    }\n    return on_back ?"),
+    "fn1b2-owner-back-asks-published": ("return on_back ? caught_up_e : caught_up_published;", "return on_back ? ((void)caught_up_e, caught_up_published) : caught_up_published;"),
+    "fn1b2-owner-other-asks-e": ("return on_back ? caught_up_e : caught_up_published;", "return on_back ? caught_up_e : ((void)caught_up_published, caught_up_e);"),
+    "fn1b2-owner-back-always-ok": ("return on_back ? caught_up_e : caught_up_published;", "return on_back ? ((void)caught_up_e, true) : caught_up_published;"),
+    "fn1b2-owner-other-always-ok": ("return on_back ? caught_up_e : caught_up_published;", "return on_back ? caught_up_e : ((void)caught_up_published, true);"),
+    "fn1b2-owner-not-counted": ("        Add(owner_outside, 1);", "        (void)owner_outside;"),
+    "fn1b2-owner-take-clears": ("        s.owner_outside = owner_outside.load(std::memory_order_relaxed);", "        s.owner_outside = take(owner_outside);"),
+    "fn1b2-owner-line-says-skipped": ("std::to_string(s.owner_outside)", "std::to_string(s.skipped)"),
     # docs/critical-path-study.md 10.133 B2 (posted_buffer_ops): the BufferOp packet and the decision. A mutant never drops
     # the use of a parameter (-Werror): the unused one is cast to void.
     "b2-packet-bufferop-merged": ('CarriedOnly, WaitForIdle, Blit, BufferOp };', 'CarriedOnly, WaitForIdle, Blit, BufferOp = WaitForIdle };'),

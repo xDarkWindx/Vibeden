@@ -175,6 +175,9 @@ public:
     }
     using Base::FlushCoalesced;
     using Base::SignalFence;
+    using Base::SignalOrdering;
+    using Base::SignalReference;
+    using Base::SignalSyncPoint;
     using Base::WaitPendingFences;
     bool InFlight() const {
         return this->PendingFenceWork().fences_in_flight;
@@ -322,6 +325,104 @@ TEST_CASE("A deferred coalesced signal passed as delayed runs only after its own
     manager.CompleteAll();
     manager.WaitPendingFences(false);
     CHECK(ran == 1);
+}
+
+// docs/critical-path-study.md 10.142 FN1-B2, 10.147: the owner check. The entries of the queue (the first group) call it once
+// each, before they do anything; the entry that calls another entry is one call; the second group never calls it.
+namespace {
+struct OwnerProbe {
+    int calls = 0;
+    int created_at_call = -1; ///< the fences made when the last call came
+    const std::atomic<int>* created = nullptr;
+    static void Hook(void* self) noexcept {
+        auto& probe = *static_cast<OwnerProbe*>(self);
+        ++probe.calls;
+        probe.created_at_call = probe.created->load();
+    }
+};
+} // namespace
+
+TEST_CASE("FN1-B2: each entry of the queue calls the owner check once, before it does anything", "[fence-deferred][fn1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    OwnerProbe probe;
+    probe.created = &manager.created_count;
+    manager.SetOwnerCheck(&OwnerProbe::Hook, &probe);
+    const auto once = [&](const char* what, auto&& entry, int fences_made) {
+        INFO(what);
+        const int before = probe.calls;
+        const int created_before = manager.created_count;
+        entry();
+        CHECK(probe.calls == before + 1);
+        CHECK(probe.created_at_call == created_before); // before the entry made its fence
+        CHECK(manager.created_count == created_before + fences_made);
+    };
+    once("SignalFence", [&] { manager.SignalFence([] {}); }, 1);
+    once("SignalFence, delay forced", [&] { manager.SignalFence([] {}, true); }, 1);
+    once("SignalSyncPoint", [&] { manager.SignalSyncPoint(3); }, 1);
+    once("SignalReference", [&] { manager.SignalReference(); }, 1);
+    once("SyncOperation", [&] { manager.SyncOperation([] {}); }, 0);
+    once("SignalFenceCoalescedDeferred, not delayed", [&] { manager.SignalFenceCoalescedDeferred([] {}, false); }, 0);
+    once("SignalFenceCoalescedDeferred, delayed: the fence it makes is not a second call",
+         [&] { manager.SignalFenceCoalescedDeferred([] {}, true); }, 1);
+    once("FlushCoalesced with the mark off", [&] { manager.FlushCoalesced(); }, 0);
+    manager.SignalFenceCoalesced([] {}, false);
+    once("FlushCoalesced with the mark on: the fence is not a second call", [&] { manager.FlushCoalesced(); }, 1);
+    once("WaitPendingFences with nothing pending", [&] { manager.WaitPendingFences(false); }, 0);
+    manager.SignalFenceCoalesced([] {}, false);
+    once("WaitPendingFences forced with the mark on: the fence is not a second call", [&] { manager.WaitPendingFences(true); }, 1);
+    once("SignalOrdering: the release of a manager with no fence thread", [&] { manager.SignalOrdering(); }, 0);
+}
+
+TEST_CASE("FN1-B2: the second group never calls the owner check", "[fence-deferred][fn1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    OwnerProbe probe;
+    probe.created = &manager.created_count;
+    manager.SetOwnerCheck(&OwnerProbe::Hook, &probe);
+    int ran = 0;
+    manager.SignalFenceCoalesced([&] { ++ran; }, false); // runs the operation, moves two atomics
+    manager.SignalFenceCoalesced([&] { ++ran; }, false);
+    CHECK(ran == 2);
+    CHECK(probe.calls == 0);
+    // The reads from any thread.
+    CHECK(manager.CoalescedPending());
+    CHECK(manager.CoalescedSignals() == 2);
+    CHECK(probe.calls == 0);
+    // With a delay it is a regular fence: the entry of the first group, once.
+    manager.SignalFenceCoalesced([&] { ++ran; }, true);
+    CHECK(probe.calls == 1);
+    CHECK(manager.created_count == 1);
+    // A manager with a fence thread has no release to enter in SignalOrdering.
+    TestManager<true> async{rig.gpu, rig.texture, rig.buffer, rig.query};
+    OwnerProbe async_probe;
+    async_probe.created = &async.created_count;
+    async.SetOwnerCheck(&OwnerProbe::Hook, &async_probe);
+    async.SignalOrdering();
+    CHECK(async_probe.calls == 0);
+}
+
+TEST_CASE("FN1-B2: with no owner check set nothing is called and the entries work", "[fence-deferred][fn1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    OwnerProbe probe;
+    probe.created = &manager.created_count;
+    manager.SetOwnerCheck(&OwnerProbe::Hook, &probe);
+    manager.SetOwnerCheck(nullptr, nullptr); // what the rasterizer's shutdown does
+    int ran = 0;
+    manager.SignalFence([&] { ++ran; });
+    manager.SignalSyncPoint(1);
+    manager.SignalReference();
+    manager.SyncOperation([] {});
+    manager.SignalFenceCoalescedDeferred([] {}, false);
+    manager.FlushCoalesced();
+    manager.WaitPendingFences(true);
+    manager.SignalOrdering();
+    CHECK(ran == 1);
+    CHECK(probe.calls == 0);
 }
 
 TEST_CASE("Deferred coalesced sample runs on the fencing thread after a delayed completion, no other trigger", "[fence-deferred]") {
