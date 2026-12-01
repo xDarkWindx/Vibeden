@@ -1016,6 +1016,64 @@ void MainWindow::InitializeTheme() {
         menuBar()->setVisible(visible);
     });
     theme_commands->Bind("toggle-menu-bar", toggle_menu_bar_action);
+    // Browser-style bare Alt tap toggles the menu bar when a theme hides it (or after Ctrl+M).
+    struct AltMenuBarFilter final : QObject {
+        QPointer<QWidget> window;
+        std::function<bool()> can_toggle;
+        std::function<void()> on_toggle;
+        bool armed = false;
+
+        AltMenuBarFilter(QWidget* window_, std::function<bool()> can_toggle_,
+                         std::function<void()> on_toggle_, QObject* parent)
+            : QObject(parent), window(window_), can_toggle(std::move(can_toggle_)),
+              on_toggle(std::move(on_toggle_)) {}
+
+        bool eventFilter(QObject* obj, QEvent* event) override {
+            switch (event->type()) {
+            case QEvent::KeyPress: {
+                const auto* key = static_cast<QKeyEvent*>(event);
+                if (key->key() == Qt::Key_Alt && !key->isAutoRepeat() &&
+                    (key->modifiers() & ~Qt::AltModifier) == Qt::NoModifier) {
+                    const auto* w = qobject_cast<QWidget*>(obj);
+                    armed = w != nullptr && w->window() == window && window->isActiveWindow() &&
+                            QApplication::activePopupWidget() == nullptr && can_toggle();
+                } else {
+                    armed = false;
+                }
+                break;
+            }
+            case QEvent::KeyRelease: {
+                const auto* key = static_cast<QKeyEvent*>(event);
+                if (key->key() == Qt::Key_Alt && armed) {
+                    armed = false;
+                    const auto* w = qobject_cast<QWidget*>(obj);
+                    if (w != nullptr && w->window() == window && window->isActiveWindow() &&
+                        can_toggle()) {
+                        on_toggle();
+                        return true;
+                    }
+                }
+                break;
+            }
+            case QEvent::MouseButtonPress:
+            case QEvent::WindowDeactivate:
+                armed = false;
+                break;
+            default:
+                break;
+            }
+            return QObject::eventFilter(obj, event);
+        }
+    };
+    auto* alt_menu_filter = new AltMenuBarFilter(
+        this,
+        [this] {
+            return !game_fullscreen && toggle_menu_bar_action != nullptr &&
+                   ((theme_host != nullptr && !theme_host->NativeMenuBar()) ||
+                    !menuBar()->isVisible());
+        },
+        [this] { toggle_menu_bar_action->trigger(); }, this);
+    qApp->installEventFilter(alt_menu_filter);
     // Per-title art (cover, screenshot, logo) is read from <config>/media/<ID>/.
     game_list->SetMediaDirectory(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "media");
     ApplyImageSourceOrder();

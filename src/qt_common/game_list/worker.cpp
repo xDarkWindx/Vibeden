@@ -229,10 +229,10 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
         path, program_id, Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir));
     // Only the chosen value of each text goes into the item; the images stay apart per source
     // and the MediaProvider orders them, so the Classic icon and the themes follow one order.
+    const QString package_author =
+        has_control ? QString::fromStdString(nacp.GetDeveloperName()) : QString{};
     const auto texts = QtCommon::GameList::ResolveLibraryTexts(
-        sources,
-        {QString::fromStdString(name),
-         has_control ? QString::fromStdString(nacp.GetDeveloperName()) : QString{}},
+        sources, {QString::fromStdString(name), package_author, package_author},
         metadata_scan.text_order);
     metadata_scan.tally.Add(texts,
                             QtCommon::GameList::FirstIconSource(sources, !icon.empty(),

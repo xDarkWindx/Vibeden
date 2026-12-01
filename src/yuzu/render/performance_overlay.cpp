@@ -94,9 +94,12 @@ void PerformanceOverlay::SetTheme(const DesktopTheme::OverlaySettings& settings,
 
 void PerformanceOverlay::Placed() {
     if (!isWindow()) {
-        updateGeometry(); // embedded: the slot's layout takes the new size hint
+        m_view->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        m_view->setMinimumSize(0, 0);
+        updateGeometry(); // embedded: the slot's layout drives the container size
         return;
     }
+    m_view->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     resize(m_view->sizeHint());
     resetPosition();
 }

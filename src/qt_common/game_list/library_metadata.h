@@ -80,6 +80,7 @@ struct LibraryMetadataSources {
 struct PackageTexts {
     QString title;
     QString developer;
+    QString publisher;
 };
 // The text fields picked by the order: each from the first enabled source that has it (non-empty
 // after trimming). icon_path and problem_files are not set. A source is nullopt when no enabled

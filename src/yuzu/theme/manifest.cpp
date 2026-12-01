@@ -716,7 +716,6 @@ struct LayoutReader {
             }
             break;
         case Kind::Text:
-            Require(library, path + ".type", "Text requires a library layer");
             CheckNodeKeys(object,
                           {"type", "id", "grow", "minSize", "maxSize", "visible", "field", "look",
                            "format", "count", "glyphs", "icon", "prefix"},
@@ -740,7 +739,6 @@ struct LayoutReader {
             ReadTextFormat(warnings, *package_sources, object, path, node);
             break;
         case Kind::Image:
-            Require(library, path + ".type", "Image requires a library layer");
             CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "fit", "sources",
                        "align", "effects", "radius"},
@@ -791,7 +789,6 @@ struct LayoutReader {
             }
             break;
         case Kind::Details: {
-            Require(library, path + ".type", "Component requires a library layer");
             CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "children", "gap",
                        "padding"},

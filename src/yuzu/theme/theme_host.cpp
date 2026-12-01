@@ -679,10 +679,15 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
         library_fonts.Register(*library_res.node, "$.library.layout", library_files->second, choice.library_id);
         leaf_context.look_families = library_fonts.Families();
     }
-    // The UI layer's leaves read the package's files (a panel's frame) and the window's setting
-    // registry, the same one in a preview and after it (8.20 item 6).
+    // The UI layer's leaves read the package's files (a panel's frame), the library's media
+    // provider (for idle metadata previews in UI panels) and the window's setting registry (8.20).
     LeafContext ui_leaves;
+    ui_leaves.media = library.Media();
     ui_leaves.settings = setting_registry;
+    const auto ui_resolved =
+        ResolveStyle(ui_style, style != nullptr ? style->Base() : StyleBase{});
+    ui_leaves.text = qcolor(ui_resolved.text);
+    ui_leaves.accent = qcolor(ui_resolved.accent);
     // The looks' font files, registered for this composition; released with it if it does not build.
     LookFonts ui_fonts;
     if (ui_files != resources.end()) {
@@ -905,17 +910,19 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     library_leaves = std::move(leaf_context);
     ++applied_count;
 
-    // The presentation leaves follow the selection; each connection dies with its leaf.
+    // The presentation leaves in both UI and library layers follow the selection; each connection dies with its leaf.
     const auto entry = library.CurrentEntry();
-    for (auto* text : library_layer.texts) {
-        connect(&library, &GameList::SelectedEntryChanged, text,
-                [text](const EntrySnapshot& e) { text->Update(e); });
-        text->Update(entry);
-    }
-    for (auto* image : library_layer.images) {
-        connect(&library, &GameList::SelectedEntryChanged, image,
-                [image](const EntrySnapshot& e) { image->Update(e); });
-        image->Update(entry);
+    for (const auto* layer : {&ui_layer, &library_layer}) {
+        for (auto* text : layer->texts) {
+            connect(&library, &GameList::SelectedEntryChanged, text,
+                    [text](const EntrySnapshot& e) { text->Update(e); });
+            text->Update(entry);
+        }
+        for (auto* image : layer->images) {
+            connect(&library, &GameList::SelectedEntryChanged, image,
+                    [image](const EntrySnapshot& e) { image->Update(e); });
+            image->Update(entry);
+        }
     }
     hint_bars.clear();
     for (const auto* layer : {&ui_layer, &library_layer}) {

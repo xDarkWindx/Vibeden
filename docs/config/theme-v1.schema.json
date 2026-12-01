@@ -4057,6 +4057,21 @@
                   "running"
                 ]
               },
+              "look": {
+                "anyOf": [
+                  {"$ref": "#/$defs/look"},
+                  {"$ref": "#/$defs/actionsLook"},
+                  {"$ref": "#/$defs/textLook"}
+                ],
+                "description": "Patch: replaces the target node's look (font, size, color, background, frame, padding, align).",
+                "examples": [
+                  {
+                    "font": "fonts/VT323-Regular.ttf",
+                    "size": 12,
+                    "color": "#ff5ee0"
+                  }
+                ]
+              },
               "rowFields": {
                 "type": "array",
                 "maxItems": 16,

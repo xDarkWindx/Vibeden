@@ -128,9 +128,9 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    void UpdateFonts();
+    void UpdateFonts(double scale);
     void Relayout();
-    int BlockHeight(DesktopTheme::OverlayBlock block, int width) const;
+    int BlockHeight(DesktopTheme::OverlayBlock block, int width, double scale) const;
     const OverlaySnapshot::Line* LineOf(DesktopTheme::OverlayBlock block) const;
     QColor LevelColor(OverlaySnapshot::Level level) const;
     void RenderStatic(qreal dpr);
@@ -144,6 +144,7 @@ private:
     std::vector<DesktopTheme::OverlayBlock> hidden;
     std::shared_ptr<const OverlaySnapshot> snapshot;
     OverlayColors colors;
+    double active_scale = 1.0;
     QFont title_font;
     QFont value_font;
     QFont small_font;
@@ -154,7 +155,7 @@ private:
     QRect panel;
     QSize needed;
     int glow_margin = 0;
-    int fit_width = 0;  // the widget's width, used by side-by-side docked layouts (resizeEvent)
+    int fit_width = 0;  // the widget's width, used by docked responsive layouts (resizeEvent)
     int fit_height = 0; // the widget's height, which the rows fit (resizeEvent)
     QPixmap static_layer;
     bool static_dirty = true;

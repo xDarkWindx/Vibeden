@@ -428,6 +428,10 @@ ResolvedLibraryTexts ResolveLibraryTexts(const LibraryMetadataSources& sources,
     pick(&LibraryMetadata::description, nullptr, &resolved.description_source);
     pick(&LibraryMetadata::developer, &package.developer, nullptr);
     pick(&LibraryMetadata::publisher, nullptr, nullptr);
+    if (resolved.values.publisher.isEmpty() && !package.publisher.trimmed().isEmpty() &&
+        std::ranges::find(order, MetadataSource::Package) != order.end()) {
+        resolved.values.publisher = package.publisher;
+    }
     pick(&LibraryMetadata::genre, nullptr, nullptr);
     pick(&LibraryMetadata::release_date, nullptr, nullptr);
     pick(&LibraryMetadata::players, nullptr, nullptr);

@@ -162,11 +162,12 @@ bool PlaceOverlay(QWidget& widget, QWidget* slot, QWidget& owner, Qt::WindowFlag
     }
     if (slot != nullptr) {
         widget.setParent(slot, Qt::Widget);
+        widget.setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        widget.setMinimumSize(0, 0);
         slot->layout()->addWidget(&widget);
-        // The panel keeps its own size, centered in the slot, instead of stretching its glow and frame.
-        slot->layout()->setAlignment(&widget, Qt::AlignCenter);
     } else {
         widget.setParent(&owner, floating_flags);
+        widget.setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     }
     widget.setVisible(shown);
     return true;

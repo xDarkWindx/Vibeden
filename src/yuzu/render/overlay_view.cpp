@@ -107,7 +107,7 @@ OverlayColors ResolveOverlayColors(const DesktopTheme::OverlayStyle& style, cons
 OverlayView::OverlayView(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_NoSystemBackground);
-    UpdateFonts();
+    UpdateFonts(settings.scale);
     colors = ResolveOverlayColors(settings.style, palette());
     Relayout();
 }
@@ -119,7 +119,7 @@ void OverlayView::SetTheme(const DesktopTheme::OverlaySettings& new_settings,
     settings = new_settings;
     hidden = std::move(new_hidden);
     colors = ResolveOverlayColors(settings.style, palette());
-    UpdateFonts();
+    UpdateFonts(settings.scale);
     row_heights.clear();
     static_dirty = true;
     Relayout();
@@ -142,7 +142,8 @@ QSize OverlayView::sizeHint() const {
     return needed;
 }
 
-void OverlayView::UpdateFonts() {
+void OverlayView::UpdateFonts(double scale) {
+    active_scale = scale;
     // The family the old form used; a package names another one, which Qt replaces when missing.
     QString family = QStringLiteral("Sans Serif");
     if (!settings.font.empty()) {
@@ -153,17 +154,16 @@ void OverlayView::UpdateFonts() {
                         settings.font);
         }
     }
-    const double scale = settings.scale;
     title_font = QFont(family);
-    title_font.setPointSizeF(12.0 * scale);
+    title_font.setPointSizeF(std::max(6.0, 12.0 * scale));
     title_font.setBold(true);
     value_font = QFont(family);
-    value_font.setPointSizeF(12.0 * scale);
+    value_font.setPointSizeF(std::max(6.0, 12.0 * scale));
     value_font.setWeight(QFont::DemiBold);
     small_font = QFont(family);
-    small_font.setPointSizeF(8.5 * scale);
+    small_font.setPointSizeF(std::max(5.5, 8.5 * scale));
     line_font = QFont(family);
-    line_font.setPointSizeF(8.0 * scale);
+    line_font.setPointSizeF(std::max(5.5, 8.0 * scale));
 }
 
 const OverlaySnapshot::Line* OverlayView::LineOf(OverlayBlock block) const {
@@ -203,8 +203,7 @@ const OverlaySnapshot::Line* OverlayView::LineOf(OverlayBlock block) const {
     return nullptr;
 }
 
-int OverlayView::BlockHeight(OverlayBlock block, int width) const {
-    const double scale = settings.scale;
+int OverlayView::BlockHeight(OverlayBlock block, int width, double scale) const {
     switch (block) {
     case OverlayBlock::Fps:
     case OverlayBlock::Frametime: {
@@ -239,6 +238,152 @@ void OverlayView::Relayout() {
     const bool has_graph =
         std::ranges::find(settings.blocks, OverlayBlock::Graph) != settings.blocks.end() &&
         std::ranges::find(hidden, OverlayBlock::Graph) == hidden.end();
+    const bool docked = parentWidget() != nullptr && !parentWidget()->isWindow();
+
+    // Docked inside a theme slot: behave as a responsive component filling the container's bounds,
+    // reflowing into side-by-side / multi-column and scaling down if needed so nothing is clipped.
+    if (docked && fit_width > 0 && fit_height > 0) {
+        glow_margin = colors.glow ? std::min(colors.glow_radius, std::max(0, fit_height / 10)) : 0;
+        const int width = std::max(80, fit_width - 2 * glow_margin);
+        const int height = std::max(32, fit_height - 2 * glow_margin);
+        const int pad = std::min(colors.padding, std::max(2, height / 14));
+        const int gap = std::min(colors.gap, std::max(2, height / 18));
+        const int inner_w = std::max(1, width - 2 * pad);
+        const int avail_h = std::max(1, height - 2 * pad);
+
+        std::vector<OverlayBlock> other_blocks;
+        other_blocks.reserve(settings.blocks.size());
+        for (const auto block : settings.blocks) {
+            if (block != OverlayBlock::Graph &&
+                std::ranges::find(hidden, block) == hidden.end()) {
+                other_blocks.push_back(block);
+            }
+        }
+        const bool use_side_graph =
+            has_graph && (settings.graph_position != DesktopTheme::OverlayGraphPosition::Inline ||
+                          (width >= 280 && fit_width > fit_height * 2));
+
+        const int graph_w = !use_side_graph ? 0
+                            : other_blocks.empty()
+                                ? inner_w
+                                : std::max(80, (inner_w - gap) * 44 / 100);
+        const int metrics_w = !use_side_graph ? inner_w
+                              : other_blocks.empty()
+                                  ? 0
+                                  : std::max(80, inner_w - gap - graph_w);
+
+        const auto measure_rows = [&](const std::vector<DesktopTheme::OverlayRow>& layout_rows,
+                                      int area_w, double scale, std::vector<int>& out_widths,
+                                      std::vector<int>& out_heights) {
+            out_widths.assign(layout_rows.size(), 0);
+            out_heights.assign(layout_rows.size(), 0);
+            int total_h = 0;
+            for (std::size_t r = 0; r < layout_rows.size(); ++r) {
+                const int count = static_cast<int>(layout_rows[r].cells.size());
+                out_widths[r] = std::max(1, (area_w - gap * (count - 1)) / count);
+                int h = 0;
+                for (const auto block : layout_rows[r].cells) {
+                    h = std::max(h, BlockHeight(block, out_widths[r], scale));
+                }
+                out_heights[r] = h;
+                total_h += h + (r + 1 < layout_rows.size() ? gap : 0);
+            }
+            return total_h;
+        };
+
+        const std::vector<OverlayBlock>& flow_blocks =
+            use_side_graph ? other_blocks : settings.blocks;
+        const int min_cols = std::max(1, settings.columns);
+        const int max_cols = std::clamp(metrics_w / 145, min_cols,
+                                        std::max(min_cols, static_cast<int>(other_blocks.size())));
+
+        double chosen_scale = settings.scale;
+        if (std::abs(active_scale - chosen_scale) > 0.001) {
+            UpdateFonts(chosen_scale);
+        }
+        std::vector<DesktopTheme::OverlayRow> best_rows;
+        std::vector<int> cell_widths;
+        std::vector<int> heights;
+        int total_h = 0;
+        for (int cols = min_cols; cols <= max_cols; ++cols) {
+            best_rows = DesktopTheme::LayoutOverlayRows(flow_blocks, cols, hidden);
+            total_h = measure_rows(best_rows, metrics_w, chosen_scale, cell_widths, heights);
+            if (total_h <= avail_h) {
+                break;
+            }
+        }
+        // If inline graph still makes it overflow in a tall/narrow container, shrink or drop the graph.
+        if (!use_side_graph && has_graph && total_h > avail_h) {
+            const int excess = total_h - avail_h;
+            for (std::size_t r = 0; r < best_rows.size(); ++r) {
+                if (std::ranges::find(best_rows[r].cells, OverlayBlock::Graph) ==
+                    best_rows[r].cells.end()) {
+                    continue;
+                }
+                const int shrunk = heights[r] - excess;
+                if (shrunk >= static_cast<int>(std::lround(MinGraphHeight * chosen_scale))) {
+                    total_h -= (heights[r] - shrunk);
+                    heights[r] = shrunk;
+                } else {
+                    total_h -= heights[r] + (best_rows.size() > 1 ? gap : 0);
+                    heights[r] = -1;
+                }
+                break;
+            }
+        }
+        // Last resort: scale fonts down proportionally so figures never clip vertically.
+        if (total_h > avail_h && total_h > 0) {
+            const double ratio = static_cast<double>(avail_h) / static_cast<double>(total_h);
+            chosen_scale = std::max(0.55 * settings.scale, settings.scale * ratio * 0.96);
+            UpdateFonts(chosen_scale);
+            total_h = measure_rows(best_rows, metrics_w, chosen_scale, cell_widths, heights);
+        }
+
+        const bool graph_left = settings.graph_position != DesktopTheme::OverlayGraphPosition::Right;
+        const int graph_x = glow_margin + pad + (graph_left ? 0 : metrics_w + gap);
+        const int metrics_x = glow_margin + pad + (use_side_graph && graph_left ? graph_w + gap : 0);
+        const int top_y = glow_margin + pad;
+
+        std::vector<Placed> new_placed;
+        if (use_side_graph) {
+            new_placed.push_back(Placed{OverlayBlock::Graph, QRect(graph_x, top_y, graph_w, avail_h)});
+        }
+        int y = top_y + (total_h < avail_h ? (avail_h - total_h) / 2 : 0);
+        bool first = true;
+        for (std::size_t r = 0; r < best_rows.size(); ++r) {
+            if (heights[r] < 0) {
+                continue;
+            }
+            if (!first) {
+                y += gap;
+            }
+            first = false;
+            int x = metrics_x;
+            for (const auto block : best_rows[r].cells) {
+                new_placed.push_back(Placed{block, QRect(x, y, cell_widths[r], heights[r])});
+                x += cell_widths[r] + gap;
+            }
+            y += heights[r];
+        }
+        rows = std::move(best_rows);
+        const QRect new_panel(glow_margin, glow_margin, width, height);
+        const bool moved =
+            new_panel != panel ||
+            !std::ranges::equal(new_placed, placed, [](const Placed& a, const Placed& b) {
+                return a.block == b.block && a.rect == b.rect;
+            });
+        placed = std::move(new_placed);
+        panel = new_panel;
+        if (moved) {
+            static_dirty = true;
+        }
+        return;
+    }
+
+    if (std::abs(active_scale - settings.scale) > 0.001) {
+        UpdateFonts(settings.scale);
+        static_dirty = true;
+    }
     const bool side_graph =
         settings.graph_position != DesktopTheme::OverlayGraphPosition::Inline && has_graph;
 
@@ -258,10 +403,7 @@ void OverlayView::Relayout() {
             row_heights.clear();
         }
         const int natural_width = static_cast<int>(std::lround(WideColumnWidth * settings.scale));
-        const bool docked = parentWidget() != nullptr && !parentWidget()->isWindow();
-        const int width = docked && fit_width > 0
-                              ? std::max(220, fit_width - 2 * glow_margin)
-                              : natural_width;
+        const int width = natural_width;
         const int inner = std::max(1, width - 2 * colors.padding);
         const int graph_w = rows.empty() ? inner : std::max(80, (inner - colors.gap) * 46 / 100);
         const int metrics_w = rows.empty() ? 0 : std::max(80, inner - colors.gap - graph_w);
@@ -275,7 +417,7 @@ void OverlayView::Relayout() {
             cell_widths[r] = std::max(1, (metrics_w - colors.gap * (count - 1)) / count);
             int h = 0;
             for (const auto block : cells) {
-                h = std::max(h, BlockHeight(block, cell_widths[r]));
+                h = std::max(h, BlockHeight(block, cell_widths[r], settings.scale));
             }
             row_heights[r] = std::max(row_heights[r], h);
             metrics_h += row_heights[r] + (r + 1 < rows.size() ? colors.gap : 0);
@@ -283,11 +425,7 @@ void OverlayView::Relayout() {
         const int min_graph_h = static_cast<int>(std::lround(MinGraphHeight * settings.scale));
         const int natural_content_h =
             std::max({metrics_h, min_graph_h, static_cast<int>(std::lround(64 * settings.scale))});
-        int content_h = natural_content_h;
-        if (docked && fit_height > 0) {
-            const int avail = std::max(min_graph_h, fit_height - 2 * colors.padding - 2 * glow_margin);
-            content_h = std::max(metrics_h, avail);
-        }
+        const int content_h = natural_content_h;
         const bool graph_left = settings.graph_position == DesktopTheme::OverlayGraphPosition::Left;
         const int graph_x = glow_margin + colors.padding + (graph_left ? 0 : metrics_w + colors.gap);
         const int metrics_x = glow_margin + colors.padding + (graph_left ? graph_w + colors.gap : 0);
@@ -345,7 +483,7 @@ void OverlayView::Relayout() {
         cell_widths[r] = (inner - colors.gap * (count - 1)) / count;
         int height = 0;
         for (const auto block : cells) {
-            height = std::max(height, BlockHeight(block, cell_widths[r]));
+            height = std::max(height, BlockHeight(block, cell_widths[r], settings.scale));
         }
         row_heights[r] = std::max(row_heights[r], height);
         natural += row_heights[r] + (r + 1 < rows.size() ? colors.gap : 0);
@@ -428,11 +566,11 @@ void OverlayView::RenderStatic(qreal dpr) {
     QPainter painter(&static_layer);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF body = QRectF(panel).adjusted(0.5, 0.5, -0.5, -0.5);
-    if (colors.glow) {
+    if (colors.glow && glow_margin > 0) {
         // Rings that fade outwards, drawn once here instead of a blur per frame.
-        for (int i = colors.glow_radius; i >= 1; --i) {
+        for (int i = glow_margin; i >= 1; --i) {
             QColor ring = *colors.glow;
-            const double fade = 1.0 - static_cast<double>(i) / (colors.glow_radius + 1);
+            const double fade = 1.0 - static_cast<double>(i) / (glow_margin + 1);
             ring.setAlphaF(ring.alphaF() * fade * fade * 0.6);
             painter.setPen(QPen(ring, 2.0));
             painter.setBrush(Qt::NoBrush);
@@ -466,7 +604,7 @@ void OverlayView::PaintFigure(QPainter& painter, const QRect& rect, const QStrin
     painter.drawText(rect.adjusted(label_width, 0, 0, 0), Qt::AlignLeft | Qt::AlignTop, figure.value);
     painter.setFont(small_font);
     painter.setPen(colors.label);
-    const QRect stats = rect.adjusted(0, title.height() + static_cast<int>(std::lround(2 * settings.scale)),
+    const QRect stats = rect.adjusted(0, title.height() + static_cast<int>(std::lround(2 * active_scale)),
                                       0, 0);
     painter.drawText(stats, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, FigureStats(figure));
 }
