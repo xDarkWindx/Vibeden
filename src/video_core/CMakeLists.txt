@@ -129,6 +129,7 @@ add_library(video_core STATIC
     list_diag/hooks.h
     list_diag/ledger.h
     list_diag/protocol.h
+    lot_census.h
     gpu_split.cpp
     gpu_split.h
     gpu_thread.cpp

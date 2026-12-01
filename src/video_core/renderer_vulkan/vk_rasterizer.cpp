@@ -69,6 +69,7 @@
 #include "video_core/composite_owner.h"
 #include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
+#include "video_core/lot_census.h"
 #include "video_core/render_thread.h"
 #include "video_core/gpu_written_pages.h"
 #include "video_core/page_ledger.h"
@@ -366,6 +367,130 @@ void NoteSurfaceCopyDeclined(bool must_accelerate) {
 }
 } // namespace CatchUpCensus
 
+/// EDEN_LOT_CENSUS=1 (docs/critical-path-study.md 10.152 SB1, measurement counter of AGENTS.md 4.1, removed once the lot
+/// contract SB2 is decided; the counters are video_core/lot_census.h). One line per statistics report window: for each lot a
+/// fence commit seals, the additions, the subtractions and the commits by thread and by the thread's state; the commits and
+/// submissions of the render thread that find a newer packet queued (a count, not a rate: it is 0 today); the callers of
+/// ClearDownload; the render thread's submissions by site. It needs the statistics on (the report hook is the one of
+/// EDEN_LOCK_HOLD_CENSUS and EDEN_CATCHUP_CENSUS, which run it too). Nothing changes behaviour.
+namespace LotCensusReport {
+namespace LC = VideoCommon::LotCensus;
+/// The channel the two probes read, set before the render thread starts and cleared when it is joined (StopThreads).
+std::atomic<const VideoCommon::RenderThread::Channel<>*> channel{nullptr};
+
+/// The calling thread and its state (thread-local reads, plus two atomic loads of the channel for the back's "R behind").
+LC::Where Classify() noexcept {
+    if (VideoCommon::RenderThread::Detail::render_of != nullptr) {
+        return VideoCommon::RenderPages::playing_packet != 0 ? LC::Where::RenderPacket : LC::Where::RenderLent;
+    }
+    if (VideoCommon::BackStats::is_draw_thread) {
+        if (RenderHalves::phase == RenderHalves::Phase::EHalf) {
+            return LC::Where::BackPreparing;
+        }
+        const auto* const render = channel.load(std::memory_order_acquire);
+        return render != nullptr && render->Played() < render->PostedPublished() ? LC::Where::BackBehind
+                                                                                 : LC::Where::BackCaughtUp;
+    }
+    return LC::Where::Core;
+}
+
+/// On the render thread: a packet newer than the one it plays is already posted.
+bool NewerQueued() noexcept {
+    const auto* const render = channel.load(std::memory_order_acquire);
+    if (render == nullptr) {
+        return false;
+    }
+    const std::uint64_t playing = render->PlayingNumber();
+    return playing != 0 && render->PostedPublished() > playing;
+}
+
+/// "bp 12.3, bc 4.5": the non-zero columns of a row, per second; empties the row. "-" when all are zero.
+std::string Columns(std::array<std::atomic<u64>, LC::kWheres>& row, double seconds) {
+    std::string text;
+    for (std::size_t i = 0; i < row.size(); ++i) {
+        const u64 n = row[i].exchange(0, std::memory_order_relaxed);
+        if (n != 0) {
+            text += fmt::format("{}{} {:.1f}", text.empty() ? "" : ", ", LC::WHERE_SHORT[i], static_cast<double>(n) / seconds);
+        }
+    }
+    return text.empty() ? std::string{"-"} : text;
+}
+
+void Report(double seconds) {
+    auto& c = LC::counters;
+    std::string lots;
+    for (std::size_t i = 0; i < LC::kLots; ++i) {
+        const std::string add = Columns(c.add[i], seconds);
+        const std::string sub = Columns(c.sub[i], seconds);
+        const std::string sub_nonempty = Columns(c.sub_nonempty[i], seconds);
+        const std::string commit = Columns(c.commit[i], seconds);
+        const std::string commit_nonempty = Columns(c.commit_nonempty[i], seconds);
+        const u64 newer = c.commit_newer[i].exchange(0, std::memory_order_relaxed);
+        const u64 newer_nonempty = c.commit_newer_nonempty[i].exchange(0, std::memory_order_relaxed);
+        if (add == "-" && sub == "-" && commit == "-" && newer == 0) {
+            continue;
+        }
+        lots += fmt::format("{}{}: add [{}], sub [{}] (lot non-empty [{}]), commit [{}] (non-empty [{}]), on R with a newer "
+                            "packet queued {} (non-empty {})",
+                            lots.empty() ? "" : "; ", LC::LOT_NAMES[i], add, sub, sub_nonempty, commit, commit_nonempty, newer,
+                            newer_nonempty);
+    }
+    std::string clears;
+    for (std::size_t i = 0; i < LC::kClearSites; ++i) {
+        const std::string row = Columns(c.clear[i], seconds);
+        if (row != "-") {
+            clears += fmt::format("{}{} [{}]", clears.empty() ? "" : "; ", LC::CLEAR_SITE_NAMES[i], row);
+        }
+    }
+    std::string submits;
+    for (std::size_t i = 0; i < LC::kSubmitSites; ++i) {
+        const u64 total = c.submit_render[i].exchange(0, std::memory_order_relaxed);
+        const u64 packet = c.submit_packet[i].exchange(0, std::memory_order_relaxed);
+        const u64 newer = c.submit_newer[i].exchange(0, std::memory_order_relaxed);
+        if (total != 0) {
+            submits += fmt::format("{}{} {} (in a packet {}, with a newer packet queued {})", submits.empty() ? "" : "; ",
+                                   LC::SUBMIT_SITE_NAMES[i], total, packet, newer);
+        }
+    }
+    const std::string fence_commit = Columns(c.fence_commit, seconds);
+    const u64 fence_newer = c.fence_commit_newer.exchange(0, std::memory_order_relaxed);
+    const std::string accumulate = Columns(c.accumulate, seconds);
+    LOG_INFO(Render_Vulkan,
+             "[LotCensus] window {:.1f} s, per second by thread (bp back preparing, bc back caught up, bb back with R behind, "
+             "co any other thread, rp render in a packet, rl render in a lent body, fe fence thread); the counts after \"newer\" "
+             "and the submissions are window counts. Lots: {}. ClearDownload callers: {}. Fence commits [{}], on R with a "
+             "newer packet queued {}; accumulates of a non-empty lot [{}]. R submissions (window counts) by site: {}",
+             seconds, lots.empty() ? std::string{"none"} : lots, clears.empty() ? std::string{"none"} : clears, fence_commit,
+             fence_newer, accumulate, submits.empty() ? std::string{"none"} : submits);
+}
+
+bool Enabled() {
+    static const bool enabled = [] {
+        const bool on = LC::Enabled();
+        if (on) {
+            LOG_INFO(Render_Vulkan,
+                     "[LotCensus] on (EDEN_LOT_CENSUS=1, docs/critical-path-study.md 10.152 SB1): per lot a fence commit seals "
+                     "(buffer download lot, fence copies in flight, early_pending, texture downloads, the query streamers' "
+                     "lots) the additions, subtractions and commits by thread and state; commits and render submissions "
+                     "that find a newer packet queued; ClearDownload callers; one line per statistics report (needs the "
+                     "statistics on). Interference: a thread classification (thread-local reads, two atomic loads of the "
+                     "render channel) and one relaxed atomic add per counted event; no lock, no wait, no work moved to "
+                     "another thread; the report hook is shared with EDEN_LOCK_HOLD_CENSUS");
+            LC::SetProbes(&Classify, &NewerQueued);
+            // The hook takes one function: LockHoldCensus::Report runs this report too, whichever key is on.
+            VideoCommon::BackStats::SetLockHoldCensusReport(&LockHoldCensus::Report);
+        }
+        return on;
+    }();
+    return enabled;
+}
+
+/// Before the render thread starts (the rasterizer's channel exists) and when it is joined.
+void SetChannel(const VideoCommon::RenderThread::Channel<>* render) {
+    channel.store(render, std::memory_order_release);
+}
+} // namespace LotCensusReport
+
 /// EDEN_LOCK_HOLD_CENSUS=1 (docs/critical-path-study.md 10.125 P3, measurement counter of AGENTS.md 4.1, removed once
 /// 10.124 item 4 is answered): how long threads that are neither the back nor the render thread hold the buffer or
 /// texture cache mutex, per site. Off: one read of a static bool per site. On: two steady_clock reads per counted take.
@@ -488,7 +613,8 @@ double CalibrateCyclesPerNs() {
 #endif
 
 /// Called by the statistics report (draw thread), once per window: reads and empties the counters. The report hook holds
-/// one function, so this one also runs the E2 report (CatchUpCensus) when that key is on.
+/// one function, so this one also runs the E2 report (CatchUpCensus) and the lot report (LotCensusReport, SB1) when their
+/// keys are on.
 int Mode();
 bool Enabled() {
     return Mode() != 0;
@@ -496,6 +622,9 @@ bool Enabled() {
 void Report(double seconds) {
     if (CatchUpCensus::Enabled()) {
         CatchUpCensus::Report(seconds);
+    }
+    if (LotCensusReport::Enabled()) {
+        LotCensusReport::Report(seconds);
     }
     if (!Enabled()) {
         return; // only the E2 key registered the hook
@@ -1317,6 +1446,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     VideoCommon::BackStats::SetWriteCensusSource(&write_census_source);
     (void)LockHoldCensus::Enabled(); // EDEN_LOCK_HOLD_CENSUS=1: its log line and report hook before the first take
     (void)CatchUpCensus::Enabled();  // EDEN_CATCHUP_CENSUS=1: the same, for the E2 census
+    (void)LotCensusReport::Enabled(); // EDEN_LOT_CENSUS=1: the same, for the SB1 census (its probes read the channel set below)
     VideoCommon::BeginSessionVolatilePages(); // EDEN_VOLATILE_PAGES=1 only (critical-path-study.md 10.113)
     // docs/critical-path-study.md 8.6, SL-5: the slots of carried command list words, with gpu_written_lists=indirect only.
     if (Core::Policy::Session().gpu_written_lists_indirect) {
@@ -1388,6 +1518,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             render_thread = std::make_unique<RT::Channel<>>(
                 RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr, RT::DefaultSpins,
                 VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf, VideoCommon::BackStatsSelection::Level::Medium));
+            if (LotCensusReport::Enabled()) {
+                LotCensusReport::SetChannel(render_thread.get()); // EDEN_LOT_CENSUS (SB1): before the render thread runs
+            }
             render_thread->Start(&StartRenderThread, &gpu);
             // E follows the thread that runs the methods: the split's back when it starts, the front when it stops (a
             // bind does not come when the channel stays the same).
@@ -1869,6 +2002,9 @@ void RasterizerVulkan::StopThreads() {
     // plays what was posted and joins the render thread before any cache goes.
     if (render_thread) {
         render_thread->Stop();
+        if (LotCensusReport::Enabled()) {
+            LotCensusReport::SetChannel(nullptr); // EDEN_LOT_CENSUS (SB1): R is joined; the probes read no channel from here on
+        }
         // R is joined and played every posted packet: no position is left to cover, and the counter goes with the
         // channel when the rasterizer is freed (an image leaving after this, at the cache's teardown, raises none).
         VideoCommon::session_page_ledger.SetRetireSource(nullptr);
@@ -4343,6 +4479,7 @@ void RasterizerVulkan::DispatchCompute() {
     bool flush_list_copies = false;
     SCOPE_EXIT {
         if (flush_list_copies) {
+            const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::DispatchListCopies}; // EDEN_LOT_CENSUS (SB1)
             scheduler.Flush();
         }
     };
@@ -6253,6 +6390,7 @@ void RasterizerVulkan::FlushCommands() {
         }
         return;
     }
+    const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::FlushCommands}; // EDEN_LOT_CENSUS (SB1)
     scheduler.Flush();
 }
 
@@ -6304,6 +6442,7 @@ void RasterizerVulkan::TickFrame() {
     // diag_ceiling=early-no-flush (critical-path-study.md 10.3): recorded, not submitted here.
     NoteDiagCeilingSkipped(VideoCommon::DiagCeiling::CountsSkippedFlush(diag_ceiling, flush_early, false));
     if (VideoCommon::DiagCeiling::Flushes(diag_ceiling, flush_early, false)) {
+        const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::TickFrame}; // EDEN_LOT_CENSUS (SB1)
         scheduler.Flush();
     }
 }
@@ -6902,6 +7041,7 @@ void RasterizerVulkan::FlushWork() {
     if ((++draw_counter & CHECK_MASK) != CHECK_MASK) {
 #ifndef __ANDROID__
         if (is_native && scheduler.IdleGpuAwaitsWork()) {
+        const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::FlushWork}; // EDEN_LOT_CENSUS (SB1)
             scheduler.Flush();
             draw_counter = 0;
         }
@@ -6911,6 +7051,7 @@ void RasterizerVulkan::FlushWork() {
     if (draw_counter < flush_at) {
 #ifndef __ANDROID__
         if (is_native && scheduler.IdleGpuAwaitsWork()) {
+        const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::FlushWork}; // EDEN_LOT_CENSUS (SB1)
             scheduler.Flush();
             draw_counter = 0;
             return;
@@ -6919,6 +7060,7 @@ void RasterizerVulkan::FlushWork() {
         scheduler.DispatchWork();
         return;
     }
+    const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::FlushWork}; // EDEN_LOT_CENSUS (SB1)
     scheduler.Flush();
     draw_counter = 0;
 }
@@ -6967,6 +7109,7 @@ bool AccelerateDMA::BufferCopyCaughtUp(GPUVAddr src_address, GPUVAddr dest_addre
     }
     // Outside the cache's lock (PD2-E4-B2): the tick of the copies is submitted before E finishes this method.
     if (flush_list_copies) {
+        const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::DispatchListCopies}; // EDEN_LOT_CENSUS (SB1)
         scheduler.Flush();
     }
     return copied;

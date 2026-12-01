@@ -22,6 +22,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
+#include "video_core/lot_census.h"
 #include "video_core/memory_manager.h"
 #include "video_core/query_cache/bank_base.h"
 #include "video_core/query_cache/query_base.h"
@@ -64,6 +65,7 @@ public:
                         std::optional<u32> subreport = std::nullopt) override {
         auto new_id = BuildQuery(has_timestamp, address, static_cast<u64>(value));
         pending_sync.push_back(new_id);
+        VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::QueryGuest); // EDEN_LOT_CENSUS (SB1): a payload report, on E
         return new_id;
     }
 
@@ -95,6 +97,8 @@ public:
     /// each value instead of the copy SyncWrites records (a posted WFI carries them to the render thread).
     template <typename Visit>
     void TakePendingSync(Visit&& visit) {
+        // EDEN_LOT_CENSUS (SB1): who takes the payload lot (SyncWrites inside a fence commit or a WFI, or W1's carry).
+        VideoCommon::LotCensus::NoteCommit(VideoCommon::LotCensus::Lot::QueryGuest, !pending_sync.empty());
         for (size_t pending_id : pending_sync) {
             auto& query = slot_queries[pending_id];
             if (SkipsSync(query)) {

@@ -37,6 +37,7 @@
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/contiguous_run_cache.h"
 #include "video_core/draw_sides.h"
+#include "video_core/lot_census.h"
 #include "video_core/map_generation.h"
 
 namespace VideoCommon::BackStats {

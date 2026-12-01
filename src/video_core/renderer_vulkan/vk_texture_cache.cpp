@@ -21,6 +21,7 @@
 #include "common/bit_util.h"
 #include "common/settings.h"
 
+#include "video_core/lot_census.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 
@@ -1028,6 +1029,7 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
 }
 
 void TextureCacheRuntime::Finish() {
+    const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::TextureRuntimeFinish}; // EDEN_LOT_CENSUS (SB1)
     scheduler.Finish();
 }
 
@@ -2150,6 +2152,7 @@ void TextureCacheRuntime::TranscodeAstcToBc(Image& image, const StagingBufferRef
     }
     // Like the GPU decode without recompression: later GPU work is ordered by the barriers, the
     // buffer and descriptors are recycled by tick, so the CPU does not wait.
+    const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::AstcTexture}; // EDEN_LOT_CENSUS (SB1)
     scheduler.Flush();
 }
 

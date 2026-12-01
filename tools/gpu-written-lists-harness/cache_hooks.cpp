@@ -38,6 +38,7 @@
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/draw_sides.h"
+#include "video_core/lot_census.h"
 
 // The render thread's names the extracted hooks of vk_rasterizer.cpp use (PD2-E4-B2, render_thread=off here): a catch-up
 // that has nothing to wait for, and the lock mark whose only job is to be present.
@@ -329,7 +330,7 @@ struct HookCache {
     bool IsRegionRegistered(u64 address, u64 size) const {
         return registered && address < Base + Size && address + size > Base;
     }
-    void ClearDownload(u64, u64) {}
+    void ClearDownload(u64, u64, VideoCommon::LotCensus::ClearSite = VideoCommon::LotCensus::ClearSite::WriteMemory) {}
     // BC3-B7: the members the extracted writers use. One buffer (the whole stand-in) and an identity GPU mapping.
     static constexpr bool USE_MEMORY_MAPS = true;
     struct Buffer {

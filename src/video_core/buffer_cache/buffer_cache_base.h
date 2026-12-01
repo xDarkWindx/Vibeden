@@ -55,6 +55,7 @@
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
 #include "video_core/dirty_flags.h"
+#include "video_core/lot_census.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
@@ -1130,7 +1131,10 @@ private:
 
     void UpdateVertexBufferSlot(u32 index, const Binding& binding);
 
-    void ClearDownload(DAddr base_addr, u64 size);
+    /// `site`: the caller, for EDEN_LOT_CENSUS (SB1) only; WriteMemory, the one caller the extracted write hooks compile, is the
+    /// default.
+    void ClearDownload(DAddr base_addr, u64 size,
+                       VideoCommon::LotCensus::ClearSite site = VideoCommon::LotCensus::ClearSite::WriteMemory);
 
     void InlineMemoryImplementation(DAddr dest_address, size_t copy_size,
                                     std::span<const u8> inlined_buffer);
@@ -1249,8 +1253,10 @@ private:
             if (read_back_early) {
                 // docs/draw-path-plan.md 32.188 (trap-early): the parts over pages the guest read before are copied back
                 // at the next RecordEarlyDownloads (after the dispatch, or at the frame's end).
-                cpu_read_ranges.ForEachInRange(
-                    addr, size, [this](DAddr start, DAddr end) { early_pending.Add(start, end - start); });
+                cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
+                    early_pending.Add(start, end - start);
+                    VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Early); // EDEN_LOT_CENSUS (SB1)
+                });
             }
             // docs/draw-path-plan.md 32.182 (native_read_back=trap): no copy at the next fence; the guest's next read of
             // these pages takes a trap and flushes them (GetFlushArea, ReadTrapFlushArea).
@@ -1259,6 +1265,7 @@ private:
         }
         if (AsyncBufferDownloads()) {
             uncommitted_gpu_modified_ranges.Add(addr, size);
+            VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Download); // EDEN_LOT_CENSUS (SB1)
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (docs/back-thread-split-plan.md 3.38)
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, size);
             }
@@ -1266,6 +1273,7 @@ private:
         }
         cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
             uncommitted_gpu_modified_ranges.Add(start, end - start);
+            VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Download); // EDEN_LOT_CENSUS (SB1)
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, end - start);
             }

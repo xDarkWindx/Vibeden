@@ -527,7 +527,10 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
                                                 : typename VideoCommon::ReadDownloads::Queue<Async_Buffer>::Newest{};
             if (read_back_early) {
                 // Collected now, in flight with this read: no early copy of them later.
-                copies.taken.ForEach([this](DAddr lower, DAddr upper) { early_pending.Subtract(lower, upper - lower); });
+                copies.taken.ForEach([this](DAddr lower, DAddr upper) {
+                    VideoCommon::LotCensus::NoteSub(VideoCommon::LotCensus::Lot::Early, !early_pending.Empty()); // EDEN_LOT_CENSUS (SB1)
+                    early_pending.Subtract(lower, upper - lower);
+                });
             }
             last_read_download_tick = RecordReadDownload(copies, groups);
             if (read_back_early) {
@@ -618,7 +621,7 @@ u64 BufferCache<P>::CollectReadCopies(DAddr device_addr, u64 size, ReadCopies& o
                 copied_bytes += new_size;
             };
             gpu_modified_ranges.ForEachInRange(device_addr_out, range_size, add_download);
-            ClearDownload(device_addr_out, range_size);
+            ClearDownload(device_addr_out, range_size, VideoCommon::LotCensus::ClearSite::CollectReadCopies);
             gpu_modified_ranges.Subtract(device_addr_out, range_size);
         });
     });
@@ -712,6 +715,12 @@ u64 BufferCache<P>::CollectReadCopiesKept(DAddr device_addr, u64 size, ReadCopie
     });
     // The copies taken at fences there are older: they must not land after these (ClearDownload without its own effect
     // on the read downloads in flight, whose readers still land theirs, older first).
+    if (VideoCommon::LotCensus::Enabled()) [[unlikely]] {
+        // EDEN_LOT_CENSUS (SB1): the same subtraction as ClearDownload's, made directly (no caller of ClearDownload).
+        VideoCommon::LotCensus::NoteClear(VideoCommon::LotCensus::ClearSite::Kept,
+                                          !uncommitted_gpu_modified_ranges.Empty() || !committed_gpu_modified_ranges.empty());
+        VideoCommon::LotCensus::NoteSub(VideoCommon::LotCensus::Lot::InFlight, !async_downloads.Empty());
+    }
     async_downloads.DeleteAll(device_addr, size);
     uncommitted_gpu_modified_ranges.Subtract(device_addr, size);
     for (auto& interval_set : committed_gpu_modified_ranges) {
@@ -961,6 +970,7 @@ bool BufferCache<P>::RecordEarlyDownloads() {
         // over cpu_read_ranges, as the request): collected first, the collection walks gpu_modified_ranges.
         boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges;
         early_pending.ForEach([&](DAddr lower, DAddr upper) { ranges.emplace_back(lower, upper - lower); });
+        VideoCommon::LotCensus::NoteCommit(VideoCommon::LotCensus::Lot::Early, true); // EDEN_LOT_CENSUS (SB1): the early copy takes the lot
         early_pending.Clear();
         ReadCopies copies;
         u64 bytes = 0;
@@ -1150,7 +1160,12 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
 }
 
 template <class P>
-void BufferCache<P>::ClearDownload(DAddr device_addr, u64 size) {
+void BufferCache<P>::ClearDownload(DAddr device_addr, u64 size, VideoCommon::LotCensus::ClearSite site) {
+    if (VideoCommon::LotCensus::Enabled()) [[unlikely]] {
+        // EDEN_LOT_CENSUS (SB1): the caller, and what it takes from the download lot and the copies in flight.
+        VideoCommon::LotCensus::NoteClear(site, !uncommitted_gpu_modified_ranges.Empty() || !committed_gpu_modified_ranges.empty());
+        VideoCommon::LotCensus::NoteSub(VideoCommon::LotCensus::Lot::InFlight, !async_downloads.Empty());
+    }
     if (read_back_early && !early_landed.Empty()) [[unlikely]] {
         early_landed.Subtract(device_addr, size); // docs/draw-path-plan.md 32.188: newer bytes than the early ones
     }
@@ -1190,7 +1205,7 @@ bool BufferCache<P>::DMACopyDevice(DAddr cpu_src_address, DAddr cpu_dest_address
         return false;
     }
 
-    ClearDownload(cpu_dest_address, amount);
+    ClearDownload(cpu_dest_address, amount, VideoCommon::LotCensus::ClearSite::DMACopyDevice);
     NoteUniformWrite(cpu_dest_address, amount);
 
     BufferId buffer_a;
@@ -1277,7 +1292,7 @@ bool BufferCache<P>::DMAClearDevice(DAddr cpu_dst_address, u64 amount, u32 value
 
     const size_t size = amount * sizeof(u32);
     NoteUniformWrite(cpu_dst_address, size);
-    ClearDownload(cpu_dst_address, size);
+    ClearDownload(cpu_dst_address, size, VideoCommon::LotCensus::ClearSite::DMAClearDevice);
     gpu_modified_ranges.Subtract(cpu_dst_address, size);
 
     const BufferId buffer = FindBuffer(cpu_dst_address, static_cast<u32>(size), false);
@@ -1323,7 +1338,7 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
         MarkWrittenBuffer(buffer_id, device_addr, size);
         break;
     case ObtainBufferOperation::DiscardWrite: {
-        ClearDownload(device_addr, size);
+        ClearDownload(device_addr, size, VideoCommon::LotCensus::ClearSite::DiscardWrite);
         gpu_modified_ranges.Subtract(device_addr, size);
         // LW-2 (32.42): counted with the GPU writes that are not producers (no kind of its own).
         NoteListPageBufferMutation(device_addr, size, VideoCommon::ListPageCopies::MutationKind::Draw);
@@ -1697,6 +1712,7 @@ void BufferCache<P>::AccumulateFlushes() {
     if (uncommitted_gpu_modified_ranges.Empty()) {
         return;
     }
+    VideoCommon::LotCensus::NoteAccumulate(); // EDEN_LOT_CENSUS (SB1)
     committed_gpu_modified_ranges.emplace_back(std::move(uncommitted_gpu_modified_ranges));
 }
 
@@ -1707,6 +1723,9 @@ bool BufferCache<P>::ShouldWaitAsyncFlushes() const noexcept {
 
 template <class P>
 void BufferCache<P>::CommitAsyncFlushesHigh() {
+    // EDEN_LOT_CENSUS (SB1): who seals the lot, and whether a packet newer than the one the render thread plays is queued.
+    VideoCommon::LotCensus::NoteCommit(VideoCommon::LotCensus::Lot::Download,
+                                       !uncommitted_gpu_modified_ranges.Empty() || !committed_gpu_modified_ranges.empty());
     AccumulateFlushes();
 
     if (committed_gpu_modified_ranges.empty()) {
@@ -1783,6 +1802,7 @@ void BufferCache<P>::CommitAsyncFlushesHigh() {
         second_copy.src_offset = static_cast<size_t>(buffer.CpuAddr()) + copy.src_offset;
         const DAddr orig_device_addr = static_cast<DAddr>(second_copy.src_offset);
         async_downloads.Add(orig_device_addr, copy.size);
+        VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::InFlight); // EDEN_LOT_CENSUS (SB1)
         buffer.MarkUsage(copy.src_offset, copy.size);
         runtime.CopyBuffer(download_staging.buffer, buffer, copies, false);
         normalized_copies.push_back(second_copy);
@@ -1842,6 +1862,7 @@ void BufferCache<P>::PopAsyncBuffers() {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.delivered_buffer_bytes_total, end - start);
             }
         });
+        VideoCommon::LotCensus::NoteSub(VideoCommon::LotCensus::Lot::InFlight, true); // EDEN_LOT_CENSUS (SB1): the fence delivers its copy
         async_downloads.Subtract(device_addr, copy.size, [&](DAddr start, DAddr end) {
             gpu_modified_ranges.Subtract(start, end - start);
         });
@@ -4363,7 +4384,7 @@ struct BufferCache<P>::UploadEnv {
     }
 
     void ClearDownload(DAddr dest_address, size_t copy_size) {
-        cache.ClearDownload(dest_address, copy_size);
+        cache.ClearDownload(dest_address, copy_size, VideoCommon::LotCensus::ClearSite::InlineMemory);
     }
 
     void SubtractGpuModified(DAddr dest_address, size_t copy_size) {
@@ -4536,7 +4557,7 @@ u64 BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 
             };
 
             gpu_modified_ranges.ForEachInRange(device_addr_out, range_size, add_download);
-            ClearDownload(device_addr_out, range_size);
+            ClearDownload(device_addr_out, range_size, VideoCommon::LotCensus::ClearSite::DownloadBufferMemory);
             gpu_modified_ranges.Subtract(device_addr_out, range_size);
         });
     if (total_size_bytes == 0) {

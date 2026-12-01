@@ -31,6 +31,7 @@
 #include "common/thread.h"
 #include "video_core/delayed_destruction_ring.h"
 #include "video_core/gpu.h"
+#include "video_core/lot_census.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/syncpoint_manager.h"
 #include "video_core/rasterizer_interface.h"
@@ -432,6 +433,9 @@ private:
         Common::SetCurrentThreadName("GPUFencingThread");
         Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         Common::SetCurrentThreadToPerformanceCores();
+        if (VideoCommon::LotCensus::Enabled()) {
+            VideoCommon::LotCensus::fence_thread = true; // EDEN_LOT_CENSUS (SB1): the thread's own flag, read by its notes
+        }
 
         TFence current_fence;
         OperationList current_operations;
@@ -495,6 +499,7 @@ private:
     }
 
     void CommitAsyncFlushes() {
+        VideoCommon::LotCensus::NoteFenceCommit(); // EDEN_LOT_CENSUS (SB1): once per fence, before the caches' own commits
         {
             std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
             texture_cache.CommitAsyncFlushes();

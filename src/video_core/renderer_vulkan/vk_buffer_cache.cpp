@@ -21,6 +21,7 @@
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "shader_recompiler/exception.h"
+#include "video_core/lot_census.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -929,12 +930,14 @@ bool BufferCacheRuntime::WaitSubmittedListCopyTick(u64 tick) {
 }
 
 void BufferCacheRuntime::Finish() {
+    const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::BufferRuntimeFinish}; // EDEN_LOT_CENSUS (SB1)
     scheduler.Finish();
 }
 
 u64 BufferCacheRuntime::SubmitForHostRead() {
     // As Finish: the tick recorded into is the one the submission signals.
     const u64 tick = scheduler.CurrentTick();
+    const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::BufferRuntimeHostRead}; // EDEN_LOT_CENSUS (SB1)
     scheduler.Flush();
     return tick;
 }

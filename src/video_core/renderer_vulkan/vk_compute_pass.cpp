@@ -27,6 +27,7 @@
 #include "video_core/host_shaders/vulkan_quad_indexed_comp_spv.h"
 #include "video_core/host_shaders/vulkan_uint8_comp_spv.h"
 #include "video_core/host_shaders/block_linear_unswizzle_3d_bcn_comp_spv.h"
+#include "video_core/lot_census.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/surface.h"
@@ -621,6 +622,7 @@ void ASTCDecoderPass::Assemble(Image& image, const StagingBufferRef& map,
     // Only later GPU work reads the decoded image, ordered by the barrier at the end of
     // AssembleInto, and the staging buffer and descriptor sets are recycled by tick, so the CPU
     // does not have to wait. Waiting here stalled emulation once per streamed ASTC texture.
+    const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::AstcComputePass}; // EDEN_LOT_CENSUS (SB1)
     scheduler.Flush();
 }
 

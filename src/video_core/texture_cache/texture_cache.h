@@ -24,6 +24,7 @@
 #include "video_core/dirty_flags.h"
 #include "video_core/draw_sides.h"
 #include "video_core/draw_split.h"
+#include "video_core/lot_census.h"
 #include "video_core/download_staging.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/render_view.h"
@@ -1393,6 +1394,7 @@ bool TextureCache<P>::ShouldWaitAsyncFlushes() const noexcept {
 
 template <class P>
 void TextureCache<P>::CommitAsyncFlushes() {
+    VideoCommon::LotCensus::NoteCommit(VideoCommon::LotCensus::Lot::Texture, !uncommitted_downloads.empty()); // EDEN_LOT_CENSUS (SB1)
     // This is intentionally passing the value by copy
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         auto& download_ids = uncommitted_downloads;
@@ -1639,6 +1641,7 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
         auto slot = slot_buffer_downloads.insert(new_buffer_download);
         const PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
         uncommitted_downloads.emplace_back(new_download);
+        VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Texture); // EDEN_LOT_CENSUS (SB1)
         auto download_map = runtime.DownloadStagingBuffer(size, true);
         uncommitted_async_buffers.emplace_back(download_map);
         std::array buffers{
@@ -3864,6 +3867,7 @@ void TextureCache<P>::BindRenderTarget(ImageViewId* old_id, ImageViewId new_id) 
         if (True(old_view.flags & ImageViewFlagBits::PreemtiveDownload)) {
             const PendingDownload new_download{true, 0, old_view.image_id};
             uncommitted_downloads.emplace_back(new_download);
+            VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Texture); // EDEN_LOT_CENSUS (SB1)
         }
     }
     *old_id = new_id;

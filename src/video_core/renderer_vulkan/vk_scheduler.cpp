@@ -20,6 +20,7 @@
 
 #include "common/logging.h"
 #include "common/scope_exit.h"
+#include "video_core/lot_census.h"
 #include "video_core/render_view.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -508,6 +509,7 @@ void Scheduler::AllocateWorkerCommandBuffer() {
 }
 
 u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
+    VideoCommon::LotCensus::NoteSubmission(); // EDEN_LOT_CENSUS (SB1): the render thread's submissions, by site
     EndPendingOperations();
     InvalidateState();
 

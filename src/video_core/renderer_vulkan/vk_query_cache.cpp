@@ -32,6 +32,7 @@
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
+#include "video_core/lot_census.h"
 #include "video_core/render_pages.h"
 #include "video_core/renderer_vulkan/vk_resource_pool.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -306,6 +307,7 @@ public:
             }
             Count(BackStats::shared.sample_drains_banks);
             Drain();
+            const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::QueryCounterDrain}; // EDEN_LOT_CENSUS (SB1)
             scheduler.Finish();
         }
     }
@@ -430,6 +432,7 @@ public:
         if (cpu_only && !pending_sync.empty()) {
             // Query results are requested only after EndQuery has actually been submitted.
             // This never calls fencing recursively: Pop/operations remain in the normal order.
+            const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::QueryPresync}; // EDEN_LOT_CENSUS (SB1)
             scheduler.Finish();
             std::scoped_lock lock{completion_mutex};
             for (const auto& packet : ledger.Packets()) Complete(*packet, false);
@@ -477,6 +480,7 @@ public:
         return VideoCommon::Samples::FlushPending(ledger, !pending_flush.empty());
     }
     void PushUnsyncedQueries() override {
+        VideoCommon::LotCensus::NoteCommit(VideoCommon::LotCensus::Lot::QuerySamples, !pending_flush.empty()); // EDEN_LOT_CENSUS (SB1)
         std::vector<std::shared_ptr<Packet>> batch = std::move(pending_flush);
         pending_flush.clear();
         // Enqueued after existing report operations and UnregisterPending, never before the report
@@ -594,6 +598,7 @@ private:
         }
         pending_sync.push_back(packet);
         pending_flush.push_back(std::move(packet));
+        VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::QuerySamples); // EDEN_LOT_CENSUS (SB1): the seal, on E or inside a packet on R
     }
     void Complete(Packet& packet, bool gpu_completed = true) {
         if (gpu_completed) packet.gpu_done.store(true, std::memory_order_release);
@@ -901,6 +906,7 @@ public:
         new_query->size_slots = 1;
         pending_sync.push_back(index);
         pending_flush_queries.push_back(index);
+        VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::QueryTfb); // EDEN_LOT_CENSUS (SB1)
         return index;
     }
 
@@ -928,6 +934,7 @@ public:
     }
 
     void PushUnsyncedQueries() override {
+        VideoCommon::LotCensus::NoteCommit(VideoCommon::LotCensus::Lot::QueryTfb, !pending_flush_queries.empty()); // EDEN_LOT_CENSUS (SB1)
         CloseCounter();
         auto staging_ref = staging_pool.Request(
             pending_flush_queries.size() * TFBQueryBank::QUERY_SIZE, MemoryUsage::Download, true);
@@ -1268,6 +1275,7 @@ public:
 
         new_query->dependant_manage = must_manage_dependance;
         pending_flush_queries.push_back(index);
+        VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::QueryPrimitives); // EDEN_LOT_CENSUS (SB1)
         return index;
     }
 
@@ -1276,6 +1284,7 @@ public:
     }
 
     void PushUnsyncedQueries() override {
+        VideoCommon::LotCensus::NoteCommit(VideoCommon::LotCensus::Lot::QueryPrimitives, !pending_flush_queries.empty()); // EDEN_LOT_CENSUS (SB1)
         std::scoped_lock lk(flush_guard);
         pending_flush_sets.emplace_back(std::move(pending_flush_queries));
         pending_flush_queries.clear();
