@@ -128,6 +128,17 @@ IDLE_AS_QUIET = ('BackStats levels: the split drains line says the acquires wher
                  'quiet (32.202) and takes them')
 FENCE_POST = 'BackStats cost: the policy lines print only with their policy'
 MUTATIONS = [
+    # handle_table_read (docs/critical-path-study.md 10.144 HT2): the line printed with the policy at lend, in a level the
+    # default selection does not print, its window not taken, its disagreements lost, or the game's total kept or taken.
+    ('ht2-line-when-lend', 'if (Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Verify) {\n            STATS_LINE(Perf, Basic, false,',
+     'if (true) {\n            STATS_LINE(Perf, Basic, false,', [FENCE_POST]),
+    ('ht2-line-full', 'STATS_LINE(Perf, Basic, false,\n                       "Handle table read (', 'STATS_LINE(Perf, Full, false,\n                       "Handle table read (', [FENCE_POST]),
+    ('ht2-disagree-not-taken', 'const u64 disagree = Take(verify[1]);', 'const u64 disagree = verify[1].load(std::memory_order_relaxed);', [FENCE_POST]),
+    ('ht2-disagree-not-printed', 'per_s(compared), per_s(compared_bytes), per_s(disagree),', 'per_s(compared), per_s(compared_bytes), per_s(disagree / 2),', [FENCE_POST]),
+    ('ht2-total-not-printed', 'shared.gpu_lists.ht_disagree_total.load(std::memory_order_relaxed), per_s(partial),', '0, per_s(partial),', [FENCE_POST]),
+    ('ht2-total-taken-by-window', 'shared.gpu_lists.ht_disagree_total.load(std::memory_order_relaxed), per_s(partial),', 'shared.gpu_lists.ht_disagree_total.exchange(0, std::memory_order_relaxed), per_s(partial),', [FENCE_POST]),
+    ('ht2-total-kept-by-session', 'shared.gpu_lists.ht_disagree_total.store(0, std::memory_order_relaxed); // HT2: the new game\'s cache is new', '(void)shared;', [FENCE_POST]),
+    ('ht2-reasons-misordered', 'per_s(unregistered), per_s(no_copy), per_s(stale), per_s(unreadable));', 'per_s(unregistered), per_s(no_copy), per_s(unreadable), per_s(stale));', [FENCE_POST]),
     # posted_fence (docs/critical-path-study.md 10.147 FN1): the line printed with the policy off, in a level the default
     # selection does not print, its window not taken or not per second.
     ('pf-line-when-off', 'Core::Policy::Session().posted_fence != Core::Policy::PostedFence::Off) {\n        STATS_LINE(Perf, Basic, false, "{}",\n                   RenderView::FormatFencePost(fence_post, static_cast<RenderView::PostedFenceMode>(Core::Policy::Session().posted_fence),',

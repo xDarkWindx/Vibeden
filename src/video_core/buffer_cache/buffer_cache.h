@@ -78,6 +78,21 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                      "cache lock; anything else takes the lock (docs/draw-path-plan.md 11)");
         }
     }
+    // docs/critical-path-study.md 10.144 (HT2): the policy handle_table_read, said when it is not the default (the compare
+    // needs the page copies of the Vulkan backend with gpu_written_lists on; said when it cannot run).
+    if (Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Verify) {
+        if (handle_table_verify) {
+            LOG_INFO(HW_GPU,
+                     "[HandleTableRead] handle_table_read=verify (diagnostic, docs/critical-path-study.md 10.144 HT2): the "
+                     "draws stay lent; after the download of a table or record range the bytes are compared with the "
+                     "producers' page copies when they are current, a difference is an error in the log and the counter "
+                     "'disagree' (must be 0); a copy whose tick is not known done is not read (counted)");
+        } else {
+            LOG_WARNING(HW_GPU,
+                        "[HandleTableRead] handle_table_read=verify is inactive: it needs the Vulkan backend with "
+                        "gpu_written_lists on (the page copies); the draws stay lent and nothing is compared");
+        }
+    }
     // docs/draw-path-plan.md 32.30 item 2 (BC-G1, always on since E1-B): the geometry memos, said.
     LOG_INFO(HW_GPU,
              "[GeometryBindMemo] a vertex or index binding is kept for the same registers, mapping and buffers, and a range "
@@ -3734,6 +3749,61 @@ void BufferCache<P>::NoteHandleTableRange(DAddr device_addr, u64 size) {
                             "[HandleTableCopies] {} page(s) of a handle table not registered: the limit of {} pages is "
                             "reached (total {}); the draw stays lent",
                             registered.refused, HANDLE_TABLE_PAGE_LIMIT, note.total);
+            }
+        }
+    } else {
+        (void)device_addr;
+        (void)size;
+    }
+}
+
+template <class P>
+void BufferCache<P>::VerifyHandleTableRange(DAddr device_addr, u64 size) {
+    if constexpr (LIST_PAGE_COPIES) {
+        namespace H = VideoCommon::HandleTableCopies;
+        namespace BackStats = VideoCommon::BackStats;
+        static_assert(H::NumCounters == std::tuple_size_v<decltype(BackStats::shared.gpu_lists.ht_verify)>);
+        if (!handle_table_verify || size == 0) {
+            return;
+        }
+        // The copy's tick: the producer recorded its copy in the chunk it flushes next, and this thread's download of the
+        // range ran runtime.Finish() after it (the lent draw's E is parked), so the tick is done in the common case. It is
+        // not waited for here: a tick the scheduler does not report as free is counted (Unreadable) and nothing is read.
+        // IsFree is true only for a tick the device completed (the known GPU tick, or under render_thread=on a published cap
+        // above it that completed), so a staging that is read has been written; the entry holds the staging, and it is
+        // retired and freed only under this lock (32.42 AUD-D2). The guest's bytes are read without any guard against the
+        // game's own CPU stores, as the draw's read of them right after is (AGENTS.md 5.2, relaxed and declared): a store
+        // landing between the download and this read shows as a disagree, and a CPU write the cache saw first has already
+        // trimmed the copy (Partial, not compared), so a disagree is rare enough to be looked at, not discarded.
+        const H::Comparison comparison = H::CompareRange(
+            list_page_copies, device_addr, size,
+            [&](u64 page) -> const u8* {
+                const auto* const entry = list_page_copies.Find(page);
+                if (entry == nullptr || !entry->has_copy || !runtime.IsFree(entry->copy_tick)) {
+                    return nullptr;
+                }
+                runtime.InvalidateStaging(entry->staging); // CL-B4: a staging that is not host-coherent, before the host reads it
+                return entry->staging.mapped_span.data();
+            },
+            [&](u64 address, u8* destination, u64 length) {
+                device_memory.ReadBlockUnsafe(address, destination, length);
+            });
+        auto& lists = BackStats::shared.gpu_lists;
+        H::Count(comparison, [&](H::Counter counter, u64 amount) {
+            BackStats::Add(lists.ht_verify[static_cast<size_t>(counter)], amount);
+            if (counter == H::Counter::Disagree) {
+                BackStats::Add(lists.ht_disagree_total, amount);
+            }
+        });
+        if (comparison.outcome == H::Outcome::Disagree) {
+            // Nothing fails silently, and the log does not depend on the statistics (first 8 and powers of two).
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[HandleTableCopies] handle_table_read=verify: the table bytes [0x{:x}, +{}) a download brought "
+                          "differ from the producers' page copy at 0x{:x} (after {} equal bytes); the draw read the "
+                          "download's (total {})",
+                          device_addr, size, comparison.first_difference, comparison.bytes, note.total);
             }
         }
     } else {

@@ -343,6 +343,11 @@ struct GpuWrittenListCounters {
     /// The tables of the lent draws by what HandleTableCopies::CheckRange says of them (Verdict order): current, covered in
     /// part, not registered (first sight), registered with no copy, changed since the copy.
     std::array<std::atomic<u64>, 5> ht_checks{};
+    /// docs/critical-path-study.md 10.144 (HT2), handle_table_read=verify: what the comparison of the lent draws' downloaded
+    /// table ranges with the copies found, in the order of HandleTableCopies::Counter (compared, disagree, bytes, then the
+    /// ranges not compared: covered in part, not registered, no copy, changed since the copy, copy tick not done).
+    std::array<std::atomic<u64>, 8> ht_verify{};
+    std::atomic<u64> ht_disagree_total{}; ///< Disagree, never taken by a window: the game's total (must stay 0)
     // Gauges (last writer), doubles stored as their bits: n_hat, then S, E and C in ticks, then b in entries.
     std::atomic<u64> auto_entries_per_epoch{};
     std::atomic<u64> auto_snapshot_ticks{};

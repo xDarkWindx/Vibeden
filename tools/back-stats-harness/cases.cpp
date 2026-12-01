@@ -935,8 +935,9 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the handle tab
     }
     const std::string line = Find(Window(), "GPU-written command lists (15.13):");
     REQUIRE_FALSE(line.empty());
-    CHECK(Contains(line, "handle table copies (HT1, critical-path-study 10.144, nobody reads them yet): pages registered "
-                         "12, refused at the limit 3/s, copies 4/s (50 B/s), producer pages left without a copy 5/s; "
+    CHECK(Contains(line, "handle table copies (HT1, critical-path-study 10.144, read only by handle_table_read=verify): "
+                         "pages registered 12, refused at the limit 3/s, copies 4/s (50 B/s), producer pages left "
+                         "without a copy 5/s; "
                          "the tables of lent draws found: current 1/s, covered in part 2/s, not registered 3/s, "
                          "registered with no copy 4/s, changed since the copy 5/s"));
     const std::string next = Find(Window(), "GPU-written command lists (15.13):");
@@ -2217,8 +2218,10 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         CHECK(Has(lines, "Read back early (native_read_back=trap-early)"));
         CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // always on (E1-B)
         CHECK_FALSE(Has(lines, "Fence post (")); // posted_fence=off by default (10.147 FN1)
+        CHECK_FALSE(Has(lines, "Handle table read (")); // handle_table_read=lend by default (10.144 HT2)
         const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
-        for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence", "3 EDEN_POLICY=posted_fence=on"}) {
+        for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence", "3 EDEN_POLICY=posted_fence=on",
+                                "4 EDEN_POLICY=handle_table_read=verify"}) {
             INFO(arm);
             const std::filesystem::path log =
                 std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
@@ -2262,6 +2265,29 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         CHECK(RenderView::fence_post_counters.skipped.load() == 0);
         CHECK(RenderView::fence_post_counters.entries_reached[static_cast<size_t>(RenderView::FenceEntry::SyncPoint)].load() == 0);
         CHECK(Contains(Find(Window(), "Fence post ("), "skipped 0/s")); // the next window starts at zero
+        return;
+    }
+    if (std::string_view{child} == "4") {
+        // docs/critical-path-study.md 10.144 HT2: the line prints at the basic level while handle_table_read=verify, in the
+        // order of HandleTableCopies::Counter, and takes the window's counters; the total of disagreements stays.
+        REQUIRE(Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Verify);
+        shared.gpu_lists.ht_disagree_total.store(9, std::memory_order_relaxed); // the old game's
+        NewGame("2");
+        CHECK(shared.gpu_lists.ht_disagree_total.load() == 0); // the new game starts at none
+        auto& verify = shared.gpu_lists.ht_verify;
+        for (size_t counter = 0; counter < verify.size(); ++counter) {
+            Add(verify[counter], 10 * (counter + 1));
+        }
+        shared.gpu_lists.ht_disagree_total.store(5, std::memory_order_relaxed);
+        const std::string line = Find(Window(), "Handle table read (docs/critical-path-study.md 10.144 HT2, handle_table_read=verify): ");
+        REQUIRE_FALSE(line.empty());
+        CHECK(Contains(line, "compared with the producers' page copies 1/s (3 B/s), disagree 2/s (5 in this game, must be 0); "
+                             "not compared: covered in part 4/s, not registered 5/s, registered with no copy 6/s, changed "
+                             "since the copy 7/s, copy tick not done 8/s"));
+        for (const auto& counter : verify) {
+            CHECK(counter.load() == 0);
+        }
+        CHECK(Contains(Find(Window(), "Handle table read ("), "compared with the producers' page copies 0/s (0 B/s), disagree 0/s (5 in this game"));
         return;
     }
     REQUIRE_FALSE(Core::Policy::Session().gpu_written_lists_cut);

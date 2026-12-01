@@ -533,6 +533,18 @@ public:
     /// HANDLE_TABLE_PAGE_LIMIT pages (the rest is refused and logged). Under the cache's lock, by E; only with
     /// gpu_written_lists, as the copies of the list pages.
     void NoteHandleTableRange(DAddr device_addr, u64 size);
+    /// docs/critical-path-study.md 10.144 (HT2): the policy handle_table_read=verify is in effect (read once; it needs the
+    /// page copies, so gpu_written_lists on and the Vulkan backend). The lent draw asks before its download of a table range,
+    /// and calls VerifyHandleTableRange after it.
+    [[nodiscard]] bool HandleTableVerify() const noexcept {
+        return handle_table_verify;
+    }
+    /// HT2: [device_addr, + size) is bytes of a table (or record) a lent draw reads that a download has just brought into the
+    /// guest's memory. When the producers' page copies of them are current (HandleTableCopies::CompareRange), compares the
+    /// bytes with the copies' and counts what it found; a difference is counted (disagree, must be 0) and logged. Reads a
+    /// copy's staging only when its tick is known done (nobody waits for it; counted otherwise), changes no state of the
+    /// cache. Under the cache's lock, by the thread that ran the download.
+    void VerifyHandleTableRange(DAddr device_addr, u64 size);
     /// docs/critical-path-study.md 10.135 B2-B2: the decision "no GPU wait" of a posted or staged DMA buffer operation,
     /// valid only while it runs (DMACopy, DMAClear): set and cleared by E under the cache's lock, in the same take. While
     /// set, the write synchronizations of the body (WriteSyncWaits) follow it instead of the fence settings, so a change
@@ -1117,6 +1129,9 @@ private:
     /// HT1: the most pages the handle table reader registers (4 MiB of tables, 4 MiB of copies at most); a table past it is
     /// refused, logged and stays lent. A table of handles is some KiB (FE: tens of descriptors).
     static constexpr u64 HANDLE_TABLE_PAGE_LIMIT = 1024;
+    /// HT2: the policy handle_table_read, read once: verify, where the copies it compares with exist.
+    const bool handle_table_verify{Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Verify &&
+                                   LIST_PAGE_COPIES && gpu_written_lists};
     bool list_copy_producer{};
     /// B2-B2: BeginBufferOpNoGpuWait to EndBufferOpNoGpuWait, under the cache's lock.
     bool buffer_op_no_gpu_wait{};
