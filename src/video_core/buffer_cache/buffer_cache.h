@@ -993,6 +993,7 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
         // once after the second), fewer of them. The three windows of LandReadDownload hold for the batch as a whole.
         const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                           VideoCommon::BackStatsSelection::Level::Medium);
+        const u64 batch_start = stats ? VideoCommon::BackStats::Stamp() : 0;
         namespace RD = VideoCommon::ReadDownloads;
         using Held = std::vector<std::pair<DAddr, u64>>;
         auto& registry = Core::SessionDirtyGuardRegistry();
@@ -1043,6 +1044,19 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
             async_buffers_death_ring.emplace_back(entry.staging);
             read_download_staging_bytes -= (std::min)(read_download_staging_bytes, entry.staging_bytes);
             ReportReadLanding(entry, batch.entries[index], stats);
+        }
+        if (stats) {
+            // The size of a batch, of its photos and its time: what read_landing=batch is measured by (10.163 LR1).
+            namespace BS = VideoCommon::BackStats;
+            const u64 ticks = BS::Stamp() - batch_start;
+            BS::Add(BS::shared.read_landing_batches, 1);
+            BS::Add(BS::shared.read_landing_entries, entries.size());
+            BS::Max(BS::shared.read_landing_entries_max, entries.size());
+            BS::Add(BS::shared.read_landing_photos, batch.observed ? 2 : 1);
+            BS::Add(BS::shared.read_landing_held, batch.held_before + batch.held_after);
+            BS::Max(BS::shared.read_landing_held_max, (std::max)(batch.held_before, batch.held_after));
+            BS::Add(BS::shared.read_landing_ticks, ticks);
+            BS::Max(BS::shared.read_landing_ticks_max, ticks);
         }
     }
 }

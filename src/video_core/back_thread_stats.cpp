@@ -1560,6 +1560,32 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                            per_s(dropped_queue_full), per_s(dropped_over_bytes));
             }
         }
+        // docs/critical-path-study.md 10.163 item 2 (LR1): printed only with read_landing=batch; taken every window.
+        const u64 landing_batches = Take(shared.read_landing_batches);
+        const u64 landing_entries = Take(shared.read_landing_entries);
+        const u64 landing_entries_max = Take(shared.read_landing_entries_max);
+        const u64 landing_photos = Take(shared.read_landing_photos);
+        const u64 landing_held = Take(shared.read_landing_held);
+        const u64 landing_held_max = Take(shared.read_landing_held_max);
+        const u64 landing_ticks = Take(shared.read_landing_ticks);
+        const u64 landing_ticks_max = Take(shared.read_landing_ticks_max);
+        const u64 dropped_for_batch = Take(shared.read_early_dropped_for_batch);
+        const u64 dropped_for_batch_bytes = Take(shared.read_early_dropped_for_batch_bytes);
+        if (Core::Policy::Session().read_landing == Core::Policy::ReadLanding::Batch) {
+            const auto each = [](u64 sum, u64 count) {
+                return count != 0 ? static_cast<double>(sum) / static_cast<double>(count) : 0.0;
+            };
+            STATS_LINE(Storage, Medium, false,
+                       "Read landing (read_landing=batch): batches {:.0f}/s with {:.2f} entries each (most {}); photos "
+                       "of the held CPU writes {:.0f}/s with {:.1f} runs each (most {}); {:.1f} us per batch (longest "
+                       "{:.1f} us), {:.2f} ms/s; early copies dropped for the batch {} ({} bytes)",
+                       per_s(landing_batches), each(landing_entries, landing_batches), landing_entries_max,
+                       per_s(landing_photos), each(landing_held, landing_photos), landing_held_max,
+                       each(landing_ticks, landing_batches) / ticks_per_us,
+                       static_cast<double>(landing_ticks_max) / ticks_per_us,
+                       static_cast<double>(landing_ticks) / ticks_per_us / 1000.0 / seconds, dropped_for_batch,
+                       dropped_for_batch_bytes);
+        }
     }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.
     STATS_LINE(Split, Medium, false,
