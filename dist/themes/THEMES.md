@@ -79,7 +79,8 @@ change, and one that does not load is logged while the layer's font stays), `siz
 `background` (`#RRGGBB[AA]`), `frame` (nine-slice drawn behind; the text sits inside its cuts), `padding` (0 to 64),
 `align` (`left`, `center`, `right`); `actions` also take `pressedFrame` (a pressed or checked button) and refuse
 `align` (buttons center their text); buttons with a look `frame` share the group's width. In `library`, `look` goes on
-`text` (`font`, `size`, `color`, `align`) and on a row field (`font`, `size`, `color`: its color when the entry is not
+`text` (`font`, `size`, `color`, `align`, which may also be `[horizontal, vertical]` with `top`, `center` or `bottom`:
+where the text sits in a box taller than it, from `grow` or `minSize`) and on a row field (`font`, `size`, `color`: its color when the entry is not
 selected; a selected one keeps the text that reads on its fill); a font file there is registered with the library
 layer, and a line of fields takes the height of its tallest font.
 

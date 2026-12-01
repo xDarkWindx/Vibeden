@@ -52,9 +52,8 @@ void CheckKeys(const Json& object, std::initializer_list<std::string_view> keys,
 }
 
 template <typename Enum>
-Enum Choice(const Json& object, const char* key, const std::string& path,
-            std::initializer_list<std::pair<std::string_view, Enum>> choices) {
-    const auto name = String(object, key, path);
+Enum ChoiceOf(std::string_view name, const std::string& where,
+              std::initializer_list<std::pair<std::string_view, Enum>> choices) {
     for (const auto& [label, value] : choices) {
         if (label == name) {
             return value;
@@ -66,7 +65,13 @@ Enum Choice(const Json& object, const char* key, const std::string& path,
         message += std::string(choice.first) + ", ";
     }
     message.resize(message.size() - 2);
-    Fail(path + "." + key, std::move(message));
+    Fail(where, std::move(message));
+}
+
+template <typename Enum>
+Enum Choice(const Json& object, const char* key, const std::string& path,
+            std::initializer_list<std::pair<std::string_view, Enum>> choices) {
+    return ChoiceOf(String(object, key, path), path + "." + key, choices);
 }
 
 std::string FormatBound(double value) {
@@ -321,10 +326,20 @@ Look ReadLook(std::vector<Warning>* warnings, std::vector<PackageSource>& source
     if (object.contains("padding")) {
         look.padding = static_cast<int>(ClampedNumber(warnings, object, "padding", where, 0, 64, true));
     }
-    if (object.contains("align")) {
-        look.align = Choice<TextAlign>(object, "align", where,
-                                       {{"left", TextAlign::Left}, {"center", TextAlign::Center},
-                                        {"right", TextAlign::Right}});
+    if (const auto align = object.find("align"); align != object.end()) {
+        const std::initializer_list<std::pair<std::string_view, TextAlign>> horizontal{
+            {"left", TextAlign::Left}, {"center", TextAlign::Center}, {"right", TextAlign::Right}};
+        if (keys == LookKeys::Text && align->is_array()) {
+            // A text's box can be taller than the text: [horizontal, vertical].
+            Require(align->size() == 2 && (*align)[0].is_string() && (*align)[1].is_string(), where + ".align",
+                    "Expected left, center, right or [horizontal, vertical]");
+            look.align = ChoiceOf((*align)[0].get<std::string>(), where + ".align[0]", horizontal);
+            look.vertical_align = ChoiceOf<Align>((*align)[1].get<std::string>(), where + ".align[1]",
+                                                  {{"top", Align::Start}, {"center", Align::Center},
+                                                   {"bottom", Align::End}});
+        } else {
+            look.align = Choice<TextAlign>(object, "align", where, horizontal);
+        }
     }
     return look;
 }

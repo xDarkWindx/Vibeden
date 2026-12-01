@@ -4941,15 +4941,44 @@
           ]
         },
         "align": {
-          "type": "string",
-          "enum": [
-            "left",
-            "center",
-            "right"
+          "anyOf": [
+            {
+              "enum": [
+                "left",
+                "center",
+                "right"
+              ]
+            },
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "prefixItems": [
+                {
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ]
+                },
+                {
+                  "enum": [
+                    "top",
+                    "center",
+                    "bottom"
+                  ]
+                }
+              ],
+              "items": false
+            }
           ],
-          "description": "Horizontal alignment of the text: left, center or right. Omitted: left.",
+          "description": "Horizontal alignment (left, center or right), or [horizontal, vertical] with vertical top, center or bottom: where the text sits in a box taller than it (grow, minSize). Omitted: left, centered vertically.",
           "examples": [
-            "center"
+            "center",
+            [
+              "left",
+              "bottom"
+            ]
           ]
         }
       },

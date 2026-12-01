@@ -2607,5 +2607,32 @@ int main() {
         refused(doc("carousel", "big"), "Expected \"fit\" or a width in pixels", "8.8: an unknown cardSize word is refused");
     }
 
+    {
+        // 8.8 item 1: a library text's look may place the text in a taller box, [horizontal, vertical].
+        const auto doc = [](const Json& look) {
+            return Json{{"formatVersion", 1}, {"id", "va"}, {"name", "Va"},
+                        {"library", {{"layout", {{"type", "column"}, {"children", Json::array({
+                            {{"type", "text"}, {"field", "title"}, {"grow", 1}, {"look", look}},
+                            {{"type", "collection"}, {"view", "grid"}}})}}}}}};
+        };
+        const auto parsed = ParseManifest(doc({{"align", {"left", "bottom"}}}).dump());
+        const auto* ok = std::get_if<ParsedManifest>(&parsed);
+        check(ok && ok->manifest.library->layout->base.children[0].look->align == TextAlign::Left &&
+                  ok->manifest.library->layout->base.children[0].look->vertical_align == Align::End,
+              "8.8: a text look takes [horizontal, vertical]");
+        const auto refused = [&](const Json& document, std::string_view path, const char* label) {
+            const auto result = ParseManifest(document.dump());
+            check(std::holds_alternative<Error>(result) && std::get<Error>(result).path == path, label);
+        };
+        refused(doc({{"align", {"left", "middle"}}}), "$.library.layout.children[0].look.align[1]",
+                "8.8: an unknown vertical alignment is refused with its index");
+        refused(doc({{"align", {"left"}}}), "$.library.layout.children[0].look.align", "8.8: align needs two words");
+        const Json status = {{"formatVersion", 1}, {"id", "vs"}, {"name", "Vs"},
+                             {"ui", {{"layout", {{"type", "row"}, {"children", Json::array({
+                                        {{"type", "status"}, {"field", "fps"}, {"look", {{"align", {"left", "top"}}}}},
+                                        {{"type", "libraryHost"}}})}}}}}};
+        refused(status, "$.ui.layout.children[0].look.align", "8.8: a status look keeps a single alignment");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

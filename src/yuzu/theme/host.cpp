@@ -69,7 +69,7 @@ public:
             auto* text = new TextLeaf(node.field, node.visible);
             if (node.look) {
                 text->ApplyLook(LookFont(*node.look, text->font(), leaves), LookColor(node.look->color),
-                                node.look->align);
+                                node.look->align, node.look->vertical_align);
             }
             out.texts.push_back(text);
             widget = text;

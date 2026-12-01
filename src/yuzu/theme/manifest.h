@@ -63,6 +63,8 @@ struct Look {
     std::optional<Frame> pressed_frame; // `actions` only: the frame of a pressed or checked button
     std::optional<int> padding;
     std::optional<TextAlign> align;
+    // Library `text` only (8.8): where the text sits in a box taller than it (`grow`, `minSize`).
+    std::optional<Align> vertical_align;
 };
 
 // The title bar of a `panel`; an omitted color keeps the window's.

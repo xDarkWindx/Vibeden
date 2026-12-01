@@ -5082,8 +5082,8 @@ const char* kLauncher = R"json({"formatVersion": 1, "id": "launch", "name": "Lau
       {"type": "details", "children": [
           {"id": "cover", "type": "image", "sources": ["package:art/solid.png"], "radius": 18,
            "minSize": [120, 120], "maxSize": [120, 120]},
-          {"type": "text", "field": "title",
-           "look": {"font": "fonts/title.ttf", "size": 22, "color": "#a0b0c0", "align": "center"}},
+          {"type": "text", "field": "title", "minSize": [0, 90],
+           "look": {"font": "fonts/title.ttf", "size": 22, "color": "#a0b0c0", "align": ["center", "bottom"]}},
           {"id": "go", "type": "actions", "items": [{"command": "library-variant:grid", "label": "All"}]}]},
       {"id": "strip", "type": "collection", "view": "carousel", "grow": 1,
        "rowFields": [{"field": "title", "look": {"size": 16, "color": "#9a9aa8"}}]}]},
@@ -5130,7 +5130,7 @@ void ExerciseLauncherPieces() {
         const QLabel* label = texts.front()->Label();
         CHECK(label->font().family() == QStringLiteral("VT323") && label->font().pointSize() == 22 &&
               label->palette().color(QPalette::WindowText) == QColor(0xa0, 0xb0, 0xc0) &&
-              (label->alignment() & Qt::AlignHCenter));
+              (label->alignment() & Qt::AlignHCenter) && (label->alignment() & Qt::AlignBottom));
     }
     // The row field's look reaches the cards: its size and color, and a taller line under the art.
     auto* strip = f.base.list->findChild<GameCarousel*>();

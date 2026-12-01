@@ -83,7 +83,8 @@ TextLeaf::TextLeaf(std::string field_, bool node_visible_, QWidget* parent)
     setVisible(false); // shown by the first entry that has the field
 }
 
-void TextLeaf::ApplyLook(const QFont& font, std::optional<QColor> color, std::optional<TextAlign> align) {
+void TextLeaf::ApplyLook(const QFont& font, std::optional<QColor> color, std::optional<TextAlign> align,
+                         std::optional<Align> vertical) {
     // On the label: under an application style sheet a parent's font does not reach its children.
     label->setFont(font);
     if (color) {
@@ -91,11 +92,16 @@ void TextLeaf::ApplyLook(const QFont& font, std::optional<QColor> color, std::op
         colors.setColor(QPalette::WindowText, *color);
         label->setPalette(colors);
     }
-    if (align) {
-        const Qt::Alignment horizontal = *align == TextAlign::Center ? Qt::AlignHCenter
-                                         : *align == TextAlign::Right ? Qt::AlignRight
-                                                                      : Qt::AlignLeft;
-        label->setAlignment(horizontal | Qt::AlignVCenter);
+    if (align || vertical) {
+        const auto horizontal_align = align.value_or(TextAlign::Left);
+        const Qt::Alignment horizontal = horizontal_align == TextAlign::Center ? Qt::AlignHCenter
+                                         : horizontal_align == TextAlign::Right ? Qt::AlignRight
+                                                                                : Qt::AlignLeft;
+        const auto vertical_align = vertical.value_or(Align::Center);
+        const Qt::Alignment in_box = vertical_align == Align::Start ? Qt::AlignTop
+                                     : vertical_align == Align::End ? Qt::AlignBottom
+                                                                    : Qt::AlignVCenter;
+        label->setAlignment(horizontal | in_box);
     }
 }
 
