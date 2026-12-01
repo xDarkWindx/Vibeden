@@ -5435,3 +5435,39 @@ antes repetiria o erro de 10.142: formato que muda depois da primeira leitura. V
 B1 (FE), W1 (Ocarina), HT2 `verify` (FE, pré-requisito do HT3), E2 com P3 na mesma partida (as duas chaves são
 contadores).
 
+### 10.155 Relato do testador: o FE trava no carregamento em `dfacc9d5`; B1, W1, censos E2 e P3 e DC1 no Ocarina (2026-12-01)
+- **Estado:** medido, pela prioridade de 10.154. Logs `be1265d`. Build `Release` do `dev` em `dfacc9d5`, `medio`, `render_thread=on` (padrão). Ocarina embaixo da sacada, 60 s parado, janela do `quit` −61 ao −1, uma partida por braço.
+- **FE: não chega ao jogo, também no padrão** (ordem 1 de `AGENTS.md` 1). Rota `fe-35-60fps.json`, com o mod `60 FPS`.
+  - **Partidas:** a 1ª, `posted_blit=verify` (`064352`), e uma sem chave (`064456`).
+  - **Sintoma:** congelam no carregamento depois do A do título. 0 FPS, presents parados (282 e 55), mais nada no log depois de ~42 s, salvo `[ThreadBudget] threads: no frames`. O processo continua gastando CPU (15,8 e 11,0 s de CPU em 5 s).
+  - **Pilha:** três dumps (dois do braço B1, um do padrão) dão a mesma pilha na `GPUBack`: `ListPageCopies::Table::NoteMutation` dentro de um `std::find`. A chamada vem de `NoteListPageBufferMutation` ← `SynchronizeAndMarkStorageBinding` ← `BindHostComputeStorageBuffers` ← `ComputePipeline::Configure`.
+  - **Outras threads:** a `GPU` espera a trás em `GpuSplit::WaitForPosition` (de `ProcessSemaphoreTriggerMethod`), e a `GPURender` está ociosa no `Channel::Loop`.
+  - **Hipótese, não verificada:** o `std::find` sobre `pending` em `NoteMutation` (`list_page_copies.h`, ramo `ProducerCopy`) cresce sem ninguém esvaziar a lista. Entrou com o HT1 (`81d332ba`, `05ab8555`), ligado com `gpu_written_lists` e sem política para desligar.
+  - **O que ficou parado:** B1, W1, HT2 `verify`, E2 com P3, UB1 e DC1 no FE.
+  - **Dumps e pilhas:** `tester\r2-01-fe-b1verify\hang*.dmp`, `hang*-stacks.txt` e `tester\r2-00-fe-default\` (só na máquina do usuário).
+- **Imagem do Ocarina:** olhada nos prints; nada errado. `disagree`, `declined on the render thread` e `WFI target missing` deram 0 em todas as partidas.
+
+| Braço (`EDEN_POLICY=` ou chave) | Quadro | `1% low` | `>40 ms/min` | Linha própria (relatório do meio da janela) |
+| --- | --- | --- | --- | --- |
+| `posted_blit=verify` | 30,8 ms | 24,7 | 12 | `Posted blit`: caught up 64/s; verify: compared 0/s, disagree 0/s |
+| `posted_blit=on` | 30,2 ms | 24,9 | 8 | posted 0/s, caught up 66/s (pages not named 0/s), declined on R 0/s |
+| `wfi_guest_sync=verify` | 31,3 ms | 21,4 | 12 | compared 1.366/s, not compared 0/s, values changed 0/s, disagree 0/s |
+| `wfi_guest_sync=carry` (1, 2) | 30,2 / 30,4 ms | 25,1 / 24,2 | 6 / 8 | WFIs postados que carregaram valores 1.394 / 1.371/s, valores 3.223 / 3.170/s; `guest sync` 0/s |
+| padrão (`refuse`) | 30,7 ms | 24,0 | 14 | `guest sync` ~1.390/s |
+| `EDEN_CATCHUP_CENSUS=1 EDEN_LOCK_HOLD_CENSUS=1` | 30,6 ms | 25,1 | 5 | linhas `[CatchUpCensus] window` e `[LockHoldCensus] window` (abaixo) |
+| `compute_sides=split` | 30,7 ms | 24,9 | 10 | split 4.362/s; DC3: would post 2.253/s; recusas (any / alone): indirect 378 / 95, list page 315 / 0, early download 2.014 / 1.700 por segundo |
+
+- **W1, alcances da trás pela render (`E caught R up by entry`, média por relatório da janela):**
+  - `wait for idle`: ~910/s no padrão, 926/s no `verify` e 0 nos dois `carry`.
+  - `memory flush`: 1.700 a 1.950/s em todos os braços.
+  - **Quadro:** `carry` 30,2 / 30,4 ms contra `refuse` 30,7 ms, uma partida de controle. Dentro do ruído de 30,2 a 31,3 ms desta rodada.
+- **B1 no Ocarina:** nada postado. `compared 0` no `verify` e `posted 0` no `on`: as ~65 cópias de superfície por segundo só alcançam. O FE, onde estão os blits com escala, não rodou.
+- **E2 (Ocarina), entradas por sítio por segundo:**
+  - blit ou cópia 10.266 (upload inline 10.136, R atrás 145), signal fence 8.367, dispatch compute 6.040, memory flush 4.764, query 3.075, wait for idle 1.380.
+  - `TryPost` recusado: query report 3.258, counter reset 496.
+  - Surface copies `must_accelerate` 0.
+- **P3 (Ocarina), µs/s segurando:**
+  - `GetFlushArea.trap(buffer)` 29.010 (máximo 1.645 µs, 202 acima de 100 µs).
+  - `OnCachedWrites(buffer)` 14.522 (máximo 979 µs, 124 acima de 100 µs).
+  - `OnCPUWrite(buffer)` 13.199 (75.015 tomadas, máximo 118 µs).
+  - O 10.125 pedia o P3 no FE, que não rodou.
