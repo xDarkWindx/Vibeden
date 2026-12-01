@@ -6385,3 +6385,36 @@ Leitura trazida pelo usuário, de um revisor sem acesso ao git, sobre `d9768444`
    mantém a faixa escrita pela GPU. **Anotado de 10.170:** no Ocarina a cauda com `render_thread=off` foi um pouco
    mais estável (6 a 7 contra 8 a 18 quadros acima de 40 ms por minuto), sinal de que os alcances que restam ainda
    dão variação lá; reforça o `.etl` e N1 e N2.
+
+### 10.173 Relato do testador: A/B do LR1, `verify` do U4 e do N1, e o N2 `verify` que derruba o FE (`5347b2ba`, 2026-12-01)
+- **Estado:** medido. Logs `b98e67b` (`2026-12-01/vibeden-logs-20261201-161039.zip` e os dumps `n2-verify-fe-*.dmp`).
+  - **Montagem:** um executável, `medio`. FE na praça com o mod `60 FPS`, `fe_arm.py`, janela do `quit` −35 ao −6. Ocarina embaixo da sacada, `oot-60.json`, janela −61 ao −1. A 1ª partida de cada jogo foi descartada.
+  - **Não rodou:** o `.etl`, porque o `wpr` pede administrador e a sessão não tem; o par do DC3, que espera o F1.
+- **LR1 `read_landing=batch` contra o padrão `entry`** (três pares alternados no FE, dois no Ocarina; o padrão ainda é `entry` em `5347b2ba`):
+
+| Jogo | Braço | Média | `>40 ms/min` | `1% low` | Leituras que baixam | Espera por leitura | Espera | Pousado pelo leitor |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| FE | `batch` (01, 03, 05) | 33,6 / 33,7 / 34,1 ms | 2 / 10 / 23 | 25,5 / 24,7 / 23,8 | 29/s | 1,81–1,92 ms | 52–56 ms/s | 1,7 MiB/s |
+| FE | `entry` (02, 04, 06) | 35,3 / 35,9 / 35,4 ms | 190 / 151 / 165 | 18,7 / 18,0 / 18,5 | 28/s | 1,77–1,81 ms | 49–51 ms/s | 0,8 MiB/s |
+| Ocarina | `batch` (11, 13) | 30,6 / 30,5 ms | 8 / 14 | 24,5 / 24,2 | 138–141/s | 1,97–2,07 ms | 272–291 ms/s | 0,55 MiB/s |
+| Ocarina | `entry` (12, 14) | 30,4 / 30,9 ms | 10 / 18 | 24,6 / 24,2 | 116–138/s | 1,77–2,20 ms | 205–303 ms/s | 0,4 MiB/s |
+
+  - **FE:** o ganho de 10.170 se repete nos três pares, sem sobreposição. Os quadros acima de 40 ms caem de 151–190 para 2–23 por minuto, o `1% low` sobe de ~18 para ~24–25 FPS e a média cai 1,7 ms.
+  - **Ocarina:** neutro dentro do ruído. A cauda fica um pouco melhor no `batch`.
+  - **Cópias adiantadas descartadas pelo lote** (`early copies dropped for the batch`, partida inteira): 2.203, 2.516 e 2.639 no FE; 35 e 46 no Ocarina.
+  - **Custo dessas cópias no FE:** o leitor passa a pousar o dobro de bytes (1,7 contra 0,8 MiB/s). A espera das leituras do jogo sobe uns 4 ms/s (de 49–51 para 52–56 ms/s, ~70 µs por leitura), e as leituras que baixam ficam iguais (28–29/s). É o custo previsto do lado conservador do lote, pequeno perto do ganho de cauda.
+  - **Como medi a espera:** linha `Read back wait`, mediana da janela. A espera por leitura soma fila, operação, GPU e acordar; a espera em ms/s é ela vezes as leituras que baixam.
+  - **Imagem:** certa nas partidas 05 (FE) e 13 (Ocarina).
+- **U4 `render_marks=verify`, uma partida de cada jogo:** passa.
+  - `disagree`, `shadow_read_ahead` e `uncovered` ficam em 0 nos dois jogos. Comparações: ~510 mil/s no FE e ~620 mil/s no Ocarina.
+  - **Consumidores:** `disagree` 0 em flush, payload e macro. O FE compara ~1.030 flush/s e ~2.100 payload/s; o Ocarina, ~37 mil flush/s e ~3.200 payload/s. Macro dá 0/s comparado nos dois.
+  - **Tempo:** FE 35,8 ms e 149/min acima de 40 ms; Ocarina 31,5 ms e 15/min. Ficam dentro da faixa do `entry`.
+  - **Imagem:** certa no Ocarina.
+- **N1 `list_cut_render_wait=verify`, no FE:** não demonstra nada. São 548–559 cortes/s, mas `compared` dá 0/s e `not compared (no coverage)` também 0/s; `ended with R still behind` fica em 0/s. Nenhum corte chegou à comparação, e o contador não diz por quê. Hipótese: a comparação só roda quando a render está atrás no corte, e aqui ela nunca está. A linha pede `compared` acima de 0, então o `verify` não fecha o N1.
+- **N2 `list_cut_target=verify`, no FE:** o processo cai na partida, nas três vezes que rodou.
+  - **Sintoma:** o log para em 7,4 s, logo depois de `GPU thread split: engine methods run...`. O Windows registra `0xc0000409` em `ucrtbase.dll`, código 7, abort.
+  - **Dumps:** feitos com um depurador mínimo (`tester\catch.py`), no abort e no `throw` de primeira chance.
+  - **Causa:** a thread GPU (a frente) lança `std::__non_rtti_object`. Os tipos foram lidos do `ThrowInfo` do `VCRUNTIME140.dll`: `__non_rtti_object`, `bad_typeid`, `exception`. O lançamento sai de dentro de `_RTDynamicCast`, chamado por `GpuSplit::SwitchEngine`, ou seja, o `dynamic_cast<const Maxwell3D*>(engine)` do N2 (`src/video_core/gpu_split.cpp:620`, só com `note_writers`). Nada a trata, e `std::terminate` aborta o processo.
+  - **Hipótese sobre o motor:** o `engine` dessa troca aponta para um objeto cuja vtable o runtime não consegue ler. Pode estar sendo construído, ou ser um motor sem RTTI. O `dynamic_cast` de ponteiro só lança nesse caso.
+  - **Outra exceção no processo:** `NvMap::GetHandle` em `SetErrorNotifier` (`CPUCore_3`), que é tratada e aparece também nas partidas boas.
+  - **Ocarina:** o N2 `verify` não rodou nele.
