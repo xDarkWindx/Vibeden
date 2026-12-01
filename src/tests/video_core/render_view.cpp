@@ -1831,10 +1831,10 @@ TEST_CASE("render view B2: a buffer operation leaves the path of before only whe
                 CHECK(locked == 0); // without the lock
                 if (range == V::BufferOpRange::Source) {
                     ++asked_source;
-                    return row.source_needs;
+                    return row.source_needs ? V::BufferOpGuard::NeedsRender : V::BufferOpGuard::RunAhead;
                 }
                 ++asked_destination;
-                return row.destination_needs;
+                return row.destination_needs ? V::BufferOpGuard::NeedsRender : V::BufferOpGuard::RunAhead;
             },
             [&](R route) {
                 ++locked;
@@ -1875,6 +1875,104 @@ TEST_CASE("render view B2: a buffer operation leaves the path of before only whe
     CHECK(static_cast<int>(M::On) == 2);
 }
 
+// docs/critical-path-study.md 10.141 IU1 with 10.147 IU1-B1, 10.153, 10.171 item 4 and 10.172 item 4: the inline upload as
+// the third posted buffer operation. It leaves the path of before only with render_marks=ledger and a guard that read the
+// destination's pages (its ledger answer is what says no image lives there); copies and clears ask neither.
+TEST_CASE("render view IU1: an inline upload is posted only with the ledger's marks and a guard that read its pages",
+          "[render-view][b2][iu1]") {
+    using M = V::PostedBufferOpsMode;
+    using K = V::BufferOpKind;
+    using R = V::BufferOpRoute;
+    using F = V::BufferOpFallback;
+    using G = V::BufferOpGuard;
+    struct Row {
+        M mode;
+        K kind;
+        bool ledger;
+        bool can_post;
+        bool fences_delayed;
+        bool resolves;
+        G destination; ///< the guard's answer for the destination (a copy's source answers RunAhead)
+        bool list_page;
+        bool stable;
+        R route;
+        F fallback;
+        int asked_resolve;
+        int asked_source;
+        int asked_destination;
+        int locked;
+        int stamped;
+    };
+    const Row rows[] = {
+        // off: nothing asked, whatever the marks.
+        {M::Off, K::Inline, true, true, false, true, G::RunAhead, false, true, R::CatchUp, F::None, 0, 0, 0, 0, 0},
+        // on, an inline upload: posted with the ledger, a guard that read the pages and every B2 condition; the
+        // destination only is asked, then stamped.
+        {M::On, K::Inline, true, true, false, true, G::RunAhead, false, true, R::Post, F::None, 1, 0, 1, 1, 1},
+        // the sticky marks (or verify, which decides by them): refused before anything is asked or a slot is used.
+        {M::On, K::Inline, false, true, false, true, G::RunAhead, false, true, R::CatchUp, F::Marks, 0, 0, 0, 0, 0},
+        {M::Staged, K::Inline, false, true, false, true, G::RunAhead, false, true, R::CatchUp, F::Marks, 0, 0, 0, 0, 0},
+        // R had nothing to play: the guard read no page, so nothing says no image lives there.
+        {M::On, K::Inline, true, true, false, true, G::Unread, false, true, R::CatchUp, F::Unread, 1, 0, 1, 0, 0},
+        {M::Staged, K::Inline, true, true, false, true, G::Unread, false, true, R::CatchUp, F::Unread, 1, 0, 1, 0, 0},
+        // a live image, a pending position, an active report or a shader entry on the pages (the ledger's guard).
+        {M::On, K::Inline, true, true, false, true, G::NeedsRender, false, true, R::CatchUp, F::Guard, 1, 0, 1, 0, 0},
+        // the B2 conditions hold for it as for the other two.
+        {M::On, K::Inline, true, false, false, true, G::RunAhead, false, true, R::CatchUp, F::Context, 0, 0, 0, 0, 0},
+        {M::On, K::Inline, true, true, true, true, G::RunAhead, false, true, R::CatchUp, F::Fence, 0, 0, 0, 0, 0},
+        // IU1-B1: no single verified device range, refused before anything is written.
+        {M::On, K::Inline, true, true, false, false, G::RunAhead, false, true, R::CatchUp, F::Mapping, 1, 0, 0, 0, 0},
+        {M::On, K::Inline, true, true, false, true, G::RunAhead, true, true, R::CatchUp, F::ListPage, 1, 0, 1, 1, 0},
+        {M::On, K::Inline, true, true, false, true, G::RunAhead, false, false, R::CatchUp, F::Mapping, 1, 0, 1, 1, 0},
+        // staged: the same conditions, never a stamp.
+        {M::Staged, K::Inline, true, true, false, true, G::RunAhead, false, true, R::Staged, F::None, 1, 0, 1, 1, 0},
+        // copies and clears: the marks are not theirs to ask, and a guard that read nothing lets them run ahead.
+        {M::On, K::Copy, false, true, false, true, G::Unread, false, true, R::Post, F::None, 1, 1, 1, 1, 1},
+        {M::On, K::Clear, false, true, false, true, G::Unread, false, true, R::Post, F::None, 1, 0, 1, 1, 1},
+        {M::Staged, K::Clear, false, true, false, true, G::Unread, false, true, R::Staged, F::None, 1, 0, 1, 1, 0},
+    };
+    for (const Row& row : rows) {
+        INFO("mode " << static_cast<int>(row.mode) << " kind " << static_cast<int>(row.kind) << " ledger " << row.ledger
+                     << " can_post " << row.can_post << " fences_delayed " << row.fences_delayed << " resolves "
+                     << row.resolves << " destination " << static_cast<int>(row.destination) << " list page "
+                     << row.list_page << " stable " << row.stable);
+        V::BufferOpInputs in;
+        in.mode = row.mode;
+        in.kind = row.kind;
+        in.ledger = row.ledger;
+        in.can_post = row.can_post;
+        in.fences_delayed = row.fences_delayed;
+        int asked_resolve = 0;
+        int asked_source = 0;
+        int asked_destination = 0;
+        int locked = 0;
+        int stamped = 0;
+        const V::BufferOpDecision decision = V::DecidePostedBufferOp(
+            in,
+            [&] {
+                ++asked_resolve;
+                return row.resolves;
+            },
+            [&](V::BufferOpRange range) {
+                CHECK(locked == 0);
+                if (range == V::BufferOpRange::Source) {
+                    ++asked_source;
+                    return G::RunAhead;
+                }
+                ++asked_destination;
+                return row.destination;
+            },
+            [&](R) { ++locked; }, [&] { return row.list_page; }, [&] { return row.stable; }, [&] { ++stamped; });
+        CHECK(decision.route == row.route);
+        CHECK(decision.fallback == row.fallback);
+        CHECK(asked_resolve == row.asked_resolve);
+        CHECK(asked_source == row.asked_source);
+        CHECK(asked_destination == row.asked_destination);
+        CHECK(locked == row.locked);
+        CHECK(stamped == row.stamped);
+    }
+}
+
 TEST_CASE("render view B2-B1: the device range of a buffer operation is the linear one only when the GPU range is "
           "contiguous over its whole length",
           "[render-view][b2]") {
@@ -1904,23 +2002,29 @@ TEST_CASE("render view B2: the posted buffer ops line, by mode; the counters are
     V::PostedBufferOpCounters counters;
     V::PostedBufferOpCounters::Add(counters.taken, 40);
     V::PostedBufferOpCounters::Add(counters.copies, 30);
+    V::PostedBufferOpCounters::Add(counters.inlines, 6);
     V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Fence)], 2);
     V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Guard)], 4);
     V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::ListPage)], 6);
     V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Context)], 8);
     V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Mapping)], 12);
+    V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Marks)], 14);
+    V::PostedBufferOpCounters::Add(counters.fallbacks[static_cast<std::size_t>(F::Unread)], 16);
     V::PostedBufferOpCounters::Add(counters.replayed_early, 10);
     const V::PostedBufferOpCounters::Snapshot s = counters.Take();
     CHECK(s.taken == 40);
     CHECK(s.copies == 30);
+    CHECK(s.inlines == 6);
     CHECK(s.fallbacks[static_cast<std::size_t>(F::Fence)] == 2);
     CHECK(s.fallbacks[static_cast<std::size_t>(F::Guard)] == 4);
     CHECK(s.fallbacks[static_cast<std::size_t>(F::ListPage)] == 6);
     CHECK(s.fallbacks[static_cast<std::size_t>(F::Context)] == 8);
     CHECK(s.fallbacks[static_cast<std::size_t>(F::Mapping)] == 12);
+    CHECK(s.fallbacks[static_cast<std::size_t>(F::Marks)] == 14);
+    CHECK(s.fallbacks[static_cast<std::size_t>(F::Unread)] == 16);
     CHECK(s.replayed_early == 10);
     const V::PostedBufferOpCounters::Snapshot empty = counters.Take();
-    std::uint64_t left = empty.taken + empty.copies + empty.replayed_early;
+    std::uint64_t left = empty.taken + empty.copies + empty.inlines + empty.replayed_early;
     for (const std::uint64_t count : empty.fallbacks) {
         left += count;
     }
@@ -1928,13 +2032,13 @@ TEST_CASE("render view B2: the posted buffer ops line, by mode; the counters are
     // off: nothing is counted and nothing printed.
     CHECK(V::FormatPostedBufferOps(s, V::PostedBufferOpsMode::Off, 2.0).empty());
     CHECK(V::FormatPostedBufferOps(s, V::PostedBufferOpsMode::On, 2.0) ==
-          "Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=on): posted 20/s (copies 15/s); path "
-          "of before: fence 1/s, guard 2/s, list page 3/s, mapping 6/s, context 4/s; replayed early by caller 5/s "
-          "(must be 0)");
+          "Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=on): posted 20/s (copies 15/s, inline "
+          "uploads 3/s); path of before: fence 1/s, guard 2/s, list page 3/s, mapping 6/s, context 4/s; inline uploads "
+          "only: render marks not ledger 7/s, guard unread 8/s; replayed early by caller 5/s (must be 0)");
     CHECK(V::FormatPostedBufferOps(s, V::PostedBufferOpsMode::Staged, 2.0) ==
-          "Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=staged): staged 20/s (copies 15/s); "
-          "path of before: fence 1/s, guard 2/s, list page 3/s, mapping 6/s, context 4/s; replayed early by caller 5/s "
-          "(must be 0)");
+          "Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops=staged): staged 20/s (copies 15/s, "
+          "inline uploads 3/s); path of before: fence 1/s, guard 2/s, list page 3/s, mapping 6/s, context 4/s; inline "
+          "uploads only: render marks not ledger 7/s, guard unread 8/s; replayed early by caller 5/s (must be 0)");
 }
 
 // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.

@@ -2293,8 +2293,14 @@ inline FencePostCounters fence_post_counters;
 /// it on E inside a detached command scope and posts the commands as a BufferOp packet R replays in stream order; "staged"
 /// runs the same scope on E after the catch-up of before and replays it there (same thread: it exercises the detachment).
 /// The values are core/policy_registry.h PostedBufferOps'.
+/// docs/critical-path-study.md 10.141 IU1 (with 10.147 IU1-B1, 10.153, 10.171 item 4, 10.172 item 4): the third operation,
+/// an inline upload (AccelerateInlineToMemory) over pages some cache holds: the guest write and the buffer cache's part
+/// (InlineMemory or WriteMemory) on E over the one verified device range, posted like the other two. Only with
+/// render_marks=ledger, where the guard's "run ahead" means no live image on the pages (no texture notice is due) and no
+/// report made and not landed there (no query invalidation is due); the shader notice stays on E, behind the guard's
+/// shader test, as before.
 enum class PostedBufferOpsMode : std::uint8_t { Off = 0, Staged = 1, On = 2 };
-enum class BufferOpKind : std::uint8_t { Copy, Clear };
+enum class BufferOpKind : std::uint8_t { Copy, Clear, Inline };
 /// The guest range the stream-write guard is asked about: a copy's source, or the destination of either kind.
 enum class BufferOpRange : std::uint8_t { Source, Destination };
 /// What E does with one buffer operation.
@@ -2305,16 +2311,25 @@ enum class BufferOpRoute : std::uint8_t {
 };
 /// Why an operation took the path of before (counted by reason; None: it did not, or the mode is off). Mapping
 /// (docs/critical-path-study.md 10.135 B2-B1): a range is not mapped contiguously in device memory over its whole length,
-/// or the mapping generation moved while the operation was prepared.
-enum class BufferOpFallback : std::uint8_t { None, Context, Fence, Guard, ListPage, Mapping, Count };
+/// or the mapping generation moved while the operation was prepared. Inline uploads only (IU1): Marks, render_marks is not
+/// ledger (the sticky marks do not say whether an image lives on the pages); Unread, the guard read no page because R had
+/// nothing to play, so no ledger answer says the pages hold no live image (the path of before costs no wait then).
+enum class BufferOpFallback : std::uint8_t { None, Context, Fence, Guard, ListPage, Mapping, Marks, Unread, Count };
 inline constexpr std::size_t BufferOpFallbackCount = static_cast<std::size_t>(BufferOpFallback::Count);
 struct BufferOpDecision {
     BufferOpRoute route{BufferOpRoute::CatchUp};
     BufferOpFallback fallback{BufferOpFallback::None};
 };
+/// The stream-write guard's answer for one range of the operation (ProbeStreamWrite).
+enum class BufferOpGuard : std::uint8_t {
+    RunAhead,    ///< the guard read the pages: none R may still use
+    NeedsRender, ///< R must play first (a page with a posted use, a live image, an active report, a shader entry, a remap)
+    Unread,      ///< the guard read no page: R had nothing to play (Idle); a copy or clear runs ahead, an inline upload not
+};
 struct BufferOpInputs {
     PostedBufferOpsMode mode{PostedBufferOpsMode::Off};
     BufferOpKind kind{BufferOpKind::Copy};
+    bool ledger{};         ///< render_marks=ledger (asked by an inline upload only)
     bool can_post{};       ///< E with R's view attached and, for on, a packet slot begun
     bool fences_delayed{}; ///< VideoCommon::FencesDelayed(), read once: a delayed fence (Balanced, Accurate) makes the copy
                            ///< Finish the scheduler, which only the path of before may do
@@ -2343,25 +2358,29 @@ struct BufferOpDeviceRange {
     return before == after && MapGeneration::Stable(before);
 }
 /// The conditions of 10.133 with the delta of 10.135 B2-B1, in order of cost. `resolve_ranges()`: reads the mapping
-/// generation, then translates the copy's source and the destination (a clear: the destination only) to their device
-/// ranges; false when one is not contiguous over its whole length (ContiguousBufferOpRange). `guard_needs_render(range)`: the
-/// stream-write guard's test over that device range, true when R must play first (a page with a posted use, a shader entry,
-/// or a mapping that moved). `lock_for_operation(route)`: takes the cache's lock the operation then runs under, held through
+/// generation, then translates the copy's source and the destination (a clear, an inline upload: the destination only) to
+/// their device ranges; false when one is not contiguous over its whole length (ContiguousBufferOpRange). `guard(range)`:
+/// the stream-write guard's test over that device range (BufferOpGuard). An inline upload (IU1) first needs
+/// render_marks=ledger and then a guard that read the destination's pages: the guard's ledger answer is the only one that
+/// says no image lives there, which is what lets it skip the texture cache's notice. `lock_for_operation(route)`: takes the cache's lock the operation then runs under, held through
 /// it (staged catches R up first, without the lock): the list page test and the mapping test below run in the same take as
 /// the operation. `meets_list_page()`: the destination's device range meets a list page (its page copy is recorded only in
 /// scheduler order). `mapping_stable()`: the mapping generation is the one `resolve_ranges` read (the ranges still name what
 /// the operation touches). `stamp_destination()`: on, before the operation runs ahead of R, the destination's device range is
 /// stamped with the packet's number, as the guard stamps a stream write. Staged stamps nothing: R is caught up before it runs.
-template <class ResolveRanges, class GuardNeedsRender, class LockForOperation, class MeetsListPage, class MappingStable,
+template <class ResolveRanges, class Guard, class LockForOperation, class MeetsListPage, class MappingStable,
           class StampDestination>
 [[nodiscard]] constexpr BufferOpDecision DecidePostedBufferOp(const BufferOpInputs& in, ResolveRanges&& resolve_ranges,
-                                                              GuardNeedsRender&& guard_needs_render,
+                                                              Guard&& guard,
                                                               LockForOperation&& lock_for_operation,
                                                               MeetsListPage&& meets_list_page,
                                                               MappingStable&& mapping_stable,
                                                               StampDestination&& stamp_destination) {
     if (in.mode == PostedBufferOpsMode::Off) {
         return {};
+    }
+    if (in.kind == BufferOpKind::Inline && !in.ledger) {
+        return {BufferOpRoute::CatchUp, BufferOpFallback::Marks};
     }
     if (!in.can_post) {
         return {BufferOpRoute::CatchUp, BufferOpFallback::Context};
@@ -2372,11 +2391,15 @@ template <class ResolveRanges, class GuardNeedsRender, class LockForOperation, c
     if (!resolve_ranges()) {
         return {BufferOpRoute::CatchUp, BufferOpFallback::Mapping};
     }
-    if (in.kind == BufferOpKind::Copy && guard_needs_render(BufferOpRange::Source)) {
+    if (in.kind == BufferOpKind::Copy && guard(BufferOpRange::Source) == BufferOpGuard::NeedsRender) {
         return {BufferOpRoute::CatchUp, BufferOpFallback::Guard};
     }
-    if (guard_needs_render(BufferOpRange::Destination)) {
+    const BufferOpGuard destination = guard(BufferOpRange::Destination);
+    if (destination == BufferOpGuard::NeedsRender) {
         return {BufferOpRoute::CatchUp, BufferOpFallback::Guard};
+    }
+    if (in.kind == BufferOpKind::Inline && destination == BufferOpGuard::Unread) {
+        return {BufferOpRoute::CatchUp, BufferOpFallback::Unread};
     }
     const BufferOpRoute route = in.mode == PostedBufferOpsMode::Staged ? BufferOpRoute::Staged : BufferOpRoute::Post;
     lock_for_operation(route);
@@ -2397,7 +2420,8 @@ template <class ResolveRanges, class GuardNeedsRender, class LockForOperation, c
 /// DMA buffer operations (relaxed), taken by the report.
 struct PostedBufferOpCounters {
     std::atomic<std::uint64_t> taken{};  ///< on: operations posted; staged: operations replayed from a detached scope on E
-    std::atomic<std::uint64_t> copies{}; ///< ... of them, copies (the rest are clears)
+    std::atomic<std::uint64_t> copies{}; ///< ... of them, copies
+    std::atomic<std::uint64_t> inlines{}; ///< ... of them, inline uploads (IU1; the rest are clears)
     /// operations that took the path of before, by BufferOpFallback (None is never counted)
     std::array<std::atomic<std::uint64_t>, BufferOpFallbackCount> fallbacks{};
     /// taken operations' commands a caller replayed before the scope ended (the runtime's forced replays, counted only
@@ -2405,7 +2429,7 @@ struct PostedBufferOpCounters {
     std::atomic<std::uint64_t> replayed_early{};
 
     struct Snapshot {
-        std::uint64_t taken{}, copies{}, replayed_early{};
+        std::uint64_t taken{}, copies{}, inlines{}, replayed_early{};
         std::array<std::uint64_t, BufferOpFallbackCount> fallbacks{};
     };
     [[nodiscard]] Snapshot Take() {
@@ -2413,6 +2437,7 @@ struct PostedBufferOpCounters {
         Snapshot s;
         s.taken = take(taken);
         s.copies = take(copies);
+        s.inlines = take(inlines);
         for (std::size_t i = 0; i < BufferOpFallbackCount; ++i) {
             s.fallbacks[i] = take(fallbacks[i]);
         }
@@ -2440,9 +2465,11 @@ inline PostedBufferOpCounters posted_buffer_op_counters;
     const bool on = mode == PostedBufferOpsMode::On;
     return std::string{"Posted buffer ops (docs/critical-path-study.md 10.133 B2, posted_buffer_ops="} +
            (on ? "on): posted " : "staged): staged ") + per_s(s.taken) + " (copies " + per_s(s.copies) +
-           "); path of before: fence " + fallback(BufferOpFallback::Fence) + ", guard " + fallback(BufferOpFallback::Guard) +
-           ", list page " + fallback(BufferOpFallback::ListPage) + ", mapping " + fallback(BufferOpFallback::Mapping) +
-           ", context " + fallback(BufferOpFallback::Context) +
+           ", inline uploads " + per_s(s.inlines) + "); path of before: fence " + fallback(BufferOpFallback::Fence) +
+           ", guard " + fallback(BufferOpFallback::Guard) + ", list page " + fallback(BufferOpFallback::ListPage) +
+           ", mapping " + fallback(BufferOpFallback::Mapping) + ", context " + fallback(BufferOpFallback::Context) +
+           "; inline uploads only: render marks not ledger " + fallback(BufferOpFallback::Marks) + ", guard unread " +
+           fallback(BufferOpFallback::Unread) +
            "; replayed early by caller " + per_s(s.replayed_early) + " (must be 0)";
 }
 

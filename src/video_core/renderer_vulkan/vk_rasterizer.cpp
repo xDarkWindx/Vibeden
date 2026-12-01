@@ -7280,10 +7280,13 @@ bool RasterizerVulkan::AccelerateBufferOp(VideoCommon::RenderView::BufferOpKind 
         [&](RV::BufferOpRange range) {
             // The stream-write guard's test over the device range the operation touches, nothing waited for and no lock
             // held: R must play first if either range holds a page it may still use for a posted packet (or the mapping
-            // moved meanwhile).
+            // moved meanwhile). Idle: R had nothing to play and the guard read no page.
             const RV::BufferOpDeviceRange& tested = range == RV::BufferOpRange::Source ? *source_range : *dest_range;
             const GPUVAddr address = range == RV::BufferOpRange::Source ? src_address : dest_address;
-            return StreamWriteNeedsRender(ProbeStreamWrite(*gpu_memory, address, tested.size, tested.address).answer);
+            const StreamGuardAnswer answer = ProbeStreamWrite(*gpu_memory, address, tested.size, tested.address).answer;
+            return answer == StreamGuardAnswer::Idle ? RV::BufferOpGuard::Unread
+                   : StreamWriteNeedsRender(answer)  ? RV::BufferOpGuard::NeedsRender
+                                                     : RV::BufferOpGuard::RunAhead;
         },
         [&](RV::BufferOpRoute route) {
             // The take of the cache's lock the operation runs under, held through it: no list page is registered between
