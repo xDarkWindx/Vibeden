@@ -1479,17 +1479,22 @@ TEST_CASE("render view F1: the coalesced signal line, by mode; the counters are 
     V::CoalescedSignalCounters::Add(counters.skipped, 60);
     V::CoalescedSignalCounters::Add(counters.skipped_behind, 8);
     V::CoalescedSignalCounters::Add(counters.kept, 4);
+    V::CoalescedSignalCounters::Add(counters.deferred_reached, 20);
+    V::CoalescedSignalCounters::Add(counters.deferred_behind, 6);
     const V::CoalescedSignalCounters::Snapshot s = counters.Take();
     CHECK(s.skipped == 60);
     CHECK(s.skipped_behind == 8);
     CHECK(s.kept == 4);
+    CHECK(s.deferred_reached == 20);
+    CHECK(s.deferred_behind == 6);
     const V::CoalescedSignalCounters::Snapshot empty = counters.Take();
-    CHECK(empty.skipped + empty.skipped_behind + empty.kept == 0);
+    CHECK(empty.skipped + empty.skipped_behind + empty.kept + empty.deferred_reached + empty.deferred_behind == 0);
     // catchup: nothing is counted and nothing printed.
     CHECK(V::FormatCoalescedSignal(s, V::CoalescedSignalWaitMode::Catchup, 2.0).empty());
     CHECK(V::FormatCoalescedSignal(s, V::CoalescedSignalWaitMode::None, 2.0) ==
           "Coalesced signal (docs/critical-path-study.md 10.129 F1, coalesced_signal_wait=none): did not reach R 30/s "
-          "(R behind or carrying for 4/s), reached R 2/s (fences delayed, or a thread that is not E)");
+          "(R behind or carrying for 4/s), reached R 2/s (fences delayed, or a thread that is not E); deferred entries reached "
+          "R 10/s (found it behind or carrying 3/s: the waits a carried operation would save)");
 }
 
 // docs/critical-path-study.md 10.141 FN1 as shrunk by 10.147 FN1-B3 (posted_fence): the one decision, to skip an empty

@@ -5596,7 +5596,13 @@ void RasterizerVulkan::ReachRenderForCoalescedSignal(bool fences_delayed, VideoC
                 return;
             case RV::CoalescedSignalRoute::CatchUpForOwner:
                 // The Deferred entry appends to the fence manager's list of the queue, which is R's (10.151): it reaches R as
-                // it does with catchup.
+                // it does with catchup. HasUnplayedWork reads E's own count, so only E asks it (R is never behind itself).
+                RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.deferred_reached, 1);
+                if (render_thread->OnLender() && !render_thread->OnRender() && HasUnplayedWork()) {
+                    RV::CoalescedSignalCounters::Add(RV::coalesced_signal_counters.deferred_behind, 1);
+                }
+                CatchUpRender(RV::CatchUpSite::SignalFence);
+                return;
             case RV::CoalescedSignalRoute::CatchUp:
                 break;
             }

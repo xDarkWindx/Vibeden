@@ -217,6 +217,12 @@ MUTATIONS = {
     "f1-take-keeps-behind": ("        s.skipped_behind = take(skipped_behind);", "        s.skipped_behind = skipped_behind.load(std::memory_order_relaxed);"),
     "f1-take-keeps-skipped": ("        s.skipped = take(skipped);", "        s.skipped = skipped.load(std::memory_order_relaxed);"),
     "f1-take-keeps-kept": ("        s.kept = take(kept);", "        s.kept = kept.load(std::memory_order_relaxed);"),
+    # docs/critical-path-study.md 10.151: the counters of the Deferred entry that reached R.
+    "f1n-take-keeps-deferred-reached": ("        s.deferred_reached = take(deferred_reached);", "        s.deferred_reached = deferred_reached.load(std::memory_order_relaxed);"),
+    "f1n-take-keeps-deferred-behind": ("        s.deferred_behind = take(deferred_behind);", "        s.deferred_behind = deferred_behind.load(std::memory_order_relaxed);"),
+    "f1n-take-drops-deferred-behind": ("        s.deferred_behind = take(deferred_behind);\n", ""),
+    "f1n-line-deferred-behind-as-reached": ('" (found it behind or carrying " + per_s(s.deferred_behind)', '" (found it behind or carrying " + per_s(s.deferred_reached)'),
+    "f1n-line-deferred-reached-as-kept": ('deferred entries reached R " + per_s(s.deferred_reached)', 'deferred entries reached R " + per_s(s.kept)'),
     "f1-line-behind-as-skipped": ('" (R behind or carrying for " + per_s(s.skipped_behind)', '" (R behind or carrying for " + per_s(s.skipped)'),
     "f1-line-kept-as-skipped": ('"), reached R " + per_s(s.kept)', '"), reached R " + per_s(s.skipped)'),
     # docs/critical-path-study.md 10.141 FN1 as shrunk by 10.147 (posted_fence): the decision to skip an empty release, the

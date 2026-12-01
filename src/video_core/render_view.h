@@ -2082,9 +2082,14 @@ struct CoalescedSignalCounters {
     std::atomic<std::uint64_t> skipped{};        ///< none: signals that did not reach R
     std::atomic<std::uint64_t> skipped_behind{}; ///< none: ... of them, with R behind or E's carried operations pending
     std::atomic<std::uint64_t> kept{};           ///< none: signals that reached R as before (the fences were delayed, or the thread is not E)
+    /// none: Deferred entries (fence not delayed, on E or R) that reached R because the list they append to is the queue's, and
+    /// of them those on E that found R behind (or carried operations pending): the waits that carrying the operation in the next
+    /// packet would save, and the only reason to build that.
+    std::atomic<std::uint64_t> deferred_reached{};
+    std::atomic<std::uint64_t> deferred_behind{};
 
     struct Snapshot {
-        std::uint64_t skipped{}, skipped_behind{}, kept{};
+        std::uint64_t skipped{}, skipped_behind{}, kept{}, deferred_reached{}, deferred_behind{};
     };
     [[nodiscard]] Snapshot Take() {
         const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
@@ -2092,6 +2097,8 @@ struct CoalescedSignalCounters {
         s.skipped = take(skipped);
         s.skipped_behind = take(skipped_behind);
         s.kept = take(kept);
+        s.deferred_reached = take(deferred_reached);
+        s.deferred_behind = take(deferred_behind);
         return s;
     }
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
@@ -2113,7 +2120,8 @@ inline CoalescedSignalCounters coalesced_signal_counters;
     };
     return std::string{"Coalesced signal (docs/critical-path-study.md 10.129 F1, coalesced_signal_wait=none): did not reach R "} +
            per_s(s.skipped) + " (R behind or carrying for " + per_s(s.skipped_behind) + "), reached R " + per_s(s.kept) +
-           " (fences delayed, or a thread that is not E)";
+           " (fences delayed, or a thread that is not E); deferred entries reached R " + per_s(s.deferred_reached) +
+           " (found it behind or carrying " + per_s(s.deferred_behind) + ": the waits a carried operation would save)";
 }
 
 /// posted_fence (docs/critical-path-study.md 10.141 FN1, shrunk by 10.147 FN1-B3 to the decision of skipping; 10.142 FN1-B1):
