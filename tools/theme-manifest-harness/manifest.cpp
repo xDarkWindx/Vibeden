@@ -2846,5 +2846,46 @@ int main() {
               "graphPosition rejects invalid values at $.overlay.graphPosition");
     }
 
+    // Unified PickPackage and cross-layer SyncSharedOption.
+    {
+        const auto full = std::get<ParsedManifest>(ParseManifest(Json{
+            {"formatVersion", 1}, {"id", "full"}, {"name", "Full"},
+            {"ui", {{"layout", {{"type", "libraryHost"}}},
+                    {"options", {{"tone", {{"default", "a"}, {"choices", {{"a", Json::object()}, {"b", Json::object()}}}}}}}}},
+            {"library", {{"layout", {{"type", "collection"}, {"view", "grid"}}},
+                         {"options", {{"tone", {{"default", "a"}, {"choices", {{"a", Json::object()}, {"b", Json::object()}}}}}}}}},
+            {"overlay", {{"blocks", Json::array({"fps"})},
+                         {"options", {{"tone", {{"default", "a"}, {"choices", {{"a", Json::object()}, {"b", Json::object()}}}}}}}}}
+        }.dump())).manifest;
+        const auto lib_only = std::get<ParsedManifest>(ParseManifest(Json{
+            {"formatVersion", 1}, {"id", "libonly"}, {"name", "Lib Only"},
+            {"library", {{"layout", {{"type", "collection"}, {"view", "list"}}}}}
+        }.dump())).manifest;
+        const std::vector<Manifest> list{full, lib_only};
+        ThemeChoice base_choice{"classic", "", "classic", "", {}, {}, "overlay-padrao"};
+
+        const auto p_full = PickPackage(base_choice, "full", list);
+        check(p_full.ui && p_full.library && p_full.overlay && p_full.choice.ui_id == "full" &&
+                  p_full.choice.library_id == "full" && p_full.choice.overlay_id == "full",
+              "PickPackage takes all layers declared by a full package");
+
+        const auto p_lib = PickPackage(p_full.choice, "libonly", list);
+        check(!p_lib.ui && p_lib.library && !p_lib.overlay && p_lib.choice.ui_id == "full" &&
+                  p_lib.choice.library_id == "libonly" && p_lib.choice.overlay_id == "full",
+              "PickPackage on a library-only package leaves ui and overlay untouched");
+
+        ThemeChoice synced = p_full.choice;
+        SyncSharedOption(synced, "full", "tone", "b", list);
+        check(synced.ui_options["tone"] == "b" && synced.library_options["tone"] == "b" &&
+                  synced.overlay_options["tone"] == "b",
+              "SyncSharedOption updates every active layer of the same package declaring that choice");
+
+        ThemeChoice mixed = p_lib.choice;
+        SyncSharedOption(mixed, "full", "tone", "b", list);
+        check(mixed.ui_options["tone"] == "b" && mixed.library_options.empty() &&
+                  mixed.overlay_options["tone"] == "b",
+              "SyncSharedOption skips layers belonging to a different package");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

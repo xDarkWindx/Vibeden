@@ -4830,7 +4830,7 @@ void ExerciseAppearanceDialog() {
             }
             return ids;
         };
-        CHECK(with_layer(false).size() == 5 && with_layer(true).size() == 6);
+        CHECK(with_layer(false).size() == 6 && with_layer(true).size() == 7);
         for (const auto& ui : with_layer(false)) {
             for (const auto& library : with_layer(true)) {
                 QPointer<QWidget> previous_root = f.host->HostWidget();
@@ -6514,6 +6514,47 @@ void ExerciseThemeReviewFixes() {
         auto* recovery_lbl = picker.findChild<QLabel*>(QStringLiteral("appearanceRecovery"));
         CHECK(recovery_lbl != nullptr &&
               recovery_lbl->property("themeNotice").toString() == QStringLiteral("warning"));
+    }
+
+    // 5. AppearancePicker unifiedTheme applies all package layers and syncs shared options across layers.
+    {
+        ThemeFixture f;
+        auto synced_pkg = ParseOrDie(Json::parse(R"json({
+          "formatVersion": 1, "id": "synced", "name": "Synced",
+          "ui": {
+            "layout": {"type": "libraryHost"},
+            "options": {"tone": {"name": "Tone", "default": "dark", "choices": {"dark": {"name": "Dark"}, "light": {"name": "Light"}}}}
+          },
+          "library": {
+            "layout": {"type": "collection", "id": "games", "view": "grid"},
+            "options": {"tone": {"name": "Tone", "default": "dark", "choices": {"dark": {"name": "Dark"}, "light": {"name": "Light"}}}}
+          }
+        })json"));
+        const DesktopTheme::Manifest classic = ParseOrDie(Json::parse(ShippedClassic()));
+        f.host->SetPackages({classic, synced_pkg});
+        CHECK(f.Apply("classic"));
+        DesktopTheme::ThemeChoice last_applied = f.host->Current();
+        DesktopTheme::AppearancePicker picker({
+            .packages = {f.host->Packages(), {}},
+            .current = f.host->Current(),
+            .apply =
+                [&](const DesktopTheme::ThemeChoice& c) -> std::optional<QString> {
+                    last_applied = c;
+                    return std::nullopt;
+                },
+        });
+        auto* unified = picker.findChild<QComboBox*>(QStringLiteral("unifiedTheme"));
+        auto* customize = picker.findChild<QCheckBox*>(QStringLiteral("customizeLayers"));
+        CHECK(unified != nullptr && customize != nullptr && !customize->isChecked());
+        const int synced_idx = unified->findData(QStringLiteral("synced"));
+        CHECK(synced_idx >= 0);
+        unified->setCurrentIndex(synced_idx);
+        CHECK(last_applied.ui_id == "synced" && last_applied.library_id == "synced");
+        auto* ui_tone = picker.findChild<QComboBox*>(QStringLiteral("interfaceOption:tone"));
+        CHECK(ui_tone != nullptr);
+        ui_tone->setCurrentIndex(ui_tone->findData(QStringLiteral("light")));
+        CHECK(last_applied.ui_options.at("tone") == "light" &&
+              last_applied.library_options.at("tone") == "light");
     }
 }
 
