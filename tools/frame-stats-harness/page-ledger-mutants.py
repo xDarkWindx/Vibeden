@@ -175,6 +175,11 @@ MUTATIONS = {
     "active-remove-noop": ("            count.fetch_sub(1, std::memory_order_release);", "            (void)count;"),
     "active-first-page-only": ("        const std::uint64_t pages = (std::min)(last - first, std::uint64_t{kBuckets - 1}) + 1;",
                                "        const std::uint64_t pages = (void(last), 1);"),
+    # 10.163 U4-B3: the owner as a bit per page instead of a count (the first report to finish frees the second), and a
+    # report across a page counted on its first page only.
+    "active-count-as-bit": ("            count.fetch_add(1, std::memory_order_release);", "            count.store(1, std::memory_order_release);"),
+    "active-add-first-page-only": ("    void Add(std::uint64_t address, std::uint64_t bytes) {\n        ForEachBucket(address, bytes,",
+                                   "    void Add(std::uint64_t address, std::uint64_t bytes) {\n        ForEachBucket(address, (void(bytes), 1),"),
     "begin-keeps-active": ("        delete active_reports;\n        active_reports = nullptr;\n", ""),
     # verify: the registration shadow not written, written outside a posted packet, read inclusively; the report check
     # off by one; a disagreement never said; a limited wait counted as played; a shadow that outlives the marks.

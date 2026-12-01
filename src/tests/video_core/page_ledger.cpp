@@ -1374,6 +1374,35 @@ TEST_CASE("active report owner: two reports on a page, by page, past 64 words, a
     CHECK_FALSE(active.Any(0x100000000, std::uint64_t{ActiveReportPages::kBuckets} << 13));
 }
 
+TEST_CASE("active report owner (U4-B3): a count of active words per page; two words on a page with the exact flush off, "
+          "a report across a page, a cancelled one",
+          "[page-ledger]") {
+    // 10.163 U4-B3: with exact_query_flush=off the owner is fed all the same (render_thread=on), and the guard asks it by
+    // page. Two reports on two words of one page are active together; the first to finish must not free the second.
+    ActiveReportPages active;
+    const auto guard = [&active](std::uint64_t address) {
+        RM::StreamInputs in = Inputs(40, 45);
+        in.active_report = active.Any(address, 4);
+        return RM::DecideStreamWrite(in).wait;
+    };
+    active.Add(0x30010, 4);  // word A becomes active
+    active.Add(0x30ff0, 16); // word B, same page, with its timestamp
+    active.Remove(0x30ff0, 16); // B lands first
+    CHECK(guard(0x30800) == RM::Wait::All); // A still holds the page
+    active.Remove(0x30010, 4); // A is cancelled (dropped as invalidated): its operation finishes all the same
+    CHECK(guard(0x30800) == RM::Wait::None);
+    // A report whose value and timestamp cross a page counts on both, and frees both when it lands.
+    active.Add(0x41ff8, 16);
+    CHECK(guard(0x41000) == RM::Wait::All);
+    CHECK(guard(0x42000) == RM::Wait::All);
+    active.Add(0x42100, 4); // another report on the second page
+    active.Remove(0x41ff8, 16);
+    CHECK(guard(0x41000) == RM::Wait::None);
+    CHECK(guard(0x42000) == RM::Wait::All);
+    active.Remove(0x42100, 4);
+    CHECK(guard(0x42000) == RM::Wait::None);
+}
+
 TEST_CASE("render marks: verify compares the ledger with the sticky guard", "[page-ledger]") {
     // Agreeing: both wait for everything, or both run ahead.
     RM::StreamInputs in = Inputs(10, 20, 0, true);

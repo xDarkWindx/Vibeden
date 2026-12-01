@@ -722,6 +722,8 @@ void ForEachSlot(const SlotMask& mask, Visit&& visit) {
 /// not a bit, because two reports may share a page and the first to land must not free the second; hashed by page into
 /// kBuckets counters, so a collision only answers "active" (on the side of waiting). Release on a change and acquire on
 /// a read, as the index by word.
+/// 10.163 U4-B3: the count goes up when a report's words become active and down when it lands or is cancelled (its
+/// operation runs either way); a report across a page counts on both pages.
 ///
 /// Memory: kBuckets u32 (128 KiB), made with the render marks.
 class ActiveReportPages {
