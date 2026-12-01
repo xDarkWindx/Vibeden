@@ -755,6 +755,15 @@ MUTATIONS = {
                                         "        after();\n        detach_after();"),
     "dc3-line-no-replayed-early": ("per_s(s.replayed_early) + \" (must be 0); images registered",
                                    "per_s(0 * s.replayed_early) + \" (must be 0); images registered"),
+    # DC3-F1 (10.171 item 3, 10.172 item 1): the marking's size and time, and the entries the cache binds the null view for.
+    "f1-pages-whole-only": ("    return ((address + size - 1) >> page_bits) - (address >> page_bits) + 1;",
+                            "    return (size >> page_bits) + 1 + 0 * address;"),
+    "f1-pages-empty-one": ("    if (size == 0) {\n        return 0;\n    }\n    return ((address", "    return ((address"),
+    "f1-take-keeps-pages": ("        s.marked_pages = take(marked_pages);", "        s.marked_pages = marked_pages.load();"),
+    "f1-take-keeps-ticks": ("        s.marking_ticks = take(marking_ticks);", "        s.marking_ticks = marking_ticks.load();"),
+    "f1-take-keeps-null": ("        s.null_entries = take(null_entries);", "        s.null_entries = null_entries.load();"),
+    "f1-line-marking-us": ("static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds\n                                                         : 0.0,\n                     2)",
+                           "static_cast<double>(ticks) / ticks_per_us / seconds\n                                                         : 0.0,\n                     2)"),
 }
 
 

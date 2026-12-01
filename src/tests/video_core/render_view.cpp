@@ -5242,6 +5242,7 @@ TEST_CASE("posted dispatch: E detaches both segments in order, each even when it
 TEST_CASE("posted dispatch: the pages a written image's range spans, partial ones included (DC3-F1)", "[render-view]") {
     constexpr std::uint64_t bits = 12;
     CHECK(V::PagesSpanned(0x10000, 0, bits) == 0);
+    CHECK(V::PagesSpanned(0x10800, 0, bits) == 0); // not 1: an empty range inside a page
     CHECK(V::PagesSpanned(0x10000, 1, bits) == 1);
     CHECK(V::PagesSpanned(0x10000, 0x1000, bits) == 1);
     CHECK(V::PagesSpanned(0x10000, 0x1001, bits) == 2);
@@ -5276,6 +5277,7 @@ TEST_CASE("posted dispatch: the counters by answer and the line, taken every win
     CHECK(empty.decided[static_cast<std::size_t>(R::Posted)] == 0);
     CHECK(empty.replayed_early == 0);
 
+    CHECK(empty.null_entries == 0);
     CHECK(empty.marked_pages == 0);
     CHECK(empty.marking_ticks == 0);
     const std::string line = V::FormatPostedDispatch(s, 11, 1.0, 1000.0);

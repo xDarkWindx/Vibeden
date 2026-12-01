@@ -30,7 +30,12 @@ MUTATIONS = {
     "d1-sleep-not-returned": ("                return slept;\n            }\n            if (round < spins)", "                return 0;\n            }\n            if (round < spins)"),
     "d1-sleep-start-after": ("                    const std::uint64_t start = clock();\n                    e_wake.wait(seen, std::memory_order_seq_cst);\n                    const std::uint64_t end = clock();",
                              "                    e_wake.wait(seen, std::memory_order_seq_cst);\n                    const std::uint64_t start = clock();\n                    const std::uint64_t end = clock();"),
-    "d1-slept-wait-uncounted": ("        Detail::Add(counters.catch_up_waits, 1);\n        return Park(number);", "        return Park(number);"),
+    "d1-slept-wait-uncounted": ("        Detail::Add(counters.catch_up_waits, 1);\n        return {true, Park(number)};",
+                                "        return {true, Park(number)};"),
+    # DC3-F1 (docs/critical-path-study.md 10.171 item 3): whether E waited, for the posted dispatch's slot waits.
+    "f1-timed-waited-when-played": ("            return {};\n        }\n        Detail::Add(counters.catch_up_waits, 1);\n        return {true",
+                                    "            return {true, 0};\n        }\n        Detail::Add(counters.catch_up_waits, 1);\n        return {true"),
+    "f1-timed-never-waited": ("        return {true, Park(number)};", "        return {false, Park(number)};"),
     "d1-take-keeps": ("s.e_sleep_ticks = take(e_sleep_ticks);", "s.e_sleep_ticks = e_sleep_ticks.load(std::memory_order_relaxed);"),
     "d1-line-ms-wrong": ("static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds", "static_cast<double>(ticks) / ticks_per_us / seconds"),
     # The ring.
