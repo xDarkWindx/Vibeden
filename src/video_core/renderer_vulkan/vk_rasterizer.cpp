@@ -4651,9 +4651,14 @@ bool RasterizerVulkan::TryPostDispatch() {
     // the position of kind Blit, 10.168 item 4: the sticky kind only exaggerates), so that E's stream writes over them
     // wait for this packet. An entry past the pool, unmapped or naming pages not all mapped refuses the post (what was
     // marked stays: stricter later checks only).
+    // DC3-F1 (10.171 item 3, 10.172 item 1): the entry is read as the texture cache reads it (ResolveTextureEntry: the
+    // view header, then the image's address and size); one the cache binds the null view for (IsValidEntry, asked of the
+    // raw entry as VisitImageView asks it) names no image R writes: nothing is marked and the post is not refused.
     const std::uint64_t generation = gpu_memory->CommandMapGeneration();
+    const bool native_tiling = gpu_memory->UsesNativeTiling();
     bool images_named = true;
     std::uint64_t written_images = 0;
+    std::uint64_t null_entries = 0;
     pipeline->ForEachWrittenImageIndex(slot.dispatch_half, [&](u32 index) {
         if (!images_named) {
             return;
@@ -4663,13 +4668,18 @@ bool RasterizerVulkan::TryPostDispatch() {
             images_named = false;
             return;
         }
-        Tegra::Texture::TICEntry entry{};
-        gpu_memory->ReadBlockUnsafe(*entry_address, &entry, sizeof(entry));
-        const VideoCommon::ImageInfo info(entry);
-        images_named = posted.MarkSurfacePages(*gpu_memory, entry.Address(), VideoCommon::CalculateGuestSizeInBytes(info),
-                                               number);
+        Tegra::Texture::TICEntry raw_entry{};
+        gpu_memory->ReadBlockUnsafe(*entry_address, &raw_entry, sizeof(raw_entry));
+        if (!VideoCommon::IsValidEntry(*gpu_memory, raw_entry)) {
+            ++null_entries;
+            return;
+        }
+        const VideoCommon::TextureEntryImage image = VideoCommon::ResolveTextureEntry(raw_entry, native_tiling);
+        images_named = posted.MarkSurfacePages(*gpu_memory, image.image_address,
+                                               VideoCommon::CalculateGuestSizeInBytes(image.info), number);
         ++written_images;
     });
+    RV::PostedDispatchCounters::Add(counters.null_entries, null_entries);
     // The generation again after the translations (the guard's rule, as NoteBlitSurfaces).
     std::atomic_thread_fence(std::memory_order_acquire);
     facts.written_images_named =

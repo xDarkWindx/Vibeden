@@ -5249,6 +5249,7 @@ TEST_CASE("posted dispatch: the counters by answer and the line, taken every win
     V::PostedDispatchCounters::Add(counters.slot_waits, 3);
     V::PostedDispatchCounters::Add(counters.room_catch_ups, 4);
     V::PostedDispatchCounters::Add(counters.written_images, 5);
+    V::PostedDispatchCounters::Add(counters.null_entries, 10);
     V::PostedDispatchCounters::Add(counters.e_half_failed, 6);
     V::PostedDispatchCounters::Add(counters.play_failed, 7);
     V::PostedDispatchCounters::Add(counters.native_failures, 8);
@@ -5267,8 +5268,8 @@ TEST_CASE("posted dispatch: the counters by answer and the line, taken every win
           "Posted dispatch (docs/critical-path-study.md 10.153 DC3, posted_dispatch=on): posted 2/s; path of before by: "
           "policy 0/s, sides 0/s, render view 0/s, diagnostic 0/s, buffer sync 0/s, indirect 1/s, pipeline not built 0/s, "
           "texel buffers 0/s, grid limit 0/s, written image table 1/s; caught up after the post (option A): list copies "
-          "0/s, early downloads 0/s, both 0/s; slot waits 3/s, descriptor room catch-ups 4/s; written images marked 5/s; "
-          "E half failed 6/s, render half failed 7/s (native 8/s); replayed early 9/s (must be 0); images registered on "
+          "0/s, early downloads 0/s, both 0/s; slot waits 3/s, descriptor room catch-ups 4/s; written images marked 5/s (null view "
+          "entries, not marked, 10/s); E half failed 6/s, render half failed 7/s (native 8/s); replayed early 9/s (must be 0); images registered on "
           "the render thread in a dispatch (process) 11");
 }
 

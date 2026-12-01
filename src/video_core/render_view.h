@@ -2810,6 +2810,7 @@ struct PostedDispatchCounters {
     std::atomic<std::uint64_t> slot_waits{};      ///< E waited for a free slot
     std::atomic<std::uint64_t> room_catch_ups{};  ///< E caught R up for descriptor room before the half
     std::atomic<std::uint64_t> written_images{};  ///< written images whose pages E marked at a post
+    std::atomic<std::uint64_t> null_entries{};    ///< written image entries the cache binds the null view for: not marked
     std::atomic<std::uint64_t> e_half_failed{};   ///< E's half threw (posted with its commands only, then rethrown)
     std::atomic<std::uint64_t> play_failed{};     ///< R's texture half failed: the dispatch was not recorded
     std::atomic<std::uint64_t> native_failures{}; ///< ... of them in native mode (handed to E through native_failures)
@@ -2818,7 +2819,7 @@ struct PostedDispatchCounters {
     struct Snapshot {
         std::array<std::uint64_t, DispatchPostRefusalCount> decided{};
         std::uint64_t catch_up_list{}, catch_up_early{}, catch_up_both{}, slot_waits{}, room_catch_ups{},
-            written_images{}, e_half_failed{}, play_failed{}, native_failures{}, replayed_early{};
+            written_images{}, null_entries{}, e_half_failed{}, play_failed{}, native_failures{}, replayed_early{};
     };
     [[nodiscard]] Snapshot Take() {
         const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
@@ -2832,6 +2833,7 @@ struct PostedDispatchCounters {
         s.slot_waits = take(slot_waits);
         s.room_catch_ups = take(room_catch_ups);
         s.written_images = take(written_images);
+        s.null_entries = take(null_entries);
         s.e_half_failed = take(e_half_failed);
         s.play_failed = take(play_failed);
         s.native_failures = take(native_failures);
@@ -2879,7 +2881,8 @@ inline PostedDispatchCounters posted_dispatch_counters;
     return line + "; caught up after the post (option A): list copies " + per_s(s.catch_up_list) +
            ", early downloads " + per_s(s.catch_up_early) + ", both " + per_s(s.catch_up_both) + "; slot waits " +
            per_s(s.slot_waits) + ", descriptor room catch-ups " + per_s(s.room_catch_ups) + "; written images marked " +
-           per_s(s.written_images) + "; E half failed " + per_s(s.e_half_failed) + ", render half failed " +
+           per_s(s.written_images) + " (null view entries, not marked, " + per_s(s.null_entries) +
+           "); E half failed " + per_s(s.e_half_failed) + ", render half failed " +
            per_s(s.play_failed) + " (native " + per_s(s.native_failures) + "); replayed early " +
            per_s(s.replayed_early) + " (must be 0); images registered on the render thread in a dispatch (process) " +
            std::to_string(dispatch_images);
