@@ -1558,6 +1558,77 @@ TEST_CASE("render view FN1: ReleaseFences(false) is skipped only with the mark o
     CHECK(static_cast<int>(V::PostedFenceMode::On) == 1);
 }
 
+// docs/critical-path-study.md 10.159 FN1-B4: the order of the two reads of ReleaseFences(false). R sets the mark and then
+// publishes that it played; a mark read BEFORE R is observed caught up can meet an old "no mark" with a new "caught up".
+TEST_CASE("render view FN1-B4: the mark is read after R is observed caught up", "[render-view][fn1]") {
+    using R = V::FenceReachReason;
+    // A model of R: behind until it finishes; finishing sets the mark (when `sets_mark`) and then publishes caught up. The
+    // reads below are the two callables DecideFencePostReading takes; `finish_at` is the number of reads done when R finishes
+    // (0: before the first read, 1: between the two, 2: after both), so the interleaving is the test's, not a thread's.
+    struct Run {
+        bool behind = true;
+        bool mark = false;
+        bool sets_mark = false;
+        int finish_at = 0;
+        int reads = 0;
+        std::vector<char> order;
+        void MaybeFinish() {
+            if (reads == finish_at && behind) {
+                mark = mark || sets_mark; // the mark first, then the publication, as R does
+                behind = false;
+            }
+        }
+        bool ReadBehind() {
+            MaybeFinish();
+            const bool value = behind;
+            order.push_back('R');
+            ++reads;
+            return value;
+        }
+        bool ReadMark() {
+            MaybeFinish();
+            const bool value = mark;
+            order.push_back('M');
+            ++reads;
+            return value;
+        }
+    };
+    const V::FencePostInputs fixed{.mode = V::PostedFenceMode::On, .render_on = true, .forced = false, .on_back = true};
+    for (const bool sets_mark : {true, false}) {
+        for (int finish_at = 0; finish_at <= 2; ++finish_at) {
+            Run run;
+            run.sets_mark = sets_mark;
+            run.finish_at = finish_at;
+            INFO("R sets the mark: " << sets_mark << ", finishes after " << finish_at << " reads");
+            const V::FencePostDecision d =
+                V::DecideFencePostReading(fixed, [&run] { return run.ReadBehind(); }, [&run] { return run.ReadMark(); });
+            // R observed first, the mark after, each once.
+            CHECK(run.order == std::vector<char>{'R', 'M'});
+            if (finish_at == 0 && !sets_mark) {
+                // R was already caught up with no mark owed at the first read: the one case that skips.
+                CHECK(d.route == V::FencePostRoute::Skip);
+            } else {
+                // Behind at the first read (finish_at 1, 2), or the mark was set before the first read (finish_at 0). With finish_at 1
+                // the mark is already set at the second read, which is the case the order exists for.
+                CHECK(d.route == V::FencePostRoute::Reach);
+                CHECK(d.reason == (sets_mark && finish_at <= 1 ? R::CoalescedPending : R::RenderBehind)); // the mark is named first
+            }
+        }
+    }
+    // The reads that need not happen are not made: R is read only with the render thread on (the mark is read either way).
+    for (const bool render_on : {true, false}) {
+        Run run;
+        V::FencePostInputs in = fixed;
+        in.render_on = render_on;
+        run.behind = false;
+        const V::FencePostDecision d =
+            V::DecideFencePostReading(in, [&run] { return run.ReadBehind(); }, [&run] { return run.ReadMark(); });
+        CHECK(run.order == (render_on ? std::vector<char>{'R', 'M'} : std::vector<char>{'M'}));
+        CHECK(d.route == (render_on ? V::FencePostRoute::Skip : V::FencePostRoute::Reach));
+        CHECK(d.reason == (render_on ? R::None : R::RenderOff));
+    }
+}
+
 TEST_CASE("render view FN1: the fence post counters count what the decision said, and the line is by mode", "[render-view][fn1]") {
     using R = V::FenceReachReason;
     V::FencePostCounters counters;

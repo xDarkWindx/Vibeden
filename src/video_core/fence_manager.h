@@ -326,7 +326,8 @@ public:
 
     /// The mark of the coalesced signals whose fence is not created yet, for any thread (docs/critical-path-study.md 10.142
     /// FN1-B2: a read, not a use of the queue). Relaxed, as the field: the caller that decides with it (posted_fence, a
-    /// skipped ReleaseFences(false)) also checks that R is caught up, because R is the thread that may set it late.
+    /// skipped ReleaseFences(false)) also checks that R is caught up, because R is the thread that may set it late, and reads
+    /// this mark AFTER that observation (FN1-B4: R sets it before it publishes that it played).
     [[nodiscard]] bool CoalescedPending() const {
         return coalesced_pending.load(std::memory_order_relaxed);
     }

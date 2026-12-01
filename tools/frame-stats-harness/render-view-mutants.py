@@ -254,6 +254,12 @@ MUTATIONS = {
     "fn1-line-off-printed": ("    if (mode == PostedFenceMode::Off) {\n        return {};\n    }\n    using ShaderBuildStats::Fixed;\n    const auto per_s = [seconds](std::uint64_t count) {\n        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + \"/s\";\n    };\n    const auto release",
                             "    if (((void)mode, false)) {\n        return {};\n    }\n    using ShaderBuildStats::Fixed;\n    const auto per_s = [seconds](std::uint64_t count) {\n        return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + \"/s\";\n    };\n    const auto release"),
     "fn1-line-sync-point-as-reference": ("per_s(entry(FenceEntry::SyncPoint)) + \", reference \"", "per_s(entry(FenceEntry::Reference)) + \", reference \""),
+    # docs/critical-path-study.md 10.159 FN1-B4: R is observed first and the mark is read after it.
+    "fn1b4-mark-read-first": ("    in.render_behind = in.render_on && render_behind();\n    in.coalesced_pending = coalesced_pending();",
+                              "    in.coalesced_pending = coalesced_pending();\n    in.render_behind = in.render_on && render_behind();"),
+    "fn1b4-render-read-without-render-on": ("in.render_behind = in.render_on && render_behind();", "in.render_behind = render_behind();"),
+    "fn1b4-mark-not-read": ("    in.coalesced_pending = coalesced_pending();\n    return DecideFencePost(in);",
+                            "    (void)coalesced_pending;\n    return DecideFencePost(in);"),
     # docs/critical-path-study.md 10.142 FN1-B2: who may enter the fence manager's queue, and the counter (must be 0).
     "fn1b2-owner-render-refused": ("    if (on_render) {\n        return true;\n    }\n    return on_back ?",
                                    "    if (false && on_render) {\n        return true;\n    }\n    return on_back ?"),

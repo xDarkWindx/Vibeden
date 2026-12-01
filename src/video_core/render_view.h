@@ -2189,6 +2189,20 @@ struct FencePostDecision {
     return {FencePostRoute::Skip, FenceReachReason::None};
 }
 
+/// The order of the two reads is part of the contract (docs/critical-path-study.md 10.159 FN1-B4, recurrence of FN1-B1): R is
+/// observed caught up first (nothing posted that it has not played, nothing carried pending) and the mark is read after. R
+/// sets the mark before it publishes that it played, so a mark read after a "caught up" that was seen sees whatever set it;
+/// read before, an old "no mark" met a new "caught up" and the release was skipped with a fence owed. `render_behind` and
+/// `coalesced_pending` are called once each, in this order; `render_behind` only with the render thread on (as the inputs).
+/// `in` carries the four values that need no order (mode, render_on, forced, on_back).
+template <class RenderBehind, class CoalescedPending>
+[[nodiscard]] inline FencePostDecision DecideFencePostReading(FencePostInputs in, RenderBehind&& render_behind,
+                                                              CoalescedPending&& coalesced_pending) {
+    in.render_behind = in.render_on && render_behind();
+    in.coalesced_pending = coalesced_pending();
+    return DecideFencePost(in);
+}
+
 /// posted_fence, the counters of the "Fence post" line (printed while the mode is on). Written by E at its entries of the
 /// fence manager (relaxed), taken by the report.
 struct FencePostCounters {

@@ -6052,16 +6052,16 @@ void RasterizerVulkan::ReleaseFences(bool force) {
     namespace RV = VideoCommon::RenderView;
     if (posted_fence == RV::PostedFenceMode::On) [[unlikely]] {
         // docs/critical-path-study.md 10.147 FN1 (10.142 FN1-B1): the release is skipped only with the mark off and R caught
-        // up, on E. E is the only thread that posts, so with R caught up nothing sets the mark between this read and the
+        // up, on E. E is the only thread that posts, so with R caught up nothing sets the mark between the reads and the
         // return; R is the thread that may set it late (a report with a fence it touches), hence the second condition.
-        const bool coalesced_pending = fence_manager.CoalescedPending();
-        const RV::FencePostDecision decision = RV::DecideFencePost(
+        // 10.159 FN1-B4: R's state is observed first and the mark is read after (DecideFencePostReading calls the two in that
+        // order): R sets the mark before it publishes that it played, so the second read sees it.
+        const RV::FencePostDecision decision = RV::DecideFencePostReading(
             {.mode = posted_fence,
              .render_on = render_thread_on,
              .forced = force,
-             .on_back = render_thread_on && render_thread->OnLender() && !render_thread->OnRender(),
-             .coalesced_pending = coalesced_pending,
-             .render_behind = render_thread_on && HasUnplayedWork()});
+             .on_back = render_thread_on && render_thread->OnLender() && !render_thread->OnRender()},
+            [this] { return HasUnplayedWork(); }, [this] { return fence_manager.CoalescedPending(); });
         RV::fence_post_counters.NoteRelease(decision);
         if (decision.route == RV::FencePostRoute::Skip) {
             // WaitPendingFences(false) with the fence thread (Vulkan's) and no mark does nothing (fence_manager.h): no
