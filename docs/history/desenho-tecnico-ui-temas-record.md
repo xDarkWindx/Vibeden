@@ -2040,3 +2040,23 @@ Depois de 1 a 6 rodarem 100% e com a 8 entregue. Teste de flexibilidade do forma
 - **Lacunas prováveis:** cartões "Todos os jogos" e "Adicionar pasta" no fim da faixa (hoje `add-directory` é comando, mas não cartão dentro da coleção; "todos os jogos" pede comando de trocar a variante); botões de links externos (Discord, doação), fora por não existir comando de abrir URL; barra flutuante de pausa, reiniciar, parar e tela cheia sobre o jogo (pede a 6b, `gameSurface` e `visibleWhen: running`, e comandos de emulação); overlay com RAM, CPU e GPU ocupada (pede a 8 e métricas que o overlay ainda não mede, com custo a medir).
 - **Aceite:** o pacote passa no `--validate-theme`; print lado a lado com o Fritchii; lista final do que coube, do que virou peça do formato e do que ficou fora.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 8.7 Relato: pacote EmuAmp e peças de pele (codador, 2026-11-30; `85c0757..a3ae13b`)
+
+```text
+Item: 8.6 (1 a 6 e o pacote). Commits: `85c0757` (formato e fontes em embutido), `595392f` (looks, arte da barra, LED), `c18d863` (nativeStatusBar), `b6f9426` (camadas juntas), `87eca18` (C4458 da 8.4), `1140438` (pacote), `a3ae13b` (prévia).
+Harnesses: theme-manifest 719 → 758; schema_check 494 → 542; path_lint 53 → 57 arquivos; qt-library 16/3254 e 16/3268 → 16/3436 (100%) e 16/3450 (150%).
+Mutações: 25 derrubadas (manifesto 10, Qt 15); 2 sobreviveram de início (imagem de estado fora da lista do carregador; escolha do jogador sob o tema) e os testes foram reforçados até derrubá-las.
+msvc-check `f299e42` 0 achados (24 arquivos, 6 conferidos, 18 Qt não conferidos); qt-check `f299e42` 35 ok. `--validate-theme`: cópia do `emuamp` com outro ID passa (verificado, `validate_cli.cpp`).
+Só o Windows confirma: visual, botões por mouse e controle, tela cheia igual, custo em janela (vai ao `THEMES.md`).
+Parei por: fim da entrega.
+```
+
+- Lacunas decididas: `nativeStatusBar` é chave da camada `ui` (não do nó); `align` recusado em `actions` (botão centraliza) e botões com `frame` no look dividem a largura; com `titleBar.frame`, título com fundo ou `align` ocupa só a largura do texto (4 px de ar sem `padding`); LED por imagem a 0,8 da linha; arte só em 1x no `qrc` (o @2x fica fora); MONITOR = overlay (FPS, quadro, gráfico em 2 colunas) + `status` `ram`, `ramFree`, `cpu` (os blocos do overlay não cabem na faixa de 112 px); sem breakpoint por altura (o jogo fica com mais da metade até ~280 px de janela).
+- Surpresa (verificado): sob a folha de estilo da aplicação a fonte posta no pai não chega ao `QLabel` filho; o look põe fonte e cor no rótulo também. O mesmo vale para `library.style.font` (fonte de arquivo da camada Biblioteca não chega à lista; a prévia mostra a lista em Sans): não corrigido, fora da 8.6; não coube no `backlog.md` (teto de 16 KiB), fica para o planejador.
+- Não coberto por harness: a ligação no `main_window.cpp` (menu View → Themes com `PickInterface`; `StatusBarGate` no swap, no `RestoreUIState` e no salvar). Só compilado (`qt-check`).
+- Prévia: `THEME_PREVIEW_DIR` no harness Qt (`tools/README.md`).
+- Revisão (2026-11-30, rodada única): `8.6-B1` o emulador caía em toda abertura: `RestoreUIState` (construtor) chamava a `StatusBarGate`, criada só depois, em `InitializeTheme`. Fechado em `49bef61d` (porta criada antes), conferido no código; não há harness da `MainWindow`. Leitura contra a lista `/we` do MSVC sem achado. Dois erros do MSVC escaparam neste lote (C4458 em `87eca18a`, C5233 em `f84a4104`): o `qt-check` passa a pegá-los com clang++ (`bbf58e5c`, mutante de cada um derrubado).
+

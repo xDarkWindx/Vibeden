@@ -242,23 +242,6 @@ Pacote `emuamp` (`ui`, `library`, `overlay`; arte de `tools/theme-art/emuamp.py`
 
 Testes: manifesto (`look`, `glyphs`, `image` de estado, `nativeStatusBar`, fonte por arquivo e recusas); harness Qt (fonte do `look` aplicada e solta na troca, `pressedFrame`, barra nativa escondida e devolvida, camadas juntas, LED por imagem); o pacote passa no `--validate-theme`. **Prévia na nuvem:** captura offscreen da composição pelo harness Qt, sem jogo e com um `QWidget` no papel do jogo, mandada ao usuário antes do Windows. Windows: visual, botões por mouse e controle, tela cheia igual, custo em janela medido uma vez e dito no `THEMES.md`.
 
-### 8.7 Relato: pacote EmuAmp e peças de pele (codador, 2026-11-30; `85c0757..a3ae13b`)
-
-```text
-Item: 8.6 (1 a 6 e o pacote). Commits: `85c0757` (formato e fontes em embutido), `595392f` (looks, arte da barra, LED), `c18d863` (nativeStatusBar), `b6f9426` (camadas juntas), `87eca18` (C4458 da 8.4), `1140438` (pacote), `a3ae13b` (prévia).
-Harnesses: theme-manifest 719 → 758; schema_check 494 → 542; path_lint 53 → 57 arquivos; qt-library 16/3254 e 16/3268 → 16/3436 (100%) e 16/3450 (150%).
-Mutações: 25 derrubadas (manifesto 10, Qt 15); 2 sobreviveram de início (imagem de estado fora da lista do carregador; escolha do jogador sob o tema) e os testes foram reforçados até derrubá-las.
-msvc-check `f299e42` 0 achados (24 arquivos, 6 conferidos, 18 Qt não conferidos); qt-check `f299e42` 35 ok. `--validate-theme`: cópia do `emuamp` com outro ID passa (verificado, `validate_cli.cpp`).
-Só o Windows confirma: visual, botões por mouse e controle, tela cheia igual, custo em janela (vai ao `THEMES.md`).
-Parei por: fim da entrega.
-```
-
-- Lacunas decididas: `nativeStatusBar` é chave da camada `ui` (não do nó); `align` recusado em `actions` (botão centraliza) e botões com `frame` no look dividem a largura; com `titleBar.frame`, título com fundo ou `align` ocupa só a largura do texto (4 px de ar sem `padding`); LED por imagem a 0,8 da linha; arte só em 1x no `qrc` (o @2x fica fora); MONITOR = overlay (FPS, quadro, gráfico em 2 colunas) + `status` `ram`, `ramFree`, `cpu` (os blocos do overlay não cabem na faixa de 112 px); sem breakpoint por altura (o jogo fica com mais da metade até ~280 px de janela).
-- Surpresa (verificado): sob a folha de estilo da aplicação a fonte posta no pai não chega ao `QLabel` filho; o look põe fonte e cor no rótulo também. O mesmo vale para `library.style.font` (fonte de arquivo da camada Biblioteca não chega à lista; a prévia mostra a lista em Sans): não corrigido, fora da 8.6; não coube no `backlog.md` (teto de 16 KiB), fica para o planejador.
-- Não coberto por harness: a ligação no `main_window.cpp` (menu View → Themes com `PickInterface`; `StatusBarGate` no swap, no `RestoreUIState` e no salvar). Só compilado (`qt-check`).
-- Prévia: `THEME_PREVIEW_DIR` no harness Qt (`tools/README.md`).
-- Revisão (2026-11-30, rodada única): `8.6-B1` o emulador caía em toda abertura: `RestoreUIState` (construtor) chamava a `StatusBarGate`, criada só depois, em `InitializeTheme`. Fechado em `49bef61d` (porta criada antes), conferido no código; não há harness da `MainWindow`. Leitura contra a lista `/we` do MSVC sem achado. Dois erros do MSVC escaparam neste lote (C4458 em `87eca18a`, C5233 em `f84a4104`): o `qt-check` passa a pegá-los com clang++ (`bbf58e5c`, mutante de cada um derrubado).
-
 ### 8.9 Desenho curto: ajustes visuais do EmuAmp (planejador, 2026-11-30; prévia de `a3ae13b`)
 
 Classe: **localizada**. O que a prévia mostrou e o formato não dava:
@@ -311,6 +294,24 @@ Parei por: fim da entrega.
 - Os PNG @2x do EmuAmp ficam: o emulador nunca os leu (fora do `qrc` e do `theme.json`), mas são saída de `tools/theme-art/emuamp.py` (byte a byte igual, conferido) e o `slices.json` os nomeia; 52 KB.
 - Recuperação (item 4): o caminho que já existe (`ApplyWithLayerRecovery`, `LayerRecoveryNote`, linha de log em `main_window.cpp`), coberto pelo caso "gone" do harness Qt; nada novo.
 - Fora do código: `choice.h` e `panel_state.h` citam `studio` e `emuamp` só como exemplo do formato em comentário.
+
+### 8.14 Relato: tema Lounge (codador, 2026-12-01; `8aedca1c..ac9a022e`; pedido do usuário, print do Windows)
+
+```text
+Item: Lounge feio no print do usuário (faixa com caixa e barra, foco à esquerda, vizinhos miúdos, título sobre a borda, destaque vazio, sem fundo sem captura). Commits: `8aedca1c` (prévia de qualquer pacote), `6c005a0d` (cartão: sala para o brilho), `c8b3f82a` (carrossel: sem moldura, barra nem fundo), `ac9a022e` (dado do Lounge).
+Harnesses: theme-manifest 771; schema_check 550; path_lint 57; qt-library 16/3465 (100%) e 16/3479 (150%), com 2 casos novos de verificação em `ExerciseDepthCarousel` e `ExerciseCardGlowRoom`.
+Mutações: 3 derrubadas (cartão sem a sala do brilho; carrossel sem folha própria; carrossel sem a barra desligada).
+qt-check `ffa3b0ec` 35 ok; msvc-check `ffa3b0ec` 0 achados (2 conferidos, 4 Qt não conferidos).
+Só o Windows confirma: o Lounge com tamanho de ícone Grande (128) e Tamanho total (256) numa janela de 1280×720 e em tela cheia; o padrão (64) deixa a arte do cartão em 96×128 e o Lounge continua miúdo.
+Parei por: fim da entrega.
+```
+
+- **Dado** (`dist/themes/lounge/theme.json`, nada de código por tema): `focusAnchor` 0,5; `neighborScale` 0,88 (era 0,85), `overlap` 0 (era 0,4), `tiltStep` fora (era 8), `visibleNeighbors` 4; o título do cartão não é mais coberto pelo vizinho; `focusGlow` 16 e `radius` 14, `surfaceAlt` e `border` escolhidos; fundo `["screenshot", "cover", "icon"]` (o jogo sempre tem ícone); destaque (`info`) com `maxSize` 760 de largura, logo `grow: 1` encostado embaixo (`align: ["start", "end"]`, sem teto de altura) para o texto ficar colado à faixa e o espaço que sobra ficar em cima, sobre o fundo; faixa `grow` 3 e destaque `grow` 2.
+- **Código, só o que é defeito geral do formato** (todo tema com carrossel e `focusGlow` os teria): (a) `GameCarousel` ganha folha própria `border: none` (e `background: transparent` em profundidade), porque a regra `QAbstractItemView` da folha do tema (borda e fundo opacos, `style_apply.cpp`) o fechava numa caixa que escondia o fundo; em profundidade a barra horizontal também sai (a posição do foco substitui a rolagem). A faixa plana mantém a barra e o fundo da regra do tema. (b) `GameCard`: o corpo do cartão fica recuado do brilho também sem seleção, arte e título ficam no corpo, e o tamanho do cartão soma o brilho (`CardDecorCache::Get(..., glow_room)`, linhas da árvore e da lista não mudam).
+- Lacunas decididas: o tamanho do cartão focado vem só de Configurar → UI → tamanho do ícone (largura da arte = máx(96, tamanho), 3:4); o formato não tem chave de tamanho de cartão, então o Lounge com o padrão 64 tem cartões pequenos e o "cartão focado grande" depende da configuração do jogador. Janela mais baixa que o cartão (256 em 720p) corta o cartão embaixo (`BaseSize` limita à altura da faixa, a arte não encolhe).
+- Fora (peças gerais já desenhadas): título grande do destaque pede `look` em `text` da biblioteca (8.8 item 1); sem ele, o jogo sem logo mostra o título pequeno. A imagem do destaque não recolhe quando falta (a vaga do logo fica vazia em cima).
+- Pré-existente neste ambiente: o binário incremental da prévia (`qtfast`) falha em `overlay.cpp:242` (também sem as mudanças); o `run.sh` oficial passa.
+- Prévia: `THEME_PREVIEW_PACKAGE=<id>` (padrão `emuamp`) e `THEME_PREVIEW_ICON_SIZE=<n>` no harness Qt (`tools/README.md`); oito jogos com arte parcial e foco no meio, `lounge-idle-*.png` (com arte), `lounge-bare-*.png` (só ícone). O harness acrescenta o jogo "Sample" da própria fixture, então a lista tem nove.
 
 ### 8.8 Desenho fechado: prova "launcher" (planejador, 2026-11-30; substitui o rascunho 8.1)
 
