@@ -25,6 +25,17 @@ inline TICEntry TextureViewHeader(TICEntry entry, bool native) {
     return entry;
 }
 
+/// The address of the image a view header names, the texture cache's rule (docs/critical-path-study.md 10.171 item 3):
+/// the header's address less its base layer's offset (`layer_stride` is the image's); a buffer entry names no image and
+/// keeps its own address. The offset is a u32 product, as CreateImageView always computed it.
+[[nodiscard]] constexpr GPUVAddr TextureImageAddress(const TICEntry& config, bool buffer, u32 layer_stride) noexcept {
+    if (buffer) {
+        return config.Address();
+    }
+    const u32 layer_offset = config.BaseLayer() * layer_stride;
+    return config.Address() - layer_offset;
+}
+
 struct ImageInfo {
     ImageInfo() = default;
     explicit ImageInfo(const TICEntry& config) noexcept;
@@ -55,5 +66,22 @@ struct ImageInfo {
     bool dma_downloaded = false;
     bool is_sparse = false;
 };
+
+/// A TIC entry read from guest memory as the texture cache reads it (docs/critical-path-study.md 10.171 item 3 and 10.172
+/// item 1): the view header (TextureViewHeader: on native tiling the layer base bits are not a layer prefix), the image
+/// info built from that header and the image's address. One helper for the cache (CreateImageView) and the back thread's
+/// posted dispatch (TryPostDispatch), so both name the same range: the raw entry asserted Texture3D's BaseLayer() == 0
+/// and named another address and size on native titles (10.170).
+struct TextureEntryImage {
+    TICEntry config;
+    ImageInfo info;
+    GPUVAddr image_address;
+};
+
+[[nodiscard]] inline TextureEntryImage ResolveTextureEntry(const TICEntry& raw_config, bool native) {
+    const TICEntry config = TextureViewHeader(raw_config, native);
+    const ImageInfo info(config);
+    return {config, info, TextureImageAddress(config, info.type == ImageType::Buffer, info.layer_stride)};
+}
 
 } // namespace VideoCommon

@@ -1891,15 +1891,15 @@ void TextureCache<P>::NoteUploadCostForStats(const ImageBase& image, const Resol
 
 template <class P>
 ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config) {
-    const bool native = gpu_memory->UsesNativeTiling();
-    const TICEntry config = TextureViewHeader(raw_config, native);
-    const ImageInfo info(config);
+    // The same reading as a posted dispatch's written images (ResolveTextureEntry, docs/critical-path-study.md 10.171).
+    const TextureEntryImage resolved = ResolveTextureEntry(raw_config, gpu_memory->UsesNativeTiling());
+    const TICEntry& config = resolved.config;
+    const ImageInfo& info = resolved.info;
     if (info.type == ImageType::Buffer) {
         const ImageViewInfo view_info(config, 0);
-        return slot_image_views.insert(runtime, info, view_info, config.Address());
+        return slot_image_views.insert(runtime, info, view_info, resolved.image_address);
     }
-    const u32 layer_offset = config.BaseLayer() * info.layer_stride;
-    const GPUVAddr image_gpu_addr = config.Address() - layer_offset;
+    const GPUVAddr image_gpu_addr = resolved.image_address;
     ImageId image_id;
     {
         const ResolveStats::CreatePathScope path{create_path_stats, ResolveStats::CreatedSampled};

@@ -76,6 +76,7 @@ add_executable(tests
     video_core/global_memory_opcodes.cpp
     video_core/shader_degradations.cpp
     video_core/image_overlap.cpp
+    video_core/texture_entry_image.cpp
     video_core/indirect_reset.cpp
     video_core/pending_download.cpp
     video_core/memory_tracker.cpp

@@ -91,3 +91,45 @@ TEST_CASE("Native texture views retain their direct address without a legacy arr
     REQUIRE(view.range.extent.layers == (array ? 3 : 1));
     REQUIRE(VideoCommon::ImageInfo(raw).resources.layers == (array ? 36 : 34));
 }
+
+// DC3-F1 (docs/critical-path-study.md 10.171 item 3, 10.172 item 1): the texture cache and a posted dispatch's written
+// images read an entry through ResolveTextureEntry. A native Texture3D entry with layer base bits names the same range
+// (address and guest size) as the entry without them; the raw entry asserted BaseLayer() == 0 in ImageInfo (10.170).
+TEST_CASE("A native Texture3D entry names the same image range through ResolveTextureEntry", "[texture-overlap]") {
+    Tegra::Texture::TICEntry raw{};
+    raw.format.Assign(Tegra::Texture::TextureFormat::A8B8G8R8);
+    raw.r_type.Assign(Tegra::Texture::ComponentType::UNORM);
+    raw.g_type.Assign(Tegra::Texture::ComponentType::UNORM);
+    raw.b_type.Assign(Tegra::Texture::ComponentType::UNORM);
+    raw.a_type.Assign(Tegra::Texture::ComponentType::UNORM);
+    raw.header_version.Assign(Tegra::Texture::TICHeaderVersion::BlockLinear);
+    raw.block_height.Assign(4);
+    raw.width_minus_one.Assign(127);
+    raw.height_minus_1.Assign(63);
+    raw.depth_minus_1.Assign(7);
+    raw.texture_type.Assign(Tegra::Texture::TextureType::Texture3D);
+    raw.normalized_coords.Assign(1);
+    raw.address_high.Assign(0x81);
+    raw.address_low = 0x870000;
+    Tegra::Texture::TICEntry clean = raw;
+    raw.layer_base_0_2.Assign(1);
+    raw.layer_base_3_7.Assign(4);
+    REQUIRE(raw.BaseLayer() == 33);
+    const auto resolved = VideoCommon::ResolveTextureEntry(raw, true);
+    const auto expected = VideoCommon::ResolveTextureEntry(clean, true);
+    REQUIRE(resolved.config.BaseLayer() == 0);
+    REQUIRE(resolved.info.type == VideoCommon::ImageType::e3D);
+    REQUIRE(resolved.info.size.depth == 8);
+    REQUIRE(resolved.image_address == raw.Address());
+    REQUIRE(resolved.image_address == expected.image_address);
+    REQUIRE(VideoCommon::CalculateGuestSizeInBytes(resolved.info) ==
+            VideoCommon::CalculateGuestSizeInBytes(expected.info));
+
+    // Not native: the layer base stays, and the image starts that many layers below the entry (the cache's rule).
+    raw.texture_type.Assign(Tegra::Texture::TextureType::Texture2DArray);
+    raw.depth_minus_1.Assign(2);
+    const auto array = VideoCommon::ResolveTextureEntry(raw, false);
+    REQUIRE(array.config == raw);
+    REQUIRE(array.info.layer_stride != 0);
+    REQUIRE(array.image_address == raw.Address() - u64{33} * array.info.layer_stride);
+}

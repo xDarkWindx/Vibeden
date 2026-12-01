@@ -18,7 +18,10 @@
 #    video_core/texture_cache/descriptor_table.h: the deferred clear of Invalidate against a frozen copy of the
 #    class that cleared at once, with a stand-in for the guest memory;
 #  - src/tests/video_core/view_descriptor_index.cpp (V2.1) against the REAL video_core/texture_cache/view_descriptor_index.h:
-#    the reverse index of the channels' view maps against the scan it replaced, frozen in the test.
+#    the reverse index of the channels' view maps against the scan it replaced, frozen in the test;
+#  - src/tests/video_core/texture_entry_image.cpp (DC3-F1, docs/critical-path-study.md 10.171 item 3) against the REAL
+#    video_core/texture_cache/image_info.h: the view header and the image address the texture cache and a posted
+#    dispatch read from a TIC entry (not the image info or its size, which need image_info.cpp and util.cpp).
 # -O2 and ASan+UBSan, in the declared order and in random order with the seeds 11 and 12. It does NOT cover the wiring:
 # the buffer cache's calls (IsRegionGpuModified, the writers of gpu_modified_ranges) and Maxwell3D::FrontWrite (the
 # C-2 test replicates the front's calls to the tracker; it does not run maxwell_3d.cpp), and the texture cache's readers
@@ -44,7 +47,8 @@ fil="$root/src/tests/video_core/front_instance_loop.cpp"
 fsn="$root/src/tests/video_core/front_sim_note.cpp"
 dt="$root/src/tests/video_core/descriptor_table.cpp"
 vdi="$root/src/tests/video_core/view_descriptor_index.cpp"
-# One binary per test file, the twelve builds in parallel, each rebuilt only when its source or a header it includes
+tei="$root/src/tests/video_core/texture_entry_image.cpp"
+# One binary per test file, the fourteen builds in parallel, each rebuilt only when its source or a header it includes
 # changed (the compiler writes the dependency list next to each binary). CQ_JOBS: parallel jobs (default: all
 # processors). The builds ran one after the other.
 jobs=${CQ_JOBS:-$(nproc 2>/dev/null || echo 2)}
@@ -66,23 +70,25 @@ fil $fil $table $o2
 fsn $fsn $table $o2
 dt $dt $table $o2
 vdi $vdi $table $o2
+tei $tei $table $o2
 pfr-asan $pfr $strict $san
 fmc-asan $fmc $table $san
 fil-asan $fil $table $san
 fsn-asan $fsn $table $san
 dt-asan $dt $table $san
 vdi-asan $vdi $table $san
+tei-asan $tei $table $san
 EOF_BUILDS
 } > "$mk.new"
 # A changed flag set or file list rebuilds everything: the binaries depend on the makefile's text.
 if ! cmp -s "$mk.new" "$mk"; then
-    rm -f -- "$out"/pfr "$out"/pfr-asan "$out"/fmc "$out"/fmc-asan "$out"/fil "$out"/fil-asan "$out"/fsn "$out"/fsn-asan "$out"/dt "$out"/dt-asan "$out"/vdi "$out"/vdi-asan
+    rm -f -- "$out"/pfr "$out"/pfr-asan "$out"/fmc "$out"/fmc-asan "$out"/fil "$out"/fil-asan "$out"/fsn "$out"/fsn-asan "$out"/dt "$out"/dt-asan "$out"/vdi "$out"/vdi-asan "$out"/tei "$out"/tei-asan
     mv "$mk.new" "$mk"
 fi
 echo "== build: -O2 and -fsanitize=address,undefined ($jobs jobs)"
 make -s -j "$jobs" -f "$mk"
 total=0
-for bin in pfr pfr-asan fmc fmc-asan fil fil-asan fsn fsn-asan dt dt-asan vdi vdi-asan; do
+for bin in pfr pfr-asan fmc fmc-asan fil fil-asan fsn fsn-asan dt dt-asan vdi vdi-asan tei tei-asan; do
     echo "== run: $bin, declared order"
     "$out/$bin"
     for seed in 11 12; do
@@ -90,7 +96,7 @@ for bin in pfr pfr-asan fmc fmc-asan fil fil-asan fsn fsn-asan dt dt-asan vdi vd
         "$out/$bin" --order rand --rng-seed "$seed"
     done
 done
-for bin in pfr fmc fil fsn dt vdi; do
+for bin in pfr fmc fil fsn dt vdi tei; do
     n=$("$out/$bin" --list-tests --verbosity quiet | grep -c . || true)
     echo "== cases in $bin: $n listed"
     [ "$n" -gt 0 ] || { echo "FAIL: no case listed in $bin" >&2; exit 1; }

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutation check of CQ4 (common/page_filtered_range_set.h) and CQ5 (video_core/engines/front_method_class.h),
 docs/perf-ledger.md 9.2, and of C-2 (video_core/engines/front_instance_loop.h, docs/ocarina-walk-design.md 38 and
-41.1), of the macro back-writable methods (video_core/engines/macro_back_writable.h), and of V2.1 (video_core/texture_cache/descriptor_table.h and view_descriptor_index.h, docs/speed-round.md), on the shared executor (tools/common/header_mutants.py). Only a normal CHECK/REQUIRE failure
+41.1), of the macro back-writable methods (video_core/engines/macro_back_writable.h), of V2.1 (video_core/texture_cache/descriptor_table.h and view_descriptor_index.h, docs/speed-round.md), and of DC3-F1
+(video_core/texture_cache/image_info.h, docs/critical-path-study.md 10.171 item 3), on the shared executor (tools/common/header_mutants.py). Only a normal CHECK/REQUIRE failure
 kills a mutant; anything else is exit 2.
 
 Usage: python3 -I tools/cq-harness/mutants.py [mutation-name...]"""
@@ -159,8 +160,20 @@ MBW = {
     "mbw-every-executable-allowed": ("        return false;\n    }\n    for (const std::uint32_t tracked", "        return true;\n    }\n    for (const std::uint32_t tracked"),
 }
 
+# DC3-F1 (docs/critical-path-study.md 10.171 item 3): the TIC entry the texture cache and a posted dispatch read.
+TEI_REL = "video_core/texture_cache/image_info.h"
+TEI = {
+    # The one 10.171 names: read the raw entry (the layer base bits stay on a native title).
+    "tei-reads-raw-entry": ("    if (native) {\n        entry.layer_base_0_2", "    if (false) {\n        entry.layer_base_0_2"),
+    # More of the rule.
+    "tei-keeps-high-layer-bits": ("        entry.layer_base_3_7.Assign(0);\n", ""),
+    "tei-no-layer-offset": ("    return config.Address() - layer_offset;", "    return config.Address();"),
+    "tei-buffer-offset": ("    if (buffer) {\n        return config.Address();\n    }\n", ""),
+}
+
+
 def run(argv):
-    known = set(CQ4) | set(CQ5) | set(C2) | set(DT) | set(VDI) | set(FSN) | set(MBW)
+    known = set(CQ4) | set(CQ5) | set(C2) | set(DT) | set(VDI) | set(FSN) | set(MBW) | set(TEI)
     unknown = set(argv) - known
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
@@ -172,6 +185,7 @@ def run(argv):
     pickedvdi = [a for a in argv if a in VDI]
     pickedfsn = [a for a in argv if a in FSN]
     pickedmbw = [a for a in argv if a in MBW]
+    pickedtei = [a for a in argv if a in TEI]
     if not argv or picked4:
         code = header_mutants.main(ROOT, ROOT / "src" / CQ4_REL, CQ4_REL,
                                    ROOT / "src/tests/common/page_filtered_range_set.cpp", "[page-filtered-range-set]",
@@ -179,7 +193,7 @@ def run(argv):
         if code != 0:
             return code
     fmt_inc = None
-    if not argv or picked5 or picked2 or pickeddt or pickedvdi or pickedfsn or pickedmbw:
+    if not argv or picked5 or picked2 or pickeddt or pickedvdi or pickedfsn or pickedmbw or pickedtei:
         fmt_inc = subprocess.run(["sh", str(HERE / "fmt.sh")], check=True, capture_output=True,
                                  text=True).stdout.strip()
     if not argv or picked5:
@@ -226,6 +240,14 @@ def run(argv):
         code = header_mutants.main(ROOT, ROOT / "src" / MBW_REL, MBW_REL,
                                    ROOT / "src/tests/video_core/front_method_class.cpp", "[macro-back-writable]",
                                    MBW, OUT / "mbw", "mbw mutants", pickedmbw,
+                                   warnings=["-Wall", "-Wextra", "-Wno-attributes", "-Wno-unused-parameter"],
+                                   extra_includes=[fmt_inc], compile_args=["-O1", "-DFMT_HEADER_ONLY"])
+        if code != 0:
+            return code
+    if not argv or pickedtei:
+        code = header_mutants.main(ROOT, ROOT / "src" / TEI_REL, TEI_REL,
+                                   ROOT / "src/tests/video_core/texture_entry_image.cpp", "[texture-entry-image]",
+                                   TEI, OUT / "tei", "tei mutants", pickedtei,
                                    warnings=["-Wall", "-Wextra", "-Wno-attributes", "-Wno-unused-parameter"],
                                    extra_includes=[fmt_inc], compile_args=["-O1", "-DFMT_HEADER_ONLY"])
         if code != 0:
