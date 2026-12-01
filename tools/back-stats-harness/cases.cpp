@@ -927,6 +927,7 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the handle tab
     auto& lists = shared.gpu_lists;
     lists.ht_pages.store(12, std::memory_order_relaxed);
     Add(lists.ht_refused, 30);
+    Add(lists.ht_noted, 60);
     Add(lists.ht_copies, 40);
     Add(lists.ht_copy_bytes, 500);
     Add(lists.ht_producer_no_copy, 50);
@@ -936,12 +937,14 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the handle tab
     const std::string line = Find(Window(), "GPU-written command lists (15.13):");
     REQUIRE_FALSE(line.empty());
     CHECK(Contains(line, "handle table copies (HT1, critical-path-study 10.144, read only by handle_table_read=verify): "
-                         "pages registered 12, refused at the limit 3/s, copies 4/s (50 B/s), producer pages left "
+                         "pages registered 12, refused at the limit 3/s, pages noted by writes 6/s, copies 4/s (50 B/s), "
+                         "producer pages left "
                          "without a copy 5/s; "
                          "the tables of lent draws found: current 1/s, covered in part 2/s, not registered 3/s, "
                          "registered with no copy 4/s, changed since the copy 5/s"));
     const std::string next = Find(Window(), "GPU-written command lists (15.13):");
-    CHECK(Contains(next, "pages registered 12, refused at the limit 0/s, copies 0/s (0 B/s), producer pages left "
+    CHECK(Contains(next, "pages registered 12, refused at the limit 0/s, pages noted by writes 0/s, copies 0/s (0 B/s), "
+                         "producer pages left "
                          "without a copy 0/s; the tables of lent draws found: current 0/s, covered in part 0/s, not "
                          "registered 0/s, registered with no copy 0/s, changed since the copy 0/s"));
 }
