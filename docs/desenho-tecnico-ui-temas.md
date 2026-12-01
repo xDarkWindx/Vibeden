@@ -157,7 +157,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.1 | Prova "launcher" (desenho fechado `8.8`) | aprovado (revisão de 2026-12-01, sem [B]); falta o Windows. |
 | 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | aprovado (revisão de 2026-12-01); falta o Windows |
 | 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | aprovado (revisão de 2026-12-01); falta o Windows |
-| 7a | AA e volume no tema (desenho fechado `8.20`) | desenho aprovado (`8.20-B1` e `B2` fechados nos itens 6 e 7); em código. |
+| 7a | AA e volume no tema (desenho fechado `8.20`) | entregue (relato 8.21); falta o Windows. |
 | 7 | Painéis personalizados da seção 9 | 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
@@ -257,6 +257,26 @@ Testes: manifesto (`setting` com chave registrada e desconhecida; `settings-menu
 Aceite no Windows: um tema com AA e volume num `panel` e o mesmo painel num `settings-menu`; mudar AA pelo tema muda o botão nativo e vice-versa; volume pelo atalho move o slider do tema; num jogo com configuração própria, o rótulo diz "(this game)" e a escrita fica nele; reiniciar mantém os valores como o controle nativo mantém (o global sempre; o por jogo, se o nativo o mantiver, o que o aceite confere e anota).
 
 **Parecer de desenho (revisor, 2026-12-01):** dois [B], `8.20-B1` (dono do registro simulado na prévia) e `8.20-B2` (reentrada do slider de volume), fechados pelos itens 6 e 7 (planejador, mesmo dia); a [D] da persistência por jogo entrou no aceite.
+
+### 8.21 Relato: ajustes no tema, AA e volume (codador, 2026-12-01; `beffb40e..ae3c615c`)
+
+```text
+Item: 7a (desenho 8.20). Commits: `beffb40e..ae3c615c` (5 commits). Relato: `desenho-tecnico-ui-temas.md` 8.21.
+Harnesses: theme-manifest-harness: 835 asserções, schema_check 622 casos, path_lint 60 arquivos; qt-library-harness: 17 casos / 3892 asserções (100%) e 17 / 3908 (150%).
+Mutações: 14 de 14 derrubadas por asserção (4 no leitor, 10 no Qt: bloqueios da folha e do menu, ressincronia, escopo, faixa, registro no host, bloqueio e aviso do volume e do AA, desmudo do SetVolume); controle: sem mutação, os dois runs passam.
+msvc-check: 13 arquivos, 4 checked, 9 not checked (Qt), 0 achados; qt-check `beffb40e`: 36 ok, 0 fail (clang++ com shadow e captura).
+Não compilou na nuvem: nenhum (main_window.cpp só em -fsyntax-only pelo qt-check; MainWindow não liga no harness).
+Só o Windows confirma: o aceite de 8.20 (linha em `windows-pending.md`), com o EmuAmp (botão AA/VOL sobre o painel oculto `quick`).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; o aviso de mudança corre só quando o indicador nativo é atualizado.
+Lacunas locais decididas: IDs públicos em `setting_ids.h` sem Qt (o leitor não liga Qt); `SettingRegistry::NotifyChanged` chamado em `UpdateAAText`/`UpdateVolumeUI`, não só em Set*; `look` da folha só com `font`, `size`, `color`; rótulo do botão de menu "Quick settings" ou o `label` do item.
+Parei por: fim da entrega.
+```
+
+- Teste da janela: `MainWindow` não liga no harness; `SetVolume`, `SetAntiAliasing`, `UpdateAAText` e `UpdateVolumeUI` são extraídos do texto de `main_window.cpp` para um fixture (`native_settings.inc`, como `theme_choice.inc`) e testados com `Settings::values` reais. A ligação do slider ao `SetVolume` no teste é a do harness, não a do código. (verificado)
+- O aviso fica nas funções de sincronização: um diálogo de configuração ou a troca de jogo que chama `UpdateStatusButtons` também atualiza o tema sem escrever, e `SetVolume` emite uma vez. (verificado, harness)
+- A roda do botão de volume passou a pedir o valor (`VolumeRequested`) e o `SetVolume` grava; antes desmutava por reentrada do slider, agora por `SetVolume`, o mesmo efeito. (verificado no código)
+- Textos dos ajustes ficam no idioma da abertura (como o botão nativo de AA, que já não retraduzia). (hipótese de impacto pequeno)
+- O `QSignalBlocker` no combo da folha é defensivo (`activated` só vem do jogador); a mutação dele não cai e não entrou na conta.
 
 Os rascunhos 4.2 e 8.1b, o de vídeo e efeitos da v1.1 e, aprovados em 2026-12-01, o desenho 8.8, os relatos 8.14 e 8.15 e os pares 8.16/8.17 (4.2) e 8.18/8.19 (8.1b) estão no [registro](history/desenho-tecnico-ui-temas-record.md).
 
