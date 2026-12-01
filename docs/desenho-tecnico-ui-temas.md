@@ -159,7 +159,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | aprovado (revisão de 2026-12-01); falta o Windows |
 | 7a | AA e volume no tema (desenho fechado `8.20`) | aprovado (revisão de 2026-12-01); falta o Windows. |
 | 7b | VSync no tema (desenho fechado `8.22`) | aprovado (revisão de 2026-12-01); falta o Windows |
-| 4.1a | Buscador de metadados, núcleo e linha de comando (desenho fechado `8.24`) | desenho aprovado (revisão de 2026-12-01); em código |
+| 4.1a | Buscador de metadados, núcleo e linha de comando (desenho fechado `8.24`) | entregue (relato 8.25); falta o Windows |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
 
@@ -176,7 +176,7 @@ Para uma cópia extraída, crie `vibeden-game.json` ao lado do arquivo `main` ef
 }
 ```
 
-Os campos são independentes e opcionais: `title`, `description`, `icon`, `developer`, `publisher`, `genre`, `releaseDate` (`AAAA`, `AAAA-MM` ou `AAAA-MM-DD`), `players` (texto de até 32 caracteres) e `rating` (número de 0 a 1). Campo de tipo ou forma errados é recusado sozinho; chave desconhecida não recusa o arquivo; os dois dão uma linha de log por arquivo. A imagem fica ao lado do JSON, em PNG ou JPEG. O arquivo específico da cópia tem precedência por campo sobre o arquivo por ID. A camada do buscador, `library-metadata/<ID>/scraped/metadata.json` e `media/<ID>/scraped/`, tem o mesmo formato; a ordem entre as fontes (8.16) se escolhe em Configurar → UI e fica em `metadata_text_order` e `metadata_image_order` (`none` desliga todas). Sem mudar a ordem, vêm depois os metadados do loader. Para jogos abertos pelo `main` sem título, mostrar o ID real do programa quando disponível. Se o ID for zero, usar o nome da pasta. Para o ícone, usar o padrão quando nenhuma imagem estiver disponível. Atualize a lista de jogos após editar o arquivo. Os campos só afetam a apresentação do catálogo. O boot e a configuração por jogo continuam usando o caminho e o ID da entrada.
+Os campos são independentes e opcionais: `title`, `description`, `icon`, `developer`, `publisher`, `genre`, `releaseDate` (`AAAA`, `AAAA-MM` ou `AAAA-MM-DD`), `players` (texto de até 32 caracteres) e `rating` (número de 0 a 1). Campo de tipo ou forma errados é recusado sozinho; chave desconhecida não recusa o arquivo; os dois dão uma linha de log por arquivo. A imagem fica ao lado do JSON, em PNG ou JPEG. O arquivo específico da cópia tem precedência por campo sobre o arquivo por ID. A camada do buscador, `library-metadata/<ID>/scraped/metadata.json` e `media/<ID>/scraped/`, tem o mesmo formato, mais `source` (mapa campo → serviço que o `vibeden --scrape-metadata` grava; o leitor aceita sem mostrar); a ordem entre as fontes (8.16) se escolhe em Configurar → UI e fica em `metadata_text_order` e `metadata_image_order` (`none` desliga todas). Sem mudar a ordem, vêm depois os metadados do loader. Para jogos abertos pelo `main` sem título, mostrar o ID real do programa quando disponível. Se o ID for zero, usar o nome da pasta. Para o ícone, usar o padrão quando nenhuma imagem estiver disponível. Atualize a lista de jogos após editar o arquivo. Os campos só afetam a apresentação do catálogo. O boot e a configuração por jogo continuam usando o caminho e o ID da entrada.
 
 Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que aponta para `updates/655360/exefs/main`. Com o exemplo acima, conferir título pesquisável e ícone sob árvore, grade e carrossel, e confirmar o mesmo programa no boot. Repetir com ícone inválido, título omitido e JSON removido. Para um `main` sem título, conferir o ID pesquisável e, numa entrada sem ID, o nome da pasta.
 
@@ -281,6 +281,33 @@ Fora, com o motivo: a tela e a guarda das credenciais (4.1b); vídeo e `fanart` 
 Testes (sem rede): respostas gravadas dos dois serviços num harness novo ou no da biblioteca (o codador escolhe e diz): extrai cada campo e cada arte; nota do ScreenScraper (de 0 a 20) vira 0 a 1; único, ambíguo e nenhum; `--pick`; para em cada código de limite e em `remaining_monthly_allowance` zero; sem credencial, a mensagem diz qual falta; `scraped/` gravado é lido pela cadeia da 8.16 e o campo manual continua vencendo; gravação atômica (falha no meio não deixa arquivo pela metade); nada das credenciais aparece no log. Mutantes só no código tocado.
 
 Aceite no Windows: com a chave do TheGamesDB do usuário, `vibeden --scrape-metadata --id <ID do FE> --title "Fire Emblem: Fortune's Weave"` grava `scraped/`, e a biblioteca mostra os campos e a arte depois de atualizar; com a credencial de desenvolvedor do ScreenScraper, se o usuário tiver uma, o mesmo pelos dois serviços.
+
+### 8.25 Relato: buscador de metadados, núcleo e linha de comando (codador, 2026-12-01; `b811dfc8..4357bd81`)
+
+```text
+Item: 4.1a (desenho 8.24). Commits: `b811dfc8..4357bd81` (9 commits; os docs no seguinte). Relato: `desenho-tecnico-ui-temas.md` 8.25.
+Harnesses: metadata-scraper-harness (novo): 19 casos / 324 asserções em -O2, -O2 ordem aleatória (semente 11) e ASan+UBSan (semente 12); qt-library-harness: 18 casos / 4012 asserções (100%) e 18 / 4029 (150%); msvc-check selftest: passou.
+Mutações: 24 de 24 derrubadas por asserção (23 em `metadata-scraper-harness/mutants.py`, controle 0 de 19; 1 no leitor Qt: sem `source` em `known_keys`, cai `ExerciseScrapedWriterChain`).
+msvc-check `b811dfc8`: 16 arquivos, 14 checked, 0 partial, 2 not checked (Qt), 0 achados; qt-check `b811dfc8`: 36 ok, 0 fail; `main.cpp` à parte: 1 ok.
+Não compilou na nuvem: `https_transport.cpp` (só -fsyntax-only, com o `httplib.h` v0.46.0 baixado); o link do `frontend_common` com `httplib` e OpenSSL; `main.cpp` só pelo qt-check.
+Só o Windows confirma: TLS real e o aceite de 8.24 (linha em `windows-pending.md`); `qEnvironmentVariable` e a pasta de configuração antes da janela; a saída no console.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; o comando sai antes da janela e o leitor só ganhou uma chave conhecida.
+Lacunas locais decididas: ver as linhas abaixo.
+Parei por: fim da entrega.
+```
+
+- TLS (8.24-D1 do revisor): link incondicional, sem `ENABLE_WEB_SERVICE`: `common` já liga `httplib` e OpenSSL em todo build (`src/common/CMakeLists.txt`, `httplib::httplib` público e `OpenSSL::SSL`), então não há build sem o buscador e a mensagem "não está neste build" não tem caso. (verificado)
+- Redução de imagem: o `stb` do build decodifica só JPEG (`STBI_ONLY_JPEG` em `common/stb.h`); JPEG acima de 4096 é reduzido e regravado, PNG acima de 4096 é recusado com linha e cai para a arte do serviço seguinte. Ligar PNG ali mudaria o que `acc` e `caps` aceitam. O ScreenScraper já pede `maxwidth`/`maxheight`; o TheGamesDB raramente passa de 4096. (verificado)
+- `--pick` escolhe entre os candidatos da mesma busca (sem `jeuInfos.php` nem `ByGameID`); ID fora dela é ambíguo, com a lista. Ambíguo em qualquer serviço ativo faz o jogo inteiro não gravar.
+- Códigos de saída: 0 tudo gravado; 1 argumento ou nenhum serviço ativo; 2 terminou com ambíguo, sem resultado ou falha; 3 parado por limite ou serviço fora antes do primeiro jogo. Limite de um serviço para a rodada inteira.
+- Sem conta do ScreenScraper, `ssuserInfos.php` não é lido (a API pede a conta); a linha diz isso e os códigos do servidor continuam parando. Meia conta (usuário sem senha) deixa o serviço inativo e nomeia a variável.
+- Pausa de 1,2 s em todo pedido ao ScreenScraper, mídias inclusive (passam pela API); o TheGamesDB não tem pausa e as imagens do CDN não gastam cota.
+- Rastro vai ao stdout (o log do app não está ligado antes das configurações); toda linha passa pelo `Redactor` (valor cru e codificado) e nenhuma URL é impressa de propósito. Credencial curta demais apaga letras da saída (troca por `***`): preço aceito.
+- `source` também mapeia `cover`, `screenshot` e `logo`. Arte que não veio desta vez fica a de antes; extensão nova apaga a outra (`cover.jpg` some quando entra `cover.png`).
+- Respostas gravadas foram escritas no formato das documentações (API v2 do ScreenScraper, API do TheGamesDB), não capturadas dos serviços: campo com outro formato real só aparece no Windows. (hipótese de forma)
+- Nomes de desenvolvedor, editora e gênero do TheGamesDB vêm das listas `/v1/Developers`, `/v1/Publishers` e `/v1/Genres`, pedidas uma vez por rodada e só se o ScreenScraper não deu o campo.
+- Commit `75f2e285` sozinho deixa um caso antigo do `qt-library-harness` falhando (usava `source` como chave desconhecida); `4357bd81` troca por `origin`. Compila em todos os commits (os `.cpp` do buscador conferidos em `798666df`, `38725c1c` e `58d8ca8f` com -fsyntax-only).
+- `msvc-check` passou a ver `externals/stb` e o `httplib.h` (`133f21bb`): sem isso `image.cpp` e `https_transport.cpp` ficavam `not checked`/`partial`.
 
 Os rascunhos 4.2 e 8.1b, o de vídeo e efeitos da v1.1 e, aprovados em 2026-12-01, o rascunho 4.1, o desenho 8.8, os relatos 8.14 e 8.15 e os pares 8.16/8.17 (4.2), 8.18/8.19 (8.1b) e 8.20/8.21 (7a) estão no [registro](history/desenho-tecnico-ui-temas-record.md).
 
