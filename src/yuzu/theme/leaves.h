@@ -94,7 +94,9 @@ private:
 
 // One `image` node: asks the media provider for the selected entry's art in its own logical size and
 // DPR, paints it with the node's alignment, and drops it when the entry goes away. Decorative: it
-// never takes the focus or a click (a stack can place it over the collection).
+// never takes the focus or a click (a stack can place it over the collection). An entry with none of
+// its sources collapses it, spacing included, like an empty text (8.8 item 5); it keeps asking at
+// the size it had, and the next entry with art shows it again.
 class ImageLeaf : public SizedWidget {
     Q_OBJECT
 
@@ -111,6 +113,10 @@ public:
     [[nodiscard]] int Requests() const {
         return requests;
     }
+    // True while the selected entry has none of the node's sources (the leaf is hidden).
+    [[nodiscard]] bool Collapsed() const {
+        return collapsed;
+    }
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -121,12 +127,15 @@ private:
     void Request();
     void Clear();
     void ApplyAccent();
+    void SetCollapsed(bool collapse);
 
     std::vector<std::string> sources;
     Fit fit;
     std::array<Align, 2> align;
     std::vector<ImageEffect> effects;
     int radius;
+    bool node_visible;
+    bool collapsed = false;
     LeafContext context;
     EntrySnapshot entry;
     QPixmap pixmap;

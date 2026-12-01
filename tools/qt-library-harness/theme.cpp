@@ -2811,12 +2811,17 @@ void ExerciseThemeLeaves() {
     CHECK(image->Pixmap().isNull() && provider->DiscardedCount() > discarded_before);
     CHECK(published.size() == 2 && published[0].program_id == kArt && published[1].program_id == kPlain);
 
-    // Back to A: the art arrives in the leaf's own size and the entry's ordinal is the visible one.
+    // B has no cover: the leaf collapsed (8.8 item 5). Back to A: it shows again and the art ends in the
+    // leaf's own size (the first decode is at the size it had before collapsing, the siblings may have
+    // moved since), and the entry's ordinal is the visible one.
+    CHECK(image->Collapsed() && !image->isVisibleTo(f.host->HostWidget()));
     view->setCurrentIndex(RowTitled(view, QStringLiteral("Art game")));
-    CHECK(QTest::qWaitFor([&] { return !image->Pixmap().isNull(); }));
-    const auto art = image->Pixmap();
-    CHECK(art.deviceIndependentSize().height() <= image->height() + 1 &&
-          art.deviceIndependentSize().width() <= image->width() + 1);
+    CHECK(QTest::qWaitFor([&] {
+        const auto shown = image->Pixmap();
+        return !shown.isNull() && shown.deviceIndependentSize().height() <= image->height() + 1 &&
+               shown.deviceIndependentSize().width() <= image->width() + 1;
+    }));
+    CHECK(!image->Collapsed() && image->isVisibleTo(f.host->HostWidget()));
     CHECK(TextFor(*f.host, "ordinal")->Text() ==
           QString::number(RowTitled(view, QStringLiteral("Art game")).row() + 1));
 
@@ -3742,6 +3747,12 @@ void ExercisePrimaryContrast() {
     CHECK(chosen.r == 255 && chosen.g == 255 && chosen.b == 255);
 }
 
+QImage Solid(QSize size, QColor color) {
+    QImage image(size, QImage::Format_ARGB32);
+    image.fill(color);
+    return image;
+}
+
 // 4b.3 item 6 (4b-B7): the hint bar shows what the router would do with the focus where it is, follows
 // a change of focus and of mapping, and decorative art over the collection takes no click or focus.
 void ExerciseHintsAndDecoration() {
@@ -3752,9 +3763,16 @@ void ExerciseHintsAndDecoration() {
         {"type": "libraryHost", "grow": 1}, {"id": "bar", "type": "hints"}]}},
       "library": {"layout": {"type": "stack", "children": [
         {"id": "games", "type": "collection", "view": "grid"},
-        {"id": "art", "type": "image", "sources": ["cover", "icon"]}]}}
+        {"id": "art", "type": "image", "sources": ["cover", "icon", "package:art.png"]}]}}
     })json"));
-    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package});
+    // The fixture's game has no art of its own: the package's file keeps the image shown (an image
+    // without any source collapses, 8.8 item 5).
+    QTemporaryDir art_dir;
+    CHECK(art_dir.isValid());
+    const QString art_file = QDir(art_dir.path()).filePath(QStringLiteral("art.png"));
+    CHECK(Solid(QSize(32, 32), QColor(0x30, 0x60, 0x90)).save(art_file, "PNG"));
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package},
+                        {{"hinted", {{"package:art.png", std::filesystem::path(art_file.toStdString())}}}});
     f.base.window.activateWindow();
     CHECK(QTest::qWaitForWindowActive(&f.base.window));
     DesktopTheme::ControllerRouter::Env env;
@@ -3816,6 +3834,7 @@ void ExerciseHintsAndDecoration() {
     CHECK(searches == 1);
     // The image is stacked over the collection: the collection under it still gets the click.
     auto* art = f.host->HostWidget()->findChild<DesktopTheme::ImageLeaf*>();
+    CHECK(art && QTest::qWaitFor([&] { return !art->Pixmap().isNull(); }));
     CHECK(art && art->isVisible() && art->focusPolicy() == Qt::NoFocus);
     const QPoint inside = art->mapTo(&f.base.window, art->rect().center());
     QWidget* hit = f.base.window.childAt(inside);
@@ -4877,12 +4896,6 @@ void ExerciseStatusHost() {
 // 8.6 items 1 to 3: the look of status, actions and the panel title (font from a package file, loaded
 // once per composition and released at the next swap), the title bar's art and glyphs, the pressed
 // frame and the light's images per state.
-QImage Solid(QSize size, QColor color) {
-    QImage image(size, QImage::Format_ARGB32);
-    image.fill(color);
-    return image;
-}
-
 const char* kSkin = R"json({"formatVersion": 1, "id": "skin", "name": "Skin",
   "ui": {"style": {"surface": "#3c3f46", "text": "#e4e6ea"}, "layout": {"type": "column", "children": [
       {"type": "panel", "id": "top", "title": "SKIN", "collapsible": true, "closable": true,

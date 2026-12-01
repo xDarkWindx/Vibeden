@@ -112,7 +112,7 @@ void TextLeaf::Update(const EntrySnapshot& entry) {
 
 ImageLeaf::ImageLeaf(const Node& node, const LeafContext& context_, QWidget* parent)
     : SizedWidget(parent), sources(node.sources), fit(node.fit), align(node.align),
-      effects(node.effects), radius(node.radius), context(context_) {
+      effects(node.effects), radius(node.radius), node_visible(node.visible), context(context_) {
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -151,8 +151,13 @@ void ImageLeaf::Request() {
     if (!entry.valid || context.media == nullptr) {
         return;
     }
-    // A hidden leaf (a folded panel, a variant without art) asks for nothing; showing it asks.
-    if (!isVisible() || size().isEmpty()) {
+    // A hidden leaf (a folded panel, a variant without art) asks for nothing; showing it asks. A leaf
+    // it hid itself for want of art asks while its parent shows, at the size it had (a hidden widget
+    // keeps its geometry).
+    const bool showing = collapsed ? node_visible && parentWidget() != nullptr && parentWidget()->isVisible()
+                                   : isVisible();
+    const QSize box = size();
+    if (!showing || box.isEmpty()) {
         return;
     }
     // A running game suspends the provider: ask nothing now, the library re-publishes the entry
@@ -162,11 +167,11 @@ void ImageLeaf::Request() {
     }
     const qreal dpr = devicePixelRatioF();
     // A new provider generation (suspend, new media root) dropped what was in flight: ask again.
-    if (requested_size == size() && requested_dpr == dpr &&
+    if (requested_size == box && requested_dpr == dpr &&
         requested_generation == context.media->Generation()) {
         return;
     }
-    requested_size = size();
+    requested_size = box;
     requested_dpr = dpr;
     requested_generation = context.media->Generation();
     MediaRequest request;
@@ -177,8 +182,8 @@ void ImageLeaf::Request() {
     request.encoded_icon_bytes = entry.icon_bytes;
     request.sources = sources;
     request.package_resources = context.resources;
-    request.logical_width = width();
-    request.logical_height = height();
+    request.logical_width = box.width();
+    request.logical_height = box.height();
     request.dpr = dpr;
     request.fit = fit;
     request.effects = effects;
@@ -188,11 +193,21 @@ void ImageLeaf::Request() {
     request.callback = [this](const MediaResult& result) {
         pixmap = result.pixmap;
         accent = result.accent;
+        // None of the sources exists for this entry: no blank box where the art would be.
+        SetCollapsed(pixmap.isNull());
         ApplyAccent();
         update();
     };
     ++requests;
     context.media->Request(std::move(request));
+}
+
+void ImageLeaf::SetCollapsed(bool collapse) {
+    if (collapse == collapsed) {
+        return;
+    }
+    collapsed = collapse;
+    setVisible(!collapse && node_visible);
 }
 
 void ImageLeaf::ApplyAccent() {

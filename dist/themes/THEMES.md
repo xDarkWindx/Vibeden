@@ -111,7 +111,8 @@ Closed values:
 - `text.field`: `title`, `description`, `playTime`, `programId`, `fileType`, `size`, `ordinal`. `description` comes
   from local metadata; the node disappears when the game has none.
 - `image.sources`: nonempty array tried in order; each is `cover`, `screenshot`, `logo`, `icon` (the game's own art) or
-  `package:<relative path>` (a file in the theme folder).
+  `package:<relative path>` (a file in the theme folder). When none exists for the selected game the node takes no
+  space, its gap included, like an empty `text`; end the list with a `package:` file to keep the space.
 - `image.fit`: `contain` (default) or `cover`. `image.align`: `start`, `center` or `end`, or `[horizontal, vertical]`.
 - `image.effects`: up to 8, applied once when the image is decoded: `{"type":"fade","sides":[...],"width":N}`,
   `{"type":"fog","color":"#RRGGBB[AA]","sides":[...],"width":N}`, `{"type":"dim","amount":0 to 1}`. `sides` are
