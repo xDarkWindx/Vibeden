@@ -76,10 +76,10 @@ public:
     TextLeaf(std::string field, bool node_visible, QWidget* parent = nullptr);
 
     void Update(const EntrySnapshot& entry);
-    // The node's look (8.8 item 1): its font, its color when one is given, its alignment when given
-    // (vertical: where the text sits in a box taller than it).
-    void ApplyLook(const QFont& font, std::optional<QColor> color, std::optional<TextAlign> align,
-                   std::optional<Align> vertical);
+    // The node's look (8.8 item 1): its family (empty keeps the layer's), size in points (0 keeps
+    // it), color and alignment when given (vertical: where the text sits in a box taller than it).
+    void ApplyLook(const QString& family, int point_size, std::optional<QColor> color,
+                   std::optional<TextAlign> align, std::optional<Align> vertical);
     [[nodiscard]] const std::string& Field() const {
         return field;
     }

@@ -5077,7 +5077,7 @@ void ExerciseSkinLooks() {
 
 const char* kLauncher = R"json({"formatVersion": 1, "id": "launch", "name": "Launch",
   "ui": {"layout": {"type": "libraryHost"}},
-  "library": {"style": {"surface": "#111113", "text": "#ececf1"},
+  "library": {"style": {"surface": "#111113", "text": "#ececf1", "font": "Sans"},
               "layout": {"type": "column", "children": [
       {"type": "details", "children": [
           {"id": "cover", "type": "image", "sources": ["package:art/solid.png"], "radius": 18,
@@ -5122,7 +5122,8 @@ void ExerciseLauncherPieces() {
     f.base.window.resize(900, 500);
     QApplication::processEvents();
 
-    // Item 1: the library's look font is registered with the composition; the text takes the look.
+    // Item 1: the library's look font is registered with the composition; the text takes the look, over
+    // the family the layer's own font gives every widget below its root.
     CHECK(f.host->LookFontCount() == 1 && f.host->LibraryLookFamilies().at("fonts/title.ttf") == QStringLiteral("VT323"));
     const auto texts = LeavesOf<DesktopTheme::TextLeaf>(*f.host);
     CHECK(texts.size() == 1);

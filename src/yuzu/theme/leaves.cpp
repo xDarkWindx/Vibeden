@@ -83,14 +83,29 @@ TextLeaf::TextLeaf(std::string field_, bool node_visible_, QWidget* parent)
     setVisible(false); // shown by the first entry that has the field
 }
 
-void TextLeaf::ApplyLook(const QFont& font, std::optional<QColor> color, std::optional<TextAlign> align,
-                         std::optional<Align> vertical) {
-    // On the label: under an application style sheet a parent's font does not reach its children.
-    label->setFont(font);
+void TextLeaf::ApplyLook(const QString& family, int point_size, std::optional<QColor> color,
+                         std::optional<TextAlign> align, std::optional<Align> vertical) {
+    // In the label's own sheet: the library layer's sheet names its font family for every widget
+    // below its root (style_apply.cpp), and a widget's own sheet is the one that beats it; the color
+    // goes there too, since a sheet change resets a palette set on the widget.
+    QString sheet;
+    if (!family.isEmpty()) {
+        QString quoted = family;
+        quoted.remove(QLatin1Char('"')).remove(QLatin1Char('\\'));
+        sheet += QStringLiteral(" font-family: \"%1\";").arg(quoted);
+    }
+    if (point_size > 0) {
+        sheet += QStringLiteral(" font-size: %1pt;").arg(point_size);
+    }
     if (color) {
-        QPalette colors = label->palette();
-        colors.setColor(QPalette::WindowText, *color);
-        label->setPalette(colors);
+        sheet += QStringLiteral(" color: rgba(%1, %2, %3, %4);")
+                     .arg(color->red())
+                     .arg(color->green())
+                     .arg(color->blue())
+                     .arg(color->alpha());
+    }
+    if (!sheet.isEmpty()) {
+        label->setStyleSheet(QStringLiteral("QLabel {%1 }").arg(sheet));
     }
     if (align || vertical) {
         const auto horizontal_align = align.value_or(TextAlign::Left);

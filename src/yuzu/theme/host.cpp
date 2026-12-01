@@ -68,7 +68,7 @@ public:
         case Kind::Text: {
             auto* text = new TextLeaf(node.field, node.visible);
             if (node.look) {
-                text->ApplyLook(LookFont(*node.look, text->font(), leaves), LookColor(node.look->color),
+                text->ApplyLook(LookFamily(*node.look, leaves), node.look->size, LookColor(node.look->color),
                                 node.look->align, node.look->vertical_align);
             }
             out.texts.push_back(text);
