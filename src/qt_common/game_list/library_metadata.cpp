@@ -39,11 +39,13 @@ constexpr qint64 max_image_bytes = 16 * 1024 * 1024;
 constexpr int max_image_side = 4096;
 constexpr qsizetype max_players_length = 32;
 
-// Every key the reader knows; any other is reported, never a reason to refuse the file.
-const std::array<QString, 9> known_keys{
+// Every key the reader knows; any other is reported, never a reason to refuse the file. "source"
+// is the scraper's map field -> service (8.24 item 4): accepted and not shown.
+const std::array<QString, 10> known_keys{
     QStringLiteral("title"),     QStringLiteral("description"), QStringLiteral("icon"),
     QStringLiteral("developer"), QStringLiteral("publisher"),   QStringLiteral("genre"),
     QStringLiteral("releaseDate"), QStringLiteral("players"),   QStringLiteral("rating"),
+    QStringLiteral("source"),
 };
 
 // YYYY, YYYY-MM or YYYY-MM-DD naming a real month and day.
