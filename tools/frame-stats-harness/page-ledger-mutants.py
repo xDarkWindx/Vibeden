@@ -128,9 +128,9 @@ MUTATIONS = {
     "keep-attach-never-clears": ("        } else if (!uniform_keeps_fresh) {\n            uniform_keeps->Clear();",
                                  "        } else if (!uniform_keeps_fresh) {\n            (void)0;"),
     # The index finding the wrong keep:
-    "keep-index-neighbour-page": ("                const std::size_t index = Find(page);\n                if (index == kNotFound) {\n"
+    "keep-index-neighbour-page": ("                const std::size_t table_index = Find(page);\n                if (table_index == kNotFound) {\n"
                                   "                    broken = true;",
-                                  "                const std::size_t index = Find(page + 1);\n                if (index == kNotFound) {\n"
+                                  "                const std::size_t table_index = Find(page + 1);\n                if (table_index == kNotFound) {\n"
                                   "                    broken = true;"),
     "keep-index-first-word-only": ("                for (std::size_t i = 0; i < kMaskWords; ++i) {\n                    out[i] |=",
                                    "                for (std::size_t i = 0; i < 1; ++i) {\n                    out[i] |="),
@@ -158,8 +158,8 @@ MUTATIONS = {
     "stream-position-inclusive": ("    if (in.position > in.played) {\n        const std::uint64_t up_to",
                                   "    if (in.position >= in.played && in.position != 0) {\n        const std::uint64_t up_to"),
     "read-position-before-live": (
-        "    read.live_image = live.Any(address, size);\n    if (read.live_image) {\n        return read; // everything posted is waited for: the position adds nothing\n    }\n    read.position = pending.PendingUpTo(address, size, played);",
-        "    read.position = pending.PendingUpTo(address, size, played);\n    read.live_image = live.Any(address, size);\n    if (read.live_image) {\n        read.position = 0;\n        return read;\n    }"),
+        "    ledger_read.live_image = live.Any(address, size);\n    if (ledger_read.live_image) {\n        return ledger_read; // everything posted is waited for: the position adds nothing\n    }\n    ledger_read.position = pending.PendingUpTo(address, size, played);",
+        "    ledger_read.position = pending.PendingUpTo(address, size, played);\n    ledger_read.live_image = live.Any(address, size);\n    if (ledger_read.live_image) {\n        ledger_read.position = 0;\n        return ledger_read;\n    }"),
     # The retire epoch (the key of the back's render target memo): never moved, or moved per run instead of per retire.
     "epoch-never-moved": ("            retire_epoch->fetch_add(1, std::memory_order_release);\n", "            (void)0;\n"),
     "epoch-moved-per-run": ("            epoch_moved = true;\n", ""),

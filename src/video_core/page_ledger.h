@@ -135,13 +135,13 @@ public:
 private:
     using Chunk = std::atomic<std::uint32_t>;
 
-    Chunk* TakeChunk(std::size_t index) {
-        Chunk* chunk = chunks[index].load(std::memory_order_acquire);
+    Chunk* TakeChunk(std::size_t chunk_number) {
+        Chunk* chunk = chunks[chunk_number].load(std::memory_order_acquire);
         if (chunk != nullptr) {
             return chunk;
         }
         Chunk* const fresh = new Chunk[kChunkPages]{};
-        if (chunks[index].compare_exchange_strong(chunk, fresh, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        if (chunks[chunk_number].compare_exchange_strong(chunk, fresh, std::memory_order_acq_rel, std::memory_order_acquire)) {
             chunks_made.fetch_add(1, std::memory_order_relaxed);
             return fresh;
         }
@@ -429,12 +429,12 @@ public:
         const std::uint64_t last = end >> RenderPages::kPageBits;
         SlotRange& range = ranges[slot];
         for (std::uint64_t page = first; page <= last; ++page) {
-            const std::size_t index = FindOrInsert(page);
-            if (index == kNotFound) {
+            const std::size_t table_index = FindOrInsert(page);
+            if (table_index == kNotFound) {
                 lost = true; // the table is full: the pages already indexed stay, and Remove takes them back
                 return;
             }
-            table[index].members[slot / 64] |= std::uint64_t{1} << (slot % 64);
+            table[table_index].members[slot / 64] |= std::uint64_t{1} << (slot % 64);
             bits[page / 64] |= std::uint64_t{1} << (page % 64);
             range = SlotRange{first, page, true};
         }
@@ -448,15 +448,15 @@ public:
         SlotRange& range = ranges[slot];
         range.live = false;
         for (std::uint64_t page = range.first; page <= range.last; ++page) {
-            const std::size_t index = Find(page);
-            if (index == kNotFound) {
+            const std::size_t table_index = Find(page);
+            if (table_index == kNotFound) {
                 lost = true; // the index lost track of its own page: doubt from now on
                 continue;
             }
-            SlotMask& members = table[index].members;
+            SlotMask& members = table[table_index].members;
             members[slot / 64] &= ~(std::uint64_t{1} << (slot % 64));
             if (std::all_of(members.begin(), members.end(), [](std::uint64_t word) { return word == 0; })) {
-                Erase(index);
+                Erase(table_index);
                 bits[page / 64] &= ~(std::uint64_t{1} << (page % 64));
             }
         }
@@ -505,13 +505,13 @@ public:
         ForEachWord(address, size, [&](std::size_t word_index, std::uint64_t word) {
             for (; word != 0; word &= word - 1) {
                 const std::uint64_t page = std::uint64_t{word_index} * 64 + static_cast<std::uint64_t>(std::countr_zero(word));
-                const std::size_t index = Find(page);
-                if (index == kNotFound) {
+                const std::size_t table_index = Find(page);
+                if (table_index == kNotFound) {
                     broken = true; // a bit with no entry: the index is inconsistent, so it does not answer
                     continue;
                 }
                 for (std::size_t i = 0; i < kMaskWords; ++i) {
-                    out[i] |= table[index].members[i];
+                    out[i] |= table[table_index].members[i];
                 }
                 found = true;
             }
@@ -550,32 +550,32 @@ private:
     [[nodiscard]] static std::size_t Home(std::uint64_t page) noexcept {
         return static_cast<std::size_t>((page * 0x9E3779B97F4A7C15ULL) >> 52) & kMask;
     }
-    [[nodiscard]] bool Occupied(std::size_t index) const noexcept {
-        return table[index].generation == generation;
+    [[nodiscard]] bool Occupied(std::size_t table_index) const noexcept {
+        return table[table_index].generation == generation;
     }
     [[nodiscard]] std::size_t Find(std::uint64_t page) const noexcept {
-        for (std::size_t index = Home(page);; index = (index + 1) & kMask) {
-            if (!Occupied(index)) {
+        for (std::size_t table_index = Home(page);; table_index = (table_index + 1) & kMask) {
+            if (!Occupied(table_index)) {
                 return kNotFound;
             }
-            if (table[index].page == page) {
-                return index;
+            if (table[table_index].page == page) {
+                return table_index;
             }
         }
     }
     std::size_t FindOrInsert(std::uint64_t page) {
-        std::size_t index = Home(page);
-        for (; Occupied(index); index = (index + 1) & kMask) {
-            if (table[index].page == page) {
-                return index;
+        std::size_t table_index = Home(page);
+        for (; Occupied(table_index); table_index = (table_index + 1) & kMask) {
+            if (table[table_index].page == page) {
+                return table_index;
             }
         }
         if (occupied >= kMaxPages) {
             return kNotFound;
         }
         ++occupied;
-        table[index] = Entry{page, generation, SlotMask{}};
-        return index;
+        table[table_index] = Entry{page, generation, SlotMask{}};
+        return table_index;
     }
     /// Removes an entry and shifts back the ones after it whose home is not cyclically between the hole and them (linear
     /// probing with no tombstones: every entry stays reachable from its home).
@@ -1179,13 +1179,13 @@ struct LedgerRead {
 template <class Live, class Pending>
 [[nodiscard]] LedgerRead ReadRange(const Live& live, const Pending& pending, std::uint64_t address, std::uint64_t size,
                                    std::uint64_t played) {
-    LedgerRead read;
-    read.live_image = live.Any(address, size);
-    if (read.live_image) {
-        return read; // everything posted is waited for: the position adds nothing
+    LedgerRead ledger_read;
+    ledger_read.live_image = live.Any(address, size);
+    if (ledger_read.live_image) {
+        return ledger_read; // everything posted is waited for: the position adds nothing
     }
-    read.position = pending.PendingUpTo(address, size, played);
-    return read;
+    ledger_read.position = pending.PendingUpTo(address, size, played);
+    return ledger_read;
 }
 
 /// What the guard waits for before the write lands.
