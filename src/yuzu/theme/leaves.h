@@ -212,10 +212,14 @@ class SettingLeaf : public SizedWidget {
 
 public:
     SettingLeaf(std::string key, SettingRegistry& registry, QWidget* parent = nullptr);
+    // Ends a slider gesture still in progress, so its trail line is not lost with the theme.
+    ~SettingLeaf() override;
 
     // The node's look: font and text color of the label and the value.
     void ApplyLook(const QFont& font, std::optional<QColor> color);
-    // Reads the effective value and the scope again; never writes.
+    // Reads the effective value, the scope, the options and the availability again; never writes.
+    // An enum's items are rebuilt only when the options changed (8.22 item 5), and a value outside
+    // them is shown off (item 3).
     void Sync();
 
     [[nodiscard]] const std::string& Key() const {
@@ -245,9 +249,10 @@ private:
 };
 
 // Fills `menu` with one item per setting in `keys`, in order (8.20 item 4): an enum is a submenu with
-// the value checked, a range a slider in the menu. The items read the value again whenever the menu
-// opens and whenever the registry announces a change, with signals blocked; only the player's pick
-// writes. Every key must be registered (the caller checked).
+// the value checked, a range a slider in the menu. The items read the value, the options and the
+// availability again whenever the menu opens and whenever the registry announces a change, with signals
+// blocked; only the player's pick writes. A slider's trail line is logged when it is released or the
+// menu closes (8.22 item 6). Every key must be registered (the caller checked).
 void FillSettingsMenu(QMenu& menu, const std::vector<std::string>& keys, SettingRegistry& registry);
 
 } // namespace DesktopTheme

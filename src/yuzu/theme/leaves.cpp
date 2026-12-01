@@ -18,16 +18,38 @@
 #include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStandardItemModel>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
+#include "common/logging.h"
 #include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/media_provider.h"
 #include "yuzu/theme/setting_registry.h"
 
 namespace DesktopTheme {
 namespace {
+
+// What an enum control holds (8.22 items 3 and 5): the entry's options, then the current value as an
+// item that cannot be picked when it is not one of them.
+struct ShownOption {
+    int value;
+    QString text;
+    bool enabled;
+};
+
+std::vector<ShownOption> ShownOptions(const SettingEntry& entry, int value) {
+    std::vector<ShownOption> shown;
+    shown.reserve(entry.options.size() + 1);
+    for (const auto& option : entry.options) {
+        shown.push_back({option.value, option.text, true});
+    }
+    if (!SettingRegistry::HasOption(entry, value)) {
+        shown.push_back({value, SettingRegistry::OutsideText(entry, value), false});
+    }
+    return shown;
+}
 
 QString FieldText(const EntrySnapshot& entry, const std::string& field) {
     if (!entry.valid) {
@@ -461,9 +483,6 @@ SettingLeaf::SettingLeaf(std::string key_, SettingRegistry& registry_, QWidget* 
     if (entry != nullptr && FindSettingId(key)->type == SettingType::Enum) {
         combo = new QComboBox(this);
         combo->setObjectName(QStringLiteral("settingCombo"));
-        for (const auto& option : entry->options) {
-            combo->addItem(option.text, option.value);
-        }
         layout->addWidget(combo, 1);
         // activated, not currentIndexChanged: only the player's pick, never a programmatic one.
         connect(combo, &QComboBox::activated, this, [this](int index) {
@@ -480,10 +499,18 @@ SettingLeaf::SettingLeaf(std::string key_, SettingRegistry& registry_, QWidget* 
         value_label = new QLabel(this);
         layout->addWidget(slider, 1);
         layout->addWidget(value_label);
-        // Sync blocks the slider's signals, so this only runs for the player's drag, key or click.
+        // Sync blocks the slider's signals, so this only runs for the player's drag, key or click. A
+        // drag writes at each step, as the native slider does, and logs once when released.
         connect(slider, &QSlider::valueChanged, this, [this](int value) {
             if (registry) {
-                registry->Write(key, value);
+                registry->Write(key, value,
+                                slider->isSliderDown() ? SettingRegistry::Trail::AtGestureEnd
+                                                       : SettingRegistry::Trail::Now);
+            }
+        });
+        connect(slider, &QSlider::sliderReleased, this, [this] {
+            if (registry) {
+                registry->EndGesture(key);
             }
         });
     }
@@ -494,6 +521,12 @@ SettingLeaf::SettingLeaf(std::string key_, SettingRegistry& registry_, QWidget* 
         }
     });
     Sync();
+}
+
+SettingLeaf::~SettingLeaf() {
+    if (registry) {
+        registry->EndGesture(key);
+    }
 }
 
 void SettingLeaf::ApplyLook(const QFont& font, std::optional<QColor> color) {
@@ -517,21 +550,50 @@ void SettingLeaf::Sync() {
         return;
     }
     label->setText(SettingRegistry::ScopedLabel(*entry));
+    setToolTip(entry->available ? QString{} : entry->reason);
     const int value = entry->read();
     if (combo != nullptr) {
         const QSignalBlocker blocker(combo);
+        const auto shown = ShownOptions(*entry, value);
+        bool same = combo->count() == static_cast<int>(shown.size());
+        for (int i = 0; same && i < combo->count(); ++i) {
+            const auto& option = shown[static_cast<std::size_t>(i)];
+            same = combo->itemData(i).toInt() == option.value && combo->itemText(i) == option.text;
+        }
+        // Rebuilt only on a new list: the player's pick reaches here through Changed while the combo
+        // is still emitting activated.
+        if (!same) {
+            combo->clear();
+            auto* items = qobject_cast<QStandardItemModel*>(combo->model());
+            for (const auto& option : shown) {
+                combo->addItem(option.text, option.value);
+                if (option.enabled) {
+                    continue;
+                }
+                if (items != nullptr) {
+                    items->item(combo->count() - 1)->setEnabled(false);
+                } else {
+                    LOG_ERROR(Frontend, "Theme setting '{}': the combo cannot turn off an item", key);
+                }
+            }
+        }
         combo->setCurrentIndex(combo->findData(value));
+        combo->setEnabled(entry->available);
     }
     if (slider != nullptr) {
         const QSignalBlocker blocker(slider);
         slider->setValue(value);
+        slider->setEnabled(entry->available);
         value_label->setText(QString::number(value));
     }
 }
 
 void FillSettingsMenu(QMenu& menu, const std::vector<std::string>& keys, SettingRegistry& registry) {
-    // Each refresh reads the values and the scope again; run when the menu opens and on a change.
+    // Each refresh reads the values, the scope, the options and the availability again; run when the
+    // menu opens and on a change.
     std::vector<std::function<void()>> refreshes;
+    std::vector<std::string> ranges;
+    menu.setToolTipsVisible(true); // an unavailable item says why
     for (const auto& key : keys) {
         const auto* entry = registry.Find(key);
         if (entry == nullptr) {
@@ -542,23 +604,44 @@ void FillSettingsMenu(QMenu& menu, const std::vector<std::string>& keys, Setting
             submenu->setObjectName(QString::fromStdString(key));
             auto* group = new QActionGroup(submenu);
             group->setExclusive(true);
-            for (const auto& option : entry->options) {
-                auto* action = submenu->addAction(option.text);
-                action->setCheckable(true);
-                action->setData(option.value);
-                group->addAction(action);
-                // triggered comes only from the player's pick; setChecked below does not emit it.
-                QObject::connect(action, &QAction::triggered, action,
-                                 [registry = QPointer<SettingRegistry>(&registry), key, value = option.value] {
-                                     if (registry) {
-                                         registry->Write(key, value);
-                                     }
-                                 });
-            }
-            refreshes.push_back([submenu, entry] {
+            refreshes.push_back([submenu, group, entry, key, target = QPointer<SettingRegistry>(&registry)] {
                 submenu->setTitle(SettingRegistry::ScopedLabel(*entry));
+                submenu->setEnabled(entry->available);
+                submenu->menuAction()->setToolTip(entry->available ? QString{} : entry->reason);
                 const int value = entry->read();
-                for (auto* action : submenu->actions()) {
+                const auto shown = ShownOptions(*entry, value);
+                auto actions = submenu->actions();
+                bool same = actions.size() == static_cast<qsizetype>(shown.size());
+                for (qsizetype i = 0; same && i < actions.size(); ++i) {
+                    const auto& option = shown[static_cast<std::size_t>(i)];
+                    same = actions[i]->data().toInt() == option.value && actions[i]->text() == option.text;
+                }
+                if (!same) {
+                    // Deleted later: the pick that led here may still be running in one of them.
+                    for (auto* old : actions) {
+                        group->removeAction(old);
+                        submenu->removeAction(old);
+                        old->deleteLater();
+                    }
+                    for (const auto& option : shown) {
+                        auto* action = submenu->addAction(option.text);
+                        action->setCheckable(true);
+                        action->setData(option.value);
+                        action->setEnabled(option.enabled);
+                        group->addAction(action);
+                        if (!option.enabled) {
+                            continue; // the value this device lacks: shown, never written
+                        }
+                        // triggered comes only from the player's pick; setChecked below does not emit it.
+                        QObject::connect(action, &QAction::triggered, action, [target, key, picked = option.value] {
+                            if (target) {
+                                target->Write(key, picked);
+                            }
+                        });
+                    }
+                    actions = submenu->actions();
+                }
+                for (auto* action : actions) {
                     const QSignalBlocker blocker(action);
                     action->setChecked(action->data().toInt() == value);
                 }
@@ -581,15 +664,26 @@ void FillSettingsMenu(QMenu& menu, const std::vector<std::string>& keys, Setting
         auto* action = new QWidgetAction(&menu);
         action->setDefaultWidget(holder);
         menu.addAction(action);
+        // Each step writes, as the native slider does; the trail line waits for the release or the
+        // menu closing, with the final value.
         QObject::connect(slider, &QSlider::valueChanged, slider,
-                         [registry = QPointer<SettingRegistry>(&registry), key, value_text](int value) {
+                         [target = QPointer<SettingRegistry>(&registry), key, value_text](int value) {
                              value_text->setText(QString::number(value));
-                             if (registry) {
-                                 registry->Write(key, value);
+                             if (target) {
+                                 target->Write(key, value, SettingRegistry::Trail::AtGestureEnd);
                              }
                          });
-        refreshes.push_back([text, slider, value_text, entry] {
+        QObject::connect(slider, &QSlider::sliderReleased, slider,
+                         [target = QPointer<SettingRegistry>(&registry), key] {
+                             if (target) {
+                                 target->EndGesture(key);
+                             }
+                         });
+        ranges.push_back(key);
+        refreshes.push_back([holder, text, slider, value_text, entry] {
             text->setText(SettingRegistry::ScopedLabel(*entry));
+            holder->setEnabled(entry->available);
+            holder->setToolTip(entry->available ? QString{} : entry->reason);
             const int value = entry->read();
             const QSignalBlocker blocker(slider);
             slider->setValue(value);
@@ -604,6 +698,14 @@ void FillSettingsMenu(QMenu& menu, const std::vector<std::string>& keys, Setting
     refresh_all();
     QObject::connect(&menu, &QMenu::aboutToShow, &menu, refresh_all);
     QObject::connect(&registry, &SettingRegistry::Changed, &menu, refresh_all);
+    QObject::connect(&menu, &QMenu::aboutToHide, &menu,
+                     [target = QPointer<SettingRegistry>(&registry), ranges] {
+                         for (const auto& key : ranges) {
+                             if (target) {
+                                 target->EndGesture(key);
+                             }
+                         }
+                     });
 }
 
 } // namespace DesktopTheme

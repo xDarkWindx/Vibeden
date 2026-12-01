@@ -6049,6 +6049,147 @@ void ExerciseThemeSettings() {
     CHECK(problem && problem->json_path == "$.ui.layout.children[0].items[0]");
 }
 
+// 8.22 items 2, 3, 5 and 6 over a registry of its own: options that change rebuild the controls without
+// writing, a value outside them shows off and is not written, an unavailable setting is off with its
+// reason, and a slider gesture logs its trail line once, with the final value.
+void ExerciseSettingOptions() {
+    DesktopTheme::SettingRegistry registry;
+    int vsync = 1;
+    int volume = 100;
+    int writes = 0;
+    const auto names = [](int value) {
+        static const char* const texts[] = {"Immediate", "Mailbox", "FIFO", "FIFO Relaxed"};
+        return value >= 0 && value < 4 ? QString::fromUtf8(texts[value]) : QString{};
+    };
+    DesktopTheme::SettingEntry entry{.id = "video.vsync", .label = QStringLiteral("VSync"),
+                                     .options = {{0, QStringLiteral("Immediate")}, {2, QStringLiteral("FIFO")}}};
+    entry.value_text = names;
+    entry.read = [&vsync] { return vsync; };
+    entry.write = [&](int value) {
+        ++writes;
+        vsync = value;
+        registry.NotifyChanged("video.vsync");
+    };
+    entry.per_game = [] { return false; };
+    logged_warnings_cleared();
+    CHECK(registry.Register(std::move(entry)));
+    CHECK(WarnedAbout("'video.vsync': the current value 1 is not among the 2 options"));
+    DesktopTheme::SettingEntry range{.id = "audio.volume", .label = QStringLiteral("Volume"), .minimum = 0,
+                                     .maximum = 200, .step = 1, .page_step = 5};
+    range.read = [&volume] { return volume; };
+    range.write = [&](int value) {
+        ++writes;
+        volume = value;
+        registry.NotifyChanged("audio.volume");
+    };
+    range.per_game = [] { return false; };
+    CHECK(registry.Register(std::move(range)));
+    int changes = 0;
+    QObject::connect(&registry, &DesktopTheme::SettingRegistry::Changed, [&changes] { ++changes; });
+
+    // A value outside the list: shown last and off, current, never written (item 3).
+    QWidget window;
+    auto* leaf = new DesktopTheme::SettingLeaf("video.vsync", registry, &window);
+    auto* combo = leaf->Combo();
+    const auto item_enabled = [](QComboBox* box, int row) {
+        return qobject_cast<QStandardItemModel*>(box->model())->item(row)->isEnabled();
+    };
+    CHECK(combo->count() == 3 && combo->itemText(2) == QStringLiteral("Mailbox (not supported here)") &&
+          !item_enabled(combo, 2) && item_enabled(combo, 0) && combo->currentIndex() == 2 && writes == 0);
+    emit combo->activated(2);
+    CHECK(writes == 0 && vsync == 1);
+    QMenu menu;
+    DesktopTheme::FillSettingsMenu(menu, {"video.vsync", "audio.volume"}, registry);
+    auto* submenu = menu.findChild<QMenu*>(QStringLiteral("video.vsync"));
+    const auto checked = [&submenu] {
+        for (auto* action : submenu->actions()) {
+            if (action->isChecked()) {
+                return action;
+            }
+        }
+        return static_cast<QAction*>(nullptr);
+    };
+    CHECK(submenu && submenu->actions().size() == 3 && checked() == submenu->actions()[2] &&
+          !checked()->isEnabled() && checked()->text() == QStringLiteral("Mailbox (not supported here)"));
+    checked()->trigger();
+    CHECK(writes == 0);
+
+    // The list changes (another device): rebuilt with signals blocked, nothing written (item 5).
+    QAction* old_action = submenu->actions()[0];
+    CHECK(registry.SetOptions("video.vsync",
+                              {{0, QStringLiteral("Immediate")}, {1, QStringLiteral("Mailbox")}, {2, QStringLiteral("FIFO")}},
+                              true, {}));
+    CHECK(changes == 1 && writes == 0 && combo->count() == 3 && item_enabled(combo, 2) &&
+          combo->currentData().toInt() == 1 && combo->currentText() == QStringLiteral("Mailbox"));
+    CHECK(submenu->actions().size() == 3 && !submenu->actions().contains(old_action) && checked() &&
+          checked()->data().toInt() == 1 && checked()->isEnabled());
+    // The same list again is no change: no signal, no rebuild.
+    QAction* kept = submenu->actions()[0];
+    CHECK(registry.SetOptions("video.vsync",
+                              {{0, QStringLiteral("Immediate")}, {1, QStringLiteral("Mailbox")}, {2, QStringLiteral("FIFO")}},
+                              true, {}));
+    CHECK(changes == 1 && submenu->actions()[0] == kept);
+    // A sync of the value alone, or the menu opening, keeps the items.
+    registry.NotifyChanged("video.vsync");
+    emit menu.aboutToShow();
+    CHECK(submenu->actions()[0] == kept);
+    // The player's pick still writes once, from the leaf and from the rebuilt menu.
+    emit combo->activated(0);
+    CHECK(writes == 1 && vsync == 0 && checked()->data().toInt() == 0);
+    submenu->actions()[2]->trigger();
+    CHECK(writes == 2 && vsync == 2 && combo->currentData().toInt() == 2);
+
+    // Unavailable (the Null renderer): off with the reason, and a write is refused (item 2).
+    logged_errors_cleared();
+    CHECK(registry.SetOptions("video.vsync", {}, false, QStringLiteral("Not available with the Null renderer")));
+    CHECK(!combo->isEnabled() && leaf->toolTip() == QStringLiteral("Not available with the Null renderer") &&
+          !submenu->isEnabled() &&
+          submenu->menuAction()->toolTip() == QStringLiteral("Not available with the Null renderer") &&
+          combo->count() == 1 && combo->currentText() == QStringLiteral("FIFO (not supported here)"));
+    registry.Write("video.vsync", 2);
+    CHECK(writes == 2 && ErroredAbout("'video.vsync' is not available"));
+    CHECK(!registry.SetOptions("audio.volume", {}, true, {}) && !registry.SetOptions("video.nothing", {}, true, {}));
+    CHECK(registry.SetOptions("video.vsync", {{2, QStringLiteral("FIFO")}}, true, {}));
+    CHECK(combo->isEnabled() && leaf->toolTip().isEmpty() && submenu->isEnabled() && writes == 2);
+
+    // One trail line per slider gesture, with the final value; every step still writes (item 6).
+    const auto trail_lines = [] {
+        return std::ranges::count_if(logged_infos, [](const std::string& line) {
+            return line.starts_with("Theme setting 'audio.volume' =");
+        });
+    };
+    logged_infos.clear();
+    auto* volume_leaf = new DesktopTheme::SettingLeaf("audio.volume", registry, &window);
+    auto* slider = volume_leaf->Slider();
+    slider->setSliderDown(true);
+    slider->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    slider->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    slider->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    CHECK(writes == 5 && volume == 103 && trail_lines() == 0);
+    slider->setSliderDown(false); // sliderReleased
+    CHECK(trail_lines() == 1 && logged_infos.back() == "Theme setting 'audio.volume' = 103 (global) from theme");
+    slider->setSliderDown(false);
+    CHECK(trail_lines() == 1);
+    // A key press is a gesture of its own.
+    slider->triggerAction(QAbstractSlider::SliderSingleStepSub);
+    CHECK(writes == 6 && trail_lines() == 2);
+    // The menu's slider logs when the menu closes.
+    auto* menu_slider = menu.findChild<QSlider*>(QStringLiteral("audio.volume"));
+    menu_slider->triggerAction(QAbstractSlider::SliderPageStepAdd);
+    menu_slider->triggerAction(QAbstractSlider::SliderPageStepAdd);
+    CHECK(writes == 8 && volume == 112 && trail_lines() == 2);
+    emit menu.aboutToHide();
+    CHECK(trail_lines() == 3 && logged_infos.back() == "Theme setting 'audio.volume' = 112 (global) from theme");
+    emit menu.aboutToHide();
+    CHECK(trail_lines() == 3);
+    // A theme switch in the middle of a drag keeps the line.
+    slider->setSliderDown(true);
+    slider->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    CHECK(trail_lines() == 3);
+    delete volume_leaf;
+    CHECK(trail_lines() == 4 && logged_infos.back() == "Theme setting 'audio.volume' = 113 (global) from theme");
+}
+
 // 8.20 items 2 and 7: MainWindow's SetVolume, SetAntiAliasing and their native syncs, compiled from
 // main_window.cpp into this fixture (the window itself does not build here). The slider is wired as
 // the window wires it.
@@ -6239,6 +6380,7 @@ void ExerciseTheme() {
     ExerciseStatusBarGate();
     ExerciseJoinedLayersPicker();
     ExerciseThemeSettings();
+    ExerciseSettingOptions();
     ExerciseNativeSettingSync();
     ExerciseVSyncOffer();
     CaptureThemePreview();
