@@ -7,10 +7,17 @@
 
 namespace VideoCore {
 
+/// docs/critical-path-study.md 10.164 with 10.168 GR-B5 (guest_read_protection=verify): what made a read's area need a
+/// flush, compared with the owner map. Image: a GPU-modified image not flushed for a read before. Buffer: GPU-written
+/// buffer bytes on the read's own pages. BufferBeside: such bytes only elsewhere in the area (an image's area), which the
+/// owner map need not have armed on the read's pages.
+enum class FlushFound : u8 { Nothing = 0, Image = 1, Buffer = 2, BufferBeside = 3 };
+
 struct RasterizerDownloadArea {
     VAddr start_address;
     VAddr end_address;
     bool preemtive;
+    FlushFound found{FlushFound::Nothing}; ///< kept by GPU::OnCPURead, which turns `preemtive` back on after the flush
 };
 
 } // namespace VideoCore

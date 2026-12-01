@@ -479,6 +479,10 @@ MUTATIONS = [
     ("rtb-forget-nothing", RTB, r'ranges\.Subtract\(begin, end - begin\);', '(void)begin;\n        (void)end;'),
     ("rtb-area-ignores-texture", RTB, r'if \(texture\) \{\n        area = \*texture;', 'if (false) {\n        area = *texture;'),
     ("rtb-area-no-buffer-flush", RTB, r'area\.preemtive = false;', 'area.preemtive = true;'),
+    # docs/critical-path-study.md 10.164 (guest_read_protection=verify): what the area found, on the read's pages or beside.
+    ("rtb-found-dropped", RTB, r'area\.found = FoundOnReadPages\(address, size, area, buffer_gpu_modified\);', '(void)0;'),
+    ("rtb-found-beside-as-own", RTB, r'\? VideoCore::FlushFound::Buffer : VideoCore::FlushFound::BufferBeside;', '? VideoCore::FlushFound::Buffer : VideoCore::FlushFound::Buffer;'),
+    ("rtb-found-asks-always", RTB, r'if \(area\.start_address == begin && area\.end_address == end\) \{', 'if (false && area.start_address == begin && area.end_address == end) {'),
     ("rtb-area-unaligned", RTB, r'\.start_address = Common::AlignDown\(address, PAGE_SIZE\),', '.start_address = address,'),
     ("rtc-selective-with-reactive", RTC, r'return active && !reactive_flushing && fastmem && !nce;', 'return active && (reactive_flushing || true) && fastmem && !nce;'),
     ("rtc-selective-under-nce", RTC, r'return active && !reactive_flushing && fastmem && !nce;', 'return active && !reactive_flushing && fastmem && (nce || true);'),

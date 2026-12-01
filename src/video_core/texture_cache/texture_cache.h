@@ -1176,6 +1176,9 @@ std::optional<VideoCore::RasterizerDownloadArea> TextureCache<P>::GetFlushArea(D
         area->preemtive &= image.info.forced_flushed;
         image.info.forced_flushed = true;
     });
+    if (area && !area->preemtive) {
+        area->found = VideoCore::FlushFound::Image; // docs/critical-path-study.md 10.164 (verify)
+    }
     return area;
 }
 

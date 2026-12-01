@@ -78,10 +78,25 @@ private:
     Common::RangeSet<DAddr> ranges;
 };
 
+/// docs/critical-path-study.md 10.164 (verify): a flush of `area` for buffer bytes (`on(start, size)` says where they
+/// are) found them on the read's own pages, or only beside them.
+template <typename On>
+[[nodiscard]] VideoCore::FlushFound FoundOnReadPages(DAddr address, u64 size, const VideoCore::RasterizerDownloadArea& area,
+                                                     On&& on) {
+    const DAddr begin = Common::AlignDown(address, PAGE_SIZE);
+    const DAddr end = Common::AlignUp(address + size, PAGE_SIZE);
+    if (area.start_address == begin && area.end_address == end) {
+        return VideoCore::FlushFound::Buffer;
+    }
+    return on(begin, end - begin) ? VideoCore::FlushFound::Buffer : VideoCore::FlushFound::BufferBeside;
+}
+
 /// The answer to a guest read of [address, address + size) with the traps active: the texture cache's area when it has
 /// one (its own `preemtive` says whether its images need a flush), else the read's pages; the read flushes too when the
 /// buffer cache holds GPU writes over that area (`buffer_gpu_modified(start, size)`), which the old path left to the
-/// fence. The caller forgets the traps of the whole area: the core keeps it and skips later reads inside.
+/// fence. The caller forgets the traps of the whole area: the core keeps it and skips later reads inside. `found` says
+/// whether those buffer bytes lie on the read's own pages (one more question, only when the area is wider and flushes;
+/// docs/critical-path-study.md 10.164 verify).
 template <typename GpuModified>
 [[nodiscard]] VideoCore::RasterizerDownloadArea ReadArea(DAddr address, u64 size,
                                                          const std::optional<VideoCore::RasterizerDownloadArea>& texture,
@@ -98,6 +113,7 @@ template <typename GpuModified>
         buffer_gpu_modified(static_cast<DAddr>(area.start_address),
                             static_cast<u64>(area.end_address - area.start_address))) {
         area.preemtive = false;
+        area.found = FoundOnReadPages(address, size, area, buffer_gpu_modified);
     }
     return area;
 }

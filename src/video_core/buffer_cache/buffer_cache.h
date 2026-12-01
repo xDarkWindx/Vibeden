@@ -1296,6 +1296,9 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
             if (read_back_check && early_landed.Intersects(area_begin, area_size)) {
                 // trap-early-check: the sync operation compares them (CheckEarlyLanded) before the read goes on.
                 area.preemtive = false;
+                area.found = VideoCommon::ReadTraps::FoundOnReadPages(
+                    device_addr, size, area,
+                    [this](DAddr start, u64 length) { return early_landed.Intersects(start, length); });
             } else {
                 early_landed.Subtract(area_begin, area_size);
             }

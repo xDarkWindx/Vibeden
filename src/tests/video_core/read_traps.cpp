@@ -89,6 +89,7 @@ TEST_CASE("policy native_read_back, read traps answer: the read flushes when the
     CHECK(area.start_address == 5 * Page);
     CHECK(area.end_address == 6 * Page);
     CHECK_FALSE(area.preemtive);
+    CHECK(area.found == VideoCore::FlushFound::Buffer); // on the read's own pages: no second question
     CHECK(asked == Parts{{5 * Page, Page}});
     // Not GPU-modified: nothing to flush. A read across a page boundary takes both pages.
     asked.clear();
@@ -96,6 +97,7 @@ TEST_CASE("policy native_read_back, read traps answer: the read flushes when the
     CHECK(area.start_address == 5 * Page);
     CHECK(area.end_address == 7 * Page);
     CHECK(area.preemtive);
+    CHECK(area.found == VideoCore::FlushFound::Nothing);
     CHECK(asked == Parts{{5 * Page, 2 * Page}});
     // A texture area that needs no flush: the buffer cache is asked over the texture's area.
     asked.clear();
@@ -104,16 +106,32 @@ TEST_CASE("policy native_read_back, read traps answer: the read flushes when the
     CHECK(area.start_address == 4 * Page);
     CHECK(area.end_address == 9 * Page);
     CHECK_FALSE(area.preemtive);
-    CHECK(asked == Parts{{4 * Page, 5 * Page}});
+    // The area is wider than the read: the read's own page is asked too (docs/critical-path-study.md 10.164 verify).
+    CHECK(area.found == VideoCore::FlushFound::Buffer);
+    CHECK(asked == Parts{{4 * Page, 5 * Page}, {5 * Page, Page}});
+    // GPU-written bytes only beside the read's page, elsewhere in the texture's area.
+    asked.clear();
+    area = RT::ReadArea(5 * Page, 4, clean, [&asked](u64 start, u64 length) {
+        asked.emplace_back(start, length);
+        return start != 5 * Page;
+    });
+    CHECK_FALSE(area.preemtive);
+    CHECK(area.found == VideoCore::FlushFound::BufferBeside);
+    CHECK(asked == Parts{{4 * Page, 5 * Page}, {5 * Page, Page}});
     asked.clear();
     area = RT::ReadArea(5 * Page, 4, clean, modified(false));
     CHECK(area.preemtive);
+    CHECK(area.found == VideoCore::FlushFound::Nothing);
     // A texture area that flushes: it flushes whatever the buffer cache holds (the flush covers both caches).
     asked.clear();
-    const VideoCore::RasterizerDownloadArea dirty{.start_address = 4 * Page, .end_address = 9 * Page, .preemtive = false};
+    const VideoCore::RasterizerDownloadArea dirty{.start_address = 4 * Page,
+                                                  .end_address = 9 * Page,
+                                                  .preemtive = false,
+                                                  .found = VideoCore::FlushFound::Image};
     area = RT::ReadArea(5 * Page, 4, dirty, modified(false));
     CHECK(area.start_address == 4 * Page);
     CHECK(area.end_address == 9 * Page);
     CHECK_FALSE(area.preemtive);
+    CHECK(area.found == VideoCore::FlushFound::Image); // the texture cache's finding is kept
     CHECK(asked.empty());
 }
