@@ -3,9 +3,8 @@
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
 Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje.
 
-0. **Urgente, antes de tudo (o FE não chega ao jogo, `critical-path-study.md` 10.155 e 10.156):** o conserto do HT1,
-   itens 1 a 4 de 10.156 (registro e cópias de tabela só com `handle_table_read=verify`; pertença à lista `pending`
-   em custo constante; contadores; o caso das 1.024 páginas). Localizado; revisão do diff; o testador repete o FE no padrão.
+0. O conserto do HT1 (10.156, itens 1 a 4) entrou em `fb401795` e `6d02143f`: o FE chega à praça no padrão. Falta a
+   revisão do diff, e o caso novo mais os mutantes `twice`/`noreset` em `mutants.py` (rodaram só avulsos no `cl`).
 
 1. Fatia B2a entrou em `ece8a799`.
 
