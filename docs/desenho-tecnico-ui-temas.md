@@ -159,7 +159,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | aprovado (revisão de 2026-12-01); falta o Windows |
 | 7a | AA e volume no tema (desenho fechado `8.20`) | aprovado (revisão de 2026-12-01); falta o Windows. |
 | 7b | VSync no tema (desenho fechado `8.22`) | aprovado (revisão de 2026-12-01); falta o Windows |
-| 4.1a | Buscador de metadados, núcleo e linha de comando (desenho fechado `8.24`) | entregue (relato 8.25); falta o Windows |
+| 4.1a | Buscador de metadados, núcleo e linha de comando (desenho fechado `8.24`) | aprovado (revisão de 2026-12-01); falta o Windows |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
 
