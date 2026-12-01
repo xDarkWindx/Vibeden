@@ -2327,3 +2327,47 @@ Parei por: fim da entrega.
 - O aviso por campo da leitura virou uma linha por arquivo (`refused fields [...]; unknown keys [...]`); o teste antigo de 2.3-D6 mudou para o formato novo.
 - Reaproveitado: `RequestGameListUpdate` (o `ApplyConfiguration` já pedia varredura a cada aplicar), `CancelAll` do provedor, `LeafRow`/`TextFor` do harness.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 8.20 Desenho fechado: ajustes no tema, AA e volume (entrega 7a; planejador, 2026-12-01)
+
+Classe: **contrato** (registro de ajustes, sincronização com os controles nativos). Rodada única de desenho, revisão do diff. Fecha a seção 9 para a 7a, com uma mudança de forma: no lugar de `ui.panels` e `panelLink`, reaproveita o nó `panel` da 8.4 (já no layout, recolhível, `visible: false` para só alimentar um menu) e um comando novo; a página separada com Voltar sai (o `panel` já é a superfície). A 7b (VSync) entra depois sobre o mesmo registro.
+
+1. **Registro de ajustes** (`src/yuzu/theme/setting_registry.{h,cpp}`, sem `Settings::` dentro do tema: o registro recebe funções da janela). Cada entrada: ID público estável, tipo (`enum` com as opções e seus textos traduzidos, ou `range` com mínimo, máximo e passo), ler o valor efetivo, escrever, escopo (`global` ou `per-game`, pelo `UsingGlobal()` da opção) e um sinal de mudança. Entradas da 7a: `video.antialiasing` (enum, opções e textos de `ConfigurationShared::anti_aliasing_texts_map`) e `audio.volume` (range 0 a 200, passo 1, página 5).
+2. **Uma operação por ajuste, partilhada:** `MainWindow::SetAntiAliasing(mode)` e `MainWindow::SetVolume(percent)` passam a ser o único caminho de escrita, chamado pelo botão de AA (clique e menu), pelo slider e pelo menu do volume, pelos atalhos de volume e pelo registro. Cada uma grava como o nativo grava hoje (`SetValue` no mesmo escopo; o volume desfaz o mudo, como o slider), atualiza o indicador nativo (`UpdateAAText`, `UpdateVolumeUI`) e emite a mudança que o registro repassa. Assim o indicador padrão e o do tema mostram o mesmo valor, venha a mudança de onde vier.
+3. **Folha `setting`** (`key`, camada `ui`, em qualquer contêiner, inclusive `panel`): enum vira combo, range vira slider com o valor ao lado; o rótulo é o texto do emulador; `look` opcional como nas outras folhas. Escopo `per-game` aparece no rótulo ("(this game)"). A sincronização põe o valor no widget com os sinais bloqueados: abrir, trocar de tema, prévia e sincronizar **nunca** escrevem; só a ação do jogador escreve. `key` fora do registro é erro com caminho JSON.
+4. **Comando `settings-menu:<panel>`** em `actions`: abre um menu com as folhas `setting` do `panel` nomeado, na ordem declarada (enum vira submenu com o valor marcado; range vira um slider num `QWidgetAction`). Painel ausente, que não seja `panel` ou sem nenhuma folha `setting` é erro com caminho JSON. Um mesmo painel alimenta a superfície e o menu.
+5. **Rastro:** cada escrita vinda do tema dá uma linha de log (ID, valor, escopo, "theme").
+6. **Dono do registro** (fecha `8.20-B1`): no programa há um só registro, o real, criado pela `MainWindow` e passado ao `ThemeHost` na construção; prévia e commit usam o mesmo, que a prévia só lê (escrever na prévia é ação do jogador, e grava). O registro simulado, que conta escritas, existe só no harness, injetado na construção do host do teste; nada troca o registro de um host vivo.
+7. **Sem reentrada** (fecha `8.20-B2`): `UpdateVolumeUI` e `UpdateAAText` põem o valor nos controles nativos com `QSignalBlocker`, como a folha do tema; só o gesto do jogador chega a `SetVolume`/`SetAntiAliasing`. Teste: `SetVolume` emite a mudança uma vez e sincronizar com valor diferente não desfaz o mudo.
+
+Fora, com o motivo: botão próprio na barra de status nativa (ela já tem AA e volume; o tema põe o botão do menu na sua própria faixa); `audio.mute` como ajuste (já existe o comando `mute-toggle`); VSync (7b, precisa dos modos de apresentação de `ConfigureGraphics`).
+
+Testes: manifesto (`setting` com chave registrada e desconhecida; `settings-menu` com painel ausente, que não é `panel`, sem folha `setting`); harness Qt com registro simulado: folha e menu mostram o mesmo valor; mudar pela folha chama a escrita uma vez; mudança externa atualiza a folha sem escrever; trocar de tema e abrir a prévia não escrevem; escopo `per-game` aparece. Mutantes só no código tocado. `THEMES.md` publica a lista de ajustes registrados, tipo e escopo.
+
+Aceite no Windows: um tema com AA e volume num `panel` e o mesmo painel num `settings-menu`; mudar AA pelo tema muda o botão nativo e vice-versa; volume pelo atalho move o slider do tema; num jogo com configuração própria, o rótulo diz "(this game)" e a escrita fica nele; reiniciar mantém os valores como o controle nativo mantém (o global sempre; o por jogo, se o nativo o mantiver, o que o aceite confere e anota).
+
+**Parecer de desenho (revisor, 2026-12-01):** dois [B], `8.20-B1` (dono do registro simulado na prévia) e `8.20-B2` (reentrada do slider de volume), fechados pelos itens 6 e 7 (planejador, mesmo dia); a [D] da persistência por jogo entrou no aceite.
+
+### 8.21 Relato: ajustes no tema, AA e volume (codador, 2026-12-01; `beffb40e..ae3c615c`)
+
+```text
+Item: 7a (desenho 8.20). Commits: `beffb40e..ae3c615c` (5 commits). Relato: `desenho-tecnico-ui-temas.md` 8.21.
+Harnesses: theme-manifest-harness: 835 asserções, schema_check 622 casos, path_lint 60 arquivos; qt-library-harness: 17 casos / 3892 asserções (100%) e 17 / 3908 (150%).
+Mutações: 14 de 14 derrubadas por asserção (4 no leitor, 10 no Qt: bloqueios da folha e do menu, ressincronia, escopo, faixa, registro no host, bloqueio e aviso do volume e do AA, desmudo do SetVolume); controle: sem mutação, os dois runs passam.
+msvc-check: 13 arquivos, 4 checked, 9 not checked (Qt), 0 achados; qt-check `beffb40e`: 36 ok, 0 fail (clang++ com shadow e captura).
+Não compilou na nuvem: nenhum (main_window.cpp só em -fsyntax-only pelo qt-check; MainWindow não liga no harness).
+Só o Windows confirma: o aceite de 8.20 (linha em `windows-pending.md`), com o EmuAmp (botão AA/VOL sobre o painel oculto `quick`).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; o aviso de mudança corre só quando o indicador nativo é atualizado.
+Lacunas locais decididas: IDs públicos em `setting_ids.h` sem Qt (o leitor não liga Qt); `SettingRegistry::NotifyChanged` chamado em `UpdateAAText`/`UpdateVolumeUI`, não só em Set*; `look` da folha só com `font`, `size`, `color`; rótulo do botão de menu "Quick settings" ou o `label` do item.
+Parei por: fim da entrega.
+```
+
+- Teste da janela: `MainWindow` não liga no harness; `SetVolume`, `SetAntiAliasing`, `UpdateAAText` e `UpdateVolumeUI` são extraídos do texto de `main_window.cpp` para um fixture (`native_settings.inc`, como `theme_choice.inc`) e testados com `Settings::values` reais. A ligação do slider ao `SetVolume` no teste é a do harness, não a do código. (verificado)
+- O aviso fica nas funções de sincronização: um diálogo de configuração ou a troca de jogo que chama `UpdateStatusButtons` também atualiza o tema sem escrever, e `SetVolume` emite uma vez. (verificado, harness)
+- A roda do botão de volume passou a pedir o valor (`VolumeRequested`) e o `SetVolume` grava; antes desmutava por reentrada do slider, agora por `SetVolume`, o mesmo efeito. (verificado no código)
+- Textos dos ajustes ficam no idioma da abertura (como o botão nativo de AA, que já não retraduzia). (hipótese de impacto pequeno)
+- O `QSignalBlocker` no combo da folha é defensivo (`activated` só vem do jogador); a mutação dele não cai e não entrou na conta.
+
+

@@ -158,7 +158,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 4.2 | Prioridade das fontes de metadados (desenho fechado `8.16`) | aprovado (revisão de 2026-12-01); falta o Windows |
 | 8.1b | Prova "lista com detalhes" (desenho fechado `8.18`) | aprovado (revisão de 2026-12-01); falta o Windows |
 | 7a | AA e volume no tema (desenho fechado `8.20`) | aprovado (revisão de 2026-12-01); falta o Windows. |
-| 7 | Painéis personalizados da seção 9 | 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
+| 7b | VSync no tema (desenho fechado `8.22`) | desenho em revisão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
 
@@ -238,51 +238,28 @@ Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embut
 
 Aceite: respostas gravadas dos dois serviços no harness (sem rede) preenchem `scraped/`; campo editado à mão continua; sem credencial, a ação diz qual falta; `scraped/` escrito à mão também é lido; apagar `scraped/` cai na fonte seguinte, sem erro.
 
-### 8.20 Desenho fechado: ajustes no tema, AA e volume (entrega 7a; planejador, 2026-12-01)
+### 8.22 Desenho fechado: VSync no tema (entrega 7b; planejador, 2026-12-01)
 
-Classe: **contrato** (registro de ajustes, sincronização com os controles nativos). Rodada única de desenho, revisão do diff. Fecha a seção 9 para a 7a, com uma mudança de forma: no lugar de `ui.panels` e `panelLink`, reaproveita o nó `panel` da 8.4 (já no layout, recolhível, `visible: false` para só alimentar um menu) e um comando novo; a página separada com Voltar sai (o `panel` já é a superfície). A 7b (VSync) entra depois sobre o mesmo registro.
+Classe: **contrato** (opções que dependem do dispositivo, escopo, momento de aplicação). Rodada única de desenho, revisão do diff. Sobre o registro, a folha `setting` e o `settings-menu` da 8.20; nada novo no formato além da chave `video.vsync`.
 
-1. **Registro de ajustes** (`src/yuzu/theme/setting_registry.{h,cpp}`, sem `Settings::` dentro do tema: o registro recebe funções da janela). Cada entrada: ID público estável, tipo (`enum` com as opções e seus textos traduzidos, ou `range` com mínimo, máximo e passo), ler o valor efetivo, escrever, escopo (`global` ou `per-game`, pelo `UsingGlobal()` da opção) e um sinal de mudança. Entradas da 7a: `video.antialiasing` (enum, opções e textos de `ConfigurationShared::anti_aliasing_texts_map`) e `audio.volume` (range 0 a 200, passo 1, página 5).
-2. **Uma operação por ajuste, partilhada:** `MainWindow::SetAntiAliasing(mode)` e `MainWindow::SetVolume(percent)` passam a ser o único caminho de escrita, chamado pelo botão de AA (clique e menu), pelo slider e pelo menu do volume, pelos atalhos de volume e pelo registro. Cada uma grava como o nativo grava hoje (`SetValue` no mesmo escopo; o volume desfaz o mudo, como o slider), atualiza o indicador nativo (`UpdateAAText`, `UpdateVolumeUI`) e emite a mudança que o registro repassa. Assim o indicador padrão e o do tema mostram o mesmo valor, venha a mudança de onde vier.
-3. **Folha `setting`** (`key`, camada `ui`, em qualquer contêiner, inclusive `panel`): enum vira combo, range vira slider com o valor ao lado; o rótulo é o texto do emulador; `look` opcional como nas outras folhas. Escopo `per-game` aparece no rótulo ("(this game)"). A sincronização põe o valor no widget com os sinais bloqueados: abrir, trocar de tema, prévia e sincronizar **nunca** escrevem; só a ação do jogador escreve. `key` fora do registro é erro com caminho JSON.
-4. **Comando `settings-menu:<panel>`** em `actions`: abre um menu com as folhas `setting` do `panel` nomeado, na ordem declarada (enum vira submenu com o valor marcado; range vira um slider num `QWidgetAction`). Painel ausente, que não seja `panel` ou sem nenhuma folha `setting` é erro com caminho JSON. Um mesmo painel alimenta a superfície e o menu.
-5. **Rastro:** cada escrita vinda do tema dá uma linha de log (ID, valor, escopo, "theme").
-6. **Dono do registro** (fecha `8.20-B1`): no programa há um só registro, o real, criado pela `MainWindow` e passado ao `ThemeHost` na construção; prévia e commit usam o mesmo, que a prévia só lê (escrever na prévia é ação do jogador, e grava). O registro simulado, que conta escritas, existe só no harness, injetado na construção do host do teste; nada troca o registro de um host vivo.
-7. **Sem reentrada** (fecha `8.20-B2`): `UpdateVolumeUI` e `UpdateAAText` põem o valor nos controles nativos com `QSignalBlocker`, como a folha do tema; só o gesto do jogador chega a `SetVolume`/`SetAntiAliasing`. Teste: `SetVolume` emite a mudança uma vez e sincronizar com valor diferente não desfaz o mudo.
+1. **Entrada `video.vsync`** (enum) no registro. As opções são os modos de apresentação que o dispositivo ativo aceita, pela mesma regra de `ConfigureGraphics::PopulateVSyncModeSelection` (verificado em `src/yuzu/configuration/configure_graphics.cpp`): Vulkan com dispositivo escolhido usa `vk_device_records[Settings::values.vulkan_device].vsync_support` da `MainWindow`; os outros backends usam `default_present_modes` (`src/qt_common/util/vk.h`); modo sem nome traduzido não entra. `TranslateVSyncMode` e a conversão modo ↔ `VSyncMode` saem do diálogo para `src/qt_common/util/vk.{h,cpp}`, chamadas pelo diálogo e pelo registro: uma lista só.
+2. **Disponibilidade:** backend `Null` deixa a entrada indisponível, e a folha e o item de menu ficam desligados com o motivo no tooltip ("Not available with the Null renderer"); o registro ganha `available` e `reason`, que a 8.20 ainda não tinha. Índice de dispositivo fora de `vk_device_records` é indisponível com motivo e linha de log, nunca um padrão silencioso.
+3. **Valor fora da lista** (o dispositivo mudou, ou o arquivo de configuração traz um modo que este dispositivo não tem): a folha mostra o valor atual como entrada desligada "<modo> (not supported here)" e não escreve; uma linha de log por mudança de lista. O jogador escolhe outro modo para sair dele.
+4. **Escrita:** `MainWindow::SetVSyncMode(mode)`, único caminho do tema, grava como o diálogo grava (`vsync_mode.SetValue`, no escopo de `UsingGlobal()`, com "(this game)" como na 8.20). Momento de aplicação: o mesmo do OK em Configurar → Gráficos hoje; quem lê é `ChooseSwapPresentMode` (`src/video_core/renderer_vulkan/vk_swapchain.cpp`) ao criar a swapchain. O tema não força recriação. O aceite confere e anota quando a troca aparece num jogo rodando.
+5. **Lista que muda:** depois do OK em Configurar (e em Propriedades do jogo), a `MainWindow` recalcula as opções e avisa o registro; a folha refaz o combo com os sinais bloqueados, sem escrever (regra da 8.20 item 3). O menu monta as opções na hora de abrir.
+6. **Log por gesto** (deixa da revisão da 7a): o slider do tema escreve a cada passo, como o nativo, mas a linha de log da escrita sai uma vez por gesto (ao soltar o slider ou fechar o menu), com o valor final; vale para o volume da 7a também.
 
-Fora, com o motivo: botão próprio na barra de status nativa (ela já tem AA e volume; o tema põe o botão do menu na sua própria faixa); `audio.mute` como ajuste (já existe o comando `mute-toggle`); VSync (7b, precisa dos modos de apresentação de `ConfigureGraphics`).
+Fora, com o motivo: "restaurar global" (fica no diálogo por jogo); forçar a recriação da swapchain ao trocar (mudaria o momento de aplicação do nativo); as regras do `frame_gen` e do modo turbo, que o renderizador já aplica por cima da escolha.
 
-Testes: manifesto (`setting` com chave registrada e desconhecida; `settings-menu` com painel ausente, que não é `panel`, sem folha `setting`); harness Qt com registro simulado: folha e menu mostram o mesmo valor; mudar pela folha chama a escrita uma vez; mudança externa atualiza a folha sem escrever; trocar de tema e abrir a prévia não escrevem; escopo `per-game` aparece. Mutantes só no código tocado. `THEMES.md` publica a lista de ajustes registrados, tipo e escopo.
+Testes: harness Qt com registro simulado: lista de opções trocada refaz a folha sem escrever; valor fora da lista aparece desligado e não escreve; indisponível desliga com motivo; escolha escreve uma vez. Teste da extração: os textos e a conversão em `qt_common/util/vk` dão o mesmo que o diálogo dava (casos dos quatro modos e de um modo sem nome). Manifesto: `video.vsync` aceito. Mutantes só no código tocado. Dado: o painel `quick` do EmuAmp ganha a folha `video.vsync`.
 
-Aceite no Windows: um tema com AA e volume num `panel` e o mesmo painel num `settings-menu`; mudar AA pelo tema muda o botão nativo e vice-versa; volume pelo atalho move o slider do tema; num jogo com configuração própria, o rótulo diz "(this game)" e a escrita fica nele; reiniciar mantém os valores como o controle nativo mantém (o global sempre; o por jogo, se o nativo o mantiver, o que o aceite confere e anota).
+Aceite no Windows: as opções do tema são as mesmas do diálogo no mesmo dispositivo; trocar no tema muda o diálogo e vice-versa; com o jogo rodando, anotar quando a troca aparece; num jogo com configuração própria, "(this game)".
 
-**Parecer de desenho (revisor, 2026-12-01):** dois [B], `8.20-B1` (dono do registro simulado na prévia) e `8.20-B2` (reentrada do slider de volume), fechados pelos itens 6 e 7 (planejador, mesmo dia); a [D] da persistência por jogo entrou no aceite.
-
-### 8.21 Relato: ajustes no tema, AA e volume (codador, 2026-12-01; `beffb40e..ae3c615c`)
-
-```text
-Item: 7a (desenho 8.20). Commits: `beffb40e..ae3c615c` (5 commits). Relato: `desenho-tecnico-ui-temas.md` 8.21.
-Harnesses: theme-manifest-harness: 835 asserções, schema_check 622 casos, path_lint 60 arquivos; qt-library-harness: 17 casos / 3892 asserções (100%) e 17 / 3908 (150%).
-Mutações: 14 de 14 derrubadas por asserção (4 no leitor, 10 no Qt: bloqueios da folha e do menu, ressincronia, escopo, faixa, registro no host, bloqueio e aviso do volume e do AA, desmudo do SetVolume); controle: sem mutação, os dois runs passam.
-msvc-check: 13 arquivos, 4 checked, 9 not checked (Qt), 0 achados; qt-check `beffb40e`: 36 ok, 0 fail (clang++ com shadow e captura).
-Não compilou na nuvem: nenhum (main_window.cpp só em -fsyntax-only pelo qt-check; MainWindow não liga no harness).
-Só o Windows confirma: o aceite de 8.20 (linha em `windows-pending.md`), com o EmuAmp (botão AA/VOL sobre o painel oculto `quick`).
-Custo esperado: nenhum caminho por draw, report ou dispatch tocado; o aviso de mudança corre só quando o indicador nativo é atualizado.
-Lacunas locais decididas: IDs públicos em `setting_ids.h` sem Qt (o leitor não liga Qt); `SettingRegistry::NotifyChanged` chamado em `UpdateAAText`/`UpdateVolumeUI`, não só em Set*; `look` da folha só com `font`, `size`, `color`; rótulo do botão de menu "Quick settings" ou o `label` do item.
-Parei por: fim da entrega.
-```
-
-- Teste da janela: `MainWindow` não liga no harness; `SetVolume`, `SetAntiAliasing`, `UpdateAAText` e `UpdateVolumeUI` são extraídos do texto de `main_window.cpp` para um fixture (`native_settings.inc`, como `theme_choice.inc`) e testados com `Settings::values` reais. A ligação do slider ao `SetVolume` no teste é a do harness, não a do código. (verificado)
-- O aviso fica nas funções de sincronização: um diálogo de configuração ou a troca de jogo que chama `UpdateStatusButtons` também atualiza o tema sem escrever, e `SetVolume` emite uma vez. (verificado, harness)
-- A roda do botão de volume passou a pedir o valor (`VolumeRequested`) e o `SetVolume` grava; antes desmutava por reentrada do slider, agora por `SetVolume`, o mesmo efeito. (verificado no código)
-- Textos dos ajustes ficam no idioma da abertura (como o botão nativo de AA, que já não retraduzia). (hipótese de impacto pequeno)
-- O `QSignalBlocker` no combo da folha é defensivo (`activated` só vem do jogador); a mutação dele não cai e não entrou na conta.
-
-Os rascunhos 4.2 e 8.1b, o de vídeo e efeitos da v1.1 e, aprovados em 2026-12-01, o desenho 8.8, os relatos 8.14 e 8.15 e os pares 8.16/8.17 (4.2) e 8.18/8.19 (8.1b) estão no [registro](history/desenho-tecnico-ui-temas-record.md).
+Os rascunhos 4.2 e 8.1b, o de vídeo e efeitos da v1.1 e, aprovados em 2026-12-01, o desenho 8.8, os relatos 8.14 e 8.15 e os pares 8.16/8.17 (4.2), 8.18/8.19 (8.1b) e 8.20/8.21 (7a) estão no [registro](history/desenho-tecnico-ui-temas-record.md).
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
-**Forma vigente:** desenho 8.20 (seção 8), que troca `ui.panels`, `panelLink` e a página com Voltar pelo `panel` da 8.4 e pelo comando `settings-menu:<panel>`; o exemplo abaixo é o desenho original, mantido pelo vínculo e pelo aceite.
+**Forma vigente:** desenho 8.20 (aprovado, no registro) e 8.22 (VSync), que troca `ui.panels`, `panelLink` e a página com Voltar pelo `panel` da 8.4 e pelo comando `settings-menu:<panel>`; o exemplo abaixo é o desenho original, mantido pelo vínculo e pelo aceite.
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.
 
