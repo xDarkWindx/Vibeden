@@ -212,8 +212,11 @@ GROUPS = [
         "test": "src/tests/video_core/list_page_copies.cpp",
         "tag": "[list-page-copies]",
         "mutations": {
-            "lpc-producer-not-queued": ("                if (std::find(pending.begin(), pending.end(), page) == pending.end()) {\n                    pending.push_back(page);\n                }", "                (void)pending;"),
-            "lpc-producer-queued-twice": ("                if (std::find(pending.begin(), pending.end(), page) == pending.end()) {", "                if (true) {"),
+            "lpc-producer-not-queued": ("                if (!entry.queued) {\n                    entry.queued = true;\n                    pending.push_back(page);\n                }", "                (void)pending;"),
+            # docs/critical-path-study.md 10.156: the pending-list membership is an entry field (twice: noted again while queued;
+            # noreset: TakePending leaves the field set, so a taken page is never queued again).
+            "lpc-producer-queued-twice": ("                if (!entry.queued) {", "                if (true) {"),
+            "lpc-take-pending-keeps-queued": ("                it->second.queued = false;", "                (void)it;"),
             "lpc-other-kind-not-stale": ("                entry.stale = true;\n                entry.stale_kind = kind;", "                entry.stale_kind = kind;"),
             "lpc-stale-kind-lost": ("                entry.stale_kind = kind;\n                if (kind", "                if (kind"),
             "lpc-delete-keeps-staging": ("                if (kind == MutationKind::Delete && entry.has_copy) {\n                    Retire(entry);\n                }", "                (void)entry;"),
