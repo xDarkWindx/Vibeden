@@ -491,6 +491,34 @@ void SetChannel(const VideoCommon::RenderThread::Channel<>* render) {
 }
 } // namespace LotCensusReport
 
+/// docs/critical-path-study.md 10.152 SB2 (download_lots=positional): where the calling thread stands for the buffer cache's
+/// download lots, read under the buffer cache's lock. `context` is the render channel, handed before the render thread
+/// starts and taken back after it is joined (BufferCache::SetDownloadLotSeat). Thread-local reads and one acquire load of
+/// the channel's played position; no lock, no wait.
+namespace DownloadLotSeat {
+namespace DL = VideoCommon::DownloadLots;
+static_assert(DL::kSlots == VideoCommon::RenderThread::RingCapacity,
+              "a pending lot per slot of the render thread's packet ring (SB2-B1)");
+
+DL::Seat Read(const void* context) noexcept {
+    const auto& render = *static_cast<const VideoCommon::RenderThread::Channel<>*>(context);
+    DL::Seat seat;
+    seat.played = render.Played();
+    seat.position = seat.played;
+    if (render.OnRender()) {
+        // Rule 3: inside posted packet p, p once its commands are recorded, p - 1 before; a lent body, what is played.
+        seat.in_order = true;
+        seat.position = DL::PlayingPosition(render.PlayingNumber(),
+                                            VideoCommon::RenderThread::RenderCap::PlayedDone(), seat.played);
+    } else if (DL::fence_thread) {
+        seat.in_order = true; // rule 2: it delivers fences up to what is played
+    } else if (RenderHalves::phase == RenderHalves::Phase::EHalf && RenderHalves::continuation != nullptr) {
+        seat.preparing = RenderHalves::continuation->number; // rule 1: the back inside a posted packet's half
+    }
+    return seat;
+}
+} // namespace DownloadLotSeat
+
 /// EDEN_LOCK_HOLD_CENSUS=1 (docs/critical-path-study.md 10.125 P3, measurement counter of AGENTS.md 4.1, removed once
 /// 10.124 item 4 is answered): how long threads that are neither the back nor the render thread hold the buffer or
 /// texture cache mutex, per site. Off: one read of a static bool per site. On: two steady_clock reads per counted take.
@@ -1551,6 +1579,18 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             if (LotCensusReport::Enabled()) {
                 LotCensusReport::SetChannel(render_thread.get()); // EDEN_LOT_CENSUS (SB1): before the render thread runs
             }
+            if (Core::Policy::Session().download_lots == Core::Policy::DownloadLots::Positional) {
+                // docs/critical-path-study.md 10.152 SB2: the seat before the render thread runs (taken back in StopThreads).
+                std::scoped_lock lock{buffer_cache.mutex};
+                if (buffer_cache.SetDownloadLotSeat(&DownloadLotSeat::Read, render_thread.get())) {
+                    LOG_INFO(Render_Vulkan,
+                             "[DownloadLots] download_lots=positional (foundation, docs/critical-path-study.md 10.152 SB2): "
+                             "a download the back queues while it prepares a posted packet waits in that packet's lot; "
+                             "the back folds the lots of played packets before it uses a slot, a commit takes the lots up "
+                             "to its position; counters on the \"Download lots\" line (slot refusals and played lots left "
+                             "must be 0)");
+                }
+            }
             render_thread->Start(&StartRenderThread, &gpu);
             // E follows the thread that runs the methods: the split's back when it starts, the front when it stops (a
             // bind does not come when the channel stays the same).
@@ -1612,6 +1652,10 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                      "same order (docs/draw-path-plan.md 29 E2, E4)",
                      RT::ModeName(mode));
         }
+    }
+    if (Core::Policy::Session().download_lots == Core::Policy::DownloadLots::Positional && !render_thread) {
+        LOG_WARNING(Render_Vulkan, "[DownloadLots] download_lots=positional is inactive: no render thread (render_thread "
+                                   "off or refused); every download goes to the cache's lot, as with direct");
     }
     // PD2-E5-M1: macro_query_reads=stale acts only with render_thread=on (also refused ones count as not on); said when it
     // cannot (nothing fails silently).
@@ -2056,6 +2100,11 @@ void RasterizerVulkan::StopThreads() {
         render_thread->Stop();
         if (LotCensusReport::Enabled()) {
             LotCensusReport::SetChannel(nullptr); // EDEN_LOT_CENSUS (SB1): R is joined; the probes read no channel from here on
+        }
+        if (Core::Policy::Session().download_lots == Core::Policy::DownloadLots::Positional) {
+            // docs/critical-path-study.md 10.152 SB2: R is joined; the lots still pending join the cache's.
+            std::scoped_lock lock{buffer_cache.mutex};
+            (void)buffer_cache.SetDownloadLotSeat(nullptr, nullptr);
         }
         // R is joined and played every posted packet: no position is left to cover, and the counter goes with the
         // channel when the rasterizer is freed (an image leaving after this, at the cache's teardown, raises none).

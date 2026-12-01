@@ -64,8 +64,11 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// posted_dispatch (docs/critical-path-study.md 10.153 DC3) at its default (off) is the last on every line.
-const std::string posted_dispatch_default = ", posted_dispatch=off (origin: default; compat; boundary: process)";
+// download_lots (docs/critical-path-study.md 10.152 SB2) at its default (direct) is the last on every line.
+const std::string download_lots_default = ", download_lots=direct (origin: default; compat; boundary: process)";
+// posted_dispatch (docs/critical-path-study.md 10.153 DC3) at its default (off) comes before it.
+const std::string posted_dispatch_default =
+    ", posted_dispatch=off (origin: default; compat; boundary: process)" + download_lots_default;
 // read_landing (docs/critical-path-study.md 10.163 LR1) at its default (entry) comes before it.
 const std::string read_landing_default =
     ", read_landing=entry (origin: default; compat; boundary: process)" + posted_dispatch_default;
@@ -1079,7 +1082,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 43);
+    CHECK(P::kEntries.size() == 44);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2118,7 +2121,7 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 17);
+    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 18);
 }
 
 TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify selectable, said in the effective line; no "
@@ -2191,7 +2194,7 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
     CHECK(static_cast<int>(P::ExactQueryFlush::Off) == 0);
     CHECK(static_cast<int>(P::ExactQueryFlush::On) == 1);
     CHECK(static_cast<int>(P::ExactQueryFlush::Verify) == 2);
-    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 16);
+    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 17);
 }
 
 TEST_CASE("policy payload_query_on_engine: on by default (10.125), off, verify (10.133) and fence (10.129 Q1) "
@@ -2284,7 +2287,7 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off, verify (
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::On) == 1);
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::Verify) == 2);
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::Fence) == 3);
-    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 15);
+    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 16);
 }
 
 TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectable, said in the effective line; no alias",
@@ -2351,7 +2354,7 @@ TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectab
     CHECK(static_cast<int>(P::ListCutRenderWait::All) == 0);
     CHECK(static_cast<int>(P::ListCutRenderWait::Mark) == 1);
     CHECK(static_cast<int>(P::ListCutRenderWait::Verify) == 2);
-    CHECK(P::IndexOf("list_cut_render_wait") == P::kEntries.size() - 14);
+    CHECK(P::IndexOf("list_cut_render_wait") == P::kEntries.size() - 15);
 }
 
 TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable, said in the effective line; no alias",
@@ -2422,7 +2425,7 @@ TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable
     CHECK(static_cast<int>(P::ListCutTarget::Sync) == 0);
     CHECK(static_cast<int>(P::ListCutTarget::Writer) == 1);
     CHECK(static_cast<int>(P::ListCutTarget::Verify) == 2);
-    CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 13);
+    CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 14);
 }
 
 TEST_CASE("policy posted_blit: on by default (10.163 item 5), off and verify selectable, said in the effective line; no "
@@ -2488,7 +2491,7 @@ TEST_CASE("policy posted_blit: on by default (10.163 item 5), off and verify sel
     CHECK(static_cast<int>(P::PostedBlit::Off) == 0);
     CHECK(static_cast<int>(P::PostedBlit::On) == 1);
     CHECK(static_cast<int>(P::PostedBlit::Verify) == 2);
-    CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 12);
+    CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 13);
 }
 
 TEST_CASE("policy wfi_guest_sync: carry by default (10.163 item 5), refuse and verify selectable, said in the effective "
@@ -2562,7 +2565,7 @@ TEST_CASE("policy wfi_guest_sync: carry by default (10.163 item 5), refuse and v
     CHECK(static_cast<int>(P::WfiGuestSync::Refuse) == 0);
     CHECK(static_cast<int>(P::WfiGuestSync::Carry) == 1);
     CHECK(static_cast<int>(P::WfiGuestSync::Verify) == 2);
-    CHECK(P::IndexOf("wfi_guest_sync") == P::kEntries.size() - 11);
+    CHECK(P::IndexOf("wfi_guest_sync") == P::kEntries.size() - 12);
 }
 
 TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, said in the effective line; no alias",
@@ -2627,7 +2630,7 @@ TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, sa
     // The projection takes the mode's index (video_core/render_view.h CoalescedSignalWaitMode has the same values).
     CHECK(static_cast<int>(P::CoalescedSignalWait::Catchup) == 0);
     CHECK(static_cast<int>(P::CoalescedSignalWait::None) == 1);
-    CHECK(P::IndexOf("coalesced_signal_wait") == P::kEntries.size() - 10);
+    CHECK(P::IndexOf("coalesced_signal_wait") == P::kEntries.size() - 11);
 }
 
 TEST_CASE("policy posted_buffer_ops: off by default, staged and on selectable, said in the effective line; no alias",
@@ -2705,7 +2708,7 @@ TEST_CASE("policy posted_buffer_ops: off by default, staged and on selectable, s
     CHECK(static_cast<int>(P::PostedBufferOps::Off) == 0);
     CHECK(static_cast<int>(P::PostedBufferOps::Staged) == 1);
     CHECK(static_cast<int>(P::PostedBufferOps::On) == 2);
-    CHECK(P::IndexOf("posted_buffer_ops") == P::kEntries.size() - 9);
+    CHECK(P::IndexOf("posted_buffer_ops") == P::kEntries.size() - 10);
 }
 
 TEST_CASE("policy cpu_write_texture_notice: locked by default, map and verify selectable, said in the effective line; no "
@@ -2779,7 +2782,7 @@ TEST_CASE("policy cpu_write_texture_notice: locked by default, map and verify se
     CHECK(static_cast<int>(P::CpuWriteTextureNotice::Locked) == 0);
     CHECK(static_cast<int>(P::CpuWriteTextureNotice::Map) == 1);
     CHECK(static_cast<int>(P::CpuWriteTextureNotice::Verify) == 2);
-    CHECK(P::IndexOf("cpu_write_texture_notice") == P::kEntries.size() - 8);
+    CHECK(P::IndexOf("cpu_write_texture_notice") == P::kEntries.size() - 9);
 }
 
 TEST_CASE("policy compute_sides: joint by default, split selectable, said in the effective line; no alias", "[policy-pure]") {
@@ -2837,7 +2840,7 @@ TEST_CASE("policy compute_sides: joint by default, split selectable, said in the
     // The projection takes the mode's index (video_core/render_view.h ComputeSidesMode has the same values).
     CHECK(static_cast<int>(P::ComputeSides::Joint) == 0);
     CHECK(static_cast<int>(P::ComputeSides::Split) == 1);
-    CHECK(P::IndexOf("compute_sides") == P::kEntries.size() - 7);
+    CHECK(P::IndexOf("compute_sides") == P::kEntries.size() - 8);
 }
 
 TEST_CASE("policy posted_fence: off by default, on selectable, said in the effective line; no alias", "[policy-pure]") {
@@ -2897,7 +2900,7 @@ TEST_CASE("policy posted_fence: off by default, on selectable, said in the effec
     // The projection takes the mode's index (video_core/render_view.h PostedFenceMode has the same values).
     CHECK(static_cast<int>(P::PostedFence::Off) == 0);
     CHECK(static_cast<int>(P::PostedFence::On) == 1);
-    CHECK(P::IndexOf("posted_fence") == P::kEntries.size() - 6);
+    CHECK(P::IndexOf("posted_fence") == P::kEntries.size() - 7);
 }
 
 TEST_CASE("policy handle_table_read: lend by default, verify selectable, said in the effective line; staged is not a mode; no alias",
@@ -2957,7 +2960,7 @@ TEST_CASE("policy handle_table_read: lend by default, verify selectable, said in
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::HandleTableRead::Lend) == 0);
     CHECK(static_cast<int>(P::HandleTableRead::Verify) == 1);
-    CHECK(P::IndexOf("handle_table_read") == P::kEntries.size() - 5);
+    CHECK(P::IndexOf("handle_table_read") == P::kEntries.size() - 6);
 }
 
 TEST_CASE("policy uniform_keep_index: sweep by default, page and verify selectable, said in the effective line; no alias",
@@ -3029,7 +3032,7 @@ TEST_CASE("policy uniform_keep_index: sweep by default, page and verify selectab
     CHECK(static_cast<int>(P::UniformKeepIndex::Sweep) == 0);
     CHECK(static_cast<int>(P::UniformKeepIndex::Page) == 1);
     CHECK(static_cast<int>(P::UniformKeepIndex::Verify) == 2);
-    CHECK(P::IndexOf("uniform_keep_index") == P::kEntries.size() - 4);
+    CHECK(P::IndexOf("uniform_keep_index") == P::kEntries.size() - 5);
 }
 
 TEST_CASE("policy render_marks: sticky by default, ledger and verify selectable, said in the effective line; no alias",
@@ -3100,7 +3103,7 @@ TEST_CASE("policy render_marks: sticky by default, ledger and verify selectable,
     CHECK(static_cast<int>(P::RenderMarks::Sticky) == 0);
     CHECK(static_cast<int>(P::RenderMarks::Ledger) == 1);
     CHECK(static_cast<int>(P::RenderMarks::Verify) == 2);
-    CHECK(P::IndexOf("render_marks") == P::kEntries.size() - 3);
+    CHECK(P::IndexOf("render_marks") == P::kEntries.size() - 4);
 }
 
 TEST_CASE("policy read_landing: entry by default, batch selectable, said in the effective line; no alias",
@@ -3150,7 +3153,7 @@ TEST_CASE("policy read_landing: entry by default, batch selectable, said in the 
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::ReadLanding::Entry) == 0);
     CHECK(static_cast<int>(P::ReadLanding::Batch) == 1);
-    CHECK(P::IndexOf("read_landing") == P::kEntries.size() - 2);
+    CHECK(P::IndexOf("read_landing") == P::kEntries.size() - 3);
 }
 
 TEST_CASE("policy posted_dispatch: off by default, on selectable, said in the effective line; no verify, no alias",
@@ -3172,7 +3175,8 @@ TEST_CASE("policy posted_dispatch: off by default, on selectable, said in the ef
             ", posted_dispatch=on (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md 10.153 "
             "DC3): a direct compute dispatch is posted to the render thread instead of catching it up; its texture half "
             "and its dispatch are recorded there (render_thread=on and compute_sides=split; inactive otherwise, said in "
-            "the log); boundary: process)"));
+            "the log); boundary: process)" +
+            download_lots_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "posted_dispatch=on,compute_sides=split"}});
@@ -3185,7 +3189,7 @@ TEST_CASE("policy posted_dispatch: off by default, on selectable, said in the ef
         CHECK(s.posted_dispatch == P::PostedDispatch::Off);
         CHECK(P::Sel(s.resolution, "posted_dispatch").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", posted_dispatch=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", posted_dispatch=off (origin: EDEN_POLICY; compat; boundary: process)" + download_lots_default));
     }
     for (const char* raw : {"posted_dispatch=On", "posted_dispatch=1", "posted_dispatch=", "posted_dispatch=verify",
                             "posted_dispatch=split", "posted_dispatch=on,posted_dispatch=off"}) {
@@ -3208,5 +3212,56 @@ TEST_CASE("policy posted_dispatch: off by default, on selectable, said in the ef
     // The projection takes the mode's index (video_core/render_view.h PostedDispatchMode has the same values).
     CHECK(static_cast<int>(P::PostedDispatch::Off) == 0);
     CHECK(static_cast<int>(P::PostedDispatch::On) == 1);
-    CHECK(P::IndexOf("posted_dispatch") == P::kEntries.size() - 1);
+    CHECK(P::IndexOf("posted_dispatch") == P::kEntries.size() - 2);
+}
+
+TEST_CASE("policy download_lots: direct by default, positional selectable, said in the effective line; no verify, no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.152 SB2 (foundation): the buffer cache's download lots by packet position.
+    CHECK(Resolve().download_lots == P::DownloadLots::Direct);
+    CHECK(P::Sel(Resolve().resolution, "download_lots").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "download_lots").mode == 0);
+    CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(download_lots_default));
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "download_lots=positional"}});
+        CHECK(s.download_lots == P::DownloadLots::Positional);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "download_lots").origin == M::Origin::Policy);
+        // It moves no other policy: the render thread it acts under is not turned on by it (the log says it is inactive).
+        CHECK(s.render_thread == Resolve().render_thread);
+        CHECK(s.posted_dispatch == P::PostedDispatch::Off);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", download_lots=positional (origin: EDEN_POLICY; experimental: foundation (critical-path-study.md 10.152 "
+            "SB2): a download the back queues while it prepares a posted packet waits in that packet's lot until a commit "
+            "at or after the packet takes it (render_thread=on; inactive otherwise, said in the log); boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "download_lots=direct"}});
+        CHECK(s.download_lots == P::DownloadLots::Direct);
+        CHECK(P::Sel(s.resolution, "download_lots").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", download_lots=direct (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    for (const char* raw : {"download_lots=Positional", "download_lots=1", "download_lots=", "download_lots=verify",
+                            "download_lots=position", "download_lots=positional,download_lots=direct"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.download_lots == P::DownloadLots::Direct); // an invalid value keeps the default
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("download_lots")];
+    CHECK(entry.name == "download_lots");
+    REQUIRE(entry.modes.size() == 2);
+    CHECK(entry.modes[0].name == "direct");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "positional");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    // The projection takes the mode's index (video_core/buffer_cache/download_lots.h Mode has the same values).
+    CHECK(static_cast<int>(P::DownloadLots::Direct) == 0);
+    CHECK(static_cast<int>(P::DownloadLots::Positional) == 1);
+    CHECK(P::IndexOf("download_lots") == P::kEntries.size() - 1);
 }

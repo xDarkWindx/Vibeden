@@ -885,6 +885,11 @@ public:
         }
         return playing && replay_done && nothing_posted_after;
     }
+    /// The calling thread plays a posted packet whose commands are recorded (Done). docs/critical-path-study.md 10.152 SB2
+    /// rule 3: a commit after Done takes the packet's own download lot, one before it does not.
+    [[nodiscard]] static bool PlayedDone() noexcept {
+        return playing && replay_done;
+    }
 
 private:
     static inline thread_local bool lent{false};

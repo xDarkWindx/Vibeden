@@ -132,6 +132,11 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                                 "(native_read_back=fence, OpenGL, or no memory maps); nothing changes");
         }
     }
+    if (download_lots_policy && IS_OPENGL) {
+        // docs/critical-path-study.md 10.152 SB2: only the Vulkan rasterizer hands a seat (and says the mode itself).
+        LOG_WARNING(HW_GPU, "[DownloadLots] download_lots=positional is inactive on OpenGL (no render thread): every "
+                            "download goes to the cache's lot, as with direct");
+    }
     // docs/draw-path-plan.md 32.30 item 2 (BC-G1, always on since E1-B): the geometry memos, said.
     LOG_INFO(HW_GPU,
              "[GeometryBindMemo] a vertex or index binding is kept for the same registers, mapping and buffers, and a range "
@@ -543,6 +548,7 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
                 copies.taken.ForEach([this](DAddr lower, DAddr upper) {
                     VideoCommon::LotCensus::NoteSub(VideoCommon::LotCensus::Lot::Early, !early_pending.Empty()); // EDEN_LOT_CENSUS (SB1)
                     early_pending.Subtract(lower, upper - lower);
+                    SubtractFromLots(VideoCommon::DownloadLots::Kind::Early, lower, upper - lower); // SB2 rule 2
                 });
             }
             last_read_download_tick = RecordReadDownload(copies, groups);
@@ -737,6 +743,7 @@ u64 BufferCache<P>::CollectReadCopiesKept(DAddr device_addr, u64 size, ReadCopie
     fence_rewrites.Dropped(device_addr, size); // SB2-B2: no fence copy lands here any more
     async_downloads.DeleteAll(device_addr, size);
     uncommitted_gpu_modified_ranges.Subtract(device_addr, size);
+    SubtractFromLots(VideoCommon::DownloadLots::Kind::Download, device_addr, size); // SB2 rule 2
     for (auto& interval_set : committed_gpu_modified_ranges) {
         interval_set.Subtract(device_addr, size);
     }
@@ -771,6 +778,21 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
             runtime.CopyBuffer(entry.staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
             ++groups;
             first = end;
+        }
+        if (download_lots_positional && !lot_ring.Empty()) [[unlikely]] {
+            // docs/critical-path-study.md 10.159 SB2-B2 for the early copy and the read downloads (download_lots=positional):
+            // the GPU writes waiting in a lot after this thread's position are not the bytes these copies take; their
+            // landing leaves them GPU-written, as ReadDownloads::GpuRewrote does for a write after the copy.
+            const u64 position = LotSeat().position;
+            u64 later = 0;
+            for (const VideoCommon::ReadDownloads::Copy& copy : entry.copies) {
+                later += ForEachLaterWrite(position, copy.addr, copy.size, [&entry](DAddr lower, DAddr upper) {
+                    entry.clean.Subtract(lower, upper - lower);
+                });
+            }
+            if (later != 0 && VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_lots_later_bytes, later);
+            }
         }
         // docs/draw-path-plan.md 32.188: an early entry goes with the next submission (its hook flushes after the locks).
         entry.tick = early ? runtime.CurrentTick() : runtime.SubmitForHostRead();
@@ -1065,7 +1087,13 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
 template <class P>
 bool BufferCache<P>::RecordEarlyDownloads() {
     if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
-        if (!read_back_early || early_pending.Empty()) {
+        if (!read_back_early) {
+            return false;
+        }
+        if (download_lots_positional) [[unlikely]] {
+            (void)TakeLots(); // SB2 rule 3: the early copy takes the early lots up to its position
+        }
+        if (early_pending.Empty()) {
             return false;
         }
         // EDEN_EARLY_LAND_FIRST=1 (experiment, critical-path-study 10.125 X2): the copies the device already ran land
@@ -1300,6 +1328,7 @@ void BufferCache<P>::ClearDownload(DAddr device_addr, u64 size, VideoCommon::Lot
     fence_rewrites.Dropped(device_addr, size); // SB2-B2: no fence copy lands here any more
     async_downloads.DeleteAll(device_addr, size);
     uncommitted_gpu_modified_ranges.Subtract(device_addr, size);
+    SubtractFromLots(VideoCommon::DownloadLots::Kind::Download, device_addr, size); // SB2 rule 2
     for (auto& interval_set : committed_gpu_modified_ranges) {
         interval_set.Subtract(device_addr, size);
     }
@@ -1824,7 +1853,62 @@ void BufferCache<P>::FlushCachedWrites() {
 
 template <class P>
 bool BufferCache<P>::HasUncommittedFlushes() const noexcept {
-    return !uncommitted_gpu_modified_ranges.Empty() || !committed_gpu_modified_ranges.empty();
+    // download_lots=positional (docs/critical-path-study.md 10.152 SB2): a lot waiting for its packet counts too (a fence
+    // with nothing up to its position then copies nothing, as a stub would).
+    return !uncommitted_gpu_modified_ranges.Empty() || !committed_gpu_modified_ranges.empty() ||
+           (download_lots_positional && lot_ring.HasPending(VideoCommon::DownloadLots::Kind::Download));
+}
+
+template <class P>
+void BufferCache<P>::AddToLot(VideoCommon::DownloadLots::Kind kind, DAddr addr, u64 size) {
+    namespace DL = VideoCommon::DownloadLots;
+    if (download_lots_positional) [[unlikely]] {
+        const DL::Seat seat = LotSeat();
+        if (DL::GoesPending(DL::Mode::Positional, seat)) {
+            const DL::AddOutcome outcome = lot_ring.Add(kind, seat.preparing, seat.played, addr, size, LotCacheOf());
+            if (VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_lots_back_folds, outcome.folded);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_lots_pending_adds,
+                                            outcome.added ? 1 : 0);
+            }
+            if (outcome.added) {
+                return;
+            }
+            // A slot still held by a packet not played: the back waits for its slot before the half, so this must not
+            // happen. The addition joins the cache's lot, as with direct (a commit before the packet may copy too early).
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_lots_slot_refusals, 1);
+            if (!std::exchange(lot_error_logged, true)) {
+                LOG_ERROR(HW_GPU, "[DownloadLots] the lot of packet {} found its slot held by a packet not played ({} "
+                                  "played): added to the cache's lot; counted as slot refusals (must be 0)",
+                          seat.preparing, seat.played);
+            }
+        }
+    }
+    LotCacheOf()(kind).Add(addr, size);
+}
+
+template <class P>
+u64 BufferCache<P>::TakeLots() {
+    namespace DL = VideoCommon::DownloadLots;
+    const DL::Seat seat = LotSeat();
+    if (lot_ring.Empty()) {
+        return seat.position;
+    }
+    const std::uint32_t taken = lot_ring.FoldUpTo(seat.position, LotCacheOf());
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_lots_taken, taken);
+    }
+    // Every lot of a packet played by the time of the commit is taken: a position below `played` would leave outputs of
+    // the GPU's past to a later fence.
+    if (const std::uint32_t left = lot_ring.HeldUpTo(seat.played); left != 0) [[unlikely]] {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_lots_left_played, left);
+        if (!std::exchange(lot_error_logged, true)) {
+            LOG_ERROR(HW_GPU, "[DownloadLots] a commit at position {} left {} lots of packets played (up to {}); counted "
+                              "as played lots left (must be 0)",
+                      seat.position, left, seat.played);
+        }
+    }
+    return seat.position;
 }
 
 template <class P>
@@ -1843,6 +1927,9 @@ bool BufferCache<P>::ShouldWaitAsyncFlushes() const noexcept {
 
 template <class P>
 void BufferCache<P>::CommitAsyncFlushesHigh() {
+    // docs/critical-path-study.md 10.152 SB2 rule 3 (download_lots=positional): the lots up to this commit's position join
+    // the cache's; the later ones wait for a later commit.
+    const u64 lot_position = download_lots_positional ? TakeLots() : VideoCommon::DownloadLots::kEverything;
     // EDEN_LOT_CENSUS (SB1): who seals the lot, and whether a packet newer than the one the render thread plays is queued.
     VideoCommon::LotCensus::NoteCommit(VideoCommon::LotCensus::Lot::Download,
                                        !uncommitted_gpu_modified_ranges.Empty() || !committed_gpu_modified_ranges.empty());
@@ -1923,6 +2010,14 @@ void BufferCache<P>::CommitAsyncFlushesHigh() {
         const DAddr orig_device_addr = static_cast<DAddr>(second_copy.src_offset);
         async_downloads.Add(orig_device_addr, copy.size);
         fence_rewrites.Committed(orig_device_addr, copy.size); // SB2-B2: this copy takes every write marked before it
+        // ... but not one waiting in a lot after this commit's position (download_lots=positional): its mark stays.
+        if (const u64 later = ForEachLaterWrite(lot_position, orig_device_addr, copy.size,
+                                                [this](DAddr lower, DAddr upper) {
+                                                    fence_rewrites.Add(lower, upper - lower);
+                                                });
+            later != 0 && VideoCommon::BackStats::Enabled()) [[unlikely]] {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_lots_later_bytes, later);
+        }
         VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::InFlight); // EDEN_LOT_CENSUS (SB1)
         buffer.MarkUsage(copy.src_offset, copy.size);
         runtime.CopyBuffer(download_staging.buffer, buffer, copies, false);

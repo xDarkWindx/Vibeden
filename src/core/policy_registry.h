@@ -665,12 +665,26 @@ inline constexpr std::array<Machine::Mode, 2> kPostedDispatchModes{{
      "instead of catching it up; its texture half and its dispatch are recorded there (render_thread=on and "
      "compute_sides=split; inactive otherwise, said in the log)"},
 }};
+// download_lots (docs/critical-path-study.md 10.152 SB2, with 10.154 and SB2-B1 of 10.163; foundation, AGENTS.md 4.2;
+// video_core/buffer_cache/download_lots.h Mode, same values): the buffer cache's download lots (the fence's and early_pending).
+// "direct": every addition goes to the cache's lot, as before. "positional": an addition the back makes while it prepares a
+// posted packet waits in that packet's lot; the back folds the lots of the packets it sees played before it uses a slot, and
+// a commit takes the lots up to its position. Nothing changes for the game while every fence catches the render thread up
+// (the commit's position is then every packet). Acts only with render_thread=on on Vulkan (inactive otherwise, said in the
+// log as [DownloadLots]); counters on the "Download lots" line. No verify and no alias.
+inline constexpr std::array<Machine::Mode, 2> kDownloadLotsModes{{
+    {"direct", "compat", ""},
+    {"positional", "experimental",
+     "foundation (critical-path-study.md 10.152 SB2): a download the back queues while it prepares a posted packet waits "
+     "in that packet's lot until a commit at or after the packet takes it (render_thread=on; inactive otherwise, said "
+     "in the log)"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 43> kEntries{{
+inline constexpr std::array<Machine::Entry, 44> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -721,6 +735,7 @@ inline constexpr std::array<Machine::Entry, 43> kEntries{{
     {"render_marks", kRenderMarksModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"read_landing", kReadLandingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_dispatch", kPostedDispatchModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"download_lots", kDownloadLotsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -843,6 +858,10 @@ enum class ReadLanding : std::uint8_t { Entry = 0, Batch = 1 };
 /// video_core/render_view.h PostedDispatchMode has the same values).
 enum class PostedDispatch : std::uint8_t { Off = 0, On = 1 };
 
+/// Projection of download_lots, in the order of its modes (docs/critical-path-study.md 10.152 SB2;
+/// video_core/buffer_cache/download_lots.h Mode has the same values).
+enum class DownloadLots : std::uint8_t { Direct = 0, Positional = 1 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -925,6 +944,8 @@ struct Snapshot {
     ReadLanding read_landing;
     /// posted_dispatch (docs/critical-path-study.md 10.153 DC3): the mode (PostedDispatch).
     PostedDispatch posted_dispatch;
+    /// download_lots (docs/critical-path-study.md 10.152 SB2): the mode (DownloadLots).
+    DownloadLots download_lots;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -1022,6 +1043,7 @@ Snapshot Resolve(Reader&& reader) {
     const auto render_marks = static_cast<RenderMarks>(Sel(resolution, "render_marks").mode);
     const auto read_landing = static_cast<ReadLanding>(Sel(resolution, "read_landing").mode);
     const auto posted_dispatch = static_cast<PostedDispatch>(Sel(resolution, "posted_dispatch").mode);
+    const auto download_lots = static_cast<DownloadLots>(Sel(resolution, "download_lots").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -1031,7 +1053,7 @@ Snapshot Resolve(Reader&& reader) {
             list_cut_render_wait, list_cut_target, posted_blit, wfi_guest_sync, coalesced_signal_wait,
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
             posted_fence, handle_table_read,
-            uniform_keep_index, render_marks, read_landing, posted_dispatch};
+            uniform_keep_index, render_marks, read_landing, posted_dispatch, download_lots};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

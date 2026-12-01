@@ -29,6 +29,7 @@
 #include "common/common_types.h"
 #include "common/settings.h"
 #include "common/thread.h"
+#include "video_core/buffer_cache/download_lots.h"
 #include "video_core/delayed_destruction_ring.h"
 #include "video_core/gpu.h"
 #include "video_core/lot_census.h"
@@ -434,6 +435,8 @@ private:
         Common::SetCurrentThreadName("GPUFencingThread");
         Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         Common::SetCurrentThreadToPerformanceCores();
+        // docs/critical-path-study.md 10.152 SB2 rule 2: a lot subtraction here acts at the played position.
+        VideoCommon::DownloadLots::fence_thread = true;
         if (VideoCommon::LotCensus::Enabled()) {
             VideoCommon::LotCensus::fence_thread = true; // EDEN_LOT_CENSUS (SB1): the thread's own flag, read by its notes
         }

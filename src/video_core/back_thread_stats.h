@@ -518,6 +518,13 @@ struct Shared {
     /// docs/critical-path-study.md 10.159 SB2-B2 (10.163 section 3), with the statistics on, under the buffer cache's lock:
     /// the bytes a GPU write marked over a fence copy in flight, and the bytes a landing left GPU-written for that reason.
     std::atomic<u64> fence_rewrite_bytes{}, fence_rewrite_kept_bytes{};
+    /// docs/critical-path-study.md 10.152 SB2 (download_lots=positional), under the buffer cache's lock: with the statistics
+    /// on, the additions that waited in a packet's lot, the lots the back folded before an addition, the lots a commit or an
+    /// early copy took, and the bytes of later lots over a copy just recorded (SB2-B2, left GPU-written when it lands);
+    /// always counted ("must be 0", each logged once): additions refused by a slot of a packet not played (added to the
+    /// cache's lot instead), and lots of played packets a commit left behind.
+    std::atomic<u64> download_lots_pending_adds{}, download_lots_back_folds{}, download_lots_taken{},
+        download_lots_later_bytes{}, download_lots_slot_refusals{}, download_lots_left_played{};
     /// docs/draw-path-plan.md 32.186: by the reading guest thread, its wait split (ReadOpStamps): from the request to the
     /// start of the sync operation on the serving thread (its queue), the operation without the host GPU waits, those
     /// waits, and from the end of the operation to the reader's wake.

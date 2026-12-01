@@ -1492,6 +1492,25 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        "their copy landed {:.2f} MiB/s",
                        mib(rewrite_bytes), mib(rewrite_kept_bytes));
         }
+        // docs/critical-path-study.md 10.152 SB2: taken every window; printed with download_lots=positional, or when a
+        // "must be 0" counter is not.
+        const u64 lots_pending_adds = Take(shared.download_lots_pending_adds);
+        const u64 lots_back_folds = Take(shared.download_lots_back_folds);
+        const u64 lots_taken = Take(shared.download_lots_taken);
+        const u64 lots_later_bytes = Take(shared.download_lots_later_bytes);
+        const u64 lots_slot_refusals = Take(shared.download_lots_slot_refusals);
+        const u64 lots_left_played = Take(shared.download_lots_left_played);
+        if (Core::Policy::Session().download_lots == Core::Policy::DownloadLots::Positional || lots_slot_refusals != 0 ||
+            lots_left_played != 0) {
+            STATS_LINE(Storage, Medium, lots_slot_refusals != 0 || lots_left_played != 0,
+                       "Download lots (download_lots={}): additions waiting in a packet's lot {:.0f}/s; lots folded by "
+                       "the back {:.0f}/s, taken by commits and early copies {:.0f}/s; later writes over a copy just "
+                       "recorded {:.2f} MiB/s; must be 0: slot refusals {}, played lots left by a commit {}",
+                       Core::Policy::Session().download_lots == Core::Policy::DownloadLots::Positional ? "positional"
+                                                                                                       : "direct",
+                       per_s(lots_pending_adds), per_s(lots_back_folds), per_s(lots_taken), mib(lots_later_bytes),
+                       lots_slot_refusals, lots_left_played);
+        }
         // docs/draw-path-plan.md 32.186: where a read's wait goes, on average per read that flushed.
         const u64 queue_ticks = Take(shared.read_back_queue_ticks);
         const u64 op_ticks = Take(shared.read_back_op_ticks);

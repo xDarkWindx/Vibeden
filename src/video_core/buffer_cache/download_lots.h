@@ -39,6 +39,12 @@ inline constexpr std::size_t kKinds = 2;
 /// A subtraction reach or a position past every packet.
 inline constexpr std::uint64_t kEverything = (std::numeric_limits<std::uint64_t>::max)();
 
+/// The slots of the render thread's packet ring (render_thread.h RingCapacity; the rasterizer checks they agree).
+inline constexpr std::size_t kSlots = 64;
+
+/// Set once by the fence thread when it starts (fence_manager.h), its own: a subtraction there acts at the played position.
+inline thread_local bool fence_thread{false};
+
 /// Where the calling thread stands, read by the rasterizer's probe under the buffer cache's lock.
 struct Seat {
     /// The posted packet the back prepares now (its half), 0 otherwise.
@@ -51,6 +57,10 @@ struct Seat {
     /// pending addition.
     bool in_order{};
 };
+
+/// The rasterizer's reading of the calling thread's seat (`context`: its render channel), called under the buffer cache's
+/// lock by every thread that adds to, subtracts from or commits a lot.
+using SeatProbe = Seat (*)(const void* context) noexcept;
 
 /// Rule 3: the position of the render thread playing packet `playing` (0: between packets, or a lent body), `done` when the
 /// packet's commands are recorded.
@@ -78,7 +88,7 @@ struct AddOutcome {
 };
 
 /// The pending lots, one per slot of the render thread's packet ring (packet n in slot (n - 1) % Slots).
-template <std::size_t Slots = 64>
+template <std::size_t Slots = kSlots>
 class Ring {
     static_assert(Slots > 0 && Slots <= 64, "one bit per slot");
 

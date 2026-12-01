@@ -41,6 +41,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/compute_storage_mask.h"
+#include "video_core/buffer_cache/download_lots.h"
 #include "video_core/buffer_cache/fence_rewrites.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
@@ -488,7 +489,22 @@ public:
     /// pending (trap-early noted GPU writes over pages read before), whatever RecordEarlyDownloads records or drops.
     /// Changes nothing. Under the cache's lock, by E.
     [[nodiscard]] bool HasEarlyPending() const {
-        return !early_pending.Empty();
+        // download_lots=positional (docs/critical-path-study.md 10.152 SB2): or waiting in a packet's lot.
+        return !early_pending.Empty() ||
+               (download_lots_positional && lot_ring.HasPending(VideoCommon::DownloadLots::Kind::Early));
+    }
+
+    /// docs/critical-path-study.md 10.152 SB2 (download_lots=positional): the rasterizer hands its seat probe before the
+    /// render thread runs, and takes it back (null) once it is joined; every lot left pending then joins the cache's. Under
+    /// the cache's lock (the caller takes it). Returns whether the lots are kept by position from here on.
+    bool SetDownloadLotSeat(VideoCommon::DownloadLots::SeatProbe probe, const void* context) {
+        if (probe == nullptr) {
+            lot_ring.FoldUpTo(VideoCommon::DownloadLots::kEverything, LotCacheOf());
+        }
+        lot_seat_probe = probe;
+        lot_seat_context = context;
+        download_lots_positional = download_lots_policy && probe != nullptr;
+        return download_lots_positional;
     }
 
     /// EDEN_UBO_GPU_PAGE_FILTER=1 (experiment): a uniform buffer on pages the session's GPU-written bits never saw skips
@@ -1284,7 +1300,7 @@ private:
                 // docs/draw-path-plan.md 32.188 (trap-early): the parts over pages the guest read before are copied back
                 // at the next RecordEarlyDownloads (after the dispatch, or at the frame's end).
                 cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
-                    early_pending.Add(start, end - start);
+                    AddToLot(VideoCommon::DownloadLots::Kind::Early, start, end - start);
                     VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Early); // EDEN_LOT_CENSUS (SB1)
                 });
             }
@@ -1294,7 +1310,7 @@ private:
             return;
         }
         if (AsyncBufferDownloads()) {
-            uncommitted_gpu_modified_ranges.Add(addr, size);
+            AddToLot(VideoCommon::DownloadLots::Kind::Download, addr, size);
             VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Download); // EDEN_LOT_CENSUS (SB1)
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (docs/back-thread-split-plan.md 3.38)
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, size);
@@ -1302,7 +1318,7 @@ private:
             return;
         }
         cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
-            uncommitted_gpu_modified_ranges.Add(start, end - start);
+            AddToLot(VideoCommon::DownloadLots::Kind::Download, start, end - start);
             VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Download); // EDEN_LOT_CENSUS (SB1)
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, end - start);
@@ -1310,6 +1326,51 @@ private:
         });
     }
     std::deque<Common::RangeSet<DAddr>> committed_gpu_modified_ranges;
+
+    /// docs/critical-path-study.md 10.152 SB2: download_lots=positional, read once.
+    const bool download_lots_policy{Core::Policy::Session().download_lots == Core::Policy::DownloadLots::Positional};
+    /// The policy with a seat probe handed by the rasterizer (render_thread=on on Vulkan); under the cache's mutex.
+    bool download_lots_positional{};
+    VideoCommon::DownloadLots::SeatProbe lot_seat_probe{};
+    const void* lot_seat_context{};
+    /// The pending lots of the packets the back prepared and no addition or commit folded yet (under the cache's mutex).
+    VideoCommon::DownloadLots::Ring<> lot_ring;
+    /// A "must be 0" counter of the lots was logged (once per session, under the cache's mutex).
+    bool lot_error_logged{};
+    /// The cache's lot of `kind`: the fence's (uncommitted_gpu_modified_ranges) or the early copy's (early_pending).
+    auto LotCacheOf() {
+        return [this](VideoCommon::DownloadLots::Kind kind) -> Common::RangeSet<DAddr>& {
+            return kind == VideoCommon::DownloadLots::Kind::Download ? uncommitted_gpu_modified_ranges : early_pending;
+        };
+    }
+    [[nodiscard]] VideoCommon::DownloadLots::Seat LotSeat() const {
+        return lot_seat_probe(lot_seat_context);
+    }
+    /// SB2 rule 1 with SB2-B1: an addition to the lot of `kind`; while the back prepares a posted packet, to its pending lot.
+    void AddToLot(VideoCommon::DownloadLots::Kind kind, DAddr addr, u64 size);
+    /// SB2 rule 2: a subtraction from the pending lots of `kind` the calling thread reaches (the cache's lot is the caller's).
+    void SubtractFromLots(VideoCommon::DownloadLots::Kind kind, DAddr addr, u64 size) {
+        if (download_lots_positional && !lot_ring.Empty()) [[unlikely]] {
+            lot_ring.Subtract(kind, addr, size, VideoCommon::DownloadLots::SubtractReach(LotSeat()));
+        }
+    }
+    /// SB2 rule 3: the committer (a fence commit, an early copy) takes the pending lots up to its position into the cache's.
+    /// Returns that position.
+    u64 TakeLots();
+    /// SB2-B2 on the positional path: the GPU writes waiting in a lot after `position` over [addr, addr + size), each given
+    /// to `rewrote(lower, upper)`; they are not the bytes a copy recorded at `position` takes. Returns their bytes.
+    template <class Rewrote>
+    u64 ForEachLaterWrite(u64 position, DAddr addr, u64 size, Rewrote&& rewrote) const {
+        if (!download_lots_positional || lot_ring.Empty()) [[likely]] {
+            return 0;
+        }
+        u64 bytes = 0;
+        lot_ring.ForEachPendingAfter(position, addr, size, [&](DAddr lower, DAddr upper) {
+            rewrote(lower, upper);
+            bytes += upper - lower;
+        });
+        return bytes;
+    }
 
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, read once; the policy is frozen per process). Not on OpenGL
     /// (32.216, D6): its rasterizer does not land what a trap asks for (VideoCore::EffectiveNativeReadBack says it).
