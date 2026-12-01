@@ -9,10 +9,10 @@ Lugar único das pendências de Windows (`AGENTS.md` 10). A linha do `history/va
 **Prioridade (planejador, 2026-12-01, `critical-path-study.md` 10.171):** o par `render_thread=off` rodou (perde nos
 dois jogos, 10.170). Nesta ordem: (1) **A/B do LR1**, que vira padrão no `dev`: três pares alternados no FE na praça com
 o mod e dois no Ocarina, `EDEN_POLICY=read_landing=entry` contra o padrão `batch` (antes do commit de padrão: `batch`
-contra o padrão), lendo `>40 ms/min`, `1% low` e `early copies dropped for the batch`. (2) **Um `.etl` com troca de
+contra o padrão), lendo `>40 ms/min`, `1% low`, `early copies dropped for the batch` e as leituras do jogo que acham bytes a baixar. (2) **Um `.etl` com troca de
 contexto do FE na praça**, como o de 10.124. (3) **N1 e N2 no FE** (linhas abaixo): a frente espera a trás no corte de
-lista ~460 ms/s. (4) **DC3 depois do F1**: um par `posted_dispatch=on` contra `compute_sides=split` no FE, lendo
-`compute` na linha `Back thread` (hoje 22,7% contra 6,3%), as páginas marcadas e 0 asserts `BaseLayer`. (5) Teto da
+lista ~460 ms/s. (4) **`render_marks=verify`** (linha do U4 abaixo; o IU1 depende dele). (5) **DC3 depois do F1**: um par `posted_dispatch=on` contra `compute_sides=split` no FE, lendo
+`compute` na linha `Back thread` (hoje 22,7% contra 6,3%), as páginas marcadas, `signal fence` em `E caught R up by entry` (185 contra 3.377/s) e 0 asserts `BaseLayer`. (6) Teto da
 leitura do jogo (10.164). HT2 `verify` não roda no FE.
 
 | Item | Falta mostrar | Relato |

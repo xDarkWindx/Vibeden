@@ -15,7 +15,7 @@ Atualizado: 2026-12-01 · `dev` no commit deste handoff · todas as frentes fora
   **Páginas voláteis:** modo 2 recuperou o quadro, sem ganho frente ao controle histórico (10.116). Três [B] em 10.113.
 - **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia). `findings.md` no teto de 128 KiB: 193 linhas (64 KiB) só citam seção já no registro; movê-las para um registro do índice espera decisão do usuário. Referência clonada na sessão: `xFritchx` `15345d1`; `xLichx` não lido.
 
-- **10.171:** `render_thread=off` perde; LR1 `batch` a padrão; DC3-F1 (TIC crua); IU1 decidido. Devo: texto de HT3, fence e DC4; delta do 10.164 após o parecer de 10.168.
+- **10.171:** `render_thread=off` perde; LR1 `batch` a padrão; DC3-F1 (TIC crua); IU1 decidido. 10.172: F2 e fence antes do HT3. Devo: texto de fence, HT3 e DC4; delta do 10.164 após o parecer de 10.168.
 
 ## 2. Leia antes de agir
 - `critical-path-study.md` 10.163 a 10.146 primeiro, depois 10.145 a 10.138, depois 10.135 a 10.137 e 10.126; `plan.md`.

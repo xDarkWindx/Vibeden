@@ -6345,3 +6345,43 @@ da admissão e da vida da cópia sobre o `download_lots` que entrou; no DC4, a p
 
 **Para o codador, nesta ordem:** DC3-F1; LR1 `batch` padrão (um commit, com os casos de nível do `back-stats-harness`
 que o padrão move, como em `ad060490`); IU1 pelo item 4; TEST-B1 quando o testador mandar o texto do aviso.
+
+### 10.172 Decisões sobre a leitura externa de 10.169 a 10.171 (planejador, 2026-12-01; sobre `d9768444`)
+
+Leitura trazida pelo usuário, de um revisor sem acesso ao git, sobre `d9768444` e as partidas guardadas do DC3. Sem
+[B]; seis pontos, todos adotados. O que cada um muda:
+
+1. **DC3-F1 troca também o endereço** (verificado, `TryPostDispatch`): `entry.Address()` sai da TIC crua. O ajudante
+   comum devolve a entrada já convertida, e endereço, `ImageInfo` e tamanho saem dela. Entra no item 1 do pacote de
+   10.171.
+2. **A marcação por imagem não tem memo** (verificado, `PostedDraws::MarkSurfacePages`: `GetSubmappedRange`,
+   `MarkImage`, `MarkRenderTarget` e `pending.Raise` por faixa, a cada dispatch, por imagem escrita; os alvos de render
+   do draw têm `rt_marked`). **Corrige a hipótese de 10.171 item 3:** o tamanho errado da TIC crua pode não ser a causa
+   única; com a TIC certa, 2.899 marcações/s de imagens inteiras seguem caras. O F1 mede (páginas marcadas/s e tempo
+   da marcação). **DC3-F2, já com o contrato escrito para não custar outra ida e volta:** memo das imagens escritas no
+   molde de `rt_marked`, com chave (endereço e conteúdo da TIC convertida, geração do mapa, época de retirada do livro).
+   Memo acertando pula `MarkImage` e `MarkRenderTarget`; a subida da posição só se pula quando a imagem viva do livro
+   cobre a faixa (a regra de 10.153 para o memo de alvos); senão sobe. Caso: imagem retirada entre dois dispatches erra
+   o memo. Mutante: memo sem a época. **Gatilho:** o F1 mostrar mais de 100 mil páginas marcadas por segundo no FE.
+   Passa pelo revisor antes do código (mexe em cobertura).
+3. **Os alcances em `signal fence` sobem de 185 para 3.377/s com o DC3 ligado** (medido, as duas partidas; 1,0 para
+   6,2 ms/s; eu li a linha e não registrei). **Hipótese, coerente com o código:** `RasterizerVulkan::SignalFence`
+   alcança a render sempre; com o dispatch na trás, a render já estava em dia nesse ponto; com ele postado, a fence
+   que o jogo sinaliza depois do dispatch a encontra atrás. O alcance não some com o DC3, muda de sítio: sai da entrada
+   do dispatch e vai para a fence seguinte. **Consequência para a ordem:** o DC3 só rende no FE com a fence postada
+   (FN, 10.141), que é o que tira esse alcance. A fence postada sobe para a frente do HT3 no meu texto devido (10.171
+   item 5), e o par do DC3 depois do F1 lê também essa linha.
+4. **IU1, duas linhas de contrato a mais** (verificado, `RasterizerVulkan::AccelerateInlineToMemory`):
+   (a) na rota postada o `buffer_cache.InlineMemory` não grava no `scheduler` pela trás: vai como a terceira operação
+   de `posted_buffer_ops`, com as recusas do B2a (é o que 10.169 já fechou; fica dito); (b) `query_cache.InvalidateRegion`
+   roda hoje sem condição depois do upload: na rota postada só se posta com a contagem de reports ativos das páginas em
+   zero (U4-B3), e nesse caso a chamada não é feita. Se o codador achar outro escritor das estruturas do cache de
+   queries nesse caminho, para e relata. O aviso ao cache de texturas também não é feito na rota postada (é o que
+   "nenhuma imagem viva no livro" quer dizer).
+5. **IU1 por último na fila do codador** (teto pequeno, 10.156, e depende do `verify` do U4): depois de DC3-F1 e do
+   LR1 padrão, e não segura o que eu liberar de fence postada e HT3.
+6. **Windows:** o `verify` do U4 (`render_marks=verify`) entra na prioridade, antes do par do DC3; no A/B do LR1,
+   ler também as leituras que acham bytes a baixar e a espera das leituras do jogo, porque cópia adiantada descartada
+   mantém a faixa escrita pela GPU. **Anotado de 10.170:** no Ocarina a cauda com `render_thread=off` foi um pouco
+   mais estável (6 a 7 contra 8 a 18 quadros acima de 40 ms por minuto), sinal de que os alcances que restam ainda
+   dão variação lá; reforça o `.etl` e N1 e N2.

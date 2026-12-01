@@ -26,6 +26,9 @@ Pareceres anteriores: `critical-path-study.md` 10.159, 10.165 (`10.164` bloquead
 - **10.171:** LR1 `batch` padrão no `dev` com um par (A/B devido); DC3-F1 (TIC crua na trás, verificado); IU1
   altera 10.141/10.153 (shaders pela guarda de hoje, texturas só com `render_marks=ledger`).
 
+- **10.172:** o contrato do DC3-F2 (memo das imagens escritas, molde de `rt_marked`; quando a subida da posição se
+  pula) e as duas linhas a mais do IU1.
+
 Aguardando deltas de `TEST-B1` (`render_pages.h`) e `SB2-B1/B2`, além dos próximos pacotes da fila (`DC3`, `SB2`, `SB3`).
 
 HT2 `verify` segue fora da rodada do FE. Páginas voláteis (10.112) aguardam F3 com os três bloqueios de 10.113.
