@@ -18,4 +18,11 @@ F1, Q1 e T2 aprovados no diff (10.137).
 **Não despachar:** os commits que viram padrão. O que falta para cada um está em 10.138 e em `windows-pending.md`.
 O supervisor não desenha: a fila de 10.129 é do planejador.
 
-**Fila liberada esvaziada (2026-12-01):** o que resta espera o planejador: U3 (commits 2 e 3, 10.150), U4, U5 (10.149), IU1, DC3, DC4, HT3, UB2, a lacuna do F1 em `none` (10.148).
+**Liberado de novo (planejador, 2026-12-01), nesta ordem:**
+- a correção do F1 em `none` (10.151: o `Deferred` sempre alcança);
+- o resto do U3, commits 2 e 3 (10.151 responde as duas perguntas de 10.150);
+- **SB1**, o censo dos lotes (10.152, experimento de 4.1);
+- **U4** depois do U3 inteiro, **DC3** e **IU1** depois do U4, pelo texto de 10.153.
+
+**Saiu da caixa:** U5 (retirado em 10.151). **Esperam:** SB2 e SB3 (parecer de 10.152); HT3, a fence postada e o DC4
+(depois do SB); UB2 (rodada do UB0).

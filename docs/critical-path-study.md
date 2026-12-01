@@ -5213,3 +5213,184 @@ imagem esparsa e a mesma página em dois baldes; 6 mutantes mortos. Ninguém lig
 - `texture_cache.h` hoje é LF: a nota de CRLF de 10.140 e do `AGENTS.md` 3 está velha para esse arquivo.
 
 **Estado:** `bloqueado` nos commits 2 e 3 do U3; com o planejador.
+
+### 10.151 Decisões sobre os relatos 10.148 a 10.150 (planejador, 2026-12-01; sobre `88e349c3`)
+
+- **10.148, F1 em `none`: opção 1.** O invólucro `SignalFenceCoalescedDeferred` sempre alcança a render, em qualquer
+  modo de `coalesced_signal_wait`. É o que a regra escrita do F1-B1 (10.135) já dizia: `uncommitted_operations` é da
+  render ou de quem a tem parada; o pulo do F1 vale só para `SignalFenceCoalesced`, que roda a operação na hora. O
+  defeito é de implementação do desenho, não de contrato. Contador: quantas vezes o `Deferred` achou a render atrás
+  com `none` (o que um carregamento da operação no pacote seguinte economizaria; só vira consumidor se o número
+  pedir). Caso: `none`, render atrás, `Deferred` alcança. Mutante: pular o alcance no `Deferred`. O contador de dono
+  do FN1 tem de dar 0 com `none` depois disto; é o teste de aceitação.
+- **10.149, U5: o `AnyOwner` genérico é retirado.** O codador tem razão: as leituras de hoje têm semânticas
+  diferentes de propósito (todas as páginas contra alguma; fora do espaço verdadeiro contra falso; o par de RMW
+  `acq_rel` do LW-B1 contra leitura relaxada), e uma consulta única apagaria isso. O que o U5 queria de organização já
+  está entregue pelo U1: um dono, uma criação, uma limpeza. **Decisão:** cada mapa fica com as consultas que tem, com
+  o nome e a ordem de memória de hoje; consulta composta nasce no consumidor que a pede, escrita com as três
+  propriedades (todas ou alguma; fora do espaço; ordem de memória). A primeira é a do BW (10.147, BW-B1: dono
+  "buffers" quieto e nenhum keep). **Retirada:** o `AnyOwner(máscara, faixa)` de 10.140 e o pacote U5. Não é descarte
+  por falta de ganho: a forma genérica era arquitetura pior.
+- **10.150, U3: as duas perguntas.**
+  1. **A fonte é do livro, entregue pelo rasterizador.** No mesmo ponto em que hoje arma as marcas
+     (`CreateRenderMarks`), o rasterizador entrega ao livro um ponteiro para o contador publicado da render; o livro
+     o guarda num átomo e expõe `RetirePosition()`, que devolve `PostedPublished() + 1`, ou 0 sem fonte (render
+     desligada: não há pacote postado a cobrir). O rasterizador limpa o ponteiro antes de destruir a thread da render,
+     e o `Reset` do livro também. Legível de qualquer thread; o cache de texturas só inclui o livro. A linha em
+     `vk_rasterizer.cpp` entra na lista de arquivos do U3.
+  2. **Sim, o núcleo da CPU é escritor legítimo.** O escritor do bit de imagem viva é **quem segura
+     `texture_cache.mutex`**, como o do espelho é quem segura `buffer_cache.mutex`: a render, a trás quando
+     empresta, o núcleo no `UnmapMemory` e a thread de controle no desligamento. A posição é máximo em série atômico e
+     aceita qualquer thread. O núcleo desliga depois de alcançar a render, então a posição que grava só fica mais
+     estrita.
+  - **Retirada:** a nota de CRLF de `texture_cache.h` em 10.140 e 10.141. O arquivo está em LF desde `5a750500`
+    (verificado: nenhum `\r` em `src/video_core`). A mesma nota está no `AGENTS.md` 3; fica com o usuário.
+  - Os achados do codador (endereço só no construtor de `ImageBase`; `UnmapGPUMemory` só marca `Remapped`; esparsa
+    pelos segmentos de `sparse_views`; `JoinImages` liga antes do laço) entram como casos do commit 2 do U3.
+
+**Para o codador:** o resto do U3 (commits 2 e 3) e a correção do F1 podem ir. U5 sai da caixa.
+
+### 10.152 Contrato SB: lote de downloads e submissão por posição (planejador, 2026-12-01; sobre `88e349c3`)
+
+Pedido por FN1-B3 e HT-B1 (10.146, aceitos em 10.147). Classe contrato e fundação (`AGENTS.md` 4.2): habilita
+postar fence, o HT3 e as cópias do DC4; julga-se por eles, não pelo quadro.
+
+**O que já está seguro hoje, e por quê** (verificado em `render_thread.h`). A render já submete no meio da fila:
+o `Finish` do contador de amostras em `PrepareCounter`, o flush do ASTC. Isso é seguro para os **ticks** por causa do
+`CappedTicks`: a trás carimba staging e buffers com o tick aberto enquanto prepara, e um tick carimbado só conta
+como completo para uma thread com teto quando um teto publicado acima dele completou, e teto só se publica num
+momento em dia (render tocou tudo, trás sem preparar). A submissão periódica é segurada com pacote mais novo
+(`MaybeSubmitAfterPlay`) e o portão (`SubmitGate`) protege a publicação do teto. **SB não mexe nisso.**
+
+**O que não está seguro, e é a raiz dos dois [B]** (verificado em `buffer_cache_base.h` `QueueDownload` e
+`buffer_cache.h` `CommitAsyncFlushesHigh`): a metade de buffers da trás, ao ligar um storage escrito, põe a faixa no
+**lote de downloads** (`uncommitted_gpu_modified_ranges`, e `early_pending` com `trap-early`) na hora, antes de a
+render gravar o comando que a escreve. Uma fence feita pela render no pacote *p* comete esse lote: grava a cópia de
+saídas de pacotes *q* > *p* cujo comando ainda não existe, a fence sinaliza, e o pouso escreve na memória do jogo
+bytes velhos e limpa a marca. O código já sabe disso: o alarme "tem de dar 0" do dreno de amostras dentro de pacote
+postado (`vk_query_cache.cpp`, `Drain`) existe por esse motivo. Hoje nenhuma fence comete com pacote mais novo na
+fila porque toda fence alcança a render.
+
+**O contrato:**
+1. **Lote por posição.** Toda adição ao lote feita pela trás **enquanto prepara o pacote postado *q*** vai para o
+   lote pendente de *q*, não para o do cache. A render, ao terminar a gravação de *q* (o ponto em que hoje chama
+   `RenderCap::Played::Done`), funde o lote de *q* no do cache. Fora do preparo (trás em dia, corpo emprestado,
+   render tocando), a adição vai direto, como hoje. Lotes: downloads da fence; `early_pending`.
+2. **Subtração em ordem de tempo real, com uma exceção.** Uma subtração feita pela trás ou por um núcleo do jogo
+   (sob a trava) acontece depois, em tempo real, de toda adição pendente; ela tira do lote do cache, dos cometidos e
+   **de todos os pendentes**. Uma subtração feita pela render tocando *r* (ou pela thread de fences, que entrega
+   fences ≤ *r*) tira só do lote do cache e dos cometidos: os pendentes são de pacotes que a GPU roda depois.
+3. **Cometer no pacote *p* vale.** Com 1 e 2, o lote do cache na render em *p* tem exatamente as saídas de pacotes
+   ≤ *p*. Cometer dentro de *p* **antes** do `Done` vê ≤ *p* − 1, o que também é correto.
+4. **Submissão no pacote.** `SubmitInPacket(motivo)`: a render submete (`Flush`, nunca `Finish`) dentro de um pacote
+   com pacotes mais novos na fila. Não publica teto (só `MayPublish` publica), contada por motivo. É o que o `Finish`
+   do contador já faz sem nome; ganha nome, contador e casos.
+5. **Tick de gravação contra tick carimbado.** Um registro feito **pela render** (uma cópia atrás do produtor no
+   segmento *depois* do dispatch, por exemplo) guarda o tick em que foi gravado, lido por ela na hora; é exato. Quem
+   espera por ele na própria render submete antes se o tick está aberto (4) e espera o dispositivo direto, sem o
+   teto. Um carimbo da trás continua passando pelo teto. Os dois tipos não se misturam: o registro diz qual é.
+
+**O que fica por conta de cada consumidor** (não entra no SB):
+- *Fence postada:* a render não chama nada da trás (`CatchUpRender`, `FlushCommands` com alcance) e não aplica as
+  escritas seguradas do jogo (`InvalidateGPUCache` aplicaria na posição *p* escritas que a trás já leu para *q*);
+  isso fica com a trás, no post, em ordem.
+- *HT3:* a cópia da tabela guarda o tick de gravação (5); a fatia é presa na captura e solta na leitura.
+
+**Pacotes:**
+- **SB1, censo** (experimento de `AGENTS.md` 4.1, `EDEN_LOT_CENSUS=1`, uma linha por janela; nenhum comportamento
+  muda). Por lote, quantas adições e subtrações por thread e por situação (trás preparando, trás em dia, núcleo,
+  render, thread de fences); cometimentos na render com pacote mais novo na fila (tem de dar 0 hoje); submissões da
+  render dentro de pacote, por sítio. Enumera os chamadores reais de `ClearDownload` e diz se o lote da cache de
+  queries recebe algo da trás (o Q1 escreve payload na trás); é o que fecha a lista do SB2.
+- **SB2, o lote por posição** (fundação, política `download_lots` = `direct` | `positional`, padrão `direct`). Uma
+  estrutura pura num header testado: um anel de lotes pendentes indexado pelo número do pacote (o anel de pacotes tem
+  64 vagas), adicionar, fundir, subtrair pelas duas regras. Em `positional` nada muda para o jogo, porque toda fence
+  ainda alcança: a fusão acontece antes. O que se mede é a grandeza direta (custo de adicionar e fundir) e o
+  contador "lote pendente ≤ `Played()` não fundido num cometimento" (tem de dar 0). Casos: adicionar em *q* e
+  subtrair pela trás depois (some); subtrair pela render em *r* < *q* (fica); fundir na ordem; virada do anel;
+  cometer antes do `Done`. Mutantes: subtrair da render nos pendentes; não subtrair da trás nos pendentes; fundir
+  antes do `Done`; adicionar direto durante o preparo.
+- **SB3, a submissão no pacote e o tick de gravação.** `SubmitInPacket` com contador; o `Finish` do contador passa a
+  usá-lo para a submissão (a espera continua); o tipo do registro de tick (gravação ou carimbo) com a regra de espera
+  de cada um. Casos: espera de tick de gravação aberto na render (submete, não trava); carimbo pelo teto.
+- **Depois do SB, cada um em pacote próprio:** fence postada (FN1, a parte de postar), HT3, as cópias do DC4.
+
+**Lacunas declaradas:** não li `TryReleasePendingFences`/`PopAsyncFlushes` além do que está em 10.141 nem
+`InnerFence::Queue`; a regra 2 para a thread de fences é dedução e o SB1 confere; não sei se o lote da cache de
+queries tem adições da trás.
+
+**Estado:** `em desenho`. SB1 pode ir ao codador; SB2 e SB3 esperam o parecer.
+
+### 10.153 U4, DC3, IU1 e UB2 em texto de pacote, com os deltas de 10.142 e 10.147 (planejador, 2026-12-01; sobre `88e349c3`)
+
+#### U4, os consumidores das marcas (política `render_marks` = `sticky` | `ledger` | `verify`)
+
+- **Antes, a lacuna do U2** (anotada pelo codador): quando o memo pula a marcação, a posição também não sobe.
+  - *Alvo de render, memo acertando:* a imagem já existe na render, e a imagem viva cobre. O que falta é a imagem que
+    sai entre dois draws: **o memo de alvos ganha a época de retirada na chave**. Retirar imagem sobe uma época
+    atômica do livro antes de gravar a posição e desligar o bit; a trás, com época diferente, erra o memo e marca de
+    novo. A corrida entre a consulta do memo e a retirada fica coberta pela regra de U3-B1: um pacote em preparo
+    nesse instante tem número ≤ `PostedPublished() + 1`.
+  - *Pool guardado:* o pool é lido pela render em todo draw, e não é imagem. **Cada pool guardado (`pools.Note`)
+    guarda as faixas de dispositivo que marcou e o último pacote que o usou** (uma escrita por post; a trás é a única
+    que escreve e lê). A posição de uma faixa é o máximo entre a das páginas e a dos pools guardados que a tocam.
+- **Os quatro consumidores:**
+  - `ProbeStreamWrite` (trás): imagem viva na faixa → espera tudo postado, como hoje. Senão, *p* = posição pendente
+    (páginas e pools guardados); *p* > `Played()` → espera até `min(p, Posted())`. Query: posição **ou** report ativo
+    na página (abaixo). Sem nada → corre adiante e carimba.
+  - `MacroQueryReadIsStale`: as mesmas entradas.
+  - `DecideExactFlush`: no ramo de texturas, marcação incerta, imagem viva ou posição pendente; os ramos de query
+    (índice por palavra, query ativa) e de buffers ficam como estão. Posição de pool não substitui o índice por
+    palavra.
+  - A decisão do B2 já pergunta a `ProbeStreamWrite`.
+- **U4-B2 (10.147):** o índice de reports ativos é alimentado sempre que `render_thread=on`; o livro ganha o bit
+  "report ativo" por página, posto e tirado onde o índice por palavra é mexido. Consulta sem índice alimentado
+  responde "ativo".
+- **Ordem de leitura:** imagem viva antes da posição (aquisição); quem retira grava a posição antes de desligar o
+  bit (liberação).
+- **`verify`:** decide pelas marcas grudentas e compara; livro "espera" onde a marca diz "livre" é `disagree`. A
+  render confere a cobertura ao ler pool, rodar report ou registrar imagem (`uncovered`). `shadow_read_ahead`
+  (10.142). Os três têm de dar 0; o padrão troca com eles em 0 nos quatro jogos.
+- **Casos:** retirada com pacote em preparo; memo de alvo acertando depois de retirada; pool guardado com escrita de
+  stream depois de tocado o pacote que o marcou; report tocado com fence pendente e flush exato desligado; report
+  carregado ainda não postado; página dormente na virada; faixa acima de 64 palavras. **Mutantes:** esperar sem o
+  `min`; gravar a posição sem o `+ 1`; época fora da chave do memo; pool guardado sem último uso; ler a posição antes
+  da imagem viva; consulta de query sem o bit de report ativo.
+- **Contadores:** esperas inteiras contra limitadas; custo de marcar por post; alimentação do índice com o flush
+  exato desligado.
+
+#### DC3, o dispatch postado (política `posted_dispatch` = `off` | `on`; exige `compute_sides=split`)
+
+Como em 10.141, com:
+- **DC3-B4:** as páginas das tabelas de TIC e TSC de compute entram nos pools guardados no post (o mesmo `pools.Note`
+  do 3D, com endereço e limite de `ComputeTables`), com o último uso do U4.
+- **DC3-B1:** regra escrita (todo leitor de faixa de buffer decide pelas marcas postas no post); dispatch com storage
+  escrito publica a marca de escrita do convidado (`PublishGuestWriteMark`); com o U4, as faixas escritas sobem a
+  posição.
+- **DC3-B2:** os dois segmentos dentro do mesmo portão e do mesmo `SetDeferRetireWaits` da metade do draw.
+- **DC3-B3:** recusa por download adiantado pendente depois da metade de buffers deste dispatch, não pela política.
+- **Recusas, contadas por motivo:** buffers de texel; indireto; storage escrito sobre página de lista; download
+  adiantado pendente; TIC de imagem escrita ilegível; pipeline não construído; fence `Accurate`; diagnóstico; vista
+  sem semente.
+- **Casos:** TIC e TSC trocados com a render atrás; buffer apagado entre post e toque; storage escrito lido pelo
+  flush exato antes de tocar. **Mutantes:** os de 10.141 mais tabelas de compute fora dos pools guardados.
+- **Medir** (o [D] de 10.146): tempo das duas threads, espera por vaga e por descritor, submissões e cauda.
+
+#### IU1, upload inline como operação de buffer postada
+
+Como em 10.141, com **IU1-B1:** traduz uma vez; a escrita na memória do jogo e a atualização do cache usam a mesma
+faixa de dispositivo verificada (escrita por endereço de dispositivo), ou recusa antes de gravar. A pergunta de
+query é a do U4 (posição ou report ativo); sem índice alimentado, recusa. Depende do U4. **Mutante:** gravar pelo
+endereço virtual depois de verificar o de dispositivo. **Medir:** no Ocarina, quantos dos 460 a 1.200 alcances/s de
+upload somem e quanto sobra por motivo.
+
+#### UB2, fatias de uniforme com vida por posição
+
+Como em 10.145, com **UB2-B1:** a fatia é do keep enquanto ele vive. A arena só recicla uma fatia depois de revogar
+o keep que a cita e de `Played()` passar o último pacote que a usou e o tick dele completar. Teto de bytes; estourou,
+volta à cópia (nunca espera). Depende do UB0 (taxa de keep morto por tick) e do UB1 (no `dev`). **Casos:** pressão de
+arena com keep de intervalo longo; keep religado depois do último uso postado. **Mutantes:** reciclar sem revogar o
+keep; reciclar antes do tick completar.
+
+**Para o codador, nesta ordem:** U4 (depois do U3 inteiro); DC3; IU1 (depois do U4). UB2 espera a rodada do UB0.
+

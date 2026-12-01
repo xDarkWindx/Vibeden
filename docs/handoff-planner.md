@@ -6,7 +6,7 @@ Atualizado: 2026-11-30 · `dev` no commit deste handoff · todas as frentes fora
 - **Papel por ora (usuário, 2026-11-26):** orquestrador e pré-revisor. O Neon faz os desenhos; eu despacho subagentes
   para codificar (`AGENTS.md` 2), pré-reviso a entrega no código e no branch juntado, e passo ao revisor final.
 - **Ordem** em `plan.md` 1. Duas chaves das notas de patch vão à promoção (desenho curto do Neon); três pequenas estão
-  na rodada de grupo do testador (10.108). **Desserialização (10.123) à frente de tudo** (usuário, 2026-11-30); o desenho é meu, em pacotes para supervisor e codadores baratos; moldura em 10.126. Usuário: desserializar independente do ganho; arquitetura boa não se descarta. No `dev`, padrão no caminho de hoje: leva 1, T1, T2, N1, N2, B1, B2, F1, Q1, W1, E1 a E3 e os deltas de 10.135. **F1, Q1 e T2 aprovados no diff (10.137); B2 fatiado (B2a, 10.138), com o codador.** Padrões esperam as partidas de 10.138 (no T2 a cauda piorou em dois pares). Todo consumidor (10.135): dono único; uma decisão que viaja. **10.140 a 10.145 desenhados; parecer em 10.146, sete [B] aceitos em 10.147.** Devo: contrato SB (submissão por posição), deltas de U4 e DC3 em pacote, item 6 de 10.139.
+  na rodada de grupo do testador (10.108). **Desserialização (10.123) à frente de tudo** (usuário, 2026-11-30); o desenho é meu, em pacotes para supervisor e codadores baratos; moldura em 10.126. Usuário: desserializar independente do ganho; arquitetura boa não se descarta. No `dev`, padrão no caminho de hoje: leva 1, T1, T2, N1, N2, B1, B2, F1, Q1, W1, E1 a E3 e os deltas de 10.135. **F1, Q1 e T2 aprovados no diff (10.137); B2 fatiado (B2a, 10.138), com o codador.** Padrões esperam as partidas de 10.138 (no T2 a cauda piorou em dois pares). Todo consumidor (10.135): dono único; uma decisão que viaja. **10.140 a 10.145 desenhados; parecer 10.146; [B] aceitos em 10.147; relatos 10.148 a 10.150 decididos em 10.151; SB em 10.152; U4, DC3, IU1, UB2 em pacote em 10.153.** Devo: item 6 de 10.139.
 - **Direção de longo prazo em medida** (`10.109`): o Fortune's Eden roda a praça do FE mais rápido sem thread de
   render. Pedidos: A/B `render_thread=off` × `on` e as chaves do binário deles. Só depois se decide o que portar.
 - **Mod `60 FPS` do FE** entregue como dado (`tools/windows/mods/04007EF01F8AE000/`), taxa fixa; não rodou no jogo.
@@ -17,7 +17,7 @@ Atualizado: 2026-11-30 · `dev` no commit deste handoff · todas as frentes fora
 - **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia). `findings.md` no teto de 128 KiB: 193 linhas (64 KiB) só citam seção já no registro; movê-las para um registro do índice espera decisão do usuário. Referência clonada na sessão: `xFritchx` `15345d1`; `xLichx` não lido.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 10.147 a 10.138 primeiro, depois 10.135 a 10.137 e 10.126; `plan.md`.
+- `critical-path-study.md` 10.153 a 10.146 primeiro, depois 10.145 a 10.138, depois 10.135 a 10.137 e 10.126; `plan.md`.
 
 ## 3. Aguardando validação
 `windows-pending.md`: grupo das notas de patch, a render e o Fortune's Eden, mod `60 FPS`, D1, PGO, jogos secundários.
