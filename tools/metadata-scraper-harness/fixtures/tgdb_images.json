@@ -1,0 +1,9 @@
+{"code":200,"status":"Success",
+ "data":{"count":4,
+  "base_url":{"original":"https://cdn.thegamesdb.net/images/original/","small":"https://cdn.thegamesdb.net/images/small/"},
+  "images":{"120001":[
+    {"id":1,"type":"boxart","side":"back","filename":"boxart/back/120001-1.jpg","resolution":"1000x1600"},
+    {"id":2,"type":"boxart","side":"front","filename":"boxart/front/120001-1.jpg","resolution":"1000x1600"},
+    {"id":3,"type":"screenshot","side":null,"filename":"screenshots/120001-1.jpg","resolution":null},
+    {"id":4,"type":"clearlogo","side":null,"filename":"clearlogo/120001.png","resolution":"400x150"}]}},
+ "remaining_monthly_allowance":2949}

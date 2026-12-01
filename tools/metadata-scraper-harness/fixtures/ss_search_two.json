@@ -1,0 +1,6 @@
+{"response":{"jeux":[
+  {"id":"500001","noms":[{"region":"wor","text":"Pokopia"}],"systeme":{"id":"225"},"note":{"text":"20"},
+   "synopsis":[{"langue":"en","text":"First."}]},
+  {"id":"500002","noms":[{"region":"eu","text":"Pokopia"}],"systeme":{"id":"225"},"note":{"text":"0"},
+   "synopsis":[{"langue":"en","text":"Second."}]},
+  {"id":"500003","noms":[{"region":"wor","text":"Pokopia Deluxe"}],"systeme":{"id":"225"},"note":{"text":"25"}}]}}
