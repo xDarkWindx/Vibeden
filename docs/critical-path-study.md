@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. HT1 corrigido e FE volta a jogar. Livro de páginas U1–U3, HD2, DC1/DC2 e UB1 `aprovados` no diff; SB2, FN1/F1 e U4 aguardam deltas; desenho `10.164` (`guest_read_protection`) `bloqueado` (`GR-B1` a `GR-B5`). Promoções e teste integrado aguardam Windows. | 10.146, 10.157, 10.159, 10.165 |
+| Desserialização (RFC externa) | **primeiro na fila**. HT1 corrigido e FE volta a jogar. U1–U3, HD2, DC1/DC2, UB1, F1 `Deferred`, FN1-B4, LR1, SB1, guarda U4 e padrões W1/B1 `aprovados` no diff; `U4-B3`, `TEST-B1` (`render_pages.h`) e `SB2-B1/B2` aguardam deltas; desenho `10.164` `bloqueado` (`GR-B1`–`GR-B5`). Validação aguarda Windows. | 10.146, 10.159, 10.165, 10.166 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -6066,3 +6066,20 @@ compilado.
 - **Fora do diff:** nada (revisão de desenho).
 
 **Rodou:** só leitura e inspeção estática (`Vibeden` `8957c24`, `xLichx` `nx2`, `xFritchx` `main`). **Não rodou:** compilação nem harnesses (desenho sem código).
+
+### 10.166 Parecer dos diffs da desserialização (`ab2eee48..8957c24`) sobre `95d12c3` (revisor, 2026-12-01)
+
+**Veredito:** `aprovado` nas entregas novas (F1 `Deferred` `e573af1`/`0a97097`, FN1-B4 `595b7b1`, remoção `EDEN_SPECULATIVE_HANDLES` `98b75eb`, `page_ledger.h` de TEST-B1 `d4bde56`, SB1 `090015d`, guarda U4 + desvio `shadow_read_ahead` `f4b5cd3`/`7446e29`/`3b87393`, LR1 `0e2b0e2`..`644df00`, W1 `carry` `45ed15d` e B1 `on` `8620141` no `dev`). **[B] abertos (pré-existentes):** `U4-B3` (contagem vs. bit em `ActiveReportPages`), `TEST-B1` (metade em `render_pages.h` e `tests.exe` no Windows) e `SB2-B1/B2`.
+
+- **F1 `Deferred` (`e573af1`, `0a97097`):** `SignalFenceCoalescedDeferred` volta a alcançar R (`CatchUpForOwner`), fechando a reabertura de `10.159`; contadores só rodam em `none`.
+- **FN1-B4 (`595b7b1`):** `DecideFencePostReading` (`render_view.h:2198`) lê `HasUnplayedWork()` (`Played()` `acquire`) antes de `CoalescedPending()` (`relaxed`), pareado com `R` gravando `coalesced_pending` antes de `played.store(..., seq_cst)` (`render_thread.h:641`). Fecha `FN1-B4`.
+- **U4 parcial (`f4b5cd3`, `7446e29`, `3b87393`) e desvio `10.161`:** o desvio `shadow_read_ahead` está correto (`DecideStreamWrite` devolve `up_to = in.played` em `Wait::None`, `page_ledger.h:1220`, logo `ShadowReadAhead` testa `(up_to, posted]`); `ReleasePool` fecha despejo de pools. `U4-B3` e os 3 consumidores restantes seguem abertos.
+- **LR1 (`0e2b0e2`..`644df00`):** `LandBatchObserved` (`read_downloads.h:468`) preserva ordem *oldest-first* e as três janelas por lote; `LandDoneReadDownloads` passa por `LandReadDownloads`, cobrindo o caminho do `LOCK_HOLD_CENSUS=2`; escrita entre entradas cair em `raced` é coerente com `LandObserved` (D1-B1).
+- **[D] LR1-D1:** `LandReadDownloads` (`buffer_cache_base.h:466`) e `LandBatchObserved` alocam até 8 `std::vector` no heap por chamada sob `buffer_cache.mutex`, inclusive para lote de 1 entrada. Alternativa: fast-path de 1 entrada ou `small_vector`/scratch no `BufferCache`.
+- **[D] LR1-D2:** `WriteBlockUnsafe` e as duas fotos seguem sob `buffer_cache.mutex`; se o tempo de lote continuar alto no FE, o passo seguinte é tirar a cópia de bytes da trava (`10.163`).
+- **[D] U4-D1:** `vk_rasterizer.cpp:1549` alimenta `ActiveReports` mesmo em `render_marks=sticky` + `exact_query_flush=off` (1–4 RMWs por report); conferir `report_feeds` no Windows antes do `main` (`AGENTS.md` 5.10).
+- **[D] SB1-D1:** `AccelerateDMA::BufferCopyCaughtUp` (`vk_rasterizer.cpp:7112`) compartilha o rótulo `SubmitSite::DispatchListCopies` com `DispatchCompute`.
+- **[D] WB-D1:** `posted_blit=on` tem 0 posts no Ocarina e 1 par no FE (`10.160`); completar A/B no FE e conferência nos 4 jogos antes do `main`.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura dos diffs `ab2eee48..8957c24` e conferência de invariantes no código (harnesses e mutantes já rodados e registrados em `history/validation-log.md`). **Não rodou:** compilação Vulkan/MSVC e partidas no Windows.
