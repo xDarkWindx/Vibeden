@@ -532,3 +532,220 @@ TEST_CASE("live image stress: the writer retires while a reader reads the bit, t
     reader.join();
     CHECK(uncovered.load() == 0);
 }
+
+// docs/critical-path-study.md 10.145 (UB1): the owner "uniform keep" and its page index.
+
+namespace {
+
+using VideoCommon::UniformKeepPages;
+using Answer = UniformKeepPages::Answer;
+using SlotMask = UniformKeepPages::SlotMask;
+
+SlotMask Slots(std::initializer_list<std::size_t> slots) {
+    SlotMask mask{};
+    for (const std::size_t slot : slots) {
+        mask[slot / 64] |= std::uint64_t{1} << (slot % 64);
+    }
+    return mask;
+}
+
+/// The index's answer for a range, with the slots it names.
+std::pair<Answer, SlotMask> Ask(const UniformKeepPages& keeps, std::uint64_t address, std::uint64_t size) {
+    SlotMask out{};
+    const Answer answer = keeps.Candidates(address, size, out);
+    return {answer, out};
+}
+
+} // namespace
+
+TEST_CASE("uniform keep owner: a keep owns every page it touches, and only those", "[page-ledger]") {
+    UniformKeepPages keeps{24}; // 4096 pages
+    CHECK_FALSE(keeps.MayHold(0, std::uint64_t{1} << 24));
+    keeps.Add(3, 0x10800, 0x1000); // pages 0x10 and 0x11
+    CHECK(keeps.MayHold(0x10000, 1));
+    CHECK(keeps.MayHold(0x11fff, 1));
+    CHECK_FALSE(keeps.MayHold(0x12000, 0x1000));
+    CHECK_FALSE(keeps.MayHold(0xf000, 0x1000));
+    CHECK_FALSE(keeps.MayHold(0x10000, 0)); // an empty range touches nothing
+    CHECK(Ask(keeps, 0x10000, 4) == std::pair{Answer::Some, Slots({3})});
+    CHECK(Ask(keeps, 0x11000, 0x1000) == std::pair{Answer::Some, Slots({3})});
+    CHECK(Ask(keeps, 0x12000, 0x1000) == std::pair{Answer::None, SlotMask{}});
+    CHECK(Ask(keeps, 0x0, 0x10000) == std::pair{Answer::None, SlotMask{}});
+    // A write over the whole space, and one that wraps past the end of the address space, still find it.
+    CHECK(Ask(keeps, 0, std::uint64_t{1} << 24) == std::pair{Answer::Some, Slots({3})});
+    CHECK(Ask(keeps, 0x10000, ~std::uint64_t{0}) == std::pair{Answer::Some, Slots({3})});
+    CHECK(keeps.Pages() == 2);
+    keeps.Remove(3);
+    CHECK_FALSE(keeps.MayHold(0, std::uint64_t{1} << 24));
+    CHECK(keeps.Pages() == 0);
+    keeps.Remove(3); // a slot with no keep: nothing
+    CHECK(keeps.Pages() == 0);
+}
+
+TEST_CASE("uniform keep owner: a page two keeps share stays owned until the last one ends", "[page-ledger]") {
+    UniformKeepPages keeps{24};
+    keeps.Add(3, 0x20000, 0x100);   // page 0x20
+    keeps.Add(130, 0x20f00, 0x200); // pages 0x20 and 0x21, in the third word of the mask
+    CHECK(Ask(keeps, 0x20000, 1) == std::pair{Answer::Some, Slots({3, 130})});
+    CHECK(Ask(keeps, 0x21000, 1) == std::pair{Answer::Some, Slots({130})});
+    keeps.Remove(3);
+    CHECK(keeps.MayHold(0x20000, 1));
+    CHECK(Ask(keeps, 0x20000, 1) == std::pair{Answer::Some, Slots({130})});
+    keeps.Add(3, 0x20000, 0x100);
+    keeps.Remove(130);
+    CHECK(Ask(keeps, 0x20000, 1) == std::pair{Answer::Some, Slots({3})});
+    CHECK_FALSE(keeps.MayHold(0x21000, 0x1000));
+    keeps.Remove(3);
+    CHECK_FALSE(keeps.MayHold(0x20000, 0x2000));
+}
+
+TEST_CASE("uniform keep owner: a slot published again leaves its old pages; a zero-sized keep owns none",
+          "[page-ledger]") {
+    UniformKeepPages keeps{24};
+    keeps.Add(7, 0x30000, 0x1000);
+    keeps.Add(7, 0x50000, 0x1000); // the same slot, a new address: the old page is free
+    CHECK_FALSE(keeps.MayHold(0x30000, 0x1000));
+    CHECK(Ask(keeps, 0x50000, 1) == std::pair{Answer::Some, Slots({7})});
+    keeps.Add(7, 0x60000, 0); // a zero-sized keep meets no write
+    CHECK_FALSE(keeps.MayHold(0, std::uint64_t{1} << 24));
+    CHECK_FALSE(keeps.Lost());
+}
+
+TEST_CASE("uniform keep owner: a full table, a range past the space or an unknown slot answer doubt until Clear",
+          "[page-ledger]") {
+    UniformKeepPages keeps{24};
+    keeps.Add(1, 0x1000, 0x1000);
+    // More pages than the table holds: the index cannot name them all.
+    keeps.Add(2, 0x100000, (UniformKeepPages::kMaxPages + 1) << 12);
+    CHECK(keeps.Lost());
+    CHECK(keeps.MayHold(0x0, 1)); // even where no keep is: in doubt, the caller sweeps
+    CHECK(Ask(keeps, 0xfff000, 1).first == Answer::Doubt);
+    keeps.Clear();
+    CHECK_FALSE(keeps.Lost());
+    CHECK_FALSE(keeps.MayHold(0, std::uint64_t{1} << 24));
+    CHECK(keeps.Pages() == 0);
+    // Past the space (24 bits here).
+    keeps.Add(4, (std::uint64_t{1} << 24) - 0x1000, 0x2000);
+    CHECK(Ask(keeps, 0, 1).first == Answer::Doubt);
+    keeps.Clear();
+    CHECK(Ask(keeps, 0, std::uint64_t{1} << 24) == std::pair{Answer::None, SlotMask{}});
+    // A slot the mask cannot hold.
+    keeps.Add(UniformKeepPages::kSlots, 0x1000, 0x1000);
+    CHECK(keeps.MayHold(0x900000, 1));
+    keeps.Clear();
+    // After a Clear the table takes keeps again as new.
+    keeps.Add(9, 0x7000, 0x10);
+    CHECK(Ask(keeps, 0x7000, 1) == std::pair{Answer::Some, Slots({9})});
+    CHECK(keeps.Pages() == 1);
+}
+
+TEST_CASE("uniform keep owner: random keeps against a plain model, page by page", "[page-ledger]") {
+    // Many keeps over few pages: the table's chains and the shift on removal are exercised; every page and some ranges
+    // are compared with the model after each step.
+    UniformKeepPages keeps{24};
+    constexpr std::pair<std::uint64_t, std::uint64_t> none{~std::uint64_t{0}, 0}; // meets no range
+    std::array<std::pair<std::uint64_t, std::uint64_t>, UniformKeepPages::kSlots> model{}; // first and last page
+    model.fill(none);
+    std::uint64_t seed = 0x1234567;
+    const auto next = [&seed] {
+        seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+        return seed >> 33;
+    };
+    const auto expected = [&](std::uint64_t first_page, std::uint64_t last_page) {
+        SlotMask mask{};
+        for (std::size_t slot = 0; slot < model.size(); ++slot) {
+            if (model[slot].first <= last_page && first_page <= model[slot].second) {
+                mask[slot / 64] |= std::uint64_t{1} << (slot % 64);
+            }
+        }
+        return mask;
+    };
+    std::size_t mismatches = 0;
+    for (int step = 0; step < 3000; ++step) {
+        const std::size_t slot = next() % UniformKeepPages::kSlots;
+        const std::uint64_t op = next() % 16;
+        if (step % 500 == 499) { // every keep ends, as at a frame tick
+            keeps.Clear();
+            model.fill(none);
+        } else if (op < 5) {
+            keeps.Remove(slot);
+            model[slot] = none;
+        } else {
+            const std::uint64_t address = (next() % 300) * 0x1000 + (next() % 0x1000);
+            const std::uint64_t size = 1 + next() % 0x3000;
+            keeps.Add(slot, address, size);
+            model[slot] = {address >> 12, (address + size - 1) >> 12};
+        }
+        REQUIRE_FALSE(keeps.Lost());
+        for (std::uint64_t page = 0; page < 304; ++page) {
+            const SlotMask want = expected(page, page);
+            const auto [answer, got] = Ask(keeps, page << 12, 1);
+            const bool any = want != SlotMask{};
+            if (got != want || answer != (any ? Answer::Some : Answer::None) || keeps.MayHold(page << 12, 1) != any) {
+                ++mismatches;
+            }
+        }
+        const std::uint64_t first = next() % 300;
+        const std::uint64_t pages = 1 + next() % 70; // across words of the bits
+        const SlotMask want = expected(first, first + pages - 1);
+        if (Ask(keeps, first << 12, pages << 12).second != want) {
+            ++mismatches;
+        }
+    }
+    CHECK(mismatches == 0);
+}
+
+TEST_CASE("uniform keep owner: the ledger makes it once, clears it at a begin and at a second hand-out",
+          "[page-ledger]") {
+    PageLedger& ledger = VideoCommon::session_page_ledger;
+    ledger.BeginSession();
+    UniformKeepPages* const keeps = ledger.AttachUniformKeepPages();
+    REQUIRE(keeps != nullptr);
+    CHECK(ledger.UniformKeeps() == keeps);
+    keeps->Add(5, 0x9000, 0x10);
+    const std::uint64_t clears = ledger.CreatorClears();
+    ledger.BeginSession(); // the lifecycle clears it; the next hand-out is fresh
+    CHECK(ledger.UniformKeeps() == keeps);
+    CHECK_FALSE(keeps->MayHold(0x9000, 1));
+    keeps->Add(5, 0x9000, 0x10);
+    ledger.BeginSession();
+    CHECK(ledger.AttachUniformKeepPages() == keeps);
+    CHECK(ledger.CreatorClears() == clears);
+    CHECK_FALSE(keeps->MayHold(0x9000, 1));
+    keeps->Add(5, 0x9000, 0x10);
+    CHECK(ledger.AttachUniformKeepPages() == keeps); // no begin in between: the hand-out clears it, counted
+    CHECK(ledger.CreatorClears() == clears + 1);
+    CHECK_FALSE(keeps->MayHold(0x9000, 1));
+    ledger.BeginSession();
+}
+
+TEST_CASE("uniform keep owner: a table near its limit finds every page after half the keeps end", "[page-ledger]") {
+    // 192 keeps of 10 pages each, scattered over the whole 34-bit space: 1920 pages, the table near half full, so many
+    // pages sit in probe chains and removing one must shift the chain back for the next lookups.
+    UniformKeepPages keeps;
+    constexpr std::uint64_t PagesPerKeep = 10;
+    std::array<std::uint64_t, UniformKeepPages::kSlots> start{};
+    std::uint64_t seed = 0x9e3779b9;
+    for (std::size_t slot = 0; slot < UniformKeepPages::kSlots; ++slot) {
+        seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+        start[slot] = ((seed >> 30) % ((std::uint64_t{1} << 22) / 16)) * 16; // apart: no two keeps share a page
+        keeps.Add(slot, start[slot] << 12, PagesPerKeep * 0x1000);
+    }
+    REQUIRE_FALSE(keeps.Lost());
+    CHECK(keeps.Pages() == UniformKeepPages::kSlots * PagesPerKeep);
+    for (std::size_t slot = 1; slot < UniformKeepPages::kSlots; slot += 2) {
+        keeps.Remove(slot);
+    }
+    std::size_t wrong = 0;
+    for (std::size_t slot = 0; slot < UniformKeepPages::kSlots; ++slot) {
+        for (std::uint64_t page = start[slot]; page < start[slot] + PagesPerKeep; ++page) {
+            const auto [answer, got] = Ask(keeps, page << 12, 1);
+            const bool live = slot % 2 == 0;
+            if (got != (live ? Slots({slot}) : SlotMask{}) || answer != (live ? Answer::Some : Answer::None)) {
+                ++wrong;
+            }
+        }
+    }
+    CHECK(wrong == 0);
+    CHECK(keeps.Pages() == UniformKeepPages::kSlots / 2 * PagesPerKeep);
+}

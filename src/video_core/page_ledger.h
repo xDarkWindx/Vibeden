@@ -14,12 +14,15 @@
 // replace as an answer (U4); nothing in the emulator reads it yet.
 // U3 adds the mirror owner "live image" (LiveImagePages, LiveImage::Retire): a page with an image registered now, which
 // hands the page to the pending position when its last image leaves. Nothing in the emulator reads it yet either.
+// UB1 (10.145) adds the owner "uniform keep" (UniformKeepPages): the pages of the buffer cache's live uniform keeps, with
+// the slots of each, made only when the buffer cache is built with uniform_keep_index other than sweep.
 //
 // One begin per session: SessionLifecycle::Reset (Load, control thread, before the kernel, the GPU or any thread of the
 // session exists) calls BeginSession, which clears every part that exists and drops the render marks. The parts whose
 // existence depends on the backend, a policy or the device are handed out where they were created before, at the same
 // moment, so a reader finds null exactly where it did: the quiet maps when the Vulkan rasterizer is built (PublishQuiet),
-// the mirror when the buffer cache is built with held_write_answer=mirror (AttachHeldWriteMirror), the render marks when
+// the mirror when the buffer cache is built with held_write_answer=mirror (AttachHeldWriteMirror), the uniform keep owner
+// when it is built with uniform_keep_index other than sweep (AttachUniformKeepPages), the render marks when
 // the render thread starts (CreateRenderMarks). A part handed out a second time with no BeginSession in between (only
 // when Reset was refused: a Load over a running session, a counted violation) is cleared by that hand-out, as its
 // creator did before; counted in CreatorClears().
@@ -37,6 +40,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -353,6 +357,251 @@ struct LedgerWriter {
 
 } // namespace LiveImage
 
+/// docs/critical-path-study.md 10.145 (UB1): the owner "uniform keep". Per device page of 4 KiB, whether a live uniform
+/// keep of the buffer cache (a staging slice it may bind again without copying) covers a byte of the page, and which keeps
+/// do: the page index. A guest write asks the owner first and looks the keeps up by page instead of sweeping every slot;
+/// the answer only errs toward sweeping (Doubt). The exact form of EDEN_KEEP_PAGE_FILTER's 64-bit filter (10.128 E1).
+/// It answers only for this owner: no composite query (AnyOwner, 10.149) is made or assumed here.
+///
+/// Writer and readers: the buffer cache, under buffer_cache.mutex, like the keeps themselves (no atomics: none is needed
+/// and none is paid). 10.147 BW-B1: the publication of a keep here (Add) is made in the same place as the keep's own
+/// (BufferCache::SetUniformKeep, before the lock is let go), so a later query under the lock finds the page owned; a reader
+/// without the lock (the BW composite) is BW's contract to settle, not this part's.
+///
+/// What a slot is, is the caller's: an index below kSlots (the buffer cache: stage * slots per stage + slot). A slot holds
+/// one range at a time: Add over a live slot drops its old range first.
+///
+/// Memory: one bit per page of the 34-bit device space (512 KiB), plus an open-addressed table of kTableEntries pages, each
+/// with the mask of its slots (160 KiB). The table holds kMaxPages pages at most; past that, or for a range past the space,
+/// the part is lost: every query answers Doubt (the caller sweeps) until Clear.
+class UniformKeepPages {
+public:
+    static constexpr std::size_t kSlots = 192;
+    static constexpr std::size_t kMaskWords = kSlots / 64;
+    using SlotMask = std::array<std::uint64_t, kMaskWords>;
+    static constexpr std::size_t kTableEntries = 4096;
+    static constexpr std::size_t kMaxPages = kTableEntries / 2; ///< half full at most: probes stay short
+    /// None: no page of the range holds a live keep. Some: the slots of the keeps on those pages (a superset of the keeps
+    /// whose bytes the range meets). Doubt: the index cannot say (lost or inconsistent); the caller sweeps.
+    enum class Answer : std::uint8_t { None, Some, Doubt };
+
+    explicit UniformKeepPages(std::size_t address_bits = RenderPages::kAddressBits)
+        : pages{std::size_t{1} << (address_bits - RenderPages::kPageBits)}, bits(pages / 64 + 1), table(kTableEntries) {}
+    UniformKeepPages(const UniformKeepPages&) = delete;
+    UniformKeepPages& operator=(const UniformKeepPages&) = delete;
+
+    /// A keep is live in `slot` over [address, address + size). A zero-sized keep meets no write and owns no page.
+    void Add(std::size_t slot, std::uint64_t address, std::uint64_t size) {
+        if (slot >= kSlots) {
+            lost = true; // a slot the index cannot name: never answer None for it
+            return;
+        }
+        Remove(slot);
+        if (size == 0) {
+            return;
+        }
+        const std::uint64_t first = address >> RenderPages::kPageBits;
+        const std::uint64_t end = address + size - 1;
+        if (end < address || (end >> RenderPages::kPageBits) >= pages) {
+            lost = true; // past the space (or wrapping): the index cannot hold it
+            return;
+        }
+        const std::uint64_t last = end >> RenderPages::kPageBits;
+        SlotRange& range = ranges[slot];
+        for (std::uint64_t page = first; page <= last; ++page) {
+            const std::size_t index = FindOrInsert(page);
+            if (index == kNotFound) {
+                lost = true; // the table is full: the pages already indexed stay, and Remove takes them back
+                return;
+            }
+            table[index].members[slot / 64] |= std::uint64_t{1} << (slot % 64);
+            bits[page / 64] |= std::uint64_t{1} << (page % 64);
+            range = SlotRange{first, page, true};
+        }
+    }
+
+    /// The keep of `slot` ended (none: nothing).
+    void Remove(std::size_t slot) {
+        if (slot >= kSlots || !ranges[slot].live) {
+            return;
+        }
+        SlotRange& range = ranges[slot];
+        range.live = false;
+        for (std::uint64_t page = range.first; page <= range.last; ++page) {
+            const std::size_t index = Find(page);
+            if (index == kNotFound) {
+                lost = true; // the index lost track of its own page: doubt from now on
+                continue;
+            }
+            SlotMask& members = table[index].members;
+            members[slot / 64] &= ~(std::uint64_t{1} << (slot % 64));
+            if (std::all_of(members.begin(), members.end(), [](std::uint64_t word) { return word == 0; })) {
+                Erase(index);
+                bits[page / 64] &= ~(std::uint64_t{1} << (page % 64));
+            }
+        }
+    }
+
+    /// Every keep ended (the frame tick, a compute update, a channel change): the pages of the live slots leave the bits,
+    /// the table empties by its generation, and a lost index answers again.
+    void Clear() {
+        for (SlotRange& range : ranges) {
+            if (!range.live) {
+                continue;
+            }
+            range.live = false;
+            for (std::uint64_t page = range.first; page <= range.last; ++page) {
+                bits[page / 64] &= ~(std::uint64_t{1} << (page % 64));
+            }
+        }
+        if (++generation == 0) {
+            for (Entry& entry : table) {
+                entry.generation = 0;
+            }
+            generation = 1;
+        }
+        occupied = 0;
+        lost = false;
+    }
+
+    /// The owner's question: may a page of [address, address + size) hold a live keep? True in doubt.
+    [[nodiscard]] bool MayHold(std::uint64_t address, std::uint64_t size) const {
+        if (lost) {
+            return true;
+        }
+        bool any = false;
+        ForEachWord(address, size, [&any](std::size_t, std::uint64_t word) { any = any || word != 0; });
+        return any;
+    }
+
+    /// The index's question: the slots of the keeps on the pages of [address, address + size), in `out` (cleared first).
+    [[nodiscard]] Answer Candidates(std::uint64_t address, std::uint64_t size, SlotMask& out) const {
+        out = SlotMask{};
+        if (lost) {
+            return Answer::Doubt;
+        }
+        bool found = false;
+        bool broken = false;
+        ForEachWord(address, size, [&](std::size_t word_index, std::uint64_t word) {
+            for (; word != 0; word &= word - 1) {
+                const std::uint64_t page = std::uint64_t{word_index} * 64 + static_cast<std::uint64_t>(std::countr_zero(word));
+                const std::size_t index = Find(page);
+                if (index == kNotFound) {
+                    broken = true; // a bit with no entry: the index is inconsistent, so it does not answer
+                    continue;
+                }
+                for (std::size_t i = 0; i < kMaskWords; ++i) {
+                    out[i] |= table[index].members[i];
+                }
+                found = true;
+            }
+        });
+        if (broken) {
+            return Answer::Doubt;
+        }
+        return found ? Answer::Some : Answer::None;
+    }
+
+    /// Whether the index answers Doubt until the next Clear (the table filled, or a range past the space).
+    [[nodiscard]] bool Lost() const noexcept {
+        return lost;
+    }
+    /// Pages in the table now.
+    [[nodiscard]] std::size_t Pages() const noexcept {
+        return occupied;
+    }
+
+private:
+    static constexpr std::size_t kNotFound = ~std::size_t{0};
+    static constexpr std::size_t kMask = kTableEntries - 1;
+    static_assert((kTableEntries & kMask) == 0, "the table's size is a power of two");
+
+    struct SlotRange {
+        std::uint64_t first{};
+        std::uint64_t last{};
+        bool live{};
+    };
+    struct Entry {
+        std::uint64_t page{};
+        std::uint32_t generation{}; ///< occupied while it equals the part's generation (0: never)
+        SlotMask members{}; ///< the slots of the keeps on the page
+    };
+
+    [[nodiscard]] static std::size_t Home(std::uint64_t page) noexcept {
+        return static_cast<std::size_t>((page * 0x9E3779B97F4A7C15ULL) >> 52) & kMask;
+    }
+    [[nodiscard]] bool Occupied(std::size_t index) const noexcept {
+        return table[index].generation == generation;
+    }
+    [[nodiscard]] std::size_t Find(std::uint64_t page) const noexcept {
+        for (std::size_t index = Home(page);; index = (index + 1) & kMask) {
+            if (!Occupied(index)) {
+                return kNotFound;
+            }
+            if (table[index].page == page) {
+                return index;
+            }
+        }
+    }
+    std::size_t FindOrInsert(std::uint64_t page) {
+        std::size_t index = Home(page);
+        for (; Occupied(index); index = (index + 1) & kMask) {
+            if (table[index].page == page) {
+                return index;
+            }
+        }
+        if (occupied >= kMaxPages) {
+            return kNotFound;
+        }
+        ++occupied;
+        table[index] = Entry{page, generation, SlotMask{}};
+        return index;
+    }
+    /// Removes an entry and shifts back the ones after it whose home is not cyclically between the hole and them (linear
+    /// probing with no tombstones: every entry stays reachable from its home).
+    void Erase(std::size_t hole) {
+        for (std::size_t next = (hole + 1) & kMask; Occupied(next); next = (next + 1) & kMask) {
+            const std::size_t home = Home(table[next].page);
+            if (((next - home) & kMask) >= ((next - hole) & kMask)) {
+                table[hole] = table[next];
+                hole = next;
+            }
+        }
+        table[hole].generation = 0;
+        --occupied;
+    }
+    /// Calls `visit(word_index, word & mask)` for each word of the bits of the range's pages, clipped to the space.
+    template <class Visit>
+    void ForEachWord(std::uint64_t address, std::uint64_t size, Visit&& visit) const {
+        if (size == 0) {
+            return;
+        }
+        const std::uint64_t first = address >> RenderPages::kPageBits;
+        if (first >= pages) {
+            return;
+        }
+        const std::uint64_t end = address + size - 1;
+        const std::uint64_t last =
+            end < address ? std::uint64_t{pages - 1} : (std::min)(end >> RenderPages::kPageBits, std::uint64_t{pages - 1});
+        for (std::uint64_t page = first; page <= last;) {
+            const std::uint64_t word_end = (std::min)(last, page | 63);
+            const std::uint64_t count = word_end - page + 1;
+            const std::uint64_t mask = (count == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << count) - 1) << (page % 64);
+            const std::size_t word_index = static_cast<std::size_t>(page / 64);
+            visit(word_index, bits[word_index] & mask);
+            page = word_end + 1;
+        }
+    }
+
+    std::size_t pages;
+    std::vector<std::uint64_t> bits;
+    std::vector<Entry> table;
+    std::array<SlotRange, kSlots> ranges{};
+    std::uint32_t generation{1};
+    std::size_t occupied{};
+    bool lost{};
+};
+
 class PageLedger {
 public:
     constexpr PageLedger() = default;
@@ -412,6 +661,25 @@ public:
         return mirror;
     }
 
+    // ---- Owners: the uniform keep (protocol: UniformKeepPages above) ------------------------------------------------
+
+    /// The buffer cache, when it is built with uniform_keep_index other than sweep: the session's owner, empty. Created
+    /// the first time (as the mirror); the buffer cache keeps the pointer and never frees it.
+    [[nodiscard]] UniformKeepPages* AttachUniformKeepPages() {
+        if (uniform_keeps == nullptr) {
+            uniform_keeps = new UniformKeepPages();
+        } else if (!uniform_keeps_fresh) {
+            uniform_keeps->Clear();
+            ++creator_clears;
+        }
+        uniform_keeps_fresh = false;
+        return uniform_keeps;
+    }
+    /// The ledger's uniform keep owner (null before the first AttachUniformKeepPages).
+    [[nodiscard]] UniformKeepPages* UniformKeeps() const noexcept {
+        return uniform_keeps;
+    }
+
     // ---- Owners, sticky class (protocol: gpu_written_pages.h) ---------------------------------------------------------
 
     /// "The GPU already wrote here" (the back writes, the front reads); always present.
@@ -462,14 +730,19 @@ public:
 
     // ---- The session ------------------------------------------------------------------------------------------------
 
-    /// SessionLifecycle::Reset, with no thread of the session alive: every part that exists is cleared (the quiet maps
-    /// and the mirror, as their creator cleared or renewed them before; the sticky pages, as core.cpp did) and the render
-    /// marks, the pending positions and the live image bits are dropped. What is published stays published.
+    /// SessionLifecycle::Reset, with no thread of the session alive: every part that exists is cleared (the quiet maps,
+    /// the mirror and the uniform keep owner, as their creator cleared or renewed them before; the sticky pages, as
+    /// core.cpp did) and the render marks, the pending positions and the live image bits are dropped. What is
+    /// published stays published.
     void BeginSession() {
         ClearQuietIfAny();
         if (mirror != nullptr) {
             clear_mirror(*mirror);
             mirror_fresh = true;
+        }
+        if (uniform_keeps != nullptr) {
+            uniform_keeps->Clear();
+            uniform_keeps_fresh = true;
         }
         gpu_written.Clear();
         gpu_reach.Clear();
@@ -514,6 +787,7 @@ private:
     std::array<QuietPages*, QuietOwnerCount> quiet_owners{};
     HeldWriteMirror* mirror{};
     void (*clear_mirror)(HeldWriteMirror&){}; ///< HeldWriteMirror::Clear, set with the mirror
+    UniformKeepPages* uniform_keeps{};
     RenderPages::Marks* marks{};
     PendingPositions* pending{};
     LiveImagePages* live_images{};
@@ -521,6 +795,7 @@ private:
     GpuWrittenPages gpu_reach;
     bool quiet_fresh{};
     bool mirror_fresh{};
+    bool uniform_keeps_fresh{};
     std::uint64_t sessions{};
     std::uint64_t creator_clears{};
 };

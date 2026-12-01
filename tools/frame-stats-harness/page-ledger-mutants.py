@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutation check for docs/critical-path-study.md 10.140 (U1, U2, U3): video_core/page_ledger.h, the one owner of the
-session's per-page structures, its pending position and its live image bits, the begin of it in video_core/session_lifecycle.h's Reset, and the serial
-maximum of video_core/render_pages.h the pending position uses. Mutates a COPY of the header and
-runs the [page-ledger] cases of src/tests/video_core/page_ledger.cpp alone through tools/common/header_mutants.py; only
+"""Mutation check for docs/critical-path-study.md 10.140 (U1, U2, U3) and 10.145 (UB1): video_core/page_ledger.h, the one
+owner of the session's per-page structures, its pending position, its live image bits and its uniform keep owner, the
+begin of it in video_core/session_lifecycle.h's Reset, and the serial maximum of video_core/render_pages.h the pending
+position uses. Mutates a COPY of the header and runs the [page-ledger] cases of src/tests/video_core/page_ledger.cpp alone through tools/common/header_mutants.py; only
 an assertion kills."""
 import os
 from pathlib import Path
@@ -78,6 +78,35 @@ MUTATIONS = {
         "        live_images = new LiveImagePages();",
         "        marks = new RenderPages::Marks();\n        pending = new PendingPositions();\n"
         "        if (live_images == nullptr) {\n            live_images = new LiveImagePages();\n        }"),
+    # UB1 (10.145): the owner "uniform keep" and its page index. A page with a live keep answering "no keep":
+    "keep-add-sets-no-bit": ("            bits[page / 64] |= std::uint64_t{1} << (page % 64);\n            range = SlotRange",
+                             "            range = SlotRange"),
+    "keep-remove-frees-shared-page": (
+        "            if (std::all_of(members.begin(), members.end(), [](std::uint64_t word) { return word == 0; })) {",
+        "            if (true) {"),
+    "keep-replace-keeps-old-page": ("        Remove(slot);\n        if (size == 0) {", "        if (size == 0) {"),
+    "keep-lost-answers-none": ("        out = SlotMask{};\n        if (lost) {", "        out = SlotMask{};\n        if (false) {"),
+    "keep-lost-may-not-hold": ("        if (lost) {\n            return true;\n        }\n        bool any = false;",
+                               "        bool any = false;"),
+    "keep-full-table-not-lost": ("                lost = true; // the table is full", "                (void)0; // the table is full"),
+    "keep-past-space-indexed": ("            lost = true; // past the space", "            (void)0; // past the space"),
+    "keep-erase-no-shift": ("            if (((next - home) & kMask) >= ((next - hole) & kMask)) {", "            if (((next - home) & kMask) > kMask) {"),
+    "keep-begin-keeps": ("            uniform_keeps->Clear();\n            uniform_keeps_fresh = true;",
+                         "            uniform_keeps_fresh = true;"),
+    "keep-attach-never-clears": ("        } else if (!uniform_keeps_fresh) {\n            uniform_keeps->Clear();",
+                                 "        } else if (!uniform_keeps_fresh) {\n            (void)0;"),
+    # The index finding the wrong keep:
+    "keep-index-neighbour-page": ("                const std::size_t index = Find(page);\n                if (index == kNotFound) {\n"
+                                  "                    broken = true;",
+                                  "                const std::size_t index = Find(page + 1);\n                if (index == kNotFound) {\n"
+                                  "                    broken = true;"),
+    "keep-index-first-word-only": ("                for (std::size_t i = 0; i < kMaskWords; ++i) {\n                    out[i] |=",
+                                   "                for (std::size_t i = 0; i < 1; ++i) {\n                    out[i] |="),
+    "keep-clear-keeps-bits": ("            range.live = false;\n            for (std::uint64_t page = range.first; page <= range.last; ++page) {\n"
+                              "                bits[page / 64] &=",
+                              "            range.live = false;\n            for (std::uint64_t page = range.first; page < range.first; ++page) {\n"
+                              "                bits[page / 64] &="),
+    "keep-clear-keeps-table": ("        if (++generation == 0) {", "        if (generation == 0) {"),
 }
 
 # U2: the serial maximum and its window (render_pages.h), killed by the [page-ledger] cases of the pending position.
