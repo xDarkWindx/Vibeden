@@ -10,5 +10,8 @@ FN2-D1, FN2-D2, HT3-D1 e DC3F2-D1 adotadas; GR-D5 vira contador no GR1. Aguardan
 `owner` aceito e roda `blanket` com aviso; `verify` só com armadilha e flush reativo; desarme da área e limpeza só em
 `verify`; o armar de imagem em `verify` também sobe a geração das áreas dos núcleos (fora do texto); `BufferBeside` à
 parte; armar concorrente vira concordância contada; o desarme compara a geração do mapa.
+BW1 e BW2 (`6fc7c346`..`fe939748`). Decisões do codador: estados no cache de buffers, não no livro; sem anel no BW1
+(gancho da tomada só conta; revogação antes da saída por `cpu_hint`); candidatas da soltura; `quiet` também exclui página
+de lista; `self` fora do registro; `no-revoke-in-flush` declarado equivalente.
 
 HT2 `verify` retirado com o HT3 (`10.176`). Páginas voláteis (10.112) aguardam F3 com os três bloqueios de 10.113.
