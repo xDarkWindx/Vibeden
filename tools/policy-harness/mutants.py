@@ -327,7 +327,10 @@ MUTATIONS = [
     ("pf-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.147 FN1\)', '{"on", "compat",\n     "relaxed, declared (critical-path-study.md 10.147 FN1)'),
     ("pf-on-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.147 FN1\): ReleaseFences\(false\) with the pending-coalesced mark off and "\n     "the render thread caught up is skipped on the back thread, with no catch-up and no fence manager call "\n     "\(render_thread=on; inactive otherwise, said in the log\)"', '""'),
     ("pf-projection-reads-neighbour", REGISTRY, r'static_cast<PostedFence>\(Sel\(resolution, "posted_fence"\)\.mode\)', 'static_cast<PostedFence>(Sel(resolution, "posted_blit").mode)'),
-    ("pf-enum-order-swapped", REGISTRY, r'PostedFence : std::uint8_t \{ Off = 0, On = 1 \}', 'PostedFence : std::uint8_t { Off = 1, On = 0 }'),
+    ("pf-enum-order-swapped", REGISTRY, r'PostedFence : std::uint8_t \{ Off = 0, On = 1, Post = 2 \}', 'PostedFence : std::uint8_t { Off = 1, On = 0, Post = 2 }'),
+    # posted_fence=post (docs/critical-path-study.md 10.176 FN2): the third mode, experimental, and its projection.
+    ("pf-post-classified-compat", REGISTRY, r'\{"post", "experimental",', '{"post", "compat",'),
+    ("pf-post-enum-as-on", REGISTRY, r'PostedFence : std::uint8_t \{ Off = 0, On = 1, Post = 2 \}', 'PostedFence : std::uint8_t { Off = 0, On = 1, Post = 1 }'),
     # handle_table_read (docs/critical-path-study.md 10.144 HT2), the registry entry and the projection.
     ("htr-default-verify", REGISTRY, r'kHandleTableReadModes, 0,', 'kHandleTableReadModes, 1,'),
     ("htr-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of lend', '{"verify", "compat",\n     "diagnostic: the path of lend'),
@@ -469,6 +472,9 @@ MUTATIONS = [
     ("dlt-add-direct-while-preparing", DLT, r'return mode == Mode::Positional && seat\.preparing != 0;', 'return mode == Mode::Positional && seat.preparing != 0 && false;'),
     ("dlt-fold-past-position", DLT, r'if \(slot\.number > position\) \{', 'if (slot.number > position + 1) {'),
     ("dlt-pending-after-takes-position", DLT, r'if \(slot\.number <= after\) \{', 'if (slot.number < after) {'),
+    # docs/critical-path-study.md 10.178 FN2-D1: a posted fence asks only the lots up to its position.
+    ("dlt-pending-up-to-ignores-position", DLT, r'if \(slot\.number <= position && !slot\.sets', 'if ((void)position, !slot.sets'),
+    ("dlt-pending-up-to-stops-before-position", DLT, r'if \(slot\.number <= position && !slot\.sets', 'if (slot.number < position && !slot.sets'),
     # critical-path-study 10.152 SB3 (with 10.159 "SB3 e HT"): the submission in the packet and the recording tick.
     ("sip-recorded-through-cap", SIP, r'if \(record\.kind == TickKind::Stamped\) \{', 'if (true) {'),
     ("sip-stamped-on-device", SIP, r'        return Route::Cap;\n', '        return Route::Device;\n'),

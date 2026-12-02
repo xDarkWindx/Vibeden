@@ -614,6 +614,18 @@ private:
     /// neither R nor one that has R caught up. R is `render_thread->OnRender()`; E (`OnLender()`) has R when
     /// `CaughtUp()`; another thread when R played every published packet.
     void CheckFenceOwner() noexcept;
+    /// posted_fence=post (docs/critical-path-study.md 10.176 item 2, FN2), E at SignalSyncPoint, SignalReference and
+    /// ReleaseFences: the decision of render_view.h DecidePostedFence and, when it posts, the back's half (the guest
+    /// increment and the reset of the coalesced mark, FenceManager::PostFenceOnBack), the Fence packet, the uniform note and
+    /// InvalidateGPUCache. Returns true when the entry is done (posted, or a release skipped); false: the caller reaches R as
+    /// before. Mode post only.
+    bool TryPostFence(VideoCommon::RenderView::FencePostKind kind, std::optional<u32> sync_point, bool forced);
+    /// FN2, R: the Fence packet E posted (FenceManager::SignalFencePosted), its lock waits counted.
+    void PlayPostedFence(PostedSlot& slot);
+    /// download_lots=positional in effect (the buffer cache took the seat probe): posted_fence=post needs it.
+    bool download_lots_positional{};
+    /// FN2: OnCachedWrites batches that caught R up (E's, or E with R drained); read around a post's InvalidateGPUCache.
+    u64 cached_write_catchups{};
     /// posted_buffer_ops (policy, docs/critical-path-study.md 10.133 B2) as in effect: the selection with render_thread=on,
     /// off otherwise (said in the log). Read once by the constructor; off: AccessAccelerateDMA catches R up as before.
     VideoCommon::RenderView::PostedBufferOpsMode posted_buffer_ops{VideoCommon::RenderView::PostedBufferOpsMode::Off};

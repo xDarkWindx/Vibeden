@@ -1134,6 +1134,12 @@ struct RasterizerVulkan::PostedSlot {
         Tegra::Engines::Fermi2D::Surface dst{};
         Tegra::Engines::Fermi2D::Config config{};
     } blit{};
+    /// Fence (docs/critical-path-study.md 10.176 item 2, FN2): what R signals, a sync point (its value) or a reference fence.
+    struct FenceArgs {
+        VideoCommon::RenderView::FencePostKind kind{};
+        bool has_sync_point{};
+        u32 sync_point{};
+    } fence{};
     /// Dispatch (docs/critical-path-study.md 10.153 DC3): the pipeline, what E's half leaves for R's (handle words, tables,
     /// linked_tsc, descriptor range), the grid, whether the compute engine was in native mode (R's failure then goes to E,
     /// the native_failures model of PD2-E4-B4), and E's segment after the dispatch (DC3-B2; `cont.commands` holds the
@@ -1583,6 +1589,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 // docs/critical-path-study.md 10.152 SB2: the seat before the render thread runs (taken back in StopThreads).
                 std::scoped_lock lock{buffer_cache.mutex};
                 if (buffer_cache.SetDownloadLotSeat(&DownloadLotSeat::Read, render_thread.get())) {
+                    download_lots_positional = true;
                     LOG_INFO(Render_Vulkan,
                              "[DownloadLots] download_lots=positional (foundation, docs/critical-path-study.md 10.152 SB2): "
                              "a download the back queues while it prepares a posted packet waits in that packet's lot; "
@@ -1928,7 +1935,27 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     // docs/critical-path-study.md 10.147 FN1: posted_fence acts only on the posted path (render_thread=on); said once either
     // way when not off. Off: nothing is said and every entry of the fence manager reaches R as before.
     if (Core::Policy::Session().posted_fence != Core::Policy::PostedFence::Off) {
-        if (render_thread_on) {
+        if (render_thread_on && Core::Policy::Session().posted_fence == Core::Policy::PostedFence::Post) {
+            // docs/critical-path-study.md 10.176 item 2 (FN2): post needs the lots by position, so that R commits a fence at
+            // its packet's place; without them it acts as on.
+            if (download_lots_positional) {
+                posted_fence = VideoCommon::RenderView::PostedFenceMode::Post;
+                fence_manager.SetOwnerCheck(
+                    [](void* self) noexcept { static_cast<RasterizerVulkan*>(self)->CheckFenceOwner(); }, this);
+                LOG_INFO(Render_Vulkan,
+                         "[PostedFence] posted_fence=post (docs/critical-path-study.md 10.176 FN2): on's skip, and a sync "
+                         "point, a reference fence and a release owed by the coalesced mark are posted as a Fence packet "
+                         "the render thread plays when the back's query streamers are quiet; the rest reaches the render "
+                         "thread, counted by reason on the \"Fence post\" line");
+            } else {
+                LOG_WARNING(Render_Vulkan,
+                            "[PostedFence] posted_fence=post acts as on: it needs download_lots=positional (here the "
+                            "download lots are direct); nothing is posted");
+            }
+        }
+        if (posted_fence == VideoCommon::RenderView::PostedFenceMode::Post) {
+            // said above
+        } else if (render_thread_on) {
             posted_fence = VideoCommon::RenderView::PostedFenceMode::On;
             // The owner contract of the queue is checked while the policy is on (a null test per entry otherwise).
             fence_manager.SetOwnerCheck([](void* self) noexcept { static_cast<RasterizerVulkan*>(self)->CheckFenceOwner(); },
@@ -3583,7 +3610,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     Tegra::Engines::Maxwell3D& engine = *render_view->engine;
     Scheduler::MarkCappedThread(); // the render thread records: its waits follow the cap
     if (slot.kind != RV::PacketKind::CarriedOnly && slot.kind != RV::PacketKind::WaitForIdle &&
-        slot.kind != RV::PacketKind::BufferOp) {
+        slot.kind != RV::PacketKind::BufferOp && slot.kind != RV::PacketKind::Fence) {
         ApplyViewUpdate(slot.update, engine);
     }
     RP::playing_packet = slot.number;
@@ -3669,6 +3696,10 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
         }
         break;
     }
+    case RV::PacketKind::Fence:
+        // FN2: after the carried operations and with the packet's commands recorded (none of its own), so its place is p.
+        PlayPostedFence(slot);
+        break;
     case RV::PacketKind::WaitForIdle:
     case RV::PacketKind::Draw:
     case RV::PacketKind::BufferOp: // played above
@@ -6194,6 +6225,7 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
         return;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
+    ++cached_write_catchups; // FN2: E's (or E with R drained), as this path
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.held_writes, writes);
     if (VideoCommon::BackStats::WritePageCensusProbes()) {
         // The batch boundary of the write page census; this thread is the only writer of the epoch.
@@ -6526,7 +6558,7 @@ void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::NoteFenceEntry(VideoCommon::RenderView::FenceEntry entry) noexcept {
-    if (posted_fence == VideoCommon::RenderView::PostedFenceMode::On) [[unlikely]] {
+    if (posted_fence != VideoCommon::RenderView::PostedFenceMode::Off) [[unlikely]] {
         VideoCommon::RenderView::fence_post_counters.NoteEntry(entry);
     }
 }
@@ -6637,6 +6669,11 @@ void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
 }
 
 void RasterizerVulkan::SignalSyncPoint(u32 value) {
+    if (posted_fence == VideoCommon::RenderView::PostedFenceMode::Post) [[unlikely]] {
+        if (TryPostFence(VideoCommon::RenderView::FencePostKind::SyncPoint, value, false)) {
+            return;
+        }
+    }
     NoteFenceEntry(VideoCommon::RenderView::FenceEntry::SyncPoint);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
@@ -6646,6 +6683,11 @@ void RasterizerVulkan::SignalSyncPoint(u32 value) {
 }
 
 void RasterizerVulkan::SignalReference() {
+    if (posted_fence == VideoCommon::RenderView::PostedFenceMode::Post) [[unlikely]] {
+        if (TryPostFence(VideoCommon::RenderView::FencePostKind::Reference, std::nullopt, false)) {
+            return;
+        }
+    }
     NoteFenceEntry(VideoCommon::RenderView::FenceEntry::Reference);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
@@ -6656,7 +6698,11 @@ void RasterizerVulkan::SignalReference() {
 
 void RasterizerVulkan::ReleaseFences(bool force) {
     namespace RV = VideoCommon::RenderView;
-    if (posted_fence == RV::PostedFenceMode::On) [[unlikely]] {
+    if (posted_fence == RV::PostedFenceMode::Post) [[unlikely]] {
+        if (TryPostFence(RV::FencePostKind::Release, std::nullopt, force)) {
+            return;
+        }
+    } else if (posted_fence == RV::PostedFenceMode::On) [[unlikely]] {
         // docs/critical-path-study.md 10.147 FN1 (10.142 FN1-B1): the release is skipped only with the mark off and R caught
         // up, on E. E is the only thread that posts, so with R caught up nothing sets the mark between the reads and the
         // return; R is the thread that may set it late (a report with a fence it touches), hence the second condition.
@@ -6683,6 +6729,65 @@ void RasterizerVulkan::ReleaseFences(bool force) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }
     fence_manager.WaitPendingFences(force);
+}
+
+bool RasterizerVulkan::TryPostFence(VideoCommon::RenderView::FencePostKind kind, std::optional<u32> sync_point,
+                                    bool forced) {
+    namespace RV = VideoCommon::RenderView;
+    const bool on_back = render_thread_on && render_thread->OnLender() && !render_thread->OnRender();
+    const RV::PostedFenceDecision decision = RV::DecidePostedFenceReading(
+        {.kind = kind,
+         .render_on = render_thread_on,
+         .lots_positional = download_lots_positional,
+         .forced = forced,
+         .on_back = on_back},
+        [this] { return HasUnplayedWork(); }, [this] { return fence_manager.CoalescedPending(); },
+        [this] { return fence_manager.CoalescedDue(); }, [this] { return query_cache.BackStreamersQuiet(); },
+        [this] { return CanPostPacket(); });
+    if (decision.action == RV::FencePostAction::Reach) {
+        RV::fence_post_counters.NotePosted(kind, decision);
+        return false;
+    }
+    const bool uniform_note = Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off;
+    if (decision.action == RV::FencePostAction::Skip) {
+        // As On's skip: WaitPendingFences(false) with the fence thread would do nothing; the epoch still moves.
+        RV::fence_post_counters.NotePosted(kind, decision);
+        if (uniform_note) {
+            buffer_cache.NoteExternalQuietUniformWrite();
+        }
+        return true;
+    }
+    PostedSlot* const slot = BeginPostedPacket();
+    if (slot == nullptr) {
+        RV::fence_post_counters.NotePosted(kind, {RV::FencePostAction::Reach, RV::FencePostReach::NoSlot, RV::FencePostSkip::Count});
+        return false;
+    }
+    RV::fence_post_counters.NotePosted(kind, decision);
+    // The back's half, in the order of docs/critical-path-study.md 10.176 item 2: the guest increment and the reset of the
+    // mark, the packet, the uniform note, InvalidateGPUCache (where SignalFenceBody calls it).
+    fence_manager.PostFenceOnBack(sync_point);
+    slot->kind = RV::PacketKind::Fence;
+    slot->fence = {.kind = kind, .has_sync_point = sync_point.has_value(), .sync_point = sync_point.value_or(0)};
+    EndPostedPacket(*slot);
+    if (uniform_note) {
+        buffer_cache.NoteExternalQuietUniformWrite();
+    }
+    const u64 catchups_before = cached_write_catchups;
+    InvalidateGPUCache();
+    if (cached_write_catchups != catchups_before) {
+        // A held write reached R at the "memory invalidate" site: the reach moved there, counted apart.
+        RV::FencePostCounters::Add(RV::fence_post_counters.held_write_reached, 1);
+    }
+    return true;
+}
+
+void RasterizerVulkan::PlayPostedFence(PostedSlot& slot) {
+    namespace RV = VideoCommon::RenderView;
+    fence_manager.SignalFencePosted(slot.fence.has_sync_point ? std::optional<u32>{slot.fence.sync_point} : std::nullopt);
+    if (const auto [waits, ns] = fence_manager.TakePostedLockWaits(); waits != 0) {
+        RV::FencePostCounters::Add(RV::fence_post_counters.render_lock_waits, waits);
+        RV::FencePostCounters::Add(RV::fence_post_counters.render_lock_wait_ns, ns);
+    }
 }
 
 std::optional<VideoCommon::FenceWaitStats::FenceWork> RasterizerVulkan::PendingFenceWork() {

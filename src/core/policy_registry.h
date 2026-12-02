@@ -579,12 +579,20 @@ inline constexpr std::array<Machine::Mode, 2> kComputeSidesModes{{
 // every other entry of the fence manager (sync point, reference, pending work, sync operation, fence behind, the plain
 // fence), reaches R as before and is counted by entry. Acts only with render_thread=on (inactive otherwise, said in the
 // log). No verify and no alias.
-inline constexpr std::array<Machine::Mode, 2> kPostedFenceModes{{
+// "post" (docs/critical-path-study.md 10.176 item 2, FN2, with 10.178 FN2-B1 and FN2-D1): on's skip, and SignalSyncPoint,
+// SignalReference and a ReleaseFences(false) whose coalesced mark is owed a fence are posted as a Fence packet the render
+// thread plays, when the back's query streamers are quiet; otherwise they reach R, counted by reason. Acts only with
+// render_thread=on and download_lots=positional; otherwise it acts as on, said in the log.
+inline constexpr std::array<Machine::Mode, 3> kPostedFenceModes{{
     {"off", "compat", ""},
     {"on", "experimental",
      "relaxed, declared (critical-path-study.md 10.147 FN1): ReleaseFences(false) with the pending-coalesced mark off and "
      "the render thread caught up is skipped on the back thread, with no catch-up and no fence manager call "
      "(render_thread=on; inactive otherwise, said in the log)"},
+    {"post", "experimental",
+     "critical-path-study.md 10.176 FN2: on's skip, and a sync point, a reference fence and a release owed by the "
+     "coalesced mark are posted as a Fence packet the render thread plays (render_thread=on and "
+     "download_lots=positional; acts as on otherwise, said in the log)"},
 }};
 // handle_table_read (docs/critical-path-study.md 10.144 HT2, 10.147 HT-B1): how a draw whose table of texture handles (or
 // record) lies over bytes the GPU wrote gets them. "lend": the draw is lent to the render thread, which downloads the
@@ -908,7 +916,7 @@ enum class CpuWriteTextureNotice : std::uint8_t { Locked = 0, Map = 1, Verify = 
 enum class ComputeSides : std::uint8_t { Joint = 0, Split = 1 };
 /// Projection of posted_fence, in the order of its modes (docs/critical-path-study.md 10.147 FN1;
 /// video_core/render_view.h PostedFenceMode has the same values).
-enum class PostedFence : std::uint8_t { Off = 0, On = 1 };
+enum class PostedFence : std::uint8_t { Off = 0, On = 1, Post = 2 };
 /// Projection of uniform_keep_index, in the order of its modes (docs/critical-path-study.md 10.145 UB1;
 /// video_core/page_ledger.h UniformKeepIndex::Mode has the same values).
 enum class UniformKeepIndex : std::uint8_t { Sweep = 0, Page = 1, Verify = 2 };

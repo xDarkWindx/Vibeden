@@ -2617,6 +2617,22 @@ TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, sa
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", coalesced_signal_wait=catchup (origin: EDEN_POLICY; compat; boundary: process)" + posted_buffer_ops_default));
     }
+    {
+        // docs/critical-path-study.md 10.176 FN2: post is a third mode; it moves no other policy (download_lots stays direct,
+        // the rasterizer says in the log that post then acts as on).
+        const auto s = Resolve({{"EDEN_POLICY", "posted_fence=post"}});
+        CHECK(s.posted_fence == P::PostedFence::Post);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "posted_fence").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "posted_fence").mode == 2);
+        CHECK(s.download_lots == P::DownloadLots::Direct);
+        CHECK(s.submit_in_packet == P::SubmitInPacket::Off);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", posted_fence=post (origin: EDEN_POLICY; experimental: critical-path-study.md 10.176 FN2: on's skip, and a "
+            "sync point, a reference fence and a release owed by the coalesced mark are posted as a Fence packet the "
+            "render thread plays (render_thread=on and download_lots=positional; acts as on otherwise, said in the log); "
+            "boundary: process)" + handle_table_read_default));
+    }
     // Independent of the other posted-path policies: they can be named together.
     {
         const auto s = Resolve({{"EDEN_POLICY", "wfi_guest_sync=carry,coalesced_signal_wait=none"}});
@@ -2864,7 +2880,7 @@ TEST_CASE("policy compute_sides: joint by default, split selectable, said in the
     CHECK(P::IndexOf("compute_sides") == P::kEntries.size() - 12);
 }
 
-TEST_CASE("policy posted_fence: off by default, on selectable, said in the effective line; no alias", "[policy-pure]") {
+TEST_CASE("policy posted_fence: off by default, on and post selectable, said in the effective line; no alias", "[policy-pure]") {
     // docs/critical-path-study.md 10.141 FN1 as shrunk by 10.147 FN1-B3: nothing is posted; on skips an empty release.
     CHECK(Resolve().posted_fence == P::PostedFence::Off);
     CHECK(P::Sel(Resolve().resolution, "posted_fence").origin == M::Origin::Default);
@@ -2901,7 +2917,7 @@ TEST_CASE("policy posted_fence: off by default, on selectable, said in the effec
         CHECK(s.resolution.problems.empty());
     }
     for (const char* raw : {"posted_fence=On", "posted_fence=1", "posted_fence=", "posted_fence=verify",
-                            "posted_fence=on,posted_fence=off"}) {
+                            "posted_fence=Post", "posted_fence=on,posted_fence=off"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
         CHECK(s.posted_fence == P::PostedFence::Off); // an invalid value keeps the default
@@ -2910,17 +2926,20 @@ TEST_CASE("policy posted_fence: off by default, on selectable, said in the effec
     }
     const auto& entry = P::kEntries[P::IndexOf("posted_fence")];
     CHECK(entry.name == "posted_fence");
-    REQUIRE(entry.modes.size() == 2);
+    REQUIRE(entry.modes.size() == 3);
     CHECK(entry.modes[0].name == "off");
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.modes[1].name == "on");
     CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.modes[2].name == "post");
+    CHECK(entry.modes[2].classification == "experimental");
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (video_core/render_view.h PostedFenceMode has the same values).
     CHECK(static_cast<int>(P::PostedFence::Off) == 0);
     CHECK(static_cast<int>(P::PostedFence::On) == 1);
+    CHECK(static_cast<int>(P::PostedFence::Post) == 2);
     CHECK(P::IndexOf("posted_fence") == P::kEntries.size() - 11);
 }
 
