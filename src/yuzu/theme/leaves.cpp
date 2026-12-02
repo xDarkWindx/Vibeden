@@ -19,6 +19,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStandardItemModel>
+#include <QTextLayout>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -114,6 +115,54 @@ int Offset(Align align, int space) {
     return space / 2;
 }
 
+// Wraps plain text across lines and appends an ellipsis on the last visible line when clipped vertically.
+class ElidedLabel final : public QLabel {
+public:
+    using QLabel::QLabel;
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        const QString content = text();
+        if (content.isEmpty() || !wordWrap()) {
+            QLabel::paintEvent(event);
+            return;
+        }
+        const QRect area = contentsRect();
+        if (area.width() <= 0 || area.height() <= 0) {
+            return;
+        }
+        QPainter painter(this);
+        painter.setFont(font());
+        painter.setPen(palette().color(foregroundRole()));
+        const QFontMetrics metrics = painter.fontMetrics();
+        const int line_h = std::max(1, metrics.lineSpacing());
+        QTextLayout layout(content, font());
+        QTextOption opt;
+        opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(opt);
+        layout.beginLayout();
+        qreal y = area.top();
+        while (true) {
+            QTextLine line = layout.createLine();
+            if (!line.isValid()) {
+                break;
+            }
+            line.setLineWidth(area.width());
+            const qreal next_y = y + line_h;
+            if (next_y + line_h <= area.bottom() + 1) {
+                line.draw(&painter, QPointF(area.left(), y));
+                y = next_y;
+            } else {
+                const QString tail = content.mid(line.textStart());
+                const QString elided = metrics.elidedText(tail, Qt::ElideRight, area.width());
+                painter.drawText(QPointF(area.left(), y + metrics.ascent()), elided);
+                break;
+            }
+        }
+        layout.endLayout();
+    }
+};
+
 } // namespace
 
 TextLeaf::TextLeaf(std::string field_, bool node_visible_, QWidget* parent)
@@ -121,7 +170,7 @@ TextLeaf::TextLeaf(std::string field_, bool node_visible_, QWidget* parent)
     // A row so an 8.18 icon can sit left of the text; with only the label it lays out as before.
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    label = new QLabel(this);
+    label = field == "description" ? static_cast<QLabel*>(new ElidedLabel(this)) : new QLabel(this);
     label->setObjectName(QStringLiteral("themeText"));
     label->setWordWrap(field == "description" || field == "title");
     label->setTextFormat(Qt::PlainText);

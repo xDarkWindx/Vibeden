@@ -5651,7 +5651,11 @@ void MainWindow::PublishThemeStatus(const Core::PerfStatsResults* results, int s
         LOG_WARNING(Frontend, "Status text lookup missed key {} in {}", static_cast<int>(key), name);
         return {};
     };
-    snap[StatusField::BuildName] = QString::fromUtf8(Common::g_build_fullname);
+    const QString rev = QString::fromUtf8(Common::g_scm_rev);
+    snap[StatusField::BuildName] =
+        rev.isEmpty() ? QString::fromUtf8(Common::g_build_fullname)
+                      : QStringLiteral("%1 %2")
+                            .arg(QString::fromUtf8(Common::g_build_name), rev.left(7));
     snap[StatusField::Backend] = lookup_text(ConfigurationShared::renderer_backend_texts_map,
                                              Settings::values.renderer_backend.GetValue(),
                                              "renderer_backend_texts_map");

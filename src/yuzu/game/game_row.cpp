@@ -136,7 +136,10 @@ void GameRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& optio
         return line == 1 || selected ? main_text
                                      : (style.text_muted.isValid() ? style.text_muted : main_text);
     };
-    const int width = opt.rect.right() - RowPadding - left;
+    const int right_bound = option.widget != nullptr
+                                ? std::min(opt.rect.right(), option.widget->contentsRect().right())
+                                : opt.rect.right();
+    const int width = std::max(0, right_bound - (RowPadding + 4) - left);
     if (IsGame(index) && !style.fields.empty()) {
         // Each field in its own font; a field's look colors it when the row is not selected (8.8).
         int text_height = 0;
@@ -178,6 +181,9 @@ GameRowList::GameRowList(QWidget* parent) : QListView(parent) {
     delegate = new GameRowDelegate(this);
     setItemDelegate(delegate);
     setViewMode(QListView::ListMode);
+    setResizeMode(QListView::Adjust);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setAlternatingRowColors(true);
     setUniformItemSizes(true);
     setSelectionMode(QAbstractItemView::SingleSelection);
     setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);

@@ -229,7 +229,7 @@ int OverlayView::BlockHeight(OverlayBlock block, int width, double scale) const 
                                       Qt::TextWordWrap | Qt::AlignLeft, text)
                      .height();
     if (block == OverlayBlock::Vram) {
-        height += static_cast<int>(std::lround(6 * scale));
+        height += static_cast<int>(std::lround(9 * scale));
     }
     return std::max(height, metrics.height());
 }

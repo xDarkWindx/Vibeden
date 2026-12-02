@@ -147,6 +147,11 @@ void StatusLeaf::Update(const StatusSnapshot& snapshot) {
     if (label->text() != shown) {
         label->setText(shown);
     }
+    if (field == StatusField::Battery && !isWindow()) {
+        const bool has_reading =
+            battery.kind != BatteryIndicator::Kind::Unknown || !snapshot[field].isEmpty();
+        setVisible(has_reading);
+    }
     if (field == StatusField::ShaderState || field == StatusField::Battery) {
         update();
     }
