@@ -52,6 +52,33 @@ size_t Count(const std::vector<SpvInst>& insts, spv::Op op) {
     return static_cast<size_t>(std::ranges::count(insts, op, &SpvInst::op));
 }
 
+// Every compare-exchange loop expects the word the previous exchange returned: no load of the exchanged word between
+// the loop's header and the exchange (a stale reload never matched on AMD and hung the GPU, docs/findings.md). Returns
+// the number of exchanges checked.
+size_t RequireCasLoopsCarryExpected(const std::vector<SpvInst>& insts) {
+    size_t exchanges{};
+    for (size_t index = 0; index < insts.size(); ++index) {
+        if (insts[index].op != spv::Op::OpAtomicCompareExchange) {
+            continue;
+        }
+        const u32 pointer{insts[index].operands.at(2)};
+        ptrdiff_t header{-1};
+        for (size_t back = index; back-- > 0;) {
+            if (insts[back].op == spv::Op::OpLoopMerge) {
+                header = static_cast<ptrdiff_t>(back);
+                break;
+            }
+        }
+        REQUIRE(header >= 0);
+        for (size_t inside = static_cast<size_t>(header); inside < index; ++inside) {
+            INFO("exchange at instruction " << index << ", load at " << inside);
+            REQUIRE(!(insts[inside].op == spv::Op::OpLoad && insts[inside].operands.at(2) == pointer));
+        }
+        ++exchanges;
+    }
+    return exchanges;
+}
+
 // Index of the last instruction with this opcode, or -1.
 ptrdiff_t Last(const std::vector<SpvInst>& insts, spv::Op op) {
     for (size_t index = insts.size(); index-- > 0;) {
@@ -515,7 +542,57 @@ TEST_CASE("Raw global accesses read their storage descriptor through the constan
         INFO("aliasing=" << aliasing);
         REQUIRE(Count(insts, spv::Op::OpAtomicCompareExchange) >= 1);
         REQUIRE(Count(insts, spv::Op::OpFAdd) >= 1);
+        REQUIRE(RequireCasLoopsCarryExpected(insts) >= 1);
     }
+}
+
+TEST_CASE("Compare-exchange loops of storage and shared atomics expect the word the last exchange returned",
+          "[native-spirv-emit]") {
+    // The emulated atomics (float adds, f16x2 and f32x2, wrapping increments) loop on a compare-exchange. They reloaded
+    // the word with a plain load each turn, which stayed stale on an RX 9070 XT: an Ocarina compute program never left
+    // the loop (GPU hang, device lost). The f16x2 functions also stored the exchange's U32 result through an f16x2
+    // pointer (invalid SPIR-V); the harness's spirv-val pass over the saved module checks that.
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    IR::Program program;
+    program.stage = Shader::Stage::Compute;
+    program.workgroup_size = {16, 16, 1};
+    program.shared_memory_size = 64;
+    const auto add{[&](IR::Opcode opcode, std::initializer_list<IR::Value> args) {
+        return IR::Value{&*block.PrependNewInst(block.end(), opcode, args)};
+    }};
+    const IR::Value f32_old{add(IR::Opcode::StorageAtomicAddF32, {ir.Imm32(0), ir.Imm32(0x10), ir.Imm32(1.5f)})};
+    const IR::Value f16x2{ir.CompositeConstruct(ir.FPConvert(16, ir.Imm32(1.0f)), ir.FPConvert(16, ir.Imm32(2.0f)))};
+    const IR::Value f16x2_old{add(IR::Opcode::StorageAtomicAddF16x2, {ir.Imm32(0), ir.Imm32(0x20), f16x2})};
+    const IR::Value f32x2{ir.CompositeConstruct(ir.Imm32(1.0f), ir.Imm32(2.0f))};
+    const IR::Value f32x2_old{add(IR::Opcode::StorageAtomicAddF32x2, {ir.Imm32(0), ir.Imm32(0x30), f32x2})};
+    const IR::Value inc_old{add(IR::Opcode::StorageAtomicInc32, {ir.Imm32(0), ir.Imm32(0x40), ir.Imm32(7)})};
+    const IR::Value shared_old{add(IR::Opcode::SharedAtomicInc32, {ir.Imm32(4), ir.Imm32(7)})};
+    const IR::U32 sum{ir.IAdd(ir.IAdd(ir.BitCast<IR::U32>(IR::F32{f32_old}), IR::U32{f16x2_old}),
+                              ir.IAdd(IR::U32{f32x2_old}, ir.IAdd(IR::U32{inc_old}, IR::U32{shared_old})))};
+    add(IR::Opcode::WriteStorage32, {ir.Imm32(0), ir.Imm32(0x50), sum});
+    auto& info{program.info};
+    info.uses_fp16 = true;
+    info.uses_atomic_f32_add = true;
+    info.uses_atomic_f16x2_add = true;
+    info.uses_atomic_f32x2_add = true;
+    info.uses_global_increment = true;
+    info.uses_shared_increment = true;
+    info.storage_buffers_descriptors.push_back({.cbuf_index = 0, .cbuf_offset = 0x310, .count = 1, .is_written = true});
+    info.used_storage_buffer_types = IR::Type::U32;
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    program.syntax_list.push_back({{.block = &block}, IR::AbstractSyntaxNode::Type::Block});
+    program.syntax_list.push_back({{}, IR::AbstractSyntaxNode::Type::Return});
+    Shader::Profile profile{};
+    profile.supported_spirv = 0x00010600;
+    profile.min_ssbo_alignment = 16;
+    const std::vector<u32> code{Shader::Backend::SPIRV::EmitSPIRV(profile, program)};
+    Save(code, "compute_cas_loops");
+    const auto insts{Parse(code)};
+    // One exchange per emulated atomic: f32 add, f16x2 add, f32x2 add, storage and shared increments.
+    REQUIRE(RequireCasLoopsCarryExpected(insts) == 5);
 }
 
 TEST_CASE("Task and mesh programs that read a constant buffer and a storage buffer emit", "[native-spirv-emit]") {

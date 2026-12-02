@@ -374,17 +374,50 @@ Id CasFunction(EmitContext& ctx, Operation operation, Id value_type) {
     return func;
 }
 
+/// A compare-exchange loop on the 32-bit word at `word_pointer`; `make_desired` turns the expected word into the word
+/// to store. The word the next exchange expects is the one the previous exchange returned, carried in `expected_var`
+/// (a Function variable of U32 declared in the function's first block): memory is read once, before the loop. A plain
+/// load inside the loop may be served from a cache the atomics do not invalidate (AMD's scalar cache, for an address
+/// uniform across the wave); the exchange then never matches and the loop never ends (a GPU hang, then the device is
+/// lost). Emitted from the current block; returns the word the successful exchange found, in the merge block.
+template <typename MakeDesired>
+Id EmitCasLoopBody(EmitContext& ctx, Id expected_var, Id word_pointer, Id scope_id, MakeDesired&& make_desired) {
+    const Id loop_header{ctx.OpLabel()};
+    const Id continue_block{ctx.OpLabel()};
+    const Id merge_block{ctx.OpLabel()};
+    ctx.OpStore(expected_var, ctx.OpLoad(ctx.U32[1], word_pointer));
+    ctx.OpBranch(loop_header);
+    ctx.AddLabel(loop_header);
+    ctx.OpLoopMerge(merge_block, continue_block, spv::LoopControlMask::MaskNone);
+    ctx.OpBranch(continue_block);
+
+    ctx.AddLabel(continue_block);
+    const Id expected{ctx.OpLoad(ctx.U32[1], expected_var)};
+    const Id desired{make_desired(expected)};
+    const Id zero{ctx.u32_zero_value};
+    const Id actual{ctx.OpAtomicCompareExchange(ctx.U32[1], word_pointer, scope_id, zero, zero, desired, expected)};
+    ctx.OpStore(expected_var, actual);
+    ctx.OpBranchConditional(ctx.OpIEqual(ctx.U1, actual, expected), merge_block, loop_header);
+
+    ctx.AddLabel(merge_block);
+    return actual;
+}
+
+Id AddCasExpectedVariable(EmitContext& ctx) {
+    return ctx.AddLocalVariable(ctx.TypePointer(spv::StorageClass::Function, ctx.U32[1]),
+                                spv::StorageClass::Function);
+}
+
+/// `value_type` is what the operation computes on; the word in memory is always U32 (the storage and shared word
+/// pointers are U32), reinterpreted: unpacked for F32x2 (two halves), bitcast otherwise.
 Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_pointer,
-           Id value_type, Id memory_type, spv::Scope scope) {
+           Id value_type, [[maybe_unused]] Id memory_type, spv::Scope scope) {
     const bool is_shared{scope == spv::Scope::Workgroup};
     const bool is_struct{!is_shared || ctx.uses_explicit_workgroup_layout};
     const Id cas_func{CasFunction(ctx, operation, value_type)};
     const Id zero{ctx.u32_zero_value};
     const Id scope_id{ctx.Const(static_cast<u32>(scope))};
 
-    const Id loop_header{ctx.OpLabel()};
-    const Id continue_block{ctx.OpLabel()};
-    const Id merge_block{ctx.OpLabel()};
     const Id func_type{is_shared
                            ? ctx.TypeFunction(value_type, ctx.U32[1], value_type)
                            : ctx.TypeFunction(value_type, ctx.U32[1], value_type, array_pointer)};
@@ -394,50 +427,24 @@ Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_p
     const Id op_b{ctx.OpFunctionParameter(value_type)};
     const Id base{is_shared ? ctx.shared_memory_u32 : ctx.OpFunctionParameter(array_pointer)};
     ctx.AddLabel();
-    // The word the next compare-exchange expects is the value the previous one returned, carried in a function
-    // variable: the memory is read once, before the loop. A plain load inside the loop may be served from a cache
-    // the atomics do not invalidate (AMD's scalar cache, for an address uniform across the wave), and then the
-    // exchange never matches and the loop never ends (a GPU hang, then the device is lost).
-    const bool packed_half{value_type.value == ctx.F32[2].value};
-    const Id word_type{packed_half ? ctx.U32[1] : memory_type};
-    const Id expected_var{ctx.AddLocalVariable(ctx.TypePointer(spv::StorageClass::Function, word_type),
-                                               spv::StorageClass::Function)};
+    const Id expected_var{AddCasExpectedVariable(ctx)};
     const Id word_pointer{is_struct ? ctx.OpAccessChain(element_pointer, base, zero, index)
                                     : ctx.OpAccessChain(element_pointer, base, index)};
-    ctx.OpStore(expected_var, ctx.OpLoad(word_type, word_pointer));
-    ctx.OpBranch(loop_header);
-    ctx.AddLabel(loop_header);
-
-    ctx.OpLoopMerge(merge_block, continue_block, spv::LoopControlMask::MaskNone);
-    ctx.OpBranch(continue_block);
-
-    ctx.AddLabel(continue_block);
-    const Id expected{ctx.OpLoad(word_type, expected_var)};
+    const bool packed_half{value_type.value == ctx.F32[2].value};
+    const bool is_u32{value_type.value == ctx.U32[1].value};
+    const Id found{EmitCasLoopBody(ctx, expected_var, word_pointer, scope_id, [&](Id expected) {
+        if (packed_half) {
+            const Id value{ctx.OpUnpackHalf2x16(ctx.F32[2], expected)};
+            return ctx.OpPackHalf2x16(ctx.U32[1], ctx.OpFunctionCall(value_type, cas_func, value, op_b));
+        }
+        const Id value{is_u32 ? expected : ctx.OpBitcast(value_type, expected)};
+        const Id result{ctx.OpFunctionCall(value_type, cas_func, value, op_b)};
+        return is_u32 ? result : ctx.OpBitcast(ctx.U32[1], result);
+    })};
     if (packed_half) {
-        const Id value{ctx.OpUnpackHalf2x16(ctx.F32[2], expected)};
-        const Id new_value{ctx.OpFunctionCall(value_type, cas_func, value, op_b)};
-        const Id u32_new_value{ctx.OpPackHalf2x16(ctx.U32[1], new_value)};
-        const Id atomic_res{ctx.OpAtomicCompareExchange(ctx.U32[1], word_pointer, scope_id, zero,
-                                                        zero, u32_new_value, expected)};
-        ctx.OpStore(expected_var, atomic_res);
-        const Id success{ctx.OpIEqual(ctx.U1, atomic_res, expected)};
-        ctx.OpBranchConditional(success, merge_block, loop_header);
-
-        ctx.AddLabel(merge_block);
-        ctx.OpReturnValue(ctx.OpUnpackHalf2x16(ctx.F32[2], atomic_res));
+        ctx.OpReturnValue(ctx.OpUnpackHalf2x16(ctx.F32[2], found));
     } else {
-        const bool matching_type{value_type.value == memory_type.value};
-        const Id bitcast_value{matching_type ? expected : ctx.OpBitcast(value_type, expected)};
-        const Id cal_res{ctx.OpFunctionCall(value_type, cas_func, bitcast_value, op_b)};
-        const Id new_value{matching_type ? cal_res : ctx.OpBitcast(memory_type, cal_res)};
-        const Id atomic_res{ctx.OpAtomicCompareExchange(ctx.U32[1], word_pointer, scope_id, zero,
-                                                        zero, new_value, expected)};
-        ctx.OpStore(expected_var, atomic_res);
-        const Id success{ctx.OpIEqual(ctx.U1, atomic_res, expected)};
-        ctx.OpBranchConditional(success, merge_block, loop_header);
-
-        ctx.AddLabel(merge_block);
-        ctx.OpReturnValue(ctx.OpBitcast(value_type, atomic_res));
+        ctx.OpReturnValue(is_u32 ? found : ctx.OpBitcast(value_type, found));
     }
     ctx.OpFunctionEnd();
     return func;
@@ -824,34 +831,19 @@ void EmitContext::DefineSharedMemory(const IR::Program& program) {
 
     const Id func_type{TypeFunction(void_id, U32[1], U32[1])};
     const auto make_function{[&](u32 mask, u32 size) {
-        const Id loop_header{OpLabel()};
-        const Id continue_block{OpLabel()};
-        const Id merge_block{OpLabel()};
-
         const Id func{OpFunction(void_id, spv::FunctionControlMask::MaskNone, func_type)};
         const Id offset{OpFunctionParameter(U32[1])};
         const Id insert_value{OpFunctionParameter(U32[1])};
         AddLabel();
-        OpBranch(loop_header);
-
-        AddLabel(loop_header);
+        const Id expected_var{AddCasExpectedVariable(*this)};
         const Id word_offset{OpShiftRightArithmetic(U32[1], offset, Const(2U))};
         const Id shift_offset{OpShiftLeftLogical(U32[1], offset, Const(3U))};
         const Id bit_offset{OpBitwiseAnd(U32[1], shift_offset, Const(mask))};
         const Id count{Const(size)};
-        OpLoopMerge(merge_block, continue_block, spv::LoopControlMask::MaskNone);
-        OpBranch(continue_block);
-
-        AddLabel(continue_block);
         const Id word_pointer{OpAccessChain(shared_u32, shared_memory_u32, word_offset)};
-        const Id old_value{OpLoad(U32[1], word_pointer)};
-        const Id new_value{OpBitFieldInsert(U32[1], old_value, insert_value, bit_offset, count)};
-        const Id atomic_res{OpAtomicCompareExchange(U32[1], word_pointer, Const(1U), u32_zero_value,
-                                                    u32_zero_value, new_value, old_value)};
-        const Id success{OpIEqual(U1, atomic_res, old_value)};
-        OpBranchConditional(success, merge_block, loop_header);
-
-        AddLabel(merge_block);
+        EmitCasLoopBody(*this, expected_var, word_pointer, Const(1U), [&](Id expected) {
+            return OpBitFieldInsert(U32[1], expected, insert_value, bit_offset, count);
+        });
         OpReturn();
         OpFunctionEnd();
         return func;
@@ -1082,31 +1074,11 @@ void EmitContext::DefineWriteStorageCasLoopFunction(const Info& info) {
     const Id bit_count{OpFunctionParameter(U32[1])};
 
     AddLabel();
-    const Id scope_device{Const(1u)};
-    const Id ordering_relaxed{u32_zero_value};
-    const Id body_label{OpLabel()};
-    const Id continue_label{OpLabel()};
-    const Id endloop_label{OpLabel()};
-    const Id beginloop_label{OpLabel()};
-    OpBranch(beginloop_label);
-
-    AddLabel(beginloop_label);
-    OpLoopMerge(endloop_label, continue_label, spv::LoopControlMask::MaskNone);
-    OpBranch(body_label);
-
-    AddLabel(body_label);
-    const Id expected_value{OpLoad(U32[1], pointer)};
-    const Id desired_value{OpBitFieldInsert(U32[1], expected_value, value, bit_offset, bit_count)};
-    const Id actual_value{OpAtomicCompareExchange(U32[1], pointer, scope_device, ordering_relaxed,
-                                                  ordering_relaxed, desired_value, expected_value)};
-    const Id store_successful{OpIEqual(U1, expected_value, actual_value)};
-    OpBranchConditional(store_successful, endloop_label, continue_label);
-
-    AddLabel(endloop_label);
+    const Id expected_var{AddCasExpectedVariable(*this)};
+    EmitCasLoopBody(*this, expected_var, pointer, Const(1u), [&](Id expected) {
+        return OpBitFieldInsert(U32[1], expected, value, bit_offset, bit_count);
+    });
     OpReturn();
-
-    AddLabel(continue_label);
-    OpBranch(beginloop_label);
 
     OpFunctionEnd();
 
@@ -1119,9 +1091,15 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
     }
     using DefPtr = Id StorageDefinitions::*;
     const Id zero{u32_zero_value};
+    // A body with a compare-exchange loop asks for its expected-word variable, which must be in the first block.
+    bool body_needs_cas_var{false};
+    Id body_cas_var{};
     const auto define_body{[&](DefPtr ssbo_member, Id addr, Id element_pointer, u32 shift,
                                auto&& callback) {
         AddLabel();
+        if (body_needs_cas_var) {
+            body_cas_var = AddCasExpectedVariable(*this);
+        }
         const size_t num_buffers{info.storage_buffers_descriptors.size()};
         const u64 ssbo_align_mask{~(profile.min_ssbo_alignment - 1U)};
         // S15-I3 (docs/native-shader-gaps.md S15.51 and S15.52): words of the constant buffer that holds a storage
@@ -1321,23 +1299,13 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             global_atomic_funcs[kind] = OpFunction(type, spv::FunctionControlMask::MaskNone, function_type);
             const Id addr{OpFunctionParameter(U64)};
             const Id data{OpFunctionParameter(type)};
+            body_needs_cas_var = add_f32 || kind >= operations.size();
             define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2, [&](Id ssbo_pointer, Id, Id) {
                 if (add_f32) {
                     // No float atomic is assumed: compare-exchange loop over the word's bits.
-                    const Id loop_header{OpLabel()};
-                    const Id continue_block{OpLabel()};
-                    const Id merge_block{OpLabel()};
-                    OpBranch(loop_header);
-                    AddLabel(loop_header);
-                    OpLoopMerge(merge_block, continue_block, spv::LoopControlMask::MaskNone);
-                    OpBranch(continue_block);
-                    AddLabel(continue_block);
-                    const Id old_bits{OpLoad(U32[1], ssbo_pointer)};
-                    const Id sum{OpFAdd(F32[1], OpBitcast(F32[1], old_bits), data)};
-                    const Id previous{OpAtomicCompareExchange(U32[1], ssbo_pointer, scope, u32_zero_value,
-                                                              u32_zero_value, OpBitcast(U32[1], sum), old_bits)};
-                    OpBranchConditional(OpIEqual(U1, previous, old_bits), merge_block, loop_header);
-                    AddLabel(merge_block);
+                    const Id previous{EmitCasLoopBody(*this, body_cas_var, ssbo_pointer, scope, [&](Id expected) {
+                        return OpBitcast(U32[1], OpFAdd(F32[1], OpBitcast(F32[1], expected), data));
+                    })};
                     OpReturnValue(OpBitcast(F32[1], previous));
                     return;
                 }
@@ -1347,26 +1315,16 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 }
                 // Wrapping increment and decrement have no atomic instruction: compare-exchange loop.
                 const Id operation_function{kind == 9 ? increment_function : decrement_function};
-                const Id loop_header{OpLabel()};
-                const Id continue_block{OpLabel()};
-                const Id merge_block{OpLabel()};
-                OpBranch(loop_header);
-                AddLabel(loop_header);
-                OpLoopMerge(merge_block, continue_block, spv::LoopControlMask::MaskNone);
-                OpBranch(continue_block);
-                AddLabel(continue_block);
-                const Id value{OpLoad(U32[1], ssbo_pointer)};
-                const Id updated{OpFunctionCall(U32[1], operation_function, value, data)};
-                const Id previous{OpAtomicCompareExchange(U32[1], ssbo_pointer, scope, u32_zero_value,
-                                                          u32_zero_value, updated, value)};
-                OpBranchConditional(OpIEqual(U1, previous, value), merge_block, loop_header);
-                AddLabel(merge_block);
+                const Id previous{EmitCasLoopBody(*this, body_cas_var, ssbo_pointer, scope, [&](Id expected) {
+                    return OpFunctionCall(U32[1], operation_function, expected, data);
+                })};
                 OpReturnValue(previous);
             });
             // No tracked buffer holds the address: the old value reads as zero, as for the other global atomics.
             OpReturnValue(add_f32 ? f32_zero_value : u32_zero_value);
             OpFunctionEnd();
         }
+        body_needs_cas_var = false;
     }
     if (info.uses_global_subword_write) {
         // 8 and 16 bit stores through a raw address replace the field inside the containing aligned
@@ -1377,26 +1335,14 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         const Id value{OpFunctionParameter(U32[1])};
         const Id bit_offset{OpFunctionParameter(U32[1])};
         const Id bit_count{OpFunctionParameter(U32[1])};
+        body_needs_cas_var = true;
         define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2, [&](Id ssbo_pointer, Id, Id) {
-            const Id begin_label{OpLabel()};
-            const Id body_label{OpLabel()};
-            const Id continue_label{OpLabel()};
-            const Id end_label{OpLabel()};
-            OpBranch(begin_label);
-            AddLabel(begin_label);
-            OpLoopMerge(end_label, continue_label, spv::LoopControlMask::MaskNone);
-            OpBranch(body_label);
-            AddLabel(body_label);
-            const Id expected{OpLoad(U32[1], ssbo_pointer)};
-            const Id desired{OpBitFieldInsert(U32[1], expected, value, bit_offset, bit_count)};
-            const Id actual{OpAtomicCompareExchange(U32[1], ssbo_pointer, Const(1u), u32_zero_value,
-                                                    u32_zero_value, desired, expected)};
-            OpBranchConditional(OpIEqual(U1, expected, actual), end_label, continue_label);
-            AddLabel(continue_label);
-            OpBranch(begin_label);
-            AddLabel(end_label);
+            EmitCasLoopBody(*this, body_cas_var, ssbo_pointer, Const(1u), [&](Id expected) {
+                return OpBitFieldInsert(U32[1], expected, value, bit_offset, bit_count);
+            });
             OpReturn();
         });
+        body_needs_cas_var = false;
         OpReturn();
         OpFunctionEnd();
     }
