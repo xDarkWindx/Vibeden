@@ -50,9 +50,9 @@
                       "glyphs": {"collapse": "package:art/glyph-minimize.png", "close": "package:art/glyph-close.png"},
                       "look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#eef1f8", "align": "center"}},
          "children": [
-           {"type": "row", "id": "idle-meta", "grow": 1, "gap": 10, "padding": 2, "visibleWhen": "idle", "children": [
+           {"type": "row", "id": "idle-meta", "grow": 1, "gap": 8, "padding": 0, "visibleWhen": "idle", "children": [
              {"type": "image", "id": "meta-art", "sources": ["cover", "screenshot", "icon"], "fit": "contain",
-              "minSize": [152, 80], "maxSize": [188, 86], "radius": 2},
+              "align": ["start", "center"], "minSize": [152, 80], "maxSize": [188, 86], "radius": 2},
              {"type": "column", "grow": 1, "gap": 2, "children": [
                {"type": "text", "id": "meta-title", "field": "title",
                 "look": {"font": "fonts/VT323-Regular.ttf", "size": 16, "color": "#6dff90"}},
@@ -84,12 +84,12 @@
                      "pressedFrame": {"image": "package:art/button-pressed.png", "slice": [2, 3, 2, 3]}}},
            {"type": "status", "field": "backend", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#eef2fa", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
            {"type": "status", "field": "dockedMode", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#eef2fa", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
-           {"type": "status", "field": "scale", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#eef2fa", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
-           {"type": "status", "field": "resolution", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#eef2fa", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
+           {"type": "status", "field": "scale", "visibleWhen": "running", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#eef2fa", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
+           {"type": "status", "field": "resolution", "visibleWhen": "running", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#eef2fa", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
            {"type": "status", "field": "controller", "label": "INPUT:", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#a8b2c8", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
            {"type": "status", "id": "chip-battery", "field": "battery", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#6dff90", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
-           {"type": "status", "id": "chip-vram", "field": "vram", "label": "VRAM:", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#5ceeff", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
-           {"type": "status", "id": "chip-fps", "field": "fps", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#5ceeff", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
+           {"type": "status", "id": "chip-vram", "field": "vram", "label": "VRAM:", "visibleWhen": "running", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#5ceeff", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
+           {"type": "status", "id": "chip-fps", "field": "fps", "visibleWhen": "running", "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#5ceeff", "padding": 0, "frame": {"image": "package:art/chip-inset.png", "slice": [2, 3, 2, 3]}}},
            {"type": "row", "grow": 1, "children": [
              {"type": "status", "id": "chip-shader", "field": "shaderState", "maxSize": [168, 0],
               "states": {"stall": {"text": "SHADERS: STALL", "image": "package:art/led-red.png"},
@@ -159,7 +159,7 @@
     }
   },
   "library": {
-    "style": {"surface": "#04070a", "surfaceAlt": "#0d131a", "border": "#222938", "text": "#6dff90",
+    "style": {"surface": "#04070a", "surfaceAlt": "#09110d", "border": "#222938", "text": "#6dff90",
               "textMuted": "#45a862", "accent": "#1c5e3a", "focus": "#39ff14", "radius": 0,
               "font": "fonts/VT323-Regular.ttf"},
     "layout": {"type": "column", "gap": 3, "children": [
@@ -174,7 +174,7 @@
           "phosphor": {"name": "Phosphor Green"},
           "vibecoded": {
             "name": "Vibecoded Magenta",
-            "style": {"surface": "#06040d", "surfaceAlt": "#140b24", "border": "#3c1952",
+            "style": {"surface": "#06040d", "surfaceAlt": "#10081c", "border": "#3c1952",
                       "text": "#ff5ee0", "textMuted": "#b066c4", "accent": "#5c1252", "focus": "#39ff14"}
           }
         }
