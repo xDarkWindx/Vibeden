@@ -880,6 +880,8 @@ struct Shared {
     std::atomic<u64> sample_drains_budget{}, sample_drains_after_seal{}, sample_drains_report{};
     std::atomic<u64> sample_drains_banks{};
     std::atomic<u64> sample_prepare{};
+    /// query_copy_wait (docs/env-switches.md): the sample copies recorded with the wait bit and without it (last).
+    std::atomic<u64> sample_copies_waited{}, sample_copies_unwaited{};
     /// S13c (native-shader-gaps.md S13.28): the one record a one-element buffer-backed descriptor reads for each draw, by
     /// what became of it, and whether its one-element table was rebuilt. cbuf_unbound counts index words read from a
     /// constant buffer that is not bound (they read zero).

@@ -730,12 +730,26 @@ inline constexpr std::array<Machine::Mode, 2> kCpuWriteBufferNoticeModes{{
      "cache's words (disagree must be 0) and counts the writes that would go without the lock (critical-path-study.md "
      "10.143 BW2)"},
 }};
+// query_copy_wait (docs/env-switches.md; video_core/query_cache/sample_segments.h CopyWait): how the copies of the
+// occlusion samples wait for their queries (vk_query_cache.cpp SamplesStreamer::Checkpoint). "wait": the wait bit on
+// every copy, exact. "last" (relaxed, declared): only the copy of a packet's newest query waits, and a transfer barrier
+// orders the others, without the wait, after it; it assumes the queue completes queries in order. "auto" (the default):
+// last on the AMD drivers, which wait on each query of a waiting copy separately, and wait on the others; resolved by
+// the query cache, which knows the device, and said once as [QueryCopyWait]. No alias.
+inline constexpr std::array<Machine::Mode, 3> kQueryCopyWaitModes{{
+    {"auto", "experimental",
+     "new default: last on the AMD drivers, wait on the others; A/B on AMD and NVIDIA owed before main"},
+    {"wait", "compat", ""},
+    {"last", "experimental",
+     "relaxed: an occlusion sample copy waits for the newest query of its packet only, assuming the queue completes "
+     "queries in order"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 47> kEntries{{
+inline constexpr std::array<Machine::Entry, 48> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -790,6 +804,7 @@ inline constexpr std::array<Machine::Entry, 47> kEntries{{
     {"submit_in_packet", kSubmitInPacketModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_read_protection", kGuestReadProtectionModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"cpu_write_buffer_notice", kCpuWriteBufferNoticeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"query_copy_wait", kQueryCopyWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -927,6 +942,10 @@ enum class GuestReadProtection : std::uint8_t { Blanket = 0, Owner = 1, Verify =
 /// Projection of cpu_write_buffer_notice, in the order of its modes (docs/critical-path-study.md 10.143 BW2).
 enum class CpuWriteBufferNotice : std::uint8_t { Locked = 0, Verify = 1 };
 
+/// Projection of query_copy_wait, in the order of its modes. Auto is resolved against the driver by the query cache
+/// (video_core/query_cache/sample_segments.h ResolveCopyWait takes the mode's index), not here.
+enum class QueryCopyWait : std::uint8_t { Auto = 0, Wait = 1, Last = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -1018,6 +1037,8 @@ struct Snapshot {
     GuestReadProtection guest_read_protection;
     /// cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW2): the mode (CpuWriteBufferNotice).
     CpuWriteBufferNotice cpu_write_buffer_notice;
+    /// query_copy_wait (docs/env-switches.md): the mode asked for (QueryCopyWait); auto is resolved by the query cache.
+    QueryCopyWait query_copy_wait;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -1121,6 +1142,7 @@ Snapshot Resolve(Reader&& reader) {
         static_cast<GuestReadProtection>(Sel(resolution, "guest_read_protection").mode);
     const auto cpu_write_buffer_notice =
         static_cast<CpuWriteBufferNotice>(Sel(resolution, "cpu_write_buffer_notice").mode);
+    const auto query_copy_wait = static_cast<QueryCopyWait>(Sel(resolution, "query_copy_wait").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -1131,7 +1153,7 @@ Snapshot Resolve(Reader&& reader) {
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
             posted_fence, handle_table_read,
             uniform_keep_index, render_marks, read_landing, posted_dispatch, download_lots, submit_in_packet,
-            guest_read_protection, cpu_write_buffer_notice};
+            guest_read_protection, cpu_write_buffer_notice, query_copy_wait};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

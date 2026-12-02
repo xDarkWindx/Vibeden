@@ -70,6 +70,7 @@ writes = 'Sample report writes skip rewritten and invalidated reports and keep t
 crossing = 'Sample reports with crossing destination regions never share a packet'
 width = 'Sample the host write of a report is 4 bytes without a timestamp and 8 with one'
 crossdrain = 'Sample a crossing report whose drain sealed the tail does not seal again'
+copycase = "Sample copies wait on every query or on the packet's newest one only (query_copy_wait)"
 mutations = [
     ('physical-bank-order', 'packet->spans = std::move(tail);',
      'packet->spans = std::move(tail); std::sort(packet->spans.begin(), packet->spans.end(), '
@@ -170,6 +171,16 @@ mutations = [
     ('slot-freed-before-publication', '    void Retire() {\n',
      '    void Retire() {\n        for (const auto& p : packets) {\n'
      '            if (p->cpu_done.load() && p->gpu_done.load()) used &= ~(std::uint64_t{1} << p->buffer);\n        }\n', slots),
+    # query_copy_wait: which copies of a packet wait, and that they cover every sample once.
+    ('copy-auto-inverted', 'return amd_driver ? CopyWait::Last : CopyWait::Every;', 'return amd_driver ? CopyWait::Every : CopyWait::Last;', copycase),
+    ('copy-waits-on-the-oldest-span', '    const std::size_t last = spans.size() - 1;\n', '    const std::size_t last = 0;\n', copycase),
+    ('copy-waited-offset-of-the-span', 'newest.offset + newest.count - 1, true};', 'newest.offset, true};', copycase),
+    ('copy-newest-copied-twice', 'const std::size_t count = i == last ? spans[i].count - 1 : spans[i].count;',
+     'const std::size_t count = spans[i].count;', copycase),
+    ('copy-rest-keeps-the-wait', 'if (count != 0) plan.rest.push_back({i, spans[i].first, count, spans[i].offset, false});',
+     'if (count != 0) plan.rest.push_back({i, spans[i].first, count, spans[i].offset, true});', copycase),
+    ('copy-every-without-the-wait', 'plan.rest.push_back({i, spans[i].first, spans[i].count, spans[i].offset, true});',
+     'plan.rest.push_back({i, spans[i].first, spans[i].count, spans[i].offset, false});', copycase),
 ]
 for name, old, new, case in mutations:
     if old not in original:

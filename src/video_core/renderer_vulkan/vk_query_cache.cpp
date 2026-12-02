@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cstddef>
@@ -12,6 +13,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include "common/container/unordered_map.h"
@@ -20,6 +22,7 @@
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "common/bit_util.h"
 #include "common/common_types.h"
+#include "core/policy_registry.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -208,6 +211,17 @@ public:
         const auto driver = device.GetDriverID();
         cpu_only = driver == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
                    driver == VK_DRIVER_ID_ARM_PROPRIETARY || driver == VK_DRIVER_ID_MESA_TURNIP;
+        // query_copy_wait (docs/env-switches.md): auto is resolved here, where the driver is known.
+        const auto asked = Core::Policy::Session().query_copy_wait;
+        const bool amd = driver == VK_DRIVER_ID_AMD_PROPRIETARY || driver == VK_DRIVER_ID_AMD_OPEN_SOURCE;
+        copy_wait = VideoCommon::Samples::ResolveCopyWait(static_cast<u8>(asked), amd);
+        static constexpr std::array<const char*, 3> asked_names{"auto", "wait", "last"};
+        LOG_INFO(Render_Vulkan, "[QueryCopyWait] query_copy_wait={} on driver {}: {}{}",
+                 asked_names.at(static_cast<size_t>(asked)), static_cast<u32>(driver),
+                 copy_wait == VideoCommon::Samples::CopyWait::Last
+                     ? "last (relaxed: a packet's sample copies wait for its newest query only)"
+                     : "wait (every sample copy waits for its queries)",
+                 cpu_only ? "; inactive: this driver reads the queries on the CPU" : "");
         if (diagnose_values) {
             LOG_INFO(Render_Vulkan, "[QuerySegments] values enabled, backend={}, driver={}, precise={}; extra snapshot download per checkpoint",
                      cpu_only ? "cpu" : "gpu", static_cast<u32>(driver), Settings::IsGPULevelHigh());
@@ -561,12 +575,30 @@ private:
         if (!cpu_only) {
             const auto src = *buffers[packet->buffer].samples;
             scheduler.RequestOutsideRenderPassOperationContext();
-            // One barrier for the packet, then one copy per span: the spans of a packet write disjoint entries of the
-            // packed input (Samples::Span::offset), so no copy of the packet waits for another.
-            std::vector<std::pair<VkQueryPool, Span>> copies;
-            copies.reserve(packet->spans.size());
-            for (const auto& span : packet->spans) copies.emplace_back(CheckedBank(span).GetInnerPool(), span);
-            scheduler.Record([copies = std::move(copies), src](vk::CommandBuffer cmdbuf) {
+            // One barrier for the packet, then its copies (Samples::PlanCopies): the spans of a packet write disjoint
+            // entries of the packed input (Samples::Span::offset), so no copy of the packet waits for another.
+            struct Copy {
+                VkQueryPool pool;
+                VideoCommon::Samples::SampleCopy copy;
+            };
+            const auto plan = VideoCommon::Samples::PlanCopies(packet->spans, copy_wait);
+            const auto with_pool = [&](const VideoCommon::Samples::SampleCopy& copy) {
+                if (copy.wait) Count(VideoCommon::BackStats::shared.sample_copies_waited);
+                else Count(VideoCommon::BackStats::shared.sample_copies_unwaited);
+                return Copy{CheckedBank(packet->spans[copy.span]).GetInnerPool(), copy};
+            };
+            std::optional<Copy> waited;
+            if (plan.waited) waited = with_pool(*plan.waited);
+            std::vector<Copy> rest;
+            rest.reserve(plan.rest.size());
+            for (const auto& copy : plan.rest) rest.push_back(with_pool(copy));
+            scheduler.Record([waited, rest = std::move(rest), src](vk::CommandBuffer cmdbuf) {
+                const auto record = [&](const Copy& c) {
+                    cmdbuf.CopyQueryPoolResults(c.pool, static_cast<u32>(c.copy.first), static_cast<u32>(c.copy.count),
+                                                src, c.copy.offset * sizeof(u64), sizeof(u64),
+                                                c.copy.wait ? VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT
+                                                            : VK_QUERY_RESULT_64_BIT);
+                };
                 // Ring reuse: prior readers, as well as writers, precede the packet's query copies.
                 const VkMemoryBarrier before{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -575,11 +607,19 @@ private:
                     .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                 };
                 cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, before);
-                for (const auto& [pool, span] : copies) {
-                    cmdbuf.CopyQueryPoolResults(pool, static_cast<u32>(span.first), static_cast<u32>(span.count), src,
-                                                span.offset * sizeof(u64), sizeof(u64),
-                                                VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT);
+                if (waited) {
+                    record(*waited);
+                    // query_copy_wait=last: the copies without the wait start after the waited one ends, that is after
+                    // the packet's newest query is available (relaxed: the older ones are assumed available by then).
+                    const VkMemoryBarrier after_wait{
+                        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                        .pNext = nullptr,
+                        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                    };
+                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, after_wait);
                 }
+                for (const auto& c : rest) record(c);
             });
             reducer->Run(*carry, *buffers[packet->buffer].snapshot, src,
                          VideoCommon::Samples::MakeReducerParams(*packet, gpu_epoch != packet->epoch));
@@ -691,6 +731,8 @@ private:
     std::array<std::optional<StagingBufferRef>, VideoCommon::Samples::MaxPackets> downloads;
     u64 gpu_epoch{};
     bool cpu_only{};
+    /// query_copy_wait (docs/env-switches.md), resolved against the driver at construction.
+    VideoCommon::Samples::CopyWait copy_wait{VideoCommon::Samples::CopyWait::Every};
     vk::Buffer carry;
     std::array<Buffers, VideoCommon::Samples::MaxPackets> buffers;
     std::optional<QueriesSegmentSumPass> reducer;

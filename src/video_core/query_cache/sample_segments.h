@@ -475,4 +475,62 @@ static_assert(sizeof(ReducerParams) <= 128, "the guaranteed minimum of maxPushCo
 inline ReducerParams MakeReducerParams(const Packet& packet, bool reset_epoch) {
     return {static_cast<std::uint32_t>(packet.count), reset_epoch ? 1U : 0U, packet.zero};
 }
+
+/// query_copy_wait (docs/env-switches.md): how the copies of a packet's samples wait for their queries.
+/// Every: VK_QUERY_RESULT_WAIT_BIT on every copy (exact). The AMD drivers wait on each query of such a copy separately
+/// (~28 us a query measured on an RX 9070 XT; the copies were most of the frame in a game with ~18k samples a second).
+/// Last (relaxed, declared): only the copy of the packet's newest query waits; a transfer barrier then orders the copies
+/// of the others, without the wait, after it. It assumes the queue completes queries in submission order, which the
+/// Vulkan spec does not promise (porting xDarkWindx/xLichx d17f0ee vk_query_cache.cpp, which waits on the last query of
+/// each bank range; here one wait for the whole packet).
+enum class CopyWait : std::uint8_t { Every, Last };
+
+/// The mode of the policy (0 auto, 1 wait, 2 last; core/policy_registry.h QueryCopyWait) on a driver: auto is Last on the
+/// AMD drivers and Every on the others.
+constexpr CopyWait ResolveCopyWait(std::uint8_t policy_mode, bool amd_driver) {
+    switch (policy_mode) {
+    case 0:
+        return amd_driver ? CopyWait::Last : CopyWait::Every;
+    case 1:
+        return CopyWait::Every;
+    case 2:
+        return CopyWait::Last;
+    }
+    throw std::logic_error("query_copy_wait: unknown policy mode");
+}
+
+/// One copy of query results into the packet's input: `count` queries of span `span` from slot `first` to input entry
+/// `offset`. `wait` is VK_QUERY_RESULT_WAIT_BIT.
+struct SampleCopy {
+    std::size_t span;
+    std::size_t first;
+    std::size_t count;
+    std::size_t offset;
+    bool wait;
+};
+/// The copies of a packet in recording order. With `waited`, the recorder puts a transfer-to-transfer barrier between
+/// it and `rest`; `rest` copies never overlap each other or `waited`, and together they cover every sample once.
+struct CopyPlan {
+    std::optional<SampleCopy> waited;
+    std::vector<SampleCopy> rest;
+};
+inline CopyPlan PlanCopies(const std::vector<Span>& spans, CopyWait mode) {
+    CopyPlan plan;
+    plan.rest.reserve(spans.size());
+    if (mode == CopyWait::Every || spans.empty()) {
+        for (std::size_t i = 0; i < spans.size(); ++i) {
+            plan.rest.push_back({i, spans[i].first, spans[i].count, spans[i].offset, true});
+        }
+        return plan;
+    }
+    // The newest query of the packet is the last slot of its last span (the ledger appends in recording order).
+    const std::size_t last = spans.size() - 1;
+    const Span& newest = spans[last];
+    plan.waited = SampleCopy{last, newest.first + newest.count - 1, 1, newest.offset + newest.count - 1, true};
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+        const std::size_t count = i == last ? spans[i].count - 1 : spans[i].count;
+        if (count != 0) plan.rest.push_back({i, spans[i].first, count, spans[i].offset, false});
+    }
+    return plan;
+}
 } // namespace VideoCommon::Samples

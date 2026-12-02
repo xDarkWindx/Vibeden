@@ -1303,7 +1303,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              "Sample segments (7.5.32): reports {:.0f}/s; packets from a synchronization {:.0f}/s, from a full "
              "report list {:.0f}/s, from a crossing report region {:.0f}/s, from a reset (the packet was at its 256 steps) {:.0f}/s, from the 256-step limit {:.0f}/s, from the bank block "
              "{:.0f}/s; resets that became a zeroing step {:.0f}/s, resets on a tail already zeroed {:.0f}/s; drains with the ring full {:.0f}/s, after the 256-step seal {:.0f}/s, before a report or "
-             "a reset {:.0f}/s, in the bank block {:.0f}/s; PrepareCounter {:.0f} us/s",
+             "a reset {:.0f}/s, in the bank block {:.0f}/s; PrepareCounter {:.0f} us/s; copies with the wait {:.0f}/s, "
+             "without it {:.0f}/s (query_copy_wait)",
              per_s(Take(shared.sample_reports)), per_s(Take(shared.sample_packets_sync)),
              per_s(Take(shared.sample_packets_reports_full)), per_s(Take(shared.sample_packets_overlap)),
              per_s(Take(shared.sample_packets_reset)),
@@ -1311,7 +1312,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.sample_resets_zeroed)), per_s(Take(shared.sample_resets_already_zero)),
              per_s(Take(shared.sample_drains_budget)), per_s(Take(shared.sample_drains_after_seal)),
              per_s(Take(shared.sample_drains_report)), per_s(Take(shared.sample_drains_banks)),
-             us_per_s(Take(shared.sample_prepare)));
+             us_per_s(Take(shared.sample_prepare)), per_s(Take(shared.sample_copies_waited)),
+             per_s(Take(shared.sample_copies_unwaited)));
 
     const auto wait_text = [&](const char* name, WaitCounters& counters) {
         const u64 count = Take(counters.count);

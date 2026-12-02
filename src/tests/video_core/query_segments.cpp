@@ -10,6 +10,7 @@
 #include <vector>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <numeric>
 #include <thread>
 #include <tuple>
@@ -1150,4 +1151,90 @@ TEST_CASE("Sample two short reports next to each other share a packet and keep w
         CHECK(memory.at(A + 7) == 0x11);
         CHECK(memory.at(A + 8) == 0xEE);
     }
+}
+
+// query_copy_wait (docs/env-switches.md): which copies of a packet wait, and that the copies cover every sample once.
+namespace {
+// Every input entry of the packet written exactly once, from the right query, by the plan's copies.
+void CheckCoverage(const std::vector<Span>& spans, const CopyPlan& plan) {
+    std::map<size_t, Key> written;
+    const auto apply = [&](const SampleCopy& copy) {
+        REQUIRE(copy.span < spans.size());
+        const Span& span = spans[copy.span];
+        REQUIRE(copy.first >= span.first);
+        REQUIRE(copy.first + copy.count <= span.first + span.count);
+        CHECK(copy.offset - span.offset == copy.first - span.first); // the entry of the slot, in the packed input
+        for (size_t i = 0; i < copy.count; ++i) {
+            CHECK(written.emplace(copy.offset + i, Key{span.bank, span.generation, copy.first + i}).second);
+        }
+    };
+    if (plan.waited) apply(*plan.waited);
+    for (const auto& copy : plan.rest) apply(copy);
+    size_t samples = 0;
+    for (const auto& span : spans) {
+        for (size_t i = 0; i < span.count; ++i) {
+            REQUIRE(written.contains(span.offset + i));
+            CHECK(written.at(span.offset + i) == Key{span.bank, span.generation, span.first + i});
+        }
+        samples += span.count;
+    }
+    CHECK(written.size() == samples);
+}
+} // namespace
+
+TEST_CASE("Sample copies wait on every query or on the packet's newest one only (query_copy_wait)", "[query-segments]") {
+    // The policy's modes in the order of core/policy_registry.h QueryCopyWait: auto, wait, last.
+    CHECK(ResolveCopyWait(0, true) == CopyWait::Last);
+    CHECK(ResolveCopyWait(0, false) == CopyWait::Every);
+    CHECK(ResolveCopyWait(1, true) == CopyWait::Every);
+    CHECK(ResolveCopyWait(1, false) == CopyWait::Every);
+    CHECK(ResolveCopyWait(2, true) == CopyWait::Last);
+    CHECK(ResolveCopyWait(2, false) == CopyWait::Last);
+    CHECK_THROWS_AS(ResolveCopyWait(3, true), std::logic_error);
+
+    Fixture f;
+    f.ledger.Reset();
+    f.Slice(1, 8, 254, 1);
+    f.Slice(1, 8, 255, 2); // the end of a bank: the next slot starts a span in another
+    f.ledger.AddReport(0);
+    REQUIRE(TryResetTail(f.ledger, [&] { f.ledger.Seal(); }, [] {}) == ResetOutcome::Zeroed);
+    f.Slice(0, 9, 0, 4);
+    f.Slice(0, 9, 1, 8);
+    f.Slice(0, 9, 2, 16); // the packet's newest query
+    auto p = f.ledger.Seal(1);
+    REQUIRE(p->spans.size() == 2);
+
+    const auto every = PlanCopies(p->spans, CopyWait::Every);
+    CHECK(!every.waited);
+    REQUIRE(every.rest.size() == 2);
+    for (const auto& copy : every.rest) CHECK(copy.wait);
+    CheckCoverage(p->spans, every);
+
+    const auto last = PlanCopies(p->spans, CopyWait::Last);
+    REQUIRE(last.waited);
+    CHECK(last.waited->wait);
+    CHECK(last.waited->span == 1);
+    CHECK(last.waited->first == 2);
+    CHECK(last.waited->count == 1);
+    CHECK(last.waited->offset == 4); // two samples of bank 1, then slots 0 and 1 of bank 0
+    for (const auto& copy : last.rest) CHECK(!copy.wait);
+    CheckCoverage(p->spans, last);
+
+    // A packet of one query: the waited copy is all of it, nothing is left without the wait.
+    Fixture g;
+    g.ledger.Reset();
+    g.Slice(2, 1, 7, 5);
+    auto single = g.ledger.Seal(0);
+    const auto one = PlanCopies(single->spans, CopyWait::Last);
+    REQUIRE(one.waited);
+    CHECK(one.waited->first == 7);
+    CHECK(one.rest.empty());
+    CheckCoverage(single->spans, one);
+    // A packet without slices (only reports) copies nothing in either mode.
+    Fixture h;
+    h.ledger.Reset();
+    auto empty = h.ledger.Seal(0);
+    CHECK(!PlanCopies(empty->spans, CopyWait::Last).waited);
+    CHECK(PlanCopies(empty->spans, CopyWait::Last).rest.empty());
+    CHECK(PlanCopies(empty->spans, CopyWait::Every).rest.empty());
 }
