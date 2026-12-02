@@ -54,7 +54,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
 | Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D1, D2, D4, D7, D9 e D12 entram pelas fundações de 10.123; D10 e D16 caem pelo log de hoje | `critical-path-study.md` 10.121, 10.123 |
 | Testador / usuário | Para os padrões de F1, Q1 e T2: troca de precisão no meio da partida (com o usuário), um par isolado de F1 e de Q1 no FE, três pares do T2 no FE, um controle do Ocarina na mesma build | `critical-path-study.md` 10.138; `windows-pending.md` |
-| Codador | Fila de 10.178: TEST-B1; GR1; BW1; BW2; FN2; HT3 | `inbox/coder.md` |
+| Codador | Fila de 10.178: HT3 (TEST-B1 e FN2 entregues em 10.179) | `inbox/coder.md` |
 | Usuário / testador | `.etl`, A/B do LR1, N1 e N2 rodaram (10.176). Falta o par do DC3 depois do F1, o teto da leitura do jogo, o censo do UB0 e dois pares `ledger` no Ocarina | `windows-pending.md` |
 | Planejador | O item 6 de 10.139, sem esperar o Windows. **Leitura do jogo (10.164): GR1 ao codador (10.168, 10.178).** Faltam: recusas restantes do `wait for idle` e da query, DMA com imagem e blit sem escala, T4, N3. Com as duas medidas: reordenar | `critical-path-study.md` 10.139, 10.164 |
 | Testador / usuário | Teto do 10.164, sem build nova: `use_reactive_flushing` desligado contra o padrão, dois pares no Ocarina embaixo da sacada (só posiciona o item na fila) | `windows-pending.md` |

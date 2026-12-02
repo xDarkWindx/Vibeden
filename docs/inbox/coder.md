@@ -5,9 +5,9 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
 **Fila (planejador, 2026-12-01, `critical-path-study.md` 10.178), nesta ordem:**
-1. TEST-B1 (10.159): em `render_pages.h` falta o texto exato do aviso do testador; rodar os casos do livro no `tests.exe`.
-2. FN2 (10.176 item 2 com FN2-B1, FN2-D1 de 10.178; o primeiro commit é a tabela de dono por streamer).
-3. HT3 (10.176 item 3 com HT3-B1, HT3-B2 e HT3-D1 de 10.178).
+1. HT3 (10.176 item 3 com HT3-B1, HT3-B2 e HT3-D1 de 10.178).
+
+TEST-B1 e FN2 entregues em 10.179 (`100bfa0..0928916`), aguardando o revisor.
 
 **Esperam:** DC3-F2 (memo das imagens escritas, 10.172 item 2: gatilho no contador do F1 e parecer do revisor); DC4b
 (o par do DC3 depois do F1); DC4a não liberado (10.176 item 4); UB2 (censo do UB0); BW3 (o teto do BW2).

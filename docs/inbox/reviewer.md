@@ -14,4 +14,10 @@ BW1 e BW2 (`6fc7c346`..`fe939748`). Decisões do codador: estados no cache de bu
 (gancho da tomada só conta; revogação antes da saída por `cpu_hint`); candidatas da soltura; `quiet` também exclui página
 de lista; `self` fora do registro; `no-revoke-in-flush` declarado equivalente.
 
+TEST-B1 e FN2 (`100bfa0..0928916`, relato em `critical-path-study.md` 10.179). Conferir FN2-B1 (tabela de dono em
+`streamer_owner.h`; variantes por máscara em `query_cache.h`) e FN2-D1 (`HasUncommittedFlushesAtSeat`). Decisões do
+codador: `last_coalesced_fence` atômico; `CommitRenderAsyncFlushes` por ponteiro e contexto; o motivo `fence` do
+`SubmitInPacket` conta também as fences que a render já enfileirava em pacote; sem lotes posicionais a linha `Fence post`
+diz `post` com a parte `posted` zerada.
+
 HT2 `verify` retirado com o HT3 (`10.176`). Páginas voláteis (10.112) aguardam F3 com os três bloqueios de 10.113.

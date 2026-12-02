@@ -369,6 +369,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | --- | --- |
 | `src/video_core/query_cache/query_publication.h` | Test hook point. The production build instantiates the sections with NoHook, an empty inline |
 | `src/video_core/query_cache/sample_segments.h` | Steps of one packet. A packet is a sequence of steps: a slice (one occlusion query) or a zeroing (a Reset of the |
+| `src/video_core/query_cache/streamer_owner.h`, `src/tests/video_core/streamer_owner.cpp` | `critical-path-study.md` 10.178 FN2-B1: owner of each query streamer (back or render thread) with its evidence; the masks the posted fence (`posted_fence=post`) commits and requires quiet |
 
 ### `src/video_core/renderer_vulkan/`
 

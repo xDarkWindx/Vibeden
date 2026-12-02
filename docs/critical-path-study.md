@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. U4 completo, DC3+DC3-F1, SB2+SB2-B2, SB3, N2-F1, IU1 e LR1 `batch` padrão `aprovados` no diff (LR1 apto ao `main`); `TEST-B1` (`render_pages.h`) segue aberto; delta `10.164` (`GR-B6`), `FN2` (`FN2-B1`) e `HT3` (`HT3-B1`/`HT3-B2`) `bloqueados` (`10.177`). | 10.165, 10.166, 10.176, 10.177 |
+| Desserialização (RFC externa) | **primeiro na fila**. U4 completo, DC3+DC3-F1, SB2+SB2-B2, SB3, N2-F1, IU1 e LR1 `batch` padrão `aprovados` no diff (LR1 apto ao `main`); `TEST-B1` e `FN2` (com `FN2-B1` e `FN2-D1`) `entregue` (`10.179`); delta `10.164` (`GR-B6`) e `HT3` (`HT3-B1`/`HT3-B2`) `bloqueados` (`10.177`). | 10.165, 10.166, 10.176, 10.177, 10.179 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -6770,3 +6770,56 @@ antes de ler. Descarte e falha depois da fatia soltam a fatia (RAII), contado. M
 
 **Para o codador, nesta ordem:** TEST-B1; GR1 (10.164 com 10.168 item 1 e este GR-B6); BW1; BW2; FN2 (10.176 item 2
 com FN2-B1); HT3 (10.176 item 3 com HT3-B1 e HT3-B2). O revisor confere os deltas no diff de cada um.
+
+### 10.179 Relato: TEST-B1 e FN2, a fence postada (codador, 2026-12-02; `100bfa0..0928916`)
+
+```text
+Item: TEST-B1. Commits: `100bfa0..302cdf2` (2 commits). Relato: `critical-path-study.md` 10.179.
+Harnesses: tests.exe (MSVC Release, RX 9070 XT): suíte inteira 2339 casos, 2330 passam, 6 falham (as mesmas antes e depois do FN2), 3 `[!shouldfail]`; `[page-ledger]` e a publicação passam.
+Mutações: nenhuma (sem teste novo; renomeação e guarda de compilação).
+msvc-check: `100bfa0..0928916`, 22 arquivos, 21 checados; 0 achados fora de `fence_manager_deferred.cpp`; nele 47, artefato (compilado sem os stubs do harness; antes do FN2 já dava 256 com `--all-lines`).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: nada (rodou no Windows).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: o C4459 sai no teste (`gpu_written_pages.cpp`, `kPage`), não no header: `page_ledger.h` também tem locais `page`; o caso GLSL de `native_interpolation.cpp` só compila com `ENABLE_OPENGL` (o link quebrava com o OpenGL desligado).
+Parei por: fim da entrega.
+```
+
+- **As 6 falhas da suíte não são do TEST-B1 nem do FN2** (verificado: as mesmas antes do FN2): quatro de
+  `[session-lifecycle]` (`session_lifecycle.cpp:1118`, `:1150`, `:1245`, `:1795`, ordem `gpu-unmap 40` contra `unmap 1`,
+  determinísticas no MSVC), `CoreTiming[BasicOrder]` (`core_timing.cpp:79`) e `MemoryTracker quiet pages`
+  (`memory_tracker.cpp:1166`); as duas últimas passam sozinhas e dependem da ordem. Ficam para o planejador.
+
+```text
+Item: FN2 (10.176 item 2, com FN2-B1 e FN2-D1 de 10.178). Commits: `302cdf2..0928916` (7 commits). Relato: `critical-path-study.md` 10.179.
+Harnesses: tests.exe MSVC `[fn2],[fn1],[render-view],[policy-pure],[page-ledger]`: 370 casos / 707.819 asserções; fence (query-publication-harness/fence.sh): 38 casos / 437 asserções em O2, ASan+UBSan e TSan, ordem declarada e seeds 11 e 12; render_view.cpp no g++ -O1 -Werror: 123 casos / 700.327 asserções; policy-harness (mutantes): 189 casos isolados na base.
+Mutações: 31 de 31 derrubadas por asserção (fence 10, render_view 16, política 5); controle 0 em cada executor.
+msvc-check: `100bfa0..0928916`, 22 arquivos, 21 checados; 0 achados fora de `fence_manager_deferred.cpp`; nele 47, artefato (compilado sem os stubs do harness; antes do FN2 já dava 256 com `--all-lines`).
+Não compilou na nuvem: nenhum (MSVC desta máquina: `tests`, `video_core` e `vibeden-cli`).
+Só o Windows confirma: o jogo com `post`: o par do DC3 repetido com `post` e `download_lots=positional`, e um par `post` contra `on` no FE (10.176 item 2, "Medir").
+Custo esperado: no padrão `off`, um teste de modo em `SignalSyncPoint`, `SignalReference` e `ReleaseFences`, e a fence enfileirada dentro de pacote tocado vira `SubmitInPacket` (o mesmo `Flush` e um contador relaxado). Com `post`, o corpo da fence passa para a render: a medida falta.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Tabela de dono (FN2-B1 item 1, verificado):** nenhum streamer com escritores dos dois lados sem passagem; da trás o
+  `GuestStreamer` (`Payload`) e o `StubStreamer` (conservador: hoje só é escrito depois de alcançar); da render samples,
+  TFB (`EndRenderPass` fecha o contador onde grava) e primitives. Evidência por streamer em `streamer_owner.h`.
+- **Lacuna:** `last_coalesced_fence` virou atômico (ticks do `steady_clock`): a trás o escreve no post, a render no corpo.
+- **Lacuna:** `CommitRenderAsyncFlushes` recebe ponteiro de função e contexto, não um template: as unidades do gerenciador
+  de fences não veem as definições de `query_cache.h` (LNK2019 com o template).
+- **Lacuna:** o motivo `fence` do `SubmitInPacket` conta também as fences que a render já enfileirava dentro de pacote
+  (report de samples com fence atrasada): o mesmo `Flush`, agora contado.
+- **Lacuna:** sem lotes posicionais, `post` age como `on` (dito em `[PostedFence]`), mas a linha `Fence post` mostra
+  `posted_fence=post` com a parte `posted` zerada: o cabeçalho lê a política, não o modo efetivo.
+- **Lacuna:** o mutante "a variante visitar todos os streamers" (FN2-B1 item 4) não tem harness: `query_cache.h` só
+  compila com o runtime. O caso equivalente roda no gerenciador (`fn2-posted-commits-all-queries` e
+  `fn2-posted-asks-all-queries`, mortos), com um cache falso que separa os dois lados.
+- **Mutantes antigos que o FN2 quebrou e foram consertados:** `fn1-take-keeps-skipped`, `fn1-mode-values-swapped`,
+  `b2-packet-bufferop-merged` (render_view), `fn1b2-wait-fence-checks-again` (fence) e `pf-enum-order-swapped`
+  (política); todos mortos de novo. Já estavam quebrados antes, e seguem: 27 padrões de `render-view-mutants.py` (os
+  `b1-`, `l41-`, `take-keeps-compared`, entre outros) e `in-flight-thread-pop-not-counted` da fence.
+- **Teste no jogo não rodou:** nesta máquina o renderizador Vulkan não sobe (`VK_ERROR_UNKNOWN` no construtor do
+  `RendererVulkan`) com o `vibeden-cli`, com o `vibeden.exe` desta faixa e com o `vibeden.exe` instalado de outra
+  build (`949b82f`), que abria jogo antes; o `vulkaninfo` vê a RX 9070 XT. Estado do driver, não do FN2: fica para o
+  Windows (`windows-pending.md`, FN2).
