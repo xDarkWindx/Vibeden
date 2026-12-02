@@ -140,6 +140,7 @@ add_executable(tests
     video_core/session_lifecycle.cpp
     video_core/sync_requests.cpp
     video_core/render_view.cpp
+    video_core/streamer_owner.cpp
     video_core/acquire_answer.cpp
     video_core/front_release_notes.cpp
     video_core/front_qmd.cpp

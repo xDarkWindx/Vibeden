@@ -29,6 +29,7 @@
 #include "video_core/query_cache/query_cache_base.h"
 #include "video_core/query_cache/query_publication.h"
 #include "video_core/query_cache/query_stream.h"
+#include "video_core/query_cache/streamer_owner.h"
 #include "video_core/query_cache/types.h"
 #include "core/policy_registry.h"
 #include "video_core/quiet_pages.h"
@@ -181,7 +182,16 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
             streamers[i] = runtime.GetStreamerInterface(static_cast<QueryType>(i));
             if (streamers[i]) {
                 streamer_mask |= 1ULL << streamers[i]->GetId();
+                owners.Note(streamers[i]->GetId(), StreamerOwnership::OwnerOf(static_cast<QueryType>(i)));
             }
+        }
+        if (owners.conflicting != 0) [[unlikely]] {
+            // Nothing fails silently (docs/critical-path-study.md 10.178 FN2-B1 item 1): a streamer two types map to with
+            // different owners is kept with the back (the render thread never commits it at a posted fence).
+            LOG_ERROR(HW_GPU,
+                      "[FencePost] query streamers {:#x} are mapped from report types of both owners; they are kept with "
+                      "the back thread",
+                      owners.conflicting);
         }
     }
 
@@ -224,6 +234,8 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     Tegra::GPU& gpu;
     std::array<StreamerInterface*, static_cast<size_t>(QueryType::MaxQueryTypes)> streamers;
     u64 streamer_mask;
+    /// docs/critical-path-study.md 10.178 FN2-B1 item 1: the streamers of each side (streamer_owner.h), set once here.
+    StreamerOwnership::Masks owners{};
     std::mutex flush_guard;
     std::deque<u64> flushes_pending;
     std::vector<QueryCacheBase<Traits>::QueryLocation> pending_unregister;
