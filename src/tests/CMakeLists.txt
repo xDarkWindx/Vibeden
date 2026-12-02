@@ -169,6 +169,10 @@ target_link_libraries(tests PRIVATE Opus::opus)
 if (FFmpeg_CI_AV1_PACKAGE)
     target_compile_definitions(tests PRIVATE VIBEDEN_TEST_REQUIRES_AV1_PACKAGE=1)
 endif()
+# TEST-B1: the GLSL emitter (shader_recompiler/backend/glsl) is built only with ENABLE_OPENGL; its case is too.
+if (ENABLE_OPENGL)
+    target_compile_definitions(tests PRIVATE VIBEDEN_TEST_HAS_GLSL_BACKEND=1)
+endif()
 
 add_test(NAME tests COMMAND tests)
 

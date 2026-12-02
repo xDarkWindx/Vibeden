@@ -197,6 +197,8 @@ TEST_CASE("Native centroid SPIRV still refuses a centroid position read outside 
     }
 }
 
+// TEST-B1: the GLSL emitter exists only in a build with ENABLE_OPENGL (src/tests/CMakeLists.txt defines this then).
+#ifdef VIBEDEN_TEST_HAS_GLSL_BACKEND
 #include "shader_recompiler/backend/glsl/glsl_emit_context.h"
 #include "shader_recompiler/backend/glsl/emit_glsl_instructions.h"
 
@@ -222,3 +224,4 @@ TEST_CASE("Native centroid GLSL samples a varying vector and explicitly refuses 
         else REQUIRE_NOTHROW(GLSL::EmitGetAttribute(ctx,*w.Inst(),IR::Attribute::PositionW,"0"));
     }
 }
+#endif // VIBEDEN_TEST_HAS_GLSL_BACKEND
