@@ -6,6 +6,7 @@
 // tools/policy-harness (-O2, ASan+UBSan).
 
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -184,4 +185,9 @@ TEST_CASE("policy submit_in_packet: submitting in the packet publishes no cap an
     CHECK(count.submits[0].load() == 0); // the counters of SubmitInPacket itself are the scheduler's (NoteSubmit)
     count.NoteSubmit(SIP::Reason::SamplesCounterDrain);
     CHECK(count.submits[static_cast<std::size_t>(SIP::Reason::SamplesCounterDrain)].load() == 1);
+    // FN2 (posted_fence=post): a fence's queue inside a posted packet is a reason of its own, counted apart and named.
+    count.NoteSubmit(SIP::Reason::Fence);
+    CHECK(count.submits[static_cast<std::size_t>(SIP::Reason::Fence)].load() == 1);
+    CHECK(count.submits[static_cast<std::size_t>(SIP::Reason::SamplesCounterDrain)].load() == 1);
+    CHECK(std::string_view{SIP::REASON_NAMES[static_cast<std::size_t>(SIP::Reason::Fence)]} == "fence");
 }

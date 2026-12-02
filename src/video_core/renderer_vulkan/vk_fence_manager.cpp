@@ -4,6 +4,8 @@
 #include <memory>
 
 #include "video_core/lot_census.h"
+#include "video_core/render_pages.h"
+#include "video_core/submit_in_packet.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_fence_manager.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
@@ -28,6 +30,13 @@ void InnerFence::Queue() {
     // Get the current tick so we can wait for it
     wait_tick = scheduler.CurrentTick();
     const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::FenceQueue}; // EDEN_LOT_CENSUS (SB1)
+    if (VideoCommon::RenderPages::playing_packet != 0) {
+        // docs/critical-path-study.md 10.176 item 2 (FN2, posted_fence=post): a fence the render thread plays inside a posted
+        // packet submits as SubmitInPacket (a Flush, no cap), counted by its reason; the fence thread waits for its tick on
+        // the device without the cap, so the tick read above is exact.
+        (void)scheduler.SubmitInPacket(VideoCommon::SubmitInPacket::Reason::Fence);
+        return;
+    }
     scheduler.Flush();
 }
 

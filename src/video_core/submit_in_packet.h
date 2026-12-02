@@ -27,9 +27,11 @@ namespace VideoCommon::SubmitInPacket {
 enum class Mode : std::uint8_t { Off = 0, On = 1 };
 
 /// Why the render thread submits inside a packet.
-enum class Reason : std::uint8_t { SamplesCounterDrain, Count };
+/// Fence (docs/critical-path-study.md 10.176 item 2, FN2): the queue of a fence the render thread plays from a posted packet
+/// (posted_fence=post), with no cap (the fence thread waits for its tick on the device).
+enum class Reason : std::uint8_t { SamplesCounterDrain, Fence, Count };
 inline constexpr std::size_t kReasons = static_cast<std::size_t>(Reason::Count);
-inline constexpr std::array<const char*, kReasons> REASON_NAMES{"samples counter drain"};
+inline constexpr std::array<const char*, kReasons> REASON_NAMES{"samples counter drain", "fence"};
 
 /// Who wrote a tick (rule 5).
 enum class TickKind : std::uint8_t { Recorded, Stamped };
