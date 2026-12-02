@@ -102,14 +102,6 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
         if (uses_descriptor_buffer) {
             flags |= VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT;
         }
-        if (device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY && info.uses_software_hmma) {
-            // AMD's proprietary LLPC compiler spends minutes optimizing large software-HMMA compute shaders
-            // (xLichx #200); disable pipeline optimization for them until native cooperative matrix is used.
-            flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
-            LOG_INFO(Render_Vulkan,
-                     "Compute shader {:016X}: building unoptimized on AMD proprietary driver (software HMMA)",
-                     shader_hash);
-        }
         const VkComputePipelineCreateInfo compute_ci{
             .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
             .pNext = nullptr,
