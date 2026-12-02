@@ -133,6 +133,14 @@ STATES_MUTATIONS = {
     "put-over-any-state": ("        return Exchange(page, State::Ask, state);", "        return Exchange(page, Get(page), state);"),
     "claim-from-any": ("        return Exchange(page, State::Clean, State::Claimed);", "        return Exchange(page, Get(page), State::Claimed);"),
     "release-keeps-candidates": ("        candidates.clear();\n        counters.release_ns", "        counters.release_ns"),
+    # BW2: the comparison of verify.
+    "compare-take-with-ask": ("    result.would = any_ask ? WriteComparison::Would::Ask\n", "    result.would = false ? WriteComparison::Would::Ask\n"),
+    "compare-skip-with-clean": (": (any_clean ? WriteComparison::Would::Take : WriteComparison::Would::Skip);",
+                                ": WriteComparison::Would::Skip;"),
+    "compare-never-disagrees": ("        if (classify_now(page << BufferWriteStates::PageBits) != state) {",
+                                "        if (false) {"),
+    "compare-claimed-takes": ("        if (state == State::Ask || state == State::Claimed) {", "        if (state == State::Ask) {"),
+    "compare-first-is-last": ("            if (result.disagree++ == 0) {", "            if (++result.disagree != 0) {"),
     "candidate-run-loses-pages": ("                back.first = (std::min)(back.first, first);\n                back.last = (std::max)(back.last, last);",
                                   "                back.first = (std::min)(back.first, first);"),
 }

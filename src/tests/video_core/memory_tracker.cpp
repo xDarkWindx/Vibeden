@@ -1801,6 +1801,55 @@ TEST_CASE("Buffer write states: random takes never leave a state the words contr
     REQUIRE(folds > 50);
 }
 
+TEST_CASE("Buffer write states: verify compares a write's states with the words of now (BW2)",
+          "[video_core][buffer-write-states]") {
+    using Would = VideoCommon::WriteComparison::Would;
+    WriteStateWorld world;
+    auto& t = world.tracker;
+    const DAddr base = c + 16 * PAGE; // chunk 1
+    const auto compare = [&](DAddr addr, u64 size) {
+        return VideoCommon::CompareWriteStates(world.states, addr, size, [&](u64 page_addr) {
+            return VideoCommon::ClassifyBufferPage(world.Facts(page_addr));
+        });
+    };
+    world.Register(1);
+    {
+        std::scoped_lock lock{world.mutex};
+        t.UnmarkRegionAsCpuModified(base, 2 * PAGE);          // clean
+        t.MarkRegionAsCpuModified(base + 2 * PAGE, 2 * PAGE); // quiet (written)
+        world.keeper.NoteChanged(base + 2 * PAGE, 2 * PAGE);
+    }
+    REQUIRE(world.StateOf(base) == WriteState::Clean);
+    REQUIRE(world.StateOf(base + 2 * PAGE) == WriteState::Quiet);
+    REQUIRE(world.StateOf(base + 4 * PAGE) == WriteState::Ask);
+    // All clean, clean and quiet: the core would take; all quiet: it would skip; any ask page: the lock.
+    CHECK(compare(base + 8, 2 * PAGE - 16).would == Would::Take);
+    CHECK(compare(base + PAGE, 2 * PAGE).would == Would::Take);
+    CHECK(compare(base + 2 * PAGE + 100, PAGE).would == Would::Skip);
+    CHECK(compare(base + 3 * PAGE, 2 * PAGE).would == Would::Ask);
+    CHECK(compare(base + 4 * PAGE, PAGE).would == Would::Ask);
+    CHECK(compare(base, 0).would == Would::Ask);
+    CHECK(compare(~u64{0} - 10, 100).would == Would::Ask);
+    // A claimed page asks (another core holds it).
+    REQUIRE(world.CoreClaims(base));
+    CHECK(compare(base, PAGE).would == Would::Ask);
+    for (const DAddr addr : {base, base + PAGE, base + 2 * PAGE}) {
+        CHECK(compare(addr, PAGE).disagree == 0);
+    }
+    // A change of the words that no site revoked (a missing revocation): the state disagrees, the first page named.
+    world.tracker.SetWriteStateKeeper(nullptr);
+    t.MarkRegionAsGpuModified(base + PAGE, PAGE);
+    t.UnmarkRegionAsCpuModified(base + 3 * PAGE, PAGE);
+    world.tracker.SetWriteStateKeeper(&world.keeper);
+    const VideoCommon::WriteComparison wrong = compare(base + PAGE, 3 * PAGE);
+    CHECK(wrong.disagree == 2);
+    CHECK(wrong.first_disagree == base + PAGE);
+    CHECK(wrong.would == Would::Take); // what the states alone would have let the core do
+    // A keep published without its revocation: the quiet page disagrees too.
+    world.kept[WriteStateWorld::Index(base + 2 * PAGE)] = true;
+    CHECK(compare(base + 2 * PAGE, PAGE).disagree == 1);
+}
+
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
     Core::DeviceMemory device_memory;
     Tegra::MaxwellDeviceMemoryManager manager(device_memory);

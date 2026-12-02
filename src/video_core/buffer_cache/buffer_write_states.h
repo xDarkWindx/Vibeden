@@ -178,6 +178,48 @@ struct BufferPageFacts {
     return State::Ask;
 }
 
+/// docs/critical-path-study.md 10.143 (BW2, cpu_write_buffer_notice=verify): what the state of a write's pages would have
+/// let a guest core do, compared under the lock with the words of now. The core goes by the lock in any case.
+struct WriteComparison {
+    enum class Would : std::uint8_t { Ask, Take, Skip };
+    Would would{Would::Ask};       ///< Take: every page clean or quiet, one clean at least; Skip: every page quiet
+    std::uint32_t disagree{};      ///< pages whose clean or quiet state the words contradict (must be 0)
+    std::uint64_t first_disagree{}; ///< the first such page's address
+};
+
+/// `classify_now(page_address)` is the release's classification over the facts of now (ClassifyBufferPage). Only pages
+/// with a state are classified; an empty range or one past the address space asks.
+template <class ClassifyNow>
+[[nodiscard]] WriteComparison CompareWriteStates(const BufferWriteStates& states, std::uint64_t address, std::uint64_t size,
+                                                 ClassifyNow&& classify_now) {
+    using State = BufferWriteStates::State;
+    WriteComparison result{};
+    const std::uint64_t first = address >> BufferWriteStates::PageBits;
+    const std::uint64_t end = address + size - 1;
+    if (size == 0 || end < address || (end >> BufferWriteStates::PageBits) >= BufferWriteStates::Pages) {
+        return result;
+    }
+    const std::uint64_t last = end >> BufferWriteStates::PageBits;
+    bool any_ask = false;
+    bool any_clean = false;
+    for (std::uint64_t page = first; page <= last; ++page) {
+        const State state = states.Get(page);
+        if (state == State::Ask || state == State::Claimed) {
+            any_ask = true;
+            continue;
+        }
+        any_clean = any_clean || state == State::Clean;
+        if (classify_now(page << BufferWriteStates::PageBits) != state) {
+            if (result.disagree++ == 0) {
+                result.first_disagree = page << BufferWriteStates::PageBits;
+            }
+        }
+    }
+    result.would = any_ask ? WriteComparison::Would::Ask
+                           : (any_clean ? WriteComparison::Would::Take : WriteComparison::Would::Skip);
+    return result;
+}
+
 /// The holder of buffer_cache.mutex: revokes at every site that changes a page's words or needs the page still, folds a
 /// claimed page it revokes, and puts clean and quiet at its outermost release over the pages this take reprotected,
 /// dirtied or revoked from a state, from the words of that moment. Every member runs under the lock (the lock type,
