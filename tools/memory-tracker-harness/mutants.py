@@ -4,6 +4,7 @@
 (tools/common/header_mutants.py): only a normal CHECK/REQUIRE failure kills a mutant; anything else is exit 2."""
 import os
 from pathlib import Path
+import subprocess
 import sys
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -99,10 +100,26 @@ TRACKER_MUTATIONS = {
     "sum-zero-size-accepted": ("if (query_size == 0 || query_size > (u64{64} << 20)) {", "if (query_size > (u64{64} << 20)) {"),
 }
 
+FMT_FILES = ("args.h", "chrono.h", "color.h", "compile.h", "core.h", "format-inl.h", "format.h", "os.h", "ostream.h",
+             "printf.h", "ranges.h", "std.h", "xchar.h")
+
+
+def fetch_fmt(directory):
+    """common/logging.h needs fmt 10 (run.sh fetches the same headers)."""
+    target = directory / "fmt"
+    target.mkdir(parents=True, exist_ok=True)
+    if not (target / "format.h").exists():
+        for name in FMT_FILES:
+            subprocess.run(["curl", "-sS", "-f", "-m", "60", "-o", str(target / name),
+                            f"https://raw.githubusercontent.com/fmtlib/fmt/10.2.1/include/fmt/{name}"], check=True)
+    return directory
+
+
 if __name__ == "__main__":
     GEN.mkdir(parents=True, exist_ok=True)
     test = GEN / "tracker_cases.cpp"
     extract.build(test)
+    fmt = fetch_fmt(GEN / "fmtinc")
     requested = sys.argv[1:]
     status = 0
     for header_rel, mutations, label, tag in ((HEADER_REL, MUTATIONS, "memory-tracker mutants", "*"),
@@ -117,5 +134,7 @@ if __name__ == "__main__":
         status = max(status, header_mutants.main(ROOT, ROOT / "src" / header_rel, header_rel, test, tag, mutations,
                                                  OUT / (Path(header_rel).stem + ("-quiet" if tag != "*" else "")), label,
                                                  requested if requested == ["--controls"] else mine,
-                                                 warnings=["-Wall"], extra_includes=[HERE / "stub"]))
+                                                 warnings=["-Wall"], extra_includes=[HERE / "stub"],
+                                                 compile_args=["-O1", "-DFMT_HEADER_ONLY", "-isystem", str(fmt)],
+                                                 link_args=[str(HERE / "log_stub.cpp")]))
     sys.exit(status)
