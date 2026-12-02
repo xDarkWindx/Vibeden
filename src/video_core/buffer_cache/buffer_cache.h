@@ -447,6 +447,9 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
         }
         // 15.40: not held either, it goes straight to guest memory; a list page may keep provenance after its buffer went.
         NoteCpuWriteApplied(device_addr, size);
+        if (write_keeper) {
+            write_keeper->NoteChanged(device_addr, size); // 10.143 (BW1): classified at the release, as below
+        }
         return false;
     }
     if (memory_tracker.IsRegionGpuModified(device_addr, size)) {
@@ -462,7 +465,39 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     // CachedWriteMemory applies it.
     NoteCpuWriteApplied(device_addr, size);
     WriteMemory(device_addr, size);
+    if (write_keeper) {
+        // 10.143 (BW1): the written pages are classified at the release (quiet when nothing else holds them).
+        write_keeper->NoteChanged(device_addr, size);
+    }
     return false;
+}
+
+template <class P>
+VideoCommon::BufferPageFacts BufferCache<P>::WritePageFacts(DAddr page_addr) {
+    // docs/critical-path-study.md 10.143 (BW1) with BW-B1: what OnCPUWrite would find for the page, under the lock.
+    VideoCommon::BufferPageFacts facts{};
+    facts.registered = IsRegionRegistered(page_addr, DEVICE_PAGESIZE);
+    facts.listed = gpu_written_lists && gpu_written_registry.MeetsListPages(page_addr, DEVICE_PAGESIZE);
+    facts.keep_answered = write_keep_answered;
+    facts.keep_may_hold = uniform_keep_pages != nullptr ? uniform_keep_pages->MayHold(page_addr, DEVICE_PAGESIZE)
+                                                        : kept_uniform_count != 0;
+    memory_tracker.PageWordBits(page_addr, facts);
+    return facts;
+}
+
+template <class P>
+VideoCommon::BufferWriteStates::State BufferCache<P>::ClassifyWritePage(void* context, u64 page_addr) {
+    return VideoCommon::ClassifyBufferPage(static_cast<BufferCache*>(context)->WritePageFacts(page_addr));
+}
+
+template <class P>
+void BufferCache<P>::FoldWritePage(void* context, u64 page_addr) {
+    // 10.143, the fold: the guest core's write, applied as OnCPUWrite applies one it does not hold (WriteMemory whole, so
+    // the keeps, early_landed and the rest happen as today), with the tracker's count change of this write dropped: the
+    // page's -1 was the core's.
+    BufferCache& self = *static_cast<BufferCache*>(context);
+    const VideoCommon::DropPageCountChanges drop;
+    self.WriteMemory(page_addr, DEVICE_PAGESIZE);
 }
 
 template <class P>
@@ -3655,6 +3690,14 @@ void BufferCache<P>::NoteGpuReach(DAddr device_addr, u64 size) {
 
 template <class P>
 u32 BufferCache<P>::RegisterGpuWrittenListPages(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks) {
+    // 10.143 (BW1): a list page never holds a write state; revoked before it becomes one.
+    if (write_keeper) {
+        for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {
+            if (chunk.device && chunk.size != 0) {
+                write_keeper->Revoke(*chunk.device, chunk.size);
+            }
+        }
+    }
     // docs/draw-path-plan.md 11: a list page is never held without the lock (OnCPUWrite's counter of 15.13 step 6(iv)
     // stays exact): the mirror drops the bits of these pages now and never sets them again.
     if (held_write_mirror) {
@@ -4387,6 +4430,10 @@ void BufferCache<P>::ChangeRegister(BufferId buffer_id) {
             lru_cache.Free(buffer.getLRUID());
             buffer.setLRUID(SIZE_MAX);
         }
+    }
+    // 10.143 (BW1): the pages change between "no buffer" and "a buffer": their write states go first.
+    if (write_keeper) {
+        write_keeper->Revoke(device_addr_begin, size);
     }
     // docs/draw-path-plan.md 11: the pages of the buffer become eligible for the held-write mirror, or stop being (and
     // lose their bit). Under the lock, with the page table.

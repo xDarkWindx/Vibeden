@@ -2023,7 +2023,7 @@ void RasterizerVulkan::CaptureCommandList(
         RasterizerVulkan& r;
         std::shared_ptr<Tegra::MemoryManager> memory;
         std::shared_lock<std::shared_mutex> map;
-        std::unique_lock<std::recursive_mutex> cache;
+        std::unique_lock<VideoCommon::BufferCacheMutex> cache;
         Buffer* source{};
         DAddr address{};
         std::string reason;
@@ -7559,7 +7559,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     VideoCommon::DrawShortcuts::QuietProbe quiet{};
     bool uploaded;
     {
-        std::unique_lock<std::recursive_mutex> lock{buffer_cache.mutex};
+        std::unique_lock lock{buffer_cache.mutex};
         if (classify) {
             const auto impact = buffer_cache.ClassifyWrite(page_addr, page_size);
             quiet.buffer_gpu_modified = impact == BufferCache::WriteImpact::GpuModified;

@@ -30,6 +30,7 @@
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/buffer_cache/compute_storage_mask.h"
+#include "video_core/buffer_cache/buffer_write_states.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/table_entry.h"

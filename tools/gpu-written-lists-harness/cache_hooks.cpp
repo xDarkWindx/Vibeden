@@ -35,6 +35,7 @@
 #include "video_core/back_stats_selection.h"
 #include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
+#include "video_core/buffer_cache/buffer_write_states.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/draw_sides.h"
@@ -212,6 +213,8 @@ struct HookCache {
     bool gpu_written_lists = true;
     /// docs/draw-path-plan.md 11: null stands for held_write_answer=lock; a case sets it for mirror.
     std::unique_ptr<VideoCommon::HeldWriteMirror> held_write_mirror;
+    /// critical-path-study.md 10.143 (BW1): null stands for cpu_write_buffer_notice=locked (no write state is kept).
+    std::unique_ptr<VideoCommon::BufferWriteStateKeeper> write_keeper;
     VideoCommon::GpuWrittenRegistry gpu_written_registry{*pages, *reach};
 
     static u64 At(u64 address) {

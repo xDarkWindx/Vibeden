@@ -40,6 +40,8 @@
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
+#include "video_core/buffer_cache/buffer_cache_mutex.h"
+#include "video_core/buffer_cache/buffer_write_states.h"
 #include "video_core/buffer_cache/compute_storage_mask.h"
 #include "video_core/buffer_cache/download_lots.h"
 #include "video_core/buffer_cache/fence_rewrites.h"
@@ -408,6 +410,14 @@ public:
     }
 
     bool OnCPUWrite(DAddr device_addr, u64 size);
+
+    /// docs/critical-path-study.md 10.143 (BW1): the write states' holder, or null (nothing kept; the default). Under the
+    /// cache's lock.
+    [[nodiscard]] VideoCommon::BufferWriteStateKeeper* WriteStateKeeper() noexcept {
+        return write_keeper.get();
+    }
+    /// BW1: the facts of the 4 KiB page of `page_addr` for ClassifyBufferPage. Under the cache's lock.
+    [[nodiscard]] VideoCommon::BufferPageFacts WritePageFacts(DAddr page_addr);
 
     /// docs/draw-path-plan.md 11 (E2a), the reader. Any thread, NO lock, relaxed loads: true only if the mirror
     /// (held_write_answer=mirror) has the bit of every page the range touches, which makes the answer of OnCPUWrite
@@ -848,6 +858,11 @@ public:
             // as the keep goes live, so no write asked after this finds the page without its keep.
             uniform_keep_pages->Add(KeepSlot(stage, slot), addr, size);
         }
+        if (write_keeper) {
+            // 10.147 BW-B1: publishing a keep revokes the write state of its pages, in the same place: a quiet page would
+            // let a write skip the keep's invalidation. Classified again at the release (a page with a keep is never quiet).
+            write_keeper->Revoke(addr, size);
+        }
         if (KeepPageFilterEnabled()) {
             kept_page_filter |= KeepPageMask(addr, size);
         }
@@ -937,7 +952,9 @@ public:
         });
     }
 
-    std::recursive_mutex mutex;
+    /// docs/critical-path-study.md 10.143 (BW1): the recursive mutex of before, with the hooks of the write states' holder
+    /// on the outermost take and release (none attached: one test each).
+    VideoCommon::BufferCacheMutex mutex;
     Runtime& runtime;
     bool any_buffer_uploaded = false;
 
@@ -1569,6 +1586,17 @@ private:
         return stage * NUM_GRAPHICS_UNIFORM_BUFFERS + slot;
     }
     UniformKeepPages* uniform_keep_pages = nullptr;
+    /// docs/critical-path-study.md 10.143 (BW1): the 2-bit write state of every page (owner "buffers") and its holder,
+    /// made by the constructor when cpu_write_buffer_notice keeps them and attached to the lock and the tracker before any
+    /// other thread runs; null otherwise. Owned here: nothing reads the states without the lock until BW3 (whose guest
+    /// core needs the ledger's lifetime). `write_keep_answered`: the keep question has an answer (BW-B1, 10.176 item 5:
+    /// uniform_keep_index=page, or no keep is ever set); without one only clean is put.
+    std::unique_ptr<VideoCommon::BufferWriteStates> write_states;
+    std::unique_ptr<VideoCommon::BufferWriteStateKeeper> write_keeper;
+    bool write_keep_answered = false;
+    /// BW1: the keeper's two callbacks (context: this cache).
+    static VideoCommon::BufferWriteStates::State ClassifyWritePage(void* context, u64 page_addr);
+    static void FoldWritePage(void* context, u64 page_addr);
     UniformKeepIndex::Mode keep_index_mode = UniformKeepIndex::Mode::Sweep;
     /// The writes NoteUniformWriteByIndex asked about, by answer, and what they ended; added to BackStats::shared by
     /// TickFrame (the "Uniform keep index" line). Guarded by mutex.

@@ -219,6 +219,8 @@ public:
     u64 total_used_memory=0;
     // docs/draw-path-plan.md 11: the held-write mirror the real ChangeRegister keeps; null stands for the policy at `lock`.
     std::unique_ptr<VideoCommon::HeldWriteMirror> held_write_mirror;
+    // critical-path-study.md 10.143 (BW1): the write states the real ChangeRegister revokes; null stands for locked.
+    std::unique_ptr<VideoCommon::BufferWriteStateKeeper> write_keeper;
     struct { size_t next=0; size_t Insert(BufferId,u64) { return next++; } void Free(size_t) {} } lru_cache;
     Channel* channel_state=&channel_a;
     bool binding_memos_enabled=true;
