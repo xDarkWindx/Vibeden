@@ -202,6 +202,62 @@
               {"target": "chip-shader", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#d6be96", "padding": 0, "frame": {"image": "package:art/chip-inset-fe.png", "slice": [2, 5, 2, 5]}}}},
               {"target": "chip-clock", "set": {"look": {"font": "fonts/DSEG7Classic-Regular.ttf", "size": 10, "color": "#e8c47a", "background": "#180f0a", "padding": 0, "frame": {"image": "package:art/lcd-inset-fe.png", "slice": [2, 3, 2, 3]}}}}
             ]
+          },
+          "zelda": {
+            "name": "Legend of Zelda",
+            "style": {"surface": "#0b1f18", "surfaceAlt": "#133328", "border": "#b59246",
+                      "text": "#f3e6c2", "textMuted": "#9cb89f", "accent": "#1e5942", "focus": "#f0cf65",
+                      "icons": {"open-file": "art/icon-fairy-blue.png", "fullscreen": "art/icon-fairy-green.png",
+                                "restart": "art/icon-fairy-gold.png", "stop": "art/icon-fairy-pink.png"}},
+            "patches": [
+              {"target": "emuamp", "set": {
+                "frame": {"image": "package:art/panel-frame-zelda.png", "slice": [4, 4, 4, 4]},
+                "titleBar": {"background": "#103025", "height": 15,
+                  "frame": {"image": "package:art/title-bar-zelda.png", "slice": [4, 6, 4, 6]},
+                  "glyphs": {"collapse": "package:art/glyph-minimize.png", "close": "package:art/glyph-close.png"},
+                  "look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#f3e6c2", "align": "center"}}}},
+              {"target": "monitor", "set": {
+                "frame": {"image": "package:art/panel-frame-zelda.png", "slice": [4, 4, 4, 4]},
+                "titleBar": {"background": "#103025", "height": 15,
+                  "frame": {"image": "package:art/title-bar-zelda.png", "slice": [4, 6, 4, 6]},
+                  "glyphs": {"collapse": "package:art/glyph-minimize.png", "close": "package:art/glyph-close.png"},
+                  "look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#f3e6c2", "align": "center"}}}},
+              {"target": "screen", "set": {
+                "frame": {"image": "package:art/game-frame-zelda.png", "slice": [6, 6, 6, 6]},
+                "titleBar": {"background": "#103025", "height": 15,
+                  "frame": {"image": "package:art/title-bar-zelda.png", "slice": [4, 6, 4, 6]},
+                  "look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#f3e6c2", "align": "center"}}}},
+              {"target": "status", "set": {
+                "frame": {"image": "package:art/panel-frame-zelda.png", "slice": [2, 4, 2, 4]}}},
+              {"target": "keys-left", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 1,
+                "frame": {"image": "package:art/button-zelda.png", "slice": [3, 4, 3, 4]},
+                "pressedFrame": {"image": "package:art/button-zelda-pressed.png", "slice": [3, 4, 3, 4]}}}},
+              {"target": "keys-right", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 1,
+                "frame": {"image": "package:art/button-zelda.png", "slice": [3, 4, 3, 4]},
+                "pressedFrame": {"image": "package:art/button-zelda-pressed.png", "slice": [3, 4, 3, 4]}}}},
+              {"target": "keys-status", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 0,
+                "frame": {"image": "package:art/button-zelda.png", "slice": [2, 3, 2, 3]},
+                "pressedFrame": {"image": "package:art/button-zelda-pressed.png", "slice": [2, 3, 2, 3]}}}},
+              {"target": "lcd-title", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#f3e6c2", "background": "#081712",
+                "frame": {"image": "package:art/lcd-inset-zelda.png", "slice": [3, 3, 3, 3]}, "padding": 2, "align": "left"}}},
+              {"target": "lcd-active", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 13, "color": "#f0cf65", "background": "#081712",
+                "frame": {"image": "package:art/lcd-inset-zelda.png", "slice": [3, 3, 3, 3]}, "padding": 2, "align": "right"}}},
+              {"target": "meta-title", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 15, "color": "#f3e6c2", "align": "left"}}},
+              {"target": "meta-dev", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#9cb89f"}}},
+              {"target": "meta-type", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#9cb89f", "align": "right"}}},
+              {"target": "meta-time", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f0cf65", "align": "right"}}},
+              {"target": "meta-desc", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#d6e6d0"}}},
+              {"target": "chip-backend", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-docked", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-scale", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-res", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-input", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#bdd6be", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-battery", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#7ae6b0", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-vram", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f0cf65", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-fps", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#7ae6b0", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-shader", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#d8c48a", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-clock", "set": {"look": {"font": "fonts/DSEG7Classic-Regular.ttf", "size": 10, "color": "#f0cf65", "background": "#081712", "padding": 0, "frame": {"image": "package:art/lcd-inset-zelda.png", "slice": [2, 3, 2, 3]}}}}
+            ]
           }
         }
       }
@@ -232,6 +288,11 @@
             "name": "Fire Emblem",
             "style": {"surface": "#140d0a", "surfaceAlt": "#1e140f", "border": "#6e4f28",
                       "text": "#f3e3c3", "textMuted": "#b89c74", "accent": "#5c281b", "focus": "#e8c47a"}
+          },
+          "zelda": {
+            "name": "Legend of Zelda",
+            "style": {"surface": "#081712", "surfaceAlt": "#0f2920", "border": "#7d6630",
+                      "text": "#f3e6c2", "textMuted": "#9cb89f", "accent": "#1e5942", "focus": "#f0cf65"}
           }
         }
       }
@@ -265,6 +326,12 @@
             "style": {"background": "#ead6b0f5", "border": {"color": "#8f6a34", "width": 2},
                       "text": "#24160e", "label": "#6b4e34", "graph": "#dfc598", "fps": "#9e2a22",
                       "frametime": "#5e3418", "good": "#2d6a32", "warn": "#b86b14", "bad": "#a82020"}
+          },
+          "zelda": {
+            "name": "Legend of Zelda",
+            "style": {"background": "#122e24f5", "border": {"color": "#d8b45a", "width": 2},
+                      "text": "#f3e6c2", "label": "#9cb89f", "graph": "#0c2119", "fps": "#f0cf65",
+                      "frametime": "#7ae6b0", "good": "#5ce68a", "warn": "#f0c048", "bad": "#e65c5c"}
           }
         }
       }
