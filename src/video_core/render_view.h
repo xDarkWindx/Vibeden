@@ -1149,7 +1149,8 @@ enum class CatchUpSite : std::uint8_t {
 /// command scope; R replays its commands.
 /// Dispatch (docs/critical-path-study.md 10.153 DC3, posted_dispatch=on): a direct compute dispatch whose buffer half E ran;
 /// R replays E's segment before, runs the texture half and the dispatch, then replays the segment after.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit, BufferOp, Dispatch };
+/// Fence: posted_fence=post (docs/critical-path-study.md 10.176 item 2, FN2), a sync point or a reference fence R signals.
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit, BufferOp, Dispatch, Fence };
 
 /// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): a samples-counter reset or report E accepted for R that rides in the
 /// next packet E posts, instead of a packet of its own. R plays them first, in the order E accepted them. The values are the
@@ -2132,7 +2133,10 @@ inline CoalescedSignalCounters coalesced_signal_counters;
 /// release) and R is caught up (nothing posted that it has not played, nothing carried pending: R may be the one that sets
 /// the mark, by touching a report with a fence still in the queue, and E would then read it off). Anything else takes the
 /// path of before, R caught up included. The values are core/policy_registry.h PostedFence's.
-enum class PostedFenceMode : std::uint8_t { Off = 0, On = 1 };
+/// Post (docs/critical-path-study.md 10.176 item 2, FN2, with 10.178 FN2-B1 and FN2-D1): On's skip, and a sync point, a
+/// reference fence and a release owed by the coalesced mark are posted as a Fence packet the render thread plays
+/// (DecidePostedFence). Acts only with render_thread=on and download_lots=positional; otherwise it acts as On.
+enum class PostedFenceMode : std::uint8_t { Off = 0, On = 1, Post = 2 };
 /// The rasterizer's entries of the fence manager that still reach R with the mode on, for the counters. ReleaseFences is
 /// decided apart (DecideFencePost).
 enum class FenceEntry : std::uint8_t {
@@ -2205,6 +2209,119 @@ template <class RenderBehind, class CoalescedPending>
     return DecideFencePost(in);
 }
 
+/// posted_fence=post (docs/critical-path-study.md 10.176 item 2, FN2): the entries that may post a fence. A release posts a
+/// reference fence, the one WaitPendingFences(false) would create.
+enum class FencePostKind : std::uint8_t { SyncPoint, Reference, Release, Count };
+/// Why an entry of mode post reaches R instead of posting.
+enum class FencePostReach : std::uint8_t {
+    RenderOff,     ///< render_thread is not on
+    Forced,        ///< ReleaseFences(true)
+    NotBack,       ///< the caller is not E
+    RenderBehind,  ///< a release with the mark off and R behind (FN1-B1: R may set it)
+    NotPositional, ///< download_lots is not positional: the render thread could not commit the lots at the packet's place
+    GuestQueries,  ///< FN2-B1 item 2: a streamer of the back has something pending (the back owns it; R must not read it)
+    NoSlot,        ///< no packet could be posted (the ring, a fatal halt, a context E cannot post from)
+    Count,
+};
+/// Why a release of mode post did nothing (WaitPendingFences(false) with the fence thread would do nothing either).
+enum class FencePostSkip : std::uint8_t {
+    MarkOff, ///< the mark off and R caught up (FN1)
+    NotDue,  ///< the mark on but not owed yet (fewer than 256 signals and less than 4 ms since the last fence)
+    Count,
+};
+enum class FencePostAction : std::uint8_t { Reach, Skip, Post };
+struct PostedFenceDecision {
+    FencePostAction action{FencePostAction::Reach};
+    FencePostReach reach{FencePostReach::Count}; ///< with Reach
+    FencePostSkip skip{FencePostSkip::Count};    ///< with Skip
+};
+struct PostedFenceInputs {
+    FencePostKind kind{};
+    bool render_on{};          ///< render_thread=on in effect
+    bool lots_positional{};    ///< download_lots=positional in effect (the buffer cache took the seat probe)
+    bool forced{};             ///< ReleaseFences(true)
+    bool on_back{};            ///< the caller is E
+    bool render_behind{};      ///< R has unplayed work (a release reads it first: FN1-B4)
+    bool coalesced_pending{};  ///< FenceManager's mark (a release reads it after render_behind)
+    bool coalesced_due{};      ///< the mark is owed a fence: CoalescedFenceDue
+    bool back_queries_quiet{}; ///< QueryCacheBase::BackStreamersQuiet
+    bool can_post{};           ///< E may post a packet now
+};
+
+/// WaitPendingFences' rule for the fence the coalesced mark is owed: 256 signals, or 4 ms since the last fence.
+inline constexpr std::uint32_t kCoalescedFenceSignals = 256;
+[[nodiscard]] constexpr bool CoalescedFenceDue(std::uint32_t signals, bool four_ms_elapsed) noexcept {
+    return signals >= kCoalescedFenceSignals || four_ms_elapsed;
+}
+
+/// Mode post (FN2). A release decides as On does with the mark off (skip with R caught up, reach with R behind); with the mark
+/// on it skips when the fence is not owed (FencePostSkip::NotDue) and is a candidate when it is. A sync point and a reference
+/// are candidates. A candidate posts when the lots are positional, the back's streamers are quiet and a packet can be posted;
+/// otherwise it reaches R with the first reason, in that order.
+[[nodiscard]] constexpr PostedFenceDecision DecidePostedFence(const PostedFenceInputs& in) noexcept {
+    const auto reach = [](FencePostReach why) { return PostedFenceDecision{FencePostAction::Reach, why, FencePostSkip::Count}; };
+    const auto skip = [](FencePostSkip why) { return PostedFenceDecision{FencePostAction::Skip, FencePostReach::Count, why}; };
+    if (!in.render_on) {
+        return reach(FencePostReach::RenderOff);
+    }
+    if (in.kind == FencePostKind::Release && in.forced) {
+        return reach(FencePostReach::Forced);
+    }
+    if (!in.on_back) {
+        return reach(FencePostReach::NotBack);
+    }
+    if (in.kind == FencePostKind::Release) {
+        if (!in.coalesced_pending) {
+            return in.render_behind ? reach(FencePostReach::RenderBehind) : skip(FencePostSkip::MarkOff);
+        }
+        if (!in.coalesced_due) {
+            return skip(FencePostSkip::NotDue);
+        }
+    }
+    if (!in.lots_positional) {
+        return reach(FencePostReach::NotPositional);
+    }
+    if (!in.back_queries_quiet) {
+        return reach(FencePostReach::GuestQueries);
+    }
+    if (!in.can_post) {
+        return reach(FencePostReach::NoSlot);
+    }
+    return {FencePostAction::Post, FencePostReach::Count, FencePostSkip::Count};
+}
+
+/// DecidePostedFence with the reads in their order (FN1-B4 for a release: R's state first, the mark after, then whether it
+/// is owed), each read once and only when the decision needs it. `in` carries kind, render_on, lots_positional, forced and
+/// on_back.
+template <class RenderBehind, class CoalescedPending, class CoalescedDue, class BackQuiet, class CanPost>
+[[nodiscard]] inline PostedFenceDecision DecidePostedFenceReading(PostedFenceInputs in, RenderBehind&& render_behind,
+                                                                  CoalescedPending&& coalesced_pending,
+                                                                  CoalescedDue&& coalesced_due, BackQuiet&& back_quiet,
+                                                                  CanPost&& can_post) {
+    const bool past_entry = in.render_on && in.on_back && !(in.kind == FencePostKind::Release && in.forced);
+    if (past_entry && in.kind == FencePostKind::Release) {
+        in.render_behind = render_behind();
+        in.coalesced_pending = coalesced_pending();
+        in.coalesced_due = in.coalesced_pending && coalesced_due();
+    }
+    const PostedFenceDecision gate = DecidePostedFence({.kind = in.kind,
+                                                        .render_on = in.render_on,
+                                                        .lots_positional = in.lots_positional,
+                                                        .forced = in.forced,
+                                                        .on_back = in.on_back,
+                                                        .render_behind = in.render_behind,
+                                                        .coalesced_pending = in.coalesced_pending,
+                                                        .coalesced_due = in.coalesced_due,
+                                                        .back_queries_quiet = true,
+                                                        .can_post = true});
+    if (gate.action != FencePostAction::Post) {
+        return gate;
+    }
+    in.back_queries_quiet = back_quiet();
+    in.can_post = in.back_queries_quiet && can_post();
+    return DecidePostedFence(in);
+}
+
 /// posted_fence, the counters of the "Fence post" line (printed while the mode is on). Written by E at its entries of the
 /// fence manager (relaxed), taken by the report.
 struct FencePostCounters {
@@ -2214,25 +2331,61 @@ struct FencePostCounters {
     /// 10.142 FN1-B2 (must be 0): an entry of the fence manager's queue (FenceManager::SetOwnerCheck lists them) on a thread
     /// that is neither R nor one that has R parked. A process total: Take reads it and does not clear it.
     std::atomic<std::uint64_t> owner_outside{};
+    /// Mode post (FN2): fences posted by kind, entries of mode post that reached R by reason, releases skipped by reason.
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(FencePostKind::Count)> posted{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(FencePostReach::Count)> post_reached{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(FencePostSkip::Count)> post_skipped{};
+    /// R playing a posted fence: how often it waited for the two cache locks and for how long (ns), and posts whose
+    /// InvalidateGPUCache on E reached R through a held write (the reach moves to the "memory invalidate" site).
+    std::atomic<std::uint64_t> render_lock_waits{};
+    std::atomic<std::uint64_t> render_lock_wait_ns{};
+    std::atomic<std::uint64_t> held_write_reached{};
 
     struct Snapshot {
         std::uint64_t owner_outside{};
         std::uint64_t skipped{};
         std::array<std::uint64_t, static_cast<std::size_t>(FenceReachReason::Count)> release_reached{};
         std::array<std::uint64_t, static_cast<std::size_t>(FenceEntry::Count)> entries_reached{};
+        std::array<std::uint64_t, static_cast<std::size_t>(FencePostKind::Count)> posted{};
+        std::array<std::uint64_t, static_cast<std::size_t>(FencePostReach::Count)> post_reached{};
+        std::array<std::uint64_t, static_cast<std::size_t>(FencePostSkip::Count)> post_skipped{};
+        std::uint64_t render_lock_waits{};
+        std::uint64_t render_lock_wait_ns{};
+        std::uint64_t held_write_reached{};
     };
     [[nodiscard]] Snapshot Take() {
         const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        const auto take_all = [&take](auto& from, auto& to) {
+            for (std::size_t i = 0; i < from.size(); ++i) {
+                to[i] = take(from[i]);
+            }
+        };
         Snapshot s;
         s.owner_outside = owner_outside.load(std::memory_order_relaxed);
         s.skipped = take(skipped);
-        for (std::size_t i = 0; i < release_reached.size(); ++i) {
-            s.release_reached[i] = take(release_reached[i]);
-        }
-        for (std::size_t i = 0; i < entries_reached.size(); ++i) {
-            s.entries_reached[i] = take(entries_reached[i]);
-        }
+        take_all(release_reached, s.release_reached);
+        take_all(entries_reached, s.entries_reached);
+        take_all(posted, s.posted);
+        take_all(post_reached, s.post_reached);
+        take_all(post_skipped, s.post_skipped);
+        s.render_lock_waits = take(render_lock_waits);
+        s.render_lock_wait_ns = take(render_lock_wait_ns);
+        s.held_write_reached = take(held_write_reached);
         return s;
+    }
+    /// What one entry of mode post decided (FN2).
+    void NotePosted(FencePostKind kind, const PostedFenceDecision& decision) noexcept {
+        switch (decision.action) {
+        case FencePostAction::Post:
+            Add(posted[static_cast<std::size_t>(kind)], 1);
+            break;
+        case FencePostAction::Skip:
+            Add(post_skipped[static_cast<std::size_t>(decision.skip)], 1);
+            break;
+        case FencePostAction::Reach:
+            Add(post_reached[static_cast<std::size_t>(decision.reach)], 1);
+            break;
+        }
     }
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -2265,6 +2418,26 @@ struct FencePostCounters {
 }
 inline FencePostCounters fence_post_counters;
 
+/// The part of the "Fence post" line that only mode post has (FN2), appended to the rest.
+template <class PerSecond>
+[[nodiscard]] inline std::string FormatFencePostMode(const FencePostCounters::Snapshot& s, PerSecond&& per_s) {
+    const auto posted = [&s](FencePostKind kind) { return s.posted[static_cast<std::size_t>(kind)]; };
+    const auto reached = [&s](FencePostReach why) { return s.post_reached[static_cast<std::size_t>(why)]; };
+    const auto skipped = [&s](FencePostSkip why) { return s.post_skipped[static_cast<std::size_t>(why)]; };
+    const double wait_ms = static_cast<double>(s.render_lock_wait_ns) / 1e6;
+    return "; posted (docs/critical-path-study.md 10.176 FN2): sync point " + per_s(posted(FencePostKind::SyncPoint)) +
+           ", reference " + per_s(posted(FencePostKind::Reference)) + ", owed release " +
+           per_s(posted(FencePostKind::Release)) + "; releases skipped: mark off " + per_s(skipped(FencePostSkip::MarkOff)) +
+           ", not owed " + per_s(skipped(FencePostSkip::NotDue)) + "; reached R: guest queries " +
+           per_s(reached(FencePostReach::GuestQueries)) + ", no slot " + per_s(reached(FencePostReach::NoSlot)) +
+           ", lots not positional " + per_s(reached(FencePostReach::NotPositional)) + ", R behind " +
+           per_s(reached(FencePostReach::RenderBehind)) + ", forced " + per_s(reached(FencePostReach::Forced)) +
+           ", off E " + per_s(reached(FencePostReach::NotBack)) + ", without the render thread " +
+           per_s(reached(FencePostReach::RenderOff)) + "; R waited for the cache locks " + per_s(s.render_lock_waits) +
+           " (" + ShaderBuildStats::Fixed(wait_ms, 2) + " ms in the window); posts whose invalidation reached R by a held "
+           "write " + per_s(s.held_write_reached);
+}
+
 /// The "Fence post" line: empty with the mode off (nothing is counted then). `skipped` is the number of ReleaseFences(false)
 /// that no longer catch R up and ask the fence manager; every other entry still reaches, by entry.
 [[nodiscard]] inline std::string FormatFencePost(const FencePostCounters::Snapshot& s, PostedFenceMode mode, double seconds) {
@@ -2277,7 +2450,8 @@ inline FencePostCounters fence_post_counters;
     };
     const auto release = [&s](FenceReachReason reason) { return s.release_reached[static_cast<std::size_t>(reason)]; };
     const auto entry = [&s](FenceEntry kind) { return s.entries_reached[static_cast<std::size_t>(kind)]; };
-    return std::string{"Fence post (docs/critical-path-study.md 10.147 FN1, posted_fence=on): ReleaseFences(false) skipped "} +
+    return std::string{"Fence post (docs/critical-path-study.md 10.147 FN1, posted_fence="} +
+           (mode == PostedFenceMode::Post ? "post" : "on") + "): ReleaseFences(false) skipped " +
            per_s(s.skipped) + ", reached R: forced release " + per_s(release(FenceReachReason::Forced)) +
            ", release with the mark on " + per_s(release(FenceReachReason::CoalescedPending)) + ", release with R behind " +
            per_s(release(FenceReachReason::RenderBehind)) + ", release off E " + per_s(release(FenceReachReason::NotBack)) +
@@ -2285,7 +2459,8 @@ inline FencePostCounters fence_post_counters;
            per_s(entry(FenceEntry::SyncPoint)) + ", reference " + per_s(entry(FenceEntry::Reference)) + ", pending work " +
            per_s(entry(FenceEntry::PendingWork)) + ", sync operation " + per_s(entry(FenceEntry::SyncOperation)) +
            ", fence behind " + per_s(entry(FenceEntry::Behind)) + ", other fence " + per_s(entry(FenceEntry::Plain)) +
-           "; fence manager entered outside its owner " + std::to_string(s.owner_outside) + " (process, must be 0)";
+           "; fence manager entered outside its owner " + std::to_string(s.owner_outside) + " (process, must be 0)" +
+           (mode == PostedFenceMode::Post ? FormatFencePostMode(s, per_s) : std::string{});
 }
 
 /// posted_buffer_ops (docs/critical-path-study.md 10.133 B2): a DMA buffer copy or clear (AccelerateDMA::BufferCopy and

@@ -1707,6 +1707,211 @@ TEST_CASE("render view FN1: the fence post counters count what the decision said
     CHECK(V::FormatFencePost(with_owner, V::PostedFenceMode::Off, 1.0).empty());
 }
 
+// docs/critical-path-study.md 10.176 item 2 (FN2): mode post. A release decides as On with the mark off, skips with the mark
+// on and not owed, and is a candidate when owed; a sync point and a reference are candidates. A candidate posts only with
+// positional lots, the back's streamers quiet and a slot; otherwise it reaches R with the first reason.
+TEST_CASE("render view FN2: a posted fence posts only with positional lots, the back's streamers quiet and a slot",
+          "[render-view][fn2]") {
+    using K = V::FencePostKind;
+    using A = V::FencePostAction;
+    using Re = V::FencePostReach;
+    using S = V::FencePostSkip;
+    const V::PostedFenceInputs all{.kind = K::SyncPoint,
+                                   .render_on = true,
+                                   .lots_positional = true,
+                                   .forced = false,
+                                   .on_back = true,
+                                   .render_behind = true,
+                                   .coalesced_pending = true,
+                                   .coalesced_due = true,
+                                   .back_queries_quiet = true,
+                                   .can_post = true};
+    for (const K kind : {K::SyncPoint, K::Reference, K::Release}) {
+        INFO("kind " << static_cast<int>(kind));
+        V::PostedFenceInputs in = all;
+        in.kind = kind;
+        CHECK(V::DecidePostedFence(in).action == A::Post);
+        const auto reach = [&in](auto edit) {
+            V::PostedFenceInputs changed = in;
+            edit(changed);
+            const V::PostedFenceDecision d = V::DecidePostedFence(changed);
+            CHECK(d.action == A::Reach);
+            return d.reach;
+        };
+        CHECK(reach([](auto& i) { i.render_on = false; }) == Re::RenderOff);
+        CHECK(reach([](auto& i) { i.on_back = false; }) == Re::NotBack);
+        CHECK(reach([](auto& i) { i.lots_positional = false; }) == Re::NotPositional);
+        CHECK(reach([](auto& i) { i.back_queries_quiet = false; }) == Re::GuestQueries);
+        CHECK(reach([](auto& i) { i.can_post = false; }) == Re::NoSlot);
+        // The first reason in the order is the one named.
+        CHECK(reach([](auto& i) {
+                  i.lots_positional = false;
+                  i.back_queries_quiet = false;
+                  i.can_post = false;
+              }) == Re::NotPositional);
+        CHECK(reach([](auto& i) {
+                  i.back_queries_quiet = false;
+                  i.can_post = false;
+              }) == Re::GuestQueries);
+        // forced only means something for a release.
+        V::PostedFenceInputs forced = in;
+        forced.forced = true;
+        if (kind == K::Release) {
+            CHECK(V::DecidePostedFence(forced).action == A::Reach);
+            CHECK(V::DecidePostedFence(forced).reach == Re::Forced);
+        } else {
+            CHECK(V::DecidePostedFence(forced).action == A::Post);
+        }
+        // The mark and R only decide a release: a sync point or a reference posts whatever they say.
+        for (const bool pending : {false, true}) {
+            for (const bool due : {false, true}) {
+                for (const bool behind : {false, true}) {
+                    V::PostedFenceInputs m = in;
+                    m.coalesced_pending = pending;
+                    m.coalesced_due = due;
+                    m.render_behind = behind;
+                    const V::PostedFenceDecision d = V::DecidePostedFence(m);
+                    if (kind != K::Release) {
+                        CHECK(d.action == A::Post);
+                    } else if (!pending) {
+                        CHECK(d.action == (behind ? A::Reach : A::Skip));
+                        CHECK((behind ? d.reach == Re::RenderBehind : d.skip == S::MarkOff));
+                    } else if (!due) {
+                        CHECK(d.action == A::Skip);
+                        CHECK(d.skip == S::NotDue);
+                    } else {
+                        CHECK(d.action == A::Post);
+                    }
+                }
+            }
+        }
+    }
+    // A release that skips does so even without positional lots or a slot: WaitPendingFences(false) would do nothing.
+    V::PostedFenceInputs release = all;
+    release.kind = K::Release;
+    release.coalesced_pending = false;
+    release.render_behind = false;
+    release.lots_positional = false;
+    release.can_post = false;
+    CHECK(V::DecidePostedFence(release).skip == S::MarkOff);
+    // The owed rule: 256 signals or 4 ms.
+    CHECK_FALSE(V::CoalescedFenceDue(V::kCoalescedFenceSignals - 1, false));
+    CHECK(V::CoalescedFenceDue(V::kCoalescedFenceSignals, false));
+    CHECK(V::CoalescedFenceDue(0, true));
+}
+
+TEST_CASE("render view FN2: a release reads R first, the mark after, then whether it is owed; the rest only for a post",
+          "[render-view][fn2]") {
+    using K = V::FencePostKind;
+    using A = V::FencePostAction;
+    struct Reads {
+        bool behind = false, mark = false, due = false, quiet = true, slot = true;
+        std::string order{};
+    };
+    const auto decide = [](V::PostedFenceInputs in, Reads& r) {
+        return V::DecidePostedFenceReading(
+            in, [&r] { r.order += 'R'; return r.behind; }, [&r] { r.order += 'M'; return r.mark; },
+            [&r] { r.order += 'D'; return r.due; }, [&r] { r.order += 'Q'; return r.quiet; },
+            [&r] { r.order += 'S'; return r.slot; });
+    };
+    const V::PostedFenceInputs release{.kind = K::Release, .render_on = true, .lots_positional = true, .on_back = true};
+    {
+        Reads r; // mark off, R caught up: skip after the two FN1 reads, nothing else read
+        CHECK(decide(release, r).action == A::Skip);
+        CHECK(r.order == "RM");
+    }
+    {
+        Reads r{.mark = true}; // mark on, not owed: skip, the owed rule read after the mark
+        CHECK(decide(release, r).skip == V::FencePostSkip::NotDue);
+        CHECK(r.order == "RMD");
+    }
+    {
+        Reads r{.mark = true, .due = true}; // owed: posts, the streamers then the slot
+        CHECK(decide(release, r).action == A::Post);
+        CHECK(r.order == "RMDQS");
+    }
+    {
+        Reads r{.mark = true, .due = true, .quiet = false}; // the slot is not taken when the streamers are not quiet
+        CHECK(decide(release, r).reach == V::FencePostReach::GuestQueries);
+        CHECK(r.order == "RMDQ");
+    }
+    {
+        Reads r{.mark = true, .due = true}; // lots not positional: nothing past the release's reads
+        V::PostedFenceInputs in = release;
+        in.lots_positional = false;
+        CHECK(decide(in, r).reach == V::FencePostReach::NotPositional);
+        CHECK(r.order == "RMD");
+    }
+    {
+        Reads r; // a forced release reads nothing
+        V::PostedFenceInputs in = release;
+        in.forced = true;
+        CHECK(decide(in, r).reach == V::FencePostReach::Forced);
+        CHECK(r.order.empty());
+    }
+    for (const K kind : {K::SyncPoint, K::Reference}) {
+        Reads r{.behind = true, .mark = true}; // neither R nor the mark is read for them
+        V::PostedFenceInputs in = release;
+        in.kind = kind;
+        CHECK(decide(in, r).action == A::Post);
+        CHECK(r.order == "QS");
+        Reads off; // off E: nothing read
+        in.on_back = false;
+        CHECK(decide(in, off).reach == V::FencePostReach::NotBack);
+        CHECK(off.order.empty());
+    }
+}
+
+TEST_CASE("render view FN2: the post counters count each decision, and only mode post prints them", "[render-view][fn2]") {
+    using K = V::FencePostKind;
+    using A = V::FencePostAction;
+    using Re = V::FencePostReach;
+    using S = V::FencePostSkip;
+    V::FencePostCounters counters;
+    for (int i = 0; i < 5; ++i) {
+        counters.NotePosted(K::SyncPoint, {A::Post});
+    }
+    counters.NotePosted(K::Reference, {A::Post});
+    counters.NotePosted(K::Release, {A::Post});
+    counters.NotePosted(K::Release, {A::Post});
+    counters.NotePosted(K::Release, {A::Skip, Re::Count, S::MarkOff});
+    counters.NotePosted(K::Release, {A::Skip, Re::Count, S::NotDue});
+    counters.NotePosted(K::Release, {A::Skip, Re::Count, S::NotDue});
+    counters.NotePosted(K::SyncPoint, {A::Reach, Re::GuestQueries});
+    counters.NotePosted(K::SyncPoint, {A::Reach, Re::NoSlot});
+    counters.NotePosted(K::SyncPoint, {A::Reach, Re::NotPositional});
+    counters.NotePosted(K::Release, {A::Reach, Re::RenderBehind});
+    counters.NotePosted(K::Release, {A::Reach, Re::Forced});
+    counters.NotePosted(K::Reference, {A::Reach, Re::NotBack});
+    counters.NotePosted(K::Reference, {A::Reach, Re::RenderOff});
+    V::FencePostCounters::Add(counters.render_lock_waits, 3);
+    V::FencePostCounters::Add(counters.render_lock_wait_ns, 1'500'000);
+    V::FencePostCounters::Add(counters.held_write_reached, 4);
+    const V::FencePostCounters::Snapshot s = counters.Take();
+    CHECK(s.posted[static_cast<std::size_t>(K::SyncPoint)] == 5);
+    CHECK(s.posted[static_cast<std::size_t>(K::Release)] == 2);
+    CHECK(s.post_skipped[static_cast<std::size_t>(S::NotDue)] == 2);
+    CHECK(s.skipped == 0); // mode post's skips are its own, not FN1's
+    const V::FencePostCounters::Snapshot empty = counters.Take();
+    CHECK(empty.posted[static_cast<std::size_t>(K::SyncPoint)] == 0);
+    CHECK(empty.post_reached[static_cast<std::size_t>(Re::GuestQueries)] == 0);
+    CHECK(empty.post_skipped[static_cast<std::size_t>(S::NotDue)] == 0);
+    CHECK(empty.render_lock_waits == 0);
+    CHECK(empty.render_lock_wait_ns == 0);
+    CHECK(empty.held_write_reached == 0);
+    const std::string on = V::FormatFencePost(s, V::PostedFenceMode::On, 1.0);
+    CHECK(on.starts_with("Fence post (docs/critical-path-study.md 10.147 FN1, posted_fence=on): "));
+    CHECK(on.find("posted (") == std::string::npos);
+    const std::string post = V::FormatFencePost(s, V::PostedFenceMode::Post, 1.0);
+    CHECK(post.starts_with("Fence post (docs/critical-path-study.md 10.147 FN1, posted_fence=post): "));
+    CHECK(post.ends_with(
+        "(process, must be 0); posted (docs/critical-path-study.md 10.176 FN2): sync point 5/s, reference 1/s, owed release "
+        "2/s; releases skipped: mark off 1/s, not owed 2/s; reached R: guest queries 1/s, no slot 1/s, lots not positional "
+        "1/s, R behind 1/s, forced 1/s, off E 1/s, without the render thread 1/s; R waited for the cache locks 3/s (1.50 ms "
+        "in the window); posts whose invalidation reached R by a held write 4/s"));
+    CHECK(V::FormatFencePost(s, V::PostedFenceMode::Off, 1.0).empty());
+}
+
 // docs/critical-path-study.md 10.142 FN1-B2: who may enter the fence manager's queue. R always; E (the back) only with R caught up
 // by its own count of posted packets; any other thread (the front after a drain, a service thread) only with R caught up
 // by the packets posted and published. Each thread asks its own question: the other answer does not count for it.
