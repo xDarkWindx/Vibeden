@@ -561,23 +561,26 @@ private:
         if (!cpu_only) {
             const auto src = *buffers[packet->buffer].samples;
             scheduler.RequestOutsideRenderPassOperationContext();
-            for (const auto& span : packet->spans) {
-                const auto pool = CheckedBank(span).GetInnerPool();
-                scheduler.Record([pool, src, span](vk::CommandBuffer cmdbuf) {
-                    // Ring reuse: prior readers, as well as writers, precede the next query copy.
-                    const VkMemoryBarrier before{
-                        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                        .pNext = nullptr,
-                        .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                    };
-                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                          VK_PIPELINE_STAGE_TRANSFER_BIT, 0, before);
-                    cmdbuf.CopyQueryPoolResults(pool, static_cast<u32>(span.first),
-                        static_cast<u32>(span.count), src, span.offset * sizeof(u64), sizeof(u64),
-                        VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT);
-                });
-            }
+            // One barrier for the packet, then one copy per span: the spans of a packet write disjoint entries of the
+            // packed input (Samples::Span::offset), so no copy of the packet waits for another.
+            std::vector<std::pair<VkQueryPool, Span>> copies;
+            copies.reserve(packet->spans.size());
+            for (const auto& span : packet->spans) copies.emplace_back(CheckedBank(span).GetInnerPool(), span);
+            scheduler.Record([copies = std::move(copies), src](vk::CommandBuffer cmdbuf) {
+                // Ring reuse: prior readers, as well as writers, precede the packet's query copies.
+                const VkMemoryBarrier before{
+                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                    .pNext = nullptr,
+                    .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                };
+                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, before);
+                for (const auto& [pool, span] : copies) {
+                    cmdbuf.CopyQueryPoolResults(pool, static_cast<u32>(span.first), static_cast<u32>(span.count), src,
+                                                span.offset * sizeof(u64), sizeof(u64),
+                                                VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT);
+                }
+            });
             reducer->Run(*carry, *buffers[packet->buffer].snapshot, src,
                          VideoCommon::Samples::MakeReducerParams(*packet, gpu_epoch != packet->epoch));
             gpu_epoch = packet->epoch;

@@ -60,7 +60,7 @@ zerocase = 'Sample a Reset after a report is a zeroing step and the reports on b
 resetcase = 'Sample a Reset at 256 steps with a ring that has room seals once and a tail already zeroed asks nothing'
 discardcase = 'Sample a Reset with a tail without a report discards it and a repeated Reset spends no second step'
 inflightcase = 'Sample a zeroing does not seal, drain or change the epoch, even with packets in flight'
-spancase = 'Sample a span never crosses a zeroing and the zeroing mask belongs to its packet'
+spancase = 'Sample a span runs across a zeroing on packed input and the zeroing mask belongs to its packet'
 d11 = 'Sample a Reset whose drain seals the tail does not seal it twice'
 endslice = 'Sample a report ends the active slice before it registers'
 budgetreport = 'Sample the report after the budget seals the full tail first'
@@ -151,12 +151,15 @@ mutations = [
     # Inventory 7.5.47: a Reset after a report is a zeroing step of the packet.
     ('zeroing-takes-no-step', '        last_is_zeroing = true;\n        ++slices;', '        last_is_zeroing = true;', zerocase),
     ('zeroing-bit-not-set', '        tail_zero[slices / 32] |= std::uint32_t{1} << (slices % 32);\n', '        (void)tail_zero;\n', zerocase),
-    ('zeroing-not-applied-by-the-total', '                total = 0;\n                ++done;\n                emit();', '                ++done;\n                emit();', zerocase),
-    ('zeroing-report-not-emitted', '                total = 0;\n                ++done;\n                emit();', '                total = 0;\n                ++done;', zerocase),
-    ('carry-out-before-the-zeroing', '        zeroings_until(packet.count);\n', '', zerocase),
+    ('zeroing-not-applied-by-the-total', '                total = 0;\n                ++done;\n                flush_segment();', '                ++done;\n                flush_segment();', zerocase),
+    ('zeroing-report-not-emitted', '                total = 0;\n                ++done;\n                flush_segment();', '                total = 0;\n                ++done;', zerocase),
+    ('carry-out-before-the-zeroing', '        skip_zeroings();\n        if (done != packet.count)', '        if (done != packet.count)', zerocase),
     ('zeroing-mask-not-cleared-at-seal', '        packet->zero = tail_zero;\n        tail_zero = {};', '        packet->zero = tail_zero;', spancase),
-    ('span-joins-through-the-zeroing', 'tail.back().first + tail.back().count == slot &&\n            tail.back().offset + tail.back().count == slices) {',
-     'tail.back().first + tail.back().count == slot) {', spancase),
+    # The input is packed: a zeroing takes a step but no sample, and does not split a span.
+    ('span-split-at-the-zeroing', 'tail.back().first + tail.back().count == slot) {',
+     'tail.back().first + tail.back().count == slot &&\n            tail.back().offset + tail.back().count == slices) {', spancase),
+    ('span-offset-counts-the-zeroings', 'tail.push_back({bank, generation, slot, 1, samples});',
+     'tail.push_back({bank, generation, slot, 1, slices});', spancase),
     ('zeroing-flag-not-cleared-by-a-slice', '        active = true;\n        last_is_zeroing = false;', '        active = true;', discardcase),
     ('zeroing-flag-never-set', '        last_is_zeroing = true;\n        ++slices;', '        ++slices;', discardcase),
     ('reset-without-a-report-zeroes', '    if (!ledger.TailHasReport()) return ResetOutcome::Discard;', '    if (false) return ResetOutcome::Discard;', discardcase),
@@ -253,6 +256,7 @@ GPU_MUTATIONS = [
     ('gpu-zero-mask-ignored', 'if (((zero_mask[i >> 5u] >> (i & 31u)) & 1u) != 0u) {', 'if (false) {', gpu_mask_case),
     ('gpu-zero-bit-shifted-by-one', '(i & 31u)', '((i + 1u) & 31u)', gpu_mask_case),
     ('gpu-zero-word-index-wrong', 'zero_mask[i >> 5u]', 'zero_mask[i >> 6u]', gpu_mask_case),
+    ('gpu-input-indexed-by-step', 'uvec2 value = samples[next_sample++];', 'uvec2 value = samples[i];', gpu_table_case),
     ('gpu-zero-keeps-the-total', '            total = uvec2(0u);\n        } else {', '            total = total;\n        } else {', gpu_table_case),
 ]
 for name, old, new, case in GPU_MUTATIONS:

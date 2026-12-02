@@ -20,8 +20,8 @@
 namespace VideoCommon::Samples {
 // Steps of one packet. A packet is a sequence of steps: a slice (one occlusion query) or a zeroing (a Reset of the
 // counter that fell on a tail holding a report, inventory 7.5.47). The name stays from when only slices were steps;
-// the budget, the snapshot and the reducer's input buffer are all sized by steps. A zeroing takes a position of the
-// input buffer that nobody writes or reads.
+// the budget, the snapshot and the reducer's input buffer are all sized by steps. The input holds only the slices'
+// samples, packed (Span::offset): a zeroing takes no input position.
 inline constexpr std::size_t MaxSlices = 256;
 // Reports of one packet: a report sits between two steps, so a packet of MaxSlices steps has MaxSlices + 1
 // positions (0 = before the first step, MaxSlices = after the last). Both ends of a packet can hold reports.
@@ -33,6 +33,10 @@ inline constexpr std::size_t MaxReports = MaxSlices + 1;
 inline constexpr std::size_t MaxPackets = 64;
 static_assert(MaxPackets <= 64, "Ledger::used is a 64-bit mask");
 
+// `offset` is the index of the span's first sample in the packet's input buffer. The input is packed: a zeroing takes a
+// step but no sample, so the k-th slice of a packet is input entry k, and a span runs on across a zeroing when its
+// slots stay contiguous. One copy command per span: unpacked, a guest that resets the counter after every report
+// split its packets into one copy per slice.
 struct Span {
     std::size_t bank;
     std::uint64_t generation;
@@ -111,15 +115,14 @@ public:
         }
         active = true;
         last_is_zeroing = false;
-        // A span never crosses a zeroing: the next slice then starts a span of its own at the step it takes (the
-        // offset of a span is the logical step, and the zeroing took one).
+        // The input is packed (Span::offset): a zeroing between two contiguous slots does not split their span.
         if (!tail.empty() && tail.back().bank == bank && tail.back().generation == generation &&
-            tail.back().first + tail.back().count == slot &&
-            tail.back().offset + tail.back().count == slices) {
+            tail.back().first + tail.back().count == slot) {
             ++tail.back().count;
         } else {
-            tail.push_back({bank, generation, slot, 1, slices});
+            tail.push_back({bank, generation, slot, 1, samples});
         }
+        ++samples;
         ++slices;
         ++position;
     }
@@ -213,6 +216,7 @@ public:
         tail_uniform_aligned = true;
         tail_uniform_width = 0;
         slices = 0;
+        samples = 0;
         cursor = position;
         return packet;
     }
@@ -225,6 +229,7 @@ public:
         tail_zero = {};
         last_is_zeroing = false;
         slices = 0;
+        samples = 0;
         cursor = position;
         ++epoch;
     }
@@ -243,6 +248,7 @@ private:
     std::uint64_t position{};
     std::uint64_t cursor{};
     std::size_t slices{};
+    std::size_t samples{}; ///< slices on the tail, without the zeroings: the next span's input offset
     bool active{};
     bool last_is_zeroing{};
     std::array<std::uint32_t, MaxSlices / 32> tail_zero{};
@@ -260,7 +266,7 @@ class Totals {
 public:
     // Fills the value of every report (the total after the first `slices` steps, from the carry of the epoch) and
     // returns the total at the end of the packet. A step is a slice, which adds, or a zeroing, which sets zero
-    // (7.5.47); the zeroings are the steps no span covers, and the packet says which they are.
+    // (7.5.47); the packet's mask says which steps are zeroings, and the slices read the spans' samples in order.
     template <typename Read>
     std::uint64_t Complete(Packet& packet, Read&& read) {
         if (packet.epoch != epoch) {
@@ -273,25 +279,29 @@ public:
                 packet.reports[next++].absolute = total;
             }
         };
-        const auto zeroings_until = [&](std::size_t step) {
-            for (; done < step; ) {
-                if (!packet.IsZeroing(done)) throw std::logic_error("sample packet step covered by no span and not a zeroing");
+        // The zeroings at the current step, up to the next slice.
+        const auto skip_zeroings = [&] {
+            while (done < packet.count && packet.IsZeroing(done)) {
                 total = 0;
                 ++done;
                 flush_segment();
             }
         };
         flush_segment();
+        std::size_t sample = 0;
         for (const auto& span : packet.spans) {
-            zeroings_until(span.offset);
+            if (span.offset != sample) throw std::logic_error("sample packet span not packed after the one before");
             for (std::size_t i = 0; i < span.count; ++i) {
-                if (packet.IsZeroing(done)) throw std::logic_error("sample packet slice on a zeroing step");
+                skip_zeroings();
+                if (done == packet.count) throw std::logic_error("sample packet slice past its steps");
                 total += read(span, i);
                 ++done;
+                ++sample;
                 flush_segment();
             }
         }
-        zeroings_until(packet.count);
+        skip_zeroings();
+        if (done != packet.count) throw std::logic_error("sample packet step covered by no span and not a zeroing");
         if (next != packet.reports.size()) throw std::logic_error("sample report past the end of its packet");
         return total;
     }

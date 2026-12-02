@@ -412,7 +412,7 @@ TEST_CASE("Sample GPU zeroing mask bits at the word boundaries", "[query-segment
         } else {
             const uint64_t value = (uint64_t{1} << (step % 40)) + step; // distinct and large enough to see a lost bit
             source[{0, 1, slot}] = value;
-            input.at(step) = value;
+            input.at(slot) = value; // packed input: the slots start at 0, so the slot is the sample index
             ledger.Begin(0, 1, slot++);
             ledger.Pause();
             entry[step + 1] = entry[step] + value;
@@ -457,7 +457,7 @@ TEST_CASE("Sample GPU a single zeroing at each word edge changes only the entrie
             } else {
                 const uint64_t value = step + 1;
                 source[{0, 1, slot}] = value;
-                input.at(step) = value;
+                input.at(slot) = value; // packed input: the slots start at 0, so the slot is the sample index
                 ledger.Begin(0, 1, slot++);
                 ledger.Pause();
                 entry[step + 1] = entry[step] + value;

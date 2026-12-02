@@ -742,10 +742,10 @@ TEST_CASE("Sample a Reset at 256 steps with a ring that has room seals once and 
     CHECK(drained == 0);
 }
 
-TEST_CASE("Sample a span never crosses a zeroing and the zeroing mask belongs to its packet", "[query-segments]") {
+TEST_CASE("Sample a span runs across a zeroing on packed input and the zeroing mask belongs to its packet", "[query-segments]") {
     Fixture f;
     f.ledger.Reset();
-    // Contiguous slots of one bank, a zeroing between them: two spans, the second starting at the step it takes.
+    // Contiguous slots of one bank, a zeroing between them: one span, since the zeroing takes a step but no sample.
     f.Slice(0, 1, 0, 1);
     f.Slice(0, 1, 1, 2);
     f.ledger.AddReport(1);
@@ -753,11 +753,9 @@ TEST_CASE("Sample a span never crosses a zeroing and the zeroing mask belongs to
     f.Slice(0, 1, 2, 4);
     f.Slice(0, 1, 3, 8);
     auto zeroed = f.ledger.Seal(2);
-    REQUIRE(zeroed->spans.size() == 2);
+    REQUIRE(zeroed->spans.size() == 1);
     CHECK(zeroed->spans[0].offset == 0);
-    CHECK(zeroed->spans[0].count == 2);
-    CHECK(zeroed->spans[1].offset == 3); // two slices and the zeroing come first
-    CHECK(zeroed->spans[1].count == 2);
+    CHECK(zeroed->spans[0].count == 4);
     CHECK(zeroed->count == 5);
     CHECK(zeroed->IsZeroing(2));
     for (size_t step = 0; step < MaxSlices; ++step) CHECK(zeroed->IsZeroing(step) == (step == 2));
@@ -771,6 +769,20 @@ TEST_CASE("Sample a span never crosses a zeroing and the zeroing mask belongs to
     CHECK(zeroed->reports.at(1).absolute == 12); // after the zeroing: 4 + 8
     CHECK(zeroed->absolute == 12);
     CHECK(plain->reports.at(0).absolute == 28);
+    // Slots that are not contiguous still split the span: the second one starts at the next sample, not at the step
+    // (one slice and one zeroing come first, so the step would be 2).
+    f.ledger.Reset();
+    f.Slice(0, 1, 5, 1);
+    f.ledger.AddReport(4);
+    REQUIRE(TryResetTail(f.ledger, [&] { f.ledger.Seal(); }, [] {}) == ResetOutcome::Zeroed);
+    f.Slice(2, 1, 0, 32);
+    auto split = f.ledger.Seal(5);
+    REQUIRE(split->spans.size() == 2);
+    CHECK(split->spans[1].offset == 1);
+    CHECK(split->count == 3);
+    f.Complete(*split);
+    CHECK(split->reports.at(0).absolute == 1);
+    CHECK(split->reports.at(1).absolute == 32);
     // A zeroing needs a report on the tail, room, and no active slice: otherwise it is a defect, never silent.
     Fixture g;
     g.ledger.Reset();
