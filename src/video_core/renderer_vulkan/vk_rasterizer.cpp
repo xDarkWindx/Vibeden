@@ -6315,6 +6315,11 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
             }
             volatile_pages->MaybeReport(now);
         }
+        if (buffer_cache.WriteStateKeeper() != nullptr) [[unlikely]] {
+            // docs/critical-path-study.md 10.143 (BW2), cpu_write_buffer_notice=verify: the states before this write's
+            // own effects (the write still goes by the lock below).
+            buffer_cache.CompareWriteStates(addr, size);
+        }
         handled = buffer_cache.OnCPUWrite(addr, size);
     }
     if (!deferred.Empty()) {

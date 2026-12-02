@@ -714,12 +714,28 @@ inline constexpr std::array<Machine::Mode, 3> kGuestReadProtectionModes{{
      "diagnostic: the blanket protection, with the owner map kept in shadow; a flush a read finds over no armed page "
      "is counted (disagree) and logged (critical-path-study.md 10.164)"},
 }};
+// cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW, with BW-B1 of 10.147 and 10.176 item 5;
+// video_core/buffer_cache/buffer_write_states.h): the buffer cache's half of a guest CPU write. "locked": OnCPUWrite under
+// buffer_cache.mutex, as before; no write state is kept (the lock's hooks test one pointer). "verify" (BW2): the same
+// path, and the buffer cache keeps a 2-bit write state per page (put at the lock's outermost release, revoked wherever the
+// words change); every OnCPUWrite compares, under the lock, the states of its pages with the words of now (a state they
+// contradict is a disagreement, counted and logged: it must be 0) and counts the writes that would take the transition or
+// skip the buffer half without the lock. quiet is put only with uniform_keep_index=page or uniform_keep_reuse=off (BW-B1);
+// otherwise only clean, said in the log. BW3's "self" is not built. Vulkan only (said in the log as
+// [CpuWriteBufferNotice]); counters on its line every 600 frames. No alias.
+inline constexpr std::array<Machine::Mode, 2> kCpuWriteBufferNoticeModes{{
+    {"locked", "compat", ""},
+    {"verify", "experimental",
+     "diagnostic: the buffer cache keeps a write state per page and every locked guest CPU write compares it with the "
+     "cache's words (disagree must be 0) and counts the writes that would go without the lock (critical-path-study.md "
+     "10.143 BW2)"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 46> kEntries{{
+inline constexpr std::array<Machine::Entry, 47> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -773,6 +789,7 @@ inline constexpr std::array<Machine::Entry, 46> kEntries{{
     {"download_lots", kDownloadLotsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"submit_in_packet", kSubmitInPacketModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_read_protection", kGuestReadProtectionModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"cpu_write_buffer_notice", kCpuWriteBufferNoticeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -907,6 +924,9 @@ enum class SubmitInPacket : std::uint8_t { Off = 0, On = 1 };
 /// core/read_trap_pages.h Protection has the same values).
 enum class GuestReadProtection : std::uint8_t { Blanket = 0, Owner = 1, Verify = 2 };
 
+/// Projection of cpu_write_buffer_notice, in the order of its modes (docs/critical-path-study.md 10.143 BW2).
+enum class CpuWriteBufferNotice : std::uint8_t { Locked = 0, Verify = 1 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -996,6 +1016,8 @@ struct Snapshot {
     /// guest_read_protection (docs/critical-path-study.md 10.164): the mode asked for (GuestReadProtection); the one in
     /// effect is the core's (core/read_trap_pages.h EffectiveProtection).
     GuestReadProtection guest_read_protection;
+    /// cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW2): the mode (CpuWriteBufferNotice).
+    CpuWriteBufferNotice cpu_write_buffer_notice;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -1097,6 +1119,8 @@ Snapshot Resolve(Reader&& reader) {
     const auto submit_in_packet = static_cast<SubmitInPacket>(Sel(resolution, "submit_in_packet").mode);
     const auto guest_read_protection =
         static_cast<GuestReadProtection>(Sel(resolution, "guest_read_protection").mode);
+    const auto cpu_write_buffer_notice =
+        static_cast<CpuWriteBufferNotice>(Sel(resolution, "cpu_write_buffer_notice").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -1107,7 +1131,7 @@ Snapshot Resolve(Reader&& reader) {
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
             posted_fence, handle_table_read,
             uniform_keep_index, render_marks, read_landing, posted_dispatch, download_lots, submit_in_packet,
-            guest_read_protection};
+            guest_read_protection, cpu_write_buffer_notice};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

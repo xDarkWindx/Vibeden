@@ -163,12 +163,15 @@ MUTATIONS = [
     ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "diag_ceiling").mode)'),
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
     # The retired e2_draw_path (docs/critical-path-study.md 10.55): an entry with its name back makes it a valid policy.
-    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 46> kEntries\{\{', 'Machine::Entry, 47> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
+    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 47> kEntries\{\{', 'Machine::Entry, 48> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
     # read_landing (docs/critical-path-study.md 10.163 LR1 and 10.171 item 2): batch is the default, entry the path of before.
     ("rl-default-entry", REGISTRY, r'kReadLandingModes, 1,', 'kReadLandingModes, 0,'),
     # download_lots (docs/critical-path-study.md 10.152 SB2): direct, the path of before, is the default.
     ("dlo-default-positional", REGISTRY, r'kDownloadLotsModes, 0,', 'kDownloadLotsModes, 1,'),
     # guest_read_protection (docs/critical-path-study.md 10.164 GR1): blanket, the path of before, is the default.
+    # cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW2): locked, the path of before, is the default.
+    ("cwbn-default-verify", REGISTRY, r'kCpuWriteBufferNoticeModes, 0,', 'kCpuWriteBufferNoticeModes, 1,'),
+    ("cwbn-projection-reads-neighbour", REGISTRY, r'static_cast<CpuWriteBufferNotice>\(Sel\(resolution, "cpu_write_buffer_notice"\)\.mode\)', 'static_cast<CpuWriteBufferNotice>(Sel(resolution, "guest_read_protection").mode)'),
     ("grp-default-verify", REGISTRY, r'kGuestReadProtectionModes, 0,', 'kGuestReadProtectionModes, 2,'),
     ("grp-projection-reads-neighbour", REGISTRY, r'static_cast<GuestReadProtection>\(Sel\(resolution, "guest_read_protection"\)\.mode\)', 'static_cast<GuestReadProtection>(Sel(resolution, "submit_in_packet").mode)'),
     ("grp-enum-order-swapped", REGISTRY, r'Blanket = 0, Owner = 1, Verify = 2 \};\n\nstruct Snapshot', 'Blanket = 0, Owner = 2, Verify = 1 };\n\nstruct Snapshot'),

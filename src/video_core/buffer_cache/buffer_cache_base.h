@@ -418,6 +418,9 @@ public:
     }
     /// BW1: the facts of the 4 KiB page of `page_addr` for ClassifyBufferPage. Under the cache's lock.
     [[nodiscard]] VideoCommon::BufferPageFacts WritePageFacts(DAddr page_addr);
+    /// BW2 (cpu_write_buffer_notice=verify): the states of the write's pages against the words of now, counted; a
+    /// disagreement is logged. Under the cache's lock, before OnCPUWrite; only with WriteStateKeeper() not null.
+    void CompareWriteStates(DAddr device_addr, u64 size);
 
     /// docs/draw-path-plan.md 11 (E2a), the reader. Any thread, NO lock, relaxed loads: true only if the mirror
     /// (held_write_answer=mirror) has the bit of every page the range touches, which makes the answer of OnCPUWrite
@@ -1594,6 +1597,17 @@ private:
     std::unique_ptr<VideoCommon::BufferWriteStates> write_states;
     std::unique_ptr<VideoCommon::BufferWriteStateKeeper> write_keeper;
     bool write_keep_answered = false;
+    /// BW2: the comparisons since the last [CpuWriteBufferNotice] line, and the disagreements of the session before it.
+    struct WriteCompareCounts {
+        u64 writes{};
+        u64 take{};
+        u64 skip{};
+        u64 ask{};
+        u64 disagree{};
+    };
+    WriteCompareCounts write_compare{};
+    u64 write_disagree_total = 0;
+    void ReportWriteStates();
     /// BW1: the keeper's two callbacks (context: this cache).
     static VideoCommon::BufferWriteStates::State ClassifyWritePage(void* context, u64 page_addr);
     static void FoldWritePage(void* context, u64 page_addr);

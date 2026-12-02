@@ -100,6 +100,35 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     } else if (Core::Policy::Session().uniform_keep_index != Core::Policy::UniformKeepIndex::Sweep) {
         LOG_INFO(HW_GPU, "[UniformKeepIndex] uniform_keep_index is inactive: OpenGL sets no uniform keep");
     }
+    // docs/critical-path-study.md 10.143 (BW2): cpu_write_buffer_notice=verify keeps the write states; locked (the
+    // default) makes nothing, and the lock's hooks and the tracker's sites test a null pointer.
+    if (Core::Policy::Session().cpu_write_buffer_notice == Core::Policy::CpuWriteBufferNotice::Verify) {
+        if constexpr (!IS_OPENGL) {
+            // BW-B1 with 10.176 item 5: quiet needs an answer about keeps, the page index or no keep at all.
+            const bool no_keeps =
+                Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Off;
+            const bool page_index = Core::Policy::Session().uniform_keep_index == Core::Policy::UniformKeepIndex::Page &&
+                                    uniform_keep_pages != nullptr;
+            write_keep_answered = no_keeps || page_index;
+            write_states = std::make_unique<VideoCommon::BufferWriteStates>();
+            write_keeper = std::make_unique<VideoCommon::BufferWriteStateKeeper>(*write_states, this, &ClassifyWritePage,
+                                                                                 &FoldWritePage);
+            memory_tracker.SetWriteStateKeeper(write_keeper.get());
+            mutex.Attach(write_keeper.get());
+            LOG_INFO(HW_GPU,
+                     "[CpuWriteBufferNotice] cpu_write_buffer_notice=verify (diagnostic, docs/critical-path-study.md "
+                     "10.143 BW2): guest CPU writes still take the buffer cache lock; the cache keeps a 2-bit write state "
+                     "per page (put at the lock's outermost release, revoked where the words change) and every OnCPUWrite "
+                     "compares it with the words of now ('disagree' must be 0, logged) and counts the writes that would "
+                     "take or skip without the lock; {}; counters on the [CpuWriteBufferNotice] line every 600 frames",
+                     write_keep_answered
+                         ? (no_keeps ? "quiet is put (uniform_keep_reuse=off: no keep is ever set)"
+                                     : "quiet is put (uniform_keep_index=page answers the keeps of a page)")
+                         : "only clean is put: quiet needs uniform_keep_index=page or uniform_keep_reuse=off (BW-B1)");
+        } else {
+            LOG_INFO(HW_GPU, "[CpuWriteBufferNotice] cpu_write_buffer_notice=verify is inactive: Vulkan only; nothing is kept");
+        }
+    }
     // docs/critical-path-study.md 10.144 (HT2): the policy handle_table_read, said when it is not the default (the compare
     // needs the page copies of the Vulkan backend with gpu_written_lists on; said when it cannot run).
     if (Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Verify) {
@@ -319,6 +348,9 @@ void BufferCache<P>::TickFrame() {
     if (UniformCensus::Enabled()) [[unlikely]] {
         ReportUniformCensus();
     }
+    if (write_keeper && (frame_tick % 600) == 0) [[unlikely]] {
+        ReportWriteStates();
+    }
 }
 
 // EDEN_UNIFORM_CENSUS: one line per 600 TickFrames (the E1 page-filter cadence), read and emptied here under the lock.
@@ -483,6 +515,55 @@ VideoCommon::BufferPageFacts BufferCache<P>::WritePageFacts(DAddr page_addr) {
                                                         : kept_uniform_count != 0;
     memory_tracker.PageWordBits(page_addr, facts);
     return facts;
+}
+
+template <class P>
+void BufferCache<P>::CompareWriteStates(DAddr device_addr, u64 size) {
+    // docs/critical-path-study.md 10.143 (BW2), cpu_write_buffer_notice=verify: under the lock, before OnCPUWrite.
+    const VideoCommon::WriteComparison comparison = VideoCommon::CompareWriteStates(
+        *write_states, device_addr, size, [this](u64 page_addr) { return ClassifyWritePage(this, page_addr); });
+    ++write_compare.writes;
+    switch (comparison.would) {
+    case VideoCommon::WriteComparison::Would::Take:
+        ++write_compare.take;
+        break;
+    case VideoCommon::WriteComparison::Would::Skip:
+        ++write_compare.skip;
+        break;
+    case VideoCommon::WriteComparison::Would::Ask:
+        ++write_compare.ask;
+        break;
+    }
+    if (comparison.disagree != 0) [[unlikely]] {
+        write_compare.disagree += comparison.disagree;
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            const VideoCommon::BufferPageFacts facts = WritePageFacts(comparison.first_disagree);
+            LOG_ERROR(HW_GPU,
+                      "[CpuWriteBufferNotice] verify disagreement: a guest write at {:#x} ({} bytes) found {} page(s) whose "
+                      "write state the words contradict; first {:#x} (registered={} listed={} keep={} cpu={} gpu={} "
+                      "cached={} untracked={}): a revocation site is missing (critical-path-study.md 10.143); {} in this "
+                      "session",
+                      device_addr, size, comparison.disagree, comparison.first_disagree, facts.registered, facts.listed,
+                      facts.keep_may_hold, facts.cpu, facts.gpu, facts.cached, facts.untracked, note.total);
+        }
+    }
+}
+
+template <class P>
+void BufferCache<P>::ReportWriteStates() {
+    // BW2: the verify line, every 600 TickFrames (the cadence of the keep lines), under the lock; the counters restart.
+    const VideoCommon::BufferWriteStateKeeper::Counters kept = write_keeper->TakeCounters();
+    LOG_INFO(HW_GPU,
+             "[CpuWriteBufferNotice] verify: frame={} writes compared={} would take={} would skip={} would ask={} "
+             "disagree={} (must be 0; {} in the session); lock takes={} empty releases={} releases that classified={} "
+             "pages classified={} put clean={} put quiet={} revoked={} folded={} release time={:.0f} us",
+             frame_tick, write_compare.writes, write_compare.take, write_compare.skip, write_compare.ask,
+             write_compare.disagree, write_disagree_total + write_compare.disagree, kept.takes, kept.empty_releases,
+             kept.releases, kept.classified, kept.put_clean, kept.put_quiet, kept.revoked, kept.folded,
+             static_cast<double>(kept.release_ns) / 1e3);
+    write_disagree_total += write_compare.disagree;
+    write_compare = {};
 }
 
 template <class P>
