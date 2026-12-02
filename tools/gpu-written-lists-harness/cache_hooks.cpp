@@ -45,7 +45,7 @@
 // that has nothing to wait for, and the lock mark whose only job is to be present.
 namespace VideoCommon::RenderView {
 enum class CatchUpSite { MemoryFlush, MemoryInvalidate, Other };
-/// docs/critical-path-study.md 10.138 (B2a): the verified device range the run lambda of AccelerateBufferOp reads (the
+/// docs/critical-path-study.md 10.138 (B2a): the verified device range the run lambda of TryPostedBufferOp reads (the
 /// fields of render_view.h's).
 struct BufferOpDeviceRange {
     std::uint64_t address{};
@@ -94,7 +94,7 @@ struct StubShared {
     std::atomic<u64> delivered_buffer_bytes_total{}; ///< the texture download's (BC3-B7 site)
     std::atomic<u64> dma{}; ///< the time of a posted or staged buffer operation (10.138 B2a site)
 };
-/// The run lambda of AccelerateBufferOp times the operation: nothing here.
+/// The run lambda of TryPostedBufferOp times the operation: nothing here.
 struct ScopedSharedTime {
     explicit ScopedSharedTime(std::atomic<u64>&) {}
 };
@@ -396,7 +396,7 @@ struct HookCache {
         return BufferId{1};
     }
     bool buffer_op_no_gpu_wait = false; ///< B2-B2: BufferCache's field (BeginBufferOpNoGpuWait sets it)
-    // 10.138 (B2a): what the run lambda of AccelerateBufferOp calls around the operation.
+    // 10.138 (B2a): what the run lambda of TryPostedBufferOp calls around the operation.
     void BeginBufferOpNoGpuWait() { buffer_op_no_gpu_wait = true; }
     void EndBufferOpNoGpuWait() { buffer_op_no_gpu_wait = false; }
     void BeginListCopyProducer() { list_copy_producer = true; }
@@ -1370,7 +1370,7 @@ TEST_CASE("B2-B2: the accuracy changes during a buffer operation and no write sy
     CHECK(c.runtime.waits == 0);
 }
 
-// docs/critical-path-study.md 10.138 (B2a): the names the run lambda of RasterizerVulkan::AccelerateBufferOp uses, set as
+// docs/critical-path-study.md 10.138 (B2a): the names the run lambda of RasterizerVulkan::TryPostedBufferOp uses, set as
 // the decision leaves them on the posted and staged routes: the device ranges it verified (the guard, the list page test
 // and the stamp looked at them), and the GPU addresses and the mapping the rasterizer also holds.
 struct BufferOpRunSite {
@@ -1385,7 +1385,7 @@ struct BufferOpRunSite {
     std::optional<VideoCommon::RenderView::BufferOpDeviceRange> source_range;
     std::optional<VideoCommon::RenderView::BufferOpDeviceRange> dest_range;
 
-    /// The checks, translating as AccelerateBufferOp's resolve_ranges does (the stand-in maps every range contiguously).
+    /// The checks, translating as TryPostedBufferOp's resolve_ranges does (the stand-in maps every range contiguously).
     void Verify() {
         if (copy) {
             source_range = VideoCommon::RenderView::BufferOpDeviceRange{*gpu_memory->GpuToCpuAddress(src_address), amount};
@@ -1394,6 +1394,13 @@ struct BufferOpRunSite {
                                                                   copy ? amount : amount * sizeof(u32)};
     }
     bool Run() {
+        // IU1 (1e6352aa): the run lambda starts with the inline-upload branch. These cases run DMA operations, so the
+        // branch is off; its body (run_inline) is not covered here, and reaching it fails the case.
+        const bool inline_upload = false;
+        const auto run_inline = []() -> bool {
+            FAIL("run_inline reached with inline_upload false");
+            return false;
+        };
 #include "buffer_op_run.inc"
         return run();
     }

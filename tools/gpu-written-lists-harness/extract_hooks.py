@@ -20,7 +20,7 @@ TextureCache<P>::PopAsyncFlushes (texture_download_branch.inc: the `else` block 
 remap_const store of MaxwellDMA::Launch (remap_const_branch.inc: from `auto& accelerate` to the end of the remap block).
 
 docs/critical-path-study.md 10.138 (B2a): the operation a posted or staged buffer operation runs, the `run` lambda of
-RasterizerVulkan::AccelerateBufferOp (buffer_op_run.inc: the statement, from `const auto run = [&] {` to its `};`), so
+RasterizerVulkan::TryPostedBufferOp (before IU1: AccelerateBufferOp; buffer_op_run.inc: the statement, from `const auto run = [&] {` to its `};`), so
 that the case of the remap after the last check runs the real call with the verified device ranges.
 
 Usage: extract_hooks.py <buffer_cache.h> <vk_rasterizer.cpp> <out.inc> <texture_cache.h> <maxwell_dma.cpp>"""
@@ -106,11 +106,13 @@ def remap_const_branch(dma):
 
 
 def buffer_op_run(rasterizer):
-    body = function_body(rasterizer, 'bool RasterizerVulkan::AccelerateBufferOp(', 'AccelerateBufferOp')
-    start = unique(body, 'const auto run = [&] {', 'AccelerateBufferOp')
+    # IU1 (1e6352aa) moved the core of AccelerateBufferOp into TryPostedBufferOp (it returns std::optional<bool>); the run
+    # lambda moved with it and now starts with the inline-upload branch (`run_inline`, which the site stands in for).
+    body = function_body(rasterizer, 'std::optional<bool> RasterizerVulkan::TryPostedBufferOp(', 'TryPostedBufferOp')
+    start = unique(body, 'const auto run = [&] {', 'TryPostedBufferOp')
     close = body_end(body, body.index('{', start))
     if body[close + 1] != ';':
-        raise SystemExit('extract_hooks: AccelerateBufferOp: the run lambda does not end its statement')
+        raise SystemExit('extract_hooks: TryPostedBufferOp: the run lambda does not end its statement')
     return body[start:close + 2]
 
 
@@ -159,7 +161,7 @@ def main():
         '// ---- extracted unchanged from maxwell_dma.cpp: the remap_const store of Launch\n'
         + remap_const_branch(dma) + '\n')
     (out.parent / 'buffer_op_run.inc').write_text(
-        '// ---- extracted unchanged from vk_rasterizer.cpp: the run lambda of AccelerateBufferOp\n'
+        '// ---- extracted unchanged from vk_rasterizer.cpp: the run lambda of TryPostedBufferOp\n'
         + buffer_op_run(rasterizer) + '\n')
     print(f'extract_hooks: {len(chunks)} functions and 3 blocks')
 
