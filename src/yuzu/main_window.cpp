@@ -1029,13 +1029,16 @@ void MainWindow::InitializeTheme() {
               on_toggle(std::move(on_toggle_)) {}
 
         bool eventFilter(QObject* obj, QEvent* event) override {
+            const auto* w = qobject_cast<QWidget*>(obj);
+            if (w == nullptr) {
+                return QObject::eventFilter(obj, event);
+            }
             switch (event->type()) {
             case QEvent::KeyPress: {
                 const auto* key = static_cast<QKeyEvent*>(event);
                 if (key->key() == Qt::Key_Alt && !key->isAutoRepeat() &&
                     (key->modifiers() & ~Qt::AltModifier) == Qt::NoModifier) {
-                    const auto* w = qobject_cast<QWidget*>(obj);
-                    armed = w != nullptr && w->window() == window && window->isActiveWindow() &&
+                    armed = w->window() == window && window->isActiveWindow() &&
                             QApplication::activePopupWidget() == nullptr && can_toggle();
                 } else {
                     armed = false;
@@ -1046,9 +1049,7 @@ void MainWindow::InitializeTheme() {
                 const auto* key = static_cast<QKeyEvent*>(event);
                 if (key->key() == Qt::Key_Alt && armed) {
                     armed = false;
-                    const auto* w = qobject_cast<QWidget*>(obj);
-                    if (w != nullptr && w->window() == window && window->isActiveWindow() &&
-                        can_toggle()) {
+                    if (w->window() == window && window->isActiveWindow() && can_toggle()) {
                         on_toggle();
                         return true;
                     }
