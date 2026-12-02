@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <queue>
 #include <thread>
 #include <utility>
@@ -189,21 +190,31 @@ private:
     /// The fence itself, with no owner check: what the entries above call once they checked (an entry that calls another is
     /// one call of the owner check).
     void SignalFenceBody(std::function<void()>&& func, bool force_delay) {
+        // This fence is created after every coalesced signal, so it covers them.
+        ResetCoalesced();
+        SignalFenceCore<false>(std::move(func), force_delay);
+    }
+
+    /// The fence after the reset of the coalesced mark. `Posted` (posted_fence=post, FN2): the render thread playing a Fence
+    /// packet. The caches then answer at the packet's place (ShouldFlushPosted, CommitAsyncFlushesPosted), and the two steps
+    /// that reach the render thread or the back's state are left out: FlushCommands (the fence's own Queue submits inside the
+    /// packet) and InvalidateGPUCache (the back called it at the post).
+    template <bool Posted>
+    void SignalFenceCore(std::function<void()>&& func, bool force_delay) {
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.fences_signaled, 1);
         }
-        // This fence is created after every coalesced signal, so it covers them.
-        // Relaxed, see the fields: a mark a signal sets after this store only asks for one fence more.
-        coalesced_pending.store(false, std::memory_order_relaxed);
-        coalesced_count.store(0, std::memory_order_relaxed);
-        last_coalesced_fence = std::chrono::steady_clock::now();
         const bool delay_fence = force_delay || FencesDelayed();
-        const bool should_flush = ShouldFlush();
+        const bool should_flush = Posted ? ShouldFlushPosted() : ShouldFlush();
         last_signal_stubbed = !should_flush; // NAF-M: read by the same thread right after, in WaitPendingFences
         if constexpr (!can_async_check) {
             TryReleasePendingFences<false>();
         }
-        CommitAsyncFlushes();
+        if constexpr (Posted) {
+            CommitAsyncFlushesPosted();
+        } else {
+            CommitAsyncFlushes();
+        }
         TFence new_fence = CreateFence(!should_flush);
         std::unique_lock lock{guard, std::defer_lock};
         if constexpr (can_async_check) {
@@ -223,7 +234,7 @@ private:
         // With the fence thread this runs under `guard`, before the thread can pop the fence: the count never goes
         // below the fences really queued.
         fences_in_flight.fetch_add(1, std::memory_order_relaxed);
-        if (should_flush) {
+        if (!Posted && should_flush) {
             rasterizer.FlushCommands();
         }
         if constexpr (can_async_check) {
@@ -238,10 +249,63 @@ private:
                 // The next append can grow the list on demand.
             }
         }
-        rasterizer.InvalidateGPUCache();
+        if constexpr (!Posted) {
+            rasterizer.InvalidateGPUCache();
+        }
+    }
+
+    /// The reset of the coalesced mark, its count and the time of the last fence, by whoever creates or posts the fence
+    /// that covers them. Relaxed, see the fields: a mark a signal sets after this store only asks for one fence more.
+    void ResetCoalesced() noexcept {
+        coalesced_pending.store(false, std::memory_order_relaxed);
+        coalesced_count.store(0, std::memory_order_relaxed);
+        last_coalesced_fence.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
     }
 
 public:
+    /// posted_fence=post (docs/critical-path-study.md 10.176 item 2, FN2), the back thread's half at the post: the guest
+    /// increment of a sync point, and the reset of the coalesced mark, its count and the time of the last fence. The back
+    /// resets them here and the render thread does not at the touch: the render thread touching fence p would erase a mark the
+    /// back set for a later packet q > p, and the next release would skip with a fence owed (FN1-B1 from the other side).
+    /// Reset at the post, the mark loses only signals of before p, which fence p covers; a signal the render thread sets in a
+    /// packet before p after the post only asks for one fence more. Not an entry of the queue (the back touches none of its
+    /// fields): the owner check is not called.
+    void PostFenceOnBack(std::optional<u32> sync_point) {
+        if (sync_point) {
+            syncpoint_manager.IncrementGuest(*sync_point);
+        }
+        ResetCoalesced();
+    }
+
+    /// FN2, the render thread playing the Fence packet the back posted: the fence of SignalFenceBody without the reset (the
+    /// back did it at the post), FlushCommands and InvalidateGPUCache (SignalFenceCore<true>). FencesDelayed is read once,
+    /// here. A sync point's host increment is the operation, created here: it runs as SignalSyncPoint's does (at once after the
+    /// queue, or on the fence thread with the fences delayed), after the render thread recorded everything before the packet.
+    void SignalFencePosted(std::optional<u32> sync_point) {
+        NoteOwnerEntry();
+        if (sync_point) {
+            const u32 value = *sync_point;
+            SignalFenceCore<true>(std::function<void()>([this, value] { syncpoint_manager.IncrementHost(value); }), false);
+        } else {
+            SignalFenceCore<true>(std::function<void()>([] {}), false);
+        }
+    }
+
+    /// FN2: whether the coalesced mark is owed its fence now (WaitPendingFences' rule: 256 signals, or 4 ms since the last
+    /// fence). Any thread: the count and the time are atomics (relaxed; a stale value moves the fence by a signal).
+    [[nodiscard]] bool CoalescedDue(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const {
+        const auto last = std::chrono::steady_clock::time_point{
+            std::chrono::steady_clock::duration{last_coalesced_fence.load(std::memory_order_relaxed)}};
+        return coalesced_count.load(std::memory_order_relaxed) >= 256 || now - last >= std::chrono::milliseconds{4};
+    }
+
+    /// FN2: the waits of the render thread for the two cache locks while it played posted fences, since the last call (count,
+    /// nanoseconds). Any thread.
+    [[nodiscard]] std::pair<u64, u64> TakePostedLockWaits() noexcept {
+        return {posted_lock_waits.exchange(0, std::memory_order_relaxed),
+                posted_lock_wait_ns.exchange(0, std::memory_order_relaxed)};
+    }
+
     void SignalSyncPoint(u32 value) {
         NoteOwnerEntry();
         syncpoint_manager.IncrementGuest(value);
@@ -254,8 +318,7 @@ public:
         if (coalesced_pending.load(std::memory_order_relaxed)) {
             // Every list end would otherwise cost a fence and a submit; sync points and the
             // regular fences cover whatever is still pending when they arrive.
-            const auto now = std::chrono::steady_clock::now();
-            if (force || coalesced_count.load(std::memory_order_relaxed) >= 256 || now - last_coalesced_fence >= std::chrono::milliseconds{4}) {
+            if (force || CoalescedDue()) {
                 SignalFenceBody([] {}, false);
             }
         }
@@ -491,6 +554,33 @@ private:
                query_cache.HasUncommittedFlushes();
     }
 
+    /// FN2, the render thread at a posted fence: the two cache locks, the wait for them counted (TakePostedLockWaits).
+    [[nodiscard]] std::pair<std::unique_lock<decltype(TBufferCache::mutex)>, std::unique_lock<decltype(TTextureCache::mutex)>>
+    LockCachesPosted() {
+        std::unique_lock buffer_lock{buffer_cache.mutex, std::defer_lock};
+        std::unique_lock texture_lock{texture_cache.mutex, std::defer_lock};
+        if (std::try_lock(buffer_lock, texture_lock) != -1) {
+            const auto start = std::chrono::steady_clock::now();
+            std::lock(buffer_lock, texture_lock);
+            const auto waited = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+            posted_lock_waits.fetch_add(1, std::memory_order_relaxed);
+            posted_lock_wait_ns.fetch_add(static_cast<u64>(waited.count()), std::memory_order_relaxed);
+        }
+        return {std::move(buffer_lock), std::move(texture_lock)};
+    }
+
+    /// FN2-D1 and FN2-B1 item 3: the buffer cache's lots only up to the render thread's position, the query cache's render
+    /// streamers only (the back's have nothing up to the packet: it required them quiet at the post).
+    bool ShouldFlushPosted() {
+        {
+            const auto locks = LockCachesPosted();
+            if (texture_cache.HasUncommittedFlushes() || buffer_cache.HasUncommittedFlushesAtSeat()) {
+                return true;
+            }
+        }
+        return query_cache.HasUncommittedRenderFlushes();
+    }
+
     void PopAsyncFlushes() {
         {
             std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
@@ -512,6 +602,23 @@ private:
         query_cache.CommitAsyncFlushes();
     }
 
+    /// FN2: the commit of a posted fence. The buffer cache takes its lots up to the render thread's position (SB2 rule 3, its
+    /// seat); the query cache commits its render streamers and hands UnregisterPending's operation straight to the list, which
+    /// is the render thread's (FN1-B2), instead of RasterizerInterface::SyncOperation, which would reach the render thread.
+    void CommitAsyncFlushesPosted() {
+        VideoCommon::LotCensus::NoteFenceCommit(); // EDEN_LOT_CENSUS (SB1): once per fence, as CommitAsyncFlushes
+        {
+            const auto locks = LockCachesPosted();
+            texture_cache.CommitAsyncFlushes();
+            buffer_cache.CommitAsyncFlushes();
+        }
+        query_cache.CommitRenderAsyncFlushes(
+            [](void* self, std::function<void()>&& func) {
+                static_cast<FenceManager*>(self)->uncommitted_operations.emplace_back(std::move(func));
+            },
+            this);
+    }
+
     /// The mark and the count of the coalesced signals whose fence is not created yet (F1-B1). Written by the two signals
     /// on two threads, and reset by SignalFence on the render thread (or the thread that has it parked); read by
     /// WaitPendingFences, FlushCoalesced and PendingFenceWork. Every access is relaxed, on purpose: neither carries data.
@@ -531,7 +638,12 @@ private:
     std::atomic<u64> last_finished_stamp{};
     bool last_signal_stubbed{};
 
-    std::chrono::steady_clock::time_point last_coalesced_fence{std::chrono::steady_clock::now()};
+    /// The time of the last fence, as steady_clock ticks since its epoch: written by whoever resets the mark (the render
+    /// thread's fences, the back at a post: FN2) and read by CoalescedDue on either. Relaxed, as the mark.
+    std::atomic<std::chrono::steady_clock::rep> last_coalesced_fence{std::chrono::steady_clock::now().time_since_epoch().count()};
+    /// FN2: the render thread's waits for the two cache locks at a posted fence (LockCachesPosted).
+    std::atomic<u64> posted_lock_waits{};
+    std::atomic<u64> posted_lock_wait_ns{};
     std::queue<TFence> fences;
     /// QC-1 (docs/draw-path-plan.md 32.96 item 1): vectors, not deques (an MSVC deque of 32-byte elements allocates a block
     /// per element), recycled through `spare_operations`.

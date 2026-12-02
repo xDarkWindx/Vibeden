@@ -201,12 +201,28 @@ FENCE_MUTATIONS = {
                                        "    void FlushCoalesced() {\n        NoteOwnerEntry();\n        if (coalesced_pending.load(std::memory_order_relaxed)) {\n            SignalFence([] {}, false);"),
     "fn1b2-wait-unchecked": ("    void WaitPendingFences([[maybe_unused]] bool force) {\n        NoteOwnerEntry();\n",
                              "    void WaitPendingFences([[maybe_unused]] bool force) {\n"),
-    "fn1b2-wait-fence-checks-again": ("now - last_coalesced_fence >= std::chrono::milliseconds{4}) {\n                SignalFenceBody([] {}, false);",
-                                      "now - last_coalesced_fence >= std::chrono::milliseconds{4}) {\n                SignalFence([] {}, false);"),
+    "fn1b2-wait-fence-checks-again": ("if (force || CoalescedDue()) {\n                SignalFenceBody([] {}, false);",
+                                      "if (force || CoalescedDue()) {\n                SignalFence([] {}, false);"),
     "fn1b2-ordering-release-unchecked": ("            NoteOwnerEntry(); // the release without a fence thread pops the queue (with the fence thread there is none here)\n", ""),
     "fn1b2-ordering-checks-with-fence-thread": ("    void SignalOrdering() {\n", "    void SignalOrdering() {\n        NoteOwnerEntry();\n"),
     # The second group counted: an immediate coalesced signal is no entry of the queue (it runs the operation, moves two atomics).
     "fn1b2-coalesced-immediate-checks": (IMMEDIATE_COUNT, IMMEDIATE_COUNT.replace("        func();\n", "        NoteOwnerEntry();\n        func();\n")),
+    # docs/critical-path-study.md 10.176 FN2 (posted_fence=post): the back's half at the post and the render thread's.
+    "fn2-render-resets-mark": ("    void SignalFencePosted(std::optional<u32> sync_point) {\n        NoteOwnerEntry();\n",
+                               "    void SignalFencePosted(std::optional<u32> sync_point) {\n        NoteOwnerEntry();\n        ResetCoalesced();\n"),
+    "fn2-post-keeps-mark": ("            syncpoint_manager.IncrementGuest(*sync_point);\n        }\n        ResetCoalesced();",
+                            "            syncpoint_manager.IncrementGuest(*sync_point);\n        }"),
+    "fn2-host-on-back": ("            syncpoint_manager.IncrementGuest(*sync_point);\n        }\n        ResetCoalesced();",
+                         "            syncpoint_manager.IncrementGuest(*sync_point);\n            syncpoint_manager.IncrementHost(*sync_point);\n        }\n        ResetCoalesced();"),
+    "fn2-render-invalidates": ("        if constexpr (!Posted) {\n            rasterizer.InvalidateGPUCache();",
+                               "        if constexpr (true) {\n            rasterizer.InvalidateGPUCache();"),
+    "fn2-render-flushes": ("        if (!Posted && should_flush) {", "        if (should_flush) {"),
+    "fn2-posted-asks-whole-buffer": ("buffer_cache.HasUncommittedFlushesAtSeat()", "buffer_cache.HasUncommittedFlushes()"),
+    "fn2-posted-asks-all-queries": ("        return query_cache.HasUncommittedRenderFlushes();", "        return query_cache.HasUncommittedFlushes();"),
+    "fn2-posted-commits-all-queries": ("        query_cache.CommitRenderAsyncFlushes(\n",
+                                       "        query_cache.CommitAsyncFlushes();\n        if (false) query_cache.CommitRenderAsyncFlushes(\n"),
+    "fn2-due-ignores-count": ("return coalesced_count.load(std::memory_order_relaxed) >= 256 || now - last",
+                              "return coalesced_count.load(std::memory_order_relaxed) >= 1000 || now - last"),
 }
 # docs/critical-path-study.md 10.135 F1-B2: the QMD release that adds (src/video_core/engines/kepler_compute.cpp). The test
 # reads the source of the lambda (no harness compiles the file), so a mutation is a mutated COPY the test is pointed to

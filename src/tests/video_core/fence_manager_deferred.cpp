@@ -76,7 +76,7 @@ struct FakeCache {
     std::mutex mutex;
     bool wait = false; ///< Committed flushes: the sync check then pops a fence only once it is signaled
     bool ShouldWaitAsyncFlushes() const { return wait; }
-    bool HasUncommittedFlushes() const { return false; }
+    bool HasUncommittedFlushes() const { return uncommitted; }
     void PopAsyncFlushes() {}
     /// BC3-B7: a texture cache that has downloaded buffers at this fence tells the callback where, and the buffer cache's
     /// NoteGuestWrite (the keep table's generation) is what the manager gives it.
@@ -87,8 +87,27 @@ struct FakeCache {
         for (const auto& [address, size] : downloaded_by_the_fence) note(address, size);
     }
     void NoteGuestWrite(DAddr address, u64 size) { noted.emplace_back(address, size); }
-    void CommitAsyncFlushes() {}
+    void CommitAsyncFlushes() { ++commits; }
     void AccumulateFlushes() {}
+    /// FN2 (posted_fence=post): what a posted fence asks instead. `uncommitted` is what HasUncommittedFlushes would say (the
+    /// whole cache), `at_seat` the buffer cache's lots up to the render thread's position, `render` the query cache's render
+    /// streamers; the render commit hands `render_operations` to the append it is given (UnregisterPending's operation).
+    int commits = 0;
+    int render_commits = 0;
+    bool uncommitted = false;
+    bool at_seat = false;
+    bool render = false;
+    int render_operations = 0;
+    int render_operations_ran = 0;
+    bool HasUncommittedFlushesAtSeat() const { return at_seat; }
+    bool HasUncommittedRenderFlushes() const { return render; }
+    template <class Append>
+    void CommitRenderAsyncFlushes(Append&& append, void* context) {
+        ++render_commits;
+        for (int i = 0; i < render_operations; ++i) {
+            append(context, std::function<void()>([this] { ++render_operations_ran; }));
+        }
+    }
 };
 
 /// BC4-B5 (docs/draw-path-plan.md 32.111): stands for the proxy MSVC's debug iterators allocate whenever a list is constructed
@@ -180,6 +199,9 @@ public:
     using Base::SignalReference;
     using Base::SignalSyncPoint;
     using Base::WaitPendingFences;
+    using Base::PostFenceOnBack;
+    using Base::SignalFencePosted;
+    using Base::CoalescedDue;
     bool InFlight() const {
         return this->PendingFenceWork().fences_in_flight;
     }
@@ -1276,4 +1298,113 @@ TEST_CASE("The rasterizer reports through ReportAt with one decision: the carrie
     CHECK(on_engine.find("const bool published_at_once = ReportAt(device_addr, type, flags, payload, subreport, in.fences_delayed);") !=
           std::string::npos);
     CHECK(on_engine.find("CountOnEngine(published_at_once, in.fence)") != std::string::npos);
+}
+
+// docs/critical-path-study.md 10.176 item 2 (FN2, posted_fence=post): the back's half at the post (PostFenceOnBack) and the
+// render thread's when it plays the Fence packet (SignalFencePosted).
+TEST_CASE("FN2: a posted sync point increments the guest at the post and the host only when the render thread plays it",
+          "[fence-deferred][fn2]") {
+    for (const auto fence_mode : {Settings::FenceMode::RelaxedDefault, Settings::FenceMode::Accurate}) {
+        FenceMode mode{fence_mode};
+        INFO("fence mode " << static_cast<int>(fence_mode));
+        Rig rig;
+        TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+        auto& syncpoints = rig.gpu.Host1x().GetSyncpointManager();
+        manager.PostFenceOnBack(7);
+        CHECK(syncpoints.guest == std::vector<u32>{7});
+        CHECK(syncpoints.host.empty()); // R has not played the packet: the host value must not move yet
+        CHECK(manager.created_count == 0);
+        manager.SignalFencePosted(7);
+        CHECK(manager.created_count == 1);
+        CHECK(syncpoints.guest == std::vector<u32>{7}); // the guest once, by the back
+        // The two steps that would reach R or the back's state are left out (the fence's own Queue submits in the packet).
+        CHECK(manager.rasterizer_stub.flushes == 0);
+        CHECK(manager.rasterizer_stub.invalidations == 0);
+        if (fence_mode == Settings::FenceMode::Accurate) {
+            CHECK(syncpoints.host.empty()); // delayed: after the fence completed
+            manager.CompleteAll();
+            manager.WaitPendingFences(false);
+        }
+        CHECK(syncpoints.host == std::vector<u32>{7});
+    }
+    // A reference fence: no increment at all.
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    manager.PostFenceOnBack(std::nullopt);
+    manager.SignalFencePosted(std::nullopt);
+    CHECK(manager.created_count == 1);
+    CHECK(rig.gpu.Host1x().GetSyncpointManager().guest.empty());
+    CHECK(rig.gpu.Host1x().GetSyncpointManager().host.empty());
+}
+
+TEST_CASE("FN2: the back resets the mark at the post; the render thread playing fence p keeps a mark set for q > p",
+          "[fence-deferred][fn2]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    int ran = 0;
+    manager.SignalFenceCoalesced([&] { ++ran; }, false); // a signal before p: fence p covers it
+    REQUIRE(manager.PendingFenceWork().coalesced_pending);
+    manager.PostFenceOnBack(std::nullopt); // the back posts p
+    CHECK_FALSE(manager.PendingFenceWork().coalesced_pending);
+    manager.SignalFenceCoalesced([&] { ++ran; }, false); // the back, preparing q > p, sets the mark again
+    REQUIRE(manager.PendingFenceWork().coalesced_pending);
+    manager.SignalFencePosted(std::nullopt); // R plays p
+    CHECK(manager.PendingFenceWork().coalesced_pending); // still owed: the next release must not skip
+    CHECK(ran == 2);
+}
+
+TEST_CASE("FN2: the mark is owed its fence at 256 signals or 4 ms after the last fence, the post included",
+          "[fence-deferred][fn2]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    manager.PostFenceOnBack(std::nullopt); // the time of the last fence: now
+    const auto now = std::chrono::steady_clock::now();
+    for (int i = 0; i < 255; ++i) {
+        manager.SignalFenceCoalesced([] {}, false);
+    }
+    CHECK_FALSE(manager.CoalescedDue(now));
+    CHECK(manager.CoalescedDue(now + std::chrono::milliseconds{5}));
+    manager.SignalFenceCoalesced([] {}, false);
+    CHECK(manager.CoalescedDue(now));
+    manager.PostFenceOnBack(std::nullopt); // the count goes back to 0 with the post
+    CHECK_FALSE(manager.CoalescedDue(std::chrono::steady_clock::now()));
+}
+
+TEST_CASE("FN2: a posted fence asks the caches at the render thread's place and commits the render streamers only",
+          "[fence-deferred][fn2]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    manager.honor_stubbed = true;
+    // Lots of a later packet q and a Payload report of the back are pending: the whole-cache answers say so, the posted ones
+    // do not, and the posted fence neither flushes them nor commits the back's streamers.
+    rig.buffer.uncommitted = true;
+    rig.query.uncommitted = true;
+    rig.query.render_operations = 2;
+    manager.SignalFencePosted(std::nullopt);
+    REQUIRE(manager.created_count == 1);
+    CHECK(manager.created.back()->IsStubbed());
+    CHECK(rig.query.commits == 0);
+    CHECK(rig.query.render_commits == 1);
+    CHECK(rig.texture.commits == 1);
+    CHECK(rig.buffer.commits == 1);
+    // The render streamers' operations went to this fence's list, not to SyncOperation: they run when it is popped.
+    CHECK(rig.query.render_operations_ran == 0);
+    manager.CompleteAll();
+    manager.WaitPendingFences(false);
+    CHECK(rig.query.render_operations_ran == 2);
+    // Each posted answer alone makes the fence a real one.
+    for (int which = 0; which < 3; ++which) {
+        Rig r;
+        TestManager<false> m{r.gpu, r.texture, r.buffer, r.query};
+        m.honor_stubbed = true;
+        (which == 0 ? r.texture.uncommitted : which == 1 ? r.buffer.at_seat : r.query.render) = true;
+        m.SignalFencePosted(std::nullopt);
+        INFO("which " << which);
+        CHECK_FALSE(m.created.back()->IsStubbed());
+        CHECK(m.rasterizer_stub.flushes == 0);
+    }
 }
