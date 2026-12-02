@@ -60,7 +60,10 @@
 //     5 FE fragments that took their index's word as the handle now bind the array.
 //   Record 9 (Vulkan 48, OpenGL 26): REDUX under a vector predicate guard lowers (docs/native-shader-gaps.md S19.1): a
 //     PRAGMATA program of the dump archive that was refused lowers now.
+//   Translation 10 (records unchanged): the SPIR-V compare-exchange loop of the emulated atomics carries the value
+//     the exchange returned instead of loading the word again each turn (a stale load never matched on AMD: a GPU
+//     hang in an Ocarina compute program, docs/findings.md).
 namespace Shader {
 inline constexpr u32 RECORD_REVISION = 9;
-inline constexpr u32 TRANSLATION_REVISION = 9;
+inline constexpr u32 TRANSLATION_REVISION = 10;
 } // namespace Shader

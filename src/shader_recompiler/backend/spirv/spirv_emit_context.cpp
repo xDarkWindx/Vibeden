@@ -394,6 +394,17 @@ Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_p
     const Id op_b{ctx.OpFunctionParameter(value_type)};
     const Id base{is_shared ? ctx.shared_memory_u32 : ctx.OpFunctionParameter(array_pointer)};
     ctx.AddLabel();
+    // The word the next compare-exchange expects is the value the previous one returned, carried in a function
+    // variable: the memory is read once, before the loop. A plain load inside the loop may be served from a cache
+    // the atomics do not invalidate (AMD's scalar cache, for an address uniform across the wave), and then the
+    // exchange never matches and the loop never ends (a GPU hang, then the device is lost).
+    const bool packed_half{value_type.value == ctx.F32[2].value};
+    const Id word_type{packed_half ? ctx.U32[1] : memory_type};
+    const Id expected_var{ctx.AddLocalVariable(ctx.TypePointer(spv::StorageClass::Function, word_type),
+                                               spv::StorageClass::Function)};
+    const Id word_pointer{is_struct ? ctx.OpAccessChain(element_pointer, base, zero, index)
+                                    : ctx.OpAccessChain(element_pointer, base, index)};
+    ctx.OpStore(expected_var, ctx.OpLoad(word_type, word_pointer));
     ctx.OpBranch(loop_header);
     ctx.AddLabel(loop_header);
 
@@ -401,29 +412,28 @@ Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_p
     ctx.OpBranch(continue_block);
 
     ctx.AddLabel(continue_block);
-    const Id word_pointer{is_struct ? ctx.OpAccessChain(element_pointer, base, zero, index)
-                                    : ctx.OpAccessChain(element_pointer, base, index)};
-    if (value_type.value == ctx.F32[2].value) {
-        const Id u32_value{ctx.OpLoad(ctx.U32[1], word_pointer)};
-        const Id value{ctx.OpUnpackHalf2x16(ctx.F32[2], u32_value)};
+    const Id expected{ctx.OpLoad(word_type, expected_var)};
+    if (packed_half) {
+        const Id value{ctx.OpUnpackHalf2x16(ctx.F32[2], expected)};
         const Id new_value{ctx.OpFunctionCall(value_type, cas_func, value, op_b)};
         const Id u32_new_value{ctx.OpPackHalf2x16(ctx.U32[1], new_value)};
         const Id atomic_res{ctx.OpAtomicCompareExchange(ctx.U32[1], word_pointer, scope_id, zero,
-                                                        zero, u32_new_value, u32_value)};
-        const Id success{ctx.OpIEqual(ctx.U1, atomic_res, u32_value)};
+                                                        zero, u32_new_value, expected)};
+        ctx.OpStore(expected_var, atomic_res);
+        const Id success{ctx.OpIEqual(ctx.U1, atomic_res, expected)};
         ctx.OpBranchConditional(success, merge_block, loop_header);
 
         ctx.AddLabel(merge_block);
         ctx.OpReturnValue(ctx.OpUnpackHalf2x16(ctx.F32[2], atomic_res));
     } else {
-        const Id value{ctx.OpLoad(memory_type, word_pointer)};
         const bool matching_type{value_type.value == memory_type.value};
-        const Id bitcast_value{matching_type ? value : ctx.OpBitcast(value_type, value)};
+        const Id bitcast_value{matching_type ? expected : ctx.OpBitcast(value_type, expected)};
         const Id cal_res{ctx.OpFunctionCall(value_type, cas_func, bitcast_value, op_b)};
         const Id new_value{matching_type ? cal_res : ctx.OpBitcast(memory_type, cal_res)};
         const Id atomic_res{ctx.OpAtomicCompareExchange(ctx.U32[1], word_pointer, scope_id, zero,
-                                                        zero, new_value, value)};
-        const Id success{ctx.OpIEqual(ctx.U1, atomic_res, value)};
+                                                        zero, new_value, expected)};
+        ctx.OpStore(expected_var, atomic_res);
+        const Id success{ctx.OpIEqual(ctx.U1, atomic_res, expected)};
         ctx.OpBranchConditional(success, merge_block, loop_header);
 
         ctx.AddLabel(merge_block);
