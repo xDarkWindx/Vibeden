@@ -49,7 +49,7 @@
          "children": [
            {"type": "row", "id": "idle-meta", "grow": 1, "gap": 8, "padding": 0, "visibleWhen": "idle", "children": [
              {"type": "image", "id": "meta-art", "sources": ["cover", "screenshot", "icon"], "fit": "contain",
-              "align": ["start", "center"], "minSize": [152, 80], "maxSize": [188, 86], "radius": 2},
+              "align": ["center", "center"], "minSize": [144, 80], "maxSize": [180, 86], "radius": 2},
              {"type": "column", "grow": 1, "gap": 2, "children": [
                {"type": "text", "id": "meta-title", "field": "title",
                 "look": {"font": "fonts/VT323-Regular.ttf", "size": 16, "color": "#6dff90"}},
