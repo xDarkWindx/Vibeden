@@ -267,8 +267,13 @@
                 "frame": {"image": "package:art/lcd-inset-zelda.png", "slice": [3, 3, 3, 3]}, "padding": 2}}},
               {"target": "standby-input", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#bdd6be", "background": "#081712",
                 "frame": {"image": "package:art/lcd-inset-zelda.png", "slice": [3, 3, 3, 3]}, "padding": 2, "align": "left"}}},
-              {"target": "standby-shader", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#f0cf65", "background": "#081712",
-                "frame": {"image": "package:art/lcd-inset-zelda.png", "slice": [3, 3, 3, 3]}, "padding": 2}}},
+              {"target": "standby-shader", "set": {
+                "states": {"stall": {"text": "SHADERS: STALL", "image": "package:art/icon-fairy-pink.png"},
+                           "compiling": {"text": "SHADERS: COMPILING {n}", "image": "package:art/icon-fairy-gold.png"},
+                           "cache": {"text": "SHADERS: CACHE {n}", "image": "package:art/icon-fairy-blue.png"},
+                           "idle": {"text": "SHADERS: READY", "image": "package:art/icon-fairy-green.png"}},
+                "look": {"font": "fonts/VT323-Regular.ttf", "size": 12, "color": "#f0cf65", "background": "#081712",
+                         "frame": {"image": "package:art/lcd-inset-zelda.png", "slice": [3, 3, 3, 3]}, "padding": 2}}},
               {"target": "chip-backend", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
               {"target": "chip-docked", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
               {"target": "chip-scale", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f3e6c2", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
@@ -277,7 +282,12 @@
               {"target": "chip-battery", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#7ae6b0", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
               {"target": "chip-vram", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#f0cf65", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
               {"target": "chip-fps", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#7ae6b0", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
-              {"target": "chip-shader", "set": {"look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#d8c48a", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
+              {"target": "chip-shader", "set": {
+                "states": {"stall": {"text": "SHADERS: STALL", "image": "package:art/icon-fairy-pink.png"},
+                           "compiling": {"text": "SHADERS: COMPILING {n}", "image": "package:art/icon-fairy-gold.png"},
+                           "cache": {"text": "SHADERS: CACHE {n}", "image": "package:art/icon-fairy-blue.png"},
+                           "idle": {"text": "SHADERS: IDLE", "image": "package:art/icon-fairy-blue.png"}},
+                "look": {"font": "fonts/VT323-Regular.ttf", "size": 11, "color": "#d8c48a", "padding": 0, "frame": {"image": "package:art/chip-inset-zelda.png", "slice": [2, 5, 2, 5]}}}},
               {"target": "chip-clock", "set": {"look": {"font": "fonts/DSEG7Classic-Regular.ttf", "size": 10, "color": "#f0cf65", "background": "#081712", "padding": 0, "frame": {"image": "package:art/lcd-inset-zelda.png", "slice": [2, 3, 2, 3]}}}}
             ]
           }
