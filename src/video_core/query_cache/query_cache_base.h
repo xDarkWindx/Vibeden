@@ -132,6 +132,20 @@ public:
 
     bool HasUncommittedFlushes() const;
 
+    /// docs/critical-path-study.md 10.178 FN2-B1 (posted_fence=post), with the owners of streamer_owner.h. Item 2, the back
+    /// thread at the post: whether its own streamers have nothing pending (HasPendingSync and HasUnsyncedQueries, read by the
+    /// owner). Otherwise the fence reaches the render thread (reason "guest queries").
+    [[nodiscard]] bool BackStreamersQuiet() const;
+    /// Item 3, the render thread playing a posted fence: CommitAsyncFlushes over the render thread's streamers only (by item 2
+    /// the back's have nothing up to the packet), with UnregisterPending's operation handed to `append` (the fence manager's
+    /// list, which is the render thread's: FN1-B2) instead of RasterizerInterface::SyncOperation, which would reach R.
+    /// A plain pointer and context, not a member template: the fence manager's translation units do not see the definitions
+    /// of query_cache.h (they are instantiated with the cache).
+    using AppendOperation = void (*)(void* context, std::function<void()>&& operation);
+    void CommitRenderAsyncFlushes(AppendOperation append, void* context);
+    /// Item 3: HasUncommittedFlushes over the render thread's streamers only.
+    [[nodiscard]] bool HasUncommittedRenderFlushes() const;
+
     bool ShouldWaitAsyncFlushes();
 
     void PopAsyncFlushes();
@@ -202,6 +216,12 @@ protected:
     bool SemiFlushQueryDirty(QueryLocation location);
     void RequestGuestHostSync();
     void UnregisterPending();
+    /// NotifyWFI and CommitAsyncFlushes over the streamers of `mask` (all of them, or the render thread's: FN2-B1 item 3).
+    /// `sync_operation` takes UnregisterPending's operation.
+    void NotifyWFIIn(u64 mask);
+    template <class SyncOperation>
+    void CommitAsyncFlushesIn(u64 mask, SyncOperation&& sync_operation);
+    [[nodiscard]] bool HasUncommittedFlushesIn(u64 mask) const;
 
     /// docs/draw-path-plan.md 23 (RR1 item 3): what the operation CounterReport hands to the fence manager does when it
     /// runs (the value of the report written to guest memory, and its registration).

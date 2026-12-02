@@ -615,16 +615,21 @@ void QueryCacheBase<Traits>::UnregisterPending() {
 
 template <typename Traits>
 void QueryCacheBase<Traits>::NotifyWFI() {
+    NotifyWFIIn(impl->streamer_mask);
+}
+
+template <typename Traits>
+void QueryCacheBase<Traits>::NotifyWFIIn(u64 mask) {
     bool should_sync = false;
-    impl->ForEachStreamer(
+    impl->ForEachStreamerIn(mask,
         [&should_sync](StreamerInterface* streamer) { should_sync |= streamer->HasPendingSync(); });
     if (!should_sync) {
         return;
     }
 
-    impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->PresyncWrites(); });
+    impl->ForEachStreamerIn(mask, [](StreamerInterface* streamer) { streamer->PresyncWrites(); });
     impl->runtime.Barriers(true);
-    impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->SyncWrites(); });
+    impl->ForEachStreamerIn(mask, [](StreamerInterface* streamer) { streamer->SyncWrites(); });
     impl->runtime.Barriers(false);
 }
 
@@ -721,23 +726,37 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
 // Async downloads
 template <typename Traits>
 void QueryCacheBase<Traits>::CommitAsyncFlushes() {
+    CommitAsyncFlushesIn(impl->streamer_mask, [this](std::function<void()>&& func) {
+        impl->rasterizer.SyncOperation(std::move(func));
+    });
+}
+
+template <typename Traits>
+void QueryCacheBase<Traits>::CommitRenderAsyncFlushes(AppendOperation append, void* context) {
+    CommitAsyncFlushesIn(impl->owners.render,
+                         [append, context](std::function<void()>&& func) { append(context, std::move(func)); });
+}
+
+template <typename Traits>
+template <class SyncOperation>
+void QueryCacheBase<Traits>::CommitAsyncFlushesIn(u64 streamers_in, SyncOperation&& sync_operation) {
     // The fence manager decides whether this fence is a stub from HasUncommittedFlushes, before the
     // commit. Work that only appears during the synchronization below would be taken by a fence that
     // never submits, and its Pop would wait on unsubmitted GPU work (inventory 7.5.19). No streamer
     // does that; this is here so that one that ever does is named in the log instead of hanging silently.
     u64 before{};
-    impl->ForEachStreamer([&before](StreamerInterface* streamer) {
+    impl->ForEachStreamerIn(streamers_in, [&before](StreamerInterface* streamer) {
         if (streamer->HasUnsyncedQueries()) {
             before |= 1ULL << streamer->GetId();
         }
     });
     // Make sure to have the results synced in Host.
-    NotifyWFI();
+    NotifyWFIIn(streamers_in);
 
     u64 mask{};
     {
         std::scoped_lock lk(impl->flush_guard);
-        impl->ForEachStreamer([&mask](StreamerInterface* streamer) {
+        impl->ForEachStreamerIn(streamers_in, [&mask](StreamerInterface* streamer) {
             bool local_result = streamer->HasUnsyncedQueries();
             if (local_result) {
                 mask |= 1ULL << streamer->GetId();
@@ -756,7 +775,7 @@ void QueryCacheBase<Traits>::CommitAsyncFlushes() {
         }
     }
     std::function<void()> func([this] { UnregisterPending(); });
-    impl->rasterizer.SyncOperation(std::move(func));
+    sync_operation(std::move(func));
     if (mask == 0) {
         return;
     }
@@ -777,8 +796,28 @@ void QueryCacheBase<Traits>::CommitAsyncFlushes() {
 
 template <typename Traits>
 bool QueryCacheBase<Traits>::HasUncommittedFlushes() const {
+    return HasUncommittedFlushesIn(impl->streamer_mask);
+}
+
+template <typename Traits>
+bool QueryCacheBase<Traits>::HasUncommittedRenderFlushes() const {
+    return HasUncommittedFlushesIn(impl->owners.render);
+}
+
+template <typename Traits>
+bool QueryCacheBase<Traits>::BackStreamersQuiet() const {
+    bool pending = false;
+    impl->ForEachStreamerIn(impl->owners.back, [&pending](StreamerInterface* streamer) {
+        pending = streamer->HasPendingSync() || streamer->HasUnsyncedQueries();
+        return pending;
+    });
+    return !pending;
+}
+
+template <typename Traits>
+bool QueryCacheBase<Traits>::HasUncommittedFlushesIn(u64 streamers_in) const {
     bool result = false;
-    impl->ForEachStreamer([&result](StreamerInterface* streamer) {
+    impl->ForEachStreamerIn(streamers_in, [&result](StreamerInterface* streamer) {
         result |= streamer->HasUnsyncedQueries();
         return result;
     });
