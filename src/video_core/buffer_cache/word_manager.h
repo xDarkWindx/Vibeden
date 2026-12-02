@@ -18,6 +18,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/div_ceil.h"
+#include "video_core/buffer_cache/buffer_write_states.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/volatile_pages.h"
 #include "video_core/quiet_pages.h"
@@ -87,6 +88,26 @@ private:
 
 /// Set while the calling thread collects its page tracking changes instead of applying them.
 inline thread_local DeferredPageCaching* t_deferred_page_caching{};
+
+/// docs/critical-path-study.md 10.143 (BW, the fold): while alive, the changes of the protection count that the calling
+/// thread's tracker would make for pages leaving tracking (-1, the ones DeferredPageCaching collects) are dropped: the
+/// -1 of a folded page was applied by the guest core that claimed it. The thread's collector is restored on exit. A +1
+/// is never dropped (a fold makes none: the page is clean, so its write only takes it out of tracking).
+class DropPageCountChanges {
+public:
+    DropPageCountChanges() : saved{t_deferred_page_caching} {
+        t_deferred_page_caching = &dropped;
+    }
+    ~DropPageCountChanges() {
+        t_deferred_page_caching = saved;
+    }
+    DropPageCountChanges(const DropPageCountChanges&) = delete;
+    DropPageCountChanges& operator=(const DropPageCountChanges&) = delete;
+
+private:
+    DeferredPageCaching* saved;
+    DeferredPageCaching dropped;
+};
 
 template <class DeviceTracker, size_t stack_words, size_t size_bytes>
 struct WordManager {
@@ -197,12 +218,42 @@ struct WordManager {
         arming.Word(MirrorWord(index), mask & cpu_words[index] & untracked_words[index] & ~cached_words[index]);
     }
 
+    /// docs/critical-path-study.md 10.143 (BW1): the pages of [address, address + size) that lie in this manager leave
+    /// their write state, before the caller changes a word or reads guest memory for them (a claimed page is folded
+    /// here, so its write lands in the words first). `write_states` is null unless cpu_write_buffer_notice keeps the
+    /// states: one test.
+    void RevokeWriteStates(u64 address, u64 size) {
+        if (write_states == nullptr) {
+            return;
+        }
+        const u64 begin = (std::max)(address, u64{cpu_addr});
+        const u64 end = (std::min)(address + size, u64{cpu_addr} + size_bytes);
+        if (size != 0 && end > begin) {
+            write_states->Revoke(begin, end - begin);
+        }
+    }
+
+    /// The tracker's four bits for the page at `offset` from this manager's start (BW1: the facts of a release).
+    void PageWordBits(u64 offset, BufferPageFacts& facts) const noexcept {
+        const size_t index = size_t(offset / BYTES_PER_WORD);
+        if (index >= num_words) {
+            return;
+        }
+        const u64 bit = u64{1} << ((offset % BYTES_PER_WORD) / BYTES_PER_PAGE);
+        facts.has_words = true;
+        facts.cpu = (Span(Type::CPU)[index] & bit) != 0;
+        facts.gpu = (Span(Type::GPU)[index] & bit) != 0;
+        facts.cached = (Span(Type::CachedCPU)[index] & bit) != 0;
+        facts.untracked = (Span(Type::Untracked)[index] & bit) != 0;
+    }
+
     /// @brief Change the state of a range of pages
     /// @param type          Type of the page
     /// @param enable        If enabling or disabling
     /// @param dirty_addr    Base address to mark or unmark as modified
     /// @param size          Size in bytes to mark or unmark as modified
     void ChangeRegionState(Type type, bool enable, u64 dirty_addr, u64 size) noexcept {
+        RevokeWriteStates(dirty_addr, size); // BW1: before any word of the pages changes
         std::span<u64> state_words = Span(type);
         [[maybe_unused]] std::span<u64> untracked_words = Span(Type::Untracked);
         [[maybe_unused]] std::span<u64> cached_words = Span(Type::CachedCPU);
@@ -268,6 +319,11 @@ struct WordManager {
         //static_assert(type != Type::Untracked);
         // A binding can span hundreds of MiB that nobody wrote: with no CPU and no Untracked bit in the whole manager
         // the body below changes no word, emits no range and calls no tracker, so the answer is the same without the walk.
+        if (clear) {
+            // BW1: before the words change and before `func` reads guest memory for the pages (armed before read); before
+            // the exit below too, since a claimed page's write is not in the words (nor in cpu_hint) until it is folded.
+            RevokeWriteStates(query_cpu_range, u64(size));
+        }
         if (clear && type == Type::CPU && !cpu_hint) {
             return;
         }
@@ -415,6 +471,7 @@ struct WordManager {
     }
 
     void FlushCachedWrites() noexcept {
+        RevokeWriteStates(cpu_addr, size_bytes); // BW1: the whole manager, before its cached bits move
         cpu_hint = true; // the cached bits move into the CPU and Untracked words below
         RaiseDirtyGeneration();
         auto const cached_words = Span(Type::CachedCPU);
@@ -470,6 +527,12 @@ struct WordManager {
             }
         }
         coalesced.emplace_back(cur_addr, cur_size);
+        if (write_states != nullptr) {
+            // BW1: pages reprotected (+1) or dirtied (-1) in this take are classified at the lock's outermost release.
+            for (const auto& [changed_addr, changed_size] : coalesced) {
+                write_states->NoteChanged(changed_addr, changed_size);
+            }
+        }
         if (t_deferred_page_caching != nullptr && delta < 0) {
             t_deferred_page_caching->Add(
                 tracker,
@@ -522,6 +585,9 @@ struct WordManager {
     /// The held-write mirror (docs/draw-path-plan.md 11), or null. Set by MemoryTrackerBase::SetHeldMirror; written
     /// under the same synchronisation as the words.
     HeldWriteMirror* mirror = nullptr;
+    /// docs/critical-path-study.md 10.143 (BW1): the holder of the write states, or null (nothing is kept). Set by
+    /// MemoryTrackerBase::SetWriteStateKeeper; used under the same synchronisation as the words.
+    BufferWriteStateKeeper* write_states = nullptr;
 };
 
 } // namespace VideoCommon

@@ -90,6 +90,73 @@ MIRROR_MUTATIONS = {
     "note-not-gpu-modified-noop": ("        held.UnmarkWord(word, mask);", ""),
 }
 
+# docs/critical-path-study.md 10.143 (BW1): the write states, their holder and the lock's hooks, on the [buffer-write-states]
+# cases only. The five of 10.143's list are "classify-clean-with-gpu", "no-revoke-before-sync", "fold-keeps-count",
+# "put-inside-take" and "fold-before-transition".
+STATES_REL = "video_core/buffer_cache/buffer_write_states.h"
+STATES_MUTATIONS = {
+    "classify-clean-with-gpu": ("if (!facts.cpu && !facts.gpu && !facts.cached && !facts.untracked) {",
+                                "if (!facts.cpu && !facts.cached && !facts.untracked) {"),
+    "classify-clean-with-untracked": ("if (!facts.cpu && !facts.gpu && !facts.cached && !facts.untracked) {",
+                                      "if (!facts.cpu && !facts.gpu && !facts.cached) {"),
+    "classify-quiet-with-keep": ("const bool keep_free = facts.keep_answered && !facts.keep_may_hold;",
+                                 "const bool keep_free = facts.keep_answered;"),
+    "classify-quiet-unanswered": ("const bool keep_free = facts.keep_answered && !facts.keep_may_hold;",
+                                  "const bool keep_free = !facts.keep_may_hold;"),
+    "classify-list-page": ("    if (facts.listed) {\n        return State::Ask;\n    }\n", ""),
+    "classify-quiet-with-cached": ("if (facts.cpu && facts.untracked && !facts.cached && keep_free) {",
+                                   "if (facts.cpu && facts.untracked && keep_free) {"),
+    "fold-before-transition": (
+        "                const std::uint64_t old = word.fetch_and(~mask, std::memory_order_seq_cst) & mask;\n"
+        "                for (std::uint64_t at = page; at <= word_end; ++at) {\n"
+        "                    const State state = Extract(old, at);\n"
+        "                    if (state != State::Ask) {\n"
+        "                        ++revoked;\n"
+        "                        visit(at, state);\n"
+        "                    }\n"
+        "                }\n",
+        "                const std::uint64_t old = word.load(std::memory_order_seq_cst) & mask;\n"
+        "                for (std::uint64_t at = page; at <= word_end; ++at) {\n"
+        "                    const State state = Extract(old, at);\n"
+        "                    if (state != State::Ask) {\n"
+        "                        ++revoked;\n"
+        "                        visit(at, state);\n"
+        "                    }\n"
+        "                }\n"
+        "                word.fetch_and(~mask, std::memory_order_seq_cst);\n"),
+    "revoke-keeps-state": ("const std::uint64_t old = word.fetch_and(~mask, std::memory_order_seq_cst) & mask;",
+                           "const std::uint64_t old = word.load(std::memory_order_seq_cst) & mask;"),
+    "revoke-skips-fold": ("            if (old == State::Claimed) {\n                ++counters.folded;",
+                          "            if (false) {\n                ++counters.folded;"),
+    "revoke-not-candidate": ("        counters.revoked += states->RevokePages(first, last, [this](std::uint64_t page, State old) {\n            AddCandidate(page, page);",
+                             "        counters.revoked += states->RevokePages(first, last, [this](std::uint64_t page, State old) {"),
+    "put-over-any-state": ("        return Exchange(page, State::Ask, state);", "        return Exchange(page, Get(page), state);"),
+    "claim-from-any": ("        return Exchange(page, State::Clean, State::Claimed);", "        return Exchange(page, Get(page), State::Claimed);"),
+    "release-keeps-candidates": ("        candidates.clear();\n        counters.release_ns", "        counters.release_ns"),
+    "candidate-run-loses-pages": ("                back.first = (std::min)(back.first, first);\n                back.last = (std::max)(back.last, last);",
+                                  "                back.first = (std::min)(back.first, first);"),
+}
+MUTEX_REL = "video_core/buffer_cache/buffer_cache_mutex.h"
+MUTEX_MUTATIONS = {
+    "put-inside-take": ("        if (depth == 1) {\n            keeper->OnOutermostRelease();", "        if (depth >= 1) {\n            keeper->OnOutermostRelease();"),
+    "try-lock-no-hook": ("        if (!inner.try_lock()) {\n            return false;\n        }\n        if (keeper != nullptr) [[unlikely]] {\n            Enter();\n        }",
+                         "        if (!inner.try_lock()) {\n            return false;\n        }"),
+    "take-counted-inside": ("        if (depth++ == 0) {", "        if (++depth != 0) {"),
+}
+# "No revocation in FlushCachedWrites" is not here: the flush changes only pages with a CachedCPU bit, which never hold a
+# state (ClassifyBufferPage asks for them and a core claims only clean), so it is an equivalent mutant; the site stays, as
+# 10.143 lists it.
+STATES_SITE_MUTATIONS = {
+    "no-revoke-before-sync": ("        if (clear) {\n            // BW1: before the words change", "        if (false) {\n            // BW1: before the words change"),
+    "revoke-after-hint-exit": (
+        "            RevokeWriteStates(query_cpu_range, u64(size));\n        }\n        if (clear && type == Type::CPU && !cpu_hint) {\n            return;\n        }",
+        "        }\n        if (clear && type == Type::CPU && !cpu_hint) {\n            return;\n        }\n        if (clear) {\n            RevokeWriteStates(query_cpu_range, u64(size));\n        }"),
+    "no-revoke-in-change-region": ("        RevokeWriteStates(dirty_addr, size); // BW1: before any word of the pages changes\n", ""),
+    "count-change-not-candidate": ("                write_states->NoteChanged(changed_addr, changed_size);", "                (void)changed_addr;"),
+    "fold-keeps-count": ("        t_deferred_page_caching = &dropped;", "        t_deferred_page_caching = saved;"),
+    "page-bits-gpu-ignored": ("        facts.gpu = (Span(Type::GPU)[index] & bit) != 0;", "        facts.gpu = false;"),
+}
+
 TRACKER_REL = "video_core/buffer_cache/memory_tracker_base.h"
 # BC-G1: the sum of the dirty generations of a range (memory_tracker_base.h).
 TRACKER_MUTATIONS = {
@@ -127,12 +194,20 @@ if __name__ == "__main__":
                                               (HEADER_REL, QUIET_MUTATIONS, "memory-tracker mutants (quiet pages)",
                                                "[quiet-pages-tracker]"),
                                               (TRACKER_REL, TRACKER_MUTATIONS, "memory-tracker mutants (dirty generation sum)",
-                                               "*")):
+                                               "*"),
+                                              (STATES_REL, STATES_MUTATIONS, "memory-tracker mutants (write states)",
+                                               "[buffer-write-states]"),
+                                              (MUTEX_REL, MUTEX_MUTATIONS, "memory-tracker mutants (lock hooks)",
+                                               "[buffer-write-states]"),
+                                              (HEADER_REL, STATES_SITE_MUTATIONS, "memory-tracker mutants (write state sites)",
+                                               "[buffer-write-states]")):
         mine = [name for name in requested if name in mutations]
         if requested and not mine and requested != ["--controls"]:
             continue
         status = max(status, header_mutants.main(ROOT, ROOT / "src" / header_rel, header_rel, test, tag, mutations,
-                                                 OUT / (Path(header_rel).stem + ("-quiet" if tag != "*" else "")), label,
+                                                 OUT / (Path(header_rel).stem + {"[quiet-pages-tracker]": "-quiet",
+                                                                                 "[buffer-write-states]": "-bw"}.get(tag, "")),
+                                                 label,
                                                  requested if requested == ["--controls"] else mine,
                                                  warnings=["-Wall"], extra_includes=[HERE / "stub"],
                                                  compile_args=["-O1", "-DFMT_HEADER_ONLY", "-isystem", str(fmt)],

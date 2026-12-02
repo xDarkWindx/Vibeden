@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <mutex>
 #include <atomic>
 #include <bit>
 #include <random>
@@ -17,6 +18,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/common_types.h"
+#include "video_core/buffer_cache/buffer_cache_mutex.h"
+#include "video_core/buffer_cache/buffer_write_states.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
 #include "video_core/quiet_pages.h"
@@ -1220,6 +1223,582 @@ TEST_CASE("MemoryTracker: the dirty generation sum moves only where a CPU bit ca
     memory_track->MarkRegionAsCpuModified(c + HIGH_PAGE_SIZE, PAGE);
     REQUIRE(memory_track->DirtyGenerationSum(c + HIGH_PAGE_SIZE - PAGE, 2 * PAGE, sum));
     CHECK(sum > both);
+}
+
+namespace {
+using WriteState = VideoCommon::BufferWriteStates::State;
+
+/// docs/critical-path-study.md 10.143 (BW1): the write states with the real tracker, the real keeper and the real lock
+/// type. The buffer cache is modelled as in MirrorWorld (64 KiB chunks registered, list pages) plus the pages of live
+/// uniform keeps and a second owner's protection (the texture cache's count on the same page); the classification of a
+/// release is the real ClassifyBufferPage over the model's facts and the tracker's words. A "guest core" claims as BW3
+/// will: clean -> claimed, then the page's -1.
+struct WriteStateWorld {
+    static constexpr u64 WindowPages = 2 * HIGH_PAGE_SIZE / PAGE; // two managers
+    static constexpr u64 ChunkPages = 16;
+    static constexpr u64 Chunks = WindowPages / ChunkPages;
+
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    VideoCommon::BufferWriteStates states;
+    VideoCommon::BufferWriteStateKeeper keeper{states, this, &ClassifyThunk, &FoldThunk};
+    VideoCommon::BufferCacheMutex mutex;
+    std::vector<bool> registered = std::vector<bool>(WindowPages);
+    std::vector<bool> listed = std::vector<bool>(WindowPages);
+    std::vector<bool> kept = std::vector<bool>(WindowPages);
+    std::vector<int> other_owner = std::vector<int>(WindowPages); ///< the texture cache's protection count
+    std::vector<bool> claimed_by_core = std::vector<bool>(WindowPages);
+    bool keep_answered = true;
+    std::vector<WriteState> fold_saw; ///< the page's state at each fold, while it applies
+
+    WriteStateWorld() {
+        tracker.SetWriteStateKeeper(&keeper);
+        mutex.Attach(&keeper);
+    }
+    static u64 Page(DAddr addr) {
+        return addr >> 12;
+    }
+    static u64 Index(DAddr addr) {
+        return (addr - c) / PAGE;
+    }
+    VideoCommon::BufferPageFacts Facts(DAddr page_addr) {
+        VideoCommon::BufferPageFacts facts{};
+        const u64 index = Index(page_addr);
+        facts.registered = registered[index];
+        facts.listed = listed[index];
+        facts.keep_answered = keep_answered;
+        facts.keep_may_hold = kept[index];
+        tracker.PageWordBits(page_addr, facts);
+        return facts;
+    }
+    static WriteState ClassifyThunk(void* context, u64 page_addr) {
+        auto& world = *static_cast<WriteStateWorld*>(context);
+        return VideoCommon::ClassifyBufferPage(world.Facts(page_addr));
+    }
+    /// The buffer cache's fold: WriteMemory over the page with its count change dropped.
+    static void FoldThunk(void* context, u64 page_addr) {
+        auto& world = *static_cast<WriteStateWorld*>(context);
+        const WriteState state = world.states.Get(Page(page_addr));
+        world.fold_saw.push_back(state);
+        if (state != WriteState::Ask) {
+            return; // applied before its transition (a defect the cases report): applying would revoke and fold again
+        }
+        world.claimed_by_core[Index(page_addr)] = false;
+        VideoCommon::DropPageCountChanges drop;
+        world.tracker.MarkRegionAsCpuModified(page_addr, PAGE);
+    }
+    // The sites of the buffer cache that revoke (ChangeRegister, DeleteBuffer, RegisterGpuWrittenListPages, SetUniformKeep).
+    void Register(u64 chunk) {
+        keeper.Revoke(c + chunk * ChunkPages * PAGE, ChunkPages * PAGE);
+        std::fill_n(registered.begin() + chunk * ChunkPages, ChunkPages, true);
+    }
+    void Unregister(u64 chunk) {
+        // DeleteBuffer: the whole buffer CPU-modified (stops tracking), then ChangeRegister<false>.
+        tracker.MarkRegionAsCpuModified(c + chunk * ChunkPages * PAGE, ChunkPages * PAGE);
+        keeper.Revoke(c + chunk * ChunkPages * PAGE, ChunkPages * PAGE);
+        std::fill_n(registered.begin() + chunk * ChunkPages, ChunkPages, false);
+    }
+    void ListPages(DAddr addr, u64 size) {
+        keeper.Revoke(addr, size);
+        for (u64 index = Index(addr); index <= Index(addr + size - 1); ++index) {
+            listed[index] = true;
+        }
+    }
+    void Keep(DAddr addr, u64 size) {
+        keeper.Revoke(addr, size);
+        for (u64 index = Index(addr); index <= Index(addr + size - 1); ++index) {
+            kept[index] = true;
+        }
+    }
+    void OtherOwnerProtects(DAddr page_addr, int count = 1) {
+        rasterizer.UpdatePagesCachedCount(page_addr, PAGE, count);
+        other_owner[Index(page_addr)] += count;
+    }
+    /// BW3's guest core, steps 1 and the -1: true when it took the page.
+    bool CoreClaims(DAddr page_addr) {
+        if (!states.Claim(Page(page_addr))) {
+            return false;
+        }
+        // Only a clean page is claimed: never one a core holds already (its -1 would be taken twice).
+        REQUIRE_FALSE(claimed_by_core[Index(page_addr)]);
+        claimed_by_core[Index(page_addr)] = true;
+        rasterizer.UpdatePagesCachedCount(page_addr, PAGE, -1);
+        return true;
+    }
+    WriteState StateOf(DAddr addr) const {
+        return states.Get(Page(addr));
+    }
+    /// The protection count of every page: the other owner's, plus one while the tracker tracks the page (Untracked
+    /// clear), minus one while a core holds it claimed (its -1, not yet known to the cache).
+    void CheckCounts() {
+        for (u64 index = 0; index < WindowPages; ++index) {
+            const DAddr addr = c + index * PAGE;
+            VideoCommon::BufferPageFacts facts{};
+            tracker.PageWordBits(addr, facts);
+            const int tracked = facts.has_words && !facts.untracked ? 1 : 0;
+            INFO("page " << index);
+            REQUIRE(rasterizer.Count(addr) == other_owner[index] + tracked - (claimed_by_core[index] ? 1 : 0));
+        }
+    }
+    /// BW2's comparison for every page: a state other than ask is the state the words give now (0 disagreements).
+    u64 CheckStates() {
+        u64 asserted = 0;
+        for (u64 index = 0; index < WindowPages; ++index) {
+            const DAddr addr = c + index * PAGE;
+            const WriteState state = StateOf(addr);
+            if (state == WriteState::Ask || state == WriteState::Claimed) {
+                continue;
+            }
+            ++asserted;
+            INFO("page " << index << " state " << int(state));
+            REQUIRE(VideoCommon::ClassifyBufferPage(Facts(addr)) == state);
+        }
+        return asserted;
+    }
+};
+} // namespace
+
+TEST_CASE("Buffer write states: the transitions of the 2-bit map", "[video_core][buffer-write-states]") {
+    VideoCommon::BufferWriteStates states;
+    REQUIRE(states.Get(5) == WriteState::Ask);
+    // A core claims only from clean.
+    REQUIRE_FALSE(states.Claim(5));
+    REQUIRE(states.Put(5, WriteState::Clean));
+    REQUIRE_FALSE(states.Put(5, WriteState::Quiet)); // only from ask
+    REQUIRE(states.Get(5) == WriteState::Clean);
+    REQUIRE(states.Claim(5));
+    REQUIRE_FALSE(states.Claim(5));
+    REQUIRE(states.Get(5) == WriteState::Claimed);
+    // Put takes only clean or quiet.
+    REQUIRE_FALSE(states.Put(6, WriteState::Claimed));
+    REQUIRE_FALSE(states.Put(6, WriteState::Ask));
+    REQUIRE(states.Put(6, WriteState::Quiet));
+    // Neighbours in the word (32 pages) and across its border stay apart.
+    REQUIRE(states.Put(31, WriteState::Clean));
+    REQUIRE(states.Put(32, WriteState::Quiet));
+    REQUIRE(states.Get(4) == WriteState::Ask);
+    REQUIRE(states.Get(7) == WriteState::Ask);
+    // Revocation: every page of the run to ask, the old states visited after the transition.
+    std::vector<std::pair<u64, WriteState>> seen;
+    const u64 revoked = states.RevokePages(5, 32, [&](u64 page, WriteState old) {
+        REQUIRE(states.Get(page) == WriteState::Ask);
+        seen.emplace_back(page, old);
+    });
+    REQUIRE(revoked == 4);
+    REQUIRE(seen == std::vector<std::pair<u64, WriteState>>{
+                        {5, WriteState::Claimed}, {6, WriteState::Quiet}, {31, WriteState::Clean}, {32, WriteState::Quiet}});
+    for (const u64 page : {5u, 6u, 31u, 32u}) {
+        REQUIRE(states.Get(page) == WriteState::Ask);
+    }
+    // A whole word, a run that stops inside one, and the end of the space.
+    for (u64 page = 64; page < 160; ++page) {
+        REQUIRE(states.Put(page, WriteState::Clean));
+    }
+    REQUIRE(states.RevokePages(70, 127, [](u64, WriteState) {}) == 58);
+    REQUIRE(states.Get(69) == WriteState::Clean);
+    REQUIRE(states.Get(128) == WriteState::Clean);
+    REQUIRE(states.RevokePages(64, 200, [](u64, WriteState) {}) == 38);
+    constexpr u64 last = VideoCommon::BufferWriteStates::Pages - 1;
+    REQUIRE(states.Put(last, WriteState::Quiet));
+    REQUIRE_FALSE(states.Put(last + 1, WriteState::Quiet));
+    REQUIRE(states.Get(last + 1) == WriteState::Ask);
+    REQUIRE(states.RevokePages(last - 3, last + 100, [](u64, WriteState) {}) == 1);
+    REQUIRE(states.Get(last) == WriteState::Ask);
+}
+
+TEST_CASE("Buffer write states: the classification is the table of 10.143 with BW-B1", "[video_core][buffer-write-states]") {
+    using Facts = VideoCommon::BufferPageFacts;
+    const auto classify = [](Facts facts) { return VideoCommon::ClassifyBufferPage(facts); };
+    Facts clean{.registered = true, .listed = false, .keep_answered = true, .keep_may_hold = false, .has_words = true};
+    REQUIRE(classify(clean) == WriteState::Clean);
+    // A keep does not stop clean: the fold's WriteMemory ends it, and every bind takes the lock (BW3 folds at the entry).
+    Facts clean_keep = clean;
+    clean_keep.keep_may_hold = true;
+    clean_keep.keep_answered = false;
+    REQUIRE(classify(clean_keep) == WriteState::Clean);
+    // Any bit of CPU, GPU, CachedCPU or Untracked alone: not clean.
+    for (int bit = 0; bit < 4; ++bit) {
+        Facts facts = clean;
+        (bit == 0 ? facts.cpu : bit == 1 ? facts.gpu : bit == 2 ? facts.cached : facts.untracked) = true;
+        INFO("bit " << bit);
+        REQUIRE(classify(facts) == WriteState::Ask);
+    }
+    // CPU and Untracked: quiet, but not with CachedCPU, nor a keep, nor without an answer about keeps (BW-B1).
+    Facts quiet = clean;
+    quiet.cpu = true;
+    quiet.untracked = true;
+    REQUIRE(classify(quiet) == WriteState::Quiet);
+    Facts quiet_gpu = quiet; // the raw GPU bit under Untracked is not an answer of the tracker
+    quiet_gpu.gpu = true;
+    REQUIRE(classify(quiet_gpu) == WriteState::Quiet);
+    Facts quiet_cached = quiet;
+    quiet_cached.cached = true;
+    REQUIRE(classify(quiet_cached) == WriteState::Ask);
+    Facts quiet_keep = quiet;
+    quiet_keep.keep_may_hold = true;
+    REQUIRE(classify(quiet_keep) == WriteState::Ask);
+    Facts quiet_unanswered = quiet;
+    quiet_unanswered.keep_answered = false;
+    REQUIRE(classify(quiet_unanswered) == WriteState::Ask);
+    // No buffer: quiet with the same two conditions, whatever the words say.
+    Facts none{.registered = false, .listed = false, .keep_answered = true, .keep_may_hold = false, .has_words = false};
+    REQUIRE(classify(none) == WriteState::Quiet);
+    none.keep_may_hold = true;
+    REQUIRE(classify(none) == WriteState::Ask);
+    // A list page asserts nothing, ever.
+    for (Facts facts : {clean, quiet, Facts{.registered = false, .keep_answered = true}}) {
+        facts.listed = true;
+        REQUIRE(classify(facts) == WriteState::Ask);
+    }
+    // Registered with no manager over the page: ask.
+    Facts no_words = clean;
+    no_words.has_words = false;
+    REQUIRE(classify(no_words) == WriteState::Ask);
+}
+
+TEST_CASE("Buffer write states: the lock's hooks run at the outermost take and release only", "[video_core][buffer-write-states]") {
+    WriteStateWorld world;
+    auto& t = world.tracker;
+    const DAddr page = c + 3 * PAGE;
+    world.Register(0);
+    {
+        std::scoped_lock outer{world.mutex};
+        t.UnmarkRegionAsCpuModified(page, PAGE); // the upload's reprotection: +1, a candidate
+        {
+            std::scoped_lock inner{world.mutex};
+            t.UnmarkRegionAsCpuModified(page + PAGE, PAGE);
+        }
+        // An inner release puts nothing: inside a take a page stays ask.
+        REQUIRE(world.StateOf(page) == WriteState::Ask);
+        REQUIRE(world.StateOf(page + PAGE) == WriteState::Ask);
+        REQUIRE(world.keeper.PeekCounters().takes == 1);
+    }
+    REQUIRE(world.StateOf(page) == WriteState::Clean);
+    REQUIRE(world.StateOf(page + PAGE) == WriteState::Clean);
+    REQUIRE(world.StateOf(page + 2 * PAGE) == WriteState::Ask); // never a candidate
+    REQUIRE(world.keeper.CandidateRuns() == 0);
+    // try_lock and std::lock reach the same hooks.
+    REQUIRE(world.mutex.try_lock());
+    t.MarkRegionAsCpuModified(page, PAGE); // the write: quiet (no keep)
+    REQUIRE(world.StateOf(page) == WriteState::Ask);
+    world.mutex.unlock();
+    REQUIRE(world.StateOf(page) == WriteState::Quiet);
+    std::recursive_mutex other;
+    {
+        std::scoped_lock both{world.mutex, other};
+        t.MarkRegionAsGpuModified(page + PAGE, PAGE);
+    }
+    REQUIRE(world.StateOf(page + PAGE) == WriteState::Ask); // GPU-written: neither clean nor quiet
+    const auto counters = world.keeper.PeekCounters();
+    REQUIRE(counters.takes == 3);
+    REQUIRE(counters.put_clean == 2);
+    REQUIRE(counters.put_quiet == 1);
+    // With no keeper the type is the mutex of before: no hook, no state.
+    VideoCommon::BufferCacheMutex plain;
+    REQUIRE(plain.Keeper() == nullptr);
+    {
+        std::scoped_lock lock{plain};
+        std::scoped_lock again{plain};
+    }
+    REQUIRE(world.keeper.PeekCounters().takes == 3);
+    world.CheckCounts();
+    world.CheckStates();
+}
+
+TEST_CASE("Buffer write states: each row of the table through the tracker's real sites", "[video_core][buffer-write-states]") {
+    WriteStateWorld world;
+    auto& t = world.tracker;
+    const DAddr base = c + 16 * PAGE; // chunk 1
+    const auto under_lock = [&](auto&& body) {
+        std::scoped_lock lock{world.mutex};
+        body();
+    };
+    // No buffer, CPU-owned words: a write makes it quiet.
+    under_lock([&] { t.MarkRegionAsCpuModified(base, PAGE); });
+    REQUIRE(world.StateOf(base) == WriteState::Ask); // no count moved: not a candidate (the page was CPU-owned already)
+    world.keeper.NoteChanged(base, PAGE);            // OnCPUWrite's own range is a candidate (BufferCache::OnCPUWrite)
+    under_lock([] {});
+    REQUIRE(world.StateOf(base) == WriteState::Quiet);
+    // Registration revokes; the upload reprotects: clean.
+    under_lock([&] {
+        world.Register(1);
+        REQUIRE(world.StateOf(base) == WriteState::Ask); // revoked inside the take
+    });
+    REQUIRE(world.StateOf(base) == WriteState::Quiet); // a buffer over CPU-owned words: CPU and Untracked
+    under_lock([&] { t.ForEachUploadRange(base, 4 * PAGE, [](u64, u64) {}); }); // the upload: CPU cleared, tracked
+    for (u64 i = 0; i < 4; ++i) {
+        REQUIRE(world.StateOf(base + i * PAGE) == WriteState::Clean);
+    }
+    // GPU-written: ask after the release (a GPU bit).
+    under_lock([&] { t.MarkRegionAsGpuModified(base, PAGE); });
+    REQUIRE(world.StateOf(base) == WriteState::Ask);
+    // A cached write: revoked; CachedCPU bit, ask.
+    under_lock([&] { t.CachedCpuWrite(base + PAGE, PAGE); });
+    REQUIRE(world.StateOf(base + PAGE) == WriteState::Ask);
+    // Flushing the cached writes makes it CPU and Untracked with no count moved, and it held no state: not a candidate,
+    // it stays ask (conservative). The next write over it (OnCPUWrite's range) makes it quiet.
+    under_lock([&] { t.FlushCachedWrites(); });
+    REQUIRE(world.StateOf(base + PAGE) == WriteState::Ask);
+    under_lock([&] {
+        t.MarkRegionAsCpuModified(base + PAGE, PAGE);
+        world.keeper.NoteChanged(base + PAGE, PAGE);
+    });
+    REQUIRE(world.StateOf(base + PAGE) == WriteState::Quiet);
+    // BW-B1: a dirty page protected by textures, with a keep, is never quiet; publishing a keep revokes a quiet page.
+    world.OtherOwnerProtects(base + 2 * PAGE);
+    under_lock([&] {
+        world.Keep(base + 2 * PAGE, 2 * PAGE);
+        t.MarkRegionAsCpuModified(base + 2 * PAGE, PAGE);
+    });
+    REQUIRE(world.StateOf(base + 2 * PAGE) == WriteState::Ask);
+    REQUIRE(world.StateOf(base + 3 * PAGE) == WriteState::Clean); // tracked and clean: a keep does not stop clean
+    under_lock([&] { world.Keep(base + PAGE, PAGE); });
+    REQUIRE(world.StateOf(base + PAGE) == WriteState::Ask);
+    // Without an answer about keeps (uniform_keep_index=sweep) only clean is put.
+    under_lock([&] { t.UnmarkRegionAsCpuModified(base + 5 * PAGE, PAGE); });
+    REQUIRE(world.StateOf(base + 5 * PAGE) == WriteState::Clean);
+    world.keep_answered = false;
+    under_lock([&] { t.MarkRegionAsCpuModified(base + 5 * PAGE, PAGE); });
+    REQUIRE(world.StateOf(base + 5 * PAGE) == WriteState::Ask);
+    under_lock([&] { t.UnmarkRegionAsCpuModified(base + 5 * PAGE, PAGE); });
+    REQUIRE(world.StateOf(base + 5 * PAGE) == WriteState::Clean);
+    world.keep_answered = true;
+    under_lock([&] { t.MarkRegionAsCpuModified(base + 5 * PAGE, PAGE); });
+    REQUIRE(world.StateOf(base + 5 * PAGE) == WriteState::Quiet);
+    // A list page: ask, whatever its words.
+    under_lock([&] {
+        world.ListPages(base + 3 * PAGE, 1);
+        t.MarkRegionAsCpuModified(base + 3 * PAGE, PAGE);
+    });
+    REQUIRE(world.StateOf(base + 3 * PAGE) == WriteState::Ask);
+    world.CheckCounts();
+    world.CheckStates();
+}
+
+TEST_CASE("Buffer write states: the interleavings of 10.143 in one thread", "[video_core][buffer-write-states]") {
+    WriteStateWorld world;
+    auto& t = world.tracker;
+    const DAddr page = c + 5 * PAGE;
+    const auto make_clean = [&](DAddr addr) {
+        std::scoped_lock lock{world.mutex};
+        t.MarkRegionAsCpuModified(addr, PAGE);
+        t.UnmarkRegionAsCpuModified(addr, PAGE);
+    };
+    world.Register(0);
+    world.OtherOwnerProtects(page); // a second owner: a count applied twice shows as a wrong count, not as a throw
+    make_clean(page);
+    REQUIRE(world.StateOf(page) == WriteState::Clean);
+    world.CheckCounts();
+
+    SECTION("1: the core takes, the back consumes before the store") {
+        REQUIRE(world.CoreClaims(page));
+        world.CheckCounts();
+        std::vector<Range> uploaded;
+        {
+            std::scoped_lock lock{world.mutex};
+            t.ForEachUploadRange(page, PAGE, [&](u64 addr, u64 size) {
+                // Armed before read: the page left claimed before the upload reads guest memory.
+                REQUIRE(world.StateOf(addr) == WriteState::Ask);
+                uploaded.emplace_back(addr, size);
+            });
+        }
+        // The fold applied the write first, after its transition: the upload saw the page.
+        REQUIRE(world.fold_saw == std::vector<WriteState>{WriteState::Ask});
+        REQUIRE(uploaded == std::vector<Range>{{page, PAGE}});
+        // The core's after-test (BW3 step 3) finds the page no longer claimed and tells the write again.
+        REQUIRE(world.StateOf(page) != WriteState::Claimed);
+        world.CheckCounts();
+        world.CheckStates();
+    }
+    SECTION("1, with the walk's hint down: a claimed write is in no word, nor in cpu_hint, until it is folded") {
+        {
+            std::scoped_lock lock{world.mutex};
+            t.UnmarkRegionAsCpuModified(c, HIGH_PAGE_SIZE); // the whole first manager tracked: no CPU or Untracked bit
+            t.ForEachUploadRange(c, PAGE, [](u64, u64) {}); // lowers the manager's hint
+        }
+        REQUIRE(world.StateOf(page) == WriteState::Clean);
+        REQUIRE(world.CoreClaims(page));
+        std::vector<Range> uploaded;
+        {
+            std::scoped_lock lock{world.mutex};
+            t.ForEachUploadRange(page, PAGE, [&](u64 addr, u64 size) { uploaded.emplace_back(addr, size); });
+        }
+        REQUIRE(uploaded == std::vector<Range>{{page, PAGE}});
+        world.CheckCounts();
+        world.CheckStates();
+    }
+    SECTION("2: the back makes the page GPU-written") {
+        REQUIRE(world.CoreClaims(page));
+        std::vector<Range> uploaded;
+        {
+            std::scoped_lock lock{world.mutex};
+            t.ForEachUploadRange(page, PAGE, [&](u64 addr, u64 size) { uploaded.emplace_back(addr, size); });
+            t.MarkRegionAsGpuModified(page, PAGE);
+        }
+        REQUIRE(uploaded == std::vector<Range>{{page, PAGE}}); // the window's writes come before the GPU's
+        REQUIRE(world.StateOf(page) == WriteState::Ask);
+        REQUIRE(t.IsRegionGpuModified(page, PAGE));
+        world.CheckCounts();
+        world.CheckStates();
+    }
+    SECTION("3: the buffer goes with the page claimed; and with it clean") {
+        const DAddr clean_page = page + PAGE;
+        world.OtherOwnerProtects(clean_page);
+        make_clean(clean_page);
+        REQUIRE(world.CoreClaims(page));
+        {
+            std::scoped_lock lock{world.mutex};
+            world.Unregister(0);
+        }
+        // The fold made the page Untracked with its count dropped; the removal did not take the count again.
+        REQUIRE(world.fold_saw.size() == 1);
+        REQUIRE(world.rasterizer.Count(page) == 1);
+        REQUIRE(world.rasterizer.Count(clean_page) == 1);
+        REQUIRE(world.StateOf(page) == WriteState::Quiet); // no buffer, no keep
+        world.CheckCounts();
+        world.CheckStates();
+    }
+    SECTION("4 and 5: the back reads the words in the middle of its take while a core claims") {
+        std::scoped_lock lock{world.mutex};
+        REQUIRE(world.CoreClaims(page));
+        // The back decides as if the write came after its take: the words still say clean.
+        REQUIRE_FALSE(t.IsRegionCpuModified(page, PAGE));
+        REQUIRE(world.StateOf(page) == WriteState::Claimed);
+        world.CheckCounts();
+    }
+    SECTION("6: a quiet page and the back consuming") {
+        {
+            std::scoped_lock lock{world.mutex};
+            t.MarkRegionAsCpuModified(page, PAGE);
+        }
+        REQUIRE(world.StateOf(page) == WriteState::Quiet);
+        unsigned calls = 0;
+        {
+            std::scoped_lock lock{world.mutex};
+            t.ForEachUploadRange(page, PAGE, [&](u64 addr, u64) {
+                ++calls;
+                REQUIRE(world.StateOf(addr) == WriteState::Ask); // revoked before the read
+            });
+        }
+        REQUIRE(calls == 1);
+        REQUIRE(world.StateOf(page) == WriteState::Clean); // reprotected at the release
+        world.CheckCounts();
+        world.CheckStates();
+    }
+    // A claimed page left at a release stays claimed (Put moves only ask); the next revocation folds it.
+    if (world.StateOf(page) == WriteState::Claimed) {
+        {
+            std::scoped_lock lock{world.mutex};
+            t.MarkRegionAsGpuModified(page, PAGE);
+        }
+        REQUIRE(world.fold_saw == std::vector<WriteState>{WriteState::Ask});
+        world.CheckCounts();
+    }
+}
+
+TEST_CASE("Buffer write states: random takes never leave a state the words contradict, and the counts hold",
+          "[video_core][buffer-write-states]") {
+    u64 asserted = 0;
+    u64 folds = 0;
+    u64 claims = 0;
+    for (const u32 seed : {1u, 2u, 3u}) {
+        WriteStateWorld world;
+        auto& t = world.tracker;
+        std::mt19937 rng{seed};
+        const auto pick = [&rng](u64 bound) { return static_cast<u64>(rng() % bound); };
+        for (u64 chunk = 0; chunk < WriteStateWorld::Chunks; chunk += 3) {
+            world.Register(chunk);
+        }
+        // A deep second owner: a count applied twice (a mutant) is a wrong count, never a negative one (a throw).
+        for (u64 index = 0; index < WriteStateWorld::WindowPages; ++index) {
+            world.OtherOwnerProtects(c + index * PAGE, 8);
+        }
+        const auto range = [&]() -> std::pair<DAddr, u64> {
+            switch (pick(4)) {
+            case 0:
+                return {c + pick(WriteStateWorld::WindowPages - 100) * PAGE + pick(PAGE), 1 + pick(3 * PAGE)};
+            case 1:
+                return {c + pick(WriteStateWorld::WindowPages - 100) * PAGE, (1 + pick(40)) * PAGE};
+            case 2: // crossing the border of the two managers
+                return {c + HIGH_PAGE_SIZE - pick(4 * PAGE), 1 + pick(8 * PAGE)};
+            default:
+                return {c + pick(WriteStateWorld::WindowPages - 4) * PAGE, PAGE};
+            }
+        };
+        for (int take = 0; take < 1500; ++take) {
+            // A core claims a few pages without the lock, between takes.
+            for (int i = 0; i < 4; ++i) {
+                const DAddr addr = c + pick(WriteStateWorld::WindowPages) * PAGE;
+                claims += world.CoreClaims(addr) ? 1 : 0;
+            }
+            {
+                std::scoped_lock lock{world.mutex};
+                for (int step = 0, steps = 1 + int(pick(4)); step < steps; ++step) {
+                    const auto [addr, size] = range();
+                    const u64 op = pick(14);
+                    INFO("seed " << seed << " take " << take << " op " << op << " addr " << (addr - c) << " size " << size);
+                    switch (op) {
+                    case 0:
+                    case 1:
+                        t.MarkRegionAsGpuModified(addr, size);
+                        break;
+                    case 2:
+                        t.ForEachDownloadRange(addr, size, true, [](u64, u64) {});
+                        break;
+                    case 3:
+                        t.MarkRegionAsCpuModified(addr, size);
+                        world.keeper.NoteChanged(addr, size);
+                        break;
+                    case 4:
+                    case 5:
+                        t.UnmarkRegionAsCpuModified(addr, size);
+                        break;
+                    case 6:
+                        t.CachedCpuWrite(addr, size);
+                        break;
+                    case 7:
+                        t.FlushCachedWrites();
+                        break;
+                    case 8:
+                        t.ForEachUploadRange(addr, size, [](u64, u64) {});
+                        break;
+                    case 9:
+                        world.Register(pick(WriteStateWorld::Chunks));
+                        break;
+                    case 10:
+                        world.Unregister(pick(WriteStateWorld::Chunks));
+                        break;
+                    case 11:
+                        if (pick(8) == 0) {
+                            world.ListPages(addr, size);
+                        }
+                        break;
+                    case 12:
+                        if (pick(4) == 0) {
+                            world.Keep(addr, size);
+                        }
+                        break;
+                    default:
+                        t.MarkRegionAsPreflushable(addr, size);
+                        break;
+                    }
+                }
+            }
+            if (take % 100 == 99) {
+                asserted += world.CheckStates();
+            }
+        }
+        world.CheckCounts();
+        asserted += world.CheckStates();
+        folds += world.fold_saw.size();
+        for (const WriteState seen : world.fold_saw) {
+            REQUIRE(seen == WriteState::Ask);
+        }
+    }
+    // Without these the sequences would prove nothing: states were put, cores claimed and claims were folded.
+    REQUIRE(asserted > 1000);
+    REQUIRE(claims > 100);
+    REQUIRE(folds > 50);
 }
 
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {

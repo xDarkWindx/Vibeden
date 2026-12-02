@@ -244,6 +244,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/video_core/buffer_cache/buffer_cache_mutex.h` | `BufferCacheMutex` (critical-path-study.md 10.143 BW1): o tipo de `buffer_cache.mutex`, o mutex recursivo com os ganchos da tomada e da soltura mais externas do guardião dos estados de escrita; sem guardião, um teste de ponteiro; harness: `memory-tracker-harness` |
+| `src/video_core/buffer_cache/buffer_write_states.h` | `BufferWriteStates` (estado de 2 bits por página: ask, clean, claimed, quiet), `ClassifyBufferPage` (a tabela de 10.143 com BW-B1), `BufferWriteStateKeeper` (revoga, dobra e põe na soltura); puro; harness: `memory-tracker-harness` `[buffer-write-states]` |
 | `src/video_core/buffer_cache/binding_memo.h` | CQ2 (docs/gpu-contract-inventory.md 7.9.37): the memo of one binding position (key compared whole, value kept), the keys of the native storage, storage resolution and uniform memos, the effects record of a native storage binding and the mismatch totals of the verification |
 | `src/video_core/buffer_cache/compute_storage_mask.h` | M17 fase 2, etapa B (docs/gpu-contract-inventory.md 7.9.50): `ComputeStorageMask`, as máscaras de 128 bits (dois `u64`) dos storage buffers de compute e `NoteWideComputeStorage`, a conta de um dispatch com mais de 32 storage buffers para a linha `Native storage bindings`; harness: `storage-cache-harness` |
 | `src/video_core/buffer_cache/cache_buffer_size.h` | faixa de alocação de buffer do cache conferida contra estouro (`CheckedCacheBufferRange`), para a alocação e a união de sobreposições |

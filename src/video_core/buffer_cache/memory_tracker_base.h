@@ -47,6 +47,28 @@ public:
         }
     }
 
+    /// docs/critical-path-study.md 10.143 (BW1): from now on every site of the managers that changes words revokes the
+    /// write states of its pages first, and every change of the protection count makes its pages candidates of the
+    /// keeper's outermost release (null: none). Called once by the buffer cache before any region is used.
+    void SetWriteStateKeeper(BufferWriteStateKeeper* keeper) {
+        write_state_keeper = keeper;
+        for (Manager* manager : top_tier) {
+            if (manager) {
+                manager->write_states = keeper;
+            }
+        }
+    }
+
+    /// BW1: the tracker's bits for the 4 KiB page of `address` into `facts` (has_words stays false when no manager covers
+    /// it; none is created).
+    void PageWordBits(VAddr address, BufferPageFacts& facts) const noexcept {
+        const std::size_t page_index{address >> HIGHER_PAGE_BITS};
+        if (page_index >= top_tier.size() || top_tier[page_index] == nullptr) {
+            return;
+        }
+        top_tier[page_index]->PageWordBits(address & HIGHER_PAGE_MASK, facts);
+    }
+
     /// Returns the inclusive CPU modified range in a begin end pair
     [[nodiscard]] std::pair<u64, u64> ModifiedCpuRegion(VAddr query_cpu_addr, u64 query_size) noexcept {
         return IteratePairs<true>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
@@ -311,6 +333,7 @@ private:
         Manager* new_manager = free_managers.front();
         new_manager->cpu_addr = base_cpu_address;
         new_manager->mirror = held_mirror;
+        new_manager->write_states = write_state_keeper;
         new_manager->RaiseDirtyGeneration(); // BC-G1: a manager given a new region never repeats a generation it had
         free_managers.pop_front();
         return new_manager;
@@ -322,6 +345,7 @@ private:
     ::Common::unordered_set<u32> cached_pages;
     DeviceTracker* device_tracker = nullptr;
     HeldWriteMirror* held_mirror = nullptr;
+    BufferWriteStateKeeper* write_state_keeper = nullptr;
 };
 
 } // namespace VideoCommon
