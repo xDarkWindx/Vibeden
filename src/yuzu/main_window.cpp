@@ -1880,12 +1880,12 @@ void MainWindow::InitializeHotkeys() {
 
 void MainWindow::SetDefaultUIGeometry() {
     // geometry: 53% of the window contents are in the upper screen half, 47% in the lower half
-    const QRect screenRect = QGuiApplication::primaryScreen()->geometry();
+    const QRect screenRect = QGuiApplication::primaryScreen()->availableGeometry();
 
-    const int w = screenRect.width() * 2 / 3;
-    const int h = screenRect.height() * 2 / 3;
-    const int x = (screenRect.x() + screenRect.width()) / 2 - w / 2;
-    const int y = (screenRect.y() + screenRect.height()) / 2 - h * 53 / 100;
+    const int w = screenRect.width() * 3 / 4;
+    const int h = screenRect.height() * 3 / 4;
+    const int x = screenRect.x() + (screenRect.width() - w) / 2;
+    const int y = screenRect.y() + (screenRect.height() - h) * 47 / 100;
 
     setGeometry(x, y, w, h);
 }

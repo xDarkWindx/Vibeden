@@ -114,10 +114,11 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                 &ConfigureDialog::HandleApplyButtonClicked);
     }
 
-    // Select the first group before sizing: the dialog's size follows the pages it shows, all of
-    // them wrapped in scroll areas, not the full set of unwrapped pages added above.
+    // Select the first group before sizing. All pages live inside QScrollArea wrappers whose
+    // default sizeHint is compact (~256x192), so calling adjustSize() shrinks the dialog far below
+    // its designed size; start from a comfortable default and let ClampToScreen cap smaller screens.
     ui->selectorList->setCurrentRow(0);
-    adjustSize();
+    resize(size().expandedTo(QSize(960, 700)));
     Util::ClampToScreen(this, parentWidget());
 
     // Selects the leftmost button on the bottom bar (Cancel as of writing)
