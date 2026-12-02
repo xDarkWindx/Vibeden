@@ -189,6 +189,18 @@ public:
         return false;
     }
 
+    /// docs/critical-path-study.md 10.178 FN2-D1: whether a pending lot of `kind` of a packet up to `position` holds something
+    /// (the render thread playing a posted fence asks it at its position: lots of later packets are not this fence's).
+    [[nodiscard]] bool HasPendingUpTo(Kind kind, std::uint64_t position) const {
+        for (std::uint64_t mask = occupied; mask != 0; mask &= mask - 1) {
+            const Slot& slot = slots[static_cast<std::size_t>(std::countr_zero(mask))];
+            if (slot.number <= position && !slot.sets[static_cast<std::size_t>(kind)].Empty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// The lots that hold something of packets up to `position` (after a commit at a position at least the packets played:
     /// must be 0).
     [[nodiscard]] std::uint32_t HeldUpTo(std::uint64_t position) const {

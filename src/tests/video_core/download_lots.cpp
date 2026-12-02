@@ -194,3 +194,20 @@ TEST_CASE("policy download_lots, ring: the pending writes after a position, eith
     CHECK(found == Ranges{{0x1000, 0x1100}, {0x1080, 0x1100}});
     CHECK(lots.ring.HasPending(DL::Kind::Early));
 }
+
+TEST_CASE("policy download_lots, ring FN2-D1: a fence at a position sees only the lots of packets up to it, by kind",
+          "[policy-pure][fn2]") {
+    Lots lots;
+    CHECK_FALSE(lots.ring.HasPendingUpTo(DL::Kind::Download, DL::kEverything));
+    REQUIRE(lots.Add(5, 0, 0x1000, 0x100).added);
+    REQUIRE(lots.Add(3, 0, 0x3000, 0x100, DL::Kind::Early).added);
+    // The render thread playing packet 4: the download lot of packet 5 is a later fence's; the early lot of 3 is not a download.
+    CHECK_FALSE(lots.ring.HasPendingUpTo(DL::Kind::Download, 4));
+    CHECK(lots.ring.HasPendingUpTo(DL::Kind::Early, 4));
+    CHECK(lots.ring.HasPendingUpTo(DL::Kind::Download, 5));
+    CHECK(lots.ring.HasPendingUpTo(DL::Kind::Download, 6));
+    // An emptied lot answers nothing, though its slot is still occupied.
+    lots.Subtract(Render(5), 0x1000, 0x100);
+    CHECK_FALSE(lots.ring.HasPendingUpTo(DL::Kind::Download, DL::kEverything));
+    CHECK_FALSE(lots.ring.Empty());
+}

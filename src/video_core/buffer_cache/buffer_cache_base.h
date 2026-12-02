@@ -691,6 +691,10 @@ public:
 
     /// Return true when there are uncommitted buffers to be downloaded
     [[nodiscard]] bool HasUncommittedFlushes() const noexcept;
+    /// docs/critical-path-study.md 10.178 FN2-D1 (posted_fence=post): HasUncommittedFlushes with the pending lots of
+    /// download_lots=positional only up to the calling thread's position (its seat): the render thread playing a posted fence
+    /// does not count lots of later packets, so it neither makes a non-stub fence nor submits for them. Under the cache's lock.
+    [[nodiscard]] bool HasUncommittedFlushesAtSeat() const;
 
     void AccumulateFlushes();
 

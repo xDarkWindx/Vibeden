@@ -1985,6 +1985,18 @@ bool BufferCache<P>::HasUncommittedFlushes() const noexcept {
 }
 
 template <class P>
+bool BufferCache<P>::HasUncommittedFlushesAtSeat() const {
+    if (!uncommitted_gpu_modified_ranges.Empty() || !committed_gpu_modified_ranges.empty()) {
+        return true;
+    }
+    if (!download_lots_positional || lot_ring.Empty()) {
+        return false;
+    }
+    namespace DL = VideoCommon::DownloadLots;
+    return lot_ring.HasPendingUpTo(DL::Kind::Download, DL::SubtractReach(LotSeat()));
+}
+
+template <class P>
 void BufferCache<P>::AddToLot(VideoCommon::DownloadLots::Kind kind, DAddr addr, u64 size) {
     namespace DL = VideoCommon::DownloadLots;
     if (download_lots_positional) [[unlikely]] {
