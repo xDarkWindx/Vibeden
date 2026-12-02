@@ -4082,6 +4082,16 @@
                   }
                 ]
               },
+              "frame": {
+                "type": "object",
+                "description": "Patch: replaces a panel's nine-slice frame (image and slice).",
+                "examples": [
+                  {
+                    "image": "package:art/panel-frame-fe.png",
+                    "slice": [4, 4, 4, 4]
+                  }
+                ]
+              },
               "rowFields": {
                 "type": "array",
                 "maxItems": 16,
