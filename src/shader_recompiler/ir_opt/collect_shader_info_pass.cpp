@@ -507,6 +507,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::TensorMulAdd:
         info.uses_subgroup_invocation_id = true;
         info.uses_subgroup_shuffles = true;
+        info.uses_software_hmma = true;
         break;
     case IR::Opcode::LaneId:
         info.uses_subgroup_invocation_id = true;
