@@ -1250,6 +1250,11 @@ bool Device::GetSuitability(bool requires_swapchain) {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_PROPERTIES_EXT;
         SetNext(next, properties.custom_border_color);
     }
+    if (supported_extensions.contains(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME)) {
+        properties.integer_dot_product.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_PROPERTIES;
+        SetNext(next, properties.integer_dot_product);
+    }
 
     // Perform the property fetch.
     physical.GetProperties2(properties2);
@@ -1513,14 +1518,19 @@ void Device::RemoveUnsuitableExtensions() {
                                        VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
 
     // VK_EXT_mesh_shader (B4, docs/native-shader-gaps.md S15.44 step 7): task and mesh shaders and nothing else of it.
-    // AMD drivers stay off: the reference (Frizti/Fritchii fritchii-v5.8.4) reports hangs with native mesh draws there,
-    // and their task/mesh pipelines are refused with that reason (S15-D15).
+    // AMD RDNA2 stays off: native mesh draws hang the GPU there (xLichx vulkan_device.cpp); RDNA3/4 (RX 9070 XT) have
+    // accelerated mixed-signedness dot4 on AMD proprietary/AMDVLK and stay on.
     features.mesh_shader.multiviewMeshShader = VK_FALSE;
     features.mesh_shader.primitiveFragmentShadingRateMeshShader = VK_FALSE;
     features.mesh_shader.meshShaderQueries = VK_FALSE;
     const VkDriverId mesh_driver{properties.driver.driverID};
-    const bool amd_mesh_driver{mesh_driver == VK_DRIVER_ID_MESA_RADV || mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY ||
-                               mesh_driver == VK_DRIVER_ID_AMD_OPEN_SOURCE};
+    const auto& dot_product{properties.integer_dot_product};
+    const bool amd_mesh_driver{
+        (mesh_driver == VK_DRIVER_ID_MESA_RADV &&
+         dot_product.integerDotProduct16BitUnsignedAccelerated != VK_FALSE) ||
+        ((mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY ||
+          mesh_driver == VK_DRIVER_ID_AMD_OPEN_SOURCE) &&
+         dot_product.integerDotProduct4x8BitPackedMixedSignednessAccelerated == VK_FALSE)};
     extensions.mesh_shader =
         features.mesh_shader.taskShader && features.mesh_shader.meshShader && !amd_mesh_driver;
     RemoveExtensionFeatureIfUnsuitable(extensions.mesh_shader, features.mesh_shader,
@@ -1552,7 +1562,7 @@ void Device::RemoveUnsuitableExtensions() {
                  "outputs {} vertices {} primitives, groups task {} mesh {}; payload and shared task {} mesh {}, "
                  "output memory {}, payload and output {}, granularity {} vertices {} primitives; subgroup operations "
                  "in task {} mesh {}",
-                 extensions.mesh_shader ? "on" : (amd_mesh_driver ? "off (AMD driver)" : "off (not supported)"),
+                 extensions.mesh_shader ? "on" : (amd_mesh_driver ? "off (AMD RDNA2 driver)" : "off (not supported)"),
                  mesh_limits.max_task_workgroup_size, mesh_limits.max_mesh_workgroup_size,
                  mesh_limits.max_task_payload_size, mesh_limits.max_task_shared_memory_size,
                  mesh_limits.max_mesh_shared_memory_size, mesh_limits.max_mesh_output_vertices,
