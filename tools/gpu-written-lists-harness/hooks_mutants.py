@@ -23,7 +23,7 @@ ROOT = HERE.parents[1]
 CACHE = ROOT / "src" / "video_core" / "buffer_cache" / "buffer_cache.h"
 TAG = "[gpu-written-hooks]"
 
-CPU_WRITE_CALL = "    NoteCpuWriteApplied(device_addr, size);\n    WriteMemory(device_addr, size);\n    return false;\n"
+CPU_WRITE_CALL = "    NoteCpuWriteApplied(device_addr, size);\n    WriteMemory(device_addr, size);\n"
 CACHED_CALL = "    NoteCpuWriteApplied(device_addr, size);\n    // EDEN_LIST_DIAG (part blkcmp)"
 MUTATIONS = {
     # BC3-B7 (docs/draw-path-plan.md 32.104): each writer that bypasses the CPU dirty bits tells the uniform keep table.
@@ -47,7 +47,7 @@ MUTATIONS = {
     "retire-in-write-memory": ("void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {\n",
                                "void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {\n"
                                "    NoteCpuWriteApplied(device_addr, size);\n"),
-    "no-retire-on-cpu-write": (CPU_WRITE_CALL, "    WriteMemory(device_addr, size);\n    return false;\n"),
+    "no-retire-on-cpu-write": (CPU_WRITE_CALL, "    WriteMemory(device_addr, size);\n"),
     "no-retire-on-cached-write": (CACHED_CALL, "    // EDEN_LIST_DIAG (part blkcmp)"),
     # 15.40: the branch with no buffer is not held either.
     "no-retire-on-unregistered-write": ("            BackStats::Add(BackStats::shared.cpu_write_unregistered, 1);\n        }\n"
@@ -66,8 +66,8 @@ MUTATIONS = {
     # 15.36 (CL-D14): the statistics of the retirement.
     "retire-not-timed": ("BackStats::Add(lists.retire_ticks, BackStats::Stamp() - start);",
                          "BackStats::Add(lists.retire_ticks, 0 * start);"),
-    "retire-every-write-searched": ("    if (!BackStats::Enabled() || !gpu_written_registry.MeetsListPages(device_addr, size)) {",
-                                    "    if (!BackStats::Enabled()) {"),
+    "retire-every-write-searched": ("    if (!BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Full) || !gpu_written_registry.MeetsListPages(device_addr, size)) {",
+                                    "    if (!BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Full)) {"),
     "retire-removed-not-counted": ("    BackStats::Add(lists.retire_removed, retired.removed ? 1 : 0);\n", ""),
     "retire-skipped-with-statistics": ("    const auto retired = gpu_written_registry.RetireCpuWrite(device_addr, size);",
                                        "    const VideoCommon::GpuWrittenRegistry::Retired retired{true, true};"),
@@ -95,13 +95,16 @@ MUTATIONS = {
                                  "    if (((void)buffer_op_no_gpu_wait, false)) {\n        return false;\n    }\n    return Settings::"),
     "b2-write-sync-balanced-dropped": ("(balanced_too && Settings::IsGPUFenceBehaviorBalanced())",
                                        "((void)balanced_too, false)"),
-    "snapshot-downloads-only-the-entry": ("        [&](u64 begin, u64 end) { downloaded_bytes += DownloadMemory(begin, end - begin); });",
-                                          "        [&](u64 begin, u64 end) { (void)begin; (void)end; });"),
+    # LW-2 left three DownloadMemory calls in the run lambda: the mutant returns before all of them.
+    "snapshot-downloads-only-the-entry": ("    gpu_written_registry.ForEachListRun([&](u64 begin, u64 end) {\n        if (!any_served) {",
+                                          "    gpu_written_registry.ForEachListRun([&](u64 begin, u64 end) {\n        if (true) {\n"
+                                          "            (void)begin;\n            (void)end;\n            return;\n        }\n"
+                                          "        if (!any_served) {"),
 }
 # retire-only-when-not-delegated also moves the call after the delegation (a second replacement).
 EXTRA = {
-    "retire-only-when-not-delegated": ("    tmp_buffer.resize_destructive(size);\n",
-                                       "    NoteCpuWriteApplied(device_addr, size);\n    tmp_buffer.resize_destructive(size);\n"),
+    "retire-only-when-not-delegated": ("    }\n\n    tmp_buffer.resize_destructive(size);\n",
+                                       "    }\n\n    NoteCpuWriteApplied(device_addr, size);\n    tmp_buffer.resize_destructive(size);\n"),
 }
 
 # 15.42 with 15.44 (CL-D19): the order of RasterizerVulkan::ReadGpuWrittenList, mutated in a copy of the real
