@@ -3,10 +3,10 @@
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
 Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não descartar boas mudanças estruturais nem que liberem gargalos irmãos; conferir sempre regressão no caminho quente. Todo pacote novo entra com o padrão no caminho de hoje (exceto commits de padrão explicitamente liberados) e leva as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
-**Fila liberada agora (`0 [B]`; não esperar parado por `10.207`):**
+**Fila liberada agora**
 1. **`HT3` (`handle_table_read=staged`, `10.183` §2, aceito em `10.185`):** independente de `UB2`, pode entrar já.
 
-**Pausados por 1 rodada de revisão (`critical-path-study.md` 10.207, fecha `UB2A-B3` de `10.206`):**
+**UB2-A/B aguardam o fechamento de UB2A-B3 (10.208):**
 - **`UB2-A` (commit próprio) → `UB2-B` (commit próprio) (`10.187` §5 + `10.189` §4 + `10.191` §3 + `10.205` + `10.207`):**
   - `UB2-A`: `NoteGuestWrite` → `NoteUniformWrite`; `NoteMappedGuestWriteChecked` com `GuardStable` envolvendo **escrita e enumeração** nos 4 pontos `SwizzleImage` + ramo de buffer de `PopAsyncFlushes` (conferir buracos esparsos + teste esparso + teste de remap durante enumeração); `kept_page_filter` 64 bits (`fetch_or(seq_cst)` na transição `0→1` antes de `ReadBlockUnsafe`) + tabela atômica *wait-free* de 64 entradas (Dekker `seq_cst` na publicação e na varredura lenta + fallback de `epoch`, **0 escritas compartilhadas** no descarte pelo filtro em `on`/`pool`); **`DrainQuietUniformWrites()` mantido na entrada de `BindHostGraphicsUniformBuffers(stage)` (`buffer_cache.h:2461`)**; retirar 9 `NoteExternalQuietUniformWrite` e manter 4 conservadores; em `verify`/`pool-verify` somente, `VerifyWriteLog` (anel fixo de 512 intervalos exatos sob trava folha `verify_log_mutex`, `stage_drain_seq`, `read_end_seq` pós-`ReadBlockUnsafe`, `VerifyExternalWriteScope`) classificando `concurrent_external_write` vs `inconclusive` (`global_epoch`/`overflow`/`incomplete_pub`) vs `missed_invalidation`.
   - `UB2-B`: pool fixo de 64–128 fatias no mesmo tick por `(DAddr, size)` indexado por `UniformKeepPages`, despejo deixa vida do staging no `scheduler`, `pool-verify` em sombra; padrão fica em `on`.

@@ -1,13 +1,13 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-03. Parecer de 10.205 e dos quatro diffs em 10.206.
+Atualizado em 2026-12-03. Parecer de 10.207 em 10.208.
 
 ## 1. Agora
 
 - Diffs `0e22be8..c47fcdb` (`10.183`): GR1 (`GR-B1..B6` fechados), BW1+BW2 (`BW-B1`), TEST-B1, FN2 + `4f073e5` (`FN2-B1`/`D1`), retirada HT1/HT2 (`6e3efda`), correções AMD/QCW (`09210ad`, `7b3e333`, `c097ae7`) e stats/harnesses `aprovados`.
 - HT3 (`10.181`): parada do codador confirmada; desenho proposto em `10.183` §2 (capturar bytes CPU em `BlockCapture` na trás dentro de `CaptureCleanRange` e sobrepor subfaixas staged na render), aceito em 10.185 (último na fila).
 - Deixas abertas de `10.183`: `GR1-D1` (ligar `ClearReadTrapPages`/`DisarmReadTrapArea` em `owner` no GR2), `BW-D1` (checar custo `BufferCacheMutex` no padrão `locked`), `FN2-D3` (somar `signal fence + memory invalidate`), `QCW-D1` (`MESA_RADV`).
-- GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A bloqueado por UB2A-B3. HT3 aguarda diff. U4 padrão aguarda par de cauda.
+- GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A aguarda o fechamento de UB2A-B3 (10.208). HT3 aguarda diff. U4 padrão aguarda par de cauda.
 - UB0 (`7a64354e`) e Dekker (`1d0715d3`) aprovados no diff em 10.196/10.197.
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.

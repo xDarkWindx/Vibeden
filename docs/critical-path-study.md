@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0, Dekker, `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` `aprovados` no diff (`10.196`–`10.206`). Delta `10.207` (`UB2A-B3`) no revisor; `HT3` liberado no codador. Build MSVC ao fim da fila. | 10.193–10.207 |
+| Desserialização (RFC externa) | UB0, Dekker, GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A aguarda fechamento de UB2A-B3 (10.208). HT3 liberado no codador, diff pendente. Build MSVC ao fim da fila. | 10.193–10.208 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7986,3 +7986,35 @@ Fecha o único `[B]` restante (`UB2A-B3` de `10.206`), **restrito ao modo diagn�
    - **Medição separada de A e B (mantida de `10.206`):** custo do filtro e do dreno por estágio junto dos keeps recuperados e do tempo de uniformes na trás.
 
 3. **Casos e mutantes obrigatórios (`10.206`):** (a) **colisão de hash (`B = A + 256 KiB`):** escrita em `B` na janela `(stage_drain_seq, read_end_seq]` não intersecta `A` → conta `missed_invalidation`; (b) **aviso já drenado / pré-estágio:** publicação antes de `DrainQuietUniformWrites()` recebe `seq <= stage_drain_seq` e não absolve divergência → `missed_invalidation`; (c) **escrita concorrente publicada antes de `read_end_seq` em `A`** → `concurrent_external_write`, e **escrita em andamento ainda dentro de `VerifyExternalWriteScope` em `read_end_seq`** → `inconclusive_incomplete_pub`; (d) **aviso intersectante em `A` publicado depois de `ReadBlockUnsafe`** (`entry.seq > read_end_seq`, `inflight_after == false`) → `missed_invalidation`; (e) época global sem faixa e estouro do anel (513 escritas) → `inconclusive_global_epoch` e `inconclusive_overflow`. Mutantes: usar máscara `page & 63` no classificador; capturar `read_end_seq` depois da comparação; omitir `verify_log_mutex` ao serializar publicação e `stage_drain_seq`; absolver `inconclusive` como `concurrent_external_write`.
+
+### 10.208 Parecer do delta 10.207 sobre `8990be30` (revisor, 2026-12-03)
+
+**Veredito.** `bloqueado` no classificador de `UB2-A`. [B] aberto: `UB2A-B3`.
+Os intervalos exatos, a ordem entre publicação e dreno e o recorte por estágio fecham os
+casos correspondentes de 10.206. Falta fechar o fim da janela do diagnóstico.
+
+- **[B] UB2A-B3 — as duas amostras pós-leitura podem descrever instantes diferentes.**
+  Em 10.207 §2, no bind real de `buffer_cache.h:2567–2573`, a sequência e a contagem de
+  escritores são lidas separadamente após a cópia. O escritor pode já ter mudado o UBO
+  quando a cópia lê, publicar depois da amostra da sequência e sair antes da amostra da
+  contagem. O aviso então fica fora da janela e o escritor some de `inflight`, produzindo
+  um falso `missed_invalidation`. No sentido oposto, um escritor que só inicia depois
+  da primeira amostra pode tornar inconclusiva uma divergência que já existia. Os dois
+  casos foram reproduzidos em uma sonda C++ com duas threads e as ordens atômicas do delta.
+  A medição que decide a promoção ainda pode dar falso zero ou falso bloqueio.
+  **Fecha quando** a cópia e a fronteira de classificação compartilham uma ordem com
+  início e conclusão da escrita, e ambos os casos têm testes com ordem forçada. Eu usaria
+  a própria trava do diagnóstico para ordenar início, conclusão e a cópia curta do UBO.
+  Se houver escritor já em curso ao tomar a trava, registrar inconclusivo sem comparar.
+  Caso contrário, ainda sob a trava, copiar e fechar a janela. Reservar buffers e comparar
+  fora da trava. A escrita do produtor também fica fora da trava, cercada apenas pelo
+  registro de início e fim. Conferir a ordem de travas do caminho de cópia e retirar
+  a trava e a instrumentação dos modos `on`/`pool`.
+- **[D] Custo e cobertura.** Relatar inconclusivos ao lado de comparações válidas, com
+  cobertura por jogo. Uma rodada com poucos casos conclusivos pede uma reprodução focada
+  antes da promoção. Medir tempo de uniformes na trás e cauda no modo normal, com A e B
+  separados, para localizar o ganho sem a interferência do diagnóstico.
+
+**Rodou.** Conferência do delta, dos chamadores e uma sonda C++ com duas intercalações
+dirigidas. A implementação de UB2-A ainda aguarda o fechamento. O diff de HT3 ainda
+não estava no `dev` consultado e fica como a próxima revisão. Sem build ou partida nesta rodada.
