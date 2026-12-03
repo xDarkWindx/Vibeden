@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. FN2-F1, GR1-F1 em verify e UB2-A/B aprovados no desenho. U4 padrão espera diff e cauda. | 10.190, 10.192 |
+| Desserialização (RFC externa) | **primeiro na fila**. Todos os desenhos aprovados (`0 [B]`) e despachados ao codador: UB0, ordem Dekker `page_ledger.h`, `DC3-F2`, `FN2-F1`, `GR1-F1` (`verify`), `BW-F1` (`verify`), `UB2-A/B` e `HT3`. `U4` padrão espera diff e re-par de cauda. | 10.188–10.192 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
