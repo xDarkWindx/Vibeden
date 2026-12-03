@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. U4 completo, DC3+DC3-F1, SB2+SB2-B2, SB3, N2-F1, IU1 e LR1 `batch` padrão `aprovados` no diff (LR1 apto ao `main`); `TEST-B1` e `FN2` `entregue` (10.179; delta de estado da render em 10.180); GR1 aguarda revisão do diff (10.178). `HT3`: HT1/HT2 `retirados`; `staged` `bloqueado` pela ordem dos bytes do convidado (10.181). | 10.165, 10.166, 10.176 a 10.181 |
+| Desserialização (RFC externa) | **primeiro na fila**. DC3-F2, U4 padrão, retirada de UB0 e HT3 aguardam diff. FN2-F1, GR1-F1, BW-F1 e UB2 aguardam deltas de contrato. | 10.185, 10.186 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7072,3 +7072,90 @@ Em `ForEachModifiedRange(type, clear, query_cpu_range, size, func)`, a linha `:3
 3. **Modo `verify` (antes de mudar padrão):** em `uniform_keep_reuse=verify` (já existente ou estendido para `pool-verify`), compara os bytes da fatia reutilizada com `ReadBlockUnsafe(device_addr, size)` (0 mismatches exigidos nos dois jogos).
 4. **Terceira regra:** 0 travas novas (tudo sob `buffer_cache.mutex`, já mantida em `BindHostGraphicsUniformBuffer`); 0 esperas novas; trabalho na trás: sai `ReadBlockUnsafe` + `memcpy` + `Request` de staging em ~50–80% dos 7,13M (Ocarina) / 3,92M (FE) bindings/20 s; entra lookup `O(1)` na tabela de 64–128 entradas + marcação de página no `UniformKeepPages` (já existente). **Previsão:** −1,5 a −2,5 ms/quadro nos dois jogos (derrubaria: hit rate < 50% no Ocarina ou ganho < 0,5 ms na trás).
 
+
+### 10.186 Parecer dos quatro contratos de 10.185 sobre `ec84560f` (revisor, 2026-12-03)
+
+**Veredito:** FN2-F1, GR1-F1, BW-F1 e UB2 voltam como deltas de contrato. A direção dos quatro pacotes vale manter.
+[B] abertos: FN2F1-B1, GR1F1-B1, BWF1-B1 e UB2-B2. Os quatro diffs já despachados em 10.185 §2 seguem na fila.
+
+- **[B] FN2F1-B1. A apresentação ainda pode rodar no dono errado e com a trava do syncpoint na mão.**
+  A checagem de ação pendente em E cobre o incremento feito por `TryPostFence`; alcançar antes do registro
+  cobre o disparo imediato no registro. Porém a ação registrada roda na thread que efetivamente completa o
+  syncpoint (`syncpoint_manager.cpp`, `RegisterAction` e `Increment`). O serviço de vídeo também incrementa
+  guest e host no caminho normal de entrega de quadros e de parar o decodificador
+  (`native_video_decoder.cpp:133,687`). A apresentação recebe fences dos produtores e executa a composição
+  diretamente na ação (`gpu.cpp:594–616,623–649`). Chegar adiantado na hora do registro não impede esse
+  incremento depois, com a render novamente ativa. A composição pode gravar pelo scheduler e depois esperar
+  a render sob o mesmo guard que a conclusão de fence precisa. A rodada FE reproduziu o travamento de FN2;
+  a ordem alternativa do vídeo foi verificada pelo caminho de código, sem partida.
+  **Fecha quando** a conclusão da apresentação sempre for entregue ao dono do scheduler, e o callback sob
+  o guard só publicar que a apresentação está pronta. Eu faria a ação concluir a contagem e sinalizar um
+  pedido da GPU, com a aquisição desse pedido e qualquer catch-up fora do guard. Isso preserva o contrato de
+  cancelamento de ações existente e evita uma trava por syncpoint no caminho quente. Testar registro imediato,
+  ação já registrada, conclusão em thread externa, desligamento e o caso direto sem fences. Neste último,
+  `RequestComposite` retorna antes do ponto proposto para alcançar; o mesmo dono precisa valer ali com
+  pacotes anteriores pendentes.
+- **[D] FN2, ordem e ganho.** O caminho atual incrementa guest antes de entregar a conclusão host
+  (`FenceManager::SignalSyncPoint`). Publicar o pacote e só depois incrementar guest permite um host
+  imediato passar à frente. Preservar a ordem ou tornar explícito que esse avanço é aceito e demonstrar o
+  comportamento dos dois waiters; o modelo de sequência atinge a inversão. No FE, o ganho é o custo combinado
+  de fence, invalidação e apresentação, com espera por vaga e cauda. O alvo de ~30/s é hipótese para as ações
+  de apresentação, não um teto para os demais motivos de recusa. A via de medição do DC3-F2 continua útil.
+
+- **[B] GR1F1-B1. O retorno de `OnCPURead` não certifica que a área inteira pôde perder a proteção.**
+  Mover o desarme para depois fecha a janela reproduzida na leitura normal. Mas `GPU::Impl::OnCPURead`
+  devolve a mesma área quando o pedido é descartado (`gpu.cpp:463–538`, `served`); no caminho assíncrono
+  espera o tick, mas `FinishRead` não devolve o resultado do pouso (`vk_rasterizer.cpp:5984–5997`).
+  Um pouso pode preservar ou descartar intervalos e deixar marca GPU pendente (`buffer_cache.h:936–1010`).
+  Geração igual só garante ausência de nova armação visível; não prova que os bytes da área voltaram. O
+  efeito em GR2 seria dar fastmem para a próxima leitura, inclusive de outro núcleo, sem nova consulta.
+  **Fecha quando** a permissão só for restaurada para a área confirmada, ou a leitura sem confirmação sair
+  pela proteção conservadora sem memorizar a área. O desarme deve comparar a geração sob a trava já usada
+  para mudar a permissão, tanto para serviço quanto para núcleo do jogo. No acerto do memo não desarmar.
+  Testar dois núcleos, descarte e nova armação entre a confirmação e o desarme. Este recorte não exige
+  resolver D1 agora.
+- **[D] GR1, medida.** No `verify`, separar armação que ocorreu entre a foto e a consulta de falta de
+  cobertura que já existia no início. Uma geração global que mudou numa página vizinha não pode transformar
+  toda divergência em sucesso. O teto de ~1 ms vem da comparação de proteção no Ocarina; para GR2 vale repetir
+  a cena do FE na praça e contabilizar cobertura de imagens, ausente na rodada atual. Medir também o quanto
+  cai a espera de terceiros na trava, além dos callbacks evitados.
+
+- **[B] BWF1-B1, antes de BW3. O caminho mais frequente pode pular a passagem que dobra a escrita.**
+  `BufferCache::SynchronizeMemoized` retorna num acerto de geração **antes** de `SynchronizeBuffer` e de
+  `ForEachModifiedRange` (`buffer_cache.h:3510–3539`). A tomada sem trava cria `Claimed` antes de dobrar
+  a escrita nas palavras do rastreador (`buffer_write_states.h`, `Claim` e `OnOutermostTake`). Uma escrita
+  que termine entre a dobra da tomada externa e um acerto do memo pode continuar invisível ao draw seguinte.
+  **Fecha quando** o contrato cobre o memo até nos acertos: a notificação publicada precisa invalidar o memo
+  pertinente ou ser observada antes de aceitá-lo, sem exigir varrer o binding inteiro. Reusar a dobra na
+  tomada externa e limitar a consulta a páginas tomadas desde a última verificação. Teste: cache limpo,
+  escrita publicada depois de tomar a trava externa, acerto de memo no mesmo binding. A redução da revogação
+  em `verify` pode entrar separadamente, sem promover `self`.
+- **[D] BW, orçamento.** 1,08 bilhão de reclassificações evita a volta daquela regressão, mas não mede o
+  custo do SWAR. Uma faixa de 16 MiB ainda percorre 128 palavras atômicas por consulta mesmo sem claims.
+  Medir palavras varridas e tempo na Trás; em `verify`, sem escritores de `Claimed`, preservar a saída
+  barata. Para as mutações de estado, diferenciar as páginas do callback das que mudam de fato: em CPU a
+  rotina também limpa `Untracked` (inclui páginas vindas de `CachedCPU`). Os 65,8% são oportunidade
+  medida, com a promoção condicionada à ocupação e à cauda.
+
+- **[B] UB2-B2. Parte das publicações sem aviso de página foi tratada como se já invalidasse keeps.**
+  `NoteGuestWrite` só avança a geração de geometria
+  (`buffer_cache_base.h:407–409`). O caminho de pouso das fences chama esse aviso e grava os bytes
+  (`buffer_cache.h:2185–2191`), sem chamar `NoteUniformWrite`. Reports também escrevem diretamente
+  (`query_cache.h`, `FinishCounterReport` e `CounterReportAt`); a revisão deve distinguir publicação
+  direta, coalescida e atrasada. Retirar a época de uma fence que libera essas escritas, mantendo um keep
+  da mesma região, pode religar bytes antigos no mesmo tick. Um pool estende a exposição também quando
+  o mesmo endereço volta a outro binding. **Fecha quando** cada aviso global eliminado tiver ausência de
+  escrita demonstrada ou aviso por faixa ordenado com a publicação e com a consulta do pool. Começar
+  pelo release comprovadamente vazio e conservar a proteção dos caminhos não auditados; para o resto,
+  reaproveitar o aviso de escrita por faixa com a ordem de cada produtor. Casos: download que pousa depois
+  da fence e report que pisa em UBO no tick corrente, ambos com reutilização posterior.
+- **[D] UB2, oportunidade e arquitetura.** 87–90 ms/s é o custo inteiro de uniformes, não de cópias
+  removíveis. `epoch` inclui troca de canal, mapa e estouro; `new_binding` diz que o slot mudou, não
+  que a chave voltou antes do próximo tick. O pool por faixa no mesmo tick e com capacidade fixa é uma
+  boa fatia, desde que a evicção tire só a referência do reuso e deixe a vida do staging com o scheduler.
+  Medir A e B separadamente, hits por tick, bytes copiados, colisões, manutenção do índice de páginas
+  e cauda. A verificação deve fazer a mesma decisão de hit do pool em sombra e confirmar bytes antes
+  da promoção; o `verify` de slots atual, sozinho, não mede o pool.
+
+**Rodou:** leitura dos quatro contratos e dos caminhos de apresentação, readback, memo e keeps, além de três
+sondas de sequência em modelo. **Não rodou:** Vulkan, jogo ou A/B na nuvem; números de jogo vêm de 10.184/10.185.
