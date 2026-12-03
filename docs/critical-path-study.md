@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. Despachados ao codador: UB0, ordem Dekker `page_ledger.h`, `BW-F1` em `verify` e HT3 (`10.188`). Deltas de `DC3F2-B1` (e U4 padrão), `FN2F1-B1`, `GR1F1-B1` e `UB2-B2` enviados ao revisor (`10.189`). | 10.187–10.189 |
+| Desserialização (RFC externa) | **primeiro na fila**. Memo DC3-F2 aprovado no desenho. U4 padrão espera diff e cauda; FN2F1-B1, GR1F1-B1 e UB2-B2 aguardam integração. | 10.189, 10.190 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7432,3 +7432,74 @@ Conferência linha a linha de todos os custos no caminho quente antes da impleme
 - **`DC3F2-B1` / `GR1F1-B1` / `BW-F1`:** `confirmed_epoch` mantém O(1) nos hits de `rt_marked`/`DC3-F2` (`All()` só 1× após `Retire`); `GR1F1-B1` adiciona 1 branch em `preemtive` e 1 busca sob trava já tomada no caminho lento (~100/s); `BW-F1` reduz `release_time` de 11,65 s para ~0 ms em `verify`.
 
 
+
+### 10.190 Parecer dos quatro ajustes de 10.189 sobre `3bcbea45` (revisor, 2026-12-03)
+
+**Veredito:** DC3F2-B1 fechado no desenho. O memo pode ir ao codador. U4 padrão espera a revisão do diff
+e a cauda no Windows. O mecanismo de despertar de FN2-F1 e a confirmação conservadora de GR1-F1 podem
+seguir como fatias, observadas as condições abaixo. Há deltas localizados para FN2F1-B1, GR1F1-B1 (antes de
+desarmar texturas ou ligar GR2) e UB2-B2. A fila já despachada continua aguardando diffs.
+
+- **DC3F2-B1 fechado.** Uma tradução reutilizada deixa de afirmar que uma imagem existe. Os três memos
+  só pulam a posição com confirmação de todas as páginas na mesma época; um clear vazio ou dispatch
+  que não registrou imagem mantém a publicação no próximo hit. Manter `GuardStable` e o fallback
+  de marcação incerta nas rotas com buracos ou remap. Limitar o crescimento das faixas guardadas e
+  medir alocações no caminho frio. Alinhar `next_number` evita dividir a cauda do anel com os números
+  publicados, mas a linha de `posted_published` segue sendo lida por outras threads. Os ~0,5 ms/s são
+  estimativa; medir também no braço em que a render está atrasada.
+- **[D] U4, padrão.** O contrato de cobertura fecha no desenho. Em 10.184, o Ocarina registrou 21 contra
+  12 e 101 contra 34 quadros acima de 40 ms/min, respectivamente, com a imagem certa e zero esperas
+  inteiras e limitadas no `ledger`. Isso basta para manter a regressão de cauda em investigação,
+  apesar de as médias quase empatarem. Repetir o par depois do memo com a mesma janela nos dois braços,
+  e ler custo por draw, piores quadros e 1% low. A unificação do livro segue útil.
+
+- **[B] FN2F1-B1, integração da fila.** O despertar agora tem uma via fora da trava do produtor e dentro
+  do predicado da espera, que fecha o ciclo do parecer anterior. Ainda falta preservar a identidade dos
+  pedidos que têm waiter. `SyncRequests::ServeQueued` avança `current_fence` por **cada** item retirado;
+  `Push` entrega o número a partir de `last_fence` (`sync_requests.h`, `Push`, `ServeQueued`, `Wait`).
+  O novo caminho especifica enfileirar sem dizer que também reserva número. Se uma apresentação for
+  servida antes de um readback com fence, o waiter pode voltar antes de o readback escrever seus
+  resultados, inclusive com ponteiros para a pilha. **Fecha quando** toda apresentação aceita ocupar um
+  número da mesma sequência, ou itens sem fence forem explicitamente excluídos da contagem em ambos os
+  lados. Eu faria a entrada nova usar o mesmo enfileiramento numerado sob o mutex e descartar somente
+  o identificador retornado. Além disso, o resultado `Woken` já consome o bit pela proposta; deve disparar
+  `TickWork` diretamente, sem exigir `HasAuxWake()` de novo. No ramo suspenso, fazer a última consulta
+  do bit depois de `FrontWake::Arm()` para o `Arm` não apagar uma notificação intermediária. Testar
+  apresentação, readback, apresentação em ordem e ambas as transições de sono. Medir a espera total
+  até a composição e a cauda, com a fila sob pressão.
+
+- **[B] GR1F1-B1, rearmação de textura.** O caso de dois núcleos da rodada anterior fecha: uma textura
+  ainda `GpuModified` impede a confirmação no ramo antecipado, e a verificação pós-flush sob as travas
+  cobre textura e buffer. A afirmação de que **toda** escrita nova altera a geração ainda é falsa no
+  caminho existente. `GetFlushArea` deixa `forced_flushed` ligada, e `ArmImageReadTraps` retorna com
+  essa marca mesmo quando `MarkModification` acaba de recolocar `GpuModified`
+  (`texture_cache.h:1158–1181,3494–3522`). A leitura confirma que A pousou, outra escrita modifica de novo
+  a imagem sem armar ou avançar geração, e o primeiro núcleo pode então desarmar sobre a nova escrita.
+  **Fecha quando** uma nova versão da imagem invalidar a leitura confirmada, ou a proteção ficar
+  conservadora para esse produtor até haver confirmação de entrega antecipada. Eu manteria o desarme de
+  imagens fechado em GR1 e faria o teste integrado de owner antes de liberar GR2: pouso confirmado,
+  nova escrita na imagem com `forced_flushed`, tentativa de desarme e leitura por outro núcleo.
+  A correção conservadora em `verify` pode medir a cobertura sem abrir esse caminho. Conferir no diff
+  o erro de premissa sobre a ordem: `DownloadMemory` limpa a marca antes da gravação, sob a mesma
+  trava. Só uma conclusão bem-sucedida da rotina e a verificação ainda na trava servem de prova.
+
+- **[B] UB2-B2, a tradução do aviso precisa pertencer à mesma escrita.** Os quatro sítios de swizzle
+  entraram no desenho. O teste da geração é feito **antes** de `NoteMappedGuestWrite` percorrer as
+  traduções. Essa função consulta o mapa de novo e pula silenciosamente segmento sem tradução
+  (`guest_write_notice.h`); portanto não informa ao chamador que precisa cair na época. Se a escrita
+  pousa em A e a tradução muda logo depois do teste, o aviso pode invalidar B ou ninguém. O keep em A
+  sobrevive à fence. **Fecha quando** o aviso usar os endereços efetivamente escritos, ou a geração
+  envolver tanto a escrita quanto a enumeração que publica os avisos. Eu reaproveitaria o verificador
+  de tradução estável do B2a, com fallback explícito de época quando faltar prova de cobertura e um
+  caso que mude o mapa depois da primeira checagem. O modo de verificação deve continuar distinguindo
+  ausência de aviso de corrida observada.
+- **[D] UB2, custo.** O texto de publicação pede incrementar `external_write_pub_serial` até no
+  descarte pelo filtro. Isso contradiz a promessa de nenhuma escrita compartilhada nesse caso.
+  Reservar essa instrumentação ao braço de verificação, e não usar publicação sem interseção para
+  absolver um mismatch. Mesmo no braço rápido o fence `seq_cst` roda antes do filtro por report:
+  medir esse custo e a transferência de cacheline, além de quantos avisos chegam aos 64 slots.
+  A e B seguem medidas à parte, com taxa de hit, cópias e cauda.
+
+**Rodou:** leitura dos quatro ajustes e dos caminhos atuais; quatro sondas de sequência em modelo
+(fence de fila, consumo do despertar, rearmação de imagem e remapeamento após checagem).
+**Não rodou:** implementação dos ajustes, Vulkan ou partidas no Windows.

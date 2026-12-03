@@ -9,7 +9,7 @@ Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não des
 3. **`BW-F1` em `verify` (`10.187` §4, aprovado em `10.188`; sem promover `self`):** `claimed_epoch` + `FoldPendingClaims()` em `OnOutermostTake`, `SynchronizeMemoized` (antes de `DirtyGenerationSum`) e `ForEachModifiedRange` (antes de `!cpu_hint`, já respeitando a regra de fronteira de `10.188`: ler a época antes de drenar e marcar só essa época como dobrada); revogação só em `changed = (word & ~keep) | (untracked_words[index] & clear_mask)` (cobre `Untracked`/`CachedCPU`, 0 revogações em buffers limpos).
 4. **`HT3` (`handle_table_read=staged`, `10.183` §2, aceito em `10.185`):** fica por último — assim que os deltas de `10.189` (`DC3-F2`, `U4` padrão, `FN2-F1`, `GR1-F1`, `UB2-A/B`) voltarem aprovados do revisor, eles passam à frente do `HT3`.
 
-**Em revisão de fechamento (`critical-path-study.md` `10.189`):** `DC3F2-B1` (memo `DC3-F2` + `NoteRenderTargets` + `U4` padrão), `FN2F1-B1`, `GR1F1-B1`, `UB2-B2`.
+**Parecer 10.190:** memo DC3-F2 aprovado no desenho para despacho pelo planejador. U4 padrão espera diff e cauda. FN2F1-B1, GR1F1-B1 e UB2-B2 esperam os ajustes de integração.
 **Esperam rodada pós `DC3-F2 + FN2-F1`:** `DC4b`, `IU1` (e `IU1-D1`); `DC4a` segue não liberado (`10.176` item 4).
 
 **No `dev` (`210477c`):** leva 1, T1, T2, N1, N2+N2-F1, B1 (`on` padrão), B2, B2a, F1, Q1, W1 (`carry` padrão), E1–E3, U1–U4, FN1, FN2 (`4f073e52`, deadlock até `FN2-F1`), DC1–DC3+DC3-F1, UB0, UB1, HD1–HD2, HT1/HT2 retirados (`6e3efda5`), SB1–SB3, LR1 (`batch` padrão), IU1, GR1, BW1–BW2, QCW (`query_copy_wait`).
