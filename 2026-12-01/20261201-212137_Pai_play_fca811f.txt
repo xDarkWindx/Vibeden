@@ -1,0 +1,76 @@
+[   0.000780] Frontend <Info> qt_common\qt_common.cpp:244:Init: Vibeden Version: Vibeden Development Build | HEAD-fca811f156-HEAD
+[   0.000845] Frontend <Info> qt_common\qt_common.cpp:163:LogRuntimes: MSVC Compiler: 1951 Runtime: 14.44.35211.0
+[   0.000855] Frontend <Info> qt_common\qt_common.cpp:172:LogRuntimes: Qt Compile: 6.11.1 Runtime: 6.11.1
+[   0.000861] Frontend <Info> qt_common\qt_common.cpp:260:Init: Host CPU: AMD Ryzen 7 5700X 8-Core Processor              | AVX2 | FMA
+[   0.000870] Frontend <Info> qt_common\qt_common.cpp:262:Init: Host CPU Cores: 8
+[   0.000875] Frontend <Info> qt_common\qt_common.cpp:265:Init: Host CPU Threads: 16
+[   0.001059] Frontend <Info> qt_common\qt_common.cpp:266:Init: Host OS: Windows 11 Version 26H2 (Build 26300.9974)
+[   0.001087] Frontend <Info> qt_common\qt_common.cpp:268:Init: Host RAM: 63.92 GiB
+[   0.001094] Frontend <Info> qt_common\qt_common.cpp:269:Init: Host Swap: 64.00 GiB
+[   0.001118] Frontend <Info> qt_common\qt_common.cpp:274:Init: Host Timer Resolution: 0.5000 ms
+[   0.003045] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[   0.006589] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[   0.011513] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Tracex
+[   0.011533] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Debugx
+[   0.095743] Input <Info> input_common\drivers\udp_client.cpp:144:UDPClient: Udp Initialization started
+[   0.095792] Input <Info> input_common\drivers\udp_client.cpp:338:StartCommunication: Starting communication with UDP input server on 127.0.0.1:26760
+[   0.279126] Input <Info> input_common\drivers\joycon.cpp:25:Joycons: Joycon driver Initialization started
+[   0.388632] Frontend <Info> yuzu\main_window.cpp:4142:PlaceGameSurface: Game surface: main window (single window true, running false, fullscreen false)
+[   0.416612] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[   0.416652] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[   0.416709] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[   0.416737] Frontend <Info> yuzu\main_window.cpp:5984:SetFirmwareVersion: Installed firmware: No firmware available
+[   0.418232] Frontend <Info> qt_common\game_list\worker.cpp:494:run: Library metadata order: texts manual,package,scraper (default), images manual,scraper,package (default)
+[   0.420606] Frontend <Warning> yuzu\theme\setting_registry.cpp:38:Register: Theme setting 'video.vsync' is not available: Reading the Vulkan devices
+[   0.460888] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.472312] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.472807] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.473257] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.473457] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.476212] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.556477] Frontend <Info> yuzu\main_window.cpp:1301:ApplyTheme: Theme package 'elementerial' listed at E:/EmuRoms/Emuladores/Vibeden\themes\elementerial, root E:\EmuRoms\Emuladores\Vibeden\themes\elementerial
+[   0.556551] Frontend <Info> yuzu\main_window.cpp:1301:ApplyTheme: Theme package 'emuamp' listed at E:/EmuRoms/Emuladores/Vibeden\themes\emuamp, root E:\EmuRoms\Emuladores\Vibeden\themes\emuamp
+[   0.556564] Frontend <Info> yuzu\main_window.cpp:1301:ApplyTheme: Theme package 'launcher-demo' listed at E:/EmuRoms/Emuladores/Vibeden\themes\launcher-demo, root E:\EmuRoms\Emuladores\Vibeden\themes\launcher-demo
+[   0.556573] Frontend <Info> yuzu\main_window.cpp:1301:ApplyTheme: Theme package 'list-details-demo' listed at E:/EmuRoms/Emuladores/Vibeden\themes\list-details-demo, root E:\EmuRoms\Emuladores\Vibeden\themes\list-details-demo
+[   0.556582] Frontend <Info> yuzu\main_window.cpp:1301:ApplyTheme: Theme package 'lounge' listed at E:/EmuRoms/Emuladores/Vibeden\themes\lounge, root E:\EmuRoms\Emuladores\Vibeden\themes\lounge
+[   0.556590] Frontend <Info> yuzu\main_window.cpp:1301:ApplyTheme: Theme package 'studio' listed at E:/EmuRoms/Emuladores/Vibeden\themes\studio, root E:\EmuRoms\Emuladores\Vibeden\themes\studio
+[   0.556597] Frontend <Info> yuzu\main_window.cpp:1301:ApplyTheme: Theme package 'terialemen' listed at E:/EmuRoms/Emuladores/Vibeden\themes\terialemen, root E:\EmuRoms\Emuladores\Vibeden\themes\terialemen
+[   0.570122] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.615612] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.672814] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.673858] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.675188] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.675593] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.678982] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.815362] Frontend <Info> yuzu\theme\status_bar_gate.cpp:33:SetThemeAllows: Theme hides the window's status bar (nativeStatusBar false); the player's setting stays shown
+[   0.816005] Frontend <Info> yuzu\main_window.cpp:1354:ApplyTheme: Theme applied: ui=emuamp/ library=emuamp/
+[   0.816047] Frontend <Info> yuzu\main_window.cpp:1379:RefreshOverlayTheme: Overlay theme: emuamp/ (6 blocks)
+[   0.848740] Loader <Info> core\loader\nup.cpp:121:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.902198] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.907914] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[   0.919323] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.922628] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[   0.925830] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.928599] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[   0.935338] Frontend <Info> yuzu\theme\setting_registry.cpp:66:SetOptions: Theme setting 'video.vsync' now offers 4 options
+[   0.960193] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[   0.970765] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[   0.975128] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.982691] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[   0.985094] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.8.0) applied successfully
+[   0.989384] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.9.0) applied successfully
+[   0.994989] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.998457] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[   1.001435] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   1.004288] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[   1.016862] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   1.018781] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.7.0) applied successfully
+[   1.028773] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[   1.037691] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[   1.039792] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[   1.041885] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.6.0) applied successfully
+[   1.046943] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[   1.047994] Frontend <Info> qt_common\game_list\worker.cpp:535:run: Library metadata sources: title manual=1 package=58 scraper=0 end=2; description manual=3 package=0 scraper=0 end=58; icon manual=0 package=58 scraper=0 end=3; files with refused fields or unknown keys: 0
+[  18.578077] Frontend <Info> yuzu\main_window.cpp:4263:ApplyThemeChoice: Theme applied: v3|ui=emuamp|uiv=|uio=palette:phosphor|lib=emuamp|libv=|libo=palette:phosphor|ovl=emuamp|ovlv=|ovlo=palette:phosphor
+[  52.446802] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[  52.449506] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
