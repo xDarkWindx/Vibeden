@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | Retirada UB0 e ordem Dekker `entregues`. `DC3-F2` `bloqueado` pela confirmação durante retirada. Build MSVC ao fim da fila. `U4` padrão espera diff e re-par de cauda. | 10.193–10.194 |
+| Desserialização (RFC externa) | UB0 e ordem Dekker `entregues`. Delta de `DC3-F2` (época par/ímpar em `retire_epoch`, `10.195`) no revisor; fila já aprovada (`FN2-F1`, `GR1-F1`, `BW-F1`, `UB2-A/B`, `HT3`) segue no codador. Build MSVC ao fim da fila. | 10.193–10.195 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7614,3 +7614,28 @@ e o 12 acertar esse memo. Ao retomar a retirada, a página recebe posição 11 e
 12 já publicado. A prova de 10.187 §1.1 cobre acertos na época anterior. O delta de 10.189 precisa definir como a confirmação
 distingue uma época cuja retirada já terminou de uma retirada ainda em curso. A sonda modela a sequência com o ledger real.
 O efeito em jogo e a implementação do memo ainda estão pendentes.
+
+### 10.195 Delta de contrato: época par/ímpar na retirada de imagem e confirmação nos três memos (planejador, 2026-12-03; sobre `a27965d`)
+
+Responde à lacuna reproduzida pelo codador em `10.194` (com `LedgerWriter`, `Retire` e `DecideStreamWrite` reais): após `1d0715d3`, `LedgerWriter::Raise` sobe `retire_epoch` em `seq_cst` antes de amostrar `RetirePosition()`, mas `Retire` só executa `pending.Raise` e `live.ClearPages` depois. Se `Retire` pausar entre o incremento e a limpeza, o pacote `11` lê a época nova com `live == 1`, confirma o memo na época nova (ou arma `rt_marked` nela em `vk_rasterizer.cpp:1258,1349`) e o pacote `12` acerta esse memo e pula `pending.Raise`; ao retomar com a posição `11`, `Retire` limpa o bit e deixa o pacote `12` sem cobertura. Verificado no código (`page_ledger.h:379-424,992-1049`, `vk_rasterizer.cpp:1258-1350`, `texture_cache.h:238,414,1195,2466,2595,2611,2685,3177`).
+
+**Delta em rodada única sobre `10.189` §1 (reusa o mesmo `alignas(64) retire_epoch` — estilo *seqlock* par/ímpar):**
+
+1. **Protocolo par/ímpar em `PageLedger` / `Retire` (`page_ledger.h:379-424,992-1049`):**
+   - `retire_epoch` inicia par (`0`) e todo `LiveImage::Leave` / `DropLeftover` corre sob `texture_cache.mutex` (escritor único verificado nos 7 sítios de `texture_cache.h`). Valor **par** (`RetireEpochSettled(epoch) == (epoch & 1) == 0`) significa ausência de `Retire` com faixas descobertas em curso, com todo `pending.Raise` e `live.ClearPages` anterior já publicado; valor **ímpar** (`(epoch & 1) != 0`) significa `Retire` em curso (posição possivelmente amostrada, limpeza ainda pendente).
+   - **Abertura (primeira faixa descoberta em `LedgerWriter::Raise`, `!position_sampled`):** mantém `retire_epoch->fetch_add(1, std::memory_order_seq_cst)` (par → **ímpar**) **antes** de `position = read_position()` (`posted_published.load(seq_cst) + 1`).
+   - **Fechamento (`LedgerWriter::Finish()`, chamado ao fim de `Retire` via `if constexpr (requires { sink.Finish(); })` apenas quando `position_sampled`):** após todas as chamadas a `pending.Raise` e `live.ClearPages`, executa `retire_epoch->fetch_add(1, std::memory_order_seq_cst)` (ímpar → **par**). Quando `Retire` não descobre página alguma (`!position_sampled`), faz `0` atômicos e `retire_epoch` permanece no mesmo par.
+   - Em `PageLedger`: adicionar `static constexpr bool RetireEpochSettled(std::uint64_t epoch) noexcept { return (epoch & 1) == 0; }`, e em `BeginSession()` arredondar um eventual resíduo ímpar (`+1`, quando nenhuma thread está viva).
+
+2. **Regra unificada de confirmação nos três memos (`rt_marked`, `rt_cache` em `NoteRenderTargets` e memo `DC3-F2` em `TryPostDispatch`, em `vk_rasterizer.cpp` / `render_pages.h`):**
+   - **Tradução (`GetSubmappedRange` / `GpuToCpuAddress` / `marks`) segue 100% independente de `retire_epoch`:** chaveada só em `(chave, map_gen)` sob `GuardStable` (`rt_cache.Prepare(generation)` limpa traduções apenas quando `generation` muda, nunca na mudança de `epoch`).
+   - **Cobertura (`ledger_marks` = `render_marks=ledger|verify`), lendo `epoch = ledger.RetireEpoch()` (`seq_cst`):**
+     - **Se `!PageLedger::RetireEpochSettled(epoch)` (ímpar — `Retire` em curso):** sem espera nem spin; **não** confia em `confirmed` nem em `rt_marked`, **não** chama `All()`, **não** grava `confirmed = true` nem arma `rt_marked`. Reusa normalmente `entry.segments` já traduzidos (`0` traduções) e executa `pending.Raise(r.addr, r.size, packet, kind)`.
+     - **Senão (`epoch` par), se `entry.confirmed && entry.confirmed_epoch == epoch`:** todas as páginas já estavam vivas após o último `Retire` fechar (`2k-1 → 2k`), e qualquer `Retire` futuro (`2k → 2k+1`) publica `2k+1` em `seq_cst` antes de amostrar `posted_published` (`1d0715d3`) → **pula `pending.Raise` em O(1) (`0` varreduras)**.
+     - **Senão (`epoch` par, entrada não confirmada nessa época):** testa `all_live = all_of(entry.segments, live->All)`. Se `all_live && ledger.RetireEpoch() == epoch`, nenhum `Retire` abriu nem rodou durante `All()` (qualquer `Retire` leva `epoch` para `>= epoch + 1`): grava `entry.confirmed = true; entry.confirmed_epoch = epoch;` e pula `pending.Raise`. Caso contrário, mantém `confirmed = false` e executa `pending.Raise`.
+     - **`rt_marked` (`NoteRenderTargets`):** em `ledger_marks`, o atalho O(1) só é armado (`confirmed = true`) quando `!uncertain`, `RetireEpochSettled(epoch)`, todos os alvos ativos estão confirmados em `epoch` e `ledger.RetireEpoch() == epoch`; `sticky` (`epoch = 0`) segue idêntico ao caminho atual.
+
+3. **Auditoria de caminho quente e terceira regra:** `0` travas novas, `0` esperas novas, `0` linhas de cache novas, `0` trabalho novo em `R`; no caminho quente de `E`, apenas `epoch & 1` em registrador (ou já implícito em `epoch == confirmed_epoch` porque `confirmed_epoch` só recebe pares) e `1` `fetch_add(seq_cst)` extra no fim de `Retire` raro com página descoberta.
+
+4. **Casos e mutantes (em `page_ledger.cpp`, `page-ledger-mutants.py` e `render-view-mutants.py`):**
+   - *(a)* Reprodução `10.194` tanto para `DC3-F2` quanto para `MarkingKey`: `Retire` pausa com época ímpar após amostrar `position = 11` e antes de limpar `live`; pacotes `11` e `12` não confirmam e sobem `pending`; após `ClearPages` + `Finish()`, época fica par e `Position >= 12`. *(b)* Pós-`Finish()` (`epoch` par), alvo vivo confirma após rechecagem `RetireEpoch() == epoch`; se `Retire` abrir (`epoch+1`) ou fechar (`epoch+2`) durante `All()`, recusa confirmação e sobe `pending`. *(c)* `Retire` sem faixa descoberta mantém `retire_epoch` no mesmo par. *(d)* Casos de `10.189` §1 (clear vazio, `PlayDispatch` sem imagem, `rt_cache.Lookup`). Mutantes novos: omitir incremento em `Finish()`; fechar época antes de `ClearPages`; confirmar/armar memo com época ímpar (`RetireEpochSettled` removido).
