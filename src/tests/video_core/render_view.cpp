@@ -2619,8 +2619,8 @@ TEST_CASE("render_marks=ledger (10.163): the exact flush, a Payload report on E 
     CHECK(flush(1000) == V::ExactFlushVerdict::CatchUp);
     CHECK_FALSE(on_engine(1000));
     CHECK(macro(1000) == V::MacroQueryReadVerdict::CatchUp);
-    VideoCommon::LiveImage::LedgerWriter writer{live, pending};
-    writer.Raise(VideoCommon::LiveImage::PageRun{0x40, 0x40}, 30);
+    VideoCommon::LiveImage::LedgerWriter writer{live, pending, [] { return std::uint64_t{30}; }};
+    writer.Raise(VideoCommon::LiveImage::PageRun{0x40, 0x40});
     writer.Clear(VideoCommon::LiveImage::PageRun{0x40, 0x40});
     CHECK(flush(29) == V::ExactFlushVerdict::CatchUp);
     CHECK(flush(30) == V::ExactFlushVerdict::Clean);

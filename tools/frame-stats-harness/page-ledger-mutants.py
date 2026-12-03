@@ -101,27 +101,28 @@ MUTATIONS = {
         "        if (active_reports == nullptr) {\n            active_reports = new ActiveReportPages();\n        }"),
     # U3 (10.151): the retire position. 10.142 U3-B1: without the + 1, a page leaves at the last packet published while
     # the back may be building the next one, which can re-create the image and read the memory.
-    "retire-position-no-plus-one": ("        return source != nullptr ? source->load(std::memory_order_acquire) + 1 : 0;",
-                                    "        return source != nullptr ? source->load(std::memory_order_acquire) : 0;"),
+    "retire-position-no-plus-one": ("        return source != nullptr ? source->load(std::memory_order_seq_cst) + 1 : 0;",
+                                    "        return source != nullptr ? source->load(std::memory_order_seq_cst) : 0;"),
     "retire-source-kept-at-begin": ("        retire_source.store(nullptr, std::memory_order_release); // the last session's channel is gone\n",
                                     ""),
     # U3 (10.151): the texture cache's calls. A page going off with no position raised; a sparse image leaving by the
     # GPU mapping now (ForEachSparseSegment) instead of its recorded segments; JoinImages' new image not held; the
     # leaving image counted as its own staying view.
     "leave-without-position": (
-        "    Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming, scratch.runs);",
-        "    Retire(sink, (void(ledger.RetirePosition()), std::uint64_t{0}), scratch.leaving, scratch.staying, incoming,\n"
-        "           scratch.runs);"),
+        "    LedgerWriter sink{*live, *pending, [&ledger] { return ledger.RetirePosition(); }, ledger.RetireEpochCounter()};\n"
+        "    Retire(sink, scratch.leaving,",
+        "    LedgerWriter sink{*live, *pending, [] { return std::uint64_t{0}; }, ledger.RetireEpochCounter()};\n"
+        "    Retire(sink, scratch.leaving,"),
     "leave-sparse-by-mapping-now": ("        if (registered) {\n            cache.ForEachRecordedSegment(id, keep);",
                                     "        if (registered && false) {\n            cache.ForEachRecordedSegment(id, keep);"),
     "leave-drops-incoming": (
-        "    Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming, scratch.runs);",
-        "    Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming.first(0), scratch.runs);"),
+        "    Retire(sink, scratch.leaving, scratch.staying, incoming, scratch.runs);",
+        "    Retire(sink, scratch.leaving, scratch.staying, incoming.first(0), scratch.runs);"),
     "leave-own-view-stays": ("            if (owner != id) {\n                scratch.staying.push_back(view);",
                              "            if (owner != id || true) {\n                scratch.staying.push_back(view);"),
     # 10.163 ([D] of U3): JoinImages' leftover preliminary pages of a remapped sparse image kept live, or dropped under
     # a view that still holds them.
-    "leftover-kept-live": ("    Retire(sink, ledger.RetirePosition(), preliminary, scratch.staying, {}, scratch.runs);",
+    "leftover-kept-live": ("    Retire(sink, preliminary, scratch.staying, {}, scratch.runs);",
                            "    (void)sink;"),
     "leftover-ignores-views": ("        cache.ForEachViewInBuckets(range, [&scratch](const Range& view, const auto&) { scratch.staying.push_back(view); });",
                                "        cache.ForEachViewInBuckets(range, [](const Range&, const auto&) {});"),
@@ -176,10 +177,19 @@ MUTATIONS = {
         "    ledger_read.live_image = live.Any(address, size);\n    if (ledger_read.live_image) {\n        return ledger_read; // everything posted is waited for: the position adds nothing\n    }\n    ledger_read.position = pending.PendingUpTo(address, size, played);",
         "    ledger_read.position = pending.PendingUpTo(address, size, played);\n    ledger_read.live_image = live.Any(address, size);\n    if (ledger_read.live_image) {\n        ledger_read.position = 0;\n        return ledger_read;\n    }"),
     # The retire epoch (the key of the back's render target memo): never moved, or moved per run instead of per retire.
-    "epoch-never-moved": ("            retire_epoch->fetch_add(1, std::memory_order_release);\n", "            (void)0;\n"),
-    "epoch-moved-per-run": ("            epoch_moved = true;\n", ""),
-    "leave-without-epoch": ("    LedgerWriter sink{*live, *pending, ledger.RetireEpochCounter()};\n    Retire(sink, ledger.RetirePosition(), scratch.leaving,",
-                            "    LedgerWriter sink{*live, *pending};\n    Retire(sink, ledger.RetirePosition(), scratch.leaving,"),
+    "epoch-never-moved": ("                retire_epoch->fetch_add(1, std::memory_order_seq_cst);\n", "                (void)0;\n"),
+    "epoch-moved-per-run": ("            position_sampled = true;\n", ""),
+    "leave-without-epoch": (
+        "    LedgerWriter sink{*live, *pending, [&ledger] { return ledger.RetirePosition(); }, ledger.RetireEpochCounter()};\n"
+        "    Retire(sink, scratch.leaving,",
+        "    LedgerWriter sink{*live, *pending, [&ledger] { return ledger.RetirePosition(); }};\n"
+        "    Retire(sink, scratch.leaving,"),
+    "epoch-after-position": (
+        "        if (!position_sampled) {\n            if (retire_epoch != nullptr) {\n"
+        "                // A post that still saw the old epoch published its predecessor before this sample.\n"
+        "                retire_epoch->fetch_add(1, std::memory_order_seq_cst);\n            }\n            position = read_position();",
+        "        if (!position_sampled) {\n            position = read_position();\n            if (retire_epoch != nullptr) {\n"
+        "                retire_epoch->fetch_add(1, std::memory_order_seq_cst);\n            }"),
     # The active report owner (U4-B2): a landing that frees nothing, a page read as its first word's only.
     "active-remove-noop": ("            count.fetch_sub(1, std::memory_order_release);", "            (void)count;"),
     "active-first-page-only": ("        const std::uint64_t pages = (std::min)(last - first, std::uint64_t{kBuckets - 1}) + 1;",

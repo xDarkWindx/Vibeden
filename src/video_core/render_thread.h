@@ -538,7 +538,8 @@ private:
             while (size > seen && !counters.high_water.compare_exchange_weak(seen, size, std::memory_order_relaxed)) {
             }
         }
-        posted_published.store(number, std::memory_order_release);
+        // The ledger's image retire pairs this publication with its epoch before sampling the last post.
+        posted_published.store(number, std::memory_order_seq_cst);
         WakeRender();
         return number;
     }
@@ -689,7 +690,7 @@ private:
     Ring<Capacity> ring;
     // E's per-packet writes and R's per-packet writes on separate cache lines (each packet moved one shared line both
     // ways). front_waiters, written only by a waiting front, sits with R's group: R reads it at every Retire.
-    std::uint64_t next_number{0}; ///< E's
+    alignas(64) std::uint64_t next_number{0}; ///< E's
     std::atomic<std::uint64_t> posted_published{0}; ///< E's next_number, published for other threads
     std::atomic<std::uint64_t> guest_write_mark{0}; ///< N1: E's, see PublishGuestWriteMark
     alignas(64) std::atomic<std::uint64_t> played{0};

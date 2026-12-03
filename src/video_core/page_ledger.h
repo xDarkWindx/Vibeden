@@ -374,16 +374,16 @@ void ForEachUncoveredRun(std::span<const Range> leaving, std::span<const Range> 
 ///  2. for each page left with no image (ForEachUncoveredRun; the incoming ranges count as staying), the pending
 ///     position takes `position` first and the live bit goes off after: a packet already posted may re-create an image
 ///     there and read the memory, so the guard passes from the bit to the position with no gap. 10.142 U3-B1: the
-///     caller gives PostedPublished() + 1, and a waiter clips it to Posted().
-/// `sink` has Set(Range), Raise(PageRun, position) and Clear(PageRun); LedgerWriter is the emulator's.
+///     writer takes PostedPublished() + 1, and a waiter clips it to Posted().
+/// `sink` has Set(Range), Raise(PageRun) and Clear(PageRun); LedgerWriter is the emulator's.
 template <class Sink>
-void Retire(Sink& sink, std::uint64_t position, std::span<const Range> leaving, std::span<const Range> staying,
+void Retire(Sink& sink, std::span<const Range> leaving, std::span<const Range> staying,
             std::span<const Range> incoming, std::vector<PageRun>& scratch) {
     for (const Range& range : incoming) {
         sink.Set(range);
     }
     ForEachUncoveredRun(leaving, staying, incoming, scratch, [&](const PageRun& run) {
-        sink.Raise(run, position);
+        sink.Raise(run);
         sink.Clear(run);
     });
 }
@@ -391,20 +391,26 @@ void Retire(Sink& sink, std::uint64_t position, std::span<const Range> leaving, 
 /// The emulator's sink: the ledger's live bits and pending positions (made and dropped together, with the render marks).
 /// `retire_epoch` (10.153 U4, the ledger's RetireEpoch): moved once per Retire that takes a page off, before the first
 /// position is raised, so that the back's render target memo (keyed by it) misses and marks again after an image left.
+template <class ReadPosition>
 struct LedgerWriter {
     LiveImagePages& live;
     PendingPositions& pending;
+    ReadPosition read_position;
     std::atomic<std::uint64_t>* retire_epoch{};
-    bool epoch_moved{};
+    bool position_sampled{};
+    std::uint64_t position{};
 
     void Set(const Range& range) {
         live.Set(range.address, range.size);
     }
-    void Raise(const PageRun& run, std::uint64_t position) {
-        if (retire_epoch != nullptr && !epoch_moved) {
-            // Release: a back that reads the new epoch (acquire) and marks again finds the bits as they are now.
-            retire_epoch->fetch_add(1, std::memory_order_release);
-            epoch_moved = true;
+    void Raise(const PageRun& run) {
+        if (!position_sampled) {
+            if (retire_epoch != nullptr) {
+                // A post that still saw the old epoch published its predecessor before this sample.
+                retire_epoch->fetch_add(1, std::memory_order_seq_cst);
+            }
+            position = read_position();
+            position_sampled = true;
         }
         if (position == 0) {
             return; // no source (RetirePosition): R played every posted packet, none is left to cover
@@ -984,7 +990,7 @@ public:
     /// keys its render target memo by it, so a target whose image left is marked (and its position raised) again at the
     /// next post instead of being skipped as already marked.
     [[nodiscard]] std::uint64_t RetireEpoch() const noexcept {
-        return retire_epoch.load(std::memory_order_acquire);
+        return retire_epoch.load(std::memory_order_seq_cst);
     }
     /// The counter LedgerWriter moves (LiveImage::Leave).
     [[nodiscard]] std::atomic<std::uint64_t>* RetireEpochCounter() noexcept {
@@ -1007,7 +1013,7 @@ public:
     /// (render thread off or stopped): no posted packet is left to cover.
     [[nodiscard]] std::uint64_t RetirePosition() const noexcept {
         const std::atomic<std::uint64_t>* const source = retire_source.load(std::memory_order_acquire);
-        return source != nullptr ? source->load(std::memory_order_acquire) + 1 : 0;
+        return source != nullptr ? source->load(std::memory_order_seq_cst) + 1 : 0;
     }
 
     // ---- The session ------------------------------------------------------------------------------------------------
@@ -1081,7 +1087,7 @@ private:
     ActiveReportPages* active_reports{};
     PendingPositions* registrations{}; ///< render_marks=verify only (CreateRegistrationShadow)
     /// RetireEpoch: moved by the live image's writer, read by the back.
-    std::atomic<std::uint64_t> retire_epoch{};
+    alignas(64) std::atomic<std::uint64_t> retire_epoch{};
     /// The render channel's published post counter (SetRetireSource); null with no render thread running.
     std::atomic<const std::atomic<std::uint64_t>*> retire_source{};
     GpuWrittenPages gpu_written;
@@ -1196,8 +1202,8 @@ void Leave(PageLedger& ledger, const Cache& cache, Id id, std::span<const Range>
             }
         });
     }
-    LedgerWriter sink{*live, *pending, ledger.RetireEpochCounter()};
-    Retire(sink, ledger.RetirePosition(), scratch.leaving, scratch.staying, incoming, scratch.runs);
+    LedgerWriter sink{*live, *pending, [&ledger] { return ledger.RetirePosition(); }, ledger.RetireEpochCounter()};
+    Retire(sink, scratch.leaving, scratch.staying, incoming, scratch.runs);
 }
 
 /// JoinImages, after RegisterImage of the image it made (10.159 [D] of U3, adopted in 10.163): the sparse image went live
@@ -1216,8 +1222,8 @@ void DropLeftover(PageLedger& ledger, const Cache& cache, std::span<const Range>
     for (const Range& range : preliminary) {
         cache.ForEachViewInBuckets(range, [&scratch](const Range& view, const auto&) { scratch.staying.push_back(view); });
     }
-    LedgerWriter sink{*live, *pending, ledger.RetireEpochCounter()};
-    Retire(sink, ledger.RetirePosition(), preliminary, scratch.staying, {}, scratch.runs);
+    LedgerWriter sink{*live, *pending, [&ledger] { return ledger.RetirePosition(); }, ledger.RetireEpochCounter()};
+    Retire(sink, preliminary, scratch.staying, {}, scratch.runs);
 }
 
 } // namespace LiveImage

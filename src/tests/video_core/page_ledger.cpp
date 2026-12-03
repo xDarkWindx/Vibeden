@@ -344,9 +344,9 @@ TEST_CASE("live image: a retire raises its pages with the kind Image", "[page-le
     namespace PK = VideoCommon::PendingKind;
     VideoCommon::LiveImagePages live;
     PendingPositions pending;
-    VideoCommon::LiveImage::LedgerWriter writer{live, pending};
+    VideoCommon::LiveImage::LedgerWriter writer{live, pending, [] { return std::uint64_t{9}; }};
     live.Set(0x30000, 0x2000);
-    writer.Raise(VideoCommon::LiveImage::PageRun{0x30, 0x31}, 9);
+    writer.Raise(VideoCommon::LiveImage::PageRun{0x30, 0x31});
     writer.Clear(VideoCommon::LiveImage::PageRun{0x30, 0x31});
     CHECK(pending.PendingUpTo(0x30000, 0x2000, 0, PK::Image) == 9);
     CHECK(pending.PendingUpTo(0x30000, 0x2000, 0, PK::Pool | PK::RenderTarget | PK::Report | PK::Blit) == 0);
@@ -409,9 +409,10 @@ struct CheckingSink {
         steps.push_back('S');
         live.Set(range.address, range.size);
     }
-    void Raise(const LI::PageRun& run, std::uint64_t position) {
+    void Raise(const LI::PageRun& run) {
         steps.push_back('R');
-        LI::LedgerWriter{live, pending}.Raise(run, position);
+        LI::LedgerWriter writer{live, pending, [&] { return played + 1; }};
+        writer.Raise(run);
     }
     void Clear(const LI::PageRun& run) {
         steps.push_back('C');
@@ -490,7 +491,7 @@ TEST_CASE("live image: the same page in two buckets of the cache's table", "[pag
 TEST_CASE("live image: a sparse image is live by segment, and leaves by segment", "[page-ledger]") {
     LiveImagePages live{24};
     PendingPositions pending{24};
-    LI::LedgerWriter writer{live, pending};
+    LI::LedgerWriter writer{live, pending, [] { return std::uint64_t{41}; }};
     // A sparse image of 0x4000 bytes in two segments that translate to unrelated device pages.
     const LI::Range contiguous{0x20000, 0x4000};
     const std::array<LI::Range, 2> segments{LI::Range{0x20000, 0x2000}, LI::Range{0x90000, 0x2000}};
@@ -505,7 +506,7 @@ TEST_CASE("live image: a sparse image is live by segment, and leaves by segment"
     CHECK(live.Any(0x50000, 1));
     // It leaves by segment: both go, the position on each.
     std::vector<LI::PageRun> scratch;
-    LI::Retire(writer, 41, segments, {}, {}, scratch);
+    LI::Retire(writer, segments, {}, {}, scratch);
     CHECK_FALSE(live.Any(0x20000, 0x2000));
     CHECK_FALSE(live.Any(0x90000, 0x2000));
     CHECK(pending.PendingUpTo(0x91000, 1, 40) == 41);
@@ -525,7 +526,7 @@ TEST_CASE("live image: the position is raised before the bit goes, and a swap se
     const std::array<LI::Range, 1> incoming{LI::Range{0x32000, 0x4000}};
     CheckingSink sink{live, pending, incoming, 20};
     std::vector<LI::PageRun> scratch;
-    LI::Retire(sink, 21, leaving, {}, incoming, scratch); // PostedPublished() == 20: the caller gives 21
+    LI::Retire(sink, leaving, {}, incoming, scratch); // PostedPublished() == 20: the caller gives 21
     CHECK(sink.position_before_clear);
     CHECK(sink.incoming_before_clear);
     CHECK(sink.steps == std::vector<char>{'S', 'R', 'C'});
@@ -584,7 +585,6 @@ TEST_CASE("live image stress: the writer retires while a reader reads the bit, t
             }
         }
     });
-    LI::LedgerWriter writer{live, pending};
     std::vector<LI::PageRun> scratch;
     for (std::uint64_t round = 1; round <= 2000; ++round) {
         const std::uint64_t page = round % 64;
@@ -592,7 +592,8 @@ TEST_CASE("live image stress: the writer retires while a reader reads the bit, t
         const std::array<LI::Range, 1> incoming{LI::Range{page << 12, 0x1000}};
         const std::span<const LI::Range> swap = (round % 2) != 0 ? std::span<const LI::Range>{incoming}
                                                                   : std::span<const LI::Range>{};
-        LI::Retire(writer, round, leaving, {}, swap, scratch);
+        LI::LedgerWriter writer{live, pending, [round] { return round; }};
+        LI::Retire(writer, leaving, {}, swap, scratch);
         writer.Set(LI::Range{page << 12, 0x1000});
     }
     stop.store(true);
@@ -1284,9 +1285,9 @@ TEST_CASE("render marks: the live image is read before the position, and a live 
     read = RM::ReadRange(live, pending, 0x4000, 4, 3);
     CHECK(read.live_image);
     std::vector<LI::PageRun> scratch;
-    LI::LedgerWriter writer{live, pending};
+    LI::LedgerWriter writer{live, pending, [] { return std::uint64_t{8}; }};
     const std::array<LI::Range, 1> leaving{LI::Range{0x4000, 0x1000}};
-    LI::Retire(writer, 8, leaving, {}, {}, scratch);
+    LI::Retire(writer, leaving, {}, {}, scratch);
     read = RM::ReadRange(live, pending, 0x4000, 4, 3);
     CHECK_FALSE(read.live_image);
     CHECK(read.position == 8);
@@ -1327,9 +1328,9 @@ TEST_CASE("render marks: a retire with a packet in preparation waits for everyth
     PendingPositions pending{24};
     live.Set(0x8000, 0x1000);
     std::vector<LI::PageRun> scratch;
-    LI::LedgerWriter writer{live, pending};
+    LI::LedgerWriter writer{live, pending, [] { return std::uint64_t{21}; }};
     const std::array<LI::Range, 1> leaving{LI::Range{0x8000, 0x1000}};
-    LI::Retire(writer, 21, leaving, {}, {}, scratch);
+    LI::Retire(writer, leaving, {}, {}, scratch);
     RM::StreamInputs in = Inputs(15, 20);
     const RM::LedgerRead read = RM::ReadRange(live, pending, 0x8000, 4, in.played);
     in.live_image = read.live_image;
@@ -1589,30 +1590,70 @@ TEST_CASE("retire epoch: moved once by each retire that takes a page off, before
     PendingPositions pending{24};
     std::atomic<std::uint64_t> epoch{3};
     live.Set(0x1000, 0x3000);
+    const auto read_position = [] { return std::uint64_t{9}; };
     struct EpochSink {
-        LI::LedgerWriter writer;
+        LI::LedgerWriter<decltype(read_position)> writer;
         std::atomic<std::uint64_t>* epoch;
         std::vector<std::uint64_t> seen{};
         void Set(const LI::Range& range) {
             writer.Set(range);
         }
-        void Raise(const LI::PageRun& run, std::uint64_t position) {
-            writer.Raise(run, position);
+        void Raise(const LI::PageRun& run) {
+            writer.Raise(run);
             seen.push_back(epoch->load());
         }
         void Clear(const LI::PageRun& run) {
             writer.Clear(run);
         }
-    } sink{LI::LedgerWriter{live, pending, &epoch}, &epoch};
+    } sink{{live, pending, read_position, &epoch}, &epoch};
     const std::array<LI::Range, 2> leaving{LI::Range{0x1000, 0x1000}, LI::Range{0x3000, 0x1000}};
     std::vector<LI::PageRun> runs;
-    LI::Retire(sink, 9, leaving, {}, {}, runs);
+    LI::Retire(sink, leaving, {}, {}, runs);
     CHECK(sink.seen == std::vector<std::uint64_t>{4, 4});
     // A retire with no source (render thread stopped) still moves it: the memo misses, which only marks again.
-    LI::LedgerWriter idle{live, pending, &epoch};
+    LI::LedgerWriter idle{live, pending, [] { return std::uint64_t{0}; }, &epoch};
     const std::array<LI::Range, 1> last{LI::Range{0x2000, 0x1000}};
-    LI::Retire(idle, 0, last, {}, {}, runs);
+    LI::Retire(idle, last, {}, {}, runs);
     CHECK(epoch.load() == 5);
+}
+
+TEST_CASE("retire epoch: packets that hit the old epoch are covered before the live bit clears",
+          "[page-ledger]") {
+    LiveLedger state{10};
+    ModelCache cache;
+    cache.images.push_back(Plain(0x4000, 0x1000));
+    LI::Scratch scratch;
+    cache.Register(state.ledger, 0, scratch);
+    const std::uint64_t old_epoch = state.ledger.RetireEpoch();
+    VideoCommon::RenderPages::MarkingKey memo;
+    memo.Take(1, 2, old_epoch);
+
+    SECTION("two posts already hit the memo before the writer raises the epoch") {
+        for (std::uint64_t packet : {11, 12}) {
+            REQUIRE(memo.Same(1, 2, state.ledger.RetireEpoch()));
+            state.posted_published.store(packet, std::memory_order_seq_cst);
+        }
+        cache.Unregister(state.ledger, 0, scratch);
+        CHECK(state.Position(0x4000) == 13);
+    }
+
+    SECTION("a position sample cannot let two more posts hit the old memo") {
+        auto& ledger = state.ledger;
+        const auto sample = [&] {
+            const std::uint64_t position = ledger.RetirePosition();
+            for (std::uint64_t packet : {11, 12}) {
+                if (memo.Same(1, 2, ledger.RetireEpoch())) {
+                    state.posted_published.store(packet, std::memory_order_seq_cst);
+                }
+            }
+            return position;
+        };
+        LI::LedgerWriter writer{*ledger.LiveImages(), *ledger.Pending(), sample, ledger.RetireEpochCounter()};
+        const std::array leaving{LI::Range{0x4000, 0x1000}};
+        LI::Retire(writer, leaving, {}, {}, scratch.runs);
+        CHECK_FALSE(state.Live(0x4000));
+        CHECK(state.Position(0x4000) >= state.posted_published.load());
+    }
 }
 
 TEST_CASE("render marks (10.163): the consumers' questions by kind; a pending use of kind K is kind K and a position "
@@ -1648,8 +1689,8 @@ TEST_CASE("render marks (10.163): the consumers' questions by kind; a pending us
     // An image: live now (whatever the position), or retired for a packet not played yet.
     live.Set(0x80000, 0x1000);
     CHECK(RM::LedgerImage(live, pending, 0x80000, 4, 1000));
-    VideoCommon::LiveImage::LedgerWriter writer{live, pending};
-    writer.Raise(VideoCommon::LiveImage::PageRun{0x80, 0x80}, 40);
+    VideoCommon::LiveImage::LedgerWriter writer{live, pending, [] { return std::uint64_t{40}; }};
+    writer.Raise(VideoCommon::LiveImage::PageRun{0x80, 0x80});
     writer.Clear(VideoCommon::LiveImage::PageRun{0x80, 0x80});
     CHECK(RM::LedgerImage(live, pending, 0x80000, 4, 39));
     CHECK_FALSE(RM::LedgerImage(live, pending, 0x80000, 4, 40));
