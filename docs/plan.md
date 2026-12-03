@@ -13,7 +13,7 @@ Atualizado: 2026-12-03 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.205) | UB0 e Dekker aprovados no diff. `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` entregues (`10.201`–`10.204`, diffs no revisor). Delta `10.205` de `UB2-A` no revisor; `HT3` liberado no codador. Build MSVC ao fim da fila. | revisor (`10.205` + 4 diffs) e codador (`HT3`) | `critical-path-study.md` 10.201–10.205 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.206) | GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A aguarda UB2A-B3. HT3 liberado. Build MSVC ao fim da fila. | planejador (UB2-A) e codador (HT3) | `critical-path-study.md` 10.201–10.206 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,19 +30,19 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- **Quatro destravamentos de alto retorno (`10.185`–`10.205`):**
+- **Quatro destravamentos de alto retorno (`10.185`–`10.206`):**
   1. **`DC3-F2` (`1c76d897`) + `FN2-F1` (`f43c9dce`) — entregues!** Tiram os custos que causaram +1,3 ms no `DC3`, destravando `DC3`, `IU1`, `DC4b` e o re-par de cauda de `U4`.
   2. **`GR1-F1` (`verify`, `cef42c45`) — entregue → `GR2` (`owner`):** teto medido em `fa8f6f1` (`#11`–`#14`) provou ~1 ms e −285 ms/s de `Cache locks: other` + 125× menos slow reads no Ocarina.
   3. **`BW-F1` (`verify`, `67b93a5f`) — entregue → `BW3`:** `BW2` provou `disagree=0` em 1.010.965 escritas e **65,8%** das escritas do FE pulando `buffer_cache.mutex`; `BW-F1` remove o bug de 1,08 bi de páginas `Clean` revogadas e cobre `SynchronizeMemoized`.
-  4. **`UB2-A/B` (*wait-free*):** censo `UB0` mostrou uniformes em **90 ms/s** (Ocarina) e **87 ms/s** (FE), com 98%/88% dos keeps mortos por `epoch` + `new_binding`; delta de visibilidade por estágio (`10.205`) em 1 rodada no revisor.
+  4. **`UB2-A/B` (*wait-free*):** censo UB0 mostrou uniformes em 90 ms/s (Ocarina) e 87 ms/s (FE). Dreno por estágio conferido. Classificação de verify aguarda UB2A-B3 (10.206).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Parecer em rodada única do delta `10.205` (`UB2-A`) + revisão dos 4 diffs entregues (`cef42c45`, `1c76d897`, `f43c9dce`, `67b93a5f`) | `inbox/reviewer.md` |
-| Codador | `HT3` (`staged`) liberado já; `UB2-A` → `UB2-B` entram assim que `10.205` aprovar | `inbox/coder.md` |
-| Planejador | Despachar `UB2-A/B` após `10.205`, fechar `U4` pós re-par de cauda, e abrir desenhos de `GR2` (com teste integrado de texturas) e `BW3` após `verify=0` no Windows | `critical-path-study.md` 10.205 |
+| Revisor | Delta de UB2A-B3 e diff de HT3 quando chegarem | `inbox/reviewer.md` |
+| Codador | HT3 (`staged`) liberado. UB2-A/B aguardam UB2A-B3 | `inbox/coder.md` |
+| Planejador | Fechar UB2A-B3, fechar U4 pós re-par de cauda e abrir GR2 e BW3 após validações do Windows | `critical-path-study.md` 10.206 |
 | Testador / usuário | Build MSVC da leva + rodada pós `DC3-F2` + `FN2-F1` + `GR1-F1` + `BW-F1` + `UB2` + re-par de cauda `U4` no Ocarina; FE na AMD (`QCW`); `F1`/`Q1`/`T2`; Ocarina `High` sem grama; jogos secundários | `windows-pending.md` |
 | Neon | D1-B1 (`10.69`); recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.69, 10.84 |
 

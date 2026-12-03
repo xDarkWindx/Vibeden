@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0 e Dekker `aprovados`. `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` `entregues` (diffs no revisor). Delta de `UB2-A` (dreno por estágio + `verify`, `10.205`) no revisor; `HT3` liberado no codador. Build MSVC ao fim da fila. | 10.193–10.205 |
+| Desserialização (RFC externa) | GR1-F1, DC3-F2, FN2-F1 e BW-F1 `aprovados` no diff (10.206). UB2-A `bloqueado` no desenho (UB2A-B3). HT3 segue liberado. Build MSVC ao fim da fila. | 10.193–10.206 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7903,3 +7903,53 @@ Responde à parada do codador em `10.204` (`vk_graphics_pipeline.cpp:2774-2780`,
      - **Falso** (escrita já estava publicada **antes** do dreno do estágio — inclusive entre estágios — ou a escrita concorrente foi em página sem interseção): conta **`missed_invalidation`** (bug real, exige `0`).
 
 3. **Casos e mutantes (somados aos de `10.189` §4 e `10.191` §3):** (a) reprodução `10.204` com duas threads sincronizadas: escrita externa publicada entre estágio 0 e estágio 1 do mesmo draw invalida o keep no dreno de entrada do estágio 1 e lê o valor novo (`2`); (b) em `verify`, se um defeito pular o dreno antes do estágio 1 após a escrita já publicada (`seq <= stage_pub_before`), conta `missed_invalidation` (não `concurrent_external_write`); (c) escrita concorrente em página intersectante publicada **após** `stage_pub_before` conta `concurrent_external_write`, enquanto escrita concorrente em página sem interseção continua contando `missed_invalidation`; (d) no caminho normal (`on`), descarte pelo pré-filtro faz 0 escritas em `pending_ext_pages`, `has_ext_pages` e nos contadores de `verify`. Mutantes: drenar só antes do estágio 0 (reproduz `10.204` e falha em (a)/(b)); ler `stage_pub_before` depois de `DrainQuietUniformWrites()`; absolver mismatch por escrita em balde não intersectado.
+
+### 10.206 Parecer de 10.205 e dos quatro diffs de 10.201–10.204 (revisor, 2026-12-03, sobre `a831169f`)
+
+**Veredito.** `UB2-A` bloqueado no desenho em um ponto, `UB2A-B3`. `GR1-F1` (`cef42c45`),
+`DC3-F2` (`1c76d897`), `FN2-F1` (`f43c9dce`) e `BW-F1` (`67b93a5f`) aprovados no diff,
+com GR1-F1 e BW-F1 em `verify`. A rodada Windows segue pendente.
+
+- **[B] UB2A-B3 — `verify` pode esconder a invalidação perdida que habilita a promoção.** O filtro
+  comprime páginas por `page & 63` (`buffer_cache_base.h:760–769`). Uma escrita após a entrada do
+  estágio em B, a 256 KiB de A, põe número novo no mesmo balde e absolve uma divergência anterior
+  do UBO em A. Além disso, em 10.205 §2 o aviso real é publicado antes de reservar a sequência, e
+  a sequência é reservada antes de gravar o balde. É possível drenar um aviso anterior ao estágio
+  que só recebe número depois, ou ler a divergência de uma escrita concorrente antes do carimbo.
+  A sonda com a máscara real confirmou os três resultados do classificador proposto. **Fecha quando**
+  uma escrita de outra faixa, um aviso já drenado e um aviso só publicado depois da comparação
+  deixam de absolver a divergência. Eu manteria o dreno por estágio e o filtro no modo rápido.
+  Só em `verify`, registraria intervalo real e ordem no mesmo ponto lógico da publicação e da
+  fronteira do estágio. Época global sem faixa, estouro e publicação incompleta ficam como
+  inconclusivos, contados à parte. Para promoção, `missed_invalidation=0` precisa vir acompanhado
+  de cobertura suficiente dos casos inconclusivos. Testar a colisão, as duas janelas de publicação
+  e um aviso intersectante posterior à leitura. Medir A separado de B: o custo do filtro e do dreno
+  por estágio deve aparecer ao lado dos keeps recuperados e do tempo de uniformes na trás.
+- **[D] GR1-F1 — conferir representatividade antes de promover.** A confirmação no transporte volta
+  só após o pouso e o desarme recusa geração antiga. Quando há textura em qualquer página da leitura,
+  a área fica fora do desarme (`gpu.cpp:484–532`, `memory.cpp:1091–1162`,
+  `vk_rasterizer.cpp:5973–6003`). Isso protege o recorte de GR1. A rodada precisa observar
+  `disagree=0`, quantas leituras ficaram protegidas e o custo das consultas dentro das travas.
+  Para GR2, vale o teste integrado com rearmação da imagem e leitura curta ao lado. Um zero
+  sem passagem pelo cenário de imagem não demonstra cobertura desse cenário.
+- **[D] DC3-F2 — separar CPU economizada de pages contadas.** A tradução reaproveita a geração de
+  mapa, a cobertura reaproveita somente a época confirmada, e a retirada fecha também em exceção
+  (`page_ledger.h:397–455,1297–1320`, `vk_rasterizer.cpp:1260–1319,4774–4832`). No hit ainda
+  sem cobertura há renovação de posições, mas `marked_pages` é somado só no caminho de tradução.
+  O critério no FE é tempo de marcação (antes 8,35 ms/s), junto de confirmações, renovações e
+  alocação fria. O re-par de cauda no Ocarina continua sendo o portão de U4 padrão.
+- **[D] FN2-F1 — conferir onde ficou a espera.** A composição imediata conserva a espera original,
+  e a tardia usa o despertar auxiliar sem depender do espaço na fila do produtor
+  (`gpu.cpp:585–657`, `gpu_thread.cpp:70–149,236–243`, `sync_requests.h:36–45,156–162`).
+  Em jogo, testar canal suspenso, fechamento e ausência do travamento de 10.185 no FE. Medir
+  sinal + invalidação, apresentação e cauda. Se o sinal ficar mais barato e a cauda seguir pior,
+  auditar o dreno da render e a apresentação antes de mexer de novo no sinal.
+- **[D] BW-F1 — confirmar o corte na soltura.** No upload sem mudança, o atalho volta antes de
+  mexer nas páginas. A dobra de claims está antes da consulta memoizada e da saída por estado
+  limpo (`word_manager.h:319–380`, `buffer_cache.h:3434–3447`). Conferir reclassificações e
+  tempo de soltura na praça do FE, junto de `disagree=0`. Os produtores reais de claims são
+  de BW3, que continua aguardando a fronteira integrada antes de `self`.
+
+**Rodou.** Leitura dos quatro diffs e dos chamadores, uma sonda C++ do desenho de UB2-A com
+três classificações incorretas reproduzidas. As suítes já relatadas em 10.201–10.204 não foram
+repetidas. Build MSVC, apresentação Vulkan e partidas aguardam Windows.
