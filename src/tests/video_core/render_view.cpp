@@ -5641,21 +5641,18 @@ TEST_CASE("render pages U4: the render target memo misses after a retire moved t
     CHECK_FALSE(key.Same(2, 7, 3));
     key = {};
     CHECK_FALSE(key.Same(1, 7, 3)); // a channel change drops it
-    // The per-range cache: a range marked in epoch 3 is a Hit there and a miss in epoch 4, in the same generation.
     RP::MarkedRangeCache cache;
-    constexpr RP::MarkedRangeCache::Range range{0x10000, 0x2000};
-    CHECK(cache.Prepare(7, 3));
-    cache.InsertStable(1, &range, 1, true, 7, 7);
-    CHECK_FALSE(cache.Prepare(7, 3));
-    CHECK(cache.Lookup(1, range.gpu_addr, range.size) == Outcome::Hit);
-    CHECK(cache.Prepare(7, 4));
-    CHECK(cache.Lookup(1, range.gpu_addr, range.size) == Outcome::MissCold);
-    // Under sticky the epoch is always 0: only the generation drops the entries, as before.
-    RP::MarkedRangeCache sticky;
-    CHECK(sticky.Prepare(7));
-    sticky.InsertStable(1, &range, 1, true, 7, 7);
-    CHECK_FALSE(sticky.Prepare(7));
-    CHECK(sticky.Lookup(1, range.gpu_addr, range.size) == Outcome::Hit);
+    CHECK(cache.Prepare(7));
+    RP::MarkedRangeCache::Surface surface;
+    surface.ranges.push_back({0x20000, 0x2000});
+    surface.confirmed = true;
+    surface.confirmed_epoch = 2;
+    cache.InsertSurface(1, 0x10000, 0x2000, std::move(surface));
+    CHECK_FALSE(cache.Prepare(7));
+    REQUIRE(cache.Find(1, 0x10000, 0x2000));
+    CHECK(cache.Find(1, 0x10000, 0x2000)->ranges[0].address == 0x20000);
+    CHECK(cache.Prepare(9));
+    CHECK(cache.Lookup(1, 0x10000, 0x2000) == Outcome::MissCold);
 }
 
 TEST_CASE("render pages U4: a kept pool answers its last use, not its marking, for a write after the marking packet "

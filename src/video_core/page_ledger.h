@@ -55,6 +55,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "common/scope_exit.h"
 #include "video_core/gpu_written_pages.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/render_pages.h"
@@ -244,7 +245,7 @@ public:
     }
     /// The writer: pages [first_page, last_page] hold no image any more. Release: the position raised before is seen by
     /// a reader that sees the bit gone.
-    void ClearPages(std::uint64_t first_page, std::uint64_t last_page) {
+    void ClearPages(std::uint64_t first_page, std::uint64_t last_page) noexcept {
         ForEachWord(first_page, last_page, [](std::atomic<std::uint64_t>& word, std::uint64_t mask) {
             word.fetch_and(~mask, std::memory_order_release);
         });
@@ -260,6 +261,20 @@ public:
                         any = any || (word.load(std::memory_order_acquire) & mask) != 0;
                     });
         return any;
+    }
+
+    /// A memo may skip a pending position only if the whole range is protected by live images.
+    [[nodiscard]] bool All(std::uint64_t address, std::uint64_t size) const noexcept {
+        const std::uint64_t end = address + size - 1;
+        if (size == 0 || end < address || (end >> RenderPages::kPageBits) >= pages) {
+            return false;
+        }
+        bool all = true;
+        ForEachWord(address >> RenderPages::kPageBits, end >> RenderPages::kPageBits,
+                    [&all](const std::atomic<std::uint64_t>& word, std::uint64_t mask) {
+                        all = all && (word.load(std::memory_order_acquire) & mask) == mask;
+                    });
+        return all;
     }
 
 private:
@@ -382,6 +397,11 @@ void Retire(Sink& sink, std::span<const Range> leaving, std::span<const Range> s
     for (const Range& range : incoming) {
         sink.Set(range);
     }
+    SCOPE_EXIT noexcept {
+        if constexpr (requires { sink.Finish(); }) {
+            sink.Finish();
+        }
+    };
     ForEachUncoveredRun(leaving, staying, incoming, scratch, [&](const PageRun& run) {
         sink.Raise(run);
         sink.Clear(run);
@@ -389,8 +409,8 @@ void Retire(Sink& sink, std::span<const Range> leaving, std::span<const Range> s
 }
 
 /// The emulator's sink: the ledger's live bits and pending positions (made and dropped together, with the render marks).
-/// `retire_epoch` (10.153 U4, the ledger's RetireEpoch): moved once per Retire that takes a page off, before the first
-/// position is raised, so that the back's render target memo (keyed by it) misses and marks again after an image left.
+/// The position is sampled once after opening an odd epoch. Coverage can be confirmed again only after the writer
+/// has handed every successfully retired range from its live bits to its pending position (10.195, 10.199).
 template <class ReadPosition>
 struct LedgerWriter {
     LiveImagePages& live;
@@ -399,6 +419,18 @@ struct LedgerWriter {
     std::atomic<std::uint64_t>* retire_epoch{};
     bool position_sampled{};
     std::uint64_t position{};
+    bool epoch_open{};
+
+    ~LedgerWriter() noexcept {
+        Finish();
+    }
+
+    void Finish() noexcept {
+        if (epoch_open) {
+            epoch_open = false;
+            retire_epoch->fetch_add(1, std::memory_order_seq_cst);
+        }
+    }
 
     void Set(const Range& range) {
         live.Set(range.address, range.size);
@@ -408,6 +440,7 @@ struct LedgerWriter {
             if (retire_epoch != nullptr) {
                 // A post that still saw the old epoch published its predecessor before this sample.
                 retire_epoch->fetch_add(1, std::memory_order_seq_cst);
+                epoch_open = true;
             }
             position = read_position();
             position_sampled = true;
@@ -418,7 +451,7 @@ struct LedgerWriter {
         pending.Raise(run.first << RenderPages::kPageBits, (run.last - run.first + 1) << RenderPages::kPageBits,
                       position, PendingKind::Image);
     }
-    void Clear(const PageRun& run) {
+    void Clear(const PageRun& run) noexcept {
         live.ClearPages(run.first, run.last);
     }
 };
@@ -992,6 +1025,9 @@ public:
     [[nodiscard]] std::uint64_t RetireEpoch() const noexcept {
         return retire_epoch.load(std::memory_order_seq_cst);
     }
+    [[nodiscard]] static constexpr bool RetireEpochSettled(std::uint64_t epoch) noexcept {
+        return (epoch & 1) == 0;
+    }
     /// The counter LedgerWriter moves (LiveImage::Leave).
     [[nodiscard]] std::atomic<std::uint64_t>* RetireEpochCounter() noexcept {
         return &retire_epoch;
@@ -1045,6 +1081,9 @@ public:
         delete registrations;
         registrations = nullptr;
         retire_source.store(nullptr, std::memory_order_release); // the last session's channel is gone
+        if (!RetireEpochSettled(RetireEpoch())) {
+            retire_epoch.fetch_add(1, std::memory_order_seq_cst);
+        }
         ++sessions;
     }
 
@@ -1258,6 +1297,28 @@ template <class Live, class Pending>
     return ledger_read;
 }
 
+/// A hit with unconfirmed coverage must publish this packet in the pending positions. Recheck the epoch
+/// after the bitmap scan so a retire cannot leave a confirmed entry based on bits it is about to clear.
+template <class EpochReader>
+[[nodiscard]] bool ConfirmImageCoverage(RenderPages::MarkedRangeCache::Surface& surface, const LiveImagePages& live,
+                                        std::uint64_t epoch, EpochReader&& read_epoch) {
+    if (!PageLedger::RetireEpochSettled(epoch)) {
+        return false;
+    }
+    if (surface.confirmed && surface.confirmed_epoch == epoch) {
+        return true;
+    }
+    surface.confirmed = !surface.ranges.empty() &&
+                        std::ranges::all_of(surface.ranges, [&](const auto& range) {
+                            return live.All(range.address, range.size);
+                        }) &&
+                        read_epoch() == epoch;
+    if (surface.confirmed) {
+        surface.confirmed_epoch = epoch;
+    }
+    return surface.confirmed;
+}
+
 /// What the guard waits for before the write lands.
 enum class Wait : std::uint8_t {
     None,  ///< R may play on: the write runs ahead (stamped)
@@ -1419,6 +1480,7 @@ struct Counters {
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Freed::Count)> freed{}; ///< verify, by reason
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Stricter::Count)> stricter{}; ///< verify, by reason
     std::atomic<std::uint64_t> pool_uses{};      ///< kept pool last uses written at a post (not sticky)
+    std::atomic<std::uint64_t> memo_hits{}, memo_confirmed{}, memo_raised{}, memo_allocations{};
     std::atomic<std::uint64_t> rt_remarks{};     ///< render target markings the retire epoch forced (not sticky)
     std::atomic<std::uint64_t> report_feeds{};   ///< reports fed to the active index with exact_query_flush off
     std::atomic<std::uint64_t> disagree{};          ///< process: the ledger waits where sticky runs ahead
@@ -1433,6 +1495,7 @@ struct Counters {
 inline Counters counters;
 
 struct Snapshot {
+    std::uint64_t memo_hits{}, memo_confirmed{}, memo_raised{}, memo_allocations{};
     std::uint64_t waits_all{}, waits_up_to{}, runs_ahead{}, compared{}, pool_uses{}, rt_remarks{}, report_feeds{};
     std::array<std::uint64_t, static_cast<std::size_t>(Freed::Count)> freed{};
     std::array<std::uint64_t, static_cast<std::size_t>(Stricter::Count)> stricter{};
@@ -1455,6 +1518,10 @@ struct Snapshot {
     s.runs_ahead = take(c.runs_ahead);
     s.compared = take(c.compared);
     s.pool_uses = take(c.pool_uses);
+    s.memo_hits = take(c.memo_hits);
+    s.memo_confirmed = take(c.memo_confirmed);
+    s.memo_raised = take(c.memo_raised);
+    s.memo_allocations = take(c.memo_allocations);
     s.rt_remarks = take(c.rt_remarks);
     s.report_feeds = take(c.report_feeds);
     for (std::size_t i = 0; i < s.freed.size(); ++i) {
@@ -1515,6 +1582,10 @@ struct Snapshot {
                 rate(s.rt_remarks);
     }
     line += "; reports fed to the active index with exact_query_flush off " + rate(s.report_feeds);
+    if (s.memo_hits || s.memo_confirmed || s.memo_raised || s.memo_allocations) {
+        line += "; image memo (hits " + rate(s.memo_hits) + ", confirmed " + rate(s.memo_confirmed) +
+                ", raised " + rate(s.memo_raised) + ", allocations " + rate(s.memo_allocations) + ")";
+    }
     return line;
 }
 

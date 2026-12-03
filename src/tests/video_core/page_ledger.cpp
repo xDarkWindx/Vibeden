@@ -840,7 +840,7 @@ TEST_CASE("texture cache live image: a sparse image remapped between JoinImages'
     cache.Register(state.ledger, 1, scratch);
     const std::uint64_t epoch = state.ledger.RetireEpoch();
     LI::DropLeftover(state.ledger, cache, preliminary, scratch);
-    CHECK(state.ledger.RetireEpoch() == epoch + 1);
+    CHECK(state.ledger.RetireEpoch() == epoch + 2);
     CHECK_FALSE(state.Live(0x6101000, 0x2000)); // held by no registered view: off, with the retire position
     CHECK(state.Position(0x6101000) == 61);
     CHECK(state.Position(0x6102000) == 61);
@@ -851,7 +851,7 @@ TEST_CASE("texture cache live image: a sparse image remapped between JoinImages'
     CHECK(state.Live(0x7000000)); // the recorded segment
     // Coverage: the same mapping both times leaves nothing, and moves no epoch.
     LI::DropLeftover(state.ledger, cache, std::vector<LI::Range>{LI::Range{0xb00000, 0x1000}}, scratch);
-    CHECK(state.ledger.RetireEpoch() == epoch + 1);
+    CHECK(state.ledger.RetireEpoch() == epoch + 2);
     CHECK(state.Live(0xb00000));
 }
 
@@ -1571,7 +1571,7 @@ TEST_CASE("render marks: R's registration inside a posted packet is recorded in 
     CHECK(state.Live(0x800000));
 }
 
-TEST_CASE("retire epoch: moved once by each retire that takes a page off, before its position is raised",
+TEST_CASE("retire epoch: opens before the first position and settles after the last clear",
           "[page-ledger]") {
     LiveLedger state{70};
     ModelCache cache;
@@ -1584,11 +1584,11 @@ TEST_CASE("retire epoch: moved once by each retire that takes a page off, before
     cache.Unregister(state.ledger, 1, scratch); // every page stays held by image 0: nothing goes off
     CHECK(state.ledger.RetireEpoch() == before);
     cache.Unregister(state.ledger, 0, scratch); // two pages go off: one move
-    CHECK(state.ledger.RetireEpoch() == before + 1);
+    CHECK(state.ledger.RetireEpoch() == before + 2);
     // The order inside a retire: the epoch moves before the first position is raised.
     LiveImagePages live{24};
     PendingPositions pending{24};
-    std::atomic<std::uint64_t> epoch{3};
+    std::atomic<std::uint64_t> epoch{2};
     live.Set(0x1000, 0x3000);
     const auto read_position = [] { return std::uint64_t{9}; };
     struct EpochSink {
@@ -1605,16 +1605,100 @@ TEST_CASE("retire epoch: moved once by each retire that takes a page off, before
         void Clear(const LI::PageRun& run) {
             writer.Clear(run);
         }
+        void Finish() noexcept {
+            writer.Finish();
+        }
     } sink{{live, pending, read_position, &epoch}, &epoch};
     const std::array<LI::Range, 2> leaving{LI::Range{0x1000, 0x1000}, LI::Range{0x3000, 0x1000}};
     std::vector<LI::PageRun> runs;
     LI::Retire(sink, leaving, {}, {}, runs);
-    CHECK(sink.seen == std::vector<std::uint64_t>{4, 4});
+    CHECK(sink.seen == std::vector<std::uint64_t>{3, 3});
+    CHECK(epoch.load() == 4);
     // A retire with no source (render thread stopped) still moves it: the memo misses, which only marks again.
     LI::LedgerWriter idle{live, pending, [] { return std::uint64_t{0}; }, &epoch};
     const std::array<LI::Range, 1> last{LI::Range{0x2000, 0x1000}};
     LI::Retire(idle, last, {}, {}, runs);
-    CHECK(epoch.load() == 5);
+    CHECK(epoch.load() == 6);
+}
+
+TEST_CASE("retire epoch settles when a second range cannot publish its position", "[page-ledger]") {
+    LiveImagePages live{20};
+    PendingPositions pending{20};
+    std::atomic<std::uint64_t> epoch{0};
+    const auto read_position = [] { return std::uint64_t{11}; };
+    struct FailingSink {
+        LI::LedgerWriter<decltype(read_position)> writer;
+        void Set(const LI::Range& range) { writer.Set(range); }
+        void Raise(const LI::PageRun& run) {
+            if (run.first == 8) {
+                throw std::bad_alloc{};
+            }
+            writer.Raise(run);
+        }
+        void Clear(const LI::PageRun& run) { writer.Clear(run); }
+        void Finish() noexcept { writer.Finish(); }
+    } sink{{live, pending, read_position, &epoch}};
+    const std::array ranges{LI::Range{0x4000, 0x1000}, LI::Range{0x8000, 0x1000}};
+    for (const auto& range : ranges) {
+        sink.Set(range);
+    }
+    std::vector<LI::PageRun> runs;
+    CHECK_THROWS_AS(LI::Retire(sink, ranges, {}, {}, runs), std::bad_alloc);
+    CHECK(epoch.load() == 2);
+    CHECK_FALSE(live.Any(0x4000, 1));
+    CHECK(pending.PendingUpTo(0x4000, 1, 10) == 11);
+    CHECK(live.Any(0x8000, 1));
+
+    const auto next_position = [&] {
+        CHECK(epoch.load() == 3);
+        return std::uint64_t{12};
+    };
+    LI::LedgerWriter next{live, pending, next_position, &epoch};
+    LI::Retire(next, std::span{ranges}.last(1), {}, {}, runs);
+    CHECK(epoch.load() == 4);
+    CHECK(pending.PendingUpTo(0x8000, 1, 11) == 12);
+}
+
+TEST_CASE("live image confirmation requires every page and a valid range", "[page-ledger]") {
+    LiveImagePages live{20};
+    live.Set(0x3f000, 0x1000);
+    live.Set(0x41000, 0x1000);
+    CHECK_FALSE(live.All(0x3f000, 0x3000));
+    live.Set(0x40000, 0x1000);
+    CHECK(live.All(0x3ffff, 0x1002));
+    CHECK_FALSE(live.All(0x40000, 0));
+    CHECK_FALSE(live.All(0xff000, 0x2000));
+    CHECK_FALSE(live.All(UINT64_MAX - 1, 4));
+}
+
+TEST_CASE("DC3-F2 reuses translation while live coverage follows the retire epoch", "[page-ledger]") {
+    namespace RP = VideoCommon::RenderPages;
+    LiveImagePages live{20};
+    RP::MarkedRangeCache cache;
+    REQUIRE(cache.Prepare(1));
+    RP::MarkedRangeCache::Surface surface;
+    surface.ranges.push_back({0x4000, 0x2000});
+    cache.InsertSurface(1, 0x10000, 0x2000, std::move(surface));
+    auto* const hit = cache.Find(1, 0x10000, 0x2000);
+    REQUIRE(hit);
+    std::uint64_t epoch = 0;
+    const auto read_epoch = [&] { return epoch; };
+    CHECK_FALSE(RM::ConfirmImageCoverage(*hit, live, 0, read_epoch));
+    live.Set(0x4000, 0x2000);
+    CHECK(RM::ConfirmImageCoverage(*hit, live, 0, read_epoch));
+    epoch = 1;
+    CHECK_FALSE(RM::ConfirmImageCoverage(*hit, live, 1, read_epoch));
+    CHECK(hit->confirmed_epoch == 0);
+
+    live.ClearPages(4, 4);
+    epoch = 2;
+    CHECK_FALSE(RM::ConfirmImageCoverage(*hit, live, 2, read_epoch));
+    live.Set(0x4000, 0x1000);
+    CHECK_FALSE(RM::ConfirmImageCoverage(*hit, live, 2, [&] { return epoch + 2; }));
+    CHECK(RM::ConfirmImageCoverage(*hit, live, 2, read_epoch));
+    CHECK(hit->confirmed_epoch == 2);
+    CHECK_FALSE(cache.Prepare(1));
+    CHECK(cache.Find(1, 0x10000, 0x2000) == hit);
 }
 
 TEST_CASE("retire epoch: packets that hit the old epoch are covered before the live bit clears",

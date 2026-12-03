@@ -22,8 +22,6 @@ MUTATIONS = {
     # per-range cache), a kept pool without its last use, and a kept pool that drops its ranges without handing them over.
     "memo-epoch-out-of-key": ("        return valid && memory_id == memory_id_ && generation == generation_ && epoch == epoch_;",
                               "        return (void)epoch_, valid && memory_id == memory_id_ && generation == generation_;"),
-    "range-cache-epoch-out-of-key": ("        if (generation == current_generation && epoch == current_epoch) {",
-                                     "        if (generation == current_generation) {"),
     # docs/critical-path-study.md 10.147 DC3-B4: the image a posted dispatch's texture half registers on R, counted apart.
     "dc3-dispatch-images-not-counted": ("    if (playing_dispatch) {\n        counters.dispatch_images.fetch_add(1, std::memory_order_relaxed);",
                                         "    if (false) {\n        counters.dispatch_images.fetch_add(1, std::memory_order_relaxed);"),
@@ -61,9 +59,10 @@ MUTATIONS = {
     "g1-skip-ignores-quiet": ("    return !all_quiet || has_pending_removals;", "    return has_pending_removals || (all_quiet && !all_quiet);"),
     "guard-stable-accepts-in-progress": ("    return before == after && MapGeneration::Stable(before);", "    return before == after;"),
     # PD2-RT-MEMO: the marked range cache.
-    "rt-memo-prepare-no-reset": ("        entries = {};\n        current_generation = generation;\n        current_epoch = epoch;\n        return true;", "        current_generation = generation;\n        current_epoch = epoch;\n        return true;"),
-    "rt-memo-prepare-always-resets": ("        if (generation == current_generation && epoch == current_epoch) {\n            return false;\n        }\n        entries = {};", "        if (false && generation == current_generation) {\n            return false;\n        }\n        entries = {};"),
-    "rt-memo-prepare-silent": ("        current_epoch = epoch;\n        return true;", "        current_epoch = epoch;\n        return false;"),
+    "rt-memo-prepare-no-reset": ("        entries = {};\n        current_generation = generation;\n        return true;", "        current_generation = generation;\n        return true;"),
+    "rt-memo-prepare-always-resets": ("        if (generation == current_generation) {\n            return false;\n        }\n        entries = {};", "        if (false && generation == current_generation) {\n            return false;\n        }\n        entries = {};"),
+    "rt-memo-prepare-silent": ("        current_generation = generation;\n        return true;",
+                                "        current_generation = generation;\n        return false;"),
     "rt-memo-lookup-ignores-memory": ("return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size\n                   ? LookupOutcome::Hit", "return (void(memory_id), entry.gpu_addr == gpu_addr && entry.size == size) ? LookupOutcome::Hit"),
     "rt-memo-lookup-ignores-addr": ("return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size\n                   ? LookupOutcome::Hit", "return entry.memory_id == memory_id && entry.size == size\n                   ? LookupOutcome::Hit"),
     "rt-memo-lookup-ignores-size": ("return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size\n                   ? LookupOutcome::Hit", "return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr\n                   ? LookupOutcome::Hit"),

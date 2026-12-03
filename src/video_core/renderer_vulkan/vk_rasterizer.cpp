@@ -1247,6 +1247,79 @@ struct RasterizerVulkan::PostedDraws {
     /// posted packet then played), when it clears.
     bool rt_marking_uncertain{};
 
+    using ImageSurface = VideoCommon::RenderPages::MarkedRangeCache::Surface;
+
+    struct DispatchImageMemo {
+        VideoCommon::RenderPages::MarkingKey mapping;
+        GPUVAddr tic_address{};
+        Tegra::Texture::TICEntry tic{};
+        ImageSurface surface;
+    };
+    std::array<DispatchImageMemo, 64> dispatch_images;
+
+    bool ReuseImageCoverage(ImageSurface& surface, std::uint64_t epoch, std::uint64_t packet, std::uint8_t kind,
+                            bool counting) {
+        if (!ledger_marks) {
+            return true;
+        }
+        auto& book = VideoCommon::session_page_ledger;
+        const bool was_confirmed = surface.confirmed && surface.confirmed_epoch == epoch;
+        const bool confirmed = VideoCommon::RenderMarks::ConfirmImageCoverage(
+            surface, *book.LiveImages(), epoch, [&] { return book.RetireEpoch(); });
+        if (counting) {
+            auto& counters = VideoCommon::RenderMarks::counters;
+            auto& counter = confirmed ? (was_confirmed ? counters.memo_hits : counters.memo_confirmed)
+                                      : counters.memo_raised;
+            counter.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (!confirmed) {
+            for (const auto& range : surface.ranges) {
+                pending.Raise(range.address, range.size, packet, kind);
+            }
+        }
+        return confirmed;
+    }
+
+    // Publish each translated range even if the descriptor is too fragmented to retain. Never reuse a partial walk.
+    bool MarkImageSurface(Tegra::MemoryManager& memory, GPUVAddr addr, std::uint64_t size, std::uint64_t packet,
+                          std::uint8_t kind, ImageSurface& surface, bool counting, std::uint64_t& segment_count,
+                          std::uint64_t* marked_pages = nullptr) {
+        namespace RP = VideoCommon::RenderPages;
+        if (addr == 0 || size == 0 || addr + size < addr) {
+            return false;
+        }
+        GPUVAddr expected = addr;
+        for (const auto& [gpu_address, length] : memory.GetSubmappedRange(addr, size)) {
+            const auto device_address = memory.GpuToCpuAddress(gpu_address);
+            if (gpu_address != expected || length == 0 || !device_address) {
+                return false;
+            }
+            if (kind == VideoCommon::PendingKind::Blit) {
+                marks.MarkImage(*device_address, length);
+            }
+            marks.MarkRenderTarget(*device_address, length);
+            pending.Raise(*device_address, length, packet, kind);
+            ++segment_count;
+            if (marked_pages != nullptr) {
+                *marked_pages += VideoCommon::RenderView::PagesSpanned(*device_address, length, Core::DEVICE_PAGEBITS);
+            }
+            if (surface.ranges.size() < RP::MarkedRangeCache::MaxSegments) {
+                if (surface.ranges.size() == surface.ranges.capacity()) {
+                    surface.ranges.reserve(RP::MarkedRangeCache::MaxSegments);
+                    if (counting) {
+                        VideoCommon::RenderMarks::counters.memo_allocations.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+                surface.ranges.push_back({*device_address, length});
+            }
+            expected += length;
+        }
+        if (segment_count > RP::MarkedRangeCache::MaxSegments) {
+            surface.ranges.clear();
+        }
+        return expected == addr + size;
+    }
+
     void NoteRenderTargets(Tegra::MemoryManager& memory, const Maxwell& regs, std::uint64_t packet) {
         namespace RV = VideoCommon::RenderView;
         namespace RP = VideoCommon::RenderPages;
@@ -1256,8 +1329,13 @@ struct RasterizerVulkan::PostedDraws {
         // this draw's packet, so the targets are marked (and raised) again. A retire after this read raises its pages to
         // PostedPublished() + 1, which covers this packet (10.142 U3-B1).
         const std::uint64_t epoch = ledger_marks ? VideoCommon::session_page_ledger.RetireEpoch() : 0;
+        const bool settled = VideoCommon::PageLedger::RetireEpochSettled(epoch);
+        // An odd epoch has sampled a retire position but may still be clearing live bits.
         // The fast path of every draw: the same targets in the same mapping, all of them named.
-        if (rt_marked.Same(memory_id, generation, epoch) && !rt_marking_uncertain && rt_key.Matches(regs)) {
+        if (settled && rt_marked.Same(memory_id, generation, epoch) && !rt_marking_uncertain && rt_key.Matches(regs)) {
+            if (ledger_marks && VideoCommon::BackStats::Enabled()) {
+                VideoCommon::RenderMarks::counters.memo_hits.fetch_add(1, std::memory_order_relaxed);
+            }
             return;
         }
         if (ledger_marks && rt_marked.Same(memory_id, generation, rt_marked.epoch) && !rt_marking_uncertain &&
@@ -1265,53 +1343,34 @@ struct RasterizerVulkan::PostedDraws {
             VideoCommon::RenderMarks::counters.rt_remarks.fetch_add(1, std::memory_order_relaxed);
         }
         bool uncertain = false;
+        bool all_confirmed = true;
         std::uint64_t segments = 0;
         const bool counting = VideoCommon::BackStats::Enabled();
-        if (rt_cache.Prepare(generation, epoch) && counting) {
+        if (rt_cache.Prepare(generation) && counting) {
             RV::CheckCounters::Add(RV::checks.rt_mark_range_gen_resets, 1);
         }
-        // The ranges named in full this time, inserted into the cache only once the translation proved stable.
-        std::array<RP::MarkedRangeCache::Range, Maxwell::NumRenderTargets + 1> pending_ranges;
-        std::size_t pending_count = 0;
-        // One GetSubmappedRange per target (the memory manager walks its big pages and joins what continues in device
-        // space) and one translation per segment, instead of one per 4 KiB page. A range marked before in this generation
-        // is not translated again (the marks are sticky).
         const auto mark = [&](GPUVAddr gpu_addr, std::uint64_t size) {
-            if (size == 0) {
-                uncertain = true;
-                return;
-            }
-            switch (rt_cache.Lookup(memory_id, gpu_addr, size)) {
-            case RP::MarkedRangeCache::LookupOutcome::Hit:
+            constexpr auto kind = VideoCommon::PendingKind::RenderTarget;
+            if (auto* surface = rt_cache.Find(memory_id, gpu_addr, size)) {
                 if (counting) {
                     RV::CheckCounters::Add(RV::checks.rt_mark_range_hits, 1);
                 }
-                return;
-            case RP::MarkedRangeCache::LookupOutcome::MissCollision:
-                if (counting) {
-                    RV::CheckCounters::Add(RV::checks.rt_mark_range_collisions, 1);
-                }
-                break;
-            case RP::MarkedRangeCache::LookupOutcome::MissCold:
-                break;
-            }
-            GPUVAddr expected = gpu_addr;
-            for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_addr, size)) {
-                const auto device = memory.GpuToCpuAddress(segment_gpu);
-                if (segment_gpu != expected || segment_size == 0 || !device) {
-                    uncertain = true;
-                    return;
-                }
-                marks.MarkRenderTarget(*device, segment_size);
-                pending.Raise(*device, segment_size, packet, VideoCommon::PendingKind::RenderTarget);
-                ++segments;
-                expected += segment_size;
-            }
-            if (expected != gpu_addr + size) {
-                uncertain = true; // a hole or an unmapped tail
+                all_confirmed &= ReuseImageCoverage(*surface, epoch, packet, kind, counting);
                 return;
             }
-            pending_ranges[pending_count++] = {gpu_addr, size};
+            if (counting &&
+                rt_cache.Lookup(memory_id, gpu_addr, size) == RP::MarkedRangeCache::LookupOutcome::MissCollision) {
+                RV::CheckCounters::Add(RV::checks.rt_mark_range_collisions, 1);
+            }
+            ImageSurface surface;
+            std::uint64_t named_segments = 0;
+            uncertain = !MarkImageSurface(memory, gpu_addr, size, packet, kind, surface, counting, named_segments);
+            segments += named_segments;
+            all_confirmed &= !ledger_marks;
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (!uncertain && !surface.ranges.empty() && RP::GuardStable(generation, memory.CommandMapGeneration())) {
+                rt_cache.InsertSurface(memory_id, gpu_addr, size, std::move(surface));
+            }
         };
         const std::size_t colors = (std::min<std::size_t>)(regs.rt_control.count, Maxwell::NumRenderTargets);
         for (std::size_t index = 0; index < colors && !uncertain; ++index) {
@@ -1333,9 +1392,7 @@ struct RasterizerVulkan::PostedDraws {
         if (!RP::GuardStable(generation, generation_after)) {
             uncertain = true;
         }
-        // PD2-RT-MEMO: only a marking that named every page in a stable generation feeds the cache.
-        rt_cache.InsertStable(memory_id, pending_ranges.data(), pending_count, !uncertain, generation, generation_after);
-        if (VideoCommon::BackStats::Enabled()) {
+        if (counting) {
             RV::CheckCounters::Add(RV::checks.rt_mark_calls, 1);
             RV::CheckCounters::Add(RV::checks.rt_mark_segments, segments);
             if (uncertain) {
@@ -1346,8 +1403,11 @@ struct RasterizerVulkan::PostedDraws {
             rt_marking_uncertain = true; // retried at the next post, which does not take the fast path meanwhile
             return;
         }
-        rt_marked.Take(memory_id, generation, epoch);
-        rt_key.Take(regs);
+        if (settled && all_confirmed &&
+            (!ledger_marks || VideoCommon::session_page_ledger.RetireEpoch() == epoch)) {
+            rt_marked.Take(memory_id, generation, epoch);
+            rt_key.Take(regs);
+        }
     }
 
     /// docs/critical-path-study.md 10.129 B1 (posted_blit=on), E before posting a surface copy: the device pages of both
@@ -3766,7 +3826,9 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     gpu_memory->FlushCaching();
     slot->kind = VideoCommon::RenderView::PacketKind::Clear;
     slot->layer_count = layer_count;
-    if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off || posted_draws->ledger_marks) {
+    const auto& clear = maxwell3d->regs.clear_surface;
+    const bool writes = clear.R || clear.G || clear.B || clear.A || clear.Z || clear.S;
+    if (writes && (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off || posted_draws->ledger_marks)) {
         // PD2-E5-M1: with the targets this clear writes (10.153 U4: and their positions, under render_marks).
         posted_draws->NoteRenderTargets(*gpu_memory, maxwell3d->regs, slot->number);
     }
@@ -4706,13 +4768,16 @@ bool RasterizerVulkan::TryPostDispatch() {
     // view header, then the image's address and size); one the cache binds the null view for (IsValidEntry, asked of the
     // raw entry as VisitImageView asks it) names no image R writes: nothing is marked and the post is not refused.
     const std::uint64_t generation = gpu_memory->CommandMapGeneration();
+    const auto memory_id = gpu_memory->GetID();
+    const auto epoch = posted.ledger_marks ? VideoCommon::session_page_ledger.RetireEpoch() : 0;
     const bool native_tiling = gpu_memory->UsesNativeTiling();
     bool images_named = true;
     std::uint64_t written_images = 0;
     std::uint64_t null_entries = 0;
     std::uint64_t marked_pages = 0;
     // 10.172 item 1: the marking's size (pages, always) and time (with the statistics only: one relaxed load off).
-    const std::uint64_t marking_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+    const bool counting_marks = BackStats::Enabled();
+    const std::uint64_t marking_start = counting_marks ? BackStats::Stamp() : 0;
     pipeline->ForEachWrittenImageIndex(slot.dispatch_half, [&](u32 index) {
         if (!images_named) {
             return;
@@ -4728,11 +4793,28 @@ bool RasterizerVulkan::TryPostDispatch() {
             ++null_entries;
             return;
         }
+        const auto tic = VideoCommon::TextureViewHeader(raw_entry, native_tiling);
+        auto& memo = posted.dispatch_images[index % posted.dispatch_images.size()];
+        constexpr auto kind = VideoCommon::PendingKind::Blit;
+        ++written_images;
+        if (memo.mapping.Same(memory_id, generation, 0) && memo.tic_address == *entry_address && memo.tic == tic) {
+            (void)posted.ReuseImageCoverage(memo.surface, epoch, number, kind, counting_marks);
+            return;
+        }
         const VideoCommon::TextureEntryImage image = VideoCommon::ResolveTextureEntry(raw_entry, native_tiling);
         const std::uint64_t image_size = VideoCommon::CalculateGuestSizeInBytes(image.info);
-        marked_pages += RV::PagesSpanned(image.image_address, image_size, Core::DEVICE_PAGEBITS);
-        images_named = posted.MarkSurfacePages(*gpu_memory, image.image_address, image_size, number);
-        ++written_images;
+        PostedDraws::ImageSurface surface;
+        std::uint64_t segments = 0;
+        images_named = posted.MarkImageSurface(*gpu_memory, image.image_address, image_size, number, kind, surface,
+                                               counting_marks, segments, &marked_pages);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (images_named && !surface.ranges.empty() &&
+            VideoCommon::RenderPages::GuardStable(generation, gpu_memory->CommandMapGeneration())) {
+            memo.mapping.Take(memory_id, generation, 0);
+            memo.tic_address = *entry_address;
+            memo.tic = tic;
+            memo.surface = std::move(surface);
+        }
     });
     // Counted at every post attempt that reached the marking, refused after it or not (what was marked stays).
     RV::PostedDispatchCounters::Add(counters.null_entries, null_entries);

@@ -187,9 +187,18 @@ MUTATIONS = {
     "epoch-after-position": (
         "        if (!position_sampled) {\n            if (retire_epoch != nullptr) {\n"
         "                // A post that still saw the old epoch published its predecessor before this sample.\n"
-        "                retire_epoch->fetch_add(1, std::memory_order_seq_cst);\n            }\n            position = read_position();",
+        "                retire_epoch->fetch_add(1, std::memory_order_seq_cst);\n"
+        "                epoch_open = true;\n            }\n            position = read_position();",
         "        if (!position_sampled) {\n            position = read_position();\n            if (retire_epoch != nullptr) {\n"
-        "                retire_epoch->fetch_add(1, std::memory_order_seq_cst);\n            }"),
+        "                retire_epoch->fetch_add(1, std::memory_order_seq_cst);\n                epoch_open = true;\n            }"),
+    "retire-no-scope-finish": ("            sink.Finish();", "            (void)sink;"),
+    "retire-finishes-before-clear": ("        sink.Raise(run);\n        sink.Clear(run);",
+                                    "        sink.Raise(run);\n        if constexpr (requires { sink.Finish(); }) { sink.Finish(); }\n        sink.Clear(run);"),
+    "memo-confirms-odd-epoch": ("    if (!PageLedger::RetireEpochSettled(epoch)) {", "    if (false) {"),
+    "memo-ignores-epoch-after-scan": ("                        read_epoch() == epoch;",
+                                     "                        (void(read_epoch), true);"),
+    "memo-only-requires-any-live-page": ("                            return live.All(range.address, range.size);",
+                                         "                            return live.Any(range.address, range.size);"),
     # The active report owner (U4-B2): a landing that frees nothing, a page read as its first word's only.
     "active-remove-noop": ("            count.fetch_sub(1, std::memory_order_release);", "            (void)count;"),
     "active-first-page-only": ("        const std::uint64_t pages = (std::min)(last - first, std::uint64_t{kBuckets - 1}) + 1;",

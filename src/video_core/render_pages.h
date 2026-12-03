@@ -10,6 +10,8 @@
 #include <span>
 #include <vector>
 
+#include <boost/container/small_vector.hpp>
+
 #include "video_core/map_generation.h"
 #include "video_core/session_lifecycle.h"
 
@@ -201,9 +203,20 @@ private:
 /// PD2-RT-MEMO (docs/draw-path-plan.md 32.65 2.3, BC1-D6): the render target ranges E already translated and marked in the
 /// current mapping generation. The marks are sticky, so a (memory ID, GPU address, size) tuple marked in generation g needs no
 /// second GetSubmappedRange and MarkRenderTarget until the generation moves: Prepare drops every entry then. Direct mapped,
-/// 64 entries of 24 bytes (1.5 KiB); an entry with size 0 is empty (E never marks an empty range). E's only.
+/// 64 entries; an entry with size 0 is empty. Translation and live coverage have separate lifetimes. E's only.
 class MarkedRangeCache {
 public:
+    struct DeviceRange {
+        std::uint64_t address;
+        std::uint64_t size;
+    };
+    struct Surface {
+        boost::container::small_vector<DeviceRange, 4> ranges;
+        bool confirmed{};
+        std::uint64_t confirmed_epoch{};
+    };
+    static constexpr std::size_t MaxSegments = 32;
+
     static constexpr std::size_t kSlots = 64;
     enum class LookupOutcome : std::uint8_t {
         Hit,           ///< this tuple was inserted in this generation
@@ -211,18 +224,13 @@ public:
         MissCollision, ///< its slot holds another tuple
     };
 
-    /// E, before the lookups of a marking: starts a new generation when `generation` is not the current one (every entry
-    /// goes). Returns whether it did (counted as a generation reset). docs/critical-path-study.md 10.153 U4: `epoch` is the
-    /// page ledger's retire epoch under render_marks other than sticky (0 under sticky): an image that left since the
-    /// entries were inserted took its pages' guard to a position that a later draw's packet passes, so every range is
-    /// marked again (and its position raised to that draw) instead of answering Hit.
-    [[nodiscard]] bool Prepare(std::uint64_t generation, std::uint64_t epoch = 0) noexcept {
-        if (generation == current_generation && epoch == current_epoch) {
+    /// Only mapping changes invalidate translations. The ledger's retire epoch controls coverage inside each entry.
+    [[nodiscard]] bool Prepare(std::uint64_t generation) noexcept {
+        if (generation == current_generation) {
             return false;
         }
         entries = {};
         current_generation = generation;
-        current_epoch = epoch;
         return true;
     }
     [[nodiscard]] LookupOutcome Lookup(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) const noexcept {
@@ -233,6 +241,16 @@ public:
         return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size
                    ? LookupOutcome::Hit
                    : LookupOutcome::MissCollision;
+    }
+    [[nodiscard]] Surface* Find(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
+        Entry& entry = entries[SlotOf(memory_id, gpu_addr, size)];
+        if (size == 0 || entry.memory_id != memory_id || entry.gpu_addr != gpu_addr || entry.size != size) {
+            return nullptr;
+        }
+        return &entry.surface;
+    }
+    void InsertSurface(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size, Surface&& surface) {
+        entries[SlotOf(memory_id, gpu_addr, size)] = Entry{memory_id, gpu_addr, size, std::move(surface)};
     }
     void Insert(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
         if (size == 0) {
@@ -262,6 +280,7 @@ private:
         std::uint64_t memory_id{};
         std::uint64_t gpu_addr{};
         std::uint64_t size{};
+        Surface surface{};
     };
     [[nodiscard]] static std::size_t SlotOf(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
         std::uint64_t hash = memory_id;
@@ -272,7 +291,6 @@ private:
     }
     std::array<Entry, kSlots> entries{};
     std::uint64_t current_generation{~std::uint64_t{0}}; ///< none yet
-    std::uint64_t current_epoch{};
 };
 
 /// docs/critical-path-study.md 10.153 U4: the key of E's render target memo (the fast path of NoteRenderTargets, which
