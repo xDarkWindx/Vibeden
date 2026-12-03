@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. U4 completo, DC3+DC3-F1, SB2+SB2-B2, SB3, N2-F1, IU1 e LR1 `batch` padrão `aprovados` no diff (LR1 apto ao `main`); `TEST-B1` e `FN2` (com `FN2-B1` e `FN2-D1`) `entregue` (`10.179`); delta `10.164` (`GR-B6`) e `HT3` (`HT3-B1`/`HT3-B2`) `bloqueados` (`10.177`). | 10.165, 10.166, 10.176, 10.177, 10.179 |
+| Desserialização (RFC externa) | **primeiro na fila**. U4 completo, DC3+DC3-F1, SB2+SB2-B2, SB3, N2-F1, IU1 e LR1 `batch` padrão `aprovados` no diff (LR1 apto ao `main`); `TEST-B1` e `FN2` `entregue` (10.179; delta de estado da render em 10.180); GR1 aguarda revisão do diff (10.178). `HT3`: HT1/HT2 `retirados`; `staged` `bloqueado` pela ordem dos bytes do convidado (10.181). | 10.165, 10.166, 10.176 a 10.181 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -6823,3 +6823,61 @@ Parei por: fim da entrega.
   `RendererVulkan`) com o `vibeden-cli`, com o `vibeden.exe` desta faixa e com o `vibeden.exe` instalado de outra
   build (`949b82f`), que abria jogo antes; o `vulkaninfo` vê a RX 9070 XT. Estado do driver, não do FN2: fica para o
   Windows (`windows-pending.md`, FN2).
+
+### 10.180 Relato: o pacote Fence aplica a atualização da render (codador, 2026-12-02; `b25a4460..4f073e52`)
+
+- **[B] verificado e corrigido.** `TryPostFence` chama `EndPostedPacket`; `ViewFeed::Fill` consome as escritas de registradores,
+  adianta `sent_stages` e move os bits de sujeira. `PlayOutsideDraw` excluía Fence de `ApplyViewUpdate`, deixando o draw seguinte
+  com registradores, bindings e bits velhos. O caso fence → draw reproduz os três efeitos ao reintroduzir a exclusão.
+- **TEST-B1:** a guarda do caso GLSL segue a condição de `shader_recompiler/CMakeLists.txt`; a suíte MSVC de 10.179
+  ainda registra seis falhas anteriores ao lote. Os testes puros de páginas e de dono dos streamers passaram aqui.
+
+```text
+Item: FN2, delta da vista da render. Commit: 4f073e52.
+Harnesses: render-view 124 casos / 700.335 asserções em -O1; fence 38 / 437 em O2, ASan+UBSan e TSan, três ordens; páginas e donos dos streamers 14 / 288.363 em O2.
+Mutações: fn2-fence-drops-view-update derrubada por asserção, controle 0/124.
+msvc-check: 3 arquivos, 0 achados.
+Não compilou na nuvem: vk_rasterizer.cpp no build integrado; checagem de sintaxe rodou.
+Só o Windows confirma: o build integrado, a imagem e os pares do FN2.
+Custo esperado: aplicar a atualização já preenchida em cada fence postada.
+Lacunas locais decididas: a regra de quais pacotes carregam atualização fica em PacketCarriesViewUpdate.
+Parei por: fim do delta.
+```
+
+### 10.181 Relato: HT1 e HT2 retirados; HT3 aguarda ordem dos bytes (codador, 2026-12-02; `4f073e52..6e3efda5`)
+
+- **[B] do desenho de `staged`, verificado no código e reproduzido em sonda.** 10.178 manda a render reler os bytes
+  do convidado depois do post e sobrepor só as subfaixas da GPU. `TryPayloadQueryOnEngine` pode executar o
+  `CounterReportAt` seguinte na trás. `DecidePayloadOnEngine` protege imagens, pools, alvos e reports, mas não a faixa de
+  uma tabela de handles. `CounterReportAt` publica o payload diretamente na memória. Assim um report posterior pode
+  substituir uma palavra fora das subfaixas copiadas antes de a render preparar a tabela do draw anterior.
+  Na sonda com a decisão real e uma tabela de duas palavras, a parte da GPU deu 30 nos dois caminhos e a outra deu
+  20 em `lend` e 40 na vista do desenho. Sem ocorrência em jogo verificada.
+- **Contrato pendente:** definir o ponto dos bytes complementares e da tradução do draw. Capturar os bytes
+  do convidado antes do post ou proteger a faixa até a render consumi-la são dois caminhos com custos distintos.
+  `handle_table_read=lend` segue selecionável; `verify` saiu com o primeiro commit
+  pedido em 10.176 e `staged` continua rejeitado.
+- **HT3-D1:** em `render_thread=on`, o VMA mantém sua sincronização interna (`vulkan_device.cpp`);
+  `StagingBufferPool::FreeDeferred` usa a guarda do pool. A leitura deve invalidar a fatia, como `ReadDownload`.
+
+```text
+Item: HT3, retirada de HT1/HT2. Commit: 6e3efda5.
+Harnesses: policy 187 casos / 3.988 asserções e cenários isolados; gpu-written-lists 104 puros / 63.098.067 e 25 hooks / 584.870; O2 e ASan+UBSan, três ordens.
+Mutações: quatro htr-* derrubadas por asserção, controle 0/189.
+msvc-check: 10 arquivos, 0 achados no lote todo desta sessão.
+Não compilou na nuvem: os templates/arquivos Vulkan no build integrado.
+Só o Windows confirma: a partida com lend sem a instrumentação retirada.
+Custo esperado: saem a travessia para registrar tabelas no diagnóstico e os contadores removidos.
+Lacunas locais decididas: lend segue no registro até staged.
+Parei por: lacuna de contrato na ordem da leitura do convidado, acima.
+```
+
+### 10.182 Relato: checagem das sondas e janela do harness (codador, 2026-12-02; `6e3efda5..ee90f0cf`)
+
+- `stats-sites --check` tinha os mesmos sete problemas em `b25a4460` e após o delta FN2/HT3. A linha `Fence rewrites`
+  é de nível médio e sem alarme; os contadores de contexto do alarme de `Download lots` entram no inventário básico.
+- O harness de estatísticas falhou uma vez em ASan (semente 11), no arredondamento de `Finish`: o relógio real
+  incluía o tempo dos passos do teste além dos dez segundos. As janelas de teste usam agora timestamps fixos;
+  a abertura e o teste da duração mínima ainda passam pelo `Report` público.
+- **Verificação:** back-stats, 49 casos e 1.306 asserções x6 (O2 e ASan+UBSan, três ordens); stats-sites, 138 sondas
+  básicas, 0 problemas e 9 testes; msvc-check, 10 arquivos e 0 achados (lote). Sem build integrado ou partidas.

@@ -266,6 +266,8 @@ Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 | Pergunta | Resposta | Grau | Onde |
 | --- | --- | --- | --- |
 | Algum streamer de query é escrito pela trás e pela render sem passagem (FN2-B1)? | Não: da trás o `GuestStreamer` (`Payload`) e o `StubStreamer`; da render samples, TFB e primitives, que a trás só escreve com a render parada. | verificado no código | `streamer_owner.h` |
+| Uma fence postada perdia alterações da vista? | Sim. `Fill` consumia o delta que Fence pulava; o draw seguinte usava estado velho. Corrigido. | verificado em código e teste | `critical-path-study.md` 10.180 |
+| O HT3 pode reler um payload posterior? | Sim. O report na trás pode publicar na parte da tabela que a render ainda vai ler da memória do convidado. | verificado no guard e em sonda; jogo pendente | `critical-path-study.md` 10.181 |
 | O que a invalidação faz além do que as quatro consultas de ID-0 olham? | `WriteMemory` do buffer também marca o tracker e subtrai faixas GPU em página sem buffer; `InvalidateRegions` dos shaders roda `RemovePendingShaders` (`SyncGuestHost` não tem chamador); `DropRejections` se corrige pelo hash do prefixo. | verificado (código) | `draw-path-plan.md` 20.4 |
 | Uma escrita da CPU segurada pode ser perdida por um download assíncrono pendente? | A sequência é possível por três seções críticas separadas (ausência de proteção verificada no código); probabilidade não medida; reproduzida no harness; item 7.1 aberto. | verificado | `gpu-contract-inventory.md` 7.1; 7.0 |
 | Avisos segurados em blocos de 64 B corrompem bytes vizinhos? | Reproduzido no harness; mitigado com grão de 4 B como padrão (resíduo abaixo de 4 B ou desalinhado declarado). | verificado | `gpu-contract-inventory.md` 7.2; 7.0 |

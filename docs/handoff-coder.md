@@ -4,8 +4,9 @@ Atualizado: 2026-12-02 · branch `dev`
 
 ## 1. Agora
 
-- **TEST-B1 e FN2** `entregue` (`critical-path-study.md` 10.179, `100bfa0..0928916`); aguardam o revisor e a rodada
-  do Windows (`windows-pending.md`, FN2). Próximo: **HT3** (`inbox/coder.md`).
+- **FN2:** delta da vista da render entregue (10.180, `4f073e52`); revisão e pares do Windows devidos.
+- **HT3:** retirada de HT1/HT2 entregue (`6e3efda5`). `staged` bloqueado: o planejador precisa fechar a ordem dos bytes
+  que a render leria depois do post (10.181). No código, só `lend`.
 - Entregas anteriores ainda sem parecer: seção 4 e `history/handoff-coder-record.md` (2026-12-02).
 
 ## 2. Leia antes de agir
