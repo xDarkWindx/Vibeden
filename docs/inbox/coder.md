@@ -10,7 +10,7 @@ Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não des
 4. **`BW-F1` em `verify` (`10.187` §4 + fronteira `10.188`/`10.189` §5, aprovado em `10.188`; sem promover `self`):** `claimed_epoch` + `FoldPendingClaims()` (lê `target = ClaimedEpoch()` antes dos anéis e grava `folded_epoch = target`) em `OnOutermostTake`, `SynchronizeMemoized` (antes de `DirtyGenerationSum`) e `ForEachModifiedRange` (antes de `!cpu_hint`); revogação só em `changed = (word & ~keep) | (untracked_words[index] & clear_mask)`.
 5. **`HT3` (`handle_table_read=staged`, `10.183` §2, aceito em `10.185`):** fica por último — assim que os 3 ajustes finais de `10.191` (`FN2-F1`, `GR1-F1`, `UB2-A/B`) voltarem aprovados do revisor, eles passam à frente do `HT3`.
 
-**Em revisão final (`critical-path-study.md` `10.191`):** `FN2F1-B1`, `GR1F1-B1`, `UB2-B2`.
+**Parecer 10.192:** FN2-F1, GR1-F1 em `verify` e UB2-A/B aprovados no desenho; despacho pelo planejador.
 **Esperam rodada pós `DC3-F2 + FN2-F1`:** `U4` padrão (re-par de cauda no Ocarina), `DC4b`, `IU1` (e `IU1-D1`); `DC4a` segue não liberado (`10.176` item 4).
 
 **No `dev` (`663a7b6`):** leva 1, T1, T2, N1, N2+N2-F1, B1 (`on` padrão), B2, B2a, F1, Q1, W1 (`carry` padrão), E1–E3, U1–U4, FN1, FN2 (`4f073e52`, deadlock até `FN2-F1`), DC1–DC3+DC3-F1, UB0, UB1, HD1–HD2, HT1/HT2 retirados (`6e3efda5`), SB1–SB3, LR1 (`batch` padrão), IU1, GR1, BW1–BW2, QCW (`query_copy_wait`).

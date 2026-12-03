@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. Despachados ao codador: UB0, ordem Dekker `page_ledger.h`, `DC3-F2` (`10.190` aprovado), `BW-F1` em `verify` e HT3. Três ajustes finais (`FN2F1-B1`, `GR1F1-B1`, `UB2-B2`) enviados ao revisor (`10.191`); U4 padrão espera diff e par de cauda no Ocarina. | 10.188–10.191 |
+| Desserialização (RFC externa) | **primeiro na fila**. FN2-F1, GR1-F1 em verify e UB2-A/B aprovados no desenho. U4 padrão espera diff e cauda. | 10.190, 10.192 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7545,3 +7545,35 @@ desarmar texturas ou ligar GR2) e UB2-B2. A fila já despachada continua aguarda
    - **Medição (Fatia A isolada):** medir o custo do `seq_cst` fence antes de `kept_page_filter` nos ~68,8k reports/s, a taxa de descarte do pré-filtro, quantos avisos chegam aos 64 slots e quantas colisões caem em `epoch`.
 3. **Casos e mutantes:** (a) **remap após a 1ª checagem (durante `NoteMappedGuestWriteChecked`):** `GuardStable(gen_before, gen_after)` falha e chama `note_epoch()`, invalidando o keep no endereço antigo A; (b) segmento sem `GpuToCpuAddress` faz `NoteMappedGuestWriteChecked` retornar `false` e aciona `note_epoch()`; (c) em modo `on`/`pool`, descarte pelo pré-filtro faz 0 escritas em `pending_ext_pages`, `has_ext_pages` e `external_write_pub_serial`; (d) em `verify`, escrita externa concorrente numa página *diferente* não absolve mismatch na página do UBO. Mutantes: checar `GuardStable` antes de `NoteMappedGuestWriteChecked`; ignorar retorno `false` de `NoteMappedGuestWriteChecked`; incrementar serial compartilhado no descarte pelo filtro em modo normal; absolver mismatch com escrita em página sem interseção.
 
+
+### 10.192 Parecer final dos três ajustes de 10.191 sobre `be611e91` (revisor, 2026-12-03)
+
+**Veredito:** FN2F1-B1, GR1F1-B1 no recorte de GR1 e UB2-B2 fechados no desenho. Os três pacotes podem
+seguir para implementação. O desarme de imagens em `owner` continua condicionado ao teste integrado de GR2.
+O padrão de U4 segue aguardando o diff de DC3-F2 e o par de cauda no Ocarina.
+
+- **FN2-F1 aprovado.** Usar a mesma sequência para apresentações e pedidos com waiter preserva a
+  correspondência que `ServeQueued` usa para concluir cada item. `Woken` despacha diretamente e o
+  teste após `FrontWake::Arm()` cobre a transição para o sono de um canal suspenso. Na implementação,
+  confirmar que uma apresentação recusada após `Stop` não reserva um número e que o consumidor
+  libera a trava da espera antes de despachar `TickWork`. A sonda com o enfileiramento existente
+  conferiu que o readback ainda tinha sua fence pendente depois de a primeira apresentação rodar.
+  O teste novo precisa passar pelas duas entradas e pelos dois caminhos de sono. No FE, medir
+  `signal fence + memory invalidate`, espera até a composição e quadros acima de 40 ms.
+- **GR1-F1 aprovado em `verify`.** A rearmação da imagem mesmo com `forced_flushed` e a prova de limpeza
+  depois de `DownloadMemory` sob a trava cobrem o caso do parecer. O mapa existente recusou desarme com
+  geração antiga mesmo quando a rearmação encontrou o bit já ligado. Antes de GR2, o teste de `owner`
+  precisa cobrir a página inteira que recuperaria permissão, inclusive quando uma leitura curta toca
+  só bytes ao lado de uma textura na mesma página. Manter proteção de imagem em GR1; medir desacordos
+  e custo da confirmação por dono, com casos de imagem efetivamente exercitados.
+- **UB2-A/B aprovados no desenho.** A geração começa antes da escrita e termina depois de enumerar a
+  faixa. Se mudar ou faltar uma tradução necessária, a época invalida inclusive a faixa antiga.
+  `GetSubmappedRange` enumera segmentos mapeados; um buraco esparso estável só é seguro se a escrita
+  também o pula. Na revisão do diff, conferir essa mesma cobertura com a gravação e incluir um caso
+  esparso ao lado do caso de remap durante a enumeração. O braço normal deixa a escrita do serial
+  de diagnóstico fora do descarte pelo filtro. Medir A e B separadas: custo do fence atômico por
+  report, avisos aceitos, colisões, cópias evitadas e cauda. Os 87–90 ms/s são o custo total de
+  uniformes antes da mudança.
+
+**Rodou:** leitura de 10.191 e dos caminhos atuais; três sondas C++ sobre a fila existente, `PageMap`
+e `MapGeneration`. **Não rodou:** código dos deltas, Vulkan ou partidas no Windows.

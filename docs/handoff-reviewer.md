@@ -1,13 +1,13 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-03. Parecer dos quatro ajustes de 10.189 em 10.190.
+Atualizado em 2026-12-03. Parecer final dos três ajustes de 10.191 em 10.192.
 
 ## 1. Agora
 
 - Diffs `0e22be8..c47fcdb` (`10.183`): GR1 (`GR-B1..B6` fechados), BW1+BW2 (`BW-B1`), TEST-B1, FN2 + `4f073e5` (`FN2-B1`/`D1`), retirada HT1/HT2 (`6e3efda`), correções AMD/QCW (`09210ad`, `7b3e333`, `c097ae7`) e stats/harnesses `aprovados`.
 - HT3 (`10.181`): parada do codador confirmada; desenho proposto em `10.183` §2 (capturar bytes CPU em `BlockCapture` na trás dentro de `CaptureCleanRange` e sobrepor subfaixas staged na render), aceito em 10.185 (último na fila).
 - Deixas abertas de `10.183`: `GR1-D1` (ligar `ClearReadTrapPages`/`DisarmReadTrapArea` em `owner` no GR2), `BW-D1` (checar custo `BufferCacheMutex` no padrão `locked`), `FN2-D3` (somar `signal fence + memory invalidate`), `QCW-D1` (`MESA_RADV`).
-- DC3F2-B1 fechado no desenho (10.190); U4 padrão espera diff e cauda. Aguardando FN2F1-B1, GR1F1-B1 e UB2-B2. UB0, ordem de retirada, BW-F1 em verify e HT3 aguardam diff.
+- DC3F2-B1 fechado no desenho (10.190); U4 padrão espera diff e cauda. FN2-F1, GR1-F1 em verify e UB2-A/B aprovados no desenho em 10.192. Aguardam diffs com UB0, retirada, BW-F1 e HT3.
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.

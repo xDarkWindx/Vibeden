@@ -13,7 +13,7 @@ Atualizado: 2026-12-03 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.191) | Na frente. Despachados ao codador: UB0, ordem Dekker `page_ledger.h`, `DC3-F2` (`10.190` aprovado), `BW-F1` em `verify` e HT3. Três ajustes finais (`FN2F1-B1`, `GR1F1-B1`, `UB2-B2`) com o revisor (`10.191`); `U4` padrão espera diff e re-par de cauda no Ocarina. | revisor e codador | `critical-path-study.md` 10.188–10.191 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.192) | Na frente. Retirada UB0, ordem da retirada de imagem, DC3-F2, BW-F1 em verify e HT3 aguardam diff. FN2-F1, GR1-F1 e UB2-A/B aprovados no desenho. U4 padrão espera diff e cauda. | planejador e codador | `critical-path-study.md` 10.189–10.192 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -40,9 +40,8 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Rodada final dos 3 deltas localizados em `10.191`: `FN2F1-B1`, `GR1F1-B1`, `UB2-B2` | `inbox/reviewer.md` |
 | Codador | Despachados: 1. retirada UB0, 2. ordem Dekker `page_ledger.h`, 3. `DC3-F2` (`10.190` aprovado), 4. `BW-F1` em `verify`, 5. `HT3` (`staged`, por último) | `inbox/coder.md` |
-| Planejador | Despachar `FN2-F1`, `GR1-F1` e `UB2-A/B` após parecer de `10.191`; revisar cauda do `U4` no Ocarina pós-`DC3-F2`. Depois: `GR2`, `BW3` e restante da fila | `critical-path-study.md` 10.191 |
+| Planejador | Despachar FN2-F1, GR1-F1 em verify e UB2-A/B da revisão 10.192. U4 padrão espera o par de cauda; GR2 e BW3 seguem seus portões | `critical-path-study.md` 10.192 |
 | Testador / usuário | Próxima rodada pós `DC3-F2` + `FN2-F1` + `GR1-F1` + `BW-F1` + `UB2` + re-par de cauda `U4` no Ocarina; FE na AMD (`QCW`); `F1`/`Q1`/`T2`; Ocarina `High` sem grama; jogos secundários | `windows-pending.md` |
 | Neon | D1-B1 (`10.69`); recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.69, 10.84 |
 
