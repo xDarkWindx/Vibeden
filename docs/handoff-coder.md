@@ -4,7 +4,8 @@ Atualizado: 2026-12-03 · branch `dev`
 
 ## 1. Agora
 
-- **UB0:** retirada entregue (10.193); build Windows antes da ordem Dekker do livro (10.187 §1.1, 10.189 §6).
+- **UB0 e ordem Dekker:** entregues (10.193–10.194). Build MSVC ao fim da fila por decisão do usuário.
+- **DC3-F2:** aguarda delta de contrato para confirmação durante retirada (sonda em 10.194).
 - **FN2:** delta da vista da render entregue (10.180, `4f073e52`); revisão e pares do Windows devidos.
 - **HT3:** retirada de HT1/HT2 entregue (`6e3efda5`). `staged` tem desenho fechado (10.183 §2) e fica por último.
 - Entregas anteriores ainda sem parecer: seção 4 e `history/handoff-coder-record.md` (2026-12-02).

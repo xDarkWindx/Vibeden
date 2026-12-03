@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. Todos os desenhos aprovados (`0 [B]`) e despachados ao codador: ordem Dekker `page_ledger.h`, `DC3-F2`, `FN2-F1`, `GR1-F1` (`verify`), `BW-F1` (`verify`), `UB2-A/B` e `HT3`. Retirada UB0 `entregue` (10.193), build Windows pendente. `U4` padrão espera diff e re-par de cauda. | 10.188–10.193 |
+| Desserialização (RFC externa) | Retirada UB0 e ordem Dekker `entregues`. `DC3-F2` `bloqueado` pela confirmação durante retirada. Build MSVC ao fim da fila. `U4` padrão espera diff e re-par de cauda. | 10.193–10.194 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7592,3 +7592,25 @@ e `MapGeneration`. **Não rodou:** código dos deltas, Vulkan ou partidas no Win
   adicional na trás.
 - **Lacunas locais decididas** A chave já estava ausente de `env-switches.md`. A referência histórica de 10.185 fica.
 - **Parada** Fim da entrega. AUD-D6 pede o build do Windows antes da ordem Dekker.
+
+### 10.194 Relato da ordem Dekker da retirada de imagem (codador, 2026-12-03)
+
+- **Estado** `entregue`. Commit `3b13b7ca..1d0715d3` (1 commit).
+- **Harnesses** Casos do FrameStats compilados por arquivo com os headers reais. `-O2`: 222 casos /
+  784.259 asserções em `page-ledger`, `render-thread` e `render-view`. ASan+UBSan e TSan: 98 casos /
+  83.924 asserções cada, em `page-ledger` e `render-thread`.
+- **Mutações** 8 de 8 derrubadas por asserção, controle 0 de 59. O caso com dois posts derrubou `epoch-after-position`.
+- **msvc-check** 4 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+- **Windows** Build MSVC e custo da publicação por pacote ao fim da fila, conforme instrução do usuário em 2026-12-03.
+- **Custo esperado** Zero travas novas. Zero esperas novas. Na trás, o store de publicação passa a `seq_cst`, assim como a
+  leitura da época nos consumidores. Custo por quadro a medir.
+- **Lacuna local decidida** O writer recebe um leitor de posição e o chama uma vez para as faixas descobertas da retirada.
+- **Parada** Lacuna de contrato no `DC3-F2` (10.189 §1), na confirmação de cobertura pela época.
+
+**Sonda C++ verificada com `LedgerWriter`, `Retire` e `DecideStreamWrite`.** Logo após o writer incrementar a época
+para 2 e amostrar o último post (10), pausei antes de gravar o pendente e limpar a única página. Com o bit ainda ligado,
+a confirmação pela regra de 10.189 passa: a página está viva e ambas as leituras da época dão 2. O pacote 11 pode confirmar
+e o 12 acertar esse memo. Ao retomar a retirada, a página recebe posição 11 e perde o bit. O guarda espera até 11 com
+12 já publicado. A prova de 10.187 §1.1 cobre acertos na época anterior. O delta de 10.189 precisa definir como a confirmação
+distingue uma época cuja retirada já terminou de uma retirada ainda em curso. A sonda modela a sequência com o ledger real.
+O efeito em jogo e a implementação do memo ainda estão pendentes.
