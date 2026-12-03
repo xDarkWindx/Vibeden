@@ -6963,3 +6963,20 @@ e o play).
 `read_trap_pages.h`, `buffer_cache_mutex.h`, `buffer_write_states.h`, `streamer_owner.h`, `fence_manager.h`,
 `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`, `vk_query_cache.cpp`, `sample_segments.h`). **Não rodou:** compilação
 Vulkan/MSVC e partidas no Windows.
+
+### 10.184 Relato do testador: conferência da entrega de 10.175 e refeitas do `.etl` do FE e do par U4 no Ocarina (`3a62ddaa`, 2026-12-03)
+- **Estado:** medido. Logs `77734cf` (`2026-12-03/vibeden-logs-20261203-073114.zip`, com `h4-map.txt` e `h4-01-etl-ledger-fe-3a62dda.txt`); o `.etl` (501 MB) fica em `E:\EmuRoms\Emuladores\Vibeden\etl\h4-01-etl.etl`.
+- **Conferência de `dc7e55f` (10.175):** o zip tem os 14 logs das partidas, o mapa e o ledger; cada log tem o `quit` e a política do braço no `[Policy]` (`EDEN_POLICY` nos braços, padrão nos controles); as partidas do FE chegam à praça entre 32,5 e 32,8 s de log; as telas finais estão certas. Suspeitas, refeitas aqui: (1) a partida do `.etl`, cujo `fe_arm.py` falhou (perfil `play` sem relatório de estatística, jogo deixado aberto); (2) o par U4 do Ocarina, um par só, com a partida `ledger` destoante (33,5 ms, 68/min).
+- **Contaminação pela interface:** o usuário jogou pela interface entre as duas rodadas (`fa8f6f1`, 55 partidas `play`), e a interface grava o `qt-config.ini` ao fechar. O bloco `LogSettings` (179 linhas) é igual entre 10.175 e esta rodada, nos dois jogos, e os patches carregados também. Só o cache de pipelines cresceu (FE 473 → 842 entradas; Ocarina 824 → 837), o que a 1ª partida descartada já cobre. Os braços de um par rodam no mesmo executável; o build mudou de `0a4f58f1` para `3a62ddaa` (o instalado; não recompilei o antigo).
+- **`.etl` refeito** com o perfil `base` (o mínimo de estatística para o `fe_arm.py` achar a praça), 12,2 s dentro da janela parada. Repete a captura de 10.175 (ms/s, esta contra aquela): frente na CPU 386 contra 409; trás na CPU 748 contra 758; anel seco 207 contra 200; a frente espera o `CPUCore_3` 168 contra 166 e o `CPUCore_0` 51 contra 44; a trás acordada por núcleos do jogo ~14 contra ~13; a render espera a trás 329 contra 319. As conclusões de 10.175 ficam de pé.
+- **U4 `render_marks=ledger` contra `sticky` no Ocarina, dois pares alternados:**
+
+| Partida | Braço | Média | `>40 ms/min` | `1% low` |
+| --- | --- | --- | --- | --- |
+| 03 | `ledger` | 31,1 ms | 21 | 20,5 |
+| 04 | `sticky` | 31,0 ms | 12 | 23,9 |
+| 05 | `ledger` | 32,3 ms | 101 | 19,7 |
+| 06 | `sticky` | 31,7 ms | 34 | 18,3 |
+
+  - **Leitura:** a média não distingue (diferença de 0,1 e 0,6 ms; o aquecimento deu 32,4). A cauda sai pior no `ledger` nos dois pares e no de 10.175: 21 contra 12, 101 contra 34, 68 contra 36 por minuto acima de 40 ms. Hipótese, três pares e ruído grande: o `ledger` piora a cauda do Ocarina. Linha `Render marks` no `ledger`: esperas inteiras e limitadas 0/s, ~646 mil/s correm adiante. Imagem certa nas quatro.
+- **Falha do testador nesta rodada:** a 1ª tentativa da partida 03 não abriu o jogo (o script reusou a variável da política como PID; o `vibeden.ps1` recusou a chave); refeita. Nenhuma outra partida foi afetada.
