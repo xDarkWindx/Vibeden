@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0 e ordem Dekker aprovados. `GR1-F1` em verify, `DC3-F2` e `FN2-F1` entregues, à espera de revisão do diff e Windows. | 10.193–10.203 |
+| Desserialização (RFC externa) | UB0 e ordem Dekker aprovados. GR1-F1, DC3-F2, FN2-F1 e BW-F1 entregues, à espera de diff e Windows. UB2-A aguarda a regra para avisos de UBO entre estágios. | 10.193–10.204 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7848,3 +7848,32 @@ o despertar integrado da GPU, o build MSVC e as partidas no Windows seguem pende
 - **Lacunas locais decididas** A fila compartilha a numeração por `EnqueueLocked` e reserva a fence
   depois da inserção. O despertar auxiliar preserva a prioridade do comando já na fila.
 - **Parada** Fim da entrega. BW-F1 em verify é o próximo item.
+
+### 10.204 Relato de BW-F1 em verify e parada em UB2-A (codador, 2026-12-03)
+
+- **Estado** `entregue` para BW-F1. Commit `30aa4475..67b93a5f` (1 commit).
+- **Harnesses** `memory-tracker-harness`: 48 casos / 115.160.796 asserções em `-O2` e ASan+UBSan.
+  TSan: 1 caso do espelho, 5.253 asserções. Os casos de claim simulado cobrem publicação depois da
+  tomada e publicação num anel depois que o dreno já passou por ele.
+- **Mutações** 4 de 4 derrubadas por asserção. Controle 0 de 8 nos dois grupos.
+- **msvc-check** 4 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+- **Windows** Build MSVC ao fim da fila. Faltam `disagree`, revogações, reclassificações e tempo de
+  soltura na praça do FE. `self` continua condicionado ao pacote BW3.
+- **Custo esperado** Zero travas ou esperas novas. Em `verify`, a trás consulta a época sem varrer
+  anéis quando está igual e só revoga as páginas com bits a limpar.
+- **Lacuna local decidida** Anel de 128 páginas por núcleo. A varredura do mapa é o fallback de
+  estouro. O produtor de claims dos núcleos reais fica para BW3.
+- **Parada** UB2-A precisa definir quando uma escrita externa já publicada se torna visível aos binds
+  dos estágios do mesmo draw.
+
+**Lacuna de UB2-A.** O dreno proposto de 10.189 §4 roda só antes do laço de estágios. Em
+`vk_graphics_pipeline.cpp:2774–2780`, há um ponto de rebind posterior por estágio. A
+`GPUFencingThread` pode completar `FinishCounterReport` fora de `buffer_cache.mutex`
+(`fence_manager.h:527–529,584–592`, `query_cache.h:378–401`). Se o report escreve bytes
+do UBO e publica o aviso entre o dreno e o próximo estágio, o keep antigo ainda fica elegível
+naquele bind. Em sonda C++ com duas threads sincronizadas e o slot atômico proposto, o bind
+do segundo estágio reutilizou 1 após a RAM e o aviso já conterem 2. Consultando o mesmo aviso
+no limite de estágio, o bind leu 2. A sonda modela os dois locais de dreno com o aviso novo.
+Ela não afirma que um jogo de referência já atingiu a sequência nem testa a política atual em
+Vulkan. O desenho precisa fixar a visibilidade nessa fronteira, inclusive o que `verify` deve
+contabilizar quando a escrita já terminou antes do bind.

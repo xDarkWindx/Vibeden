@@ -4,7 +4,9 @@ Atualizado: 2026-12-03 · branch `dev`
 
 ## 1. Agora
 
-- **GR1-F1:** entregue em verify (`cef42c45`, 10.201). Faltam diff e Windows. BW-F1 em verify é o próximo da fila.
+- **BW-F1:** entregue em verify (10.204). Falta diff e Windows. **UB2-A:** volta ao planejador pela visibilidade de avisos entre estágios (10.204).
+
+- **GR1-F1:** entregue em verify (`cef42c45`, 10.201). Faltam diff e Windows.
 
 - **UB0 e ordem Dekker:** entregues (10.193–10.194). Build MSVC ao fim da fila por decisão do usuário.
 - **DC3-F2:** liberado para implementação com o fechamento da época também em exceção (10.199 §1, aprovado em 10.200).
