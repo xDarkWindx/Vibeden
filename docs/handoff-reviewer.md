@@ -1,13 +1,13 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-03. Parecer dos quatro contratos de 10.185 em 10.186.
+Atualizado em 2026-12-03. Parecer dos cinco deltas de 10.187 em 10.188.
 
 ## 1. Agora
 
 - Diffs `0e22be8..c47fcdb` (`10.183`): GR1 (`GR-B1..B6` fechados), BW1+BW2 (`BW-B1`), TEST-B1, FN2 + `4f073e5` (`FN2-B1`/`D1`), retirada HT1/HT2 (`6e3efda`), correções AMD/QCW (`09210ad`, `7b3e333`, `c097ae7`) e stats/harnesses `aprovados`.
 - HT3 (`10.181`): parada do codador confirmada; desenho proposto em `10.183` §2 (capturar bytes CPU em `BlockCapture` na trás dentro de `CaptureCleanRange` e sobrepor subfaixas staged na render), aceito em 10.185 (último na fila).
 - Deixas abertas de `10.183`: `GR1-D1` (ligar `ClearReadTrapPages`/`DisarmReadTrapArea` em `owner` no GR2), `BW-D1` (checar custo `BufferCacheMutex` no padrão `locked`), `FN2-D3` (somar `signal fence + memory invalidate`), `QCW-D1` (`MESA_RADV`).
-- Deltas de contrato pendentes: FN2F1-B1, GR1F1-B1, BWF1-B1 e UB2-B2 (10.186). DC3-F2, U4 padrão, retirada UB0 e HT3 aguardam diff.
+- Deltas pendentes: DC3F2-B1, FN2F1-B1, GR1F1-B1 e UB2-B2 (10.188). Ordem da retirada e BW-F1 em `verify` aprovados no desenho. UB0 e HT3 aguardam diff.
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.

@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. Retirada UB0 e HT3 aguardam diff. Deltas de contrato de DC3-F2 (`page_ledger.h:1200`), FN2-F1, GR1-F1, BW-F1 e UB2 enviados ao revisor (`10.187`); U4 padrão aguarda fechamento de `page_ledger.h:1200`. | 10.185–10.187 |
+| Desserialização (RFC externa) | **primeiro na fila**. UB0 e HT3 aguardam diff. Ordem da retirada de imagem e BW-F1 em `verify` aprovados no desenho; DC3-F2/U4 padrão, FN2-F1, GR1-F1 e UB2 aguardam deltas. | 10.187, 10.188 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7265,3 +7265,77 @@ Responde ao relato do codador sobre a lacuna em `DC3-F2` (`page_ledger.h:1200`) 
 5. **Terceira regra:** 0 travas no caminho quente de bind (trava folha só quando `external_uniform_writes_pending` está acesa); 0 esperas novas; trabalho na trás: sai `ReadBlockUnsafe` + `memcpy` + `Request` nos hits recuperados de `epoch` (A) e `new_binding` (B).
 6. **Casos e mutantes (incluindo os exigidos em `UB2-B2`):** (a) download de fence (`PopAsyncFlushes` → `NoteGuestWrite`) pousando sobre UBO no mesmo tick invalida só a faixa dele e não derruba keeps vizinhos; (b) report (`FinishCounterReport` imediato e em thread separada + `CounterReportAt` early payload) pisando em UBO no mesmo tick invalida via `NoteExternalUniformWrite` e o reuso seguinte lê os bytes novos; (c) estouro (>64) da fila externa sobe `external_quiet_epoch` e invalida todos os keeps; (d) `pool` reaproveita fatia após `new_binding` no mesmo tick, invalida na troca de tick e invalida por escrita via `UniformKeepPages`; (e) `pool-verify` acusa mismatch quando uma escrita não é avisada. Mutantes: omitir `NoteUniformWrite` em `NoteGuestWrite`; omitir `NoteExternalUniformWrite` em `FinishCounterReport` ou `CounterReportAt`; omitir fallback de estouro da fila externa; reutilizar entrada do pool em tick diferente.
 
+
+### 10.188 Parecer dos cinco deltas de 10.187 sobre `cd31cc5c` (revisor, 2026-12-03)
+
+**Veredito:** ordem da retirada de imagem e BW-F1 em `verify` aprovados como fatias. A promoção do U4, o memo
+DC3-F2, FN2-F1, o desarme de GR1-F1 e UB2-A voltam com deltas. UB2-B preserva o desenho de pool e depende da
+invalidação revisada. [B] abertos: DC3F2-B1, FN2F1-B1, GR1F1-B1 e UB2-B2. BW3 ainda precisa da condição abaixo.
+Os diffs de UB0 e HT3 continuam aguardados.
+
+- **[B] DC3F2-B1. `Played()` prova consumo do pacote, mas o memo precisa da cobertura da imagem.**
+  A ordem `seq_cst` de 10.187 fecha a retirada com dois ou mais pacotes. O outro lado ainda falha:
+  `TryPostClear` alimenta `NoteRenderTargets` antes de `ClearOn` decidir se há algum canal a limpar
+  (`vk_rasterizer.cpp:3740–3768,4391–4420`). Um clear vazio pode aposentar o pacote que armou o memo sem
+  registrar o alvo. O draw seguinte com o mesmo alvo pode reaproveitar o memo, enquanto a posição já ficou
+  atrás de `Played()`. Uma escrita posterior pode passar antes de o draw registrar e ler a imagem. O mesmo
+  critério permite um hit no DC3 se a configuração de texturas do primeiro pacote falhar
+  (`PlayDispatch`, `vk_rasterizer.cpp:4926–4950`). **Fecha quando** a marca só for pulada com cobertura
+  confirmada pelo lado que registrou a imagem, ou quando a posição subir mesmo no hit sem essa confirmação.
+  Eu separaria o reaproveitamento de tradução da publicação de cobertura. Os dois memos de alvo
+  (`rt_marked` e `rt_cache.Lookup`) precisam obedecer ao mesmo contrato. Testar clear vazio seguido de draw
+  no mesmo alvo, e um primeiro dispatch que termina sem registrar a imagem. A troca de padrão do U4 espera
+  isso. Medir o custo da publicação de posição em todos os pacotes, especialmente o caminho `sticky`, contra
+  os ~8,35 ms/s que o DC3-F2 tenta recuperar.
+
+- **[B] FN2F1-B1 continua aberto no despertar.** Tirar `Composite` do callback e manter guest antes de host
+  fecha a parte de propriedade e de ordem. O despertar descrito ainda espera sob `syncpoint_manager.guard`:
+  `PushCommand` segura `state.write_lock` **enquanto** chama `EmplaceWait`. Uma fila cheia segura o produtor
+  nessa trava até a Frente consumir (`gpu_thread.cpp:239–257`, `bounded_threadsafe_queue.h`, `Emplace`).
+  O callback de Fence em E, ao tentar `WakeForSyncWork`, pode ficar atrás desse produtor; a Frente pode
+  estar à espera de espaço no anel que E consome. Usar `TryEmplace` depois de adquirir a trava não fecha o ciclo.
+  Além disso, verificar um bit antes de entrar no `PopWait` não é suficiente se a notificação chegar no intervalo
+  e a fila já estiver vazia. **Fecha quando** o aviso de trabalho puder acordar a Frente sem esperar por espaço ou
+  pelo produtor da fila e o aviso fizer parte do predicado da própria espera. Eu usaria a sinalização de trabalho
+  pendente antes de qualquer tentativa de inserir um tick, com uma via de despertar independente da trava do
+  produtor e consumida também no descanso de canal suspenso. Testar fila cheia, callback vindo de E, publicação
+  entre a checagem e o sono e fechamento. Preservar a semântica de fences esperáveis de `SyncRequests`; se a
+  rejeição após `Stop` for só para apresentações, usar uma entrada própria. Medir `signal fence + memory
+  invalidate`, a espera reaparecida na apresentação e a cauda, inclusive quando o despertar é agregado.
+
+- **[B] GR1F1-B1 continua aberto para imagens.** `GetFlushArea` usa `image.info.forced_flushed` para calcular
+  `preemtive`, e liga essa marca **ao consultar**, antes de uma cópia efetiva
+  (`texture_cache.h:1158–1181`). Core A acha imagem suja e agenda flush. Antes de A pousar, Core B vê
+  `preemtive=true`. Se não houver bytes de buffer na área, B entra no ramo que o delta declararia limpo e
+  desarma sem alteração de geração. Esse caminho é a mesma janela de dois núcleos do parecer anterior, agora
+  na textura. **Fecha quando** a prova de limpeza da área cobrir textura e buffer. Para imagens, usar confirmação
+  no ponto em que a cópia chega ou manter o trap onde só houver uma intenção de download. O pós-`FinishRead`
+  proposto cobre as marcas de buffer. Teste de dois núcleos com imagem ainda suja e `forced_flushed` ligado
+  pela consulta, sem necessidade de novo armamento. A rodada que viu zero imagens comparadas não cobre o caso.
+  O fim do desarme antecipado e a recusa no descarte seguem na direção certa. Antes de GR2, medir tempo do
+  teste de confirmação sob a trava e separar leituras de buffer e imagem.
+
+- **BW-F1 em `verify` aprovado.** O recorte de bits e a saída sem varredura atacam diretamente o custo que
+  apareceu no FE. A revisão do BW3 precisa fixar a fronteira do dreno: ler a época **antes** de percorrer os
+  anéis e só marcar essa época como dobrada. Se o núcleo publicar em um anel já visitado e E guardar a época
+  mais nova depois do dreno, o memo pode voltar a aceitar o valor anterior indefinidamente. Publicar o índice
+  do anel antes do incremento e testar publicação no meio da passada, além da conclusão do store depois
+  da dobra. Usar `folded`, duração do dreno e tempo da Trás para julgar custo; zero desacordos no shadow
+  não valida por si só o store sem trava.
+
+- **[B] UB2-B2 continua aberto na invalidação de downloads de imagem.** `TextureCache::PopAsyncFlushes`
+  chama `note_guest_write` só no ramo de buffer. No ramo de imagem, `SwizzleImage` escreve na RAM sem
+  passar por `NoteGuestWrite` (`texture_cache.h:1447–1488`, `texture_cache/util.cpp:1138–1147`).
+  Extender `BufferCache::NoteGuestWrite` deixa esse produtor de fora; retirar a invalidação ampla da fence
+  que o entrega pode deixar um keep sobre a faixa escrita elegível no tick. **Fecha quando** o pouso de
+  imagem também publicar os endereços efetivamente escritos, inclusive esparsos, ou quando se mantiver a
+  proteção ampla na rota em que a faixa não é conhecida. Para reports e QMD, se faltar tradução estável,
+  usar o fallback de época previsto. Para escritores externos, declarar o ponto de publicação e garantir
+  que o diagnóstico compare um hit depois de uma escrita já publicada; contar amostras concorrentes à
+  publicação à parte. O pool de tamanho fixo segue aproveitável. Medir A e B isoladas: 87–90 ms/s ainda é
+  teto de todo o trabalho de uniformes, e drenar uma trava folha em cada sequência de reports pode amortecer
+  o ganho da fatia A.
+
+**Rodou:** leitura dos cinco deltas e da integração, mais quatro sondas de sequência em modelo (ordem da retirada,
+pacote sem imagem, segunda leitura de textura e publicação durante a dobra). **Não rodou:** código dos deltas
+ainda não entregue, sem execução Vulkan, jogo ou A/B nesta rodada.
