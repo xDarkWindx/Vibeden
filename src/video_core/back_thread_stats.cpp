@@ -131,8 +131,6 @@ void BeginSession() {
     // not counts the report takes: the new game starts with none (its buffer cache is new).
     shared.gpu_lists.known_pages.store(0, std::memory_order_relaxed);
     shared.gpu_lists.word_intervals.store(0, std::memory_order_relaxed);
-    shared.gpu_lists.ht_pages.store(0, std::memory_order_relaxed); // HT1: the pages of the old game's tables
-    shared.gpu_lists.ht_disagree_total.store(0, std::memory_order_relaxed); // HT2: the new game's cache is new
     // 15.65: the gauges of gpu_list_reads=auto belong to the old game's decider.
     StoreAutoGauges(0.0, 0.0, 0.0, 0.0, 0.0);
     // R5 (docs/architecture-plan.md 12.6.6): the health signs of the [Health] block start again with it too.
@@ -547,34 +545,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         STATS_LINE(Perf, Basic, false, "{}",
                    RenderView::FormatFencePost(fence_post, static_cast<RenderView::PostedFenceMode>(Core::Policy::Session().posted_fence),
                                                seconds));
-    }
-
-    // docs/critical-path-study.md 10.144 HT2: printed at every level while handle_table_read=verify (zeros on the other
-    // renderers and with gpu_written_lists off, said at start as [HandleTableRead]); a disagreement (must be 0) is also an
-    // error in the log (BufferCache::VerifyHandleTableRange). The comparison runs after the download of a lent draw's table
-    // range, so its time is part of the draw's but not of the table download span (draw_thread.table_download_ticks).
-    // Taken every window.
-    {
-        auto& verify = shared.gpu_lists.ht_verify;
-        const u64 compared = Take(verify[0]);
-        const u64 disagree = Take(verify[1]);
-        const u64 compared_bytes = Take(verify[2]);
-        const u64 partial = Take(verify[3]);
-        const u64 unregistered = Take(verify[4]);
-        const u64 no_copy = Take(verify[5]);
-        const u64 stale = Take(verify[6]);
-        const u64 unreadable = Take(verify[7]);
-        if (Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Verify) {
-            STATS_LINE(Perf, Basic, false,
-                       "Handle table read (docs/critical-path-study.md 10.144 HT2, handle_table_read=verify): table "
-                       "ranges of lent draws compared with the producers' page copies {:.0f}/s ({:.0f} B/s), disagree "
-                       "{:.0f}/s ({} in this game, must be 0); not compared: covered in part {:.0f}/s, not registered "
-                       "{:.0f}/s, registered with no copy {:.0f}/s, changed since the copy {:.0f}/s, copy tick not "
-                       "done {:.0f}/s",
-                       per_s(compared), per_s(compared_bytes), per_s(disagree),
-                       shared.gpu_lists.ht_disagree_total.load(std::memory_order_relaxed), per_s(partial),
-                       per_s(unregistered), per_s(no_copy), per_s(stale), per_s(unreadable));
-        }
     }
 
     // docs/critical-path-study.md 10.145 UB1: printed at every level while uniform_keep_index is not sweep (zeros where no
@@ -1812,11 +1782,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "copy {:.0f}/s (after CPU writes {:.0f}/s), downloaded instead: no copy {:.0f}/s, copy short of the GPU words {:.0f}/s, changed "
                    "since the producer {:.0f}/s (draw {:.0f}/s, inline {:.0f}/s, clear {:.0f}/s, upload {:.0f}/s, CPU "
                    "{:.0f}/s, delete {:.0f}/s), tick not submitted (an error) {:.0f}/s; waits for copy ticks with the "
-                   "cache's lock held {:.0f} us/s; handle table copies (HT1, critical-path-study 10.144, read only by "
-                   "handle_table_read=verify): pages registered {}, refused at the limit {:.0f}/s, pages noted by writes {:.0f}/s, copies {:.0f}/s ({:.0f} B/s), "
-                   "producer pages left without a copy {:.0f}/s; the tables of lent draws found: current {:.0f}/s, "
-                   "covered in part {:.0f}/s, not registered {:.0f}/s, registered with no copy {:.0f}/s, changed since "
-                   "the copy {:.0f}/s",
+                   "cache's lock held {:.0f} us/s",
                    per_s(Take(lists.positive)), per_s(Take(lists.unavailable)), per_s(Take(lists.resumed)),
                    per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), us_per_s(Take(lists.apply_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
@@ -1839,11 +1805,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(lists.copy_hits_after_cpu)), per_s(Take(lists.copy_fallbacks_new)),
                    per_s(Take(lists.copy_fallbacks_incomplete)), per_s(stale_total), per_s(stale[1]), per_s(stale[2]),
                    per_s(stale[3]), per_s(stale[4]), per_s(stale[5]), per_s(stale[6]),
-                   per_s(Take(lists.copy_fallbacks_tick)), us_per_s(Take(lists.copy_wait_ticks)),
-                   lists.ht_pages.load(std::memory_order_relaxed), per_s(Take(lists.ht_refused)), per_s(Take(lists.ht_noted)),
-                   per_s(Take(lists.ht_copies)), per_s(Take(lists.ht_copy_bytes)), per_s(Take(lists.ht_producer_no_copy)),
-                   per_s(Take(lists.ht_checks[0])), per_s(Take(lists.ht_checks[1])), per_s(Take(lists.ht_checks[2])),
-                   per_s(Take(lists.ht_checks[3])), per_s(Take(lists.ht_checks[4])));
+                   per_s(Take(lists.copy_fallbacks_tick)), us_per_s(Take(lists.copy_wait_ticks)));
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "

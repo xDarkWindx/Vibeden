@@ -331,13 +331,11 @@ MUTATIONS = [
     # posted_fence=post (docs/critical-path-study.md 10.176 FN2): the third mode, experimental, and its projection.
     ("pf-post-classified-compat", REGISTRY, r'\{"post", "experimental",', '{"post", "compat",'),
     ("pf-post-enum-as-on", REGISTRY, r'PostedFence : std::uint8_t \{ Off = 0, On = 1, Post = 2 \}', 'PostedFence : std::uint8_t { Off = 0, On = 1, Post = 1 }'),
-    # handle_table_read (docs/critical-path-study.md 10.144 HT2), the registry entry and the projection.
-    ("htr-default-verify", REGISTRY, r'kHandleTableReadModes, 0,', 'kHandleTableReadModes, 1,'),
-    ("htr-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of lend', '{"verify", "compat",\n     "diagnostic: the path of lend'),
-    ("htr-verify-note-missing", REGISTRY, r'"diagnostic: the path of lend, each downloaded table range compared with the producers\' page copies when they are "\n     "current; a difference is counted \(disagree\) and logged \(critical-path-study\.md 10\.144 HT2\)"', '""'),
+    # HT3 (10.176): only the compatibility path remains until the staged reader is ready.
+    ("htr-lend-classified-experimental", REGISTRY, r'kHandleTableReadModes\{\{\n    \{"lend", "compat", ""\}', 'kHandleTableReadModes{{\n    {"lend", "experimental", ""}'),
     ("htr-projection-reads-neighbour", REGISTRY, r'static_cast<HandleTableRead>\(Sel\(resolution, "handle_table_read"\)\.mode\)', 'static_cast<HandleTableRead>(Sel(resolution, "posted_fence").mode)'),
-    ("htr-enum-order-swapped", REGISTRY, r'HandleTableRead : std::uint8_t \{ Lend = 0, Verify = 1 \}', 'HandleTableRead : std::uint8_t { Lend = 1, Verify = 0 }'),
-    ("htr-staged-named", REGISTRY, r'std::array<Machine::Mode, 2> kHandleTableReadModes\{\{\n    \{"lend", "compat", ""\},', 'std::array<Machine::Mode, 3> kHandleTableReadModes{{\n    {"lend", "compat", ""},\n    {"staged", "experimental", "x"},'),
+    ("htr-verify-restored", REGISTRY, r'std::array<Machine::Mode, 1> kHandleTableReadModes\{\{\n    \{"lend", "compat", ""\},', 'std::array<Machine::Mode, 2> kHandleTableReadModes{{\n    {"lend", "compat", ""},\n    {"verify", "experimental", "x"},'),
+    ("htr-staged-named", REGISTRY, r'std::array<Machine::Mode, 1> kHandleTableReadModes\{\{\n    \{"lend", "compat", ""\},', 'std::array<Machine::Mode, 2> kHandleTableReadModes{{\n    {"lend", "compat", ""},\n    {"staged", "experimental", "x"},'),
     # uniform_keep_index (docs/critical-path-study.md 10.145 UB1), the registry entry and the projection.
     ("uki-default-page", REGISTRY, r'kUniformKeepIndexModes, 0,', 'kUniformKeepIndexModes, 1,'),
     ("uki-page-classified-compat", REGISTRY, r'\{"page", "experimental",', '{"page", "compat",'),

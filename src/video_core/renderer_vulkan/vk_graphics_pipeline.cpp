@@ -70,7 +70,7 @@ using VideoCore::Surface::PixelFormatFromRenderTargetFormat;
 constexpr size_t NUM_STAGES = Maxwell::MaxShaderStage;
 
 /// The bytes of a buffer-backed table of texture handles a draw reads: its elements, the offset of the field in them and 8
-/// more (a capture copies them, HT1 registers them and HT2 compares them, so they are the same everywhere).
+/// more (the posted draw captures the same bytes it would read in the lent draw).
 [[nodiscard]] u64 HandleTableSpan(const Shader::TextureDescriptor& desc) {
     const auto& source = desc.buffer_source;
     return (std::min)(u64{source.size}, u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
@@ -602,21 +602,6 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
         }
         return expected == address + size;
     };
-    // docs/critical-path-study.md 10.144 (HT1): a table or record found over GPU-written bytes is registered as read by the
-    // handle table (BufferCache::NoteHandleTableRange), by its device ranges, under the buffer cache's mutex; the draw is
-    // lent as before, nobody reads the copies yet.
-    const auto register_handle_table = [&](GPUVAddr address, u64 size) {
-        if (size == 0) {
-            return;
-        }
-        std::scoped_lock lock{buffer_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark;
-        for (const auto& [range_address, range_size] : memory.GetSubmappedRange(address, size)) {
-            if (const auto device_address = memory.GpuToCpuAddress(range_address)) {
-                buffer_cache.NoteHandleTableRange(*device_address, range_size);
-            }
-        }
-    };
     // A table or record over GPU-written bytes is lent with its own reason; a path the capture cannot take wins over it
     // (the draw could not be posted even with the bytes clean).
     bool any_gpu_modified = false;
@@ -688,13 +673,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                         record = VideoCommon::ResolveSingleRecord(
                             index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
                             [&](GPUVAddr address, u64 bytes) -> bool {
-                                const bool was_modified = modified;
                                 const bool known = single_page(address, bytes) ||
                                                    memory.IsFullyMappedRange(address, bytes);
                                 const bool walked = known && gpu_modified(address, bytes, modified);
-                                if (modified && !was_modified) {
-                                    register_handle_table(address, bytes); // the first range the GPU wrote ends the record
-                                }
                                 return walked && !modified;
                             },
                             [&](GPUVAddr address) -> u32 { return memory.Read<u32>(address); },
@@ -765,7 +746,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 }
                 const auto& source = desc.buffer_source;
                 GPUVAddr base{};
-                // The bytes of the table the draw reads (a capture copies them; HT1 registers them when the GPU wrote them).
+                // The bytes of the table the draw reads.
                 const u64 span = HandleTableSpan(desc);
                 // The root, the proof and the copy through one stable translation (PD2-E4e-B1).
                 const RV::LendReason taken = RV::CaptureCleanRange(
@@ -795,7 +776,6 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 }
                 if (taken == RV::LendReason::HandleTableGpuModified) {
                     any_gpu_modified = true;
-                    register_handle_table(base, span);
                 }
                 continue;
             }
@@ -2072,25 +2052,14 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 throw Shader::RuntimeError("Buffer-backed texture array changed or is unmapped");
             return base;
         }};
-        // docs/critical-path-study.md 10.144 (HT2), handle_table_read=verify: whether the bytes [device_address, + read_size)
-        // the draw reads are GPU-written now, before their download (the lent draws' case; the cache's lock is held here).
-        // Their comparison with the producers' page copies runs after the download (BufferCache::VerifyHandleTableRange), out
-        // of the timed span of the download.
-        const auto verify_wanted{[&](DAddr device_address, u64 read_size) {
-            return read_size != 0 && buffer_cache.HandleTableVerify() &&
-                   buffer_cache.IsRegionGpuModified(device_address, read_size);
-        }};
         // Pre-step part: downloads the bytes the GPU wrote (the buffer cache), so that the texture side only reads memory.
         const auto download_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) {
             const auto& source = desc.buffer_source;
-            const GPUVAddr read_end = base + HandleTableSpan(desc); // what the draw reads, as E registered it (HT1)
             GPUVAddr expected = base;
             for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(base, source.size)) {
                 const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
                 if (range_address != expected || !range_size || !device_address)
                     throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
-                const u64 read_size = range_address < read_end ? (std::min)(range_address + range_size, read_end) - range_address : 0;
-                const bool verify = verify_wanted(*device_address, read_size);
                 namespace BackStats = VideoCommon::BackStats;
                 const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
                 buffer_cache.DownloadMemory(*device_address, range_size);
@@ -2100,9 +2069,6 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
                     draw_stats.table_draws_since_compute +=
                         draw_stats.draw_serial - draw_stats.last_compute_serial;
-                }
-                if (verify) {
-                    buffer_cache.VerifyHandleTableRange(*device_address, read_size);
                 }
                 expected += range_size;
             }
@@ -2302,7 +2268,6 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                         for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
                             const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
                             if (range_address != expected || !range_size || !device_address) return false;
-                            const bool verify = verify_wanted(*device_address, range_size); // HT2: the record's own bytes
                             const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
                             buffer_cache.DownloadMemory(*device_address, range_size);
                             if (download_start != 0) {
@@ -2310,9 +2275,6 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                                 ++draw_stats.table_downloads;
                                 draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
                                 draw_stats.table_draws_since_compute += draw_stats.draw_serial - draw_stats.last_compute_serial;
-                            }
-                            if (verify) {
-                                buffer_cache.VerifyHandleTableRange(*device_address, range_size);
                             }
                             expected += range_size;
                         }

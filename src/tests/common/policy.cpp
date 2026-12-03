@@ -98,7 +98,7 @@ const std::string render_marks_default =
 // uniform_keep_index (docs/critical-path-study.md 10.145 UB1) at its default (sweep) comes before it.
 const std::string uniform_keep_index_default =
     ", uniform_keep_index=sweep (origin: default; compat; boundary: process)" + render_marks_default;
-// handle_table_read (docs/critical-path-study.md 10.144 HT2) at its default (lend) comes before it.
+// handle_table_read (docs/critical-path-study.md 10.176 HT3) at its default (lend) comes before it.
 const std::string handle_table_read_default =
     ", handle_table_read=lend (origin: default; compat; boundary: process)" + uniform_keep_index_default;
 // posted_fence (docs/critical-path-study.md 10.147 FN1) at its default (off) comes before it.
@@ -2943,63 +2943,38 @@ TEST_CASE("policy posted_fence: off by default, on and post selectable, said in 
     CHECK(P::IndexOf("posted_fence") == P::kEntries.size() - 11);
 }
 
-TEST_CASE("policy handle_table_read: lend by default, verify selectable, said in the effective line; staged is not a mode; no alias",
+TEST_CASE("policy handle_table_read: lend is selectable and the retired verify mode is rejected",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.144 HT2: verify compares the downloaded table with the producers' copies; staged is HT3.
     CHECK(Resolve().handle_table_read == P::HandleTableRead::Lend);
     CHECK(P::Sel(Resolve().resolution, "handle_table_read").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "handle_table_read").mode == 0);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(handle_table_read_default));
-    {
-        const auto s = Resolve({{"EDEN_POLICY", "handle_table_read=verify"}});
-        CHECK(s.handle_table_read == P::HandleTableRead::Verify);
-        CHECK(s.resolution.problems.empty());
-        CHECK(P::Sel(s.resolution, "handle_table_read").origin == M::Origin::Policy);
-        // It moves no other policy.
-        CHECK(s.gpu_written_lists_cut);
-        CHECK(s.posted_fence == P::PostedFence::Off);
-        CHECK(s.render_thread == Resolve().render_thread);
-        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", handle_table_read=verify (origin: EDEN_POLICY; experimental: diagnostic: the path of lend, each downloaded "
-            "table range compared with the producers' page copies when they are current; a difference is counted "
-            "(disagree) and logged (critical-path-study.md 10.144 HT2); boundary: process)" + uniform_keep_index_default));
-    }
-    {
-        const auto s = Resolve({{"EDEN_POLICY", "handle_table_read=lend"}});
-        CHECK(s.handle_table_read == P::HandleTableRead::Lend);
-        CHECK(P::Sel(s.resolution, "handle_table_read").origin == M::Origin::Policy);
-        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", handle_table_read=lend (origin: EDEN_POLICY; compat; boundary: process)" + uniform_keep_index_default));
-    }
-    // Independent of the other policies of the family: they can be named together.
-    {
-        const auto s = Resolve({{"EDEN_POLICY", "handle_table_read=verify,posted_fence=on,gpu_written_lists=off"}});
-        CHECK(s.handle_table_read == P::HandleTableRead::Verify);
-        CHECK(s.posted_fence == P::PostedFence::On);
-        CHECK_FALSE(s.gpu_written_lists_cut);
-        CHECK(s.resolution.problems.empty());
-    }
-    // staged is HT3's (it waits for the submission contract): until it exists, naming it is an error, not a silent lend.
-    for (const char* raw : {"handle_table_read=staged", "handle_table_read=Verify", "handle_table_read=on",
-                            "handle_table_read=", "handle_table_read=verify,handle_table_read=lend"}) {
+
+    const auto selected = Resolve({{"EDEN_POLICY", "handle_table_read=lend,posted_fence=on,gpu_written_lists=off"}});
+    CHECK(selected.handle_table_read == P::HandleTableRead::Lend);
+    CHECK(P::Sel(selected.resolution, "handle_table_read").origin == M::Origin::Policy);
+    CHECK(selected.posted_fence == P::PostedFence::On);
+    CHECK_FALSE(selected.gpu_written_lists_cut);
+    CHECK(selected.resolution.problems.empty());
+    CHECK(P::Describe(selected, {}, settings)[0].text.ends_with(
+        ", handle_table_read=lend (origin: EDEN_POLICY; compat; boundary: process)" + uniform_keep_index_default));
+
+    for (const char* raw : {"handle_table_read=verify", "handle_table_read=staged", "handle_table_read=on",
+                            "handle_table_read=", "handle_table_read=lend,handle_table_read=lend"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.handle_table_read == P::HandleTableRead::Lend); // an invalid value keeps the default
+        CHECK(s.handle_table_read == P::HandleTableRead::Lend);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     const auto& entry = P::kEntries[P::IndexOf("handle_table_read")];
     CHECK(entry.name == "handle_table_read");
-    REQUIRE(entry.modes.size() == 2);
+    REQUIRE(entry.modes.size() == 1);
     CHECK(entry.modes[0].name == "lend");
     CHECK(entry.modes[0].classification == "compat");
-    CHECK(entry.modes[1].name == "verify");
-    CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::HandleTableRead::Lend) == 0);
-    CHECK(static_cast<int>(P::HandleTableRead::Verify) == 1);
     CHECK(P::IndexOf("handle_table_read") == P::kEntries.size() - 10);
 }
 

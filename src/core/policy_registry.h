@@ -594,19 +594,10 @@ inline constexpr std::array<Machine::Mode, 3> kPostedFenceModes{{
      "coalesced mark are posted as a Fence packet the render thread plays (render_thread=on and "
      "download_lots=positional; acts as on otherwise, said in the log)"},
 }};
-// handle_table_read (docs/critical-path-study.md 10.144 HT2, 10.147 HT-B1): how a draw whose table of texture handles (or
-// record) lies over bytes the GPU wrote gets them. "lend": the draw is lent to the render thread, which downloads the
-// bytes and waits for the GPU, as before. "verify": the same, and after each download the bytes the draw reads are
-// compared with the page copies the producers (dispatch, DMA copy) left of that table, when they are current
-// (video_core/buffer_cache/handle_table_copies.h CompareRange): a difference is counted (disagree, must be 0) and logged;
-// a range with no current copy, or whose copy tick is not known done, is counted by reason and not compared (nothing
-// waits for it). Needs gpu_written_lists on (the copies are made with it), said in the log otherwise. There is no
-// "staged" yet (HT3, which waits for the submission contract): naming it is an error. Vulkan only. No alias.
-inline constexpr std::array<Machine::Mode, 2> kHandleTableReadModes{{
+// HT3 (docs/critical-path-study.md 10.176): the producer-copy diagnostic is retired. The draw still
+// borrows the render thread to download GPU-written handle tables and records until staged reads are available.
+inline constexpr std::array<Machine::Mode, 1> kHandleTableReadModes{{
     {"lend", "compat", ""},
-    {"verify", "experimental",
-     "diagnostic: the path of lend, each downloaded table range compared with the producers' page copies when they are "
-     "current; a difference is counted (disagree) and logged (critical-path-study.md 10.144 HT2)"},
 }};
 // uniform_keep_index (docs/critical-path-study.md 10.145 UB1; video_core/page_ledger.h UniformKeepIndex::Mode, same values):
 // how a guest write finds the uniform keeps it ends (BufferCache::NoteUniformWrite). "sweep": every slot is tested, the path
@@ -921,8 +912,8 @@ enum class PostedFence : std::uint8_t { Off = 0, On = 1, Post = 2 };
 /// video_core/page_ledger.h UniformKeepIndex::Mode has the same values).
 enum class UniformKeepIndex : std::uint8_t { Sweep = 0, Page = 1, Verify = 2 };
 
-/// Projection of handle_table_read, in the order of its modes (docs/critical-path-study.md 10.144 HT2).
-enum class HandleTableRead : std::uint8_t { Lend = 0, Verify = 1 };
+/// Projection of handle_table_read, in the order of its modes.
+enum class HandleTableRead : std::uint8_t { Lend = 0 };
 
 /// Projection of render_marks, in the order of its modes (docs/critical-path-study.md 10.153 U4;
 /// video_core/page_ledger.h RenderMarks::Mode has the same values).
@@ -1026,7 +1017,7 @@ struct Snapshot {
     ComputeSides compute_sides;
     /// posted_fence (docs/critical-path-study.md 10.147 FN1): the mode (PostedFence).
     PostedFence posted_fence;
-    /// handle_table_read (docs/critical-path-study.md 10.144 HT2): the mode (HandleTableRead).
+    /// handle_table_read (docs/critical-path-study.md 10.176 HT3): the mode (HandleTableRead).
     HandleTableRead handle_table_read;
     /// uniform_keep_index (docs/critical-path-study.md 10.145 UB1): the mode (UniformKeepIndex).
     UniformKeepIndex uniform_keep_index;

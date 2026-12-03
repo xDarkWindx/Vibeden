@@ -925,36 +925,6 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the producer c
                          "0/s; waits for copy ticks with the cache's lock held 0 us/s"));
 }
 
-TEST_CASE("BackStats levels: the basic GPU-written list line says the handle table copies and takes them (HT1, 10.144)",
-          "[back-stats]") {
-    // docs/critical-path-study.md 10.144 (HT1): pages registered is a gauge (it stays), the others per second and taken;
-    // the five verdicts of the lent draws' tables in the order of HandleTableCopies::Verdict.
-    NewGame("1");
-    auto& lists = shared.gpu_lists;
-    lists.ht_pages.store(12, std::memory_order_relaxed);
-    Add(lists.ht_refused, 30);
-    Add(lists.ht_noted, 60);
-    Add(lists.ht_copies, 40);
-    Add(lists.ht_copy_bytes, 500);
-    Add(lists.ht_producer_no_copy, 50);
-    for (size_t verdict = 0; verdict < lists.ht_checks.size(); ++verdict) {
-        Add(lists.ht_checks[verdict], 10 * (verdict + 1));
-    }
-    const std::string line = Find(Window(), "GPU-written command lists (15.13):");
-    REQUIRE_FALSE(line.empty());
-    CHECK(Contains(line, "handle table copies (HT1, critical-path-study 10.144, read only by handle_table_read=verify): "
-                         "pages registered 12, refused at the limit 3/s, pages noted by writes 6/s, copies 4/s (50 B/s), "
-                         "producer pages left "
-                         "without a copy 5/s; "
-                         "the tables of lent draws found: current 1/s, covered in part 2/s, not registered 3/s, "
-                         "registered with no copy 4/s, changed since the copy 5/s"));
-    const std::string next = Find(Window(), "GPU-written command lists (15.13):");
-    CHECK(Contains(next, "pages registered 12, refused at the limit 0/s, pages noted by writes 0/s, copies 0/s (0 B/s), "
-                         "producer pages left "
-                         "without a copy 0/s; the tables of lent draws found: current 0/s, covered in part 0/s, not "
-                         "registered 0/s, registered with no copy 0/s, changed since the copy 0/s"));
-}
-
 TEST_CASE("BackStats levels: the auto fragment of the GPU-written list line says the decider's gauges in the report's "
           "microseconds and takes its counters (15.65)",
           "[back-stats]") {
@@ -2227,7 +2197,6 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         CHECK(Has(lines, "Read back early (native_read_back=trap-early)"));
         CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // always on (E1-B)
         CHECK_FALSE(Has(lines, "Fence post (")); // posted_fence=off by default (10.147 FN1)
-        CHECK_FALSE(Has(lines, "Handle table read (")); // handle_table_read=lend by default (10.144 HT2)
         CHECK(Has(lines, "Read landing (read_landing=batch):")); // read_landing=batch by default (10.171 item 2)
         {
             // docs/critical-path-study.md 10.163 LR1: the line prints at the medium level (storage) while read_landing=batch
@@ -2259,7 +2228,7 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         }
         const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
         for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence", "3 EDEN_POLICY=posted_fence=on",
-                                "4 EDEN_POLICY=handle_table_read=verify", "5 EDEN_POLICY=read_landing=entry"}) {
+                                "4 EDEN_POLICY=read_landing=entry"}) {
             INFO(arm);
             const std::filesystem::path log =
                 std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
@@ -2306,29 +2275,6 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         return;
     }
     if (std::string_view{child} == "4") {
-        // docs/critical-path-study.md 10.144 HT2: the line prints at the basic level while handle_table_read=verify, in the
-        // order of HandleTableCopies::Counter, and takes the window's counters; the total of disagreements stays.
-        REQUIRE(Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Verify);
-        shared.gpu_lists.ht_disagree_total.store(9, std::memory_order_relaxed); // the old game's
-        NewGame("2");
-        CHECK(shared.gpu_lists.ht_disagree_total.load() == 0); // the new game starts at none
-        auto& verify = shared.gpu_lists.ht_verify;
-        for (size_t counter = 0; counter < verify.size(); ++counter) {
-            Add(verify[counter], 10 * (counter + 1));
-        }
-        shared.gpu_lists.ht_disagree_total.store(5, std::memory_order_relaxed);
-        const std::string line = Find(Window(), "Handle table read (docs/critical-path-study.md 10.144 HT2, handle_table_read=verify): ");
-        REQUIRE_FALSE(line.empty());
-        CHECK(Contains(line, "compared with the producers' page copies 1/s (3 B/s), disagree 2/s (5 in this game, must be 0); "
-                             "not compared: covered in part 4/s, not registered 5/s, registered with no copy 6/s, changed "
-                             "since the copy 7/s, copy tick not done 8/s"));
-        for (const auto& counter : verify) {
-            CHECK(counter.load() == 0);
-        }
-        CHECK(Contains(Find(Window(), "Handle table read ("), "compared with the producers' page copies 0/s (0 B/s), disagree 0/s (5 in this game"));
-        return;
-    }
-    if (std::string_view{child} == "5") {
         // docs/critical-path-study.md 10.163 LR1: with read_landing=entry (the path of before 10.171 item 2) the line does
         // not print, and the window still takes the counters.
         REQUIRE(Core::Policy::Session().read_landing == Core::Policy::ReadLanding::Entry);

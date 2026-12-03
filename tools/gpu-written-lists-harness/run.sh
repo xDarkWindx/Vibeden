@@ -6,9 +6,8 @@
 # also in the emulator's test target, against the REAL headers: src/tests/video_core/gpu_written_pages.cpp
 # (video_core/gpu_written_pages.h), src/tests/video_core/gpu_written_list.cpp (video_core/gpu_written_list.h) and
 # src/tests/video_core/gpu_written_registry.cpp (video_core/buffer_cache/gpu_written_registry.h, with the real
-# Common::RangeSet), src/tests/video_core/list_page_copies.cpp and handle_table_copies.cpp (the producer copies and their
-# second reader, the handle table of docs/critical-path-study.md 10.144). -O2 and ASan+UBSan with _GLIBCXX_ASSERTIONS, in the declared order and in random
-# order with the seeds 11 and 12. Then cache_hooks.cpp: the real CPU write hooks of buffer_cache.h (WriteMemory,
+# Common::RangeSet) and src/tests/video_core/list_page_copies.cpp (producer copies of command list pages).
+# -O2 and ASan+UBSan with _GLIBCXX_ASSERTIONS, in declared order and in random order with seeds 11 and 12. Then cache_hooks.cpp: the real CPU write hooks of buffer_cache.h (WriteMemory,
 # CachedWriteMemory, OnCPUWrite, NoteCpuWriteApplied, and the positive read of 15.44 with RasterizerVulkan's order;
 # copied unchanged by extract_hooks.py) on a stand-in cache, with the
 # real registry, Compose and Core::GPUDirtyMemoryManager at the grains 4 and 64 (15.36 with 15.38; the stub of
@@ -23,8 +22,8 @@ mkdir -p "${out:?}"
 CXX=${CXX:-g++}
 tests="$here/../../src/tests/video_core"
 # gpu_written_list_indirect.cpp: the pure parts of gpu_written_lists=indirect (docs/critical-path-study.md 8.6, SL-5).
-src="$tests/gpu_written_pages.cpp $tests/gpu_written_list.cpp $tests/gpu_written_registry.cpp $tests/list_page_copies.cpp $tests/handle_table_copies.cpp $tests/guest_write_notice.cpp $tests/gpu_written_list_indirect.cpp $tests/gpu_written_list_indirect_front.cpp"
-tags='[gpu-written-pages],[gpu-written-list],[gpu-written-registry],[list-page-copies],[handle-table-copies],[guest-write-notice],[gpu-written-list-indirect]'
+src="$tests/gpu_written_pages.cpp $tests/gpu_written_list.cpp $tests/gpu_written_registry.cpp $tests/list_page_copies.cpp $tests/guest_write_notice.cpp $tests/gpu_written_list_indirect.cpp $tests/gpu_written_list_indirect_front.cpp"
+tags='[gpu-written-pages],[gpu-written-list],[gpu-written-registry],[list-page-copies],[guest-write-notice],[gpu-written-list-indirect]'
 common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
 rm -f -- "${out:?}/gwl" "${out:?}/gwl-asan"
 echo "== build: -O2"

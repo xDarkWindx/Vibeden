@@ -129,25 +129,6 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
             LOG_INFO(HW_GPU, "[CpuWriteBufferNotice] cpu_write_buffer_notice=verify is inactive: Vulkan only; nothing is kept");
         }
     }
-    // docs/critical-path-study.md 10.144 (HT2): the policy handle_table_read, said when it is not the default (the compare
-    // needs the page copies of the Vulkan backend with gpu_written_lists on; said when it cannot run).
-    if (Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Verify) {
-        if (handle_table_verify) {
-            LOG_INFO(HW_GPU,
-                     "[HandleTableRead] handle_table_read=verify (diagnostic, docs/critical-path-study.md 10.144 HT2): the "
-                     "draws stay lent; after the download of a table or record range the bytes are compared with the "
-                     "producers' page copies when they are current, a difference is an error in the log and the counter "
-                     "'disagree' (must be 0); a copy whose tick is not known done is not read (counted)");
-        } else {
-            LOG_WARNING(HW_GPU,
-                        "[HandleTableRead] handle_table_read=verify is inactive: it needs the Vulkan backend with "
-                        "gpu_written_lists on (the page copies); the draws stay lent and nothing is compared");
-        }
-    } else if (LIST_PAGE_COPIES && gpu_written_lists) {
-        // critical-path-study 10.156: the handle table copies of HT1 run only with verify; said, so a log shows it.
-        LOG_INFO(HW_GPU, "[HandleTableCopies] off: handle_table_read=lend registers no handle table page and copies none "
-                         "(docs/critical-path-study.md 10.156)");
-    }
     // docs/critical-path-study.md 10.163 item 2 (LR1) and 10.171 item 2: the policy read_landing, said once where read
     // downloads exist: batch is the default, entry the path of before.
     if (Core::Policy::Session().read_landing == Core::Policy::ReadLanding::Batch) {
@@ -4034,15 +4015,6 @@ bool BufferCache<P>::RecordListedPageCopies() {
             if (BackStats::Enabled()) {
                 BackStats::Add(BackStats::shared.gpu_lists.copy_skipped_unordered, 1);
             }
-            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Basic)) {
-                // HT1: the registered table pages this producer wrote are left with a copy older than the producer.
-                u64 table_pages = 0;
-                for (const u64 page : pages) {
-                    const auto* const entry = list_page_copies.Find(page);
-                    table_pages += entry != nullptr && entry->HasReader(C::Reader::HandleTable) ? 1 : 0;
-                }
-                BackStats::Add(BackStats::shared.gpu_lists.ht_producer_no_copy, table_pages);
-            }
             // AUD-D8: nothing fails silently; the log does not depend on the statistics (first 8 and powers of two).
             static Common::LogBudget budget{8};
             if (const auto note = budget.Next(); note.log) {
@@ -4086,26 +4058,13 @@ bool BufferCache<P>::RecordListedPageCopies() {
         }
         // Read after every copy is recorded: the chunk the producer flushes next holds them all.
         const u64 tick = runtime.CurrentTick();
-        u64 kept = 0;        // the copies of list pages: the caller flushes for them (the front waits for their tick)
-        u64 table_copies = 0; // HT1: the copies of registered table pages, and the bytes they hold
-        u64 table_bytes = 0;
-        u64 table_missing = 0; // HT1: registered table pages the producer wrote that got no copy
+        u64 kept = 0;
         for (Recorded& copy : recorded) {
-            const auto* const entry = list_page_copies.Find(copy.page);
-            const bool list_page = entry != nullptr && entry->HasReader(C::Reader::List);
-            const bool table_page = entry != nullptr && entry->HasReader(C::Reader::HandleTable);
             // AUD-D3: a page with a piece on no buffer is incomplete (its words there are not in `covered` either).
             if (list_page_copies.RecordCopy(copy.page, tick, copy.covered, copy.bytes == C::PageSize, copy.staging)) {
-                kept += list_page ? 1 : 0;
-                if (table_page) {
-                    // A page on no buffer holds nothing: the producer wrote it and no copy of it exists.
-                    table_copies += copy.bytes != 0 ? 1 : 0;
-                    table_bytes += copy.bytes;
-                    table_missing += copy.bytes == 0 ? 1 : 0;
-                }
+                ++kept;
             } else {
                 runtime.FreeDeferredStagingBuffer(copy.staging); // not queued by a producer: never expected
-                table_missing += table_page ? 1 : 0;
             }
         }
         namespace BackStats = VideoCommon::BackStats;
@@ -4113,14 +4072,6 @@ bool BufferCache<P>::RecordListedPageCopies() {
             BackStats::Add(BackStats::shared.gpu_lists.copy_flushes, 1);
             BackStats::Add(BackStats::shared.gpu_lists.copy_pages, kept);
         }
-        if ((table_copies | table_missing) != 0 &&
-            BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Basic)) {
-            BackStats::Add(BackStats::shared.gpu_lists.ht_copies, table_copies);
-            BackStats::Add(BackStats::shared.gpu_lists.ht_copy_bytes, table_bytes);
-            BackStats::Add(BackStats::shared.gpu_lists.ht_producer_no_copy, table_missing);
-        }
-        // HT1: only the copies of list pages ask the caller to flush; the copy of a table page nobody waits for stays in
-        // the open chunk until the next flush (HT3 decides how its tick gets submitted, 10.146 HT-B1).
         return kept != 0;
     }
 }
@@ -4146,122 +4097,6 @@ void BufferCache<P>::NoteListPageBufferMutation(DAddr device_addr, u64 size,
         gpu_written_registry.ForEachListPieceInRange(device_addr, size, [&](u64 start, u64 end) {
             list_page_copies.NoteMutation(start, end - start, kind);
         });
-        // HT1 (docs/critical-path-study.md 10.144): the pages of the handle table reader see the same mutations, so a
-        // producer's write queues its copy and any other write makes it stale. A page that is also a list page is noted
-        // twice: the count only grows, and the copy is the page's.
-        if (!handle_table_pages.Empty()) {
-            u64 noted_pages = 0;
-            handle_table_pages.ForEachInRange(device_addr, size, [&](u64 start, u64 end) {
-                list_page_copies.NoteMutation(start, end - start, kind, VideoCommon::ListPageCopies::Reader::HandleTable);
-                noted_pages += (end - start + VideoCommon::ListPageCopies::PageSize - 1) / VideoCommon::ListPageCopies::PageSize;
-            });
-            namespace BackStats = VideoCommon::BackStats;
-            if (noted_pages != 0 && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
-                                                      VideoCommon::BackStatsSelection::Level::Basic)) {
-                BackStats::Add(BackStats::shared.gpu_lists.ht_noted, noted_pages);
-            }
-        }
-    }
-}
-
-template <class P>
-void BufferCache<P>::NoteHandleTableRange(DAddr device_addr, u64 size) {
-    if constexpr (LIST_PAGE_COPIES) {
-        namespace C = VideoCommon::ListPageCopies;
-        // critical-path-study 10.156: the table pages are registered (and so copied after every producer) only for the
-        // reader that compares them, handle_table_read=verify. With lend, the default, nothing reads the copies, and a
-        // native storage bind marks its whole window written: registering made every dispatch note and copy every table
-        // page (the FE load hang of 10.155).
-        if (!handle_table_verify || size == 0) {
-            return;
-        }
-        namespace BackStats = VideoCommon::BackStats;
-        static_assert(VideoCommon::HandleTableCopies::NumVerdicts ==
-                      std::tuple_size_v<decltype(BackStats::shared.gpu_lists.ht_checks)>);
-        const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
-                                             VideoCommon::BackStatsSelection::Level::Basic);
-        auto& lists = BackStats::shared.gpu_lists;
-        if (stats) {
-            // Before the pages are registered: how the lent draw finds the table's copies now (the first sight of a table
-            // is "not registered"; a later draw of it says whether a producer's copy is there, and current).
-            const auto verdict = VideoCommon::HandleTableCopies::CheckRange(list_page_copies, device_addr, size);
-            BackStats::Add(lists.ht_checks[static_cast<size_t>(verdict)], 1);
-        }
-        const auto registered = list_page_copies.Register(
-            device_addr, size, C::Reader::HandleTable, HANDLE_TABLE_PAGE_LIMIT,
-            [&](u64 page) { handle_table_pages.Add(page * C::PageSize, C::PageSize); });
-        if (stats) {
-            BackStats::Add(lists.ht_refused, registered.refused);
-            lists.ht_pages.store(list_page_copies.RegisteredCount(C::Reader::HandleTable), std::memory_order_relaxed);
-        }
-        if (registered.refused != 0) {
-            // Nothing fails silently: the table stays lent, as before, and the log says why (first 8 and powers of two).
-            static Common::LogBudget budget{8};
-            if (const auto note = budget.Next(); note.log) {
-                LOG_WARNING(HW_GPU,
-                            "[HandleTableCopies] {} page(s) of a handle table not registered: the limit of {} pages is "
-                            "reached (total {}); the draw stays lent",
-                            registered.refused, HANDLE_TABLE_PAGE_LIMIT, note.total);
-            }
-        }
-    } else {
-        (void)device_addr;
-        (void)size;
-    }
-}
-
-template <class P>
-void BufferCache<P>::VerifyHandleTableRange(DAddr device_addr, u64 size) {
-    if constexpr (LIST_PAGE_COPIES) {
-        namespace H = VideoCommon::HandleTableCopies;
-        namespace BackStats = VideoCommon::BackStats;
-        static_assert(H::NumCounters == std::tuple_size_v<decltype(BackStats::shared.gpu_lists.ht_verify)>);
-        if (!handle_table_verify || size == 0) {
-            return;
-        }
-        // The copy's tick: the producer recorded its copy in the chunk it flushes next, and this thread's download of the
-        // range ran runtime.Finish() after it (the lent draw's E is parked), so the tick is done in the common case. It is
-        // not waited for here: a tick the scheduler does not report as free is counted (Unreadable) and nothing is read.
-        // IsFree is true only for a tick the device completed (the known GPU tick, or under render_thread=on a published cap
-        // above it that completed), so a staging that is read has been written; the entry holds the staging, and it is
-        // retired and freed only under this lock (32.42 AUD-D2). The guest's bytes are read without any guard against the
-        // game's own CPU stores, as the draw's read of them right after is (AGENTS.md 5.2, relaxed and declared): a store
-        // landing between the download and this read shows as a disagree, and a CPU write the cache saw first has already
-        // trimmed the copy (Partial, not compared), so a disagree is rare enough to be looked at, not discarded.
-        const H::Comparison comparison = H::CompareRange(
-            list_page_copies, device_addr, size,
-            [&](u64 page) -> const u8* {
-                const auto* const entry = list_page_copies.Find(page);
-                if (entry == nullptr || !entry->has_copy || !runtime.IsFree(entry->copy_tick)) {
-                    return nullptr;
-                }
-                runtime.InvalidateStaging(entry->staging); // CL-B4: a staging that is not host-coherent, before the host reads it
-                return entry->staging.mapped_span.data();
-            },
-            [&](u64 address, u8* destination, u64 length) {
-                device_memory.ReadBlockUnsafe(address, destination, length);
-            });
-        auto& lists = BackStats::shared.gpu_lists;
-        H::Count(comparison, [&](H::Counter counter, u64 amount) {
-            BackStats::Add(lists.ht_verify[static_cast<size_t>(counter)], amount);
-            if (counter == H::Counter::Disagree) {
-                BackStats::Add(lists.ht_disagree_total, amount);
-            }
-        });
-        if (comparison.outcome == H::Outcome::Disagree) {
-            // Nothing fails silently, and the log does not depend on the statistics (first 8 and powers of two).
-            static Common::LogBudget budget{8};
-            if (const auto note = budget.Next(); note.log) {
-                LOG_ERROR(HW_GPU,
-                          "[HandleTableCopies] handle_table_read=verify: the table bytes [0x{:x}, +{}) a download brought "
-                          "differ from the producers' page copy at 0x{:x} (after {} equal bytes); the draw read the "
-                          "download's (total {})",
-                          device_addr, size, comparison.first_difference, comparison.bytes, note.total);
-            }
-        }
-    } else {
-        (void)device_addr;
-        (void)size;
     }
 }
 
@@ -4270,7 +4105,6 @@ void BufferCache<P>::FreeListPageCopies(bool all) {
     if constexpr (LIST_PAGE_COPIES) {
         if (all) {
             list_page_copies.Clear();
-            handle_table_pages.Clear();
         }
         if (list_page_copies.RetiredCount() == 0) {
             return;
