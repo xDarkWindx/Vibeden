@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0 e Dekker `aprovados` no diff. Deltas de `DC3-F2` e `FN2-F1` `aprovados` no desenho em 10.200, aguardam diffs. Fila aprovada de `GR1-F1`, `BW-F1`, `UB2-A/B` e `HT3` segue no codador. Build MSVC ao fim da fila. | 10.193–10.200 |
+| Desserialização (RFC externa) | UB0 e ordem Dekker aprovados. `GR1-F1` entregue em verify e aguarda diff e Windows (10.201). `DC3-F2` e `FN2-F1` têm os deltas aprovados no desenho (10.200). Build MSVC ao fim da fila. | 10.193–10.201 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7795,3 +7795,20 @@ usa o gerenciador de syncpoints e a fila de operações reais em seis cenários 
 última fence externa durante registro, fence pendente, fechamento com ação tardia e fechamento
 com registro na fila). Dois mutantes derrubados por asserção, um por sonda. A entrega do código,
 o despertar integrado da GPU, o build MSVC e as partidas no Windows seguem pendentes.
+
+### 10.201 Relato de GR1-F1 em verify (codador, 2026-12-03)
+
+- **Estado** `entregue`. Commit `f0ee3540..cef42c45` (1 commit).
+- **Harnesses** `policy-harness`: 189 casos / 4.000 asserções por rodada em `-O2` e ASan+UBSan, em ordem
+  declarada e com sementes 11 e 12. Passaram os 11 processos isolados de política. Sonda C++: a transição real
+  de textura contígua já lida rearma a página e invalida a geração da leitura anterior no mapa real.
+- **Mutações** Três de três derrubadas. Retorno por `forced_flushed` na sonda, autorização sobre imagem e
+  geração antiga nos dois casos de `gr1-f1`.
+- **msvc-check** 9 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+- **Windows** Build MSVC ao fim da fila. Falta a rodada do FE e do Ocarina em `verify` com `disagree=0` e
+  o teste integrado exigido antes de `GR2`.
+- **Custo esperado** Zero novas travas e zero novos pontos de espera. A confirmação na trás usa as travas de cache
+  já tomadas. Em `verify`, mede-se o custo das consultas de imagem e de buffer nessas travas.
+- **Lacuna local decidida** A checagem Vulkan de imagem cobre todas as páginas que poderiam perder proteção,
+  inclusive uma textura registrada ao lado da leitura. O backend sem prova de limpeza conserva a proteção.
+- **Parada** Fim da entrega. A próxima peça da fila é `DC3-F2` após o parecer 10.200.
