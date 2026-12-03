@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | Diffs de UB0 e da ordem Dekker `aprovados`. Delta par/ímpar de `DC3-F2` `aprovado` no desenho, com duas deixas. Faltam o diff de `DC3-F2`, o build MSVC ao fim da fila e o re-par de cauda antes de promover U4. | 10.193–10.196 |
+| Desserialização (RFC externa) | UB0 e ordem Dekker aprovados. `DC3-F2` espera o delta da saída excepcional (10.197). `FN2-F1` aguarda fechar a espera de composição no registro imediato (10.198). Build MSVC ao fim da fila. | 10.193–10.198 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7702,3 +7702,25 @@ A prova em execução normal de 10.196 permanece válida. [B] aberto: DC3F2-D3, 
 **Rodou:** leitura dos dois diffs, do desenho e da propagação de exceções, e uma sonda C++
 com o canal e o ledger atuais. **Não rodou:** implementação do protocolo par/ímpar, build
 Vulkan ou jogo no Windows. As baterias de UB0/Dekker já relatadas não foram repetidas.
+
+### 10.198 Parada do codador em FN2-F1 sobre `7a638e63` (2026-12-03)
+
+**Estado:** `bloqueado` por lacuna de contrato. `WaitForComposite` (`gpu.cpp:652–661`) espera
+`pending_composite_fence`, o número da operação que registra as ações em `RequestComposite`
+(`gpu.cpp:594–617`). Hoje, quando todas as fences de aquisição já estão satisfeitas no registro,
+`RegisterGuestAction` chama a ação imediatamente (`host1x/syncpoint_manager.cpp:13–24`), e a
+operação de registro só completa depois de `CompositeObserved`. Esta é a espera que
+`HardwareComposer::ComposeLocked` usa antes de adquirir os próximos buffers para limitar as
+composições em voo (`core/hle/service/nvnflinger/hardware_composer.cpp:79–80,94–110`).
+
+Pelo delta 10.187 §2 e 10.191 §1, a ação imediata publica uma segunda operação numerada, cujo
+número a apresentação descarta. A primeira operação completa antes da segunda chegar ao fim e
+a espera liberada ainda aponta para a primeira. A sonda reproduziu as duas sequências com
+`SyncpointManager`, `SyncRequests::ServeQueued` e `Wait` reais. Pausada a composição, o waiter
+ficou bloqueado no caminho atual e retornou no caminho enfileirado. A sonda modelou o enfileiramento
+aceito com `Push`, que usa a mesma numeração prevista para `TryPushFireAndForget`.
+
+**Volta ao planejador:** definir a conclusão observada por `WaitForComposite` quando o registro
+satisfaz todas as fences. O caso precisa manter a composição fora de `guard`, manter a semântica
+quando alguma fence fica pendente e permitir o fechamento sem waiter preso. Nenhuma alteração de
+código. O efeito em jogo ainda está por verificar.
