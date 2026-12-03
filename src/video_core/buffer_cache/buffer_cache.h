@@ -2202,7 +2202,8 @@ void BufferCache<P>::PopAsyncBuffers() {
             const u64 kept = fence_rewrites.Landed(start, end, [&](DAddr lower, DAddr upper) {
                 gpu_modified_ranges.Subtract(lower, upper - lower);
             });
-            if (kept != 0 && VideoCommon::BackStats::Enabled()) {
+            if (kept != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                          VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_rewrite_kept_bytes, kept);
             }
         });

@@ -8,9 +8,11 @@ src/video_core/back_thread_stats.h	1	alarm	if (Enabled()) {	NoteWorkOutcome: Wor
 src/video_core/buffer_cache/buffer_cache.h	3	policy-line	const bool stats = BackStats::Enabled();	geometry memo (2), GPU-written list copies (1)
 src/video_core/buffer_cache/buffer_cache.h	1	policy-line	if (BackStats::Enabled() && kept != 0) {	GPU-written list producer copies
 src/video_core/buffer_cache/buffer_cache.h	2	policy-line	if (BackStats::Enabled()) {	GPU-written lists: CPU reuse, copies skipped unordered
-src/video_core/buffer_cache/buffer_cache.h	1	alarm	if (VideoCommon::BackStats::Enabled()) {	D5 delivered buffer bytes
+src/video_core/buffer_cache/buffer_cache.h	3	alarm	if (VideoCommon::BackStats::Enabled()) {	D5 delivered buffer bytes; additions, folds and takes for the Download lots alarm
 src/video_core/buffer_cache/buffer_cache.h	1	alarm	if (binding.sync_size != 0 && VideoCommon::BackStats::Enabled()) {	native_ssbo_multi_range, the storage windows guard
+src/video_core/buffer_cache/buffer_cache.h	1	alarm	if (later != 0 && VideoCommon::BackStats::Enabled()) {	Download lots: later writes over an early copy
 src/video_core/buffer_cache/buffer_cache.h	1	policy-line	if (pages.new_pages != 0 && VideoCommon::BackStats::Enabled()) {	GPU-written lists: known pages
+src/video_core/buffer_cache/buffer_cache.h	1	alarm	later != 0 && VideoCommon::BackStats::Enabled()) [[unlikely]] {	Download lots: later writes over a fence copy
 src/video_core/dma_pusher.cpp	1	policy-line	const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	GPU-written lists: front time on an entry (drain and download)
 src/video_core/dma_pusher.cpp	3	policy-line	if (BackStats::Enabled()) {	GPU-written lists: unavailable, auto decider, verify
 src/video_core/dma_pusher.cpp	3	policy-line	if (VideoCommon::BackStats::Enabled()) {	GPU-written lists: cut points, reach entries, snapshot misses
@@ -44,11 +46,12 @@ src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	RT::stats, VideoC
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime clear_time{VideoCommon::BackStats::shared.clear};	Back thread: clear (per command)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime compute_time{VideoCommon::BackStats::shared.compute};	Back thread: compute (per command; a posted dispatch too)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	4	basic-wait	const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};	Back thread: dma (per command)
-src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};	Back thread: inline upload (per command)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	3	basic-wait	const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};	Back thread: inline upload (per command)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	3	policy-line	const bool counting = VideoCommon::BackStats::Enabled();	render thread: marks; posted buffer ops and posted dispatch: replayed early
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_begin = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	basic-line	const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	Back thread: draws and prepare (two stamps per draw)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const std::uint64_t marking_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	Posted dispatch: time to mark written image pages
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (!samples_budget.LastQuerySpentPacket() && VideoCommon::BackStats::Enabled()) {	render thread checks
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (skipped && VideoCommon::BackStats::Enabled()) {	diag_ceiling=early-no-flush: counts the early-copy flushes not made (only with the policy on)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (split_sides && BackStats::Enabled()) {	compute_sides=split: the orders and the DC3 census (Compute sides line; only with the policy on)

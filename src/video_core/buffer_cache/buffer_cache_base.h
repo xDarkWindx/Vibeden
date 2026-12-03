@@ -1278,7 +1278,8 @@ private:
             // docs/critical-path-study.md 10.159 SB2-B2: a GPU write over a fence copy committed and not landed; the landing
             // leaves its mark, and its own lot (below) takes it to a later fence.
             const u64 rewritten = fence_rewrites.NoteGpuWrite(async_downloads, addr, size);
-            if (rewritten != 0 && VideoCommon::BackStats::Enabled()) {
+            if (rewritten != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                               VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_rewrite_bytes, rewritten);
             }
         }
