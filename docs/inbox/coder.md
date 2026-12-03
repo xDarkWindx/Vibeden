@@ -3,10 +3,7 @@
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
 Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não descartar boas mudanças estruturais nem que liberem gargalos irmãos; conferir sempre regressão no caminho quente. Todo pacote novo entra com o padrão no caminho de hoje (exceto commits de padrão explicitamente liberados) e leva as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
-**Liberados na frente da fila (desenhos aprovados com 0 [B] em `critical-path-study.md` 10.200):**
-- **`FN2-F1` (`10.187` §2 + `10.189` §2 + `10.191` §1 + `10.199` §2, fecha `10.198`):** `CompositeSwapSlot { remaining, registering, ready_inline }` sob `request_swap_mutex` para rodar `RunCompositeOnOwner` no próprio lambda de registro (fora de `guard`, antes de liberar `WaitForComposite`) quando todas as fences fecham durante o registro, e `EnqueueComposite` (`TryPushFireAndForget` + `WakeForSyncWork`) quando alguma fence segue pendente.
-
-**Demais itens da fila aprovada:**
+**Fila aprovada:**
 1. **`BW-F1` em `verify` (`10.187` §4 + fronteira `10.188`/`10.189` §5, aprovado em `10.188`; sem promover `self`):** `claimed_epoch` + `FoldPendingClaims()` (lê `target = ClaimedEpoch()` antes dos anéis e grava `folded_epoch = target`) em `OnOutermostTake`, `SynchronizeMemoized` (antes de `DirtyGenerationSum`) e `ForEachModifiedRange` (antes de `!cpu_hint`); revogação só em `changed = (word & ~keep) | (untracked_words[index] & clear_mask)`.
 2. **`UB2-A` (commit próprio) → `UB2-B` (commit próprio) (`10.187` §5 + `10.189` §4 + `10.191` §3, aprovado em `10.192`):**
    - `UB2-A`: `NoteGuestWrite` → `NoteUniformWrite`; `NoteMappedGuestWriteChecked` com `GuardStable` envolvendo **escrita e enumeração** nos 4 pontos `SwizzleImage` + ramo de buffer de `PopAsyncFlushes` (**conferir se a escrita também pula buracos esparsos** + teste esparso + teste de remap durante enumeração); `kept_page_filter` 64 bits (`fetch_or(seq_cst)` na transição `0→1` antes de `ReadBlockUnsafe`) + tabela atômica *wait-free* de 64 entradas (`CAS` + fallback de `epoch`, **0 escritas compartilhadas** no descarte pelo filtro no braço normal); `DrainQuietUniformWrites` 1× por draw; retirar 9 `NoteExternalQuietUniformWrite` e manter 4 conservadores; `verify` separa `concurrent_external_write` (só faixa que intersecta) de `missed_invalidation`.
@@ -15,7 +12,7 @@ Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não des
 
 **Esperam rodada pós `DC3-F2 + FN2-F1 + GR1-F1 + BW-F1 + UB2-A/B`:** `U4` padrão (re-par de cauda no Ocarina), `GR2` (teste integrado + `verify=0`), `BW3` (`self`), `DC4b`, `IU1` (e `IU1-D1`); `DC4a` segue não liberado (`10.176` item 4).
 
-**Entregues com diff e Windows pendentes:** GR1-F1 em verify (`cef42c45`, 10.201) e DC3-F2 (`1c76d897`, 10.202).
+**Entregues com diff e Windows pendentes:** GR1-F1 em verify (`cef42c45`, 10.201), DC3-F2 (`1c76d897`, 10.202) e FN2-F1 (`f43c9dce`, 10.203).
 
 **Entregues e aprovados no diff (`10.196`/`10.197`):** retirada UB0 (`7a64354e`) e ordem Dekker (`1d0715d3`). Usuário, 2026-12-03: build MSVC ao fim da fila.
 

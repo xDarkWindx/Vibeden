@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0 e ordem Dekker aprovados. `GR1-F1` em verify e `DC3-F2` entregues, à espera de revisão do diff e Windows. O delta de `FN2-F1` está aprovado no desenho (10.200). | 10.193–10.202 |
+| Desserialização (RFC externa) | UB0 e ordem Dekker aprovados. `GR1-F1` em verify, `DC3-F2` e `FN2-F1` entregues, à espera de revisão do diff e Windows. | 10.193–10.203 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7830,3 +7830,21 @@ o despertar integrado da GPU, o build MSVC e as partidas no Windows seguem pende
 - **Lacuna local decidida** Cada tradução guarda até 32 segmentos, quatro inline. Se ultrapassa o
   teto, marca normalmente sem reusar a tradução. Há contagem de alocação fria no relatório.
 - **Parada** Fim da entrega. FN2-F1 é o próximo da fila.
+
+### 10.203 Relato de FN2-F1 (codador, 2026-12-03)
+
+- **Estado** `entregue`. Commit `b10062f8..f43c9dce` (1 commit).
+- **Harnesses** Casos FrameStats de `sync-requests`: 9 casos e 75 asserções em `-O2` e ASan+UBSan.
+  A sonda C++ com os corpos de registro e de espera, os syncpoints e a fila reais cobriu três rotas:
+  direta, fences já satisfeitas e fences satisfeitas depois do registro. O compositor da sonda
+  conseguiu tomar a guarda, e o waiter da rota imediata só retornou ao fim.
+- **Mutações** Duas de duas derrubadas por asserção no harness (controle 0 de 9). A sonda também
+  derrubou a mutação que sempre enfileira a ação imediata.
+- **msvc-check** 9 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+- **Windows** Build MSVC ao fim da fila. Pendentes Vulkan em jogo, o canal suspenso real e o par de
+  custo e cauda no FE. O caso isolado exercitou os dois mecanismos de despertar.
+- **Custo esperado** Zero travas novas e zero espera sob a guarda. A conclusão tardia acrescenta à
+  GPU uma requisição por apresentação. A Frente consulta o bit auxiliar com load relaxado.
+- **Lacunas locais decididas** A fila compartilha a numeração por `EnqueueLocked` e reserva a fence
+  depois da inserção. O despertar auxiliar preserva a prioridade do comando já na fila.
+- **Parada** Fim da entrega. BW-F1 em verify é o próximo item.
