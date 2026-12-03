@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0 e ordem Dekker aprovados. GR1-F1, DC3-F2, FN2-F1 e BW-F1 entregues, à espera de diff e Windows. UB2-A aguarda a regra para avisos de UBO entre estágios. | 10.193–10.204 |
+| Desserialização (RFC externa) | UB0 e Dekker `aprovados`. `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` `entregues` (diffs no revisor). Delta de `UB2-A` (dreno por estágio + `verify`, `10.205`) no revisor; `HT3` liberado no codador. Build MSVC ao fim da fila. | 10.193–10.205 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7877,3 +7877,29 @@ no limite de estágio, o bind leu 2. A sonda modela os dois locais de dreno com 
 Ela não afirma que um jogo de referência já atingiu a sequência nem testa a política atual em
 Vulkan. O desenho precisa fixar a visibilidade nessa fronteira, inclusive o que `verify` deve
 contabilizar quando a escrita já terminou antes do bind.
+
+### 10.205 Delta curto de `UB2-A`: fronteira de visibilidade por estágio e classificação exata de `verify` (planejador, 2026-12-03; sobre `5393bad`)
+
+Responde à parada do codador em `10.204` (`vk_graphics_pipeline.cpp:2774-2780`, `buffer_cache.h:2459-2475,214-233`): no rascunho `10.189` §4, a troca de `DrainQuietUniformWrites()` para "1× por draw" nasceu quando ainda existia a hipótese de `std::mutex` folha. Com o dreno *wait-free* (`has_ext_pages.load(acquire)`), manter o dreno na fronteira de estágio onde ele **já está** (`BindHostGraphicsUniformBuffers(stage)`, `buffer_cache.h:2461`) resolve a sonda de `10.204`, evita editar `vk_graphics_pipeline.cpp`, cobre todos os chamadores de `BindHostStageBuffers` (`:1678`, `:2777`) e custa ~2 ns por estágio ativo (~0,006 ms/quadro no Ocarina).
+
+**Delta em rodada única sobre `10.189` §4 e `10.191` §3:**
+
+1. **Fronteira de visibilidade e ponto de linearização (`buffer_cache.h:214-233,2459-2475`):**
+   - **Manter `DrainQuietUniformWrites()` na entrada de `BindHostGraphicsUniformBuffers(size_t stage)` (`buffer_cache.h:2461`)** — ou seja, 1× por estágio ativo (não só 1× antes do laço de estágios).
+   - **Regra de visibilidade:** o ponto de linearização das escritas externas assíncronas (`GPUFencingThread` / `FinishCounterReport`, `TextureCache` GC/`DownloadMemory`, `kepler_compute` `add_release`) para os UBOs de `stage` é a chamada `DrainQuietUniformWrites()` na entrada de `BindHostGraphicsUniformBuffers(stage)`:
+     - Toda escrita externa publicada **antes** desse dreno (inclusive entre o estágio `s` e o estágio `s+1` do mesmo draw, como na sonda de `10.204`) **é obrigada** a invalidar o keep antes de qualquer bind de `stage` (lê os bytes novos).
+     - Uma escrita externa assíncrona publicada **depois** desse dreno (no meio dos slots do mesmo estágio, sem sincronização do convidado contra o draw) é concorrente com `stage`: no modo normal (`on`/`pool`), o estágio em curso pode ler o valor pré-escrita ou pós-escrita, e a publicação fica garantidamente visível no próximo `DrainQuietUniformWrites()` (próximo estágio ou próximo draw).
+   - **Caminho rápido de `DrainQuietUniformWrites()` (0 travas, 0 `LOCK`, 0 varredura):** testa `ext == seen_external_quiet_epoch && !has_ext_pages.load(acquire) && !quiet_uniform_writes_lost && pending_quiet_uniform_writes.empty() && channel/mem/map_gen` iguais e retorna em ~2 ns (~3 loads em L1D).
+   - **Ordem Dekker `seq_cst` na varredura lenta dos 64 slots (`has_ext_pages == true`, rara):** o escritor externo faz `pending_ext_pages[s].compare_exchange_strong(0 → packed, seq_cst)` **antes** de `has_ext_pages.store(true, seq_cst)`; o consumidor faz `has_ext_pages.store(false, seq_cst)` **antes** de percorrer os 64 slots com `load(seq_cst)` (só executando `exchange(0, acq_rel)` nos slots não-nulos). Assim nenhum slot publicado em paralelo se perde nem mesmo sob leitura sem `exchange` em slots vazios.
+
+2. **Classificação exata em `verify` / `pool-verify` (0 custo e 0 escritas compartilhadas em `on`/`pool`):**
+   - Adicionar, tocados **somente** quando `uniform_keep_reuse == Verify || PoolVerify`:
+     - `std::atomic<u64> verify_pub_seq{0}`, `std::array<std::atomic<u64>, 64> verify_bucket_seq{}` (mesmos 64 baldes de `KeepPageMask`) e `std::atomic<u64> verify_global_epoch_seq{0}`.
+     - Em `NoteExternalUniformWrite(addr, size)` (só em modo `verify`/`pool-verify`, **só quando passa por `kept_page_filter`**, após gravar RAM e publicar o slot/época): avança `seq = verify_pub_seq.fetch_add(1, acq_rel) + 1`; no caminho de slot, sobe `verify_bucket_seq[b]` (`max` atômico `release`) para cada bit `b` de `KeepPageMask(addr, size)`; no fallback de `external_quiet_epoch` (ou em `NoteExternalQuietUniformWrite()`), sobe `verify_global_epoch_seq` (`max` atômico `release`).
+     - Em modo normal (`on`/`pool`): **nenhum** desses atômicos de `verify` é lido ou escrito (**0 escritas compartilhadas** no descarte pelo filtro, preservando `10.191` §3 item 2).
+   - Na entrada de `BindHostGraphicsUniformBuffers(stage)` (somente em `verify`/`pool-verify`): captura `const u64 stage_pub_before = verify_pub_seq.load(acquire)` **antes** de chamar `DrainQuietUniformWrites()`.
+   - Num mismatch de bytes no bind de `(device_addr, size)` dentro de `stage`: testa `verify_global_epoch_seq.load(acquire) > stage_pub_before` ou se algum bit `b` de `KeepPageMask(device_addr, size)` tem `verify_bucket_seq[b].load(acquire) > stage_pub_before`:
+     - **Verdadeiro** (escrita externa intersectante ou época global publicada **estritamente depois** do dreno de `stage`): conta **`concurrent_external_write`**.
+     - **Falso** (escrita já estava publicada **antes** do dreno do estágio — inclusive entre estágios — ou a escrita concorrente foi em página sem interseção): conta **`missed_invalidation`** (bug real, exige `0`).
+
+3. **Casos e mutantes (somados aos de `10.189` §4 e `10.191` §3):** (a) reprodução `10.204` com duas threads sincronizadas: escrita externa publicada entre estágio 0 e estágio 1 do mesmo draw invalida o keep no dreno de entrada do estágio 1 e lê o valor novo (`2`); (b) em `verify`, se um defeito pular o dreno antes do estágio 1 após a escrita já publicada (`seq <= stage_pub_before`), conta `missed_invalidation` (não `concurrent_external_write`); (c) escrita concorrente em página intersectante publicada **após** `stage_pub_before` conta `concurrent_external_write`, enquanto escrita concorrente em página sem interseção continua contando `missed_invalidation`; (d) no caminho normal (`on`), descarte pelo pré-filtro faz 0 escritas em `pending_ext_pages`, `has_ext_pages` e nos contadores de `verify`. Mutantes: drenar só antes do estágio 0 (reproduz `10.204` e falha em (a)/(b)); ler `stage_pub_before` depois de `DrainQuietUniformWrites()`; absolver mismatch por escrita em balde não intersectado.
