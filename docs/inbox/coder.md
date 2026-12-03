@@ -12,8 +12,7 @@ Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não des
    - `UB2-B`: pool fixo de 64–128 fatias no mesmo tick por `(DAddr, size)` indexado por `UniformKeepPages`, despejo deixa vida do staging no `scheduler`, `pool-verify` em sombra; padrão fica em `on`.
 5. **`HT3` (`handle_table_read=staged`, `10.183` §2, aceito em `10.185`):** último dos já aprovados.
 
-**Pausado por 1 rodada de revisão (entra na frente da fila assim que o revisor aprovar `10.195`):**
-- **`DC3-F2` + época par/ímpar (`10.189` §1 + delta `10.195`, fecha lacuna de `10.194`):** `LedgerWriter::Finish()` fecha `retire_epoch` para par após `pending.Raise` + `live.ClearPages`; nenhuma confirmação/`rt_marked` arma com `!RetireEpochSettled(epoch)` (ímpar); traduções (`rt_cache` + memo `DC3-F2`) seguem independentes de `epoch`. *(Não implementar antes do parecer de `10.195`; não trocar padrão do `U4` antes da revisão do diff + re-par de cauda no Ocarina.)*
+**DC3-F2 aguarda o fechamento de DC3F2-D3 (10.197):** a época precisa conservar o significado par/ímpar mesmo se uma alocação falhar e o canal continuar. As outras entregas da fila podem seguir. U4 padrão mantém a revisão do diff e o par de cauda no Ocarina.
 
 **Esperam rodada pós `DC3-F2 + FN2-F1 + GR1-F1 + BW-F1 + UB2-A/B`:** `U4` padrão (re-par de cauda no Ocarina), `GR2` (teste integrado + `verify=0`), `BW3` (`self`), `DC4b`, `IU1` (e `IU1-D1`); `DC4a` segue não liberado (`10.176` item 4).
 

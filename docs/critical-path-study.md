@@ -7669,3 +7669,36 @@ Confirmar em ímpar perdeu em 3.692, fechar antes de limpar em 1.742 e amostrar 
 Uma sonda C++ com `LedgerWriter`, `Retire` e `ReadRange` reais, com fechamento modelado, cobriu o pacote 13
 em duas faixas com um post entre as duas limpezas. **Pendente:** diff de 10.195, build MSVC e jogo no Windows.
 Os harnesses dos dois diffs já constam de 10.193–10.194.
+
+### 10.197 Complemento independente ao parecer 10.196 sobre `f28ea2e9` (revisor, 2026-12-03)
+
+**Veredito:** confirmadas as aprovações dos diffs UB0 (`7a64354e`) e da ordem Dekker (`1d0715d3`).
+O desenho par/ímpar de 10.195 fica bloqueado em um ponto localizado antes de entrar no DC3-F2.
+A prova em execução normal de 10.196 permanece válida. [B] aberto: DC3F2-D3, agora confirmado.
+
+- **[B] DC3F2-D3. O canal já continua depois da exceção que pode deixar a época ímpar.**
+  `PendingPositions::TakeChunk` pode lançar ao alocar a primeira página de um chunk
+  (`page_ledger.h:180–188`), depois de `LedgerWriter::Raise` abrir a retirada
+  (`page_ledger.h:406–419`). Pelo fechamento de 10.195, `Finish()` só é chamado depois do retorno
+  normal de `Retire`. `Channel::Loop` captura a exceção do pacote, publica o progresso e
+  processa o próximo (`render_thread.h:613–648`). `WaitPlayed` também segue sem relançar
+  (`render_thread.h:441–449`). Portanto, uma próxima retirada na mesma sessão pode abrir
+  somando 1 sobre a época ímpar e expor a época par enquanto a limpeza ainda está em curso.
+  Na sonda C++, injetei uma falha na alocação real de `PendingPositions`. O canal real
+  continuou e a retirada seguinte expôs época par, com a página ainda viva. O 4º pacote
+  pôde confirmar na janela em que a retirada só cobria até o 3º. A sonda modela a
+  confirmação e o fechamento propostos, sem depender de reproduzir falta de memória em jogo.
+  **Fecha quando** a saída excepcional preserva o significado de ímpar antes de a próxima
+  retirada ou confirmação rodar. Eu fecharia por escopo, ainda sob a trava de texturas,
+  só depois de conferir que os trechos já limpos tiveram posição publicada e os trechos
+  interrompidos continuam vivos. `Raise` vem antes de `Clear`, o que permite essa saída
+  conservadora. Outra opção é marcar a falha como terminal antes de o canal passar ao
+  próximo pacote. Testar uma alocação que falha depois da abertura, outra retirada e um
+  acerto de memo subsequente. Nenhuma sincronização adicional é necessária por draw.
+- **Custo.** O `fetch_add` de fechamento roda em quem retira a imagem, inclusive na render.
+  Mantida a medição pedida em 10.196. U4 padrão ainda espera o diff de DC3-F2 e o par de
+  cauda no Ocarina. O resto da fila aprovada pode seguir.
+
+**Rodou:** leitura dos dois diffs, do desenho e da propagação de exceções, e uma sonda C++
+com o canal e o ledger atuais. **Não rodou:** implementação do protocolo par/ímpar, build
+Vulkan ou jogo no Windows. As baterias de UB0/Dekker já relatadas não foram repetidas.
