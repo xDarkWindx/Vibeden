@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. Memo DC3-F2 aprovado no desenho. U4 padrão espera diff e cauda; FN2F1-B1, GR1F1-B1 e UB2-B2 aguardam integração. | 10.189, 10.190 |
+| Desserialização (RFC externa) | **primeiro na fila**. Despachados ao codador: UB0, ordem Dekker `page_ledger.h`, `DC3-F2` (`10.190` aprovado), `BW-F1` em `verify` e HT3. Três ajustes finais (`FN2F1-B1`, `GR1F1-B1`, `UB2-B2`) enviados ao revisor (`10.191`); U4 padrão espera diff e par de cauda no Ocarina. | 10.188–10.191 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7503,3 +7503,45 @@ desarmar texturas ou ligar GR2) e UB2-B2. A fila já despachada continua aguarda
 **Rodou:** leitura dos quatro ajustes e dos caminhos atuais; quatro sondas de sequência em modelo
 (fence de fila, consumo do despertar, rearmação de imagem e remapeamento após checagem).
 **Não rodou:** implementação dos ajustes, Vulkan ou partidas no Windows.
+
+### 10.191 Ajustes finais de integração (`FN2F1-B1`, `GR1F1-B1`, `UB2-B2`) e despacho de `DC3-F2` (planejador, 2026-12-03; sobre `663a7b6`)
+
+`DC3-F2` (`10.189` §1, aprovado em `10.190`) foi despachado ao codador (`docs/inbox/coder.md`), preservando `GuardStable`, teto de faixas guardadas e medição de alocações no caminho frio. O padrão de `U4` (`render_marks=ledger`) aguarda revisão do diff de `DC3-F2` e o re-par de cauda no Ocarina (`docs/windows-pending.md`, conforme `[D]` de `10.190`). Abaixo, os três ajustes cirúrgicos que fecham os últimos `[B]` (e `[D]`) de `10.190`:
+
+#### 1. `FN2F1-B1` — numeração da fila `SyncRequests`, disparo direto de `Woken` e `HasAuxWake()` pós-`Arm()`
+
+**Delta sobre `10.189` §2 (`sync_requests.h:30-78`, `gpu_thread.cpp:76-135`):**
+1. **Numeração unificada em `SyncRequests::TryPushFireAndForget(Request&& request)`:** sob `std::scoped_lock lock{mutex}`, se `stopped`, destrói `request`, faz `++abandoned` e retorna `false`; caso contrário executa o **mesmo enfileiramento numerado de `Push`** (`++last_fence; requests.emplace_back(std::move(request)); has_requests.store(true, std::memory_order_seq_cst);`), descartando apenas o ID de fence retornado e devolvendo `true`. Assim toda apresentação aceita ocupa seu próprio número na sequência e `ServeQueued` jamais avança `current_fence` até a fence de um `OnCPURead` posterior antes de esse `OnCPURead` terminar.
+2. **Disparo direto no retorno `Woken` (`gpu_thread.cpp:130`):** como `PopOrWakeWait` já consumiu `aux_wake` (`exchange(false, acq_rel)`) ao retornar `Woken`, o ramo `Woken` despacha `TickWork()` diretamente (sem chamar `HasAuxWake()` de novo).
+3. **Ordem no ramo de canal nativo suspenso (`gpu_thread.cpp:76-116`):** fazer a última consulta `if (state.queue.HasAuxWake()) [[unlikely]] { if (state.queue.ConsumeAuxWake()) { /* despacha TickWork e continua */ } }` **depois** de `FW::SessionEvent().Arm()` (`:76`) e antes de `Poll()`/`Sleep()` (`:101,:108`): se `WakeForSyncWork()` rodou antes de `Arm()`, a consulta vê `aux_wake == true`; se rodar depois de `Arm()`, `FrontWake::SessionEvent().Notify()` acorda `Poll()`/`Sleep()`.
+4. **Custo no caminho quente:** 0 extra (`++last_fence` sob `mutex` já mantida em `TryPushFireAndForget`, ~30–60/s; `HasAuxWake()` `relaxed` apenas).
+5. **Casos e mutantes:** (a) sequência `TryPushFireAndForget(present1)` → `Push(readback)` → `TryPushFireAndForget(present2)`: waiter do `readback` só retorna depois de `readback` rodar (nunca após `present1`); (b) `PopOrWakeWait` retornando `Woken` despacha `TickWork` mesmo com `aux_wake == false`; (c) canal suspenso com `WakeForSyncWork` antes de `Arm()` e entre a consulta pós-`Arm()` e `Sleep()`; (d) fila cheia + shutdown. Mutantes: omitir `++last_fence` em `TryPushFireAndForget`; rechecar `HasAuxWake()` após `Woken`; consultar `HasAuxWake()` antes de `Arm()`.
+
+#### 2. `GR1F1-B1` — rearmação de textura em `ArmImageReadTraps`, recorte conservador de `GR1` e ordem de `DownloadMemory`
+
+**Delta sobre `10.189` §3 (`texture_cache.h:1158-1184, 3494-3528`, `vk_rasterizer.cpp:5953-5960`):**
+1. **Fechar a lacuna de geração em `TextureCache::ArmImageReadTraps` (`texture_cache.h:3517`):** remover o retorno antecipado `if (image.info.forced_flushed) return;`. Toda transição `!was_modified` em `MarkModification` (`:3499`) passa a chamar `ArmImageReadTraps` (rearmando e avançando `read_trap_pages.Generation()`), mesmo em imagens com `forced_flushed == true` — garantindo que uma nova escrita GPU numa imagem já lida antes invalide qualquer `generation_before` confirmada por uma leitura concorrente. *(Custo: só roda na transição `0 → 1` de `GpuModified` com `image_read_traps` ligado; no Ocarina/FE CPU-reads de textura são ~0/s.)*
+2. **Desarme de imagens mantido fechado em `GR1` (`verify`), portão explícito antes de `GR2` (`owner`):**
+   - Em `GR1-F1` (`verify`): a correção conservadora (`clean_for_disarm` exigindo `!texture_area.has_value()` no `preemtive` e confirmação pós-flush no caminho lento) mede cobertura de buffer e imagem sem abrir desarme de páginas de imagem (`clean_for_disarm` só libera desarme quando não houve imagem na área, mantendo proteção conservadora para imagens até o portão de `GR2`).
+   - **Nota corrigida sobre `DownloadMemory`:** `TextureCache::DownloadMemory` limpa `ImageFlagBits::GpuModified` antes de gravar via `SwizzleImage`, sob `texture_cache.mutex`; portanto, a prova de limpeza de textura só vale **após o retorno bem-sucedido de `DownloadMemory`, ainda sob a mesma posse de `texture_cache.mutex`**, verificando `!texture_cache.IsRegionGpuModified(start, size)`.
+   - **Portão obrigatório antes de ligar `GR2` (`owner`):** teste integrado cobrindo pouso confirmado da imagem v1 → nova `MarkModification` na mesma imagem com `forced_flushed == true` (avança geração e rearma) → tentativa de desarme do núcleo 1 recusada por geração → leitura do núcleo 2 presa na armadilha (não fastmem).
+3. **Casos e mutantes:** (a) o teste integrado acima (v1 confirmada → nova escrita com `forced_flushed=true` → tentativa de desarme recusada → núcleo 2 preso na armadilha); (b) dois núcleos com imagem `GpuModified` + `forced_flushed` no ramo `preemtive`; (c) descarte deixando `GpuModified` ativo. Mutantes: manter `if (image.info.forced_flushed) return;` em `ArmImageReadTraps`; desarmar imagem em `GR1`; testar `IsRegionGpuModified` fora da posse de `texture_cache.mutex` pós-`DownloadMemory`.
+
+#### 3. `UB2-B2` + `[D]` — `GuardStable` envolvendo escrita + enumeração e 0 escritas compartilhadas no descarte pelo filtro
+
+**Delta sobre `10.189` §4 (`guest_write_notice.h`, `texture_cache.h:227,1115,1472,1483,1528`, `buffer_cache_base.h`):**
+1. **`NoteMappedGuestWriteChecked` + `RenderPages::GuardStable` envolvendo escrita E enumeração:**
+   - Em `src/video_core/buffer_cache/guest_write_notice.h`, adicionar `bool NoteMappedGuestWriteChecked(MemoryManager& memory, GPUVAddr gpu_address, u64 size, Note&& note)`: retorna `false` se `size == 0` ou se **qualquer** segmento retornado por `GetSubmappedRange` não tiver tradução `GpuToCpuAddress` (nunca pula segmento em silêncio); retorna `true` se todos os segmentos mapeados foram notificados.
+   - Em `NoteSwizzledImageWrite(memory, image, gen_before, note_range, note_epoch)` (nos 4 sítios de `SwizzleImage`: `texture_cache.h:1472,:1528,:227,:1115`) e no ramo de buffer de `TextureCache::PopAsyncFlushes` (`:1483`):
+     1. Ler `const u64 gen_before = memory.CommandMapGeneration();` **antes** de `SwizzleImage` / `WriteBlockUnsafe`.
+     2. Executar `SwizzleImage` / `WriteBlockUnsafe`.
+     3. Chamar `const bool covered = NoteMappedGuestWriteChecked(memory, gpu_addr, size, note_range);`.
+     4. Executar `std::atomic_thread_fence(std::memory_order_acquire);` e ler `const u64 gen_after = memory.CommandMapGeneration();` **depois** de `NoteMappedGuestWriteChecked`.
+     5. Se **`!covered || !VideoCommon::RenderPages::GuardStable(gen_before, gen_after)`**: chamar `note_epoch()` (`external_quiet_epoch` — fallback explícito de época!).
+   - Assim, qualquer remapeamento durante a escrita, entre a escrita e a enumeração, ou durante a enumeração derruba `GuardStable` e força `note_epoch()`.
+2. **Zero escritas compartilhadas no descarte pelo pré-filtro (fecha `[D]` de `10.190`):**
+   - No modo normal (`uniform_keep_reuse=on|pool`): **`external_write_pub_serial` não é tocado.** Quando `(kept_page_filter.load(relaxed) & mask) == 0`, `NoteExternalUniformWrite` executa **0 escritas compartilhadas** (apenas o `seq_cst` fence + 1 load de L1 + `return`).
+   - Apenas em `verify` / `pool-verify`: um contador de diagnóstico por interseção (ou máscara de páginas tocadas na janela) só é incrementado quando a escrita externa **passa pelo pré-filtro e/ou cruza a página do UBO comparado** — uma escrita em página sem interseção jamais absolve um mismatch real no UBO!
+   - **Medição (Fatia A isolada):** medir o custo do `seq_cst` fence antes de `kept_page_filter` nos ~68,8k reports/s, a taxa de descarte do pré-filtro, quantos avisos chegam aos 64 slots e quantas colisões caem em `epoch`.
+3. **Casos e mutantes:** (a) **remap após a 1ª checagem (durante `NoteMappedGuestWriteChecked`):** `GuardStable(gen_before, gen_after)` falha e chama `note_epoch()`, invalidando o keep no endereço antigo A; (b) segmento sem `GpuToCpuAddress` faz `NoteMappedGuestWriteChecked` retornar `false` e aciona `note_epoch()`; (c) em modo `on`/`pool`, descarte pelo pré-filtro faz 0 escritas em `pending_ext_pages`, `has_ext_pages` e `external_write_pub_serial`; (d) em `verify`, escrita externa concorrente numa página *diferente* não absolve mismatch na página do UBO. Mutantes: checar `GuardStable` antes de `NoteMappedGuestWriteChecked`; ignorar retorno `false` de `NoteMappedGuestWriteChecked`; incrementar serial compartilhado no descarte pelo filtro em modo normal; absolver mismatch com escrita em página sem interseção.
+
