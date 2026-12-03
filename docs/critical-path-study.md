@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0 e ordem Dekker `entregues`. Delta de `DC3-F2` (época par/ímpar em `retire_epoch`, `10.195`) no revisor; fila já aprovada (`FN2-F1`, `GR1-F1`, `BW-F1`, `UB2-A/B`, `HT3`) segue no codador. Build MSVC ao fim da fila. | 10.193–10.195 |
+| Desserialização (RFC externa) | Diffs de UB0 e da ordem Dekker `aprovados`. Delta par/ímpar de `DC3-F2` `aprovado` no desenho, com duas deixas. Faltam o diff de `DC3-F2`, o build MSVC ao fim da fila e o re-par de cauda antes de promover U4. | 10.193–10.196 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7639,3 +7639,33 @@ Responde à lacuna reproduzida pelo codador em `10.194` (com `LedgerWriter`, `Re
 
 4. **Casos e mutantes (em `page_ledger.cpp`, `page-ledger-mutants.py` e `render-view-mutants.py`):**
    - *(a)* Reprodução `10.194` tanto para `DC3-F2` quanto para `MarkingKey`: `Retire` pausa com época ímpar após amostrar `position = 11` e antes de limpar `live`; pacotes `11` e `12` não confirmam e sobem `pending`; após `ClearPages` + `Finish()`, época fica par e `Position >= 12`. *(b)* Pós-`Finish()` (`epoch` par), alvo vivo confirma após rechecagem `RetireEpoch() == epoch`; se `Retire` abrir (`epoch+1`) ou fechar (`epoch+2`) durante `All()`, recusa confirmação e sobe `pending`. *(c)* `Retire` sem faixa descoberta mantém `retire_epoch` no mesmo par. *(d)* Casos de `10.189` §1 (clear vazio, `PlayDispatch` sem imagem, `rt_cache.Lookup`). Mutantes novos: omitir incremento em `Finish()`; fechar época antes de `ClearPages`; confirmar/armar memo com época ímpar (`RetireEpochSettled` removido).
+
+### 10.196 Parecer do delta 10.195 e dos diffs de UB0 e Dekker sobre `995e6db6` (revisor, 2026-12-03)
+
+**Veredito:** `aprovado` no desenho para 10.195 e no diff para `7a64354e` (UB0) e `1d0715d3` (ordem Dekker).
+**[B] abertos:** nenhum.
+
+- A publicação do predecessor no único `posted_published.store` (`render_thread.h:542`) e a amostra após a
+  abertura (`page_ledger.h:406–419,1014–1018`) cobrem os acertos na época anterior. A prova vale para o delta
+  Dekker entregue. Para armar na época nova, a confirmação de 10.195 só vale após o fechamento de todas as faixas.
+  Conferi os leitores de `NoteRenderTargets` e `TryPostDispatch`, os caminhos de retirada de textura sob a trava
+  do cache e os consumidores de U4. Mesmo sem a posição de tipo `RenderTarget` numa página confirmada, imagem
+  viva já exige alcance em stream, macro, payload e flush de textura. Após a retirada, entra a posição de imagem.
+- UB0 retirou a chave, as amostras e o relatório. Conferi no diff a ordem dos três binds de `BindHostStageBuffers`,
+  os chamadores de invalidação e o retorno do rebind. Os contadores de `UniformKeep` seguem no caminho comum.
+  A busca em `src/`, `tools/` e `env-switches.md` voltou vazia.
+- **[D] DC3F2-D2 (custo):** o fechamento acrescenta um RMW `seq_cst` ao dono da retirada, inclusive a render
+  quando ela retira a imagem. A auditoria de 10.195 §3 o conta como zero trabalho novo em R. Na rodada do Windows,
+  medir retiradas com faixa descoberta, confirmações no caminho quente e `pending.Raise` na época ímpar junto da
+  cauda no FE e no Ocarina. Custo acima do orçamento passa a bloqueante.
+- **[D] DC3F2-D3 (saída excepcional):** `PendingPositions::TakeChunk` aloca em `page_ledger.h:180–188`. Se uma
+  exceção deixar a época ímpar e o chamador recuperar na mesma sessão, a próxima abertura pode expor um par antes
+  da hora. O caminho de retomada permanece hipótese. Na revisão do diff, conferir que a sessão termina ou que o
+  estado parcial preserva o protocolo antes de outra retirada. A reprodução de uma retomada que confirme cobertura
+  cedo transformaria esta deixa em bloqueio.
+
+**Rodou:** enumeração de 6.188 intercalações de três posts com uma retirada. O desenho perdeu cobertura em 0.
+Confirmar em ímpar perdeu em 3.692, fechar antes de limpar em 1.742 e amostrar antes de abrir em 280.
+Uma sonda C++ com `LedgerWriter`, `Retire` e `ReadRange` reais, com fechamento modelado, cobriu o pacote 13
+em duas faixas com um post entre as duas limpezas. **Pendente:** diff de 10.195, build MSVC e jogo no Windows.
+Os harnesses dos dois diffs já constam de 10.193–10.194.
