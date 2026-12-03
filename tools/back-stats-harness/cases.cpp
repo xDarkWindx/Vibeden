@@ -88,22 +88,26 @@ void Load(u64 scale, bool top_record) {
     }
 }
 
-/// Ages the open window by ten seconds, so that Report's four-second rule passes and the divisor is known.
-void Age() {
-    window_time -= std::chrono::seconds{10};
-    window_stamp = window_stamp > 30'000'000'000ULL ? window_stamp - 30'000'000'000ULL : 1;
-}
-
 /// The device-memory source of the report under test (the renderer's accessor on a real run); null: none.
 VideoMemoryQuery report_query = nullptr;
 void* report_context = nullptr;
 
-std::vector<std::string> RunReport() {
+std::vector<std::string> RunReport(bool fixed_window = false) {
     captured_lines.clear();
     captured_functions.clear();
     captured_levels.clear();
-    Report(report_query, report_context);
+    if (fixed_window) {
+        // Use the report's explicit timestamps to keep rates independent of time spent setting up the fixture.
+        Report(false, window_time + std::chrono::seconds{10}, window_stamp + 30'000'000'000ULL,
+               report_query, report_context);
+    } else {
+        Report(report_query, report_context);
+    }
     return captured_lines;
+}
+
+std::vector<std::string> Window() {
+    return RunReport(true);
 }
 
 std::string Find(const std::vector<std::string>& lines, const std::string& prefix) {
@@ -164,8 +168,7 @@ void FirstGame(u64 residue) {
     BeginSession();
     CHECK(RunReport().empty()); // the first report of a session opens the window and prints nothing
     Load(2, true);
-    Age();
-    CheckLoad(RunReport(), 2, true);
+    CheckLoad(Window(), 2, true);
     Load(residue, true);
 }
 
@@ -198,8 +201,7 @@ TEST_CASE("BackStats session: the first window of the second game has none of th
     FirstGame(7);
     BeginSession();
     CHECK(RunReport().empty());
-    Age();
-    CheckQuiet(RunReport());
+    CheckQuiet(Window());
 }
 
 TEST_CASE("BackStats session: the first window of the second game says exactly its own activity", "[back-stats]") {
@@ -208,12 +210,10 @@ TEST_CASE("BackStats session: the first window of the second game says exactly i
     BeginSession();
     CHECK(RunReport().empty());
     Load(3, false);
-    Age();
-    CheckLoad(RunReport(), 3, false);
+    CheckLoad(Window(), 3, false);
     // The next window of the same game is the usual one: only what happened since.
     Load(1, false);
-    Age();
-    CheckLoad(RunReport(), 1, false);
+    CheckLoad(Window(), 1, false);
 }
 
 TEST_CASE("BackStats session: a process total read by difference crosses the sessions unzeroed", "[back-stats]") {
@@ -226,8 +226,7 @@ TEST_CASE("BackStats session: a process total read by difference crosses the ses
     FirstGame(7);
     BeginSession();
     CHECK(RunReport().empty());
-    Age();
-    CheckQuiet(RunReport());
+    CheckQuiet(Window());
     CHECK(shared.delivered_buffer_bytes_total.load() == 12345);
     CHECK(shared.delivered_image_guest_bytes_total.load() == 678);
     CHECK(shared.delivered_query_batches_total.load() == 9);
@@ -245,8 +244,7 @@ TEST_CASE("BackStats session: the GPU-written list indicators of the first game 
     shared.gpu_lists.word_intervals.store(50, std::memory_order_relaxed);
     BeginSession();
     CHECK(RunReport().empty());
-    Age();
-    const std::vector<std::string> lines = RunReport();
+    const std::vector<std::string> lines = Window();
     CHECK(Contains(Find(lines, "GPU-written command lists (15.13):"), "list pages known 0;"));
     CHECK(Contains(Find(lines, "GPU-written command lists, registry"), ", 0 intervals"));
 }
@@ -259,8 +257,7 @@ TEST_CASE("BackStats session: a normal report keeps its lines, their order and t
     BeginSession();
     CHECK(RunReport().empty());
     Load(1, false);
-    Age();
-    const std::vector<std::string> second = RunReport();
+    const std::vector<std::string> second = Window();
     CHECK(second.size() > 20);
     for (const std::string& function : captured_functions) {
         CHECK(function == "Report");
@@ -268,8 +265,7 @@ TEST_CASE("BackStats session: a normal report keeps its lines, their order and t
     BeginSession();
     CHECK(RunReport().empty());
     Load(1, false);
-    Age();
-    const std::vector<std::string> third = RunReport();
+    const std::vector<std::string> third = Window();
     CHECK(LineHeads(third) == LineHeads(second));
     CHECK(third.size() == second.size());
 }
@@ -374,11 +370,6 @@ void NewGame(const char* value) {
     captured_lines.clear();
     captured_levels.clear();
     REQUIRE(RunReport().empty());
-}
-
-std::vector<std::string> Window() {
-    Age();
-    return RunReport();
 }
 
 /// The head of the table each report line starts with ("?" for a line the table does not know), the header excluded, and
@@ -933,7 +924,7 @@ TEST_CASE("BackStats levels: the auto fragment of the GPU-written list line says
     // the epoch counters per second and taken; the gauges stay (last writer) and a new game clears them.
     NewGame("1");
     auto& lists = shared.gpu_lists;
-    // The window of Age() is 10 s over 30e9 ticks: about 3000 ticks per microsecond.
+    // The window is exactly 10 s over 30e9 ticks: 3000 ticks per microsecond.
     StoreAutoGauges(3.5, 3000.0 * 540.0, 3000.0 * 80.0, 3000.0 * 1.0, 540.0 / 79.0);
     Add(lists.auto_bought_first, 10);
     Add(lists.auto_bought_mid, 20);
