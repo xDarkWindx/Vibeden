@@ -13,7 +13,7 @@ Atualizado: 2026-12-03 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.186) | Na frente. SB2/SB3 conferidos; QCW sem divergências na RTX 5060 Ti. Fila do codador: DC3-F2, U4 padrão, retirada do censo UB0 e HT3. FN2-F1, GR1-F1, BW-F1 e UB2 precisam dos deltas de 10.186. O censo achou 87–90 ms/s no trabalho de uniformes; a fração recuperável espera medida. | codador e planejador | `critical-path-study.md` 10.185, 10.186 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.187) | Na frente. SB2/SB3 conferidos; QCW sem divergências na RTX 5060 Ti. Codador faz retirada UB0 e HT3 enquanto revisor fecha os 5 deltas de `10.187`: `DC3-F2` (`page_ledger.h:1200`, pausa `U4` padrão até fechar), `FN2-F1`, `GR1-F1`, `BW-F1` e `UB2` (A+B). | revisor e codador | `critical-path-study.md` 10.185–10.187 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,18 +30,19 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- **Quatro destravamentos de alto retorno (`10.185`):**
-  1. **`DC3-F2` + `FN2-F1`:** eliminam os dois custos que causaram +1,3 ms no `DC3` (`marking=8,35 ms/s` e `signal fence` 3.965/s), destravando `DC3`, `IU1` e `DC4b`.
+- **Quatro destravamentos de alto retorno (`10.185`–`10.187`):**
+  1. **`DC3-F2` (`page_ledger.h:1200`) + `FN2-F1`:** eliminam os dois custos que causaram +1,3 ms no `DC3` (`marking=8,35 ms/s` e `signal fence` 3.965/s) e fecham a corrida do `Retire` antes de `U4` padrão, destravando `DC3`, `IU1` e `DC4b`.
   2. **`GR1-F1` → `GR2` (`owner`):** teto medido em `fa8f6f1` (`#11`–`#14`) provou ~1 ms e −285 ms/s de `Cache locks: other` + 125× menos slow reads no Ocarina.
-  3. **`BW-F1` → `BW3`:** `BW2` provou `disagree=0` em 1.010.965 escritas e **65,8%** das escritas do FE pulando `buffer_cache.mutex`; `BW-F1` remove o bug de 1,08 bi de páginas `Clean` revogadas.
-  4. **`UB2`:** censo `UB0` mostrou uniformes em **90 ms/s** (Ocarina) e **87 ms/s** (FE), com 98%/88% dos keeps mortos por `epoch` + `new_binding` (sem escrita).
+  3. **`BW-F1` → `BW3`:** `BW2` provou `disagree=0` em 1.010.965 escritas e **65,8%** das escritas do FE pulando `buffer_cache.mutex`; `BW-F1` remove o bug de 1,08 bi de páginas `Clean` revogadas e cobre `SynchronizeMemoized`.
+  4. **`UB2` (A+B):** censo `UB0` mostrou uniformes em **90 ms/s** (Ocarina) e **87 ms/s** (FE), com 98%/88% dos keeps mortos por `epoch` + `new_binding` (sem escrita).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Fila aprovada (`10.185` §2): 1. `DC3-F2`, 2. `U4` padrão `ledger`, 3. retirada `EDEN_UNIFORM_CENSUS`, 4. `HT3` `staged` (`10.183` §2, por último) | `inbox/coder.md` |
-| Planejador | Fechar os deltas FN2F1-B1, GR1F1-B1, BWF1-B1 e UB2-B2 (10.186) e despachar ao codador. Depois: `GR2`, `BW3`, recusas restantes de WFI/query, DMA com imagem, `T4`, `N3`, `perf_report` (`10.105`), `D1-B1` (`10.67`) | `critical-path-study.md` 10.185 |
+| Revisor | Rodada única dos 5 deltas de contrato em `10.187`: `DC3-F2` (`page_ledger.h:1200`), `FN2-F1` (`FN2F1-B1`), `GR1-F1` (`GR1F1-B1`), `BW-F1` (`BWF1-B1`) e `UB2` (`UB2-B2`) | `inbox/reviewer.md` |
+| Codador | Agora: 1. retirada `EDEN_UNIFORM_CENSUS`, 2. `HT3` (`staged`, `10.183` §2); assim que `10.187` voltar aprovado: `DC3-F2` (`page_ledger.h`) → `U4` padrão → `FN2-F1` → `GR1-F1` → `BW-F1` → `UB2-A/B` | `inbox/coder.md` |
+| Planejador | Despachar `10.187` ao codador após parecer do revisor. Depois: `GR2`, `BW3`, recusas restantes de WFI/query, DMA com imagem, `T4`, `N3`, `perf_report` (`10.105`), `D1-B1` (`10.67`) | `critical-path-study.md` 10.187 |
 | Testador / usuário | Próxima rodada pós `DC3-F2` + `FN2-F1` + `GR1-F1` + `BW-F1` + `UB2`; FE na AMD (`QCW`); troca de precisão no meio da partida (`F1`/`Q1`) e 3 pares `T2` no FE; Ocarina `High` sem grama; jogos secundários | `windows-pending.md` |
 | Neon | D1-B1 (`10.69`); recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.69, 10.84 |
 
