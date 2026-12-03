@@ -1,8 +1,13 @@
 # Pedido em aberto ao revisor
 
-Parecer dos cinco deltas de 10.187 em `critical-path-study.md` 10.188.
-Aguardando DC3F2-B1 (também segura U4 padrão), FN2F1-B1, GR1F1-B1 e UB2-B2.
-A ordem da retirada de imagem e BW-F1 em `verify` estão aprovados no desenho. BW3 espera o fechamento descrito no parecer.
+Pareceres anteriores em `critical-path-study.md` 10.159, 10.165, 10.166, 10.177, 10.183, 10.186 e 10.188.
+A ordem Dekker da retirada de imagem (`page_ledger.h`) e `BW-F1` em `verify` foram despachados ao codador (com a fronteira de dreno do futuro `BW3` já anotada em `10.189` §5).
 
-Aguardando os diffs já despachados de retirada de UB0 e HT3 (10.183 §2, aceito em 10.185).
-Páginas voláteis (10.112) aguardam F3 com os três bloqueios de 10.113.
+**Em revisão agora (rodada única de fechamento, planejador 2026-12-03, `critical-path-study.md` 10.189):**
+1. **`DC3F2-B1` (e `U4` padrão, `10.189` §1):** separa reaproveitamento de tradução da publicação de cobertura nos três memos (`rt_marked`, `rt_cache.Lookup` e memo `DC3-F2`); `confirmed_epoch` só fecha quando `LiveImagePages::All(segments)` confirma cobertura real (rechecando `RetireEpoch()`), caso contrário o acerto reusa a tradução e pula marcas sticky mas **sobe `pending.Raise`**; guarda de clear vazio em `TryPostClear`.
+2. **`FN2F1-B1` (`10.189` §2):** `WakeForSyncWork()` via `SPSCQueue::WakeConsumer()` (`aux_wake` sob a trava folha `consumer.cv_mutex` dentro do predicado de `consumer.cv.wait`, **nunca** tocando `state.write_lock` nem `producer.cv_mutex`) + `FrontWake::SessionEvent().Notify()` consumido no descanso de canal suspenso; `SyncRequests::TryPushFireAndForget` próprio para apresentações, preservando fences esperáveis de `Push`.
+3. **`GR1F1-B1` (`10.189` §3):** `clean_for_disarm` exige textura E buffer limpos — no ramo `preemtive=true` só é `true` se `texture_area == std::nullopt` (zero imagens `GpuModified`, nunca enganado por `forced_flushed=true`) e buffer limpo; no ramo `preemtive=false` exige `served && !texture_cache.IsRegionGpuModified && !buffer_cache.IsRegionGpuModified` sob as travas já mantidas.
+4. **`UB2-B2` (`10.189` §4):** cobre os **4 sítios** de `SwizzleImage` (`PopAsyncFlushes` async/sync via `NoteMappedGuestWrite` + estabilidade de `CommandMapGeneration` com fallback `NoteExternalQuietUniformWrite`; GC e `DownloadMemory` via `NoteExternalUniformWrite` + mesmo fallback); fallback em `kepler_compute.cpp:370` se mapa instável; ponto de publicação declarado e separação `concurrent_external_write` vs `missed_invalidation` em `verify`/`pool-verify`.
+
+**Aguardando diffs da fila despachada:** retirada de `EDEN_UNIFORM_CENSUS` (`UB0`), ordem Dekker `page_ledger.h`, `BW-F1` em `verify` e `HT3` (`staged`, `10.183` §2).
+Páginas voláteis (`10.112`) aguardam F3 com os três bloqueios de `10.113`.

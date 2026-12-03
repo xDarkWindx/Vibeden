@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. UB0 e HT3 aguardam diff. Ordem da retirada de imagem e BW-F1 em `verify` aprovados no desenho; DC3-F2/U4 padrão, FN2-F1, GR1-F1 e UB2 aguardam deltas. | 10.187, 10.188 |
+| Desserialização (RFC externa) | **primeiro na fila**. Despachados ao codador: UB0, ordem Dekker `page_ledger.h`, `BW-F1` em `verify` e HT3 (`10.188`). Deltas de `DC3F2-B1` (e U4 padrão), `FN2F1-B1`, `GR1F1-B1` e `UB2-B2` enviados ao revisor (`10.189`). | 10.187–10.189 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7339,3 +7339,82 @@ Os diffs de UB0 e HT3 continuam aguardados.
 **Rodou:** leitura dos cinco deltas e da integração, mais quatro sondas de sequência em modelo (ordem da retirada,
 pacote sem imagem, segunda leitura de textura e publicação durante a dobra). **Não rodou:** código dos deltas
 ainda não entregue, sem execução Vulkan, jogo ou A/B nesta rodada.
+
+### 10.189 Fechamento dos quatro `[B]` de `10.188` (`DC3F2-B1`, `FN2F1-B1`, `GR1F1-B1`, `UB2-B2`) e despacho das fatias aprovadas (planejador, 2026-12-03; sobre `210477c`)
+
+Despachadas imediatamente ao codador (`docs/inbox/coder.md`) as duas fatias aprovadas em `10.188`: **(a)** ordem Dekker `seq_cst` da retirada de imagem (`page_ledger.h` + `render_thread.h`, `10.187` §1 item 1) e **(b)** `BW-F1` em `verify` (`10.187` §4). Abaixo, os quatro deltas cirúrgicos que fecham os quatro `[B]` restantes de `10.188`, verificados linha a linha no código.
+
+#### 1. `DC3F2-B1` (e liberação de `U4` padrão) — separar tradução de cobertura nos três memos (`rt_marked`, `rt_cache.Lookup` e memo `DC3-F2`)
+
+**Delta sobre `10.187` §1 (substitui `Played() >= entry.armed_packet` por confirmação real no bitmap `LiveImagePages`):**
+1. **Novo método `LiveImagePages::All(DAddr address, u64 size) const noexcept` (`page_ledger.h`):** verifica se **todos** os bits de página em `[first_page, last_page]` estão em `1` em palavras de 64 bits (`(word.load(acquire) & mask) == mask`; 4 loads para 1 MiB, 64 loads para 16 MiB).
+2. **Contrato único para os três memos (`rt_marked`, `rt_cache.Lookup` em `NoteRenderTargets` e o memo `DC3-F2` em `TryPostDispatch`):**
+   - **Reaproveitamento de tradução (chave: `(key, map_gen)`):** cada entrada do memo guarda as faixas de dispositivo já traduzidas (`small_vector<DeviceRange, 4>`). Em acerto com `map_gen` igual e estável, **pula sempre** `GetSubmappedRange`, `GpuToCpuAddress` e as marcas sticky (`marks.MarkRenderTarget` / `marks.MarkImage`, que nunca apagam).
+   - **Publicação de cobertura sob `ledger_marks` (`render_marks=ledger|verify`):** cada entrada guarda `confirmed_epoch` (inicialmente `0` / `unconfirmed`). Ao consultar o memo na época `epoch = ledger.RetireEpoch()` (`seq_cst`):
+     - Se `entry.confirmed && entry.confirmed_epoch == epoch`: a imagem já teve **todas** as páginas confirmadas vivas em `LiveImagePages` nesta mesma `epoch`, e pela ordem Dekker `seq_cst` já aprovada (`10.187` §1.1) qualquer `Retire` concorrente sobe `pending >= packet` antes de limpar os bits → **pula `pending.Raise` em O(1) (0 varreduras)**.
+     - Senão (`!entry.confirmed || entry.confirmed_epoch != epoch`): testa `all_live = all_of(entry.segments, live->All)`.
+       - Se `all_live == true`: recheca `ledger.RetireEpoch() == epoch`; se igual, grava `entry.confirmed = true; entry.confirmed_epoch = epoch;` e **pula `pending.Raise`** (se a época mudou durante `All()`, não cacheia e sobe `pending.Raise`).
+       - Se `all_live == false` (imagem ainda não registrada por `R`, seja por clear vazio, `PlayDispatch` que falhou em `ConfigureTextureHalf`, ou pacote anterior ainda em voo): **NÃO** marca `confirmed` e **executa `pending.Raise(r.addr, r.size, packet, kind)`** sobre as faixas já traduzidas `entry.segments`!
+   - **Unificação de `rt_marked` e `rt_cache.Lookup`:** `rt_marked` só entra no atalho O(1) do conjunto inteiro quando `rt_marked.confirmed && rt_marked.epoch == epoch` (i.e., **todos** os alvos ativos em `rt_key` estavam confirmados em `epoch`). Caso contrário, `NoteRenderTargets` percorre os alvos ativos, reusa a tradução de `rt_cache.Lookup` e aplica a regra acima por alvo (confirmando ou chamando `pending.Raise`).
+   - **Higiene em `TryPostClear` (`vk_rasterizer.cpp:3738`):** checar `regs.clear_surface.R || G || B || A || Z || S` antes de chamar `NoteRenderTargets` (clear vazio não marca alvos nem polui o memo; a regra de `LiveImagePages::All` acima garante correção mesmo sem depender desta checagem).
+3. **Medição e promoção de `U4`:** medir o custo no caminho `sticky` (que nunca faz `All()` nem `pending.Raise` em acerto) e no caminho `ledger` (contando acertos confirmados, confirmações via `All()` e `pending.Raise` em acertos não confirmados) contra os ~8,35 ms/s de `DC3-F1`. Só após este delta fechar no revisor e entrar no código, `U4` vira padrão `render_marks=ledger`.
+4. **Casos e mutantes:** (a) clear vazio seguido de draw no mesmo alvo: clear não confirma (`All() == false`), draw seguinte sobe `pending.Raise` (coberto) e só depois de `R` registrar o alvo um draw posterior confirma `confirmed_epoch`; (b) primeiro dispatch `DC3` cujo `PlayDispatch` termina sem registrar a imagem (`ConfigureTextureHalf` falha): 2º dispatch vê `All() == false` e sobe `pending.Raise`; (c) `rt_cache.Lookup` (troca de 1 alvo mantendo outro não confirmado): alvo não confirmado sobe `pending.Raise`; (d) `Retire` após confirmação cai na prova Dekker `seq_cst` já aprovada. Mutantes: pular `pending.Raise` quando `All() == false`; aceitar `rt_marked` sem `confirmed`; não rechecar `RetireEpoch()` ao gravar `confirmed_epoch`.
+
+#### 2. `FN2F1-B1` — despertar da Frente sem `state.write_lock`, dentro do predicado de espera e no descanso de canal suspenso
+
+**Delta sobre `10.187` §2 (elimina qualquer toque em `state.write_lock` ou `producer.cv_mutex` no despertar):**
+1. **Via de despertar independente no consumidor (`common/bounded_threadsafe_queue.h:105-154`, `gpu_thread.cpp:85-135`):**
+   - Em `Common::SPSCQueue`: adicionar `std::atomic<bool> aux_wake{false}` (ao lado de `consumer`) e dois métodos que tocam **apenas** a trava folha `consumer.cv_mutex` (nunca `state.write_lock`, nunca `producer.cv_mutex`, nunca esperam espaço na fila!):
+     - `void WakeConsumer() noexcept`: sob `std::scoped_lock lock{consumer.cv_mutex}`, faz `aux_wake.store(true, std::memory_order_release);` e depois `consumer.cv.notify_one();`.
+     - `bool ConsumeAuxWake() noexcept`: `return aux_wake.exchange(false, std::memory_order_acq_rel);`.
+     - `PopWaitResult PopOrWakeWait(T& t, std::stop_token stop_token) noexcept` (`Popped | Woken | Stopped`): em `consumer.cv.wait(lock, stop_token, ...)`, o predicado testa **`read_index != producer.index.load(acquire) || aux_wake.load(acquire)`**. Se `stop_requested()`, retorna `Stopped`; se `read_index != producer.index`, faz pop normal (`Popped`); senão, `aux_wake.exchange(false, acq_rel)` e retorna `Woken` (sem tocar na fila!).
+   - **`ThreadManager::WakeForSyncWork()` (`gpu_thread.cpp`):** **não** adquire `state.write_lock` e **não** insere `GPUTickCommand` na fila! Faz apenas:
+     1. `state.queue.WakeConsumer();` (acorda `PopOrWakeWait` e nunca perde aviso entre checagem e sono, pois `aux_wake` é setado sob `consumer.cv_mutex` e testado dentro do predicado de `wait`!).
+     2. Se `VideoCommon::FrontWake::enabled.load(relaxed)`: `VideoCommon::FrontWake::SessionEvent().Notify(VideoCommon::FrontWake::Origin::Command);` (acorda `GPUFront` no descanso de canal suspenso em `gpu_thread.cpp:101,108`!).
+   - **Consumo na `GPUFront` (`gpu_thread.cpp:85-135`):**
+     - No topo da iteração (antes de dormir em `FrontWake` quando há canal suspenso **e** quando `PopOrWakeWait` retorna `Woken`, ou com fila cheia onde `ConsumeAuxWake()` retorna `true`): despacha `TickWork()` (`split.Defer([gpu] { gpu->TickWork(); }); split.Publish();` sob split, ou `system.GPU().TickWork();` sem split). Assim o aviso funciona com fila vazia, fila cheia (produtor preso em `EmplaceWait` segurando `state.write_lock`) e canal suspenso!
+2. **Entrada própria em `SyncRequests` (`src/video_core/sync_requests.h`):**
+   - `SyncRequests::Push(Request&&)` fica **inalterado** (preserva 100% a semântica de fences esperáveis para `OnCPURead`, `WaitForComposite` e demais chamadores).
+   - Nova entrada `bool SyncRequests::TryPushFireAndForget(Request&& request)` usada exclusivamente por `EnqueueComposite`: sob `sync_ops.mutex`, se `stopped`, destrói `request`, faz `++abandoned` e retorna `false`; senão enfileira, sobe `has_requests` (`seq_cst`) e retorna `true` (e só então `EnqueueComposite` chama `WakeForSyncWork()`).
+3. **Terceira regra:** 0 travas no caminho de produtores (só folha `consumer.cv_mutex` no despertar, ~30–60/s); 0 esperas sob `guard`; trabalho na trás = 1 `TryPushFireAndForget` + `WakeForSyncWork` por present.
+4. **Casos e mutantes:** (a) fila `SPSCQueue` cheia com produtor bloqueado em `EmplaceWait` segurando `state.write_lock`: `WakeForSyncWork()` vindo de `E` / thread externa completa sem bloquear e acorda a Frente; (b) `WakeForSyncWork()` publicado entre `TryPop` falso e a entrada em `PopOrWakeWait` (não perde despertar); (c) canal nativo suspenso dormindo em `FrontWake::SessionEvent()` acorda e despacha `TickWork()`; (d) fechamento (`BeginShutdown` → `Stop()` → `TryPushFireAndForget` retorna `false` sem acordar, enquanto `Push` + `Wait` segue completando normalmente). Mutantes: adquirir `state.write_lock` em `WakeForSyncWork`; checar `aux_wake` fora do predicado de `consumer.cv.wait`; omitir `FrontWake::Notify` / consumo no ramo de canal suspenso; alterar `Push` quebrando `Wait` após `Stop`.
+
+#### 3. `GR1F1-B1` — cobertura de textura (`forced_flushed`) na confirmação de `clean_for_disarm`
+
+**Causa raiz confirmada (`texture_cache.h:1158-1184`, `vk_rasterizer.cpp:5876-5960`):** `TextureCache::GetFlushArea` só cria `area` quando há imagem `ImageFlagBits::GpuModified`, mas liga `image.info.forced_flushed = true` na própria consulta (`:1178`). Um 2º núcleo (Core B) que chega antes de Core A terminar o download vê `preemtive == true` mesmo com a imagem ainda `GpuModified` na GPU.
+
+**Delta sobre `10.187` §3:**
+1. **Ramo `preemtive == true` (`GetFlushArea`, `vk_rasterizer.cpp:5876-5940`, `gpu.cpp:463-468`):**
+   - `raster_area.clean_for_disarm` só é `true` quando **AMBOS**:
+     1. **`!texture_area.has_value()`** (ZERO imagens com `ImageFlagBits::GpuModified` na faixa — nunca confia em `forced_flushed == true` como prova de que os bytes já chegaram à RAM!), **E**
+     2. **`buffer_cache` não tem bytes `gpu_modified_ranges` na área**.
+   - Se `texture_area.has_value()` com `preemtive == true` (Core B colidindo com `forced_flushed == true` enquanto Core A ainda baixa a textura): `clean_for_disarm = false` → Core B **não desarma** a armadilha e **não memoriza** `current_area`!
+2. **Ramo `preemtive == false` (`OnCPURead` executa `FlushRegionForRead` + `FinishRead`):**
+   - Dentro do `SyncOperation` em `vk_rasterizer.cpp:5959`, **sob a mesma trava `texture_cache.mutex`** logo após `texture_cache.DownloadMemory(addr, size)` (zero trava nova), calcula `bool textures_clean = !texture_cache.IsRegionGpuModified(start, size)` (`ForEachImageInRegion` checando `ImageFlagBits::GpuModified`; `DownloadMemory` limpa `GpuModified` somente após `SwizzleImage` gravar os bytes na RAM).
+   - Sob a trava `buffer_cache.mutex` (em `FinishRead` se `read_tick != 0`, ou no `SyncOperation` se `read_tick == 0`, zero trava nova), calcula `bool buffers_clean = !buffer_cache.IsRegionGpuModified(start, size)`.
+   - `raster_area.clean_for_disarm = served && textures_clean && buffers_clean`.
+   - *(Qualquer nova escrita GPU em textura ou buffer entre a confirmação e o desarme sobe `read_trap_pages.Generation()` e é recusada por `DisarmReadTrapsIfUnchanged` sob `read_trap_mutex`.)*
+3. **Medição antes de `GR2`:** medir o tempo do teste de confirmação sob `texture_cache.mutex`/`buffer_cache.mutex` e separar contadores de leitura de buffer vs imagem.
+4. **Casos e mutantes:** (a) **dois núcleos em imagem `GpuModified` sem novo armamento:** Core A consulta `GetFlushArea` (liga `forced_flushed=true`, `preemtive=false`), Core B consulta antes de Core A baixar (vê `texture_area.has_value()` com `preemtive=true`, logo `clean_for_disarm=false`, mantém armadilha armada e não memoriza `current_area`), Core A baixa e limpa `GpuModified` (`textures_clean=true`, `clean_for_disarm=true`) e só então desarma sob `read_trap_mutex`; (b) descarte/queda de `DownloadMemory` deixando `GpuModified` ativo → `textures_clean=false` → não desarma. Mutantes: setar `clean_for_disarm=true` sempre que `preemtive==true`; omitir `textures_clean` no ramo `preemtive==false`.
+
+#### 4. `UB2-B2` — cobertura dos 4 sítios de `SwizzleImage`, fallback de mapa instável e diagnóstico de concorrência
+
+**Delta sobre `10.187` §5 (cobre 100% dos downloads de imagem, inclusive esparsos):**
+1. **Os 4 sítios de `SwizzleImage` em `src/video_core/texture_cache/texture_cache.h` (`:1472`, `:1528`, `:227`, `:1115`):**
+   - Ajudante comum `NoteSwizzledImageWrite(memory, image, gen_before, note_range, note_epoch)`:
+     - Após `SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, ...)`, verifica `image.guest_size_bytes != 0 && MapGeneration::Stable(gen_before) && memory.CommandMapGeneration() == gen_before`.
+     - Se estável: percorre `VideoCommon::NoteMappedGuestWrite(memory, image.gpu_addr, image.guest_size_bytes, note_range)` (cobre contíguas e **esparsas** segmento a segmento; se qualquer subsegmento de `GetSubmappedRange` não traduzir, aciona `note_epoch()`).
+     - Se instável ou `guest_size_bytes == 0`: chama `note_epoch()` (`buffer_cache.NoteExternalQuietUniformWrite()` — fallback conservador!).
+   - **Sítios 1 e 2 (`PopAsyncFlushes` `:1472` e `:1528`, já seguram `buffer_cache.mutex` via `fence_manager.h:586`):** `note_range` = `note_guest_write` (`buffer_cache.NoteGuestWrite` → `NoteUniformWrite`), `note_epoch` = `buffer_cache.NoteExternalQuietUniformWrite()`.
+   - **Sítios 3 e 4 (coletor `:227` e `TextureCache::DownloadMemory` `:1115`, seguram só `texture_cache.mutex`):** `note_range` = `buffer_cache.NoteExternalUniformWrite(addr, size)` (fila de 64 sob trava folha + fallback `epoch`), `note_epoch` = `buffer_cache.NoteExternalQuietUniformWrite()`.
+2. **Fallback de mapa instável em `kepler_compute.cpp:370-377`:** onde `add_release` traduz `address` com `CommandMapGeneration()`: se `device && Stable(generation) && CommandMapGeneration() == generation`, chama `NoteExternalUniformWrite(*device, sizeof(u32))`; **senão, chama `NoteExternalQuietUniformWrite()`** (fallback de época).
+3. **Ponto de publicação e separação de amostras concorrentes no `verify` / `pool-verify`:**
+   - **Ponto de publicação:** todo escritor externo (`FinishCounterReport`, `CounterReportAt`, `kepler_compute` `add_release`, `TextureCache` GC/`DownloadMemory`) publica sua faixa (ou `epoch`) **imediatamente após** gravar os bytes na RAM, avançando um contador atômico `external_write_pub_serial` (`release`) junto da publicação.
+   - **Diagnóstico `verify` / `pool-verify`:** lê `pub_before = external_write_pub_serial.load(acquire)` antes de `DrainQuietUniformWrites` + comparação; num mismatch de bytes contra `ReadBlockUnsafe`, recheca `external_write_pub_serial.load(acquire) != pub_before || external_uniform_writes_pending.load(acquire)`. Se moveu, conta à parte como **`concurrent_external_write`** (escrita externa concorrente à própria comparação); só conta **`missed_invalidation`** (bug real, exige `0`) quando a escrita já estava publicada antes de `DrainQuietUniformWrites`!
+4. **Medição separada de A e B (`[D]`):** medir Fatia A e Fatia B isoladas, incluindo contagem/tempo do dreno da trava folha de `external_uniform_writes` em rajadas de reports e estouros da fila.
+5. **Casos e mutantes:** (a) `TextureCache::PopAsyncFlushes` (`is_swizzle == true`, contígua e esparsa) pousando sobre UBO no mesmo tick invalida o keep/pool da faixa sem derrubar keeps vizinhos; (b) remap concorrente durante `SwizzleImage` ou `kepler_compute` `add_release` aciona fallback `external_quiet_epoch`; (c) `TextureCache::DownloadMemory` / GC sobre UBO invalida via `NoteExternalUniformWrite`; (d) `verify` distingue escrita já publicada (`missed_invalidation`) de escrita concorrente durante a comparação (`concurrent_external_write`). Mutantes: omitir `NoteSwizzledImageWrite` em `PopAsyncFlushes` (`is_swizzle`); omitir fallback de mapa instável em `SwizzleImage` ou `kepler_compute`; omitir `NoteExternalUniformWrite` em GC/`DownloadMemory`.
+
+#### 5. Nota registrada para o futuro `BW3` (condição de `10.188`)
+
+Fica registrada no contrato de `BufferWriteStateKeeper` (já aplicada no `BW-F1` despachado hoje): o dreno lê `const u64 target = states->ClaimedEpoch()` **antes** de percorrer os anéis por núcleo e grava **`folded_epoch = target`** (nunca relê uma época mais nova depois do dreno). No futuro `BW3`, o produtor publica o índice no anel **antes** de incrementar `claimed_epoch` (`release`), com testes para publicação no meio da passada do dreno e conclusão do store depois da dobra.
+
