@@ -4971,6 +4971,31 @@ TEST_CASE("view feed seed: the first packet carries every word, the stages whole
     CHECK_FALSE(f.view.dirty.flags[3]);
 }
 
+TEST_CASE("a posted fence forwards register, binding and dirty changes to the next draw", "[render-view][fn2]") {
+    FeedFixture f;
+    V::ApplyViewUpdate(f.Fill(), f.view);
+    f.view.dirty.flags.reset();
+    f.bound.Write(30, 0x33);
+    f.bound.state.shader_stages[1].const_buffers[2] = {0x2000, 0x80, true};
+    f.bound.dirty.flags[1] = true;
+
+    const ToyUpdate fence = f.Fill();
+    if (V::PacketCarriesViewUpdate(V::PacketKind::Fence)) {
+        V::ApplyViewUpdate(fence, f.view);
+    }
+    const ToyUpdate draw = f.Fill();
+    REQUIRE(draw.delta.count == 0);
+    REQUIRE(draw.cbuf_change_count == 0);
+    V::ApplyViewUpdate(draw, f.view);
+
+    CHECK(f.view.regs.reg_array[30] == 0x33);
+    CHECK(f.view.state.shader_stages[1].const_buffers[2] == f.bound.state.shader_stages[1].const_buffers[2]);
+    CHECK(f.view.dirty.flags[1]);
+    CHECK_FALSE(V::PacketCarriesViewUpdate(V::PacketKind::CarriedOnly));
+    CHECK_FALSE(V::PacketCarriesViewUpdate(V::PacketKind::WaitForIdle));
+    CHECK_FALSE(V::PacketCarriesViewUpdate(V::PacketKind::BufferOp));
+}
+
 TEST_CASE("view feed delta: only the written words, no seed, no stage copy, the written set cleared", "[render-view]") {
     FeedFixture f;
     const ToyUpdate seed = f.Fill();

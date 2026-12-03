@@ -3609,8 +3609,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     namespace RP = VideoCommon::RenderPages;
     Tegra::Engines::Maxwell3D& engine = *render_view->engine;
     Scheduler::MarkCappedThread(); // the render thread records: its waits follow the cap
-    if (slot.kind != RV::PacketKind::CarriedOnly && slot.kind != RV::PacketKind::WaitForIdle &&
-        slot.kind != RV::PacketKind::BufferOp && slot.kind != RV::PacketKind::Fence) {
+    if (RV::PacketCarriesViewUpdate(slot.kind)) {
         ApplyViewUpdate(slot.update, engine);
     }
     RP::playing_packet = slot.number;

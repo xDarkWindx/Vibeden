@@ -24,6 +24,10 @@ TEST = ROOT / "src/tests/video_core/render_view.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    "fn2-fence-drops-view-update": (
+        "return kind != PacketKind::CarriedOnly && kind != PacketKind::WaitForIdle && kind != PacketKind::BufferOp;",
+        "return kind != PacketKind::CarriedOnly && kind != PacketKind::WaitForIdle && kind != PacketKind::BufferOp &&\n"
+        "           kind != PacketKind::Fence;"),
     # The written words and the delta.
     "written-count-every-note": ("count += (word & bit) == 0 ? 1 : 0;", "count += 1;"),
     "pack-no-flags": ("            if (const std::size_t flag = table[index]; flag != 0) {\n                out.raised.Set(flag);",
