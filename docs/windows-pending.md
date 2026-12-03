@@ -10,6 +10,7 @@ Lugar único das pendências de Windows (`AGENTS.md` 10). A linha do `history/va
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
+| **UB0, retirada do censo de uniformes** (`7a64354e`) | Build MSVC dos templates do cache de buffers antes da ordem Dekker (AUD-D6). No próximo log com a configuração antiga, conferir a ausência de `[UniformCensus]`. | `critical-path-study.md` 10.193 |
 | **QCW `query_copy_wait`** (`env-switches.md`; padrão `auto`: `last` na AMD, `wait` nos outros) | Na RTX 5060 Ti já validado em `fa8f6f1` (`10.185`: 0 mismatches em 37.601 checkpoints, −0,3 ms nos dois jogos). Falta só o FE na AMD para decidir `auto` → `last` em todo driver. | `critical-path-study.md` 10.185 |
 | **Consertos e cortes de 10.118 a 10.121 (tudo junto)** | Ocarina embaixo da sacada e FE na praça, `medio`, build `39dda4bd` ou depois contra `af338cdf`. Descartar a 1ª partida. Chaves opcionais: `EDEN_CONSUMED_EARLY=1`, `EDEN_IDLE_SUBMIT_US=300`. | `critical-path-study.md` 10.121 |
 | **X4 `EDEN_LIST_DRAW_FRONT=1`** (`critical-path-study.md` 10.125, carona) | Ocarina embaixo da sacada, `medio`, um par alternado chave contra padrão (build `f6dfbe1a` ou depois). Log: `[ListDrawFront] experiment on`. Em `Indirect lists`: `macro_on_back` caindo e `carried[draw]` subindo; esperas `gpu-written list` baixando. Cai sem queda ou com imagem errada. | `critical-path-study.md` 10.125 |

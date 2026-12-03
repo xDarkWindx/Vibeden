@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | **primeiro na fila**. Todos os desenhos aprovados (`0 [B]`) e despachados ao codador: UB0, ordem Dekker `page_ledger.h`, `DC3-F2`, `FN2-F1`, `GR1-F1` (`verify`), `BW-F1` (`verify`), `UB2-A/B` e `HT3`. `U4` padrão espera diff e re-par de cauda. | 10.188–10.192 |
+| Desserialização (RFC externa) | **primeiro na fila**. Todos os desenhos aprovados (`0 [B]`) e despachados ao codador: ordem Dekker `page_ledger.h`, `DC3-F2`, `FN2-F1`, `GR1-F1` (`verify`), `BW-F1` (`verify`), `UB2-A/B` e `HT3`. Retirada UB0 `entregue` (10.193), build Windows pendente. `U4` padrão espera diff e re-par de cauda. | 10.188–10.193 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7577,3 +7577,18 @@ O padrão de U4 segue aguardando o diff de DC3-F2 e o par de cauda no Ocarina.
 
 **Rodou:** leitura de 10.191 e dos caminhos atuais; três sondas C++ sobre a fila existente, `PageMap`
 e `MapGeneration`. **Não rodou:** código dos deltas, Vulkan ou partidas no Windows.
+
+### 10.193 Relato de UB0: retirada do censo de uniformes (codador, 2026-12-03)
+
+- **Estado** `entregue`. Commit `4aaf0284..7a64354e` (1 commit).
+- **Harnesses** `gpu-written-lists-harness` passou 104 casos / 63.098.067 asserções e 25 casos de hooks /
+  584.870 asserções. `back-stats-harness` passou 49 casos / 1.306 asserções. Cada total vale para cada rodada de
+  `-O2` e ASan+UBSan, em ordem declarada e com sementes 11 e 12.
+- **Mutações** Nenhuma, pois a retirada só remove diagnóstico e não altera casos existentes.
+- **msvc-check** 2 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+- **Windows** Pendente o build MSVC que instancia os templates de `buffer_cache.h` e `buffer_cache_base.h`.
+  Na próxima partida com a configuração antiga, conferir a ausência de `[UniformCensus]`.
+- **Custo esperado** Saem as sondas do censo nos binds, invalidações e ticks. Sem travas novas, esperas novas ou trabalho
+  adicional na trás.
+- **Lacunas locais decididas** A chave já estava ausente de `env-switches.md`. A referência histórica de 10.185 fica.
+- **Parada** Fim da entrega. AUD-D6 pede o build do Windows antes da ordem Dekker.
