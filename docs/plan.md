@@ -3,66 +3,48 @@
 O que vem agora, em que ordem e com quem. É o lugar único da **ordem**; o **estado** de cada item fica no quadro do doc
 dele (`README.md` diz qual). Dono: o planejador, que o reescreve (não acrescenta) a cada mudança de ordem.
 
-Atualizado: 2026-12-01 · `dev` no commit deste arquivo · `main` em `76f1eb3b` (base nova, 2026-11-26).
+Atualizado: 2026-12-03 · `dev` no commit deste arquivo · `main` em `76f1eb3b` (base nova, 2026-11-26).
 
 ## 1. Ordem agora
 
-**Primeiro na fila (usuário, 2026-11-30): a desserialização (linha 3g, `critical-path-study.md` 10.123); os outros
-itens esperam por ela, e nenhum código dela começa antes do "vai" do usuário. O ponto de parada chegou sem o ganho
-(10.163) e, por decisão do usuário (2026-12-01), **ele ordena e não segura**: a fila do codador e a fila de desenho
-seguem; as duas medidas do Windows só dizem o que se corta primeiro.**
+**Primeiro na fila (usuário, 2026-11-30 e 2026-12-03): a desserialização (linha 3g, `critical-path-study.md` 10.123 e 10.185); os outros itens esperam por ela. O ponto de parada ordena e não segura (usuário, 2026-12-01), e boas mudanças estruturais ou que liberem gargalos irmãos/futuros não se descartam sem ganho — quando há regressão ou defeito de contrato/implementação, corrige-se e refaz-se (usuário, 2026-12-03).**
 
-**Marco: o Ocarina a ~60 FPS (16,7 ms) embaixo da sacada**, sem caminho por jogo; hoje ~30–34 ms (`critical-path-study.md`
-10.52). FE, Bananza e Pokopia não podem piorar (`perf-ledger.md`). **A `GPUBack` do Ocarina (`875 ms/s`) não tem bloco
-único de 300 ms** (perfil `a8e735f`, `9.5`): são ~8 fatias de 25 a 108 ms/s. O caminho até ~18–20 ms é a soma de
-entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
+**Marco: o Ocarina a ~60 FPS (16,7 ms) embaixo da sacada**, sem caminho por jogo; hoje ~31–32 ms (`critical-path-study.md` 10.185). FE, Bananza e Pokopia não podem piorar (`perf-ledger.md`). **A `GPUBack` do Ocarina (`875 ms/s`) não tem bloco único de 300 ms** (perfil `a8e735f`, `9.5`): são ~8 fatias de 25 a 108 ms/s. O caminho até ~18–20 ms é a soma de entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização** (RFC externa; `10.122` a `10.129`) | **na frente**. Moldura geral em 10.126 (usuário, 2026-11-30: sem visão de túnel, generalizar): os custos dos dois jogos em três classes (espera por não saber, trabalho na thread cheia, jogo e hospedeiro) e **três estruturas com consumidores atrás de política**: G1 donos por página, G2 posição pendente por página, G3 pacote imutável. Nove consumidores em ordem de tamanho; os três primeiros têm pacotes para supervisor e codadores (P1 e P2 em 10.125, T1 a T3 em 10.126), mais o censo P3 e a carona. **Leva 1 de 10.125 (P1, P2, P3, X2, X4) `entregue` no `dev`** pelo "vai" do usuário (10.127); P1 e P2 aprovados no diff (10.146). A promoção espera o Windows. T1 pode preparar a estrutura sem pular avisos. T2 e T3 aguardam delta. **Usuário, 2026-11-30: desserializar independente do ganho.** Nenhum consumidor se adia por ser pequeno (10.129). Com pacotes: consumidor 9 (N1, N2), o blit e o DMA de buffer do 7 (B1, B2), o sinal agrupado, o report com fence e o `wait for idle` do 6 (F1, Q1, W1), além de T1 e T2; vão ao codador com o padrão no caminho de hoje, e o commit de padrão espera o `verify`. Fila de desenho do planejador, em ordem: as recusas restantes do `wait for idle` e da query, fence de verdade postado, dispatch postado e upload inline, leitura do jogo, metade de buffers da escrita, N3 | planejador desenha; planejador fecha os deltas de 10.130; depois supervisor e codadores | `critical-path-study.md` 10.123 a 10.126 |
-| 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`). Dos ~5 ms que o `exact` custou, `EDEN_EXACT_QUERY_FLUSH` + `EDEN_PAYLOAD_QUERY_NO_CATCHUP` recuperam 3,6 no Ocarina, com `verify` em 0 e o FE igual (`10.108`): a promoção é o pacote P1 da linha 3g | linha 3g | `critical-path-study.md` 10.84, 10.108, 10.125 |
-| 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` pelo outro agente (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` (o reuso de fast-UBO) | — | `perf-ledger.md` 6.3, 6.4 |
+| **→ 3g** | **Desserialização + alavancas medidas** (`10.123` a `10.185`) | **na frente.** Rodada `fa8f6f1` (`3a62dda`, 41 partidas, `10.185`) fechou: `SB2`/`SB3` limpos no Windows; `U4` (`render_marks=ledger`) liberado para padrão; `DC3+DC3-F1` zerou `BaseLayer` e baixou `compute` 22,7→7,0%, disparando o gatilho de **`DC3-F2`** (`marking=8,35 ms/s`); `HT3` (`10.183` §2) aceito e fechado (último na fila); `QCW` validado na RTX 5060 Ti (0/37.601 mismatches, −0,3 ms). **Ao codador já (`inbox/coder.md`):** 1. `DC3-F2`, 2. `U4` padrão `ledger`, 3. retirada de `EDEN_UNIFORM_CENSUS`, 4. `HT3` `staged`. **Ao revisor em rodada única (`inbox/reviewer.md`, `10.185` §3):** (a) **`FN2-F1`** (deadlock `posted_fence=post` em `IncrementGuest`/`Composite`), (b) **`GR1-F1`** (`verify disagree` em `memory.cpp:1123`, destrava `GR2` — teto provado ~1 ms e −285 ms/s de trava no Ocarina), (c) **`BW-F1`** (revogação de 1,08 bi de páginas `Clean` em `word_manager.h:325`, destrava `BW3` — 65,8% das escritas do FE sem trava, `disagree=0`), (d) **`UB2`** (pool de fatias de UBO + retirada de `NoteExternalQuietUniformWrite`, alvo ~90 ms/s da `GPUBack` nos dois jogos). | codador (`DC3-F2`, `U4`, `UB0`, `HT3`); revisor (`FN2-F1`, `GR1-F1`, `BW-F1`, `UB2`) | `critical-path-study.md` 10.185 |
+| 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
+| 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
-| 3 | **Lote 2 do porte** | medido (`10.89`): as chaves `EDEN_SUBMIT_RP_HALF` e `EDEN_PROTECT_UNLOCKED` sem ganho acima do ruído, apagadas; ficam as partes exatas (`Protect` restaurado no `Unmap` parcial, `InternalMap`, cinco correções de robustez) | — | `critical-path-study.md` 10.88, 10.89 |
-| 3b | **Cortes na trás** (`10.91`): (1) leitura `exact` por versão do report; (2) reuso de UBO em dispatch sem escrita; (3) `CaptureHandles` numa caminhada | (1) e (2) apagados sem engatar (`10.97`, `10.104`); (3) é o próximo (`capture handles` 4,1% da parede em `E`, `10.100`) | planejador | `critical-path-study.md` 10.91, 10.97, 10.104 |
-| 3c | **Spans de draw por thread** | `aprovado` (10.105) e conferido no Windows (10.99) | — | `critical-path-study.md` 10.99, 10.105 |
-| 3d | **Chaves das notas de patch** (`10.106` a `10.108`) | duas à promoção (item 0); três pequenas (`SAMPLES_UNIFORM_ALIGN`, `CAPTURE_FAST`, `UBO_GPU_PAGE_FILTER`) na rodada de grupo do testador; quatro saem (`RENDER_PERIODIC_FLUSH`, `GUARD_PAGE_CACHE`, `NATIVE_GROUPED_STORAGE`, `UBO_SKIP_CACHE_SIZE`). Rumo: tirar as esperas restantes da trás pela render, sítio a sítio | testador; subagente (remoção) | `critical-path-study.md` 10.108 |
-| 3e | **Fortune's Eden: o que portar** (`10.109`) | `aberto`; medidas pedidas (A/B `render_thread=off` × `on`; as chaves do binário deles na praça); mod `60 FPS` do FE entregue como dado | testador / usuário | `critical-path-study.md` 10.109; `tools/windows/mods/04007EF01F8AE000/README.md` |
-| 3f | **Páginas voláteis** (releitura do `EXP35`, `10.110`) | `em desenho`; pré-revisão do planejador com três [B] (`10.113`: limiares contra o censo, teto do custo na Trás, experimento de teto antes do contrato) | autor do rascunho | `critical-path-study.md` 10.111 a 10.113 |
-| 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
-| 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
+| 3 | **Lote 2 do porte** | medido (`10.89`): chaves sem ganho apagadas; ficam as partes exatas | — | `critical-path-study.md` 10.88, 10.89 |
+| 3b | **Cortes na trás** (`10.91`): `CaptureHandles` numa caminhada | atrás da linha 3g (`capture handles` 4,1% em `E`, `10.100`) | planejador | `critical-path-study.md` 10.91, 10.100 |
+| 3c | **Spans de draw por thread** | `aprovado` (`10.105`) e conferido no Windows (`10.99`) | — | `critical-path-study.md` 10.99, 10.105 |
+| 3d | **Chaves das notas de patch** (`10.106`–`10.108`) | P1 padrão; três pequenas na rodada de grupo do testador; quatro saem | testador; codador (remoção) | `critical-path-study.md` 10.108 |
+| 3e | **Fortune's Eden: o que portar** (`10.109`) | `render_thread=off` pior nos dois jogos (`10.170`); mod `60 FPS` validado; faltam chaves do binário deles na praça | testador / usuário | `critical-path-study.md` 10.109, 10.170 |
+| 3f | **Páginas voláteis** (`10.110`) | `em desenho`; três [B] do planejador em `10.113` | autor do rascunho | `critical-path-study.md` 10.111–10.113 |
+| 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada inclusive no padrão (`fa8f6f1` `#12`/`#14`: 1.024 drops D1) | Neon / planejador | `critical-path-study.md` 10.67, 10.69 |
+| 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo em 30/30 partidas de `fa8f6f1` (`10.185`) | — | `critical-path-study.md` 10.43, 10.185 |
 
-Fechado nesta rodada: **E2** (`E2-1` e `E2-3` apagados em `10.55`, sem ganho; `E2-2` fica `off` como fundação, sem
-custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (tetos `0,0 ms`). **`OP_DISPATCH`** saiu
-(`10.65.3`). **PGO (`SL-0`)** fica fora da régua de comparação (usuário, 2026-11-28: "PGO é cheat").
+Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `off`). **E3** e **E4** seguem `parado` (tetos `0,0 ms`). **`OP_DISPATCH`** saiu (`10.65.3`). **PGO (`SL-0`)** fora da régua (usuário, 2026-11-28: "PGO é cheat").
 
 ## 2. Em foco
 
-- **Desserialização:** Q1 e T2 aprovados no diff (10.137); F1 reaberto no caminho deferred em `none` (10.159); B2a fechou B2-B1 (10.146). Para os padrões faltam as partidas de 10.138: troca de precisão no meio da partida (F1, Q1), três pares do T2 no FE (a cauda piorou em dois), controle do Ocarina.
-  O build do Windows continua devido. Os desenhos e as fatias liberadas constam em 10.159.
-- **Piscar do Ocarina:** imagem certa com `exact` padrão; conferir no Windows; recuperar os ~5 ms vira item de desempenho
-  quando o Neon trouxer o desenho (`10.84`).
-- **Lote 2 do porte:** a lista do item 3, como experimentos baratos (`AGENTS.md` 4.1).
+- **Quatro destravamentos de alto retorno (`10.185`):**
+  1. **`DC3-F2` + `FN2-F1`:** eliminam os dois custos que causaram +1,3 ms no `DC3` (`marking=8,35 ms/s` e `signal fence` 3.965/s), destravando `DC3`, `IU1` e `DC4b`.
+  2. **`GR1-F1` → `GR2` (`owner`):** teto medido em `fa8f6f1` (`#11`–`#14`) provou ~1 ms e −285 ms/s de `Cache locks: other` + 125× menos slow reads no Ocarina.
+  3. **`BW-F1` → `BW3`:** `BW2` provou `disagree=0` em 1.010.965 escritas e **65,8%** das escritas do FE pulando `buffer_cache.mutex`; `BW-F1` remove o bug de 1,08 bi de páginas `Clean` revogadas.
+  4. **`UB2`:** censo `UB0` mostrou uniformes em **90 ms/s** (Ocarina) e **87 ms/s** (FE), com 98%/88% dos keeps mortos por `epoch` + `new_binding` (sem escrita).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | Sem codador em curso; próximo: `CaptureHandles` numa caminhada (`3b` item 3) | `inbox/coder.md` |
-| Neon | (1) Recuperar os ~5 ms do `exact` sem piscar (`10.84`; a versão por grânulo não serviu, `10.104`); (2) D1-B1 (`10.69`); (3) reuso de fast-UBO | `critical-path-study.md` 10.69, 10.84 |
-| Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
-| Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
-| Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D1, D2, D4, D7, D9 e D12 entram pelas fundações de 10.123; D10 e D16 caem pelo log de hoje | `critical-path-study.md` 10.121, 10.123 |
-| Testador / usuário | Para os padrões de F1, Q1 e T2: troca de precisão no meio da partida (com o usuário), um par isolado de F1 e de Q1 no FE, três pares do T2 no FE, um controle do Ocarina na mesma build | `critical-path-study.md` 10.138; `windows-pending.md` |
-| Codador | Fila de 10.178: HT3 (TEST-B1 e FN2 entregues em 10.179) | `inbox/coder.md` |
-| Usuário / testador | `.etl`, A/B do LR1, N1 e N2 rodaram (10.176). Falta o par do DC3 depois do F1, o teto da leitura do jogo, o censo do UB0 e dois pares `ledger` no Ocarina | `windows-pending.md` |
-| Planejador | O item 6 de 10.139, sem esperar o Windows. **Leitura do jogo (10.164): GR1 ao codador (10.168, 10.178).** Faltam: recusas restantes do `wait for idle` e da query, DMA com imagem e blit sem escala, T4, N3. Com as duas medidas: reordenar | `critical-path-study.md` 10.139, 10.164 |
-| Testador / usuário | Teto do 10.164, sem build nova: `use_reactive_flushing` desligado contra o padrão, dois pares no Ocarina embaixo da sacada (só posiciona o item na fila) | `windows-pending.md` |
-| Planejador | A fila de desenho de 10.139: unificação (10.140), fence, upload inline e dispatch postados (10.141) a escrita do jogo sem a trava de buffers (10.143), a tabela de handles (10.144) e a entrega do draw e UBO (10.145) desenhados, com as fatias sem mudança de comportamento no codador. Em seguida: o resto (item 6) | `critical-path-study.md` 10.139 |
-| Testador / usuário | Confirmações, sem segurar desenho nem código: M5 rodou e saiu (10.163); M6 é o `render_thread=off` da prioridade | `windows-pending.md` |
-| Usuário (Windows) | Build do `dev` (primeira compilação dos `vk_*`, `memory.cpp`, `gpu.cpp` de tudo desde a leva 1) e as partidas `verify` e de chave de cada pacote (10.125 a 10.133) | `windows-pending.md` |
-| Usuário | O "vai" para T1 a T3 e cada consumidor que ganhar desenho fechado | `critical-path-study.md` 10.126 |
-| Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
+| Codador | Fila aprovada (`10.185` §2): 1. `DC3-F2`, 2. `U4` padrão `ledger`, 3. retirada `EDEN_UNIFORM_CENSUS`, 4. `HT3` `staged` (`10.183` §2, por último) | `inbox/coder.md` |
+| Revisor | Rodada única dos quatro contratos/deltas de `10.185` §3: `FN2-F1`, `GR1-F1`, `BW-F1`, `UB2` | `inbox/reviewer.md` |
+| Planejador | Após parecer do revisor: fechar `FN2-F1`, `GR1-F1`, `BW-F1` e `UB2` e despachar ao codador (à frente de `HT3`). Depois: `GR2`, `BW3`, recusas restantes de WFI/query, DMA com imagem, `T4`, `N3`, `perf_report` (`10.105`), `D1-B1` (`10.67`) | `critical-path-study.md` 10.185 |
+| Testador / usuário | Próxima rodada pós `DC3-F2` + `FN2-F1` + `GR1-F1` + `BW-F1` + `UB2`; FE na AMD (`QCW`); troca de precisão no meio da partida (`F1`/`Q1`) e 3 pares `T2` no FE; Ocarina `High` sem grama; jogos secundários | `windows-pending.md` |
+| Neon | D1-B1 (`10.69`); recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.69, 10.84 |
 
 Sem pedido nem dono: `backlog.md`.
 

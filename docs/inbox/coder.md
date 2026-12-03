@@ -1,19 +1,18 @@
 # Pedido em aberto ao codador
 
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
-Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com o padrão no caminho de hoje e leva
-as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
+Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não descartar boas mudanças estruturais nem que liberem gargalos irmãos. Todo pacote novo entra com o padrão no caminho de hoje (exceto commits de padrão explicitamente liberados) e leva as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
-**Fila (planejador, 2026-12-01, `critical-path-study.md` 10.178), nesta ordem:**
-1. HT3 (10.176 item 3 com HT3-B1, HT3-B2 e HT3-D1 de 10.178).
+**Fila aprovada e pronta (planejador, 2026-12-03, `critical-path-study.md` 10.185 §2), nesta ordem:**
+1. **`DC3-F2`** (memo de imagens escritas no `posted_dispatch`, `critical-path-study.md` 10.172 item 2, aprovado em `10.177` com `DC3F2-D1` adotado em `10.178`: chave usa `RetireEpoch()`, não `LiveImagePages::Any`). Gatilho disparado em `fa8f6f1` (`marking=8,35 ms/s`, 800k páginas/s).
+2. **`U4` padrão `render_marks=ledger`** (commit próprio de padrão; `10.173` `verify=0`, `10.177` aprovado no diff, `10.175` + `fa8f6f1` + `10.184` A/B medido; declarar ressalva `U4-D2` no commit/doc).
+3. **Retirada de `EDEN_UNIFORM_CENSUS`** (`UB0`, `AGENTS.md` 5.7: chave temporária lida em `fa8f6f1` `#19`/`#31`, `10.185` §1; remover de `src/` e `docs/env-switches.md`).
+4. **`HT3` (`handle_table_read=staged`)** — desenho fechado pelo planejador sobre a proposta do revisor em `critical-path-study.md` `10.183` §2 (fecha `10.181`, `HT3-B1`, `HT3-B2` e `PD2-E4e-B1`). **Fica por último:** se `FN2-F1`, `GR1-F1`, `BW-F1` ou `UB2` voltarem aprovados do revisor antes de começar o `HT3`, eles passam à frente.
 
-TEST-B1 e FN2 entregues em 10.179 (`100bfa0..0928916`), aguardando o revisor.
+**Aguardam parecer do revisor (`inbox/reviewer.md`, `10.185` §3):** `FN2-F1` (deadlock `posted_fence=post`), `GR1-F1` (`verify disagree` de `guest_read_protection` → destrava `GR2`), `BW-F1` (revogação de `Clean` em `ForEachModifiedRange` → destrava `BW3`), `UB2` (pool de fatias de UBO + retirada de `NoteExternalQuietUniformWrite`).
+**Esperam rodada pós `DC3-F2 + FN2-F1`:** `DC4b`, `IU1` (e `IU1-D1`); `DC4a` segue não liberado (`10.176` item 4).
 
-**Esperam:** DC3-F2 (memo das imagens escritas, 10.172 item 2: gatilho no contador do F1 e parecer do revisor); DC4b
-(o par do DC3 depois do F1); DC4a não liberado (10.176 item 4); UB2 (censo do UB0); BW3 (o teto do BW2).
-
-**No `dev`, padrão no caminho de hoje (registro em `history/validation-log.md`):** leva 1, T1, T2, N1, N2, B1, B2, B2a,
-F1 (e o `Deferred` de 10.151), Q1, W1, E1 a E3, deltas de 10.135, U1 a U3, U4 (10.161; o resto em `6c31a7ce`..`9ac2ec5d`), FN1 encolhido com FN1-B4 (`595b7b19`), DC1,
-DC2, UB0, UB1, HD1, HD2, HT1 (com o conserto de 10.156), HT2, SB1, `EDEN_LOCK_HOLD_CENSUS=2`. LR1 (`read_landing`, `644df004`; `batch` padrão em `6c86fe84`). DC3 (`posted_dispatch`, `48c82bb2`..`14b8e935`; DC3-F1 em `c8953647`..`1f69d20d`). IU1 (`dcfb0754`, `1e6352aa`; terceira operação de `posted_buffer_ops`, só com `render_marks=ledger`). SB2 (`download_lots`, `384a544d`..`da6e0b53`; SB2-B2 no caminho de hoje). SB3 (`submit_in_packet`, nome do codador, `1ba0a3ea`..`299aa599`). GR1 (`guest_read_protection`, `bf535d45`..`f873a5e1`; `owner` roda `blanket` até o GR2). BW1 e BW2 (`cpu_write_buffer_notice=locked|verify`, `893b5660`..`fe939748`; a trava de buffers tem tipo próprio em todo modo). N2-F1 e a regra de RTTI do `msvc-check` (`245ebc41`, `e1424e56`). W1 `carry` e B1 `on` padrão (`45ed15dc`, `86201417`; A/B antes do `main`). `EDEN_SPECULATIVE_HANDLES` apagada (`98b75eb2`). U5 foi retirado (10.151).
+**No `dev` (`3a62ddaa`):** leva 1, T1, T2, N1, N2+N2-F1, B1 (`on` padrão), B2, B2a, F1, Q1, W1 (`carry` padrão), E1–E3, U1–U4, FN1, FN2 (`4f073e52`, deadlock até `FN2-F1`), DC1–DC3+DC3-F1, UB0, UB1, HD1–HD2, HT1/HT2 retirados (`6e3efda5`), SB1–SB3, LR1 (`batch` padrão), IU1, GR1, BW1–BW2, QCW (`query_copy_wait`).
 
 **Não despachar:** commits de padrão fora da fila. O supervisor não desenha.
+
