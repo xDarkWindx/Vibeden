@@ -1578,6 +1578,16 @@ bool TextureCache<P>::IsRescaling(const ImageViewBase& image_view) const noexcep
 }
 
 template <class P>
+bool TextureCache<P>::HasImageInRegion(DAddr addr, size_t size) {
+    bool found = false;
+    ForEachImageInRegion(addr, size, [&found](ImageId, ImageBase&) {
+        found = true;
+        return true;
+    });
+    return found;
+}
+
+template <class P>
 bool TextureCache<P>::IsRegionGpuModified(DAddr addr, size_t size) {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcIsRegionGpuModified);
     bool is_modified = false;
@@ -3513,10 +3523,6 @@ bool TextureCache<P>::ImageReadTraps() {
 
 template <class P>
 void TextureCache<P>::ArmImageReadTraps(ImageId image_id, ImageBase& image) {
-    // The downloads of an image already read once are preemptive and its area too: no owner to arm (10.164).
-    if (image.info.forced_flushed) {
-        return;
-    }
     if (BackStats::Probes(BackStatsSelection::Group::Storage, BackStatsSelection::Level::Medium)) {
         BackStats::Add(BackStats::shared.grp_image_transitions, 1);
     }

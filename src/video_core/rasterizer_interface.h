@@ -157,8 +157,9 @@ public:
 
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap): FlushRegion for a guest CPU read (GPU::Impl::OnCPURead). A
     /// backend whose caches keep read traps also takes the GPU writes over the pages the guest read before.
-    virtual void FlushRegionForRead(DAddr addr, u64 size) {
+    virtual ReadFlushStatus FlushRegionForRead(DAddr addr, u64 size) {
         FlushRegion(addr, size);
+        return {};
     }
 
     /// docs/draw-path-plan.md 32.186 step 2 (native_read_back=trap-async): by the sync operation right after
@@ -168,8 +169,10 @@ public:
     }
 
     /// By the reading guest thread after that operation: waits for the tick and writes the downloads up to it to guest
-    /// memory.
-    virtual void FinishRead(u64 tick) {}
+    /// memory. True when the backend also proves the whole buffer area clean for disarming.
+    virtual bool FinishRead(u64, DAddr, u64) {
+        return false;
+    }
 
     /// Notify rasterizer that any caches of the specified region should be invalidated
     /// Guest write at a device address which bypassed ordinary cache invalidation.

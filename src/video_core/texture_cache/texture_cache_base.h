@@ -301,6 +301,7 @@ public:
 
     /// Return true when a CPU region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(DAddr addr, size_t size);
+    [[nodiscard]] bool HasImageInRegion(DAddr addr, size_t size);
 
     [[nodiscard]] bool IsRescaling() const noexcept;
 

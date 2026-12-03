@@ -799,9 +799,9 @@ struct Memory::Impl {
 
     /// docs/critical-path-study.md 10.168 GR-B4 (3) with 10.178 GR-B6: a run of guest pages of the area a read was handed
     /// back (the device memory manager walks the area to runs) leaves the map unless an arm ran since `generation`.
-    void RasterizerDisarmReadTrapArea(u64 vaddr, u64 size, u64 generation) {
-        if (read_trap_pages.Count() == 0 || size == 0) {
-            return;
+    bool DisarmReadTrapsIfUnchanged(u64 vaddr, u64 size, u64 generation) {
+        if (size == 0) {
+            return false;
         }
         const bool selective = SelectiveReadTraps();
         ReadTraps::PageMap<TrapWords>::AreaResult result{};
@@ -824,6 +824,7 @@ struct Memory::Impl {
                 BackStats::Add(BackStats::shared.grp_area_refused, 1); // 10.178 GR-D5
             }
         }
+        return !result.refused;
     }
 
     /// Whether a page of [vaddr, vaddr + size) is armed. Without the mutex (docs/critical-path-study.md 10.168 GR-B2: the
@@ -1097,7 +1098,7 @@ struct Memory::Impl {
             // docs/draw-path-plan.md 32.216 (D8): a thread that is not a guest core (a service thread, id at or above
             // NUM_CPU_CORES) indexed the per-core arrays past their end. It keeps no area and asks every time, with its
             // own scratch, so no lock is held across OnCPURead (which may wait for a read back) and core 3 is untouched.
-            if (read_traps_policy) [[unlikely]] {
+            if (read_traps_policy && !shadow.active) [[unlikely]] {
                 DisarmReadTraps(v_address & 0xffffffffffffULL, size);
             }
             static thread_local Common::ScratchBuffer<u32> service_scratch;
@@ -1119,8 +1120,9 @@ struct Memory::Impl {
                 current_area = {};
                 read_area_generations[core] = generation;
             }
-            // Before the area: a page armed inside a kept area was flushed with that area, and stays readable now.
-            DisarmReadTraps(v_address & 0xffffffffffffULL, size); // AARCH64 masks the upper 16 bits, as GetPointerImpl
+            if (!shadow.active) {
+                DisarmReadTraps(v_address & 0xffffffffffffULL, size);
+            }
         }
         gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
             const DAddr end_address = address + size;
@@ -1148,6 +1150,10 @@ struct Memory::Impl {
             return area;
         }
         VerifyRead(area, v_address, size, shadow);
+        if (!area.clean_for_disarm ||
+            !DisarmReadTrapsIfUnchanged(v_address & 0xffffffffffffULL, size, shadow.generation)) {
+            return {};
+        }
         if (area.end_address > area.start_address && read_trap_pages.Count() != 0) {
             gpu_device_memory->DisarmReadTrapArea(static_cast<DAddr>(area.start_address),
                                                   static_cast<size_t>(area.end_address - area.start_address), self,
@@ -1596,7 +1602,7 @@ void Memory::RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size, Read
 }
 
 void Memory::RasterizerDisarmReadTrapArea(Common::ProcessAddress vaddr, u64 size, u64 generation) {
-    impl->RasterizerDisarmReadTrapArea(GetInteger(vaddr), size, generation);
+    (void)impl->DisarmReadTrapsIfUnchanged(GetInteger(vaddr), size, generation);
 }
 
 void Memory::MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug) {

@@ -1505,6 +1505,11 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                      gpu.ShaderNotify()),
       accelerate_dma(*this, buffer_cache, texture_cache, scheduler),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler) {
+    namespace GuestTraps = Core::Memory::ReadTraps;
+    verify_guest_read_protection =
+        GuestTraps::DecideProtection(static_cast<GuestTraps::Protection>(Core::Policy::Session().guest_read_protection),
+                                     read_traps_policy, Settings::values.use_reactive_flushing.GetValue()).mode ==
+        GuestTraps::Protection::Verify;
     scheduler.SetQueryCache(query_cache);
     write_census_source = {&RasterizerVulkan::TakeWriteCensus, this};
     VideoCommon::BackStats::SetWriteCensusSource(&write_census_source);
@@ -5879,6 +5884,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         // docs/draw-path-plan.md 32.182 (native_read_back=trap): the texture cache first, so the buffer cache answers
         // over the area the core will keep; in a native channel the read then flushes GPU-written buffer bytes too.
         std::optional<VideoCore::RasterizerDownloadArea> texture_area;
+        bool buffer_only = false;
         {
             const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
             std::scoped_lock lock{texture_cache.mutex};
@@ -5886,6 +5892,12 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
             const LockHoldCensus::Hold hold{LockHoldCensus::Site::GetFlushAreaTrapTexture, render_thread.get()};
             lock_timer.Acquired();
             texture_area = texture_cache.GetFlushArea(addr, size);
+            // Even a short buffer read would disarm whole pages. Keep image protection if they overlap a texture.
+            if (verify_guest_read_protection && !texture_area) {
+                const DAddr page_begin = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
+                const DAddr page_end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
+                buffer_only = page_end > page_begin && !texture_cache.HasImageInRegion(page_begin, page_end - page_begin);
+            }
         }
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
@@ -5893,10 +5905,13 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         const LockHoldCensus::Hold hold{LockHoldCensus::Site::GetFlushAreaTrapBuffer, render_thread.get()};
         lock_timer.Acquired();
         if (buffer_cache.ReadTrapsActive()) {
-            return buffer_cache.ReadTrapFlushArea(addr, size, texture_area);
+            auto area = buffer_cache.ReadTrapFlushArea(addr, size, texture_area);
+            area.buffer_only = buffer_only;
+            area.ConfirmBufferDisarm(area.preemtive);
+            return area;
         }
         // Other channels: as below (their GPU writes are copied back at fences; NoteCpuRead does nothing there).
-        const VideoCore::RasterizerDownloadArea area =
+        VideoCore::RasterizerDownloadArea area =
             texture_area ? *texture_area
                          : VideoCore::RasterizerDownloadArea{
                                .start_address = Common::AlignDown(addr, Core::DEVICE_PAGESIZE),
@@ -5906,6 +5921,11 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         // docs/draw-path-plan.md 32.186: the core keeps this area too, so its traps go as in a native channel's read: a
         // later GPU write of a native channel there arms again and drops the area. Without it a page still armed from
         // before kept its stale area through that write (no new part, no arm of the core).
+        area.buffer_only = buffer_only;
+        if (buffer_only && area.preemtive) {
+            area.ConfirmBufferDisarm(!buffer_cache.IsRegionGpuModified(
+                area.start_address, area.end_address - area.start_address));
+        }
         buffer_cache.ForgetReadTraps(area);
         return area;
     }
@@ -5939,17 +5959,18 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
     return new_area;
 }
 
-void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
+VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
     // docs/draw-path-plan.md 32.182 (native_read_back=trap): FlushRegion of every cache, the buffer cache's part through
     // DownloadMemoryForRead. Run by GPU::Impl::OnCPURead's sync operation, after the held CPU writes went in.
     if (!read_traps_policy) {
         FlushRegion(addr, size);
-        return;
+        return {};
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     if (addr == 0 || size == 0) {
-        return;
+        return {};
     }
+    VideoCore::ReadFlushStatus status;
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
@@ -5957,6 +5978,7 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
         const LockHoldCensus::Hold hold{LockHoldCensus::Site::FlushRegionForReadTexture, render_thread.get()};
         lock_timer.Acquired();
         texture_cache.DownloadMemory(addr, size);
+        status.textures_clean = verify_guest_read_protection && !texture_cache.IsRegionGpuModified(addr, size);
     }
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
@@ -5965,8 +5987,10 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
         const LockHoldCensus::Hold hold{LockHoldCensus::Site::FlushRegionForReadBuffer, render_thread.get()};
         lock_timer.Acquired();
         buffer_cache.DownloadMemoryForRead(addr, size);
+        status.buffers_clean = verify_guest_read_protection && !buffer_cache.IsRegionGpuModified(addr, size);
     }
     query_cache.FlushRegion(addr, size);
+    return status;
 }
 
 u64 RasterizerVulkan::TakeReadDownloadTick() {
@@ -5980,13 +6004,13 @@ u64 RasterizerVulkan::TakeReadDownloadTick() {
     return buffer_cache.TakeReadDownloadTick();
 }
 
-void RasterizerVulkan::FinishRead(u64 tick) {
+bool RasterizerVulkan::FinishRead(u64 tick, DAddr addr, u64 size) {
     // docs/draw-path-plan.md 32.186 step 2: the reading guest thread, after its sync operation. The wait for the device
     // holds no lock; the landing takes only the buffer cache's (the order of GetFlushArea's second lock, nothing under it).
     // It touches no state of the render thread: the read downloads in flight, the GPU-modified ranges, guest memory, the
     // staging's invalidation and the death ring, all under the buffer cache's mutex.
     if (tick == 0) {
-        return;
+        return false;
     }
     buffer_cache.WaitReadDownloadTick(tick);
     const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
@@ -5994,6 +6018,7 @@ void RasterizerVulkan::FinishRead(u64 tick) {
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     lock_timer.Acquired();
     (void)buffer_cache.LandReadDownloads(tick);
+    return verify_guest_read_protection && !buffer_cache.IsRegionGpuModified(addr, size);
 }
 
 void RasterizerVulkan::NoteDirectGuestWrite(DAddr addr, u64 size) {

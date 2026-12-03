@@ -18,6 +18,17 @@ struct RasterizerDownloadArea {
     VAddr end_address;
     bool preemtive;
     FlushFound found{FlushFound::Nothing}; ///< kept by GPU::OnCPURead, which turns `preemtive` back on after the flush
+    bool buffer_only{}; ///< Verify found no image on any page the read could disarm.
+    bool clean_for_disarm{}; ///< A preemptive hit or completed download proved the buffer area clean.
+
+    constexpr void ConfirmBufferDisarm(bool clean) noexcept {
+        clean_for_disarm = buffer_only && clean;
+    }
+};
+
+struct ReadFlushStatus {
+    bool textures_clean{};
+    bool buffers_clean{};
 };
 
 } // namespace VideoCore

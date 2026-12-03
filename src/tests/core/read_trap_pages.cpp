@@ -15,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/read_trap_pages.h"
+#include "video_core/rasterizer_download_area.h"
 
 namespace {
 namespace RT = Core::Memory::ReadTraps;
@@ -341,4 +342,43 @@ TEST_CASE("policy guest_read_protection, page map: words and their edges, and pa
     map.Reset(200);
     CHECK(map.Count() == 0);
     CHECK_FALSE(map.Armed(0, 200));
+}
+
+TEST_CASE("GR1-F1 keeps image and incomplete buffer reads armed", "[policy-pure][gr1-f1]") {
+    Map map;
+    map.Reset(64);
+    map.Arm(4, 6, all_cached, false, no_protect, no_bump);
+    const auto generation = map.Generation();
+
+    VideoCore::RasterizerDownloadArea image{};
+    image.ConfirmBufferDisarm(true);
+    CHECK_FALSE(image.clean_for_disarm);
+    CHECK(map.Armed(4, 5));
+
+    VideoCore::RasterizerDownloadArea buffer{};
+    buffer.buffer_only = true;
+    buffer.ConfirmBufferDisarm(false);
+    CHECK_FALSE(buffer.clean_for_disarm);
+    CHECK(map.Armed(5, 6));
+
+    buffer.ConfirmBufferDisarm(true);
+    REQUIRE(buffer.clean_for_disarm);
+    const auto result = map.DisarmArea(5, 6, generation, [](u64) {});
+    CHECK(result.disarmed == 1);
+    CHECK_FALSE(map.Armed(5, 6));
+    CHECK(map.Armed(4, 5));
+}
+
+TEST_CASE("GR1-F1 rearming an already-armed page rejects an older read confirmation",
+          "[policy-pure][gr1-f1]") {
+    Map map;
+    map.Reset(64);
+    map.Arm(4, 5, all_cached, false, no_protect, no_bump);
+    const auto old_generation = map.Generation();
+
+    CHECK(map.Arm(4, 5, all_cached, false, no_protect, no_bump).armed == 0);
+    const auto result = map.DisarmArea(4, 5, old_generation, [](u64) {});
+    CHECK(result.refused);
+    CHECK(result.disarmed == 0);
+    CHECK(map.Armed(4, 5));
 }

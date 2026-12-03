@@ -484,7 +484,9 @@ struct GPU::Impl {
         // docs/draw-path-plan.md 32.210: false after the wait when the operation was dropped at shutdown.
         bool served = false;
         bool* const served_out = &served;
-        const u64 fence = RequestSyncOperation([this, raster_area, read_traps, op_stamps, read_tick_out, served_out]() {
+        VideoCore::ReadFlushStatus read_status;
+        auto* const read_status_out = &read_status;
+        const auto flush = [this, raster_area, read_traps, op_stamps, read_tick_out, served_out, read_status_out]() {
             *served_out = true;
             const u64 op_start = op_stamps != nullptr ? BackStats::Stamp() : 0;
             // Guest writes still held for the caches go in first: the download would otherwise
@@ -494,7 +496,7 @@ struct GPU::Impl {
             if (read_traps) {
                 u64* const outer = BackStats::read_host_ticks;
                 BackStats::read_host_ticks = op_stamps != nullptr ? &op_stamps->host : nullptr;
-                renderer->ReadRasterizer()->FlushRegionForRead(raster_area.start_address, area_size);
+                *read_status_out = renderer->ReadRasterizer()->FlushRegionForRead(raster_area.start_address, area_size);
                 if (read_back_async_policy) {
                     *read_tick_out = renderer->ReadRasterizer()->TakeReadDownloadTick();
                 }
@@ -506,7 +508,8 @@ struct GPU::Impl {
                 op_stamps->start = op_start;
                 op_stamps->end = BackStats::Stamp();
             }
-        });
+        };
+        const u64 fence = RequestSyncOperation(flush);
         gpu_thread.TickGPU(is_async);
         const u64 wait_start = read_stats ? BackStats::Stamp() : 0;
         {
@@ -522,8 +525,10 @@ struct GPU::Impl {
         }
         if (read_tick != 0) {
             // The GPU side went on: this thread waits for the host GPU and lands the bytes in guest memory.
-            renderer->ReadRasterizer()->FinishRead(read_tick);
+            read_status.buffers_clean = renderer->ReadRasterizer()->FinishRead(
+                read_tick, raster_area.start_address, raster_area.end_address - raster_area.start_address);
         }
+        raster_area.ConfirmBufferDisarm(read_status.textures_clean && read_status.buffers_clean);
         if (read_stats) {
             const u64 wait_end = read_tick != 0 ? BackStats::Stamp() : op_wait_end;
             BackStats::Add(BackStats::shared.read_back_reads, 1);
