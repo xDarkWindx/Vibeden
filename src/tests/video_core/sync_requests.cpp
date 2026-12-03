@@ -14,6 +14,8 @@
 #include <thread>
 #include <utility>
 #include <catch2/catch_test_macros.hpp>
+#include "common/bounded_threadsafe_queue.h"
+#include "video_core/front_wake.h"
 #include "video_core/render_thread.h"
 #include "video_core/sync_requests.h"
 
@@ -216,4 +218,70 @@ TEST_CASE("sync requests: a wait that ends before the slow bound notes nothing",
     Bounded waiter{[g, fence] { g->Wait(fence, 10ms); }};
     REQUIRE(waiter.Returned(gpu));
     CHECK(g->notes == 0);
+}
+
+TEST_CASE("FN2-F1 fire-and-forget operations keep readback fences in order", "[sync-requests]") {
+    SyncRequests queue;
+    const auto ignore_slow = [](auto, auto, auto) {};
+    auto wait = [&](std::uint64_t fence) {
+        queue.Wait(fence, [&] { queue.ServeQueued(); }, ignore_slow, kNever);
+    };
+    std::uint64_t first_present = 10;
+    std::uint64_t readback = 10;
+    std::uint64_t last_present = 10;
+    REQUIRE(queue.TryPushFireAndForget([&] { first_present = queue.CurrentFence(); }));
+    const auto fence = queue.Push([&] { readback = queue.CurrentFence(); });
+    REQUIRE(queue.TryPushFireAndForget([&] { last_present = queue.CurrentFence(); }));
+    CHECK(fence == 2);
+    CHECK(queue.ServeQueued() == 0);
+    wait(fence);
+    CHECK(first_present == 0);
+    CHECK(readback == 1);
+    CHECK(last_present == 2);
+
+    queue.Stop();
+    CHECK_FALSE(queue.TryPushFireAndForget([] { FAIL("stopped presentation ran"); }));
+    REQUIRE(queue.LastFence() == 3);
+    const auto dropped = queue.Push([] { FAIL("stopped readback ran"); });
+    CHECK(dropped == 4);
+    wait(dropped);
+    CHECK(queue.CurrentFence() == dropped);
+    CHECK(queue.Abandoned() == 2);
+}
+
+TEST_CASE("FN2-F1 wakes both an empty command wait and a suspended front", "[sync-requests]") {
+    using Queue = Common::SPSCQueue<int, 1>;
+    using Pop = Queue::PopWaitResult;
+    Queue queue{};
+    int value = -1;
+    const std::stop_source running;
+    queue.WakeConsumer(); // before entering the condition-variable wait
+    CHECK(queue.PopOrWakeWait(value, running.get_token()) == Pop::Woken);
+    CHECK_FALSE(queue.HasAuxWake());
+    CHECK(value == -1);
+
+    REQUIRE(queue.TryEmplace(9));
+    queue.WakeConsumer(); // independent of queue capacity
+    CHECK(queue.PopOrWakeWait(value, running.get_token()) == Pop::Popped);
+    CHECK(value == 9);
+    CHECK(queue.HasAuxWake());
+    CHECK(queue.PopOrWakeWait(value, running.get_token()) == Pop::Woken);
+
+    using namespace VideoCommon::FrontWake;
+    Event event;
+    queue.WakeConsumer();
+    event.Notify(Origin::Command);
+    event.Arm();
+    CHECK(queue.ConsumeAuxWake()); // an earlier notification is cleared by Arm, the queue wake remains
+    CHECK_FALSE(event.Sleep(0us));
+    event.Arm();
+    CHECK_FALSE(queue.HasAuxWake());
+    queue.WakeConsumer();
+    event.Notify(Origin::Command);
+    CHECK(event.Sleep(0us));
+    CHECK(queue.ConsumeAuxWake());
+
+    std::stop_source stopped;
+    REQUIRE(stopped.request_stop());
+    CHECK(queue.PopOrWakeWait(value, stopped.get_token()) == Pop::Stopped);
 }

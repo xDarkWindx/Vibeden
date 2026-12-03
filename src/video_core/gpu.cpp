@@ -589,10 +589,10 @@ struct GPU::Impl {
             std::unique_lock<std::mutex> lk(request_swap_mutex);
             if (free_swap_counters.empty()) {
                 current_request_counter = request_swap_counters.size();
-                request_swap_counters.emplace_back(num_fences);
+                request_swap_counters.push_back({num_fences, true, false});
             } else {
                 current_request_counter = free_swap_counters.front();
-                request_swap_counters[current_request_counter] = num_fences;
+                request_swap_counters[current_request_counter] = {num_fences, true, false};
                 free_swap_counters.pop_front();
             }
         }
@@ -600,7 +600,7 @@ struct GPU::Impl {
             [this, current_request_counter, num_fences, composite_layers = std::move(layers),
              composite_fences = std::move(fences)] {
                 if (num_fences == 0) {
-                    CompositeObserved(composite_layers, "direct", {});
+                    RunCompositeOnOwner(composite_layers, "direct", {});
                     return;
                 }
                 auto& syncpoint_manager = system.Host1x().GetSyncpointManager();
@@ -608,19 +608,52 @@ struct GPU::Impl {
                                        composite_fences]() {
                     {
                         std::unique_lock<std::mutex> lk(request_swap_mutex);
-                        if (--request_swap_counters[current_request_counter] != 0) {
+                        auto& slot = request_swap_counters[current_request_counter];
+                        if (--slot.remaining != 0) {
+                            return;
+                        }
+                        if (slot.registering) {
+                            slot.ready_inline = true;
                             return;
                         }
                         free_swap_counters.push_back(current_request_counter);
                     }
-                    CompositeObserved(composite_layers, "syncpoint action", composite_fences);
+                    EnqueueComposite(composite_layers, composite_fences);
                 };
                 for (size_t i = 0; i < num_fences; i++) {
                     syncpoint_manager.RegisterGuestAction(composite_fences[i].id,
                                                           composite_fences[i].value, executer);
                 }
+                bool run_now;
+                {
+                    std::scoped_lock lock{request_swap_mutex};
+                    auto& slot = request_swap_counters[current_request_counter];
+                    slot.registering = false;
+                    run_now = std::exchange(slot.ready_inline, false);
+                    if (run_now) {
+                        free_swap_counters.push_back(current_request_counter);
+                    }
+                }
+                if (run_now) {
+                    RunCompositeOnOwner(composite_layers, "syncpoint action", composite_fences);
+                }
             });
         gpu_thread.TickGPU(is_async);
+    }
+
+    void RunCompositeOnOwner(const std::vector<Tegra::FramebufferConfig>& layers, const char* path,
+                             std::span<const Service::Nvidia::NvFence> fences) {
+        renderer->ReadRasterizer()->PrepareForComposite();
+        CompositeObserved(layers, path, fences);
+    }
+
+    void EnqueueComposite(const std::vector<Tegra::FramebufferConfig>& layers,
+                          const std::vector<Service::Nvidia::NvFence>& fences) {
+        if (sync_ops.TryPushFireAndForget([this, layers, fences] {
+                RunCompositeOnOwner(layers, "syncpoint action", fences);
+            })) {
+            gpu_thread.WakeForSyncWork();
+        }
     }
 
     /// Runs Composite exactly as before; first it compares the calling thread with the TickWork thread
@@ -729,7 +762,12 @@ struct GPU::Impl {
     s32 bound_channel{-1};
 
     std::deque<size_t> free_swap_counters;
-    std::deque<size_t> request_swap_counters;
+    struct CompositeSwapSlot {
+        size_t remaining;
+        bool registering;
+        bool ready_inline;
+    };
+    std::deque<CompositeSwapSlot> request_swap_counters;
     std::mutex request_swap_mutex;
     u64 pending_composite_fence{};
 

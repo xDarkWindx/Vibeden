@@ -124,6 +124,7 @@ public:
     void FlushAndInvalidateRegion(DAddr addr, u64 size, bool is_async);
 
     void TickGPU(bool is_async);
+    void WakeForSyncWork();
 
     void NotifyShutdown();
 

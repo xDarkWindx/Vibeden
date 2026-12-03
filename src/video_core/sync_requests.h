@@ -29,11 +29,18 @@ public:
     /// Queues a request; returns its fence. The flag is set under the lock, with the request already queued.
     [[nodiscard]] std::uint64_t Push(Request&& request) {
         std::scoped_lock lock{mutex};
-        const std::uint64_t fence = ++last_fence;
-        requests.emplace_back(std::move(request));
-        // Sequentially consistent, before the tick that serves it (ExclusiveServer::ServeUntilEmpty).
-        has_requests.store(true, std::memory_order_seq_cst);
-        return fence;
+        return EnqueueLocked(std::move(request));
+    }
+
+    [[nodiscard]] bool TryPushFireAndForget(Request&& request) {
+        std::scoped_lock lock{mutex};
+        if (stopped) {
+            request = nullptr;
+            ++abandoned;
+            return false;
+        }
+        (void)EnqueueLocked(std::move(request));
+        return true;
     }
 
     /// TickWork's look before the lock: false only when no request is queued as seen under the lock.
@@ -146,6 +153,13 @@ public:
     }
 
 private:
+    std::uint64_t EnqueueLocked(Request&& request) {
+        requests.emplace_back(std::move(request));
+        const auto fence = ++last_fence;
+        has_requests.store(true, std::memory_order_seq_cst);
+        return fence;
+    }
+
     mutable std::mutex mutex;
     std::condition_variable cv;
     std::list<Request> requests;

@@ -2622,6 +2622,10 @@ void RasterizerVulkan::LendDraw(Body&& draw) {
     DrawIdentity::Lend(*render_thread, draw);
 }
 
+void RasterizerVulkan::PrepareForComposite() {
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
+}
+
 void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) {
     namespace RV = VideoCommon::RenderView;
     namespace BackStats = VideoCommon::BackStats;

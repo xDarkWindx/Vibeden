@@ -20,6 +20,12 @@ TEST = ROOT / "src/tests/video_core/sync_requests.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    "fire-and-forget-skips-fence": (
+        "        (void)EnqueueLocked(std::move(request));",
+        "        requests.emplace_back(std::move(request));\n        has_requests.store(true, std::memory_order_seq_cst);"),
+    "fire-and-forget-reserves-after-stop": (
+        "            request = nullptr;\n            ++abandoned;\n            return false;",
+        "            request = nullptr;\n            ++last_fence;\n            ++abandoned;\n            return false;"),
     "push-no-flag": ("        has_requests.store(true, std::memory_order_seq_cst);", ""),
     "serve-flag-kept": ("        has_requests.store(false, std::memory_order_relaxed);", ""),
     "serve-runs-after-stop": ("            if (stopped) {\n                // Its captures",

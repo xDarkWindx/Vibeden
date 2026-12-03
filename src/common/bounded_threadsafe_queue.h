@@ -59,6 +59,42 @@ public:
         return t;
     }
 
+    enum class PopWaitResult { Popped, Woken, Stopped };
+
+    void WakeConsumer() noexcept {
+        std::scoped_lock lock{consumer.cv_mutex};
+        consumer.aux_wake.store(true, std::memory_order_release);
+        consumer.cv.notify_one();
+    }
+
+    [[nodiscard]] bool HasAuxWake() const noexcept {
+        return consumer.aux_wake.load(std::memory_order_relaxed);
+    }
+
+    bool ConsumeAuxWake() noexcept {
+        return consumer.aux_wake.exchange(false, std::memory_order_acq_rel);
+    }
+
+    PopWaitResult PopOrWakeWait(T& t, std::stop_token stop_token) noexcept {
+        const auto read_index = consumer.index.load(std::memory_order_relaxed);
+        const auto available = [&] { return read_index != producer.index.load(std::memory_order_acquire); };
+        {
+            std::unique_lock lock{consumer.cv_mutex};
+            consumer.cv.wait(lock, stop_token, [&] {
+                return available() || consumer.aux_wake.load(std::memory_order_acquire);
+            });
+            if (stop_token.stop_requested()) {
+                return PopWaitResult::Stopped;
+            }
+            if (!available()) {
+                (void)ConsumeAuxWake();
+                return PopWaitResult::Woken;
+            }
+        }
+        (void)TryPop(t); // This thread is the only consumer.
+        return PopWaitResult::Popped;
+    }
+
 private:
     enum class PushMode {
         Try,
@@ -150,6 +186,7 @@ private:
         std::atomic_size_t index{0};
         std::condition_variable_any cv;
         std::mutex cv_mutex;
+        std::atomic<bool> aux_wake{false};
     } consumer;
 };
 

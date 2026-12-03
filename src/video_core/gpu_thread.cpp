@@ -67,13 +67,29 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
         auto last_progress = std::chrono::steady_clock::now();
         // E1-A-B4: whether the loop ends with `next` popped and not run (counted with what the queue still holds).
         bool taken_not_run = false;
+        const auto tick_work = [&] {
+            if (split.Active()) {
+                split.Defer([gpu = &system.GPU()] { gpu->TickWork(); });
+                split.Publish();
+            } else {
+                system.GPU().TickWork();
+            }
+        };
+        using PopResult = decltype(state.queue)::PopWaitResult;
         while (!stop_token.stop_requested()) {
             // Every path below reaches the stop check with `next` popped, except a PopWait the stop request ended.
             bool taken = true;
             split.MaybeStart(system);
-            if (scheduler.HasPendingNativeChannels()) {
+            const bool suspended = scheduler.HasPendingNativeChannels();
+            if (suspended) {
+                FW::SessionEvent().Arm();
+            }
+            if (state.queue.HasAuxWake() && state.queue.ConsumeAuxWake()) [[unlikely]] {
+                tick_work();
+                continue;
+            }
+            if (suspended) {
                 const std::size_t pending_before = scheduler.PendingNativeCount();
-                FW::SessionEvent().Arm(); // before looking: a notification from here on ends the wait below
                 scheduler.ResumePending(system.GPU(), false);
                 if (scheduler.PendingNativeCount() < pending_before) {
                     last_progress = std::chrono::steady_clock::now();
@@ -127,7 +143,12 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                 if (BackStats::Enabled()) {
                     BackStats::Add(BackStats::shared.front_guest_waits, 1);
                 }
-                taken = state.queue.PopWait(next, stop_token);
+                const auto result = state.queue.PopOrWakeWait(next, stop_token);
+                if (result == PopResult::Woken) {
+                    tick_work();
+                    continue;
+                }
+                taken = result == PopResult::Popped;
             }
             if (stop_token.stop_requested()) {
                 taken_not_run = taken;
@@ -210,6 +231,14 @@ void ThreadManager::FlushRegion(DAddr addr, u64 size, bool is_async) {
 
 void ThreadManager::TickGPU(bool is_async) {
     PushCommand(GPUTickCommand(), false, is_async);
+}
+
+void ThreadManager::WakeForSyncWork() {
+    state.queue.WakeConsumer();
+    namespace FW = VideoCommon::FrontWake;
+    if (FW::enabled.load(std::memory_order_relaxed)) {
+        FW::SessionEvent().Notify(FW::Origin::Command);
+    }
 }
 
 void ThreadManager::InvalidateRegion(DAddr addr, u64 size) {

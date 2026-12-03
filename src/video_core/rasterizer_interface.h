@@ -266,6 +266,8 @@ public:
     /// Notify rasterizer that a frame is about to finish
     virtual void TickFrame() = 0;
 
+    virtual void PrepareForComposite() {}
+
     virtual bool AccelerateConditionalRendering() {
         return false;
     }
