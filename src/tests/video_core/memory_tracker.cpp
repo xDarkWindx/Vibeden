@@ -1323,6 +1323,7 @@ struct WriteStateWorld {
         REQUIRE_FALSE(claimed_by_core[Index(page_addr)]);
         claimed_by_core[Index(page_addr)] = true;
         rasterizer.UpdatePagesCachedCount(page_addr, PAGE, -1);
+        states.PublishClaim(0, Page(page_addr));
         return true;
     }
     WriteState StateOf(DAddr addr) const {
@@ -1357,6 +1358,33 @@ struct WriteStateWorld {
     }
 };
 } // namespace
+
+TEST_CASE("BW-F1 preserves publications made after the keeper visited a core ring",
+          "[video_core][buffer-write-states]") {
+    struct Context {
+        VideoCommon::BufferWriteStates states;
+        std::vector<u64> folded;
+    } context;
+    using State = VideoCommon::BufferWriteStates::State;
+    VideoCommon::BufferWriteStateKeeper keeper{
+        context.states, &context, [](void*, u64) { return State::Ask; }, [](void* opaque, u64 address) {
+            auto& model = *static_cast<Context*>(opaque);
+            model.folded.push_back(address >> 12);
+            if (address == 5 * PAGE) {
+                REQUIRE(model.states.Claim(6));
+                model.states.PublishClaim(0, 6);
+            }
+        }};
+    REQUIRE(context.states.Put(5, State::Clean));
+    REQUIRE(context.states.Put(6, State::Clean));
+    REQUIRE(context.states.Claim(5));
+    context.states.PublishClaim(1, 5);
+    keeper.FoldPendingClaims();
+    CHECK(context.folded == std::vector<u64>{5});
+    keeper.FoldPendingClaims();
+    CHECK(context.folded == std::vector<u64>{5, 6});
+    CHECK(context.states.Get(6) == State::Ask);
+}
 
 TEST_CASE("Buffer write states: the transitions of the 2-bit map", "[video_core][buffer-write-states]") {
     VideoCommon::BufferWriteStates states;
@@ -1590,6 +1618,42 @@ TEST_CASE("Buffer write states: the interleavings of 10.143 in one thread", "[vi
     REQUIRE(world.StateOf(page) == WriteState::Clean);
     world.CheckCounts();
 
+    SECTION("BW-F1 leaves a clean upload range classified without a revocation") {
+        const auto revoked = world.keeper.PeekCounters().revoked;
+        const auto classified = world.keeper.PeekCounters().classified;
+        {
+            std::scoped_lock lock{world.mutex};
+            t.ForEachUploadRange(page, PAGE, [](u64, u64) { FAIL("clean page uploaded"); });
+        }
+        CHECK(world.StateOf(page) == WriteState::Clean);
+        CHECK(world.keeper.PeekCounters().revoked == revoked);
+        CHECK(world.keeper.PeekCounters().classified == classified);
+    }
+    SECTION("BW-F1 folds a claim published inside an existing take before the sync memo can hit") {
+        std::scoped_lock lock{world.mutex};
+        u64 before{};
+        REQUIRE(t.DirtyGenerationSum(page, PAGE, before));
+        REQUIRE(world.CoreClaims(page));
+        REQUIRE(world.StateOf(page) == WriteState::Claimed);
+        world.keeper.FoldPendingClaims();
+        u64 after{};
+        REQUIRE(t.DirtyGenerationSum(page, PAGE, after));
+        CHECK(after != before);
+        CHECK(world.StateOf(page) == WriteState::Ask);
+        CHECK(world.fold_saw == std::vector<WriteState>{WriteState::Ask});
+    }
+    SECTION("BW-F1 drains a claim before a clean manager can take the early exit") {
+        {
+            std::scoped_lock lock{world.mutex};
+            t.UnmarkRegionAsCpuModified(c, HIGH_PAGE_SIZE);
+            t.ForEachUploadRange(c, PAGE, [](u64, u64) {});
+        }
+        std::scoped_lock lock{world.mutex};
+        REQUIRE(world.CoreClaims(page));
+        std::vector<Range> uploaded;
+        t.ForEachUploadRange(page, PAGE, [&](u64 address, u64 size) { uploaded.emplace_back(address, size); });
+        CHECK(uploaded == std::vector<Range>{{page, PAGE}});
+    }
     SECTION("1: the core takes, the back consumes before the store") {
         REQUIRE(world.CoreClaims(page));
         world.CheckCounts();

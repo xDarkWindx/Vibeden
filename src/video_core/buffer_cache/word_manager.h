@@ -319,10 +319,8 @@ struct WordManager {
         //static_assert(type != Type::Untracked);
         // A binding can span hundreds of MiB that nobody wrote: with no CPU and no Untracked bit in the whole manager
         // the body below changes no word, emits no range and calls no tracker, so the answer is the same without the walk.
-        if (clear) {
-            // BW1: before the words change and before `func` reads guest memory for the pages (armed before read); before
-            // the exit below too, since a claimed page's write is not in the words (nor in cpu_hint) until it is folded.
-            RevokeWriteStates(query_cpu_range, u64(size));
+        if (clear && write_states != nullptr) {
+            write_states->FoldPendingClaims();
         }
         if (clear && type == Type::CPU && !cpu_hint) {
             return;
@@ -364,6 +362,16 @@ struct WordManager {
                                      : 0;
                 kept_any |= keep != 0;
                 const u64 clear_mask = mask & ~keep;
+                if (write_states != nullptr) {
+                    const u64 untracked = (type == Type::CPU || type == Type::CachedCPU)
+                                              ? untracked_words[index] & clear_mask
+                                              : 0;
+                    const u64 changed = (word & ~keep) | untracked;
+                    IteratePages(changed, [&](size_t page, size_t count) {
+                        RevokeWriteStates(cpu_addr + (index * PAGES_PER_WORD + page) * BYTES_PER_PAGE,
+                                          count * BYTES_PER_PAGE);
+                    });
+                }
                 if (type == Type::CPU || type == Type::CachedCPU) {
                     CollectChangedRanges(true, index, untracked_words[index], clear_mask, ranges);
                 }

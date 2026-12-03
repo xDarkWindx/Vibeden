@@ -3434,6 +3434,9 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     }
     auto& counters = BackStats::shared.geometry_bind_memo;
     const bool stats = BackStats::Enabled();
+    if (write_keeper) {
+        write_keeper->FoldPendingClaims();
+    }
     u64 before = 0;
     const bool have_before = memory_tracker.DirtyGenerationSum(device_addr, size, before);
     G::SyncKey key{.buffer_id = buffer_id.index, .binding_epoch = binding_epoch, .device_addr = device_addr,

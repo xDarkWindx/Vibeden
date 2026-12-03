@@ -31,11 +31,14 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
+
+#include "core/hardware_properties.h"
 
 namespace VideoCommon {
 
@@ -66,6 +69,55 @@ public:
     /// A guest core (BW3): clean -> claimed. True when this call made the transition.
     bool Claim(std::uint64_t page) {
         return Exchange(page, State::Clean, State::Claimed);
+    }
+
+    /// A producer publishes after making the claim. In verify there are no publishing cores.
+    void PublishClaim(std::size_t core, std::uint64_t page) noexcept {
+        if (core >= claim_rings.size()) {
+            claim_overflow.store(true, std::memory_order_release);
+        } else {
+            auto& ring = claim_rings[core];
+            const auto next = ring.published.load(std::memory_order_relaxed);
+            if (next - ring.drained.load(std::memory_order_acquire) >= ring.pages.size()) {
+                claim_overflow.store(true, std::memory_order_release);
+            } else {
+                ring.pages[next % ring.pages.size()] = page;
+                ring.published.store(next + 1, std::memory_order_release);
+            }
+        }
+        claimed_epoch.fetch_add(1, std::memory_order_release);
+    }
+
+    [[nodiscard]] std::uint64_t ClaimedEpoch() const noexcept {
+        return claimed_epoch.load(std::memory_order_acquire);
+    }
+
+    template <class Fold>
+    void DrainClaims(Fold&& fold) {
+        const auto apply = [&](std::uint64_t page) {
+            if (Exchange(page, State::Claimed, State::Ask)) {
+                fold(page);
+            }
+        };
+        for (auto& ring : claim_rings) {
+            const auto end = ring.published.load(std::memory_order_acquire);
+            auto read = ring.drained.load(std::memory_order_relaxed);
+            while (read != end) {
+                const auto page = ring.pages[read % ring.pages.size()];
+                ring.drained.store(++read, std::memory_order_release);
+                apply(page);
+            }
+        }
+        if (claim_overflow.exchange(false, std::memory_order_acq_rel)) {
+            for (std::size_t index = 0; index < Words; ++index) {
+                const auto word = words[index].load(std::memory_order_seq_cst);
+                auto claims = (word >> 1) & ~word & 0x5555555555555555ULL;
+                while (claims != 0) {
+                    apply(index * PagesPerWord + std::countr_zero(claims) / 2);
+                    claims &= claims - 1;
+                }
+            }
+        }
     }
 
     /// The holder: ask -> `state` (clean or quiet only). False when the page was not ask, or `state` is neither.
@@ -111,6 +163,12 @@ public:
         for (std::size_t i = 0; i < Words; ++i) {
             words[i].store(0, std::memory_order_relaxed);
         }
+        for (auto& ring : claim_rings) {
+            ring.published.store(0, std::memory_order_relaxed);
+            ring.drained.store(0, std::memory_order_relaxed);
+        }
+        claim_overflow.store(false, std::memory_order_relaxed);
+        claimed_epoch.store(0, std::memory_order_relaxed);
     }
 
 private:
@@ -139,6 +197,15 @@ private:
         }
     }
 
+    // The core and the cache each write one cursor. The cache drains a snapshot so publishers cannot extend its pass.
+    struct ClaimRing {
+        alignas(64) std::atomic<std::uint64_t> published{};
+        alignas(64) std::atomic<std::uint64_t> drained{};
+        std::array<std::uint64_t, 128> pages{};
+    };
+    std::array<ClaimRing, Core::Hardware::NUM_CPU_CORES> claim_rings{};
+    std::atomic<std::uint64_t> claimed_epoch{};
+    std::atomic<bool> claim_overflow{};
     std::unique_ptr<std::atomic<std::uint64_t>[]> words; ///< 1 MiB, value-initialized (every page ask)
 };
 
@@ -252,9 +319,23 @@ public:
         return *states;
     }
 
-    /// The lock's outermost take (BW3 folds the cores' rings here; BW1 has none).
+    /// An already-held cache mutex does not prevent a core from publishing a new claim.
+    void FoldPendingClaims() {
+        const auto target = states->ClaimedEpoch();
+        if (target == folded_epoch) [[likely]] {
+            return;
+        }
+        states->DrainClaims([this](std::uint64_t page) {
+            AddCandidate(page, page);
+            ++counters.folded;
+            fold(context, page << BufferWriteStates::PageBits);
+        });
+        folded_epoch = target;
+    }
+
     void OnOutermostTake() noexcept {
         ++counters.takes;
+        FoldPendingClaims();
     }
 
     /// The lock's outermost release, before the mutex is let go: the candidates of this take are classified and put.
@@ -350,6 +431,7 @@ private:
     FoldFn fold;
     std::vector<PageRun> candidates; ///< this take's pages to classify (runs may overlap; Put only moves an ask page)
     Counters counters{};
+    std::uint64_t folded_epoch{};
 };
 
 } // namespace VideoCommon

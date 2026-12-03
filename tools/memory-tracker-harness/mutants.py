@@ -95,6 +95,7 @@ MIRROR_MUTATIONS = {
 # "put-inside-take" and "fold-before-transition".
 STATES_REL = "video_core/buffer_cache/buffer_write_states.h"
 STATES_MUTATIONS = {
+    "claim-drain-swallows-later-publication": ("        folded_epoch = target;", "        folded_epoch = states->ClaimedEpoch();"),
     "classify-clean-with-gpu": ("if (!facts.cpu && !facts.gpu && !facts.cached && !facts.untracked) {",
                                 "if (!facts.cpu && !facts.cached && !facts.untracked) {"),
     "classify-clean-with-untracked": ("if (!facts.cpu && !facts.gpu && !facts.cached && !facts.untracked) {",
@@ -155,10 +156,15 @@ MUTEX_MUTATIONS = {
 # state (ClassifyBufferPage asks for them and a core claims only clean), so it is an equivalent mutant; the site stays, as
 # 10.143 lists it.
 STATES_SITE_MUTATIONS = {
-    "no-revoke-before-sync": ("        if (clear) {\n            // BW1: before the words change", "        if (false) {\n            // BW1: before the words change"),
+    "no-revoke-before-sync": ("                if (write_states != nullptr) {\n                    const u64 untracked",
+                              "                if (false && write_states != nullptr) {\n                    const u64 untracked"),
+    "revoke-clean-before-hint": ("            write_states->FoldPendingClaims();",
+                                 "            write_states->FoldPendingClaims();\n            RevokeWriteStates(query_cpu_range, u64(size));"),
     "revoke-after-hint-exit": (
-        "            RevokeWriteStates(query_cpu_range, u64(size));\n        }\n        if (clear && type == Type::CPU && !cpu_hint) {\n            return;\n        }",
-        "        }\n        if (clear && type == Type::CPU && !cpu_hint) {\n            return;\n        }\n        if (clear) {\n            RevokeWriteStates(query_cpu_range, u64(size));\n        }"),
+        "        if (clear && write_states != nullptr) {\n            write_states->FoldPendingClaims();\n        }\n"
+        "        if (clear && type == Type::CPU && !cpu_hint) {\n            return;\n        }",
+        "        if (clear && type == Type::CPU && !cpu_hint) {\n            return;\n        }\n"
+        "        if (clear && write_states != nullptr) {\n            write_states->FoldPendingClaims();\n        }"),
     "no-revoke-in-change-region": ("        RevokeWriteStates(dirty_addr, size); // BW1: before any word of the pages changes\n", ""),
     "count-change-not-candidate": ("                write_states->NoteChanged(changed_addr, changed_size);", "                (void)changed_addr;"),
     "fold-keeps-count": ("        t_deferred_page_caching = &dropped;", "        t_deferred_page_caching = saved;"),
