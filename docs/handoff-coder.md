@@ -5,8 +5,8 @@ Atualizado: 2026-12-03 · branch `dev`
 ## 1. Agora
 
 - **UB0 e ordem Dekker:** entregues (10.193–10.194). Build MSVC ao fim da fila por decisão do usuário.
-- **DC3-F2:** aguarda delta de contrato para confirmação durante retirada (sonda em 10.194).
-- **FN2-F1:** parado antes do código. A fence de registro libera a espera antes da composição imediata no desenho atual (10.198).
+- **DC3-F2:** liberado para implementação com o fechamento da época também em exceção (10.199 §1, aprovado em 10.200).
+- **FN2-F1:** liberado para implementação com a composição imediata antes de concluir a fence de registro (10.199 §2, aprovado em 10.200).
 - **HT3:** retirada de HT1/HT2 entregue (`6e3efda5`). `staged` tem desenho fechado (10.183 §2) e fica por último.
 - Entregas anteriores ainda sem parecer: seção 4 e `history/handoff-coder-record.md` (2026-12-02).
 

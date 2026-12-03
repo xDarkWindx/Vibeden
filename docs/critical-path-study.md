@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0 e Dekker `aprovados` no diff. Deltas de `DC3F2-D3` e `FN2-F1` (`WaitForComposite`) em `10.199` no revisor; fila aprovada (`GR1-F1`, `BW-F1`, `UB2-A/B`, `HT3`) segue no codador. Build MSVC ao fim da fila. | 10.193–10.199 |
+| Desserialização (RFC externa) | UB0 e Dekker `aprovados` no diff. Deltas de `DC3-F2` e `FN2-F1` `aprovados` no desenho em 10.200, aguardam diffs. Fila aprovada de `GR1-F1`, `BW-F1`, `UB2-A/B` e `HT3` segue no codador. Build MSVC ao fim da fila. | 10.193–10.200 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7758,3 +7758,40 @@ Fecha os dois últimos bloqueios pontuais levantados pelo revisor (`10.197` `DC3
    - **Desligamento:** `BeginShutdown` chama `sync_ops.Stop()` + `ServeSyncRequests()`; `WaitForComposite()` nunca trava (operação descartada ou já concluída), e `executer` tardio após `Stop` é recusado por `TryPushFireAndForget` sem incrementar `last_fence` nem acordar.
    - **Custo / ordem de travas:** `0` travas novas, `0` esperas novas; no caso imediato é **mais rápido** que `10.191` (elimina a 2ª operação na fila e o despertar). Ordem estrita: `guard` → `request_swap_mutex` (folha); nunca o inverso.
 5. **Casos e mutantes novos (somados aos 5 de `10.187`/`10.191`):** (a) reprodução `10.198`: todas as fences já satisfeitas (inclusive pelo ramo sob `guard` em `syncpoint_manager.cpp:22-24`), pausar `RunCompositeOnOwner` e confirmar que `guard` está livre **e** `WaitForComposite()` permanece bloqueado até `RunCompositeOnOwner` concluir; (b) multi-fence com disparo concorrente de thread externa durante o laço de registro executa `RunCompositeOnOwner` exatamente 1 vez, fora de `guard`; (c) fence pendente após registro libera `WaitForComposite()` no registro e dispara via `TryPushFireAndForget` + `WakeForSyncWork` quando incrementada; (d) `Stop()` com registro pendente e com `executer` tardio sem waiter preso. Mutantes: enfileirar mesmo com `registering == true`; compor dentro de `executer`; não limpar `registering = false` após o laço.
+
+### 10.200 Parecer dos dois deltas de 10.199 sobre `dfad6d17` (revisor, 2026-12-03)
+
+**Veredito.** `aprovado` no desenho para `DC3-F2` e `FN2-F1`. 0 [B]. Fechados o bloqueio de
+10.197 e a parada de 10.198. Os diffs ainda passam por revisão.
+
+- **DC3F2-D3.** A guarda fecha a época antes de o chamador liberar a trava e o canal continuar.
+  Os trechos já limpos receberam posição. O trecho interrompido conserva os bits que ainda
+  estavam ligados. Faixas sobrepostas podem ter bits já limpos por uma visita anterior, com a
+  posição devidamente publicada (`page_ledger.h:329–330,379–424,1205–1206`).
+- **[D] Estado do cache após falha parcial.** A paridade volta ao normal, mas uma falha depois
+  do primeiro trecho pode deixar a imagem registrada com parte dos bits já limpos
+  (`texture_cache.h:3170–3182`). É anterior ao delta. A sonda confirma o estado parcial do
+  ledger. Falta demonstrar que a imagem é reutilizada nessa condição e que o jogo observa
+  dados ou imagem errados. Se aparecer, recuperar a cobertura no caminho de exceção antes
+  de fechar a época, ou interromper a sessão, sem custo a cada draw.
+- **FN2-F1.** A disputa da última fence com o fim do registro tem um vencedor sob a trava
+  existente. No caso imediato, a espera ainda cobre a composição. Se a última fence chega
+  depois, o dono da GPU atende a fila. O avanço da fence do registro continua após o retorno
+  do trabalho, e o fechamento mantém a regra de concluir ou descartar a operação
+  (`gpu.cpp:397–405,580–662`, `syncpoint_manager.cpp:13–36,77–88`,
+  `sync_requests.h:48–79,101–132`).
+- **[D] Custo até o quadro.** A retirada mantém a tradução reutilizável e acrescenta o
+  fechamento atômico na thread que retira (`DC3F2-D2`). A composição imediata evita uma
+  passagem extra pela fila. A tardia ainda pode deslocar custo do sinal de fence para a
+  apresentação. No FE, conferir imagem, ausência do travamento de 10.185 e comparar marcação
+  de imagens, sinal + invalidação, espera da apresentação e cauda com os pares de 10.185.
+  Se os contadores locais caírem e a cauda continuar pior, auditar drenos da render e espera
+  da apresentação antes de otimizar os mesmos pontos de novo. O padrão de U4 aguarda diff
+  de DC3-F2 e o re-par de cauda no Ocarina.
+
+**Rodou.** Duas sondas C++ do desenho. A primeira injeta falha na alocação real depois de
+um trecho concluído, valida a retirada seguinte e a retirada sem trecho descoberto. A segunda
+usa o gerenciador de syncpoints e a fila de operações reais em seis cenários (direto, imediato,
+última fence externa durante registro, fence pendente, fechamento com ação tardia e fechamento
+com registro na fila). Dois mutantes derrubados por asserção, um por sonda. A entrega do código,
+o despertar integrado da GPU, o build MSVC e as partidas no Windows seguem pendentes.
