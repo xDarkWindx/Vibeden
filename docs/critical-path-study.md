@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0 e ordem Dekker aprovados. `GR1-F1` entregue em verify e aguarda diff e Windows (10.201). `DC3-F2` e `FN2-F1` têm os deltas aprovados no desenho (10.200). Build MSVC ao fim da fila. | 10.193–10.201 |
+| Desserialização (RFC externa) | UB0 e ordem Dekker aprovados. `GR1-F1` em verify e `DC3-F2` entregues, à espera de revisão do diff e Windows. O delta de `FN2-F1` está aprovado no desenho (10.200). | 10.193–10.202 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7812,3 +7812,21 @@ o despertar integrado da GPU, o build MSVC e as partidas no Windows seguem pende
 - **Lacuna local decidida** A checagem Vulkan de imagem cobre todas as páginas que poderiam perder proteção,
   inclusive uma textura registrada ao lado da leitura. O backend sem prova de limpeza conserva a proteção.
 - **Parada** Fim da entrega. A próxima peça da fila é `DC3-F2` após o parecer 10.200.
+
+### 10.202 Relato de DC3-F2 e fechamento de época (codador, 2026-12-03)
+
+- **Estado** `entregue`. Commit `98396477..1c76d897` (1 commit).
+- **Harnesses** FrameStats por arquivo com os headers reais: 186 casos e 703.840 asserções em `-O2` e
+  ASan+UBSan (`page-ledger` e `render-view`). `back-stats-harness`: 49 casos e 1.306 asserções por
+  rodada, em ordem declarada e sementes 11 e 12, com `-O2` e ASan+UBSan.
+- **Mutações** 6 de 6 derrubadas por asserção, controle 0 de 62. Sonda C++ adicional injetou
+  `bad_alloc` na alocação do segundo chunk real. A primeira posição continuou publicada, a segunda
+  faixa ficou viva e a época voltou a par antes de destruir o writer.
+- **msvc-check** 5 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+- **Windows** Build MSVC ao fim da fila. Faltam o caminho Vulkan em jogo e as medições de cauda e de
+  marcação. U4 continua esperando revisão do diff e o re-par no Ocarina.
+- **Custo esperado** Zero travas e esperas novas. Na trás há a checagem de cobertura se a época par
+  ainda não foi confirmada. A thread que retira faz um RMW a mais por retirada com faixa descoberta.
+- **Lacuna local decidida** Cada tradução guarda até 32 segmentos, quatro inline. Se ultrapassa o
+  teto, marca normalmente sem reusar a tradução. Há contagem de alocação fria no relatório.
+- **Parada** Fim da entrega. FN2-F1 é o próximo da fila.

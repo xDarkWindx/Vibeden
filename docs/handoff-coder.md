@@ -4,7 +4,7 @@ Atualizado: 2026-12-03 · branch `dev`
 
 ## 1. Agora
 
-- **GR1-F1:** entregue em verify (`cef42c45`, 10.201). Faltam diff e Windows. A aprovação de 10.200 põe DC3-F2 e FN2-F1 na frente.
+- **GR1-F1:** entregue em verify (`cef42c45`, 10.201). Faltam diff e Windows. FN2-F1 é o próximo da fila.
 
 - **UB0 e ordem Dekker:** entregues (10.193–10.194). Build MSVC ao fim da fila por decisão do usuário.
 - **DC3-F2:** liberado para implementação com o fechamento da época também em exceção (10.199 §1, aprovado em 10.200).

@@ -4,7 +4,6 @@ Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do 
 Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não descartar boas mudanças estruturais nem que liberem gargalos irmãos; conferir sempre regressão no caminho quente. Todo pacote novo entra com o padrão no caminho de hoje (exceto commits de padrão explicitamente liberados) e leva as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
 **Liberados na frente da fila (desenhos aprovados com 0 [B] em `critical-path-study.md` 10.200):**
-- **`DC3-F2` + época par/ímpar com guarda de escopo (`10.189` §1 + `10.195` + `10.199` §1, fecha `DC3F2-D3` de `10.197`):** `Finish()` chamado por RAII `noexcept` em `Retire` (e `~LedgerWriter() noexcept` idempotente via `epoch_open`) sob `texture_cache.mutex`, mantendo `U4` padrão gated em diff + re-par de cauda no Ocarina.
 - **`FN2-F1` (`10.187` §2 + `10.189` §2 + `10.191` §1 + `10.199` §2, fecha `10.198`):** `CompositeSwapSlot { remaining, registering, ready_inline }` sob `request_swap_mutex` para rodar `RunCompositeOnOwner` no próprio lambda de registro (fora de `guard`, antes de liberar `WaitForComposite`) quando todas as fences fecham durante o registro, e `EnqueueComposite` (`TryPushFireAndForget` + `WakeForSyncWork`) quando alguma fence segue pendente.
 
 **Demais itens da fila aprovada:**
@@ -16,7 +15,7 @@ Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não des
 
 **Esperam rodada pós `DC3-F2 + FN2-F1 + GR1-F1 + BW-F1 + UB2-A/B`:** `U4` padrão (re-par de cauda no Ocarina), `GR2` (teste integrado + `verify=0`), `BW3` (`self`), `DC4b`, `IU1` (e `IU1-D1`); `DC4a` segue não liberado (`10.176` item 4).
 
-**GR1-F1 entregue em verify** (`cef42c45`, 10.201), com diff e Windows pendentes.
+**Entregues com diff e Windows pendentes:** GR1-F1 em verify (`cef42c45`, 10.201) e DC3-F2 (`1c76d897`, 10.202).
 
 **Entregues e aprovados no diff (`10.196`/`10.197`):** retirada UB0 (`7a64354e`) e ordem Dekker (`1d0715d3`). Usuário, 2026-12-03: build MSVC ao fim da fila.
 
