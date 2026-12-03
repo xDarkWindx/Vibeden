@@ -6881,3 +6881,85 @@ Parei por: lacuna de contrato na ordem da leitura do convidado, acima.
   a abertura e o teste da duração mínima ainda passam pelo `Report` público.
 - **Verificação:** back-stats, 49 casos e 1.306 asserções x6 (O2 e ASan+UBSan, três ordens); stats-sites, 138 sondas
   básicas, 0 problemas e 9 testes; msvc-check, 10 arquivos e 0 achados (lote). Sem build integrado ou partidas.
+
+### 10.183 Parecer: entregas `0e22be8..c47fcdb` aprovadas; desenho de contrato para HT3 (`10.181`) (revisor, 2026-12-02)
+
+#### 1. Parecer dos diffs (`0e22be8..c47fcdb`)
+
+- **Estado:** **aprovado** (sem `[B]` em nenhum diff da faixa). Todos os bloqueios de `10.165` (`GR-B1..B5`) e `10.177`
+  (`GR-B6`, `FN2-B1`) foram fechados no código; a parada do codador em `10.181` (HT3) é **confirmada**.
+- **GR1 (`bf535d4..f873a5e`, `guest_read_protection=blanket|owner|verify`, padrão `blanket`):** aprovado.
+  `ReadTrapPages` (`read_trap_pages.h`) usa `SparseLargeVector<std::atomic<u64>>` (fecha `GR-D6`); mutações sob
+  `read_trap_mutex`, só `ReadTrapArmed` sem trava (`GR-B2`); os 5 chamadores unificados em `HandleRasterizerDownload`
+  (`memory.cpp`, `GR-B3`); `ArmImageReadTraps` (`texture_cache.h`) trata `Sparse` e pula `cpu_addr >= ~(1ULL << 40)`
+  (`GR-B4`); `VerifyRead` captura `armed_before` e `generation` antes do desarme (`GR-B5`) e `DisarmReadTrapArea`
+  caminha os trechos de `VAddr` via `ExtractCPUBacking` condicionados à geração (`GR-B6`, `grp_area_refused` de `GR-D5`).
+  - **[D] GR1-D1:** `ClearReadTrapPages` e `DisarmReadTrapArea` só rodam em `verify` hoje; ligar ambos para `owner`
+    quando o GR2 entrar.
+- **BW1 + BW2 (`6fc7c34..fe93974`, `cpu_write_buffer_notice=locked|verify`, padrão `locked`):** aprovado.
+  `BufferWriteStates` (`buffer_write_states.h`, 1 MiB, 2 bits/página, `seq_cst`) só aloca em `verify` no Vulkan;
+  `quiet` condicionado a `uniform_keep_index=page` ou `uniform_keep_reuse=off` (`BW-B1`).
+  - **[D] BW-D1:** `BufferCacheMutex` (`buffer_cache_mutex.h`) adiciona 1 teste de ponteiro nulo por lock/unlock no
+    padrão `locked` (`AGENTS.md` 5.10); conferir na partida normal do Windows que não mexeu no orçamento.
+- **TEST-B1 (`d6986ea`, `302cdf2`):** aprovado. `page` → `kPage` (`C4459`) e guarda `ENABLE_OPENGL` no caso GLSL
+  centroid. `tests.exe` rodou no Windows (`10.179`, 2330/2339; 6 falhas pré-existentes ficam para triagem no backlog).
+- **FN2 (`044a7cc..0928916` + `4f073e5`, `posted_fence=post`, padrão `off`):** aprovado.
+  `streamer_owner.h` separa `Back` vs `Render` (`FN2-B1`); `TryPostFence` exige `BackStreamersQuiet()` na trás e
+  reseta o estado coalescido antes de `EndPostedPacket`; `SignalFencePosted` (`fence_manager.h`) usa
+  `HasUncommittedFlushesAtSeat` (`buffer_cache.h`, `FN2-D1`) e `CommitAsyncFlushesPosted` só dos streamers da render.
+  `4f073e5` fechou o bug real em `PlayOutsideDraw` via `PacketCarriesViewUpdate`.
+  - **[D] FN2-D3:** no par `DC3+FN2` no Windows, ler `signal fence + memory invalidate` somados (`FN2-D2`), pois
+    `SubmitInPacket(Reason::Fence)` redistribui parte do custo.
+- **HT3 retirada (`6e3efda`) e parada (`10.181`):** retirada de HT1/HT2 aprovada; parada confirmada (ver §2).
+- **AMD / QCW (`f202e81`, `09210ad`, `24a5826`, `7b3e333`, `949b82f`, `c097ae7`) e stats/harnesses (`93038f7`,
+  `574cdc3`, `df5cb28`, `ee90f0c`):** aprovados. `09210ad` (sem occlusion query em Clear diferido), `7b3e333` (CAS loop
+  SPIR-V sem releitura + f16x2 U32 + bump de `translation_revision.h` + teste), `c097ae7` (`query_copy_wait=auto|wait|last`
+  em `vk_query_cache.cpp` e `sample_segments.h`, com log `[QueryCopyWait]`, contadores em `BackStats` e barreira
+  `TRANSFER -> TRANSFER`).
+  - **[D] QCW-D1:** o teste `amd` em `auto` cobre `AMD_PROPRIETARY` e `AMD_OPEN_SOURCE`, não `MESA_RADV` (ok para
+    Windows; lembrar se testar RADV no Linux).
+
+#### 2. Desenho proposto para destravar HT3 (`staged`, fecha `10.181` e `PD2-E4e-B1`)
+
+O bloqueio de `10.181` nasce porque `10.178` (`HT3-B1`) deixou a render chamar `ReadBlockUnsafe(base, ...)` depois do
+post. Além de permitir que um `TryPayloadQueryOnEngine` → `CounterReportAt` posterior na trás sobrescreva a palavra
+CPU antes da render tocar o draw (reproduzido na sonda de `10.181`: 20 em `lend` vs 40 em `staged`), ler `GPUVAddr base`
+na render também quebra `PD2-E4e-B1` (sem checagem de `CommandMapGeneration` se houver `MemoryMap`/`Unmap` entre o post
+e o play).
+
+**Delta de contrato (para o planejador confirmar e liberar, mantendo HT3 por último na fila):**
+1. **Na trás, em `GraphicsPipeline::CaptureHandles` (`vk_graphics_pipeline.cpp:752-773`), dentro do mesmo
+   `RV::CaptureCleanRange(map_generation, ...)`:** sob `handle_table_read=staged`, quando a tabela de buffer
+   `[base, base + span)` tem escrita de GPU e `span <= 64 KiB` (acima disso → `lend`, contado):
+   - sob `buffer_cache.mutex` (a trava que já toma), recolhe as subfaixas GPU-modificadas dentro de `[base, base + span)`
+     como `(table_offset, device_addr, size)` (até 8 subfaixas; > 8 → `lend`, contado; trecho não mapeado →
+     `HandleTables`);
+   - **copia os bytes complementares da CPU `[base, base + span)` para `BlockCapture` (`AllocateBlockBytes` +
+     `ReadBlockUnsafe`) na própria trás**, sob a mesma `map_generation`, e anota as subfaixas no bloco — **sem alocar
+     fatia de staging aqui** (`HT3-B2` intacto).
+   - `index_program != ~0U` (`single_record`, `:634-710`) continua `lend` quando modificado por GPU (fora do escopo do
+     HT3; as ~28/s do FE são tabelas de buffer).
+2. **Na trás, em `TryPostDraw` (`vk_rasterizer.cpp`), dentro de `BeginPrepare` após todas as recusas e antes de
+   `UpdateGraphicsBuffers` (`HT3-B2`):** se `HandleCapture` tiver subfaixas staged, aloca **uma** fatia de download
+   (`StagingBufferRef`, soma das subfaixas ≤ 64 KiB), grava `vkCmdCopyBuffer` de cada `(device_addr, size)` para a
+   fatia (mesma consulta do `BufferCache` sem esperar a GPU nem escrever na memória do convidado) e anexa a fatia ao
+   pacote com soltura RAII em caso de descarte ou falha.
+3. **Na render, em `prepare_buffer_table` (`vk_graphics_pipeline.cpp:2080`):** a render **nunca** chama
+   `memory.ReadBlockUnsafe` em `GPUVAddr base`. Parte do `BlockCapture` já capturado no tempo *p*; se houver subfaixas
+   staged, chama `Invalidate(slice)` (`HT3-D1`), copia `BlockCapture` para `buffer_texture_bytes` e sobrepõe cada
+   `(table_offset, slice_offset, size)` a partir de `slice.mapped_span`.
+4. **Custo e invariante:** `ReadBlockUnsafe` de ≤ 64 KiB ~28/s no FE (< 0,1 ms/s na trás); zera qualquer corrida com
+   `CounterReportAt` ou `MemoryMap`/`Unmap` em *q* > *p* sem precisar guardar páginas de tabela em
+   `DecidePayloadOnEngine`.
+5. **Casos e mutantes:** (a) caso `10.181`: tabela de 2 palavras (GPU=30, CPU=20) + `CounterReportAt` escrevendo 40 na
+   palavra CPU antes da render → `staged` lê `(30, 20)` igual a `lend`; mutante: ler `ReadBlockUnsafe` na render;
+   (b) caso `HT3-B1`: escrita CPU após GPU em parte da tabela; mutante: ler fatia inteira sem sobrepor subfaixas;
+   (c) caso `HT3-B2`: draw recusado após captura não aloca fatia, descarte pós-alocação libera via RAII; mutante:
+   alocar fatia na captura.
+6. **Ordem:** mantém HT3 por último na fila (ganho estimado ~0 ms em `10.176`), atrás das rodadas Windows que
+   destravam `DC3`/`FN2`, `GR2`, `BW3` e `UB1`.
+
+**Rodou:** leitura dos diffs `0e22be8..c47fcdb` e conferência direta dos contratos no código (`memory.cpp`,
+`read_trap_pages.h`, `buffer_cache_mutex.h`, `buffer_write_states.h`, `streamer_owner.h`, `fence_manager.h`,
+`vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`, `vk_query_cache.cpp`, `sample_segments.h`). **Não rodou:** compilação
+Vulkan/MSVC e partidas no Windows.
