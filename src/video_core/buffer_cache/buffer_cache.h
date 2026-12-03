@@ -223,7 +223,7 @@ void BufferCache<P>::DrainQuietUniformWrites() noexcept {
         last_ubo_channel_state = channel_state;
         last_ubo_gpu_memory = gpu_memory;
         last_ubo_map_gen = map_gen;
-        InvalidateAllUniformKeeps(UniformCensus::Death::Epoch);
+        InvalidateAllUniformKeeps();
         return;
     }
     for (const auto& [w_addr, w_size] : pending_quiet_uniform_writes) {
@@ -263,7 +263,7 @@ void BufferCache<P>::TickFrame() {
     if (!channel_state) {
         return;
     }
-    InvalidateAllUniformKeeps(UniformCensus::Death::Tick);
+    InvalidateAllUniformKeeps();
     if (uniform_keep_pages != nullptr) {
         // 10.145 UB1: the frame's counts, once per frame, to the statistics' window.
         auto& shared = VideoCommon::BackStats::shared;
@@ -326,43 +326,9 @@ void BufferCache<P>::TickFrame() {
         LOG_INFO(HW_GPU, "[UniformKeep] page filter: frame={} skipped_sweeps={} swept={}", frame_tick, keep_filter_skips,
                  keep_filter_sweeps);
     }
-    if (UniformCensus::Enabled()) [[unlikely]] {
-        ReportUniformCensus();
-    }
     if (write_keeper && (frame_tick % 600) == 0) [[unlikely]] {
         ReportWriteStates();
     }
-}
-
-// EDEN_UNIFORM_CENSUS: one line per 600 TickFrames (the E1 page-filter cadence), read and emptied here under the lock.
-template <class P>
-void BufferCache<P>::ReportUniformCensus() {
-    namespace Census = UniformCensus;
-    const auto now = std::chrono::steady_clock::now();
-    if (uniform_census_start == std::chrono::steady_clock::time_point{}) {
-        uniform_census_start = now; // the first window starts at the first TickFrame
-        uniform_census = {};
-        return;
-    }
-    if ((frame_tick % 600) != 0) {
-        return;
-    }
-    const Census::Window& w = uniform_census;
-    const double seconds = std::chrono::duration<double>(now - uniform_census_start).count();
-    std::string deaths;
-    for (size_t i = 0; i < w.deaths.size(); ++i) {
-        deaths += fmt::format("{}{}={}", i == 0 ? "" : " ", Census::DEATH_NAMES[i], w.deaths[i]);
-    }
-    LOG_INFO(HW_GPU,
-             "[UniformCensus] frame={} window {:.1f} s: binds bank={} ({} B) copy={} ({} B) keep={} ({} B not copied) "
-             "cache={} (sync true {}); copy misses no_keep={} new_addr={} runtime_refused={}; keeps ended {}; "
-             "BindHostStageBuffers calls={} uniform {:.0f} us storage {:.0f} us texture {:.0f} us",
-             frame_tick, seconds, w.binds_bank, w.bytes_bank, w.binds_copy, w.bytes_copy, w.binds_keep, w.bytes_keep_saved,
-             w.binds_cache, w.cache_sync_true, w.miss_no_keep, w.miss_new_addr, w.miss_runtime, deaths, w.stage_calls,
-             static_cast<double>(w.ns_uniform) / 1e3, static_cast<double>(w.ns_storage) / 1e3,
-             static_cast<double>(w.ns_texture) / 1e3);
-    uniform_census = {};
-    uniform_census_start = now;
 }
 
 template <class P>
@@ -1666,7 +1632,7 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
             return;
         }
     }
-    ClearUniformKeep(stage, index, UniformCensus::Death::NewBinding);
+    ClearUniformKeep(stage, index);
     const std::optional<DAddr> device_addr = TranslateBindGpuAddr(gpu_addr);
     if (!device_addr) {
         const u64 total = ++VideoCommon::uniform_binding_unmapped;
@@ -1697,7 +1663,7 @@ template <class P>
 void BufferCache<P>::DisableGraphicsUniformBuffer(size_t stage, u32 index) {
     // Inventory 7.9.37 (P4): the next bind of the slot translates again.
     uniform_bind_memo[stage][index].Clear();
-    ClearUniformKeep(stage, index, UniformCensus::Death::Disable);
+    ClearUniformKeep(stage, index);
     channel_state->uniform_buffers[stage][index] = NULL_BINDING;
 }
 
@@ -1712,7 +1678,7 @@ void BufferCache<P>::UpdateGraphicsBuffers(bool is_indexed, bool geometry) {
 
 template <class P>
 void BufferCache<P>::UpdateComputeBuffers() {
-    InvalidateAllUniformKeeps(UniformCensus::Death::Compute);
+    InvalidateAllUniformKeeps();
     DrawSides::BufferCacheEntry(DrawSides::Site::BcUpdateComputeBuffers);
     do {
         channel_state->has_deleted_buffers = false;
@@ -1743,24 +1709,6 @@ void BufferCache<P>::BindHostGeometryBuffers(bool is_indexed) {
 template <class P>
 void BufferCache<P>::BindHostStageBuffers(size_t stage) {
     DrawSides::BufferCacheEntry(DrawSides::Site::BcBindHostStageBuffers);
-    if (UniformCensus::Enabled()) [[unlikely]] {
-        // EDEN_UNIFORM_CENSUS: the same three calls with a stamp between them.
-        const auto t0 = std::chrono::steady_clock::now();
-        BindHostGraphicsUniformBuffers(stage);
-        const auto t1 = std::chrono::steady_clock::now();
-        BindHostGraphicsStorageBuffers(stage);
-        const auto t2 = std::chrono::steady_clock::now();
-        BindHostGraphicsTextureBuffers(stage);
-        const auto t3 = std::chrono::steady_clock::now();
-        const auto ns = [](auto a, auto b) {
-            return static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
-        };
-        ++uniform_census.stage_calls;
-        uniform_census.ns_uniform += ns(t0, t1);
-        uniform_census.ns_storage += ns(t1, t2);
-        uniform_census.ns_texture += ns(t2, t3);
-        return;
-    }
     BindHostGraphicsUniformBuffers(stage);
     BindHostGraphicsStorageBuffers(stage);
     BindHostGraphicsTextureBuffers(stage);
@@ -2532,10 +2480,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     if (maxwell3d->GetNativeMacroEngine().native_turing && Tegra::NativeRootTables::IsBank(index)) {
         ClearUniformKeep(stage, index);
         const auto& words = maxwell3d->native_root_tables.Data(index);
-        if (UniformCensus::Enabled()) [[unlikely]] {
-            ++uniform_census.binds_bank;
-            uniform_census.bytes_bank += sizeof(words);
-        }
         const std::span<const u8> data{reinterpret_cast<const u8*>(words.data()), sizeof(words)};
         if ((*channel_state->uniform_buffer_sizes)[stage][index] > data.size())
             throw Shader::NotImplementedException("Native root-table access exceeds table size");
@@ -2606,10 +2550,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 }
                 const auto span = ImmediateBufferWithData(device_addr, size);
                 runtime.PushFastUniformBuffer(stage, binding_index, span);
-                if (UniformCensus::Enabled()) [[unlikely]] {
-                    ++uniform_census.binds_copy;
-                    uniform_census.bytes_copy += size;
-                }
                 return;
             }
         }
@@ -2624,10 +2564,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             const bool ubo_verify = keep_mode == Core::Policy::UniformKeepReuse::Verify;
             if ((ubo_opt || ubo_verify) && !BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full)) {
                 const auto& keep = uniform_keeps[stage][index];
-                if (UniformCensus::Enabled() && !(keep.kept && keep.addr == device_addr && keep.size == size))
-                    [[unlikely]] {
-                    ++(keep.kept ? uniform_census.miss_new_addr : uniform_census.miss_no_keep);
-                }
                 if (keep.kept && keep.addr == device_addr && keep.size == size) {
                     if (ubo_verify) {
                         tmp_buffer.resize_destructive(size);
@@ -2650,13 +2586,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                     } else if (ubo_opt && runtime.RebindKeptUniform(stage, index, device_addr, size)) {
                         channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
                         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
-                        if (UniformCensus::Enabled()) [[unlikely]] {
-                            ++uniform_census.binds_keep;
-                            uniform_census.bytes_keep_saved += size;
-                        }
                         return;
-                    } else if (ubo_opt && UniformCensus::Enabled()) [[unlikely]] {
-                        ++uniform_census.miss_runtime; // same address and size: the runtime's tick moved or it voided the slot
                     }
                 }
             }
@@ -2667,10 +2597,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             const bool track_keep = (ubo_opt || ubo_verify) && device_addr != 0 && size > 0;
             const std::span<u8> span = runtime.BindMappedUniformBuffer(
                 stage, binding_index, size, track_keep ? device_addr : DAddr{0}, index);
-            if (UniformCensus::Enabled()) [[unlikely]] {
-                ++uniform_census.binds_copy;
-                uniform_census.bytes_copy += size;
-            }
             // V10.3 item 2 (docs/speed-round.md), statistics only: how many copies; V10.7, only for the fast uniform line.
             auto& draw_stats = BackStats::draw_thread;
             if (BackStats::Probes(BackStatsGroup::Storage, BackStatsLevel::Full)) {
@@ -2693,7 +2619,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 }
                 return;
             }
-            ClearUniformKeep(stage, index, UniformCensus::Death::Other);
+            ClearUniformKeep(stage, index);
             // V10.3 item 1, statistics only (V10.7: only for the draw coherence line): the bytes this draw copied, chained
             // by slot. The span is mapped GPU memory (write-combined on the host): reading it back to hash cost hundreds of
             // microseconds per draw, so the bytes are read once into ordinary memory, hashed there and copied to the span.
@@ -2709,10 +2635,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
             channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
             const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-            if (UniformCensus::Enabled()) [[unlikely]] {
-                ++uniform_census.binds_copy;
-                uniform_census.bytes_copy += size;
-            }
             auto& draw_stats = BackStats::draw_thread;
             if (BackStats::Probes(BackStatsGroup::Storage, BackStatsLevel::Full)) {
                 ++draw_stats.uniform_fast_calls;
@@ -2731,17 +2653,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             return;
         }
     }
-    ClearUniformKeep(stage, index, UniformCensus::Death::Classic);
+    ClearUniformKeep(stage, index);
     TouchBuffer(buffer, binding.buffer_id);
     // Classic cached path
-    if (UniformCensus::Enabled()) [[unlikely]] {
-        ++uniform_census.binds_cache;
-    }
     if (SynchronizeBuffer(buffer, device_addr, size)) {
         ++channel_state->uniform_cache_hits[0];
-        if (UniformCensus::Enabled()) [[unlikely]] {
-            ++uniform_census.cache_sync_true;
-        }
     }
     // Skip binding if it's not needed and if the bound buffer is not the fast version
     // This exists to avoid instances where the fast buffer is bound and a GPU write happens
