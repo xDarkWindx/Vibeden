@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | GR1-F1, DC3-F2, FN2-F1 e BW-F1 `aprovados` no diff (10.206). UB2-A `bloqueado` no desenho (UB2A-B3). HT3 segue liberado. Build MSVC ao fim da fila. | 10.193–10.206 |
+| Desserialização (RFC externa) | UB0, Dekker, `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` `aprovados` no diff (`10.196`–`10.206`). Delta `10.207` (`UB2A-B3`) no revisor; `HT3` liberado no codador. Build MSVC ao fim da fila. | 10.193–10.207 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -7953,3 +7953,36 @@ com GR1-F1 e BW-F1 em `verify`. A rodada Windows segue pendente.
 **Rodou.** Leitura dos quatro diffs e dos chamadores, uma sonda C++ do desenho de UB2-A com
 três classificações incorretas reproduzidas. As suítes já relatadas em 10.201–10.204 não foram
 repetidas. Build MSVC, apresentação Vulkan e partidas aguardam Windows.
+
+### 10.207 Delta curto de `UB2-A`: fechamento de `UB2A-B3` no classificador de `verify` (planejador, 2026-12-03; sobre `b5616fb`)
+
+Fecha o único `[B]` restante (`UB2A-B3` de `10.206`), **restrito ao modo diagnóstico `verify` / `pool-verify`** — o caminho rápido (`uniform_keep_reuse=on|pool`: pré-filtro `kept_page_filter` 64 bits, tabela *wait-free* de 64 slots com Dekker `seq_cst`, `0` escritas compartilhadas no descarte pelo filtro e `DrainQuietUniformWrites()` por estágio) permanece **100% intacto e sem custo extra** (`if (verify_mode) [[unlikely]]` desvia todo o registro abaixo).
+
+**Delta em rodada única sobre `10.205` §2 (`buffer_cache_base.h`, `buffer_cache.h`):**
+
+1. **Registro exato de intervalos e ordem no mesmo ponto lógico (somente `verify` / `pool-verify`):**
+   - Substituir `verify_bucket_seq[64]` e `verify_global_epoch_seq` de `10.205` por `VerifyWriteLog` guardado pela trava folha estrita `std::mutex verify_log_mutex` (nunca chama callback, nunca aloca memória, nunca adquire outra trava — zero risco de AB/BA com `buffer_cache.mutex`, `texture_cache.mutex` ou `query_cache`):
+     - `u64 seq{0}` (espelhado em `std::atomic<u64> verify_pub_seq{0}`, atualizado com `store(seq, release)` dentro da mesma seção crítica de `verify_log_mutex`).
+     - Anel fixo `std::array<Entry, 512> ring{}` (`Entry { u64 seq; DAddr start; DAddr end; bool global_epoch; }`), `u64 oldest_retained_seq{1}` (sobe quando o anel sobrescreve entradas antigas).
+     - `std::atomic<u32> verify_inflight_writers{0}` + guarda RAII `VerifyExternalWriteScope` (no-op quando `!verify_mode`) envolvendo cada escrita externa em RAM + chamada de aviso (`FinishCounterReport`, `CounterReportAt`, `kepler_compute` `add_release`, `SwizzleImage` GC/`DownloadMemory` e os 4 conservadores): incrementa `verify_inflight_writers.fetch_add(1, seq_cst)` **antes** de gravar bytes na RAM e decrementa `fetch_sub(1, release)` **depois** de concluir a publicação + registro em `VerifyWriteLog`.
+   - **Publicação em `NoteExternalUniformWrite(addr, size)` (quando `verify_mode`):**
+     - O pré-filtro `kept_page_filter` continua rodando igual ao modo normal (se descartar uma escrita indevidamente, ela **não** entra em `VerifyWriteLog`, garantindo que `verify` pegue bug de filtro como `missed_invalidation`).
+     - Quando passa pelo filtro, **sob `verify_log_mutex`**: publica o aviso real (CAS no slot + `has_ext_pages.store(true, seq_cst)`, ou fallback `external_quiet_epoch.fetch_add(1, seq_cst)`), incrementa `++seq`, grava `verify_pub_seq.store(seq, release)` e anexa `{seq, addr, addr + size, /*global_epoch=*/used_epoch_fallback}` no `ring`.
+     - Em `NoteExternalQuietUniformWrite()` (quando `verify_mode`): **sob `verify_log_mutex`**, executa `external_quiet_epoch.fetch_add(1, seq_cst)`, `++seq`, `verify_pub_seq.store(seq, release)` e anexa `{seq, 0, 0, /*global_epoch=*/true}`.
+   - **Fronteira de estágio em `DrainQuietUniformWrites()` (quando `verify_mode`):**
+     - **Sob `verify_log_mutex`**: executa o dreno de `has_ext_pages` / `pending_ext_pages` / `external_quiet_epoch` e captura `stage_drain_seq = seq` na mesma seção crítica (antes de soltar `verify_log_mutex`).
+     - **Invariante:** todo aviso já drenado (ou publicado antes da entrada do estágio) tem `entry.seq <= stage_drain_seq`; nenhum aviso pré-estágio ou já drenado pode receber `seq > stage_drain_seq`.
+
+2. **Fechamento da janela de comparação e classificação em 3 saídas (`BindHostGraphicsUniformBuffer` em `verify` / `pool-verify`):**
+   - Logo após `device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size)` e **antes** de `VerifyKeptUniform(...)`, captura `const u64 read_end_seq = verify_pub_seq.load(acquire);` e `const bool inflight_after = verify_inflight_writers.load(acquire) != 0;`.
+   - Se `VerifyKeptUniform` acusar divergência em `[device_addr, device_addr + size)`, toma `verify_log_mutex` e examina **somente** entradas do `ring` com **`stage_drain_seq < entry.seq && entry.seq <= read_end_seq`**:
+     1. **`concurrent_external_write`:** existe entrada com `!entry.global_epoch` e **interseção exata de intervalo** `entry.start < device_addr + size && device_addr < entry.end`.
+     2. **`inconclusive` (3 subcontadores separados, nunca absolvidos como `concurrent_external_write`):**
+        - `inconclusive_overflow`: `oldest_retained_seq > stage_drain_seq + 1` (o anel girou e descartou entradas da janela);
+        - `inconclusive_global_epoch`: existe entrada na janela com `entry.global_epoch == true` (sem faixa exata);
+        - `inconclusive_incomplete_pub`: `inflight_after == true` (um escritor externo já havia começado a escrever RAM e ainda não havia concluído a publicação em `VerifyWriteLog` quando `read_end_seq` foi lido).
+     3. **`missed_invalidation`:** nenhum dos casos acima — bug real, exige `0`.
+   - **Critério de promoção:** `missed_invalidation == 0` **e** cobertura suficiente dos inconclusivos (`inconclusive_overflow == 0`, e `inconclusive_global_epoch + inconclusive_incomplete_pub` reportados explicitamente no resumo de `UniformKeep` ao lado de `checked` e `concurrent_external_write`).
+   - **Medição separada de A e B (mantida de `10.206`):** custo do filtro e do dreno por estágio junto dos keeps recuperados e do tempo de uniformes na trás.
+
+3. **Casos e mutantes obrigatórios (`10.206`):** (a) **colisão de hash (`B = A + 256 KiB`):** escrita em `B` na janela `(stage_drain_seq, read_end_seq]` não intersecta `A` → conta `missed_invalidation`; (b) **aviso já drenado / pré-estágio:** publicação antes de `DrainQuietUniformWrites()` recebe `seq <= stage_drain_seq` e não absolve divergência → `missed_invalidation`; (c) **escrita concorrente publicada antes de `read_end_seq` em `A`** → `concurrent_external_write`, e **escrita em andamento ainda dentro de `VerifyExternalWriteScope` em `read_end_seq`** → `inconclusive_incomplete_pub`; (d) **aviso intersectante em `A` publicado depois de `ReadBlockUnsafe`** (`entry.seq > read_end_seq`, `inflight_after == false`) → `missed_invalidation`; (e) época global sem faixa e estouro do anel (513 escritas) → `inconclusive_global_epoch` e `inconclusive_overflow`. Mutantes: usar máscara `page & 63` no classificador; capturar `read_end_seq` depois da comparação; omitir `verify_log_mutex` ao serializar publicação e `stage_drain_seq`; absolver `inconclusive` como `concurrent_external_write`.
