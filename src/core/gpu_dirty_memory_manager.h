@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <condition_variable>
 #include <cstdlib>
 #include <functional>
 #include <mutex>
@@ -419,39 +420,57 @@ public:
         std::erase_if(entries_, [serial](const Entry& entry) { return entry.serial == serial; });
     }
 
-    /// docs/critical-path-study.md 10.47 item 1, 10.50, 10.222 and 10.223 (D1-B1): a Gather has taken writes out of the
-    /// managers and the caches have not applied them yet. GPU::Impl::InvalidateGPUCache opens the guard BEFORE its
-    /// Gathers (both pending_applies_ and gathering_applies_ > 0), publishes the merged ranges via PublishRanges BEFORE
-    /// OnCachedWrites (clearing its gathering_applies_ count while exposing the exact ranges to SnapshotApplying), and
-    /// releases the guard AFTER OnCachedWrites returned.
+    /// docs/critical-path-study.md 10.47 item 1, 10.50, 10.222, 10.223 and 10.224 (D1-B1): a Gather has taken writes out
+    /// of the managers and the caches have not applied them yet. GPU::Impl::InvalidateGPUCache opens the guard BEFORE its
+    /// Gathers (both pending_applies_ and gathering_applies_ > 0), publishes a zero-copy span over the merged ranges via
+    /// PublishRanges BEFORE OnCachedWrites (clearing its gathering_applies_ count while exposing the exact ranges to
+    /// SnapshotApplying; caller keeps the backing buffer immutable until ~GatherApplyGuard completes), and releases the
+    /// guard AFTER OnCachedWrites returned.
     class GatherApplyGuard {
     public:
-        explicit GatherApplyGuard(DirtyGuardRegistry& registry) noexcept : registry_{registry} {
-            registry_.pending_applies_.fetch_add(1, std::memory_order_seq_cst);
-            registry_.gathering_applies_.fetch_add(1, std::memory_order_seq_cst);
+        explicit GatherApplyGuard(DirtyGuardRegistry& registry, bool active = true) noexcept
+            : registry_{registry}, active_{active} {
+            if (active_) {
+                registry_.pending_applies_.fetch_add(1, std::memory_order_seq_cst);
+                registry_.gathering_applies_.fetch_add(1, std::memory_order_seq_cst);
+            }
         }
 
         void PublishRanges(std::span<const std::pair<u64, u64>> ranges) {
-            if (published_) {
+            if (!active_ || published_) {
                 return;
             }
+            bool notify = false;
             {
                 std::scoped_lock lock{registry_.apply_mutex_};
                 id_ = registry_.next_apply_id_++;
-                registry_.active_applies_.push_back(
-                    ActiveApply{id_, std::vector<std::pair<u64, u64>>(ranges.begin(), ranges.end())});
+                registry_.active_applies_.push_back(ActiveApply{id_, ranges});
+                const std::uint32_t prev = registry_.gathering_applies_.fetch_sub(1, std::memory_order_release);
+                notify = prev == 1 && registry_.gathering_waiters_.load(std::memory_order_relaxed) != 0;
             }
-            registry_.gathering_applies_.fetch_sub(1, std::memory_order_release);
+            if (notify) {
+                registry_.gathering_cv_.notify_all();
+            }
             published_ = true;
         }
 
         ~GatherApplyGuard() {
+            if (!active_) {
+                return;
+            }
             if (published_) {
                 std::scoped_lock lock{registry_.apply_mutex_};
                 std::erase_if(registry_.active_applies_,
                               [id = id_](const ActiveApply& apply) { return apply.id == id; });
             } else {
-                registry_.gathering_applies_.fetch_sub(1, std::memory_order_release);
+                // Unpublished early return (e.g. empty Gather): zero mutex unless a landing is waiting.
+                const std::uint32_t prev = registry_.gathering_applies_.fetch_sub(1, std::memory_order_seq_cst);
+                if (prev == 1 && registry_.gathering_waiters_.load(std::memory_order_seq_cst) != 0) {
+                    {
+                        std::scoped_lock lock{registry_.apply_mutex_};
+                    }
+                    registry_.gathering_cv_.notify_all();
+                }
             }
             registry_.pending_applies_.fetch_sub(1, std::memory_order_release);
         }
@@ -462,11 +481,12 @@ public:
     private:
         DirtyGuardRegistry& registry_;
         u64 id_{0};
+        bool active_{true};
         bool published_{false};
     };
 
-    [[nodiscard]] GatherApplyGuard BeginGatherApply() noexcept {
-        return GatherApplyGuard{*this};
+    [[nodiscard]] GatherApplyGuard BeginGatherApply(bool active = true) noexcept {
+        return GatherApplyGuard{*this, active};
     }
 
     /// The Gather-and-apply operations in flight (0: every write a Gather took has been applied).
@@ -477,6 +497,19 @@ public:
     /// Active Gather-and-apply operations that have not yet called PublishRanges (currently mid-Gather).
     [[nodiscard]] std::uint32_t GatheringApplies() const noexcept {
         return gathering_applies_.load(std::memory_order_seq_cst);
+    }
+
+    /// Blocks until every currently mid-Gather operation has published its ranges or exited empty.
+    void WaitGatheringDone() const {
+        if (gathering_applies_.load(std::memory_order_seq_cst) == 0) {
+            return;
+        }
+        gathering_waiters_.fetch_add(1, std::memory_order_seq_cst);
+        {
+            std::unique_lock lock{apply_mutex_};
+            gathering_cv_.wait(lock, [this] { return gathering_applies_.load(std::memory_order_seq_cst) == 0; });
+        }
+        gathering_waiters_.fetch_sub(1, std::memory_order_release);
     }
 
     /// Visits every (addr, size) range of every published Gather-and-apply currently in flight and returns the number
@@ -513,12 +546,14 @@ private:
     };
     struct ActiveApply {
         u64 id;
-        std::vector<std::pair<u64, u64>> ranges;
+        std::span<const std::pair<u64, u64>> ranges;
     };
     mutable std::mutex mutex_;
     std::vector<Entry> entries_;
     u64 next_serial_{1};
     mutable std::mutex apply_mutex_;
+    mutable std::condition_variable gathering_cv_;
+    mutable std::atomic<std::uint32_t> gathering_waiters_{0};
     std::vector<ActiveApply> active_applies_;
     u64 next_apply_id_{1};
     std::atomic<std::uint32_t> pending_applies_{0};

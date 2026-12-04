@@ -6,9 +6,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -18,6 +21,7 @@
 #include "common/range_sets.h"
 #include "common/range_sets.inc"
 #include "core/gpu_dirty_memory_manager.h"
+#include "core/landing_write_gate.h"
 #include "video_core/buffer_cache/read_downloads.h"
 
 namespace {
@@ -787,10 +791,10 @@ TEST_CASE("policy native_read_back, D1/LR1: reader-claimed early entry with publ
 
         // Sub-case A: exact 2-byte overlap [0..2) published in Applying over a 4-byte claimed early entry [0..4).
         {
+            const std::vector<std::pair<DAddr, u64>> published{{base, 2}};
             auto apply_guard = registry.BeginGatherApply();
             CHECK(registry.PendingApplies() == 1);
             CHECK(registry.GatheringApplies() == 1);
-            const std::vector<std::pair<DAddr, u64>> published{{base, 2}};
             apply_guard.PublishRanges(published);
             apply_guard.PublishRanges(published); // idempotent double call
             CHECK(registry.PendingApplies() == 1);
@@ -843,8 +847,8 @@ TEST_CASE("policy native_read_back, D1/LR1: reader-claimed early entry with publ
         // over an 8-byte claimed early entry [0..8).
         {
             managers[0].Collect(base, 4);
-            auto apply_guard = registry.BeginGatherApply();
             std::vector<std::pair<DAddr, u64>> gathered;
+            auto apply_guard = registry.BeginGatherApply();
             std::function<void(PAddr, size_t)> cb = [&](PAddr addr, size_t sz) {
                 gathered.emplace_back(static_cast<DAddr>(addr), static_cast<u64>(sz));
             };
@@ -881,8 +885,8 @@ TEST_CASE("policy native_read_back, D1/LR1: reader-claimed early entry with publ
         const u64 serial = registry.Register(managers);
 
         managers[0].Collect(base + 8, 2); // rounds to 4 B grain [base + 8, base + 12)
-        auto apply_guard = registry.BeginGatherApply();
         std::vector<std::pair<DAddr, u64>> gathered;
+        auto apply_guard = registry.BeginGatherApply();
         std::function<void(PAddr, size_t)> cb = [&](PAddr addr, size_t sz) {
             gathered.emplace_back(static_cast<DAddr>(addr), static_cast<u64>(sz));
         };
@@ -1197,3 +1201,384 @@ TEST_CASE("policy native_read_back, D1/LR1: reader-claimed early entry with publ
         CHECK(cleaned.empty()); // GPU rewrote [reader_addr + 2, +4), so it stays GPU-modified
     }
 }
+
+// docs/critical-path-study.md 10.224 (D1-B1 permanent root-cause fix): LandingWriteGate + WaitGatheringDone.
+namespace {
+RD::PostState<Held> SnapshotBeforeWaiting(const Core::DirtyGuardRegistry& registry) {
+    RD::PostState<Held> before;
+    for (;;) {
+        before.held.clear();
+        before.epoch = 0;
+        if (registry.GatheringApplies() != 0) {
+            registry.WaitGatheringDone();
+            continue;
+        }
+        registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+            before.epoch += manager.GatherEpoch();
+            manager.ForEachHeld([&before](PAddr addr, size_t size) { before.held.emplace_back(addr, size); });
+        });
+        if (registry.SnapshotApplying([&before](DAddr addr, u64 size) { before.held.emplace_back(addr, size); }) ==
+            0) {
+            break;
+        }
+        registry.WaitGatheringDone();
+    }
+    before.pending = 0;
+    return before;
+}
+
+RD::PostState<Held> SnapshotAfterSimple(const Core::DirtyGuardRegistry& registry) {
+    RD::PostState<Held> after;
+    registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+        after.epoch += manager.GatherEpoch();
+        manager.ForEachHeld([&after](PAddr addr, size_t size) { after.held.emplace_back(addr, size); });
+    });
+    after.pending =
+        registry.SnapshotApplying([&after](DAddr addr, u64 size) { after.held.emplace_back(addr, size); });
+    return after;
+}
+} // namespace
+
+TEST_CASE("policy native_read_back, D1-B1 landing write gate: during-copy guest write blocks until EndLanding",
+          "[policy-pure]") {
+    static constexpr DAddr base = 0x1000;
+    const std::array<u8, 4> staging{0x11, 0x22, 0x33, 0x44};
+
+    for (const bool use_batch : {false, true}) {
+        for (const std::size_t slot : {std::size_t{0}, Core::LandingWriteGate::kSharedSlot}) {
+            Core::LandingWriteGate gate;
+            Core::DirtyGuardRegistry registry;
+            std::array<Core::GPUDirtyMemoryManager, 1> managers{Core::GPUDirtyMemoryManager{Core::DirtyGrain::B4, false}};
+            const u64 serial = registry.Register(managers);
+
+            RD::Queue<int> queue;
+            Entry early = MakeEarly(5, {{base, 4}});
+            REQUIRE(queue.Push(early));
+            queue.ClaimFresh(base, 4, [](DAddr, DAddr) {});
+            std::vector<Entry> popped;
+            REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+
+            std::vector<u8> ram{0x00, 0x00, 0x00, 0x00};
+            std::atomic<bool> l_mid_copy{false};
+            std::atomic<bool> l_in_scope{false};
+            std::atomic<bool> w_attempting{false};
+            std::atomic<bool> w_entered_while_landing{false};
+
+            std::thread writer([&] {
+                while (!l_mid_copy.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+                w_attempting.store(true, std::memory_order_release);
+                gate.BeginGuestWrite(slot);
+                w_entered_while_landing.store(l_in_scope.load(std::memory_order_acquire), std::memory_order_release);
+                managers[0].Collect(base, 2);
+                ram[0] = 0xE1;
+                ram[1] = 0xE2;
+                gate.EndGuestWrite(slot);
+            });
+
+            {
+                const Core::LandingWriteGate::LandingScope landing_guard{gate};
+                l_in_scope.store(true, std::memory_order_release);
+                const auto write_fn = [&](DAddr addr, u64 offset, u64 length) {
+                    l_mid_copy.store(true, std::memory_order_release);
+                    while (!w_attempting.load(std::memory_order_acquire)) {
+                        std::this_thread::yield();
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+                };
+                if (use_batch) {
+                    const auto batch = RD::LandBatchObserved(
+                        std::span<const Entry>(popped.data(), popped.size()),
+                        [&] { return SnapshotBeforeWaiting(registry); },
+                        [&](std::size_t, DAddr addr, u64 offset, u64 length) { write_fn(addr, offset, length); },
+                        [](std::size_t, DAddr, u64) {}, [&] { return SnapshotAfterSimple(registry); },
+                        [](std::size_t, DAddr, u64) {});
+                    CHECK_FALSE(batch.entries[0].landing.dropped);
+                    CHECK(batch.entries[0].landing.written == 4);
+                } else {
+                    const auto before = SnapshotBeforeWaiting(registry);
+                    Held written_pieces;
+                    const auto single = RD::LandObserved(
+                        popped[0], before.held, before.pending != 0, before.epoch, written_pieces, write_fn,
+                        [](DAddr, u64) {}, [&] { return SnapshotAfterSimple(registry); }, [](DAddr, u64) {});
+                    CHECK_FALSE(single.landing.dropped);
+                    CHECK(single.landing.written == 4);
+                }
+                l_in_scope.store(false, std::memory_order_release);
+            }
+
+            writer.join();
+            CHECK_FALSE(w_entered_while_landing.load(std::memory_order_acquire));
+            CHECK(ram == std::vector<u8>{0xE1, 0xE2, 0x33, 0x44});
+            registry.Unregister(serial);
+        }
+    }
+}
+
+TEST_CASE("policy native_read_back, D1-B1 landing write gate: BeginLanding drains in-flight guest write before photo",
+          "[policy-pure]") {
+    static constexpr DAddr base = 0x1000;
+    const std::array<u8, 8> staging{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+
+    for (const bool use_batch : {false, true}) {
+        for (const std::size_t slot : {std::size_t{0}, Core::LandingWriteGate::kSharedSlot}) {
+            Core::LandingWriteGate gate;
+            Core::DirtyGuardRegistry registry;
+            std::array<Core::GPUDirtyMemoryManager, 1> managers{Core::GPUDirtyMemoryManager{Core::DirtyGrain::B4, false}};
+            const u64 serial = registry.Register(managers);
+
+            RD::Queue<int> queue;
+            Entry early = MakeEarly(5, {{base, 8}});
+            REQUIRE(queue.Push(early));
+            queue.ClaimFresh(base, 8, [](DAddr, DAddr) {});
+            std::vector<Entry> popped;
+            REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+
+            std::vector<u8> ram(8, 0x00);
+            std::atomic<bool> w_in_gate{false};
+            std::atomic<bool> l_entering{false};
+            std::atomic<bool> w_finished{false};
+
+            std::thread writer([&] {
+                gate.BeginGuestWrite(slot);
+                w_in_gate.store(true, std::memory_order_release);
+                while (!l_entering.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                managers[0].Collect(base, 4);
+                ram[0] = 0xE1;
+                ram[1] = 0xE2;
+                ram[2] = 0xE3;
+                ram[3] = 0xE4;
+                w_finished.store(true, std::memory_order_release);
+                gate.EndGuestWrite(slot);
+            });
+
+            while (!w_in_gate.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            l_entering.store(true, std::memory_order_release);
+
+            bool saw_writer_finished = false;
+            {
+                const Core::LandingWriteGate::LandingScope landing_guard{gate};
+                saw_writer_finished = w_finished.load(std::memory_order_acquire);
+                const auto write_fn = [&](DAddr addr, u64 offset, u64 length) {
+                    std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+                };
+                if (use_batch) {
+                    const auto batch = RD::LandBatchObserved(
+                        std::span<const Entry>(popped.data(), popped.size()),
+                        [&] { return SnapshotBeforeWaiting(registry); },
+                        [&](std::size_t, DAddr addr, u64 offset, u64 length) { write_fn(addr, offset, length); },
+                        [](std::size_t, DAddr, u64) {}, [&] { return SnapshotAfterSimple(registry); },
+                        [](std::size_t, DAddr, u64) {});
+                    CHECK_FALSE(batch.entries[0].landing.dropped);
+                    CHECK(batch.entries[0].landing.over_held == 4);
+                    CHECK(batch.entries[0].landing.written == 4);
+                } else {
+                    const auto before = SnapshotBeforeWaiting(registry);
+                    Held written_pieces;
+                    const auto single = RD::LandObserved(
+                        popped[0], before.held, before.pending != 0, before.epoch, written_pieces, write_fn,
+                        [](DAddr, u64) {}, [&] { return SnapshotAfterSimple(registry); }, [](DAddr, u64) {});
+                    CHECK_FALSE(single.landing.dropped);
+                    CHECK(single.landing.over_held == 4);
+                    CHECK(single.landing.written == 4);
+                }
+            }
+
+            writer.join();
+            CHECK(saw_writer_finished);
+            CHECK(ram == std::vector<u8>{0xE1, 0xE2, 0xE3, 0xE4, 0x55, 0x66, 0x77, 0x88});
+            registry.Unregister(serial);
+        }
+    }
+}
+
+TEST_CASE("policy native_read_back, D1-B1 WaitGatheringDone: mid-Gather publishes ranges before landing snapshot",
+          "[policy-pure]") {
+    static constexpr DAddr base = 0x1000;
+    const std::array<u8, 8> staging{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+
+    for (const bool use_batch : {false, true}) {
+        Core::LandingWriteGate gate;
+        Core::DirtyGuardRegistry registry;
+        std::array<Core::GPUDirtyMemoryManager, 1> managers{Core::GPUDirtyMemoryManager{Core::DirtyGrain::B4, false}};
+        const u64 serial = registry.Register(managers);
+
+        std::vector<u8> ram{0xE1, 0xE2, 0xE3, 0xE4, 0x00, 0x00, 0x00, 0x00};
+        managers[0].Collect(base, 4);
+
+        RD::Queue<int> queue;
+        Entry early = MakeEarly(5, {{base, 8}});
+        REQUIRE(queue.Push(early));
+        queue.ClaimFresh(base, 8, [](DAddr, DAddr) {});
+        std::vector<Entry> popped;
+        REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+
+        std::atomic<bool> g_mid_gather{false};
+        std::atomic<bool> l_done{false};
+
+        std::thread gatherer([&] {
+            std::vector<std::pair<u64, u64>> gathered;
+            auto apply_guard = registry.BeginGatherApply(true);
+            std::function<void(PAddr, size_t)> cb = [&](PAddr addr, size_t sz) {
+                gathered.emplace_back(static_cast<u64>(addr), static_cast<u64>(sz));
+            };
+            managers[0].Gather(cb);
+            g_mid_gather.store(true, std::memory_order_release);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            apply_guard.PublishRanges(gathered);
+            while (!l_done.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+        });
+
+        while (!g_mid_gather.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+
+        {
+            const Core::LandingWriteGate::LandingScope landing_guard{gate};
+            const auto write_fn = [&](DAddr addr, u64 offset, u64 length) {
+                std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+            };
+            if (use_batch) {
+                const auto batch = RD::LandBatchObserved(
+                    std::span<const Entry>(popped.data(), popped.size()),
+                    [&] { return SnapshotBeforeWaiting(registry); },
+                    [&](std::size_t, DAddr addr, u64 offset, u64 length) { write_fn(addr, offset, length); },
+                    [](std::size_t, DAddr, u64) {}, [&] { return SnapshotAfterSimple(registry); },
+                    [](std::size_t, DAddr, u64) {});
+                CHECK_FALSE(batch.pending_apply);
+                CHECK_FALSE(batch.entries[0].landing.dropped);
+                CHECK_FALSE(batch.entries[0].landing.dropped_required);
+                CHECK(batch.entries[0].landing.over_held == 4);
+                CHECK(batch.entries[0].landing.written == 4);
+                CHECK(batch.entries[0].landing.dropped_bytes == 0);
+            } else {
+                const auto before = SnapshotBeforeWaiting(registry);
+                CHECK(before.pending == 0);
+                Held written_pieces;
+                const auto single = RD::LandObserved(
+                    popped[0], before.held, before.pending != 0, before.epoch, written_pieces, write_fn,
+                    [](DAddr, u64) {}, [&] { return SnapshotAfterSimple(registry); }, [](DAddr, u64) {});
+                CHECK_FALSE(single.landing.dropped);
+                CHECK_FALSE(single.landing.dropped_required);
+                CHECK(single.landing.over_held == 4);
+                CHECK(single.landing.written == 4);
+                CHECK(single.landing.dropped_bytes == 0);
+            }
+        }
+
+        l_done.store(true, std::memory_order_release);
+        gatherer.join();
+        CHECK(ram == std::vector<u8>{0xE1, 0xE2, 0xE3, 0xE4, 0x55, 0x66, 0x77, 0x88});
+        CHECK(registry.PendingApplies() == 0);
+        CHECK(registry.GatheringApplies() == 0);
+        registry.Unregister(serial);
+    }
+
+    // Empty Gather early-return wakes a waiting WaitGatheringDone() cleanly, and inactive guard is a no-op.
+    {
+        Core::DirtyGuardRegistry registry;
+        {
+            auto inactive = registry.BeginGatherApply(false);
+            CHECK(registry.PendingApplies() == 0);
+            CHECK(registry.GatheringApplies() == 0);
+            const std::vector<std::pair<u64, u64>> dummy{{base, 4}};
+            inactive.PublishRanges(dummy);
+            CHECK(registry.PendingApplies() == 0);
+        }
+        std::atomic<bool> started{false};
+        std::thread empty_gatherer([&] {
+            auto guard = registry.BeginGatherApply(true);
+            started.store(true, std::memory_order_release);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            // Exits without PublishRanges (empty cached_writes).
+        });
+        while (!started.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        registry.WaitGatheringDone();
+        empty_gatherer.join();
+        CHECK(registry.PendingApplies() == 0);
+        CHECK(registry.GatheringApplies() == 0);
+    }
+}
+
+TEST_CASE("policy native_read_back, D1-B1 landing write gate: multi-threaded stress preserves guest and GPU halves",
+          "[policy-pure]") {
+    static constexpr DAddr base = 0x1000;
+    static constexpr int kIterations = 200;
+    const std::array<u8, 8> staging{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+
+    for (const bool use_batch : {false, true}) {
+        for (const std::size_t slot : {std::size_t{0}, Core::LandingWriteGate::kSharedSlot}) {
+            Core::LandingWriteGate gate;
+            for (int iter = 0; iter < kIterations; ++iter) {
+                Core::DirtyGuardRegistry registry;
+                std::array<Core::GPUDirtyMemoryManager, 1> managers{
+                    Core::GPUDirtyMemoryManager{Core::DirtyGrain::B4, false}};
+                const u64 serial = registry.Register(managers);
+
+                RD::Queue<int> queue;
+                Entry early = MakeEarly(5, {{base, 8}});
+                REQUIRE(queue.Push(early));
+                queue.ClaimFresh(base, 8, [](DAddr, DAddr) {});
+                std::vector<Entry> popped;
+                REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+
+                std::vector<u8> ram(8, 0x00);
+                std::atomic<bool> go{false};
+
+                std::thread writer([&] {
+                    while (!go.load(std::memory_order_acquire)) {
+                    }
+                    gate.BeginGuestWrite(slot);
+                    managers[0].Collect(base, 4);
+                    ram[0] = 0xE1;
+                    ram[1] = 0xE2;
+                    ram[2] = 0xE3;
+                    ram[3] = 0xE4;
+                    gate.EndGuestWrite(slot);
+                });
+
+                std::thread lander([&] {
+                    while (!go.load(std::memory_order_acquire)) {
+                    }
+                    const Core::LandingWriteGate::LandingScope landing_guard{gate};
+                    const auto write_fn = [&](DAddr addr, u64 offset, u64 length) {
+                        std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+                    };
+                    if (use_batch) {
+                        (void)RD::LandBatchObserved(
+                            std::span<const Entry>(popped.data(), popped.size()),
+                            [&] { return SnapshotBeforeWaiting(registry); },
+                            [&](std::size_t, DAddr addr, u64 offset, u64 length) { write_fn(addr, offset, length); },
+                            [](std::size_t, DAddr, u64) {}, [&] { return SnapshotAfterSimple(registry); },
+                            [](std::size_t, DAddr, u64) {});
+                    } else {
+                        const auto before = SnapshotBeforeWaiting(registry);
+                        Held written_pieces;
+                        (void)RD::LandObserved(popped[0], before.held, before.pending != 0, before.epoch,
+                                               written_pieces, write_fn, [](DAddr, u64) {},
+                                               [&] { return SnapshotAfterSimple(registry); }, [](DAddr, u64) {});
+                    }
+                });
+
+                go.store(true, std::memory_order_release);
+                writer.join();
+                lander.join();
+
+                REQUIRE(ram == std::vector<u8>{0xE1, 0xE2, 0xE3, 0xE4, 0x55, 0x66, 0x77, 0x88});
+                registry.Unregister(serial);
+            }
+        }
+    }
+}
+

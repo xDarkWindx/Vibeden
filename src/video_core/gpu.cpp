@@ -208,10 +208,11 @@ struct GPU::Impl {
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.invalidate_total, 1);
         }
-        // docs/critical-path-study.md 10.47, 10.50, 10.222 and 10.223 (D1-B1): while mid-Gather, GatheringApplies() > 0
-        // tells a landing that unlisted CPU writes are in flight; once PublishRanges(cached_writes) runs below, the exact
-        // ranges stay visible to SnapshotApplying until OnCachedWrites finishes. Held to the end, early return included.
-        auto apply_guard = Core::SessionDirtyGuardRegistry().BeginGatherApply();
+        // docs/critical-path-study.md 10.47, 10.50, 10.222, 10.223 and 10.224 (D1-B1): active only when read traps are
+        // enabled. While mid-Gather, GatheringApplies() > 0 lets a landing wait via WaitGatheringDone(); once
+        // PublishRanges(cached_writes) runs below, the exact ranges stay visible zero-copy to SnapshotApplying until
+        // OnCachedWrites finishes. Held to the end, early return included.
+        auto apply_guard = Core::SessionDirtyGuardRegistry().BeginGatherApply(read_traps_policy);
         // Collected first and applied as one batch: every region used to lock the texture and
         // buffer caches on its own, and each unlock woke a guest CPU thread waiting for them.
         // Per thread: fences can also apply them (fence_manager.h).
@@ -489,16 +490,16 @@ struct GPU::Impl {
         VideoCore::ReadFlushStatus read_status;
         u64 wait_start = 0;
         u64 op_wait_end = 0;
-        bool retry_exhausted = false;
-        for (int attempt = 0; attempt < 4; ++attempt) {
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const bool force_sync = attempt != 0;
             read_tick = 0;
             served = false;
             read_status = {};
             u64* const read_tick_out = &read_tick;
             bool* const served_out = &served;
             auto* const read_status_out = &read_status;
-            const auto flush = [this, raster_area, area_size, req_start, req_size, read_traps, op_stamps, read_tick_out,
-                                served_out, read_status_out]() {
+            const auto flush = [this, raster_area, area_size, req_start, req_size, read_traps, force_sync, op_stamps,
+                                read_tick_out, served_out, read_status_out]() {
                 *served_out = true;
                 const u64 op_start = op_stamps != nullptr ? BackStats::Stamp() : 0;
                 // Guest writes still held for the caches go in first: the download would otherwise
@@ -508,8 +509,8 @@ struct GPU::Impl {
                     u64* const outer = BackStats::read_host_ticks;
                     BackStats::read_host_ticks = op_stamps != nullptr ? &op_stamps->host : nullptr;
                     *read_status_out = renderer->ReadRasterizer()->FlushRegionForRead(
-                        raster_area.start_address, area_size, req_start, req_size);
-                    if (read_back_async_policy) {
+                        raster_area.start_address, area_size, req_start, req_size, force_sync);
+                    if (read_back_async_policy && !force_sync) {
                         *read_tick_out = renderer->ReadRasterizer()->TakeReadDownloadTick();
                     }
                     BackStats::read_host_ticks = outer;
@@ -546,17 +547,10 @@ struct GPU::Impl {
                 if (!finish.retry_required) {
                     break;
                 }
-                if (attempt == 3) {
-                    retry_exhausted = true;
-                }
+                // Defensive recovery: retry once synchronously (InvalidateGPUCache first, then force_sync download).
                 continue;
             }
             break;
-        }
-        if (retry_exhausted) [[unlikely]] {
-            LOG_WARNING(HW_GPU,
-                        "[ReadBack] OnCPURead at {:#x} (+{:#x}) exhausted retries after unlisted Gather drops",
-                        req_start, req_size);
         }
         raster_area.ConfirmBufferDisarm(read_status.textures_clean && read_status.buffers_clean);
         if (read_traps && !read_status.buffers_clean) {

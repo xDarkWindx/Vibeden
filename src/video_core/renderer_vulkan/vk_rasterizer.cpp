@@ -6203,7 +6203,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
 }
 
 VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size, DAddr required_addr,
-                                                                u64 required_size) {
+                                                                u64 required_size, bool force_sync) {
     // docs/draw-path-plan.md 32.182 (native_read_back=trap): FlushRegion of every cache, the buffer cache's part through
     // DownloadMemoryForRead. Run by GPU::Impl::OnCPURead's sync operation, after the held CPU writes went in.
     if (!read_traps_policy) {
@@ -6230,7 +6230,7 @@ VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         const LockHoldCensus::Hold hold{LockHoldCensus::Site::FlushRegionForReadBuffer, render_thread.get()};
         lock_timer.Acquired();
-        buffer_cache.DownloadMemoryForRead(addr, size, required_addr, required_size);
+        buffer_cache.DownloadMemoryForRead(addr, size, required_addr, required_size, force_sync);
         status.buffers_clean = !buffer_cache.IsRegionGpuModified(addr, size);
         status.dropped_required_epoch = buffer_cache.DroppedRequiredEpoch();
     }

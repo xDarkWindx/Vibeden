@@ -159,7 +159,8 @@ public:
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap): FlushRegion for a guest CPU read (GPU::Impl::OnCPURead). A
     /// backend whose caches keep read traps also takes the GPU writes over the pages the guest read before.
     virtual ReadFlushStatus FlushRegionForRead(DAddr addr, u64 size, [[maybe_unused]] DAddr required_addr = 0,
-                                               [[maybe_unused]] u64 required_size = 0) {
+                                               [[maybe_unused]] u64 required_size = 0,
+                                               [[maybe_unused]] bool force_sync = false) {
         FlushRegion(addr, size);
         return {};
     }

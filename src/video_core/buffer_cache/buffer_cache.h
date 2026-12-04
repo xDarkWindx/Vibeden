@@ -27,6 +27,7 @@
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/back_thread_stats.h"
 #include "core/gpu_dirty_memory_manager.h"
+#include "core/landing_write_gate.h"
 #include "video_core/draw_sides.h"
 #include "video_core/render_pages.h"
 #include "video_core/draw_split.h"
@@ -598,10 +599,30 @@ u64 BufferCache<P>::DownloadMemory(DAddr device_addr, u64 size) {
 }
 
 template <class P>
-u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr required_addr, u64 required_size) {
+u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr required_addr, u64 required_size,
+                                          bool force_sync) {
     const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                       VideoCommon::BackStatsSelection::Level::Medium);
     if constexpr (USE_MEMORY_MAPS) {
+        if (force_sync) {
+            // Defensive recovery path (docs/critical-path-study.md 10.224): InvalidateGPUCache() ran just before, so we
+            // collect remaining GPU-modified bytes synchronously, wait for the host GPU outside LandingScope, then land
+            // only non-CPU-overwritten bytes under LandingScope + WaitGatheringDone.
+            ReadCopies copies;
+            const u64 own = CollectReadCopiesKept(device_addr, size, copies);
+            const u64 groups = LandReadCopiesGuarded(copies);
+            last_read_download_tick = 0;
+            if (stats) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_flushes, 1);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_buffer_groups, groups);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_finishes, groups != 0 ? 1 : 0);
+                if (own != 0) {
+                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_downloads, 1);
+                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_bytes, own);
+                }
+            }
+            return own;
+        }
         // docs/draw-path-plan.md 32.186 (a): one submission and one wait for the read and the pages read before, where
         // DownloadMemory per range waited once per buffer (10 to 26 Finish per read, 32.183). The same bytes as that:
         // each range and buffer is collected (and cleared) as DownloadBufferMemory does, the own range first.
@@ -707,6 +728,7 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr req
     }
     (void)required_addr;
     (void)required_size;
+    (void)force_sync;
     const u64 own = DownloadMemory(device_addr, size);
     u64 before = 0;
     if (download_cpu_read_ranges) {
@@ -795,6 +817,80 @@ u64 BufferCache<P>::LandReadCopies(ReadCopies& copies) {
         const DAddr copy_device_addr = slot_buffers[entry.buffer_id].CpuAddr() + entry.copy.src_offset;
         device_memory.WriteBlockUnsafe(copy_device_addr, mapped_memory + entry.copy.dst_offset, entry.copy.size);
         NoteGuestWrite(copy_device_addr, entry.copy.size);
+    }
+    return groups;
+}
+
+template <class P>
+u64 BufferCache<P>::LandReadCopiesGuarded(ReadCopies& copies) {
+    if (copies.copies.empty()) {
+        return 0;
+    }
+    auto download_staging = runtime.DownloadStagingBuffer(copies.total_size_bytes);
+    u64 groups = 0;
+    for (size_t first = 0; first < copies.copies.size();) {
+        size_t end = first;
+        const BufferId buffer_id = copies.copies[first].buffer_id;
+        boost::container::small_vector<BufferCopy, 4> run;
+        Buffer& buffer = slot_buffers[buffer_id];
+        while (end < copies.copies.size() && copies.copies[end].buffer_id == buffer_id) {
+            BufferCopy copy = copies.copies[end].copy;
+            copy.dst_offset += download_staging.offset;
+            buffer.MarkUsage(copy.src_offset, copy.size);
+            run.push_back(copy);
+            ++end;
+        }
+        runtime.CopyBuffer(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+        ++groups;
+        first = end;
+    }
+    const u8* const mapped_memory = VideoCommon::ReadDownload(runtime, download_staging, [&] {
+        // Host GPU wait runs OUTSIDE LandingScope so guest CPU writes are never stalled on the GPU.
+        if (u64* const host_ticks = VideoCommon::BackStats::read_host_ticks; host_ticks != nullptr) [[unlikely]] {
+            const u64 start = VideoCommon::BackStats::Stamp();
+            runtime.Finish();
+            *host_ticks += VideoCommon::BackStats::Stamp() - start;
+        } else {
+            runtime.Finish();
+        }
+    }).data();
+    namespace RD = VideoCommon::ReadDownloads;
+    auto& registry = Core::SessionDirtyGuardRegistry();
+    boost::container::small_vector<std::pair<DAddr, u64>, 16> held;
+    {
+        const Core::LandingWriteGate::LandingScope landing_guard{Core::SessionLandingWriteGate()};
+        for (;;) {
+            held.clear();
+            if (registry.GatheringApplies() != 0) {
+                registry.WaitGatheringDone();
+                continue;
+            }
+            registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+                manager.ForEachHeld([&held](PAddr addr, size_t size) { held.emplace_back(addr, size); });
+            });
+            if (registry.SnapshotApplying([&held](DAddr addr, u64 size) { held.emplace_back(addr, size); }) == 0) {
+                break;
+            }
+            registry.WaitGatheringDone();
+        }
+        const std::vector<RD::HeldRange> merged = RD::MergeHeld(held);
+        for (const ReadCopy& entry : copies.copies) {
+            const DAddr copy_device_addr = slot_buffers[entry.buffer_id].CpuAddr() + entry.copy.src_offset;
+            const DAddr copy_end = copy_device_addr + entry.copy.size;
+            RD::SplitByHeld(copy_device_addr, copy_end, merged, [&](DAddr piece_lower, DAddr piece_upper, bool is_held) {
+                if (!is_held) {
+                    device_memory.WriteBlockUnsafe(
+                        piece_lower, mapped_memory + entry.copy.dst_offset + (piece_lower - copy_device_addr),
+                        piece_upper - piece_lower);
+                    NoteGuestWrite(piece_lower, piece_upper - piece_lower);
+                }
+            });
+        }
+    }
+    for (const ReadCopy& entry : copies.copies) {
+        const DAddr copy_device_addr = slot_buffers[entry.buffer_id].CpuAddr() + entry.copy.src_offset;
+        ClearDownload(copy_device_addr, entry.copy.size, VideoCommon::LotCensus::ClearSite::CollectReadCopies);
+        gpu_modified_ranges.Subtract(copy_device_addr, entry.copy.size);
     }
     return groups;
 }
@@ -960,45 +1056,56 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
         namespace RD = VideoCommon::ReadDownloads;
         auto& registry = Core::SessionDirtyGuardRegistry();
         boost::container::small_vector<std::pair<DAddr, u64>, 16> held;
-        const u32 gathering_before = registry.GatheringApplies();
-        u64 epoch_before = 0;
-        registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
-            epoch_before += manager.GatherEpoch();
-            manager.ForEachHeld([&held](PAddr addr, size_t size) { held.emplace_back(addr, size); });
-        });
-        const u32 gathering_after = registry.SnapshotApplying([&held](DAddr addr, u64 size) {
-            held.emplace_back(addr, size);
-        });
-        const bool pending_apply = gathering_before != 0 || gathering_after != 0;
         boost::container::small_vector<std::pair<DAddr, u64>, 16> written;
-        const RD::LandedChecked landed = RD::LandObserved(
-            entry, held, pending_apply, epoch_before, written,
-            [&](DAddr addr, u64 offset, u64 length) {
-                device_memory.WriteBlockUnsafe(addr, base + offset, length);
-                NoteGuestWrite(addr, length);
-            },
-            [&](DAddr addr, u64 length) {
-                gpu_modified_ranges.Subtract(addr, length);
-                if (entry.early) {
-                    // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
-                    early_landed.Add(addr, length);
+        RD::LandedChecked landed;
+        {
+            const Core::LandingWriteGate::LandingScope landing_guard{Core::SessionLandingWriteGate()};
+            u64 epoch_before = 0;
+            for (;;) {
+                held.clear();
+                epoch_before = 0;
+                if (registry.GatheringApplies() != 0) {
+                    registry.WaitGatheringDone();
+                    continue;
                 }
-            },
-            [&] {
-                RD::PostState<boost::container::small_vector<std::pair<DAddr, u64>, 16>> after;
                 registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
-                    after.epoch += manager.GatherEpoch();
-                    manager.ForEachHeld([&after](PAddr addr, size_t size) { after.held.emplace_back(addr, size); });
+                    epoch_before += manager.GatherEpoch();
+                    manager.ForEachHeld([&held](PAddr addr, size_t size) { held.emplace_back(addr, size); });
                 });
-                after.pending = registry.SnapshotApplying([&after](DAddr addr, u64 size) {
-                    after.held.emplace_back(addr, size);
+                if (registry.SnapshotApplying([&held](DAddr addr, u64 size) { held.emplace_back(addr, size); }) == 0) {
+                    break;
+                }
+                registry.WaitGatheringDone();
+            }
+            landed = RD::LandObserved(
+                entry, held, /*pending_apply=*/false, epoch_before, written,
+                [&](DAddr addr, u64 offset, u64 length) {
+                    device_memory.WriteBlockUnsafe(addr, base + offset, length);
+                    NoteGuestWrite(addr, length);
+                },
+                [&](DAddr addr, u64 length) {
+                    gpu_modified_ranges.Subtract(addr, length);
+                    if (entry.early) {
+                        // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
+                        early_landed.Add(addr, length);
+                    }
+                },
+                [&] {
+                    RD::PostState<boost::container::small_vector<std::pair<DAddr, u64>, 16>> after;
+                    registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+                        after.epoch += manager.GatherEpoch();
+                        manager.ForEachHeld([&after](PAddr addr, size_t size) { after.held.emplace_back(addr, size); });
+                    });
+                    after.pending = registry.SnapshotApplying([&after](DAddr addr, u64 size) {
+                        after.held.emplace_back(addr, size);
+                    });
+                    return after;
+                },
+                [&](DAddr addr, u64 length) {
+                    // Not declared whole: a read of these bytes does not take them for what the GPU wrote (no comparison).
+                    early_landed.Subtract(addr, length);
                 });
-                return after;
-            },
-            [&](DAddr addr, u64 length) {
-                // Not declared whole: a read of these bytes does not take them for what the GPU wrote (no comparison).
-                early_landed.Subtract(addr, length);
-            });
+        }
         if (landed.landing.dropped_required) {
             ++dropped_required_epoch;
         }
@@ -1161,47 +1268,63 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
         for (const RD::Entry<Async_Buffer>& entry : entries) {
             bases.push_back(VideoCommon::ReadDownload(runtime, entry.staging, [] {}).data());
         }
-        const RD::BatchLanding batch = RD::LandBatchObserved(
-            std::span<const RD::Entry<Async_Buffer>>(entries.data(), entries.size()),
-            [&] {
-                RD::PostState<Held> before;
-                const u32 gathering_before = registry.GatheringApplies();
-                registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
-                    before.epoch += manager.GatherEpoch();
-                    manager.ForEachHeld([&before](PAddr addr, size_t size) { before.held.emplace_back(addr, size); });
+        RD::BatchLanding batch;
+        {
+            const Core::LandingWriteGate::LandingScope landing_guard{Core::SessionLandingWriteGate()};
+            batch = RD::LandBatchObserved(
+                std::span<const RD::Entry<Async_Buffer>>(entries.data(), entries.size()),
+                [&] {
+                    RD::PostState<Held> before;
+                    for (;;) {
+                        before.held.clear();
+                        before.epoch = 0;
+                        if (registry.GatheringApplies() != 0) {
+                            registry.WaitGatheringDone();
+                            continue;
+                        }
+                        registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+                            before.epoch += manager.GatherEpoch();
+                            manager.ForEachHeld([&before](PAddr addr, size_t size) {
+                                before.held.emplace_back(addr, size);
+                            });
+                        });
+                        if (registry.SnapshotApplying([&before](DAddr addr, u64 size) {
+                                before.held.emplace_back(addr, size);
+                            }) == 0) {
+                            break;
+                        }
+                        registry.WaitGatheringDone();
+                    }
+                    before.pending = 0;
+                    return before;
+                },
+                [&](std::size_t index, DAddr addr, u64 offset, u64 length) {
+                    device_memory.WriteBlockUnsafe(addr, bases[index] + offset, length);
+                    NoteGuestWrite(addr, length);
+                },
+                [&](std::size_t index, DAddr addr, u64 length) {
+                    gpu_modified_ranges.Subtract(addr, length);
+                    if (entries[index].early) {
+                        // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
+                        early_landed.Add(addr, length);
+                    }
+                },
+                [&] {
+                    RD::PostState<Held> after;
+                    registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+                        after.epoch += manager.GatherEpoch();
+                        manager.ForEachHeld([&after](PAddr addr, size_t size) { after.held.emplace_back(addr, size); });
+                    });
+                    after.pending = registry.SnapshotApplying([&after](DAddr addr, u64 size) {
+                        after.held.emplace_back(addr, size);
+                    });
+                    return after;
+                },
+                [&](std::size_t, DAddr addr, u64 length) {
+                    // Not declared whole: a read of these bytes does not take them for what the GPU wrote (no comparison).
+                    early_landed.Subtract(addr, length);
                 });
-                const u32 gathering_after = registry.SnapshotApplying([&before](DAddr addr, u64 size) {
-                    before.held.emplace_back(addr, size);
-                });
-                before.pending = (gathering_before != 0 || gathering_after != 0) ? 1 : 0;
-                return before;
-            },
-            [&](std::size_t index, DAddr addr, u64 offset, u64 length) {
-                device_memory.WriteBlockUnsafe(addr, bases[index] + offset, length);
-                NoteGuestWrite(addr, length);
-            },
-            [&](std::size_t index, DAddr addr, u64 length) {
-                gpu_modified_ranges.Subtract(addr, length);
-                if (entries[index].early) {
-                    // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
-                    early_landed.Add(addr, length);
-                }
-            },
-            [&] {
-                RD::PostState<Held> after;
-                registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
-                    after.epoch += manager.GatherEpoch();
-                    manager.ForEachHeld([&after](PAddr addr, size_t size) { after.held.emplace_back(addr, size); });
-                });
-                after.pending = registry.SnapshotApplying([&after](DAddr addr, u64 size) {
-                    after.held.emplace_back(addr, size);
-                });
-                return after;
-            },
-            [&](std::size_t, DAddr addr, u64 length) {
-                // Not declared whole: a read of these bytes does not take them for what the GPU wrote (no comparison).
-                early_landed.Subtract(addr, length);
-            });
+        }
         for (std::size_t index = 0; index < entries.size(); ++index) {
             RD::Entry<Async_Buffer>& entry = entries[index];
             if (batch.entries[index].landing.dropped_required) {
@@ -4961,6 +5084,8 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
     // Mark the whole buffer as CPU written to stop tracking CPU writes
     if (!do_not_mark) {
         Buffer& buffer = slot_buffers[buffer_id];
+        // Cancel any in-flight early/read downloads before pages leave RasterizerCachedMemory.
+        ClearDownload(buffer.CpuAddr(), buffer.SizeBytes());
         read_trapped_ranges.Forget(buffer.CpuAddr(), buffer.SizeBytes());
         memory_tracker.MarkRegionAsCpuModified(buffer.CpuAddr(), buffer.SizeBytes());
     }

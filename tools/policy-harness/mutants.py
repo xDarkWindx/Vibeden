@@ -34,6 +34,7 @@ RDL = "video_core/buffer_cache/read_downloads.h"
 FRW = "video_core/buffer_cache/fence_rewrites.h"
 DLT = "video_core/buffer_cache/download_lots.h"
 SIP = "video_core/submit_in_packet.h"
+LWG = "core/landing_write_gate.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -593,6 +594,13 @@ MUTATIONS = [
      'if (false && is_held) {\n                        result.first_over_held ='),
     ("rdl-d1-required-lands-whole-entry", RDL, r'total_land \+= upper - lower;\n            entry\.required\.ForEachInRange\(lower, upper - lower, \[&\]\(DAddr req_lower, DAddr req_upper\) \{',
      'total_land += upper - lower;\n            [&](DAddr a, u64 s, auto&& fn) { fn(a, a + s); }(lower, upper - lower, [&](DAddr req_lower, DAddr req_upper) {'),
+    # D1-B1 permanent fix (critical-path-study.md 10.224): LandingWriteGate serialization.
+    ("lwg-writer-ignores-active-landing", LWG, r'if \(active_landings_\.load\(std::memory_order_seq_cst\) == 0\) \[\[likely\]\] \{\n                return;\n            \}',
+     'if (true) [[likely]] {\n                return;\n            }'),
+    ("lwg-landing-skips-drain", LWG, r'while \(slots_\[i\]\.depth\.load\(std::memory_order_seq_cst\) != 0\) \{',
+     'while (false && slots_[i].depth.load(std::memory_order_seq_cst) != 0) {'),
+    ("lwg-dedicated-no-depth-store", LWG, r'if \(thread_slot < kDedicatedSlots\) \{\n            slots_\[thread_slot\]\.depth\.store\(1, std::memory_order_seq_cst\);',
+     'if (thread_slot < kDedicatedSlots) {\n            (void)thread_slot;'),
 ]
 
 

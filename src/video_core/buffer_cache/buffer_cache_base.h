@@ -391,7 +391,8 @@ public:
     /// the GPU writes over the pages read before (cpu_read_ranges) when a trapped read asked for them since the last one:
     /// the reads that usually follow find nothing left to flush. Port of DownloadMemoryForRead of xLichx 1d471c6 without
     /// its asynchronous submission (still a synchronous download, as DownloadMemory). Returns the bytes copied back.
-    u64 DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr required_addr = 0, u64 required_size = 0);
+    u64 DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr required_addr = 0, u64 required_size = 0,
+                              bool force_sync = false);
 
     /// docs/draw-path-plan.md 32.182: whether the read traps act for the current channel (the policy at trap and a native
     /// channel). Under the cache's lock.
@@ -1420,6 +1421,9 @@ private:
     /// Copies them into one staging buffer, waits once (Finish) and writes them to guest memory. Returns the CopyBuffer
     /// calls (one per run of a buffer's copies), the Finish count DownloadMemory per range had at most.
     u64 LandReadCopies(ReadCopies& copies);
+    /// Synchronous read-copy landing for force_sync recovery: waits for Finish outside LandingScope, then writes only
+    /// non-CPU-overwritten GPU bytes under LandingScope + WaitGatheringDone and clears tracking.
+    u64 LandReadCopiesGuarded(ReadCopies& copies);
     /// docs/draw-path-plan.md 32.186 step 2 (native_read_back=trap-async, read once; with memory maps outside OpenGL):
     /// the read's download is submitted without waiting and landed by the reading guest thread.
     const bool read_back_async{!IS_OPENGL && USE_MEMORY_MAPS &&

@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include <boost/container/small_vector.hpp>
+
 #include "common/assert.h"
 #include "common/atomic_ops.h"
 #include "common/common_types.h"
@@ -34,6 +36,7 @@
 #include "core/hardware_properties.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/landing_write_gate.h"
 #include "core/memory.h"
 #include "core/policy_registry.h"
 #include "core/read_trap_pages.h"
@@ -60,6 +63,12 @@ static inline bool AddressSpaceContains(const Common::PageTable& table, const Co
 // every access size: the first 64 of a session, then every power of two, with the total.
 static Common::LogBudget unmapped_read_budget{64};
 static Common::LogBudget unmapped_write_budget{64};
+
+struct ThreadLandingGateState {
+    u32 depth{0};
+    std::size_t slot{Core::LandingWriteGate::kSharedSlot};
+};
+thread_local ThreadLandingGateState thread_landing_gate{};
 
 // Implementation class used to keep the specifics of the memory subsystem hidden
 // from outside classes. This also allows modification to the internals of the memory
@@ -1213,6 +1222,10 @@ struct Memory::Impl {
     /// verify, the same test in shadow (10.135 T2-B1); with the policy at locked, one test of a member. Every caller runs it after its store, or after a failed
     /// exclusive store, on the thread that ran HandleRasterizerWrite.
     void CompleteRasterizerWrite() {
+        // Release the landing write gate immediately after the RAM store, before CompleteGuestCpuWrite/CompleteCPUWrite.
+        if (thread_landing_gate.depth != 0 && --thread_landing_gate.depth == 0) {
+            Core::SessionLandingWriteGate().EndGuestWrite(thread_landing_gate.slot);
+        }
         VideoCommon::CompleteGuestCpuWrite();
         if (texture_notice_after && VideoCommon::DrawShortcuts::ThreadTextureNotices().count != 0) [[unlikely]] {
             system.GPU().CompleteCPUWrite();
@@ -1243,6 +1256,7 @@ struct Memory::Impl {
                 sys_core_guard.unlock();
             }
         };
+        boost::container::small_vector<DAddr, 4> collect_addrs;
         gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
             auto& current_area = rasterizer_write_areas[core];
             PAddr subaddress = address >> YUZU_PAGEBITS;
@@ -1289,6 +1303,21 @@ struct Memory::Impl {
                     }
                 }
             }
+            collect_addrs.push_back(address);
+        });
+        // Lock-order invariant (docs/critical-path-study.md 10.224 [B]): enter LandingWriteGate AFTER all OnCPUWrite
+        // calls finish (never while holding or about to acquire buffer_cache.mutex) and BEFORE CollectNotice + RAM store.
+        if (read_traps_policy) {
+            static_assert(Core::Hardware::NUM_CPU_CORES <= Core::LandingWriteGate::kDedicatedSlots);
+            const std::size_t gate_slot = host_thread_id < Core::Hardware::NUM_CPU_CORES
+                                              ? host_thread_id
+                                              : Core::LandingWriteGate::kSharedSlot;
+            if (thread_landing_gate.depth++ == 0) {
+                thread_landing_gate.slot = gate_slot;
+                Core::SessionLandingWriteGate().BeginGuestWrite(gate_slot);
+            }
+        }
+        for (const DAddr address : collect_addrs) {
             // EDEN_LIST_DIAG (parts pop, blk): the same Collect, with the lot of the notice observed
             // (video_core/list_diag.h). Off: the flag is read and the Collect is the one of always.
             // docs/back-thread-split-plan.md 3.38: the two full held lines (~20 atomics per held piece).
@@ -1307,7 +1336,7 @@ struct Memory::Impl {
             }
             VideoCommon::ListDiag::CollectNotice(gpu_dirty_managers[core], static_cast<unsigned>(core),
                                                  address, size);
-        });
+        }
     }
 
     struct GPUDirtyState {
