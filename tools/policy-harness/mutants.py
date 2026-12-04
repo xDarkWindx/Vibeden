@@ -3,6 +3,7 @@
 """Mutate copies; compile each; run every target alone; count only normal assertion failures as kills.
 
 Signals, unexpected exceptions, empty selections and tool failures are executor errors (exit 2)."""
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -35,6 +36,9 @@ FRW = "video_core/buffer_cache/fence_rewrites.h"
 DLT = "video_core/buffer_cache/download_lots.h"
 SIP = "video_core/submit_in_packet.h"
 LWG = "core/landing_write_gate.h"
+RDA = "video_core/rasterizer_download_area.h"
+TC_SRC = "video_core/texture_cache/texture_cache.h"
+VKR_SRC = "video_core/renderer_vulkan/vk_rasterizer.cpp"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -601,31 +605,106 @@ MUTATIONS = [
      'while (false && slots_[i].depth.load(std::memory_order_seq_cst) != 0) {'),
     ("lwg-dedicated-no-depth-store", LWG, r'if \(thread_slot < kDedicatedSlots\) \{\n            slots_\[thread_slot\]\.depth\.store\(1, std::memory_order_seq_cst\);',
      'if (thread_slot < kDedicatedSlots) {\n            (void)thread_slot;'),
+    # GR1/GR2 gate (read_trap_pages.h & rasterizer_download_area.h): disarm guards, clear count, process run boundaries.
+    ("gr1-confirm-disarm-ignores-buffer-only", RDA, r'clean_for_disarm = buffer_only && clean;', 'clean_for_disarm = clean;'),
+    ("gr1-confirm-disarm-ignores-clean", RDA, r'clean_for_disarm = buffer_only && clean;', '(void)clean;\n        clean_for_disarm = buffer_only;'),
+    ("rtc-clear-stale-count", RTC, r'count\.fetch_sub\(cleared, std::memory_order_relaxed\);', '(void)cleared;'),
+    ("rtc-runs-join-processes", RTC, r'process != run_process \|\| ', ''),
+]
+
+# Source-contract mutations for files that no harness compiles directly: the baseline binary runs against a mutated
+# copy passed through the corresponding environment variable (same pattern as query-publication-harness/mutants.py).
+SOURCE_MUTATIONS = [
+    ("gr2-track-image-skips-rearm", "VIBEDEN_TEXTURE_CACHE_SOURCE", TC_SRC,
+     r'    if \(image_read_traps && True\(image\.flags & ImageFlagBits::GpuModified\)\) \[\[unlikely\]\] \{\n'
+     r'(?:[ \t]*//[^\n]*\n)*'
+     r'[ \t]*ArmImageReadTraps\(image_id, image\);\n'
+     r'    \}',
+     '    // mutant: TrackImage skips re-arming GPU-modified image'),
+    ("gr2-track-image-early-return", "VIBEDEN_TEXTURE_CACHE_SOURCE", TC_SRC,
+     r'device_memory\.UpdatePagesCachedCount\(image\.cpu_addr, image\.guest_size_bytes, 1\);\n        \}',
+     'device_memory.UpdatePagesCachedCount(image.cpu_addr, image.guest_size_bytes, 1);\n        }\n        return;'),
+    ("gr2-get-flush-area-skips-has-image", "VIBEDEN_VK_RASTERIZER_SOURCE", VKR_SRC,
+     r'buffer_only = page_end > page_begin && !texture_cache\.HasImageInRegion\(page_begin, page_end - page_begin\);',
+     'buffer_only = page_end > page_begin;'),
 ]
 
 
-def compile_binary(directory):
+SOURCES = [
+    "src/tests/common/policy.cpp",
+    "src/tests/common/policy_session_peer.cpp",
+    "src/tests/video_core/compute_write_order.cpp",
+    "src/tests/video_core/native_acquire_fences.cpp",
+    "src/tests/video_core/pipeline_cache_owner.cpp",
+    "src/tests/video_core/held_write_answer.cpp",
+    "src/tests/video_core/diag_skip.cpp",
+    "src/tests/video_core/diag_ceiling.cpp",
+    "src/tests/video_core/gpu_thread_placement.cpp",
+    "src/tests/video_core/read_traps.cpp",
+    "src/tests/core/read_trap_pages.cpp",
+    "src/tests/video_core/read_downloads.cpp",
+    "src/tests/video_core/fence_rewrites.cpp",
+    "src/tests/video_core/download_lots.cpp",
+    "src/tests/video_core/submit_in_packet.cpp",
+]
+
+
+def obj_stem(src):
+    path = Path(src)
+    return f"{path.parent.name}-{path.stem}"
+
+
+def dep_paths(dep_file):
+    text = dep_file.read_text().replace("\\\n", " ")
+    deps = set()
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        _, rhs = line.split(":", 1)
+        for token in rhs.split():
+            deps.add(Path(token).resolve())
+    return deps
+
+
+def compile_binary(directory, baseline_objs=None, mutated_header=None):
     binary = directory / "ph"
     binary.unlink(missing_ok=True)
-    command = [os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread", "-O1",
-               "-I", str(directory), "-I", str(ROOT / "tools/list-diag-harness/stub"), "-I", str(ROOT / "src"),
-               str(ROOT / "src/tests/common/policy.cpp"), str(ROOT / "src/tests/common/policy_session_peer.cpp"),
-               str(ROOT / "src/tests/video_core/compute_write_order.cpp"),
-               str(ROOT / "src/tests/video_core/native_acquire_fences.cpp"),
-               str(ROOT / "src/tests/video_core/pipeline_cache_owner.cpp"),
-               str(ROOT / "src/tests/video_core/held_write_answer.cpp"),
-               str(ROOT / "src/tests/video_core/diag_skip.cpp"),
-               str(ROOT / "src/tests/video_core/diag_ceiling.cpp"),
-               str(ROOT / "src/tests/video_core/gpu_thread_placement.cpp"),
-               str(ROOT / "src/tests/video_core/read_traps.cpp"),
-               str(ROOT / "src/tests/core/read_trap_pages.cpp"),
-               str(ROOT / "src/tests/video_core/read_downloads.cpp"),
-               str(ROOT / "src/tests/video_core/fence_rewrites.cpp"),
-               str(ROOT / "src/tests/video_core/download_lots.cpp"),
-               str(ROOT / "src/tests/video_core/submit_in_packet.cpp"),
-               "-lCatch2Main", "-lCatch2", "-o", str(binary)]
+    cxx = os.environ.get("CXX", "g++")
+    flags = ["-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread", "-O1",
+             "-I", str(directory), "-I", str(ROOT / "tools/list-diag-harness/stub"), "-I", str(ROOT / "src")]
+    if baseline_objs is not None and mutated_header is not None:
+        mutated_path = (ROOT / "src" / mutated_header).resolve()
+        to_compile = [src for src in SOURCES if mutated_path in baseline_objs[src][1]]
+        if not to_compile:
+            to_compile = list(SOURCES)
+    else:
+        to_compile = list(SOURCES)
+
+    def build_one(src):
+        stem = obj_stem(src)
+        obj = directory / f"{stem}.o"
+        dep = directory / f"{stem}.d"
+        cmd = [cxx, *flags, "-MMD", "-MP", "-MF", str(dep), "-c", str(ROOT / src), "-o", str(obj)]
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return src, cmd, proc
+
+    jobs = max(1, int(os.environ.get("POLICY_JOBS", os.cpu_count() or 2)))
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(to_compile))) as pool:
+        for res in pool.map(build_one, to_compile):
+            results.append(res)
+
+    compiled = set(to_compile)
     with (directory / "build.log").open("w") as log:
-        subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
+        for _, cmd, proc in results:
+            if proc.stdout:
+                log.write(proc.stdout)
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, cmd, output=proc.stdout)
+        objs = [directory / f"{obj_stem(src)}.o" if src in compiled else baseline_objs[src][0] for src in SOURCES]
+        link_cmd = [cxx, "-std=c++20", "-pthread", "-O1", *(str(o) for o in objs),
+                    "-lCatch2Main", "-lCatch2", "-o", str(binary)]
+        subprocess.run(link_cmd, check=True, stdout=log, stderr=subprocess.STDOUT)
     return binary
 
 
@@ -648,11 +727,15 @@ def run_case(binary, spec, env, log):
     return run_case_with(binary, spec, env, log, EXIT_PROTOCOL)
 
 
-def exercise(binary, directory):
+def exercise(binary, directory, extra_env=None):
     failed = []
     cases = targets(binary)
     for index, (name, spec, inputs) in enumerate(cases):
         env = clean_env()
+        env.pop("VIBEDEN_TEXTURE_CACHE_SOURCE", None)
+        env.pop("VIBEDEN_VK_RASTERIZER_SOURCE", None)
+        if extra_env:
+            env.update(extra_env)
         env.update(inputs)
         try:
             outcome = run_case(binary, spec, env, directory / f"case-{index:02d}.log")
@@ -678,14 +761,21 @@ def main():
     if sys.argv[1:] == ["--controls"]:
         return
     baseline = OUT / "baseline"
-    baseline.mkdir(exist_ok=True)
-    total, failed = exercise(compile_binary(baseline), baseline)
+    if baseline.exists():
+        shutil.rmtree(baseline)
+    baseline.mkdir()
+    baseline_binary = compile_binary(baseline)
+    baseline_objs = {
+        src: (baseline / f"{obj_stem(src)}.o", dep_paths(baseline / f"{obj_stem(src)}.d"))
+        for src in SOURCES
+    }
+    total, failed = exercise(baseline_binary, baseline)
     print(f"== baseline: {len(failed)}/{total} isolated cases failed", flush=True)
     if failed:
         raise RuntimeError(f"baseline failures: {failed}")
     report = []
     requested = set(sys.argv[1:])
-    names = {item[0] for item in MUTATIONS}
+    names = {item[0] for item in MUTATIONS} | {item[0] for item in SOURCE_MUTATIONS}
     if requested - names:
         raise RuntimeError(f"unknown mutation: {requested - names}")
     for name, file, pattern, replacement, *expected_count in MUTATIONS:
@@ -704,8 +794,30 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(changed)
         # Build/listing failures propagate and never count as kills.
-        total, failed = exercise(compile_binary(directory), directory)
+        total, failed = exercise(compile_binary(directory, baseline_objs, file), directory)
         print(f"== {name}: compiled; {len(failed)}/{total} cases killed it (each alone)", flush=True)
+        for case in failed:
+            print(f"   FAIL  {case}", flush=True)
+        if not failed:
+            raise RuntimeError(f"SURVIVED: {name}")
+        report.append({"mutation": name, "cases_run": total, "killed_by": failed})
+        (OUT / "results.json").write_text(json.dumps(report, indent=2) + "\n")
+    for name, env_var, file, pattern, replacement, *expected_count in SOURCE_MUTATIONS:
+        if requested and name not in requested:
+            continue
+        directory = OUT / name
+        if directory.exists():
+            shutil.rmtree(directory)
+        directory.mkdir()
+        source = (ROOT / "src" / file).read_text()
+        changed, count = re.subn(pattern, lambda _: replacement, source, flags=re.S)
+        expected = expected_count[0] if expected_count else 1
+        if count != expected or source == changed:
+            raise RuntimeError(f"{name}: mutation applied {count} times, expected {expected}")
+        target = directory / Path(file).name
+        target.write_text(changed)
+        total, failed = exercise(baseline_binary, directory, {env_var: str(target)})
+        print(f"== {name}: source copy; {len(failed)}/{total} cases killed it (each alone)", flush=True)
         for case in failed:
             print(f"   FAIL  {case}", flush=True)
         if not failed:

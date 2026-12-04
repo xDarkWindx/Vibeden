@@ -3304,9 +3304,7 @@ void TextureCache<P>::TrackImage(ImageBase& image, ImageId image_id) {
         if (image.cpu_addr < ~(1ULL << 40)) {
             device_memory.UpdatePagesCachedCount(image.cpu_addr, image.guest_size_bytes, 1);
         }
-        return;
-    }
-    if (True(image.flags & ImageFlagBits::Registered)) {
+    } else if (True(image.flags & ImageFlagBits::Registered)) {
         auto it = sparse_views.find(image_id);
         ASSERT(it != sparse_views.end());
         auto& sparse_maps = it->second;
@@ -3316,12 +3314,18 @@ void TextureCache<P>::TrackImage(ImageBase& image, ImageId image_id) {
             const std::size_t size = map.size;
             device_memory.UpdatePagesCachedCount(cpu_addr, size, 1);
         }
-        return;
+    } else {
+        ForEachSparseSegment(image,
+                             [this]([[maybe_unused]] GPUVAddr gpu_addr, DAddr cpu_addr, size_t size) {
+                                 device_memory.UpdatePagesCachedCount(cpu_addr, size, 1);
+                             });
     }
-    ForEachSparseSegment(image,
-                         [this]([[maybe_unused]] GPUVAddr gpu_addr, DAddr cpu_addr, size_t size) {
-                             device_memory.UpdatePagesCachedCount(cpu_addr, size, 1);
-                         });
+    if (image_read_traps && True(image.flags & ImageFlagBits::GpuModified)) [[unlikely]] {
+        // GR2 gate: UntrackImage (WriteMemory / UnmapGPUMemory) uncaches pages and clears Memory::read_trap_pages
+        // while keeping GpuModified set. Re-arm here on re-track so RefreshContents -> TrackImage -> MarkModification
+        // never leaves a GPU-modified image unarmed.
+        ArmImageReadTraps(image_id, image);
+    }
 }
 
 template <class P>
