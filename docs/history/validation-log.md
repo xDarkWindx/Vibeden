@@ -1312,3 +1312,4 @@ Colunas: data; commit(s); item; quem; o que rodou; o que não rodou e por quê; 
 | 2026-12-04 | `a27a74c6` | UB2-A | codador | 2 sondas C++20 (3 casos de mapa, 7 de histórico); msvc-check 13 arquivos + includer, 0 achados | build Windows ao fim do lote; jogo e A/B pendentes | `critical-path-study.md` 10.214 |
 
 - 2026-12-03 · sobre `7d309e57`, fila 3g: UB2-A encaminhado à revisão e UB2-B ao codador. Conferidos resumo por 60 quadros e descarte do keep em Descriptors Full no bind. docs-check (43 docs) e code-index (523 arquivos) sem problemas. MSVC e jogos aguardam o fim do lote. Critério em `windows-pending.md`.
+| 2026-12-04 | `1b3e8e2c` | UB2-B | codador | política 1 caso/39 asserções; sonda com índice real e staging simulado; sintaxe 4 arquivos, 0 achados | GPU real e A/B pendentes; MSVC ao fim do lote | `critical-path-study.md` 10.215 |

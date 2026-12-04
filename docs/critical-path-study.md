@@ -8223,3 +8223,26 @@ sintaxe com 13 arquivos cobertos e 0 achados. O `.inc` foi conferido no includer
 `gpu_device_memory_manager.cpp`, também com 0 achados. **Pendente.** Revisão do diff, build
 Windows ao fim do lote e validação em jogo de `missed_invalidation=0` e do custo na traseira.
 UB2-B e HT3 seguem na ordem de `inbox/coder.md`.
+
+### 10.215 Entrega de UB2-B (codador, 2026-12-04, sobre `96b40ce9`)
+
+`1b3e8e2c` adiciona `pool` e `pool-verify`, com 64 entradas por
+`(DAddr, size)` no mesmo tick e invalidação por `UniformKeepPages`. O modo
+`pool-verify` compara o hit em sombra e ainda aloca e copia os bytes do bind.
+O padrão segue `on`. A colisão, a escrita, a troca de tick e o clear descartam
+a referência de reuso. A fatia veio de `StagingBufferPool::Request(Upload)`
+sem marcar deferimento e segue a aposentadoria por tick do alocador.
+O pool não chama a liberação do staging.
+
+- **Travas novas.** Nenhuma no caminho de hit em `pool`. `pool-verify` usa a
+  trava de diagnóstico de UB2-A. As alocações usam as travas já existentes.
+- **Esperas novas.** Nenhuma.
+- **Trabalho na traseira.** Busca direta e manutenção do índice no modo pool.
+  O hit pula a alocação e a leitura do convidado. Em sombra a cópia continua.
+  Os contadores registram hits, bytes dos hits, bytes copiados e evicções.
+
+**Rodou.** Teste da política com 39 asserções e checagem de sintaxe com quatro
+arquivos e zero achados. A sonda executou os métodos do pool com índice real e
+staging simulado. Cobriu faixa adjacente, tamanho, colisão, troca de tick e
+preservação dos bytes até a conclusão simulada. **Pendente.** Revisão do diff,
+teste com GPU real, A/B e MSVC ao fim do lote. HT3 segue 10.212/10.213.
