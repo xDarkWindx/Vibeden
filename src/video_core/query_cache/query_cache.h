@@ -925,28 +925,10 @@ bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLo
         const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
         std::memcpy(ptr, &value_l, sizeof(value_l));
         impl->rasterizer.NoteExternalUniformWrite(guest_address, sizeof(value_l));
+        Tegra::Engines::AcquireAnswer::PublishLandedReport(guest_address, value_l, false);
         return true;
     };
-    const auto write_long = [this, guest_address](u64 value) -> bool {
-        auto* const ptr = impl->device_memory.template GetPointer<u8>(guest_address);
-        auto* const ptr_ts = impl->device_memory.template GetPointer<u8>(guest_address + 8);
-        if (ptr == nullptr || ptr_ts == nullptr) [[unlikely]] {
-            static Common::LogBudget budget{16};
-            if (const auto note = budget.Next(); note.log) {
-                LOG_ERROR(HW_GPU,
-                          "SemiFlushQueryDirty skipped long report: unmapped guest address {:#x} ({} in this session)",
-                          guest_address, note.total);
-            }
-            return false;
-        }
-        const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
-        const u64 timestamp = impl->gpu.GetTicks();
-        std::memcpy(ptr_ts, &timestamp, sizeof(timestamp));
-        std::memcpy(ptr, &value, sizeof(value));
-        impl->rasterizer.NoteExternalUniformWrite(guest_address, sizeof(u64) * 2);
-        return true;
-    };
-    return QueryPublication::TrySemiFlushReport(*query_base, write_short, write_long);
+    return QueryPublication::TrySemiFlushReport(*query_base, write_short);
 }
 
 template <typename Traits>

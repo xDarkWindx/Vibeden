@@ -75,19 +75,24 @@ GROUPS = {
         "q1b1-count-without-publication": ("    if (!published_at_once) {\n        return {};\n    }",
                                            "    if (((void)published_at_once, false)) {\n        return {};\n    }"),
         "q1b1-count-fence-always": ("    return {1, is_fence ? 1u : 0u};", "    return {1, ((void)is_fence, 1u)};"),
-        # 10.226 items 1 & 3: 16B long report coverage, cross-page lookup, and semi-flush publication.
+        # 10.226 items 1 & 3 + 10.227: 16B long report coverage, cross-page lookup, and semi-flush publication.
         "qp-report-size-4b": ("    return has_timestamp ? kLongReportBytes : kShortReportBytes;",
                               "    return ((void)has_timestamp, kShortReportBytes);"),
         "qp-page-range-no-prev": ("    return {min_addr >> page_bits, last_addr >> page_bits};",
                                   "    return {((void)min_addr, addr >> page_bits), last_addr >> page_bits};"),
         "qp-semiflush-skips-timestamp": (
-            "            const bool wrote = write_long(query.value);\n"
-            "            if (wrote) {\n"
-            "                query.flags |= QueryFlagBits::IsGuestSynced;\n"
-            "            }\n"
-            "            return false;",
-            "            (void)write_long;\n"
-            "            return false;",
+            "    if (True(query.flags & (QueryFlagBits::HasTimestamp | QueryFlagBits::IsFence))) {",
+            "    if (True(query.flags & QueryFlagBits::IsFence)) {",
+        ),
+        "qp-semiflush-skips-fence-sync": (
+            "    if (True(query.flags & (QueryFlagBits::HasTimestamp | QueryFlagBits::IsFence))) {",
+            "    if (True(query.flags & QueryFlagBits::HasTimestamp)) {",
+        ),
+        "qp-semiflush-skips-guest-synced": (
+            "        if (write_short(static_cast<u32>(query.value))) {\n"
+            "            query.flags |= QueryFlagBits::IsGuestSynced;\n"
+            "        }",
+            "        (void)write_short(static_cast<u32>(query.value));",
         ),
         "qp-deferred-rewrites-synced": (
             "    if (True(query.flags & QueryFlagBits::IsGuestSynced)) {\n"

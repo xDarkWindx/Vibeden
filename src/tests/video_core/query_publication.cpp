@@ -574,158 +574,220 @@ TEST_CASE("Long report (16 B) overlap coverage including +4, +8 timestamp, and c
     CHECK(QP::CachePageRange(0x1FFC, 4, kPageBits) == std::pair<u64, u64>{1, 1});
 }
 
-TEST_CASE("SemiFlushQueryDirty writes timestamp+value once and prevents later deferred overwrite",
+TEST_CASE("SemiFlushQueryDirty preserves FrontWake latch notification and fence-phase timestamps",
           "[query-publication]") {
-    // Long report: semi-flush writes timestamp first then value, marks IsGuestSynced, and a later
-    // deferred FinishReport returns Written without overwriting the already-published timestamp.
+    // 1. Short non-fence final report: semi-flush emits complete publication effects once (including
+    //    lighting a suspended AcquireEqual channel's FrontWake latch so advancing RAM to N+1 before
+    //    the channel polls does not hang it), marks IsGuestSynced, and skips later deferred write.
+    {
+        World w;
+        FakeStreamer s;
+        auto& q = w.queries[1];
+        q.flags = Final | QueryFlagBits::IsHostManaged;
+        q.value = 77ULL;
+        w.Register(1);
+
+        constexpr u64 kDevice = 0x3000'0100ULL;
+        const int owner_token = 0;
+        FrontWake::SuspendedWords words;
+        REQUIRE(words.Add(&owner_token, kDevice, 77U, FrontWake::SuspendedWords::OpEqual));
+
+        u32 guest_ram = 0;
+        int short_writes = 0;
+        int latch_notifies = 0;
+
+        auto write_short = [&](u32 v) -> bool {
+            ++short_writes;
+            guest_ram = v;
+            if (words.OnWrite(kDevice, v)) {
+                ++latch_notifies;
+            }
+            return true;
+        };
+
+        CHECK_FALSE(QP::TrySemiFlushReport(q, write_short));
+        CHECK(short_writes == 1);
+        CHECK(latch_notifies == 1);
+        CHECK(guest_ram == 77U);
+        CHECK(True(q.flags & QueryFlagBits::IsGuestSynced));
+
+        // Counter advances to N+1 in RAM before the suspended channel polls (equality in RAM is now false).
+        guest_ram = 78U;
+        CHECK_FALSE(words.OnWrite(kDevice, 78U));
+
+        // The latch lit by the semi-flush stays lit, resuming the suspended channel.
+        u64 lit_pos = 0;
+        CHECK(words.TakeLit(&owner_token, lit_pos));
+        CHECK(lit_pos == FrontWake::SuspendedWords::UnknownPosition);
+
+        // Second semi-flush is a no-op (no duplicate write or wake).
+        CHECK_FALSE(QP::TrySemiFlushReport(q, write_short));
+        CHECK(short_writes == 1);
+        CHECK(latch_notifies == 1);
+
+        // Deferred fence publication runs later: must not re-write or re-notify and must report Written.
+        int deferred_writes = 0;
+        const auto outcome = QP::FinishReport(
+            false, w.cache_mutex, w.cache, World::Page, World::Offset, w.Obtain(), s, q, [&] {
+                ++deferred_writes;
+                guest_ram = static_cast<u32>(q.value);
+                (void)words.OnWrite(kDevice, static_cast<u32>(q.value));
+            });
+        CHECK(outcome == Outcome::Written);
+        CHECK(deferred_writes == 0);
+        CHECK(guest_ram == 78U);
+        CHECK(s.accumulation == 77ULL);
+        CHECK_FALSE(words.TakeLit(&owner_token, lit_pos));
+        words.Remove(&owner_token);
+    }
+
+    // 2. Long report (HasTimestamp), even if IsFinalValueSynced is already set: must NOT publish
+    //    prematurely or sample a pre-fence timestamp; TrySemiFlushReport requests host sync so
+    //    FinishReport publishes at fence-completion phase once with timestamp, value, and latch wake.
     {
         World w;
         FakeStreamer s;
         auto& q = w.queries[1];
         q.flags = Final | QueryFlagBits::HasTimestamp | QueryFlagBits::IsHostManaged;
-        q.value = 0x1122334455667788ULL;
+        q.value = 0x0000'0000'0000'002AULL; // low word = 42
         w.Register(1);
+
+        constexpr u64 kDevice = 0x3000'0200ULL;
+        const int owner_token = 0;
+        FrontWake::SuspendedWords words;
+        REQUIRE(words.Add(&owner_token, kDevice, 42U, FrontWake::SuspendedWords::OpEqual));
 
         u64 guest_value = 0;
         u64 guest_timestamp = 0;
-        u64 current_tick = 1000;
+        u64 current_tick = 1000; // pre-fence tick: must NOT be published
         int short_writes = 0;
-        int long_writes = 0;
+        int deferred_writes = 0;
         std::vector<std::string> write_steps;
 
-        auto write_short = [&](u32) -> bool {
+        CHECK(QP::TrySemiFlushReport(q, [&](u32) {
             ++short_writes;
             return true;
-        };
-        auto write_long = [&](u64 value) -> bool {
-            ++long_writes;
-            guest_timestamp = current_tick;
-            write_steps.emplace_back("timestamp");
-            guest_value = value;
-            write_steps.emplace_back("value");
-            return true;
-        };
-
-        CHECK_FALSE(QP::TrySemiFlushReport(q, write_short, write_long));
+        }));
         CHECK(short_writes == 0);
-        CHECK(long_writes == 1);
-        CHECK(write_steps == std::vector<std::string>{"timestamp", "value"});
-        CHECK(guest_timestamp == 1000);
-        CHECK(guest_value == 0x1122334455667788ULL);
-        CHECK(True(q.flags & QueryFlagBits::IsGuestSynced));
+        CHECK(guest_timestamp == 0);
+        CHECK(guest_value == 0);
+        CHECK(False(q.flags & QueryFlagBits::IsGuestSynced));
+        u64 lit_pos = 0;
+        CHECK_FALSE(words.TakeLit(&owner_token, lit_pos));
 
-        // Second semi-flush is a no-op.
-        current_tick = 2000;
-        CHECK_FALSE(QP::TrySemiFlushReport(q, write_short, write_long));
-        CHECK(long_writes == 1);
-        CHECK(guest_timestamp == 1000);
-
-        // Deferred fence publication runs later with a newer tick: must not overwrite timestamp
-        // and must still report Outcome::Written (not false Outcome::Suppressed).
-        current_tick = 9999;
-        int deferred_writes = 0;
+        // RequestGuestHostSync advances the fence; FinishReport executes at fence-completion tick 5000.
+        current_tick = 5000;
         const auto outcome = QP::FinishReport(
             false, w.cache_mutex, w.cache, World::Page, World::Offset, w.Obtain(), s, q, [&] {
                 ++deferred_writes;
                 guest_timestamp = current_tick;
+                write_steps.emplace_back("timestamp");
                 guest_value = q.value;
+                write_steps.emplace_back("value");
+                (void)words.OnWrite(kDevice, static_cast<u32>(q.value));
             });
         CHECK(outcome == Outcome::Written);
-        CHECK(deferred_writes == 0);
-        CHECK(guest_timestamp == 1000);
-        CHECK(guest_value == 0x1122334455667788ULL);
-        CHECK(s.accumulation == 0x1122334455667788ULL);
-    }
-
-    // Short report: writes 32-bit value, marks IsGuestSynced, skips later deferred write.
-    {
-        World w;
-        FakeQuery q;
-        q.flags = Final | QueryFlagBits::IsHostManaged;
-        q.value = 0xDEADBEEFULL;
-        u32 short_val = 0;
-        int short_writes = 0;
-        int long_writes = 0;
-        CHECK_FALSE(QP::TrySemiFlushReport(
-            q,
-            [&](u32 v) {
-                ++short_writes;
-                short_val = v;
-                return true;
-            },
-            [&](u64) {
-                ++long_writes;
-                return true;
-            }));
-        CHECK(short_writes == 1);
-        CHECK(long_writes == 0);
-        CHECK(short_val == 0xDEADBEEFU);
+        CHECK(deferred_writes == 1);
+        CHECK(write_steps == std::vector<std::string>{"timestamp", "value"});
+        CHECK(guest_timestamp == 5000);
+        CHECK(guest_value == 42ULL);
         CHECK(True(q.flags & QueryFlagBits::IsGuestSynced));
 
-        int deferred_writes = 0;
-        CHECK(QP::PublishDeferred(w.cache_mutex, q, [&] { ++deferred_writes; }));
-        CHECK(deferred_writes == 0);
+        // Counter advances to 43 before poll: latch lit at fence completion still wakes the channel.
+        guest_value = 43ULL;
+        CHECK_FALSE(words.OnWrite(kDevice, 43U));
+        CHECK(words.TakeLit(&owner_token, lit_pos));
+
+        // Subsequent FlushRegion sees IsGuestSynced and requests no sync.
+        CHECK_FALSE(QP::TrySemiFlushReport(q, [&](u32) {
+            ++short_writes;
+            return true;
+        }));
+        CHECK(short_writes == 0);
+        words.Remove(&owner_token);
     }
 
-    // Failed write (unmapped pointer): does not mark IsGuestSynced.
+    // 3. Short fence-gated report (IsFence, e.g. delayed fence payload with IsFinalValueSynced):
+    //    must wait for RequestGuestHostSync rather than releasing the fence prematurely.
+    {
+        World w;
+        FakeStreamer s;
+        auto& q = w.queries[1];
+        q.flags = Final | QueryFlagBits::IsFence;
+        q.value = 99ULL;
+        w.Register(1);
+
+        constexpr u64 kDevice = 0x3000'0300ULL;
+        const int owner_token = 0;
+        FrontWake::SuspendedWords words;
+        REQUIRE(words.Add(&owner_token, kDevice, 99U, FrontWake::SuspendedWords::OpEqual));
+
+        int short_writes = 0;
+        CHECK(QP::TrySemiFlushReport(q, [&](u32) {
+            ++short_writes;
+            return true;
+        }));
+        CHECK(short_writes == 0);
+        CHECK(False(q.flags & QueryFlagBits::IsGuestSynced));
+
+        u32 guest_ram = 0;
+        int deferred_writes = 0;
+        const auto outcome = QP::FinishReport(
+            false, w.cache_mutex, w.cache, World::Page, World::Offset, w.Obtain(), s, q, [&] {
+                ++deferred_writes;
+                guest_ram = static_cast<u32>(q.value);
+                (void)words.OnWrite(kDevice, guest_ram);
+            });
+        CHECK(outcome == Outcome::Written);
+        CHECK(deferred_writes == 1);
+        CHECK(guest_ram == 99U);
+        guest_ram = 100U;
+        u64 lit_pos = 0;
+        CHECK(words.TakeLit(&owner_token, lit_pos));
+        words.Remove(&owner_token);
+    }
+
+    // 4. Failed short write (unmapped pointer): does not mark IsGuestSynced.
     {
         FakeQuery q;
-        q.flags = Final | QueryFlagBits::HasTimestamp | QueryFlagBits::IsHostManaged;
+        q.flags = Final | QueryFlagBits::IsHostManaged;
         q.value = 42;
-        CHECK_FALSE(QP::TrySemiFlushReport(
-            q, [](u32) { return false; }, [](u64) { return false; }));
+        CHECK_FALSE(QP::TrySemiFlushReport(q, [](u32) { return false; }));
         CHECK(False(q.flags & QueryFlagBits::IsGuestSynced));
     }
 
-    // Invalidated or rewritten final reports write nothing and request no host sync.
+    // 5. Invalidated or rewritten reports write nothing and request no host sync (even with HasTimestamp/IsFence).
     for (const auto bit : {QueryFlagBits::IsInvalidated, QueryFlagBits::IsRewritten}) {
         FakeQuery q;
-        q.flags = Final | QueryFlagBits::HasTimestamp | QueryFlagBits::IsHostManaged | bit;
+        q.flags = Final | QueryFlagBits::HasTimestamp | QueryFlagBits::IsFence |
+                  QueryFlagBits::IsHostManaged | bit;
         q.value = 55;
         int writes = 0;
-        CHECK_FALSE(QP::TrySemiFlushReport(
-            q,
-            [&](u32) {
-                ++writes;
-                return true;
-            },
-            [&](u64) {
-                ++writes;
-                return true;
-            }));
+        CHECK_FALSE(QP::TrySemiFlushReport(q, [&](u32) {
+            ++writes;
+            return true;
+        }));
         CHECK(writes == 0);
         CHECK(False(q.flags & QueryFlagBits::IsGuestSynced));
     }
 
-    // Non-final host-managed report requires RequestGuestHostSync(); non-host-managed does not.
+    // 6. Non-final host-managed report requires RequestGuestHostSync(); non-host-managed non-final does not.
     {
         FakeQuery host_q;
         host_q.flags = QueryFlagBits::IsHostManaged;
         int writes = 0;
-        CHECK(QP::TrySemiFlushReport(
-            host_q,
-            [&](u32) {
-                ++writes;
-                return true;
-            },
-            [&](u64) {
-                ++writes;
-                return true;
-            }));
+        CHECK(QP::TrySemiFlushReport(host_q, [&](u32) {
+            ++writes;
+            return true;
+        }));
         CHECK(writes == 0);
 
         FakeQuery guest_q;
         guest_q.flags = QueryFlagBits{};
-        CHECK_FALSE(QP::TrySemiFlushReport(
-            guest_q,
-            [&](u32) {
-                ++writes;
-                return true;
-            },
-            [&](u64) {
-                ++writes;
-                return true;
-            }));
+        CHECK_FALSE(QP::TrySemiFlushReport(guest_q, [&](u32) {
+            ++writes;
+            return true;
+        }));
         CHECK(writes == 0);
     }
 }

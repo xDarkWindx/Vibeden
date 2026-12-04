@@ -162,26 +162,26 @@ Outcome FinishReport(bool early, Mutex& mutex, Cache& cached_queries, const Key&
 }
 
 /// FlushRegion's per-query semi-flush decision, called under the cache mutex.
-/// Publishes a final report once (both timestamp and value for a 16-byte long report) and marks
-/// IsGuestSynced so a later PublishDeferred will not overwrite the already-published timestamp.
-/// Returns true iff the caller must call RequestGuestHostSync().
-template <typename Query, typename WriteShort, typename WriteLong>
-[[nodiscard]] bool TrySemiFlushReport(Query& query, WriteShort&& write_short,
-                                      WriteLong&& write_long) {
+/// Returns true iff the caller must call RequestGuestHostSync() (WaitPendingFences) so the
+/// deferred fence operation runs FinishCounterReport at the agreed fence-completion phase.
+///
+/// Only a short, non-fence report whose value is already final (IsFinalValueSynced) publishes
+/// directly here; `write_short` must emit the complete publication effects (guest RAM store,
+/// uniform write notice, and AcquireAnswer::PublishLandedReport / FrontWake latch notification),
+/// and this helper marks IsGuestSynced so the later deferred fence operation skips re-publishing.
+/// Long reports (HasTimestamp) and fence-gated reports (IsFence) always request host sync so
+/// timestamp capture and fence release happen once at fence completion with full publication effects.
+template <typename Query, typename WriteShort>
+[[nodiscard]] bool TrySemiFlushReport(Query& query, WriteShort&& write_short) {
     if (True(query.flags & (QueryFlagBits::IsInvalidated | QueryFlagBits::IsRewritten |
                             QueryFlagBits::IsGuestSynced))) {
         return false;
     }
+    if (True(query.flags & (QueryFlagBits::HasTimestamp | QueryFlagBits::IsFence))) {
+        return true;
+    }
     if (True(query.flags & QueryFlagBits::IsFinalValueSynced)) {
-        if (True(query.flags & QueryFlagBits::HasTimestamp)) {
-            const bool wrote = write_long(query.value);
-            if (wrote) {
-                query.flags |= QueryFlagBits::IsGuestSynced;
-            }
-            return false;
-        }
-        const bool wrote = write_short(static_cast<u32>(query.value));
-        if (wrote) {
+        if (write_short(static_cast<u32>(query.value))) {
             query.flags |= QueryFlagBits::IsGuestSynced;
         }
         return false;
