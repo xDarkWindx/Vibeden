@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | Parecer pós-Windows em 10.223. D1, DMA e produtor QMD abertos. GR1 e diagnósticos aprovados no diff. | 10.193–10.223 |
+| Desserialização (RFC externa) | D1-B1 segue bloqueado. DMA e QMD aprovados no diff com build integrado pendente. | 10.193–10.224 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8536,3 +8536,56 @@ equivalente no Ocarina. HT3 e DC3 seguem com o próximo diagnóstico de 10.221.
 D1 em 10.222 e sonda C++ com o tradutor real extraído e dois cenários de endereço.
 Testes relatados em 10.221 e rodadas Windows em 10.221–10.222. Correções acima e
 suas reproduções integradas ainda pendentes.
+
+### 10.224 Parecer dos deltas de D1, DMA e QMD sobre `07733cc8` (revisor, 2026-12-04)
+
+**Veredito.** D1-B1 segue bloqueado. DMA esparso e aviso QMD aprovados no diff
+para os casos de 10.223. Build integrado e rodada em jogo pendentes.
+
+- **[B] D1-B1, `a44d2ad0`.** Publicar as faixas em aplicação fecha a janela que
+  já está aberta antes da cópia. O recorte do acesso também evita tratar a área
+  inteira como pedida. Resta a janela durante a cópia. Em 10.222 o Ocarina
+  registrou até 8 sobreposições detectadas após a cópia e 10 ocorrências de
+  Gather durante a cópia por relatório. Na sonda com os dois caminhos de pouso
+  do diff, a CPU grava `e1 e2` antes de a cópia em andamento sobrescrever aqueles
+  bytes. A RAM termina em `11 22 33 44`, em vez de `e1 e2 33 44`. O
+  caminho retira a marca de limpeza, mas a leitura segue sem nova tentativa
+  (`read_downloads.h:486–512,590–657`, `gpu.cpp:541–561`). O teste do diff
+  para Gather durante a cópia abre a janela depois de copiar os bytes e
+  verifica apenas a marcação (`read_downloads.cpp:1073–1106`).
+  **Para o planejador:** parar as correções baseadas só na verificação posterior.
+  Auditar a ordem entre a escrita da CPU, sua aplicação e a entrega ao leitor.
+  Eu manteria a antecipação onde essa ordem é garantida. Para o pedido em
+  conflito, usaria a rota que aplica primeiro as escritas da CPU e só então
+  entrega o trecho ainda devido pela GPU, fora da trava longa. O caminho de
+  recuperação também precisa dessa garantia quando houver outro Gather,
+  inclusive no limite de tentativas. O teste de fechamento deve escrever
+  efetivamente dados concorrentes, exercitar o caminho normal e o em lote,
+  e comparar os quatro bytes no leitor.
+- **[D] Custo de D1.** A publicação copia as faixas e acrescenta uma trava a
+  cada lote não vazio, inclusive fora do aproveitamento de cópias antecipadas
+  (`gpu.cpp:200–270`, `gpu_dirty_memory_manager.h:424–458`). Medir no FE,
+  especialmente tempo da GPUBack, espera do leitor e cauda. Se o custo
+  aparecer, publicar apenas nos modos que consomem as faixas e reaproveitar o
+  armazenamento do lote. Sem queda medida nesta revisão.
+- **DMA, `cee8ec0e`.** A prova de continuidade e o clear por segmentos
+  fecham o caso de página adjacente alheia registrado em 10.223.
+  **[D]** Se um comando de quatro bytes começar em `0x1ffe` e alcançar uma
+  página descontínua registrada, o segmento pode ter tamanho múltiplo de
+  quatro e começar no meio do padrão. A sonda produziu `11 22 33 44` no
+  cache simulado e `33 44 11 22` na RAM nesse segmento
+  (`buffer_cache.h:1577–1622`, `maxwell_dma.cpp:101–117`). O emulador recebe
+  o endereço cru nesse ramo. Falta confirmar que comandos de jogo ou o
+  hardware admitem esse alinhamento. Ao confirmar, preservar a posição do
+  padrão a partir do início do comando ou desviar o comando inteiro para a
+  escrita coerente antes de alterar o cache.
+- **QMD, `a63f3879`.** A publicação para uniformes e acquire agora usa o
+  deslocamento da palavra, com época conservadora para tradução instável ou
+  sem continuidade. Fecha o endereço incorreto de 10.223
+  (`guest_write_notice.h:56–71`, `kepler_compute.cpp:371–385`).
+
+**Rodou.** Três diffs e chamadores revisados. Sonda C++ com os corpos do pouso
+individual e em lote e de `DMAClear`, com faixas, mapa e memória simulados.
+Reproduziu a perda de bytes em D1 e a divergência de padrão na borda do DMA.
+Os contadores Windows de 10.222 registraram as janelas de D1, sem identificar
+os bytes entregues ao jogo.

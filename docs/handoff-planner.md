@@ -3,14 +3,14 @@
 Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- **D1-B1:** 10.222 reproduz sobrescrita de CPU quando Gather já recolheu a faixa. Fechar o desenho antes do próximo delta.
+- **D1-B1:** 10.224 reproduz perda de escrita concorrente durante a cópia. Fechar o contrato de entrega ao leitor antes do próximo delta.
 - **Windows:** `6419ecd0` rodou 17 partidas em `0eaab5bb`. GR1 passou em buffers e falta textura. UB2 passou em pool-verify, com verificação por slot pendente. Hash em experiência.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 10.222 e 10.67, `plan.md`, `windows-pending.md`.
+- `critical-path-study.md` 10.224 e 10.222, `plan.md`, `windows-pending.md`.
 
 ## 3. Passagens em aberto
-- Parecer dos seis diffs em 10.223. D1-B1 permanece. DMA esparso e endereço QMD aguardam correção. GR2 e BW3 aguardam teste integrado.
+- DMA esparso e aviso QMD aprovados no diff para os casos de 10.223. GR2 e BW3 aguardam teste integrado.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/*-ui-temas.md`, `tools/qt-library-harness/`).
