@@ -101,14 +101,16 @@ void MaxwellDMA::Launch() {
         if (regs.launch_dma.remap_enable != 0 && is_const_a_dst) {
             const u32 component_size = regs.remap_const.component_size_minus_one + 1;
             ASSERT(component_size == 1 || component_size == 2 || component_size == 4);
+            bool cleared_in_cache = false;
             if (component_size == 4) {
-                accelerate.BufferClear(regs.offset_out, regs.line_length_in, regs.remap_const.remap_consta_value);
+                cleared_in_cache = accelerate.BufferClear(regs.offset_out, regs.line_length_in,
+                                                          regs.remap_const.remap_consta_value);
             }
             read_buffer.resize_destructive(regs.line_length_in * sizeof(u32));
             std::ranges::fill(std::span<u32>(reinterpret_cast<u32*>(read_buffer.data()), regs.line_length_in), regs.remap_const.remap_consta_value);
             const auto size = static_cast<size_t>(regs.line_length_in) * component_size;
             memory_manager.WriteBlockUnsafe(regs.offset_out, reinterpret_cast<u8*>(read_buffer.data()), size);
-            if (component_size != 4 && size != 0) {
+            if (!cleared_in_cache && size != 0) {
                 // BC3-B7: the store went behind the CPU dirty bits; the buffer cache's generation of it goes up.
                 VideoCommon::NoteMappedGuestWrite(memory_manager, regs.offset_out, size,
                                                   [this](DAddr addr, u64 mapped_size) {

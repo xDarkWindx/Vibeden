@@ -1561,14 +1561,14 @@ bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
 
 template <class P>
 bool BufferCache<P>::DMAClearDevice(DAddr cpu_dst_address, u64 amount, u32 value) {
+    const size_t size = amount * sizeof(u32);
     // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: a write by command (amount is in words here).
-    VideoCommon::BackStats::NoteUnifiedMemoryWrite(cpu_dst_address, amount * sizeof(u32));
-    const bool dest_dirty = IsRegionRegistered(cpu_dst_address, amount);
+    VideoCommon::BackStats::NoteUnifiedMemoryWrite(cpu_dst_address, size);
+    const bool dest_dirty = IsRegionRegistered(cpu_dst_address, size);
     if (!dest_dirty) {
         return false;
     }
 
-    const size_t size = amount * sizeof(u32);
     ClearDownload(cpu_dst_address, size, VideoCommon::LotCensus::ClearSite::DMAClearDevice);
     gpu_modified_ranges.Subtract(cpu_dst_address, size);
 

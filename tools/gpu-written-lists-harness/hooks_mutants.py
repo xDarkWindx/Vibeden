@@ -33,6 +33,8 @@ MUTATIONS = {
                                         "    InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);\n    NoteGuestWrite(dest_address, copy_size + 1);\n"),
     "keep-dma-clear-not-noted": ("    NoteGuestWrite(cpu_dst_address, size);\n", ""),
     "keep-dma-clear-notes-words": ("    NoteGuestWrite(cpu_dst_address, size);\n", "    NoteGuestWrite(cpu_dst_address, amount);\n"),
+    "dma-clear-checks-words": ("    const bool dest_dirty = IsRegionRegistered(cpu_dst_address, size);\n",
+                               "    const bool dest_dirty = IsRegionRegistered(cpu_dst_address, amount);\n"),
     "keep-dma-copy-not-noted": ("    NoteGuestWrite(cpu_dest_address, amount);\n    return true;", "    return true;"),
     "keep-dma-copy-notes-the-source": ("    NoteGuestWrite(cpu_dest_address, amount);\n    return true;", "    NoteGuestWrite(cpu_src_address, amount);\n    return true;"),
     "keep-download-not-noted": ("            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",
@@ -164,7 +166,8 @@ SITE_MUTATIONS = {
     "keep-remap-const-notes-components": ("dma", DMA_NOTICE, DMA_NOTICE.replace("size,", "regs.line_length_in,")),
     "keep-remap-const-wrong-address": ("dma", "rasterizer->NoteDirectGuestWrite(addr, mapped_size);",
                                        "rasterizer->NoteDirectGuestWrite(addr + 1, mapped_size);"),
-    "keep-remap-const-only-bytes": ("dma", "if (component_size != 4 && size != 0) {", "if (component_size == 1 && size != 0) {"),
+    "keep-remap-const-only-bytes": ("dma", "if (!cleared_in_cache && size != 0) {", "(void)cleared_in_cache;\n            if (component_size == 1 && size != 0) {"),
+    "keep-remap-const-ignores-clear-false": ("dma", "if (!cleared_in_cache && size != 0) {", "(void)cleared_in_cache;\n            if (component_size != 4 && size != 0) {"),
 }
 
 # docs/gpu-produced-data-plan.md 15.68 (LW-B1): the guest's recheck after a held answer of the mirror, mutated in a copy

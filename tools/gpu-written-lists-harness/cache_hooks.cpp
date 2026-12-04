@@ -329,9 +329,11 @@ struct HookCache {
         return AnyGpu(address, size);
     }
     bool registered = true; ///< false: the buffer is gone (15.40)
+    u64 registered_begin = Base;
+    u64 registered_end = Base + Size;
     bool cache_held_without_asking = false; ///< CpuWrite collects without OnCPUWrite (15.59 case)
     bool IsRegionRegistered(u64 address, u64 size) const {
-        return registered && address < Base + Size && address + size > Base;
+        return registered && address < registered_end && address + size > registered_begin;
     }
     void ClearDownload(u64, u64, VideoCommon::LotCensus::ClearSite = VideoCommon::LotCensus::ClearSite::WriteMemory) {}
     // BC3-B7: the members the extracted writers use. One buffer (the whole stand-in) and an identity GPU mapping.
@@ -444,7 +446,15 @@ struct HookCache {
                 }
             }
         }
-        void ClearBuffer(Buffer&, u32, u64, u32) {}
+        struct ClearRecord {
+            u32 offset{};
+            u64 size{};
+            u32 value{};
+        };
+        std::vector<ClearRecord> clears;
+        void ClearBuffer(Buffer&, u32 offset, u64 size, u32 value) {
+            clears.push_back(ClearRecord{offset, size, value});
+        }
         /// B2-B2: the scheduler calls of a write synchronization (none may run inside a buffer operation's scope).
         int finishes{};
         int waits{};
@@ -1313,6 +1323,21 @@ TEST_CASE("keep writers: DMAClear notes the bytes of the clear (the amount is in
     unregistered.registered = false; // no buffer: the clear is the guest's, nothing of the cache's to note
     CHECK_FALSE(unregistered.DMAClear(at, 5, 0));
     CHECK(unregistered.guest_writes.empty());
+
+    // A buffer that intersects only the last quarter of the clear (past `at + amount` bytes, inside `at + amount * 4`)
+    // must still be found, cleared and invalidated.
+    HookCache tail;
+    constexpr u64 words = 16; // 64 bytes total; last quarter is [at + 48, at + 64)
+    tail.registered_begin = at + 3 * words;
+    tail.registered_end = at + words * sizeof(u32);
+    GpuModify(tail, tail.registered_begin, words);
+    REQUIRE(tail.DMAClear(at, words, 0x12345678));
+    CHECK_FALSE(tail.AnyGpu(tail.registered_begin, words));
+    REQUIRE(tail.runtime.clears.size() == 1);
+    CHECK(tail.runtime.clears[0].offset == at - HookCache::Base);
+    CHECK(tail.runtime.clears[0].size == words * sizeof(u32));
+    CHECK(tail.runtime.clears[0].value == 0x12345678);
+    CHECK(tail.guest_writes == Writes{{at, words * sizeof(u32)}});
 }
 
 TEST_CASE("keep writers: DMACopy notes the destination, with the amount it copied", "[gpu-written-hooks][keep-writers]") {
@@ -1606,8 +1631,10 @@ struct RemapConstSite {
     } regs{};
     struct Accelerate {
         std::vector<std::pair<GPUVAddr, u32>> clears;
-        void BufferClear(GPUVAddr address, u32 amount, u32) {
+        bool clear_result = true;
+        bool BufferClear(GPUVAddr address, u32 amount, u32) {
             clears.emplace_back(address, amount);
+            return clear_result;
         }
     };
     struct Rasterizer {
@@ -1693,8 +1720,9 @@ TEST_CASE("keep writers: the texture cache's buffer download notes each mapped s
 
 TEST_CASE("keep writers: remap_const notes the bytes it stored for components of 1 and 2 bytes, per mapped segment",
           "[gpu-written-hooks][keep-writers]") {
-    const auto run = [](u32 component_size, GPUVAddr at, u32 count) {
+    const auto run = [](u32 component_size, GPUVAddr at, u32 count, bool clear_result = true) {
         VideoCommon::RemapConstSite site;
+        site.rasterizer_storage.accelerate.clear_result = clear_result;
         site.regs.launch_dma.remap_enable = 1;
         site.regs.remap_const.dst_x = VideoCommon::RemapConst::Swizzle::CONST_A;
         site.regs.remap_const.component_size_minus_one = component_size - 1;
@@ -1715,10 +1743,20 @@ TEST_CASE("keep writers: remap_const notes the bytes it stored for components of
         const auto site = run(1, at, 0x30);
         CHECK(site.rasterizer_storage.notes == Notes{{2 * Page - 0x10, 0x10}, {2 * Page, 0x20}});
     }
-    SECTION("4-byte components go through the accelerated clear, which notes in the buffer cache: nothing here") {
-        const auto site = run(4, at, 0x8);
+    SECTION("4-byte components handled by the accelerated clear already noted in the buffer cache: nothing here") {
+        const auto site = run(4, at, 0x8, true);
         CHECK(site.rasterizer_storage.accelerate.clears == std::vector<std::pair<GPUVAddr, u32>>{{at, 0x8}});
         CHECK(site.rasterizer_storage.notes.empty());
+    }
+    SECTION("4-byte components when BufferClear returns false still write RAM and note every mapped segment") {
+        const auto site = run(4, at, 0x8, false);
+        CHECK(site.rasterizer_storage.accelerate.clears == std::vector<std::pair<GPUVAddr, u32>>{{at, 0x8}});
+        CHECK(site.memory_manager.written == std::vector<std::pair<GPUVAddr, std::size_t>>{{at, 0x20}});
+        CHECK(site.memory_manager.bytes[2 * Page - 0x10 + 0] == 0xd4);
+        CHECK(site.memory_manager.bytes[2 * Page - 0x10 + 1] == 0xc3);
+        CHECK(site.memory_manager.bytes[2 * Page - 0x10 + 2] == 0xb2);
+        CHECK(site.memory_manager.bytes[2 * Page - 0x10 + 3] == 0xa1);
+        CHECK(site.rasterizer_storage.notes == Notes{{2 * Page - 0x10, 0x10}, {2 * Page, 0x10}});
     }
     SECTION("nothing stored, nothing told") {
         const auto site = run(2, at, 0);
