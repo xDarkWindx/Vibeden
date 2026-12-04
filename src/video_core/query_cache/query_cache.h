@@ -382,14 +382,17 @@ void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* strea
         // docs/draw-path-plan.md 27 (the QMD feed): the words land here; a producer's scope on the split's back
         // publishes them for the front (nothing outside a scope: a deferred operation on another thread).
         const u64 device = (early_page << Core::DEVICE_PAGEBITS) | early_offset;
+        const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
         if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
             u64 timestamp = impl->gpu.GetTicks();
             std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
             std::memcpy(pointer, &query_base->value, sizeof(query_base->value));
+            impl->rasterizer.NoteExternalUniformWrite(device, sizeof(u64) * 2);
             Tegra::Engines::AcquireAnswer::PublishLandedReport(device, query_base->value, true);
         } else {
             u32 value = static_cast<u32>(query_base->value);
             std::memcpy(pointer, &value, sizeof(value));
+            impl->rasterizer.NoteExternalUniformWrite(device, sizeof(value));
             Tegra::Engines::AcquireAnswer::PublishLandedReport(device, value, false);
         }
     };
@@ -536,6 +539,7 @@ bool QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
         if (!VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering) &&
             counter_type == QueryType::Payload) {
             const auto write_payload = [&] {
+                const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
                 if (has_timestamp) {
                     u64 timestamp = impl->gpu.GetTicks();
                     u64 value = static_cast<u64>(payload);
@@ -545,6 +549,7 @@ bool QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
                     std::memcpy(pointer, &payload, sizeof(payload));
                 }
                 // docs/draw-path-plan.md 27 (the QMD feed): published for the split's front inside a producer's scope.
+                impl->rasterizer.NoteExternalUniformWrite(cpu_addr, has_timestamp ? sizeof(u64) * 2 : sizeof(payload));
                 Tegra::Engines::AcquireAnswer::PublishLandedReport(cpu_addr, payload, has_timestamp);
             };
             VideoCommon::QueryPublication::PublishEarly(

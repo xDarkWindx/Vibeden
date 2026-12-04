@@ -37,6 +37,7 @@
 #include "shader_recompiler/shader_info.h"
 #include "core/policy_registry.h"
 #include "shader_recompiler/storage_write_extent.h"
+#include "video_core/buffer_cache/verify_uniform_write_log.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
@@ -351,6 +352,7 @@ public:
     /// Caller holds mutex. A guest write that bypassed the CPU dirty-bit path.
     void NoteGuestWrite(DAddr device_addr, u64 size) {
         memory_tracker.RaiseDirtyGenerationRange(device_addr, size);
+        NoteUniformWrite(device_addr, size);
     }
 
     bool OnCPUWrite(DAddr device_addr, u64 size);
@@ -703,8 +705,66 @@ public:
         pending_quiet_uniform_writes.emplace_back(addr, size);
     }
 
+    [[nodiscard]] VerifyUniformWriteLog::WriteScope BeginExternalUniformWrite() {
+        return VerifyUniformWriteLog::WriteScope{verify_uniform_writes.get()};
+    }
+
+    /// Called after storing guest bytes, without buffer_cache.mutex.
+    void NoteExternalUniformWrite(DAddr addr, u64 size) noexcept {
+        if (size == 0) {
+            return;
+        }
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if ((kept_page_filter.load(std::memory_order_relaxed) & KeepPageMask(addr, size)) == 0) {
+            return;
+        }
+
+        const auto publish = [&] { return PublishExternalUniformPages(addr, size); };
+        if (verify_uniform_writes) [[unlikely]] {
+            const DAddr end = addr + size;
+            verify_uniform_writes->PublishWrite(addr, end, publish);
+        } else {
+            publish();
+        }
+    }
+
+    bool PublishExternalUniformPages(DAddr addr, u64 size) noexcept {
+        const u64 first_page = addr >> 12;
+        const DAddr last_addr = addr + size - 1;
+        const u64 pages = (last_addr >> 12) - first_page + 1;
+        if (addr + size <= addr || pages > 0xffff) {
+            external_quiet_epoch.fetch_add(1, std::memory_order_release);
+            return true;
+        }
+        const u64 packed = (first_page << 16) | pages;
+        auto& entry = pending_external_uniform_pages[first_page % pending_external_uniform_pages.size()];
+        u64 expected = 0;
+        if (!entry.compare_exchange_strong(expected, packed, std::memory_order_seq_cst) &&
+            expected != packed) {
+            external_quiet_epoch.fetch_add(1, std::memory_order_release);
+            return true;
+        }
+        has_external_uniform_pages.store(true, std::memory_order_seq_cst);
+        return false;
+    }
+
+    void PublishUniformKeepPages(DAddr addr, u64 size) noexcept {
+        const u64 mask = KeepPageMask(addr, size);
+        if ((kept_page_filter.load(std::memory_order_relaxed) & mask) != mask) {
+            kept_page_filter.fetch_or(mask, std::memory_order_seq_cst);
+        }
+    }
+
     void NoteExternalQuietUniformWrite() noexcept {
-        external_quiet_epoch.fetch_add(1, std::memory_order_release);
+        const auto publish = [&] {
+            external_quiet_epoch.fetch_add(1, std::memory_order_release);
+            return true;
+        };
+        if (verify_uniform_writes) [[unlikely]] {
+            verify_uniform_writes->PublishWrite(0, 0, publish);
+        } else {
+            publish();
+        }
     }
 
     void InvalidateAllUniformKeeps() noexcept {
@@ -743,7 +803,7 @@ public:
     /// live uniform keep lets NoteUniformWrite return without the 160-slot sweep when a write touches none of them. It may
     /// only err toward sweeping: bits are added in SetUniformKeep and dropped only when kept_uniform_count reaches zero (a
     /// keep that is replaced or cleared leaves its bits behind, which costs a sweep and never a missed invalidation).
-    /// Guarded by buffer_cache.mutex, like the keeps themselves.
+    /// The experiment controls the locked sweep; external writers always consult the atomic filter.
     [[nodiscard]] static bool KeepPageFilterEnabled() {
         static const bool on = [] {
             const char* v = std::getenv("EDEN_KEEP_PAGE_FILTER");
@@ -773,6 +833,7 @@ public:
         if (stage >= NUM_STAGES || slot >= NUM_GRAPHICS_UNIFORM_BUFFERS) {
             return;
         }
+        PublishUniformKeepPages(addr, size);
         auto& k = uniform_keeps[stage][slot];
         if (!k.kept) {
             ++kept_uniform_count;
@@ -790,9 +851,6 @@ public:
             // let a write skip the keep's invalidation. Classified again at the release (a page with a keep is never quiet).
             write_keeper->Revoke(addr, size);
         }
-        if (KeepPageFilterEnabled()) {
-            kept_page_filter |= KeepPageMask(addr, size);
-        }
     }
 
     void NoteUniformWrite(DAddr addr, u64 size) noexcept {
@@ -806,7 +864,7 @@ public:
             NoteUniformWriteByIndex(addr, write_end);
             return;
         }
-        if (KeepPageFilterEnabled()) {
+        if (!verify_uniform_writes && KeepPageFilterEnabled()) {
             if ((KeepPageMask(addr, write_end - addr) & kept_page_filter) == 0) {
                 ++keep_filter_skips;
                 return;
@@ -854,12 +912,8 @@ public:
         keep_index_counts.compared += decision.compared ? 1 : 0;
         if (decision.disagree) [[unlikely]] {
             ++keep_index_counts.disagree;
-            static Common::LogBudget disagree_budget{20};
-            if (const auto note = disagree_budget.Next(); note.log) {
-                LOG_ERROR(HW_GPU,
-                          "[UniformKeepIndex] verify disagree #{}: write addr={:#x} size={:#x}: the page index would not "
-                          "have ended the same keeps as the sweep",
-                          note.total, addr, write_end - addr);
+            if (!defer_uniform_index_log) {
+                LogUniformIndexDisagreement(addr, write_end - addr);
             }
         }
         UniformKeepIndex::ForEachSlot(decision.ended, [&](size_t slot) {
@@ -871,6 +925,14 @@ public:
                 kept_page_filter = 0;
             }
         });
+    }
+
+    static void LogUniformIndexDisagreement(DAddr addr, u64 size) {
+        static Common::LogBudget budget{20};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU, "[UniformKeepIndex] verify disagree #{}: write addr={:#x} size={:#x}",
+                      note.total, addr, size);
+        }
     }
 
     /// docs/critical-path-study.md 10.143 (BW1): the recursive mutex of before, with the hooks of the write states' holder
@@ -1490,7 +1552,7 @@ private:
     std::array<std::array<UniformKeepEntry, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
         uniform_keeps{};
     u32 kept_uniform_count = 0;
-    u64 kept_page_filter = 0; ///< EDEN_KEEP_PAGE_FILTER: superset of the pages of the live keeps
+    std::atomic<u64> kept_page_filter{0}; ///< Superset of the pages of the live keeps
     /// uniform_keep_index (10.145 UB1): the slots of uniform_keeps as the ledger's owner names them, and the owner (null
     /// with sweep, or where no keep is ever set: OpenGL, uniform_keep_reuse=off). Guarded by mutex, as the keeps.
     static constexpr size_t KEEP_SLOTS = size_t{NUM_STAGES} * NUM_GRAPHICS_UNIFORM_BUFFERS;
@@ -1538,10 +1600,19 @@ private:
     const void* last_ubo_channel_state = nullptr;
     const void* last_ubo_gpu_memory = nullptr;
     u64 last_ubo_map_gen = 0;
+    std::array<std::atomic<u64>, 64> pending_external_uniform_pages{};
+    std::atomic<bool> has_external_uniform_pages{false};
     std::atomic<u64> external_quiet_epoch{0};
     u64 seen_external_quiet_epoch = 0;
     boost::container::small_vector<std::pair<DAddr, u64>, 16> pending_quiet_uniform_writes{};
     bool quiet_uniform_writes_lost = false;
+    std::unique_ptr<VerifyUniformWriteLog> verify_uniform_writes;
+    u64 uniform_stage_drain_seq{};
+    bool defer_uniform_index_log{};
+    u64 ubo_verify_incomplete{};
+    u64 ubo_verify_overflow{};
+    u64 ubo_verify_global{};
+    u64 ubo_verify_concurrent{};
     u64 ubo_verify_checked = 0;
     u64 ubo_verify_mismatches = 0;
 

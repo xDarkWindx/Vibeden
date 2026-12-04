@@ -357,7 +357,9 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                     auto add_release = [this, address, payload, target] {
                         if (target.bound) {
                             VideoCommon::RenderPages::NoteStreamWrite(&memory_manager, address, sizeof(u32));
+                            const auto uniform_write = rasterizer->BeginExternalUniformWrite();
                             const u32 bound_value = memory_manager.AddU32AtDevice(target.device, payload);
+                            rasterizer->NoteExternalUniformWrite(target.device, sizeof(u32));
                             AA::PublishLanded(target.device, bound_value);
                             return;
                         }
@@ -368,15 +370,19 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                         VideoCommon::RenderPages::NoteStreamWrite(&memory_manager, address, sizeof(u32));
                         // The generation around both translations (the write's and ours): the word published is the
                         // word written, or nothing is published (a remap in between).
+                        const auto uniform_write = rasterizer->BeginExternalUniformWrite();
                         const u64 generation = memory_manager.CommandMapGeneration();
                         const u32 value = memory_manager.Read<u32>(address) + payload;
                         memory_manager.Write<u32>(address, value);
-                        if (AA::publishing.active) [[unlikely]] {
-                            const auto device = memory_manager.GpuToCpuAddress(address);
-                            if (device && VideoCommon::MapGeneration::Stable(generation) &&
-                                memory_manager.CommandMapGeneration() == generation) {
+                        const auto device = memory_manager.GpuToCpuAddress(address, sizeof(u32));
+                        if (device && VideoCommon::MapGeneration::Stable(generation) &&
+                            memory_manager.CommandMapGeneration() == generation) {
+                            rasterizer->NoteExternalUniformWrite(*device, sizeof(u32));
+                            if (AA::publishing.active) [[unlikely]] {
                                 AA::PublishLanded(*device, value);
                             }
+                        } else {
+                            rasterizer->NoteExternalUniformEpoch();
                         }
                     };
                     // In every release_landing mode it lands as the back runs it unless the fences are delayed (with

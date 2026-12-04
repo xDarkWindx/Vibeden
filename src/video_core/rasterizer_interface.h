@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include "video_core/buffer_cache/verify_uniform_write_log.h"
 #include "common/common_types.h"
 #include "common/polyfill_thread.h"
 #include "common/settings.h"
@@ -176,6 +177,11 @@ public:
 
     /// Notify rasterizer that any caches of the specified region should be invalidated
     /// Guest write at a device address which bypassed ordinary cache invalidation.
+    virtual VideoCommon::VerifyUniformWriteLog::WriteScope BeginExternalUniformWrite() {
+        return VideoCommon::VerifyUniformWriteLog::WriteScope{nullptr};
+    }
+    virtual void NoteExternalUniformWrite(DAddr addr, u64 size) {}
+    virtual void NoteExternalUniformEpoch() {}
     virtual void NoteDirectGuestWrite(DAddr addr, u64 size) {}
 
     virtual void InvalidateRegion(DAddr addr, u64 size,

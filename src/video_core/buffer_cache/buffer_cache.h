@@ -79,6 +79,9 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
         }
         // docs/critical-path-study.md 10.145 (UB1): with sweep (the default) no owner exists and NoteUniformWrite tests a
         // null pointer. Keeps are only set on this path, and only with uniform_keep_reuse other than off.
+        if (Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Verify) {
+            verify_uniform_writes = std::make_unique<VerifyUniformWriteLog>();
+        }
         const auto keep_index = Core::Policy::Session().uniform_keep_index;
         if (keep_index != Core::Policy::UniformKeepIndex::Sweep) {
             if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
@@ -212,6 +215,17 @@ void BufferCache<P>::RunGarbageCollector() {
 
 template <class P>
 void BufferCache<P>::DrainQuietUniformWrites() noexcept {
+    if (has_external_uniform_pages.load(std::memory_order_acquire)) {
+        // Pair the clear and scan with the producer's slot publication and flag store.
+        has_external_uniform_pages.store(false, std::memory_order_seq_cst);
+        for (auto& entry : pending_external_uniform_pages) {
+            if (entry.load(std::memory_order_seq_cst) == 0) {
+                continue;
+            }
+            const u64 packed = entry.exchange(0, std::memory_order_acq_rel);
+            NoteUniformWrite((packed >> 16) << 12, (packed & 0xffff) << 12);
+        }
+    }
     const u64 ext = external_quiet_epoch.load(std::memory_order_acquire);
     const u64 map_gen = gpu_memory ? gpu_memory->CommandMapGeneration() : 0;
     if (ext != seen_external_quiet_epoch || quiet_uniform_writes_lost ||
@@ -317,10 +331,13 @@ void BufferCache<P>::TickFrame() {
     }
     async_buffers_death_ring.clear();
     FreeListPageCopies(false);
-    if (Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Verify &&
-        (frame_tick % 60) == 0 && ubo_verify_checked > 0) {
-        LOG_INFO(HW_GPU, "[UniformKeep] verify stats: frame={} checked={} mismatches={}",
-                 frame_tick, ubo_verify_checked, ubo_verify_mismatches);
+    if (verify_uniform_writes && (frame_tick % 60) == 0) {
+        LOG_INFO(HW_GPU,
+                 "[UniformKeep] verify stats: frame={} checked={} missed_invalidation={} "
+                 "concurrent_external_write={} inconclusive_overflow={} inconclusive_global_epoch={} "
+                 "inconclusive_incomplete_pub={}",
+                 frame_tick, ubo_verify_checked, ubo_verify_mismatches, ubo_verify_concurrent,
+                 ubo_verify_overflow, ubo_verify_global, ubo_verify_incomplete);
     }
     if (KeepPageFilterEnabled() && (frame_tick % 600) == 0 && keep_filter_skips + keep_filter_sweeps > 0) {
         LOG_INFO(HW_GPU, "[UniformKeep] page filter: frame={} skipped_sweeps={} swept={}", frame_tick, keep_filter_skips,
@@ -1427,7 +1444,6 @@ bool BufferCache<P>::DMACopyDevice(DAddr cpu_src_address, DAddr cpu_dest_address
     }
 
     ClearDownload(cpu_dest_address, amount, VideoCommon::LotCensus::ClearSite::DMACopyDevice);
-    NoteUniformWrite(cpu_dest_address, amount);
 
     BufferId buffer_a;
     BufferId buffer_b;
@@ -1512,7 +1528,6 @@ bool BufferCache<P>::DMAClearDevice(DAddr cpu_dst_address, u64 amount, u32 value
     }
 
     const size_t size = amount * sizeof(u32);
-    NoteUniformWrite(cpu_dst_address, size);
     ClearDownload(cpu_dst_address, size, VideoCommon::LotCensus::ClearSite::DMAClearDevice);
     gpu_modified_ranges.Subtract(cpu_dst_address, size);
 
@@ -2457,7 +2472,17 @@ void BufferCache<P>::BindHostDrawIndirectBuffers() {
 
 template <class P>
 void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage) {
-    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+    if (verify_uniform_writes) [[unlikely]] {
+        const u64 disagreements = keep_index_counts.disagree;
+        defer_uniform_index_log = true;
+        uniform_stage_drain_seq =
+            verify_uniform_writes->DrainStage([&] { DrainQuietUniformWrites(); });
+        defer_uniform_index_log = false;
+        if (keep_index_counts.disagree != disagreements) {
+            LOG_ERROR(HW_GPU, "[UniformKeepIndex] verify disagreements during stage drain: {}",
+                      keep_index_counts.disagree - disagreements);
+        }
+    } else if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         DrainQuietUniformWrites();
     }
     u32 dirty = ~0U;
@@ -2567,19 +2592,45 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 if (keep.kept && keep.addr == device_addr && keep.size == size) {
                     if (ubo_verify) {
                         tmp_buffer.resize_destructive(size);
-                        device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size);
-                        bool comparable = false;
-                        const bool ok = runtime.VerifyKeptUniform(
-                            stage, index, device_addr, std::span<const u8>{tmp_buffer.data(), size}, comparable);
-                        if (comparable) {
-                            ++ubo_verify_checked;
-                            if (!ok) {
-                                ++ubo_verify_mismatches;
-                                static Common::LogBudget mismatch_budget{20};
-                                if (const auto note = mismatch_budget.Next(); note.log) {
-                                    LOG_ERROR(HW_GPU,
-                                              "[UniformKeep] verify mismatch #{}: stage={} slot={} addr={:#x} size={:#x}",
-                                              note.total, stage, index, device_addr, size);
+                        bool unmapped = false;
+                        const auto read_end = verify_uniform_writes->Read([&] {
+                            device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size, &unmapped);
+                        });
+                        if (unmapped) {
+                            LOG_ERROR(HW_Memory, "[UniformKeep] unmapped device read at {:#x}, size={}",
+                                      device_addr, size);
+                        }
+                        if (!read_end) {
+                            ++ubo_verify_incomplete;
+                        } else {
+                            bool comparable = false;
+                            const bool ok = runtime.VerifyKeptUniform(
+                                stage, index, device_addr, std::span<const u8>{tmp_buffer.data(), size}, comparable);
+                            if (comparable && ok) {
+                                ++ubo_verify_checked;
+                            } else if (comparable) {
+                                using Mismatch = VerifyUniformWriteLog::Mismatch;
+                                switch (verify_uniform_writes->Classify(uniform_stage_drain_seq, *read_end,
+                                                                       device_addr, device_addr + size)) {
+                                case Mismatch::ConcurrentExternalWrite:
+                                    ++ubo_verify_concurrent;
+                                    break;
+                                case Mismatch::Overflow:
+                                    ++ubo_verify_overflow;
+                                    break;
+                                case Mismatch::GlobalEpoch:
+                                    ++ubo_verify_global;
+                                    break;
+                                case Mismatch::MissedInvalidation:
+                                    ++ubo_verify_checked;
+                                    ++ubo_verify_mismatches;
+                                    static Common::LogBudget mismatch_budget{20};
+                                    if (const auto note = mismatch_budget.Next(); note.log) {
+                                        LOG_ERROR(HW_GPU,
+                                                  "[UniformKeep] verify mismatch #{}: stage={} slot={} addr={:#x} size={:#x}",
+                                                  note.total, stage, index, device_addr, size);
+                                    }
+                                    break;
                                 }
                             }
                         }
@@ -2604,6 +2655,9 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 draw_stats.uniform_fast_bytes += size;
             }
             if (!BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full)) {
+                if (track_keep) {
+                    PublishUniformKeepPages(device_addr, size);
+                }
                 if (ubo_verify && track_keep) {
                     tmp_buffer.resize_destructive(size);
                     device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size);
@@ -4566,7 +4620,6 @@ bool BufferCache<P>::InlineMemory(DAddr dest_address, size_t copy_size,
 template <class P>
 void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_size,
                                                 std::span<const u8> inlined_buffer) {
-    NoteUniformWrite(dest_address, copy_size);
     NoteListPageBufferMutation(dest_address, copy_size, VideoCommon::ListPageCopies::MutationKind::Inline); // LW-2
     if (read_back_async && !read_downloads.Empty()) [[unlikely]] {
         // docs/draw-path-plan.md 32.186 (trap-async): a held CPU write applied (or inline data) over a read download in

@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <span>
@@ -28,6 +29,7 @@
 #include <ranges>
 #include "common/scratch_buffer.h"
 #include "common/slot_vector.h"
+#include "video_core/buffer_cache/verify_uniform_write_log.h"
 #include "video_core/texture_cache/pending_download.h"
 #include "video_core/texture_cache/pending_framebuffer_removals.h"
 #include "video_core/texture_cache/resolve_stats.h"
@@ -187,6 +189,14 @@ public:
         frame_stats_recorder = recorder;
     }
 
+    void SetExternalGuestWriteNotices(std::function<void(DAddr, u64)> notice,
+                                      std::function<void()> fallback,
+                                      std::function<VerifyUniformWriteLog::WriteScope()> begin) {
+        external_guest_write = std::move(notice);
+        external_guest_write_fallback = std::move(fallback);
+        begin_external_guest_write = std::move(begin);
+    }
+
     /// Return a constant reference to the given image view id
     [[nodiscard]] const ImageView& GetImageView(ImageViewId id) const noexcept;
 
@@ -286,8 +296,8 @@ public:
     void CommitAsyncFlushes();
 
     /// Pop asynchronous downloads
-    template <class NoteGuestWrite>
-    void PopAsyncFlushes(NoteGuestWrite&& note_guest_write);
+    template <class NoteGuestWrite, class Fallback>
+    void PopAsyncFlushes(NoteGuestWrite&& note_guest_write, Fallback&& fallback);
 
     [[nodiscard]] ImageId DmaImageId(const Tegra::DMA::ImageOperand& operand, bool is_upload);
 
@@ -807,6 +817,10 @@ private:
     };
     boost::container::small_vector<JoinCopy, 4> join_copies_to_do;
     ::Common::unordered_map<ImageId, size_t> join_alias_indices;
+    std::function<void(DAddr, u64)> external_guest_write;
+    std::function<void()> external_guest_write_fallback;
+    std::function<VerifyUniformWriteLog::WriteScope()> begin_external_guest_write;
+
 };
 
 } // namespace VideoCommon

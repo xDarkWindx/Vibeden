@@ -139,6 +139,9 @@ public:
     VideoCore::ReadFlushStatus FlushRegionForRead(DAddr addr, u64 size) override;
     [[nodiscard]] u64 TakeReadDownloadTick() override;
     bool FinishRead(u64 tick, DAddr addr, u64 size) override;
+    VideoCommon::VerifyUniformWriteLog::WriteScope BeginExternalUniformWrite() override;
+    void NoteExternalUniformWrite(DAddr addr, u64 size) override;
+    void NoteExternalUniformEpoch() override;
     void NoteDirectGuestWrite(DAddr addr, u64 size) override;
     void InvalidateRegion(DAddr addr, u64 size,
                           VideoCommon::CacheType which = VideoCommon::CacheType::All) override;

@@ -224,7 +224,16 @@ void TextureCache<P>::RunGarbageCollector() {
                     BackStats::Add(BackStats::shared.collector_gpu_wait_ticks, BackStats::Stamp() - wait_start);
                 }
             });
-            SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+            const auto swizzle = [&] {
+                SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+            };
+            if (external_guest_write) {
+                const auto uniform_write = begin_external_guest_write();
+                NoteMappedGuestWriteChecked(*gpu_memory, image.gpu_addr, image.guest_size_bytes, swizzle,
+                                            external_guest_write, external_guest_write_fallback);
+            } else {
+                swizzle();
+            }
             if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
                 BackStats::Add(BackStats::shared.collector_downloads, 1);
             }
@@ -1112,8 +1121,16 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         const auto copies = FullDownloadCopies(image.info);
         image.DownloadMemory(map, copies);
         const auto download_span = ReadDownload(runtime, map, [&] { runtime.Finish(); });
-        SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span,
-                     swizzle_data_buffer);
+        const auto swizzle = [&] {
+            SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+        };
+        if (external_guest_write) {
+            const auto uniform_write = begin_external_guest_write();
+            NoteMappedGuestWriteChecked(*gpu_memory, image.gpu_addr, image.guest_size_bytes, swizzle,
+                                        external_guest_write, external_guest_write_fallback);
+        } else {
+            swizzle();
+        }
     }
 }
 
@@ -1443,8 +1460,8 @@ void TextureCache<P>::CommitAsyncFlushes() {
 }
 
 template <class P>
-template <class NoteGuestWrite>
-void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write) {
+template <class NoteGuestWrite, class Fallback>
+void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write, Fallback&& fallback) {
     if (committed_downloads.empty()) {
         return;
     }
@@ -1469,7 +1486,13 @@ void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write) {
                 download_buffer.offset -= Common::AlignUp(image.unswizzled_size_bytes, 64);
                 std::span<u8> download_span =
                     download_buffer.mapped_span.subspan(download_buffer.offset);
-                SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+                NoteMappedGuestWriteChecked(
+                    *gpu_memory, image.gpu_addr, image.guest_size_bytes,
+                    [&] {
+                        SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span,
+                                     swizzle_data_buffer);
+                    },
+                    note_guest_write, fallback);
                 if (BackStats::Enabled()) {
                     BackStats::Add(BackStats::shared.delivered_image_guest_bytes_total, image.guest_size_bytes); // D5, a ceiling
                 }
@@ -1477,10 +1500,13 @@ void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write) {
                 const BufferDownload& buffer_info = slot_buffer_downloads[download_info.object_id];
                 std::span<u8> download_span =
                     download_buffer.mapped_span.subspan(download_buffer.offset);
-                gpu_memory->WriteBlockUnsafe(buffer_info.address, download_span.data(),
-                                             buffer_info.size);
-                // BC3-B7: the bytes landed behind the CPU dirty bits; the buffer cache's generation of them goes up.
-                VideoCommon::NoteMappedGuestWrite(*gpu_memory, buffer_info.address, buffer_info.size, note_guest_write);
+                NoteMappedGuestWriteChecked(
+                    *gpu_memory, buffer_info.address, buffer_info.size,
+                    [&] {
+                        gpu_memory->WriteBlockUnsafe(buffer_info.address, download_span.data(),
+                                                     buffer_info.size);
+                    },
+                    note_guest_write, fallback);
                 if (BackStats::Enabled()) {
                     BackStats::Add(BackStats::shared.delivered_buffer_bytes_total, buffer_info.size); // D5
                 }
@@ -1525,7 +1551,13 @@ void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write) {
             }
             const ImageBase& image = download_info.GetImage(slot_images);
             const auto copies = FullDownloadCopies(image.info);
-            SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+            NoteMappedGuestWriteChecked(
+                *gpu_memory, image.gpu_addr, image.guest_size_bytes,
+                [&] {
+                    SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span,
+                                 swizzle_data_buffer);
+                },
+                note_guest_write, fallback);
             download_map.offset += image.unswizzled_size_bytes;
             download_span = download_span.subspan(image.unswizzled_size_bytes);
         }

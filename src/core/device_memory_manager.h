@@ -124,7 +124,8 @@ public:
     const u8* GetSpan(const DAddr src_addr, const std::size_t size) const;
 
     void ReadBlock(DAddr address, void* dest_pointer, size_t size);
-    void ReadBlockUnsafe(DAddr address, void* dest_pointer, size_t size);
+    // When supplied, reports an unmapped page through the flag instead of logging.
+    void ReadBlockUnsafe(DAddr address, void* dest_pointer, size_t size, bool* unmapped = nullptr);
     void WriteBlock(DAddr address, const void* src_pointer, size_t size);
     void WriteBlockUnsafe(DAddr address, const void* src_pointer, size_t size);
 

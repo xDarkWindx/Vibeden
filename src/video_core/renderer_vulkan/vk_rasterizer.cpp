@@ -1585,6 +1585,12 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     // outlive both caches.
     pipeline_cache.SetFrameStats(&gpu.FrameStats());
     texture_cache.SetFrameStats(&gpu.FrameStats());
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        texture_cache.SetExternalGuestWriteNotices(
+            [this](DAddr addr, u64 size) { buffer_cache.NoteExternalUniformWrite(addr, size); },
+            [this] { buffer_cache.NoteExternalQuietUniformWrite(); },
+            [this] { return buffer_cache.BeginExternalUniformWrite(); });
+    }
     // docs/draw-path-plan.md 20.1: the quiet-bit map of the invalidation readers and the arming sites of the caches. Created
     // before any cache is used; on the other backends it stays null and every hook is one test of a null pointer. The owner
     // maps (texture, shader; docs/critical-path-study.md 10.126) are created with it; the texture one is read and set by
@@ -6107,6 +6113,18 @@ bool RasterizerVulkan::FinishRead(u64 tick, DAddr addr, u64 size) {
     return verify_guest_read_protection && !buffer_cache.IsRegionGpuModified(addr, size);
 }
 
+VideoCommon::VerifyUniformWriteLog::WriteScope RasterizerVulkan::BeginExternalUniformWrite() {
+    return buffer_cache.BeginExternalUniformWrite();
+}
+
+void RasterizerVulkan::NoteExternalUniformWrite(DAddr addr, u64 size) {
+    buffer_cache.NoteExternalUniformWrite(addr, size);
+}
+
+void RasterizerVulkan::NoteExternalUniformEpoch() {
+    buffer_cache.NoteExternalQuietUniformWrite();
+}
+
 void RasterizerVulkan::NoteDirectGuestWrite(DAddr addr, u64 size) {
     std::scoped_lock lock{buffer_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark;
@@ -6686,9 +6704,6 @@ void RasterizerVulkan::CheckFenceOwner() noexcept {
 void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
     NoteFenceEntry(VideoCommon::RenderView::FenceEntry::Plain);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
-    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-        buffer_cache.NoteExternalQuietUniformWrite();
-    }
     fence_manager.SignalFence(std::move(func));
 }
 
@@ -6736,9 +6751,6 @@ void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
     // not read again.
     const bool fences_delayed = handed_fence_decision.Take([] { return VideoCommon::FencesDelayed(); });
     ReachRenderForCoalescedSignal(fences_delayed, VideoCommon::RenderView::CoalescedSignalEntry::Now);
-    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-        buffer_cache.NoteExternalQuietUniformWrite();
-    }
     fence_manager.SignalFenceCoalesced(std::move(func), fences_delayed);
 }
 
@@ -6754,9 +6766,6 @@ void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func
     // not read again.
     const bool fences_delayed = handed_fence_decision.Take([] { return VideoCommon::FencesDelayed(); });
     ReachRenderForCoalescedSignal(fences_delayed, VideoCommon::RenderView::CoalescedSignalEntry::Deferred);
-    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-        buffer_cache.NoteExternalQuietUniformWrite();
-    }
     fence_manager.SignalFenceCoalescedDeferred(std::move(func), fences_delayed);
 }
 
@@ -6786,9 +6795,6 @@ void RasterizerVulkan::SignalSyncPoint(u32 value) {
     }
     NoteFenceEntry(VideoCommon::RenderView::FenceEntry::SyncPoint);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
-    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-        buffer_cache.NoteExternalQuietUniformWrite();
-    }
     fence_manager.SignalSyncPoint(value);
 }
 
@@ -6800,9 +6806,6 @@ void RasterizerVulkan::SignalReference() {
     }
     NoteFenceEntry(VideoCommon::RenderView::FenceEntry::Reference);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
-    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-        buffer_cache.NoteExternalQuietUniformWrite();
-    }
     fence_manager.SignalReference();
 }
 
@@ -6827,17 +6830,11 @@ void RasterizerVulkan::ReleaseFences(bool force) {
         RV::fence_post_counters.NoteRelease(decision);
         if (decision.route == RV::FencePostRoute::Skip) {
             // WaitPendingFences(false) with the fence thread (Vulkan's) and no mark does nothing (fence_manager.h): no
-            // fence is created and nothing is released. The epoch below still moves, as the path of before moved it.
-            if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-                buffer_cache.NoteExternalQuietUniformWrite();
-            }
+            // fence is created and nothing is released.
             return;
         }
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
-    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-        buffer_cache.NoteExternalQuietUniformWrite();
-    }
     fence_manager.WaitPendingFences(force);
 }
 
@@ -6858,13 +6855,9 @@ bool RasterizerVulkan::TryPostFence(VideoCommon::RenderView::FencePostKind kind,
         RV::fence_post_counters.NotePosted(kind, decision);
         return false;
     }
-    const bool uniform_note = Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off;
     if (decision.action == RV::FencePostAction::Skip) {
-        // As On's skip: WaitPendingFences(false) with the fence thread would do nothing; the epoch still moves.
+        // As On's skip: WaitPendingFences(false) with the fence thread would do nothing.
         RV::fence_post_counters.NotePosted(kind, decision);
-        if (uniform_note) {
-            buffer_cache.NoteExternalQuietUniformWrite();
-        }
         return true;
     }
     PostedSlot* const slot = BeginPostedPacket();
@@ -6874,14 +6867,11 @@ bool RasterizerVulkan::TryPostFence(VideoCommon::RenderView::FencePostKind kind,
     }
     RV::fence_post_counters.NotePosted(kind, decision);
     // The back's half, in the order of docs/critical-path-study.md 10.176 item 2: the guest increment and the reset of the
-    // mark, the packet, the uniform note, InvalidateGPUCache (where SignalFenceBody calls it).
+    // mark, the packet, InvalidateGPUCache (where SignalFenceBody calls it).
     fence_manager.PostFenceOnBack(sync_point);
     slot->kind = RV::PacketKind::Fence;
     slot->fence = {.kind = kind, .has_sync_point = sync_point.has_value(), .sync_point = sync_point.value_or(0)};
     EndPostedPacket(*slot);
-    if (uniform_note) {
-        buffer_cache.NoteExternalQuietUniformWrite();
-    }
     const u64 catchups_before = cached_write_catchups;
     InvalidateGPUCache();
     if (cached_write_catchups != catchups_before) {

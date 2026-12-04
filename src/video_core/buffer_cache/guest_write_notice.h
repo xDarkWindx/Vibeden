@@ -4,6 +4,7 @@
 #pragma once
 
 #include "common/common_types.h"
+#include "video_core/render_pages.h"
 
 namespace VideoCommon {
 
@@ -19,6 +20,30 @@ void NoteMappedGuestWrite(MemoryManager& memory, GPUVAddr gpu_address, u64 size,
         if (const auto device_address = memory.GpuToCpuAddress(segment_gpu)) {
             note(*device_address, segment_size);
         }
+    }
+}
+
+/// Publishes each mapped segment after the store. If the mapping changed at any
+/// point through enumeration, the caller must also invalidate conservatively.
+template <typename MemoryManager, typename Store, typename Note, typename Fallback>
+void NoteMappedGuestWriteChecked(MemoryManager& memory, GPUVAddr gpu_address, u64 size,
+                                 Store&& store, Note&& note, Fallback&& fallback) {
+    const auto before = memory.CommandMapGeneration();
+    store();
+    bool translated = size != 0;
+    if (translated && RenderPages::GuardStable(before, memory.CommandMapGeneration())) {
+        for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_address, size)) {
+            if (const auto address = memory.GpuToCpuAddress(segment_gpu)) {
+                note(*address, segment_size);
+            } else {
+                translated = false;
+            }
+        }
+    } else {
+        translated = false;
+    }
+    if (!translated || !RenderPages::GuardStable(before, memory.CommandMapGeneration())) {
+        fallback();
     }
 }
 
