@@ -3,17 +3,14 @@
 Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- Rodada `9685fae` em `2b861547` analisada em 10.221. U4 segue sticky e HT3 segue lend.
-- Seis diffs posteriores em revisão. D1-B1 aberto até prova dos valores finais com Gather. GR2 e BW3 aguardam os testes de integração.
+- **D1-B1:** 10.222 reproduz sobrescrita de CPU quando Gather já recolheu a faixa. Fechar o desenho antes do próximo delta.
+- **Windows:** `6419ecd0` rodou 17 partidas em `0eaab5bb`. GR1 passou em buffers e falta textura. UB2 passou em pool-verify, com verificação por slot pendente. Hash em experiência.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 10.221 e 10.67, `plan.md`, `windows-pending.md`.
+- `critical-path-study.md` 10.222 e 10.67, `plan.md`, `windows-pending.md`.
 
-## 3. Aguardando validação
-- Build com a leva de `0eaab5bb`. Roteiro em `windows-pending.md`.
-
-## 4. Passagens em aberto
-- Revisor com os seis diffs. Testador com a rodada dirigida. Codador atende ao parecer.
+## 3. Passagens em aberto
+- Revisor com os seis diffs e a sonda de D1. GR2 e BW3 aguardam seus testes de integração.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/*-ui-temas.md`, `tools/qt-library-harness/`).

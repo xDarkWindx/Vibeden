@@ -8438,3 +8438,36 @@ Vulkan com memória coerente e não coerente e A/B em jogo pendentes.
 - HT3 (#19–20): sem submissão HT3 registrada, com cerca de 28 empréstimos/s por tabela modificada no FE. Contar recusas por registro único e tabela antes de alterar limites. DC3 (#04): 5.792 posts/s, 1.949 alcances/s por download adiantado e 3.844/s por sinal de fence em uma janela. Falta atribuição por dispatch e motivo de falha no cache de imagens.
 
 Decisão: manter os padrões sticky e lend. Os seis commits depois da rodada (`a86c1f8c` a `46fc118b`) aguardam parecer. O codador registrou os testes locais no validation-log de `0eaab5bb`. A rodada de `9685fae` é anterior a todos eles.
+
+### 10.222 Rodada Windows de 6419ecd0 e caso pendente de D1
+
+**Build.** 17 partidas de `0eaab5bb`, Release MSVC, PGO desligado, `medio`. Todas chegaram a Stopped com zero
+violações e acessos nulos. Sete tiveram avisos SyncOps no encerramento. As três partidas com atraso artificial
+(#15–17) ficam fora das comparações de desempenho. A rodada não traz captura para conferir a imagem.
+
+- **GR1 (#01–02).** Zero divergências nos 19 relatórios do Ocarina e nos 17 do FE. Houve leituras de buffer
+  sob verificação. A cobertura de imagem foi zero (leituras e armações), portanto o teste integrado de textura
+  continua como condição para GR2. A revisão do delta `939d342d` continua aberta.
+- **UB2 (#03–04).** Em `pool-verify`, 7.089.154 comparações conclusivas no FE e 2.973.543 no Ocarina,
+  com zero perdas em ambos. Na cena, 15 e 17 resumos respectivamente. Inconclusivos por publicação em curso
+  foram 21 e 41.974. O modo de verificação por slot e os produtores específicos ainda exigem cobertura própria.
+- **D1 (#05–06).** Ocarina chegou a 35 leituras/s servidas por cópia em voo. Na janela estacionária do
+  Ocarina também houve até 8 corridas detectadas após a cópia e 10 ocorrências de Gather durante a cópia
+  por relatório. Os avisos não identificam quais bytes chegaram ao convidado.
+- **Hash do pool (#07–14).** Os dois pares de cada jogo usaram a mesma compilação e a chave do hash novo apareceu
+  nos quatro braços esperados. A parcela de bytes reutilizados subiu de 25,5% para 54,7–55,7% no FE e de
+  14,3–14,4% para 15,6–15,7% no Ocarina. Despejos caíram cerca de 77% no FE e 56% no Ocarina.
+  Tempos, cauda e comparabilidade em `perf-ledger.md` §2.
+
+**D1-B1, reproduzido na nuvem.** Sonda com a fila e `LandBatchObserved` reais. A RAM começa com os bytes
+mais novos da CPU `e1 e2` e a cópia da GPU contém `11 22 33 44`. O leitor pede os quatro bytes.
+Com a faixa da CPU visível e uma aplicação pendente, a RAM termina em `e1 e2 33 44`. Com a mesma escrita
+já recolhida por Gather e só o indicador de aplicação pendente, termina em `11 22 33 44`.
+`LandRequiredMerged` protege por faixa visível e usa o indicador global apenas para marcar a ocorrência.
+D1-B1 segue bloqueado. O desenho precisa dar ao pouso uma visão das faixas em aplicação ou adiar a entrega
+até que possa provar os valores finais. Cobrir sobreposição parcial, lote pendente disjunto e Gather durante
+a cópia. O leitor tem de receber os bytes da GPU na parte disjunta e preservar os bytes recentes da CPU.
+
+**Fila.** D1 vai primeiro para desenho e revisão. GR2 aguarda cobertura de textura. BW3 segue no teste de corrida
+já apontado em 10.221. O hash fica em experiência até repetir a cauda do FE com a ordem invertida e a carga
+equivalente no Ocarina. HT3 e DC3 seguem com o próximo diagnóstico de 10.221.

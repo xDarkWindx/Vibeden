@@ -270,6 +270,21 @@ cada; não são âncora, porque o build é velho):**
 - **Pokopia `172427`**, `base`: abre e roda **a 60 FPS travado** (janela de 76 a 96 s: 59,8 FPS, 2.666 draws por quadro,
   a trás em 48%, a frente esperando o jogo 8,6 ms por quadro). Folga de sobra.
 
+**A/B do hash UB2-B (2026-12-04, `6419ecd0`, `0eaab5bb`).** Dois pares por jogo, antigo → dobrado em
+cada par, com `uniform_keep_reuse=pool`. Janela medida com `perf_report.py`, fim−36 a fim−4 s no FE
+e fim−36 a fim−2 s no Ocarina. O valor médio abaixo usa os intervalos alinhados do CSV.
+
+| Jogo e par | Média por quadro, antigo → dobrado | Quadros >40 ms/min | 1% low | Draws/quadro |
+| --- | --- | --- | --- | --- |
+| FE #11–12 | 34,71 → 34,30 ms | 28 → 23 | 23,4 → 23,8 | 3.748 → 3.747 |
+| FE #13–14 | 34,59 → 34,38 ms | 23 → 36 | 23,1 → 23,2 | 3.740 → 3.740 |
+| Ocarina #07–08 | 32,76 → 32,94 ms | 23 → 21 | 23,2 → 23,4 | 2.627 → 2.632 |
+| Ocarina #09–10 | 33,79 → 32,58 ms | 51 → 30 | 18,2 → 23,1 | 2.651 → 2.617 |
+
+Contadores de sessão em `critical-path-study.md` 10.222. O FE melhorou 0,21–0,41 ms na média,
+com cauda dividida. No Ocarina o segundo par tem 1,3% de diferença em draws/quadro.
+O teste compara hashes dentro do pool e não atualiza o saldo das âncoras.
+
 ## 4. O que falta medir para localizar gargalos
 
 Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENTS.md` 4).

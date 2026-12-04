@@ -2,7 +2,7 @@
 
 Atualizado: 2026-12-04 · Windows · medidas pelo servidor de depuração (`debug-server.md`).
 
-**Agora:** rodada de 10.221 no topo de `windows-pending.md`. Os grupos abaixo ficam depois dela.
+**Agora:** validações restantes de 10.222 no topo de `windows-pending.md`. Os grupos abaixo ficam depois dela.
 
 ## 1. Grupo anterior: o grupo das notas de patch (`critical-path-study.md` 10.108; regra `AGENTS.md` 4.1)
 - Build `Release` do `dev` em `fb02184a` ou depois (a mesma da rodada de 10.106 serve). `medio`, cada chave como token
