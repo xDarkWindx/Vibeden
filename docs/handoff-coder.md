@@ -4,7 +4,7 @@ Atualizado: 2026-12-04 · branch `dev`
 
 ## 1. Agora
 
-- **HT3:** o planejador precisa fechar a submissão e espera do tick antes de ler o staging (10.211).
+- **HT3:** liberado após UB2-A/B. Seguir a submissão de 10.212 e a correção de retenção e descartes de 10.213.
 - **UB2-A:** código parcial no checkout. Próximo passo é ligar o classificador de 10.209/10.210 aos produtores e ao bind, migrar os avisos restantes e validar o fluxo integrado (10.211).
 - **UB2-B:** seguinte a UB2-A. Build MSVC ao fim do lote por decisão do usuário.
 - **GR1-F1, DC3-F2, FN2-F1, BW-F1:** diffs aprovados em 10.206, Windows pendente.

@@ -13,7 +13,7 @@ Atualizado: 2026-12-03 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.212) | UB0, Dekker, `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` aprovados no diff. `UB2-A/B` aprovados no desenho (`10.210`, em implementação). Delta `10.212` (`HT3`) no revisor. Build MSVC ao fim da fila. | codador (`UB2-A/B`) e revisor (`10.212`) | `critical-path-study.md` 10.206–10.212 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.213) | UB2-A/B em implementação. HT3 liberado com correção de retenção em 10.213. Build MSVC ao fim da fila. | codador | `critical-path-study.md` 10.206–10.213 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -40,9 +40,9 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Parecer em rodada única do delta `10.212` (`HT3`) e diffs de `UB2-A`/`UB2-B` quando chegarem | `inbox/reviewer.md` |
-| Codador | Fechar `UB2-A` → `UB2-B` (liberados); `HT3` fica por último após `10.212` | `inbox/coder.md` |
-| Planejador | Despachar `HT3` após `10.212`, fechar `U4` pós re-par de cauda e abrir `GR2` e `BW3` após validações do Windows | `critical-path-study.md` 10.212 |
+| Revisor | Diffs de UB2-A/B e HT3 quando chegarem | `inbox/reviewer.md` |
+| Codador | Fechar UB2-A/B e então HT3, com contrato de 10.213 | `inbox/coder.md` |
+| Planejador | Fechar U4 pós re-par de cauda e abrir GR2 e BW3 após validações do Windows | `critical-path-study.md` 10.213 |
 | Testador / usuário | Build MSVC da leva + rodada pós `DC3-F2` + `FN2-F1` + `GR1-F1` + `BW-F1` + `UB2` + re-par de cauda `U4` no Ocarina; FE na AMD (`QCW`); `F1`/`Q1`/`T2`; Ocarina `High` sem grama; jogos secundários | `windows-pending.md` |
 | Neon | D1-B1 (`10.69`); recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.69, 10.84 |
 

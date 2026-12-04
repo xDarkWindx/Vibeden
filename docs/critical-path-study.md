@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0, Dekker, `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` `aprovados` no diff. `UB2-A/B` `aprovados` no desenho (`10.210`, em implementação). Delta `10.212` de sincronização de `HT3` no revisor. Build MSVC ao fim da fila. | 10.193–10.212 |
+| Desserialização (RFC externa) | UB0, Dekker, GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A/B em implementação. HT3 aprovado no desenho corrigido de 10.213. Build MSVC ao fim da fila. | 10.193–10.213 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8133,3 +8133,71 @@ Fecha a lacuna levantada pelo codador em `10.211` sobre `10.183` §2 (`vk_raster
    - Em seguida `PlayDraw` toma `texture_cache.mutex` e chama `slot.pipeline->Configure`; dentro de `prepare_buffer_table`, a fatia `slot.ht3_slice.mapped_span` já está concluída na GPU, visível à CPU e protegida por `deferred = true` até o `SCOPE_EXIT` de `PlayDraw`.
 
 3. **Terceira regra, custo e casos:** `0` travas novas; `0` esperas na trás; espera na render ocorre só nos ~28 draws/s do FE com tabela de buffer modificada pela GPU, fora das travas de cache, com a mesma barreira e `WaitTick` dos demais downloads. **Casos de aceitação (`10.211`):** (a) atrasar a execução da cópia até depois de `R` receber o pacote e verificar que `PlayDraw` submete via `WaitTick(HandleTableRead)`, aguarda o tick, chama `InvalidateStaging` e recupera o valor da GPU (cobrindo memória coerente e não coerente); (b) `slot.configured == false` ou exceção em `Configure` libera `ht3_slice` via `FreeDeferred`; (c) `TickFrame`/`ReleaseIdleBuffers` entre o post e o play não reciclam a fatia `deferred`. Mutantes: omitir `WaitTick`; omitir barreira `TRANSFER_WRITE → HOST_READ`; omitir `InvalidateStaging` em memória não coerente; alocar com `deferred = false`.
+
+### 10.213 Parecer e fechamento do delta de HT3 sobre `8555b397` (revisor, 2026-12-04)
+
+**Veredito.** `aprovado` no desenho com a correção de retenção abaixo, fechada
+nesta rodada por pedido do usuário. 0 [B] pendentes no desenho. HT3 liberado no
+codador após UB2-A/B. O diff ainda passa pelo revisor e o padrão fica em `lend`.
+
+- **[B] HT3-B3 fechado neste desenho — fixar a vida da fonte sem removê-la do cache.**
+  `RetainCommandBuffer` é chamado na retirada do buffer, depois de desfazer seu registro
+  (`buffer_cache.h:4793–4804`). Na captura de HT3, ele falha se o handle não está retido
+  ou move o objeto vivo para a retenção quando existe uma entrada
+  (`vk_buffer_cache.cpp:478–488`, `render_view.h:1398–1431`). Assim, seguir literalmente
+  10.212 pode deixar a cópia com um handle sem proteção ou a próxima consulta do cache
+  encontrar um buffer movido. A sonda com a retenção real reproduziu ambas as saídas.
+
+#### Contrato fechado para implementação
+
+1. Na captura staged em E, sob a trava de buffer, resolver cada fonte já existente
+   e fixar sua vida com uma referência por handle do pacote, pelo mesmo mecanismo
+   `WfiTargetRetention::Pin`. A consulta só aceita buffer existente que cobre a faixa,
+   como `BlkcmpEnv::FindSingleBuffer` (`buffer_cache.h:4593–4602`). Sem prova de fonte
+   completa ou de mapa estável, usar `lend` contado antes de reservar o orçamento ou
+   alterar o estado do draw. A seleção, a cópia dos bytes CPU e a fixação da fonte
+   pertencem à mesma captura estável. Os limites de oito faixas e 64 KiB são por pacote.
+   A fixação tem guarda enquanto o pacote ainda pode ser recusado. O buffer continua
+   registrado. Só a retirada normal transfere sua propriedade para a retenção, já
+   compartilhada com os destinos de WFI. Usar o braço staged e a retenção existente
+   evita percorrer ou travar fontes nos draws comuns.
+2. Depois das recusas, alocar uma fatia `deferred` com a API de download do runtime
+   e transferir para o slot a responsabilidade pela fatia e pelas referências. Em R,
+   manter a sequência de 10.212. Gravar as cópias no command buffer principal com
+   handles, offsets e tamanhos por valor. A barreira antes da cópia cobre os produtores
+   GPU anteriores, inclusive as operações carregadas. Fazer a barreira para host,
+   capturar o tick gravado e usar `WaitTick` fora das travas de cache, com invalidação
+   antes da leitura. O caminho de tick aberto submete e espera no dispositivo sem
+   publicar o cap (`vk_scheduler.cpp:94–127`, `submit_in_packet.h:52–130`).
+   Só os bytes GPU da captura são sobrepostos. A render usa os bytes CPU capturados em E.
+3. Baixar a referência da fonte na retenção existente com o tick real da cópia,
+   pelo protocolo de `RecordedTargets` (`render_view.h:1434–1469`). Se a cópia
+   nunca foi gravada, cancelar a referência sem inventar tick ou reduzir o máximo
+   de outros usos. Se a gravação começou e uma exceção ocorrer antes da espera,
+   o tick ainda protege a fonte. Soltar a fatia uma única vez após o último uso
+   CPU, ou no descarte. `FreeDeferredStagingBuffer` marca o tick corrente e continua
+   a respeitar o uso da GPU (`vk_staging_buffer_pool.cpp:119–130,264–287`).
+   Limpar também os slots que o canal pulou em `fatal_halt`, após o join e antes da
+   destruição dos caches (`render_thread.h:618–621`, `vk_rasterizer.cpp:2213–2228`).
+   Uma falha recuperável de HT3 segue a saída de draw falho com replay dos comandos
+   destacados uma vez, sem consumir descritores de uma fatia que não foi lida.
+4. Além dos casos de 10.212, forçar remoção ou junção do buffer depois do post e antes
+   de R gravar a cópia. Confirmar que a captura mantém o buffer utilizável no cache
+   até a retirada e que, uma vez retirado, ele sobrevive ao tick da cópia. Cobrir recusa
+   de fonte sem alocar staging, descarte antes do play e falha após gravar. O mutante
+   que usa a retenção de retirada na captura, ou omite a fixação, deve falhar.
+
+#### Custo e decisão em jogo
+
+HT3 preserva a sobreposição entre E e R ao tirar a leitura de tabela da traseira.
+Continua havendo uma submissão e espera na render por draw atingido. A alocação e a
+soltura usam a trava já existente do pool (`vk_staging_buffer_pool.cpp:115–130`).
+No FE, comparar `staged` com `lend`, olhando recusas, espera por tabela, tempo e cauda
+na render e stall por slot na traseira. Os cerca de 28 draws/s são a frequência
+observada, não uma estimativa de ganho. Se as recusas caírem e a cauda não melhorar,
+inspecionar o custo da submissão e da fila antes de ampliar o recorte.
+
+**Rodou.** Leitura dos chamadores e sonda C++ usando a retenção e o roteador de tick
+reais com buffer e dispositivo simulados. Conferidos o movimento indevido no caminho
+da retirada, a retenção até o tick gravado e a ordem de submissão e espera. HT3 ainda
+sem implementação publicada, build Vulkan/MSVC e partidas pendentes.
