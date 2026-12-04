@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <optional>
 #include <span>
-#include <vector>
 
 #include "common/common_types.h"
 #include "video_core/render_pages.h"
@@ -128,83 +127,98 @@ template <typename MemoryManager, typename CanFastPath, typename Guard, typename
 }
 
 /// Walks each mapped contiguous device segment of `[gpu_address, gpu_address + data.size())`, invoking
-/// `apply(segment_gpu, segment_device, segment_bytes)`. Contiguous ranges take a zero-allocation single
-/// call when the mapping generation stays stable; discontinuous, sparse, or remapped ranges validate
-/// segment enumeration against `CommandMapGeneration` (falling back to single-page translation if
-/// remaps keep racing) so no multi-page segment can cross into a remapped page.
+/// `apply(segment_gpu, segment_device, segment_bytes)`. Single-page and contiguous ranges take one
+/// zero-allocation call with no `GetSubmappedRange` walk. Discontinuous, sparse, or remapped ranges
+/// resolve and apply only one segment at a time from the unwritten tail `[gpu_address + cursor, ...)`,
+/// never carrying future segment translations across `apply(...)` (which may wait on a GPU fence while
+/// later pages are remapped).
 template <typename MemoryManager, typename Apply>
 void ForEachInlineMappedSegment(MemoryManager& memory, GPUVAddr gpu_address, std::span<const u8> data,
                                 Apply&& apply) {
     if (data.empty()) {
         return;
     }
-    const auto fast_gen = memory.CommandMapGeneration();
-    if (const auto device = TryContiguousInlineDeviceRange(memory, gpu_address, data.size())) {
-        std::atomic_thread_fence(std::memory_order_acquire);
-        if (RenderPages::GuardStable(fast_gen, memory.CommandMapGeneration())) {
-            apply(gpu_address, *device, data);
-            return;
-        }
-    }
-    struct MappedSegment {
-        GPUVAddr gpu{};
-        DAddr device{};
-        std::size_t offset{};
-        std::size_t size{};
-    };
-    std::vector<MappedSegment> segments;
-    constexpr int kMaxStableAttempts = 4;
-    for (int attempt = 0; attempt < kMaxStableAttempts; ++attempt) {
-        segments.clear();
-        const auto seg_gen = memory.CommandMapGeneration();
-        if (const auto device = TryContiguousInlineDeviceRange(memory, gpu_address, data.size())) {
-            std::atomic_thread_fence(std::memory_order_acquire);
-            if (RenderPages::GuardStable(seg_gen, memory.CommandMapGeneration())) {
-                apply(gpu_address, *device, data);
-                return;
-            }
-            continue;
-        }
-        for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_address, data.size())) {
-            if (segment_size == 0 || segment_gpu < gpu_address) {
-                continue;
-            }
-            const u64 offset = segment_gpu - gpu_address;
-            if (offset >= data.size()) {
-                continue;
-            }
-            const u64 clamped = (std::min)(static_cast<u64>(segment_size), static_cast<u64>(data.size()) - offset);
-            const auto segment_device = memory.GpuToCpuAddress(segment_gpu);
-            if (!segment_device) {
-                continue;
-            }
-            segments.push_back(MappedSegment{
-                segment_gpu,
-                *segment_device,
-                static_cast<std::size_t>(offset),
-                static_cast<std::size_t>(clamped),
-            });
-        }
-        std::atomic_thread_fence(std::memory_order_acquire);
-        if (RenderPages::GuardStable(seg_gen, memory.CommandMapGeneration())) {
-            for (const auto& seg : segments) {
-                apply(seg.gpu, seg.device, data.subspan(seg.offset, seg.size));
-            }
-            return;
-        }
-    }
-    // Continuous concurrent remaps: translate one 4 KiB GPU page at a time so no segment crosses a page boundary.
     constexpr u64 page_size = u64{1} << RenderPages::kPageBits;
     constexpr u64 page_mask = page_size - 1;
-    std::size_t offset = 0;
-    while (offset < data.size()) {
-        const GPUVAddr page_gpu = gpu_address + offset;
-        const std::size_t step =
-            (std::min)(data.size() - offset, static_cast<std::size_t>(page_size - (page_gpu & page_mask)));
-        if (const auto page_device = memory.GpuToCpuAddress(page_gpu)) {
-            apply(page_gpu, *page_device, data.subspan(offset, step));
+    std::size_t cursor = 0;
+    while (cursor < data.size()) {
+        const GPUVAddr tail_gpu = gpu_address + cursor;
+        const std::size_t tail_size = data.size() - cursor;
+
+        bool emitted = false;
+        constexpr int kMaxStableAttempts = 4;
+        for (int attempt = 0; attempt < kMaxStableAttempts; ++attempt) {
+            const auto seg_gen = memory.CommandMapGeneration();
+            if (const auto first_device = memory.GpuToCpuAddress(tail_gpu)) {
+                const u64 page_rem = page_size - (tail_gpu & page_mask);
+                const u64 run = (tail_size <= page_rem)
+                                    ? static_cast<u64>(tail_size)
+                                    : (std::min)(static_cast<u64>(tail_size),
+                                                 static_cast<u64>(memory.DeviceContiguousSize(tail_gpu, tail_size)));
+                std::atomic_thread_fence(std::memory_order_acquire);
+                if (!RenderPages::GuardStable(seg_gen, memory.CommandMapGeneration())) {
+                    continue;
+                }
+                if (run == 0) {
+                    continue;
+                }
+                const std::size_t seg_size = static_cast<std::size_t>(run);
+                const std::size_t seg_offset = cursor;
+                cursor += seg_size;
+                apply(tail_gpu, *first_device, data.subspan(seg_offset, seg_size));
+                emitted = true;
+                break;
+            }
+
+            // Unmapped prefix/hole at tail_gpu: locate only the first mapped segment in the unwritten tail.
+            GPUVAddr seg_gpu = 0;
+            DAddr seg_device = 0;
+            std::size_t seg_offset = 0;
+            std::size_t seg_size = 0;
+            bool found = false;
+            for (const auto& [cand_gpu, cand_size] : memory.GetSubmappedRange(tail_gpu, tail_size)) {
+                if (cand_size == 0 || cand_gpu < tail_gpu) {
+                    continue;
+                }
+                const u64 rel = cand_gpu - tail_gpu;
+                if (rel >= tail_size) {
+                    continue;
+                }
+                const u64 clamped = (std::min)(static_cast<u64>(cand_size), static_cast<u64>(tail_size) - rel);
+                const auto cand_device = memory.GpuToCpuAddress(cand_gpu);
+                if (!cand_device) {
+                    continue;
+                }
+                seg_gpu = cand_gpu;
+                seg_device = *cand_device;
+                seg_offset = cursor + static_cast<std::size_t>(rel);
+                seg_size = static_cast<std::size_t>(clamped);
+                found = true;
+                break;
+            }
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (!RenderPages::GuardStable(seg_gen, memory.CommandMapGeneration())) {
+                continue;
+            }
+            if (!found) {
+                return;
+            }
+            cursor = seg_offset + seg_size;
+            apply(seg_gpu, seg_device, data.subspan(seg_offset, seg_size));
+            emitted = true;
+            break;
         }
-        offset += step;
+        if (emitted) {
+            continue;
+        }
+
+        // Continuous concurrent remaps: advance one 4 KiB GPU page at a time so no segment crosses a page boundary.
+        const std::size_t step =
+            (std::min)(tail_size, static_cast<std::size_t>(page_size - (tail_gpu & page_mask)));
+        if (const auto page_device = memory.GpuToCpuAddress(tail_gpu)) {
+            apply(tail_gpu, *page_device, data.subspan(cursor, step));
+        }
+        cursor += step;
     }
 }
 

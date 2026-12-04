@@ -608,9 +608,9 @@ struct InlineUploadTargetModel {
     }
 
     /// Mirrors RasterizerVulkan::AccelerateInlineToMemory's quiet fast path + per-segment slow path.
-    template <typename Guard = decltype([] {})>
+    template <typename Guard = decltype([] {}), typename OnSegmentWait = decltype([](GPUVAddr, DAddr) {})>
     void RunInlineUpload(InlineMappedMemory& memory, GPUVAddr gpu_address, std::span<const u8> data,
-                         Guard&& guard = {}) {
+                         Guard&& guard = {}, OnSegmentWait&& on_segment_wait = {}) {
         if (data.empty()) {
             return;
         }
@@ -626,12 +626,14 @@ struct InlineUploadTargetModel {
         }
         VideoCommon::ForEachInlineMappedSegment(
             memory, gpu_address, data,
-            [&]([[maybe_unused]] GPUVAddr seg_gpu, DAddr seg_device, std::span<const u8> seg_bytes) {
+            [&](GPUVAddr seg_gpu, DAddr seg_device, std::span<const u8> seg_bytes) {
                 WriteRam(seg_device, seg_bytes);
                 if (AllQuiet(seg_device, seg_bytes.size())) {
                     quiet_uniform_notices.emplace_back(seg_device, seg_bytes.size());
                     return;
                 }
+                // Simulate BufferCache::InlineMemory waiting on a GPU fence for this segment.
+                on_segment_wait(seg_gpu, seg_device);
                 buffer_notices.push_back(
                     BufferNotice{seg_device, std::vector<u8>(seg_bytes.begin(), seg_bytes.end())});
                 query_notices.emplace_back(seg_device, seg_bytes.size());
@@ -1019,6 +1021,152 @@ TEST_CASE("guest write notice: TryQuietInlineWrite re-decides on remap before or
         CHECK(memory.submapped_calls == 0);
         CHECK(target.ReadRam(kDOld + 0x80, 0x100) == payload);
         CHECK(target.quiet_uniform_notices == std::vector<std::pair<DAddr, std::size_t>>{{kDOld + 0x80, 0x100}});
+    }
+}
+
+TEST_CASE("guest write notice: ForEachInlineMappedSegment re-translates unwritten tail after remap during segment wait",
+          "[guest-write-notice]") {
+    constexpr GPUVAddr kG1 = 0x3000'0000ULL;
+    constexpr GPUVAddr kG2 = 0x3000'1000ULL;
+    constexpr GPUVAddr kG3 = 0x3000'2000ULL;
+    constexpr DAddr kD1 = 0x7000'0000ULL;
+    constexpr DAddr kD2Old = 0x8000'0000ULL;
+    constexpr DAddr kD2New = 0x9000'0000ULL;
+    constexpr DAddr kD3Old = 0xA000'0000ULL;
+    constexpr DAddr kD3New = 0xB000'0000ULL;
+
+    SECTION("remap of second page during first segment wait updates new page and leaves old page untouched") {
+        InlineMappedMemory memory;
+        memory.MapPage(kG1, kD1);
+        memory.MapPage(kG2, kD2Old);
+
+        const GPUVAddr upload_gpu = kG1 + 0x800;
+        const std::size_t upload_size = 0x1000; // 0x800 on G1, 0x800 on G2
+        const auto payload = MakePattern(upload_size);
+        const std::vector<u8> first_half(payload.begin(), payload.begin() + 0x800);
+        const std::vector<u8> second_half(payload.begin() + 0x800, payload.end());
+
+        InlineUploadTargetModel target;
+        target.Prefill(kD1, 0x1000, 0x11);
+        target.Prefill(kD2Old, 0x1000, 0xAA);
+        target.Prefill(kD2New, 0x1000, 0x55);
+
+        int segment_waits = 0;
+        target.RunInlineUpload(
+            memory, upload_gpu, payload, [] {},
+            [&](GPUVAddr seg_gpu, DAddr seg_device) {
+                ++segment_waits;
+                if (seg_gpu == upload_gpu) {
+                    CHECK(seg_device == kD1 + 0x800);
+                    // Mapped -> mapped remap of G2 while segment 1 waits on a GPU fence.
+                    memory.RemapPage(kG2, kD2New);
+                }
+            });
+
+        CHECK(segment_waits == 2);
+        CHECK_FALSE(target.fast_path_taken);
+        // Segment 1 written once; G1 is never redone after remap.
+        CHECK(target.ram_writes == std::vector<std::pair<DAddr, std::size_t>>{{kD1 + 0x800, 0x800}, {kD2New, 0x800}});
+        CHECK(target.ReadRam(kD1 + 0x800, 0x800) == first_half);
+        // Old destination of G2 completely untouched in RAM and in every cache/uniform notice.
+        CHECK(target.ReadRam(kD2Old, 0x1000) == std::vector<u8>(0x1000, 0xAA));
+        CHECK_FALSE(target.AnyNoticeOverlaps(kD2Old, 0x1000));
+        // New destination of G2 receives the second half and full cache notices.
+        CHECK(target.ReadRam(kD2New, 0x800) == second_half);
+        CHECK(target.buffer_notices ==
+              std::vector<InlineUploadTargetModel::BufferNotice>{{kD1 + 0x800, first_half}, {kD2New, second_half}});
+        CHECK(target.query_notices ==
+              std::vector<std::pair<DAddr, std::size_t>>{{kD1 + 0x800, 0x800}, {kD2New, 0x800}});
+        CHECK(target.texture_notices ==
+              std::vector<std::pair<DAddr, std::size_t>>{{kD1 + 0x800, 0x800}, {kD2New, 0x800}});
+        CHECK(target.shader_notices ==
+              std::vector<std::pair<DAddr, std::size_t>>{{kD1 + 0x800, 0x800}, {kD2New, 0x800}});
+    }
+
+    SECTION("remap of second page to quiet page during first segment wait takes quiet notice on new page only") {
+        InlineMappedMemory memory;
+        memory.MapPage(kG1, kD1);
+        memory.MapPage(kG2, kD2Old);
+
+        const auto payload = MakePattern(0x1000);
+        const std::vector<u8> first_half(payload.begin(), payload.begin() + 0x800);
+        const std::vector<u8> second_half(payload.begin() + 0x800, payload.end());
+
+        InlineUploadTargetModel target;
+        target.Prefill(kD2Old, 0x1000, 0xCC);
+        target.Prefill(kD2New, 0x1000, 0x33);
+        target.MarkQuietPage(kD2New);
+
+        target.RunInlineUpload(
+            memory, kG1 + 0x800, payload, [] {},
+            [&](GPUVAddr seg_gpu, DAddr) {
+                if (seg_gpu == kG1 + 0x800) {
+                    memory.RemapPage(kG2, kD2New);
+                }
+            });
+
+        CHECK(target.ReadRam(kD1 + 0x800, 0x800) == first_half);
+        CHECK(target.ReadRam(kD2Old, 0x1000) == std::vector<u8>(0x1000, 0xCC));
+        CHECK_FALSE(target.AnyNoticeOverlaps(kD2Old, 0x1000));
+        CHECK(target.ReadRam(kD2New, 0x800) == second_half);
+        CHECK(target.quiet_uniform_notices == std::vector<std::pair<DAddr, std::size_t>>{{kD2New, 0x800}});
+    }
+
+    SECTION("unmap of second page during first segment wait skips second segment without touching old page") {
+        InlineMappedMemory memory;
+        memory.MapPage(kG1, kD1);
+        memory.MapPage(kG2, kD2Old);
+
+        const auto payload = MakePattern(0x1000);
+        const std::vector<u8> first_half(payload.begin(), payload.begin() + 0x800);
+
+        InlineUploadTargetModel target;
+        target.Prefill(kD2Old, 0x1000, 0xDD);
+
+        target.RunInlineUpload(
+            memory, kG1 + 0x800, payload, [] {},
+            [&](GPUVAddr seg_gpu, DAddr) {
+                if (seg_gpu == kG1 + 0x800) {
+                    memory.UnmapPage(kG2);
+                }
+            });
+
+        CHECK(target.ram_writes == std::vector<std::pair<DAddr, std::size_t>>{{kD1 + 0x800, 0x800}});
+        CHECK(target.ReadRam(kD1 + 0x800, 0x800) == first_half);
+        CHECK(target.ReadRam(kD2Old, 0x1000) == std::vector<u8>(0x1000, 0xDD));
+        CHECK_FALSE(target.AnyNoticeOverlaps(kD2Old, 0x1000));
+    }
+
+    SECTION("sparse upload with middle hole remaps trailing page during first segment wait") {
+        InlineMappedMemory memory;
+        memory.MapPage(kG1, kD1);
+        // kG2 unmapped
+        memory.MapPage(kG3, kD3Old);
+
+        const GPUVAddr upload_gpu = kG1 + 0x800;
+        const std::size_t upload_size = 0x1C00; // 0x800 on G1, 0x1000 hole on G2, 0x400 on G3
+        const auto payload = MakePattern(upload_size);
+        const std::vector<u8> slice_g1(payload.begin(), payload.begin() + 0x800);
+        const std::vector<u8> slice_g3(payload.begin() + 0x1800, payload.end());
+
+        InlineUploadTargetModel target;
+        target.Prefill(kD3Old, 0x1000, 0xEE);
+        target.Prefill(kD3New, 0x1000, 0x22);
+
+        target.RunInlineUpload(
+            memory, upload_gpu, payload, [] {},
+            [&](GPUVAddr seg_gpu, DAddr) {
+                if (seg_gpu == upload_gpu) {
+                    memory.RemapPage(kG3, kD3New);
+                }
+            });
+
+        CHECK(target.ReadRam(kD1 + 0x800, 0x800) == slice_g1);
+        CHECK(target.ReadRam(kD3Old, 0x1000) == std::vector<u8>(0x1000, 0xEE));
+        CHECK_FALSE(target.AnyNoticeOverlaps(kD3Old, 0x1000));
+        CHECK(target.ReadRam(kD3New, 0x400) == slice_g3);
+        CHECK(target.buffer_notices ==
+              std::vector<InlineUploadTargetModel::BufferNotice>{{kD1 + 0x800, slice_g1}, {kD3New, slice_g3}});
     }
 }
 

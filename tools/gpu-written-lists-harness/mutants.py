@@ -203,13 +203,13 @@ GROUPS = [
             "gwn-notes-unmapped-segments": ("        if (const auto device_address = memory.GpuToCpuAddress(segment_gpu)) {\n            note(*device_address, segment_size);\n        }",
                                             "        const auto device_address = memory.GpuToCpuAddress(segment_gpu);\n        note(device_address.value_or(0), segment_size);"),
             "gwn-asks-another-range": ("memory.GetSubmappedRange(gpu_address, size)", "memory.GetSubmappedRange(gpu_address, size + 1)"),
-            # 10.226 item 2 + 10.227: discontinuous/sparse inline upload and remap-during-guard safety.
+            # 10.226 item 2 + 10.227 + 10.228: discontinuous/sparse inline upload, remap-during-guard, and live per-segment walk.
             "gwn-inline-contig-ignores-size": ("    if (same_page || memory.DeviceContiguousSize(gpu_address, size) >= size) {\n        return first_device;\n    }",
                                                "    if (same_page || true) {\n        return first_device;\n    }"),
-            "gwn-inline-wrong-source-offset": ("            const u64 offset = segment_gpu - gpu_address;",
-                                               "            const u64 offset = 0;"),
-            "gwn-inline-first-segment-only": ("            for (const auto& seg : segments) {\n                apply(seg.gpu, seg.device, data.subspan(seg.offset, seg.size));\n            }",
-                                              "            for (const auto& seg : segments) {\n                apply(seg.gpu, seg.device, data.subspan(seg.offset, seg.size));\n                break;\n            }"),
+            "gwn-inline-wrong-source-offset": ("                const u64 rel = cand_gpu - tail_gpu;",
+                                               "                const u64 rel = 0;"),
+            "gwn-inline-first-segment-only": ("        if (emitted) {\n            continue;\n        }",
+                                              "        if (emitted) {\n            break;\n        }"),
             "gwn-inline-quiet-ignores-guard-remap": (
                 "    guard();\n    std::atomic_thread_fence(std::memory_order_acquire);\n    if (!RenderPages::GuardStable(gen_before, memory.CommandMapGeneration())) {\n        return false;\n    }",
                 "    guard();",
@@ -217,6 +217,11 @@ GROUPS = [
             "gwn-inline-quiet-skips-pre-guard-stable": (
                 "    if (!RenderPages::GuardStable(gen_before, memory.CommandMapGeneration())) {\n        return false;\n    }\n    if (!can_fast_path(*device)) {",
                 "    if (!can_fast_path(*device)) {",
+            ),
+            "gwn-inline-seg-ignores-contig-size": (
+                "                                    : (std::min)(static_cast<u64>(tail_size),\n"
+                "                                                 static_cast<u64>(memory.DeviceContiguousSize(tail_gpu, tail_size)));",
+                "                                    : static_cast<u64>(tail_size);",
             ),
         },
     },
