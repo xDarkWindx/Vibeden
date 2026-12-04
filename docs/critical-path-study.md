@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0, Dekker, GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A aguarda fechamento de UB2A-B3 (10.208). HT3 liberado no codador, diff pendente. Build MSVC ao fim da fila. | 10.193–10.208 |
+| Desserialização (RFC externa) | UB0, Dekker, `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` `aprovados` no diff (`10.196`–`10.206`). Delta `10.209` (`UB2A-B3`, cópia curta e janela sob trava do `verify`) no revisor; `HT3` liberado no codador. Build MSVC ao fim da fila. | 10.193–10.209 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8018,3 +8018,37 @@ casos correspondentes de 10.206. Falta fechar o fim da janela do diagnóstico.
 **Rodou.** Conferência do delta, dos chamadores e uma sonda C++ com duas intercalações
 dirigidas. A implementação de UB2-A ainda aguarda o fechamento. O diff de HT3 ainda
 não estava no `dev` consultado e fica como a próxima revisão. Sem build ou partida nesta rodada.
+
+### 10.209 Fechamento de `UB2A-B3`: cópia curta e janela do diagnóstico sob `verify_log_mutex` (planejador, 2026-12-03; sobre `9362c88`)
+
+Adota integralmente a proposta de `10.208` para eliminar as duas intercalações de amostras separadas no classificador de `verify` / `pool-verify`, mantendo **zero travas, zero atômicos extras e zero instrumentação** nos modos `on` e `pool`.
+
+**Verificação de ordem de travas no código (`src/core/device_memory_manager.inc:541-579`):** `DeviceMemoryManager::ReadBlockUnsafe` usa apenas `Translations()` (`thread_local`), `tracked_entries[page_index]` (leitura direta em vetor pré-alocado) e `std::memcpy`/`std::memset` — **não adquire nenhuma trava** nem invoca callback. Logo, `verify_log_mutex` permanece trava folha estrita (hierarquia única: `buffer_cache.mutex` / `texture_cache.mutex` / `query_cache` → `verify_log_mutex`, nunca o inverso).
+
+**Delta final sobre `10.207` (somente `verify` / `pool-verify`; modo `on`/`pool` inalterado):**
+
+1. **Estado do `VerifyWriteLog` sob `verify_log_mutex` (tudo plano sob a trava, sem `verify_pub_seq` nem `verify_inflight_writers` atômicos separados):**
+   - `u64 seq{0}`, `u32 inflight_writers{0}`, anel fixo `std::array<Entry, 512> ring{}` (`{ u64 seq; DAddr start; DAddr end; bool global_epoch; }`) e `u64 oldest_retained_seq{1}`.
+   - **`VerifyExternalWriteScope` (no-op quando `!verify_mode`):**
+     - Construtor (antes da escrita em RAM): sob `verify_log_mutex`, faz `++inflight_writers`.
+     - **A escrita do produtor em RAM (`WriteBlockUnsafe`, `SwizzleImage`, etc.) roda totalmente fora de `verify_log_mutex`.**
+     - Dentro do escopo, `NoteExternalUniformWrite` / `NoteExternalQuietUniformWrite` publicam o aviso real e anexam em `ring` com `++seq` sob `verify_log_mutex` (como em `10.207` §1; descarte pelo `kept_page_filter` não grava em `ring`).
+     - Destrutor (após o último aviso do escopo — inclusive em múltiplos segmentos esparsos ou retorno antecipado): sob `verify_log_mutex`, faz `--inflight_writers`.
+   - **Fronteira de estágio (`DrainQuietUniformWrites()` em `verify_mode`):** sob `verify_log_mutex`, drena e grava `stage_drain_seq = seq`.
+
+2. **Leitura curta e fechamento da janela no bind do keep (`buffer_cache.h:2567-2585`, somente `verify` / `pool-verify`):**
+   - **Fora de `verify_log_mutex`:** `tmp_buffer.resize_destructive(size);` (reserva de memória fora da trava).
+   - **Sob `verify_log_mutex` (única seção crítica):**
+     - Se `inflight_writers != 0`: solta `verify_log_mutex`, incrementa **`inconclusive_incomplete_pub`** e **não compara** (nem conta em `ubo_verify_checked`).
+     - Senão (`inflight_writers == 0`): ainda sob `verify_log_mutex`, executa **`device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size)`** e captura **`read_end_seq = seq`**, e então solta `verify_log_mutex`.
+   - **Fora de `verify_log_mutex`:** executa `VerifyKeptUniform(...)` (`memcmp` contra a sombra).
+   - **Se `!ok` (divergência):** toma `verify_log_mutex` e classifica sobre as entradas de `ring` com **`stage_drain_seq < entry.seq && entry.seq <= read_end_seq`**:
+     1. `concurrent_external_write`: `!entry.global_epoch` e interseção exata `entry.start < device_addr + size && device_addr < entry.end`;
+     2. `inconclusive_overflow`: `oldest_retained_seq > stage_drain_seq + 1`;
+     3. `inconclusive_global_epoch`: `entry.global_epoch == true` na janela;
+     4. **`missed_invalidation`**: caso contrário (bug real, exige `0`).
+   - **Por que fecha as duas intercalações de `10.208`:** com `inflight_writers == 0`, `ReadBlockUnsafe` e `read_end_seq = seq` na mesma seção crítica, nenhum escritor pode estar em curso durante a cópia (se começou antes, `inflight_writers != 0` ⇒ `inconclusive_incomplete_pub`; se começar depois, só obtém `++inflight_writers` após `read_end_seq` fechado ⇒ não contamina nem absolve a leitura anterior).
+
+3. **Relato e casos obrigatórios (`10.208`):**
+   - Resumo de `UniformKeep` em `verify`/`pool-verify` imprime comparações conclusivas (`checked`), `concurrent_external_write`, `missed_invalidation` e os 3 subcontadores de `inconclusive` (`global_epoch`, `overflow`, `incomplete_pub`), com cobertura por jogo; promoção exige `missed_invalidation == 0` e cobertura conclusiva suficiente. Medição de desempenho em `on` e `pool` com A e B separados.
+   - **Dois casos com ordem forçada (somados aos de `10.207` §3):** (1) produtor já iniciou (`VerifyExternalWriteScope`) e alterou RAM antes de o bind tomar `verify_log_mutex` → bind vê `inflight_writers != 0`, registra `inconclusive_incomplete_pub` e nunca produz falso `missed_invalidation`; (2) produtor inicia **depois** de o bind fechar `ReadBlockUnsafe` + `read_end_seq` (enquanto `VerifyKeptUniform` compara uma divergência pré-existente fora da trava) → `read_end_seq` já está fechado e o produtor posterior não transforma `missed_invalidation` em `inconclusive_incomplete_pub` nem em `concurrent_external_write`. Mutante novo: mover `ReadBlockUnsafe` ou a leitura de `inflight_writers` para fora da mesma seção crítica de `verify_log_mutex`.
