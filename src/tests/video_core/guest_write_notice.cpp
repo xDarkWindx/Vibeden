@@ -4,6 +4,7 @@
 // BC3-B7 (docs/draw-path-plan.md 32.104): the notice of a guest write behind the CPU dirty bits (the download of a texture cache
 // buffer at a fence, the remap_const store of the DMA engine), against a model of the GPU memory's mapping.
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -162,5 +163,225 @@ TEST_CASE("guest write notice: overlapping query semi-flush, quiet invalidation 
         VideoCommon::NoteMappedGuestWrite(memory, 0x1000'0fe0, 0x40,
                                           [&](DAddr addr, u64 size) { model.NoteQuiet(addr, size); });
         CHECK_FALSE(model.CanReuse(0x5000, 0x100));
+    }
+}
+
+namespace {
+struct UnboundWordMemory {
+    static constexpr u64 kPageBits = VideoCommon::RenderPages::kPageBits;
+    static constexpr u64 kPageSize = u64{1} << kPageBits;
+    static constexpr u64 kPageMask = kPageSize - 1;
+
+    std::vector<std::pair<u64, DAddr>> pages; ///< (gpu_page_index, device_page_base)
+    VideoCommon::MapGeneration map_generation;
+
+    void MapPage(GPUVAddr gpu_page_base, DAddr dev_page_base) {
+        const u64 page = gpu_page_base >> kPageBits;
+        for (auto& [mapped_page, mapped_dev] : pages) {
+            if (mapped_page == page) {
+                mapped_dev = dev_page_base;
+                return;
+            }
+        }
+        pages.emplace_back(page, dev_page_base);
+    }
+
+    std::optional<DAddr> FindPageBase(u64 page) const {
+        for (const auto& [mapped_page, mapped_dev] : pages) {
+            if (mapped_page == page) {
+                return mapped_dev;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// Exact 1-arg lookup: preserves the in-page offset.
+    std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const {
+        const auto base = FindPageBase(addr >> kPageBits);
+        if (!base) {
+            return std::nullopt;
+        }
+        return *base + (addr & kPageMask);
+    }
+
+    /// Mirrors real Tegra::MemoryManager::GpuToCpuAddress(addr, size) (memory_manager.cpp:377), which returns
+    /// the first mapped page base without the in-page offset.
+    std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr, std::size_t size) const {
+        u64 page_index = addr >> kPageBits;
+        const u64 page_last = (addr + size + kPageSize - 1) >> kPageBits;
+        while (page_index < page_last) {
+            if (const auto page_addr = GpuToCpuAddress(page_index << kPageBits)) {
+                return page_addr;
+            }
+            ++page_index;
+        }
+        return std::nullopt;
+    }
+
+    u64 CommandMapGeneration() const {
+        return map_generation.Read();
+    }
+
+    std::size_t DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t max_size) const {
+        if (max_size == 0) {
+            return 0;
+        }
+        const auto first_dev = GpuToCpuAddress(gpu_addr);
+        if (!first_dev) {
+            return 0;
+        }
+        std::size_t total =
+            std::min<std::size_t>(max_size, static_cast<std::size_t>(kPageSize - (gpu_addr & kPageMask)));
+        DAddr expected_dev = *first_dev + total;
+        GPUVAddr cursor = gpu_addr + total;
+        while (total < max_size) {
+            const auto next_dev = GpuToCpuAddress(cursor);
+            if (!next_dev || *next_dev != expected_dev) {
+                break;
+            }
+            const std::size_t step = std::min<std::size_t>(max_size - total, static_cast<std::size_t>(kPageSize));
+            total += step;
+            expected_dev += step;
+            cursor += step;
+        }
+        return total;
+    }
+};
+} // namespace
+
+TEST_CASE("guest write notice: unbound word write publishes exact device offset and guards remap and page boundary",
+          "[guest-write-notice]") {
+
+    SECTION("non-page-aligned word publishes exact device address to uniform notice and acquire publish") {
+        UnboundWordMemory memory;
+        memory.MapPage(0x1000, 0x10000);
+        // Confirm the model reproduces the real 1-arg vs 2-arg divergence from memory_manager.cpp:377.
+        REQUIRE(memory.GpuToCpuAddress(0x1180) == DAddr{0x10180});
+        REQUIRE(memory.GpuToCpuAddress(0x1180, sizeof(u32)) == DAddr{0x10000});
+
+        bool stored = false;
+        u32 value = 0;
+        Notes uniform_notices;
+        std::vector<std::pair<DAddr, u32>> acquire_published;
+        int fallbacks = 0;
+
+        VideoCommon::NoteUnboundWordWriteChecked(
+            memory, 0x1180, sizeof(u32),
+            [&] {
+                stored = true;
+                value = 41 + 1;
+            },
+            [&](DAddr device) {
+                uniform_notices.emplace_back(device, sizeof(u32));
+                acquire_published.emplace_back(device, value);
+            },
+            [&] { ++fallbacks; });
+
+        CHECK(stored);
+        CHECK(uniform_notices == Notes{{0x10180, sizeof(u32)}});
+        CHECK(acquire_published == std::vector<std::pair<DAddr, u32>>{{0x10180, 42}});
+        CHECK(fallbacks == 0);
+    }
+
+    SECTION("mapping generation change during store or in-progress remap falls back") {
+        {
+            UnboundWordMemory memory;
+            memory.MapPage(0x1000, 0x10000);
+            bool stored = false;
+            std::vector<DAddr> published;
+            int fallbacks = 0;
+
+            VideoCommon::NoteUnboundWordWriteChecked(
+                memory, 0x1180, sizeof(u32),
+                [&] {
+                    stored = true;
+                    const auto remap = memory.map_generation.Change(); // remap completed during store
+                },
+                [&](DAddr device) { published.push_back(device); },
+                [&] { ++fallbacks; });
+
+            CHECK(stored);
+            CHECK(published.empty());
+            CHECK(fallbacks == 1);
+        }
+        {
+            UnboundWordMemory memory;
+            memory.MapPage(0x1000, 0x10000);
+            const auto in_progress = memory.map_generation.Change(); // remap already in progress (unstable generation)
+            REQUIRE_FALSE(VideoCommon::MapGeneration::Stable(memory.CommandMapGeneration()));
+            bool stored = false;
+            std::vector<DAddr> published;
+            int fallbacks = 0;
+
+            VideoCommon::NoteUnboundWordWriteChecked(
+                memory, 0x1180, sizeof(u32),
+                [&] { stored = true; },
+                [&](DAddr device) { published.push_back(device); },
+                [&] { ++fallbacks; });
+
+            CHECK(stored);
+            CHECK(published.empty());
+            CHECK(fallbacks == 1);
+        }
+    }
+
+    SECTION("unaligned word crossing a 4 KiB page boundary publishes only when device pages are contiguous") {
+        {
+            UnboundWordMemory memory;
+            memory.MapPage(0x1000, 0x10000);
+            memory.MapPage(0x2000, 0x30000); // discontinuous second page
+            REQUIRE(memory.DeviceContiguousSize(0x1ffe, sizeof(u32)) == 2);
+
+            bool stored = false;
+            std::vector<DAddr> published;
+            int fallbacks = 0;
+
+            VideoCommon::NoteUnboundWordWriteChecked(
+                memory, 0x1ffe, sizeof(u32),
+                [&] { stored = true; },
+                [&](DAddr device) { published.push_back(device); },
+                [&] { ++fallbacks; });
+
+            CHECK(stored);
+            CHECK(published.empty());
+            CHECK(fallbacks == 1);
+        }
+        {
+            UnboundWordMemory memory;
+            memory.MapPage(0x1000, 0x10000);
+            memory.MapPage(0x2000, 0x11000); // contiguous second page
+            REQUIRE(memory.DeviceContiguousSize(0x1ffe, sizeof(u32)) == sizeof(u32));
+
+            bool stored = false;
+            std::vector<DAddr> published;
+            int fallbacks = 0;
+
+            VideoCommon::NoteUnboundWordWriteChecked(
+                memory, 0x1ffe, sizeof(u32),
+                [&] { stored = true; },
+                [&](DAddr device) { published.push_back(device); },
+                [&] { ++fallbacks; });
+
+            CHECK(stored);
+            CHECK(published == std::vector<DAddr>{0x10ffe});
+            CHECK(fallbacks == 0);
+        }
+    }
+
+    SECTION("unmapped address falls back without publishing") {
+        UnboundWordMemory memory;
+        bool stored = false;
+        std::vector<DAddr> published;
+        int fallbacks = 0;
+
+        VideoCommon::NoteUnboundWordWriteChecked(
+            memory, 0x1180, sizeof(u32),
+            [&] { stored = true; },
+            [&](DAddr device) { published.push_back(device); },
+            [&] { ++fallbacks; });
+
+        CHECK(stored);
+        CHECK(published.empty());
+        CHECK(fallbacks == 1);
     }
 }

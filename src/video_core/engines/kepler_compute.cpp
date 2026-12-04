@@ -16,6 +16,7 @@
 #include "shader_recompiler/exception.h"
 #include "core/core.h"
 #include "core/policy_registry.h"
+#include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/front_release_notes.h"
 #include "video_core/engines/kepler_compute.h"
@@ -368,22 +369,24 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                         // changes the base of the sum: guarded only at the write below, the sum would be made over the
                         // value from before the render was reached.
                         VideoCommon::RenderPages::NoteStreamWrite(&memory_manager, address, sizeof(u32));
-                        // The generation around both translations (the write's and ours): the word published is the
-                        // word written, or nothing is published (a remap in between).
+                        // UB2-A (docs/critical-path-study.md 10.223): publish with the exact 1-arg GpuToCpuAddress
+                        // so the word's page offset is preserved; fall back to a global uniform epoch if unmapped,
+                        // non-contiguous across a page boundary, or remapped around the store.
                         const auto uniform_write = rasterizer->BeginExternalUniformWrite();
-                        const u64 generation = memory_manager.CommandMapGeneration();
-                        const u32 value = memory_manager.Read<u32>(address) + payload;
-                        memory_manager.Write<u32>(address, value);
-                        const auto device = memory_manager.GpuToCpuAddress(address, sizeof(u32));
-                        if (device && VideoCommon::MapGeneration::Stable(generation) &&
-                            memory_manager.CommandMapGeneration() == generation) {
-                            rasterizer->NoteExternalUniformWrite(*device, sizeof(u32));
-                            if (AA::publishing.active) [[unlikely]] {
-                                AA::PublishLanded(*device, value);
-                            }
-                        } else {
-                            rasterizer->NoteExternalUniformEpoch();
-                        }
+                        u32 value = 0;
+                        VideoCommon::NoteUnboundWordWriteChecked(
+                            memory_manager, address, sizeof(u32),
+                            [&] {
+                                value = memory_manager.Read<u32>(address) + payload;
+                                memory_manager.Write<u32>(address, value);
+                            },
+                            [&](DAddr device) {
+                                rasterizer->NoteExternalUniformWrite(device, sizeof(u32));
+                                if (AA::publishing.active) [[unlikely]] {
+                                    AA::PublishLanded(device, value);
+                                }
+                            },
+                            [&] { rasterizer->NoteExternalUniformEpoch(); });
                     };
                     // In every release_landing mode it lands as the back runs it unless the fences are delayed (with
                     // fenced too: xDarkWindx/xLichx 1d471c6 front_qmd.h 589-592, FenceLanding(), runs a reduction's

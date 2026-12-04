@@ -230,19 +230,27 @@ FENCE_MUTATIONS = {
 KEPLER_REL = "video_core/engines/kepler_compute.cpp"
 KEPLER_GUARD = "VideoCommon::RenderPages::NoteStreamWrite(&memory_manager, address, sizeof(u32));\n"
 KEPLER_UNBOUND = ("                        " + KEPLER_GUARD +
-                  "                        // The generation around both translations (the write's and ours): the word published is the\n"
-                  "                        // word written, or nothing is published (a remap in between).\n"
-                  "                        const u64 generation = memory_manager.CommandMapGeneration();\n"
-                  "                        const u32 value = memory_manager.Read<u32>(address) + payload;\n")
+                  "                        // UB2-A (docs/critical-path-study.md 10.223): publish with the exact 1-arg GpuToCpuAddress\n"
+                  "                        // so the word's page offset is preserved; fall back to a global uniform epoch if unmapped,\n"
+                  "                        // non-contiguous across a page boundary, or remapped around the store.\n"
+                  "                        const auto uniform_write = rasterizer->BeginExternalUniformWrite();\n"
+                  "                        u32 value = 0;\n"
+                  "                        VideoCommon::NoteUnboundWordWriteChecked(\n"
+                  "                            memory_manager, address, sizeof(u32),\n"
+                  "                            [&] {\n"
+                  "                                value = memory_manager.Read<u32>(address) + payload;\n")
 KEPLER_BOUND = ("                            " + KEPLER_GUARD +
+                "                            const auto uniform_write = rasterizer->BeginExternalUniformWrite();\n"
                 "                            const u32 bound_value = memory_manager.AddU32AtDevice(target.device, payload);\n")
 KEPLER_MUTATIONS = {
     # The unbound form guards where it did before F1-B2: after the read, which sums over the value from before the render.
     "f1b2-unbound-guard-after-read": (KEPLER_UNBOUND, KEPLER_UNBOUND.replace("                        " + KEPLER_GUARD, "").replace(
-        "payload;\n", "payload;\n                        " + KEPLER_GUARD)),
+        "payload;\n", "payload;\n                                " + KEPLER_GUARD)),
     "f1b2-unbound-guard-removed": (KEPLER_UNBOUND, KEPLER_UNBOUND.replace("                        " + KEPLER_GUARD, "")),
-    "f1b2-bound-guard-after-add": (KEPLER_BOUND, "                            const u32 bound_value = memory_manager.AddU32AtDevice(target.device, payload);\n"
-                                                 "                            " + KEPLER_GUARD),
+    "f1b2-bound-guard-after-add": (KEPLER_BOUND,
+                                   "                            const auto uniform_write = rasterizer->BeginExternalUniformWrite();\n"
+                                   "                            const u32 bound_value = memory_manager.AddU32AtDevice(target.device, payload);\n"
+                                   "                            " + KEPLER_GUARD),
 }
 
 

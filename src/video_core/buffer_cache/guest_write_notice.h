@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include "common/common_types.h"
 #include "video_core/render_pages.h"
 
@@ -43,6 +45,29 @@ void NoteMappedGuestWriteChecked(MemoryManager& memory, GPUVAddr gpu_address, u6
         translated = false;
     }
     if (!translated || !RenderPages::GuardStable(before, memory.CommandMapGeneration())) {
+        fallback();
+    }
+}
+
+/// Publishes an unbound word write (e.g. KeplerCompute QMD Add release) using the exact 1-arg GpuToCpuAddress
+/// (preserving the page offset, unlike the 2-arg page-base overload). Falls back to `fallback` if unmapped,
+/// non-contiguous across a page boundary, or if the GPU mapping generation changed around the write.
+template <typename MemoryManager, typename Store, typename Publish, typename Fallback>
+void NoteUnboundWordWriteChecked(MemoryManager& memory, GPUVAddr gpu_address, u64 word_size,
+                                 Store&& store, Publish&& publish, Fallback&& fallback) {
+    const auto before = memory.CommandMapGeneration();
+    store();
+    const auto device = memory.GpuToCpuAddress(gpu_address);
+    constexpr u64 page_size = u64{1} << RenderPages::kPageBits;
+    constexpr u64 page_mask = page_size - 1;
+    const bool same_page =
+        word_size != 0 && word_size <= page_size && (gpu_address & page_mask) <= page_size - word_size;
+    const bool contiguous =
+        device && word_size != 0 && (same_page || memory.DeviceContiguousSize(gpu_address, word_size) >= word_size);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (contiguous && RenderPages::GuardStable(before, memory.CommandMapGeneration())) {
+        publish(*device);
+    } else {
         fallback();
     }
 }
