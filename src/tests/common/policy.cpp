@@ -2088,7 +2088,7 @@ TEST_CASE("policy e2_samples_budget: e2-2 by default (10.125 P2), off and e2-2a 
     CHECK(static_cast<int>(P::E2SamplesBudget::Full) == 2);
 }
 
-TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, said in the effective line; no alias",
+TEST_CASE("policy uniform_keep_reuse: on by default, off, verify and pool modes selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/perf-ledger.md 6.4: fast-UBO stream slice reuse within the open command buffer.
     CHECK(Resolve().uniform_keep_reuse == P::UniformKeepReuse::On);
@@ -2121,6 +2121,10 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
             "process)" +
             exact_query_flush_default));
     }
+    CHECK(Resolve({{"EDEN_POLICY", "uniform_keep_reuse=pool"}}).uniform_keep_reuse ==
+          P::UniformKeepReuse::Pool);
+    CHECK(Resolve({{"EDEN_POLICY", "uniform_keep_reuse=pool-verify"}}).uniform_keep_reuse ==
+          P::UniformKeepReuse::PoolVerify);
     for (const char* raw : {"uniform_keep_reuse=ON", "uniform_keep_reuse=true", "uniform_keep_reuse=",
                             "uniform_keep_reuse=on,uniform_keep_reuse=off"}) {
         INFO(raw);
@@ -2131,7 +2135,7 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
     }
     const auto& entry = P::kEntries[P::IndexOf("uniform_keep_reuse")];
     CHECK(entry.name == "uniform_keep_reuse");
-    REQUIRE(entry.modes.size() == 3);
+    REQUIRE(entry.modes.size() == 5);
     CHECK(entry.modes[0].name == "on");
     CHECK(entry.modes[0].classification == "experimental");
     CHECK(entry.modes[1].name == "off");

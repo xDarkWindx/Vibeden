@@ -768,6 +768,12 @@ public:
     }
 
     void InvalidateAllUniformKeeps() noexcept {
+        if constexpr (requires { runtime.ClearUniformPool(); }) {
+            if (uniform_pool_enabled) [[unlikely]] {
+                runtime.ClearUniformPool();
+                kept_page_filter.store(0, std::memory_order_relaxed);
+            }
+        }
         if (kept_uniform_count == 0) {
             return;
         }
@@ -854,12 +860,18 @@ public:
     }
 
     void NoteUniformWrite(DAddr addr, u64 size) noexcept {
-        if (kept_uniform_count == 0 || size == 0) {
+        if (size == 0 || (kept_uniform_count == 0 && !uniform_pool_enabled)) {
             return;
         }
         const DAddr write_end =
             size > (std::numeric_limits<DAddr>::max)() - addr ? (std::numeric_limits<DAddr>::max)()
                                                               : addr + size;
+        if constexpr (requires { runtime.InvalidateUniformPoolRange(addr, write_end); }) {
+            if (uniform_pool_enabled) [[unlikely]] {
+                runtime.InvalidateUniformPoolRange(addr, write_end);
+                return;
+            }
+        }
         if (uniform_keep_pages != nullptr) {
             NoteUniformWriteByIndex(addr, write_end);
             return;
@@ -1606,6 +1618,7 @@ private:
     u64 seen_external_quiet_epoch = 0;
     boost::container::small_vector<std::pair<DAddr, u64>, 16> pending_quiet_uniform_writes{};
     bool quiet_uniform_writes_lost = false;
+    bool uniform_pool_enabled{};
     std::unique_ptr<VerifyUniformWriteLog> verify_uniform_writes;
     u64 uniform_stage_drain_seq{};
     bool defer_uniform_index_log{};

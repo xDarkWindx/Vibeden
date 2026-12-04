@@ -79,7 +79,14 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
         }
         // docs/critical-path-study.md 10.145 (UB1): with sweep (the default) no owner exists and NoteUniformWrite tests a
         // null pointer. Keeps are only set on this path, and only with uniform_keep_reuse other than off.
-        if (Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Verify) {
+        const auto reuse = Core::Policy::Session().uniform_keep_reuse;
+        uniform_pool_enabled = reuse == Core::Policy::UniformKeepReuse::Pool ||
+                               reuse == Core::Policy::UniformKeepReuse::PoolVerify;
+        if (uniform_pool_enabled) {
+            runtime.EnableUniformPool();
+        }
+        if (reuse == Core::Policy::UniformKeepReuse::Verify ||
+            reuse == Core::Policy::UniformKeepReuse::PoolVerify) {
             verify_uniform_writes = std::make_unique<VerifyUniformWriteLog>();
         }
         const auto keep_index = Core::Policy::Session().uniform_keep_index;
@@ -112,7 +119,7 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                 Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Off;
             const bool page_index = Core::Policy::Session().uniform_keep_index == Core::Policy::UniformKeepIndex::Page &&
                                     uniform_keep_pages != nullptr;
-            write_keep_answered = no_keeps || page_index;
+            write_keep_answered = no_keeps || (page_index && !uniform_pool_enabled);
             write_states = std::make_unique<VideoCommon::BufferWriteStates>();
             write_keeper = std::make_unique<VideoCommon::BufferWriteStateKeeper>(*write_states, this, &ClassifyWritePage,
                                                                                  &FoldWritePage);
@@ -338,6 +345,11 @@ void BufferCache<P>::TickFrame() {
                  "inconclusive_incomplete_pub={}",
                  frame_tick, ubo_verify_checked, ubo_verify_mismatches, ubo_verify_concurrent,
                  ubo_verify_overflow, ubo_verify_global, ubo_verify_incomplete);
+    }
+    if constexpr (requires { runtime.LogUniformPool(); }) {
+        if (uniform_pool_enabled && (frame_tick % 60) == 0) {
+            runtime.LogUniformPool();
+        }
     }
     if (KeepPageFilterEnabled() && (frame_tick % 600) == 0 && keep_filter_skips + keep_filter_sweeps > 0) {
         LOG_INFO(HW_GPU, "[UniformKeep] page filter: frame={} skipped_sweeps={} swept={}", frame_tick, keep_filter_skips,
@@ -2587,53 +2599,94 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             const auto keep_mode = Core::Policy::Session().uniform_keep_reuse;
             const bool ubo_opt = keep_mode == Core::Policy::UniformKeepReuse::On;
             const bool ubo_verify = keep_mode == Core::Policy::UniformKeepReuse::Verify;
+            const auto verify = [&](auto&& compare) {
+                tmp_buffer.resize_destructive(size);
+                bool unmapped = false;
+                const auto read_end = verify_uniform_writes->Read([&] {
+                    device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size, &unmapped);
+                });
+                if (unmapped) {
+                    LOG_ERROR(HW_Memory, "[UniformKeep] unmapped device read at {:#x}, size={}",
+                              device_addr, size);
+                }
+                if (!read_end) {
+                    ++ubo_verify_incomplete;
+                } else {
+                    bool comparable = false;
+                    const bool ok = compare(
+                        std::span<const u8>{tmp_buffer.data(), size}, comparable);
+                    if (comparable && ok) {
+                        ++ubo_verify_checked;
+                    } else if (comparable) {
+                        using Mismatch = VerifyUniformWriteLog::Mismatch;
+                        switch (verify_uniform_writes->Classify(uniform_stage_drain_seq, *read_end,
+                                                               device_addr, device_addr + size)) {
+                        case Mismatch::ConcurrentExternalWrite:
+                            ++ubo_verify_concurrent;
+                            break;
+                        case Mismatch::Overflow:
+                            ++ubo_verify_overflow;
+                            break;
+                        case Mismatch::GlobalEpoch:
+                            ++ubo_verify_global;
+                            break;
+                        case Mismatch::MissedInvalidation:
+                            ++ubo_verify_checked;
+                            ++ubo_verify_mismatches;
+                            static Common::LogBudget mismatch_budget{20};
+                            if (const auto note = mismatch_budget.Next(); note.log) {
+                                LOG_ERROR(HW_GPU,
+                                          "[UniformKeep] verify mismatch #{}: stage={} slot={} addr={:#x} size={:#x}",
+                                          note.total, stage, index, device_addr, size);
+                            }
+                            break;
+                        }
+                    }
+                }
+            };
+            if (uniform_pool_enabled && device_addr != 0 && size != 0 &&
+                !BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full)) [[unlikely]] {
+                channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
+                channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
+                const bool shadow_mode = keep_mode == Core::Policy::UniformKeepReuse::PoolVerify;
+                const auto shadow = shadow_mode ? runtime.PooledUniformShadow(device_addr, size)
+                                                : std::span<const u8>{};
+                if (!shadow.empty()) {
+                    verify([&](std::span<const u8> bytes, bool& comparable) {
+                        comparable = shadow.size() == bytes.size();
+                        return comparable && std::memcmp(shadow.data(), bytes.data(), bytes.size()) == 0;
+                    });
+                    TouchBuffer(buffer, binding.buffer_id);
+                    const auto upload = runtime.BindMappedUniformBuffer(stage, binding_index, size);
+                    device_memory.ReadBlockUnsafe(device_addr, upload.data(), size);
+                    runtime.NoteUniformPoolCopy(size);
+                    return;
+                }
+                if (!shadow_mode && runtime.BindPooledUniform(device_addr, size)) {
+                    return;
+                }
+
+                TouchBuffer(buffer, binding.buffer_id);
+                PublishUniformKeepPages(device_addr, size);
+                const auto upload = runtime.CopyPooledUniform(device_addr, size);
+                if (shadow_mode) {
+                    tmp_buffer.resize_destructive(size);
+                    device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size);
+                    const std::span<const u8> bytes{tmp_buffer.data(), size};
+                    std::memcpy(upload.data(), bytes.data(), size);
+                    runtime.RecordPooledUniformShadow(device_addr, size, bytes);
+                } else {
+                    device_memory.ReadBlockUnsafe(device_addr, upload.data(), size);
+                }
+                return;
+            }
             if ((ubo_opt || ubo_verify) && !BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full)) {
                 const auto& keep = uniform_keeps[stage][index];
                 if (keep.kept && keep.addr == device_addr && keep.size == size) {
                     if (ubo_verify) {
-                        tmp_buffer.resize_destructive(size);
-                        bool unmapped = false;
-                        const auto read_end = verify_uniform_writes->Read([&] {
-                            device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size, &unmapped);
+                        verify([&](std::span<const u8> bytes, bool& comparable) {
+                            return runtime.VerifyKeptUniform(stage, index, device_addr, bytes, comparable);
                         });
-                        if (unmapped) {
-                            LOG_ERROR(HW_Memory, "[UniformKeep] unmapped device read at {:#x}, size={}",
-                                      device_addr, size);
-                        }
-                        if (!read_end) {
-                            ++ubo_verify_incomplete;
-                        } else {
-                            bool comparable = false;
-                            const bool ok = runtime.VerifyKeptUniform(
-                                stage, index, device_addr, std::span<const u8>{tmp_buffer.data(), size}, comparable);
-                            if (comparable && ok) {
-                                ++ubo_verify_checked;
-                            } else if (comparable) {
-                                using Mismatch = VerifyUniformWriteLog::Mismatch;
-                                switch (verify_uniform_writes->Classify(uniform_stage_drain_seq, *read_end,
-                                                                       device_addr, device_addr + size)) {
-                                case Mismatch::ConcurrentExternalWrite:
-                                    ++ubo_verify_concurrent;
-                                    break;
-                                case Mismatch::Overflow:
-                                    ++ubo_verify_overflow;
-                                    break;
-                                case Mismatch::GlobalEpoch:
-                                    ++ubo_verify_global;
-                                    break;
-                                case Mismatch::MissedInvalidation:
-                                    ++ubo_verify_checked;
-                                    ++ubo_verify_mismatches;
-                                    static Common::LogBudget mismatch_budget{20};
-                                    if (const auto note = mismatch_budget.Next(); note.log) {
-                                        LOG_ERROR(HW_GPU,
-                                                  "[UniformKeep] verify mismatch #{}: stage={} slot={} addr={:#x} size={:#x}",
-                                                  note.total, stage, index, device_addr, size);
-                                    }
-                                    break;
-                                }
-                            }
-                        }
                     } else if (ubo_opt && runtime.RebindKeptUniform(stage, index, device_addr, size)) {
                         channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
                         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;

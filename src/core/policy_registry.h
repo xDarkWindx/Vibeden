@@ -389,7 +389,7 @@ inline constexpr std::array<Machine::Mode, 3> kE2SamplesBudgetModes{{
 // range (tracked per guest slot and invalidated on CPU/GPU/DMA/command writes, deletes, fences and frame boundaries).
 // "on" is the default; "off" restores per-draw stream copy; "verify" compares guest bytes against a CPU shadow copy on
 // every kept fast-UBO bind and logs mismatches under [UniformKeep]. Read once when buffer/rasterizer run. No alias.
-inline constexpr std::array<Machine::Mode, 3> kUniformKeepReuseModes{{
+inline constexpr std::array<Machine::Mode, 5> kUniformKeepReuseModes{{
     {"on", "experimental",
      "new default (perf-ledger 6.4): reuses fast-UBO stream slices within the open command buffer while no write hits "
      "their range"},
@@ -397,6 +397,8 @@ inline constexpr std::array<Machine::Mode, 3> kUniformKeepReuseModes{{
     {"verify", "experimental",
      "compares guest bytes against a CPU shadow copy on every kept fast-UBO bind and logs mismatches under "
      "[UniformKeep]"},
+    {"pool", "experimental", "reuse fast-UBO slices by address and size within one scheduler tick"},
+    {"pool-verify", "experimental", "compare pool hits with guest memory while copying uniforms as usual"},
 }};
 // exact_query_flush (docs/critical-path-study.md 10.108 and 10.125 P1; video_core/render_view.h DecideExactFlush and
 // PostedQueryWords), only with render_thread=on: what a flush of guest memory (the Vulkan rasterizer's FlushRegion) does
@@ -866,7 +868,7 @@ enum class AcquireAnswer : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
 enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
 
 /// Projection of uniform_keep_reuse, in the order of its modes (docs/perf-ledger.md 6.4).
-enum class UniformKeepReuse : std::uint8_t { On = 0, Off = 1, Verify = 2 };
+enum class UniformKeepReuse : std::uint8_t { On = 0, Off = 1, Verify = 2, Pool = 3, PoolVerify = 4 };
 
 /// Projection of exact_query_flush, in the order of its modes (docs/critical-path-study.md 10.125 P1).
 enum class ExactQueryFlush : std::uint8_t { Off = 0, On = 1, Verify = 2 };
