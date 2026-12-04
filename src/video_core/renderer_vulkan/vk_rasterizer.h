@@ -136,9 +136,11 @@ public:
     bool MustFlushRegion(DAddr addr, u64 size,
                          VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     VideoCore::RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) override;
-    VideoCore::ReadFlushStatus FlushRegionForRead(DAddr addr, u64 size) override;
+    VideoCore::ReadFlushStatus FlushRegionForRead(DAddr addr, u64 size, DAddr required_addr = 0,
+                                                  u64 required_size = 0) override;
     [[nodiscard]] u64 TakeReadDownloadTick() override;
-    bool FinishRead(u64 tick, DAddr addr, u64 size) override;
+    VideoCore::FinishReadResult FinishRead(u64 tick, DAddr addr, u64 size, DAddr required_addr = 0,
+                                           u64 required_size = 0, u64 claimed_dropped_epoch = 0) override;
     VideoCommon::VerifyUniformWriteLog::WriteScope BeginExternalUniformWrite() override;
     void NoteExternalUniformWrite(DAddr addr, u64 size) override;
     void NoteExternalUniformEpoch() override;

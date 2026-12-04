@@ -29,6 +29,12 @@ struct RasterizerDownloadArea {
 struct ReadFlushStatus {
     bool textures_clean{};
     bool buffers_clean{};
+    u64 dropped_required_epoch{};
+};
+
+struct FinishReadResult {
+    bool buffers_clean{};  ///< Whole flush area is clean in BufferCache (safe to disarm/cache whole area).
+    bool retry_required{}; ///< A required early entry was dropped while an unlisted Gather ran; retry outside lock.
 };
 
 } // namespace VideoCore

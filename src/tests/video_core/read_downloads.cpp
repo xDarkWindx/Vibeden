@@ -5,7 +5,9 @@
 // in flight between the GPU side's submission and the reader's landing. Run by tools/policy-harness (-O2, ASan+UBSan).
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -15,6 +17,7 @@
 
 #include "common/range_sets.h"
 #include "common/range_sets.inc"
+#include "core/gpu_dirty_memory_manager.h"
 #include "video_core/buffer_cache/read_downloads.h"
 
 namespace {
@@ -701,99 +704,411 @@ TEST_CASE("policy read_landing=batch: an empty batch takes no photo; a batch tha
     CHECK(held.landed.entries[1].landing.dropped_for_batch);
 }
 
-TEST_CASE("policy native_read_back, D1/LR1: reader-claimed early entry lands GPU bytes for the reader while "
-          "preserving newer CPU bytes elsewhere under pending_apply and held writes",
+TEST_CASE("policy native_read_back, D1/LR1: reader-claimed early entry with published applying ranges vs unlisted "
+          "mid-Gather (10.222 and 10.223)",
           "[policy-pure]") {
-    constexpr DAddr base = 0x1000;
-    constexpr u64 entry_size = 0x100;
-    constexpr DAddr reader_addr = 0x1000;
-    constexpr u64 reader_size = 4;
-    constexpr DAddr cpu_other_addr = 0x1080;
-    constexpr u64 cpu_other_size = 4;
+    static constexpr DAddr base = 0x1000;
+    static constexpr u64 entry_size = 0x100;
+    static constexpr DAddr reader_addr = 0x1000;
+    static constexpr u64 reader_size = 4;
+    static constexpr DAddr cpu_other_addr = 0x1080;
+    static constexpr u64 cpu_other_size = 4;
 
     std::vector<u8> staging(entry_size, 0x77);
     staging[0] = 0x11;
     staging[1] = 0x22;
     staging[2] = 0x33;
     staging[3] = 0x44;
+    staging[4] = 0x55;
+    staging[5] = 0x66;
+    staging[6] = 0x77;
+    staging[7] = 0x88;
     staging[cpu_other_addr - base + 0] = 0x55;
     staging[cpu_other_addr - base + 1] = 0x56;
     staging[cpu_other_addr - base + 2] = 0x57;
     staging[cpu_other_addr - base + 3] = 0x58;
 
-    const auto make_claimed_queue = [&] {
+    const auto make_claimed_queue = [&](DAddr claim_addr = 0, u64 claim_size = 0, u64 total_size = 0) {
+        const DAddr eff_addr = claim_addr != 0 ? claim_addr : reader_addr;
+        const u64 eff_claim = claim_size != 0 ? claim_size : reader_size;
+        const u64 eff_total = total_size != 0 ? total_size : entry_size;
         RD::Queue<int> queue;
-        Entry early = MakeEarly(5, {{base, entry_size}});
+        Entry early = MakeEarly(5, {{base, eff_total}});
         REQUIRE(queue.Push(early));
         Cleans claimed;
-        queue.ClaimFresh(reader_addr, reader_size,
+        queue.ClaimFresh(eff_addr, eff_claim,
                          [&](DAddr lower, DAddr upper) { claimed.emplace_back(lower, upper - lower); });
-        CHECK(claimed == Cleans{{reader_addr, reader_size}});
+        CHECK(claimed == Cleans{{eff_addr, eff_claim}});
         return queue;
     };
 
-    const auto make_guest_ram = [&] {
-        std::vector<u8> ram(entry_size, 0x00);
-        ram[cpu_other_addr - base + 0] = 0xAA;
-        ram[cpu_other_addr - base + 1] = 0xBB;
-        ram[cpu_other_addr - base + 2] = 0xCC;
-        ram[cpu_other_addr - base + 3] = 0xDD;
+    const auto make_guest_ram = [&](u64 total_size = 0) {
+        const u64 eff_total = total_size != 0 ? total_size : entry_size;
+        std::vector<u8> ram(eff_total, 0x00);
+        if (eff_total >= (cpu_other_addr - base) + cpu_other_size) {
+            ram[cpu_other_addr - base + 0] = 0xAA;
+            ram[cpu_other_addr - base + 1] = 0xBB;
+            ram[cpu_other_addr - base + 2] = 0xCC;
+            ram[cpu_other_addr - base + 3] = 0xDD;
+        }
         return ram;
     };
 
-    SECTION("batch landing with pending_apply delivers reader GPU bytes and leaves CPU bytes outside required intact") {
-        auto queue = make_claimed_queue();
-        auto ram = make_guest_ram();
+    const auto snapshot_before = [](const Core::DirtyGuardRegistry& registry) {
+        RD::PostState<Held> state;
+        const u32 gathering_before = registry.GatheringApplies();
+        registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+            state.epoch += manager.GatherEpoch();
+            manager.ForEachHeld([&state](PAddr addr, size_t size) { state.held.emplace_back(addr, size); });
+        });
+        const u32 gathering_after = registry.SnapshotApplying([&state](DAddr addr, u64 size) {
+            state.held.emplace_back(addr, size);
+        });
+        state.pending = (gathering_before != 0 || gathering_after != 0) ? 1 : 0;
+        return state;
+    };
+
+    const auto snapshot_after = [](const Core::DirtyGuardRegistry& registry) {
+        RD::PostState<Held> state;
+        registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+            state.epoch += manager.GatherEpoch();
+            manager.ForEachHeld([&state](PAddr addr, size_t size) { state.held.emplace_back(addr, size); });
+        });
+        state.pending = registry.SnapshotApplying([&state](DAddr addr, u64 size) {
+            state.held.emplace_back(addr, size);
+        });
+        return state;
+    };
+
+    SECTION("case 1 (10.222): published Applying partial overlap preserves CPU bytes and delivers disjoint GPU bytes") {
+        Core::DirtyGuardRegistry registry;
+        std::array<Core::GPUDirtyMemoryManager, 1> managers{Core::GPUDirtyMemoryManager{Core::DirtyGrain::B4, false}};
+        const u64 serial = registry.Register(managers);
+
+        // Sub-case A: exact 2-byte overlap [0..2) published in Applying over a 4-byte claimed early entry [0..4).
+        {
+            auto apply_guard = registry.BeginGatherApply();
+            CHECK(registry.PendingApplies() == 1);
+            CHECK(registry.GatheringApplies() == 1);
+            const std::vector<std::pair<DAddr, u64>> published{{base, 2}};
+            apply_guard.PublishRanges(published);
+            apply_guard.PublishRanges(published); // idempotent double call
+            CHECK(registry.PendingApplies() == 1);
+            CHECK(registry.GatheringApplies() == 0);
+
+            auto queue = make_claimed_queue(base, 4, 4);
+            std::vector<u8> ram{0xE1, 0xE2, 0x00, 0x00};
+            std::vector<Entry> popped;
+            REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+            Cleans cleaned;
+            const auto batch = RD::LandBatchObserved(
+                std::span<const Entry>(popped.data(), popped.size()), [&] { return snapshot_before(registry); },
+                [&](std::size_t, DAddr addr, u64 offset, u64 length) {
+                    std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+                },
+                [&](std::size_t, DAddr addr, u64 length) { cleaned.emplace_back(addr, length); },
+                [&] { return snapshot_after(registry); }, [](std::size_t, DAddr, u64) {});
+            REQUIRE(batch.entries.size() == 1);
+            CHECK_FALSE(batch.pending_apply);
+            CHECK(batch.marked_before);
+            const auto& result = batch.entries[0].landing;
+            CHECK_FALSE(result.dropped);
+            CHECK_FALSE(result.dropped_required);
+            CHECK(result.landed_required_only);
+            CHECK(result.written == 2);
+            CHECK(result.over_held == 2);
+            CHECK(ram == std::vector<u8>{0xE1, 0xE2, 0x33, 0x44});
+            CHECK(cleaned == Cleans{{base, 4}});
+
+            // Single-entry LandObserved takes the same decision.
+            std::vector<u8> ram_single{0xE1, 0xE2, 0x00, 0x00};
+            const auto before = snapshot_before(registry);
+            CHECK(before.pending == 0);
+            Held written_pieces;
+            const auto single = RD::LandObserved(
+                popped[0], before.held, before.pending != 0, before.epoch, written_pieces,
+                [&](DAddr addr, u64 offset, u64 length) {
+                    std::copy_n(staging.data() + offset, length, ram_single.data() + (addr - base));
+                },
+                [](DAddr, u64) {}, [&] { return snapshot_after(registry); }, [](DAddr, u64) {});
+            CHECK_FALSE(single.landing.dropped);
+            CHECK(single.landing.landed_required_only);
+            CHECK(ram_single == std::vector<u8>{0xE1, 0xE2, 0x33, 0x44});
+            CHECK_FALSE(single.check.Any());
+        }
+        CHECK(registry.PendingApplies() == 0);
+        CHECK(registry.GatheringApplies() == 0);
+
+        // Sub-case B: real GPUDirtyMemoryManager Collect + Gather empties ForEachHeld, PublishRanges exposes [0..4)
+        // over an 8-byte claimed early entry [0..8).
+        {
+            managers[0].Collect(base, 4);
+            auto apply_guard = registry.BeginGatherApply();
+            std::vector<std::pair<DAddr, u64>> gathered;
+            std::function<void(PAddr, size_t)> cb = [&](PAddr addr, size_t sz) {
+                gathered.emplace_back(static_cast<DAddr>(addr), static_cast<u64>(sz));
+            };
+            managers[0].Gather(cb);
+            size_t held_after_gather = 0;
+            managers[0].ForEachHeld([&](PAddr, size_t) { ++held_after_gather; });
+            REQUIRE(held_after_gather == 0);
+            REQUIRE(gathered == std::vector<std::pair<DAddr, u64>>{{base, 4}});
+            apply_guard.PublishRanges(gathered);
+
+            auto queue = make_claimed_queue(base, 8, 8);
+            std::vector<u8> ram{0xE1, 0xE2, 0xE3, 0xE4, 0x00, 0x00, 0x00, 0x00};
+            std::vector<Entry> popped;
+            REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+            const auto batch = RD::LandBatchObserved(
+                std::span<const Entry>(popped.data(), popped.size()), [&] { return snapshot_before(registry); },
+                [&](std::size_t, DAddr addr, u64 offset, u64 length) {
+                    std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+                },
+                [](std::size_t, DAddr, u64) {}, [&] { return snapshot_after(registry); }, [](std::size_t, DAddr, u64) {});
+            CHECK_FALSE(batch.pending_apply);
+            CHECK_FALSE(batch.entries[0].landing.dropped);
+            CHECK(batch.entries[0].landing.landed_required_only);
+            CHECK(batch.entries[0].landing.over_held == 4);
+            CHECK(batch.entries[0].landing.written == 4);
+            CHECK(ram == std::vector<u8>{0xE1, 0xE2, 0xE3, 0xE4, 0x55, 0x66, 0x77, 0x88});
+        }
+        registry.Unregister(serial);
+    }
+
+    SECTION("case 2: disjoint published Applying batch lands required bytes and keeps unrequired GPU-modified") {
+        Core::DirtyGuardRegistry registry;
+        std::array<Core::GPUDirtyMemoryManager, 1> managers{Core::GPUDirtyMemoryManager{Core::DirtyGrain::B4, false}};
+        const u64 serial = registry.Register(managers);
+
+        managers[0].Collect(base + 8, 2); // rounds to 4 B grain [base + 8, base + 12)
+        auto apply_guard = registry.BeginGatherApply();
+        std::vector<std::pair<DAddr, u64>> gathered;
+        std::function<void(PAddr, size_t)> cb = [&](PAddr addr, size_t sz) {
+            gathered.emplace_back(static_cast<DAddr>(addr), static_cast<u64>(sz));
+        };
+        managers[0].Gather(cb);
+        apply_guard.PublishRanges(gathered);
+
+        auto queue = make_claimed_queue(base, 4, 16);
+        std::vector<u8> ram(16, 0x00);
+        ram[8] = 0xAA;
+        ram[9] = 0xBB;
+        Common::RangeSet<DAddr> gpu_modified;
+        gpu_modified.Add(base, 16);
+
         std::vector<Entry> popped;
         REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
-        Cleans cleaned;
         const auto batch = RD::LandBatchObserved(
-            std::span<const Entry>(popped.data(), popped.size()),
-            [] { return RD::PostState<Held>{{}, 7, 1}; },
+            std::span<const Entry>(popped.data(), popped.size()), [&] { return snapshot_before(registry); },
             [&](std::size_t, DAddr addr, u64 offset, u64 length) {
                 std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
             },
-            [&](std::size_t, DAddr addr, u64 length) { cleaned.emplace_back(addr, length); },
-            [] { return RD::PostState<Held>{{}, 7, 1}; }, [](std::size_t, DAddr, u64) {});
-        REQUIRE(batch.entries.size() == 1);
-        const auto& result = batch.entries[0].landing;
-        CHECK_FALSE(result.dropped);
-        CHECK(result.landed_required_only);
-        CHECK(result.landed_pending_apply);
-        CHECK(result.written == reader_size);
-        CHECK(result.dropped_bytes == entry_size - reader_size);
-        // Reader's slice got GPU bytes; newer CPU bytes taken by Gather outside required stayed intact.
+            [&](std::size_t, DAddr addr, u64 length) { gpu_modified.Subtract(addr, length); },
+            [&] { return snapshot_after(registry); }, [](std::size_t, DAddr, u64) {});
+        CHECK_FALSE(batch.pending_apply);
+        CHECK_FALSE(batch.entries[0].landing.dropped);
+        CHECK(batch.entries[0].landing.landed_required_only);
+        CHECK(batch.entries[0].landing.written == 4);
+        CHECK(batch.entries[0].landing.dropped_bytes == 12);
         CHECK(std::vector<u8>(ram.begin(), ram.begin() + 4) == std::vector<u8>{0x11, 0x22, 0x33, 0x44});
-        CHECK(std::vector<u8>(ram.begin() + 0x80, ram.begin() + 0x84) == std::vector<u8>{0xAA, 0xBB, 0xCC, 0xDD});
-        CHECK(ram[0x40] == 0x00); // unrequired bytes did not land
-        CHECK(cleaned == Cleans{{reader_addr, reader_size}});
+        CHECK(ram[8] == 0xAA);
+        CHECK(ram[9] == 0xBB);
+        CHECK(ram[4] == 0x00);
+        CHECK_FALSE(gpu_modified.Intersects(base, 4));
+        CHECK(gpu_modified.Intersects(base + 4, 12));
+        Cleans remaining;
+        gpu_modified.ForEach([&](DAddr lo, DAddr hi) { remaining.emplace_back(lo, hi - lo); });
+        CHECK(remaining == Cleans{{base + 4, 12}});
+
+        registry.Unregister(serial);
     }
 
-    SECTION("single-entry LandObserved with pending_apply preserves both sides and retracts only required on race") {
+    SECTION("case 3 (10.222/10.223): unlisted mid-Gather drops claimed early entry whole and retry delivers remaining GPU bytes") {
+        Core::DirtyGuardRegistry registry;
+        std::array<Core::GPUDirtyMemoryManager, 1> managers{Core::GPUDirtyMemoryManager{Core::DirtyGrain::B4, false}};
+        const u64 serial = registry.Register(managers);
+
+        std::vector<u8> ram_batch{0xE1, 0xE2, 0x00, 0x00};
+        Common::RangeSet<DAddr> gpu_modified;
+        gpu_modified.Add(base, 4);
+
+        {
+            // BeginGatherApply() active, PublishRanges() NOT called yet: GatheringApplies() > 0.
+            auto apply_guard = registry.BeginGatherApply();
+            CHECK(registry.PendingApplies() == 1);
+            CHECK(registry.GatheringApplies() == 1);
+
+            auto queue = make_claimed_queue(base, 4, 4);
+            std::vector<Entry> popped;
+            REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+
+            Cleans cleaned;
+            const auto batch = RD::LandBatchObserved(
+                std::span<const Entry>(popped.data(), popped.size()), [&] { return snapshot_before(registry); },
+                [&](std::size_t, DAddr addr, u64 offset, u64 length) {
+                    std::copy_n(staging.data() + offset, length, ram_batch.data() + (addr - base));
+                },
+                [&](std::size_t, DAddr addr, u64 length) {
+                    cleaned.emplace_back(addr, length);
+                    gpu_modified.Subtract(addr, length);
+                },
+                [&] { return snapshot_after(registry); }, [](std::size_t, DAddr, u64) {});
+            REQUIRE(batch.entries.size() == 1);
+            CHECK(batch.pending_apply);
+            CHECK_FALSE(batch.observed);
+            const auto& landing = batch.entries[0].landing;
+            CHECK(landing.dropped);
+            CHECK(landing.dropped_pending_apply);
+            CHECK(landing.dropped_required);
+            CHECK_FALSE(landing.landed_required_only);
+            CHECK(landing.written == 0);
+            CHECK(landing.dropped_bytes == 4);
+            CHECK(cleaned.empty());
+            CHECK(ram_batch == std::vector<u8>{0xE1, 0xE2, 0x00, 0x00});
+
+            // Single-entry LandObserved must also drop whole with dropped_required == true.
+            std::vector<u8> ram_single{0xE1, 0xE2, 0x00, 0x00};
+            const auto before = snapshot_before(registry);
+            CHECK(before.pending != 0);
+            Held written_pieces;
+            int observe_calls = 0;
+            const auto single = RD::LandObserved(
+                popped[0], before.held, before.pending != 0, before.epoch, written_pieces,
+                [&](DAddr addr, u64 offset, u64 length) {
+                    std::copy_n(staging.data() + offset, length, ram_single.data() + (addr - base));
+                },
+                [&](DAddr addr, u64 length) { cleaned.emplace_back(addr, length); },
+                [&] {
+                    ++observe_calls;
+                    return snapshot_after(registry);
+                },
+                [](DAddr, u64) {});
+            CHECK(single.landing.dropped);
+            CHECK(single.landing.dropped_pending_apply);
+            CHECK(single.landing.dropped_required);
+            CHECK_FALSE(single.landing.landed_required_only);
+            CHECK(single.landing.written == 0);
+            CHECK(observe_calls == 0);
+            CHECK(cleaned.empty());
+            CHECK(ram_single == std::vector<u8>{0xE1, 0xE2, 0x00, 0x00});
+        }
+
+        // Empty-return guard release: PendingApplies and GatheringApplies return to 0 with zero locks.
+        CHECK(registry.PendingApplies() == 0);
+        CHECK(registry.GatheringApplies() == 0);
+
+        // Simulate retry outside buffer_cache.mutex: InvalidateGPUCache applies [base, base + 2), canceling it from
+        // gpu_modified, then the retry downloads only the remaining [base + 2, base + 4) as a non-early read entry.
+        gpu_modified.Subtract(base, 2);
+        Cleans to_download;
+        gpu_modified.ForEachInRange(base, 4, [&](DAddr lo, DAddr hi) { to_download.emplace_back(lo, hi - lo); });
+        REQUIRE(to_download == Cleans{{base + 2, 2}});
+
+        Entry retry_entry;
+        retry_entry.tick = 6;
+        retry_entry.AddCopy(base + 2, 2, 2);
+        std::vector<Entry> retry_batch;
+        retry_batch.push_back(std::move(retry_entry));
+        const auto retry_landed = RD::LandBatchObserved(
+            std::span<const Entry>(retry_batch.data(), retry_batch.size()), [&] { return snapshot_before(registry); },
+            [&](std::size_t, DAddr addr, u64 offset, u64 length) {
+                std::copy_n(staging.data() + offset, length, ram_batch.data() + (addr - base));
+            },
+            [&](std::size_t, DAddr addr, u64 length) { gpu_modified.Subtract(addr, length); },
+            [&] { return snapshot_after(registry); }, [](std::size_t, DAddr, u64) {});
+        CHECK_FALSE(retry_landed.entries[0].landing.dropped);
+        CHECK(retry_landed.entries[0].landing.written == 2);
+        CHECK(ram_batch == std::vector<u8>{0xE1, 0xE2, 0x33, 0x44});
+        CHECK(gpu_modified.Empty());
+
+        registry.Unregister(serial);
+    }
+
+    SECTION("case 4 (10.223): short read [0..4) in 4 KiB flush area claims only [0..4) and leaves sibling GPU-modified") {
+        constexpr u64 area_size = 4096;
+        constexpr u64 cpu_off = 100;
+        std::vector<u8> big_staging(area_size, 0x77);
+        big_staging[0] = 0x11;
+        big_staging[1] = 0x22;
+        big_staging[2] = 0x33;
+        big_staging[3] = 0x44;
+        std::vector<u8> ram(area_size, 0x00);
+        ram[cpu_off + 0] = 0xAA;
+        ram[cpu_off + 1] = 0xBB;
+        ram[cpu_off + 2] = 0xCC;
+        ram[cpu_off + 3] = 0xDD;
+
+        Common::RangeSet<DAddr> gpu_modified;
+        gpu_modified.Add(base, area_size);
+
+        auto queue = make_claimed_queue(base, 4, area_size);
+        std::vector<Entry> popped;
+        REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+
+        Cleans cleaned;
+        const auto batch = RD::LandBatchObserved(
+            std::span<const Entry>(popped.data(), popped.size()),
+            [] { return RD::PostState<Held>{{{base + cpu_off, 4}}, 7, 0}; },
+            [&](std::size_t, DAddr addr, u64 offset, u64 length) {
+                std::copy_n(big_staging.data() + offset, length, ram.data() + (addr - base));
+            },
+            [&](std::size_t, DAddr addr, u64 length) {
+                cleaned.emplace_back(addr, length);
+                gpu_modified.Subtract(addr, length);
+            },
+            [] { return RD::PostState<Held>{{{base + cpu_off, 4}}, 7, 0}; }, [](std::size_t, DAddr, u64) {});
+        CHECK_FALSE(batch.entries[0].landing.dropped);
+        CHECK(batch.entries[0].landing.landed_required_only);
+        CHECK(batch.entries[0].landing.written == 4);
+        CHECK(batch.entries[0].landing.dropped_bytes == area_size - 4);
+        CHECK(std::vector<u8>(ram.begin(), ram.begin() + 4) == std::vector<u8>{0x11, 0x22, 0x33, 0x44});
+        CHECK(std::vector<u8>(ram.begin() + cpu_off, ram.begin() + cpu_off + 4) ==
+              std::vector<u8>{0xAA, 0xBB, 0xCC, 0xDD});
+        CHECK(ram[4] == 0x00);
+        CHECK(cleaned == Cleans{{base, 4}});
+        CHECK_FALSE(gpu_modified.Intersects(base, 4));
+        CHECK(gpu_modified.Intersects(base, area_size)); // area_clean == false
+    }
+
+    SECTION("case 5: Gather starting during WriteBlockUnsafe triggers gather_during and retracts required from early_landed") {
+        Core::DirtyGuardRegistry registry;
+        std::array<Core::GPUDirtyMemoryManager, 1> managers{Core::GPUDirtyMemoryManager{Core::DirtyGrain::B4, false}};
+        const u64 serial = registry.Register(managers);
+        managers[0].Collect(cpu_other_addr, cpu_other_size);
+
         auto queue = make_claimed_queue();
         auto ram = make_guest_ram();
         std::vector<Entry> popped;
         REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+
         Cleans cleaned;
         Cleans retracted;
-        std::vector<std::pair<DAddr, u64>> written_pieces;
+        std::optional<Core::DirtyGuardRegistry::GatherApplyGuard> mid_copy_guard;
+        const auto before = snapshot_before(registry);
+        CHECK(before.pending == 0);
+        Held written_pieces;
         const auto landed = RD::LandObserved(
-            popped[0], Held{}, true, 7, written_pieces,
+            popped[0], before.held, before.pending != 0, before.epoch, written_pieces,
             [&](DAddr addr, u64 offset, u64 length) {
                 std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+                // A Gather opens while WriteBlockUnsafe is running.
+                if (!mid_copy_guard.has_value()) {
+                    mid_copy_guard.emplace(registry);
+                }
             },
             [&](DAddr addr, u64 length) { cleaned.emplace_back(addr, length); },
-            [&] { return RD::PostState<Held>{{{reader_addr, 2}}, 7, 1}; },
+            [&] { return snapshot_after(registry); },
             [&](DAddr addr, u64 length) { retracted.emplace_back(addr, length); });
         CHECK_FALSE(landed.landing.dropped);
         CHECK(landed.landing.landed_required_only);
-        CHECK(landed.landing.landed_pending_apply);
-        CHECK(landed.check.raced);
-        CHECK(landed.check.raced_bytes == 2);
-        CHECK(std::vector<u8>(ram.begin(), ram.begin() + 4) == std::vector<u8>{0x11, 0x22, 0x33, 0x44});
-        CHECK(std::vector<u8>(ram.begin() + 0x80, ram.begin() + 0x84) == std::vector<u8>{0xAA, 0xBB, 0xCC, 0xDD});
+        CHECK(landed.check.gather_during);
         CHECK(cleaned == Cleans{{reader_addr, reader_size}});
         CHECK(retracted == Cleans{{reader_addr, reader_size}});
+        mid_copy_guard.reset();
+        CHECK(registry.PendingApplies() == 0);
+        CHECK(registry.GatheringApplies() == 0);
+
+        registry.Unregister(serial);
     }
 
     SECTION("held write overlapping half of the reader range and another part preserves both CPU writes and lands GPU half") {
@@ -851,6 +1166,7 @@ TEST_CASE("policy native_read_back, D1/LR1: reader-claimed early entry lands GPU
         CHECK(std::vector<u8>(ram.begin() + 0x80, ram.begin() + 0x84) == std::vector<u8>{0xAA, 0xBB, 0xCC, 0xDD});
         CHECK(batch.entries[1].landing.dropped);
         CHECK(batch.entries[1].landing.dropped_for_batch);
+        CHECK_FALSE(batch.entries[1].landing.dropped_required);
         CHECK(batch.entries[2].landing.dropped);
         CHECK(batch.entries[2].landing.over_held == 4);
     }
@@ -867,12 +1183,13 @@ TEST_CASE("policy native_read_back, D1/LR1: reader-claimed early entry lands GPU
         Cleans cleaned;
         const auto batch = RD::LandBatchObserved(
             std::span<const Entry>(popped.data(), popped.size()),
-            [] { return RD::PostState<Held>{{}, 7, 1}; },
+            [] { return RD::PostState<Held>{{{cpu_other_addr, cpu_other_size}}, 7, 0}; },
             [&](std::size_t, DAddr addr, u64 offset, u64 length) {
                 std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
             },
             [&](std::size_t, DAddr addr, u64 length) { cleaned.emplace_back(addr, length); },
-            [] { return RD::PostState<Held>{{}, 7, 1}; }, [](std::size_t, DAddr, u64) {});
+            [] { return RD::PostState<Held>{{{cpu_other_addr, cpu_other_size}}, 7, 0}; },
+            [](std::size_t, DAddr, u64) {});
         CHECK_FALSE(batch.entries[0].landing.dropped);
         CHECK(batch.entries[0].landing.landed_required_only);
         CHECK(batch.entries[0].landing.written == 2);

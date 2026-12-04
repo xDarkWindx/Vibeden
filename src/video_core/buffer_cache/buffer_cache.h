@@ -598,7 +598,7 @@ u64 BufferCache<P>::DownloadMemory(DAddr device_addr, u64 size) {
 }
 
 template <class P>
-u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
+u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr required_addr, u64 required_size) {
     const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                       VideoCommon::BackStatsSelection::Level::Medium);
     if constexpr (USE_MEMORY_MAPS) {
@@ -615,21 +615,23 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
             }
         }
         // docs/draw-path-plan.md 32.186 step 2 (trap-async): the same collection without clearing; landed by the reader.
-        const auto collect = [&](DAddr start, u64 length, bool claim_early) {
+        const auto collect = [&](DAddr start, u64 length) {
             if (read_back_early) {
                 // 32.188: bytes an entry in flight brings fresh (an early copy, an earlier read's) are not copied again.
-                // Claim bytes relied on by the reader's own range so guarded landings cannot drop them whole (D1/LR1).
-                const auto take = [&](DAddr lower, DAddr upper) { copies.taken.Add(lower, upper - lower); };
-                if (claim_early) {
-                    read_downloads.ClaimFresh(start, length, take);
-                } else {
-                    read_downloads.ForEachFresh(start, length, take);
-                }
+                read_downloads.ForEachFresh(
+                    start, length, [&](DAddr lower, DAddr upper) { copies.taken.Add(lower, upper - lower); });
             }
             return read_back_async ? CollectReadCopiesKept(start, length, copies)
                                    : CollectReadCopies(start, length, copies);
         };
-        const u64 own = collect(device_addr, size, true);
+        const DAddr req_addr = required_size != 0 ? required_addr : device_addr;
+        const u64 req_size = required_size != 0 ? required_size : size;
+        if (read_back_early && req_size != 0) {
+            // docs/critical-path-study.md 10.223 (D1-B1): claim only the reader's exact requested bytes rather than
+            // the whole flush area, so sibling bytes of a larger area stay unrequired and are dropped under a guard.
+            read_downloads.ClaimFresh(req_addr, req_size, [](DAddr, DAddr) {});
+        }
+        const u64 own = collect(device_addr, size);
         u64 before = 0;
         if (download_cpu_read_ranges) {
             download_cpu_read_ranges = false;
@@ -640,7 +642,7 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
                                                    [&](DAddr start, DAddr end) { ranges.emplace_back(start, end - start); });
             });
             for (const auto& [start, length] : ranges) {
-                before += collect(start, length, false);
+                before += collect(start, length);
             }
         }
         u64 groups = 0;
@@ -703,6 +705,8 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
         }
         return own + before;
     }
+    (void)required_addr;
+    (void)required_size;
     const u64 own = DownloadMemory(device_addr, size);
     u64 before = 0;
     if (download_cpu_read_ranges) {
@@ -940,30 +944,32 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
         // held when the entry lands. A landing outside the sync operation (the reader, TickFrame) does not apply them first, so
         // its older bytes would go over the guest's newer ones. Always asked (about 23 to 145 landings a second: four
         // uncontended guards, twice, under the cache's mutex; a manager's guard is a leaf, no Gather callback runs under it).
-        // Three windows, each counted (AGENTS.md 5.1):
-        //  - a write held when ForEachHeld looks: an early entry is dropped whole, any other landing skips those bytes
-        //    (VideoCommon::ReadDownloads::LandGuarded);
-        //  - a write a Gather already took and the caches have not applied (ForEachHeld does not see it): the registry's
-        //    PendingApplies, read before and after ForEachHeld. A Gather that took a write before ForEachHeld has not left
-        //    GPU::Impl::InvalidateGPUCache, whose OnCachedWrites waits for this mutex, so the second read is not zero. An early
-        //    entry is dropped whole; any other landing goes on and is counted (its reader waits for the bytes);
+        // Three windows, each counted (AGENTS.md 5.1; 10.222 and 10.223):
+        //  - a write held when ForEachHeld looks, OR already published by an in-flight InvalidateGPUCache (SnapshotApplying):
+        //    an early entry is dropped whole unless claimed (`entry.required` lands skipping `held`), any other landing skips
+        //    those bytes (VideoCommon::ReadDownloads::LandGuarded);
+        //  - an unlisted mid-Gather (GatheringApplies() > 0 around the snapshot, ranges not yet published into `held`): an
+        //    early entry is dropped whole (even if claimed, bumping dropped_required_epoch so the reader retries outside the
+        //    mutex); any other landing goes on and is counted (its reader waits for the bytes);
         //  - a write that arrives while the bytes are written (the guest's cores are not stopped): a check after the landing
-        //    (ReadDownloads::CheckAfterLanding): `raced after check` when a written piece now lies over a held write, `gather
-        //    during landing` when a Gather began meanwhile (it may have taken a write, crossed or not). Either way an early
-        //    entry's bytes do not enter `early_landed`.
+        //    (ReadDownloads::CheckAfterLanding): `raced after check` when a written piece now lies over a held/applying write,
+        //    `gather during landing` when a Gather began meanwhile (it may have taken a write, crossed or not). Either way an
+        //    early entry's bytes do not enter `early_landed`.
         const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                           VideoCommon::BackStatsSelection::Level::Medium);
         namespace RD = VideoCommon::ReadDownloads;
         auto& registry = Core::SessionDirtyGuardRegistry();
         boost::container::small_vector<std::pair<DAddr, u64>, 16> held;
-        const u32 pending_before = registry.PendingApplies();
+        const u32 gathering_before = registry.GatheringApplies();
         u64 epoch_before = 0;
         registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
             epoch_before += manager.GatherEpoch();
             manager.ForEachHeld([&held](PAddr addr, size_t size) { held.emplace_back(addr, size); });
         });
-        const u32 pending_after_snap = registry.PendingApplies();
-        const bool pending_apply = pending_before != 0 || pending_after_snap != 0;
+        const u32 gathering_after = registry.SnapshotApplying([&held](DAddr addr, u64 size) {
+            held.emplace_back(addr, size);
+        });
+        const bool pending_apply = gathering_before != 0 || gathering_after != 0;
         boost::container::small_vector<std::pair<DAddr, u64>, 16> written;
         const RD::LandedChecked landed = RD::LandObserved(
             entry, held, pending_apply, epoch_before, written,
@@ -984,13 +990,18 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
                     after.epoch += manager.GatherEpoch();
                     manager.ForEachHeld([&after](PAddr addr, size_t size) { after.held.emplace_back(addr, size); });
                 });
-                after.pending = registry.PendingApplies();
+                after.pending = registry.SnapshotApplying([&after](DAddr addr, u64 size) {
+                    after.held.emplace_back(addr, size);
+                });
                 return after;
             },
             [&](DAddr addr, u64 length) {
                 // Not declared whole: a read of these bytes does not take them for what the GPU wrote (no comparison).
                 early_landed.Subtract(addr, length);
             });
+        if (landed.landing.dropped_required) {
+            ++dropped_required_epoch;
+        }
         if (landed.landing.landed_required_only) {
             entry.required.ForEach([this](DAddr lower, DAddr upper) { early_landed.Subtract(lower, upper - lower); });
         }
@@ -1154,13 +1165,15 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
             std::span<const RD::Entry<Async_Buffer>>(entries.data(), entries.size()),
             [&] {
                 RD::PostState<Held> before;
-                const u32 pending_before = registry.PendingApplies();
+                const u32 gathering_before = registry.GatheringApplies();
                 registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
                     before.epoch += manager.GatherEpoch();
                     manager.ForEachHeld([&before](PAddr addr, size_t size) { before.held.emplace_back(addr, size); });
                 });
-                const u32 pending_after_snap = registry.PendingApplies();
-                before.pending = pending_before != 0 || pending_after_snap != 0 ? 1 : 0;
+                const u32 gathering_after = registry.SnapshotApplying([&before](DAddr addr, u64 size) {
+                    before.held.emplace_back(addr, size);
+                });
+                before.pending = (gathering_before != 0 || gathering_after != 0) ? 1 : 0;
                 return before;
             },
             [&](std::size_t index, DAddr addr, u64 offset, u64 length) {
@@ -1180,7 +1193,9 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
                     after.epoch += manager.GatherEpoch();
                     manager.ForEachHeld([&after](PAddr addr, size_t size) { after.held.emplace_back(addr, size); });
                 });
-                after.pending = registry.PendingApplies();
+                after.pending = registry.SnapshotApplying([&after](DAddr addr, u64 size) {
+                    after.held.emplace_back(addr, size);
+                });
                 return after;
             },
             [&](std::size_t, DAddr addr, u64 length) {
@@ -1189,6 +1204,9 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
             });
         for (std::size_t index = 0; index < entries.size(); ++index) {
             RD::Entry<Async_Buffer>& entry = entries[index];
+            if (batch.entries[index].landing.dropped_required) {
+                ++dropped_required_epoch;
+            }
             if (batch.entries[index].landing.landed_required_only) {
                 entry.required.ForEach([this](DAddr lower, DAddr upper) { early_landed.Subtract(lower, upper - lower); });
             }

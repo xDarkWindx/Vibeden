@@ -419,32 +419,80 @@ public:
         std::erase_if(entries_, [serial](const Entry& entry) { return entry.serial == serial; });
     }
 
-    /// docs/critical-path-study.md 10.47 item 1 and 10.50 (D1): a Gather has taken writes out of the managers and the caches have
-    /// not applied them yet. GPU::Impl::InvalidateGPUCache opens the guard BEFORE its Gathers and lets it go AFTER
-    /// OnCachedWrites returned, so a reader that holds the buffer cache's mutex (OnCachedWrites takes it) and sees the
-    /// managers without a taken write also sees this count not zero.
+    /// docs/critical-path-study.md 10.47 item 1, 10.50, 10.222 and 10.223 (D1-B1): a Gather has taken writes out of the
+    /// managers and the caches have not applied them yet. GPU::Impl::InvalidateGPUCache opens the guard BEFORE its
+    /// Gathers (both pending_applies_ and gathering_applies_ > 0), publishes the merged ranges via PublishRanges BEFORE
+    /// OnCachedWrites (clearing its gathering_applies_ count while exposing the exact ranges to SnapshotApplying), and
+    /// releases the guard AFTER OnCachedWrites returned.
     class GatherApplyGuard {
     public:
-        explicit GatherApplyGuard(std::atomic<std::uint32_t>& count) noexcept : count_{count} {
-            count_.fetch_add(1, std::memory_order_seq_cst);
+        explicit GatherApplyGuard(DirtyGuardRegistry& registry) noexcept : registry_{registry} {
+            registry_.pending_applies_.fetch_add(1, std::memory_order_seq_cst);
+            registry_.gathering_applies_.fetch_add(1, std::memory_order_seq_cst);
         }
+
+        void PublishRanges(std::span<const std::pair<u64, u64>> ranges) {
+            if (published_) {
+                return;
+            }
+            {
+                std::scoped_lock lock{registry_.apply_mutex_};
+                id_ = registry_.next_apply_id_++;
+                registry_.active_applies_.push_back(
+                    ActiveApply{id_, std::vector<std::pair<u64, u64>>(ranges.begin(), ranges.end())});
+            }
+            registry_.gathering_applies_.fetch_sub(1, std::memory_order_release);
+            published_ = true;
+        }
+
         ~GatherApplyGuard() {
-            count_.fetch_sub(1, std::memory_order_release);
+            if (published_) {
+                std::scoped_lock lock{registry_.apply_mutex_};
+                std::erase_if(registry_.active_applies_,
+                              [id = id_](const ActiveApply& apply) { return apply.id == id; });
+            } else {
+                registry_.gathering_applies_.fetch_sub(1, std::memory_order_release);
+            }
+            registry_.pending_applies_.fetch_sub(1, std::memory_order_release);
         }
+
         GatherApplyGuard(const GatherApplyGuard&) = delete;
         GatherApplyGuard& operator=(const GatherApplyGuard&) = delete;
 
     private:
-        std::atomic<std::uint32_t>& count_;
+        DirtyGuardRegistry& registry_;
+        u64 id_{0};
+        bool published_{false};
     };
 
     [[nodiscard]] GatherApplyGuard BeginGatherApply() noexcept {
-        return GatherApplyGuard{pending_applies_};
+        return GatherApplyGuard{*this};
     }
 
     /// The Gather-and-apply operations in flight (0: every write a Gather took has been applied).
     [[nodiscard]] std::uint32_t PendingApplies() const noexcept {
         return pending_applies_.load(std::memory_order_seq_cst);
+    }
+
+    /// Active Gather-and-apply operations that have not yet called PublishRanges (currently mid-Gather).
+    [[nodiscard]] std::uint32_t GatheringApplies() const noexcept {
+        return gathering_applies_.load(std::memory_order_seq_cst);
+    }
+
+    /// Visits every (addr, size) range of every published Gather-and-apply currently in flight and returns the number
+    /// of active operations that are still mid-Gather (not yet published). Fast path: zero locks when idle.
+    template <class Visit>
+    [[nodiscard]] std::uint32_t SnapshotApplying(Visit&& visit) const {
+        if (pending_applies_.load(std::memory_order_seq_cst) == 0) {
+            return 0;
+        }
+        std::scoped_lock lock{apply_mutex_};
+        for (const ActiveApply& active : active_applies_) {
+            for (const auto& [addr, size] : active.ranges) {
+                visit(addr, size);
+            }
+        }
+        return gathering_applies_.load(std::memory_order_seq_cst);
     }
 
     /// `visit(serial, index, manager)` for every registered manager, under the registry's lock.
@@ -463,10 +511,18 @@ private:
         u64 serial;
         std::span<const GPUDirtyMemoryManager> managers;
     };
+    struct ActiveApply {
+        u64 id;
+        std::vector<std::pair<u64, u64>> ranges;
+    };
     mutable std::mutex mutex_;
     std::vector<Entry> entries_;
     u64 next_serial_{1};
+    mutable std::mutex apply_mutex_;
+    std::vector<ActiveApply> active_applies_;
+    u64 next_apply_id_{1};
     std::atomic<std::uint32_t> pending_applies_{0};
+    std::atomic<std::uint32_t> gathering_applies_{0};
 };
 
 /// The registry of the session: the System registers its array here.

@@ -6202,7 +6202,8 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
     return new_area;
 }
 
-VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
+VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size, DAddr required_addr,
+                                                                u64 required_size) {
     // docs/draw-path-plan.md 32.182 (native_read_back=trap): FlushRegion of every cache, the buffer cache's part through
     // DownloadMemoryForRead. Run by GPU::Impl::OnCPURead's sync operation, after the held CPU writes went in.
     if (!read_traps_policy) {
@@ -6229,8 +6230,9 @@ VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         const LockHoldCensus::Hold hold{LockHoldCensus::Site::FlushRegionForReadBuffer, render_thread.get()};
         lock_timer.Acquired();
-        buffer_cache.DownloadMemoryForRead(addr, size);
-        status.buffers_clean = verify_guest_read_protection && !buffer_cache.IsRegionGpuModified(addr, size);
+        buffer_cache.DownloadMemoryForRead(addr, size, required_addr, required_size);
+        status.buffers_clean = !buffer_cache.IsRegionGpuModified(addr, size);
+        status.dropped_required_epoch = buffer_cache.DroppedRequiredEpoch();
     }
     query_cache.FlushRegion(addr, size);
     return status;
@@ -6247,13 +6249,14 @@ u64 RasterizerVulkan::TakeReadDownloadTick() {
     return buffer_cache.TakeReadDownloadTick();
 }
 
-bool RasterizerVulkan::FinishRead(u64 tick, DAddr addr, u64 size) {
+VideoCore::FinishReadResult RasterizerVulkan::FinishRead(u64 tick, DAddr addr, u64 size, DAddr required_addr,
+                                                         u64 required_size, u64 claimed_dropped_epoch) {
     // docs/draw-path-plan.md 32.186 step 2: the reading guest thread, after its sync operation. The wait for the device
     // holds no lock; the landing takes only the buffer cache's (the order of GetFlushArea's second lock, nothing under it).
     // It touches no state of the render thread: the read downloads in flight, the GPU-modified ranges, guest memory, the
     // staging's invalidation and the death ring, all under the buffer cache's mutex.
     if (tick == 0) {
-        return false;
+        return {};
     }
     buffer_cache.WaitReadDownloadTick(tick);
     const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
@@ -6261,7 +6264,15 @@ bool RasterizerVulkan::FinishRead(u64 tick, DAddr addr, u64 size) {
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     lock_timer.Acquired();
     (void)buffer_cache.LandReadDownloads(tick);
-    return verify_guest_read_protection && !buffer_cache.IsRegionGpuModified(addr, size);
+    const bool area_clean = !buffer_cache.IsRegionGpuModified(addr, size);
+    const DAddr req_addr = required_size != 0 ? required_addr : addr;
+    const u64 req_len = required_size != 0 ? required_size : size;
+    const bool retry = (buffer_cache.DroppedRequiredEpoch() != claimed_dropped_epoch) && req_len != 0 &&
+                       buffer_cache.IsRegionGpuModified(req_addr, req_len);
+    return {
+        .buffers_clean = area_clean,
+        .retry_required = retry,
+    };
 }
 
 VideoCommon::VerifyUniformWriteLog::WriteScope RasterizerVulkan::BeginExternalUniformWrite() {

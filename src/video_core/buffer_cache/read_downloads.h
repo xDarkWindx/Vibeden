@@ -217,20 +217,25 @@ struct GuardedLanding {
     bool dropped{};
     /// With `dropped`: the bytes the entry would have landed.
     u64 dropped_bytes{};
-    /// docs/critical-path-study.md 10.47 and 10.50: the landing ran while a Gather's writes were not applied yet. With
-    /// `dropped_pending_apply` an early entry was dropped whole for it (`dropped` is set too; `over_held` stays 0: the held
-    /// writes were not looked at); with `landed_pending_apply` any other entry landed anyway (the bytes it wrote may have
-    /// gone over the guest's newer ones), and the cache counts and says so.
+    /// docs/critical-path-study.md 10.47, 10.50, 10.222 and 10.223: the landing ran while an unlisted mid-Gather
+    /// (GatheringApplies() > 0, ranges not yet published into `held`) was in flight. With `dropped_pending_apply` an
+    /// early entry was dropped whole for it (`dropped` is set too; `over_held` stays 0: the unlisted ranges are unknown);
+    /// with `landed_pending_apply` any other entry landed anyway (the bytes it wrote may have gone over the guest's
+    /// newer ones), and the cache counts and says so.
     bool dropped_pending_apply{};
     bool landed_pending_apply{};
     /// read_landing=batch only (critical-path-study.md 10.163 item 2, LR1): an early entry dropped whole (`dropped` is set
-    /// too) because its batch was marked by another entry: no byte of its own lay over a held write and no apply was
-    /// pending. The batch is more conservative than the entry landing, never less; this says what it cost.
+    /// too) because its batch was marked by another entry: no byte of its own lay over a held write and no unlisted
+    /// Gather was in flight. The batch is more conservative than the entry landing, never less; this says what it cost.
     bool dropped_for_batch{};
-    /// An early entry that hit a drop guard (held write, pending apply or marked batch) while a waiting reader relied
-    /// on `entry.required`: only `entry.land & entry.required` (skipping held writes) landed, only `entry.clean &
-    /// entry.required` was cleaned, and unrequired bytes stayed dropped (`dropped_bytes`).
+    /// An early entry that hit a drop guard with complete held+applying ranges (`!pending_apply`) while a waiting reader
+    /// relied on `entry.required`: only `entry.land & entry.required` (skipping held and published applying writes in
+    /// `merged`) landed, only `entry.clean & entry.required` was cleaned, and unrequired bytes stayed dropped
+    /// (`dropped_bytes`).
     bool landed_required_only{};
+    /// An early entry with `!entry.required.Empty()` was dropped whole because an unlisted mid-Gather (`pending_apply`)
+    /// made its bytes unsafe to write: 0 bytes written or cleaned, so the waiting reader retries outside the cache lock.
+    bool dropped_required{};
 };
 
 /// One held byte range, [lower, upper).
@@ -284,9 +289,9 @@ void SplitByHeld(DAddr lower, DAddr upper, const std::vector<HeldRange>& merged,
     }
 }
 
-/// Lands only `entry.required` of a reader-claimed early entry when a guard would otherwise drop it whole: skips held
-/// writes inside `required`, leaves every unrequired byte untouched (preserving newer CPU writes there even when a
-/// Gather's pending apply hides them from `merged`) and cleans only `entry.clean & entry.required`.
+/// Lands only `entry.required` of a reader-claimed early entry when a guard with complete held+applying ranges
+/// (`!pending_apply`) would otherwise drop it whole: skips every byte in `merged` (both visible held writes and
+/// published applying ranges), leaves every unrequired byte untouched, and cleans only `entry.clean & entry.required`.
 template <class Staging, class Write, class Clean>
 GuardedLanding LandRequiredMerged(const Entry<Staging>& entry, const std::vector<HeldRange>& merged, bool pending_apply,
                                   Write&& write_piece, Clean&& clean_piece) {
@@ -380,27 +385,26 @@ GuardedLanding LandGuardedMerged(const Entry<Staging>& entry, const std::vector<
     return result;
 }
 
-/// LandGuarded with the writes a Gather took and the caches have not applied yet (`pending_apply`, from
-/// Core::DirtyGuardRegistry::PendingApplies read before and after ForEachHeld; critical-path-study.md 10.47 item 1): ForEachHeld
-/// cannot see those writes, so the landing cannot tell what lies over them.
-///  - `entry.early` with `pending_apply`: dropped whole, nothing written or cleaned (the bytes stay GPU-modified; a read of them
-///    goes through the sync operation, whose InvalidateGPUCache applies the writes first); `dropped_pending_apply`.
-///  - otherwise as LandGuarded, with `landed_pending_apply` set (a read's landing cannot be dropped: its reader waits for the
-///    bytes).
+/// LandGuarded with `pending_apply` signalling an unlisted mid-Gather in flight (Core::DirtyGuardRegistry::GatheringApplies
+/// non-zero around the snapshot; published applying ranges live in `held` via SnapshotApplying; critical-path-study.md
+/// 10.47 item 1, 10.222 and 10.223): an unlisted Gather's ranges are not in `held`, so the landing cannot tell which bytes
+/// inside `entry` or `entry.required` lie over newer CPU writes.
+///  - `entry.early` with `pending_apply`: dropped whole, nothing written or cleaned (even if `entry.required` is non-empty,
+///    setting `dropped_required` so the waiting reader retries outside the cache lock); `dropped_pending_apply`.
+///  - otherwise as LandGuarded, with `landed_pending_apply` set (a read's landing cannot be dropped: its reader waits for
+///    the bytes).
 template <class Staging, class Held, class Write, class Clean>
 GuardedLanding LandGuarded(const Entry<Staging>& entry, const Held& held, bool pending_apply, Write&& write, Clean&& clean) {
     if (!pending_apply) {
         return LandGuarded(entry, held, write, clean);
     }
     GuardedLanding result;
-    if (entry.early && !entry.required.Empty()) {
-        return LandRequiredMerged(entry, MergeHeld(held), true, std::forward<Write>(write), std::forward<Clean>(clean));
-    }
     if (entry.early) {
         for (const Copy& copy : entry.copies) {
             entry.land.ForEachInRange(copy.addr, copy.size,
                                       [&](DAddr lower, DAddr upper) { result.dropped_bytes += upper - lower; });
         }
+        result.dropped_required = !entry.required.Empty();
         result.dropped = true;
         result.dropped_pending_apply = true;
         return result;
@@ -471,11 +475,13 @@ struct LandedChecked {
     PostLandCheck check;
 };
 
-/// The whole landing decision of BufferCache::LandReadDownload, pure: LandGuarded with `pending_apply`, and, when something was
-/// written, the check after it. `written` (a list of (address, size), empty at the call) gets the pieces `write` was given;
-/// `observe()` reads the state after the landing (the CPU writes held, the sum of the managers' GatherEpoch, the PendingApplies)
-/// and returns a PostState; `retract(addr, size)` is called for each range of `entry.clean` when an early entry's check
-/// finds anything: those bytes are not declared landed as the GPU had them (`early_landed` of the cache).
+/// The whole landing decision of BufferCache::LandReadDownload, pure: LandGuarded with `pending_apply` (unlisted mid-Gather
+/// in flight; published applying ranges are in `held`), and, when something was written, the check after it. `written` (a
+/// list of (address, size), empty at the call) gets the pieces `write` was given; `observe()` reads the state after the
+/// landing (held + published applying writes, the sum of the managers' GatherEpoch, and any unlisted mid-Gather count) and
+/// returns a PostState; `retract(addr, size)` is called for each range of `entry.clean` (clipped to `entry.required` when
+/// `landed_required_only`) when an early entry's check finds anything: those bytes are not declared landed as the GPU had
+/// them (`early_landed` of the cache).
 template <class Staging, class Held, class Written, class Write, class Clean, class Observe, class Retract>
 LandedChecked LandObserved(const Entry<Staging>& entry, const Held& held, bool pending_apply, u64 epoch_before, Written& written,
                            Write&& write, Clean&& clean, Observe&& observe, Retract&& retract) {
@@ -527,15 +533,17 @@ struct BatchLanding {
 /// (critical-path-study.md 10.163 item 2, LR1): the entry landing walks every held write of every manager twice per entry,
 /// under the buffer cache's lock, on the thread of the guest that reads. The three windows of LandObserved become windows of
 /// the batch:
-///  - `photo()` (a PostState: the CPU writes held, the sum of the managers' GatherEpoch, `pending` not 0 when an apply was
-///    pending at either read around it) is taken once, before any entry writes. A batch with an apply pending, or with a
-///    byte of any entry over a held write, is marked: every early entry is dropped whole (as LandGuarded drops one that
-///    is itself over a held write or lands with an apply pending; `dropped_for_batch` when only the batch had it), every
-///    other entry lands without the held bytes (`landed_pending_apply` with the pending apply);
+///  - `photo()` (a PostState: held + published applying CPU writes, the sum of the managers' GatherEpoch, `pending` not 0
+///    when an unlisted mid-Gather was active around the snapshot) is taken once, before any entry writes. A batch with an
+///    unlisted mid-Gather, or with a byte of any entry over a held/applying write, is marked: with `pending_apply` every
+///    early entry is dropped whole (setting `dropped_required` if claimed); with `!pending_apply` an early entry with
+///    `!entry.required.Empty()` lands only its required bytes skipping `merged`, while unclaimed early entries are dropped
+///    whole (`dropped_for_batch` when only the batch had it); every other entry lands without the held/applying bytes
+///    (`landed_pending_apply` with an unlisted mid-Gather);
 ///  - `observe()` is taken once, after the last entry wrote (only when some entry wrote). Each entry that wrote is checked
-///    against it (CheckAfterLanding): a write held at any moment between the two photos is held in the second or moved
-///    the epoch (a Gather took it), so the check sees it whatever entry it crossed. Any entry's race or Gather marks the
-///    batch: every early entry that wrote has its `clean` ranges given to `retract(index, addr, size)`.
+///    against it (CheckAfterLanding): a write held at any moment between the two photos is held/applying in the second or
+///    moved the epoch (a Gather took it), so the check sees it whatever entry it crossed. Any entry's race or Gather marks
+///    the batch: every early entry that wrote has its landed `clean` ranges given to `retract(index, addr, size)`.
 /// More conservative than the entry landing, never less, with one cost said: a write that arrives between two entries
 /// is not skipped by the later one (the entry landing would see it in that entry's own photo); it is caught by the
 /// check after, counted as a race, as a write that arrives during one entry's landing is today.
@@ -579,22 +587,23 @@ BatchLanding LandBatchObserved(std::span<const Entry<Staging>> entries, Photo&& 
         const Entry<Staging>& entry = entries[index];
         GuardedLanding& landing = out.entries[index].landing;
         if (entry.early && out.marked_before) {
-            if (!entry.required.Empty()) {
+            if (!out.pending_apply && !entry.required.Empty()) {
                 landing = LandRequiredMerged(
-                    entry, merged, out.pending_apply,
+                    entry, merged, false,
                     [&](DAddr addr, u64 offset, u64 length) {
                         write(index, addr, offset, length);
                         written.push_back({addr, length});
                     },
                     [&](DAddr addr, u64 length) { clean(index, addr, length); });
-                if (!out.pending_apply && own[index].over_held == 0 && landing.dropped_bytes != 0) {
+                if (own[index].over_held == 0 && landing.dropped_bytes != 0) {
                     landing.dropped_for_batch = true;
                 }
             } else {
                 landing.dropped = true;
                 landing.dropped_bytes = own[index].dropped_bytes;
+                landing.dropped_required = !entry.required.Empty();
                 if (out.pending_apply) {
-                    // As LandGuarded with `pending_apply`: the held writes were not the reason (over_held stays 0).
+                    // As LandGuarded with `pending_apply`: an unlisted mid-Gather is in flight (over_held stays 0).
                     landing.dropped_pending_apply = true;
                 } else if (own[index].over_held != 0) {
                     landing.over_held = own[index].over_held;

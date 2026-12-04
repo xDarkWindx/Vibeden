@@ -391,7 +391,7 @@ public:
     /// the GPU writes over the pages read before (cpu_read_ranges) when a trapped read asked for them since the last one:
     /// the reads that usually follow find nothing left to flush. Port of DownloadMemoryForRead of xLichx 1d471c6 without
     /// its asynchronous submission (still a synchronous download, as DownloadMemory). Returns the bytes copied back.
-    u64 DownloadMemoryForRead(DAddr device_addr, u64 size);
+    u64 DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr required_addr = 0, u64 required_size = 0);
 
     /// docs/draw-path-plan.md 32.182: whether the read traps act for the current channel (the policy at trap and a native
     /// channel). Under the cache's lock.
@@ -409,6 +409,12 @@ public:
     /// recorded, taken once (0: none, the read's bytes are in guest memory). Under the cache's lock, by the operation.
     [[nodiscard]] u64 TakeReadDownloadTick() {
         return std::exchange(last_read_download_tick, u64{0});
+    }
+
+    /// Monotonic count of landings that dropped a reader-claimed early entry because an unlisted mid-Gather was in
+    /// flight (critical-path-study.md 10.222 and 10.223). Read under the cache's mutex.
+    [[nodiscard]] u64 DroppedRequiredEpoch() const noexcept {
+        return dropped_required_epoch;
     }
 
     /// The reader's side, without the cache's lock: waits for the device to reach `tick`.
@@ -1422,6 +1428,7 @@ private:
     /// that recorded it (TakeReadDownloadTick).
     VideoCommon::ReadDownloads::Queue<Async_Buffer> read_downloads;
     u64 last_read_download_tick{};
+    u64 dropped_required_epoch{};
     /// docs/critical-path-study.md 10.163 item 2 (LR1): read_landing=batch, read once; only where read downloads exist.
     const bool read_landing_batch{read_back_async &&
                                   Core::Policy::Session().read_landing == Core::Policy::ReadLanding::Batch};
