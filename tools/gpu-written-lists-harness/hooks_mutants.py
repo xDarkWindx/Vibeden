@@ -144,13 +144,20 @@ RASTERIZER = ROOT / "src" / "video_core" / "renderer_vulkan" / "vk_rasterizer.cp
 # mutated in copies of the real files (read with universal newlines: the extraction does not care about CRLF).
 TEXTURE = ROOT / "src" / "video_core" / "texture_cache" / "texture_cache.h"
 DMA = ROOT / "src" / "video_core" / "engines" / "maxwell_dma.cpp"
-TEXTURE_NOTICE = "VideoCommon::NoteMappedGuestWrite(*gpu_memory, buffer_info.address, buffer_info.size, note_guest_write);"
+TEXTURE_NOTICE = "buffer_info.size,\n                                             note_guest_write);"
 DMA_NOTICE = "VideoCommon::NoteMappedGuestWrite(memory_manager, regs.offset_out, size,"
 SITE_MUTATIONS = {
-    "keep-texture-download-commented": ("texture", TEXTURE_NOTICE, "// " + TEXTURE_NOTICE),
-    "keep-texture-download-if-false": ("texture", TEXTURE_NOTICE, "if (false) " + TEXTURE_NOTICE),
-    "keep-texture-download-wrong-extent": ("texture", TEXTURE_NOTICE, TEXTURE_NOTICE.replace("buffer_info.size,", "buffer_info.size + 1,")),
-    "keep-texture-download-wrong-address": ("texture", TEXTURE_NOTICE, TEXTURE_NOTICE.replace("buffer_info.address,", "buffer_info.address + 1,")),
+    "keep-texture-download-commented": ("texture", TEXTURE_NOTICE,
+                                        "buffer_info.size /* notice dropped */);"),
+    "keep-texture-download-if-false": ("texture", TEXTURE_NOTICE,
+                                       "buffer_info.size, [&](DAddr addr, u64 size) { "
+                                       "if (false) note_guest_write(addr, size); });"),
+    "keep-texture-download-wrong-extent": ("texture", TEXTURE_NOTICE,
+                                           "buffer_info.size, [&](DAddr addr, u64 size) { "
+                                           "note_guest_write(addr, size + 1); });"),
+    "keep-texture-download-wrong-address": ("texture", TEXTURE_NOTICE,
+                                            "buffer_info.size, [&](DAddr addr, u64 size) { "
+                                            "note_guest_write(addr + 1, size); });"),
     "keep-remap-const-if-false": ("dma", "rasterizer->NoteDirectGuestWrite(addr, mapped_size);",
                                   "if (false) rasterizer->NoteDirectGuestWrite(addr, mapped_size);"),
     "keep-remap-const-call-if-false": ("dma", DMA_NOTICE, "if (false) " + DMA_NOTICE),

@@ -596,7 +596,7 @@ void MemoryManager::ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer, co
     ReadBlockImpl(gpu_src_addr, dest_buffer, size, VideoCommon::CacheType::None, true);
 }
 
-void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, [[maybe_unused]] VideoCommon::CacheType which, bool unsafe) {
+void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, [[maybe_unused]] VideoCommon::CacheType which, bool unsafe, const GuestWriteNotice* note) {
     // docs/draw-path-plan.md 29.4 (PD-2 E4d): the render thread's guard sees the write before it lands.
     VideoCommon::RenderPages::NoteStreamWrite(this, gpu_dest_addr, size);
     auto just_advance = [&]([[maybe_unused]] std::size_t page_index, [[maybe_unused]] std::size_t offset, std::size_t copy_amount) {
@@ -617,6 +617,9 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
             }
         }
         std::memcpy(physical, src_buffer, copy_amount);
+        if (note) {
+            (*note)(dev_addr_base, copy_amount);
+        }
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
     auto mapped_big = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
@@ -625,12 +628,15 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
             rasterizer->InvalidateRegion(dev_addr_base, copy_amount, which);
         }
         if (!IsBigPageContinuous(page_index)) [[unlikely]] {
-            memory.WriteBlockUnsafe(dev_addr_base, src_buffer, copy_amount);
+            memory.WriteBlockUnsafe(dev_addr_base, src_buffer, copy_amount, note);
         } else {
             u8* physical = memory.GetPointer<u8>(dev_addr_base);
             // 10.23 item 3, as in mapped_normal: skipped only inside the window.
             if (physical != nullptr || !VideoCommon::SessionLifecycle::Current().AbsorbNullWrite()) [[likely]] {
                 std::memcpy(physical, src_buffer, copy_amount);
+                if (note) {
+                    (*note)(dev_addr_base, copy_amount);
+                }
             }
         }
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
@@ -648,6 +654,11 @@ void MemoryManager::WriteBlock(GPUVAddr gpu_dest_addr, const void* src_buffer, s
 
 void MemoryManager::WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size) {
     WriteBlockImpl(gpu_dest_addr, src_buffer, size, VideoCommon::CacheType::None, true);
+}
+
+void MemoryManager::WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buffer,
+                                     std::size_t size, const GuestWriteNotice& note) {
+    WriteBlockImpl(gpu_dest_addr, src_buffer, size, VideoCommon::CacheType::None, true, &note);
 }
 
 namespace {

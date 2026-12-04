@@ -710,7 +710,7 @@ public:
     }
 
     /// Called after storing guest bytes, without buffer_cache.mutex.
-    void NoteExternalUniformWrite(DAddr addr, u64 size) noexcept {
+    void NoteExternalUniformWrite(DAddr addr, u64 size, bool approximate = false) noexcept {
         if (size == 0) {
             return;
         }
@@ -722,7 +722,7 @@ public:
         const auto publish = [&] { return PublishExternalUniformPages(addr, size); };
         if (verify_uniform_writes) [[unlikely]] {
             const DAddr end = addr + size;
-            verify_uniform_writes->PublishWrite(addr, end, publish);
+            verify_uniform_writes->PublishWrite(addr, end, publish, approximate);
         } else {
             publish();
         }

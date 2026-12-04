@@ -1587,7 +1587,10 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     texture_cache.SetFrameStats(&gpu.FrameStats());
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         texture_cache.SetExternalGuestWriteNotices(
-            [this](DAddr addr, u64 size) { buffer_cache.NoteExternalUniformWrite(addr, size); },
+            // A swizzle's allocation can include bytes it did not write (for example, row padding).
+            [this](DAddr addr, u64 size) {
+                buffer_cache.NoteExternalUniformWrite(addr, size, /*approximate=*/true);
+            },
             [this] { buffer_cache.NoteExternalQuietUniformWrite(); },
             [this] { return buffer_cache.BeginExternalUniformWrite(); });
     }

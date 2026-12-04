@@ -1504,6 +1504,9 @@ struct SegmentedGpuMemory {
     static constexpr GPUVAddr GpuBase = 0x7'0000'0000;
     static constexpr GPUVAddr Hole = GpuBase + 3 * Page;
     std::vector<std::pair<GPUVAddr, std::size_t>> written; ///< WriteBlockUnsafe's ranges
+    u64 generation = 1;
+    bool remap_at_hole = false;
+    u64 CommandMapGeneration() const { return generation; }
     std::vector<u8> bytes = std::vector<u8>(8 * Page);
     std::vector<std::pair<GPUVAddr, std::size_t>> GetSubmappedRange(GPUVAddr address, u64 size) const {
         std::vector<std::pair<GPUVAddr, std::size_t>> segments;
@@ -1525,6 +1528,20 @@ struct SegmentedGpuMemory {
         written.emplace_back(address, size);
         for (std::size_t i = 0; i < size; ++i) {
             bytes.at(address - GpuBase + i) = data[i];
+        }
+    }
+
+    template <typename Note>
+    void WriteBlockUnsafe(GPUVAddr address, const u8* data, std::size_t size, Note&& note) {
+        written.emplace_back(address, size);
+        for (const auto& [segment, count] : GetSubmappedRange(address, size)) {
+            if (const auto device = GpuToCpuAddress(segment)) {
+                std::copy_n(data, count, bytes.begin() + *device);
+                note(*device, count);
+            } else if (remap_at_hole) {
+                generation += 2;
+            }
+            data += count;
         }
     }
 };
@@ -1557,10 +1574,12 @@ struct TextureDownloadSite {
     SegmentedGpuMemory memory;
     SegmentedGpuMemory* gpu_memory = &memory;
     bool swizzled = false;
+    unsigned uniform_epochs = 0;
 
     template <class NoteGuestWrite>
     void Run(const PendingDownload& download_info, DownloadBuffer& download_buffer,
              [[maybe_unused]] NoteGuestWrite&& note_guest_write) { // unused only by a mutant
+        const auto fallback = [&] { ++uniform_epochs; };
         if (download_info.is_swizzle) {
             swizzled = true; // not this site: the swizzle branch writes an image through SwizzleImage
         } else
@@ -1654,6 +1673,16 @@ TEST_CASE("keep writers: the texture cache's buffer download notes each mapped s
     site.slot_buffer_downloads.slots[0] = Site::BufferDownload{into_hole, 0x100};
     site.Run(Site::PendingDownload{false, 0, 0}, download_buffer, note);
     CHECK(notes == Notes{{3 * Page - 0x80, 0x80}});
+
+    CHECK(site.uniform_epochs == 0);
+
+    // Remapping at the hole cannot hide the notice for the neighboring write.
+    notes.clear();
+    site.memory.remap_at_hole = true;
+    site.slot_buffer_downloads.slots[0] = Site::BufferDownload{into_hole, 0x100};
+    site.Run(Site::PendingDownload{false, 0, 0}, download_buffer, note);
+    CHECK(notes == Notes{{3 * Page - 0x80, 0x80}});
+    CHECK(site.uniform_epochs == 1);
 
     // The swizzle branch is another site: nothing told here.
     notes.clear();

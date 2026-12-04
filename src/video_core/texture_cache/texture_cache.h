@@ -1500,13 +1500,13 @@ void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write, Fallbac
                 const BufferDownload& buffer_info = slot_buffer_downloads[download_info.object_id];
                 std::span<u8> download_span =
                     download_buffer.mapped_span.subspan(download_buffer.offset);
-                NoteMappedGuestWriteChecked(
-                    *gpu_memory, buffer_info.address, buffer_info.size,
-                    [&] {
-                        gpu_memory->WriteBlockUnsafe(buffer_info.address, download_span.data(),
-                                                     buffer_info.size);
-                    },
-                    note_guest_write, fallback);
+                // The store reports the device addresses it used, even if a later page is remapped.
+                const u64 generation = gpu_memory->CommandMapGeneration();
+                gpu_memory->WriteBlockUnsafe(buffer_info.address, download_span.data(), buffer_info.size,
+                                             note_guest_write);
+                if (!RenderPages::GuardStable(generation, gpu_memory->CommandMapGeneration())) {
+                    fallback();
+                }
                 if (BackStats::Enabled()) {
                     BackStats::Add(BackStats::shared.delivered_buffer_bytes_total, buffer_info.size); // D5
                 }

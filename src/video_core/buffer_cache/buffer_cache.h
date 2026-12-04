@@ -1456,6 +1456,8 @@ bool BufferCache<P>::DMACopyDevice(DAddr cpu_src_address, DAddr cpu_dest_address
     }
 
     ClearDownload(cpu_dest_address, amount, VideoCommon::LotCensus::ClearSite::DMACopyDevice);
+    // End the old keep before resolving buffers and choosing the DMA wait policy.
+    NoteUniformWrite(cpu_dest_address, amount);
 
     BufferId buffer_a;
     BufferId buffer_b;

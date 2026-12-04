@@ -82,9 +82,15 @@ struct FakeCache {
     /// NoteGuestWrite (the keep table's generation) is what the manager gives it.
     std::vector<std::pair<DAddr, u64>> downloaded_by_the_fence;
     std::vector<std::pair<DAddr, u64>> noted;
-    template <class Note>
-    void PopAsyncFlushes(Note&& note) {
+    unsigned uniform_epochs = 0;
+    bool uncertain_download = false;
+    void NoteExternalQuietUniformWrite() { ++uniform_epochs; }
+    template <class Note, class Fallback>
+    void PopAsyncFlushes(Note&& note, Fallback&& fallback) {
         for (const auto& [address, size] : downloaded_by_the_fence) note(address, size);
+        if (uncertain_download) {
+            fallback();
+        }
     }
     void NoteGuestWrite(DAddr address, u64 size) { noted.emplace_back(address, size); }
     void CommitAsyncFlushes() { ++commits; }
@@ -834,11 +840,13 @@ TEST_CASE("A texture download delivered at a fence is told to the buffer cache w
     FenceMode mode{Settings::FenceMode::RelaxedDefault};
     Rig rig;
     rig.texture.downloaded_by_the_fence = {{0x1000, 64}, {0x7000, 8}};
+    rig.texture.uncertain_download = true;
     TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
     manager.SignalFence([] {});
     CHECK(rig.buffer.noted.empty()); // the fence has not been released yet
     manager.SignalFence([] {});      // the next one releases the first: PopAsyncFlushes, with the buffer cache's notice
     CHECK(rig.buffer.noted == std::vector<std::pair<DAddr, u64>>{{0x1000, 64}, {0x7000, 8}});
+    CHECK(rig.buffer.uniform_epochs == 1);
 }
 
 TEST_CASE("Operation lists: taking the next list under the lock constructs none, from an empty pool or a warm one (BC4-B5)",

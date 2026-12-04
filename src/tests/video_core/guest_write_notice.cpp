@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "video_core/buffer_cache/guest_write_notice.h"
+#include "video_core/buffer_cache/verify_uniform_write_log.h"
 
 namespace {
 struct ModelMemory {
@@ -55,4 +56,23 @@ TEST_CASE("guest write notice: a segment with no device address is not told, the
     CHECK(notes == Notes{{0x5000, 2}});
     ModelMemory none;
     VideoCommon::NoteMappedGuestWrite(none, 0x1000'0000, 16, [&](DAddr, u64) { FAIL("nothing mapped, nothing told"); });
+}
+
+TEST_CASE("approximate texture writes cannot prove a concurrent uniform write", "[guest-write-notice]") {
+    using Mismatch = VideoCommon::VerifyUniformWriteLog::Mismatch;
+    VideoCommon::VerifyUniformWriteLog log;
+    constexpr DAddr row = 0x1000;
+    constexpr DAddr padding = row + 0x30;
+    const u64 drain = log.DrainStage([] {});
+    log.PublishWrite(row, row + 0x20, [] { return false; });
+    const u64 exact = *log.Read([] {});
+    CHECK(log.Classify(drain, exact, row, row + 4) == Mismatch::ConcurrentExternalWrite);
+    CHECK(log.Classify(drain, exact, padding, padding + 4) == Mismatch::MissedInvalidation);
+
+    const u64 next_drain = log.DrainStage([] {});
+    log.PublishWrite(row, row + 0x80, [] { return false; }, /*approximate=*/true);
+    const u64 approximate = *log.Read([] {});
+    CHECK(log.Classify(next_drain, approximate, padding, padding + 4) == Mismatch::GlobalEpoch);
+    CHECK(log.Classify(next_drain, approximate, row, row + 4) == Mismatch::GlobalEpoch);
+    CHECK(log.Classify(next_drain, approximate, row + 0x80, row + 0x84) == Mismatch::MissedInvalidation);
 }

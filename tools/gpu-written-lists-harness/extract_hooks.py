@@ -82,7 +82,7 @@ def unique(text, needle, label):
 
 
 def texture_download_branch(texture):
-    body = function_body(texture, 'void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write) {',
+    body = function_body(texture, 'void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write, Fallback&& fallback) {',
                          'PopAsyncFlushes')
     start = unique(body, 'if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {', 'PopAsyncFlushes')
     async_open = body.index('{', start)

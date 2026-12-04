@@ -46,11 +46,11 @@ public:
 
     /// The callback publishes the invalidation, without logging, before the sequence advances.
     template <typename Publish>
-    void PublishWrite(DAddr start, DAddr end, Publish&& publish) {
+    void PublishWrite(DAddr start, DAddr end, Publish&& publish, bool approximate = false) {
         std::scoped_lock lock{mutex};
         const bool global = publish();
         ++sequence;
-        ring[(sequence - 1) % ring.size()] = {start, end, global};
+        ring[(sequence - 1) % ring.size()] = {start, end, global, approximate};
     }
 
     /// The callback drains invalidations without allocating or logging.
@@ -83,10 +83,11 @@ public:
         bool global = false;
         for (u64 id = first < oldest ? oldest : first; id <= read_end_seq; ++id) {
             const auto& entry = ring[(id - 1) % ring.size()];
-            if (!entry.global && entry.start < end && start < entry.end) {
+            const bool overlaps = entry.start < end && start < entry.end;
+            if (!entry.global && !entry.approximate && overlaps) {
                 return Mismatch::ConcurrentExternalWrite;
             }
-            global |= entry.global;
+            global |= entry.global || (entry.approximate && overlaps);
         }
         if (oldest > first) {
             return Mismatch::Overflow;
@@ -99,6 +100,7 @@ private:
         DAddr start;
         DAddr end;
         bool global;
+        bool approximate;
     };
 
     std::mutex mutex;

@@ -10,6 +10,7 @@
 #include <atomic>
 #include <bit>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -127,7 +128,9 @@ public:
     // When supplied, reports an unmapped page through the flag instead of logging.
     void ReadBlockUnsafe(DAddr address, void* dest_pointer, size_t size, bool* unmapped = nullptr);
     void WriteBlock(DAddr address, const void* src_pointer, size_t size);
-    void WriteBlockUnsafe(DAddr address, const void* src_pointer, size_t size);
+    using GuestWriteNotice = std::function<void(DAddr, u64)>;
+    void WriteBlockUnsafe(DAddr address, const void* src_pointer, size_t size,
+                          const GuestWriteNotice* note = nullptr);
 
     Asid RegisterProcess(Memory::Memory* memory);
     void UnregisterProcess(Asid id);
