@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | D1-B1 `aprovado` no diff. Faltam integridade e custo no Windows | 10.222, 10.224, 10.225 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | Gates GR2/BW3 e queries aprovados no diff. Inline esparso bloqueado. D1-B1, DMA e QMD em validação integrada. | 10.193–10.228 |
+| Desserialização (RFC externa) | Gates GR2/BW3, queries e inline esparso aprovados no diff. Validação integrada pendente. | 10.193–10.229 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8844,3 +8844,33 @@ bloqueado no caso esparso em que o primeiro segmento pode esperar.
 Remapeamento, cache e RAM simulados. Confirmou a recusa correta no atalho
 quando o guard remapeia, o destino obsoleto entre segmentos e a notificação
 única de query. Build e jogos pendentes.
+
+### 10.229 Re-revisão do inline esparso em `a95444c` (revisor, 2026-12-04)
+
+**Aprovado no diff.** Fecha o [B] de 10.228. A tradução do trecho restante
+acontece após o retorno do segmento anterior. Mesmo quando o primeiro segmento
+espera, seu sucessor é resolvido pelo mapa atual. Na sonda com os corpos reais
+do iterador, o delta anterior escolheu a página antiga `0x30000` após o remap
+da segunda página. `a95444c` escolheu `0x50000` e manteve o deslocamento
+correto da fonte. O caso de uma página fez uma chamada de aplicação, sem
+consultar a continuidade nem enumerar o mapa. Os chamadores Vulkan e OpenGL
+usam o mesmo iterador (`guest_write_notice.h:127–221`,
+`vk_rasterizer.cpp:7951–8030`, `gl_rasterizer.cpp:782–806`).
+
+- **[D] Custo do mapa esparso.** Quando o trecho seguinte começa em uma lacuna,
+  a chamada atual materializa o restante inteiro do mapa e consome só o
+  primeiro segmento. Em uma sonda com páginas alternadas, 32 páginas deram
+  16 enumerações e 272 visitas. Com 64 foram 32 e 1.056. São contagens em
+  mapa simulado, sem regressão medida em jogo. Se aparecer no perfil, procurar
+  apenas o próximo segmento, preservando a tradução após cada espera. A rota
+  de uma página preserva o trabalho constante e a decisão do atalho quiet
+  (`guest_write_notice.h:146–201`, `memory_manager.cpp:1003–1072`).
+- **[D] Limite da garantia.** Continua possível o mapa mudar entre a última
+  validação e a gravação imediata do próprio segmento. A sonda anterior
+  tratava uma espera real entre segmentos. Este intervalo residual ainda
+  não tem ocorrência em jogo. Evitar pôr uma trava global no upload comum
+  sem evidência dessa necessidade.
+
+**Rodou.** Comparação C++ de `7c93c0e` com `a95444c` para remap entre
+segmentos, rota de uma página e contagem de visitas em mapa esparso simulado.
+Build MSVC/Vulkan/OpenGL e jogo pendentes.
