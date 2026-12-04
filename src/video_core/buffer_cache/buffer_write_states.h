@@ -120,6 +120,38 @@ public:
         }
     }
 
+    /// The holder: folds every `Claimed` page in [first, last] (`Claimed -> Ask`, then `fold(page)`), leaving `Clean`
+    /// and `Quiet` pages untouched. Closes the race where a guest core executed `Claim(page)` before `PublishClaim`
+    /// incremented `claimed_epoch`. Returns the number of pages folded.
+    template <class Fold>
+    std::uint64_t DrainClaimsInRange(std::uint64_t first, std::uint64_t last, Fold&& fold) {
+        if (first >= Pages || last < first) {
+            return 0;
+        }
+        last = (std::min)(last, Pages - 1);
+        std::uint64_t folded = 0;
+        for (std::uint64_t page = first; page <= last;) {
+            const std::uint64_t word_end = (std::min)(last, page | (PagesPerWord - 1));
+            const std::uint64_t count = word_end - page + 1;
+            const std::uint64_t mask = (count == PagesPerWord ? ~std::uint64_t{0} : (std::uint64_t{1} << (2 * count)) - 1)
+                                       << (2 * (page % PagesPerWord));
+            const std::size_t index = Index(page);
+            const std::uint64_t word = words[index].load(std::memory_order_seq_cst);
+            std::uint64_t claims = ((word >> 1) & ~word & 0x5555555555555555ULL) & mask;
+            while (claims != 0) {
+                const std::uint64_t claimed_page =
+                    static_cast<std::uint64_t>(index) * PagesPerWord + static_cast<std::uint64_t>(std::countr_zero(claims) / 2);
+                claims &= claims - 1;
+                if (Exchange(claimed_page, State::Claimed, State::Ask)) {
+                    ++folded;
+                    fold(claimed_page);
+                }
+            }
+            page = word_end + 1;
+        }
+        return folded;
+    }
+
     /// The holder: ask -> `state` (clean or quiet only). False when the page was not ask, or `state` is neither.
     bool Put(std::uint64_t page, State state) {
         if (state != State::Clean && state != State::Quiet) {
@@ -211,11 +243,12 @@ private:
 
 /// What the buffer cache knows of one page under its lock, for the classification of an outermost release.
 struct BufferPageFacts {
-    bool registered{};    ///< a buffer is registered over the page
-    bool listed{};        ///< a known list page (gpu_written_registry)
-    bool keep_answered{}; ///< the keep question has an answer: uniform_keep_index=page, or no keep is ever set (BW-B1)
-    bool keep_may_hold{}; ///< a live uniform keep may hold the page (the ledger's keep owner; true in doubt)
-    bool has_words{};     ///< the tracker has a manager over the page (the four bits below are its words)
+    bool registered{};           ///< a buffer is registered over the page
+    bool listed{};               ///< a known list page (gpu_written_registry)
+    bool has_pending_download{}; ///< gpu_modified_ranges, async_downloads, read_downloads, or early_landed overlaps this page
+    bool keep_answered{};        ///< the keep question has an answer: uniform_keep_index=page, or no keep is ever set (BW-B1)
+    bool keep_may_hold{};        ///< a live uniform keep may hold the page (the ledger's keep owner; true in doubt)
+    bool has_words{};            ///< the tracker has a manager over the page (the four bits below are its words)
     bool cpu{};
     bool gpu{}; ///< the raw GPU bit (with Untracked clear it is what IsRegionGpuModified reads)
     bool cached{};
@@ -225,7 +258,7 @@ struct BufferPageFacts {
 /// The state a page may hold now (10.143's table with BW-B1), from the facts of the holder's release. Ask when neither.
 [[nodiscard]] inline BufferWriteStates::State ClassifyBufferPage(const BufferPageFacts& facts) noexcept {
     using State = BufferWriteStates::State;
-    if (facts.listed) {
+    if (facts.listed || facts.has_pending_download) {
         return State::Ask;
     }
     const bool keep_free = facts.keep_answered && !facts.keep_may_hold;
@@ -333,6 +366,27 @@ public:
         folded_epoch = target;
     }
 
+    /// Folds any `Claimed` page in [address, address + size) (`Claimed -> Ask`, then `fold`), closing the race where a
+    /// guest core executed `Claim(page)` before `PublishClaim` incremented `claimed_epoch`. Returns the folded count.
+    std::uint64_t FoldClaimsInRange(std::uint64_t address, std::uint64_t size) {
+        if (size == 0) {
+            return 0;
+        }
+        const std::uint64_t first = address >> BufferWriteStates::PageBits;
+        if (first >= BufferWriteStates::Pages) {
+            return 0;
+        }
+        const std::uint64_t end = address + size - 1;
+        const std::uint64_t last = end < address ? BufferWriteStates::Pages - 1
+                                                 : (std::min)(end >> BufferWriteStates::PageBits,
+                                                              BufferWriteStates::Pages - 1);
+        return states->DrainClaimsInRange(first, last, [this](std::uint64_t page) {
+            AddCandidate(page, page);
+            ++counters.folded;
+            fold(context, page << BufferWriteStates::PageBits);
+        });
+    }
+
     void OnOutermostTake() noexcept {
         ++counters.takes;
         FoldPendingClaims();
@@ -365,21 +419,24 @@ public:
 
     /// A site is about to change the words of [address, address + size) or needs those pages still (before its sync
     /// step and before it reads guest memory): every page to ask, a claimed one folded after its transition. The pages
-    /// that held a state are classified again at the outermost release.
-    void Revoke(std::uint64_t address, std::uint64_t size) {
+    /// that held a state are classified again at the outermost release. Returns the count of claimed pages folded.
+    std::uint64_t Revoke(std::uint64_t address, std::uint64_t size) {
         if (size == 0) {
-            return;
+            return 0;
         }
         const std::uint64_t first = address >> BufferWriteStates::PageBits;
         const std::uint64_t end = address + size - 1;
         const std::uint64_t last = end < address ? BufferWriteStates::Pages - 1 : end >> BufferWriteStates::PageBits;
-        counters.revoked += states->RevokePages(first, last, [this](std::uint64_t page, State old) {
+        std::uint64_t folded = 0;
+        counters.revoked += states->RevokePages(first, last, [this, &folded](std::uint64_t page, State old) {
             AddCandidate(page, page);
             if (old == State::Claimed) {
                 ++counters.folded;
+                ++folded;
                 fold(context, page << BufferWriteStates::PageBits);
             }
         });
+        return folded;
     }
 
     /// The pages of [address, address + size) changed protection in this take (reprotected or dirtied: the tracker's

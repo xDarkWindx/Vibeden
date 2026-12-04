@@ -104,7 +104,10 @@ STATES_MUTATIONS = {
                                  "const bool keep_free = facts.keep_answered;"),
     "classify-quiet-unanswered": ("const bool keep_free = facts.keep_answered && !facts.keep_may_hold;",
                                   "const bool keep_free = !facts.keep_may_hold;"),
-    "classify-list-page": ("    if (facts.listed) {\n        return State::Ask;\n    }\n", ""),
+    "classify-list-page": ("if (facts.listed || facts.has_pending_download) {",
+                           "if (facts.has_pending_download) {"),
+    "bw3-classify-ignores-pending-download": ("if (facts.listed || facts.has_pending_download) {",
+                                              "if (facts.listed) {"),
     "classify-quiet-with-cached": ("if (facts.cpu && facts.untracked && !facts.cached && keep_free) {",
                                    "if (facts.cpu && facts.untracked && keep_free) {"),
     "fold-before-transition": (
@@ -129,8 +132,10 @@ STATES_MUTATIONS = {
                            "const std::uint64_t old = word.load(std::memory_order_seq_cst) & mask;"),
     "revoke-skips-fold": ("            if (old == State::Claimed) {\n                ++counters.folded;",
                           "            if (false) {\n                ++counters.folded;"),
-    "revoke-not-candidate": ("        counters.revoked += states->RevokePages(first, last, [this](std::uint64_t page, State old) {\n            AddCandidate(page, page);",
-                             "        counters.revoked += states->RevokePages(first, last, [this](std::uint64_t page, State old) {"),
+    "revoke-not-candidate": ("        counters.revoked += states->RevokePages(first, last, [this, &folded](std::uint64_t page, State old) {\n            AddCandidate(page, page);",
+                             "        counters.revoked += states->RevokePages(first, last, [this, &folded](std::uint64_t page, State old) {"),
+    "bw3-revoke-returns-zero": ("        });\n        return folded;\n    }\n",
+                                "        });\n        return 0;\n    }\n"),
     "put-over-any-state": ("        return Exchange(page, State::Ask, state);", "        return Exchange(page, Get(page), state);"),
     "claim-from-any": ("        return Exchange(page, State::Clean, State::Claimed);", "        return Exchange(page, Get(page), State::Claimed);"),
     "release-keeps-candidates": ("        candidates.clear();\n        counters.release_ns", "        counters.release_ns"),
@@ -161,10 +166,23 @@ STATES_SITE_MUTATIONS = {
     "revoke-clean-before-hint": ("            write_states->FoldPendingClaims();",
                                  "            write_states->FoldPendingClaims();\n            RevokeWriteStates(query_cpu_range, u64(size));"),
     "revoke-after-hint-exit": (
-        "        if (clear && write_states != nullptr) {\n            write_states->FoldPendingClaims();\n        }\n"
+        "        if (clear && write_states != nullptr) {\n            write_states->FoldPendingClaims();\n"
+        "            if (size > 0) {\n"
+        "                write_states->FoldClaimsInRange(static_cast<u64>(query_cpu_range), static_cast<u64>(size));\n"
+        "            }\n        }\n"
         "        if (clear && type == Type::CPU && !cpu_hint) {\n            return;\n        }",
         "        if (clear && type == Type::CPU && !cpu_hint) {\n            return;\n        }\n"
-        "        if (clear && write_states != nullptr) {\n            write_states->FoldPendingClaims();\n        }"),
+        "        if (clear && write_states != nullptr) {\n            write_states->FoldPendingClaims();\n"
+        "            if (size > 0) {\n"
+        "                write_states->FoldClaimsInRange(static_cast<u64>(query_cpu_range), static_cast<u64>(size));\n"
+        "            }\n        }"),
+    "bw3-for-each-skips-range-claim-fold": (
+        "            if (size > 0) {\n"
+        "                write_states->FoldClaimsInRange(static_cast<u64>(query_cpu_range), static_cast<u64>(size));\n"
+        "            }",
+        "            if (false && size > 0) {\n"
+        "                write_states->FoldClaimsInRange(static_cast<u64>(query_cpu_range), static_cast<u64>(size));\n"
+        "            }"),
     "no-revoke-in-change-region": ("        RevokeWriteStates(dirty_addr, size); // BW1: before any word of the pages changes\n", ""),
     "count-change-not-candidate": ("                write_states->NoteChanged(changed_addr, changed_size);", "                (void)changed_addr;"),
     "fold-keeps-count": ("        t_deferred_page_caching = &dropped;", "        t_deferred_page_caching = saved;"),

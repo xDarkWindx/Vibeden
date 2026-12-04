@@ -485,11 +485,36 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
 }
 
 template <class P>
+bool BufferCache<P>::HasPendingDownloadInPage(DAddr page_addr) const {
+    // BW3: a page with any pending GPU download, GPU-modified range, in-flight read download, or unconsumed early
+    // landing must never classify Clean or Quiet.
+    if (gpu_modified_ranges.Intersects(page_addr, DEVICE_PAGESIZE)) {
+        return true;
+    }
+    if (!async_downloads.Empty()) {
+        bool hit = false;
+        async_downloads.ForEachInRange(page_addr, DEVICE_PAGESIZE, [&hit](DAddr, DAddr, s32) { hit = true; });
+        if (hit) {
+            return true;
+        }
+    }
+    if (read_back_early && !early_landed.Empty() && early_landed.Intersects(page_addr, DEVICE_PAGESIZE)) {
+        return true;
+    }
+    if (read_back_async && !read_downloads.Empty() &&
+        read_downloads.NewestOver(page_addr, DEVICE_PAGESIZE).tick != 0) {
+        return true;
+    }
+    return false;
+}
+
+template <class P>
 VideoCommon::BufferPageFacts BufferCache<P>::WritePageFacts(DAddr page_addr) {
-    // docs/critical-path-study.md 10.143 (BW1) with BW-B1: what OnCPUWrite would find for the page, under the lock.
+    // docs/critical-path-study.md 10.143 (BW1) with BW-B1 and BW3: what OnCPUWrite would find for the page, under the lock.
     VideoCommon::BufferPageFacts facts{};
     facts.registered = IsRegionRegistered(page_addr, DEVICE_PAGESIZE);
     facts.listed = gpu_written_lists && gpu_written_registry.MeetsListPages(page_addr, DEVICE_PAGESIZE);
+    facts.has_pending_download = HasPendingDownloadInPage(page_addr);
     facts.keep_answered = write_keep_answered;
     facts.keep_may_hold = uniform_keep_pages != nullptr ? uniform_keep_pages->MayHold(page_addr, DEVICE_PAGESIZE)
                                                         : kept_uniform_count != 0;
@@ -521,11 +546,12 @@ void BufferCache<P>::CompareWriteStates(DAddr device_addr, u64 size) {
             const VideoCommon::BufferPageFacts facts = WritePageFacts(comparison.first_disagree);
             LOG_ERROR(HW_GPU,
                       "[CpuWriteBufferNotice] verify disagreement: a guest write at {:#x} ({} bytes) found {} page(s) whose "
-                      "write state the words contradict; first {:#x} (registered={} listed={} keep={} cpu={} gpu={} "
-                      "cached={} untracked={}): a revocation site is missing (critical-path-study.md 10.143); {} in this "
-                      "session",
+                      "write state the words contradict; first {:#x} (registered={} listed={} pending_dl={} keep={} cpu={} "
+                      "gpu={} cached={} untracked={}): a revocation site is missing (critical-path-study.md 10.143); {} in "
+                      "this session",
                       device_addr, size, comparison.disagree, comparison.first_disagree, facts.registered, facts.listed,
-                      facts.keep_may_hold, facts.cpu, facts.gpu, facts.cached, facts.untracked, note.total);
+                      facts.has_pending_download, facts.keep_may_hold, facts.cpu, facts.gpu, facts.cached, facts.untracked,
+                      note.total);
         }
     }
 }
@@ -1089,6 +1115,9 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
                         // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
                         early_landed.Add(addr, length);
                     }
+                    if (write_keeper) {
+                        write_keeper->NoteChanged(addr, length);
+                    }
                 },
                 [&] {
                     RD::PostState<boost::container::small_vector<std::pair<DAddr, u64>, 16>> after;
@@ -1307,6 +1336,9 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
                     if (entries[index].early) {
                         // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
                         early_landed.Add(addr, length);
+                    }
+                    if (write_keeper) {
+                        write_keeper->NoteChanged(addr, length);
                     }
                 },
                 [&] {
@@ -1604,6 +1636,9 @@ void BufferCache<P>::ClearDownload(DAddr device_addr, u64 size, VideoCommon::Lot
     for (auto& interval_set : committed_gpu_modified_ranges) {
         interval_set.Subtract(device_addr, size);
     }
+    if (write_keeper) {
+        write_keeper->NoteChanged(device_addr, size);
+    }
 }
 
 template <class P>
@@ -1641,6 +1676,12 @@ bool BufferCache<P>::DMACopyDevice(DAddr cpu_src_address, DAddr cpu_dest_address
     auto& dest_buffer = slot_buffers[buffer_b];
     SynchronizeBuffer(src_buffer, cpu_src_address, static_cast<u32>(amount));
     SynchronizeBuffer(dest_buffer, cpu_dest_address, static_cast<u32>(amount));
+    if (write_keeper && write_keeper->Revoke(cpu_dest_address, amount) != 0) [[unlikely]] {
+        // BW3: revoke the destination before QueueDownload, CopyBuffer, and MarkRegionAsGpuModified so a concurrent
+        // guest Claim cannot be folded by QueueDownload without uploading (leaving Untracked=1 to mask the new GPU
+        // bit) or uploaded after CopyBuffer (clobbering the GPU copy).
+        SynchronizeBuffer(slot_buffers[buffer_b], cpu_dest_address, static_cast<u32>(amount));
+    }
     std::array copies{BufferCopy{
         .src_offset = src_buffer.Offset(cpu_src_address),
         .dst_offset = dest_buffer.Offset(cpu_dest_address),
@@ -2377,6 +2418,9 @@ void BufferCache<P>::PopAsyncBuffers() {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_rewrite_kept_bytes, kept);
             }
         });
+        if (write_keeper) {
+            write_keeper->NoteChanged(device_addr, copy.size);
+        }
     }
     async_buffers_death_ring.emplace_back(*async_buffer);
     async_buffers.pop_front();
@@ -3738,6 +3782,7 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     const bool stats = BackStats::Enabled();
     if (write_keeper) {
         write_keeper->FoldPendingClaims();
+        write_keeper->FoldClaimsInRange(device_addr, size);
     }
     u64 before = 0;
     const bool have_before = memory_tracker.DirtyGenerationSum(device_addr, size, before);
@@ -3906,6 +3951,12 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
         }
     }
     VideoCommon::CmdDiag::Producer(device_addr, size, "storage-binding", false);
+    if (write_keeper && write_keeper->Revoke(device_addr, size) != 0) [[unlikely]] {
+        // BW3: a guest core claimed a page between SynchronizeBuffer and MarkWrittenBuffer;
+        // upload folded CPU bytes and clear CPU/Untracked before marking GPU-modified so
+        // Untracked never masks the new GPU bit.
+        SynchronizeBuffer(slot_buffers[buffer_id], device_addr, size);
+    }
     memory_tracker.MarkRegionAsGpuModified(device_addr, size);
     // docs/draw-path-plan.md 20.1: the range becomes GPU-modified, so a write over it is no longer quiet; before the Add, under
     // the cache lock.

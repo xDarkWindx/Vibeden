@@ -321,6 +321,9 @@ struct WordManager {
         // the body below changes no word, emits no range and calls no tracker, so the answer is the same without the walk.
         if (clear && write_states != nullptr) {
             write_states->FoldPendingClaims();
+            if (size > 0) {
+                write_states->FoldClaimsInRange(static_cast<u64>(query_cpu_range), static_cast<u64>(size));
+            }
         }
         if (clear && type == Type::CPU && !cpu_hint) {
             return;

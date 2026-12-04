@@ -364,6 +364,9 @@ public:
     }
     /// BW1: the facts of the 4 KiB page of `page_addr` for ClassifyBufferPage. Under the cache's lock.
     [[nodiscard]] VideoCommon::BufferPageFacts WritePageFacts(DAddr page_addr);
+    /// BW3: true when gpu_modified_ranges, async_downloads, read_downloads, or early_landed overlaps the 4 KiB page.
+    /// Under the cache's lock.
+    [[nodiscard]] bool HasPendingDownloadInPage(DAddr page_addr) const;
     /// BW2 (cpu_write_buffer_notice=verify): the states of the write's pages against the words of now, counted; a
     /// disagreement is logged. Under the cache's lock, before OnCPUWrite; only with WriteStateKeeper() not null.
     void CompareWriteStates(DAddr device_addr, u64 size);
@@ -1302,6 +1305,13 @@ private:
     /// Queues the parts of a GPU write to [addr, addr + size) that are copied back at the next
     /// fence.
     void QueueDownload(DAddr addr, u64 size) {
+        if (size == 0) {
+            return;
+        }
+        if (write_keeper) {
+            // BW3: a page receiving a queued download must immediately leave Clean/Quiet.
+            write_keeper->Revoke(addr, size);
+        }
         if (!async_downloads.Empty()) [[unlikely]] {
             // docs/critical-path-study.md 10.159 SB2-B2: a GPU write over a fence copy committed and not landed; the landing
             // leaves its mark, and its own lot (below) takes it to a later fence.

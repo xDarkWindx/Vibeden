@@ -1245,6 +1245,7 @@ struct WriteStateWorld {
     VideoCommon::BufferCacheMutex mutex;
     std::vector<bool> registered = std::vector<bool>(WindowPages);
     std::vector<bool> listed = std::vector<bool>(WindowPages);
+    std::vector<bool> pending_download = std::vector<bool>(WindowPages);
     std::vector<bool> kept = std::vector<bool>(WindowPages);
     std::vector<int> other_owner = std::vector<int>(WindowPages); ///< the texture cache's protection count
     std::vector<bool> claimed_by_core = std::vector<bool>(WindowPages);
@@ -1266,6 +1267,7 @@ struct WriteStateWorld {
         const u64 index = Index(page_addr);
         facts.registered = registered[index];
         facts.listed = listed[index];
+        facts.has_pending_download = pending_download[index];
         facts.keep_answered = keep_answered;
         facts.keep_may_hold = kept[index];
         tracker.PageWordBits(page_addr, facts);
@@ -1310,12 +1312,32 @@ struct WriteStateWorld {
             kept[index] = true;
         }
     }
+    void AddPendingDownload(DAddr addr, u64 size) {
+        keeper.Revoke(addr, size);
+        for (u64 index = Index(addr); index <= Index(addr + size - 1); ++index) {
+            pending_download[index] = true;
+        }
+    }
+    void ClearPendingDownload(DAddr addr, u64 size) {
+        for (u64 index = Index(addr); index <= Index(addr + size - 1); ++index) {
+            pending_download[index] = false;
+        }
+        keeper.NoteChanged(addr, size);
+    }
     void OtherOwnerProtects(DAddr page_addr, int count = 1) {
         rasterizer.UpdatePagesCachedCount(page_addr, PAGE, count);
         other_owner[Index(page_addr)] += count;
     }
     /// BW3's guest core, steps 1 and the -1: true when it took the page.
     bool CoreClaims(DAddr page_addr) {
+        if (!CoreClaimsUnpublished(page_addr)) {
+            return false;
+        }
+        states.PublishClaim(0, Page(page_addr));
+        return true;
+    }
+    /// BW3's guest core after Claim and -1, before PublishClaim bumps claimed_epoch.
+    bool CoreClaimsUnpublished(DAddr page_addr) {
         if (!states.Claim(Page(page_addr))) {
             return false;
         }
@@ -1323,7 +1345,6 @@ struct WriteStateWorld {
         REQUIRE_FALSE(claimed_by_core[Index(page_addr)]);
         claimed_by_core[Index(page_addr)] = true;
         rasterizer.UpdatePagesCachedCount(page_addr, PAGE, -1);
-        states.PublishClaim(0, Page(page_addr));
         return true;
     }
     WriteState StateOf(DAddr addr) const {
@@ -1912,6 +1933,405 @@ TEST_CASE("Buffer write states: verify compares a write's states with the words 
     // A keep published without its revocation: the quiet page disagrees too.
     world.kept[WriteStateWorld::Index(base + 2 * PAGE)] = true;
     CHECK(compare(base + 2 * PAGE, PAGE).disagree == 1);
+}
+
+TEST_CASE("BW3: pending downloads block Clean and Quiet classification", "[video_core][buffer-write-states]") {
+    using Facts = VideoCommon::BufferPageFacts;
+    Facts clean{.registered = true, .listed = false, .has_pending_download = false, .keep_answered = true,
+                .keep_may_hold = false, .has_words = true};
+    Facts quiet = clean;
+    quiet.cpu = true;
+    quiet.untracked = true;
+    Facts unregistered{.registered = false, .listed = false, .has_pending_download = false, .keep_answered = true,
+                       .keep_may_hold = false, .has_words = false};
+
+    REQUIRE(VideoCommon::ClassifyBufferPage(clean) == WriteState::Clean);
+    REQUIRE(VideoCommon::ClassifyBufferPage(quiet) == WriteState::Quiet);
+    REQUIRE(VideoCommon::ClassifyBufferPage(unregistered) == WriteState::Quiet);
+    for (Facts facts : {clean, quiet, unregistered}) {
+        facts.has_pending_download = true;
+        REQUIRE(VideoCommon::ClassifyBufferPage(facts) == WriteState::Ask);
+    }
+
+    WriteStateWorld world;
+    auto& t = world.tracker;
+    const DAddr base = c + 16 * PAGE; // chunk 1
+    const DAddr clean_page = base;
+    const DAddr quiet_page = base + PAGE;
+    const DAddr unreg_page = c + 32 * PAGE;
+    const auto compare = [&](DAddr addr, u64 size) {
+        return VideoCommon::CompareWriteStates(world.states, addr, size, [&](u64 page_addr) {
+            return VideoCommon::ClassifyBufferPage(world.Facts(page_addr));
+        });
+    };
+
+    world.Register(1);
+    {
+        std::scoped_lock lock{world.mutex};
+        t.UnmarkRegionAsCpuModified(clean_page, PAGE);
+        t.MarkRegionAsCpuModified(quiet_page, PAGE);
+        world.keeper.NoteChanged(quiet_page, PAGE);
+        world.keeper.NoteChanged(unreg_page, PAGE);
+    }
+    REQUIRE(world.StateOf(clean_page) == WriteState::Clean);
+    REQUIRE(world.StateOf(quiet_page) == WriteState::Quiet);
+    REQUIRE(world.StateOf(unreg_page) == WriteState::Quiet);
+
+    // Missing revocation when a pending download overlaps a Quiet or Clean page: CompareWriteStates catches it.
+    world.pending_download[WriteStateWorld::Index(quiet_page)] = true;
+    const auto quiet_wrong = compare(quiet_page, PAGE);
+    CHECK(quiet_wrong.disagree == 1);
+    CHECK(quiet_wrong.first_disagree == quiet_page);
+    world.pending_download[WriteStateWorld::Index(clean_page)] = true;
+    const auto both_wrong = compare(clean_page, 2 * PAGE);
+    CHECK(both_wrong.disagree == 2);
+    CHECK(both_wrong.first_disagree == clean_page);
+    world.pending_download[WriteStateWorld::Index(clean_page)] = false;
+    world.pending_download[WriteStateWorld::Index(quiet_page)] = false;
+
+    // Proper revocation on QueueDownload keeps all three pages Ask across outermost release.
+    {
+        std::scoped_lock lock{world.mutex};
+        world.AddPendingDownload(clean_page, 2 * PAGE);
+        world.AddPendingDownload(unreg_page, PAGE);
+    }
+    REQUIRE(world.StateOf(clean_page) == WriteState::Ask);
+    REQUIRE(world.StateOf(quiet_page) == WriteState::Ask);
+    REQUIRE(world.StateOf(unreg_page) == WriteState::Ask);
+    world.CheckStates();
+
+    // Once downloads land and NoteChanged runs, the next release restores Clean/Quiet.
+    {
+        std::scoped_lock lock{world.mutex};
+        world.ClearPendingDownload(clean_page, 2 * PAGE);
+        world.ClearPendingDownload(unreg_page, PAGE);
+    }
+    REQUIRE(world.StateOf(clean_page) == WriteState::Clean);
+    REQUIRE(world.StateOf(quiet_page) == WriteState::Quiet);
+    REQUIRE(world.StateOf(unreg_page) == WriteState::Quiet);
+    world.CheckCounts();
+    world.CheckStates();
+}
+
+TEST_CASE("BW3: unpublished Claim is folded by ForEachUploadRange and FoldClaimsInRange even with cpu_hint false",
+          "[video_core][buffer-write-states]") {
+    WriteStateWorld world;
+    auto& t = world.tracker;
+    const DAddr page = c + 5 * PAGE;
+    const DAddr neighbor = c + 6 * PAGE;
+    const DAddr memo_page = c + 7 * PAGE;
+    world.Register(0);
+    world.OtherOwnerProtects(page);
+    world.OtherOwnerProtects(neighbor);
+    world.OtherOwnerProtects(memo_page);
+
+    // Track the whole first manager and upload once so cpu_hint is lowered to false.
+    {
+        std::scoped_lock lock{world.mutex};
+        t.UnmarkRegionAsCpuModified(c, HIGH_PAGE_SIZE);
+        t.ForEachUploadRange(c, PAGE, [](u64, u64) {});
+    }
+    REQUIRE(world.StateOf(page) == WriteState::Clean);
+    REQUIRE(world.StateOf(neighbor) == WriteState::Clean);
+    REQUIRE(world.StateOf(memo_page) == WriteState::Clean);
+
+    // Core claims `page` without calling PublishClaim: claimed_epoch does not move, and cpu_hint is still false.
+    const u64 epoch_before = world.states.ClaimedEpoch();
+    REQUIRE(world.CoreClaimsUnpublished(page));
+    REQUIRE(world.StateOf(page) == WriteState::Claimed);
+    REQUIRE(world.states.ClaimedEpoch() == epoch_before);
+
+    std::vector<Range> uploaded;
+    {
+        std::scoped_lock lock{world.mutex};
+        t.ForEachUploadRange(page, PAGE, [&](u64 addr, u64 size) {
+            REQUIRE(world.StateOf(addr) == WriteState::Ask);
+            uploaded.emplace_back(addr, size);
+        });
+    }
+    REQUIRE(uploaded == std::vector<Range>{{page, PAGE}});
+    REQUIRE(world.StateOf(page) == WriteState::Clean);
+    REQUIRE(world.StateOf(neighbor) == WriteState::Clean); // untouched by range claim fold
+
+    // SynchronizeMemoized path: FoldClaimsInRange folds an unpublished Claim and raises DirtyGenerationSum.
+    {
+        std::scoped_lock lock{world.mutex};
+        u64 gen_before{};
+        REQUIRE(t.DirtyGenerationSum(memo_page, PAGE, gen_before));
+        REQUIRE(world.CoreClaimsUnpublished(memo_page));
+        REQUIRE(world.StateOf(memo_page) == WriteState::Claimed);
+        world.keeper.FoldPendingClaims();
+        REQUIRE(world.StateOf(memo_page) == WriteState::Claimed); // epoch never moved
+        REQUIRE(world.keeper.FoldClaimsInRange(memo_page, PAGE) == 1);
+        REQUIRE(world.StateOf(memo_page) == WriteState::Ask);
+        REQUIRE(world.StateOf(neighbor) == WriteState::Clean);
+        u64 gen_after{};
+        REQUIRE(t.DirtyGenerationSum(memo_page, PAGE, gen_after));
+        CHECK(gen_after != gen_before);
+        t.ForEachUploadRange(memo_page, PAGE, [](u64, u64) {});
+    }
+    REQUIRE(world.StateOf(memo_page) == WriteState::Clean);
+    world.CheckCounts();
+    world.CheckStates();
+}
+
+TEST_CASE("BW3: Claim racing MarkRegionAsGpuModified never masks GPU bit or classifies Quiet with pending download",
+          "[video_core][buffer-write-states]") {
+    for (const bool publish : {false, true}) {
+        INFO("publish=" << publish);
+        WriteStateWorld world;
+        auto& t = world.tracker;
+        const DAddr page = c + 5 * PAGE;
+        world.Register(0);
+        world.OtherOwnerProtects(page);
+        {
+            std::scoped_lock lock{world.mutex};
+            t.UnmarkRegionAsCpuModified(page, PAGE);
+        }
+        REQUIRE(world.StateOf(page) == WriteState::Clean);
+
+        {
+            std::scoped_lock lock{world.mutex};
+            // Initial SynchronizeBuffer sees a clean page and keeps it Clean.
+            t.ForEachUploadRange(page, PAGE, [](u64, u64) { FAIL("clean page unexpectedly uploaded"); });
+            REQUIRE(world.StateOf(page) == WriteState::Clean);
+
+            // Race between upload and MarkWrittenBuffer: a guest core claims the page.
+            const bool claimed = publish ? world.CoreClaims(page) : world.CoreClaimsUnpublished(page);
+            REQUIRE(claimed);
+            REQUIRE(world.StateOf(page) == WriteState::Claimed);
+
+            // MarkWrittenBuffer gate: Revoke returns the folded count; caller uploads folded CPU bytes before GPU mark.
+            const u64 folded = world.keeper.Revoke(page, PAGE);
+            REQUIRE(folded == 1);
+            std::vector<Range> uploaded;
+            if (folded != 0) {
+                t.ForEachUploadRange(page, PAGE, [&](u64 addr, u64 size) { uploaded.emplace_back(addr, size); });
+            }
+            REQUIRE(uploaded == std::vector<Range>{{page, PAGE}});
+
+            // Mark GPU-modified and queue pending download.
+            t.MarkRegionAsGpuModified(page, PAGE);
+            world.AddPendingDownload(page, PAGE);
+
+            // GPU bit must NOT be masked by Untracked, and ForEachDownloadRange must emit the page.
+            REQUIRE(t.IsRegionGpuModified(page, PAGE));
+            std::vector<Range> downloaded;
+            t.ForEachDownloadRange(page, PAGE, true, [&](u64 addr, u64 size) { downloaded.emplace_back(addr, size); });
+            REQUIRE(downloaded == std::vector<Range>{{page, PAGE}});
+        }
+
+        // Pending download still exists after ForEachDownloadRange cleared the raw GPU bit: page must remain Ask.
+        REQUIRE(world.StateOf(page) == WriteState::Ask);
+
+        // Even if CPU dirties the page while the download is still pending, it must NOT classify Quiet.
+        {
+            std::scoped_lock lock{world.mutex};
+            t.MarkRegionAsCpuModified(page, PAGE);
+            world.keeper.NoteChanged(page, PAGE);
+        }
+        REQUIRE(world.StateOf(page) == WriteState::Ask);
+
+        // Once the download lands and NoteChanged runs, the page re-classifies cleanly.
+        {
+            std::scoped_lock lock{world.mutex};
+            world.ClearPendingDownload(page, PAGE);
+        }
+        REQUIRE(world.StateOf(page) == WriteState::Quiet);
+        {
+            std::scoped_lock lock{world.mutex};
+            t.ForEachUploadRange(page, PAGE, [](u64, u64) {});
+        }
+        REQUIRE(world.StateOf(page) == WriteState::Clean);
+        world.CheckCounts();
+        world.CheckStates();
+    }
+}
+
+TEST_CASE("BW3: concurrent core Claim and GPU MarkWrittenBuffer/download race (TSan)",
+          "[video_core][buffer-write-states][held-mirror-tsan]") {
+    // Thread-safe fake rasterizer modelling DeviceMemoryManager's atomic page protection counts for TSan.
+    constexpr u64 BasePage = c >> Core::DEVICE_PAGEBITS;
+    constexpr u64 NumPages = 16;
+    struct AtomicRasterizer {
+        std::array<std::atomic<int>, NumPages> counts{};
+        std::atomic<u64> negative_counts{0};
+
+        void UpdatePagesCachedCount(DAddr addr, size_t size, s32 delta) {
+            const u64 page_start = addr >> Core::DEVICE_PAGEBITS;
+            const u64 page_end = (addr + size + Core::DEVICE_PAGESIZE - 1) >> Core::DEVICE_PAGEBITS;
+            for (u64 page = page_start; page < page_end; ++page) {
+                const u64 idx = page - BasePage;
+                if (idx < NumPages) {
+                    const int after = counts[idx].fetch_add(delta, std::memory_order_acq_rel) + delta;
+                    if (after < 0) {
+                        negative_counts.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+            }
+        }
+        void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta) {
+            for (const auto& [addr, size] : ranges) {
+                UpdatePagesCachedCount(addr, size, delta);
+            }
+        }
+    };
+
+    using AtomicTracker = VideoCommon::MemoryTrackerBase<AtomicRasterizer>;
+
+    struct RaceWorld {
+        AtomicRasterizer rasterizer;
+        AtomicTracker tracker{rasterizer};
+        VideoCommon::BufferWriteStates states;
+        VideoCommon::BufferWriteStateKeeper keeper{states, this, &ClassifyThunk, &FoldThunk};
+        VideoCommon::BufferCacheMutex mutex;
+        bool pending_download = false; // guarded by mutex
+        std::atomic<u64> guest_sentinel{0};
+        std::atomic<u64> fold_not_ask{0};
+
+        RaceWorld() {
+            tracker.SetWriteStateKeeper(&keeper);
+            mutex.Attach(&keeper);
+        }
+        VideoCommon::BufferPageFacts Facts(DAddr page_addr) const {
+            VideoCommon::BufferPageFacts facts{};
+            facts.registered = true;
+            facts.listed = false;
+            facts.has_pending_download = pending_download;
+            facts.keep_answered = true;
+            facts.keep_may_hold = false;
+            tracker.PageWordBits(page_addr, facts);
+            return facts;
+        }
+        static WriteState ClassifyThunk(void* context, u64 page_addr) {
+            const auto& w = *static_cast<const RaceWorld*>(context);
+            return VideoCommon::ClassifyBufferPage(w.Facts(page_addr));
+        }
+        static void FoldThunk(void* context, u64 page_addr) {
+            auto& w = *static_cast<RaceWorld*>(context);
+            if (w.states.Get(page_addr >> 12) != WriteState::Ask) {
+                w.fold_not_ask.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+            VideoCommon::DropPageCountChanges drop;
+            w.tracker.MarkRegionAsCpuModified(page_addr, PAGE);
+        }
+    };
+
+    RaceWorld world;
+    const DAddr page_addr = c + 5 * PAGE;
+    const u64 page_idx = page_addr >> 12;
+    // Second owner (+1) keeps the protection count non-negative across concurrent core -1 / upload +1 interleavings.
+    world.rasterizer.UpdatePagesCachedCount(page_addr, PAGE, 1);
+    {
+        std::scoped_lock lock{world.mutex};
+        world.tracker.UnmarkRegionAsCpuModified(page_addr, PAGE);
+    }
+    REQUIRE(world.states.Get(page_idx) == WriteState::Clean);
+
+    std::atomic<bool> core_started{false};
+    std::atomic<bool> stop{false};
+    std::atomic<u64> written_seq{0};
+    std::atomic<u64> claims_succeeded{0};
+
+    std::thread core_thread{[&] {
+        core_started.store(true, std::memory_order_release);
+        while (!stop.load(std::memory_order_acquire)) {
+            if (world.states.Claim(page_idx)) {
+                world.rasterizer.UpdatePagesCachedCount(page_addr, PAGE, -1);
+                const u64 seq = written_seq.fetch_add(1, std::memory_order_relaxed) + 1;
+                world.guest_sentinel.store(seq, std::memory_order_seq_cst);
+                // BW3 step 3: if the cache already folded/revoked before our store, re-notify under the lock.
+                if (world.states.Get(page_idx) != WriteState::Claimed) {
+                    std::scoped_lock lock{world.mutex};
+                    world.tracker.MarkRegionAsCpuModified(page_addr, PAGE);
+                    world.keeper.NoteChanged(page_addr, PAGE);
+                } else {
+                    world.states.PublishClaim(0, page_idx);
+                }
+                claims_succeeded.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                std::this_thread::yield();
+            }
+        }
+    }};
+
+    while (!core_started.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+
+    u64 masked_gpu_bits = 0;
+    u64 disagreements = 0;
+    u64 uploaded_sentinel = 0;
+    const auto upload_page = [&] {
+        world.tracker.ForEachUploadRange(page_addr, PAGE, [&](u64, u64) {
+            uploaded_sentinel = world.guest_sentinel.load(std::memory_order_acquire);
+        });
+    };
+
+    for (int iter = 0; iter < 300; ++iter) {
+        if ((iter & 3) == 0) {
+            std::this_thread::yield();
+        }
+        {
+            std::scoped_lock lock{world.mutex};
+            upload_page();
+            // Open the window between upload and MarkWrittenBuffer so the core thread can Claim concurrently.
+            if ((iter & 1) == 0) {
+                std::this_thread::yield();
+            }
+            if (world.keeper.Revoke(page_addr, PAGE) != 0) {
+                upload_page();
+            }
+            world.tracker.MarkRegionAsGpuModified(page_addr, PAGE);
+            world.pending_download = true;
+            if (!world.tracker.IsRegionGpuModified(page_addr, PAGE)) {
+                ++masked_gpu_bits;
+            }
+            bool emitted = false;
+            world.tracker.ForEachDownloadRange(page_addr, PAGE, true, [&](u64 addr, u64 size) {
+                if (addr == page_addr && size == PAGE) {
+                    emitted = true;
+                }
+            });
+            if (!emitted) {
+                ++masked_gpu_bits;
+            }
+        }
+        if (world.states.Get(page_idx) != WriteState::Ask) {
+            ++disagreements;
+        }
+        {
+            std::scoped_lock lock{world.mutex};
+            const auto cmp = VideoCommon::CompareWriteStates(world.states, page_addr, PAGE, [&](u64 addr) {
+                return VideoCommon::ClassifyBufferPage(world.Facts(addr));
+            });
+            disagreements += cmp.disagree;
+            world.pending_download = false;
+            world.keeper.NoteChanged(page_addr, PAGE);
+            upload_page();
+        }
+    }
+
+    stop.store(true, std::memory_order_release);
+    core_thread.join();
+
+    {
+        std::scoped_lock lock{world.mutex};
+        upload_page();
+        const auto cmp = VideoCommon::CompareWriteStates(world.states, page_addr, PAGE, [&](u64 addr) {
+            return VideoCommon::ClassifyBufferPage(world.Facts(addr));
+        });
+        disagreements += cmp.disagree;
+    }
+
+    CHECK(masked_gpu_bits == 0);
+    CHECK(disagreements == 0);
+    CHECK(world.fold_not_ask.load(std::memory_order_relaxed) == 0);
+    CHECK(world.rasterizer.negative_counts.load(std::memory_order_relaxed) == 0);
+    CHECK(uploaded_sentinel == written_seq.load(std::memory_order_relaxed));
+    CHECK(world.states.Get(page_idx) == WriteState::Clean);
+    CHECK(world.rasterizer.counts[page_idx - BasePage].load(std::memory_order_acquire) == 2);
 }
 
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
