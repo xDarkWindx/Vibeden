@@ -574,8 +574,19 @@ MUTATIONS = [
     ("rdl-lr1-one-photo", RDL, r'const auto second = observe\(\);', 'const auto& second = ((void)observe, before);'),
     ("rdl-lr1-early-kept-in-marked-batch", RDL, r'if \(entry\.early && out\.marked_before\) \{',
      'if (entry.early && (out.pending_apply || own[index].over_held != 0)) {'),
-
-
+    # D1/LR1: reader-claimed early download bytes must not be dropped whole, and unrequired bytes must not overwrite newer CPU writes.
+    ("rdl-d1-claim-not-recorded", RDL, r'if \(entry\.early\) \{\n                    entry\.required\.Add\(lower, upper - lower\);\n                \}',
+     'if (false && entry.early) {\n                    entry.required.Add(lower, upper - lower);\n                }'),
+    ("rdl-d1-batch-drops-claimed-early", RDL, r'if \(!entry\.required\.Empty\(\)\) \{\n                landing = LandRequiredMerged\(',
+     'if (false && !entry.required.Empty()) {\n                landing = LandRequiredMerged('),
+    ("rdl-d1-pending-drops-claimed-early", RDL, r'if \(entry\.early && !entry\.required\.Empty\(\)\) \{\n        return LandRequiredMerged\(entry, MergeHeld\(held\), true,',
+     'if (false && entry.early && !entry.required.Empty()) {\n        return LandRequiredMerged(entry, MergeHeld(held), true,'),
+    ("rdl-d1-held-drops-claimed-early", RDL, r'if \(result\.over_held != 0 && !entry\.required\.Empty\(\)\) \{',
+     'if (false && result.over_held != 0 && !entry.required.Empty()) {'),
+    ("rdl-d1-required-ignores-held", RDL, r'if \(is_held\) \{\n                        result\.first_over_held =',
+     'if (false && is_held) {\n                        result.first_over_held ='),
+    ("rdl-d1-required-lands-whole-entry", RDL, r'total_land \+= upper - lower;\n            entry\.required\.ForEachInRange\(lower, upper - lower, \[&\]\(DAddr req_lower, DAddr req_upper\) \{',
+     'total_land += upper - lower;\n            [&](DAddr a, u64 s, auto&& fn) { fn(a, a + s); }(lower, upper - lower, [&](DAddr req_lower, DAddr req_upper) {'),
 ]
 
 
@@ -607,7 +618,7 @@ def compile_binary(directory):
 def targets(binary):
     listing = subprocess.run([str(binary), "[policy-pure]", "--list-tests", "--verbosity", "quiet"],
                              check=True, text=True, stdout=subprocess.PIPE).stdout.strip().splitlines()
-    if not listing or any(not name.startswith(("policy", "compute write order")) for name in listing):
+    if not listing or any(not name.startswith(("policy", "compute write order", "GR1-F1")) for name in listing):
         raise RuntimeError("invalid pure test listing")
     result = [(name, name.replace(",", r"\,"), {}) for name in listing]
     result += [

@@ -612,16 +612,21 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
             }
         }
         // docs/draw-path-plan.md 32.186 step 2 (trap-async): the same collection without clearing; landed by the reader.
-        const auto collect = [&](DAddr start, u64 length) {
+        const auto collect = [&](DAddr start, u64 length, bool claim_early) {
             if (read_back_early) {
                 // 32.188: bytes an entry in flight brings fresh (an early copy, an earlier read's) are not copied again.
-                read_downloads.ForEachFresh(start, length,
-                                            [&](DAddr lower, DAddr upper) { copies.taken.Add(lower, upper - lower); });
+                // Claim bytes relied on by the reader's own range so guarded landings cannot drop them whole (D1/LR1).
+                const auto take = [&](DAddr lower, DAddr upper) { copies.taken.Add(lower, upper - lower); };
+                if (claim_early) {
+                    read_downloads.ClaimFresh(start, length, take);
+                } else {
+                    read_downloads.ForEachFresh(start, length, take);
+                }
             }
             return read_back_async ? CollectReadCopiesKept(start, length, copies)
                                    : CollectReadCopies(start, length, copies);
         };
-        const u64 own = collect(device_addr, size);
+        const u64 own = collect(device_addr, size, true);
         u64 before = 0;
         if (download_cpu_read_ranges) {
             download_cpu_read_ranges = false;
@@ -632,7 +637,7 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
                                                    [&](DAddr start, DAddr end) { ranges.emplace_back(start, end - start); });
             });
             for (const auto& [start, length] : ranges) {
-                before += collect(start, length);
+                before += collect(start, length, false);
             }
         }
         u64 groups = 0;
@@ -983,6 +988,9 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
                 // Not declared whole: a read of these bytes does not take them for what the GPU wrote (no comparison).
                 early_landed.Subtract(addr, length);
             });
+        if (landed.landing.landed_required_only) {
+            entry.required.ForEach([this](DAddr lower, DAddr upper) { early_landed.Subtract(lower, upper - lower); });
+        }
         async_buffers_death_ring.emplace_back(entry.staging);
         read_download_staging_bytes -= (std::min)(read_download_staging_bytes, entry.staging_bytes);
         ReportReadLanding(entry, landed, stats);
@@ -1041,6 +1049,22 @@ void BufferCache<P>::ReportReadLanding(const VideoCommon::ReadDownloads::Entry<A
                         entry.tick, landing.over_held, landing.dropped_bytes, landing.first_over_held, note.total);
         }
         return;
+    }
+    if (landing.landed_required_only && landing.dropped_bytes != 0) [[unlikely]] {
+        // Count the unrequired early bytes left GPU-modified when only a waiting reader's claimed slice landed (D1/LR1).
+        if (landing.landed_pending_apply) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_pending_apply, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_pending_apply_bytes,
+                                        landing.dropped_bytes);
+        } else if (landing.dropped_for_batch) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_for_batch, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_for_batch_bytes,
+                                        landing.dropped_bytes);
+        } else {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_over_held, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_over_held_bytes,
+                                        landing.dropped_bytes);
+        }
     }
     if (landing.landed_pending_apply) [[unlikely]] {
         // Not an early entry (it cannot be dropped: its reader waits for the bytes): landed while writes a Gather took
@@ -1162,6 +1186,9 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
             });
         for (std::size_t index = 0; index < entries.size(); ++index) {
             RD::Entry<Async_Buffer>& entry = entries[index];
+            if (batch.entries[index].landing.landed_required_only) {
+                entry.required.ForEach([this](DAddr lower, DAddr upper) { early_landed.Subtract(lower, upper - lower); });
+            }
             async_buffers_death_ring.emplace_back(entry.staging);
             read_download_staging_bytes -= (std::min)(read_download_staging_bytes, entry.staging_bytes);
             ReportReadLanding(entry, batch.entries[index], stats);

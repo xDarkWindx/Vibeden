@@ -44,6 +44,9 @@ struct Entry {
     Common::RangeSet<DAddr> land;
     /// Of those, the bytes that leave the GPU-modified ranges when they land.
     Common::RangeSet<DAddr> clean;
+    /// Bytes of an early entry that a waiting reader already relied on (DownloadMemoryForRead): guarded landings
+    /// cannot drop these whole while leaving unrequired bytes dropped.
+    Common::RangeSet<DAddr> required;
 
     void AddCopy(DAddr addr, u64 offset, u64 size) {
         copies.push_back(Copy{addr, offset, size});
@@ -86,6 +89,7 @@ public:
             entry.land.ForEachInRange(addr, size, [&taken](DAddr lower, DAddr upper) { taken += upper - lower; });
             entry.land.Subtract(addr, size);
             entry.clean.Subtract(addr, size);
+            entry.required.Subtract(addr, size);
         }
         return taken;
     }
@@ -111,6 +115,23 @@ public:
         }
         for (const Entry<Staging>& entry : entries) {
             entry.clean.ForEachInRange(addr, size, fresh);
+        }
+    }
+
+    /// Like ForEachFresh, and marks the served bytes of each early entry as required by a waiting reader so guarded
+    /// landings preserve them instead of dropping the entry whole.
+    template <class Fresh>
+    void ClaimFresh(DAddr addr, u64 size, Fresh&& fresh) {
+        if (size == 0) {
+            return;
+        }
+        for (Entry<Staging>& entry : entries) {
+            entry.clean.ForEachInRange(addr, size, [&](DAddr lower, DAddr upper) {
+                if (entry.early) {
+                    entry.required.Add(lower, upper - lower);
+                }
+                fresh(lower, upper);
+            });
         }
     }
 
@@ -206,6 +227,10 @@ struct GuardedLanding {
     /// too) because its batch was marked by another entry: no byte of its own lay over a held write and no apply was
     /// pending. The batch is more conservative than the entry landing, never less; this says what it cost.
     bool dropped_for_batch{};
+    /// An early entry that hit a drop guard (held write, pending apply or marked batch) while a waiting reader relied
+    /// on `entry.required`: only `entry.land & entry.required` (skipping held writes) landed, only `entry.clean &
+    /// entry.required` was cleaned, and unrequired bytes stayed dropped (`dropped_bytes`).
+    bool landed_required_only{};
 };
 
 /// One held byte range, [lower, upper).
@@ -259,6 +284,43 @@ void SplitByHeld(DAddr lower, DAddr upper, const std::vector<HeldRange>& merged,
     }
 }
 
+/// Lands only `entry.required` of a reader-claimed early entry when a guard would otherwise drop it whole: skips held
+/// writes inside `required`, leaves every unrequired byte untouched (preserving newer CPU writes there even when a
+/// Gather's pending apply hides them from `merged`) and cleans only `entry.clean & entry.required`.
+template <class Staging, class Write, class Clean>
+GuardedLanding LandRequiredMerged(const Entry<Staging>& entry, const std::vector<HeldRange>& merged, bool pending_apply,
+                                  Write&& write_piece, Clean&& clean_piece) {
+    GuardedLanding result;
+    result.landed_required_only = true;
+    result.landed_pending_apply = pending_apply;
+    u64 total_land = 0;
+    u64 required_land = 0;
+    for (const Copy& copy : entry.copies) {
+        entry.land.ForEachInRange(copy.addr, copy.size, [&](DAddr lower, DAddr upper) {
+            total_land += upper - lower;
+            entry.required.ForEachInRange(lower, upper - lower, [&](DAddr req_lower, DAddr req_upper) {
+                required_land += req_upper - req_lower;
+                SplitByHeld(req_lower, req_upper, merged, [&](DAddr piece_lower, DAddr piece_upper, bool is_held) {
+                    if (is_held) {
+                        result.first_over_held = result.over_held == 0 ? piece_lower : result.first_over_held;
+                        result.over_held += piece_upper - piece_lower;
+                        return;
+                    }
+                    write_piece(piece_lower, copy.offset + (piece_lower - copy.addr), piece_upper - piece_lower);
+                    result.written += piece_upper - piece_lower;
+                });
+            });
+        });
+    }
+    result.dropped_bytes = total_land >= required_land ? total_land - required_land : 0;
+    entry.clean.ForEach([&](DAddr lower, DAddr upper) {
+        entry.required.ForEachInRange(lower, upper - lower, [&](DAddr req_lower, DAddr req_upper) {
+            clean_piece(req_lower, req_upper - req_lower);
+        });
+    });
+    return result;
+}
+
 /// Land() with the CPU writes still held (GPUDirtyMemoryManager::ForEachHeld) taken into account: a landing outside the sync
 /// operation does not apply them first, so its older GPU bytes could go over the guest's newer ones.
 ///  - `entry.early` with any byte over a held write: the entry is dropped whole (no `write`, no `clean`): its bytes stay
@@ -292,6 +354,9 @@ GuardedLanding LandGuardedMerged(const Entry<Staging>& entry, const std::vector<
                 result.dropped_bytes += upper - lower;
                 SplitByHeld(lower, upper, merged, count_over_held);
             });
+        }
+        if (result.over_held != 0 && !entry.required.Empty()) {
+            return LandRequiredMerged(entry, merged, false, std::forward<Write>(write), std::forward<Clean>(clean));
         }
         if (result.over_held != 0) {
             result.dropped = true;
@@ -328,6 +393,9 @@ GuardedLanding LandGuarded(const Entry<Staging>& entry, const Held& held, bool p
         return LandGuarded(entry, held, write, clean);
     }
     GuardedLanding result;
+    if (entry.early && !entry.required.Empty()) {
+        return LandRequiredMerged(entry, MergeHeld(held), true, std::forward<Write>(write), std::forward<Clean>(clean));
+    }
     if (entry.early) {
         for (const Copy& copy : entry.copies) {
             entry.land.ForEachInRange(copy.addr, copy.size,
@@ -425,7 +493,15 @@ LandedChecked LandObserved(const Entry<Staging>& entry, const Held& held, bool p
     const auto after = observe();
     out.check = CheckAfterLanding(written, after.held, pending_apply, epoch_before, after.epoch, after.pending);
     if (out.check.Any() && entry.early) {
-        entry.clean.ForEach([&](DAddr lower, DAddr upper) { retract(lower, upper - lower); });
+        if (out.landing.landed_required_only) {
+            entry.clean.ForEach([&](DAddr lower, DAddr upper) {
+                entry.required.ForEachInRange(lower, upper - lower, [&](DAddr req_lower, DAddr req_upper) {
+                    retract(req_lower, req_upper - req_lower);
+                });
+            });
+        } else {
+            entry.clean.ForEach([&](DAddr lower, DAddr upper) { retract(lower, upper - lower); });
+        }
     }
     return out;
 }
@@ -503,16 +579,29 @@ BatchLanding LandBatchObserved(std::span<const Entry<Staging>> entries, Photo&& 
         const Entry<Staging>& entry = entries[index];
         GuardedLanding& landing = out.entries[index].landing;
         if (entry.early && out.marked_before) {
-            landing.dropped = true;
-            landing.dropped_bytes = own[index].dropped_bytes;
-            if (out.pending_apply) {
-                // As LandGuarded with `pending_apply`: the held writes were not the reason (over_held stays 0).
-                landing.dropped_pending_apply = true;
-            } else if (own[index].over_held != 0) {
-                landing.over_held = own[index].over_held;
-                landing.first_over_held = own[index].first_over_held;
+            if (!entry.required.Empty()) {
+                landing = LandRequiredMerged(
+                    entry, merged, out.pending_apply,
+                    [&](DAddr addr, u64 offset, u64 length) {
+                        write(index, addr, offset, length);
+                        written.push_back({addr, length});
+                    },
+                    [&](DAddr addr, u64 length) { clean(index, addr, length); });
+                if (!out.pending_apply && own[index].over_held == 0 && landing.dropped_bytes != 0) {
+                    landing.dropped_for_batch = true;
+                }
             } else {
-                landing.dropped_for_batch = true;
+                landing.dropped = true;
+                landing.dropped_bytes = own[index].dropped_bytes;
+                if (out.pending_apply) {
+                    // As LandGuarded with `pending_apply`: the held writes were not the reason (over_held stays 0).
+                    landing.dropped_pending_apply = true;
+                } else if (own[index].over_held != 0) {
+                    landing.over_held = own[index].over_held;
+                    landing.first_over_held = own[index].first_over_held;
+                } else {
+                    landing.dropped_for_batch = true;
+                }
             }
         } else {
             landing = LandGuardedMerged(
@@ -549,8 +638,17 @@ BatchLanding LandBatchObserved(std::span<const Entry<Staging>> entries, Photo&& 
         for (std::size_t index = 0; index < entries.size(); ++index) {
             const GuardedLanding& landing = out.entries[index].landing;
             if (entries[index].early && !landing.dropped && landing.written != 0) {
-                entries[index].clean.ForEach(
-                    [&](DAddr lower, DAddr upper) { retract(index, lower, upper - lower); });
+                if (landing.landed_required_only) {
+                    entries[index].clean.ForEach([&](DAddr lower, DAddr upper) {
+                        entries[index].required.ForEachInRange(lower, upper - lower,
+                                                               [&](DAddr req_lower, DAddr req_upper) {
+                                                                   retract(index, req_lower, req_upper - req_lower);
+                                                               });
+                    });
+                } else {
+                    entries[index].clean.ForEach(
+                        [&](DAddr lower, DAddr upper) { retract(index, lower, upper - lower); });
+                }
             }
         }
     }

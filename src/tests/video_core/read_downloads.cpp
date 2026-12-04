@@ -4,6 +4,7 @@
 // docs/draw-path-plan.md 32.186 (native_read_back=trap-async): video_core/buffer_cache/read_downloads.h, the read downloads
 // in flight between the GPU side's submission and the reader's landing. Run by tools/policy-harness (-O2, ASan+UBSan).
 
+#include <algorithm>
 #include <cstddef>
 #include <span>
 #include <tuple>
@@ -698,4 +699,184 @@ TEST_CASE("policy read_landing=batch: an empty batch takes no photo; a batch tha
     CHECK(held.writes.empty());
     CHECK_FALSE(held.landed.marked_after);
     CHECK(held.landed.entries[1].landing.dropped_for_batch);
+}
+
+TEST_CASE("policy native_read_back, D1/LR1: reader-claimed early entry lands GPU bytes for the reader while "
+          "preserving newer CPU bytes elsewhere under pending_apply and held writes",
+          "[policy-pure]") {
+    constexpr DAddr base = 0x1000;
+    constexpr u64 entry_size = 0x100;
+    constexpr DAddr reader_addr = 0x1000;
+    constexpr u64 reader_size = 4;
+    constexpr DAddr cpu_other_addr = 0x1080;
+    constexpr u64 cpu_other_size = 4;
+
+    std::vector<u8> staging(entry_size, 0x77);
+    staging[0] = 0x11;
+    staging[1] = 0x22;
+    staging[2] = 0x33;
+    staging[3] = 0x44;
+    staging[cpu_other_addr - base + 0] = 0x55;
+    staging[cpu_other_addr - base + 1] = 0x56;
+    staging[cpu_other_addr - base + 2] = 0x57;
+    staging[cpu_other_addr - base + 3] = 0x58;
+
+    const auto make_claimed_queue = [&] {
+        RD::Queue<int> queue;
+        Entry early = MakeEarly(5, {{base, entry_size}});
+        REQUIRE(queue.Push(early));
+        Cleans claimed;
+        queue.ClaimFresh(reader_addr, reader_size,
+                         [&](DAddr lower, DAddr upper) { claimed.emplace_back(lower, upper - lower); });
+        CHECK(claimed == Cleans{{reader_addr, reader_size}});
+        return queue;
+    };
+
+    const auto make_guest_ram = [&] {
+        std::vector<u8> ram(entry_size, 0x00);
+        ram[cpu_other_addr - base + 0] = 0xAA;
+        ram[cpu_other_addr - base + 1] = 0xBB;
+        ram[cpu_other_addr - base + 2] = 0xCC;
+        ram[cpu_other_addr - base + 3] = 0xDD;
+        return ram;
+    };
+
+    SECTION("batch landing with pending_apply delivers reader GPU bytes and leaves CPU bytes outside required intact") {
+        auto queue = make_claimed_queue();
+        auto ram = make_guest_ram();
+        std::vector<Entry> popped;
+        REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+        Cleans cleaned;
+        const auto batch = RD::LandBatchObserved(
+            std::span<const Entry>(popped.data(), popped.size()),
+            [] { return RD::PostState<Held>{{}, 7, 1}; },
+            [&](std::size_t, DAddr addr, u64 offset, u64 length) {
+                std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+            },
+            [&](std::size_t, DAddr addr, u64 length) { cleaned.emplace_back(addr, length); },
+            [] { return RD::PostState<Held>{{}, 7, 1}; }, [](std::size_t, DAddr, u64) {});
+        REQUIRE(batch.entries.size() == 1);
+        const auto& result = batch.entries[0].landing;
+        CHECK_FALSE(result.dropped);
+        CHECK(result.landed_required_only);
+        CHECK(result.landed_pending_apply);
+        CHECK(result.written == reader_size);
+        CHECK(result.dropped_bytes == entry_size - reader_size);
+        // Reader's slice got GPU bytes; newer CPU bytes taken by Gather outside required stayed intact.
+        CHECK(std::vector<u8>(ram.begin(), ram.begin() + 4) == std::vector<u8>{0x11, 0x22, 0x33, 0x44});
+        CHECK(std::vector<u8>(ram.begin() + 0x80, ram.begin() + 0x84) == std::vector<u8>{0xAA, 0xBB, 0xCC, 0xDD});
+        CHECK(ram[0x40] == 0x00); // unrequired bytes did not land
+        CHECK(cleaned == Cleans{{reader_addr, reader_size}});
+    }
+
+    SECTION("single-entry LandObserved with pending_apply preserves both sides and retracts only required on race") {
+        auto queue = make_claimed_queue();
+        auto ram = make_guest_ram();
+        std::vector<Entry> popped;
+        REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+        Cleans cleaned;
+        Cleans retracted;
+        std::vector<std::pair<DAddr, u64>> written_pieces;
+        const auto landed = RD::LandObserved(
+            popped[0], Held{}, true, 7, written_pieces,
+            [&](DAddr addr, u64 offset, u64 length) {
+                std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+            },
+            [&](DAddr addr, u64 length) { cleaned.emplace_back(addr, length); },
+            [&] { return RD::PostState<Held>{{{reader_addr, 2}}, 7, 1}; },
+            [&](DAddr addr, u64 length) { retracted.emplace_back(addr, length); });
+        CHECK_FALSE(landed.landing.dropped);
+        CHECK(landed.landing.landed_required_only);
+        CHECK(landed.landing.landed_pending_apply);
+        CHECK(landed.check.raced);
+        CHECK(landed.check.raced_bytes == 2);
+        CHECK(std::vector<u8>(ram.begin(), ram.begin() + 4) == std::vector<u8>{0x11, 0x22, 0x33, 0x44});
+        CHECK(std::vector<u8>(ram.begin() + 0x80, ram.begin() + 0x84) == std::vector<u8>{0xAA, 0xBB, 0xCC, 0xDD});
+        CHECK(cleaned == Cleans{{reader_addr, reader_size}});
+        CHECK(retracted == Cleans{{reader_addr, reader_size}});
+    }
+
+    SECTION("held write overlapping half of the reader range and another part preserves both CPU writes and lands GPU half") {
+        auto queue = make_claimed_queue();
+        auto ram = make_guest_ram();
+        ram[0] = 0xE1;
+        ram[1] = 0xE2;
+        std::vector<Entry> popped;
+        REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+        Cleans cleaned;
+        const Held held_writes{{reader_addr, 2}, {cpu_other_addr, cpu_other_size}};
+        const auto landed = RD::LandGuarded(
+            popped[0], held_writes, false,
+            [&](DAddr addr, u64 offset, u64 length) {
+                std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+            },
+            [&](DAddr addr, u64 length) { cleaned.emplace_back(addr, length); });
+        CHECK_FALSE(landed.dropped);
+        CHECK(landed.landed_required_only);
+        CHECK(landed.written == 2);
+        CHECK(landed.over_held == 2);
+        CHECK(landed.first_over_held == reader_addr);
+        CHECK(landed.dropped_bytes == entry_size - reader_size);
+        CHECK(std::vector<u8>(ram.begin(), ram.begin() + 4) == std::vector<u8>{0xE1, 0xE2, 0x33, 0x44});
+        CHECK(std::vector<u8>(ram.begin() + 0x80, ram.begin() + 0x84) == std::vector<u8>{0xAA, 0xBB, 0xCC, 0xDD});
+        CHECK(cleaned == Cleans{{reader_addr, reader_size}});
+    }
+
+    SECTION("batch marked by another entry drops unclaimed early entries whole while landing the claimed slice") {
+        RD::Queue<int> queue;
+        Entry claimed_early = MakeEarly(5, {{base, entry_size}});
+        Entry unclaimed_early = MakeEarly(6, {{0x3000, 0x40}});
+        Entry blocker = MakeEarly(7, {{0x5000, 0x40}});
+        REQUIRE(queue.Push(claimed_early));
+        REQUIRE(queue.Push(unclaimed_early));
+        REQUIRE(queue.Push(blocker));
+        queue.ClaimFresh(reader_addr, reader_size, [](DAddr, DAddr) {});
+        std::vector<Entry> popped;
+        REQUIRE(queue.PopUpTo(7, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 3);
+        auto ram = make_guest_ram();
+        const auto batch = RD::LandBatchObserved(
+            std::span<const Entry>(popped.data(), popped.size()),
+            [] { return RD::PostState<Held>{{{0x5010, 4}}, 7, 0}; },
+            [&](std::size_t entry_idx, DAddr addr, u64 offset, u64 length) {
+                REQUIRE(entry_idx == 0);
+                std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+            },
+            [](std::size_t, DAddr, u64) {}, [] { return RD::PostState<Held>{{{0x5010, 4}}, 7, 0}; },
+            [](std::size_t, DAddr, u64) {});
+        CHECK_FALSE(batch.entries[0].landing.dropped);
+        CHECK(batch.entries[0].landing.landed_required_only);
+        CHECK(batch.entries[0].landing.dropped_for_batch);
+        CHECK(batch.entries[0].landing.dropped_bytes == entry_size - reader_size);
+        CHECK(std::vector<u8>(ram.begin(), ram.begin() + 4) == std::vector<u8>{0x11, 0x22, 0x33, 0x44});
+        CHECK(std::vector<u8>(ram.begin() + 0x80, ram.begin() + 0x84) == std::vector<u8>{0xAA, 0xBB, 0xCC, 0xDD});
+        CHECK(batch.entries[1].landing.dropped);
+        CHECK(batch.entries[1].landing.dropped_for_batch);
+        CHECK(batch.entries[2].landing.dropped);
+        CHECK(batch.entries[2].landing.over_held == 4);
+    }
+
+    SECTION("Replaced clears required bytes and GpuRewrote keeps required bytes uncleaned") {
+        auto queue = make_claimed_queue();
+        CHECK(queue.Replaced(reader_addr, 2) == 2);
+        queue.GpuRewrote(reader_addr + 2, 2);
+        std::vector<Entry> popped;
+        REQUIRE(queue.PopUpTo(5, [&](Entry& popped_entry) { popped.push_back(std::move(popped_entry)); }) == 1);
+        auto ram = make_guest_ram();
+        ram[0] = 0xF1;
+        ram[1] = 0xF2;
+        Cleans cleaned;
+        const auto batch = RD::LandBatchObserved(
+            std::span<const Entry>(popped.data(), popped.size()),
+            [] { return RD::PostState<Held>{{}, 7, 1}; },
+            [&](std::size_t, DAddr addr, u64 offset, u64 length) {
+                std::copy_n(staging.data() + offset, length, ram.data() + (addr - base));
+            },
+            [&](std::size_t, DAddr addr, u64 length) { cleaned.emplace_back(addr, length); },
+            [] { return RD::PostState<Held>{{}, 7, 1}; }, [](std::size_t, DAddr, u64) {});
+        CHECK_FALSE(batch.entries[0].landing.dropped);
+        CHECK(batch.entries[0].landing.landed_required_only);
+        CHECK(batch.entries[0].landing.written == 2);
+        CHECK(std::vector<u8>(ram.begin(), ram.begin() + 4) == std::vector<u8>{0xF1, 0xF2, 0x33, 0x44});
+        CHECK(cleaned.empty()); // GPU rewrote [reader_addr + 2, +4), so it stays GPU-modified
+    }
 }
