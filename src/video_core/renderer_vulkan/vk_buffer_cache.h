@@ -134,6 +134,10 @@ public:
     bool RetainCommandBuffer(Buffer& buffer);
     void PinWfiTargets(std::span<const WfiSyncTarget> targets) { wfi_retention.Pin(targets); }
     void RecordWfiTargets(std::span<const WfiSyncTarget> targets);
+    void ReleaseHandleTableSources(std::span<const WfiSyncTarget> targets, u64 recorded_tick) {
+        // A zero tick cancels the reference and preserves any other recorded uses.
+        wfi_retention.RecordedTargets(targets, recorded_tick);
+    }
     VideoCommon::CmdDiag::AllocationPin<Buffer, VkBuffer> command_pin;
 
 

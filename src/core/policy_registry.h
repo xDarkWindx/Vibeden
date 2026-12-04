@@ -598,8 +598,9 @@ inline constexpr std::array<Machine::Mode, 3> kPostedFenceModes{{
 }};
 // HT3 (docs/critical-path-study.md 10.176): the producer-copy diagnostic is retired. The draw still
 // borrows the render thread to download GPU-written handle tables and records until staged reads are available.
-inline constexpr std::array<Machine::Mode, 1> kHandleTableReadModes{{
+inline constexpr std::array<Machine::Mode, 2> kHandleTableReadModes{{
     {"lend", "compat", ""},
+    {"staged", "experimental", "read GPU-written handle table bytes on the render thread via staging"},
 }};
 // uniform_keep_index (docs/critical-path-study.md 10.145 UB1; video_core/page_ledger.h UniformKeepIndex::Mode, same values):
 // how a guest write finds the uniform keeps it ends (BufferCache::NoteUniformWrite). "sweep": every slot is tested, the path
@@ -915,7 +916,7 @@ enum class PostedFence : std::uint8_t { Off = 0, On = 1, Post = 2 };
 enum class UniformKeepIndex : std::uint8_t { Sweep = 0, Page = 1, Verify = 2 };
 
 /// Projection of handle_table_read, in the order of its modes.
-enum class HandleTableRead : std::uint8_t { Lend = 0 };
+enum class HandleTableRead : std::uint8_t { Lend = 0, Staged = 1 };
 
 /// Projection of render_marks, in the order of its modes (docs/critical-path-study.md 10.153 U4;
 /// video_core/page_ledger.h RenderMarks::Mode has the same values).

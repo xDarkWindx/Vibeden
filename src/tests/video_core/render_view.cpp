@@ -5708,3 +5708,46 @@ TEST_CASE("render pages U4: a kept pool answers its last use, not its marking, f
     CHECK(pools.PendingUpTo(0x100000 + 0x10000 * (RP::PoolSet::kKept - 1), 4, 6) == 20 + RP::PoolSet::kKept - 1);
     CHECK(pools.PendingUpTo(0x100000, 4, 6) == 20);
 }
+
+TEST_CASE("HT3 overlays the GPU subrange while preserving the posted CPU bytes", "[render-view][ht3]") {
+    V::HandleCapture capture;
+    auto& block = capture.AddBlock(1);
+    const auto bytes = capture.AllocateBlockBytes(block, 2);
+    bytes[0] = 0;
+    bytes[1] = 20;
+    const std::array<std::uint8_t, 2> guest_after_post{0, 40};
+    const std::array<std::uint8_t, 1> downloaded{30};
+    capture.OverlayBlockBytes(block.offset, downloaded);
+    const auto finished = capture.BlockBytes(block);
+    CHECK(finished[0] == 30);
+    CHECK(finished[1] == 20);
+    CHECK(finished[1] != guest_after_post[1]);
+}
+
+TEST_CASE("HT3 pins a live source until the copy tick and cancels unrecorded use", "[render-view][ht3]") {
+    using Target = V::WfiSyncTarget<int>;
+    V::WfiTargetRetention<int, std::shared_ptr<int>> retention;
+    const std::array targets{Target{.handle = 1}};
+    retention.Pin(targets);
+    auto source = std::make_shared<int>(30);
+    const std::weak_ptr<int> weak = source;
+    CHECK(*source == 30);
+    std::uint64_t completed = 0;
+    const auto is_free = [&](std::uint64_t tick) { return tick <= completed; };
+    REQUIRE(retention.Retain(1, source, 1, 0, nullptr, is_free));
+    CHECK_FALSE(source);
+
+    SECTION("copy recorded") {
+        retention.RecordedTargets(targets, 3);
+        completed = 2;
+        retention.Collect(is_free);
+        CHECK_FALSE(weak.expired());
+        completed = 3;
+    }
+    SECTION("packet discarded") {
+        retention.RecordedTargets(targets, 0);
+        completed = 1;
+    }
+    retention.Collect(is_free);
+    CHECK(weak.expired());
+}

@@ -314,6 +314,8 @@ private:
     /// PD2-E4-B4, E: the render thread's native failures reach the shared context.
     void TakeNativeFailures();
     void PlayDraw(PostedSlot& slot);
+    void ReadStagedHandleTables(PostedSlot& slot);
+    void ReleaseStagedHandleTables(PostedSlot& slot);
     /// docs/critical-path-study.md 10.153 DC3 (posted_dispatch=on), E: posts a direct dispatch; false: the refusal is
     /// counted and the caller takes the path of before (R caught up at its entry).
     bool TryPostDispatch();

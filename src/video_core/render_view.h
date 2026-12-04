@@ -876,6 +876,11 @@ public:
         }
         return {arena.get() + block.offset, block.size};
     }
+    /// R: patch captured CPU bytes with a completed GPU readback before Configure reads the arena.
+    void OverlayBlockBytes(std::size_t offset, std::span<const std::uint8_t> bytes) {
+        std::memcpy(arena.get() + offset, bytes.data(), bytes.size());
+    }
+
     [[nodiscard]] const std::uint8_t* ArenaData() const noexcept {
         return arena.get();
     }

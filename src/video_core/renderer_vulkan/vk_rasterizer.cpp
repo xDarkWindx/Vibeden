@@ -1102,6 +1102,9 @@ struct RasterizerVulkan::PostedSlot {
     ViewUpdate update;
     RenderHalves::Continuation cont;
     VideoCommon::RenderView::HandleCapture capture;
+    HandleTableStaging handle_tables;
+    std::optional<StagingBufferRef> handle_table_slice;
+    u64 handle_table_tick{};
     DrawParams params{};
     bool is_mesh{};
     u32 mesh_groups{};
@@ -2224,6 +2227,11 @@ void RasterizerVulkan::StopThreads() {
     // plays what was posted and joins the render thread before any cache goes.
     if (render_thread) {
         render_thread->Stop();
+        if (posted_draws) {
+            for (auto& slot : posted_draws->slots) {
+                ReleaseStagedHandleTables(slot);
+            }
+        }
         if (LotCensusReport::Enabled()) {
             LotCensusReport::SetChannel(nullptr); // EDEN_LOT_CENSUS (SB1): R is joined; the probes read no channel from here on
         }
@@ -3200,6 +3208,13 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         VideoCommon::RenderThread::ThrowIfFatalHalt();
     }
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
+    const bool stage_tables = Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Staged;
+    bool table_ownership_transferred = false;
+    SCOPE_EXIT {
+        if (stage_tables && !table_ownership_transferred) {
+            ReleaseStagedHandleTables(slot);
+        }
+    };
     // E's part of PrepareDraw: the stream's invalidations, then the lookup. A shader removal may destroy a pipeline an
     // unplayed packet holds: R plays everything first.
     if (pipeline_cache.HasPendingRemovals()) {
@@ -3223,7 +3238,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
             const char* v = std::getenv("EDEN_CAPTURE_FAST");
             return v != nullptr && v[0] == '1';
         }();
-        const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture, !skip_index_words);
+        const RV::LendReason capture = pipeline->CaptureHandles(
+            *maxwell3d, *gpu_memory, slot.capture, !skip_index_words,
+            stage_tables ? &slot.handle_tables : nullptr);
         BackStats::Mark(BackStats::CaptureHandles); // docs/critical-path-study.md 10.95 item 5
         facts.handle_tables = capture == RV::LendReason::HandleTables;
         facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
@@ -3322,6 +3339,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         std::scoped_lock lock{buffer_cache.mutex};
         BackStats::Mark(BackStats::LockWait); // docs/critical-path-study.md 10.95 item 5
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        if (slot.handle_tables.bytes != 0) {
+            slot.handle_table_slice =
+                buffer_cache.runtime.DownloadStagingBuffer(slot.handle_tables.bytes, /*deferred=*/true);
+        }
         buffer_cache.runtime.BeginStorageBatch(maxwell3d->GetNativeMacroEngine().native_turing);
         pipeline->SetEngine(maxwell3d, gpu_memory);
         RenderHalves::phase = RenderHalves::Phase::EHalf;
@@ -3369,6 +3390,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         slot.carried.Clear();
     }
     (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
+    table_ownership_transferred = true;
     if (took_carried) {
         // After the post: the split's front, seeing the flag down, then waits for the packet (WaitRenderAtFrontDrain).
         posted.has_pending_carried.store(false, std::memory_order_release);
@@ -3909,9 +3931,60 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     return true;
 }
 
+void RasterizerVulkan::ReleaseStagedHandleTables(PostedSlot& slot) {
+    if (!slot.handle_tables.pinned.empty()) {
+        buffer_cache.runtime.ReleaseHandleTableSources(
+            std::span{slot.handle_tables.pinned.data(), slot.handle_tables.pinned.size()},
+            slot.handle_table_tick);
+        slot.handle_tables.pinned.clear();
+    }
+    if (slot.handle_table_slice) {
+        buffer_cache.runtime.FreeDeferredStagingBuffer(*slot.handle_table_slice);
+        slot.handle_table_slice.reset();
+    }
+    slot.handle_tables.copies.clear();
+    slot.handle_tables.bytes = 0;
+    slot.handle_table_tick = 0;
+}
+
+void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
+    namespace SIP = VideoCommon::SubmitInPacket;
+    const auto& slice = *slot.handle_table_slice;
+    const auto copies = slot.handle_tables.copies;
+    scheduler.RequestOutsideRenderPassOperationContext();
+    // Mark the tick before recording: exceptions may leave queued references to these buffers.
+    const auto recording = scheduler.RecordingTick();
+    slot.handle_table_tick = recording.tick;
+    scheduler.Record([copies, dest = slice.buffer, dest_offset = slice.offset](vk::CommandBuffer cmdbuf) {
+        const VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                                    VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, before);
+        for (const auto& copy : copies) {
+            const VkBufferCopy region{copy.source_offset, dest_offset + copy.staging_offset, copy.size};
+            cmdbuf.CopyBuffer(copy.source, dest, region);
+        }
+        const VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                                  VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, host);
+    });
+    scheduler.WaitTick(recording, SIP::Reason::HandleTableRead);
+    buffer_cache.runtime.InvalidateStaging(slice);
+    for (const auto& copy : copies) {
+        slot.capture.OverlayBlockBytes(copy.capture_offset,
+                                      slice.mapped_span.subspan(copy.staging_offset, copy.size));
+    }
+}
+
 void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     namespace RV = VideoCommon::RenderView;
     namespace RP = VideoCommon::RenderPages;
+    const bool has_staged_tables = slot.handle_table_slice.has_value();
+    SCOPE_EXIT {
+        if (has_staged_tables) {
+            ReleaseStagedHandleTables(slot);
+        }
+    };
     auto& v = *render_view;
     Tegra::Engines::Maxwell3D& engine = *v.engine;
     // docs/critical-path-study.md 10.95 items 2 and 3: R's half has spans of its own, stamped from here and added to the
@@ -3947,6 +4020,20 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::QueryPrepare);
+    if (slot.configured && has_staged_tables) {
+        try {
+            ReadStagedHandleTables(slot);
+        } catch (const vk::Exception& exception) {
+            if (exception.GetResult() == VK_ERROR_DEVICE_LOST) {
+                throw;
+            }
+            LOG_ERROR(Render_Vulkan, "Handle table staging failed on a posted draw: {}", exception.what());
+            slot.configured = false; // the existing failed-draw path replays E's commands once
+        } catch (const std::exception& exception) {
+            LOG_ERROR(Render_Vulkan, "Handle table staging failed on a posted draw: {}", exception.what());
+            slot.configured = false;
+        }
+    }
     std::scoped_lock lock{texture_cache.mutex};
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::LockWait); // 10.95 item 5
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it

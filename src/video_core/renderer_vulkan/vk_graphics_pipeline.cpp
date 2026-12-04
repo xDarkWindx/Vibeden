@@ -547,7 +547,8 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
 VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
                                                                      VideoCommon::RenderView::HandleCapture& capture,
-                                                                     bool record_index_words) const {
+                                                                     bool record_index_words,
+                                                                     HandleTableStaging* staged) const {
     namespace RV = VideoCommon::RenderView;
     // EDEN_CAPTURE_FAST=1 (experiment, docs/env-switches.md): a range inside one 4 KiB device page skips the submapped
     // walk, and with gpu_written_lists cut a page the GPU never wrote skips the buffer cache's mutex (its bits are a
@@ -758,6 +759,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                             !memory.IsFullyMappedRange(base, source.size)) {
                             return RV::LendReason::HandleTables;
                         }
+                        if (staged) {
+                            return RV::LendReason::Posted;
+                        }
                         bool modified = false;
                         if (!gpu_modified(base, source.size, modified)) {
                             return RV::LendReason::HandleTables;
@@ -767,14 +771,68 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                     [&] {
                         RV::BlockCapture& block = capture.AddBlock(desc_key);
                         block.base = base;
-                        const std::span<u8> dst = capture.AllocateBlockBytes(block, span);
-                        memory.ReadBlockUnsafe(base, dst.data(), span);
+                        if (staged) {
+                            std::scoped_lock lock{buffer_cache.mutex};
+                            const VideoCommon::RenderThread::CacheLockMark lock_mark;
+                            const size_t first_copy = staged->copies.size();
+                            GPUVAddr expected = base;
+                            bool source_missing = false;
+                            for (const auto& [gpu, count] : memory.GetSubmappedRange(base, span)) {
+                                const auto device_addr = memory.GpuToCpuAddress(gpu);
+                                if (gpu != expected || count == 0 || !device_addr) {
+                                    return RV::LendReason::HandleTables;
+                                }
+                                buffer_cache.ForEachGpuModifiedRange(*device_addr, count, [&](DAddr begin, DAddr end) {
+                                    const auto size = static_cast<size_t>(end - begin);
+                                    if (source_missing || span > HandleTableStaging::MaxBytes ||
+                                        staged->copies.size() == HandleTableStaging::MaxCopies ||
+                                        size > HandleTableStaging::MaxBytes - staged->bytes) {
+                                        source_missing = true;
+                                        return;
+                                    }
+                                    auto* buffer = buffer_cache.FindExistingBufferForRead(begin, static_cast<u32>(size));
+                                    if (!buffer) {
+                                        source_missing = true;
+                                        return;
+                                    }
+                                    const auto handle = buffer->Handle();
+                                    if (std::ranges::find(staged->pinned, handle, &WfiSyncTarget::handle) ==
+                                        staged->pinned.end()) {
+                                        const WfiSyncTarget target{.handle = handle};
+                                        buffer_cache.runtime.PinWfiTargets(std::span{&target, 1});
+                                        staged->pinned.push_back(target);
+                                    }
+                                    staged->copies.push_back({handle, buffer->Offset(begin), staged->bytes,
+                                        static_cast<size_t>(gpu - base + begin - *device_addr), size});
+                                    staged->bytes += size;
+                                });
+                                if (source_missing) {
+                                    return RV::LendReason::HandleTableGpuModified;
+                                }
+                                expected += count;
+                            }
+                            if (expected != base + span) {
+                                return RV::LendReason::HandleTables;
+                            }
+                            const auto dst = capture.AllocateBlockBytes(block, span);
+                            memory.ReadBlockUnsafe(base, dst.data(), span);
+                            for (size_t i = first_copy; i < staged->copies.size(); ++i) {
+                                staged->copies[i].capture_offset += block.offset;
+                            }
+                        } else {
+                            const auto dst = capture.AllocateBlockBytes(block, span);
+                            memory.ReadBlockUnsafe(base, dst.data(), span);
+                        }
                         return RV::LendReason::Posted;
                     });
                 if (taken == RV::LendReason::HandleTables) {
                     return refuse();
                 }
                 if (taken == RV::LendReason::HandleTableGpuModified) {
+                    if (staged) {
+                        capture.Clear();
+                        return taken;
+                    }
                     any_gpu_modified = true;
                 }
                 continue;

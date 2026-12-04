@@ -1497,18 +1497,22 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                 sip_fences == 0 ? std::string{}
                                 : fmt::format(", {} {} ({:.1f}/s)", SIP::REASON_NAMES[static_cast<std::size_t>(SIP::Reason::Fence)],
                                               sip_fences, per_s(sip_fences));
+            const auto ht3_reason = static_cast<std::size_t>(SIP::Reason::HandleTableRead);
+            const u64 sip_ht3 = Take(sip.submits[ht3_reason]);
+            const std::string sip_ht3_part = sip_ht3 == 0 ? std::string{} :
+                fmt::format(", {} {} ({:.1f}/s)", SIP::REASON_NAMES[ht3_reason], sip_ht3, per_s(sip_ht3));
             const u64 sip_recorded_open = Take(sip.recorded_open);
             const u64 sip_recorded_submitted = Take(sip.recorded_submitted);
             const u64 sip_stamped = Take(sip.stamped);
             const u64 sip_invalid = Take(sip.invalid);
             const bool sip_on = Core::Policy::Session().submit_in_packet == Core::Policy::SubmitInPacket::On;
-            if (sip_on || sip_invalid != 0 || sip_fences != 0) {
+            if (sip_on || sip_invalid != 0 || sip_fences != 0 || sip_ht3 != 0) {
                 STATS_LINE(Split, Medium, sip_invalid != 0,
                            "Submit in packet (submit_in_packet={}): submissions inside a packet by reason: {} {} "
-                           "({:.1f}/s){}; waits for a recording tick: open, submitted first {}, already submitted {}; "
+                           "({:.1f}/s){}{}; waits for a recording tick: open, submitted first {}, already submitted {}; "
                            "stamped, through the cap {}; must be 0: recording ticks past the open tick {}",
                            sip_on ? "on" : "off", SIP::REASON_NAMES[static_cast<std::size_t>(SIP::Reason::SamplesCounterDrain)],
-                           sip_counter_drains, per_s(sip_counter_drains), sip_fence_part, sip_recorded_open, sip_recorded_submitted,
+                           sip_counter_drains, per_s(sip_counter_drains), sip_fence_part, sip_ht3_part, sip_recorded_open, sip_recorded_submitted,
                            sip_stamped, sip_invalid);
             }
         }

@@ -651,6 +651,20 @@ public:
     bool DMAClearDevice(DAddr cpu_dst_address, u64 amount, u32 value);
 
     /// Return true when a CPU region is modified from the GPU
+    /// Caller holds mutex. Query an existing allocation without creating or synchronizing it.
+    [[nodiscard]] Buffer* FindExistingBufferForRead(DAddr addr, u32 size) {
+        if (addr == 0 || (addr >> CACHING_PAGEBITS) >= page_table.size()) {
+            return nullptr;
+        }
+        const BufferId id = page_table[addr >> CACHING_PAGEBITS];
+        return id && slot_buffers[id].IsInBounds(addr, size) ? &slot_buffers[id] : nullptr;
+    }
+
+    template <class Func>
+    void ForEachGpuModifiedRange(DAddr addr, u64 size, Func&& visit) {
+        gpu_modified_ranges.ForEachInRange(addr, size, std::forward<Func>(visit));
+    }
+
     [[nodiscard]] bool IsRegionGpuModified(DAddr addr, size_t size);
 
     /// The guest CPU reads [addr, addr + size) (a reactive flush asked for it): without

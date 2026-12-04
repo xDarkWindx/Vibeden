@@ -17,6 +17,8 @@
 #include <type_traits>
 #include <vector>
 
+#include <boost/container/static_vector.hpp>
+
 #include "common/thread_worker.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/draw_path_stats.h"
@@ -40,6 +42,22 @@ class ShaderNotify;
 }
 
 namespace Vulkan {
+
+/// HT3 keeps source references separate from the staging allocation, which starts after refusals.
+struct HandleTableStaging {
+    static constexpr size_t MaxCopies = 8;
+    static constexpr size_t MaxBytes = 64 * 1024;
+    struct Copy {
+        VkBuffer source;
+        VkDeviceSize source_offset;
+        size_t staging_offset;
+        size_t capture_offset;
+        size_t size;
+    };
+    boost::container::static_vector<Copy, MaxCopies> copies;
+    boost::container::static_vector<WfiSyncTarget, MaxCopies> pinned;
+    size_t bytes{};
+};
 
 /// docs/draw-path-plan.md 29 (PD-2 E4b): which part of a draw ConfigureSplitImpl runs on the calling thread. Whole: the draw as
 /// before (every policy but render_thread=on, and every lent draw). EHalf (E, a posted draw): the buffer side, its descriptor
@@ -152,7 +170,8 @@ public:
     [[nodiscard]] VideoCommon::RenderView::LendReason CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
                                                                      VideoCommon::RenderView::HandleCapture& capture,
-                                                                     bool record_index_words = true) const;
+                                                                     bool record_index_words = true,
+                                                                     HandleTableStaging* staged = nullptr) const;
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }

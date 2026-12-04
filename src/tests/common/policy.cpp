@@ -2947,7 +2947,7 @@ TEST_CASE("policy posted_fence: off by default, on and post selectable, said in 
     CHECK(P::IndexOf("posted_fence") == P::kEntries.size() - 11);
 }
 
-TEST_CASE("policy handle_table_read: lend is selectable and the retired verify mode is rejected",
+TEST_CASE("policy handle_table_read: lend and staged are selectable and the retired verify mode is rejected",
           "[policy-pure]") {
     CHECK(Resolve().handle_table_read == P::HandleTableRead::Lend);
     CHECK(P::Sel(Resolve().resolution, "handle_table_read").origin == M::Origin::Default);
@@ -2962,7 +2962,11 @@ TEST_CASE("policy handle_table_read: lend is selectable and the retired verify m
     CHECK(P::Describe(selected, {}, settings)[0].text.ends_with(
         ", handle_table_read=lend (origin: EDEN_POLICY; compat; boundary: process)" + uniform_keep_index_default));
 
-    for (const char* raw : {"handle_table_read=verify", "handle_table_read=staged", "handle_table_read=on",
+    const auto staged = Resolve({{"EDEN_POLICY", "handle_table_read=staged"}});
+    CHECK(staged.handle_table_read == P::HandleTableRead::Staged);
+    CHECK(staged.resolution.problems.empty());
+
+    for (const char* raw : {"handle_table_read=verify", "handle_table_read=on",
                             "handle_table_read=", "handle_table_read=lend,handle_table_read=lend"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
@@ -2972,7 +2976,7 @@ TEST_CASE("policy handle_table_read: lend is selectable and the retired verify m
     }
     const auto& entry = P::kEntries[P::IndexOf("handle_table_read")];
     CHECK(entry.name == "handle_table_read");
-    REQUIRE(entry.modes.size() == 1);
+    REQUIRE(entry.modes.size() == 2);
     CHECK(entry.modes[0].name == "lend");
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.default_mode == 0);

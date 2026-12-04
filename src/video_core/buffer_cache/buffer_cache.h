@@ -4701,12 +4701,8 @@ struct BufferCache<P>::BlkcmpEnv {
     /// The buffer by a pure query: the start of FindBuffer, never FindBuffer itself, which can synchronize writes
     /// (SynchronizeBufferWrites) and create a buffer. One buffer must hold the whole range.
     bool FindSingleBuffer(DAddr dest_address, u64 copy_size) {
-        const BufferId buffer_id = dest_address != 0 ? cache.page_table[dest_address >> CACHING_PAGEBITS] : NULL_BUFFER_ID;
-        if (!buffer_id || !cache.slot_buffers[buffer_id].IsInBounds(dest_address, static_cast<u32>(copy_size))) {
-            return false;
-        }
-        buffer = &cache.slot_buffers[buffer_id];
-        return true;
+        buffer = cache.FindExistingBufferForRead(dest_address, static_cast<u32>(copy_size));
+        return buffer != nullptr;
     }
 
     /// Own staging buffer, sized by the sum of the parts with their alignment; not DownloadBufferMemory, which writes the guest and
