@@ -32,12 +32,14 @@
 #include "common/log_budget.h"
 #include "common/scope_exit.h"
 #include "core/gpu_dirty_memory_manager.h"
+#include "core/read_trap_pages.h"
 #include "video_core/back_stats_selection.h"
 #include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/buffer_write_states.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/list_page_copies.h"
+#include "video_core/buffer_cache/read_traps.h"
 #include "video_core/draw_sides.h"
 #include "video_core/lot_census.h"
 
@@ -216,6 +218,40 @@ struct HookCache {
     /// critical-path-study.md 10.143 (BW1): null stands for cpu_write_buffer_notice=locked (no write state is kept).
     std::unique_ptr<VideoCommon::BufferWriteStateKeeper> write_keeper;
     VideoCommon::GpuWrittenRegistry gpu_written_registry{*pages, *reach};
+    /// GR1-F1: real buffer-cache read-trap tracker + shadow core PageMap (4 pages indexed relative to Base).
+    struct HookTrapWords {
+        std::vector<std::atomic<u64>> words;
+        void Reset(u64 count) {
+            words = std::vector<std::atomic<u64>>(static_cast<std::size_t>(count));
+        }
+        [[nodiscard]] u64 Load(u64 idx) const {
+            return words[static_cast<std::size_t>(idx)].load(std::memory_order_acquire);
+        }
+        std::atomic<u64>& At(u64 idx) {
+            return words[static_cast<std::size_t>(idx)];
+        }
+    };
+    VideoCommon::ReadTraps::Tracker read_trapped_ranges;
+    Core::Memory::ReadTraps::PageMap<HookTrapWords> core_read_traps;
+    std::array<bool, Size / Page> page_cached{true, true, true, true};
+    bool core_read_traps_ready = false;
+
+    void InitCoreReadTraps() {
+        if (!core_read_traps_ready) {
+            core_read_traps.Reset(Size / Page);
+            core_read_traps_ready = true;
+        }
+    }
+    u64 ArmBufferReadTraps(DAddr addr, u64 size) {
+        InitCoreReadTraps();
+        return read_trapped_ranges.Arm(addr, size, [this](DAddr part, u64 part_size) {
+            const u64 first = (part - Base) / Page;
+            const u64 end = first + part_size / Page;
+            (void)core_read_traps.Arm(
+                first, end, [this](u64 page) { return page < page_cached.size() && page_cached[page]; }, false,
+                [](u64, u64) {}, [] {});
+        });
+    }
 
     static u64 At(u64 address) {
         REQUIRE(address >= Base);
@@ -269,6 +305,14 @@ struct HookCache {
         void MarkRegionAsCpuModified(u64 address, u64 size) {
             for (u64 i = 0; i < size; ++i) {
                 cache->cpu_mod[At(address + i)] = true;
+            }
+            if (size != 0 && cache->core_read_traps_ready) {
+                const u64 first = (Common::AlignDown(address, Page) - Base) / Page;
+                const u64 end = (Common::AlignUp(address + size, Page) - Base) / Page;
+                for (u64 p = first; p < end && p < cache->page_cached.size(); ++p) {
+                    cache->page_cached[p] = false;
+                }
+                (void)cache->core_read_traps.Clear(first, end);
             }
         }
         bool IsRegionGpuModified(u64 address, u64 size) const {
@@ -1775,4 +1819,32 @@ TEST_CASE("keep writers: remap_const notes the bytes it stored for components of
         CHECK(site.memory_manager.written.empty());
         CHECK(site.rasterizer_storage.notes.empty());
     }
+}
+
+TEST_CASE("GR1-F1: WriteMemory forgets read traps before uncaching so re-cache and GPU write re-arm the core map",
+          "[gpu-written-hooks][gr1-f1]") {
+    HookCache c;
+    const u64 page0 = HookCache::Base;
+    const u64 page1 = HookCache::Base + Page;
+
+    // GPU writes arm both page 0 and page 1 in the cache tracker and core PageMap.
+    REQUIRE(c.ArmBufferReadTraps(page0 + 0x10, 4) == Page);
+    REQUIRE(c.ArmBufferReadTraps(page1 + 0x10, 4) == Page);
+    CHECK(c.read_trapped_ranges.Armed(page0, Page));
+    CHECK(c.read_trapped_ranges.Armed(page1, Page));
+    CHECK(c.core_read_traps.Armed(0, 1));
+    CHECK(c.core_read_traps.Armed(1, 2));
+
+    // Real BufferCache::WriteMemory on page 1 uncaches page 1 (clearing core PageMap) and forgets page 1's trap.
+    c.WriteMemory(page1 + 0x20, 4);
+    CHECK_FALSE(c.core_read_traps.Armed(1, 2));
+    CHECK_FALSE(c.read_trapped_ranges.Armed(page1, Page));
+    CHECK(c.core_read_traps.Armed(0, 1));
+    CHECK(c.read_trapped_ranges.Armed(page0, Page));
+
+    // After re-caching page 1, the next GPU write must re-arm core PageMap (without dropping page 0).
+    c.page_cached[1] = true;
+    CHECK(c.ArmBufferReadTraps(page1 + 0x30, 4) == Page);
+    CHECK(c.core_read_traps.Armed(1, 2));
+    CHECK(c.ArmBufferReadTraps(page0 + 0x30, 4) == 0);
 }

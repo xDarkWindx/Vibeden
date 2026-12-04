@@ -386,6 +386,9 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
         ClearDownload(device_addr, size);
         gpu_modified_ranges.Subtract(device_addr, size);
     }
+    // GR1-F1: MarkRegionAsCpuModified uncaches pages and clears Memory::read_trap_pages; forget them here so a later
+    // re-cache and GPU write re-arms the core's read trap map.
+    read_trapped_ranges.Forget(device_addr, size);
     memory_tracker.MarkRegionAsCpuModified(device_addr, size);
 }
 
@@ -4918,6 +4921,7 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
     // Mark the whole buffer as CPU written to stop tracking CPU writes
     if (!do_not_mark) {
         Buffer& buffer = slot_buffers[buffer_id];
+        read_trapped_ranges.Forget(buffer.CpuAddr(), buffer.SizeBytes());
         memory_tracker.MarkRegionAsCpuModified(buffer.CpuAddr(), buffer.SizeBytes());
     }
 

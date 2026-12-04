@@ -62,7 +62,7 @@ public:
 
     /// A read of these pages consumed their traps (the core keeps a read area over them), or they left the cache.
     void Forget(DAddr address, u64 size) {
-        if (size == 0) {
+        if (size == 0 || ranges.Empty()) {
             return;
         }
         const DAddr begin = Common::AlignDown(address, PAGE_SIZE);

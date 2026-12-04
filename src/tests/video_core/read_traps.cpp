@@ -135,3 +135,37 @@ TEST_CASE("policy native_read_back, read traps answer: the read flushes when the
     CHECK(area.found == VideoCore::FlushFound::Image); // the texture cache's finding is kept
     CHECK(asked.empty());
 }
+
+TEST_CASE("policy native_read_back, GR1-F1: uncache or delete forgets buffer read traps so re-cache and GPU write re-arm",
+          "[policy-pure]") {
+    RT::Tracker tracker;
+    // Empty forget is a no-op.
+    tracker.Forget(Page, Page);
+    CHECK_FALSE(tracker.Armed(Page, Page));
+
+    // Arm two pages (one representing the buffer page that leaves cache, one representing an untouched neighbor).
+    REQUIRE(ArmParts(tracker, 2 * Page + 16, 4) == Parts{{2 * Page, Page}});
+    REQUIRE(ArmParts(tracker, 3 * Page + 16, 4) == Parts{{3 * Page, Page}});
+
+    // Buffer page 2 leaves cache (WriteMemory / DeleteBuffer): tracker forgets only page 2.
+    tracker.Forget(2 * Page + 64, 12);
+    CHECK_FALSE(tracker.Armed(2 * Page, Page));
+    CHECK(tracker.Armed(3 * Page, Page));
+
+    // After re-cache, the next GPU write on page 2 re-arms it, while untouched page 3 stays armed without a second arm.
+    CHECK(ArmParts(tracker, 2 * Page + 32, 8) == Parts{{2 * Page, Page}});
+    CHECK(ArmParts(tracker, 3 * Page + 32, 8).empty());
+
+    // Two distinct device pages (D1, D2) aliased to one virtual page: forgetting D1 alone does not forget D2, so both
+    // must be forgotten when their device ranges leave tracking.
+    constexpr u64 d1 = 10 * Page;
+    constexpr u64 d2 = 20 * Page;
+    REQUIRE(ArmParts(tracker, d1, 16) == Parts{{d1, Page}});
+    REQUIRE(ArmParts(tracker, d2, 16) == Parts{{d2, Page}});
+    tracker.Forget(d1, Page);
+    CHECK_FALSE(tracker.Armed(d1, Page));
+    CHECK(tracker.Armed(d2, Page));
+    CHECK(ArmParts(tracker, d1, 16) == Parts{{d1, Page}});
+    tracker.Forget(d2, Page);
+    CHECK(ArmParts(tracker, d2, 16) == Parts{{d2, Page}});
+}

@@ -102,6 +102,9 @@ MUTATIONS = {
                                           "    gpu_written_registry.ForEachListRun([&](u64 begin, u64 end) {\n        if (true) {\n"
                                           "            (void)begin;\n            (void)end;\n            return;\n        }\n"
                                           "        if (!any_served) {"),
+    # GR1-F1: WriteMemory must forget read traps before MarkRegionAsCpuModified uncaches pages.
+    "gr1-write-memory-keeps-read-traps": ("    read_trapped_ranges.Forget(device_addr, size);\n    memory_tracker.MarkRegionAsCpuModified(device_addr, size);\n",
+                                          "    memory_tracker.MarkRegionAsCpuModified(device_addr, size);\n"),
 }
 # retire-only-when-not-delegated also moves the call after the delegation (a second replacement).
 EXTRA = {
