@@ -13,7 +13,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.222) | Build novo rodou 17 partidas. D1-B1 primeiro. GR1 passou em buffers, falta textura. Hash em A/B. | planejador / revisor | `critical-path-study.md` 10.222 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.223) | Parecer pós-Windows concluído. D1-B1, DMA esparso e aviso QMD abertos. GR1 passou em buffer. Hash em A/B. | planejador / codador | `critical-path-study.md` 10.223 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -36,7 +36,7 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Seis diffs após a rodada, D1 primeiro | `inbox/reviewer.md` |
+| Revisor | Deltas de D1-B1, DMA esparso e aviso QMD quando chegarem | `inbox/reviewer.md` |
 | Codador | Responder aos bloqueios do parecer | `inbox/coder.md` |
 | Testador | Cobertura restante de 10.222 | `windows-pending.md` |
 | Planejador | Desenhar o pouso de D1 com faixas em aplicação | `critical-path-study.md` 10.222 |

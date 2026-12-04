@@ -1322,3 +1322,4 @@ Colunas: data; commit(s); item; quem; o que rodou; o que não rodou e por quê; 
 
 | 2026-12-04 | sobre `0eaab5bb` | fila pós-9685fae | planejador | conferidos 6 diffs entregues e registro do codador; análise de 20 logs e CSVs em 10.221 | revisão dos diffs, novo MSVC e jogos pendentes | `critical-path-study.md` 10.221 |
 | 2026-12-04 | `0eaab5bb` | GR1, UB2, D1 e hash | planejador | 17 logs/CSV da rodada `6419ecd0` e sonda C++ de D1 (2 casos) | imagem, cobertura de textura e verificação por slot pendentes | `critical-path-study.md` 10.222 |
+| 2026-12-04 | (docs, sobre `e0901c96`) | Rodada pós-Windows, 6 diffs | revisor | leitura, conferência de 10.222 e sonda C++ de 2 sequências de endereço | correções e reteste integrado pendentes | `critical-path-study.md` 10.223 |

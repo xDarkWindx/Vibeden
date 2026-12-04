@@ -1,6 +1,6 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-04. UB2-A/B e HT3 aprovados no diff (10.217 e 10.220).
+Atualizado em 2026-12-04. Seis diffs pós-Windows revisados em 10.223.
 
 ## 1. Agora
 
@@ -12,7 +12,7 @@ Atualizado em 2026-12-04. UB2-A/B e HT3 aprovados no diff (10.217 e 10.220).
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
-- D1-B1 segue com o planejador (10.67). Ocarina registrou sobreposições. A comparação exclui a cópia sinalizada.
+- D1-B1 segue bloqueado pela faixa já recolhida por Gather (10.222–10.223). Aguardam também os deltas de DMA e aviso QMD.
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).

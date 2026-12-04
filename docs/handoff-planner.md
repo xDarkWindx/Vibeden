@@ -10,7 +10,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora
 - `critical-path-study.md` 10.222 e 10.67, `plan.md`, `windows-pending.md`.
 
 ## 3. Passagens em aberto
-- Revisor com os seis diffs e a sonda de D1. GR2 e BW3 aguardam seus testes de integração.
+- Parecer dos seis diffs em 10.223. D1-B1 permanece. DMA esparso e endereço QMD aguardam correção. GR2 e BW3 aguardam teste integrado.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/*-ui-temas.md`, `tools/qt-library-harness/`).

@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB2-A/B e HT3 aprovados no diff. UB2A-B4/B5 fechados. Build e A/B no Windows pendentes. | 10.193–10.220 |
+| Desserialização (RFC externa) | Parecer pós-Windows em 10.223. D1, DMA e produtor QMD abertos. GR1 e diagnósticos aprovados no diff. | 10.193–10.223 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8471,3 +8471,68 @@ a cópia. O leitor tem de receber os bytes da GPU na parte disjunta e preservar 
 **Fila.** D1 vai primeiro para desenho e revisão. GR2 aguarda cobertura de textura. BW3 segue no teste de corrida
 já apontado em 10.221. O hash fica em experiência até repetir a cauda do FE com a ordem invertida e a carga
 equivalente no Ocarina. HT3 e DC3 seguem com o próximo diagnóstico de 10.221.
+
+### 10.223 Parecer dos seis diffs pós-rodada sobre `e0901c96` (revisor, 2026-12-04)
+
+**Veredito.** Três bloqueios. `939d342d` aprovado no diff para GR1. `875a25ea` e
+`46fc118b` aprovados como diagnóstico. Sem promoção de padrão.
+
+- **[B] D1-B1 permanece em `a86c1f8c`.** A sonda de 10.222 distingue corretamente
+  faixa visível de fase de aplicação. `LandRequiredMerged` usa só as faixas
+  visíveis para escolher o que pode escrever quando Gather já recolheu dados
+  (`read_downloads.h:291–327,579–593`). A verificação posterior pode retirar
+  a indicação de limpeza, mas não recupera os bytes já sobrescritos. Além
+  disso, o chamado real passa a área alinhada de flush, potencialmente maior
+  que o acesso que disparou a leitura (`gpu.cpp:499`, `vk_rasterizer.cpp:6205–6232`,
+  `buffer_cache.h:612–635`). **Fecha quando** o pouso distingue as faixas da CPU
+  ainda visíveis e as em aplicação, inclusive durante a cópia, ou a leitura
+  é revalidada fora da trava antes de entregar os bytes. Conferir sobreposição
+  parcial, aplicação disjunta e acesso curto em área maior. Preservar CPU na
+  interseção e entregar GPU na parte disjunta.
+- **[B] DMA em `5982c380`.** A troca de palavras por bytes na consulta de registro
+  está certa, mas habilita a aceleração para um caso em que o endereço inicial
+  não representa a faixa toda. `DMAClear` traduz o início e limpa uma faixa
+  contígua de dispositivo (`buffer_cache.h:1557–1586`). Em um clear de oito
+  palavras começando 16 bytes antes de uma fronteira de registro, a consulta
+  antiga perde uma página de dispositivo adjacente registrada. A nova a
+  encontra. Se a próxima página virtual do clear aponta para outro lugar,
+  a limpeza por GPU atinge a página adjacente errada. A cópia em RAM segue o
+  mapa real, mas o sucesso da aceleração suprime o aviso por segmentos
+  (`maxwell_dma.cpp:101–118`). **Fecha quando** o caminho acelerado provar a
+  continuidade de toda a faixa, como em `vk_rasterizer.cpp:7676`, ou limpar
+  por segmentos. Testar a travessia descontínua com três páginas distintas,
+  incluindo a adjacente que não pertence ao destino. A sonda confirmou o novo
+  ramo com mapa simulado. O caminho contíguo continua usando o tamanho em bytes.
+- **[B] UB2-A, no produtor auditado com `4d29c416`, introduzido em `a27a74c6`.**
+  Os novos avisos de semi-flush e dos caminhos quietos cobrem os pontos do
+  diff. A redução QMD sem destino fixado ainda publica no início da página:
+  `GpuToCpuAddress(addr, size)` retorna a base da primeira página mapeada
+  (`memory_manager.cpp:377–388`), enquanto a escrita usa o endereço com
+  deslocamento (`kepler_compute.cpp:370–385`). O dreno de uniformes pode
+  continuar correto por arredondar a página inteira, mas o histórico exato
+  e a notificação de acquire recebem o endereço errado. A sonda com o corpo
+  real da tradução confirmou que `0x1180` avisa `0x10000`, em vez de
+  `0x10180` no mapa simulado. **Fecha quando** o endereço observado na escrita
+  alimentar ambos os avisos, inclusive o caso sem destino fixado em palavra
+  não alinhada à página. Manter a época conservadora se a tradução mudou.
+- **GR1, `939d342d`, aprovado.** Esquecer as páginas quando deixam o cache
+  permite emitir o novo rearme. A rodada já teve zero divergências de buffer.
+  Como a cobertura de imagem foi zero, GR2 ainda aguarda seu teste integrado.
+- **Hash, `875a25ea`, aprovado como experimento.** Desligado mantém o hash
+  anterior. A chave é lida na inicialização do pool, e o braço ativo tem
+  identificação no log. Queda de despejos e mais bytes reaproveitados no FE
+  ainda resultaram em cauda dividida (10.222, `perf-ledger.md` §2). Manter o
+  A/B com ordem invertida antes de decidir. O teste da chave ainda custa um
+  ramo nas consultas do pool, até a promoção ou retirada.
+- **Atrasos, `46fc118b`, aprovados como diagnóstico.** Com zero há leitura e
+  ramo nos pontos instrumentados, sem consulta de relógio no laço. A
+  interferência é declarada na abertura e os braços foram excluídos da
+  comparação normal. **[D]** A linha de configuração identifica o atraso
+  pedido, e a execução depende da rota. Ler contagem de trabalho efetivo
+  da thread na rodada, em especial sem split ou sem posts de render. O
+  atraso da fence acontece por fence liberada, depois da espera real.
+
+**Rodou.** Leitura dos seis diffs e dos chamadores, conferência da reprodução de
+D1 em 10.222 e sonda C++ com o tradutor real extraído e dois cenários de endereço.
+Testes relatados em 10.221 e rodadas Windows em 10.221–10.222. Correções acima e
+suas reproduções integradas ainda pendentes.
