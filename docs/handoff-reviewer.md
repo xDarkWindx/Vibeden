@@ -1,13 +1,13 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-04. UB2-A bloqueado no diff em 10.216 (UB2A-B4 e UB2A-B5).
+Atualizado em 2026-12-04. UB2-A bloqueado em 10.216. UB2-B aprovado no diff em 10.217.
 
 ## 1. Agora
 
 - Diffs `0e22be8..c47fcdb` (`10.183`): GR1 (`GR-B1..B6` fechados), BW1+BW2 (`BW-B1`), TEST-B1, FN2 + `4f073e5` (`FN2-B1`/`D1`), retirada HT1/HT2 (`6e3efda`), correções AMD/QCW (`09210ad`, `7b3e333`, `c097ae7`) e stats/harnesses `aprovados`.
 - HT3 aguarda diff. Conferir retenção da fonte mesmo quando retirada, tick gravado, descartes e custo na render (10.213).
 - Deixas abertas de `10.183`: `GR1-D1` (ligar `ClearReadTrapPages`/`DisarmReadTrapArea` em `owner` no GR2), `BW-D1` (checar custo `BufferCacheMutex` no padrão `locked`), `FN2-D3` (somar `signal fence + memory invalidate`), `QCW-D1` (`MESA_RADV`).
-- GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A/B aguardam diff. U4 padrão aguarda par de cauda.
+- GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A aguarda correção. U4 padrão aguarda par de cauda.
 - UB0 (`7a64354e`) e Dekker (`1d0715d3`) aprovados no diff em 10.196/10.197.
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.

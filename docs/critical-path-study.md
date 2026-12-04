@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB2-A bloqueado no diff (UB2A-B4/B5, 10.216). UB2-B entregue e aguarda revisão. HT3 liberado no desenho. Build MSVC ao fim da fila. | 10.193–10.216 |
+| Desserialização (RFC externa) | UB2-A bloqueado no diff (UB2A-B4/B5, 10.216). UB2-B aprovado no diff em 10.217. HT3 liberado no desenho. Build MSVC ao fim da fila. | 10.193–10.217 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8302,3 +8302,34 @@ UB2-B foi entregue em separado e aguarda revisão. A validação de UB2-A e a pr
 reais, execução do extrator de BC3-B7 e compilação de sintaxe do teste de fences
 com os stubs do harness. Foram reproduzidas as duas falhas de validação. Build
 integrado, partidas e medição de desempenho no Windows pendentes.
+
+### 10.217 Parecer do diff UB2-B `1b3e8e2c` sobre `96558f84` (revisor, 2026-12-04)
+
+**Veredito.** `aprovado` no diff de UB2-B. [B] próprios: nenhum.
+A validação conjunta e a promoção aguardam UB2A-B4/B5 de 10.216. O padrão segue `on`.
+
+- A invalidação usa o índice para localizar candidatos e confirma interseção de bytes.
+  Se o índice perde informação, o pool percorre suas entradas. A colisão e o descarte
+  retiram só a referência de reuso, sem devolver uma fatia ainda usada por descritores
+  (`vk_buffer_cache.h:295–352,569–579`). Em `pool-verify`, o hit ainda faz a cópia
+  que o draw usa e compara a sombra pela rotina de UB2-A
+  (`buffer_cache.h:2602–2673`). O caminho de escrita que não sabe consultar o pool
+  fica conservador (`buffer_cache.h:118–128`).
+- **[D] Vida útil no caminho integrado.** A alocação e o hit usam o mesmo scheduler.
+  Mesmo se R submeter entre a alocação e a leitura do tick pelo pool, a fatia com o
+  carimbo anterior só fica livre quando o cap posterior completa. Nesse momento
+  o tick aberto já mudou e a referência deixa de dar hit
+  (`vk_staging_buffer_pool.cpp:210–236,264–287`, `vk_scheduler.h:230–248`,
+  `render_thread.h:974–992`). Conferi essa sequência com `CappedTicks` real e
+  conclusão do dispositivo simulada. No Windows, exercitar a passagem de tick
+  com render à frente e uma fatia de upload fora da área de stream.
+- **[D] Ganho líquido.** O hit evita cópia e alocação na traseira. O braço `pool`
+  adiciona manutenção do índice nos misses e descarta a vantagem do atalho de
+  escrita que só sabe consultar keeps por slot. Comparar `pool` contra `on`
+  com o mesmo UB2-A corrigido. Junto de hits e bytes poupados, ler tempo de
+  uniformes, custo das invalidações e cauda. Hits sem melhora no quadro pedem
+  conferência de troca de tick e contenção antes de ampliar o pool.
+
+**Rodou.** Leitura do diff e dos chamadores, sonda C++ de retenção atravessando
+dois ticks. Baterias do codador relatadas em 10.215. Build MSVC e jogo pendentes.
+HT3 segue na caixa à espera do diff.
