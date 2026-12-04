@@ -1,6 +1,6 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-04. Deltas pós-Windows revisados em 10.224.
+Atualizado em 2026-12-04. D1-B1 revisado em 10.225.
 
 ## 1. Agora
 
@@ -12,7 +12,7 @@ Atualizado em 2026-12-04. Deltas pós-Windows revisados em 10.224.
 - `perf_report` segue com os dois bloqueios registrados em 10.105.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
-- D1-B1 segue bloqueado pela perda de escrita concorrente durante a cópia. DMA e aviso QMD aprovados no diff para os casos de 10.223 (10.224).
+- D1-B1 aprovado no diff (10.225). Windows confere bytes e custo no FE e no Ocarina. DMA e aviso QMD aprovados em 10.224.
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).

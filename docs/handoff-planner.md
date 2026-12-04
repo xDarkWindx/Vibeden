@@ -3,11 +3,11 @@
 Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- **D1-B1:** 10.224 reproduz perda de escrita concorrente durante a cópia. Fechar o contrato de entrega ao leitor antes do próximo delta.
+- **D1-B1:** aprovado no diff em 10.225. Conferir integridade e custo da espera entre GPUBack e núcleos convidados no Windows.
 - **Windows:** `6419ecd0` rodou 17 partidas em `0eaab5bb`. GR1 passou em buffers e falta textura. UB2 passou em pool-verify, com verificação por slot pendente. Hash em experiência.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 10.224 e 10.222, `plan.md`, `windows-pending.md`.
+- `critical-path-study.md` 10.225 e 10.222, `plan.md`, `windows-pending.md`.
 
 ## 3. Passagens em aberto
 - DMA esparso e aviso QMD aprovados no diff para os casos de 10.223. GR2 e BW3 aguardam teste integrado.

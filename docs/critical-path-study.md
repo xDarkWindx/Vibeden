@@ -15,9 +15,9 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E1 Parte A | `aprovado`; último bloqueio fechado no diff. Conferência nos logs das partidas normais segue no Windows | 10.36, 10.41, 10.43 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
-| D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
+| D1 (integridade das cópias da GPU) | D1-B1 `aprovado` no diff. Faltam integridade e custo no Windows | 10.222, 10.224, 10.225 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | D1-B1 segue bloqueado. DMA e QMD aprovados no diff com build integrado pendente. | 10.193–10.224 |
+| Desserialização (RFC externa) | D1-B1, DMA e QMD aprovados no diff com validação integrada pendente. | 10.193–10.225 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8589,3 +8589,46 @@ individual e em lote e de `DMAClear`, com faixas, mapa e memória simulados.
 Reproduziu a perda de bytes em D1 e a divergência de padrão na borda do DMA.
 Os contadores Windows de 10.222 registraram as janelas de D1, sem identificar
 os bytes entregues ao jogo.
+
+### 10.225 Parecer de D1-B1 sobre `f9d2d0c9` (revisor, 2026-12-04)
+
+**Veredito.** D1-B1 aprovado no diff para a entrega concorrente coberta em
+10.224. Sem [B] novos. Validação integrada e orçamento de desempenho no Windows
+em aberto.
+
+A escrita em RAM e o pouso individual ou em lote agora obedecem à mesma
+ordem. Uma escrita já iniciada termina antes de o pouso consultar os dados.
+Uma escrita que chega durante a cópia aguarda e grava depois. Esperar a
+publicação de Gather antes da cópia preserva as faixas já recolhidas.
+A espera pela GPU fica fora da exclusão (`memory.cpp:1224–1232,1309–1338`,
+`buffer_cache.h:1059–1110,1274–1330`, `vk_rasterizer.cpp:6252–6266`).
+A sonda independente completou 500 rodadas com dois escritores simultâneos,
+um dedicado e um compartilhado, e um pouso. O relato do codador também cobre
+conteúdo em RAM nos dois modos, Gather ainda sem faixas e três mutantes da
+exclusão (57ccce11). A sonda usou o gate real com RAM simulada.
+
+- **[D] O custo muda de lugar.** A publicação das faixas deixa de copiar o
+  lote. Em contrapartida, as escritas da CPU em páginas de cache passam a
+  fazer operações atômicas, e um pouso pode segurar até as escritas de
+  páginas disjuntas enquanto consulta os gerenciadores, aguarda Gather e
+  copia. O lote reduz a frequência de entrada e pode aumentar a maior
+  pausa. Medir cauda, espera dos núcleos convidados e tempo de GPUBack no
+  FE e no Ocarina, pela mesma janela de 10.222. Se a espera aparecer,
+  encurtar a exclusão e manter a publicação sem cópia antes de discutir
+  proteção por faixa (`landing_write_gate.h:25–87`, `buffer_cache.h:1274–1330`).
+  OpenGL ainda entra no gate pela política solicitada, enquanto a GPU
+  escolhe `fence` efetivo. Vale alinhar a condição da CPU com a condição
+  efetiva do backend (`memory.cpp:1310–1319,1416`, `video_core.cpp:52–66`).
+- **[D] A recuperação síncrona está sem gatilho no fluxo coberto.** Os dois
+  pousos esperam a publicação e passam o estado sem Gather pendente. Nos
+  dois casos, a marca que aciona a nova tentativa só pode surgir no descarte
+  de pedido sob Gather pendente. A proteção aprovada vem da ordem da
+  escrita com a cópia. Simplificar o caminho extra ou exercitar de ponta a
+  ponta um gatilho real antes de depender dele (`read_downloads.h:397–414,591–612`,
+  `gpu.cpp:490–550`). O download síncrono antigo do coletor de buffers
+  continua um caminho separado. Só reabrir esse caminho com ocorrência
+  própria (`buffer_cache.h:207–220,4957–5024`).
+
+**Rodou.** Revisão da integração e sonda C++ concorrente com o cabeçalho real.
+O build MSVC/Vulkan e o funcionamento, a imagem e a cauda em jogo seguem na
+fila do Windows.
