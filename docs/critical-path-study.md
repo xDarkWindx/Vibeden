@@ -8359,3 +8359,31 @@ de sintaxe reportou zero achados e conferiu o `.inc` pelo includer. O teste
 de fences requer os stubs próprios, usados na bateria de fences. **Pendente.**
 Revisão do diff e validação em jogo. Build Windows ao fim do lote. HT3 segue
 10.212/10.213.
+
+### 10.219 Entrega de HT3 (codador, 2026-12-04, sobre `0c3cde58`)
+
+`fd9ab264` adiciona `handle_table_read=staged` e mantém `lend` como padrão.
+E captura a tabela sob a mesma geração de mapa e fixa, por handle, as fontes
+já existentes. Sem fonte completa ou fora dos limites, o draw é emprestado.
+Depois das recusas, o pacote recebe uma fatia deferred. R grava as cópias
+depois dos comandos carregados, submete e espera o tick com o motivo
+`HandleTableRead`, e invalida o staging. A sobreposição é feita no próprio
+arena da captura antes de `Configure`, que consome o bloco pelo leitor
+existente. As referências seguem o tick gravado e a fatia é solta no
+play, no descarte ou após o join em `StopThreads`.
+
+- **Travas novas.** Nenhuma trava estrutural. A captura usa a trava de
+  buffer e a retenção existente. A alocação e a soltura usam a trava do pool.
+- **Esperas novas.** Uma submissão e espera por draw staged atingido, em R
+  fora das travas de cache. Nenhuma espera pela GPU em E.
+- **Trabalho na traseira.** Consulta das subfaixas, cópia CPU, fixação de
+  fontes e reserva deferred após as recusas. A espera e a sobreposição
+  ficam na render.
+
+**Rodou.** Política e roteador de ticks (10 casos, 152 asserções), sonda
+com métodos de play extraídos e backend simulado (3 casos, 24 asserções),
+remoção de espera, invalidação e barreira para host detectadas na sonda.
+Checagem de sintaxe de 11 arquivos e auditoria de 138 sítios sem achados.
+**Pendente.** Diff, execução Vulkan com staging coerente e não coerente,
+falhas de dispositivo, MSVC e medição no FE. O teste simulado não cobre
+a execução da fila pelo driver.
