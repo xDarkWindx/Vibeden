@@ -3,22 +3,17 @@
 Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- **Seis diffs aprovados no `dev` (`10.196`/`10.197`/`10.206`):** `7a64354e` (`UB0`), `1d0715d3` (Dekker), `cef42c45` (`GR1-F1` `verify`), `1c76d897` (`DC3-F2`), `f43c9dce` (`FN2-F1`), `67b93a5f` (`BW-F1` `verify`). Build MSVC ao fim da fila.
-- **UB2-A/B:** aprovados no diff. UB2A-B4/B5 fechados em 10.220. Validar A e B em separado no Windows.
-- **HT3:** `fd9ab264` aprovado no diff (10.220). A/B `staged` vs `lend` no FE pendente.
-- **Portões pós-Windows:** `U4` padrão espera re-par de cauda no Ocarina; `GR2` espera `GR1-F1` `verify=0` + teste integrado de texturas; `BW3` espera `BW-F1` `verify=0` + fronteira de dreno.
-- **Pendências antigas:** `D1-B1` (`10.67`), `perf_report` (`10.105`), páginas voláteis (`10.113`).
+- Rodada `9685fae` em `2b861547` analisada em 10.221. U4 segue sticky e HT3 segue lend.
+- Seis diffs posteriores em revisão. D1-B1 aberto até prova dos valores finais com Gather. GR2 e BW3 aguardam os testes de integração.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 10.210–10.213 e 10.183, `plan.md`, `inbox/coder.md` e `inbox/reviewer.md`.
+- `critical-path-study.md` 10.221 e 10.67, `plan.md`, `windows-pending.md`.
 
 ## 3. Aguardando validação
-`windows-pending.md`: build MSVC da leva (`UB0`, Dekker, `GR1-F1`, `DC3-F2`, `FN2-F1`, `BW-F1` + `UB2`/`HT3`) e rodada pós-leva + re-par de cauda `U4` no Ocarina; FE na AMD (`QCW`); `F1`/`Q1`/`T2`; Ocarina `High` sem grama; jogos secundários.
+- Build com a leva de `0eaab5bb`. Roteiro em `windows-pending.md`.
 
 ## 4. Passagens em aberto
-- **Revisor:** UB2-A/B e HT3 fechados no diff.
-- **Codador:** UB2-A/B e HT3 entregues, build MSVC ao fim da fila.
-- **Testador:** `handoff-tester.md` (janela estacionária `end-36..end-2` no Ocarina).
+- Revisor com os seis diffs. Testador com a rodada dirigida. Codador atende ao parecer.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/*-ui-temas.md`, `tools/qt-library-harness/`).

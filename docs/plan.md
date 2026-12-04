@@ -3,7 +3,7 @@
 O que vem agora, em que ordem e com quem. É o lugar único da **ordem**; o **estado** de cada item fica no quadro do doc
 dele (`README.md` diz qual). Dono: o planejador, que o reescreve (não acrescenta) a cada mudança de ordem.
 
-Atualizado: 2026-12-03 · `dev` no commit deste arquivo · `main` em `76f1eb3b` (base nova, 2026-11-26).
+Atualizado: 2026-12-04 · `dev` no commit deste arquivo · `main` em `76f1eb3b` (base nova, 2026-11-26).
 
 ## 1. Ordem agora
 
@@ -13,7 +13,7 @@ Atualizado: 2026-12-03 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.220) | UB2-A/B e HT3 aprovados no diff. Build e validação Windows pendentes. | testador / usuário | `critical-path-study.md` 10.217–10.220 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.221) | 20 partidas analisadas em 10.221. Revisar a nova leva e validar D1, DMA, UBO, GR1 e hash. | revisor / testador | `critical-path-study.md` 10.221 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,20 +30,17 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- **Quatro destravamentos de alto retorno (`10.185`–`10.212`):**
-  1. **`DC3-F2` (`1c76d897`) + `FN2-F1` (`f43c9dce`) — aprovados no diff!** Tiram os custos que causaram +1,3 ms no `DC3`, destravando `DC3`, `IU1`, `DC4b` e o re-par de cauda de `U4`.
-  2. **`GR1-F1` (`verify`, `cef42c45`) — aprovado no diff → `GR2` (`owner`):** teto medido em `fa8f6f1` (`#11`–`#14`) provou ~1 ms e −285 ms/s de `Cache locks: other` + 125× menos slow reads no Ocarina.
-  3. **`BW-F1` (`verify`, `67b93a5f`) — aprovado no diff → `BW3`:** `BW2` provou `disagree=0` em 1.010.965 escritas e **65,8%** das escritas do FE pulando `buffer_cache.mutex`; `BW-F1` remove o bug de 1,08 bi de páginas `Clean` revogadas e cobre `SynchronizeMemoized`.
-  4. **`UB2-A/B`:** censo de 90 ms/s no Ocarina e 87 ms/s no FE. Diffs aprovados. Medir A e B em separado após build Windows.
+- Rodada de 20 partidas e decisões em `critical-path-study.md` 10.221. Prioridade para integridade dos dados e rearme de leitura. A/B do hash no mesmo executável.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Diffs UB2-A/B e HT3 revisados (10.217, 10.220) | `inbox/reviewer.md` |
-| Codador | UB2-A/B e HT3 entregues. Build MSVC ao fim da fila | `inbox/coder.md` |
-| Planejador | Fechar U4 pós re-par de cauda e abrir GR2 e BW3 após validações do Windows | `critical-path-study.md` 10.213 |
-| Testador / usuário | Build MSVC da leva + rodada pós `DC3-F2` + `FN2-F1` + `GR1-F1` + `BW-F1` + `UB2` + re-par de cauda `U4` no Ocarina; FE na AMD (`QCW`); `F1`/`Q1`/`T2`; Ocarina `High` sem grama; jogos secundários | `windows-pending.md` |
+| Revisor | Seis diffs após a rodada, D1 primeiro | `inbox/reviewer.md` |
+| Codador | Responder aos bloqueios do parecer | `inbox/coder.md` |
+| Testador | Build novo e rodada dirigida de 10.221 | `windows-pending.md` |
+| Planejador | Avaliar cobertura, divergências por jogo e A/B do hash | `critical-path-study.md` 10.221 |
+
 | Neon | D1-B1 (`10.69`); recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.69, 10.84 |
 
 Sem pedido nem dono: `backlog.md`.

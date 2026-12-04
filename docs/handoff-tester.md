@@ -1,9 +1,10 @@
 # Handoff: testador
 
-Atualizado: 2026-11-29 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
-depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
+Atualizado: 2026-12-04 · Windows · medidas pelo servidor de depuração (`debug-server.md`).
 
-## 1. Agora: o grupo das notas de patch (`critical-path-study.md` 10.108; regra `AGENTS.md` 4.1)
+**Agora:** rodada de 10.221 no topo de `windows-pending.md`. Os grupos abaixo ficam depois dela.
+
+## 1. Grupo anterior: o grupo das notas de patch (`critical-path-study.md` 10.108; regra `AGENTS.md` 4.1)
 - Build `Release` do `dev` em `fb02184a` ou depois (a mesma da rodada de 10.106 serve). `medio`, cada chave como token
   separado; confira a linha `(experiment)` de cada chave ligada.
 - **A** = `EDEN_EXACT_QUERY_FLUSH=1; EDEN_PAYLOAD_QUERY_NO_CATCHUP=1`; desde `fe8471cb`, o padrão.

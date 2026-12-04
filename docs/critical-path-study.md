@@ -8425,3 +8425,16 @@ a execução da fila pelo driver.
 **Rodou.** Leitura dos dois diffs e dos chamadores, extrator de BC3-B7 e
 sonda C++ com quatro classificações e duas rotas de tick. Build MSVC, execução
 Vulkan com memória coerente e não coerente e A/B em jogo pendentes.
+
+### 10.221 Rodada Windows de 9685fae e decisão para a leva seguinte
+
+20 partidas no mesmo Release MSVC `2b861547`, PGO desligado e estatísticas médias. As 20 chegaram a Stopped com zero violações e acessos nulos. Doze registraram descarte de operação síncrona no encerramento. Separar esse aviso de timeout durante o jogo ao avaliar FN2.
+
+- GR1 (#10–11): 126 divergências no Ocarina e 475 no FE somando as janelas, todas de buffer. Conferir o rearme em `939d342d`. GR2 aguarda zero divergências e teste integrado de rearme da imagem.
+- D1 (#20): 30 leituras/s servidas por cópia em voo na janela com descartes. Falta identificar a faixa envolvida em cada leitura. O delta `a86c1f8c` protege a parte pedida. A revisão deve distinguir a escrita da CPU ainda visível na lista da que Gather já retirou para aplicar (10.67).
+- UB2 (#13–18): cerca de 22,47 milhões de comparações conclusivas e zero perdas. Restam os caminhos de escrita corrigidos depois da medida. O pool teve 7,05 milhões de despejos no FE e 2,75 milhões no Ocarina. Comparar os hashes no mesmo build.
+- BW-F1 (#12): zero divergências em 1.642.680 escritas. O teste de concorrência contra download pendente segue necessário para BW3.
+- U4 (#06–09): na janela entre 36 e 2 s antes do último frame, ledger/sticky deram 127/57 e 39/21 quadros acima de 40 ms por minuto. Com os três pares anteriores de 10.184, sticky venceu a cauda em cinco de cinco.
+- HT3 (#19–20): sem submissão HT3 registrada, com cerca de 28 empréstimos/s por tabela modificada no FE. Contar recusas por registro único e tabela antes de alterar limites. DC3 (#04): 5.792 posts/s, 1.949 alcances/s por download adiantado e 3.844/s por sinal de fence em uma janela. Falta atribuição por dispatch e motivo de falha no cache de imagens.
+
+Decisão: manter os padrões sticky e lend. Os seis commits depois da rodada (`a86c1f8c` a `46fc118b`) aguardam parecer. O codador registrou os testes locais no validation-log de `0eaab5bb`. A rodada de `9685fae` é anterior a todos eles.
