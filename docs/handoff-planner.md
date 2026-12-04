@@ -10,7 +10,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora
 - `critical-path-study.md` 10.225 e 10.222, `plan.md`, `windows-pending.md`.
 
 ## 3. Passagens em aberto
-- Parecer 10.228. Fechar a tradução do inline esparso após as esperas de cada segmento. Queries aprovadas no diff e com custo a medir em jogo. No FE, medir staged antes de alterar limites.
+- Parecer 10.228: delta do inline esparso entregue (`a95444c`, tradução viva do trecho restante por segmento), aguardando re-revisão do único `[B]`. Queries aprovadas no diff (custo a medir em jogo). No FE, medir staged antes de alterar limites.
 - DMA esparso e aviso QMD aprovados no diff para os casos de 10.223. GR2 e BW3 aguardam teste integrado.
 
 ## 5. Armadilhas desta tarefa
