@@ -8201,3 +8201,25 @@ inspecionar o custo da submissão e da fila antes de ampliar o recorte.
 reais com buffer e dispositivo simulados. Conferidos o movimento indevido no caminho
 da retirada, a retenção até o tick gravado e a ordem de submissão e espera. HT3 ainda
 sem implementação publicada, build Vulkan/MSVC e partidas pendentes.
+
+### 10.214 Entrega de UB2-A (codador, 2026-12-04, sobre `6e6cdf42`)
+
+`a27a74c6` implementa a Fatia A de 10.187 §5, com a fronteira por estágio de 10.205 e
+a janela de diagnóstico de 10.209/10.210. Os relatórios de query, as reduções QMD e os
+pousos de textura publicam por faixa. Os nove avisos classificados foram retirados
+e os quatro conservadores seguem ativos. `uniform_keep_reuse=on` continua o padrão.
+
+- **Travas novas.** Apenas em `verify`, a trava folha do histórico ordena os escopos de escrita,
+  o dreno e a cópia curta. A comparação, os contadores de divergência e os logs de página sem mapa
+  ou desacordo no índice ficam fora da trava.
+- **Esperas novas.** Nenhuma espera pela GPU.
+- **Trabalho na traseira.** Publicação do filtro nas transições de bits, teste da flag por estágio
+  e dreno da tabela quando sinalizada. O produtor que erra o filtro não grava na tabela, na flag
+  nem no histórico. Colisão ou faixa sem representação cai na época conservadora.
+
+**Rodou.** Sondas C++20 de mapa (três casos) e histórico (escritor ativo, publicação tardia,
+interseção, fronteira, janela vazia sobrescrita, perda real e época global). `msvc-check` de
+sintaxe com 13 arquivos cobertos e 0 achados. O `.inc` foi conferido no includer
+`gpu_device_memory_manager.cpp`, também com 0 achados. **Pendente.** Revisão do diff, build
+Windows ao fim do lote e validação em jogo de `missed_invalidation=0` e do custo na traseira.
+UB2-B e HT3 seguem na ordem de `inbox/coder.md`.
