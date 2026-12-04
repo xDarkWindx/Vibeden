@@ -18,9 +18,23 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
 SITES = [
-    # (file, start of the function, what its body must contain)
+    # (file, start of the function, list of (required text, expected count in body))
     ("src/video_core/renderer_vulkan/vk_rasterizer.cpp", "void RasterizerVulkan::NoteDirectGuestWrite(DAddr addr, u64 size) {",
-     ["buffer_cache.NoteGuestWrite(addr, size);"]),
+     [("buffer_cache.NoteGuestWrite(addr, size);", 1)]),
+    ("src/video_core/renderer_vulkan/vk_rasterizer.cpp", "void RasterizerVulkan::NoteQuietUniformWrite(DAddr addr, u64 size) {",
+     [("buffer_cache.NoteQuietUniformWrite(addr, size);", 1),
+      ("buffer_cache.NoteExternalUniformWrite(addr, size);", 1)]),
+    ("src/video_core/renderer_vulkan/vk_rasterizer.cpp", "void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>> sequences) {",
+     [("NoteQuietUniformWrite(addr, size);", 1)]),
+    ("src/video_core/renderer_vulkan/vk_rasterizer.cpp", "bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {",
+     [("NoteQuietUniformWrite(addr, size);", 2)]),
+    ("src/video_core/renderer_vulkan/vk_rasterizer.cpp", "void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,",
+     [("NoteQuietUniformWriteRange(address, *inline_device, copy_size);", 1),
+      ("NoteQuietUniformWriteRange(address, *cpu_addr, copy_size);", 1)]),
+    ("src/video_core/query_cache/query_cache.h", "bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLocation location) {",
+     [("impl->rasterizer.BeginExternalUniformWrite();", 1),
+      ("impl->rasterizer.NoteExternalUniformWrite(query_base->guest_address, sizeof(query_base->value));", 1),
+      ("impl->rasterizer.NoteExternalUniformWrite(query_base->guest_address, sizeof(value_l));", 1)]),
 ]
 
 
@@ -49,6 +63,19 @@ def body_end(text, i):
     raise SystemExit("keep_sites: unbalanced braces")
 
 
+def find_body_span(text, start):
+    begin = text.index(start)
+    end = body_end(text, text.index("{", begin)) + 1
+    return begin, end
+
+
+def replace_nth(text, needle, replacement, n):
+    pos = -1
+    for _ in range(n + 1):
+        pos = text.index(needle, pos + 1)
+    return text[:pos] + replacement + text[pos + len(needle):]
+
+
 def check(root):
     problems = []
     for rel, start, needles in SITES:
@@ -56,33 +83,39 @@ def check(root):
         if text.count(start) != 1:
             problems.append(f"{rel}: '{start}' found {text.count(start)} times")
             continue
-        begin = text.index(start)
-        body = text[begin:body_end(text, text.index("{", begin)) + 1]
-        for needle in needles:
-            if needle not in body:
-                problems.append(f"{rel}: the body of '{start}' no longer has: {needle}")
+        begin, end = find_body_span(text, start)
+        body = text[begin:end]
+        for needle, expected in needles:
+            found = body.count(needle)
+            if found != expected:
+                problems.append(f"{rel}: the body of '{start}' has '{needle}' {found} time(s), expected {expected}")
     return problems
 
 
 def self_test():
     failures = []
+    unique_files = sorted({rel for rel, _, _ in SITES})
     for rel, start, needles in SITES:
-        for needle in needles:
-            for label, replacement in (("removed", ""), ("changed range", needle.replace("(", "(0 + ", 1))):
-                with tempfile.TemporaryDirectory() as tmp:
-                    copy = Path(tmp)
-                    for site_rel, _, _ in SITES:
-                        target = copy / site_rel
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_text((ROOT / site_rel).read_text())
-                    path = copy / rel
-                    text = path.read_text()
-                    if text.count(needle) != 1:
-                        failures.append(f"{rel}: '{needle}' found {text.count(needle)} times (self-test)")
-                        continue
-                    path.write_text(text.replace(needle, replacement))
-                    if not check(copy):
-                        failures.append(f"{rel}: {label} '{needle}' went unnoticed")
+        for needle, expected in needles:
+            for occurrence in range(expected):
+                for label, replacement in (("removed", ""), ("changed range", needle.replace("(", "(0 + ", 1))):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        copy = Path(tmp)
+                        for site_rel in unique_files:
+                            target = copy / site_rel
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            target.write_text((ROOT / site_rel).read_text())
+                        path = copy / rel
+                        text = path.read_text()
+                        begin, end = find_body_span(text, start)
+                        body = text[begin:end]
+                        if body.count(needle) != expected:
+                            failures.append(f"{rel}: '{needle}' in '{start}' found {body.count(needle)} times (self-test)")
+                            continue
+                        mutated_body = replace_nth(body, needle, replacement, occurrence)
+                        path.write_text(text[:begin] + mutated_body + text[end:])
+                        if not check(copy):
+                            failures.append(f"{rel}: {label} occurrence {occurrence} of '{needle}' in '{start}' went unnoticed")
     return failures
 
 
@@ -91,7 +124,8 @@ def main():
     if problems:
         print("\n".join("keep_sites: " + p for p in problems), file=sys.stderr)
         sys.exit(1)
-    print(f"keep_sites: {sum(len(n) for _, _, n in SITES)} call found in {len(SITES)} function")
+    total_calls = sum(expected for _, _, needles in SITES for _, expected in needles)
+    print(f"keep_sites: {total_calls} calls found in {len(SITES)} functions")
     if "--self-test" in sys.argv:
         failures = self_test()
         if failures:

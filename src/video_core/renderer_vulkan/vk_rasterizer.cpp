@@ -44,6 +44,7 @@
 #include "common/settings.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/buffer_cache/volatile_pages.h"
 #include "video_core/buffer_cache/word_manager.h"
 #include "video_core/gpu_logging/gpu_logging.h"
@@ -6221,6 +6222,32 @@ void RasterizerVulkan::NoteDirectGuestWrite(DAddr addr, u64 size) {
     buffer_cache.NoteGuestWrite(addr, size);
 }
 
+void RasterizerVulkan::NoteQuietUniformWrite(DAddr addr, u64 size) {
+    if (size == 0 || Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Off) {
+        return;
+    }
+    if (!render_thread || (render_thread->OnLender() && !render_thread->OnRender())) {
+        buffer_cache.NoteQuietUniformWrite(addr, size);
+    } else {
+        buffer_cache.NoteExternalUniformWrite(addr, size);
+    }
+}
+
+void RasterizerVulkan::NoteQuietUniformWriteRange(GPUVAddr gpu_addr, DAddr first_device, u64 size) {
+    if (size == 0 || Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Off) {
+        return;
+    }
+    const u64 page_off = gpu_addr & Core::DEVICE_PAGEMASK;
+    if (size <= Core::DEVICE_PAGESIZE - page_off) {
+        NoteQuietUniformWrite(first_device, size);
+        return;
+    }
+    VideoCommon::NoteMappedGuestWrite(*gpu_memory, gpu_addr, size,
+                                      [this](DAddr mapped_addr, u64 mapped_size) {
+                                          NoteQuietUniformWrite(mapped_addr, mapped_size);
+                                      });
+}
+
 void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     CatchUpRenderUnlessGuarded();
     if (addr == 0 || size == 0) {
@@ -6264,6 +6291,11 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
     const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                                       VideoCommon::BackStatsSelection::Level::Full);
     if (bits_say_quiet && !stats) {
+        if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+            for (const auto& [addr, size] : sequences) {
+                NoteQuietUniformWrite(addr, size);
+            }
+        }
         return;
     }
     // V10.3 item 4 (docs/speed-round.md), statistics only: whether the batch marked an image (the bank generation
@@ -6382,18 +6414,9 @@ bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
     if (!bits_say_quiet()) {
         return false;
     }
-    const auto note_quiet_uniform = [&] {
-        if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-            if (!render_thread || (render_thread->OnLender() && !render_thread->OnRender())) {
-                buffer_cache.NoteQuietUniformWrite(addr, size);
-            } else {
-                buffer_cache.NoteExternalQuietUniformWrite();
-            }
-        }
-    };
     if (!VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                         VideoCommon::BackStatsSelection::Level::Full)) {
-        note_quiet_uniform();
+        NoteQuietUniformWrite(addr, size);
         return true;
     }
     // The self-check (declared interference of the statistics: these queries and their locks): what each cache would find in
@@ -6431,7 +6454,7 @@ bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
         quiet_pages->Arm(addr, size);
     }
     if (first == VideoCommon::DrawShortcuts::FirstChange::None) {
-        note_quiet_uniform();
+        NoteQuietUniformWrite(addr, size);
         return true;
     }
     return false;
@@ -7796,7 +7819,11 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
             !pipeline_cache.HasPendingRemovals()) {
             const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
             VideoCommon::BackStats::NoteUnifiedMemoryWrite(*inline_device, copy_size);
-            gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
+            {
+                const auto uniform_write = buffer_cache.BeginExternalUniformWrite();
+                gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
+                NoteQuietUniformWriteRange(address, *inline_device, copy_size);
+            }
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_without_catch_up, 1);
             }
@@ -7851,6 +7878,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     const bool quiet_stats = defer == 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                                                        VideoCommon::BackStatsSelection::Level::Full);
     if (bits_say_quiet && !quiet_stats) {
+        NoteQuietUniformWriteRange(address, *cpu_addr, copy_size);
         return;
     }
     // docs/draw-path-plan.md 18.2 item 5 (ID-0) and 20.1: what each cache finds in the range's pages, asked before it is told,

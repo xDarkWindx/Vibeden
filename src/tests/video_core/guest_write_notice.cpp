@@ -76,3 +76,91 @@ TEST_CASE("approximate texture writes cannot prove a concurrent uniform write", 
     CHECK(log.Classify(next_drain, approximate, row, row + 4) == Mismatch::GlobalEpoch);
     CHECK(log.Classify(next_drain, approximate, row + 0x80, row + 0x84) == Mismatch::MissedInvalidation);
 }
+
+TEST_CASE("guest write notice: overlapping query semi-flush, quiet invalidation and inline uploads invalidate a retained "
+          "uniform on the same tick",
+          "[guest-write-notice]") {
+    using Mismatch = VideoCommon::VerifyUniformWriteLog::Mismatch;
+    struct RetainedUniformModel {
+        struct Slot {
+            DAddr addr{};
+            u32 size{};
+            u64 tick{};
+            bool valid{};
+        };
+        Slot kept{};
+        u64 current_tick{1};
+        std::vector<std::pair<DAddr, u64>> pending_quiet;
+        VideoCommon::VerifyUniformWriteLog verify_log;
+
+        void Bind(DAddr addr, u32 size) {
+            kept = Slot{addr, size, current_tick, true};
+        }
+        void DrainBeforeSecondBind() {
+            (void)verify_log.DrainStage([&] {
+                for (const auto& [w_addr, w_size] : pending_quiet) {
+                    if (kept.valid && kept.addr < w_addr + w_size && w_addr < kept.addr + kept.size) {
+                        kept.valid = false;
+                    }
+                }
+                pending_quiet.clear();
+            });
+        }
+        bool CanReuse(DAddr addr, u32 size) {
+            DrainBeforeSecondBind();
+            return kept.valid && kept.tick == current_tick && kept.addr == addr && kept.size == size;
+        }
+        void NoteQuiet(DAddr addr, u64 size) {
+            if (size != 0) {
+                pending_quiet.emplace_back(addr, size);
+            }
+        }
+        void NoteExternal(DAddr addr, u64 size) {
+            if (size == 0) {
+                return;
+            }
+            verify_log.PublishWrite(addr, addr + size, [&] {
+                pending_quiet.emplace_back(addr, size);
+                return false;
+            });
+        }
+    };
+
+    SECTION("SemiFlushQueryDirty 4-byte and 8-byte external writes invalidate retained uniform and record verify scope") {
+        for (const u64 write_size : {u64{4}, u64{8}}) {
+            RetainedUniformModel model;
+            model.Bind(0x2000, 0x100);
+            const u64 before = model.verify_log.DrainStage([] {});
+            {
+                const VideoCommon::VerifyUniformWriteLog::WriteScope scope{&model.verify_log};
+                CHECK_FALSE(model.verify_log.Read([] {}).has_value());
+                model.NoteExternal(0x2040, write_size);
+            }
+            const u64 after = *model.verify_log.Read([] {});
+            CHECK(model.verify_log.Classify(before, after, 0x2040, 0x2040 + write_size) ==
+                  Mismatch::ConcurrentExternalWrite);
+            CHECK_FALSE(model.CanReuse(0x2000, 0x100));
+        }
+    }
+
+    SECTION("InnerInvalidation quiet batch invalidates overlapping retained uniform on the same tick") {
+        RetainedUniformModel model;
+        model.Bind(0x3000, 0x100);
+        const std::vector<std::pair<DAddr, std::size_t>> sequences{{0x1000, 0x40}, {0x3080, 0x10}};
+        for (const auto& [addr, size] : sequences) {
+            model.NoteQuiet(addr, size);
+        }
+        CHECK_FALSE(model.CanReuse(0x3000, 0x100));
+    }
+
+    SECTION("AccelerateInlineToMemory across a GPU page boundary invalidates the uniform on the second segment") {
+        ModelMemory memory;
+        // GPU [0x1000'0fe0, +0x40) splits into device [0xfe0, +0x20) and non-contiguous [0x5000, +0x20).
+        memory.segments = {{0x1000'0fe0, 0x20}, {0x1000'5000, 0x20}};
+        RetainedUniformModel model;
+        model.Bind(0x5000, 0x100);
+        VideoCommon::NoteMappedGuestWrite(memory, 0x1000'0fe0, 0x40,
+                                          [&](DAddr addr, u64 size) { model.NoteQuiet(addr, size); });
+        CHECK_FALSE(model.CanReuse(0x5000, 0x100));
+    }
+}

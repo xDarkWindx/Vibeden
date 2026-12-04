@@ -896,12 +896,15 @@ bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLo
     if (True(query_base->flags & QueryFlagBits::IsFinalValueSynced) &&
         False(query_base->flags & QueryFlagBits::IsGuestSynced)) {
         auto* ptr = impl->device_memory.template GetPointer<u8>(query_base->guest_address);
+        const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
         if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
             std::memcpy(ptr, &query_base->value, sizeof(query_base->value));
+            impl->rasterizer.NoteExternalUniformWrite(query_base->guest_address, sizeof(query_base->value));
             return false;
         }
         u32 value_l = static_cast<u32>(query_base->value);
         std::memcpy(ptr, &value_l, sizeof(value_l));
+        impl->rasterizer.NoteExternalUniformWrite(query_base->guest_address, sizeof(value_l));
         return false;
     }
     return True(query_base->flags & QueryFlagBits::IsHostManaged) &&
