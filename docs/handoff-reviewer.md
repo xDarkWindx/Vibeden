@@ -1,6 +1,6 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-04. D1-B1 revisado em 10.225.
+Atualizado em 2026-12-04. Gates GR2/BW3 e correções de 10.226 revisados em 10.227.
 
 ## 1. Agora
 
@@ -13,6 +13,7 @@ Atualizado em 2026-12-04. D1-B1 revisado em 10.225.
 - EXP35. A peça 2 foi revertida em 10.87.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
 - D1-B1 aprovado no diff (10.225). Windows confere bytes e custo no FE e no Ocarina. DMA e aviso QMD aprovados em 10.224.
+- Deltas de inline e query aguardam fechamento dos dois bloqueios de 10.227. Scratch de serviço aprovado.
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).

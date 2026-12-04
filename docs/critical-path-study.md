@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | D1-B1 `aprovado` no diff. Faltam integridade e custo no Windows | 10.222, 10.224, 10.225 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | D1-B1, DMA e QMD aprovados no diff com validação integrada pendente. | 10.193–10.225 |
+| Desserialização (RFC externa) | Gates GR2/BW3 aprovados no diff. Deltas de inline e query bloqueados. D1-B1, DMA e QMD em validação integrada. | 10.193–10.227 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8731,3 +8731,72 @@ BW3 chegaram durante a auditoria. Seus diffs aguardam parecer próprio.
 **Rodou.** Sonda C++ com três corpos reais, mapa e caches simulados.
 Leitura das quatro partidas e cálculo na janela fim−36 s a fim−2 s
 dos CSVs. Nenhuma alteração ao emulador nem build/jogo nesta auditoria.
+
+### 10.227 Parecer dos gates GR2/BW3 e das correções de 10.226 (revisor, 2026-12-04)
+
+Base `c6f3d492`. GR2, BW3 como gates preparatórios e scratch de serviço
+aprovados no diff. Dois bloqueios nos deltas de inline e queries.
+
+- **[B] Upload inline, `6dd9ce3d`.** O caso esparso de 10.226 está coberto
+  quando o mapa permanece estável. O caminho rápido do Vulkan agora guarda
+  o destino antes do guard de render, que pode esperar durante um remapeamento.
+  Mesmo quando o guard detecta a mudança e espera, o upload e seus avisos
+  continuam com o endereço antigo. Antes, a escrita virtual consultava o
+  mapa após o guard. O caso pode deixar a página nova com bytes velhos e
+  alterar a página antiga. A rodada 6419ecd0 #06 registrou remaps no
+  próprio guard. A sonda confirmou a escolha da página antiga com o
+  remapeamento imposto nessa janela. Ela não mede a frequência de uploads
+  nessa intercalação (`vk_rasterizer.cpp:3039–3045,3148–3159,7889–7904,7941–7949`,
+  `guest_write_notice.h:81–130`). **Para fechar**, guardar uma tradução só
+  enquanto seu mapa estável cobrir a escolha da rota, a escrita e os avisos.
+  Se a espera mudar o mapa, refazer a decisão e escrever no mapa atual.
+  Manter a rota comum de uma página barata e testar o remap durante o guard.
+- **[B] Query, `577b4656`.** O diretório dos slots resolve a corrida de
+  crescimento e a busca de 4/16 bytes cobre a faixa correta. O novo semi-flush
+  grava o valor e marca o relatório como entregue, mas não avisa o canal
+  suspenso. Quando a fence chega, pula o único aviso. No acquire por igualdade,
+  se o valor avançar antes do próximo poll, consultar a RAM já não encontra
+  o valor aguardado. A sonda com a publicação e o latch reais confirmou que
+  o sinal desaparece, inclusive no relatório curto. O teste do delta confere
+  apenas que a segunda escrita foi suprimida
+  (`query_cache.h:388–406,909–948`, `query_publication.h:53–65,169–190`,
+  `front_wake.h:157–190`, `puller.cpp:503–530`).
+  **Para fechar**, emitir os efeitos completos de publicação no momento
+  correto uma única vez. Testar um canal já suspenso e o contador avançando
+  antes do poll. O horário publicado no relatório longo também precisa
+  respeitar a fase acordada no contrato.
+- **[D] Query.** A cobertura lógica de 16 B atravessa a página, mas o valor e
+  o timestamp são gravados por duas cópias de 8 B a partir de ponteiros crus.
+  Se uma das palavras começar nos quatro últimos bytes de uma página
+  descontínua, sua metade final ainda pode ir à página errada. O caso
+  de borda do teste cobre a busca, não a escrita. Verificar o alinhamento
+  aceito pelo hardware ou encaminhar as escritas para o mapa real.
+  Na invalidação, a largura é consultada duas vezes por entrada, sob
+  mutex. Se aparecer no perfil do Ocarina, guardar a largura imutável
+  no índice e fazer uma passagem (`query_cache_base.h:179–208`,
+  `query_cache.h:398–406,930–946`).
+- **GR2, `48125fe2`, aprovado como gate.** Rearma depois que a textura
+  modificada volta ao cache, inclusive no caminho esparso, e reaproveita
+  o mecanismo de armação existente (`texture_cache.h:3300–3329,3561–3584`).
+  A política `owner` ainda cai para `blanket`. A checagem em jogo é a
+  próxima evidência de cobertura de imagem. O ganho do modo seletivo
+  segue por medir depois da ativação.
+- **BW3, `d4fc45c5`, aprovado como gate.** O verificador recusa páginas
+  com downloads pendentes. A preparação cobre claims visíveis antes da
+  publicação e o caminho que marca a página depois de sincronizar.
+  O modo `self` segue sem chamador de produção. Na ativação, testar o
+  intervalo entre o claim, a escrita efetiva em RAM e o upload, com
+  download pendente. No FE, medir o saldo do custo sob a trava, sobretudo
+  a varredura em bindings grandes e a segunda sincronização, contra a
+  redução de espera do convidado (`buffer_cache.h:485–515,1674–1687,3782–3798,3945–3967`,
+  `word_manager.h:314–332`).
+- **Scratch do core 5, `7d9a21e3`, aprovado.** Threads de serviço passam
+  a usar scratch próprio nos dois caminhos restantes. A escrita mantém
+  a guarda do estado de coleção compartilhado. A invalidação segue pelo
+  rasterizador ou pela fila síncrona, com a mesma divisão de
+  responsabilidades (`memory.cpp:1242–1268,1383–1398`, `gpu.cpp:582–595`).
+
+**Rodou.** Conferência dos cinco diffs, chamadores e verificação do codador.
+Sonda C++ com a publicação, o latch e a tradução inicial reais, memória
+e remapeamento simulados. Confirmou a perda do aviso e o destino antigo
+após remap. Build integrado e jogo pendentes.
