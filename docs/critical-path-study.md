@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB2-A bloqueado no diff (UB2A-B4/B5, 10.216). UB2-B aprovado no diff em 10.217. HT3 liberado no desenho. Build MSVC ao fim da fila. | 10.193–10.217 |
+| Desserialização (RFC externa) | UB2-A/B e HT3 aprovados no diff. UB2A-B4/B5 fechados. Build e A/B no Windows pendentes. | 10.193–10.220 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8387,3 +8387,41 @@ Checagem de sintaxe de 11 arquivos e auditoria de 138 sítios sem achados.
 **Pendente.** Diff, execução Vulkan com staging coerente e não coerente,
 falhas de dispositivo, MSVC e medição no FE. O teste simulado não cobre
 a execução da fila pelo driver.
+
+### 10.220 Parecer dos diffs UB2-A e HT3 sobre `37dd4215` (revisor, 2026-12-04)
+
+**Veredito.** `aprovados` no diff `e14d36e8` (UB2-A) e `fd9ab264` (HT3).
+[B] abertos: nenhum. UB2A-B4 e UB2A-B5 fechados. Validação em jogo pendente.
+
+- **UB2A-B4 fechado.** O swizzle mantém a invalidação larga. No diagnóstico, uma
+  faixa aproximada intersectante é inconclusiva e uma faixa exata ainda comprova
+  concorrência dentro da janela (`vk_rasterizer.cpp:1589–1597`,
+  `verify_uniform_write_log.h:75–95`). A sonda conferiu sobreposição aproximada,
+  endereço adjacente, aviso exato tardio e aviso exato dentro da janela. Na rodada,
+  ler inconclusivos junto das comparações válidas. A cobertura ainda faz parte
+  do critério de promoção de UB2-A/B.
+- **UB2A-B5 fechado.** O download de buffer avisa por endereço de dispositivo no ato
+  da escrita, inclusive no percurso de uma página grande sem continuidade física,
+  que notifica só as partes copiadas. Um remap posterior aciona também a época
+  conservadora (`texture_cache.h:1500–1512`, `memory_manager.cpp:596–662`,
+  `device_memory_manager.inc:584–612`). O extrator de BC3-B7 voltou a passar.
+  Os testes de integração, os mutantes e a bateria de fences constam em 10.218.
+- **HT3.** A captura fixa a fonte sem tirá-la do cache. Recusa e falta de fonte saem
+  antes da reserva de staging. O play aplica a sobreposição após submissão, espera
+  e invalidação, fora das travas de cache. A soltura usa o tick gravado e o
+  fechamento limpa também os slots pulados pelo canal
+  (`vk_graphics_pipeline.cpp:753–839`, `vk_rasterizer.cpp:2227–2236,3208–3243,3934–4037`).
+  A saída recuperável reaproveita o replay do draw que falhou. A sonda conferiu
+  o roteamento dos ticks aberto e já submetido.
+- **[D] Custo de HT3 até o quadro.** Em `staged`, até tabelas limpas fazem o
+  percurso de intervalos exatos sob a trava de buffer. O caminho anterior
+  podia responder pela ausência de páginas modificadas
+  (`vk_graphics_pipeline.cpp:577–604,779–819`, `page_filtered_range_set.h:124–126`).
+  Medir esse custo junto de submissões, espera na render e cauda no FE,
+  comparando `staged` com `lend`. Se cair o número de draws emprestados e
+  o quadro não melhorar, conferir a frequência de submissões e o custo
+  da captura de tabelas limpas antes de ampliar o recorte.
+
+**Rodou.** Leitura dos dois diffs e dos chamadores, extrator de BC3-B7 e
+sonda C++ com quatro classificações e duas rotas de tick. Build MSVC, execução
+Vulkan com memória coerente e não coerente e A/B em jogo pendentes.

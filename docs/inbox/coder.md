@@ -3,10 +3,10 @@
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
 Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não descartar boas mudanças estruturais nem que liberem gargalos irmãos; conferir sempre regressão no caminho quente. Todo pacote novo entra com o padrão no caminho de hoje (exceto commits de padrão explicitamente liberados) e leva as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
-**UB2-A:** corrigir UB2A-B4/B5 do parecer 10.216. **UB2-B:** aprovado no diff em 10.217. Validação conjunta aguarda as correções de UB2-A.
+**UB2-A/B:** aprovados no diff em 10.217 e 10.220. Build e validação Windows pendentes.
 
-**HT3 liberado no desenho, após UB2-A/B:**
-- **`HT3` (`handle_table_read=staged`, 10.183 §2, 10.212 e contrato de 10.213):** E captura os bytes CPU e fixa as fontes sem removê-las. R grava a cópia e espera o tick fora das travas de cache. A referência da fonte segue o tick gravado, com limpeza da fatia e das referências em recusa, exceção e fechamento. Padrão `lend`.
+**HT3 aprovado no diff em 10.220:**
+- `fd9ab264`, `staged` aguarda validação no FE. Padrão `lend`.
 
 **Esperam rodada pós `DC3-F2 + FN2-F1 + GR1-F1 + BW-F1 + UB2-A/B`:** `U4` padrão (re-par de cauda no Ocarina), `GR2` (teste integrado + `verify=0`), `BW3` (`self`), `DC4b`, `IU1` (e `IU1-D1`); `DC4a` segue não liberado (`10.176` item 4).
 
