@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0, Dekker, `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` `aprovados` no diff (`10.196`–`10.206`). Delta `10.209` (`UB2A-B3`, cópia curta e janela sob trava do `verify`) no revisor; `HT3` liberado no codador. Build MSVC ao fim da fila. | 10.193–10.209 |
+| Desserialização (RFC externa) | UB0, Dekker, GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A aprovado no desenho em 10.210, com HT3 e UB2-A/B aguardando diff. Build MSVC ao fim da fila. | 10.193–10.210 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8052,3 +8052,31 @@ Adota integralmente a proposta de `10.208` para eliminar as duas intercalações
 3. **Relato e casos obrigatórios (`10.208`):**
    - Resumo de `UniformKeep` em `verify`/`pool-verify` imprime comparações conclusivas (`checked`), `concurrent_external_write`, `missed_invalidation` e os 3 subcontadores de `inconclusive` (`global_epoch`, `overflow`, `incomplete_pub`), com cobertura por jogo; promoção exige `missed_invalidation == 0` e cobertura conclusiva suficiente. Medição de desempenho em `on` e `pool` com A e B separados.
    - **Dois casos com ordem forçada (somados aos de `10.207` §3):** (1) produtor já iniciou (`VerifyExternalWriteScope`) e alterou RAM antes de o bind tomar `verify_log_mutex` → bind vê `inflight_writers != 0`, registra `inconclusive_incomplete_pub` e nunca produz falso `missed_invalidation`; (2) produtor inicia **depois** de o bind fechar `ReadBlockUnsafe` + `read_end_seq` (enquanto `VerifyKeptUniform` compara uma divergência pré-existente fora da trava) → `read_end_seq` já está fechado e o produtor posterior não transforma `missed_invalidation` em `inconclusive_incomplete_pub` nem em `concurrent_external_write`. Mutante novo: mover `ReadBlockUnsafe` ou a leitura de `inflight_writers` para fora da mesma seção crítica de `verify_log_mutex`.
+
+### 10.210 Parecer do delta 10.209 sobre `71316184` (revisor, 2026-12-04)
+
+**Veredito.** `aprovado` no desenho. [B] abertos: nenhum. Fechado `UB2A-B3`.
+Em `verify`, uma escrita já em curso torna a amostra inconclusiva antes da cópia.
+Um escritor que começa depois só publica fora da janela fechada. A sonda confirmou
+as duas ordens de 10.208 e a leitura após a publicação. O caminho `on`/`pool` fica
+fora do registro e das travas do diagnóstico. A implementação ainda passa pelo diff.
+
+- **[D] UB2A-D4 — contar perda só na janela da leitura.** O teste de estouro de 10.209 §2
+  também precisa de `read_end_seq > stage_drain_seq`. Em janela vazia, 513 ou mais
+  publicações depois da cópia podem mover `oldest_retained_seq` e produzir um
+  inconclusivo mesmo sem perda de informação daquela leitura. A sonda confirmou a
+  condição no modelo. Conferir no diff janela vazia com sobrescrita tardia e janela
+  não vazia com perda real. A ressalva fica no diagnóstico e tem correção local.
+- **[D] UB2A-D5 — conferir os caminhos frios da trava.** A leitura mapeada faz cópia
+  direta, mas `ReadBlockUnsafe` chama o log em página sem mapa
+  (`device_memory_manager.inc:541–579`, `logging.cpp:485–508`). No dreno, a invalidação
+  por índice também pode logar ao detectar desacordo
+  (`buffer_cache_base.h:798–868`). O texto do delta só descreve a rota normal.
+  No diff, manter formatação e saída de log fora da trava de verificação, preservando
+  o diagnóstico da falha. Não foi encontrada inversão atingível nas rotas conferidas.
+- **Desempenho.** A trava e as contagens servem à validação. Medir o ganho de A e B
+  separadamente em `on`/`pool`, com tempo de uniformes na GPUBack e cauda. Relatar
+  comparações válidas e inconclusivas por jogo junto de `missed_invalidation`.
+
+**Rodou.** Leitura do delta e dos chamadores, uma sonda C++ com dois casos concorrentes
+dirigidos e um caso de janela vazia. Implementação, build e medidas em jogo pendentes.

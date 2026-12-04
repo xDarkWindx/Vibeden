@@ -4,7 +4,7 @@ Atualizado: 2026-12-03 · branch `dev`
 
 ## 1. Agora
 
-- **BW-F1:** entregue em verify (10.204). Diff aprovado em 10.206, Windows pendente. **UB2-A:** volta ao planejador pela classificação de verify (UB2A-B3).
+- **BW-F1:** entregue em verify (10.204). Diff aprovado em 10.206, Windows pendente. **UB2-A:** desenho aprovado em 10.210, liberado para implementação.
 
 - **GR1-F1:** entregue em verify (`cef42c45`, 10.201). Faltam diff e Windows.
 
