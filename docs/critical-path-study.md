@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0, Dekker, GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A/B em implementação. HT3 aprovado no desenho corrigido de 10.213. Build MSVC ao fim da fila. | 10.193–10.213 |
+| Desserialização (RFC externa) | UB2-A bloqueado no diff (UB2A-B4/B5, 10.216). UB2-B entregue e aguarda revisão. HT3 liberado no desenho. Build MSVC ao fim da fila. | 10.193–10.216 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8246,3 +8246,59 @@ arquivos e zero achados. A sonda executou os métodos do pool com índice real e
 staging simulado. Cobriu faixa adjacente, tamanho, colisão, troca de tick e
 preservação dos bytes até a conclusão simulada. **Pendente.** Revisão do diff,
 teste com GPU real, A/B e MSVC ao fim do lote. HT3 segue 10.212/10.213.
+
+### 10.216 Parecer do diff UB2-A `a27a74c6` sobre `96b40ce9` (revisor, 2026-12-04)
+
+**Veredito.** `bloqueado` no diff. [B] abertos: UB2A-B4 e UB2A-B5.
+UB2-B foi entregue em separado e aguarda revisão. A validação de UB2-A e a promoção aguardam o fechamento.
+
+- **Publicação antes da primeira cópia, conferida.** O caminho de keep publica os
+  bits antes de ambas as primeiras cópias, e o produtor externo faz a cerca antes de
+  consultar o filtro (`buffer_cache.h:2647–2672`, `buffer_cache_base.h:713–755`).
+  O dreno continua por estágio (`buffer_cache.h:2473–2492`). Uma publicação com a
+  transição de bit já feita segue pelo filtro sem um RMW a cada cópia.
+- **[B] UB2A-B4 — a extensão da alocação de textura é usada como se fosse escrita exata.**
+  `DownloadMemory` e o coletor anunciam `image.guest_size_bytes` inteiro
+  (`texture_cache.h:227–235,1121–1130`). Uma textura linear pode ter largura e pitch
+  independentes (`image_info.cpp:82–90`). O swizzle escreve só os bytes de cada linha
+  e pula a folga do pitch (`util.cpp:510–529,583–589`). Se um UBO nessa folga já
+  divergia, um download entre o dreno e a leitura pode trocar
+  `missed_invalidation` por `concurrent_external_write`. A sonda com o helper e o
+  classificador reais confirmou o falso concorrente com uma faixa na folga. A janela
+  do histórico é correta, mas a faixa publicada nela pode absolver perda real.
+  **Fecha quando** a faixa do diagnóstico corresponder aos bytes gravados, ou avisos
+  aproximados forem inconclusivos. Testar uma escrita em linha e um UBO só na folga.
+  Eu manteria o aviso largo para invalidar no modo rápido e trataria a extensão
+  aproximada à parte no diagnóstico, sem publicar aviso por linha no caminho normal.
+- **[B] UB2A-B5 — a mudança no download esparso quebra a validação de BC3-B7 e descarta
+  um aviso que o fallback de UBO não repõe.** Em mapa estável, a escrita pula buracos,
+  enumera os segmentos mapeados e publica por faixa. Se o mapa mudou durante a cópia,
+  `NoteMappedGuestWriteChecked` pula toda a enumeração
+  (`guest_write_notice.h:29–46`), inclusive um segmento que continua mapeado quando
+  só outro trecho mudou. No ramo de download de buffer que já usava `NoteGuestWrite`
+  (`texture_cache.h:1500–1510`), isso substitui os avisos de geração por uma época só
+  de uniformes (`fence_manager.h:584–590`, `buffer_cache_base.h:352–356,758–768`).
+  A sonda reproduziu a supressão do aviso em uma faixa cujo endereço de dispositivo
+  permaneceu igual. Falta efeito em jogo, mas a obrigação anterior de BC3-B7 e seus
+  testes de integração deixaram de estar cobertos. `extract_hooks.py:85` aborta na
+  assinatura nova de `PopAsyncFlushes`; o mesmo extrator aceita a assinatura do pai.
+  A compilação de `fence_manager_deferred.cpp:67–91` com os stubs do harness falha
+  nos braços síncrono e assíncrono, por falta do fallback e da assinatura atualizada.
+  **Fecha quando** as duas baterias voltarem a exercitar o código real, incluindo um
+  pouso esparso com remap em outra parte do intervalo. Preservar os avisos de geração
+  para as escritas efetivas, ou invalidar conservadoramente esses consumidores também.
+  Eu reaproveitaria o aviso por endereço de dispositivo da própria escrita no braço
+  sob a trava do buffer. O fallback por época dos uniformes segue útil para a
+  tradução incerta, sem obrigar uma varredura global no caminho comum.
+- **[D] Custo de UB2-A.** A janela de leitura isola escritor ativo, exclui publicação
+  posterior e mantém logs fora da trava de diagnóstico. Em `on`, o descarte pelo
+  pré-filtro ainda paga uma cerca por report; no bind novo há a consulta do filtro e
+  uma segunda consulta em `SetUniformKeep`. Comparar com o pai em Ocarina e FE,
+  olhando keeps recuperados, tempo de uniformes na GPUBack, cauda, acerto do filtro
+  e frequência de dreno ou época conservadora. O resultado de `verify` serve à
+  cobertura de correção. O ganho deve sair de uma rodada separada em `on`.
+
+**Rodou.** Leitura do diff e chamadores, sonda C++ de duas condições com os headers
+reais, execução do extrator de BC3-B7 e compilação de sintaxe do teste de fences
+com os stubs do harness. Foram reproduzidas as duas falhas de validação. Build
+integrado, partidas e medição de desempenho no Windows pendentes.

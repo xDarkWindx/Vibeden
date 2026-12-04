@@ -5,7 +5,7 @@ Atualizado: 2026-12-04 · branch `dev`
 ## 1. Agora
 
 - **HT3:** liberado após UB2-A/B. Seguir a submissão de 10.212 e a correção de retenção e descartes de 10.213.
-- **UB2-A:** entregue em `a27a74c6` (10.214). Diff e validação em jogo pendentes.
+- **UB2-A:** diff `a27a74c6` bloqueado por UB2A-B4/B5 (10.216). Windows pendente.
 - **UB2-B:** entregue em `1b3e8e2c` (10.215). Diff e validação em jogo pendentes. MSVC ao fim do lote.
 - **GR1-F1, DC3-F2, FN2-F1, BW-F1:** diffs aprovados em 10.206, Windows pendente.
 - **UB0 e ordem Dekker:** entregues (10.193–10.194).

@@ -3,7 +3,7 @@
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
 Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não descartar boas mudanças estruturais nem que liberem gargalos irmãos; conferir sempre regressão no caminho quente. Todo pacote novo entra com o padrão no caminho de hoje (exceto commits de padrão explicitamente liberados) e leva as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
 
-**Agora: UB2-B em commit próprio.** UB2-A entregue em `a27a74c6` (10.214), em revisão de diff.
+**UB2-A:** corrigir UB2A-B4/B5 do parecer 10.216. **UB2-B:** entregue em `1b3e8e2c`, aguarda revisão (10.215).
 Usar o pool fixo de 64–128 fatias por tick, por `(DAddr, size)` e indexado por `UniformKeepPages`, de 10.187 §5 e as condições de 10.189 §4 e 10.210. Conferir no diff que o descarte da entrada preserva a vida da fatia até o tick do scheduler e que `pool-verify` confronta o candidato em sombra. Padrão `on`.
 
 **HT3 liberado no desenho, após UB2-A/B:**

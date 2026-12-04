@@ -4,7 +4,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora
 
 ## 1. Agora
 - **Seis diffs aprovados no `dev` (`10.196`/`10.197`/`10.206`):** `7a64354e` (`UB0`), `1d0715d3` (Dekker), `cef42c45` (`GR1-F1` `verify`), `1c76d897` (`DC3-F2`), `f43c9dce` (`FN2-F1`), `67b93a5f` (`BW-F1` `verify`). Build MSVC ao fim da fila.
-- **`UB2-A/B`:** aprovados no desenho (`10.210`, `0 [B]`), A entregue em `a27a74c6` (10.214), com pedido de revisão do diff. B liberado ao codador.
+- **UB2-A:** diff bloqueado em 10.216 pela classificação de textura e pela validação de BC3-B7. UB2-B entregue em `1b3e8e2c`, com diff pendente de revisão.
 - **HT3:** desenho fechado em 10.213 por pedido do usuário. A fonte fica fixada sem sair do cache; revisão do diff e Windows pendentes.
 - **Portões pós-Windows:** `U4` padrão espera re-par de cauda no Ocarina; `GR2` espera `GR1-F1` `verify=0` + teste integrado de texturas; `BW3` espera `BW-F1` `verify=0` + fronteira de dreno.
 - **Pendências antigas:** `D1-B1` (`10.67`), `perf_report` (`10.105`), páginas voláteis (`10.113`).
@@ -16,7 +16,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora
 `windows-pending.md`: build MSVC da leva (`UB0`, Dekker, `GR1-F1`, `DC3-F2`, `FN2-F1`, `BW-F1` + `UB2`/`HT3`) e rodada pós-leva + re-par de cauda `U4` no Ocarina; FE na AMD (`QCW`); `F1`/`Q1`/`T2`; Ocarina `High` sem grama; jogos secundários.
 
 ## 4. Passagens em aberto
-- **Revisor:** UB2-A agora; UB2-B e HT3 quando chegarem.
+- **Revisor:** fechamento de UB2A-B4/B5 e diffs de UB2-B e HT3.
 - **Codador:** implementar UB2-B e então HT3 (10.213).
 - **Testador:** `handoff-tester.md` (janela estacionária `end-36..end-2` no Ocarina).
 

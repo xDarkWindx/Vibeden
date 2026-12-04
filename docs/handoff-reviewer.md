@@ -1,6 +1,6 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-04. HT3 aprovado com retenção corrigida em 10.213.
+Atualizado em 2026-12-04. UB2-A bloqueado no diff em 10.216 (UB2A-B4 e UB2A-B5).
 
 ## 1. Agora
 
