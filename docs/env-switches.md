@@ -99,6 +99,7 @@ Sem apelido salvo `held_write_grain`. Regras gerais na seção `L4, onda 1` abai
 | `EDEN_TEXTURE_TABLE_STATS=1` | Loga a cada 4 s estatísticas das tabelas de texturas e bancos. |
 | `EDEN_LIST_DIAG=pop,blk[,blkcmp]` | Coerência das escritas seguradas (`list-diag-design.md` 12). Ajustes: `_SAMPLE` (padrão 8), `_SEED`, `_BLKCMP_SEED`, `_ODDS` (4), `_BUDGET` (5/s), `_BURST`, `_MAXBYTES` (4096). `blkcmp` faz `Finish` e zera queries de oclusão. |
 | `EDEN_LIST_DIAG=cmd` | A3/A4 opt-in (`gpu-produced-data-plan.md` 13.13–13.16): referência privada de command list (64 KiB, 1/s, burst 2, 250 ms). Faz submit/cópia/espera e perturba oclusão (7.5). |
+| `EDEN_DIAG_DELAY_RENDER_US=N`, `EDEN_DIAG_DELAY_BACK_US=N`, `EDEN_DIAG_DELAY_FENCE_US=N` | Desligadas (`0`, só diagnóstico, Vulkan; `N` de `0` a `100000` µs, inválido vira `LOG_ERROR` e `0`). Inserem espera ativa (sem segurar travas dos caches) por draw/dispatch em `GPURender` (`PlayPosted`), por draw/dispatch em `GPUBack` (`Draw`/`DispatchCompute`) ou por fence na thread de fences (`ReleaseThreadFunc`), para inverter/deslocar o gargalo relativo entre threads e observar políticas. **Interferência declarada (`AGENTS.md` 5.9):** altera tempo de quadro e ocupação da thread alvo; nunca usar em base de A/B. Log `[DiagDelay]` na abertura. **Destino:** remover após o diagnóstico de sensibilidade das políticas. |
 
 ### Removidas
 

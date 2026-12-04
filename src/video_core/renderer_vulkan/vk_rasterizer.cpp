@@ -1542,6 +1542,59 @@ struct RasterizerVulkan::PostedDraws {
     }
 };
 
+namespace {
+constexpr u32 kMaxDiagDelayUs = 100'000;
+
+u32 ParseDiagDelayUs(const char* name, const char* thread_label) noexcept {
+    const char* const raw = std::getenv(name);
+    if (raw == nullptr || raw[0] == '\0') {
+        return 0;
+    }
+    if (raw[0] == '-') {
+        LOG_ERROR(HW_GPU, "[DiagDelay] invalid {}='{}' (expected 0..{} us); disabled", name, raw, kMaxDiagDelayUs);
+        return 0;
+    }
+    char* end_ptr = nullptr;
+    const unsigned long long parsed = std::strtoull(raw, &end_ptr, 10);
+    if (end_ptr == raw || *end_ptr != '\0' || parsed > kMaxDiagDelayUs) {
+        LOG_ERROR(HW_GPU, "[DiagDelay] invalid {}='{}' (expected 0..{} us); disabled", name, raw, kMaxDiagDelayUs);
+        return 0;
+    }
+    const u32 us = static_cast<u32>(parsed);
+    if (us != 0) {
+        LOG_WARNING(HW_GPU,
+                    "[DiagDelay] {}={} us (diagnostic interference: busy-waits on {} thread outside cache locks; "
+                    "not for baseline measurement)",
+                    name, us, thread_label);
+    }
+    return us;
+}
+
+u32 DiagDelayRenderUs() noexcept {
+    static const u32 us = ParseDiagDelayUs("EDEN_DIAG_DELAY_RENDER_US", "GPURender");
+    return us;
+}
+
+u32 DiagDelayBackUs() noexcept {
+    static const u32 us = ParseDiagDelayUs("EDEN_DIAG_DELAY_BACK_US", "GPUBack");
+    return us;
+}
+
+u32 DiagDelayFenceUs() noexcept {
+    static const u32 us = ParseDiagDelayUs("EDEN_DIAG_DELAY_FENCE_US", "Fence");
+    return us;
+}
+
+void DiagDelaySpin(u32 us) noexcept {
+    if (us == 0) [[likely]] {
+        return;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
+    while (std::chrono::steady_clock::now() < deadline) {
+    }
+}
+} // namespace
+
 RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra::GPU& gpu_,
                                    Tegra::MaxwellDeviceMemoryManager& device_memory_,
                                    const Device& device_, MemoryAllocator& memory_allocator_,
@@ -1580,6 +1633,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     (void)LockHoldCensus::Enabled(); // EDEN_LOCK_HOLD_CENSUS=1: its log line and report hook before the first take
     (void)CatchUpCensus::Enabled();  // EDEN_CATCHUP_CENSUS=1: the same, for the E2 census
     (void)LotCensusReport::Enabled(); // EDEN_LOT_CENSUS=1: the same, for the SB1 census (its probes read the channel set below)
+    (void)DiagDelayRenderUs();
+    (void)DiagDelayBackUs();
+    fence_manager.SetDiagDelayUs(DiagDelayFenceUs());
     VideoCommon::BeginSessionVolatilePages(); // EDEN_VOLATILE_PAGES=1 only (critical-path-study.md 10.113)
     // docs/critical-path-study.md 8.6, SL-5: the slots of carried command list words, with gpu_written_lists=indirect only.
     if (Core::Policy::Session().gpu_written_lists_indirect) {
@@ -3444,8 +3500,10 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
 void RasterizerVulkan::PlayPosted(void* slot) {
     PostedSlot& posted_slot = *static_cast<PostedSlot*>(slot);
     if (posted_slot.kind == VideoCommon::RenderView::PacketKind::Draw) {
+        DiagDelaySpin(DiagDelayRenderUs());
         posted_slot.rasterizer->PlayDraw(posted_slot);
     } else if (posted_slot.kind == VideoCommon::RenderView::PacketKind::Dispatch) {
+        DiagDelaySpin(DiagDelayRenderUs());
         posted_slot.rasterizer->PlayDispatch(posted_slot);
     } else {
         posted_slot.rasterizer->PlayOutsideDraw(posted_slot);
@@ -4209,6 +4267,7 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
         NoteDiagSkipped(true);
         return;
     }
+    DiagDelaySpin(DiagDelayBackUs());
     // SL-5 (gpu_written_lists=indirect, the slots exist only then): an array draw may take carried words.
     if (list_slots && !is_indexed) [[unlikely]] {
         if (DrawCarried(instance_count)) {
@@ -5179,6 +5238,7 @@ void RasterizerVulkan::PlayDispatch(PostedSlot& slot) {
 }
 
 void RasterizerVulkan::DispatchCompute() {
+    DiagDelaySpin(DiagDelayBackUs());
     // docs/critical-path-study.md 10.153 DC3: a posted dispatch does not catch R up; a refusal takes the path of before.
     if (posted_dispatch_on && TryPostDispatch()) {
         return;

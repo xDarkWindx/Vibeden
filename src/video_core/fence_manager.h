@@ -427,6 +427,11 @@ public:
         };
     }
 
+    /// Temporary diagnostic switch (EDEN_DIAG_DELAY_FENCE_US): synthetic busy-wait on the fence release thread.
+    void SetDiagDelayUs(u32 us) noexcept {
+        diag_delay_us.store(us, std::memory_order_relaxed);
+    }
+
 protected:
     explicit FenceManager(VideoCore::RasterizerInterface& rasterizer_, Tegra::GPU& gpu_,
                           TTextureCache& texture_cache_, TBufferCache& buffer_cache_,
@@ -523,6 +528,11 @@ private:
             }
             if (!current_fence->IsStubbed()) {
                 WaitFence(current_fence);
+            }
+            if (const u32 delay_us = diag_delay_us.load(std::memory_order_relaxed); delay_us != 0) [[unlikely]] {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(delay_us);
+                while (std::chrono::steady_clock::now() < deadline) {
+                }
             }
             PopAsyncFlushes();
             for (auto& operation : current_operations) {
@@ -644,6 +654,8 @@ private:
     /// FN2: the render thread's waits for the two cache locks at a posted fence (LockCachesPosted).
     std::atomic<u64> posted_lock_waits{};
     std::atomic<u64> posted_lock_wait_ns{};
+    /// Temporary diagnostic switch (EDEN_DIAG_DELAY_FENCE_US): synthetic busy-wait per released fence.
+    std::atomic<u32> diag_delay_us{0};
     std::queue<TFence> fences;
     /// QC-1 (docs/draw-path-plan.md 32.96 item 1): vectors, not deques (an MSVC deque of 32-byte elements allocates a block
     /// per element), recycled through `spare_operations`.
