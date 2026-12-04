@@ -1555,11 +1555,33 @@ bool BufferCache<P>::DMACopyDevice(DAddr cpu_src_address, DAddr cpu_dest_address
 
 template <class P>
 bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
-    const std::optional<DAddr> cpu_dst_address = gpu_memory->GpuToCpuAddress(dst_address);
-    if (!cpu_dst_address) {
+    const size_t size = amount * sizeof(u32);
+    if (size == 0) {
         return false;
     }
-    return DMAClearDevice(*cpu_dst_address, amount, value);
+    const std::optional<DAddr> cpu_dst_address = gpu_memory->GpuToCpuAddress(dst_address);
+    if (cpu_dst_address && gpu_memory->DeviceContiguousSize(dst_address, size) >= size) {
+        return DMAClearDevice(*cpu_dst_address, amount, value);
+    }
+    // Discontinuous or partially unmapped GPU range: clear each contiguous mapped segment on its
+    // own device address so an adjacent device page outside the mapping is never touched.
+    bool all_cleared = true;
+    size_t covered = 0;
+    for (const auto& [seg_gpu, seg_size] : gpu_memory->GetSubmappedRange(dst_address, size)) {
+        const std::optional<DAddr> seg_dev = gpu_memory->GpuToCpuAddress(seg_gpu);
+        if (!seg_dev) {
+            all_cleared = false;
+            continue;
+        }
+        covered += seg_size;
+        if ((seg_size % sizeof(u32)) == 0) {
+            all_cleared &= DMAClearDevice(*seg_dev, seg_size / sizeof(u32), value);
+        } else {
+            WriteMemory(*seg_dev, seg_size);
+            all_cleared = false;
+        }
+    }
+    return all_cleared && covered == size;
 }
 
 template <class P>

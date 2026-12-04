@@ -35,6 +35,14 @@ MUTATIONS = {
     "keep-dma-clear-notes-words": ("    NoteGuestWrite(cpu_dst_address, size);\n", "    NoteGuestWrite(cpu_dst_address, amount);\n"),
     "dma-clear-checks-words": ("    const bool dest_dirty = IsRegionRegistered(cpu_dst_address, size);\n",
                                "    const bool dest_dirty = IsRegionRegistered(cpu_dst_address, amount);\n"),
+    "dma-clear-ignores-discontinuity": (
+        "    if (cpu_dst_address && gpu_memory->DeviceContiguousSize(dst_address, size) >= size) {\n"
+        "        return DMAClearDevice(*cpu_dst_address, amount, value);\n"
+        "    }\n",
+        "    if (cpu_dst_address) {\n"
+        "        return DMAClearDevice(*cpu_dst_address, amount, value);\n"
+        "    }\n",
+    ),
     "keep-dma-copy-not-noted": ("    NoteGuestWrite(cpu_dest_address, amount);\n    return true;", "    return true;"),
     "keep-dma-copy-notes-the-source": ("    NoteGuestWrite(cpu_dest_address, amount);\n    return true;", "    NoteGuestWrite(cpu_src_address, amount);\n    return true;"),
     "keep-download-not-noted": ("            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",

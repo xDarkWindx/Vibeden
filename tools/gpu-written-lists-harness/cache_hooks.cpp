@@ -375,9 +375,22 @@ struct HookCache {
     bool registered = true; ///< false: the buffer is gone (15.40)
     u64 registered_begin = Base;
     u64 registered_end = Base + Size;
+    /// Optional list of explicit registered [begin, end) device ranges; empty uses [registered_begin, registered_end).
+    std::vector<std::pair<u64, u64>> registered_ranges;
     bool cache_held_without_asking = false; ///< CpuWrite collects without OnCPUWrite (15.59 case)
     bool IsRegionRegistered(u64 address, u64 size) const {
-        return registered && address < registered_end && address + size > registered_begin;
+        if (!registered || size == 0) {
+            return false;
+        }
+        if (!registered_ranges.empty()) {
+            for (const auto& [begin, end] : registered_ranges) {
+                if (address < end && address + size > begin) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return address < registered_end && address + size > registered_begin;
     }
     void ClearDownload(u64, u64, VideoCommon::LotCensus::ClearSite = VideoCommon::LotCensus::ClearSite::WriteMemory) {}
     // BC3-B7: the members the extracted writers use. One buffer (the whole stand-in) and an identity GPU mapping.
@@ -406,14 +419,67 @@ struct HookCache {
         bool has_deleted_buffers{};
     } channel_state_storage;
     Channel* channel_state = &channel_state_storage;
-    /// Identity, except the page a case remapped (10.138 B2a: the service moves a translation after the last check).
+    /// Identity, except the page a case remapped (10.138 B2a: the service moves a translation after the last check), or
+    /// an explicit per-page map (10.223: discontinuous virtual-to-device crossings and unmapped holes).
     struct GpuMemory {
         std::optional<std::pair<GPUVAddr, DAddr>> remapped_page;
+        bool use_page_map = false;
+        std::vector<std::pair<GPUVAddr, DAddr>> page_map;
+
         std::optional<DAddr> GpuToCpuAddress(GPUVAddr address) const {
+            if (use_page_map) {
+                const GPUVAddr vpage = Common::AlignDown(address, Page);
+                for (const auto& [gpu_page, dev_page] : page_map) {
+                    if (gpu_page == vpage) {
+                        return dev_page + (address % Page);
+                    }
+                }
+                return std::nullopt;
+            }
             if (remapped_page && address / Page == remapped_page->first / Page) {
                 return remapped_page->second + address % Page;
             }
             return address;
+        }
+
+        std::size_t DeviceContiguousSize(GPUVAddr address, std::size_t max_size) const {
+            const std::optional<DAddr> start = GpuToCpuAddress(address);
+            if (!start) {
+                return 0;
+            }
+            std::size_t length = 0;
+            while (length < max_size) {
+                const GPUVAddr current = address + length;
+                const std::optional<DAddr> device = GpuToCpuAddress(current);
+                if (!device || *device != *start + length) {
+                    break;
+                }
+                length += Page - (current % Page);
+            }
+            return std::min(length, max_size);
+        }
+
+        boost::container::small_vector<std::pair<GPUVAddr, std::size_t>, 32> GetSubmappedRange(
+            GPUVAddr address, std::size_t size) const {
+            boost::container::small_vector<std::pair<GPUVAddr, std::size_t>, 32> result;
+            std::optional<DAddr> expected_dev;
+            while (size != 0) {
+                const std::size_t piece = std::min<std::size_t>(size, Page - (address % Page));
+                const std::optional<DAddr> dev = GpuToCpuAddress(address);
+                if (dev) {
+                    if (expected_dev && *expected_dev == *dev && !result.empty()) {
+                        result.back().second += piece;
+                    } else {
+                        result.emplace_back(address, piece);
+                    }
+                    expected_dev = *dev + piece;
+                } else {
+                    expected_dev = std::nullopt;
+                }
+                address += piece;
+                size -= piece;
+            }
+            return result;
         }
     } gpu_memory_storage;
     GpuMemory* gpu_memory = &gpu_memory_storage;
@@ -1707,6 +1773,77 @@ struct RemapConstSite {
 #include "remap_const_branch.inc"
     }
 };
+
+/// Same extracted remap_const block of MaxwellDMA::Launch, wired to the real HookCache::DMAClear and its GpuMemory so
+/// discontinuous virtual-to-device crossings test the acceleration and RAM fallback together (10.223).
+struct HookCacheRemapConstSite {
+    explicit HookCacheRemapConstSite(HookCache& cache_) : cache{cache_}, rasterizer_storage{cache_}, memory_manager{cache_} {}
+    HookCache& cache;
+    struct Regs {
+        struct {
+            u32 remap_enable;
+        } launch_dma;
+        RemapConst remap_const;
+        GPUVAddr offset_out;
+        u32 line_length_in;
+    } regs{};
+    struct Accelerate {
+        explicit Accelerate(HookCache& cache_) : cache{cache_} {}
+        HookCache& cache;
+        bool last_clear_result = false;
+        bool BufferClear(GPUVAddr address, u32 amount, u32 value) {
+            last_clear_result = cache.DMAClear(address, amount, value);
+            return last_clear_result;
+        }
+    };
+    struct Rasterizer {
+        explicit Rasterizer(HookCache& cache_) : accelerate{cache_} {}
+        Accelerate accelerate;
+        std::vector<std::pair<DAddr, u64>> notes;
+        Accelerate& AccessAccelerateDMA() {
+            return accelerate;
+        }
+        void NoteDirectGuestWrite(DAddr address, u64 size) {
+            notes.emplace_back(address, size);
+        }
+    } rasterizer_storage;
+    Rasterizer* rasterizer = &rasterizer_storage;
+    struct ReadBuffer {
+        std::vector<u8> bytes;
+        void resize_destructive(std::size_t size) {
+            bytes.resize(size);
+        }
+        u8* data() {
+            return bytes.data();
+        }
+    } read_buffer;
+    struct MemoryBridge {
+        explicit MemoryBridge(HookCache& cache_) : cache{cache_} {}
+        HookCache& cache;
+        auto GetSubmappedRange(GPUVAddr address, std::size_t size) const {
+            return cache.gpu_memory->GetSubmappedRange(address, size);
+        }
+        std::optional<DAddr> GpuToCpuAddress(GPUVAddr address) const {
+            return cache.gpu_memory->GpuToCpuAddress(address);
+        }
+        void WriteBlockUnsafe(GPUVAddr address, const u8* data, std::size_t size) {
+            std::size_t pos = 0;
+            while (pos < size) {
+                const std::size_t piece = std::min<std::size_t>(size - pos, Page - ((address + pos) % Page));
+                if (const auto dev = GpuToCpuAddress(address + pos)) {
+                    for (std::size_t i = 0; i < piece; ++i) {
+                        cache.guest[HookCache::At(*dev + i)] = data[pos + i];
+                    }
+                }
+                pos += piece;
+            }
+        }
+    } memory_manager;
+
+    void Run() {
+#include "remap_const_branch.inc"
+    }
+};
 #undef ASSERT
 } // namespace
 } // namespace VideoCommon
@@ -1818,6 +1955,168 @@ TEST_CASE("keep writers: remap_const notes the bytes it stored for components of
         site.Run();
         CHECK(site.memory_manager.written.empty());
         CHECK(site.rasterizer_storage.notes.empty());
+    }
+}
+
+// docs/critical-path-study.md 10.223: DMAClear must never accelerate across a device-address discontinuity onto an
+// adjacent registered page outside the virtual mapping. Three device pages: A (mapped at vpage0), B = A + Page
+// (adjacent to A, registered, NOT mapped), C (non-adjacent, mapped at vpage1).
+TEST_CASE("keep writers: DMAClear respects virtual-to-device continuity across page boundaries",
+          "[gpu-written-hooks][keep-writers]") {
+    constexpr GPUVAddr vpage0 = 0x1000;
+    constexpr GPUVAddr vpage1 = 0x2000;
+    constexpr GPUVAddr dst = vpage0 + 0xff0; // 16 bytes before the page boundary
+    constexpr u32 words = 8;                 // 32 bytes: 16 B on vpage0, 16 B on vpage1
+    constexpr u32 fill_value = 0x12345678;
+    constexpr DAddr pageA = HookCache::Base;
+    constexpr DAddr pageB = HookCache::Base + Page;     // adjacent to A, outside the discontinuous mapping
+    constexpr DAddr pageC = HookCache::Base + 3 * Page; // non-adjacent to A and B
+
+    const auto check_le_fill = [](const HookCache& c, DAddr addr, std::size_t bytes) {
+        const std::array<u8, 4> pattern{0x78, 0x56, 0x34, 0x12};
+        for (std::size_t i = 0; i < bytes; ++i) {
+            CHECK(c.guest[HookCache::At(addr + i)] == pattern[i % 4]);
+        }
+    };
+    const auto seed_pageB = [&](HookCache& c) {
+        for (std::size_t i = 0; i < 0x20; ++i) {
+            c.guest[HookCache::At(pageB + i)] = 0xee;
+        }
+        GpuModify(c, pageB, 0x20);
+    };
+    const auto check_pageB_untouched = [&](const HookCache& c) {
+        CHECK(c.AnyGpu(pageB, 0x20));
+        for (std::size_t i = 0; i < 0x20; ++i) {
+            CHECK(c.guest[HookCache::At(pageB + i)] == 0xee);
+        }
+        for (const auto& clear : c.runtime.clears) {
+            const DAddr begin = HookCache::Base + clear.offset;
+            const DAddr end = begin + clear.size;
+            CHECK_FALSE((begin < pageB + Page && end > pageB));
+        }
+        for (const auto& [addr, sz] : c.guest_writes) {
+            CHECK_FALSE((addr < pageB + Page && addr + sz > pageB));
+        }
+    };
+    const auto run_remap = [&](HookCache& c) {
+        VideoCommon::HookCacheRemapConstSite site{c};
+        site.regs.launch_dma.remap_enable = 1;
+        site.regs.remap_const.dst_x = VideoCommon::RemapConst::Swizzle::CONST_A;
+        site.regs.remap_const.component_size_minus_one = 3; // 4-byte components
+        site.regs.remap_const.remap_consta_value = fill_value;
+        site.regs.offset_out = dst;
+        site.regs.line_length_in = words;
+        site.Run();
+        return site;
+    };
+
+    SECTION("a) A unregistered, B registered, C unregistered: B untouched and remap_const notifies A and C") {
+        HookCache c;
+        c.gpu_memory_storage.use_page_map = true;
+        c.gpu_memory_storage.page_map = {{vpage0, pageA}, {vpage1, pageC}};
+        c.registered_ranges = {{pageB, pageB + Page}};
+        seed_pageB(c);
+
+        const auto site = run_remap(c);
+        CHECK_FALSE(site.rasterizer_storage.accelerate.last_clear_result);
+        CHECK(c.runtime.clears.empty());
+        CHECK(c.guest_writes.empty());
+        check_pageB_untouched(c);
+        check_le_fill(c, pageA + 0xff0, 16);
+        check_le_fill(c, pageC, 16);
+        CHECK(site.rasterizer_storage.notes == Notes{{pageA + 0xff0, 16}, {pageC, 16}});
+    }
+
+    SECTION("b) A unregistered, B registered, C registered: only C cleared, returns false so remap_const notifies A and C") {
+        HookCache c;
+        c.gpu_memory_storage.use_page_map = true;
+        c.gpu_memory_storage.page_map = {{vpage0, pageA}, {vpage1, pageC}};
+        c.registered_ranges = {{pageB, pageB + Page}, {pageC, pageC + Page}};
+        seed_pageB(c);
+        GpuModify(c, pageC, 16);
+
+        const auto site = run_remap(c);
+        CHECK_FALSE(site.rasterizer_storage.accelerate.last_clear_result);
+        REQUIRE(c.runtime.clears.size() == 1);
+        CHECK(c.runtime.clears[0].offset == pageC - HookCache::Base);
+        CHECK(c.runtime.clears[0].size == 16);
+        CHECK(c.runtime.clears[0].value == fill_value);
+        CHECK(c.guest_writes == Writes{{pageC, 16}});
+        CHECK_FALSE(c.AnyGpu(pageC, 16));
+        check_pageB_untouched(c);
+        check_le_fill(c, pageA + 0xff0, 16);
+        check_le_fill(c, pageC, 16);
+        CHECK(site.rasterizer_storage.notes == Notes{{pageA + 0xff0, 16}, {pageC, 16}});
+    }
+
+    SECTION("c) A registered, B registered, C registered: clears A+0xff0 and C separately, never B, returns true") {
+        HookCache c;
+        c.gpu_memory_storage.use_page_map = true;
+        c.gpu_memory_storage.page_map = {{vpage0, pageA}, {vpage1, pageC}};
+        c.registered_ranges = {{pageA, pageA + Page}, {pageB, pageB + Page}, {pageC, pageC + Page}};
+        seed_pageB(c);
+        GpuModify(c, pageA + 0xff0, 16);
+        GpuModify(c, pageC, 16);
+
+        const auto site = run_remap(c);
+        CHECK(site.rasterizer_storage.accelerate.last_clear_result);
+        REQUIRE(c.runtime.clears.size() == 2);
+        CHECK(c.runtime.clears[0].offset == pageA + 0xff0 - HookCache::Base);
+        CHECK(c.runtime.clears[0].size == 16);
+        CHECK(c.runtime.clears[0].value == fill_value);
+        CHECK(c.runtime.clears[1].offset == pageC - HookCache::Base);
+        CHECK(c.runtime.clears[1].size == 16);
+        CHECK(c.runtime.clears[1].value == fill_value);
+        CHECK(c.guest_writes == Writes{{pageA + 0xff0, 16}, {pageC, 16}});
+        CHECK_FALSE(c.AnyGpu(pageA + 0xff0, 16));
+        CHECK_FALSE(c.AnyGpu(pageC, 16));
+        check_pageB_untouched(c);
+        CHECK(site.rasterizer_storage.notes.empty());
+    }
+
+    SECTION("d) contiguous multi-page range: fast path in bytes clears all 32 B and returns true") {
+        HookCache c;
+        c.gpu_memory_storage.use_page_map = true;
+        c.gpu_memory_storage.page_map = {{vpage0, pageA}, {vpage1, pageB}};
+        c.registered_ranges = {{pageB, pageB + Page}};
+        GpuModify(c, pageB, 16);
+
+        const auto site = run_remap(c);
+        CHECK(site.rasterizer_storage.accelerate.last_clear_result);
+        REQUIRE(c.runtime.clears.size() == 1);
+        CHECK(c.runtime.clears[0].offset == pageA + 0xff0 - HookCache::Base);
+        CHECK(c.runtime.clears[0].size == words * sizeof(u32));
+        CHECK(c.runtime.clears[0].value == fill_value);
+        CHECK(c.guest_writes == Writes{{pageA + 0xff0, words * sizeof(u32)}});
+        CHECK_FALSE(c.AnyGpu(pageB, 16));
+        CHECK(site.rasterizer_storage.notes.empty());
+    }
+
+    SECTION("edge cases: zero amount, partially unmapped, and unaligned discontinuous segment") {
+        HookCache c;
+        c.gpu_memory_storage.use_page_map = true;
+        c.gpu_memory_storage.page_map = {{vpage0, pageA}}; // vpage1 unmapped
+        c.registered_ranges = {{pageA, pageA + Page}};
+        CHECK_FALSE(c.DMAClear(dst, 0, fill_value));
+        CHECK(c.runtime.clears.empty());
+        CHECK_FALSE(c.DMAClear(dst, words, fill_value));
+        REQUIRE(c.runtime.clears.size() == 1);
+        CHECK(c.runtime.clears[0].offset == pageA + 0xff0 - HookCache::Base);
+        CHECK(c.runtime.clears[0].size == 16);
+
+        // Unaligned crossing (2 bytes on A + 14 bytes on C): invalidates both via WriteMemory and returns false.
+        HookCache unaligned;
+        unaligned.gpu_memory_storage.use_page_map = true;
+        unaligned.gpu_memory_storage.page_map = {{vpage0, pageA}, {vpage1, pageC}};
+        unaligned.registered_ranges = {{pageA, pageA + Page}, {pageB, pageB + Page}, {pageC, pageC + Page}};
+        seed_pageB(unaligned);
+        GpuModify(unaligned, pageA + 0xffe, 2);
+        GpuModify(unaligned, pageC, 14);
+        CHECK_FALSE(unaligned.DMAClear(vpage0 + 0xffe, 4, fill_value));
+        CHECK(unaligned.runtime.clears.empty());
+        CHECK_FALSE(unaligned.AnyGpu(pageA + 0xffe, 2));
+        CHECK_FALSE(unaligned.AnyGpu(pageC, 14));
+        check_pageB_untouched(unaligned);
     }
 }
 
