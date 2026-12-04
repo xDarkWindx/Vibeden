@@ -3,7 +3,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <optional>
+#include <span>
 
 #include "common/common_types.h"
 #include "video_core/render_pages.h"
@@ -69,6 +73,60 @@ void NoteUnboundWordWriteChecked(MemoryManager& memory, GPUVAddr gpu_address, u6
         publish(*device);
     } else {
         fallback();
+    }
+}
+
+/// Returns the starting device address iff `[gpu_address, gpu_address + size)` is non-empty, mapped,
+/// and backed by one contiguous device-memory range. Avoids walking the page table when the range
+/// fits within a single 4 KiB GPU page.
+template <typename MemoryManager>
+[[nodiscard]] std::optional<DAddr> TryContiguousInlineDeviceRange(MemoryManager& memory,
+                                                                  GPUVAddr gpu_address, u64 size) {
+    if (size == 0) {
+        return std::nullopt;
+    }
+    const auto first_device = memory.GpuToCpuAddress(gpu_address);
+    if (!first_device) {
+        return std::nullopt;
+    }
+    constexpr u64 page_size = u64{1} << RenderPages::kPageBits;
+    constexpr u64 page_mask = page_size - 1;
+    const bool same_page = size <= page_size && (gpu_address & page_mask) <= page_size - size;
+    if (same_page || memory.DeviceContiguousSize(gpu_address, size) >= size) {
+        return first_device;
+    }
+    return std::nullopt;
+}
+
+/// Walks each mapped contiguous device segment of `[gpu_address, gpu_address + data.size())`, invoking
+/// `apply(segment_gpu, segment_device, segment_bytes)`. Contiguous ranges take a zero-allocation single
+/// call; discontinuous or sparse ranges slice `data` by `segment_gpu - gpu_address` so unmapped holes
+/// are skipped without shifting subsequent source bytes.
+template <typename MemoryManager, typename Apply>
+void ForEachInlineMappedSegment(MemoryManager& memory, GPUVAddr gpu_address, std::span<const u8> data,
+                                Apply&& apply) {
+    if (data.empty()) {
+        return;
+    }
+    if (const auto device = TryContiguousInlineDeviceRange(memory, gpu_address, data.size())) {
+        apply(gpu_address, *device, data);
+        return;
+    }
+    for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_address, data.size())) {
+        if (segment_size == 0 || segment_gpu < gpu_address) {
+            continue;
+        }
+        const u64 offset = segment_gpu - gpu_address;
+        if (offset >= data.size()) {
+            continue;
+        }
+        const u64 clamped = (std::min)(static_cast<u64>(segment_size), static_cast<u64>(data.size()) - offset);
+        const auto segment_device = memory.GpuToCpuAddress(segment_gpu);
+        if (!segment_device) {
+            continue;
+        }
+        apply(segment_gpu, *segment_device,
+              data.subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(clamped)));
     }
 }
 

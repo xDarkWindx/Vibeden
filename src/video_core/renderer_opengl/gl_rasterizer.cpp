@@ -20,6 +20,7 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/policy_registry.h"
+#include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
@@ -779,24 +780,29 @@ Tegra::Engines::AccelerateDMAInterface& RasterizerOpenGL::AccessAccelerateDMA() 
 
 void RasterizerOpenGL::AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                                 std::span<const u8> memory) {
-    auto cpu_addr = gpu_memory->GpuToCpuAddress(address);
-    if (!cpu_addr) [[unlikely]] {
-        gpu_memory->WriteBlock(address, memory.data(), copy_size);
+    if (copy_size == 0) {
         return;
     }
-    gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
-    {
-        std::unique_lock lock{buffer_cache.mutex};
-        if (!buffer_cache.InlineMemory(*cpu_addr, copy_size, memory)) {
-            buffer_cache.WriteMemory(*cpu_addr, copy_size);
-        }
-    }
-    {
-        std::scoped_lock lock_texture{texture_cache.mutex};
-        texture_cache.WriteMemory(*cpu_addr, copy_size);
-    }
-    shader_cache.InvalidateRegion(*cpu_addr, copy_size);
-    query_cache.InvalidateRegion(*cpu_addr, copy_size);
+    // Apply guest write and cache notices per mapped contiguous device segment so discontinuous or sparse GPU
+    // mappings never corrupt adjacent device pages or miss non-contiguous targets.
+    VideoCommon::ForEachInlineMappedSegment(
+        *gpu_memory, address, memory.subspan(0, copy_size),
+        [&]([[maybe_unused]] GPUVAddr seg_gpu, DAddr seg_device, std::span<const u8> seg_bytes) {
+            const std::size_t seg_size = seg_bytes.size();
+            device_memory.WriteBlockUnsafe(seg_device, seg_bytes.data(), seg_size);
+            {
+                std::unique_lock lock{buffer_cache.mutex};
+                if (!buffer_cache.InlineMemory(seg_device, seg_size, seg_bytes)) {
+                    buffer_cache.WriteMemory(seg_device, seg_size);
+                }
+            }
+            {
+                std::scoped_lock lock_texture{texture_cache.mutex};
+                texture_cache.WriteMemory(seg_device, seg_size);
+            }
+            shader_cache.InvalidateRegion(seg_device, seg_size);
+            query_cache.InvalidateRegion(seg_device, seg_size);
+        });
 }
 
 std::optional<FramebufferTextureInfo> RasterizerOpenGL::AccelerateDisplay(

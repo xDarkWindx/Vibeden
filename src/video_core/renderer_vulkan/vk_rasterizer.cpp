@@ -7876,6 +7876,10 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.inline_upload_runs.uploads, 1);
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.inline_upload_runs.bytes, copy_size);
     }
+    if (copy_size == 0) {
+        return;
+    }
+    const std::span<const u8> source_bytes = memory.subspan(0, copy_size);
     // XP-3 C2-4 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on): an inline upload to pages no cache holds
     // anything on (every page quiet, no shader removal pending, the statistics' comparison off) is written by E without
     // catching the render thread up: R's earlier packets reach those pages through no cache. Anything else catches up first,
@@ -7885,15 +7889,18 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                                                         VideoCommon::BackStatsSelection::Level::Full);
     if (without_defer) {
         VideoCommon::QuietPages* const pages = VideoCommon::SessionQuietPages();
-        const auto inline_device = gpu_memory->GpuToCpuAddress(address);
+        // Contiguity must be proven before testing AllQuiet(*inline_device, copy_size): a discontinuous GPU mapping
+        // would otherwise probe adjacent quiet pages instead of the real second target page.
+        const auto inline_device = VideoCommon::TryContiguousInlineDeviceRange(*gpu_memory, address, copy_size);
         if (pages != nullptr && inline_device && !compare && pages->AllQuiet(*inline_device, copy_size) &&
             !pipeline_cache.HasPendingRemovals()) {
             const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
             VideoCommon::BackStats::NoteUnifiedMemoryWrite(*inline_device, copy_size);
+            VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size);
             {
                 const auto uniform_write = buffer_cache.BeginExternalUniformWrite();
-                gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
-                NoteQuietUniformWriteRange(address, *inline_device, copy_size);
+                device_memory.WriteBlockUnsafe(*inline_device, source_bytes.data(), copy_size);
+                NoteQuietUniformWrite(*inline_device, copy_size);
             }
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_without_catch_up, 1);
@@ -7917,14 +7924,6 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     CatchUpCensus::NoteBlit(CatchUpCensus::Blit::InlineToMemory, render_thread_on, render_thread.get(), false);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
-    auto cpu_addr = gpu_memory->GpuToCpuAddress(address);
-    if (!cpu_addr) [[unlikely]] {
-        gpu_memory->WriteBlock(address, memory.data(), copy_size);
-        return;
-    }
-    // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: an inline upload is a write by command.
-    VideoCommon::BackStats::NoteUnifiedMemoryWrite(*cpu_addr, copy_size);
-    gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
     // EDEN_INLINE_DEFER (from PokeDinner's EDEN_NX2_INLINE_DEFER): a write the buffer cache did not
     // upload in place (no GPU-written data there) leaves caches' invalidation to the next
     // FlushCaching, merged with the engine's other writes, instead of taking each cache's lock for
@@ -7937,83 +7936,93 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     //     GPU-written image over these words before the next FlushCaching would undo them, and a
     //     present could show the image as it was.
     static const int defer = InlineDeferMode();
-    // docs/draw-path-plan.md 20.1 (quiet invalidations), the reader: every page of the range carries the quiet bit and
-    // no shader entry waits for its removal: the caches are not told. Only the path that tells every cache here
-    // (EDEN_INLINE_DEFER unset). The guest words were written above; AllQuiet fences before it looks.
     VideoCommon::QuietPages* const quiet_pages = defer == 0 ? VideoCommon::SessionQuietPages() : nullptr;
-    const auto bits_quiet = [&] {
-        return quiet_pages->AllQuiet(*cpu_addr, copy_size) && !pipeline_cache.HasPendingRemovals();
-    };
-    const bool bits_say_quiet = quiet_pages != nullptr && bits_quiet();
     // With the full statistics level of the group held the bits skip nothing: the classification runs and is compared.
     const bool quiet_stats = defer == 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
-                                                                       VideoCommon::BackStatsSelection::Level::Full);
-    if (bits_say_quiet && !quiet_stats) {
-        NoteQuietUniformWriteRange(address, *cpu_addr, copy_size);
-        return;
-    }
-    // docs/draw-path-plan.md 18.2 item 5 (ID-0) and 20.1: what each cache finds in the range's pages, asked before it is told,
-    // under the locks the upload takes anyway; with the policy on, the setter (the epoch is read before the first cache is
-    // asked). Declared interference of the statistics: these queries.
-    const auto [page_addr, page_size] = PageRange(*cpu_addr, copy_size);
-    const bool classify = (quiet_stats || quiet_pages != nullptr) && page_size != 0;
-    const u64 quiet_epoch = quiet_pages != nullptr ? quiet_pages->Epoch() : 0;
-    VideoCommon::DrawShortcuts::QuietProbe quiet{};
-    bool uploaded;
-    {
-        std::unique_lock lock{buffer_cache.mutex};
-        if (classify) {
-            const auto impact = buffer_cache.ClassifyWrite(page_addr, page_size);
-            quiet.buffer_gpu_modified = impact == BufferCache::WriteImpact::GpuModified;
-            quiet.buffer_armed = impact == BufferCache::WriteImpact::Armed;
-        }
-        uploaded = buffer_cache.InlineMemory(*cpu_addr, copy_size, memory);
-        if (!uploaded && defer == 0) {
-            buffer_cache.WriteMemory(*cpu_addr, copy_size);
-        }
-    }
-    if (classify) {
-        quiet.query = query_cache.AnyQueryIn(page_addr, page_size);
-    }
-    // Pending query results must not land over the new words later: drop them now.
-    query_cache.InvalidateRegion(*cpu_addr, copy_size);
-    if (!uploaded && defer != 0) {
-        // FlushCaching invalidates every cache over the range (texture cache included again in
-        // mode 1, which is harmless: the image was already told below).
-        gpu_memory->AccumulateInvalidation(address, copy_size);
-        if (defer == 2) {
+                                                                          VideoCommon::BackStatsSelection::Level::Full);
+    // Apply guest write and cache notices per mapped contiguous device segment so discontinuous or sparse GPU
+    // mappings never corrupt adjacent device pages or miss non-contiguous targets.
+    const auto apply_segment = [&](GPUVAddr seg_gpu, DAddr seg_device, std::span<const u8> seg_bytes) {
+        const std::size_t seg_size = seg_bytes.size();
+        // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: an inline upload is a write by command.
+        VideoCommon::BackStats::NoteUnifiedMemoryWrite(seg_device, seg_size);
+        VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, seg_gpu, seg_size);
+        device_memory.WriteBlockUnsafe(seg_device, seg_bytes.data(), seg_size);
+        // docs/draw-path-plan.md 20.1 (quiet invalidations), the reader: every page of the range carries the quiet bit and
+        // no shader entry waits for its removal: the caches are not told. Only the path that tells every cache here
+        // (EDEN_INLINE_DEFER unset). The guest words were written above; AllQuiet fences before it looks.
+        const auto bits_quiet = [&] {
+            return quiet_pages->AllQuiet(seg_device, seg_size) && !pipeline_cache.HasPendingRemovals();
+        };
+        const bool bits_say_quiet = quiet_pages != nullptr && bits_quiet();
+        if (bits_say_quiet && !quiet_stats) {
+            NoteQuietUniformWrite(seg_device, seg_size);
             return;
         }
-    }
-    {
-        std::scoped_lock lock_texture{texture_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_texture_mark; // PD2-E4-B2: waits for R check it
-        quiet.image = classify && texture_cache.WriteMemoryWouldMark(page_addr, page_size);
-        texture_cache.WriteMemory(*cpu_addr, copy_size);
-    }
-    if (classify) {
-        const std::pair<DAddr, std::size_t> range{*cpu_addr, copy_size};
-        quiet.shader = pipeline_cache.AnyEntryOnPages(std::span{&range, 1});
-        const auto first = VideoCommon::DrawShortcuts::ClassifyQuiet(quiet);
-        if (quiet_stats) {
-            VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
-                                                  VideoCommon::DrawShortcuts::QuietKind::InlineUpload, first);
-            const auto verdict = VideoCommon::DrawShortcuts::JudgeQuietBits(
-                bits_say_quiet, first, bits_say_quiet && first != VideoCommon::DrawShortcuts::FirstChange::None && bits_quiet());
-            VideoCommon::DrawShortcuts::NoteBitsVerdict(VideoCommon::BackStats::shared.quiet_invalidations,
-                                                        VideoCommon::DrawShortcuts::QuietKind::InlineUpload, verdict);
-            if (verdict == VideoCommon::DrawShortcuts::BitsVerdict::Disagree) {
-                LogQuietDisagreement("inline upload", range.first, range.second, first);
-                quiet_pages->Arm(range.first, range.second);
+        // docs/draw-path-plan.md 18.2 item 5 (ID-0) and 20.1: what each cache finds in the range's pages, asked before it is told,
+        // under the locks the upload takes anyway; with the policy on, the setter (the epoch is read before the first cache is
+        // asked). Declared interference of the statistics: these queries.
+        const auto [page_addr, page_size] = PageRange(seg_device, seg_size);
+        const bool classify = (quiet_stats || quiet_pages != nullptr) && page_size != 0;
+        const u64 quiet_epoch = quiet_pages != nullptr ? quiet_pages->Epoch() : 0;
+        VideoCommon::DrawShortcuts::QuietProbe quiet{};
+        bool uploaded;
+        {
+            std::unique_lock lock{buffer_cache.mutex};
+            if (classify) {
+                const auto impact = buffer_cache.ClassifyWrite(page_addr, page_size);
+                quiet.buffer_gpu_modified = impact == BufferCache::WriteImpact::GpuModified;
+                quiet.buffer_armed = impact == BufferCache::WriteImpact::Armed;
+            }
+            uploaded = buffer_cache.InlineMemory(seg_device, seg_size, seg_bytes);
+            if (!uploaded && defer == 0) {
+                buffer_cache.WriteMemory(seg_device, seg_size);
             }
         }
-        if (quiet_pages != nullptr && !bits_say_quiet && first == VideoCommon::DrawShortcuts::FirstChange::None) {
-            quiet_pages->SetBatch(quiet_epoch, std::span{&range, 1});
+        if (classify) {
+            quiet.query = query_cache.AnyQueryIn(page_addr, page_size);
         }
-    }
-    if (uploaded || defer == 0) {
-        pipeline_cache.InvalidateRegion(*cpu_addr, copy_size);
-    }
+        // Pending query results must not land over the new words later: drop them now.
+        query_cache.InvalidateRegion(seg_device, seg_size);
+        if (!uploaded && defer != 0) {
+            // FlushCaching invalidates every cache over the range (texture cache included again in
+            // mode 1, which is harmless: the image was already told below).
+            gpu_memory->AccumulateInvalidation(seg_gpu, seg_size);
+            if (defer == 2) {
+                return;
+            }
+        }
+        {
+            std::scoped_lock lock_texture{texture_cache.mutex};
+            const VideoCommon::RenderThread::CacheLockMark lock_texture_mark; // PD2-E4-B2: waits for R check it
+            quiet.image = classify && texture_cache.WriteMemoryWouldMark(page_addr, page_size);
+            texture_cache.WriteMemory(seg_device, seg_size);
+        }
+        if (classify) {
+            const std::pair<DAddr, std::size_t> range{seg_device, seg_size};
+            quiet.shader = pipeline_cache.AnyEntryOnPages(std::span{&range, 1});
+            const auto first = VideoCommon::DrawShortcuts::ClassifyQuiet(quiet);
+            if (quiet_stats) {
+                VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
+                                                      VideoCommon::DrawShortcuts::QuietKind::InlineUpload, first);
+                const auto verdict = VideoCommon::DrawShortcuts::JudgeQuietBits(
+                    bits_say_quiet, first, bits_say_quiet && first != VideoCommon::DrawShortcuts::FirstChange::None && bits_quiet());
+                VideoCommon::DrawShortcuts::NoteBitsVerdict(VideoCommon::BackStats::shared.quiet_invalidations,
+                                                            VideoCommon::DrawShortcuts::QuietKind::InlineUpload, verdict);
+                if (verdict == VideoCommon::DrawShortcuts::BitsVerdict::Disagree) {
+                    LogQuietDisagreement("inline upload", range.first, range.second, first);
+                    quiet_pages->Arm(range.first, range.second);
+                }
+            }
+            if (quiet_pages != nullptr && !bits_say_quiet && first == VideoCommon::DrawShortcuts::FirstChange::None) {
+                quiet_pages->SetBatch(quiet_epoch, std::span{&range, 1});
+            }
+        }
+        if (uploaded || defer == 0) {
+            pipeline_cache.InvalidateRegion(seg_device, seg_size);
+        }
+    };
+    VideoCommon::ForEachInlineMappedSegment(*gpu_memory, address, source_bytes, apply_segment);
 }
 
 std::optional<FramebufferTextureInfo> RasterizerVulkan::AccelerateDisplay(
