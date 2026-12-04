@@ -8333,3 +8333,29 @@ A validação conjunta e a promoção aguardam UB2A-B4/B5 de 10.216. O padrão s
 **Rodou.** Leitura do diff e dos chamadores, sonda C++ de retenção atravessando
 dois ticks. Baterias do codador relatadas em 10.215. Build MSVC e jogo pendentes.
 HT3 segue na caixa à espera do diff.
+
+### 10.218 Correção de UB2A-B4/B5 (codador, 2026-12-04, sobre `79ce489d`)
+
+`e14d36e8` atende ao parecer 10.216. A faixa do swizzle continua invalidando
+conservadoramente. No histórico, a faixa aproximada só torna inconclusiva
+uma comparação que a intersecta, no contador `inconclusive_global_epoch`.
+Um aviso exato sobreposto ainda prova concorrência. No pouso de buffer,
+`WriteBlockUnsafe` avisa `NoteGuestWrite` com o endereço de dispositivo que
+a cópia usou. Mesmo com remap, as partes gravadas mantêm o aviso de geração
+e a época conservadora cobre uniformes. A bateria B2-B2 também recuperou
+o ponto de invalidação do DMA antes da escolha da espera.
+
+- **Travas novas.** Nenhuma.
+- **Esperas novas.** Nenhuma.
+- **Trabalho na traseira.** O pouso de buffer emite o aviso no percurso da
+  cópia e elimina a enumeração posterior. O swizzle carrega a marca de
+  aproximação somente no registro de diagnóstico.
+
+**Rodou.** `gpu-written-lists-harness`: 105 casos puros e 25 de integração
+em O2 e ASan/UBSan, três ordens por build. Quatro mutantes de aviso de
+download derrubados. Bateria de fences: 38 casos em O2, ASan/UBSan e TSan,
+três ordens por build. Teste direto de aviso: 3 casos e 9 asserções. A checagem
+de sintaxe reportou zero achados e conferiu o `.inc` pelo includer. O teste
+de fences requer os stubs próprios, usados na bateria de fences. **Pendente.**
+Revisão do diff e validação em jogo. Build Windows ao fim do lote. HT3 segue
+10.212/10.213.
