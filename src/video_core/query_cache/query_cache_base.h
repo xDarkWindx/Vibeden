@@ -19,6 +19,7 @@
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/query_cache/query_base.h"
+#include "video_core/query_cache/query_publication.h"
 #include "video_core/query_cache/types.h"
 
 namespace VideoCore {
@@ -170,17 +171,21 @@ protected:
         // (inherited). A callback that returns true ends it.
         static constexpr bool RETURNS_BOOL =
             std::is_same_v<std::invoke_result_t<Func, QueryLocation>, bool>;
+        if (size == 0) {
+            return;
+        }
         const u64 addr_begin = addr;
         const u64 addr_end = addr_begin + size;
 
-        const u64 page_end = addr_end >> Core::DEVICE_PAGEBITS;
+        const auto [page_begin, page_end] =
+            QueryPublication::CachePageRange(addr_begin, size, Core::DEVICE_PAGEBITS);
         std::scoped_lock lock(cache_mutex);
-        for (u64 page = addr_begin >> Core::DEVICE_PAGEBITS; page <= page_end; ++page) {
+        for (u64 page = page_begin; page <= page_end; ++page) {
             const u64 page_start = page << Core::DEVICE_PAGEBITS;
-            const auto in_range = [page_start, addr_begin, addr_end](const u32 query_location) {
-                const u64 cache_begin = page_start + query_location;
-                const u64 cache_end = cache_begin + sizeof(u32);
-                return cache_begin < addr_end && addr_begin < cache_end;
+            const auto in_range = [this, page_start, addr_begin, addr_end](
+                                      const u32 query_offset, const QueryLocation location) {
+                return QueryPublication::ReportOverlaps(
+                    page_start + query_offset, QueryHasTimestamp(location), addr_begin, addr_end);
             };
             const auto& it = cached_queries.find(page);
             if (it == std::end(cached_queries)) {
@@ -188,7 +193,7 @@ protected:
             }
             auto& contents = it->second;
             for (auto& query : contents) {
-                if (!in_range(query.first)) {
+                if (!in_range(query.first, query.second)) {
                     continue;
                 }
                 if constexpr (RETURNS_BOOL) {
@@ -200,8 +205,8 @@ protected:
                 }
             }
             if constexpr (remove_from_cache) {
-                const auto in_range2 = [&](const std::pair<u32, QueryLocation>& pair) {
-                    return in_range(pair.first);
+                const auto in_range2 = [&](const auto& pair) {
+                    return in_range(pair.first, pair.second);
                 };
                 erase_if(contents, in_range2);
             }
@@ -211,6 +216,7 @@ protected:
     using ContentCache = ::Common::unordered_map<u64, ::Common::unordered_map<u32, QueryLocation>>;
 
     void InvalidateQuery(QueryLocation location);
+    bool QueryHasTimestamp(QueryLocation location) const;
     /// SL-2 (release_landing=fenced): InvalidateRegion for the fence-marked reports kept to land in order.
     bool IsQueryDirty(QueryLocation location);
     bool SemiFlushQueryDirty(QueryLocation location);

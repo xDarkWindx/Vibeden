@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "video_core/query_cache/query_base.h"
@@ -19,10 +20,36 @@ struct NoHook {
     static void AfterDecision() noexcept {}
 };
 
+inline constexpr std::size_t kShortReportBytes = sizeof(u32);
+inline constexpr std::size_t kLongReportBytes = sizeof(u64) * 2;
+
+/// Number of guest bytes written by a report: 16 bytes (value + timestamp) or 4 bytes (short).
+[[nodiscard]] constexpr std::size_t ReportByteSize(bool has_timestamp) noexcept {
+    return has_timestamp ? kLongReportBytes : kShortReportBytes;
+}
+
+/// Inclusive [first_page, last_page] in cached_queries that can hold a report overlapping
+/// [addr, addr + size). Precondition: size > 0. Steps back by (kLongReportBytes - 1) so a
+/// 16-byte report starting near the end of page - 1 that crosses into `addr`'s page is found.
+[[nodiscard]] constexpr std::pair<u64, u64> CachePageRange(u64 addr, std::size_t size,
+                                                           u64 page_bits) noexcept {
+    const u64 min_addr = addr >= (kLongReportBytes - 1) ? addr - (kLongReportBytes - 1) : u64{0};
+    const u64 last_addr = addr + static_cast<u64>(size - 1);
+    return {min_addr >> page_bits, last_addr >> page_bits};
+}
+
+/// Whether a report at [report_addr, report_addr + ReportByteSize(has_timestamp)) overlaps
+/// [range_begin, range_end).
+[[nodiscard]] constexpr bool ReportOverlaps(u64 report_addr, bool has_timestamp, u64 range_begin,
+                                            u64 range_end) noexcept {
+    return report_addr < range_end && range_begin < report_addr + ReportByteSize(has_timestamp);
+}
+
 /// Publication of a report whose value arrives with the fence, in order, on the fencing thread.
-/// The decision (not rewritten, not invalidated) and the write to guest memory form one section
-/// under `mutex` (the cache mutex), so a newer report that publishes early in the meantime cannot
-/// slip between R1's decision and R1's write. Returns whether the value was written.
+/// The decision (not rewritten, not invalidated, not already semi-flushed) and the write to guest
+/// memory form one section under `mutex` (the cache mutex), so a newer report that publishes early
+/// in the meantime cannot slip between R1's decision and R1's write. Returns whether the value was
+/// written (including already published cleanly via SemiFlushQueryDirty).
 /// `write` must not wait for the GPU, a fence or another lock.
 template <typename Hook = NoHook, typename Mutex, typename Query, typename Write>
 bool PublishDeferred(Mutex& mutex, Query& query, Write&& write) {
@@ -30,8 +57,12 @@ bool PublishDeferred(Mutex& mutex, Query& query, Write&& write) {
     if (True(query.flags & (QueryFlagBits::IsRewritten | QueryFlagBits::IsInvalidated))) {
         return false;
     }
+    if (True(query.flags & QueryFlagBits::IsGuestSynced)) {
+        return true;
+    }
     Hook::AfterDecision();
     write();
+    query.flags |= QueryFlagBits::IsGuestSynced;
     return true;
 }
 
@@ -128,6 +159,35 @@ Outcome FinishReport(bool early, Mutex& mutex, Cache& cached_queries, const Key&
         return Outcome::Written;
     }
     return PublishDeferred<Hook>(mutex, query, write) ? Outcome::Written : Outcome::Suppressed;
+}
+
+/// FlushRegion's per-query semi-flush decision, called under the cache mutex.
+/// Publishes a final report once (both timestamp and value for a 16-byte long report) and marks
+/// IsGuestSynced so a later PublishDeferred will not overwrite the already-published timestamp.
+/// Returns true iff the caller must call RequestGuestHostSync().
+template <typename Query, typename WriteShort, typename WriteLong>
+[[nodiscard]] bool TrySemiFlushReport(Query& query, WriteShort&& write_short,
+                                      WriteLong&& write_long) {
+    if (True(query.flags & (QueryFlagBits::IsInvalidated | QueryFlagBits::IsRewritten |
+                            QueryFlagBits::IsGuestSynced))) {
+        return false;
+    }
+    if (True(query.flags & QueryFlagBits::IsFinalValueSynced)) {
+        if (True(query.flags & QueryFlagBits::HasTimestamp)) {
+            const bool wrote = write_long(query.value);
+            if (wrote) {
+                query.flags |= QueryFlagBits::IsGuestSynced;
+            }
+            return false;
+        }
+        const bool wrote = write_short(static_cast<u32>(query.value));
+        if (wrote) {
+            query.flags |= QueryFlagBits::IsGuestSynced;
+        }
+        return false;
+    }
+    return True(query.flags & QueryFlagBits::IsHostManaged) &&
+           False(query.flags & QueryFlagBits::IsGuestSynced);
 }
 
 } // namespace VideoCommon::QueryPublication

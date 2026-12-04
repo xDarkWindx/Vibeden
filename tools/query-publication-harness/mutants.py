@@ -16,12 +16,17 @@ TEST = ROOT / "src/tests/video_core/query_publication.cpp"
 OUT = Path(os.environ.get("QUERY_PUBLICATION_MUTANTS_OUT", "/tmp/query-publication-mutants"))
 PUB = "video_core/query_cache/query_publication.h"
 BASE = "video_core/query_cache/query_base.h"
+STREAM = "video_core/query_cache/query_stream.h"
 SECTION = """    std::scoped_lock lock{mutex};
     if (True(query.flags & (QueryFlagBits::IsRewritten | QueryFlagBits::IsInvalidated))) {
         return false;
     }
+    if (True(query.flags & QueryFlagBits::IsGuestSynced)) {
+        return true;
+    }
     Hook::AfterDecision();
     write();
+    query.flags |= QueryFlagBits::IsGuestSynced;
     return true;"""
 GROUPS = {
     PUB: {
@@ -30,9 +35,13 @@ GROUPS = {
         "decision-outside-lock": (SECTION, """    if (True(query.flags & (QueryFlagBits::IsRewritten | QueryFlagBits::IsInvalidated))) {
         return false;
     }
+    if (True(query.flags & QueryFlagBits::IsGuestSynced)) {
+        return true;
+    }
     Hook::AfterDecision();
     std::scoped_lock lock{mutex};
     write();
+    query.flags |= QueryFlagBits::IsGuestSynced;
     return true;"""),
         "deferred-ignores-rewritten": ("True(query.flags & (QueryFlagBits::IsRewritten | QueryFlagBits::IsInvalidated))",
                                        "True(query.flags & QueryFlagBits::IsInvalidated)"),
@@ -66,11 +75,36 @@ GROUPS = {
         "q1b1-count-without-publication": ("    if (!published_at_once) {\n        return {};\n    }",
                                            "    if (((void)published_at_once, false)) {\n        return {};\n    }"),
         "q1b1-count-fence-always": ("    return {1, is_fence ? 1u : 0u};", "    return {1, ((void)is_fence, 1u)};"),
+        # 10.226 items 1 & 3: 16B long report coverage, cross-page lookup, and semi-flush publication.
+        "qp-report-size-4b": ("    return has_timestamp ? kLongReportBytes : kShortReportBytes;",
+                              "    return ((void)has_timestamp, kShortReportBytes);"),
+        "qp-page-range-no-prev": ("    return {min_addr >> page_bits, last_addr >> page_bits};",
+                                  "    return {((void)min_addr, addr >> page_bits), last_addr >> page_bits};"),
+        "qp-semiflush-skips-timestamp": (
+            "            const bool wrote = write_long(query.value);\n"
+            "            if (wrote) {\n"
+            "                query.flags |= QueryFlagBits::IsGuestSynced;\n"
+            "            }\n"
+            "            return false;",
+            "            (void)write_long;\n"
+            "            return false;",
+        ),
+        "qp-deferred-rewrites-synced": (
+            "    if (True(query.flags & QueryFlagBits::IsGuestSynced)) {\n"
+            "        return true;\n"
+            "    }\n",
+            "",
+        ),
     },
     BASE: {
         # A load/store pair instead of one RMW loses a bit another thread sets in between.
         "flags-or-not-atomic": ("bits.fetch_or(static_cast<u32>(value), std::memory_order_acq_rel);",
                                 "bits.store(bits.load(std::memory_order_relaxed) | static_cast<u32>(value), std::memory_order_relaxed);"),
+    },
+    STREAM: {
+        # Off-by-one bounds check in lock-free SimpleStreamer::GetQuery exposes unconstructed slot_count.
+        "qs-get-query-bounds-off": ("        if (query_id >= slot_count.load(std::memory_order_acquire)) {",
+                                    "        if (query_id > slot_count.load(std::memory_order_acquire)) {"),
     },
 }
 # The fence manager, with the stand-ins of stub/: (header, test file, tag, mutations).

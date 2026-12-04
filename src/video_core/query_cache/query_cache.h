@@ -101,7 +101,7 @@ public:
         // EDEN_LOT_CENSUS (SB1): who takes the payload lot (SyncWrites inside a fence commit or a WFI, or W1's carry).
         VideoCommon::LotCensus::NoteCommit(VideoCommon::LotCensus::Lot::QueryGuest, !pending_sync.empty());
         for (size_t pending_id : pending_sync) {
-            auto& query = slot_queries[pending_id];
+            auto& query = this->SlotAt(pending_id);
             if (SkipsSync(query)) {
                 continue;
             }
@@ -114,7 +114,7 @@ public:
     template <typename Visit>
     void PeekPendingSync(Visit&& visit) const {
         for (size_t pending_id : pending_sync) {
-            const auto& query = slot_queries[pending_id];
+            const auto& query = this->SlotAt(pending_id);
             if (!SkipsSync(query)) {
                 visit(pending_id, SyncValueOf(query));
             }
@@ -123,7 +123,7 @@ public:
     /// verify: whether the report a peek returned is still one SyncWrites writes (a guest CPU write may have invalidated it
     /// since; the flags are atomic).
     [[nodiscard]] bool StillSyncs(size_t query_id) const {
-        return !SkipsSync(slot_queries[query_id]);
+        return !SkipsSync(this->SlotAt(query_id));
     }
     /// verify: while set, SyncWrites appends what it writes to `capture` (nullptr ends it).
     void SetSyncCapture(std::vector<SyncValuesStruct>* capture) {
@@ -382,8 +382,18 @@ void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* strea
         // docs/draw-path-plan.md 27 (the QMD feed): the words land here; a producer's scope on the split's back
         // publishes them for the front (nothing outside a scope: a deferred operation on another thread).
         const u64 device = (early_page << Core::DEVICE_PAGEBITS) | early_offset;
+        const bool has_timestamp = True(query_base->flags & QueryFlagBits::HasTimestamp);
+        if (pointer == nullptr || (has_timestamp && pointer_timestamp == nullptr)) [[unlikely]] {
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "FinishCounterReport skipped write: unmapped guest address {:#x} (has_timestamp={}, {} in this session)",
+                          device, has_timestamp, note.total);
+            }
+            return;
+        }
         const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
-        if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
+        if (has_timestamp) {
             u64 timestamp = impl->gpu.GetTicks();
             std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
             std::memcpy(pointer, &query_base->value, sizeof(query_base->value));
@@ -878,6 +888,13 @@ void QueryCacheBase<Traits>::InvalidateQuery(QueryCacheBase<Traits>::QueryLocati
 }
 
 template <typename Traits>
+bool QueryCacheBase<Traits>::QueryHasTimestamp(
+    QueryCacheBase<Traits>::QueryLocation location) const {
+    auto* query_base = impl->ObtainQuery(location);
+    return query_base != nullptr && True(query_base->flags & QueryFlagBits::HasTimestamp);
+}
+
+template <typename Traits>
 bool QueryCacheBase<Traits>::IsQueryDirty(QueryCacheBase<Traits>::QueryLocation location) {
     auto* query_base = impl->ObtainQuery(location);
     if (!query_base) {
@@ -893,22 +910,43 @@ bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLo
     if (!query_base) {
         return false;
     }
-    if (True(query_base->flags & QueryFlagBits::IsFinalValueSynced) &&
-        False(query_base->flags & QueryFlagBits::IsGuestSynced)) {
-        auto* ptr = impl->device_memory.template GetPointer<u8>(query_base->guest_address);
-        const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
-        if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
-            std::memcpy(ptr, &query_base->value, sizeof(query_base->value));
-            impl->rasterizer.NoteExternalUniformWrite(query_base->guest_address, sizeof(query_base->value));
+    const DAddr guest_address = query_base->guest_address;
+    const auto write_short = [this, guest_address](u32 value_l) -> bool {
+        auto* const ptr = impl->device_memory.template GetPointer<u8>(guest_address);
+        if (ptr == nullptr) [[unlikely]] {
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "SemiFlushQueryDirty skipped short report: unmapped guest address {:#x} ({} in this session)",
+                          guest_address, note.total);
+            }
             return false;
         }
-        u32 value_l = static_cast<u32>(query_base->value);
+        const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
         std::memcpy(ptr, &value_l, sizeof(value_l));
-        impl->rasterizer.NoteExternalUniformWrite(query_base->guest_address, sizeof(value_l));
-        return false;
-    }
-    return True(query_base->flags & QueryFlagBits::IsHostManaged) &&
-           False(query_base->flags & QueryFlagBits::IsGuestSynced);
+        impl->rasterizer.NoteExternalUniformWrite(guest_address, sizeof(value_l));
+        return true;
+    };
+    const auto write_long = [this, guest_address](u64 value) -> bool {
+        auto* const ptr = impl->device_memory.template GetPointer<u8>(guest_address);
+        auto* const ptr_ts = impl->device_memory.template GetPointer<u8>(guest_address + 8);
+        if (ptr == nullptr || ptr_ts == nullptr) [[unlikely]] {
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "SemiFlushQueryDirty skipped long report: unmapped guest address {:#x} ({} in this session)",
+                          guest_address, note.total);
+            }
+            return false;
+        }
+        const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
+        const u64 timestamp = impl->gpu.GetTicks();
+        std::memcpy(ptr_ts, &timestamp, sizeof(timestamp));
+        std::memcpy(ptr, &value, sizeof(value));
+        impl->rasterizer.NoteExternalUniformWrite(guest_address, sizeof(u64) * 2);
+        return true;
+    };
+    return QueryPublication::TrySemiFlushReport(*query_base, write_short, write_long);
 }
 
 template <typename Traits>

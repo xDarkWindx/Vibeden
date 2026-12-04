@@ -5,18 +5,22 @@
 // QueryCacheBase::CounterReport runs) and the atomic QueryBase::flags. The hook is a test-only type parameter;
 // the production instantiation uses the empty NoHook.
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/query_cache/query_base.h"
 #include "video_core/front_wake.h"
 #include "video_core/query_cache/query_publication.h"
+#include "video_core/query_cache/query_stream.h"
 
 namespace {
 using namespace VideoCommon;
@@ -342,5 +346,386 @@ TEST_CASE("CountOnEngine: only a report published at once counts, and its fence 
         const auto queued = QP::CountOnEngine(false, fence); // went to a fence's queue: it ran nowhere yet
         CHECK(queued.reports == 0);
         CHECK(queued.fence_reports == 0);
+    }
+}
+
+namespace {
+struct TestStreamQuery : QueryBase {
+    static inline std::atomic<int> live_count{0};
+    u64 tag{};
+
+    TestStreamQuery(DAddr addr, u64 value_, u64 tag_)
+        : QueryBase(addr, QueryFlagBits::IsFinalValueSynced, value_), tag{tag_} {
+        live_count.fetch_add(1, std::memory_order_relaxed);
+    }
+    ~TestStreamQuery() {
+        live_count.fetch_sub(1, std::memory_order_relaxed);
+    }
+};
+
+class TestSimpleStreamer : public SimpleStreamer<TestStreamQuery> {
+public:
+    explicit TestSimpleStreamer(size_t id_) : SimpleStreamer<TestStreamQuery>(id_) {}
+
+    size_t WriteCounter(VAddr address, [[maybe_unused]] bool has_timestamp, u32 value,
+                        [[maybe_unused]] std::optional<u32> subreport = std::nullopt) override {
+        return BuildQuery(address, static_cast<u64>(value), u64{0});
+    }
+
+    size_t Build(DAddr addr, u64 value, u64 tag) {
+        return BuildQuery(addr, value, tag);
+    }
+
+    using SimpleStreamer<TestStreamQuery>::Free;
+
+    TestStreamQuery* Lookup(size_t query_id) {
+        return GetQuery(query_id);
+    }
+
+    TestStreamQuery& Slot(size_t query_id) {
+        return SlotAt(query_id);
+    }
+
+    const TestStreamQuery& ConstSlot(size_t query_id) const {
+        return SlotAt(query_id);
+    }
+};
+} // namespace
+
+TEST_CASE("SimpleStreamer concurrent BuildQuery/Free and lock-free GetQuery across chunk growth",
+          "[query-publication]") {
+    TestStreamQuery::live_count.store(0, std::memory_order_relaxed);
+    {
+        TestSimpleStreamer streamer{0};
+        CHECK(streamer.Lookup(0) == nullptr);
+
+        // Single-slot boundary check: slot_count == 1 while chunk 0 has capacity 64.
+        const size_t first_id = streamer.Build(0x1000, 77, 1);
+        REQUIRE(first_id == 0);
+        TestStreamQuery* const first_ptr = streamer.Lookup(first_id);
+        REQUIRE(first_ptr != nullptr);
+        CHECK(streamer.Lookup(1) == nullptr);
+        CHECK(&streamer.Slot(first_id) == first_ptr);
+        CHECK(&streamer.ConstSlot(first_id) == first_ptr);
+        streamer.Free(first_id);
+
+        constexpr size_t kNumLive = 2200; // crosses chunks of size 64, 128, 256, 512, 1024, 2048
+        std::vector<std::atomic<size_t>> live_ids(kNumLive);
+        std::vector<std::atomic<TestStreamQuery*>> expected_ptrs(kNumLive);
+        for (size_t i = 0; i < kNumLive; ++i) {
+            live_ids[i].store(0, std::memory_order_relaxed);
+            expected_ptrs[i].store(nullptr, std::memory_order_relaxed);
+        }
+        std::atomic<size_t> published_live{0};
+        std::atomic<bool> consumer_ready{false};
+        std::atomic<bool> producer_done{false};
+        std::atomic<bool> consumer_ok{true};
+        std::atomic<bool> reuse_ok{true};
+        std::atomic<size_t> consumer_lookups{0};
+        size_t total_allocated_slots = 1; // slot 0 was created above and freed for reuse
+
+        std::thread consumer([&] {
+            static constexpr std::array<size_t, 11> kBoundaryIndices{
+                0, 63, 64, 191, 192, 447, 448, 959, 960, 1983, 1984};
+            auto verify_idx = [&](size_t idx) {
+                const size_t id = live_ids[idx].load(std::memory_order_relaxed);
+                TestStreamQuery* const expected = expected_ptrs[idx].load(std::memory_order_relaxed);
+                TestStreamQuery* const actual = streamer.Lookup(id);
+                if (actual == nullptr || actual != expected ||
+                    actual->guest_address != static_cast<DAddr>(0x2000 + idx * 16) ||
+                    actual->value != static_cast<u64>(idx * 3 + 11) ||
+                    actual->tag != static_cast<u64>(idx ^ 0x5A5Au)) {
+                    consumer_ok.store(false, std::memory_order_relaxed);
+                }
+                consumer_lookups.fetch_add(1, std::memory_order_relaxed);
+            };
+            consumer_ready.store(true, std::memory_order_release);
+            bool done = false;
+            do {
+                done = producer_done.load(std::memory_order_acquire);
+                const size_t n = published_live.load(std::memory_order_acquire);
+                if (n == 0) {
+                    if (!done) {
+                        std::this_thread::yield();
+                    }
+                    continue;
+                }
+                for (const size_t idx : kBoundaryIndices) {
+                    if (idx < n) {
+                        verify_idx(idx);
+                    }
+                }
+                const size_t window_start = n > 16 ? n - 16 : 0;
+                for (size_t idx = window_start; idx < n; ++idx) {
+                    verify_idx(idx);
+                }
+                if (streamer.Lookup(1000000) != nullptr) {
+                    consumer_ok.store(false, std::memory_order_relaxed);
+                }
+            } while (!done);
+        });
+
+        while (!consumer_ready.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+
+        for (size_t i = 0; i < kNumLive; ++i) {
+            const size_t id = streamer.Build(static_cast<DAddr>(0x2000 + i * 16),
+                                             static_cast<u64>(i * 3 + 11),
+                                             static_cast<u64>(i ^ 0x5A5Au));
+            if (id >= total_allocated_slots) {
+                total_allocated_slots = id + 1;
+            }
+            TestStreamQuery* const ptr = streamer.Lookup(id);
+            if (ptr == nullptr || (i == 0 && (id != first_id || ptr != first_ptr))) {
+                reuse_ok.store(false, std::memory_order_relaxed);
+            }
+            live_ids[i].store(id, std::memory_order_relaxed);
+            expected_ptrs[i].store(ptr, std::memory_order_relaxed);
+            published_live.store(i + 1, std::memory_order_release);
+
+            if ((i & 3u) == 0) {
+                const size_t scratch = streamer.Build(0x9000 + i, 0xCAFE0000ULL + i, i);
+                if (scratch >= total_allocated_slots) {
+                    total_allocated_slots = scratch + 1;
+                }
+                TestStreamQuery* const scratch_ptr = streamer.Lookup(scratch);
+                if (scratch_ptr == nullptr || scratch_ptr->value != 0xCAFE0000ULL + i) {
+                    reuse_ok.store(false, std::memory_order_relaxed);
+                }
+                streamer.Free(scratch);
+
+                // Next Build must pop and reconstruct the just-freed slot in place.
+                const size_t reused = streamer.Build(0xA000 + i, 0xBEEF0000ULL + i, i + 1);
+                TestStreamQuery* const reused_ptr = streamer.Lookup(reused);
+                if (reused != scratch || reused_ptr != scratch_ptr ||
+                    reused_ptr->value != 0xBEEF0000ULL + i) {
+                    reuse_ok.store(false, std::memory_order_relaxed);
+                }
+                streamer.Free(reused);
+            }
+            if ((i & 63u) == 63u) {
+                std::this_thread::yield();
+            }
+        }
+        producer_done.store(true, std::memory_order_release);
+        consumer.join();
+
+        REQUIRE(consumer_ok.load());
+        REQUIRE(reuse_ok.load());
+        CHECK(consumer_lookups.load() > 0);
+        CHECK(total_allocated_slots >= kNumLive);
+        CHECK(streamer.Lookup(total_allocated_slots) == nullptr);
+        CHECK(streamer.Lookup(total_allocated_slots + 64) == nullptr);
+
+        for (size_t i = 0; i < kNumLive; ++i) {
+            const size_t id = live_ids[i].load(std::memory_order_relaxed);
+            TestStreamQuery* const expected = expected_ptrs[i].load(std::memory_order_relaxed);
+            TestStreamQuery* const actual = streamer.Lookup(id);
+            REQUIRE(actual == expected);
+            CHECK(&streamer.Slot(id) == expected);
+            CHECK(&streamer.ConstSlot(id) == expected);
+            CHECK(actual->guest_address == static_cast<DAddr>(0x2000 + i * 16));
+            CHECK(actual->value == static_cast<u64>(i * 3 + 11));
+            CHECK(actual->tag == static_cast<u64>(i ^ 0x5A5Au));
+        }
+    }
+    CHECK(TestStreamQuery::live_count.load() == 0);
+}
+
+TEST_CASE("Long report (16 B) overlap coverage including +4, +8 timestamp, and cross-page boundary",
+          "[query-publication]") {
+    static_assert(QP::kShortReportBytes == 4);
+    static_assert(QP::kLongReportBytes == 16);
+    CHECK(QP::ReportByteSize(false) == 4);
+    CHECK(QP::ReportByteSize(true) == 16);
+
+    constexpr u64 kBase = 0x1000;
+    // Short 4B report covers [0x1000, 0x1004) only.
+    CHECK_FALSE(QP::ReportOverlaps(kBase, false, kBase - 4, kBase));
+    CHECK(QP::ReportOverlaps(kBase, false, kBase, kBase + 4));
+    CHECK_FALSE(QP::ReportOverlaps(kBase, false, kBase + 4, kBase + 8));
+    CHECK_FALSE(QP::ReportOverlaps(kBase, false, kBase + 8, kBase + 12));
+    CHECK_FALSE(QP::ReportOverlaps(kBase, false, kBase + 12, kBase + 16));
+    CHECK_FALSE(QP::ReportOverlaps(kBase, false, kBase + 16, kBase + 20));
+
+    // Long 16B report covers value [+0..+8) and timestamp [+8..+16).
+    CHECK_FALSE(QP::ReportOverlaps(kBase, true, kBase - 4, kBase));
+    CHECK(QP::ReportOverlaps(kBase, true, kBase, kBase + 4));
+    CHECK(QP::ReportOverlaps(kBase, true, kBase + 4, kBase + 8));
+    CHECK(QP::ReportOverlaps(kBase, true, kBase + 8, kBase + 12));
+    CHECK(QP::ReportOverlaps(kBase, true, kBase + 12, kBase + 16));
+    CHECK_FALSE(QP::ReportOverlaps(kBase, true, kBase + 16, kBase + 20));
+
+    // Cross-page boundary: 16B report starting at 0x1FF8 (page 1) spills into [0x2000, 0x2008).
+    constexpr u64 kPageBits = 12;
+    const auto [first_page, last_page] = QP::CachePageRange(0x2000, 8, kPageBits);
+    CHECK(first_page == 1);
+    CHECK(last_page == 2);
+    CHECK(QP::ReportOverlaps(0x1FF8, true, 0x2000, 0x2008));
+    CHECK_FALSE(QP::ReportOverlaps(0x1FF8, false, 0x2000, 0x2008));
+
+    // Step-back window boundaries: 0x1FFF + 16 == 0x200F, so 0x200E reaches page 1 and 0x200F does not.
+    CHECK(QP::CachePageRange(0x200E, 1, kPageBits) == std::pair<u64, u64>{1, 2});
+    CHECK(QP::CachePageRange(0x200F, 1, kPageBits) == std::pair<u64, u64>{2, 2});
+    // Near zero (no unsigned underflow) and exact page end (does not spill to next page).
+    CHECK(QP::CachePageRange(0, 4, kPageBits) == std::pair<u64, u64>{0, 0});
+    CHECK(QP::CachePageRange(8, 4, kPageBits) == std::pair<u64, u64>{0, 0});
+    CHECK(QP::CachePageRange(0x1FFC, 4, kPageBits) == std::pair<u64, u64>{1, 1});
+}
+
+TEST_CASE("SemiFlushQueryDirty writes timestamp+value once and prevents later deferred overwrite",
+          "[query-publication]") {
+    // Long report: semi-flush writes timestamp first then value, marks IsGuestSynced, and a later
+    // deferred FinishReport returns Written without overwriting the already-published timestamp.
+    {
+        World w;
+        FakeStreamer s;
+        auto& q = w.queries[1];
+        q.flags = Final | QueryFlagBits::HasTimestamp | QueryFlagBits::IsHostManaged;
+        q.value = 0x1122334455667788ULL;
+        w.Register(1);
+
+        u64 guest_value = 0;
+        u64 guest_timestamp = 0;
+        u64 current_tick = 1000;
+        int short_writes = 0;
+        int long_writes = 0;
+        std::vector<std::string> write_steps;
+
+        auto write_short = [&](u32) -> bool {
+            ++short_writes;
+            return true;
+        };
+        auto write_long = [&](u64 value) -> bool {
+            ++long_writes;
+            guest_timestamp = current_tick;
+            write_steps.emplace_back("timestamp");
+            guest_value = value;
+            write_steps.emplace_back("value");
+            return true;
+        };
+
+        CHECK_FALSE(QP::TrySemiFlushReport(q, write_short, write_long));
+        CHECK(short_writes == 0);
+        CHECK(long_writes == 1);
+        CHECK(write_steps == std::vector<std::string>{"timestamp", "value"});
+        CHECK(guest_timestamp == 1000);
+        CHECK(guest_value == 0x1122334455667788ULL);
+        CHECK(True(q.flags & QueryFlagBits::IsGuestSynced));
+
+        // Second semi-flush is a no-op.
+        current_tick = 2000;
+        CHECK_FALSE(QP::TrySemiFlushReport(q, write_short, write_long));
+        CHECK(long_writes == 1);
+        CHECK(guest_timestamp == 1000);
+
+        // Deferred fence publication runs later with a newer tick: must not overwrite timestamp
+        // and must still report Outcome::Written (not false Outcome::Suppressed).
+        current_tick = 9999;
+        int deferred_writes = 0;
+        const auto outcome = QP::FinishReport(
+            false, w.cache_mutex, w.cache, World::Page, World::Offset, w.Obtain(), s, q, [&] {
+                ++deferred_writes;
+                guest_timestamp = current_tick;
+                guest_value = q.value;
+            });
+        CHECK(outcome == Outcome::Written);
+        CHECK(deferred_writes == 0);
+        CHECK(guest_timestamp == 1000);
+        CHECK(guest_value == 0x1122334455667788ULL);
+        CHECK(s.accumulation == 0x1122334455667788ULL);
+    }
+
+    // Short report: writes 32-bit value, marks IsGuestSynced, skips later deferred write.
+    {
+        World w;
+        FakeQuery q;
+        q.flags = Final | QueryFlagBits::IsHostManaged;
+        q.value = 0xDEADBEEFULL;
+        u32 short_val = 0;
+        int short_writes = 0;
+        int long_writes = 0;
+        CHECK_FALSE(QP::TrySemiFlushReport(
+            q,
+            [&](u32 v) {
+                ++short_writes;
+                short_val = v;
+                return true;
+            },
+            [&](u64) {
+                ++long_writes;
+                return true;
+            }));
+        CHECK(short_writes == 1);
+        CHECK(long_writes == 0);
+        CHECK(short_val == 0xDEADBEEFU);
+        CHECK(True(q.flags & QueryFlagBits::IsGuestSynced));
+
+        int deferred_writes = 0;
+        CHECK(QP::PublishDeferred(w.cache_mutex, q, [&] { ++deferred_writes; }));
+        CHECK(deferred_writes == 0);
+    }
+
+    // Failed write (unmapped pointer): does not mark IsGuestSynced.
+    {
+        FakeQuery q;
+        q.flags = Final | QueryFlagBits::HasTimestamp | QueryFlagBits::IsHostManaged;
+        q.value = 42;
+        CHECK_FALSE(QP::TrySemiFlushReport(
+            q, [](u32) { return false; }, [](u64) { return false; }));
+        CHECK(False(q.flags & QueryFlagBits::IsGuestSynced));
+    }
+
+    // Invalidated or rewritten final reports write nothing and request no host sync.
+    for (const auto bit : {QueryFlagBits::IsInvalidated, QueryFlagBits::IsRewritten}) {
+        FakeQuery q;
+        q.flags = Final | QueryFlagBits::HasTimestamp | QueryFlagBits::IsHostManaged | bit;
+        q.value = 55;
+        int writes = 0;
+        CHECK_FALSE(QP::TrySemiFlushReport(
+            q,
+            [&](u32) {
+                ++writes;
+                return true;
+            },
+            [&](u64) {
+                ++writes;
+                return true;
+            }));
+        CHECK(writes == 0);
+        CHECK(False(q.flags & QueryFlagBits::IsGuestSynced));
+    }
+
+    // Non-final host-managed report requires RequestGuestHostSync(); non-host-managed does not.
+    {
+        FakeQuery host_q;
+        host_q.flags = QueryFlagBits::IsHostManaged;
+        int writes = 0;
+        CHECK(QP::TrySemiFlushReport(
+            host_q,
+            [&](u32) {
+                ++writes;
+                return true;
+            },
+            [&](u64) {
+                ++writes;
+                return true;
+            }));
+        CHECK(writes == 0);
+
+        FakeQuery guest_q;
+        guest_q.flags = QueryFlagBits{};
+        CHECK_FALSE(QP::TrySemiFlushReport(
+            guest_q,
+            [&](u32) {
+                ++writes;
+                return true;
+            },
+            [&](u64) {
+                ++writes;
+                return true;
+            }));
+        CHECK(writes == 0);
     }
 }
