@@ -1256,8 +1256,13 @@ struct Memory::Impl {
                 sys_core_guard.unlock();
             }
         };
+        // Guest cores own scratch_buffers[host_thread_id] exclusively (HandleRasterizerDownload runs unlocked);
+        // keep service threads (host_thread_id >= NUM_CPU_CORES) off slot 5.
+        static thread_local Common::ScratchBuffer<u32> service_write_scratch;
+        auto& scratch = host_thread_id < scratch_buffers.size() ? scratch_buffers[host_thread_id]
+                                                                : service_write_scratch;
         boost::container::small_vector<DAddr, 4> collect_addrs;
-        gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
+        gpu_device_memory->ApplyOpOnPointer(p, scratch, [&](DAddr address) {
             auto& current_area = rasterizer_write_areas[core];
             PAddr subaddress = address >> YUZU_PAGEBITS;
             // Performance note:
@@ -1376,26 +1381,19 @@ struct Memory::Impl {
     };
 
     void InvalidateGPUMemory(u8* p, size_t size) {
-        constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
         const size_t host_thread_id = system.GetCurrentHostThreadID();
         VideoCommon::BackStats::NoteGuestCore(host_thread_id);
-        const size_t core = (std::min)(host_thread_id,
-                                     sys_core); // any other calls threads go to syscore.
         if (!gpu_device_memory) [[unlikely]] {
             gpu_device_memory = &system.Host1x().MemoryManager();
         }
-        // Guard on sys_core;
-        if (core == sys_core) [[unlikely]] {
-            sys_core_guard.lock();
-        }
-        SCOPE_EXIT {
-            if (core == sys_core) [[unlikely]] {
-                sys_core_guard.unlock();
-            }
-        };
+        // Guest cores own scratch_buffers[host_thread_id] exclusively (matching HandleRasterizerDownload);
+        // service threads (host_thread_id >= NUM_CPU_CORES) use a thread-local scratch so they never race core 5.
+        static thread_local Common::ScratchBuffer<u32> service_invalidate_scratch;
+        auto& scratch = host_thread_id < scratch_buffers.size() ? scratch_buffers[host_thread_id]
+                                                                : service_invalidate_scratch;
         auto& gpu = system.GPU();
         gpu_device_memory->ApplyOpOnPointer(
-            p, scratch_buffers[core], [&](DAddr address) { gpu.InvalidateRegion(address, size, true); });
+            p, scratch, [&](DAddr address) { gpu.InvalidateRegion(address, size, true); });
     }
 
     Core::System& system;
