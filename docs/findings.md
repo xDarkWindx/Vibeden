@@ -310,6 +310,7 @@ Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 | Quanto rendeu o Lote 1 das pontas novas (sobre `2d18f34d`)? | `uniform_keep_reuse=on` + 6 exatos: Ocarina −1,20 ms (`>40ms` 85 → 22/min), FE −2,30 ms; `verify` 0 divergências. | medido (2×2 `medio`) | `perf-ledger.md` 6.3, 6.4 |
 | Por que `Retire` (`page_ledger.h:1200`) falhou e quem escreve RAM sem `NoteUniformWrite`? | `Leave` lia `RetirePosition()` antes de mover `retire_epoch` (sonda C++; atinge `DC3-F2` e `NoteRenderTargets` → Dekker `seq_cst`). `NoteGuestWrite` só subia `DirtyGeneration`, e `FinishCounterReport`/`CounterReportAt`/`AddU32AtDevice`/`SwizzleImage` (4 sítios) escreviam sem avisar keeps. | verificado (código e sonda) | `critical-path-study.md` 10.186–10.189 |
 | Que 3 bordas de concorrência `10.188` achou em `Clear`, `PushCommand` e `forced_flushed`? | `TryPostClear` marca alvo mesmo em clear vazio (e `PlayDispatch` pode falhar); `PushCommand` segura `write_lock` em `EmplaceWait`; `TextureCache::GetFlushArea` liga `forced_flushed=true` na consulta antes do download (2º núcleo vê `preemtive=true`). Fechados em `10.189`. | verificado (código) | `critical-path-study.md` 10.188, 10.189 |
+| O upload inline usa o mapa real para a RAM e para os caches? | A escrita em RAM segue as páginas GPU. A sonda confirmou que um destino descontínuo pode endereçar a página adjacente errada no cache. | reproduzido na nuvem | `critical-path-study.md` 10.226 |
 
 ## Lacunas desta versão
 

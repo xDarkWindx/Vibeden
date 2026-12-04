@@ -8632,3 +8632,102 @@ exclusão (57ccce11). A sonda usou o gate real com RAM simulada.
 **Rodou.** Revisão da integração e sonda C++ concorrente com o cabeçalho real.
 O build MSVC/Vulkan e o funcionamento, a imagem e a cauda em jogo seguem na
 fila do Windows.
+
+### 10.226 Auditoria de correção e esperas da rodada 6419ecd0 (revisor, 2026-12-04)
+
+Base conferida `39501173`. Logs #05 (FE), #06 (Ocarina), #16 (atraso de
+render) e #17 (atraso de fence) do Release MSVC `0eaab5bb`. Os gates de GR2 e
+BW3 chegaram durante a auditoria. Seus diffs aguardam parecer próprio.
+
+**Correção**
+
+1. **Corrida no armazenamento de queries, confirmada no código.** A conclusão
+   de lotes na thread de fences consulta o deque ao mesmo tempo que o produtor
+   pode crescer o mesmo deque sob outra proteção. `UnregisterPending` também
+   consulta e seu mutex é do índice de relatórios. Em `FinishCounterReport`, a
+   operação diferida usa o ponteiro capturado. O lookup auxiliar é o do ramo
+   antecipado, no produtor. Os ~71 mil reports/s no Ocarina medem tráfego, não
+   crescimento do deque nem crash. Priorizar a estabilidade do lookup e
+   verificar também a vida do slot até o último uso. Se for por mutex, medir
+   o custo nesse produtor (`query_stream.h:116–140`, `vk_query_cache.cpp:518–525,692–698`,
+   `query_cache.h:378–405,495–513,593–610`).
+2. **Upload inline esparso, erro confirmado.** A RAM segue o mapa GPU real,
+   mas os dois backends atualizam ou invalidam como se as páginas fossem
+   adjacentes no dispositivo. O atalho quiet do Vulkan também usa essa faixa
+   indevida. A sonda do corpo OpenGL mostrou a segunda metade indo ao buffer
+   adjacente na simulação, enquanto a RAM recebeu os bytes na página correta.
+   Priorizar prova de continuidade antes de qualquer atalho ou alteração de
+   cache. No caso dividido, aplicar cada segmento com seu trecho da fonte e
+   os mesmos avisos. Cobrir página alheia registrada, página real ativa e
+   lacuna (`engine_upload.cpp:123–147`, `vk_rasterizer.cpp:7871–8015`,
+   `gl_rasterizer.cpp:780–800`, `buffer_cache.h:4850–4882`).
+3. **Cobertura de relatórios longos, erro confirmado.** O índice cobre quatro
+   bytes. A sonda do corpo real confirmou que uma consulta a +4 e uma
+   invalidação só em +8 passam ao lado do relatório. O formato publicado tem
+   4 bytes no curto ou 16 no longo. Além disso, o semi-flush de um resultado
+   longo final grava só o valor e diz que a chamada dispensa sincronização.
+   Corrigir a cobertura e confirmar quando o timestamp pode ser entregue
+   antes da fence, respeitando o instante de publicação. Cobrir leitura e
+   invalidação de partes do relatório e travessia de página se aceita
+   (`query_cache_base.h:168–209`, `query_cache.h:378–396,891–920`).
+4. **QMD Add, cadeia de reentrada refutada.** É possível executar o callback
+   diferido na thread de fences, mas tanto a leitura traduzida quanto a
+   forma ligada usam acesso direto à memória. O hook anterior à escrita
+   retorna cedo fora da thread dona do envio. A cadeia até `ReleaseFences`
+   exigiria outro chamador. Os quatro logs tiveram zero sinais coalescidos
+   diferidos nas janelas citadas. Este ponto não justifica alterar QMD Add
+   (`kepler_compute.cpp:361–396`, `memory_manager.cpp:392–436,465–471`,
+   `vk_rasterizer.cpp:2946–2952`).
+
+**Gargalos**
+
+- **FE, tabelas de handles.** No #05, Finish 28,2/s e 15,315 ms/s sob as
+  duas travas. Wait(tick) 84,2/s e 15,225 ms/s, dos quais 15,222 sob trava.
+  O próprio log inclui Wait(tick) dentro de Finish. Não somar. Downloads
+  84,7/s, 187 µs cada, 100% dos bytes iguais ao download anterior. A espera
+  acumulada de OnCPUWrite é 884 ms/s em 70.114 chamadas/s, sem atribuição
+  exclusiva às tabelas. O #05 rodou com `handle_table_read=lend`. Primeiro
+  medir `staged` e distinguir estágio desativado de recusa por registro
+  único, tabela, fonte ou limite. Comparar segundos sob trava e cauda,
+  inclusive se a espera reaparecer na thread de render
+  (`vk_rasterizer.cpp:2599–2615,3265–3303,4009–4085`).
+- **Flush limpo acima de 64 bytes.** Confirmados 1.082/s no Ocarina #06 e
+  1.037/s no FE #05. Ocarina ainda teve dezenas de milhares de skips/s
+  em faixas menores. Os logs não identificam o tamanho nem o produtor de
+  cada recusa. Medir a parcela que cabe em 256 bytes, já com a visibilidade
+  dos relatórios verificada. Experimentar 256 com comparação integral e
+  checar custo dos probes, esperas e cauda com configuração normal.
+- **Query com render atrasado.** #06 teve 845 alcances/s, 32,0 ms/s.
+  #16 teve 457/s e 402,0 ms/s, cerca de 880 µs por alcance. A fila chegou
+  ao limite de 64 em #16. O log não mede quantos pacotes havia em cada
+  alcance. #06 teve 446/s recusados por room e zero selos por cruzamento.
+  A comparação com os 845/s não atribui os 399/s restantes a Payload com
+  fence. `EDEN_SAMPLES_UNIFORM_ALIGN=1` evita uma cobrança conservadora
+  com largura uniforme e alinhada. Medir esse braço separado do par
+  `payload_query_on_engine=fence,coalesced_signal_wait=none`, antes de
+  mexer no padrão. Conferir tráfego de reports, imagem e quadro sem atraso.
+- **Fences.** O caminho comum toma as duas travas no teste e novamente no
+  commit. O post também tem duas passagens, com o teste de query separado.
+  O consumo tenta as duas travas em todo fence, inclusive stub. No produtor
+  comum, `guard` cobre QueueFence, callback imediato e eventual FlushCommands.
+  No #06 foram 869 fences/s e zero downloads registrados na linha de readback
+  por fence. Isso não dispensa a ordem das filas de query e dos callbacks.
+  Separar o trabalho efetivo de cada cache de suas esperas antes de eliminar
+  passagens. Na janela estacionária, #17 foi de 23 para 139 quadros acima de
+  40 ms/min contra #06. É sensibilidade ao atraso injetado, sem atribuição
+  à dupla trava. O p99 passou de 40,10 para 48,52 ms.
+- **Leituras cached e MustFlushRegion.** #06 confirma 26.517 tomadas/s de
+  `other`, 317 ms/s acumulados e 73 leituras/s que fizeram flush. `other`
+  inclui vários chamadores e os 1,9 milhão de slow reads/s são o contador
+  do core 0. Dividir `other` por dois não mede GetFlushArea nem demonstra
+  99% de economia com GR2. O gate de GR2 corrige o rearme da imagem e o
+  efeito no caminho quente depende do modo `owner` validado em jogo.
+  `MustFlushRegion` realmente alcança render antes de consultar o buffer
+  no acquire. Medir esse chamador isolado. Uma negativa pelo mapa só vale
+  se houver cobertura comprovada dos produtores, inclusive trabalho
+  postado, e se o mapa estiver efetivamente alimentado
+  (`vk_rasterizer.cpp:6100–6125`, `puller.cpp:39–55`).
+
+**Rodou.** Sonda C++ com três corpos reais, mapa e caches simulados.
+Leitura das quatro partidas e cálculo na janela fim−36 s a fim−2 s
+dos CSVs. Nenhuma alteração ao emulador nem build/jogo nesta auditoria.

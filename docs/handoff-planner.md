@@ -10,6 +10,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora
 - `critical-path-study.md` 10.225 e 10.222, `plan.md`, `windows-pending.md`.
 
 ## 3. Passagens em aberto
+- Auditoria 10.226. Priorizar upload inline descontínuo e corrida no índice de queries. No FE, medir o caminho staged antes de alterar seus limites.
 - DMA esparso e aviso QMD aprovados no diff para os casos de 10.223. GR2 e BW3 aguardam teste integrado.
 
 ## 5. Armadilhas desta tarefa
