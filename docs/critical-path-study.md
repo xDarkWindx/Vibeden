@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | UB0, Dekker, GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. UB2-A aprovado no desenho em 10.210, com HT3 e UB2-A/B aguardando diff. Build MSVC ao fim da fila. | 10.193–10.210 |
+| Desserialização (RFC externa) | UB0, Dekker, `GR1-F1`, `DC3-F2`, `FN2-F1` e `BW-F1` `aprovados` no diff. `UB2-A/B` `aprovados` no desenho (`10.210`, em implementação). Delta `10.212` de sincronização de `HT3` no revisor. Build MSVC ao fim da fila. | 10.193–10.212 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8106,3 +8106,30 @@ dirigidos e um caso de janela vazia. Implementação, build e medidas em jogo pe
 na entrada); histórico com escritor em andamento, publicação fora da janela, interseção e fronteira
 de faixa, janela vazia após sobrescrita, perda real e época global. `git diff --check` passou.
 **Não rodou.** Build integrado, MSVC ou medição em jogo. Este relato não ativa mudanças no emulador.
+
+### 10.212 Delta de contrato para `HT3`: submissão, espera e vida útil da fatia de staging na render (planejador, 2026-12-03; sobre `815f8ce`)
+
+Fecha a lacuna levantada pelo codador em `10.211` sobre `10.183` §2 (`vk_rasterizer.cpp:3310-3368,3903-3968`, `vk_scheduler.cpp:94-127`, `vk_staging_buffer_pool.h:47-69`, `vk_buffer_cache.cpp:478-504`, `submit_in_packet.h:32-127`).
+
+**Delta em rodada única sobre `10.183` §2:**
+
+1. **Na trás (`TryPostDraw`, dentro de `BeginPrepare` sob `buffer_cache.mutex`, após todas as recusas e antes de `UpdateGraphicsBuffers`):**
+   - `E` **nunca** grava em `scheduler`, **nunca** submete e **nunca** espera a GPU (`R` é a única dona do `scheduler`).
+   - Se `HandleCapture` trouxer subfaixas GPU-modificadas (≤ 8 subfaixas, soma ≤ 64 KiB):
+     - Aloca **uma** fatia de download com **`deferred = true`**: `staging_pool.Request(total_bytes, MemoryUsage::Download, /*deferred=*/true)` (`vk_staging_buffer_pool.h:47` fixa `tick = max`, impedindo `TickFrame` e `ReleaseIdleBuffers` de reciclar a fatia enquanto `PlayDraw` não terminar a leitura).
+     - Resolve cada subfaixa `(table_offset, device_addr, size)` no `BufferCache` para `(VkBuffer src, src_offset, dst_offset, size)` em `slot.ht3_copies` (retendo `src` via `RetainCommandBuffer(buffer)` no mesmo `wfi_retention` usado em `vk_buffer_cache.cpp:478-488`) e anexa `slot.ht3_slice` ao pacote com soltura RAII via `FreeDeferredStagingBuffer` em qualquer descarte, exceção ou `fatal_halt`.
+
+2. **Na render (`PlayDraw(PostedSlot& slot)`, `vk_rasterizer.cpp:3930-3941`, após `PlayCarried` e `PrepareCounter`, **antes** de `std::scoped_lock lock{texture_cache.mutex}` — fora de todas as travas de cache):**
+   - Instala `SCOPE_EXIT` no início de `PlayDraw` que sempre libera `slot.ht3_slice` via `buffer_cache.runtime.FreeDeferredStagingBuffer(slot.ht3_slice)` e limpa `slot.ht3_copies` (inclusive se `slot.configured == false` ou se `Configure` lançar exceção).
+   - Se `slot.configured && !slot.ht3_copies.empty()`:
+     1. `scheduler.RequestOutsideRenderPassOperationContext();`
+     2. Grava no `scheduler`:
+        - Barreira pré-cópia: `vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER` / `VK_ACCESS_MEMORY_WRITE_BIT` → `VK_PIPELINE_STAGE_TRANSFER_BIT` / `VK_ACCESS_TRANSFER_READ_BIT`.
+        - `vkCmdCopyBuffer` para cada entrada em `slot.ht3_copies` (`src` → `slot.ht3_slice.buffer`).
+        - **Barreira pós-cópia (`TRANSFER → HOST`):** `VK_PIPELINE_STAGE_TRANSFER_BIT` / `VK_ACCESS_TRANSFER_WRITE_BIT` → `VK_PIPELINE_STAGE_HOST_BIT` / `VK_ACCESS_HOST_READ_BIT` (mesmo padrão de `vk_rasterizer.cpp:2170`, `vk_query_cache.cpp:641`, `vk_list_slots.cpp:178`).
+     3. Captura `const auto record = scheduler.RecordingTick();` (tick aberto que contém as cópias e a barreira `TRANSFER → HOST`).
+     4. Chama **`scheduler.WaitTick(record, VideoCommon::SubmitInPacket::Reason::HandleTableRead)`** (acrescentar `HandleTableRead` em `submit_in_packet.h:32` e contabilizá-lo na linha `"Submit in packet"`): como `record.tick == CurrentTick()`, `SubmitInPacket::Wait` chama `SubmitInPacket(Reason::HandleTableRead)` (`Flush()`, nunca `Finish()`, sem mover `capped_ticks`) e em seguida `WaitOnDevice(record.tick)` até a conclusão na GPU.
+     5. Chama **`buffer_cache.runtime.InvalidateStaging(slot.ht3_slice)`** (`vk_staging_buffer_pool.h:59`: no-op em memória coerente; `vkInvalidateMappedMemoryRanges` em memória não coerente; fatal se descritor ausente).
+   - Em seguida `PlayDraw` toma `texture_cache.mutex` e chama `slot.pipeline->Configure`; dentro de `prepare_buffer_table`, a fatia `slot.ht3_slice.mapped_span` já está concluída na GPU, visível à CPU e protegida por `deferred = true` até o `SCOPE_EXIT` de `PlayDraw`.
+
+3. **Terceira regra, custo e casos:** `0` travas novas; `0` esperas na trás; espera na render ocorre só nos ~28 draws/s do FE com tabela de buffer modificada pela GPU, fora das travas de cache, com a mesma barreira e `WaitTick` dos demais downloads. **Casos de aceitação (`10.211`):** (a) atrasar a execução da cópia até depois de `R` receber o pacote e verificar que `PlayDraw` submete via `WaitTick(HandleTableRead)`, aguarda o tick, chama `InvalidateStaging` e recupera o valor da GPU (cobrindo memória coerente e não coerente); (b) `slot.configured == false` ou exceção em `Configure` libera `ht3_slice` via `FreeDeferred`; (c) `TickFrame`/`ReleaseIdleBuffers` entre o post e o play não reciclam a fatia `deferred`. Mutantes: omitir `WaitTick`; omitir barreira `TRANSFER_WRITE → HOST_READ`; omitir `InvalidateStaging` em memória não coerente; alocar com `deferred = false`.
