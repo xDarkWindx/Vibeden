@@ -1,17 +1,14 @@
 # Handoff: codador
 
-Atualizado: 2026-12-03 · branch `dev`
+Atualizado: 2026-12-04 · branch `dev`
 
 ## 1. Agora
 
-- **BW-F1:** entregue em verify (10.204). Diff aprovado em 10.206, Windows pendente. **UB2-A:** desenho aprovado em 10.210, liberado para implementação.
-
-- **GR1-F1:** entregue em verify (`cef42c45`, 10.201). Faltam diff e Windows.
-
-- **UB0 e ordem Dekker:** entregues (10.193–10.194). Build MSVC ao fim da fila por decisão do usuário.
-- **DC3-F2:** liberado para implementação com o fechamento da época também em exceção (10.199 §1, aprovado em 10.200).
-- **FN2-F1:** liberado para implementação com a composição imediata antes de concluir a fence de registro (10.199 §2, aprovado em 10.200).
-- **HT3:** retirada de HT1/HT2 entregue (`6e3efda5`). `staged` tem desenho fechado (10.183 §2) e fica por último.
+- **HT3:** o planejador precisa fechar a submissão e espera do tick antes de ler o staging (10.211).
+- **UB2-A:** código parcial no checkout. Próximo passo é ligar o classificador de 10.209/10.210 aos produtores e ao bind, migrar os avisos restantes e validar o fluxo integrado (10.211).
+- **UB2-B:** seguinte a UB2-A. Build MSVC ao fim do lote por decisão do usuário.
+- **GR1-F1, DC3-F2, FN2-F1, BW-F1:** diffs aprovados em 10.206, Windows pendente.
+- **UB0 e ordem Dekker:** entregues (10.193–10.194).
 - Entregas anteriores ainda sem parecer: seção 4 e `history/handoff-coder-record.md` (2026-12-02).
 
 ## 2. Leia antes de agir

@@ -8080,3 +8080,29 @@ fora do registro e das travas do diagnóstico. A implementação ainda passa pel
 
 **Rodou.** Leitura do delta e dos chamadores, uma sonda C++ com dois casos concorrentes
 dirigidos e um caso de janela vazia. Implementação, build e medidas em jogo pendentes.
+
+### 10.211 Relato do codador sobre HT3 e UB2-A (2026-12-04, sobre `75f0ac0c`)
+
+- **HT3 — lacuna para o planejador.** Em 10.183 §2, a traseira grava as cópias para staging e a
+  render deve chamar `Invalidate(slice)` antes de sobrepor os bytes em `prepare_buffer_table`.
+  `StagingBufferPool::Invalidate` só trata visibilidade da memória. A CPU pode chegar a essa leitura
+  antes de a fila executar o `vkCmdCopyBuffer`, inclusive com o tick da cópia ainda aberto. O caminho
+  existente de leitura em `vk_rasterizer.cpp` chama `WaitReadDownloadTick` antes de pousar os bytes.
+  Falta fechar em que ponto o tick do HT3 é submetido e esperado, com a dependência de transferência
+  para leitura pela CPU e a fatia viva até o fim da leitura. Candidato a avaliar: carregar o tick no
+  pacote e submeter/esperar na render, antes do consumo dos descritores e fora das travas de cache,
+  usando a rota de `Scheduler::WaitTick` para tick aberto. A traseira segue sem esperar a GPU.
+  Caso de aceitação: atrasar a execução da cópia até depois de a render receber o pacote e verificar
+  que a leitura espera o tick e recupera o valor da GPU. Cobrir memória coerente e não coerente.
+- **UB2-A — implementação parcial no checkout.** As alterações locais cobrem os quatro
+  `SwizzleImage` e o ramo de buffer de `PopAsyncFlushes` com `NoteMappedGuestWriteChecked`,
+  integram o filtro atômico e a tabela de 64 slots ao dreno por estágio e acrescentam
+  `NoteUniformWrite` a `NoteGuestWrite`. A sonda do histórico roda isolada. Restam a ligação
+  do classificador aos escritores e ao bind, a migração dos avisos restantes, a conferência da
+  saída de log fora da trava e a validação integrada antes de publicar o commit de código.
+- **UB2-B** aguarda a fundação de UB2-A. MSVC ao fim do lote, conforme despacho do usuário.
+
+**Rodou.** Duas sondas C++20: três casos de mapa (esparso, remap durante enumeração e mapa instável
+na entrada); histórico com escritor em andamento, publicação fora da janela, interseção e fronteira
+de faixa, janela vazia após sobrescrita, perda real e época global. `git diff --check` passou.
+**Não rodou.** Build integrado, MSVC ou medição em jogo. Este relato não ativa mudanças no emulador.
