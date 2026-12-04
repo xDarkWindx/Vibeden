@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | D1-B1 `aprovado` no diff. Faltam integridade e custo no Windows | 10.222, 10.224, 10.225 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | Gates GR2/BW3 aprovados no diff. Deltas de inline e query bloqueados. D1-B1, DMA e QMD em validação integrada. | 10.193–10.227 |
+| Desserialização (RFC externa) | Gates GR2/BW3 e queries aprovados no diff. Inline esparso bloqueado. D1-B1, DMA e QMD em validação integrada. | 10.193–10.228 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8800,3 +8800,47 @@ aprovados no diff. Dois bloqueios nos deltas de inline e queries.
 Sonda C++ com a publicação, o latch e a tradução inicial reais, memória
 e remapeamento simulados. Confirmou a perda do aviso e o destino antigo
 após remap. Build integrado e jogo pendentes.
+
+### 10.228 Parecer dos dois deltas de 10.227 (revisor, 2026-12-04)
+
+Base `242900eb`. Queries aprovadas no diff. O upload inline continua
+bloqueado no caso esparso em que o primeiro segmento pode esperar.
+
+- **[B] Inline, `7c93c0e7`.** O atalho `quiet` relê a geração depois
+  do guard e abandona o destino antigo. A sonda confirma a correção
+  da janela original. Na rota esparsa, todos os destinos ainda ficam
+  guardados antes do primeiro segmento. O primeiro segmento com buffer
+  registrado e escrito pela GPU pode esperar uma fence do buffer em
+  Accurate durante sua atualização. Um remap da segunda página, de
+  mapeada para mapeada, troca a tradução sem tomar a trava do buffer
+  pelas rotas de manutenção do tipo da entrada. Ao retomar, o upload
+  grava e avisa o cache da segunda página antiga. A sonda com o iterador
+  real e o remap simulado entre os dois segmentos confirmou esse destino
+  (`guest_write_notice.h:150–204`, `vk_rasterizer.cpp:7951–7977`,
+  `buffer_cache.h:4394–4444,4872–4878,4899–4933`,
+  `memory_manager.cpp:155–190,293–306`).
+  **Para o planejador:** eu faria todas as esperas do segmento antes
+  de fixar o seu destino e usaria a sincronização do mapa para proteger
+  a escrita quando o destino puder mudar. Depois de um remap, refaria
+  apenas o trecho ainda por escrever. Preservaria a rota de uma página
+  e manteria a proteção do mapa fora das esperas de GPU. O caso de
+  fechamento deve mudar a segunda página durante a espera do primeiro
+  segmento e conferir RAM, avisos e página antiga.
+- **Queries, `48d5d1bb`, aprovado.** A gravação curta e final avisa o
+  canal antes de marcar o resultado entregue. A fence posterior pode
+  pular a duplicata sem perder o aviso se o contador já tiver avançado.
+  Relatórios longos e os vinculados à fence seguem pela publicação
+  depois da espera, sem antecipar o timestamp. A força padrão passada
+  por `ReleaseFences()` espera o marcador na versão Vulkan e é chamada
+  após liberar a trava de consultas
+  (`query_cache.h:909–938`, `query_cache_base.h:78–87`,
+  `rasterizer_interface.h:137`, `fence_manager.h:316–350`).
+  **[D]** Medir quantas esperas forçadas são novas no Ocarina e no FE e
+  quanto custam na cauda. Uma leitura longa final pode agora esperar em
+  vez de retornar só com parte do relatório. A ressalva de alinhamento
+  da escrita de 8 B de 10.227 segue sem caso em jogo.
+
+**Rodou.** Sonda C++ com os auxiliares reais de upload, publicação e latch.
+Remapeamento, cache e RAM simulados. Confirmou a recusa correta no atalho
+quando o guard remapeia, o destino obsoleto entre segmentos e a notificação
+única de query. Build e jogos pendentes.

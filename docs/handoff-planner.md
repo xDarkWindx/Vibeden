@@ -10,7 +10,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste handoff · todas as frentes fora
 - `critical-path-study.md` 10.225 e 10.222, `plan.md`, `windows-pending.md`.
 
 ## 3. Passagens em aberto
-- Parecer 10.227: deltas entregues (`7c93c0e` inline sob remap; `48d5d1b` queries `FrontWake`/timestamp), aguardando re-revisão dos `[B]`. Gates GR2/BW3 e `scratch_buffers[5]` aprovados para build no Windows. No FE, medir staged antes de alterar limites.
+- Parecer 10.228. Fechar a tradução do inline esparso após as esperas de cada segmento. Queries aprovadas no diff e com custo a medir em jogo. No FE, medir staged antes de alterar limites.
 - DMA esparso e aviso QMD aprovados no diff para os casos de 10.223. GR2 e BW3 aguardam teste integrado.
 
 ## 5. Armadilhas desta tarefa
