@@ -402,14 +402,41 @@ struct InlineMappedMemory {
     static constexpr u64 kPageMask = kPageSize - 1;
 
     std::map<u64, DAddr> pages; ///< gpu_page_index -> device_page_base
+    u64 map_generation{1};      ///< odd = stable, even = remap in progress (MapGeneration protocol)
     mutable std::size_t contiguous_calls{0};
     mutable std::size_t submapped_calls{0};
+    mutable std::size_t translate_calls{0};
+
+    u64 CommandMapGeneration() const {
+        return map_generation;
+    }
+
+    void BeginRemap() {
+        ++map_generation;
+    }
+
+    void EndRemap() {
+        ++map_generation;
+    }
 
     void MapPage(GPUVAddr gpu_page_base, DAddr dev_page_base) {
         pages[gpu_page_base >> kPageBits] = dev_page_base;
     }
 
+    void RemapPage(GPUVAddr gpu_page_base, DAddr dev_page_base) {
+        BeginRemap();
+        pages[gpu_page_base >> kPageBits] = dev_page_base;
+        EndRemap();
+    }
+
+    void UnmapPage(GPUVAddr gpu_page_base) {
+        BeginRemap();
+        pages.erase(gpu_page_base >> kPageBits);
+        EndRemap();
+    }
+
     std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const {
+        ++translate_calls;
         const auto it = pages.find(addr >> kPageBits);
         if (it == pages.end()) {
             return std::nullopt;
@@ -581,18 +608,21 @@ struct InlineUploadTargetModel {
     }
 
     /// Mirrors RasterizerVulkan::AccelerateInlineToMemory's quiet fast path + per-segment slow path.
-    void RunInlineUpload(InlineMappedMemory& memory, GPUVAddr gpu_address, std::span<const u8> data) {
+    template <typename Guard = decltype([] {})>
+    void RunInlineUpload(InlineMappedMemory& memory, GPUVAddr gpu_address, std::span<const u8> data,
+                         Guard&& guard = {}) {
         if (data.empty()) {
             return;
         }
-        if (const auto inline_device =
-                VideoCommon::TryContiguousInlineDeviceRange(memory, gpu_address, data.size())) {
-            if (AllQuiet(*inline_device, data.size())) {
-                fast_path_taken = true;
-                WriteRam(*inline_device, data);
-                quiet_uniform_notices.emplace_back(*inline_device, data.size());
-                return;
-            }
+        if (VideoCommon::TryQuietInlineWrite(
+                memory, gpu_address, data.size(),
+                [&](DAddr inline_device) { return AllQuiet(inline_device, data.size()); }, guard,
+                [&](DAddr inline_device) {
+                    fast_path_taken = true;
+                    WriteRam(inline_device, data);
+                    quiet_uniform_notices.emplace_back(inline_device, data.size());
+                })) {
+            return;
         }
         VideoCommon::ForEachInlineMappedSegment(
             memory, gpu_address, data,
@@ -864,6 +894,134 @@ TEST_CASE("guest write notice: inline upload spanning an unmapped gap skips the 
     }
 }
 
+TEST_CASE("guest write notice: TryQuietInlineWrite re-decides on remap before or during render guard",
+          "[guest-write-notice]") {
+    constexpr GPUVAddr kG1 = 0x2000'0000ULL;
+    constexpr GPUVAddr kG2 = 0x2000'1000ULL;
+    constexpr DAddr kDOld = 0x4000'0000ULL;
+    constexpr DAddr kDNew = 0x5000'0000ULL;
+    constexpr DAddr kDNew2 = 0x6000'0000ULL;
+
+    SECTION("remap during render guard skips old quiet page and writes active new page") {
+        InlineMappedMemory memory;
+        memory.MapPage(kG1, kDOld);
+        const auto payload = MakePattern(0x200);
+
+        InlineUploadTargetModel target;
+        target.Prefill(kDOld, 0x1000, 0xA5);
+        target.Prefill(kDNew, 0x1000, 0x5A);
+        target.MarkQuietPage(kDOld);
+        // kDNew is NOT quiet (active cached page): re-decision must notify caches on kDNew.
+
+        int guard_calls = 0;
+        target.RunInlineUpload(memory, kG1 + 0x100, payload, [&] {
+            ++guard_calls;
+            memory.RemapPage(kG1, kDNew);
+        });
+
+        CHECK(guard_calls == 1);
+        CHECK_FALSE(target.fast_path_taken);
+        // Old page untouched in RAM and in every cache/uniform notice.
+        CHECK(target.ReadRam(kDOld, 0x1000) == std::vector<u8>(0x1000, 0xA5));
+        CHECK_FALSE(target.AnyNoticeOverlaps(kDOld, 0x1000));
+        // New page receives the upload bytes and full cache notices.
+        CHECK(target.ReadRam(kDNew + 0x100, 0x200) == payload);
+        CHECK(target.buffer_notices == std::vector<InlineUploadTargetModel::BufferNotice>{{kDNew + 0x100, payload}});
+        CHECK(target.query_notices == std::vector<std::pair<DAddr, std::size_t>>{{kDNew + 0x100, 0x200}});
+        CHECK(target.texture_notices == std::vector<std::pair<DAddr, std::size_t>>{{kDNew + 0x100, 0x200}});
+        CHECK(target.shader_notices == std::vector<std::pair<DAddr, std::size_t>>{{kDNew + 0x100, 0x200}});
+    }
+
+    SECTION("remap during render guard to another quiet page writes new page only") {
+        InlineMappedMemory memory;
+        memory.MapPage(kG1, kDOld);
+        const auto payload = MakePattern(0x100);
+
+        InlineUploadTargetModel target;
+        target.Prefill(kDOld, 0x1000, 0xCC);
+        target.Prefill(kDNew, 0x1000, 0x33);
+        target.MarkQuietPage(kDOld);
+        target.MarkQuietPage(kDNew);
+
+        target.RunInlineUpload(memory, kG1, payload, [&] { memory.RemapPage(kG1, kDNew); });
+
+        CHECK_FALSE(target.fast_path_taken);
+        CHECK(target.ReadRam(kDOld, 0x1000) == std::vector<u8>(0x1000, 0xCC));
+        CHECK_FALSE(target.AnyNoticeOverlaps(kDOld, 0x1000));
+        CHECK(target.ReadRam(kDNew, 0x100) == payload);
+        CHECK(target.quiet_uniform_notices == std::vector<std::pair<DAddr, std::size_t>>{{kDNew, 0x100}});
+    }
+
+    SECTION("remap during render guard from contiguous to discontinuous splits across new pages") {
+        InlineMappedMemory memory;
+        memory.MapPage(kG1, kDOld);
+        memory.MapPage(kG2, kDOld + 0x1000);
+        const auto payload = MakePattern(0x1000); // 0x800 on G1, 0x800 on G2
+        const std::vector<u8> first_half(payload.begin(), payload.begin() + 0x800);
+        const std::vector<u8> second_half(payload.begin() + 0x800, payload.end());
+
+        InlineUploadTargetModel target;
+        target.Prefill(kDOld, 0x2000, 0xEE);
+        target.Prefill(kDNew, 0x2000, 0x11);
+        target.Prefill(kDNew2, 0x1000, 0x22);
+        target.MarkQuietPage(kDOld);
+        target.MarkQuietPage(kDOld + 0x1000);
+
+        target.RunInlineUpload(memory, kG1 + 0x800, payload, [&] {
+            memory.RemapPage(kG1, kDNew);
+            memory.RemapPage(kG2, kDNew2);
+        });
+
+        CHECK_FALSE(target.fast_path_taken);
+        CHECK(target.ReadRam(kDOld, 0x2000) == std::vector<u8>(0x2000, 0xEE));
+        CHECK_FALSE(target.AnyNoticeOverlaps(kDOld, 0x2000));
+        // Adjacent page after kDNew must remain untouched (discontinuous mapping).
+        CHECK(target.ReadRam(kDNew + 0x1000, 0x1000) == std::vector<u8>(0x1000, 0x11));
+        CHECK_FALSE(target.AnyNoticeOverlaps(kDNew + 0x1000, 0x1000));
+        CHECK(target.ReadRam(kDNew + 0x800, 0x800) == first_half);
+        CHECK(target.ReadRam(kDNew2, 0x800) == second_half);
+    }
+
+    SECTION("in-progress remap (even generation) refuses quiet fast path before calling guard or write") {
+        InlineMappedMemory memory;
+        memory.MapPage(kG1, kDOld);
+        memory.BeginRemap(); // even generation: change in progress
+
+        bool checked_quiet = false;
+        bool guard_called = false;
+        bool write_called = false;
+        const bool ok = VideoCommon::TryQuietInlineWrite(
+            memory, kG1, 0x100,
+            [&](DAddr) {
+                checked_quiet = true;
+                return true;
+            },
+            [&] { guard_called = true; }, [&](DAddr) { write_called = true; });
+
+        CHECK_FALSE(ok);
+        CHECK_FALSE(checked_quiet);
+        CHECK_FALSE(guard_called);
+        CHECK_FALSE(write_called);
+    }
+
+    SECTION("stable single-page quiet fast path stays cheap (no contiguous scan or submap walk)") {
+        InlineMappedMemory memory;
+        memory.MapPage(kG1, kDOld);
+        const auto payload = MakePattern(0x100);
+
+        InlineUploadTargetModel target;
+        target.MarkQuietPage(kDOld);
+        target.RunInlineUpload(memory, kG1 + 0x80, payload);
+
+        CHECK(target.fast_path_taken);
+        CHECK(memory.translate_calls == 1);
+        CHECK(memory.contiguous_calls == 0);
+        CHECK(memory.submapped_calls == 0);
+        CHECK(target.ReadRam(kDOld + 0x80, 0x100) == payload);
+        CHECK(target.quiet_uniform_notices == std::vector<std::pair<DAddr, std::size_t>>{{kDOld + 0x80, 0x100}});
+    }
+}
+
 TEST_CASE("guest write notice: Vulkan and OpenGL AccelerateInlineToMemory prove contiguity and walk mapped segments",
           "[guest-write-notice]") {
     const std::string vk_source =
@@ -872,24 +1030,29 @@ TEST_CASE("guest write notice: Vulkan and OpenGL AccelerateInlineToMemory prove 
         InlineBetween(vk_source, "void RasterizerVulkan::AccelerateInlineToMemory(",
                       "std::optional<FramebufferTextureInfo> RasterizerVulkan::AccelerateDisplay(");
 
-    const std::size_t vk_contig_pos =
-        vk_inline.find("VideoCommon::TryContiguousInlineDeviceRange(*gpu_memory, address, copy_size)");
-    const std::size_t vk_all_quiet_pos = vk_inline.find("pages->AllQuiet(*inline_device, copy_size)");
+    const std::size_t vk_quiet_pos = vk_inline.find("VideoCommon::TryQuietInlineWrite(");
+    const std::size_t vk_all_quiet_pos = vk_inline.find("pages->AllQuiet(inline_device, copy_size)");
     const std::size_t vk_catch_up_pos = vk_inline.find("CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);");
+    const std::size_t vk_slow_guard_pos =
+        vk_inline.find("VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size);", vk_catch_up_pos);
+    const std::size_t vk_apply_pos = vk_inline.find("const auto apply_segment =");
     const std::size_t vk_for_each_pos =
         vk_inline.find("VideoCommon::ForEachInlineMappedSegment(*gpu_memory, address, source_bytes, apply_segment);");
 
-    REQUIRE(vk_contig_pos != std::string::npos);
+    REQUIRE(vk_quiet_pos != std::string::npos);
     REQUIRE(vk_all_quiet_pos != std::string::npos);
     REQUIRE(vk_catch_up_pos != std::string::npos);
+    REQUIRE(vk_slow_guard_pos != std::string::npos);
+    REQUIRE(vk_apply_pos != std::string::npos);
     REQUIRE(vk_for_each_pos != std::string::npos);
-    CHECK(vk_contig_pos < vk_all_quiet_pos);
-    CHECK(vk_catch_up_pos < vk_for_each_pos);
-    CHECK(vk_inline.find("VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size);") !=
+    CHECK(vk_quiet_pos < vk_all_quiet_pos);
+    CHECK(vk_catch_up_pos < vk_slow_guard_pos);
+    CHECK(vk_slow_guard_pos < vk_apply_pos);
+    CHECK(vk_apply_pos < vk_for_each_pos);
+    CHECK(vk_inline.find("NoteStreamWrite(", vk_apply_pos) == std::string::npos);
+    CHECK(vk_inline.find("device_memory.WriteBlockUnsafe(inline_device, source_bytes.data(), copy_size);") !=
           std::string::npos);
-    CHECK(vk_inline.find("device_memory.WriteBlockUnsafe(*inline_device, source_bytes.data(), copy_size);") !=
-          std::string::npos);
-    CHECK(vk_inline.find("NoteQuietUniformWrite(*inline_device, copy_size);") != std::string::npos);
+    CHECK(vk_inline.find("NoteQuietUniformWrite(inline_device, copy_size);") != std::string::npos);
     CHECK(vk_inline.find("gpu_memory->GpuToCpuAddress(") == std::string::npos);
     CHECK(vk_inline.find("gpu_memory->WriteBlockUnsafe(") == std::string::npos);
 

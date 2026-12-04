@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "common/common_types.h"
 #include "video_core/render_pages.h"
@@ -98,35 +99,112 @@ template <typename MemoryManager>
     return std::nullopt;
 }
 
+/// Runs the quiet inline fast path only while one stable GPU mapping generation covers translation,
+/// route eligibility (`can_fast_path`), and the render guard (`guard`). If the range is unmapped,
+/// non-contiguous, ineligible, or the GPU page table changes before or during `guard`, returns false
+/// with no write so the caller re-decides and writes using the current mapping.
+template <typename MemoryManager, typename CanFastPath, typename Guard, typename Write>
+[[nodiscard]] bool TryQuietInlineWrite(MemoryManager& memory, GPUVAddr gpu_address, u64 size,
+                                       CanFastPath&& can_fast_path, Guard&& guard, Write&& write) {
+    const auto gen_before = memory.CommandMapGeneration();
+    const auto device = TryContiguousInlineDeviceRange(memory, gpu_address, size);
+    if (!device) {
+        return false;
+    }
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (!RenderPages::GuardStable(gen_before, memory.CommandMapGeneration())) {
+        return false;
+    }
+    if (!can_fast_path(*device)) {
+        return false;
+    }
+    guard();
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (!RenderPages::GuardStable(gen_before, memory.CommandMapGeneration())) {
+        return false;
+    }
+    write(*device);
+    return true;
+}
+
 /// Walks each mapped contiguous device segment of `[gpu_address, gpu_address + data.size())`, invoking
 /// `apply(segment_gpu, segment_device, segment_bytes)`. Contiguous ranges take a zero-allocation single
-/// call; discontinuous or sparse ranges slice `data` by `segment_gpu - gpu_address` so unmapped holes
-/// are skipped without shifting subsequent source bytes.
+/// call when the mapping generation stays stable; discontinuous, sparse, or remapped ranges validate
+/// segment enumeration against `CommandMapGeneration` (falling back to single-page translation if
+/// remaps keep racing) so no multi-page segment can cross into a remapped page.
 template <typename MemoryManager, typename Apply>
 void ForEachInlineMappedSegment(MemoryManager& memory, GPUVAddr gpu_address, std::span<const u8> data,
                                 Apply&& apply) {
     if (data.empty()) {
         return;
     }
+    const auto fast_gen = memory.CommandMapGeneration();
     if (const auto device = TryContiguousInlineDeviceRange(memory, gpu_address, data.size())) {
-        apply(gpu_address, *device, data);
-        return;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (RenderPages::GuardStable(fast_gen, memory.CommandMapGeneration())) {
+            apply(gpu_address, *device, data);
+            return;
+        }
     }
-    for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_address, data.size())) {
-        if (segment_size == 0 || segment_gpu < gpu_address) {
+    struct MappedSegment {
+        GPUVAddr gpu{};
+        DAddr device{};
+        std::size_t offset{};
+        std::size_t size{};
+    };
+    std::vector<MappedSegment> segments;
+    constexpr int kMaxStableAttempts = 4;
+    for (int attempt = 0; attempt < kMaxStableAttempts; ++attempt) {
+        segments.clear();
+        const auto seg_gen = memory.CommandMapGeneration();
+        if (const auto device = TryContiguousInlineDeviceRange(memory, gpu_address, data.size())) {
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (RenderPages::GuardStable(seg_gen, memory.CommandMapGeneration())) {
+                apply(gpu_address, *device, data);
+                return;
+            }
             continue;
         }
-        const u64 offset = segment_gpu - gpu_address;
-        if (offset >= data.size()) {
-            continue;
+        for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_address, data.size())) {
+            if (segment_size == 0 || segment_gpu < gpu_address) {
+                continue;
+            }
+            const u64 offset = segment_gpu - gpu_address;
+            if (offset >= data.size()) {
+                continue;
+            }
+            const u64 clamped = (std::min)(static_cast<u64>(segment_size), static_cast<u64>(data.size()) - offset);
+            const auto segment_device = memory.GpuToCpuAddress(segment_gpu);
+            if (!segment_device) {
+                continue;
+            }
+            segments.push_back(MappedSegment{
+                segment_gpu,
+                *segment_device,
+                static_cast<std::size_t>(offset),
+                static_cast<std::size_t>(clamped),
+            });
         }
-        const u64 clamped = (std::min)(static_cast<u64>(segment_size), static_cast<u64>(data.size()) - offset);
-        const auto segment_device = memory.GpuToCpuAddress(segment_gpu);
-        if (!segment_device) {
-            continue;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (RenderPages::GuardStable(seg_gen, memory.CommandMapGeneration())) {
+            for (const auto& seg : segments) {
+                apply(seg.gpu, seg.device, data.subspan(seg.offset, seg.size));
+            }
+            return;
         }
-        apply(segment_gpu, *segment_device,
-              data.subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(clamped)));
+    }
+    // Continuous concurrent remaps: translate one 4 KiB GPU page at a time so no segment crosses a page boundary.
+    constexpr u64 page_size = u64{1} << RenderPages::kPageBits;
+    constexpr u64 page_mask = page_size - 1;
+    std::size_t offset = 0;
+    while (offset < data.size()) {
+        const GPUVAddr page_gpu = gpu_address + offset;
+        const std::size_t step =
+            (std::min)(data.size() - offset, static_cast<std::size_t>(page_size - (page_gpu & page_mask)));
+        if (const auto page_device = memory.GpuToCpuAddress(page_gpu)) {
+            apply(page_gpu, *page_device, data.subspan(offset, step));
+        }
+        offset += step;
     }
 }
 

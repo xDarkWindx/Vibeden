@@ -29,7 +29,7 @@ SITES = [
     ("src/video_core/renderer_vulkan/vk_rasterizer.cpp", "bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {",
      [("NoteQuietUniformWrite(addr, size);", 2)]),
     ("src/video_core/renderer_vulkan/vk_rasterizer.cpp", "void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,",
-     [("NoteQuietUniformWrite(*inline_device, copy_size);", 1),
+     [("NoteQuietUniformWrite(inline_device, copy_size);", 1),
       ("NoteQuietUniformWrite(seg_device, seg_size);", 1)]),
     ("src/video_core/query_cache/query_cache.h", "bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLocation location) {",
      [("impl->rasterizer.BeginExternalUniformWrite();", 2),

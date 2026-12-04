@@ -7889,19 +7889,23 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                                                         VideoCommon::BackStatsSelection::Level::Full);
     if (without_defer) {
         VideoCommon::QuietPages* const pages = VideoCommon::SessionQuietPages();
-        // Contiguity must be proven before testing AllQuiet(*inline_device, copy_size): a discontinuous GPU mapping
-        // would otherwise probe adjacent quiet pages instead of the real second target page.
-        const auto inline_device = VideoCommon::TryContiguousInlineDeviceRange(*gpu_memory, address, copy_size);
-        if (pages != nullptr && inline_device && !compare && pages->AllQuiet(*inline_device, copy_size) &&
-            !pipeline_cache.HasPendingRemovals()) {
-            const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
-            VideoCommon::BackStats::NoteUnifiedMemoryWrite(*inline_device, copy_size);
-            VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size);
-            {
-                const auto uniform_write = buffer_cache.BeginExternalUniformWrite();
-                device_memory.WriteBlockUnsafe(*inline_device, source_bytes.data(), copy_size);
-                NoteQuietUniformWrite(*inline_device, copy_size);
-            }
+        // Keep a cached translation only while one stable CommandMapGeneration covers contiguity,
+        // AllQuiet, and the render guard; a remap during NoteStreamWrite falls through to re-decide
+        // and write using the current mapping.
+        if (pages != nullptr && !compare &&
+            VideoCommon::TryQuietInlineWrite(
+                *gpu_memory, address, copy_size,
+                [&](DAddr inline_device) {
+                    return pages->AllQuiet(inline_device, copy_size) && !pipeline_cache.HasPendingRemovals();
+                },
+                [&] { VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size); },
+                [&](DAddr inline_device) {
+                    const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
+                    VideoCommon::BackStats::NoteUnifiedMemoryWrite(inline_device, copy_size);
+                    const auto uniform_write = buffer_cache.BeginExternalUniformWrite();
+                    device_memory.WriteBlockUnsafe(inline_device, source_bytes.data(), copy_size);
+                    NoteQuietUniformWrite(inline_device, copy_size);
+                })) {
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_without_catch_up, 1);
             }
@@ -7924,6 +7928,8 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     CatchUpCensus::NoteBlit(CatchUpCensus::Blit::InlineToMemory, render_thread_on, render_thread.get(), false);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
+    // Run the stream-write guard before translating segments so a wait never strands a stale mapping.
+    VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size);
     // EDEN_INLINE_DEFER (from PokeDinner's EDEN_NX2_INLINE_DEFER): a write the buffer cache did not
     // upload in place (no GPU-written data there) leaves caches' invalidation to the next
     // FlushCaching, merged with the engine's other writes, instead of taking each cache's lock for
@@ -7946,7 +7952,6 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         const std::size_t seg_size = seg_bytes.size();
         // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: an inline upload is a write by command.
         VideoCommon::BackStats::NoteUnifiedMemoryWrite(seg_device, seg_size);
-        VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, seg_gpu, seg_size);
         device_memory.WriteBlockUnsafe(seg_device, seg_bytes.data(), seg_size);
         // docs/draw-path-plan.md 20.1 (quiet invalidations), the reader: every page of the range carries the quiet bit and
         // no shader entry waits for its removal: the caches are not told. Only the path that tells every cache here
