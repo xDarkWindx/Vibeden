@@ -81,12 +81,21 @@ const std::string query_copy_wait_text =
     "boundary: process)";
 const std::string query_copy_wait_default =
     ", query_copy_wait=auto (origin: default; " + query_copy_wait_text + inline_upload_defer_default;
-// cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW2) at its default (locked) comes before it.
+// cpu_write_buffer_notice (docs/critical-path-study.md 10.232 BW3) at its default (self) comes before it.
+const std::string cpu_write_buffer_notice_self_text =
+    "experimental: relaxed, declared (critical-path-study.md 10.232 BW3): a guest core's CPU write whose 4 KiB pages "
+    "are all clean or quiet skips buffer_cache.mutex before the store and claims or falls back in two phases after it "
+    "(Vulkan only; inactive otherwise, said in the log); boundary: process)";
 const std::string cpu_write_buffer_notice_default =
-    ", cpu_write_buffer_notice=locked (origin: default; compat; boundary: process)" + query_copy_wait_default;
-// guest_read_protection (docs/critical-path-study.md 10.164) at its default (blanket) comes before it.
+    ", cpu_write_buffer_notice=self (origin: default; " + cpu_write_buffer_notice_self_text + query_copy_wait_default;
+// guest_read_protection (docs/critical-path-study.md 10.231 GR2) at its default (owner) comes before it.
+const std::string guest_read_protection_owner_text =
+    "experimental: only guest pages with a GPU owner stop the guest's reads (critical-path-study.md 10.231 GR2; "
+    "Vulkan, read traps, reactive flushing, fastmem, not NCE; runs as blanket otherwise, said in the log); boundary: "
+    "process)";
 const std::string guest_read_protection_default =
-    ", guest_read_protection=blanket (origin: default; compat; boundary: process)" + cpu_write_buffer_notice_default;
+    ", guest_read_protection=owner (origin: default; " + guest_read_protection_owner_text +
+    cpu_write_buffer_notice_default;
 // submit_in_packet (docs/critical-path-study.md 10.152 SB3) at its default (off) comes before it.
 const std::string submit_in_packet_default =
     ", submit_in_packet=off (origin: default; compat; boundary: process)" + guest_read_protection_default;
@@ -122,9 +131,13 @@ const std::string posted_fence_default =
 // compute_sides (docs/critical-path-study.md 10.141 DC1) at its default (joint) comes before it.
 const std::string compute_sides_default =
     ", compute_sides=joint (origin: default; compat; boundary: process)" + posted_fence_default;
-// cpu_write_texture_notice (docs/critical-path-study.md 10.133 T2) at its default (locked) comes before it.
+// cpu_write_texture_notice (docs/critical-path-study.md 10.133 T2) at its default (map) comes before it.
+const std::string cpu_write_texture_notice_map_text =
+    "experimental: relaxed, declared (critical-path-study.md 10.133 T2): a guest write whose pages the texture owner "
+    "left quiet is not told to the texture cache before the store, but tested again after it (Vulkan only; the other "
+    "renderers stay locked); boundary: process)";
 const std::string cpu_write_texture_notice_default =
-    ", cpu_write_texture_notice=locked (origin: default; compat; boundary: process)" + compute_sides_default;
+    ", cpu_write_texture_notice=map (origin: default; " + cpu_write_texture_notice_map_text + compute_sides_default;
 // posted_buffer_ops (docs/critical-path-study.md 10.133 B2) at its default (off) comes before it.
 const std::string posted_buffer_ops_default =
     ", posted_buffer_ops=off (origin: default; compat; boundary: process)" + cpu_write_texture_notice_default;
@@ -2835,13 +2848,13 @@ TEST_CASE("policy posted_buffer_ops: off by default, staged and on selectable, s
     CHECK(P::IndexOf("posted_buffer_ops") == P::kEntries.size() - 15);
 }
 
-TEST_CASE("policy cpu_write_texture_notice: locked by default, map and verify selectable, said in the effective line; no "
+TEST_CASE("policy cpu_write_texture_notice: map by default, locked and verify selectable, said in the effective line; no "
           "alias",
           "[policy-pure]") {
     // docs/critical-path-study.md 10.133 T2: the texture half of a guest CPU write, by the texture owner's quiet bit.
-    CHECK(Resolve().cpu_write_texture_notice == P::CpuWriteTextureNotice::Locked);
+    CHECK(Resolve().cpu_write_texture_notice == P::CpuWriteTextureNotice::Map);
     CHECK(P::Sel(Resolve().resolution, "cpu_write_texture_notice").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "cpu_write_texture_notice").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "cpu_write_texture_notice").mode == 1);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(cpu_write_texture_notice_default));
     {
         const auto s = Resolve({{"EDEN_POLICY", "cpu_write_texture_notice=map"}});
@@ -2886,7 +2899,7 @@ TEST_CASE("policy cpu_write_texture_notice: locked by default, map and verify se
                             "cpu_write_texture_notice=on", "cpu_write_texture_notice=map,cpu_write_texture_notice=locked"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.cpu_write_texture_notice == P::CpuWriteTextureNotice::Locked); // an invalid value keeps the default
+        CHECK(s.cpu_write_texture_notice == P::CpuWriteTextureNotice::Map); // an invalid value keeps the default
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2899,7 +2912,7 @@ TEST_CASE("policy cpu_write_texture_notice: locked by default, map and verify se
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "verify");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index.
@@ -2923,7 +2936,7 @@ TEST_CASE("policy compute_sides: joint by default, split selectable, said in the
         // It moves no other policy (the posted paths above all: split posts nothing).
         CHECK(s.render_thread == P::RenderThread::On);
         CHECK(s.posted_buffer_ops == P::PostedBufferOps::Off);
-        CHECK(s.cpu_write_texture_notice == P::CpuWriteTextureNotice::Locked);
+        CHECK(s.cpu_write_texture_notice == P::CpuWriteTextureNotice::Map);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", compute_sides=split (origin: EDEN_POLICY; experimental: diagnostic: a compute dispatch configures its buffer "
             "side whole before its texture side, on the same thread (critical-path-study.md 10.141 DC1; texel buffer "
@@ -3431,13 +3444,13 @@ TEST_CASE("policy submit_in_packet: off by default, on selectable, said in the e
     CHECK(P::IndexOf("submit_in_packet") == P::kEntries.size() - 5);
 }
 
-TEST_CASE("policy guest_read_protection: blanket by default, owner and verify selectable, said in the effective line; no "
+TEST_CASE("policy guest_read_protection: owner by default, blanket and verify selectable, said in the effective line; no "
           "alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.164 (GR1): who stops a guest read of a cached page.
-    CHECK(Resolve().guest_read_protection == P::GuestReadProtection::Blanket);
+    // docs/critical-path-study.md 10.164 (GR1), 10.231 (GR2): who stops a guest read of a cached page.
+    CHECK(Resolve().guest_read_protection == P::GuestReadProtection::Owner);
     CHECK(P::Sel(Resolve().resolution, "guest_read_protection").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "guest_read_protection").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "guest_read_protection").mode == 1);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(guest_read_protection_default));
     {
         const auto s = Resolve({{"EDEN_POLICY", "guest_read_protection=verify"}});
@@ -3474,7 +3487,7 @@ TEST_CASE("policy guest_read_protection: blanket by default, owner and verify se
                             "guest_read_protection=verify,guest_read_protection=owner"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.guest_read_protection == P::GuestReadProtection::Blanket); // an invalid value keeps the default
+        CHECK(s.guest_read_protection == P::GuestReadProtection::Owner); // an invalid value keeps the default
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -3487,7 +3500,7 @@ TEST_CASE("policy guest_read_protection: blanket by default, owner and verify se
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "verify");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (core/read_trap_pages.h Protection has the same values).
@@ -3497,13 +3510,13 @@ TEST_CASE("policy guest_read_protection: blanket by default, owner and verify se
     CHECK(P::IndexOf("guest_read_protection") == P::kEntries.size() - 4);
 }
 
-TEST_CASE("policy cpu_write_buffer_notice: locked by default, verify and self selectable, said in the effective line; "
+TEST_CASE("policy cpu_write_buffer_notice: self by default, locked and verify selectable, said in the effective line; "
           "no alias",
           "[policy-pure]") {
     // docs/critical-path-study.md 10.143 (BW2), 10.232 (BW3): the buffer cache's half of a guest CPU write.
-    CHECK(Resolve().cpu_write_buffer_notice == P::CpuWriteBufferNotice::Locked);
+    CHECK(Resolve().cpu_write_buffer_notice == P::CpuWriteBufferNotice::Self);
     CHECK(P::Sel(Resolve().resolution, "cpu_write_buffer_notice").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "cpu_write_buffer_notice").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "cpu_write_buffer_notice").mode == 2);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(cpu_write_buffer_notice_default));
     {
         const auto s = Resolve({{"EDEN_POLICY", "cpu_write_buffer_notice=verify"}});
@@ -3548,7 +3561,7 @@ TEST_CASE("policy cpu_write_buffer_notice: locked by default, verify and self se
                             "cpu_write_buffer_notice=self,cpu_write_buffer_notice=locked"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.cpu_write_buffer_notice == P::CpuWriteBufferNotice::Locked); // an invalid value keeps the default
+        CHECK(s.cpu_write_buffer_notice == P::CpuWriteBufferNotice::Self); // an invalid value keeps the default
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -3561,7 +3574,7 @@ TEST_CASE("policy cpu_write_buffer_notice: locked by default, verify and self se
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "self");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 2);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::CpuWriteBufferNotice::Locked) == 0);

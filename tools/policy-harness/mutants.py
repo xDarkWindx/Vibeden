@@ -178,15 +178,15 @@ MUTATIONS = [
     ("rl-default-entry", REGISTRY, r'kReadLandingModes, 1,', 'kReadLandingModes, 0,'),
     # download_lots (docs/critical-path-study.md 10.152 SB2): direct, the path of before, is the default.
     ("dlo-default-positional", REGISTRY, r'kDownloadLotsModes, 0,', 'kDownloadLotsModes, 1,'),
-    # guest_read_protection (docs/critical-path-study.md 10.164 GR1): blanket, the path of before, is the default.
-    # cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW2, 10.232 BW3): locked, the path of before, is the default.
-    ("cwbn-default-verify", REGISTRY, r'kCpuWriteBufferNoticeModes, 0,', 'kCpuWriteBufferNoticeModes, 1,'),
-    ("cwbn-default-self", REGISTRY, r'kCpuWriteBufferNoticeModes, 0,', 'kCpuWriteBufferNoticeModes, 2,'),
+    # guest_read_protection (docs/critical-path-study.md 10.231 GR2): owner is the default.
+    # cpu_write_buffer_notice (docs/critical-path-study.md 10.232 BW3): self is the default.
+    ("cwbn-default-locked", REGISTRY, r'kCpuWriteBufferNoticeModes, 2,', 'kCpuWriteBufferNoticeModes, 0,'),
+    ("cwbn-default-verify", REGISTRY, r'kCpuWriteBufferNoticeModes, 2,', 'kCpuWriteBufferNoticeModes, 1,'),
     ("cwbn-self-classified-compat", REGISTRY, r'\{"self", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.232 BW3\)', '{"self", "compat",\n     "relaxed, declared (critical-path-study.md 10.232 BW3)'),
     ("cwbn-enum-order-swapped", REGISTRY, r'Locked = 0, Verify = 1, Self = 2', 'Locked = 0, Verify = 2, Self = 1'),
     ("cwbn-projection-reads-neighbour", REGISTRY, r'static_cast<CpuWriteBufferNotice>\(Sel\(resolution, "cpu_write_buffer_notice"\)\.mode\)', 'static_cast<CpuWriteBufferNotice>(Sel(resolution, "guest_read_protection").mode)'),
-    ("grp-default-verify", REGISTRY, r'kGuestReadProtectionModes, 0,', 'kGuestReadProtectionModes, 2,'),
-    ("grp-default-owner", REGISTRY, r'kGuestReadProtectionModes, 0,', 'kGuestReadProtectionModes, 1,'),
+    ("grp-default-blanket", REGISTRY, r'kGuestReadProtectionModes, 1,', 'kGuestReadProtectionModes, 0,'),
+    ("grp-default-verify", REGISTRY, r'kGuestReadProtectionModes, 1,', 'kGuestReadProtectionModes, 2,'),
     ("grp-projection-reads-neighbour", REGISTRY, r'static_cast<GuestReadProtection>\(Sel\(resolution, "guest_read_protection"\)\.mode\)', 'static_cast<GuestReadProtection>(Sel(resolution, "submit_in_packet").mode)'),
     ("grp-enum-order-swapped", REGISTRY, r'Blanket = 0, Owner = 1, Verify = 2 \};\n\nstruct Snapshot', 'Blanket = 0, Owner = 2, Verify = 1 };\n\nstruct Snapshot'),
     # submit_in_packet (docs/critical-path-study.md 10.152 SB3): off, the path of before, is the default.
@@ -329,7 +329,7 @@ MUTATIONS = [
     ("pbo-projection-reads-neighbour", REGISTRY, r'static_cast<PostedBufferOps>\(Sel\(resolution, "posted_buffer_ops"\)\.mode\)', 'static_cast<PostedBufferOps>(Sel(resolution, "posted_blit").mode)'),
     ("pbo-enum-order-swapped", REGISTRY, r'PostedBufferOps : std::uint8_t \{ Off = 0, Staged = 1, On = 2 \}', 'PostedBufferOps : std::uint8_t { Off = 0, Staged = 2, On = 1 }'),
     # cpu_write_texture_notice (docs/critical-path-study.md 10.133 T2), the registry entry and the projection.
-    ("cwtn-default-map", REGISTRY, r'kCpuWriteTextureNoticeModes, 0,', 'kCpuWriteTextureNoticeModes, 1,'),
+    ("cwtn-default-locked", REGISTRY, r'kCpuWriteTextureNoticeModes, 1,', 'kCpuWriteTextureNoticeModes, 0,'),
     ("cwtn-map-classified-compat", REGISTRY, r'\{"map", "experimental",', '{"map", "compat",'),
     ("cwtn-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of locked', '{"verify", "compat",\n     "diagnostic: the path of locked'),
     ("cwtn-map-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.133 T2\): a guest write whose pages the texture owner left quiet is "\n     "not told to the texture cache before the store, but tested again after it \(Vulkan only; the other renderers stay "\n     "locked\)"', '""'),
