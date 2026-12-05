@@ -223,17 +223,7 @@ void BufferCache<P>::RunGarbageCollector() {
 
 template <class P>
 void BufferCache<P>::DrainQuietUniformWrites() noexcept {
-    if (has_external_uniform_pages.load(std::memory_order_acquire)) {
-        // Pair the clear and scan with the producer's slot publication and flag store.
-        has_external_uniform_pages.store(false, std::memory_order_seq_cst);
-        for (auto& entry : pending_external_uniform_pages) {
-            if (entry.load(std::memory_order_seq_cst) == 0) {
-                continue;
-            }
-            const u64 packed = entry.exchange(0, std::memory_order_acq_rel);
-            NoteUniformWrite((packed >> 16) << 12, (packed & 0xffff) << 12);
-        }
-    }
+    external_uniform_pages.Drain([this](DAddr addr, u64 size) { NoteUniformWrite(addr, size); });
     const u64 ext = external_quiet_epoch.load(std::memory_order_acquire);
     const u64 map_gen = gpu_memory ? gpu_memory->CommandMapGeneration() : 0;
     if (ext != seen_external_quiet_epoch || quiet_uniform_writes_lost ||
@@ -1972,9 +1962,15 @@ void BufferCache<P>::BindHostGeometryBuffers(bool is_indexed) {
 template <class P>
 void BufferCache<P>::BindHostStageBuffers(size_t stage) {
     DrawSides::BufferCacheEntry(DrawSides::Site::BcBindHostStageBuffers);
-    BindHostGraphicsUniformBuffers(stage);
-    BindHostGraphicsStorageBuffers(stage);
-    BindHostGraphicsTextureBuffers(stage);
+    if (channel_state->enabled_uniform_buffer_masks[stage] != 0) {
+        BindHostGraphicsUniformBuffers(stage);
+    }
+    if (channel_state->enabled_storage_buffers[stage] != 0) {
+        BindHostGraphicsStorageBuffers(stage);
+    }
+    if (channel_state->enabled_texture_buffers[stage] != 0) {
+        BindHostGraphicsTextureBuffers(stage);
+    }
 }
 
 template <class P>
@@ -3554,9 +3550,15 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
             UpdateTransformFeedbackBuffers();
         }
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
-            UpdateUniformBuffers(stage);
-            UpdateStorageBuffers(stage);
-            UpdateTextureBuffers(stage);
+            if (channel_state->enabled_uniform_buffer_masks[stage] != 0) {
+                UpdateUniformBuffers(stage);
+            }
+            if (channel_state->enabled_storage_buffers[stage] != 0) {
+                UpdateStorageBuffers(stage);
+            }
+            if (channel_state->enabled_texture_buffers[stage] != 0) {
+                UpdateTextureBuffers(stage);
+            }
         }
         if (current_draw_indirect) {
             UpdateDrawIndirect();

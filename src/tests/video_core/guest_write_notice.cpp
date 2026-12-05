@@ -15,6 +15,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1216,3 +1217,90 @@ TEST_CASE("guest write notice: Vulkan and OpenGL AccelerateInlineToMemory prove 
     CHECK(gl_inline.find("gpu_memory->GpuToCpuAddress(") == std::string::npos);
     CHECK(gl_inline.find("gpu_memory->WriteBlockUnsafe(") == std::string::npos);
 }
+
+TEST_CASE("ExternalUniformPageQueue publishes across all 4 bitmask words, deduplicates, and reports collisions",
+          "[external-uniform-queue][guest-write-notice]") {
+    VideoCommon::ExternalUniformPageQueue queue;
+
+    // Zero-size is a no-op and does not overflow; wraparound or >0xffff pages report overflow.
+    CHECK_FALSE(queue.Publish(0x10000, 0));
+    CHECK(queue.Publish(~DAddr{0} - 15, 32));
+    CHECK(queue.Publish(0x10000, (u64{0x10000}) << 12));
+
+    std::vector<std::pair<DAddr, u64>> drained;
+    queue.Drain([&](DAddr addr, u64 size) { drained.emplace_back(addr, size); });
+    CHECK(drained.empty());
+
+    // Publish one range in each of the 4 bitmask words (slots 1, 67, 133, 255) plus a duplicate of slot 67.
+    constexpr std::array<std::pair<DAddr, u64>, 4> inputs{{
+        {(u64{1} << 12) + 0x20, 0x40},
+        {(u64{67} << 12) + 0x100, 0x2000}, // spans 3 pages (0x43100..0x45100)
+        {(u64{133} << 12) + 0x0, 0x1000},
+        {(u64{255} << 12) + 0x800, 0x900}, // spans 2 pages (0xff800..0x100100)
+    }};
+    for (const auto& [addr, size] : inputs) {
+        CHECK_FALSE(queue.Publish(addr, size));
+    }
+    // Identical packed (first_page, pages) in an occupied slot is deduplicated without overflow.
+    CHECK_FALSE(queue.Publish((u64{67} << 12) + 0x200, 0x1f00));
+    // Distinct page aliasing the same slot (67 + 256 = 323) reports collision overflow.
+    CHECK(queue.Publish((u64{67 + 256} << 12) + 0x10, 0x40));
+
+    queue.Drain([&](DAddr addr, u64 size) { drained.emplace_back(addr, size); });
+    REQUIRE(drained.size() == 4);
+    CHECK(drained[0] == std::pair<DAddr, u64>{u64{1} << 12, 0x1000});
+    CHECK(drained[1] == std::pair<DAddr, u64>{u64{67} << 12, 0x3000});
+    CHECK(drained[2] == std::pair<DAddr, u64>{u64{133} << 12, 0x1000});
+    CHECK(drained[3] == std::pair<DAddr, u64>{u64{255} << 12, 0x2000});
+
+    // Second drain is empty, and previously occupied slot can now accept the aliased page without collision.
+    drained.clear();
+    queue.Drain([&](DAddr addr, u64 size) { drained.emplace_back(addr, size); });
+    CHECK(drained.empty());
+    CHECK_FALSE(queue.Publish((u64{67 + 256} << 12) + 0x10, 0x40));
+    queue.Drain([&](DAddr addr, u64 size) { drained.emplace_back(addr, size); });
+    REQUIRE(drained.size() == 1);
+    CHECK(drained[0] == std::pair<DAddr, u64>{u64{323} << 12, 0x1000});
+}
+
+TEST_CASE("ExternalUniformPageQueue concurrent Publish and Drain never loses a published page",
+          "[external-uniform-queue][guest-write-notice]") {
+    VideoCommon::ExternalUniformPageQueue queue;
+    constexpr int kRounds = 4000;
+    std::array<std::atomic<u32>, 256> seen{};
+    std::atomic<u64> overflows{0};
+    std::atomic<bool> done{false};
+
+    std::thread producer([&] {
+        for (int i = 0; i < kRounds; ++i) {
+            const u64 page = static_cast<u64>(i & 255);
+            if (queue.Publish(page << 12, 64)) {
+                overflows.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        done.store(true, std::memory_order_release);
+    });
+    std::thread consumer([&] {
+        while (!done.load(std::memory_order_acquire)) {
+            queue.Drain([&](DAddr addr, u64 size) {
+                if (size == 0x1000 && (addr >> 12) < seen.size()) {
+                    seen[addr >> 12].fetch_add(1, std::memory_order_relaxed);
+                }
+            });
+        }
+        // Final drain after producer finishes must observe every remaining pending slot.
+        queue.Drain([&](DAddr addr, u64 size) {
+            if (size == 0x1000 && (addr >> 12) < seen.size()) {
+                seen[addr >> 12].fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    });
+    producer.join();
+    consumer.join();
+
+    CHECK(overflows.load() == 0);
+    for (std::size_t p = 0; p < seen.size(); ++p) {
+        CHECK(seen[p].load() >= 1);
+    }
+}
+

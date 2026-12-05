@@ -226,6 +226,22 @@ GROUPS = [
         },
     },
     {
+        # 10.242 (P0): ExternalUniformPageQueue 256-slot bitmasked external uniform write queue.
+        "name": "external-uniform-page-queue",
+        "header": "video_core/buffer_cache/verify_uniform_write_log.h",
+        "test": "src/tests/video_core/guest_write_notice.cpp",
+        "tag": "[external-uniform-queue]",
+        "mutations": {
+            "eupq-skips-mask-set": ("        mask[slot >> 6].fetch_or(u64{1} << (slot & 63), std::memory_order_seq_cst);", "        (void)slot;"),
+            "eupq-skips-has-pending": ("        has_pending.store(true, std::memory_order_seq_cst);", "        (void)entry;"),
+            "eupq-ignores-collision": ("        if (!entry.compare_exchange_strong(expected, packed, std::memory_order_seq_cst) &&\n            expected != packed) {\n            return true;\n        }",
+                                       "        (void)entry.compare_exchange_strong(expected, packed, std::memory_order_seq_cst);"),
+            "eupq-drains-first-word-only": ("        for (std::size_t w = 0; w < kMaskWords; ++w) {", "        for (std::size_t w = 0; w < 1; ++w) {"),
+            "eupq-drops-high-page-count": ("        if (pages > 0xffff || (first_page >> 48) != 0) {\n            return true;\n        }",
+                                           "        if ((first_page >> 48) != 0) {\n            return true;\n        }"),
+        },
+    },
+    {
         # docs/draw-path-plan.md 32.42 (LW-2, step a): the producer copies of the list pages.
         "name": "list-page-copies",
         "header": "video_core/buffer_cache/list_page_copies.h",

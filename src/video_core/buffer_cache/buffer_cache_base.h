@@ -753,22 +753,10 @@ public:
     }
 
     bool PublishExternalUniformPages(DAddr addr, u64 size) noexcept {
-        const u64 first_page = addr >> 12;
-        const DAddr last_addr = addr + size - 1;
-        const u64 pages = (last_addr >> 12) - first_page + 1;
-        if (addr + size <= addr || pages > 0xffff) {
+        if (external_uniform_pages.Publish(addr, size)) {
             external_quiet_epoch.fetch_add(1, std::memory_order_release);
             return true;
         }
-        const u64 packed = (first_page << 16) | pages;
-        auto& entry = pending_external_uniform_pages[first_page % pending_external_uniform_pages.size()];
-        u64 expected = 0;
-        if (!entry.compare_exchange_strong(expected, packed, std::memory_order_seq_cst) &&
-            expected != packed) {
-            external_quiet_epoch.fetch_add(1, std::memory_order_release);
-            return true;
-        }
-        has_external_uniform_pages.store(true, std::memory_order_seq_cst);
         return false;
     }
 
@@ -1647,8 +1635,7 @@ private:
     const void* last_ubo_channel_state = nullptr;
     const void* last_ubo_gpu_memory = nullptr;
     u64 last_ubo_map_gen = 0;
-    std::array<std::atomic<u64>, 64> pending_external_uniform_pages{};
-    std::atomic<bool> has_external_uniform_pages{false};
+    ExternalUniformPageQueue external_uniform_pages{};
     std::atomic<u64> external_quiet_epoch{0};
     u64 seen_external_quiet_epoch = 0;
     boost::container::small_vector<std::pair<DAddr, u64>, 16> pending_quiet_uniform_writes{};
