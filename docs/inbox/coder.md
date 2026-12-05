@@ -5,7 +5,7 @@ Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não des
 
 **Entregue pós-`9f3f80ea` (`8917577..c1e75af`):** remoção `EDEN_UNIFORM_POOL_HASH`, diagnóstico de recusa HT3 (`[HandleTableStaged]`) e experimento `EDEN_EXACT_FLUSH_256=1`.
 
-**Aguardando deltas do planejador antes de codar:** `GR2` e `BW3`, bloqueios e critérios no parecer `10.233`.
+**GR2 aprovado para implementação** pelos desenhos 10.231, 10.234 e 10.237, com parecer 10.239. **BW3** aguarda a correção do corte antes de entregar draws ao render.
 
 **Não despachar:** commits de padrão fora da fila. O supervisor não desenha.
 

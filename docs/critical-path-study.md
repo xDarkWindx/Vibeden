@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | D1-B1 `aprovado` no diff. Faltam integridade e custo no Windows | 10.222, 10.224, 10.225 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | GR2/BW3 aguardam fechar compatibilidade no padrão e consumo na mesma lista. Diagnósticos e A/B liberados seguem em paralelo. | 10.193–10.236 |
+| Desserialização (RFC externa) | GR2 aprovado para implementação. BW3 aguarda fechar o corte antes de entregar draws ao render. | 10.193–10.239 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -9207,3 +9207,49 @@ Fecha o único `[B]` restante de **BW3** garantindo aplicação de fallbacks pen
    - Contabilizar no resumo `[CpuWriteBufferNotice] self:` (a cada 600 quadros): `self_take`, `self_skip`, `phase2a_fallbacks`, `fallback_metadata_locks`, `same_list_fallback_drains` (quantas vezes `FlushPendingBw3Fallbacks` drenou e alcançou `R`), `folded` e `release time`.
    - Acrescentar aos testes de `10.235`: (f) fallback publicado **após** o dreno inicial da lista → próximo draw/dispatch na **mesma lista** (sem nova lista nem fence) detecta `published != applied`, aplica o fallback em `E` antes de configurar o consumidor e lê o valor novo da CPU; (g) draw/dispatch sem fallback pendente faz 0 `Gather` e 0 `CatchUpRender`; (h) fallback publicado antes da lista seguinte é aplicado no dreno inicial da lista seguinte sem dreno duplicado no draw.
 
+
+### 10.239 Parecer de fechamento de 10.237 e 10.238 sobre `4f752cc` (revisor, 2026-12-04)
+
+**GR2 aprovado para implementação.** 10.237 fecha GR2-B3. Marcar o
+download de imagem concluído só na leitura que o pediu, e só no modo
+com essa prova, preserva a primeira leitura após um flush genérico no
+padrão. A condição com `textures_checked=false` devolveu a decisão
+anterior em toda a tabela de casos de `blanket`. Em `owner` ou
+`verify`, um flush que checou e deixou imagem pendente invalida a área
+guardada. Levar os testes de concorrência, backend e leitura real de
+imagem de 10.234/10.237 à implementação
+(`texture_cache.h:1097–1138,1175–1200`, `gpu.cpp:552–563`,
+`vk_rasterizer.cpp:6253–6262`).
+
+**[B] BW3-B1 ainda aberto no draw entregue ao render.** A época cobre
+a publicação após o início da lista e permite pular o Gather no caso
+comum. O corte indicado para `Draw` em 10.238 aponta para
+`PrepareDraw`, que também roda dentro do corpo entregue ao render.
+Em particular, `DrawIndirect` é uma entrada própria e passa para
+`LendDraw` sem entrar em `TryPostDraw`. O draw direto recusado pelo
+post e o draw com parâmetros carregados também chegam ao corpo
+entregue. Se o corte for em `PrepareDraw`, o render executa um dreno
+que o desenho reserva à GPUBack. Se o corte for simplesmente recusado
+ali por thread, a escrita segue pendente e o draw pode consumir os
+bytes antigos. A sonda com a entrada indireta real e a entrega
+simulada confirmou os dois comportamentos
+(`vk_rasterizer.cpp:2461–2518,2660–2697,4262–4299,4336–4410,4450–4474`).
+
+**Para fechar.** Usar a mesma consulta de época na GPUBack antes da
+escolha entre postar, entregar ao render ou rodar localmente. Colocá-la
+na entrada de `Draw` antes da decisão de draw carregado, e na entrada
+própria de `DrawIndirect` antes de entregar ao render, evitando
+repetição no corpo. Conservar o corte do dispatch e da cópia fora das
+travas. No teste, publicar depois do dreno inicial, forçar o draw
+indireto entregue ao render e conferir dado usado, executor do dreno
+e zero Gather no caso sem pendência.
+
+**[D] Desempenho.** A rota sem pendência fica curta. Um fallback ainda
+drena o lote inteiro e pode esperar render. A frequência de fallback
+ainda não foi medida em `self`. O A/B deve ligar a contagem de drenos
+ao tempo de espera na GPUBack, à redução de espera no núcleo convidado
+e à cauda no FE.
+
+**Rodou.** Sonda C++ com a entrada indireta real e a tabela da regra de
+descarte de leitura. Render, dreno e dados simulados. Implementação,
+build integrado e rodada em jogo pendentes.

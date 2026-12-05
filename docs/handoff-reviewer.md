@@ -1,11 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-04. Deltas de GR2/BW3 revisados em 10.236.
+Atualizado em 2026-12-04. Fechamento de GR2 e delta de BW3 revisados em 10.239.
 
 ## 1. Agora
 
 - Diffs `0e22be8..c47fcdb` (`10.183`): GR1 (`GR-B1..B6` fechados), BW1+BW2 (`BW-B1`), TEST-B1, FN2 + `4f073e5` (`FN2-B1`/`D1`), retirada HT1/HT2 (`6e3efda`), correções AMD/QCW (`09210ad`, `7b3e333`, `c097ae7`) e stats/harnesses `aprovados`.
-- GR2 e BW3 aguardam deltas sobre o padrão e o consumo na mesma lista (10.236).
+- GR2 aprovado para implementação. BW3 aguarda correção do corte antes de entregar draws ao render (10.239).
 - HT3 aguarda build e A/B no FE. Conferir tempo de captura, submissão e cauda (10.220).
 - Deixas abertas de `10.183`: `GR1-D1` (ligar `ClearReadTrapPages`/`DisarmReadTrapArea` em `owner` no GR2), `BW-D1` (checar custo `BufferCacheMutex` no padrão `locked`), `FN2-D3` (somar `signal fence + memory invalidate`), `QCW-D1` (`MESA_RADV`).
 - GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. U4 padrão aguarda par de cauda.
