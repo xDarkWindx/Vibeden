@@ -22,7 +22,7 @@ médias somadas e desserialização.
 
 | Prioridade | Item | Estado / próximo passo | Com quem |
 | --- | --- | --- | --- |
-| **1** | **Medição Windows do lote atual** | Rodar A/B opt-in dos itens aprovados no diff (GR2, P0/HT3, BW3, P2-A, P2-B, Ocarina queries, seção 2) | Testador / Windows |
+| **1** | **Pós-desserialização (`GR-D1` e `BW3`)** | Padrões `3g` promovidos e validados (`db8a9291`); falta dedup de `GR-D1` no FE e A/B ativo de `BW3` | Planejador / Coder |
 | **2** | **Ocarina: recuperar ~5 ms do `macro_query_reads=exact`** | P1 já padrão; falta otimizar além de P1 (em investigação) | Planejador |
 | **3** | **Temas Qt (`ui/temas-v1` integrado ao `dev`)** | Validar visual/A-B no Windows; próximo item `4.1b` (tela do buscador) após `--scrape-metadata` | Windows / Planejador |
 | **4** | **Ocarina em `gpu_accuracy=High` sem grama/galhos** | Defeito visual relatado sem triagem (precisa build, log e comparação contra `Low`/Fritchii) | Windows |
@@ -31,22 +31,17 @@ médias somadas e desserialização.
 
 ## 2. Próxima rodada no Windows (pronto no `dev`)
 
-- **GR2 (`guest_read_protection=owner`, `eb13ab2`, `c418544`):** A/B opt-in vs `blanket` no Ocarina e FE (`medio`) +
-  imagem certa.
-- **P0 + HT3 (`fc32159..32dffa4`):** FE na praça com `handle_table_read=staged` (`MaxBytes=256 KiB`, `refused=0`),
-  `SamplesQueryBank::BANK_SIZE=4096` (`run on E for samples room=0`) e `uniform_keep_reuse=verify` (0 divergências).
-- **BW3 (`cpu_write_buffer_notice=self`, `94a848a`, `155d140`, `12ae35d`):** A/B opt-in `self,uniform_keep_index=page`
-  (+ T2 `map`) vs `locked` no FE e Ocarina (`medio`), conferindo queda de `OnCPUWrite`, braço `locked` sem custo, cauda
-  e imagem.
-- **P2-A (`uniform_keep_reuse=pool`, `d8bcc40`, `b7426b0`):** 1 partida `pool-verify` (0 mismatches em UBOs e
-  `root_verify`) + A/B `pool` vs `on` no FE e Ocarina (confirmando braço `on` sem regressão).
-- **P2-B (`posted_blit=proven-verify|proven`, `47f449d`, `b3e03a3`):** 1 partida `proven-verify` no Ocarina e FE
-  (`proven_disagree=0`, `play_failed=0`, ler `proven_hit`/`revoked`/`sw kept`/`miss accelerated`); se cobertura
-  compensar, A/B `proven` vs `on` + imagem certa.
-- **Ocarina queries empilhadas:** A/B alternado padrão vs `EDEN_SAMPLES_UNIFORM_ALIGN=1` +
-  `payload_query_on_engine=fence,coalesced_signal_wait=none` + `EDEN_EXACT_FLUSH_256=1`, conferindo precisão e imagem.
+- **Padrões combinados validados (`db8a9291`, `medio`):** `uniform_keep_reuse=pool`, `handle_table_read=staged`,
+  `coalesced_signal_wait=none`, `payload_query_on_engine=fence` e `e2_samples_budget=e2-2` (com uniform-align)
+  entregaram `0` alarmes/mismatches no Ocarina (`96..130 s`: média `33,3 ms`, mediana `32,8 ms`) e no FE (`38..72 s`:
+  média `34,7 ms`, mediana `34,3 ms`, `Back 77,5%`).
+- **GR2 (`guest_read_protection=owner`, `eb13ab2`, `c418544`):** validado sem alarmes; no Ocarina caiu para
+  `31,63 ms` (`>40 ms` `7,1/min`), mas regrediu FE por `GR-D1` (re-armamento repetido em `texture_cache.h`).
+  Mantido opt-in até dedup de `GR-D1`.
+- **BW3 (`cpu_write_buffer_notice=self`, `db8a9291`):** corrigido bloqueio por `WritePageCensusProbes()` em `medio`
+  (`vk_rasterizer.cpp`). Pronto para A/B opt-in `self,uniform_keep_index=page` (+ T2 `map`) vs `locked` no FE e Ocarina.
 - **A/B devidos antes do `main`:** P1 (`exact_query_flush` / `payload_query_on_engine`), P2 (`e2_samples_budget=e2-2`),
-  W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`), DC3-F2 + FN2-F1 (`posted_dispatch=on` + `posted_fence=post`).
+  W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`).
 - **Temas Qt (`932cc2f`):** conferência visual/funcional (Estúdio, Sala, Vitrine, Launcher, EmuAmp, overlay, temas
   externos, `--scrape-metadata`) + A/B de suspensão e overlay contra build anterior (orçamento ≤ 3%).
 
@@ -82,3 +77,5 @@ médias somadas e desserialização.
 | Tratar cópias adiantadas como desperdício geral | No FE sobram (1.601/s para 25 leituras), mas no Ocarina ganham −2,9 ms (`trap-early`) |
 | Medir `render_thread=on` com `EDEN_TEXTURE_TABLE_STATS=1` | Ativa `LendReason::Diagnostic` e força draws síncronos, invalidando a medida |
 | Usar `slots`/`signals`/`emit` como identificadores em headers alcançáveis do Qt | Quebra build Windows em `src/yuzu` (macros do Qt) |
+| `EDEN_EXACT_FLUSH_256=1` | 0 mismatches, mas ganho `< 1 ms` no FE e Ocarina (`0,0` e `<= 0,23 ms`); removido |
+| `posted_blit=proven` como padrão | `proven_disagree=0` e reduz espera de blit, mas manter `ConfirmedGpuImages` custou `+1,6 ms/quadro` líquido; opt-in |

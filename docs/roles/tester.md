@@ -15,16 +15,35 @@ Agente rodando localmente no PC Windows do usuário para compilar/executar parti
 
 ## 2. Regras de execução das rodadas
 
-- **Sem instâncias empilhadas:** espere `quit` fechar o processo completamente antes de abrir a partida seguinte.
+- **Sem instâncias empilhadas:** espere o processo `vibeden` fechar completamente antes de abrir a partida seguinte.
 - **Configuração conferida no log:** sempre verificar commit, `[Policy] effective` e as linhas de anúncio de cada
   chave/experimento ligado antes de aceitar uma partida.
-- **Cenas de referência:**
-  - **Ocarina (`0400486024DEC000`):** embaixo da sacada, 60 s parado, janela estacionária (`end-36..end-2`); nunca
-    comparar em absoluto com partidas antigas na sacada.
-  - **FE (`04007EF01F8AE000`, pasta `main (64-bit)`):** praça, 35–60 s parado (dizer se rodou com ou sem mod `60 FPS`).
-  - **Bananza (`040074A01BF12000`):** caverna, 40 s parado.
+- **Cenas e rotas de referência:**
+
+| Jogo | `program_id` | Rota (`tools/debug-server/routes/`) | Sequência de menu e cena esperada |
+| --- | --- | --- | --- |
+| **Ocarina** | `0400486024DEC000` | `ocarina-under-balcony.json` | 4× `A` após cutscene (~22 s) → Link embaixo da sacada (60 s parado; janela `end-36..end-2`) |
+| **FE** (`main (64-bit)`) | `04007EF01F8AE000` | `fe-plaza.json` | 4× `A` após título (`wait_stable` + 1,5 s) → Theodora na praça com minimapa (35–60 s; dizer se com/sem mod `60 FPS`) |
+| **Bananza** | `040074A01BF12000` | `bananza-cave.json` | 4× `A` após `until_uptime_s: 30` → DK/macaca na caverna (40 s parado) |
+| **Pokopia** (`main (64-bit)`) | `0400A3A01EE4C000` | `pokopia-start.json` | 1× `A` após `until_uptime_s: 45` + `wait_stable` → Ditto na cerca (40 s parado) |
+
+- **Confiabilidade das rotas (como carregar saves sem travar no menu):**
+  1. **Dispare `run_route.py` logo após `vibeden.ps1 run -DebugServer`:** o script já tem `--wait-server 180` e pega o
+     título/cutscene na hora certa (não espere com `sleep` manual antes de chamá-lo).
+  2. **Nunca aperte `A` às cegas no boot ou na compilação de shaders:** espere `wait_stable` + margem de fade-in
+     (`sleep_s`). Entre apertos de menu, use `sleep_s` em tempo real (não `frames` fixos, que caem pela metade quando o
+     menu roda a 60 FPS). Use `min_ms: 10` no `wait_stable` do título e `min_ms` de gameplay (`22–25` no FE/Ocarina,
+     `30` no Bananza) no `wait_stable` da cena, para menu a 60 FPS (`16,7 ms`) não passar por cena.
+  3. **Confira o screenshot intermediário e o final (`save: true`):** se parou no menu ou caiu na apresentação do FE
+     (`+` sai dela), **não** espere os 40 s — mande o `A` faltante via `debug_mcp.py` e retome com `--from <step>`, ou
+     aborte e corrija a espera.
+  4. **Valide antes de aceitar:** confira no screenshot a cena certa e no `perf_report.py --summary` se `draws per frame`
+     bate (~±1%) e não há `no report above 40000 draws/s`. Apague logs abortados de menu antes de `logs -Push`.
+  5. **Encerramento limpo:** após `quit` (`stopped: true`), aguarde ~2 s (`SessionLifecycle state=Stopped`), chame
+     `CloseMainWindow()`, espere até 8 s e encerre com `Stop-Process` só se o PID ficar travado sem janela
+     (`MainWindowHandle == 0`), garantindo que `vibeden.ps1 run` salve o log/CSV.
 - **A/B válido:** braços alternados (`A, B, A, B...`) no mesmo dia e no mesmo perfil (`medio`), descartando a 1ª
-  partida de build novo quando compilar shaders; conferir se `draws per frame` bate (~±1%).
+  partida de build novo quando compilar shaders.
 
 ## 3. O que devolver
 

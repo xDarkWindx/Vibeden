@@ -71,9 +71,10 @@ exatidão > forma**). Estes princípios orientam o desenho para incorporar jogos
 [GPUBack — Trás (E)]     vk_rasterizer.cpp, caches, render_view.h
   • Dona de BufferCache, TextureCache, QueryCache e PipelineCache.
   • Prepara metade de buffers/estado e decide o que postar vs. emprestar.
-  • Políticas ativas padrão: exact_query_flush=on, payload_query_on_engine=on,
-    e2_samples_budget=e2-2, posted_blit=on, wfi_guest_sync=carry,
-    uniform_keep_reuse=on (opt-in: pool), native_acquire_fences=idle.
+  uniform_keep_reuse=pool, exact_query_flush=on, payload_query_on_engine=fence,
+    coalesced_signal_wait=none, handle_table_read=staged,
+    e2_samples_budget=e2-2 (com uniform-align), posted_blit=on, wfi_guest_sync=carry,
+    native_acquire_fences=idle.
        │ pacotes em anel SPSC (render_thread.h)
        ▼
 [GPURender — Render (R)] render_thread.h (render_thread=on, só Vulkan)
@@ -112,8 +113,8 @@ exatidão > forma**). Estes princípios orientam o desenho para incorporar jogos
   `[ContainedImages]` se houver leitura posterior); coletor `collector_reach=skip-free`; transcodificação ASTC→BC na
   GPU (`bc_transcode.h`); `posted_blit=proven` opt-in (P2-B, `texture_cache/confirmed_gpu_images.h`) posta blits cuja
   imagem modificada pela GPU já foi confirmada pelo `TextureCache`.
-- **Uniformes:** `uniform_keep_reuse=on` reaproveita fatia de fast-UBO no mesmo command buffer enquanto a faixa não for
-  invalidada; opt-in `pool` (P2-A) estende reuso entre ticks com cache de root tables.
+- **Uniformes:** `uniform_keep_reuse=pool` (P2-A) é o padrão e reaproveita fatias de fast-UBO entre ticks num anel
+  4×4 MiB com cache de root tables (`on` no mesmo command buffer e `off` seguem selecionáveis).
 
 ### 3.3 Shaders nativos (Switch 2) e cache em disco
 
