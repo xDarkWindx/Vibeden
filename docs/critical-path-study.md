@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | D1-B1 `aprovado` no diff. Faltam integridade e custo no Windows | 10.222, 10.224, 10.225 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | GR2, BW3 e P2-A `aprovados` no diff; faltam A/B e imagem no Windows. P2-B `bloqueado` por P2-B-B1 (tardio), no lookup linear. | 10.242, 10.254–10.256 |
+| Desserialização (RFC externa) | GR2, BW3 e P2-A `aprovados` no diff; faltam A/B e imagem no Windows. P2-B `aprovado` no diff; falta `proven-verify`, A/B e imagem no Windows. | 10.242, 10.254–10.258 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -9722,53 +9722,6 @@ sem repetição. **Não rodou:** mutantes e `msvc-check` (dispensa direta do usu
 conferidas como relato, sem repetição. **Não rodou:** mutantes e `msvc-check` (dispensa direta do
 usuário em 10.253), build integrado, sanitizers e jogo/A/B (Windows pendente).
 
-### 10.256 Parecer do delta de desenho P2-B (10.251) sobre `b06e0dc` (revisor, 2026-12-05)
-
-**Veredito:** bloqueado. [B] abertos: P2-B-B1 (tardio). A publicação após `GpuModified` fecha
-os produtores aceitos que falham/no-op de 10.250; resta a exceção de formato no lookup linear.
-
-- **[B] P2-B-B1 (tardio) — `count == 1` não garante que `FindImage` aceite essa imagem (verificado).**
-  A exceção depth de 10.251 item 2 aceita formato diferente com mesmo `BytesPerBlock`.
-  `FindImage` usa esse relaxamento somente no ramo `IsSubresource`; no ramo `Linear`,
-  `texture_cache.h:2039–2047`, continua exigindo `IsViewCompatible`, mesmo com
-  `RelaxedOptions::Format`. Um alvo Zeta pitch-linear `D32_FLOAT` é suportado
-  (`image_info.cpp:185–207`). Ele pode ser a única imagem registrada, já `GpuModified`,
-  com endereço, tamanho, pitch e geometria iguais aos da superfície Fermi `R32_FLOAT`
-  (ambos 4 B/texel). A prova proposta aceita; o lookup real recusa depth/color.
-  Com o outro lado limpo/sem imagem, `GetBlitImages` retorna vazio em
-  `texture_cache.h:2785–2790`. O blit original chama software; `must_accelerate=true`
-  passa desse retorno, responde sucesso e suprime a escrita em RAM. Um DMA linear
-  seguinte para buffer registrado pode então consumir o destino antigo, como em 10.248.
-  Não depende de corrida nem de configuração inválida; não foi observado nos jogos desta árvore.
-  **Fecha quando:** a prova for no máximo tão permissiva quanto o ramo real de `FindImage`
-  para `Linear` (por exemplo, limitar a exceção depth ao ramo block-linear ou conferir a
-  compatibilidade real no linear) e o teste conservar `blit → DMA linear`, sem flush artificial,
-  nesse par de formatos. Incluir controle com formato linear idêntico e controle depth block-linear.
-- **[D] P2-B-D1 — escritor e ordem da exclusão em E (hipótese de implementação).**
-  10.251 item 1 declara escritor único sob `texture_cache.mutex`, mas manda E invalidar a
-  mesma entrada sem essa trava. Um seqlock não serializa dois escritores; uma confirmação
-  antiga ainda em voo também pode republicar a entrada após a exclusão pontual de E.
-  Alternativa: manter a publicação compartilhada exclusivamente no cache e a exclusão por
-  alvos pendentes numa estrutura pertencente a E, conferida em `(replayed..posted]` na consulta,
-  usando `confirmed_packet` para não aceitar confirmação anterior ao alvo incompatível.
-  Leitura sem snapshot estável deve recusar o post sem esperar. A escolha cabe ao fechamento;
-  vira [B] se o diff permitir prova falsa que suprima o software ou introduzir espera/trava no hot path.
-- **[D] P2-B-D2 — cobertura antes de ampliar (hipótese, mantém 10.250).** A tabela de 64 entradas,
-  o censo `IsSoleRegisteredImage` e as revogações seletivas podem custar mais do que capturam.
-  Medir fração/tempo dos blits já acelerados que chegam à prova, custo de manutenção no cache,
-  espera deslocada ao render/leitor, quadro e cauda. Se a espera não se mover, parar a ampliação
-  e auditar a origem de `blit or copy`; não há nova medida que justifique outra expansão agora.
-- **Fora do diff:** nada; revisão de desenho, sem implementação P2-B nesta árvore.
-
-**Rodou:** sonda nova GCC/C++20 `-O2 -Wall -Wextra -Werror`, 1 caso / 5 asserções:
-condição linear extraída de `FindImage` e tabelas/enum reais de `compatible_formats.cpp`/`surface.h`;
-geometria/endereço fixados iguais (não é cache integrado). Confirmou recusa `D32_FLOAT → R32_FLOAT`
-com/sem broken views e aceite dos formatos idênticos. Arquivos da sonda em
-`/tmp/vibeden-review-p2b/`; não entram no commit. **Não rodou:** harnesses já relatados,
-mutantes/`msvc-check` (dispensa registrada), build integrado, GPU, blit/DMA real e jogo Windows
-(nuvem não roda os jogos). A diferença de seleção do lookup é verificada; o efeito visual precisa
-ser validado na implementação/Windows.
-
 ### 10.257 Entrega de `BW3-D1`, `P2-A-D1/D2` e fechamento/implementação `P2-B` (planejador, 2026-12-05; `e0e456f..b3e03a3`)
 
 **Conferência dos pareceres (`10.254`–`10.256`):** todos os pontos conferidos antes do código.
@@ -9801,3 +9754,40 @@ Lacunas locais decididas: nenhuma.
 Parei por: fim da entrega; vai ao revisor para revisão de diff (`12ae35d..b3e03a3`).
 ```
 
+
+### 10.258 Parecer do diff BW3-D1, P2-A-D1/D2 e P2-B sobre `21ac97f` (revisor, 2026-12-05)
+
+**Veredito:** aprovado. [B] abertos: nenhum. P2-B-B1 fechado no diff; libera validação opt-in,
+primeiro `proven-verify`, depois A/B `proven`. Padrões mantidos; não é promoção ao `main`.
+
+- **Fechamentos (verificado):** `confirmed_gpu_images.h`, `FormatMatchesForBlitLookup`, recusa
+  depth/color linear e conserva o relaxamento block-linear. A publicação permanece no cache;
+  `PendingTargetExclusions` é de E, inclui barreira wildcard, poda por `played` e recusa confirmação
+  de pacote ainda não concluído. Conferidos os pontos de registro/revogação em `texture_cache.h`
+  e a integração em `RasterizerVulkan::ProbeProvenBlit`/`AccelerateSurfaceCopy`.
+  `BW3-D1` e `P2-A-D1` atendidos pelos slots por núcleo, guarda da época no `locked`, predicado
+  preguiçoso e separação `UniformKeepPages`/`UniformPoolPages`. O comparador de `P2-A-D2` agora
+  é compartilhado entre runtime e teste (`UniformPoolState::VerifyEntryBytes`).
+- **[D] P2-B-D2 mantida — custo e cobertura (não medidos nesta árvore).** O custo opt-in inclui
+  tradução das duas superfícies, busca em até 64 entradas, exclusões pendentes e manutenção sob
+  `texture_cache.mutex`. Medir a fração capturada e espera total de `blit or copy`, custo no render
+  e no leitor seguinte, quadro e cauda no FE/Ocarina. Sem movimento da espera, parar a ampliação
+  e auditar sua origem. Acertos da tabela não demonstram ganho no quadro.
+- **[D] P2-B-D3 — limite da prova de integração (verificado).** O teste
+  `render_view.cpp`, caso "keeps blit -> DMA linear coherent without flush", testa a decisão real
+  do predicado, mas simula software e DMA por atribuições a duas palavras. Não executa
+  `TextureCache::GetBlitImages`, `SoftwareBlitEngine` ou DMA real. As mutações relatadas cobrem
+  a decisão pura; não demonstram integração completa. Alternativa: ampliar a fixture existente
+  se aparecer divergência, mantendo o portão Windows de imagem/bytes e `proven_disagree=0`.
+- **[D] BW3-D1 residual (verificado, custo não medido).** Os contadores deixam de compartilhar
+  linha entre produtores, mas continuam atômicos; `claimed_epoch` permanece compartilhado e
+  `SessionBw3SelfActive` adiciona um load no padrão. O A/B continua necessário; não chamar de
+  custo zero. Acima do orçamento ou com imagem pior, vira [B].
+- **Fora do diff:** a revisão não encontrou novo bloqueante prático. A mudança documental de
+  `AGENTS.md` em `e0e456f` mantém as guardas firmes e explicita julgamento proporcional.
+
+**Rodou:** leitura independente dos quatro diffs, fechamento e ligações ao cache, scheduler,
+política e testes. Contagens de 10.257 conferidas como relato, sem repetição.
+**Não rodou:** harnesses/mutantes/sanitizers e `msvc-check` já relatados; build integrado MSVC,
+GPU, jogos e A/B (ambiente Windows indisponível nesta sessão). Cobertura de compilação parcial
+permanece a de 10.257; a aprovação não converte os arquivos pulados em compilados.

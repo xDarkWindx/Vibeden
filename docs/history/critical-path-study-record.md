@@ -914,3 +914,52 @@ validade à chegada do comparador.
 **Verificação.** Conferência do delta e sonda de fonte das saídas de
 draw, clear e blit. P2-B em desenho. Sem build integrado ou jogo
 Windows nesta revisão.
+
+<!-- moved from docs/critical-path-study.md -->
+
+### 10.256 Parecer do delta de desenho P2-B (10.251) sobre `b06e0dc` (revisor, 2026-12-05)
+
+**Veredito:** bloqueado. [B] abertos: P2-B-B1 (tardio). A publicação após `GpuModified` fecha
+os produtores aceitos que falham/no-op de 10.250; resta a exceção de formato no lookup linear.
+
+- **[B] P2-B-B1 (tardio) — `count == 1` não garante que `FindImage` aceite essa imagem (verificado).**
+  A exceção depth de 10.251 item 2 aceita formato diferente com mesmo `BytesPerBlock`.
+  `FindImage` usa esse relaxamento somente no ramo `IsSubresource`; no ramo `Linear`,
+  `texture_cache.h:2039–2047`, continua exigindo `IsViewCompatible`, mesmo com
+  `RelaxedOptions::Format`. Um alvo Zeta pitch-linear `D32_FLOAT` é suportado
+  (`image_info.cpp:185–207`). Ele pode ser a única imagem registrada, já `GpuModified`,
+  com endereço, tamanho, pitch e geometria iguais aos da superfície Fermi `R32_FLOAT`
+  (ambos 4 B/texel). A prova proposta aceita; o lookup real recusa depth/color.
+  Com o outro lado limpo/sem imagem, `GetBlitImages` retorna vazio em
+  `texture_cache.h:2785–2790`. O blit original chama software; `must_accelerate=true`
+  passa desse retorno, responde sucesso e suprime a escrita em RAM. Um DMA linear
+  seguinte para buffer registrado pode então consumir o destino antigo, como em 10.248.
+  Não depende de corrida nem de configuração inválida; não foi observado nos jogos desta árvore.
+  **Fecha quando:** a prova for no máximo tão permissiva quanto o ramo real de `FindImage`
+  para `Linear` (por exemplo, limitar a exceção depth ao ramo block-linear ou conferir a
+  compatibilidade real no linear) e o teste conservar `blit → DMA linear`, sem flush artificial,
+  nesse par de formatos. Incluir controle com formato linear idêntico e controle depth block-linear.
+- **[D] P2-B-D1 — escritor e ordem da exclusão em E (hipótese de implementação).**
+  10.251 item 1 declara escritor único sob `texture_cache.mutex`, mas manda E invalidar a
+  mesma entrada sem essa trava. Um seqlock não serializa dois escritores; uma confirmação
+  antiga ainda em voo também pode republicar a entrada após a exclusão pontual de E.
+  Alternativa: manter a publicação compartilhada exclusivamente no cache e a exclusão por
+  alvos pendentes numa estrutura pertencente a E, conferida em `(replayed..posted]` na consulta,
+  usando `confirmed_packet` para não aceitar confirmação anterior ao alvo incompatível.
+  Leitura sem snapshot estável deve recusar o post sem esperar. A escolha cabe ao fechamento;
+  vira [B] se o diff permitir prova falsa que suprima o software ou introduzir espera/trava no hot path.
+- **[D] P2-B-D2 — cobertura antes de ampliar (hipótese, mantém 10.250).** A tabela de 64 entradas,
+  o censo `IsSoleRegisteredImage` e as revogações seletivas podem custar mais do que capturam.
+  Medir fração/tempo dos blits já acelerados que chegam à prova, custo de manutenção no cache,
+  espera deslocada ao render/leitor, quadro e cauda. Se a espera não se mover, parar a ampliação
+  e auditar a origem de `blit or copy`; não há nova medida que justifique outra expansão agora.
+- **Fora do diff:** nada; revisão de desenho, sem implementação P2-B nesta árvore.
+
+**Rodou:** sonda nova GCC/C++20 `-O2 -Wall -Wextra -Werror`, 1 caso / 5 asserções:
+condição linear extraída de `FindImage` e tabelas/enum reais de `compatible_formats.cpp`/`surface.h`;
+geometria/endereço fixados iguais (não é cache integrado). Confirmou recusa `D32_FLOAT → R32_FLOAT`
+com/sem broken views e aceite dos formatos idênticos. Arquivos da sonda em
+`/tmp/vibeden-review-p2b/`; não entram no commit. **Não rodou:** harnesses já relatados,
+mutantes/`msvc-check` (dispensa registrada), build integrado, GPU, blit/DMA real e jogo Windows
+(nuvem não roda os jogos). A diferença de seleção do lookup é verificada; o efeito visual precisa
+ser validado na implementação/Windows.

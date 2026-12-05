@@ -13,7 +13,7 @@ Atualizado: 2026-12-05 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.257) | `BW3-D1` (`12ae35d`), `P2-A-D1/D2` (`b7426b0`) e `P2-B` (`47f449d`, `b3e03a3`; P2-B-B1 fechado) entregues para revisão de diff (`12ae35d..b3e03a3`) e medição opt-in no Windows; GR2 e P0 liberados; padrões mantidos. | revisor / testador | `critical-path-study.md` 10.254–10.257 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.257) | `BW3-D1` (`12ae35d`), `P2-A-D1/D2` (`b7426b0`) e `P2-B` (`47f449d`, `b3e03a3`; P2-B-B1 fechado) aprovados no diff (`10.258`); falta validação opt-in no Windows; GR2 e P0 liberados; padrões mantidos. | testador | `critical-path-study.md` 10.258 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,14 +30,13 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- `BW3-D1` (`12ae35d`), `P2-A-D1/D2` (`b7426b0`) e `P2-B` (`47f449d`, `b3e03a3`, fechando P2-B-B1 e P2-B-D1) entregues (padrões mantidos) e encaminhados para revisão de diff (`12ae35d..b3e03a3`). Medição opt-in no Windows junto com GR2, P0 e Ocarina.
+- `BW3-D1` (`12ae35d`), `P2-A-D1/D2` (`b7426b0`) e `P2-B` (`47f449d`, `b3e03a3`, fechando P2-B-B1 e P2-B-D1) aprovados no diff em `10.258` (padrões mantidos). Medição opt-in no Windows junto com GR2, P0 e Ocarina.
 - Já liberados no `dev` para medição no Windows: A/B opt-in do GR2 (`10.242`), P0 + HT3 (`fc32159..32dffa4`, `10.246`), experimento `EDEN_EXACT_FLUSH_256=1` (`c1e75af`) e A/B empilhado de `SAMPLES_UNIFORM_ALIGN + F1 + Q1` no Ocarina.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Revisão de diff de `BW3-D1` (`12ae35d`), `P2-A-D1/D2` (`b7426b0`) e `P2-B` (`47f449d`, `b3e03a3`) em `12ae35d..b3e03a3` | `inbox/reviewer.md` · `critical-path-study.md` 10.257 |
 | Testador | Próxima rodada Windows (A/B opt-in GR2, HT3 + P0, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`, BW3 `12ae35d`, P2-A `b7426b0` e P2-B `b3e03a3`) | `windows-pending.md` |
 | Neon | Recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.84 |
 
