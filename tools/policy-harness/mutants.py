@@ -270,18 +270,19 @@ MUTATIONS = [
     ("eqf-verify-named-check", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the full flush', '{"check", "experimental",\n     "diagnostic: the full flush'),
     ("eqf-projection-reads-neighbour", REGISTRY, r'static_cast<ExactQueryFlush>\(Sel\(resolution, "exact_query_flush"\)\.mode\)', 'static_cast<ExactQueryFlush>(Sel(resolution, "uniform_keep_reuse").mode)'),
     ("eqf-enum-order-swapped", REGISTRY, r'ExactQueryFlush : std::uint8_t \{ Off = 0, On = 1, Verify = 2 \}', 'ExactQueryFlush : std::uint8_t { Off = 0, On = 2, Verify = 1 }'),
-    ("poe-default-off", REGISTRY, r'kPayloadQueryOnEngineModes, 1,', 'kPayloadQueryOnEngineModes, 0,'),
-    ("poe-on-note-missing", REGISTRY, r'"default since critical-path-study\.md 10\.125 P1, relaxed, declared \(10\.108\): a Payload report clear of the render "\n     "thread\'s work runs on the engine\'s thread without a catch-up \(needs exact_query_flush other than off and "\n     "render_thread=on; inactive otherwise, said in the log\); counted; A/B against off owed before main"', '""'),
+    ("uk-default-on", REGISTRY, r'kUniformKeepReuseModes, 3,', 'kUniformKeepReuseModes, 0,'),
+    ("poe-default-off", REGISTRY, r'kPayloadQueryOnEngineModes, 3,', 'kPayloadQueryOnEngineModes, 0,'),
+    ("poe-on-note-missing", REGISTRY, r'"default from critical-path-study\.md 10\.125 P1 until 10\.259, relaxed, declared \(10\.108\): a Payload report clear "\n     "of the render thread\'s work runs on the engine\'s thread without a catch-up \(needs exact_query_flush other than off "\n     "and render_thread=on; inactive otherwise, said in the log\); counted"', '""'),
     ("poe-projection-always-off", REGISTRY, r'static_cast<PayloadQueryOnEngine>\(Sel\(resolution, "payload_query_on_engine"\)\.mode\)', 'PayloadQueryOnEngine::Off'),
     ("poe-projection-reads-exact", REGISTRY, r'static_cast<PayloadQueryOnEngine>\(Sel\(resolution, "payload_query_on_engine"\)\.mode\)', 'static_cast<PayloadQueryOnEngine>(Sel(resolution, "exact_query_flush").mode)'),
     # docs/critical-path-study.md 10.133 P1-B1: payload_query_on_engine's verify mode.
     ("poe-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of off, each report on would run', '{"verify", "compat",\n     "diagnostic: the path of off, each report on would run'),
     ("poe-verify-named-check", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of off, each report on would run', '{"check", "experimental",\n     "diagnostic: the path of off, each report on would run'),
     ("poe-enum-order-swapped", REGISTRY, r'PayloadQueryOnEngine : std::uint8_t \{ Off = 0, On = 1, Verify = 2, Fence = 3 \}', 'PayloadQueryOnEngine : std::uint8_t { Off = 0, On = 2, Verify = 1, Fence = 3 }'),
-    # docs/critical-path-study.md 10.129 Q1: payload_query_on_engine's fence mode, last in the list.
-    ("poe-fence-classified-compat", REGISTRY, r'\{"fence", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.129 Q1\)', '{"fence", "compat",\n     "relaxed, declared (critical-path-study.md 10.129 Q1)'),
-    ("poe-fence-named-check", REGISTRY, r'\{"fence", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.129 Q1\)', '{"check", "experimental",\n     "relaxed, declared (critical-path-study.md 10.129 Q1)'),
-    ("poe-fence-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 Q1\): on, and a Payload report with a fence runs on the engine\'s "\n     "thread without a catch-up too, with the fences not delayed and coalesced_signal_wait=none \(needs what on needs; "\n     "inactive for the fences otherwise, said in the log\); counted"', '""'),
+    # docs/critical-path-study.md 10.129 Q1, 10.259: payload_query_on_engine's fence mode, default since 10.259.
+    ("poe-fence-classified-compat", REGISTRY, r'\{"fence", "experimental",\n     "default since critical-path-study\.md 10\.259, relaxed, declared \(10\.129 Q1\)', '{"fence", "compat",\n     "default since critical-path-study.md 10.259, relaxed, declared (10.129 Q1)'),
+    ("poe-fence-named-check", REGISTRY, r'\{"fence", "experimental",\n     "default since critical-path-study\.md 10\.259, relaxed, declared \(10\.129 Q1\)', '{"check", "experimental",\n     "default since critical-path-study.md 10.259, relaxed, declared (10.129 Q1)'),
+    ("poe-fence-note-missing", REGISTRY, r'"default since critical-path-study\.md 10\.259, relaxed, declared \(10\.129 Q1\): on, and a Payload report with a fence "\n     "runs on the engine\'s thread without a catch-up too, with the fences not delayed and coalesced_signal_wait=none "\n     "\(needs what on needs; inactive for the fences otherwise, said in the log\); counted"', '""'),
     ("poe-fence-enum-value", REGISTRY, r'PayloadQueryOnEngine : std::uint8_t \{ Off = 0, On = 1, Verify = 2, Fence = 3 \}', 'PayloadQueryOnEngine : std::uint8_t { Off = 0, On = 1, Verify = 2, Fence = 4 }'),
     # list_cut_render_wait (docs/critical-path-study.md 10.129 N1), the registry entry and the projection.
     ("lcrw-default-mark", REGISTRY, r'kListCutRenderWaitModes, 0,', 'kListCutRenderWaitModes, 1,'),
@@ -311,10 +312,10 @@ MUTATIONS = [
     ("wgs-carry-note-missing", REGISTRY, r'"default since critical-path-study\.md 10\.163 item 5, relaxed, declared \(10\.129 W1\)[^}]*?owed before main"', '""'),
     ("wgs-projection-reads-neighbour", REGISTRY, r'static_cast<WfiGuestSync>\(Sel\(resolution, "wfi_guest_sync"\)\.mode\)', 'static_cast<WfiGuestSync>(Sel(resolution, "posted_blit").mode)'),
     ("wgs-enum-order-swapped", REGISTRY, r'WfiGuestSync : std::uint8_t \{ Refuse = 0, Carry = 1, Verify = 2 \}', 'WfiGuestSync : std::uint8_t { Refuse = 0, Carry = 2, Verify = 1 }'),
-    # coalesced_signal_wait (docs/critical-path-study.md 10.129 F1), the registry entry and the projection.
-    ("csw-default-none", REGISTRY, r'kCoalescedSignalWaitModes, 0,', 'kCoalescedSignalWaitModes, 1,'),
-    ("csw-none-classified-compat", REGISTRY, r'\{"none", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.129 F1\)', '{"none", "compat",\n     "relaxed, declared (critical-path-study.md 10.129 F1)'),
-    ("csw-none-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 F1\): a coalesced signal with the fences not delayed does not catch "\n     "the render thread up \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
+    # coalesced_signal_wait (docs/critical-path-study.md 10.129 F1, 10.259), the registry entry and the projection.
+    ("csw-default-catchup", REGISTRY, r'kCoalescedSignalWaitModes, 1,', 'kCoalescedSignalWaitModes, 0,'),
+    ("csw-none-classified-compat", REGISTRY, r'\{"none", "experimental",\n     "default since critical-path-study\.md 10\.259, relaxed, declared \(10\.129 F1\)', '{"none", "compat",\n     "default since critical-path-study.md 10.259, relaxed, declared (10.129 F1)'),
+    ("csw-none-note-missing", REGISTRY, r'"default since critical-path-study\.md 10\.259, relaxed, declared \(10\.129 F1\): a coalesced signal with the fences "\n     "not delayed does not catch the render thread up \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
     ("csw-projection-reads-neighbour", REGISTRY, r'static_cast<CoalescedSignalWait>\(Sel\(resolution, "coalesced_signal_wait"\)\.mode\)', 'static_cast<CoalescedSignalWait>(Sel(resolution, "wfi_guest_sync").mode)'),
     ("csw-enum-order-swapped", REGISTRY, r'CoalescedSignalWait : std::uint8_t \{ Catchup = 0, None = 1 \}', 'CoalescedSignalWait : std::uint8_t { Catchup = 1, None = 0 }'),
     # posted_buffer_ops (docs/critical-path-study.md 10.133 B2), the registry entry and the projection.
@@ -346,11 +347,11 @@ MUTATIONS = [
     # posted_fence=post (docs/critical-path-study.md 10.176 FN2): the third mode, experimental, and its projection.
     ("pf-post-classified-compat", REGISTRY, r'\{"post", "experimental",', '{"post", "compat",'),
     ("pf-post-enum-as-on", REGISTRY, r'PostedFence : std::uint8_t \{ Off = 0, On = 1, Post = 2 \}', 'PostedFence : std::uint8_t { Off = 0, On = 1, Post = 1 }'),
-    # HT3 (10.176): only the compatibility path remains until the staged reader is ready.
+    # HT3 (10.176, 10.259): staged is default since 10.259, lend selectable.
+    ("htr-default-lend", REGISTRY, r'kHandleTableReadModes, 1,', 'kHandleTableReadModes, 0,'),
     ("htr-lend-classified-experimental", REGISTRY, r'kHandleTableReadModes\{\{\n    \{"lend", "compat", ""\}', 'kHandleTableReadModes{{\n    {"lend", "experimental", ""}'),
+    ("htr-staged-classified-compat", REGISTRY, r'\{"staged", "experimental",\n     "default since critical-path-study\.md 10\.259: read GPU-written', '{"staged", "compat",\n     "default since critical-path-study.md 10.259: read GPU-written'),
     ("htr-projection-reads-neighbour", REGISTRY, r'static_cast<HandleTableRead>\(Sel\(resolution, "handle_table_read"\)\.mode\)', 'static_cast<HandleTableRead>(Sel(resolution, "posted_fence").mode)'),
-    ("htr-verify-restored", REGISTRY, r'std::array<Machine::Mode, 1> kHandleTableReadModes\{\{\n    \{"lend", "compat", ""\},', 'std::array<Machine::Mode, 2> kHandleTableReadModes{{\n    {"lend", "compat", ""},\n    {"verify", "experimental", "x"},'),
-    ("htr-staged-named", REGISTRY, r'std::array<Machine::Mode, 1> kHandleTableReadModes\{\{\n    \{"lend", "compat", ""\},', 'std::array<Machine::Mode, 2> kHandleTableReadModes{{\n    {"lend", "compat", ""},\n    {"staged", "experimental", "x"},'),
     # uniform_keep_index (docs/critical-path-study.md 10.145 UB1), the registry entry and the projection.
     ("uki-default-page", REGISTRY, r'kUniformKeepIndexModes, 0,', 'kUniformKeepIndexModes, 1,'),
     ("uki-page-classified-compat", REGISTRY, r'\{"page", "experimental",', '{"page", "compat",'),

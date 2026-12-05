@@ -391,13 +391,14 @@ inline constexpr std::array<Machine::Mode, 3> kE2SamplesBudgetModes{{
 // every kept fast-UBO bind and logs mismatches under [UniformKeep]. Read once when buffer/rasterizer run. No alias.
 inline constexpr std::array<Machine::Mode, 5> kUniformKeepReuseModes{{
     {"on", "experimental",
-     "new default (perf-ledger 6.4): reuses fast-UBO stream slices within the open command buffer while no write hits "
-     "their range"},
+     "reuses fast-UBO stream slices within the open command buffer while no write hits their range (perf-ledger 6.4)"},
     {"off", "compat", ""},
     {"verify", "experimental",
      "compares guest bytes against a CPU shadow copy on every kept fast-UBO bind and logs mismatches under "
      "[UniformKeep]"},
-    {"pool", "experimental", "reuse fast-UBO slices by address and size within one scheduler tick"},
+    {"pool", "experimental",
+     "default since critical-path-study.md 10.259: reuses fast-UBO slices by address and size across ticks in a 4x4 MiB "
+     "ring with NativeRootTables cache; on and off selectable"},
     {"pool-verify", "experimental", "compare pool hits with guest memory while copying uniforms as usual"},
 }};
 // exact_query_flush (docs/critical-path-study.md 10.108 and 10.125 P1; video_core/render_view.h DecideExactFlush and
@@ -434,16 +435,16 @@ inline constexpr std::array<Machine::Mode, 3> kExactQueryFlushModes{{
 inline constexpr std::array<Machine::Mode, 4> kPayloadQueryOnEngineModes{{
     {"off", "compat", ""},
     {"on", "experimental",
-     "default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a Payload report clear of the render "
-     "thread's work runs on the engine's thread without a catch-up (needs exact_query_flush other than off and "
-     "render_thread=on; inactive otherwise, said in the log); counted; A/B against off owed before main"},
+     "default from critical-path-study.md 10.125 P1 until 10.259, relaxed, declared (10.108): a Payload report clear "
+     "of the render thread's work runs on the engine's thread without a catch-up (needs exact_query_flush other than off "
+     "and render_thread=on; inactive otherwise, said in the log); counted"},
     {"verify", "experimental",
      "diagnostic: the path of off, each report on would run on the engine's thread compared around the catch-up; a "
      "difference is counted (disagree) and logged"},
     {"fence", "experimental",
-     "relaxed, declared (critical-path-study.md 10.129 Q1): on, and a Payload report with a fence runs on the engine's "
-     "thread without a catch-up too, with the fences not delayed and coalesced_signal_wait=none (needs what on needs; "
-     "inactive for the fences otherwise, said in the log); counted"},
+     "default since critical-path-study.md 10.259, relaxed, declared (10.129 Q1): on, and a Payload report with a fence "
+     "runs on the engine's thread without a catch-up too, with the fences not delayed and coalesced_signal_wait=none "
+     "(needs what on needs; inactive for the fences otherwise, said in the log); counted"},
 }};
 // list_cut_render_wait (docs/critical-path-study.md 10.129 N1; video_core/render_thread.h PlanCutRenderWait, same values),
 // only with render_thread=on (inactive, said in the log, otherwise): how far the split's front waits for the render
@@ -529,8 +530,8 @@ inline constexpr std::array<Machine::Mode, 3> kWfiGuestSyncModes{{
 inline constexpr std::array<Machine::Mode, 2> kCoalescedSignalWaitModes{{
     {"catchup", "compat", ""},
     {"none", "experimental",
-     "relaxed, declared (critical-path-study.md 10.129 F1): a coalesced signal with the fences not delayed does not catch "
-     "the render thread up (render_thread=on; inactive otherwise, said in the log)"},
+     "default since critical-path-study.md 10.259, relaxed, declared (10.129 F1): a coalesced signal with the fences "
+     "not delayed does not catch the render thread up (render_thread=on; inactive otherwise, said in the log)"},
 }};
 // posted_buffer_ops (docs/critical-path-study.md 10.129 B2, 10.133; video_core/render_view.h PostedBufferOpsMode, same
 // values): a DMA buffer copy or clear (AccelerateDMA::BufferCopy, BufferClear), which uses only the buffer cache and needs
@@ -609,7 +610,9 @@ inline constexpr std::array<Machine::Mode, 3> kPostedFenceModes{{
 // borrows the render thread to download GPU-written handle tables and records until staged reads are available.
 inline constexpr std::array<Machine::Mode, 2> kHandleTableReadModes{{
     {"lend", "compat", ""},
-    {"staged", "experimental", "read GPU-written handle table bytes on the render thread via staging"},
+    {"staged", "experimental",
+     "default since critical-path-study.md 10.259: read GPU-written handle table bytes on the render thread via "
+     "staging; lend selectable"},
 }};
 // uniform_keep_index (docs/critical-path-study.md 10.145 UB1; video_core/page_ledger.h UniformKeepIndex::Mode, same values):
 // how a guest write finds the uniform keeps it ends (BufferCache::NoteUniformWrite). "sweep": every slot is tested, the path
@@ -799,19 +802,19 @@ inline constexpr std::array<Machine::Entry, 48> kEntries{{
     {"native_read_back", kNativeReadBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"e2_samples_budget", kE2SamplesBudgetModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"uniform_keep_reuse", kUniformKeepReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"uniform_keep_reuse", kUniformKeepReuseModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"exact_query_flush", kExactQueryFlushModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"payload_query_on_engine", kPayloadQueryOnEngineModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"payload_query_on_engine", kPayloadQueryOnEngineModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"list_cut_render_wait", kListCutRenderWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"list_cut_target", kListCutTargetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_blit", kPostedBlitModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"wfi_guest_sync", kWfiGuestSyncModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"coalesced_signal_wait", kCoalescedSignalWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"coalesced_signal_wait", kCoalescedSignalWaitModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_buffer_ops", kPostedBufferOpsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"cpu_write_texture_notice", kCpuWriteTextureNoticeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"compute_sides", kComputeSidesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"posted_fence", kPostedFenceModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"handle_table_read", kHandleTableReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"handle_table_read", kHandleTableReadModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_keep_index", kUniformKeepIndexModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"render_marks", kRenderMarksModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"read_landing", kReadLandingModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},

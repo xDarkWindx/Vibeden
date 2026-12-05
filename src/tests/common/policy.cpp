@@ -98,9 +98,12 @@ const std::string render_marks_default =
 // uniform_keep_index (docs/critical-path-study.md 10.145 UB1) at its default (sweep) comes before it.
 const std::string uniform_keep_index_default =
     ", uniform_keep_index=sweep (origin: default; compat; boundary: process)" + render_marks_default;
-// handle_table_read (docs/critical-path-study.md 10.176 HT3) at its default (lend) comes before it.
+// handle_table_read (docs/critical-path-study.md 10.176 HT3) at its default (staged since 10.259) comes before it.
+const std::string handle_table_read_staged_text =
+    "experimental: default since critical-path-study.md 10.259: read GPU-written handle table bytes on the render "
+    "thread via staging; lend selectable; boundary: process)";
 const std::string handle_table_read_default =
-    ", handle_table_read=lend (origin: default; compat; boundary: process)" + uniform_keep_index_default;
+    ", handle_table_read=staged (origin: default; " + handle_table_read_staged_text + uniform_keep_index_default;
 // posted_fence (docs/critical-path-study.md 10.147 FN1) at its default (off) comes before it.
 const std::string posted_fence_default =
     ", posted_fence=off (origin: default; compat; boundary: process)" + handle_table_read_default;
@@ -113,9 +116,13 @@ const std::string cpu_write_texture_notice_default =
 // posted_buffer_ops (docs/critical-path-study.md 10.133 B2) at its default (off) comes before it.
 const std::string posted_buffer_ops_default =
     ", posted_buffer_ops=off (origin: default; compat; boundary: process)" + cpu_write_texture_notice_default;
-// coalesced_signal_wait (docs/critical-path-study.md 10.129 F1) at its default (catchup) comes before it.
+// coalesced_signal_wait (docs/critical-path-study.md 10.129 F1) at its default (none since 10.259) comes before it.
+const std::string coalesced_signal_wait_none_text =
+    "experimental: default since critical-path-study.md 10.259, relaxed, declared (10.129 F1): a coalesced signal with "
+    "the fences not delayed does not catch the render thread up (render_thread=on; inactive otherwise, said in the "
+    "log); boundary: process)";
 const std::string coalesced_signal_wait_default =
-    ", coalesced_signal_wait=catchup (origin: default; compat; boundary: process)" + posted_buffer_ops_default;
+    ", coalesced_signal_wait=none (origin: default; " + coalesced_signal_wait_none_text + posted_buffer_ops_default;
 // wfi_guest_sync (docs/critical-path-study.md 10.129 W1 and 10.163 item 5) at its default (carry since 10.163 item 5, refuse
 // before) comes before it.
 const std::string wfi_guest_sync_carry_text =
@@ -138,22 +145,23 @@ const std::string list_cut_target_default =
 // list_cut_render_wait (docs/critical-path-study.md 10.129 N1) at its default (all) comes before it.
 const std::string list_cut_render_wait_default =
     ", list_cut_render_wait=all (origin: default; compat; boundary: process)" + list_cut_target_default;
-// payload_query_on_engine (docs/critical-path-study.md 10.125 P1) at its default (on since 10.125, off before) comes
-// before it.
+// payload_query_on_engine (docs/critical-path-study.md 10.125 P1) at its default (fence since 10.259, on before)
+// comes before it.
 const std::string payload_query_on_engine_on_text =
-    "experimental: default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a Payload report clear "
-    "of the render thread's work runs on the engine's thread without a catch-up (needs exact_query_flush other than off "
-    "and render_thread=on; inactive otherwise, said in the log); counted; A/B against off owed before main; boundary: "
-    "process)";
+    "experimental: default from critical-path-study.md 10.125 P1 until 10.259, relaxed, declared (10.108): a Payload "
+    "report clear of the render thread's work runs on the engine's thread without a catch-up (needs exact_query_flush "
+    "other than off and render_thread=on; inactive otherwise, said in the log); counted; boundary: process)";
 const std::string payload_query_on_engine_verify_text =
     "experimental: diagnostic: the path of off, each report on would run on the engine's thread compared around the "
     "catch-up; a difference is counted (disagree) and logged; boundary: process)";
 const std::string payload_query_on_engine_fence_text =
-    "experimental: relaxed, declared (critical-path-study.md 10.129 Q1): on, and a Payload report with a fence runs on "
-    "the engine's thread without a catch-up too, with the fences not delayed and coalesced_signal_wait=none (needs what "
-    "on needs; inactive for the fences otherwise, said in the log); counted; boundary: process)";
+    "experimental: default since critical-path-study.md 10.259, relaxed, declared (10.129 Q1): on, and a Payload report "
+    "with a fence runs on the engine's thread without a catch-up too, with the fences not delayed and "
+    "coalesced_signal_wait=none (needs what on needs; inactive for the fences otherwise, said in the log); counted; "
+    "boundary: process)";
 const std::string payload_query_on_engine_default =
-    ", payload_query_on_engine=on (origin: default; " + payload_query_on_engine_on_text + list_cut_render_wait_default;
+    ", payload_query_on_engine=fence (origin: default; " + payload_query_on_engine_fence_text +
+    list_cut_render_wait_default;
 // exact_query_flush (docs/critical-path-study.md 10.125 P1) at its default (on since 10.125, off before) comes before it.
 const std::string exact_query_flush_on_text =
     "experimental: default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a guest memory flush of a "
@@ -164,11 +172,12 @@ const std::string exact_query_flush_verify_text =
     "as VERIFY MISMATCH; boundary: process)";
 const std::string exact_query_flush_default =
     ", exact_query_flush=on (origin: default; " + exact_query_flush_on_text + payload_query_on_engine_default;
-// uniform_keep_reuse (docs/perf-ledger.md 6.4) at its default (on) comes before it.
+// uniform_keep_reuse (docs/perf-ledger.md 6.4, P2-A 10.259) at its default (pool) comes before it.
+const std::string uniform_keep_reuse_pool_text =
+    "experimental: default since critical-path-study.md 10.259: reuses fast-UBO slices by address and size across ticks "
+    "in a 4x4 MiB ring with NativeRootTables cache; on and off selectable; boundary: process)";
 const std::string uniform_keep_reuse_default =
-    ", uniform_keep_reuse=on (origin: default; experimental: new default (perf-ledger 6.4): reuses fast-UBO stream "
-    "slices within the open command buffer while no write hits their range; boundary: process)" +
-    exact_query_flush_default;
+    ", uniform_keep_reuse=pool (origin: default; " + uniform_keep_reuse_pool_text + exact_query_flush_default;
 // e2_samples_budget (docs/critical-path-study.md 10.125 P2) at its default (e2-2 since 10.125 P2, off before) comes before it.
 const std::string e2_samples_budget_e2_2_text =
     "experimental: default since critical-path-study.md 10.125 P2, declared (10.40): e2-2a plus a packet paid at the "
@@ -2088,12 +2097,13 @@ TEST_CASE("policy e2_samples_budget: e2-2 by default (10.125 P2), off and e2-2a 
     CHECK(static_cast<int>(P::E2SamplesBudget::Full) == 2);
 }
 
-TEST_CASE("policy uniform_keep_reuse: on by default, off, verify and pool modes selectable, said in the effective line; no alias",
+TEST_CASE("policy uniform_keep_reuse: pool by default (10.259), on, off, verify and pool-verify selectable, said in the "
+          "effective line; no alias",
           "[policy-pure]") {
-    // docs/perf-ledger.md 6.4: fast-UBO stream slice reuse within the open command buffer.
-    CHECK(Resolve().uniform_keep_reuse == P::UniformKeepReuse::On);
+    // docs/perf-ledger.md 6.4, critical-path-study.md 10.259 (P2-A): persistent 4x4 MiB UBO ring.
+    CHECK(Resolve().uniform_keep_reuse == P::UniformKeepReuse::Pool);
     CHECK(P::Sel(Resolve().resolution, "uniform_keep_reuse").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "uniform_keep_reuse").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "uniform_keep_reuse").mode == 3);
     {
         const auto s = Resolve({{"EDEN_POLICY", "uniform_keep_reuse=off"}});
         CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::Off);
@@ -2116,20 +2126,25 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off, verify and pool modes 
         CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::On);
         CHECK(P::Sel(s.resolution, "uniform_keep_reuse").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", uniform_keep_reuse=on (origin: EDEN_POLICY; experimental: new default (perf-ledger 6.4): reuses "
-            "fast-UBO stream slices within the open command buffer while no write hits their range; boundary: "
-            "process)" +
+            ", uniform_keep_reuse=on (origin: EDEN_POLICY; experimental: reuses fast-UBO stream slices within the open "
+            "command buffer while no write hits their range (perf-ledger 6.4); boundary: process)" +
             exact_query_flush_default));
     }
-    CHECK(Resolve({{"EDEN_POLICY", "uniform_keep_reuse=pool"}}).uniform_keep_reuse ==
-          P::UniformKeepReuse::Pool);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "uniform_keep_reuse=pool"}});
+        CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::Pool);
+        CHECK(P::Sel(s.resolution, "uniform_keep_reuse").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", uniform_keep_reuse=pool (origin: EDEN_POLICY; " + uniform_keep_reuse_pool_text +
+            exact_query_flush_default));
+    }
     CHECK(Resolve({{"EDEN_POLICY", "uniform_keep_reuse=pool-verify"}}).uniform_keep_reuse ==
           P::UniformKeepReuse::PoolVerify);
     for (const char* raw : {"uniform_keep_reuse=ON", "uniform_keep_reuse=true", "uniform_keep_reuse=",
                             "uniform_keep_reuse=on,uniform_keep_reuse=off"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::On);
+        CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::Pool);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2142,7 +2157,9 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off, verify and pool modes 
     CHECK(entry.modes[1].classification == "compat");
     CHECK(entry.modes[2].name == "verify");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.modes[3].name == "pool");
+    CHECK(entry.modes[3].classification == "experimental");
+    CHECK(entry.default_mode == 3);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 22);
@@ -2163,7 +2180,7 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
         CHECK(P::Sel(s.resolution, "exact_query_flush").origin == M::Origin::Policy);
         // It moves no other policy.
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On);
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::Fence);
         CHECK_FALSE(s.macro_query_reads_stale);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", exact_query_flush=on (origin: EDEN_POLICY; " +
                                                              exact_query_flush_on_text +
@@ -2221,14 +2238,13 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
     CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 21);
 }
 
-TEST_CASE("policy payload_query_on_engine: on by default (10.125), off, verify (10.133) and fence (10.129 Q1) "
+TEST_CASE("policy payload_query_on_engine: fence by default (10.259), off, on (10.125) and verify (10.133) "
           "selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.125 P1: the experiment key EDEN_PAYLOAD_QUERY_NO_CATCHUP became this policy, then
-    // the default; 10.133 P1-B1 gave it a verify mode.
-    CHECK(Resolve().payload_query_on_engine == P::PayloadQueryOnEngine::On);
+    // docs/critical-path-study.md 10.125 P1, 10.129 Q1, 10.259: fence is the default since 10.259.
+    CHECK(Resolve().payload_query_on_engine == P::PayloadQueryOnEngine::Fence);
     CHECK(P::Sel(Resolve().resolution, "payload_query_on_engine").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "payload_query_on_engine").mode == 1);
+    CHECK(P::Sel(Resolve().resolution, "payload_query_on_engine").mode == 3);
     {
         const auto s = Resolve({{"EDEN_POLICY", "exact_query_flush=off,payload_query_on_engine=on"}});
         CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On);
@@ -2257,14 +2273,14 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off, verify (
                                                              list_cut_render_wait_default));
     }
     {
-        // docs/critical-path-study.md 10.129 Q1: the reports with a fence, selectable only; it moves no other policy.
+        // docs/critical-path-study.md 10.129 Q1, 10.259: fence mode; it does not move coalesced_signal_wait.
         const auto s = Resolve({{"EDEN_POLICY", "payload_query_on_engine=fence"}});
         CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::Fence);
         CHECK(s.resolution.problems.empty());
         CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Policy);
         CHECK(P::Sel(s.resolution, "payload_query_on_engine").mode == 3);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
-        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::Catchup); // it does not select the signal's mode
+        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::None); // it does not select the signal's mode
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", payload_query_on_engine=fence (origin: EDEN_POLICY; " +
                                                              payload_query_on_engine_fence_text +
                                                              list_cut_render_wait_default));
@@ -2279,7 +2295,7 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off, verify (
     }
     {
         const auto s = Resolve({{"EDEN_PAYLOAD_QUERY_NO_CATCHUP", "0"}});
-        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On); // the old key is not an alias
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::Fence); // the old key is not an alias
         CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Default);
     }
     for (const char* raw : {"payload_query_on_engine=0", "payload_query_on_engine=OFF", "payload_query_on_engine=",
@@ -2287,8 +2303,8 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off, verify (
                             "payload_query_on_engine=off,payload_query_on_engine=on"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (on), with an error.
-        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On);
+        // An invalid value keeps the default (fence), with an error.
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::Fence);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2303,7 +2319,7 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off, verify (
     CHECK(entry.modes[2].classification == "experimental");
     CHECK(entry.modes[3].name == "fence"); // last in the list (10.129 Q1): the earlier modes keep their indices
     CHECK(entry.modes[3].classification == "experimental");
-    CHECK(entry.default_mode == 1);
+    CHECK(entry.default_mode == 3);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (render_view.h PayloadOnEngineMode has the same values).
@@ -2328,7 +2344,7 @@ TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectab
         CHECK(P::Sel(s.resolution, "list_cut_render_wait").origin == M::Origin::Policy);
         // It moves no other policy.
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On);
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::Fence);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", list_cut_render_wait=mark (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
@@ -2621,12 +2637,13 @@ TEST_CASE("policy wfi_guest_sync: carry by default (10.163 item 5), refuse and v
     CHECK(P::IndexOf("wfi_guest_sync") == P::kEntries.size() - 16);
 }
 
-TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, said in the effective line; no alias",
+TEST_CASE("policy coalesced_signal_wait: none by default (10.259), catchup selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.129 F1: a coalesced signal with the fences not delayed does not catch the render thread up.
-    CHECK(Resolve().coalesced_signal_wait == P::CoalescedSignalWait::Catchup);
+    // docs/critical-path-study.md 10.129 F1, 10.259: a coalesced signal with the fences not delayed does not catch the
+    // render thread up.
+    CHECK(Resolve().coalesced_signal_wait == P::CoalescedSignalWait::None);
     CHECK(P::Sel(Resolve().resolution, "coalesced_signal_wait").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "coalesced_signal_wait").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "coalesced_signal_wait").mode == 1);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(coalesced_signal_wait_default));
     {
         const auto s = Resolve({{"EDEN_POLICY", "coalesced_signal_wait=none"}});
@@ -2639,9 +2656,8 @@ TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, sa
         CHECK(s.wfi_guest_sync == P::WfiGuestSync::Carry);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", coalesced_signal_wait=none (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
-            "10.129 F1): a coalesced signal with the fences not delayed does not catch the render thread up "
-            "(render_thread=on; inactive otherwise, said in the log); boundary: process)" + posted_buffer_ops_default));
+            ", coalesced_signal_wait=none (origin: EDEN_POLICY; " + coalesced_signal_wait_none_text +
+            posted_buffer_ops_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "coalesced_signal_wait=catchup"}});
@@ -2682,7 +2698,7 @@ TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, sa
                             "coalesced_signal_wait=none,coalesced_signal_wait=catchup"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::Catchup);
+        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::None);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2693,7 +2709,7 @@ TEST_CASE("policy coalesced_signal_wait: catchup by default, none selectable, sa
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.modes[1].name == "none");
     CHECK(entry.modes[1].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (video_core/render_view.h CoalescedSignalWaitMode has the same values).
@@ -2717,7 +2733,7 @@ TEST_CASE("policy posted_buffer_ops: off by default, staged and on selectable, s
         // It moves no other policy (the render thread it needs above all).
         CHECK(s.render_thread == P::RenderThread::On);
         CHECK(s.posted_blit == P::PostedBlit::On);
-        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::Catchup);
+        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::None);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", posted_buffer_ops=on (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
@@ -2926,7 +2942,7 @@ TEST_CASE("policy posted_fence: off by default, on and post selectable, said in 
         CHECK(P::Sel(s.resolution, "posted_fence").origin == M::Origin::Policy);
         // It moves no other policy (the render thread it needs, and the coalesced signal it shares the mark with).
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::Catchup);
+        CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::None);
         CHECK(s.posted_buffer_ops == P::PostedBufferOps::Off);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", posted_fence=on (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md 10.147 "
@@ -2976,10 +2992,12 @@ TEST_CASE("policy posted_fence: off by default, on and post selectable, said in 
     CHECK(P::IndexOf("posted_fence") == P::kEntries.size() - 11);
 }
 
-TEST_CASE("policy handle_table_read: lend and staged are selectable and the retired verify mode is rejected",
+TEST_CASE("policy handle_table_read: staged by default (10.259), lend selectable and the retired verify mode is "
+          "rejected",
           "[policy-pure]") {
-    CHECK(Resolve().handle_table_read == P::HandleTableRead::Lend);
+    CHECK(Resolve().handle_table_read == P::HandleTableRead::Staged);
     CHECK(P::Sel(Resolve().resolution, "handle_table_read").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "handle_table_read").mode == 1);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(handle_table_read_default));
 
     const auto selected = Resolve({{"EDEN_POLICY", "handle_table_read=lend,posted_fence=on,gpu_written_lists=off"}});
@@ -2994,12 +3012,15 @@ TEST_CASE("policy handle_table_read: lend and staged are selectable and the reti
     const auto staged = Resolve({{"EDEN_POLICY", "handle_table_read=staged"}});
     CHECK(staged.handle_table_read == P::HandleTableRead::Staged);
     CHECK(staged.resolution.problems.empty());
+    CHECK(P::Describe(staged, {}, settings)[0].text.ends_with(
+        ", handle_table_read=staged (origin: EDEN_POLICY; " + handle_table_read_staged_text +
+        uniform_keep_index_default));
 
     for (const char* raw : {"handle_table_read=verify", "handle_table_read=on",
                             "handle_table_read=", "handle_table_read=lend,handle_table_read=lend"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.handle_table_read == P::HandleTableRead::Lend);
+        CHECK(s.handle_table_read == P::HandleTableRead::Staged);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -3008,10 +3029,13 @@ TEST_CASE("policy handle_table_read: lend and staged are selectable and the reti
     REQUIRE(entry.modes.size() == 2);
     CHECK(entry.modes[0].name == "lend");
     CHECK(entry.modes[0].classification == "compat");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.modes[1].name == "staged");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::HandleTableRead::Lend) == 0);
+    CHECK(static_cast<int>(P::HandleTableRead::Staged) == 1);
     CHECK(P::IndexOf("handle_table_read") == P::kEntries.size() - 10);
 }
 
@@ -3027,8 +3051,8 @@ TEST_CASE("policy uniform_keep_index: sweep by default, page and verify selectab
         CHECK(s.uniform_keep_index == P::UniformKeepIndex::Page);
         CHECK(s.resolution.problems.empty());
         CHECK(P::Sel(s.resolution, "uniform_keep_index").origin == M::Origin::Policy);
-        // It moves no other policy (the keeps it indexes stay on).
-        CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::On);
+        // It moves no other policy (the keeps it indexes stay in pool mode).
+        CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::Pool);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", uniform_keep_index=page (origin: EDEN_POLICY; experimental: a guest write looks up the uniform keeps it "
             "ends by the pages of the ledger's uniform keep owner instead of testing every slot; an index in doubt "
