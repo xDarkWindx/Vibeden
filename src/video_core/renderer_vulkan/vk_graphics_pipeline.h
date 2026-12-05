@@ -46,7 +46,9 @@ namespace Vulkan {
 /// HT3 keeps source references separate from the staging allocation, which starts after refusals.
 struct HandleTableStaging {
     static constexpr size_t MaxCopies = 8;
-    static constexpr size_t MaxBytes = 64 * 1024;
+    // 256 KiB covers large GPU-modified descriptor/handle tables (e.g. 80 KiB tables that hit 100% refusal at 64 KiB)
+    // without forcing synchronous LendDraw; staging memory is allocated on demand from staging_pool.
+    static constexpr size_t MaxBytes = 256 * 1024;
     struct Copy {
         VkBuffer source;
         VkDeviceSize source_offset;
