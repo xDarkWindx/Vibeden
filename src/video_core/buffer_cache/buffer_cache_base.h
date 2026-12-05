@@ -591,7 +591,9 @@ public:
 
     void BindHostGeometryBuffers(bool is_indexed);
 
-    void BindHostStageBuffers(size_t stage);
+    void PrepareGraphicsUniforms();
+
+    void BindHostStageBuffers(size_t stage, bool drain_uniforms = true);
 
     void BindHostComputeBuffers();
 
@@ -787,7 +789,7 @@ public:
 
     void InvalidateAllUniformKeeps() noexcept {
         if constexpr (requires { runtime.ClearUniformPool(); }) {
-            if (uniform_pool_enabled) [[unlikely]] {
+            if (uniform_pool_enabled) [[likely]] {
                 runtime.ClearUniformPool();
                 kept_page_filter.store(0, std::memory_order_relaxed);
             }
@@ -885,7 +887,7 @@ public:
             size > (std::numeric_limits<DAddr>::max)() - addr ? (std::numeric_limits<DAddr>::max)()
                                                               : addr + size;
         if constexpr (requires { runtime.InvalidateUniformPoolRange(addr, write_end); }) {
-            if (uniform_pool_enabled) [[unlikely]] {
+            if (uniform_pool_enabled) [[likely]] {
                 runtime.InvalidateUniformPoolRange(addr, write_end);
                 return;
             }
@@ -1018,7 +1020,7 @@ private:
 
     void BindHostDrawIndirectBuffers();
 
-    void BindHostGraphicsUniformBuffers(size_t stage);
+    void BindHostGraphicsUniformBuffers(size_t stage, bool drain_uniforms = true);
 
     void BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind);
 
@@ -1600,7 +1602,7 @@ private:
     std::array<std::array<UniformKeepEntry, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
         uniform_keeps{};
     u32 kept_uniform_count = 0;
-    std::atomic<u64> kept_page_filter{0}; ///< Superset of the pages of the live keeps
+    alignas(64) std::atomic<u64> kept_page_filter{0}; ///< Superset of the pages of the live keeps
     /// uniform_keep_index (10.145 UB1): the slots of uniform_keeps as the ledger's owner names them, and the owner (null
     /// with sweep, or where no keep is ever set: OpenGL, uniform_keep_reuse=off). Guarded by mutex, as the keeps.
     static constexpr size_t KEEP_SLOTS = size_t{NUM_STAGES} * NUM_GRAPHICS_UNIFORM_BUFFERS;
@@ -1608,7 +1610,7 @@ private:
     [[nodiscard]] static constexpr size_t KeepSlot(size_t stage, u32 slot) noexcept {
         return stage * NUM_GRAPHICS_UNIFORM_BUFFERS + slot;
     }
-    UniformKeepPages* uniform_keep_pages = nullptr;
+    alignas(64) UniformKeepPages* uniform_keep_pages = nullptr;
     /// docs/critical-path-study.md 10.143 (BW1), 10.232 (BW3): the session's never-freed 2-bit write state map (owner
     /// "buffers") and its holder, attached to the lock and tracker when cpu_write_buffer_notice is verify or self; null
     /// otherwise. `write_keep_answered`: the keep question has an answer (BW-B1, 10.176 item 5:
@@ -1648,8 +1650,8 @@ private:
     const void* last_ubo_gpu_memory = nullptr;
     u64 last_ubo_map_gen = 0;
     ExternalUniformPageQueue external_uniform_pages{};
-    std::atomic<u64> external_quiet_epoch{0};
-    u64 seen_external_quiet_epoch = 0;
+    alignas(64) std::atomic<u64> external_quiet_epoch{0};
+    alignas(64) u64 seen_external_quiet_epoch = 0;
     boost::container::small_vector<std::pair<DAddr, u64>, 16> pending_quiet_uniform_writes{};
     bool quiet_uniform_writes_lost = false;
     bool uniform_pool_enabled{};

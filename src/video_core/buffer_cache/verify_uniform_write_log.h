@@ -73,9 +73,9 @@ public:
     }
 
 private:
-    std::array<std::atomic<u64>, kSlots> entries{};
-    std::array<std::atomic<u64>, kMaskWords> mask{};
-    std::atomic<bool> has_pending{false};
+    alignas(64) std::array<std::atomic<u64>, kSlots> entries{};
+    alignas(64) std::array<std::atomic<u64>, kMaskWords> mask{};
+    alignas(64) std::atomic<bool> has_pending{false};
 };
 
 /// Orders external RAM writes against the diagnostic reads of retained uniforms.

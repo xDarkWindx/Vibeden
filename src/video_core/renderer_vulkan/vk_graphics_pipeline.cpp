@@ -1882,9 +1882,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         .view_ids = compact_view_ids,
         .sampler_ids = compact_sampler_ids,
     };
+    buffer_cache.PrepareGraphicsUniforms();
     const auto prepare_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
         VideoCommon::BackStats::SideScope buffer_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
-        buffer_cache.BindHostStageBuffers(stage);
+        buffer_cache.BindHostStageBuffers(stage, false);
         buffer_side.End();
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
         VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
@@ -2961,10 +2962,11 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             buffer_cache.BindHostGeometryBuffers(is_indexed);
         }
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::Buffers);
+        buffer_cache.PrepareGraphicsUniforms();
         for_each_stage([&](size_t stage) {
             const Split::StageRange& range = descriptor_ranges.stage[stage];
             guest_descriptor_queue.SeekInDraw(range.buffer_offset);
-            buffer_cache.BindHostStageBuffers(stage);
+            buffer_cache.BindHostStageBuffers(stage, false);
             judge_range(range.buffer_count, range.buffer_offset, guest_descriptor_queue.OffsetInDraw());
             VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
         });

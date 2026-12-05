@@ -2121,10 +2121,27 @@ void BufferCache<P>::BindHostGeometryBuffers(bool is_indexed) {
 }
 
 template <class P>
-void BufferCache<P>::BindHostStageBuffers(size_t stage) {
+void BufferCache<P>::PrepareGraphicsUniforms() {
+    if (verify_uniform_writes) [[unlikely]] {
+        const u64 disagreements = keep_index_counts.disagree;
+        defer_uniform_index_log = true;
+        uniform_stage_drain_seq =
+            verify_uniform_writes->DrainStage([&] { DrainQuietUniformWrites(); });
+        defer_uniform_index_log = false;
+        if (keep_index_counts.disagree != disagreements) {
+            LOG_ERROR(HW_GPU, "[UniformKeepIndex] verify disagreements during stage drain: {}",
+                      keep_index_counts.disagree - disagreements);
+        }
+    } else if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        DrainQuietUniformWrites();
+    }
+}
+
+template <class P>
+void BufferCache<P>::BindHostStageBuffers(size_t stage, bool drain_uniforms) {
     DrawSides::BufferCacheEntry(DrawSides::Site::BcBindHostStageBuffers);
     if (channel_state->enabled_uniform_buffer_masks[stage] != 0) {
-        BindHostGraphicsUniformBuffers(stage);
+        BindHostGraphicsUniformBuffers(stage, drain_uniforms);
     }
     if (channel_state->enabled_storage_buffers[stage] != 0) {
         BindHostGraphicsStorageBuffers(stage);
@@ -2880,19 +2897,9 @@ void BufferCache<P>::BindHostDrawIndirectBuffers() {
 }
 
 template <class P>
-void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage) {
-    if (verify_uniform_writes) [[unlikely]] {
-        const u64 disagreements = keep_index_counts.disagree;
-        defer_uniform_index_log = true;
-        uniform_stage_drain_seq =
-            verify_uniform_writes->DrainStage([&] { DrainQuietUniformWrites(); });
-        defer_uniform_index_log = false;
-        if (keep_index_counts.disagree != disagreements) {
-            LOG_ERROR(HW_GPU, "[UniformKeepIndex] verify disagreements during stage drain: {}",
-                      keep_index_counts.disagree - disagreements);
-        }
-    } else if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-        DrainQuietUniformWrites();
+void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage, bool drain_uniforms) {
+    if (drain_uniforms) {
+        PrepareGraphicsUniforms();
     }
     u32 dirty = ~0U;
     if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
@@ -3077,7 +3084,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 }
             };
             if (uniform_pool_enabled && device_addr != 0 && size != 0 &&
-                !BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full)) [[unlikely]] {
+                !BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full)) [[likely]] {
                 channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
                 channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
                 const bool shadow_mode = keep_mode == Core::Policy::UniformKeepReuse::PoolVerify;
