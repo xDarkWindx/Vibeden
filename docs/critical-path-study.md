@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | D1-B1 `aprovado` no diff. Faltam integridade e custo no Windows | 10.222, 10.224, 10.225 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | Desenhos GR2/BW3 com bloqueios de ativação. Limpeza e diagnóstico aprovados. Experimento de flush liberado para medida. | 10.193–10.233 |
+| Desserialização (RFC externa) | GR2/BW3 aguardam fechar compatibilidade no padrão e consumo na mesma lista. Diagnósticos e A/B liberados seguem em paralelo. | 10.193–10.236 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -9103,3 +9103,74 @@ Substitui a fase pós-store de `10.232` por **conclusão em duas fases (`2A` den
    - Os 75,3% de `#11` são elegibilidade em `verify`; o saldo real no Windows será medido separando espera de `OnCPUWrite`, custo de `UpdatePagesCachedCount` (`counter_guard`), taxa/fila de fallback, `GPUBack` (`< +3%`), cauda (`>40 ms/min`, `1% low`) e combinação `BW3 self + T2 map`.
    - **Testes e mutantes dirigidos:** (a) revogação concorrente por escrita GPU durante `posted_dispatch=on` (verifica zero entrada no `scheduler` pelo núcleo convidado, aplicação só em `OnCachedWrites` após `CatchUpRender`); (b) revogação antes da publicação pós-store concorrendo com `LandReadDownload` (bytes da CPU preservados na interseção e bytes disjuntos da GPU pousados na mesma página); (c) `Claim(P)` → `FoldWritePage(P)` → re-cache `UpdatePagesCachedCount(+1)` → decremento tardio `UpdatePagesCachedCount(-1)` conferindo contagem e permissões da página; (d) revogação por página de lista usando `NoteCpuOverwrite()` sem deixar `CpuOverwriteInFlight` ativo; (e) `Quiet` sem trava e com revogação concorrente.
 
+
+### 10.236 Re-revisão dos deltas de GR2 e BW3 em `4511a1a` (revisor, 2026-12-04)
+
+**Veredito.** Uma pendência de contrato em cada desenho. Podem seguir as
+partes independentes de diagnóstico e A/B liberadas em 10.233.
+
+**GR2.** O delta fecha a corrida original de GR2-B1 em `owner` e
+`verify`. A segunda leitura de uma imagem baixável só passa depois da cópia
+em RAM. A aprovação conjunta das vistas preserva a armadilha enquanto uma
+delas segue pendente. GR2-B2 fecha ao decidir pela capacidade do backend
+e pela arena real na memória do processo.
+
+- **[B] GR2-B3, preserve o padrão na conclusão.** O delta manda marcar
+  `forced_flushed` depois de `DownloadMemory`, sem limitar a marca nova
+  a `owner`/`verify` nem à leitura que pediu a cópia. O mesmo download é
+  usado pelo flush genérico. Se ele marcar uma imagem que a CPU nunca
+  leu, uma escrita posterior da GPU mantém essa marca. Na primeira leitura
+  da CPU em `blanket`, o `GetFlushArea` preservado pode retornar como se
+  a nova versão já estivesse em RAM. A sonda com o corpo real do lookup
+  confirmou a diferença após simular o download genérico e a escrita
+  seguinte. O delta também manda descartar o cache de área por
+  `!textures_clean`. No modo padrão, o rasterizador hoje deixa esse
+  campo falso quando a verificação é inativa. Aplicar a condição sem
+  distinguir o modo descarta áreas válidas no caminho comum
+  (`texture_cache.h:1096–1136,1175–1200,3539–3547`,
+  `vk_rasterizer.cpp:5946–5962,6254–6262`, `gpu.cpp:553–563`).
+  **Para fechar**, explicitar que a marca nova e a condição de descarte
+  pertencem ao modo que verifica conclusão de imagem. Conferir `blanket`
+  com download genérico → nova escrita GPU → primeira leitura da CPU.
+  No código de `owner`, manter a prova de leitura e desarme no mesmo
+  processo, inclusive nas vistas compartilhadas.
+- **[D] Medida.** Contar uma segunda passagem pela fila sem nova cópia,
+  chamadas reais de proteção e cauda. A cobertura em jogo ainda exige
+  leitura de imagem efetiva. O teste da matriz deve incluir a memória
+  do processo sem arena quando o rasterizador habilitou o modo para
+  a aplicação.
+
+**BW3.** A publicação das faixas ainda sob `LandingWriteGate` cobre
+BW3-B2 para os pousos individual e em lote. O núcleo convidado deixa de
+gravar comandos Vulkan, resolvendo a parte de propriedade de BW3-B1.
+
+- **[B] BW3-B1, falta a fronteira de consumo na mesma lista.**
+  O desenho diz que `FlushCaching` drena `gpu_dirty_managers`.
+  O código só aplica invalidações acumuladas por comandos. A chamada
+  apontada em Maxwell3D é do comando explícito de invalidação de textura.
+  Um draw ou dispatch comum passa por `FlushCaching` e pode ler o
+  buffer GPU sem ter aplicado o fallback, se a escrita foi publicada
+  depois do dreno inicial da lista e antes da configuração do consumidor.
+  Na revogação com escrita GPU, a fase de metadados deliberadamente
+  deixa o upload para a aplicação do lote. A sonda do corpo de
+  `FlushCaching` confirma o desacoplamento. O defeito é do contrato
+  proposto. Não há execução de `self` em jogo para medir ocorrência
+  (`memory_manager.cpp:1076–1088`, `maxwell_3d.cpp:610–613`,
+  `gpu_thread.cpp:159–191`,
+  `vk_rasterizer.cpp:2513–2516,3278–3282,4893,5280,6570–6618`).
+  **Para o planejador:** eu definiria onde o GPUBack prova a aplicação
+  das faixas publicadas antes do consumo por um comando da mesma lista.
+  Usaria corte por pendência relevante no caminho que fixa os dados do
+  consumidor, antes de postar para render, e manteria a aplicação no
+  dono da GPU. Evitaria um Gather incondicional a cada draw. O teste
+  precisa publicar depois do dreno inicial, executar o draw seguinte
+  sem nova lista ou fence e observar o valor usado de fato. Conservar
+  também o caso em que o consumidor vem na lista seguinte.
+- **[D] Medida.** A fase de metadados ainda pode esperar na trava do
+  buffer e o lote pode alcançar o render. Contar ambos, a execução
+  da fase dentro da proteção do pouso e a cauda. O resultado de
+  elegibilidade do FE não estabelece o ganho líquido.
+
+**Rodou.** Dois corpos reais em sonda C++ com cache e fila simulados,
+mais conferência de chamadores e dos testes propostos. Sem implementação
+dos desenhos, build do emulador ou nova partida nesta rodada.
