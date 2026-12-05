@@ -1358,14 +1358,15 @@ struct Memory::Impl {
                 VideoCommon::SessionBw3FallbackPublished(), VideoCommon::SessionBw3SelfCounters());
         }
         // Release the landing write gate immediately after Phase 2A, before CompleteGuestCpuWrite/CompleteCPUWrite.
-        if (thread_landing_gate.depth != 0 && --thread_landing_gate.depth == 0) {
+        const bool gate_used = thread_landing_gate.depth != 0;
+        if (gate_used && --thread_landing_gate.depth == 0) {
             Core::SessionLandingWriteGate().EndGuestWrite(thread_landing_gate.slot);
             if (thread_landing_gate.sys_core_locked) [[unlikely]] {
                 thread_landing_gate.sys_core_locked = false;
                 sys_core_guard.unlock();
             }
         }
-        VideoCommon::CompleteGuestCpuWrite();
+        VideoCommon::CompleteGuestCpuWrite(gate_used);
         if ((texture_notice_after && VideoCommon::DrawShortcuts::ThreadTextureNotices().count != 0) ||
             (buffer_notice_self && !VideoCommon::ThreadBufferPhase2B().Empty())) [[unlikely]] {
             system.GPU().CompleteCPUWrite();
@@ -1405,10 +1406,28 @@ struct Memory::Impl {
         static thread_local Common::ScratchBuffer<u32> service_write_scratch;
         auto& scratch = host_thread_id < scratch_buffers.size() ? scratch_buffers[host_thread_id]
                                                                 : service_write_scratch;
-        boost::container::small_vector<DAddr, 4> collect_addrs;
-        const VideoCommon::ScopedBw3CallerCore bw3_caller{buffer_notice_self ? host_thread_id
-                                                                             : Core::Hardware::NUM_CPU_CORES};
+        DAddr first_collect_addr = 0;
+        u32 collect_count = 0;
+        boost::container::small_vector<DAddr, 4> extra_collect_addrs;
+        // Guest CPU cores are never GPUBack/GPUFront/Render, so when held_write_answer=mirror is active on Vulkan
+        // without verify/full-held stats we can query session_page_ledger.HeldMirror() directly inlined.
+        const bool direct_mirror =
+            held_mirror_direct && host_thread_id < Core::Hardware::NUM_CPU_CORES &&
+            !VideoCommon::BackStats::VerifyHeldMirror() &&
+            !VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                            VideoCommon::BackStatsSelection::Level::Full);
+        VideoCommon::HeldWriteMirror* const mirror =
+            direct_mirror ? VideoCommon::session_page_ledger.HeldMirror() : nullptr;
         gpu_device_memory->ApplyOpOnPointer(p, scratch, [&](DAddr address) {
+            if (mirror != nullptr && address != 0 && size != 0 && mirror->AnswerHeld(address, size)) [[likely]] {
+                if (collect_count == 0) [[likely]] {
+                    first_collect_addr = address;
+                } else {
+                    extra_collect_addrs.push_back(address);
+                }
+                ++collect_count;
+                return;
+            }
             auto& current_area = rasterizer_write_areas[core];
             PAddr subaddress = address >> YUZU_PAGEBITS;
             // Performance note:
@@ -1421,10 +1440,15 @@ struct Memory::Impl {
             // follows), anything else asks the lock, and last_address is neither read nor written.
             const VideoCommon::HeldWritePlan plan = VideoCommon::PlanHeldWrite(
                 held_mirror_policy, current_area.last_address == subaddress, [&] {
+                    if (mirror != nullptr) {
+                        return VideoCommon::HeldMirrorAnswer::NotCovered;
+                    }
                     return (address != 0 && size != 0) ? system.GPU().QueryHeldWriteMirror(address, size)
                                                        : VideoCommon::HeldMirrorAnswer::NotCovered;
                 });
             if (plan.ask_locked) {
+                const VideoCommon::ScopedBw3CallerCore bw3_caller{buffer_notice_self ? host_thread_id
+                                                                                     : Core::Hardware::NUM_CPU_CORES};
                 namespace BackStats = VideoCommon::BackStats;
                 // Statistics only: would one of this core's last 16 held pages have been held again
                 // without asking (the rejected EDEN_CPU_WRITE_PAGES experiment, removed;
@@ -1454,7 +1478,12 @@ struct Memory::Impl {
                     }
                 }
             }
-            collect_addrs.push_back(address);
+            if (collect_count == 0) [[likely]] {
+                first_collect_addr = address;
+            } else {
+                extra_collect_addrs.push_back(address);
+            }
+            ++collect_count;
         });
         // Lock-order invariant (docs/critical-path-study.md 10.224 [B], 10.235 BW3-B2): enter LandingWriteGate AFTER
         // all OnCPUWrite calls finish (never while holding or about to acquire buffer_cache.mutex) and BEFORE
@@ -1473,11 +1502,12 @@ struct Memory::Impl {
                 }
             }
         }
-        for (const DAddr address : collect_addrs) {
+        const auto collect_one = [&](DAddr address) {
             // EDEN_LIST_DIAG (parts pop, blk): the same Collect, with the lot of the notice observed
             // (video_core/list_diag.h). Off: the flag is read and the Collect is the one of always.
             // docs/back-thread-split-plan.md 3.38: the two full held lines (~20 atomics per held piece).
-            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                               VideoCommon::BackStatsSelection::Level::Full)) [[unlikely]] {
                 // Held pieces that cross the end of a 2 KiB transformation (the D1 split of
                 // GPUDirtyMemoryManager::CollectT; docs/gpu-contract-inventory.md, 7.4.1). Same form as there.
                 namespace BackStats = VideoCommon::BackStats;
@@ -1492,6 +1522,12 @@ struct Memory::Impl {
             }
             VideoCommon::ListDiag::CollectNotice(gpu_dirty_managers[core], static_cast<unsigned>(core),
                                                  address, size);
+        };
+        if (collect_count != 0) [[likely]] {
+            collect_one(first_collect_addr);
+            for (const DAddr address : extra_collect_addrs) {
+                collect_one(address);
+            }
         }
     }
 
@@ -1550,6 +1586,9 @@ struct Memory::Impl {
     Core::System& system;
     /// docs/draw-path-plan.md 11: the policy held_write_answer is `mirror` (read once; the policy is frozen per process).
     const bool held_mirror_policy{Core::Policy::Session().held_write_answer_mirror};
+    /// Direct inlined HeldWriteMirror query on Vulkan guest cores (no GPU/Rasterizer virtual hop or CatchUpRender).
+    const bool held_mirror_direct{held_mirror_policy &&
+                                  Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan};
     /// docs/critical-path-study.md 10.133 T2: the policy cpu_write_texture_notice is `map` or `verify` (read once; frozen
     /// per process; 10.135 T2-B1: verify's shadow tests after the store too). Only a renderer that notes ranges (Vulkan)
     /// leaves any for CompleteRasterizerWrite.

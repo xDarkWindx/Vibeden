@@ -4284,10 +4284,17 @@ u32 BufferCache<P>::RegisterGpuWrittenListPages(std::span<const VideoCommon::Gpu
     // docs/draw-path-plan.md 11: a list page is never held without the lock (OnCPUWrite's counter of 15.13 step 6(iv)
     // stays exact): the mirror drops the bits of these pages now and never sets them again.
     if (held_write_mirror) {
+        bool any_listed = false;
         for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {
             if (chunk.device && chunk.size != 0) {
                 held_write_mirror->ListPages(*chunk.device, chunk.size);
+                any_listed = true;
             }
+        }
+        if (any_listed) {
+            // Drain guest writes currently inside LandingWriteGate so CompleteHeldAnswers(true) can read
+            // has_any_listed / listed via acquire loads without per-write fetch_or(0) RMW bounce.
+            Core::SessionLandingWriteGate().DrainInFlightGuestWrites();
         }
     }
     // The pages become list pages (the CPU reuse counter, the retirement of 15.36 and the indicators).

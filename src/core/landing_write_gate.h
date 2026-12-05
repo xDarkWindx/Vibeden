@@ -63,6 +63,11 @@ public:
         LandingWriteGate& gate_;
     };
 
+    void DrainInFlightGuestWrites() noexcept {
+        BeginLanding();
+        EndLanding();
+    }
+
     void BeginLanding() noexcept {
         {
             std::scoped_lock lock{gate_mutex_};

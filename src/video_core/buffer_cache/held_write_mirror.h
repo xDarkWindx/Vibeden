@@ -81,6 +81,7 @@ public:
     /// The mark is the front's half of the recheck of CompleteHeldAnswers: acq_rel, before the front reads the pages.
     void ListPages(std::uint64_t address, std::uint64_t size) {
         listed.Mark(address, size, std::memory_order_acq_rel);
+        has_any_listed.store(true, std::memory_order_release);
         held.Unmark(address, size);
     }
 
@@ -114,14 +115,27 @@ public:
     /// modification order. Front first: the RMW here reads the bit, and the generation moves after the store. This
     /// first: the front's RMW reads from this release, so the store happens before the front's snapshot reads the page.
     /// No answer pending: one thread-local read.
-    [[nodiscard]] static bool CompleteHeldAnswers() {
+    /// When `gate_used` is true, this write executed inside LandingWriteGate::BeginGuestWrite..EndGuestWrite and
+    /// BufferCache::RegisterGpuWrittenListPages drained in-flight writes via LandingWriteGate after ListPages(): any write
+    /// that started before the drain completed before the snapshot, and any write that started after sees has_any_listed
+    /// and listed via acquire loads with zero RMW/MESI bounce on listed.words[].
+    [[nodiscard]] static bool CompleteHeldAnswers(bool gate_used = false) {
         HeldAnswers& answers = PendingHeldAnswers();
         if (answers.count == 0) [[likely]] {
             return false;
         }
         bool listed_now = answers.count > HeldAnswers::Slots;
-        for (std::uint32_t i = 0; i < answers.count && i < HeldAnswers::Slots && !listed_now; ++i) {
-            listed_now = answers.mirror->listed.AnySynchronized(answers.ranges[i].address, answers.ranges[i].size);
+        if (gate_used) [[likely]] {
+            if (!listed_now && answers.mirror->has_any_listed.load(std::memory_order_acquire)) [[unlikely]] {
+                for (std::uint32_t i = 0; i < answers.count && i < HeldAnswers::Slots && !listed_now; ++i) {
+                    listed_now = answers.mirror->listed.Any(answers.ranges[i].address, answers.ranges[i].size,
+                                                            std::memory_order_acquire);
+                }
+            }
+        } else {
+            for (std::uint32_t i = 0; i < answers.count && i < HeldAnswers::Slots && !listed_now; ++i) {
+                listed_now = answers.mirror->listed.AnySynchronized(answers.ranges[i].address, answers.ranges[i].size);
+            }
         }
         answers.count = 0;
         answers.mirror = nullptr;
@@ -147,6 +161,7 @@ public:
         allowed.Clear();
         listed.Clear();
         held.Clear();
+        has_any_listed.store(false, std::memory_order_relaxed);
         hold_all_registered = false;
     }
 
@@ -193,14 +208,15 @@ private:
     GpuWrittenPages allowed;
     GpuWrittenPages listed;
     GpuWrittenPages held;
+    alignas(64) std::atomic<bool> has_any_listed{false};
     bool hold_all_registered{false};
 };
 
 /// What the memory layer runs after the store of a guest CPU write on a rasterizer page (core/memory.cpp): the second
 /// bump of a write OnCPUWrite noticed on a list page (15.66), and the recheck of the mirror's held answers (15.68).
-inline void CompleteGuestCpuWrite() {
+inline void CompleteGuestCpuWrite(bool gate_used = false) {
     GpuWrittenList::CompleteCpuOverwrite();
-    if (HeldWriteMirror::CompleteHeldAnswers()) [[unlikely]] {
+    if (HeldWriteMirror::CompleteHeldAnswers(gate_used)) [[unlikely]] {
         GpuWrittenList::NoteCpuOverwrite();
     }
 }

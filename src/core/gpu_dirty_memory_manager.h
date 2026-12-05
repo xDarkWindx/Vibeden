@@ -68,7 +68,7 @@ struct alignas(64) GatherLotState {
 };
 static_assert(sizeof(GatherLotState) == 64);
 
-class GPUDirtyMemoryManager {
+class alignas(64) GPUDirtyMemoryManager {
 public:
     /// The registry grain (fixed per process) and the statistics of the session.
     GPUDirtyMemoryManager() : GPUDirtyMemoryManager{SessionDirtyGrain(), SessionDirtyStats()} {}

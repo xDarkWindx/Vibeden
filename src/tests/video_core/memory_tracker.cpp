@@ -24,6 +24,8 @@
 #include "video_core/buffer_cache/memory_tracker_base.h"
 #include "video_core/quiet_pages.h"
 #include "core/device_memory.h"
+#include "core/gpu_dirty_memory_manager.h"
+#include "core/landing_write_gate.h"
 #include "core/memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
@@ -2526,4 +2528,39 @@ TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
     ranges.emplace_back(Core::Memory::YUZU_PAGESIZE, Core::Memory::YUZU_PAGESIZE);
     manager.UpdatePagesCachedBatch(ranges, 1);
     SUCCEED("UpdatePagesCachedBatch executed without error");
+}
+
+TEST_CASE("HeldWriteMirror: CompleteHeldAnswers gate_used fast path tracks ListPages and Clear",
+          "[held-write-mirror]") {
+    static_assert(alignof(Core::GPUDirtyMemoryManager) >= 64);
+
+    auto mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
+    constexpr u64 kPage = 4096;
+    constexpr DAddr kPageA = 0x100000;
+    constexpr DAddr kPageB = 0x101000;
+
+    mirror->Registered(kPageA, 2 * kPage);
+    mirror->NoteGpuModified(static_cast<std::size_t>((kPageA >> 12) / 64),
+                            (u64{1} << ((kPageA >> 12) % 64)) | (u64{1} << ((kPageB >> 12) % 64)));
+
+    // No list pages yet: gate_used=true takes the lock-free has_any_listed=false fast path.
+    REQUIRE(mirror->AnswerHeld(kPageA, 4));
+    CHECK_FALSE(VideoCommon::HeldWriteMirror::CompleteHeldAnswers(/*gate_used=*/true));
+
+    // Pending held answer recorded before ListPages() must observe listed=true after ListPages + gate drain.
+    REQUIRE(mirror->AnswerHeld(kPageA, 4));
+    mirror->ListPages(kPageA, kPage);
+    Core::SessionLandingWriteGate().DrainInFlightGuestWrites();
+    CHECK(VideoCommon::HeldWriteMirror::CompleteHeldAnswers(/*gate_used=*/true));
+
+    // A non-listed page still returns false with has_any_listed=true.
+    REQUIRE(mirror->AnswerHeld(kPageB, 4));
+    CHECK_FALSE(VideoCommon::HeldWriteMirror::CompleteHeldAnswers(/*gate_used=*/true));
+
+    // Clear() resets has_any_listed so a fresh session returns to the fast path.
+    mirror->Clear();
+    mirror->Registered(kPageA, kPage);
+    mirror->NoteGpuModified(static_cast<std::size_t>((kPageA >> 12) / 64), u64{1} << ((kPageA >> 12) % 64));
+    REQUIRE(mirror->AnswerHeld(kPageA, 4));
+    CHECK_FALSE(VideoCommon::HeldWriteMirror::CompleteHeldAnswers(/*gate_used=*/true));
 }

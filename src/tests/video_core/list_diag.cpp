@@ -411,8 +411,10 @@ TEST_CASE("list diag: the lot state lives outside the manager, one cache line pe
     STATIC_REQUIRE(sizeof(Core::GatherLotState) == 64);
     STATIC_REQUIRE(alignof(Core::GatherLotState) == 64);
     // The manager has no member of the diagnostic. Its only additions are the O1 fields (docs/t4-coherence-fix-plan.md, revision 5):
-    // the grain and the flag of the guard counter (two const bool, 8 bytes with the padding) and the counter itself (8 bytes).
-    STATIC_REQUIRE(sizeof(Manager) == sizeof(Legacy::GPUDirtyMemoryManager) + 16);
+    // the grain and the flag of the guard counter (two const bool, 8 bytes with the padding) and the counter itself (8 bytes),
+    // rounded up to 64 bytes by alignas(64) to isolate per-core managers from false sharing.
+    STATIC_REQUIRE(alignof(Manager) == 64);
+    STATIC_REQUIRE(sizeof(Manager) == ((sizeof(Legacy::GPUDirtyMemoryManager) + 16 + 63) & ~std::size_t{63}));
 }
 
 // =============================================================================================
