@@ -3406,10 +3406,10 @@ TEST_CASE("policy guest_read_protection: blanket by default, owner and verify se
     CHECK(P::IndexOf("guest_read_protection") == P::kEntries.size() - 3);
 }
 
-TEST_CASE("policy cpu_write_buffer_notice: locked by default, verify selectable, said in the effective line; no self, "
+TEST_CASE("policy cpu_write_buffer_notice: locked by default, verify and self selectable, said in the effective line; "
           "no alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.143 (BW2): the buffer cache's half of a guest CPU write.
+    // docs/critical-path-study.md 10.143 (BW2), 10.232 (BW3): the buffer cache's half of a guest CPU write.
     CHECK(Resolve().cpu_write_buffer_notice == P::CpuWriteBufferNotice::Locked);
     CHECK(P::Sel(Resolve().resolution, "cpu_write_buffer_notice").origin == M::Origin::Default);
     CHECK(P::Sel(Resolve().resolution, "cpu_write_buffer_notice").mode == 0);
@@ -3430,16 +3430,31 @@ TEST_CASE("policy cpu_write_buffer_notice: locked by default, verify selectable,
             query_copy_wait_default));
     }
     {
+        const auto s = Resolve({{"EDEN_POLICY", "cpu_write_buffer_notice=self"}});
+        CHECK(s.cpu_write_buffer_notice == P::CpuWriteBufferNotice::Self);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "cpu_write_buffer_notice").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "cpu_write_buffer_notice").mode == 2);
+        CHECK(s.uniform_keep_index == Resolve().uniform_keep_index);
+        CHECK(s.held_write_answer_mirror == Resolve().held_write_answer_mirror);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", cpu_write_buffer_notice=self (origin: EDEN_POLICY; experimental: relaxed, declared "
+            "(critical-path-study.md 10.232 BW3): a guest core's CPU write whose 4 KiB pages are all clean or quiet "
+            "skips buffer_cache.mutex before the store and claims or falls back in two phases after it (Vulkan only; "
+            "inactive otherwise, said in the log); boundary: process)" +
+            query_copy_wait_default));
+    }
+    {
         const auto s = Resolve({{"EDEN_POLICY", "cpu_write_buffer_notice=locked"}});
         CHECK(s.cpu_write_buffer_notice == P::CpuWriteBufferNotice::Locked);
         CHECK(P::Sel(s.resolution, "cpu_write_buffer_notice").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", cpu_write_buffer_notice=locked (origin: EDEN_POLICY; compat; boundary: process)" + query_copy_wait_default));
     }
-    // "self" is BW3's and not built: naming it is an error, like any unknown mode.
-    for (const char* raw : {"cpu_write_buffer_notice=self", "cpu_write_buffer_notice=Verify", "cpu_write_buffer_notice=1",
-                            "cpu_write_buffer_notice=", "cpu_write_buffer_notice=on",
-                            "cpu_write_buffer_notice=verify,cpu_write_buffer_notice=locked"}) {
+    for (const char* raw : {"cpu_write_buffer_notice=Self", "cpu_write_buffer_notice=Verify", "cpu_write_buffer_notice=1",
+                            "cpu_write_buffer_notice=2", "cpu_write_buffer_notice=", "cpu_write_buffer_notice=on",
+                            "cpu_write_buffer_notice=verify,cpu_write_buffer_notice=locked",
+                            "cpu_write_buffer_notice=self,cpu_write_buffer_notice=locked"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
         CHECK(s.cpu_write_buffer_notice == P::CpuWriteBufferNotice::Locked); // an invalid value keeps the default
@@ -3448,16 +3463,19 @@ TEST_CASE("policy cpu_write_buffer_notice: locked by default, verify selectable,
     }
     const auto& entry = P::kEntries[P::IndexOf("cpu_write_buffer_notice")];
     CHECK(entry.name == "cpu_write_buffer_notice");
-    REQUIRE(entry.modes.size() == 2);
+    REQUIRE(entry.modes.size() == 3);
     CHECK(entry.modes[0].name == "locked");
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.modes[1].name == "verify");
     CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.modes[2].name == "self");
+    CHECK(entry.modes[2].classification == "experimental");
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::CpuWriteBufferNotice::Locked) == 0);
     CHECK(static_cast<int>(P::CpuWriteBufferNotice::Verify) == 1);
+    CHECK(static_cast<int>(P::CpuWriteBufferNotice::Self) == 2);
     CHECK(P::IndexOf("cpu_write_buffer_notice") == P::kEntries.size() - 2);
 }
 

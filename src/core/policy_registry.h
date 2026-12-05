@@ -715,21 +715,27 @@ inline constexpr std::array<Machine::Mode, 3> kGuestReadProtectionModes{{
      "diagnostic: the blanket protection, with the owner map kept in shadow; a flush a read finds over no armed page "
      "is counted (disagree) and logged (critical-path-study.md 10.164)"},
 }};
-// cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW, with BW-B1 of 10.147 and 10.176 item 5;
-// video_core/buffer_cache/buffer_write_states.h): the buffer cache's half of a guest CPU write. "locked": OnCPUWrite under
-// buffer_cache.mutex, as before; no write state is kept (the lock's hooks test one pointer). "verify" (BW2): the same
-// path, and the buffer cache keeps a 2-bit write state per page (put at the lock's outermost release, revoked wherever the
-// words change); every OnCPUWrite compares, under the lock, the states of its pages with the words of now (a state they
-// contradict is a disagreement, counted and logged: it must be 0) and counts the writes that would take the transition or
-// skip the buffer half without the lock. quiet is put only with uniform_keep_index=page or uniform_keep_reuse=off (BW-B1);
-// otherwise only clean, said in the log. BW3's "self" is not built. Vulkan only (said in the log as
-// [CpuWriteBufferNotice]); counters on its line every 600 frames. No alias.
-inline constexpr std::array<Machine::Mode, 2> kCpuWriteBufferNoticeModes{{
+// cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW, with BW-B1 of 10.147, 10.176 item 5, and 10.232 /
+// 10.235 / 10.238 / 10.240 / 10.243 BW3; video_core/buffer_cache/buffer_write_states.h): the buffer cache's half of a
+// guest CPU write. "locked": OnCPUWrite under buffer_cache.mutex, as before; no write state is kept (the lock's hooks
+// test one pointer). "verify" (BW2): the same path, and the buffer cache keeps a 2-bit write state per page (put at the
+// lock's outermost release, revoked wherever the words change); every OnCPUWrite compares, under the lock, the states of
+// its pages with the words of now (a state they contradict is a disagreement, counted and logged: it must be 0) and
+// counts the writes that would take the transition or skip the buffer half without the lock. "self" (BW3): a guest CPU
+// core's write whose 4 KiB pages are all clean or quiet skips buffer_cache.mutex before the store and claims or falls
+// back in two phases after it, with same-list consumer draining on GPUBack. quiet is put only with
+// uniform_keep_index=page or uniform_keep_reuse=off (BW-B1); otherwise only clean, said in the log. Vulkan only (said in
+// the log as [CpuWriteBufferNotice]); counters on its line every 600 frames. No alias.
+inline constexpr std::array<Machine::Mode, 3> kCpuWriteBufferNoticeModes{{
     {"locked", "compat", ""},
     {"verify", "experimental",
      "diagnostic: the buffer cache keeps a write state per page and every locked guest CPU write compares it with the "
      "cache's words (disagree must be 0) and counts the writes that would go without the lock (critical-path-study.md "
      "10.143 BW2)"},
+    {"self", "experimental",
+     "relaxed, declared (critical-path-study.md 10.232 BW3): a guest core's CPU write whose 4 KiB pages are all clean "
+     "or quiet skips buffer_cache.mutex before the store and claims or falls back in two phases after it (Vulkan only; "
+     "inactive otherwise, said in the log)"},
 }};
 // query_copy_wait (docs/env-switches.md; video_core/query_cache/sample_segments.h CopyWait): how the copies of the
 // occlusion samples wait for their queries (vk_query_cache.cpp SamplesStreamer::Checkpoint). "wait": the wait bit on
@@ -940,8 +946,8 @@ enum class SubmitInPacket : std::uint8_t { Off = 0, On = 1 };
 /// core/read_trap_pages.h Protection has the same values).
 enum class GuestReadProtection : std::uint8_t { Blanket = 0, Owner = 1, Verify = 2 };
 
-/// Projection of cpu_write_buffer_notice, in the order of its modes (docs/critical-path-study.md 10.143 BW2).
-enum class CpuWriteBufferNotice : std::uint8_t { Locked = 0, Verify = 1 };
+/// Projection of cpu_write_buffer_notice, in the order of its modes (docs/critical-path-study.md 10.143 BW2, 10.232 BW3).
+enum class CpuWriteBufferNotice : std::uint8_t { Locked = 0, Verify = 1, Self = 2 };
 
 /// Projection of query_copy_wait, in the order of its modes. Auto is resolved against the driver by the query cache
 /// (video_core/query_cache/sample_segments.h ResolveCopyWait takes the mode's index), not here.

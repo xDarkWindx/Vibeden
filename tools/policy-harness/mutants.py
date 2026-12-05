@@ -176,8 +176,11 @@ MUTATIONS = [
     # download_lots (docs/critical-path-study.md 10.152 SB2): direct, the path of before, is the default.
     ("dlo-default-positional", REGISTRY, r'kDownloadLotsModes, 0,', 'kDownloadLotsModes, 1,'),
     # guest_read_protection (docs/critical-path-study.md 10.164 GR1): blanket, the path of before, is the default.
-    # cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW2): locked, the path of before, is the default.
+    # cpu_write_buffer_notice (docs/critical-path-study.md 10.143 BW2, 10.232 BW3): locked, the path of before, is the default.
     ("cwbn-default-verify", REGISTRY, r'kCpuWriteBufferNoticeModes, 0,', 'kCpuWriteBufferNoticeModes, 1,'),
+    ("cwbn-default-self", REGISTRY, r'kCpuWriteBufferNoticeModes, 0,', 'kCpuWriteBufferNoticeModes, 2,'),
+    ("cwbn-self-classified-compat", REGISTRY, r'\{"self", "experimental",\n     "relaxed, declared \(critical-path-study\.md 10\.232 BW3\)', '{"self", "compat",\n     "relaxed, declared (critical-path-study.md 10.232 BW3)'),
+    ("cwbn-enum-order-swapped", REGISTRY, r'Locked = 0, Verify = 1, Self = 2', 'Locked = 0, Verify = 2, Self = 1'),
     ("cwbn-projection-reads-neighbour", REGISTRY, r'static_cast<CpuWriteBufferNotice>\(Sel\(resolution, "cpu_write_buffer_notice"\)\.mode\)', 'static_cast<CpuWriteBufferNotice>(Sel(resolution, "guest_read_protection").mode)'),
     ("grp-default-verify", REGISTRY, r'kGuestReadProtectionModes, 0,', 'kGuestReadProtectionModes, 2,'),
     ("grp-default-owner", REGISTRY, r'kGuestReadProtectionModes, 0,', 'kGuestReadProtectionModes, 1,'),
