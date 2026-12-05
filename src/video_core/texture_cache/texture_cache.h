@@ -3915,7 +3915,15 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
         if (True(image.flags & ImageFlagBits::CpuModified)) {
             ArmQuietPages(image_id, image); // docs/draw-path-plan.md 20.1, as in RefreshContents
         }
-        image.flags &= ~(ImageFlagBits::CpuModified | ImageFlagBits::GpuModified);
+        // GR-D1: when invalidate && is_modification, MarkModification sets GpuModified right below.
+        // Keeping GpuModified across the invalidate avoids re-arming read traps (and re-marking
+        // gpu_written_pages) on already-GPU-modified render targets on every full clear/overwrite.
+        // If the image was untracked, TrackImage below still re-arms read traps when GpuModified is set.
+        if (is_modification) {
+            image.flags &= ~ImageFlagBits::CpuModified;
+        } else {
+            image.flags &= ~(ImageFlagBits::CpuModified | ImageFlagBits::GpuModified);
+        }
         if (confirmed_gpu_images_active && !is_modification) [[unlikely]] {
             confirmed_gpu_images.EvictImage(image_id.Value());
         }
