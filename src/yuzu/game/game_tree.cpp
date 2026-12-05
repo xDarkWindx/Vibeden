@@ -73,80 +73,37 @@ void GameTree::UpdateColumnVisibility(GameListModel* model) {
     setColumnHidden(GameListModel::COLUMN_PLAY_TIME, !UISettings::values.show_play_time);
 }
 
-QString GameTree::GetLastFilterResultItem() const {
-    QString file_path;
-
-    auto* model = qobject_cast<GameListModel*>(QTreeView::model());
-    if (!model)
-        return {};
-
-    for (int i = 1; i < model->rowCount() - 1; ++i) {
-        const QStandardItem* folder = model->item(i, 0);
-        const QModelIndex folder_index = folder->index();
-        const int children_count = folder->rowCount();
-
-        for (int j = 0; j < children_count; ++j) {
-            if (isRowHidden(j, folder_index)) {
-                continue;
-            }
-
-            const QStandardItem* child = folder->child(j, 0);
-            file_path = child->data(GameListItemPath::FullPathRole).toString();
-        }
-    }
-
-    return file_path;
+QModelIndex GameTree::GetLastFilterResultItem() const {
+    return last_filter_result;
 }
 
-int GameTree::FilterClosedResultCount(GameListModel* model) {
-    int children_total = 0;
-
-    auto hide_favorites_row = UISettings::values.favorited_ids.size() == 0;
-    setRowHidden(0, model->invisibleRootItem()->index(), hide_favorites_row);
-
-    for (int i = 1; i < model->rowCount() - 1; ++i) {
-        auto* folder = model->item(i, 0);
-        const QModelIndex folder_index = folder->index();
-        const int children_count = folder->rowCount();
-        for (int j = 0; j < children_count; ++j) {
-            ++children_total;
-            setRowHidden(j, folder_index, false);
-        }
-    }
-
-    return children_total;
-}
-
-void GameTree::ApplyFilter(const QString& edit_filter_text, GameListModel* model) {
-    int children_total = 0;
-    int result_count = 0;
-
-    if (edit_filter_text.isEmpty()) {
-        children_total = FilterClosedResultCount(model);
-        emit FilterResultReady(children_total, children_total);
-        return;
-    }
-
-    setRowHidden(0, model->invisibleRootItem()->index(), true);
-
-    for (int i = 1; i < model->rowCount() - 1; ++i) {
-        auto* folder = model->item(i, 0);
-        const QModelIndex folder_index = folder->index();
-        const int children_count = folder->rowCount();
-
-        for (int j = 0; j < children_count; ++j) {
-            ++children_total;
-
-            const QStandardItem* child = folder->child(j, 0);
-
-            if (Yuzu::FilterMatches(edit_filter_text, child)) {
-                setRowHidden(j, folder_index, false);
-                ++result_count;
-            } else {
-                setRowHidden(j, folder_index, true);
+void GameTree::ApplyFilter(const QString& filter, GameListModel* model) {
+    last_filter_result = QModelIndex{};
+    int total = 0;
+    int matches = 0;
+    const auto apply = [&](const auto& self, const QModelIndex& parent) -> void {
+        for (int row = 0; row < model->rowCount(parent); ++row) {
+            const auto item = model->index(row, 0, parent);
+            switch (item.data(GameListItem::TypeRole).value<GameListItemType>()) {
+            case GameListItemType::Favorites:
+                setRowHidden(row, parent, !filter.isEmpty() || model->rowCount(item) == 0);
+                break;
+            case GameListItemType::Game:
+                ++total;
+                if (Yuzu::FilterMatches(filter, item)) {
+                    setRowHidden(row, parent, false);
+                    last_filter_result = item;
+                    ++matches;
+                } else {
+                    setRowHidden(row, parent, true);
+                }
+                break;
+            default:
+                self(self, item);
+                break;
             }
         }
-    }
-
-    emit FilterResultReady(result_count, children_total);
+    };
+    apply(apply, {});
+    emit FilterResultReady(matches, total);
 }

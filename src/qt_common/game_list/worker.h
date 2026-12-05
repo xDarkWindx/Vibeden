@@ -20,6 +20,7 @@
 #include "core/file_sys/registered_cache.h"
 #include "frontend_common/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
+#include "qt_common/game_list/library_metadata.h"
 
 namespace Core {
 class System;
@@ -94,4 +95,10 @@ private:
     Common::Event processing_completed;
 
     Core::System& system;
+
+    // Parsed on the UI thread when the worker is made, so the scan never reads the settings
+    // strings the configuration dialog writes; the tally is the scan thread's alone.
+    QtCommon::GameList::ParsedSourceOrder text_order;
+    QtCommon::GameList::ParsedSourceOrder image_order;
+    QtCommon::GameList::MetadataSourceTally metadata_tally;
 };

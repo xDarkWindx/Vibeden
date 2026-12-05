@@ -7,6 +7,8 @@
 #include "yuzu/util/controller_navigation.h"
 
 ControllerNavigation::ControllerNavigation(Core::HID::HIDCore& hid_core, QWidget* parent) {
+    // The controller callbacks run on another thread, so the signal travels queued.
+    qRegisterMetaType<DesktopTheme::PadButton>();
     player1_controller = hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1);
     handheld_controller = hid_core.GetEmulatedController(Core::HID::NpadIdType::Handheld);
     Core::HID::ControllerUpdateCallback engine_callback{
@@ -88,12 +90,69 @@ void ControllerNavigation::ControllerUpdateButton() {
     default:
         break;
     }
+
+    // The same buttons as menu navigation sees them: per style, so a Joy-Con held sideways keeps its
+    // own confirm and back buttons.
+    using DesktopTheme::PadButton;
+    const auto down = [&](Settings::NativeButton::Values native) {
+        return button_values[native].value;
+    };
+    pad_from_buttons.fill(false);
+    const auto set = [&](PadButton pad, bool value) {
+        pad_from_buttons[static_cast<std::size_t>(pad)] = value;
+    };
+    switch (controller_type) {
+    case Core::HID::NpadStyleIndex::Fullkey:
+    case Core::HID::NpadStyleIndex::JoyconDual:
+    case Core::HID::NpadStyleIndex::Handheld:
+    case Core::HID::NpadStyleIndex::GameCube:
+        set(PadButton::Up, down(Settings::NativeButton::DUp));
+        set(PadButton::Down, down(Settings::NativeButton::DDown));
+        set(PadButton::Left, down(Settings::NativeButton::DLeft));
+        set(PadButton::Right, down(Settings::NativeButton::DRight));
+        set(PadButton::A, down(Settings::NativeButton::A));
+        set(PadButton::B, down(Settings::NativeButton::B));
+        set(PadButton::X, down(Settings::NativeButton::X));
+        set(PadButton::Y, down(Settings::NativeButton::Y));
+        set(PadButton::L, down(Settings::NativeButton::L));
+        set(PadButton::R, down(Settings::NativeButton::R));
+        set(PadButton::Minus, down(Settings::NativeButton::Minus));
+        set(PadButton::Plus, down(Settings::NativeButton::Plus));
+        break;
+    case Core::HID::NpadStyleIndex::JoyconLeft:
+        set(PadButton::A, down(Settings::NativeButton::DDown));
+        set(PadButton::B, down(Settings::NativeButton::DLeft));
+        set(PadButton::L, down(Settings::NativeButton::L));
+        set(PadButton::Minus, down(Settings::NativeButton::Minus));
+        break;
+    case Core::HID::NpadStyleIndex::JoyconRight:
+        set(PadButton::A, down(Settings::NativeButton::X));
+        set(PadButton::B, down(Settings::NativeButton::A));
+        set(PadButton::R, down(Settings::NativeButton::R));
+        set(PadButton::Plus, down(Settings::NativeButton::Plus));
+        break;
+    default:
+        break;
+    }
+    PublishPad();
+}
+
+void ControllerNavigation::PublishPad() {
+    using DesktopTheme::PadButton;
+    for (std::size_t i = 0; i < pad_published.size(); ++i) {
+        const bool now = pad_from_buttons[i] || pad_from_sticks[i];
+        if (now != pad_published[i]) {
+            pad_published[i] = now;
+            emit PadButtonChanged(static_cast<PadButton>(i), now);
+        }
+    }
 }
 
 void ControllerNavigation::ControllerUpdateStick() {
     const auto controller_type = player1_controller->GetNpadStyleIndex();
     const auto& player1_sticks = player1_controller->GetSticksValues();
-    const auto& handheld_sticks = player1_controller->GetSticksValues();
+    // The handheld's sticks come from the handheld controller, not from player 1 twice.
+    const auto& handheld_sticks = handheld_controller->GetSticksValues();
     bool update = false;
 
     for (std::size_t i = 0; i < player1_sticks.size(); ++i) {
@@ -109,6 +168,40 @@ void ControllerNavigation::ControllerUpdateStick() {
             update = true;
         }
         stick_values[i] = stick;
+    }
+
+    // Directions from the left stick (the right one on a right Joy-Con), held as long as it is tilted.
+    {
+        using DesktopTheme::PadButton;
+        const auto up = static_cast<std::size_t>(PadButton::Up);
+        const auto down_i = static_cast<std::size_t>(PadButton::Down);
+        const auto left = static_cast<std::size_t>(PadButton::Left);
+        const auto right = static_cast<std::size_t>(PadButton::Right);
+        pad_from_sticks.fill(false);
+        const auto& l = stick_values[Settings::NativeAnalog::LStick];
+        const auto& r = stick_values[Settings::NativeAnalog::RStick];
+        switch (controller_type) {
+        case Core::HID::NpadStyleIndex::JoyconLeft:
+            // Held sideways: the stick's axes are turned a quarter.
+            pad_from_sticks[down_i] = l.left;
+            pad_from_sticks[left] = l.up;
+            pad_from_sticks[right] = l.down;
+            pad_from_sticks[up] = l.right;
+            break;
+        case Core::HID::NpadStyleIndex::JoyconRight:
+            pad_from_sticks[down_i] = r.right;
+            pad_from_sticks[left] = r.down;
+            pad_from_sticks[right] = r.up;
+            pad_from_sticks[up] = r.left;
+            break;
+        default:
+            pad_from_sticks[up] = l.up;
+            pad_from_sticks[down_i] = l.down;
+            pad_from_sticks[left] = l.left;
+            pad_from_sticks[right] = l.right;
+            break;
+        }
+        PublishPad();
     }
 
     if (!update) {

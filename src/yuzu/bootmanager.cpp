@@ -184,11 +184,17 @@ bool GRenderWindow::IsShown() const {
 // and hence, do not support DPI scaling ("retina" displays).
 // The result will be a viewport that is smaller than the extent of the window.
 void GRenderWindow::OnFramebufferSizeChanged() {
+    if (child_widget != nullptr && child_widget->geometry() != rect()) {
+        child_widget->setGeometry(rect());
+    }
     // Screen changes potentially incur a change in screen DPI, hence we should update the
     // framebuffer size
     const qreal pixel_ratio = windowPixelRatio();
-    const u32 width = this->width() * pixel_ratio;
-    const u32 height = this->height() * pixel_ratio;
+    const u32 width = static_cast<u32>((std::max)(0.0, this->width() * pixel_ratio));
+    const u32 height = static_cast<u32>((std::max)(0.0, this->height() * pixel_ratio));
+    if (width == 0 || height == 0) {
+        return;
+    }
     UpdateCurrentFramebufferLayout(width, height);
 }
 
@@ -716,6 +722,9 @@ void GRenderWindow::focusOutEvent(QFocusEvent* event) {
 
 void GRenderWindow::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
+    if (child_widget != nullptr) {
+        child_widget->setGeometry(rect());
+    }
     OnFramebufferSizeChanged();
 }
 
@@ -936,6 +945,10 @@ QStringList GRenderWindow::GetUnsupportedGLExtensions() const {
 
 void GRenderWindow::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    if (child_widget != nullptr) {
+        child_widget->setGeometry(rect());
+    }
+    OnFramebufferSizeChanged();
 
     // windowHandle() is not initialized until the Window is shown, so we connect it here.
     connect(windowHandle(), &QWindow::screenChanged, this, &GRenderWindow::OnFramebufferSizeChanged,

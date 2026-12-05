@@ -59,10 +59,10 @@ ButtonPoller::~ButtonPoller() {
 }
 
 void ButtonPoller::OnButtonStateChanged(WindowSystem& window_system) {
-    auto const home_button = m_handheld->GetHomeButtons().home.Value()
-        || m_player1->GetHomeButtons().home.Value();
-    auto const capture_button = m_handheld->GetCaptureButtons().capture.Value()
-        || m_player1->GetCaptureButtons().capture.Value();
+    auto const home_button = m_handheld->GetGameHomeButtons().home.Value()
+        || m_player1->GetGameHomeButtons().home.Value();
+    auto const capture_button = m_handheld->GetGameCaptureButtons().capture.Value()
+        || m_player1->GetGameCaptureButtons().capture.Value();
 
     // Buttons pressed which were not previously pressed
     if (home_button && !m_home_button_press_start) {

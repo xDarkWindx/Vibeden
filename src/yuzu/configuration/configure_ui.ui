@@ -50,18 +50,7 @@
          </layout>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="horizontalLayout_3">
-          <item>
-           <widget class="QLabel" name="theme_label">
-            <property name="text">
-             <string>Theme:</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QComboBox" name="theme_combobox"/>
-          </item>
-         </layout>
+         <layout class="QVBoxLayout" name="appearance_layout"/>
         </item>
        </layout>
       </item>
@@ -105,6 +94,27 @@
          </widget>
         </item>
         <item>
+         <widget class="QCheckBox" name="show_game_name">
+          <property name="text">
+           <string>Show Game Name</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="game_icon_size_qhbox_layout">
+          <item>
+           <widget class="QLabel" name="game_icon_size_label">
+            <property name="text">
+             <string>Game Icon Size:</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QComboBox" name="game_icon_size_combobox"/>
+          </item>
+         </layout>
+        </item>
+        <item>
          <layout class="QHBoxLayout" name="folder_icon_size_qhbox_layout_2">
           <item>
            <widget class="QLabel" name="folder_icon_size_label">
@@ -143,6 +153,70 @@
           </item>
           <item>
            <widget class="QComboBox" name="row_2_text_combobox"/>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="metadata_order_layout">
+          <item>
+           <layout class="QVBoxLayout" name="metadata_text_order_layout">
+            <item>
+             <widget class="QLabel" name="metadata_text_order_label">
+              <property name="text">
+               <string>Metadata text sources:</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QListWidget" name="metadata_text_order_list">
+              <property name="toolTip">
+               <string>Drag to set which source is tried first; uncheck to turn a source off.</string>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>16777215</width>
+                <height>72</height>
+               </size>
+              </property>
+              <property name="dragDropMode">
+               <enum>QAbstractItemView::InternalMove</enum>
+              </property>
+              <property name="defaultDropAction">
+               <enum>Qt::MoveAction</enum>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <layout class="QVBoxLayout" name="metadata_image_order_layout">
+            <item>
+             <widget class="QLabel" name="metadata_image_order_label">
+              <property name="text">
+               <string>Metadata image sources:</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QListWidget" name="metadata_image_order_list">
+              <property name="toolTip">
+               <string>Drag to set which source is tried first; uncheck to turn a source off.</string>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>16777215</width>
+                <height>72</height>
+               </size>
+              </property>
+              <property name="dragDropMode">
+               <enum>QAbstractItemView::InternalMove</enum>
+              </property>
+              <property name="defaultDropAction">
+               <enum>Qt::MoveAction</enum>
+              </property>
+             </widget>
+            </item>
+           </layout>
           </item>
          </layout>
         </item>

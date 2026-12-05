@@ -6,7 +6,6 @@ O que está aberto e ainda não ganhou pedido. Item que ganha pedido sai daqui e
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
 | Gravação Vulkan em paralelo (command buffers secundários por render pass) | baixa até a Render ser o maior estágio | `critical-path-study.md` 8.6 |
-| Overlay de desempenho em blocos plugáveis (usuário, 2026-11-23, com maquete): cada informação um bloco com ID, o widget só desenha, ordem configurável, cores do tema; fica para o branch de temas (`ui/temas-v1`), que tem o Qt à mão | baixa: depois do desempenho | `measurement.md` 2.1; `plano-ui-temas.md` |
 | `storage-cache-harness` não compila desde `c9529fe3`: o falso do `BufferCache` pede escolhas (relato em `validation-log`, 2026-12-02) | média: harness parado esconde regressão | `draw-path-plan.md` 32.153 |
 | 6 falhas pré-existentes na suíte `tests.exe` MSVC (`10.179`): 4 de `[session-lifecycle]` (`session_lifecycle.cpp:1118/1150/1245/1795`, determinísticas), `CoreTiming[BasicOrder]` (`core_timing.cpp:79`) e `MemoryTracker quiet pages` (`memory_tracker.cpp:1166`, sensíveis à ordem) | média: triar fora do caminho crítico de desempenho | `critical-path-study.md` 10.179, 10.185 |
 | Retirar `uniform_stream_reuse=keep` (mitigação relaxada sem ganho demonstrado na Base); antes, um par no Combo sem stats | baixa: limpeza | `draw-path-plan.md` 32.148 |
@@ -64,3 +63,4 @@ O que está aberto e ainda não ganhou pedido. Item que ganha pedido sai daqui e
 | Smell-D18: três threads criadas e encerradas por quadro de vídeo na conversão RGBA | baixa: custo não medido; entra com a medida do vídeo | seção 4 |
 | Itens do subagente da seção 4 (buffers fixos de texto de diagnóstico, `list_diag/protocol.h`, áudio sem o mutex, NV12 ímpar, `policy_registry.h` por posição e outros) | conferir antes de virar item (grau: relato) | seção 4 |
 | `perf_report.py`: com o split desligado a linha `Back thread:` imprime `busy n/a (split off)` e a ferramenta diz que não há relatório (deduzido do código, não rodado); e dois padrões das linhas `health` (`excluded by tag`, `handle past the TIC or TSC table`) casam com duas linhas do relatório ao mesmo tempo (conferido no log da `093557`) | baixa: ferramenta; nenhuma rodada pendente usa o split desligado | `back-thread-split-plan.md` 3.29, ponto 10 |
+| Temas `8.4` [D]: controle e bateria lidos da UI sem trava (`main_window.cpp`) | baixa: sem ocorrência; localizada | `desenho-tecnico-ui-temas.md` 8.5 |

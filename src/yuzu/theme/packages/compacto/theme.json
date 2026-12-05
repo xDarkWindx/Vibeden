@@ -1,0 +1,21 @@
+{
+  "formatVersion": 1,
+  "id": "compacto",
+  "name": "Compact",
+  "overlay": {
+    "blocks": ["fps", "frametime", "graph", "tail", "vram"],
+    "columns": 2,
+    "anchor": "topRight",
+    "margin": 8,
+    "scale": 0.8,
+    "style": {"background": "#000000b3", "radius": 6, "padding": 6, "gap": 3, "text": "#ffffff",
+              "label": "#b0b0b0", "graph": "#00000000", "fps": "#ff5252", "frametime": "#448aff",
+              "good": "#69f0ae", "warn": "#ffd740", "bad": "#ff5252"},
+    "options": {
+      "tamanho": {"name": "Size", "default": "pequeno", "choices": {
+        "pequeno": {"name": "Small"},
+        "medio": {"name": "Medium", "scale": 1}
+      }}
+    }
+  }
+}

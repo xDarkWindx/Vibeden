@@ -5,8 +5,6 @@
 #include <QScrollerProperties>
 
 #include "qt_common/config/uisettings.h"
-#include "qt_common/game_list/model.h"
-#include "yuzu/game/common.h"
 #include "yuzu/game/game_card.h"
 #include "yuzu/game/game_grid.h"
 
@@ -33,25 +31,16 @@ GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
     setWrapping(true);
 }
 
-void GameGrid::SetModel(GameListModel* model) {
+void GameGrid::SetModel(QAbstractItemModel* model) {
     QListView::setModel(model);
     UpdateIconSize();
 }
 
-void GameGrid::ApplyFilter(const QString& edit_filter_text, GameListModel* model) {
-    int row_count = model->rowCount();
-
-    for (int i = 0; i < row_count; ++i) {
-        QStandardItem* item = model->item(i, 0);
-        if (!item)
-            continue;
-
-        if (Yuzu::FilterMatches(edit_filter_text, item)) {
-            setRowHidden(i, false);
-        } else {
-            setRowHidden(i, true);
-        }
-    }
+void GameGrid::SetCardStyle(const CardStyle& style) {
+    m_gameCard->SetStyle(style);
+    setGridSize(QSize()); // the next UpdateIconSize sets the cell size again
+    UpdateIconSize();
+    viewport()->update();
 }
 
 void GameGrid::UpdateIconSize() {
@@ -85,12 +74,19 @@ void GameGrid::UpdateIconSize() {
     const int view_width = viewport()->width();
 
     const double spacing = 0.01;
-    const int min_item_width = icon_size + widthMargin;
+    int min_item_width = icon_size + widthMargin;
+    int item_height = icon_size + heightMargin;
+    if (m_gameCard->Style().Themed()) {
+        // Cover cards: the art and the declared field lines set the cell.
+        const QSize content = m_gameCard->ThemedContentSize(font());
+        min_item_width = content.width() + 16;
+        item_height = content.height() + 16;
+    }
 
     int columns = std::max(1, (view_width - 16) / min_item_width);
     int stretched_width = ((view_width) - (spacing * (columns - 1))) / columns;
 
-    QSize grid_size(stretched_width, icon_size + heightMargin);
+    QSize grid_size(stretched_width, item_height);
     if (gridSize() != grid_size) {
         setUpdatesEnabled(false);
 

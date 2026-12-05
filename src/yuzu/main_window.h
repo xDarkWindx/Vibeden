@@ -6,12 +6,17 @@
 
 #pragma once
 
+#include <chrono>
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 
 #include <filesystem>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QTimer>
 #include <QTranslator>
@@ -25,6 +30,10 @@
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
 #include "yuzu/hotkeys.h"
+#include "yuzu/theme/frontend_return.h"
+#include "yuzu/theme/game_surface.h"
+#include "yuzu/theme/host_metrics.h"
+#include "yuzu/theme/overlay.h"
 #include "yuzu/user_data_migration.h"
 
 #ifdef __unix__
@@ -43,6 +52,15 @@
 class QtConfig;
 class EmuThread;
 class GameList;
+namespace DesktopTheme {
+class CommandRegistry;
+class SettingRegistry;
+class ThemeHost;
+struct ThemeChoice;
+class StyleApplier;
+class ControllerRouter;
+class StatusBarGate;
+} // namespace DesktopTheme
 class GImageInfo;
 class GRenderWindow;
 class LoadingScreen;
@@ -146,7 +164,8 @@ public:
     }
 
 signals:
-    void VolumeChanged();
+    // The volume a wheel turn asks for; the window writes it.
+    void VolumeRequested(int percent);
 
 protected:
     void wheelEvent(QWheelEvent* event) override;
@@ -256,6 +275,15 @@ private:
                             const bool tas_allowed = false);
 
     void InitializeWidgets();
+    void InitializeTheme();
+    void InitializeThemeSettings();
+    // Hands the image source order of UISettings to the game list's media provider (8.16).
+    void ApplyImageSourceOrder();
+    // Rebuilds the catalog when `reload_catalog`, then applies the saved choice to the window.
+    DesktopTheme::ThemeChoice ReadThemeChoice(bool allow_layer_recovery) const;
+    void ApplyTheme(bool reload_catalog, bool allow_layer_recovery = true);
+    // The widget that stands for the whole library surface (the theme host, or the game list itself).
+    QWidget* LibrarySurface() const;
     void InitializeDebugWidgets();
     void InitializeRecentFileMenuActions();
 
@@ -274,7 +302,7 @@ private:
     bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal);
-    void BootGameFromList(const QString& filename, StartGameType with_config);
+    void BootGameFromList(const QString& filename, u64 program_id, StartGameType with_config);
     void ShutdownGame();
 
     void SetDiscordEnabled(bool state);
@@ -343,7 +371,6 @@ private slots:
     void OnOpenUserHandbook();
 
     /// Called whenever a user selects a game in the game list widget.
-    void OnGameListLoadFile(QString game_path, u64 program_id);
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
                               const std::string& game_path);
     void OnGameListRemoveInstalledEntry(u64 program_id, QtCommon::Game::InstalledEntryType type);
@@ -359,7 +386,8 @@ private slots:
     void OnGameListOpenDirectory(const QString& directory);
     void OnGameListAddDirectory();
     void OnGameListShowList(bool show);
-    void OnGameListOpenPerGameProperties(const std::string& file);
+    void OnGameListOpenPerGameProperties(const std::string& file, u64 program_id);
+    void OnGameListEditMetadata(const std::string& file, u64 program_id);
     void OnLinkToRyujinx(const u64& program_id);
     void OnMenuLoadFile();
     void OnMenuLoadFolder();
@@ -393,6 +421,7 @@ private slots:
     void OnEdenDependencies();
     void OnDataDialog();
     void OnToggleFilterBar();
+    void OnReloadTheme();
     void OnToggleStatusBar();
     void OnTogglePerfOverlay();
     void OnTogglePoliciesOverlay();
@@ -406,18 +435,35 @@ private slots:
     void ShowFullscreen();
     void HideFullscreen();
     void ToggleWindowMode();
+    // Puts the render window (and the loading screen) where the active composition wants it for the
+    // run state, and the visibleWhen nodes with it (desenho-tecnico-ui-temas.md 6b).
+    void PlaceGameSurface(bool running);
+    // The performance overlay into the theme's overlay slot while the composition shows, else floating.
+    void PlacePerformanceOverlay();
     void ResetWindowSize(u32 width, u32 height);
     void ResetWindowSize720();
     void ResetWindowSize900();
     void ResetWindowSize1080();
 
     void SetGameListMode(Settings::GameListMode mode);
-    void SetGridView();
-    void SetTreeView();
-    void SetCarouselView();
-
     void CheckIconSize();
-    void ToggleShowGameName();
+
+    // View -> Themes, rebuilt from the host's catalog each time it opens.
+    void PopulateThemesMenu();
+    // The one theme apply path for the Configure picker and the Themes menu: a preview that builds
+    // is committed (and saved by Committed), one that does not is cancelled and returned as text.
+    std::optional<QString> ApplyThemeChoice(const DesktopTheme::ThemeChoice& picked);
+    // The overlay layer of the host's current choice, resolved again (after a catalog load or an
+    // apply); a package that does not resolve falls back to overlay-padrao for this session, logged.
+    void RefreshOverlayTheme();
+    // Gives the overlay windows the resolved theme and the player's blocks and position for it.
+    void PushOverlayTheme();
+    // Reads the player's overlay settings once at start: entries that do not parse are logged and
+    // dropped from the setting.
+    void ValidateOverlayPlayerSettings();
+    // View -> Themes -> Overlay: the blocks and position entries of the active package.
+    void AddOverlayPlayerMenus(QMenu* overlay_menu);
+    void OpenConfigure(bool appearance_tab);
 
     void LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode);
     void OnCreateHomeMenuDesktopShortcut();
@@ -449,10 +495,27 @@ private:
     void UpdateDockedButton();
     void UpdateAPIText();
     void UpdateFilterText();
+    // The single write path of each setting a theme can show (8.20 item 2): the status bar button,
+    // slider, menus, wheel and hotkeys, and a theme control through the registry, all call these.
+    void SetAntiAliasing(Settings::AntiAliasing mode);
+    void SetVolume(int percent);
+    // The theme's only VSync write (8.22 item 4): saved as Configure -> Graphics saves it, read when the
+    // swapchain is next created.
+    void SetVSyncMode(Settings::VSyncMode mode);
+    // Gives the theme the VSync modes the active backend and Vulkan device offer, the same list the
+    // dialog shows (8.22 items 1, 2 and 5), and the current value. Never writes.
+    void UpdateVSyncOptions();
+    // Put the current value on the native control (signals blocked, 8.20 item 7) and tell the
+    // theme's setting registry, so a theme control shows the same value.
     void UpdateAAText();
     void UpdatePostShaderText();
     void UpdateVolumeUI();
     void UpdateStatusBar();
+    // The theme's `status` leaves (8.4 item 3): the fields a shown leaf names, read from the same
+    // sources as the status bar. `results` is null without a game (the idle timer's call).
+    void PublishThemeStatus(const Core::PerfStatsResults* results, int shaders_building);
+    // Host figures for the overlay blocks and the status leaves, sampled once per update.
+    std::optional<DesktopTheme::HostMetrics> SampleHostMetrics(bool wanted);
     void UpdateGPUAccuracyButton();
     void UpdateStatusButtons();
     void UpdateUISettings();
@@ -500,11 +563,42 @@ private:
 
     GRenderWindow* render_window = nullptr;
     GameList* game_list = nullptr;
+    DesktopTheme::CommandRegistry* theme_commands = nullptr;
+    // Theme commands without a menu entry of their own (8.4 item 1): the speed limit and the mute.
+    QAction* speed_toggle_action = nullptr;
+    QAction* mute_toggle_action = nullptr;
+    QAction* toggle_menu_bar_action = nullptr;
+    // The one setting registry of the program (8.20 item 6), handed to theme_host when it is built.
+    DesktopTheme::SettingRegistry* theme_settings = nullptr;
+    DesktopTheme::ThemeHost* theme_host = nullptr;
+    // Root folder of each external theme package of the loaded catalog (Configure -> UI opens and
+    // copies from it), and the opening-time layer recovery the settings tab names until a commit.
+    std::map<std::string, std::filesystem::path> theme_external_roots;
+    QString theme_recovery_note;
+    std::unique_ptr<DesktopTheme::StyleApplier> style_applier;
+    // The window's status bar under an interface that brings its own (8.6 item 4).
+    std::unique_ptr<DesktopTheme::StatusBarGate> status_bar_gate;
+    DesktopTheme::ControllerRouter* controller_router = nullptr;
+    DesktopTheme::FrontendReturnMachine frontend_return;
+    QPointer<QMenu> frontend_return_menu;
+    u64 frontend_return_menu_gen{0};
+    std::shared_ptr<std::atomic<bool>> return_filter_alive = std::make_shared<std::atomic<bool>>(true);
+    void ConfigureReturnToFrontendFilters();
+    void ClearReturnToFrontendFilters();
+    void EnterFrontendMenu(u64 session_gen);
+    void LeaveFrontendMenu(bool resume);
+    void ShowFrontendReturnMenu();
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     OverlayDialog* shutdown_dialog{};
     PerformanceOverlay* perf_overlay = nullptr;
+    std::unique_ptr<DesktopTheme::GameSurfaceHost> game_surface;
+    DesktopTheme::SurfaceState game_surface_state;
+    // Set by ShowFullscreen and cleared by HideFullscreen: fullscreen shows only the game.
+    bool game_fullscreen = false;
     PoliciesOverlay* policies_overlay = nullptr;
+    // The resolved overlay layer of the current choice (RefreshOverlayTheme).
+    DesktopTheme::OverlaySettings overlay_settings = DesktopTheme::FallbackOverlaySettings();
 #ifdef HAS_RESHADE
     ConfigurePostProcessing* post_processing_dialog = nullptr;
 #endif
@@ -533,6 +627,18 @@ private:
     QWidget* volume_popup = nullptr;
     QSlider* volume_slider = nullptr;
     QTimer status_bar_update_timer;
+    // Theme status leaves without a game (clock, controller): 500 ms, only while a leaf shows.
+    QTimer theme_status_timer;
+    DesktopTheme::HostSampler host_sampler;
+    std::optional<DesktopTheme::HostMetrics> host_last;
+    std::chrono::steady_clock::time_point host_last_at{};
+    std::uint64_t theme_pipeline_waits = 0; // the stall counter at the previous status update
+    // The disk shader cache load (LoadingScreen's progress): loading now, pipelines loaded, end.
+    bool shader_cache_loading = false;
+    std::uint64_t shader_cache_loaded = 0;
+    std::optional<std::uint64_t> shader_cache_finished_ns;
+    QString theme_game_title;
+    std::chrono::steady_clock::time_point theme_game_started{};
 
     // Stores what suffix to add to the FPS counter, e.g. Unlocked.
     QString m_fpsSuffix{};
@@ -552,17 +658,10 @@ private:
     QTimer mouse_hide_timer;
     QTimer update_input_timer;
 
-    QString startup_icon_theme;
-
-    QActionGroup* game_size_actions;
-
     // Debugger panes
     ControllerDialog* controller_dialog = nullptr;
 
     QAction* actions_recent_files[max_recent_files_item];
-
-    // stores default icon theme search paths for the platform
-    QStringList default_theme_paths;
 
     HotkeyRegistry hotkey_registry;
 

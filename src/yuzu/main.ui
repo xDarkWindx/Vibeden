@@ -105,17 +105,9 @@
       <string>&amp;Debugging</string>
      </property>
     </widget>
-    <widget class="QMenu" name="menu_Game_List_Mode">
+    <widget class="QMenu" name="menu_View_Themes">
      <property name="title">
-      <string>&amp;Game List Mode</string>
-     </property>
-     <addaction name="action_Tree_View"/>
-     <addaction name="action_Grid_View"/>
-     <addaction name="action_Carousel_View"/>
-    </widget>
-    <widget class="QMenu" name="menuGame_Icon_Size">
-     <property name="title">
-      <string>Game &amp;Icon Size</string>
+      <string>&amp;Themes</string>
      </property>
     </widget>
     <action name="action_Reset_Window_Size_720">
@@ -142,6 +134,7 @@
       <string>Reset Window Size to 1080p</string>
      </property>
     </action>
+    <addaction name="menu_View_Themes"/>
     <addaction name="action_Fullscreen"/>
     <addaction name="action_Single_Window_Mode"/>
     <addaction name="action_Enable_Overlay_Applet"/>
@@ -153,9 +146,6 @@
     <addaction name="separator"/>
     <addaction name="menu_Reset_Window_Size"/>
     <addaction name="menu_View_Debugging"/>
-    <addaction name="menu_Game_List_Mode"/>
-    <addaction name="menuGame_Icon_Size"/>
-    <addaction name="action_Show_Game_Name"/>
    </widget>
    <widget class="QMenu" name="menu_Multiplayer">
     <property name="enabled">
@@ -321,6 +311,11 @@
    </property>
    <property name="text">
     <string>Enable Overlay Display Applet</string>
+   </property>
+  </action>
+  <action name="action_Reload_Theme">
+   <property name="text">
+    <string>Reload &amp;Theme</string>
    </property>
   </action>
   <action name="action_Show_Filter_Bar">
@@ -564,40 +559,6 @@
     <string>&amp;Data Manager</string>
    </property>
   </action>
-  <action name="action_Tree_View">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>&amp;Tree View</string>
-   </property>
-  </action>
-  <action name="action_Grid_View">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>&amp;Grid View</string>
-   </property>
-  </action>
-  <action name="actionGame_Icon_Size">
-   <property name="text">
-    <string>Game Icon Size</string>
-   </property>
-  </action>
-  <action name="actionNone">
-   <property name="text">
-    <string>None</string>
-   </property>
-  </action>
-  <action name="action_Show_Game_Name">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>Show Game &amp;Name</string>
-   </property>
-  </action>
   <action name="action_Show_Performance_Overlay">
    <property name="checkable">
     <bool>true</bool>
@@ -617,14 +578,6 @@
   <action name="action_Post_Processing_Shaders">
    <property name="text">
     <string>Post-Processing &amp;Shaders...</string>
-   </property>
-  </action>
-  <action name="action_Carousel_View">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>&amp;Carousel View</string>
    </property>
   </action>
  </widget>

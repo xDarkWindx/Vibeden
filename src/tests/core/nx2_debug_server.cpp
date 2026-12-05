@@ -421,13 +421,18 @@ TEST_CASE("Injected input merges buttons and replaces sticks while installed", "
     });
     using enum Core::HID::NpadButton;
     REQUIRE(controller.GetNpadButtons().raw == (A | ZR | StickLLeft | StickLUp));
+    // The game polls the filtered read; a fresh controller's return filter is unarmed, so it
+    // yields the raw state and the injected input must be merged there too.
+    REQUIRE(controller.GetGameNpadButtons().raw == (A | ZR | StickLLeft | StickLUp));
     REQUIRE(controller.GetSticks().left.x == -30000);
     REQUIRE(controller.GetSticks().left.y == 20000);
     REQUIRE(controller.GetSticks().right.x == 0);
     active = false;
     REQUIRE(controller.GetNpadButtons().raw == None);
+    REQUIRE(controller.GetGameNpadButtons().raw == None);
     active = true;
     controller.SetInputInjector({});
     REQUIRE(controller.GetNpadButtons().raw == None);
+    REQUIRE(controller.GetGameNpadButtons().raw == None);
     REQUIRE(controller.GetSticks().left.x == 0);
 }

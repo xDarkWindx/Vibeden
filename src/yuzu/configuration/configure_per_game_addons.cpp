@@ -299,10 +299,12 @@ void ConfigurePerGameAddons::LoadConfiguration() {
 
     const FileSys::PatchManager pm{title_id, system.GetFileSystemController(),
                                    system.GetContentProvider()};
-    const auto loader = Loader::GetLoader(system, file);
+    const auto loader = Loader::GetLoader(system, file, title_id);
 
     FileSys::VirtualFile update_raw;
-    loader->ReadUpdateRaw(update_raw);
+    if (loader) {
+        loader->ReadUpdateRaw(update_raw);
+    }
 
     const auto& disabled = Settings::values.disabled_addons[title_id];
 

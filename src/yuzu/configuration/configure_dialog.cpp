@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <memory>
+#include <QScrollArea>
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -31,11 +32,14 @@
 #include "yuzu/configuration/configure_ui.h"
 #include "yuzu/configuration/configure_web.h"
 #include "yuzu/hotkeys.h"
+#include "yuzu/util/scroll_page.h"
 
 ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                                  InputCommon::InputSubsystem* input_subsystem,
                                  std::vector<VkDeviceInfo::Record>& vk_device_records,
-                                 Core::System& system_, bool enable_web_config)
+                                 Core::System& system_,
+                                 DesktopTheme::AppearancePicker::Context theme,
+                                 bool enable_web_config)
     : QDialog(parent), ui{std::make_unique<Ui::ConfigureDialog>()}, registry(registry_),
       system{system_},
       builder{std::make_unique<ConfigurationShared::Builder>(this, !system_.IsPoweredOn())},
@@ -49,7 +53,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
           std::make_unique<ConfigureGraphicsAdvanced>(system_, nullptr, *builder, this)},
       graphics_extensions_tab{
           std::make_unique<ConfigureGraphicsExtensions>(system_, nullptr, *builder, this)},
-      ui_tab{std::make_unique<ConfigureUi>(system_, this)},
+      ui_tab{std::make_unique<ConfigureUi>(system_, std::move(theme), this)},
       graphics_tab{std::make_unique<ConfigureGraphics>(
           system_, vk_device_records, [&]() { graphics_advanced_tab->ExposeComputeOption(); },
           [this](Settings::AspectRatio ratio, Settings::ResolutionSetup setup) {
@@ -66,22 +70,22 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     ui->setupUi(this);
 
-    ui->tabWidget->addTab(applets_tab.get(), tr("Applets"));
-    ui->tabWidget->addTab(audio_tab.get(), tr("Audio"));
-    ui->tabWidget->addTab(cpu_tab.get(), tr("CPU"));
-    ui->tabWidget->addTab(debug_tab_tab.get(), tr("Debug"));
-    ui->tabWidget->addTab(filesystem_tab.get(), tr("Filesystem"));
-    ui->tabWidget->addTab(general_tab.get(), tr("General"));
-    ui->tabWidget->addTab(graphics_tab.get(), tr("Graphics"));
-    ui->tabWidget->addTab(graphics_advanced_tab.get(), tr("GraphicsAdvanced"));
-    ui->tabWidget->addTab(graphics_extensions_tab.get(), tr("GraphicsExtra"));
-    ui->tabWidget->addTab(hotkeys_tab.get(), tr("Hotkeys"));
-    ui->tabWidget->addTab(input_tab.get(), tr("Controls"));
-    ui->tabWidget->addTab(profile_tab.get(), tr("Profiles"));
-    ui->tabWidget->addTab(network_tab.get(), tr("Network"));
-    ui->tabWidget->addTab(system_tab.get(), tr("System"));
-    ui->tabWidget->addTab(ui_tab.get(), tr("Game List"));
-    ui->tabWidget->addTab(web_tab.get(), tr("Web"));
+    ui->tabWidget->addTab(Util::ScrollPage(applets_tab.get()), tr("Applets"));
+    ui->tabWidget->addTab(Util::ScrollPage(audio_tab.get()), tr("Audio"));
+    ui->tabWidget->addTab(Util::ScrollPage(cpu_tab.get()), tr("CPU"));
+    ui->tabWidget->addTab(Util::ScrollPage(debug_tab_tab.get()), tr("Debug"));
+    ui->tabWidget->addTab(Util::ScrollPage(filesystem_tab.get()), tr("Filesystem"));
+    ui->tabWidget->addTab(Util::ScrollPage(general_tab.get()), tr("General"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_tab.get()), tr("Graphics"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_advanced_tab.get()), tr("GraphicsAdvanced"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_extensions_tab.get()), tr("GraphicsExtra"));
+    ui->tabWidget->addTab(Util::ScrollPage(hotkeys_tab.get()), tr("Hotkeys"));
+    ui->tabWidget->addTab(Util::ScrollPage(input_tab.get()), tr("Controls"));
+    ui->tabWidget->addTab(Util::ScrollPage(profile_tab.get()), tr("Profiles"));
+    ui->tabWidget->addTab(Util::ScrollPage(network_tab.get()), tr("Network"));
+    ui->tabWidget->addTab(Util::ScrollPage(system_tab.get()), tr("System"));
+    ui->tabWidget->addTab(Util::ScrollPage(ui_tab.get()), tr("Game List"));
+    ui->tabWidget->addTab(Util::ScrollPage(web_tab.get()), tr("Web"));
 
     web_tab->SetWebServiceConfigEnabled(enable_web_config);
     hotkeys_tab->Populate(registry);
@@ -110,8 +114,12 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                 &ConfigureDialog::HandleApplyButtonClicked);
     }
 
-    adjustSize();
+    // Select the first group before sizing. All pages live inside QScrollArea wrappers whose
+    // default sizeHint is compact (~256x192), so calling adjustSize() shrinks the dialog far below
+    // its designed size; start from a comfortable default and let ClampToScreen cap smaller screens.
     ui->selectorList->setCurrentRow(0);
+    resize(size().expandedTo(QSize(960, 700)));
+    Util::ClampToScreen(this, parentWidget());
 
     // Selects the leftmost button on the bottom bar (Cancel as of writing)
     ui->buttonBox->setFocus();
@@ -219,6 +227,6 @@ void ConfigureDialog::UpdateVisibleTabs() {
 
     for (auto* const tab : tabs) {
         LOG_DEBUG(Frontend, "{}", tab->accessibleName().toStdString());
-        ui->tabWidget->addTab(tab, tab->accessibleName());
+        ui->tabWidget->addTab(Util::ScrollPage(tab), tab->accessibleName());
     }
 }

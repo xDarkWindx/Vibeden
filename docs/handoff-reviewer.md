@@ -24,6 +24,8 @@ Atualizado em 2026-12-05. Re-revisão de P2-B em 10.250.
 - 1A/1B parados por 32.117/32.119. Camada 2 aprovada como direção, com desenho próprio.
 - Blocos Críticos 1 a 4 aprovados no diff. Evidência da rodada Windows em 32.115.
 
+- Temas Qt (`ui/temas-v1` → `dev`): entregas até `4.1a` aprovadas na nuvem (`desenho-tecnico-ui-temas.md` 8) e integradas ao `dev` (com polimento visual subsequente); falta validação no Windows.
+
 ## 2. Aguardando validação
 
 - E1 Parte A aprovada (10.43). Conferência de fechamento só nos logs das partidas normais.

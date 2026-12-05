@@ -3,7 +3,6 @@
 
 #include "core/perf_stats.h"
 #include "performance_overlay.h"
-#include "ui_performance_overlay.h"
 
 #include "main_window.h"
 
@@ -17,132 +16,138 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <numeric>
 #include <string>
 #include <vector>
 
-#include <QChart>
-#include <QChartView>
 #include <QFontMetrics>
-#include <QGraphicsLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QProcessEnvironment>
-#include <QLineSeries>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QProcessEnvironment>
+#include <QScreen>
 #include <QVBoxLayout>
-#include <QValueAxis>
+
+namespace {
+
+// The window the overlay sits over: the render window while it shows, else the main window, in global coordinates.
+QRect AnchorArea(const QWidget* anchor, const QWidget* window) {
+    const QWidget* area = anchor != nullptr && anchor->isVisible() ? anchor : window;
+    return QRect(area->mapToGlobal(QPoint{0, 0}), area->size());
+}
+
+// The 1% low and the long frames against the project's goal (AGENTS.md 1: 1% low at least 25 FPS, frames above
+// 40 ms near zero per minute): what the theme's good, warn and bad colors mean on the tail line.
+OverlaySnapshot::Level TailLevel(const Common::OverlayFigures::Tail& tail) {
+    if (tail.frames <= 0.0) {
+        return OverlaySnapshot::Level::Plain;
+    }
+    if (tail.low_1pct_fps < 25.0) {
+        return OverlaySnapshot::Level::Bad;
+    }
+    return tail.long_frames_per_minute >= 1.0 ? OverlaySnapshot::Level::Warn : OverlaySnapshot::Level::Good;
+}
+
+} // namespace
 
 // TODO(crueter): Reset samples when user changes turbo, slow, etc.
-PerformanceOverlay::PerformanceOverlay(MainWindow* parent)
-    : QWidget(parent), m_mainWindow{parent}, ui(new Ui::PerformanceOverlay) {
-    ui->setupUi(this);
-
+PerformanceOverlay::PerformanceOverlay(MainWindow* parent, QWidget* anchor)
+    : QWidget(parent), m_mainWindow{parent}, m_anchor{anchor} {
     setAttribute(Qt::WA_TranslucentBackground);
-    setWindowFlags(Qt::FramelessWindowHint | Qt::Tool);
+    setWindowFlags(FloatingFlags());
     raise();
 
-    // chart setup
-    m_fpsSeries = new QLineSeries(this);
-
-    QPen pen(Qt::red);
-    pen.setWidth(2);
-    m_fpsSeries->setPen(pen);
-
-    m_fpsChart = new QChart;
-    m_fpsChart->addSeries(m_fpsSeries);
-    m_fpsChart->legend()->hide();
-    m_fpsChart->setBackgroundBrush(Qt::black);
-    m_fpsChart->setBackgroundVisible(true);
-    m_fpsChart->layout()->setContentsMargins(2, 2, 2, 2);
-    m_fpsChart->setMargins(QMargins{4, 4, 4, 4});
-
-    // axes
-    m_fpsX = new QValueAxis(this);
-    m_fpsX->setRange(0, NUM_FPS_SAMPLES);
-    m_fpsX->setVisible(false);
-
-    m_fpsY = new QValueAxis(this);
-    m_fpsY->setRange(0, 60);
-    m_fpsY->setLabelFormat(QStringLiteral("%d"));
-    m_fpsY->setLabelsColor(Qt::white);
-
-    QFont axisFont = m_fpsY->labelsFont();
-    axisFont.setPixelSize(10);
-    m_fpsY->setLabelsFont(axisFont);
-    m_fpsY->setTickCount(3);
-
-    // gray-ish label w/ white lines
-    m_fpsY->setLabelsVisible(true);
-    m_fpsY->setGridLineColor(QColor(50, 50, 50));
-    m_fpsY->setLinePenColor(Qt::white);
-
-    m_fpsChart->addAxis(m_fpsX, Qt::AlignBottom);
-    m_fpsChart->addAxis(m_fpsY, Qt::AlignLeft);
-    m_fpsSeries->attachAxis(m_fpsX);
-    m_fpsSeries->attachAxis(m_fpsY);
-
-    // chart view
-    m_fpsChartView = new QChartView(m_fpsChart, this);
-    m_fpsChartView->setRenderHint(QPainter::Antialiasing);
-    m_fpsChartView->setMinimumHeight(100);
-
-    ui->verticalLayout->addWidget(m_fpsChartView, 1);
-
-    // Capture context under the graph: small text, so a screenshot says what was on and how settled the run was.
-    m_contextLabel = new QLabel(this);
-    QFont contextFont = ui->ft_min->font();
-    contextFont.setPointSize(8);
-    m_contextLabel->setFont(contextFont);
-    m_contextLabel->setWordWrap(true);
-    m_contextLabel->setTextInteractionFlags(Qt::NoTextInteraction);
-    m_contextLabel->setToolTip(
+    auto* box = new QVBoxLayout(this);
+    box->setContentsMargins(0, 0, 0, 0);
+    m_view = new OverlayView(this);
+    m_view->setToolTip(
         tr("The tail (frames above 40 ms per minute and the 1% low) is computed from the time of each presented frame "
            "of the last 60 s, collected only while this overlay is visible."));
-    ui->verticalLayout->addWidget(m_contextLabel);
+    box->addWidget(m_view);
+    connect(m_view, &OverlayView::SizeHintChanged, this, [this] { Placed(); });
+    resize(m_view->sizeHint());
     m_gameStart = std::chrono::steady_clock::now();
 
-    // thanks Debian.
-    QFont font = ui->fps->font();
-    font.setWeight(QFont::DemiBold);
-
-    ui->fps->setFont(font);
-    ui->frametime->setFont(font);
-
     // pos/stats
-    resetPosition(m_mainWindow->pos());
-    connect(parent, &MainWindow::positionChanged, this, &PerformanceOverlay::resetPosition);
+    resetPosition();
+    connect(parent, &MainWindow::positionChanged, this, [this] { resetPosition(); });
+    connect(parent, &MainWindow::sizeChanged, this, [this] { resetPosition(); });
     connect(m_mainWindow, &MainWindow::statsUpdated, this, &PerformanceOverlay::updateStats);
 }
 
 PerformanceOverlay::~PerformanceOverlay() {
     // No thread rows without the overlay: the spin edges go back to one relaxed load.
     Common::ThreadBudget::SetWanted(false);
-    delete ui;
 }
 
-void PerformanceOverlay::resetPosition(const QPoint& _) {
-    auto pos = m_mainWindow->pos();
-    move(pos.x() + m_offset.x(), pos.y() + m_offset.y());
+void PerformanceOverlay::SetTheme(const DesktopTheme::OverlaySettings& settings,
+                                  std::vector<DesktopTheme::OverlayBlock> hidden,
+                                  const DesktopTheme::OverlayPlayerPosition& position) {
+    m_place = position.anchor.value_or(settings.anchor);
+    m_margin = settings.margin;
+    m_offset = QPoint(position.offset.x, position.offset.y);
+    m_view->SetTheme(settings, std::move(hidden));
+    Placed();
+}
+
+void PerformanceOverlay::Placed() {
+    if (!isWindow()) {
+        m_view->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        m_view->setMinimumSize(0, 0);
+        updateGeometry(); // embedded: the slot's layout drives the container size
+        return;
+    }
+    m_view->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    resize(m_view->sizeHint());
+    resetPosition();
+}
+
+void PerformanceOverlay::resetPosition() {
+    if (!isWindow()) {
+        return; // embedded in a theme slot: the layout places it, not the anchor
+    }
+    const QRect area = AnchorArea(m_anchor.data(), m_mainWindow);
+    m_lastArea = area;
+    // The anchor places the panel; the widget is larger by the glow on every side.
+    const QRect panel = m_view->Panel();
+    auto at = DesktopTheme::OverlayPosition(
+        m_place, m_margin, DesktopTheme::OverlayRect{area.x(), area.y(), area.width(), area.height()},
+        panel.width(), panel.height(), DesktopTheme::OverlayPoint{m_offset.x(), m_offset.y()});
+    // A saved drag (or a smaller window since) never leaves the panel out of reach: a grip stays inside
+    // the game and on the screen. Only the placement is clamped; the saved offset stays as it was.
+    const auto clamp_to = [&](const QRect& bounds) {
+        at = DesktopTheme::ClampOverlayPoint(at, panel.width(), panel.height(),
+                                             {bounds.x(), bounds.y(), bounds.width(), bounds.height()});
+    };
+    clamp_to(area);
+    if (const QScreen* on = QGuiApplication::screenAt(area.center())) {
+        clamp_to(on->availableGeometry());
+    }
+    move(at.x - panel.x(), at.y - panel.y());
 }
 
 void PerformanceOverlay::clearSamples() {
     m_frametimeSamples.clear();
     m_fpsSamples.clear();
-    m_fpsPoints.clear();
-    m_fpsSeries->clear();
     m_tailSamples.clear();
-    m_xPos = 0;
-    m_fpsX->setRange(0, NUM_FPS_SAMPLES);
+    m_next = OverlaySnapshot{};
 }
 
 void PerformanceOverlay::showEvent(QShowEvent* event) {
     // Nothing is collected while hidden, so a shown overlay starts empty instead of with history.
     clearSamples();
+    m_view->ResetHeights();
     // The thread rows too: the next Take only sets the baselines.
     Common::ThreadBudget::Reset();
     m_threadText = tr("threads: no data yet");
     m_threadLogAt = std::chrono::steady_clock::now();
+    m_next.fps = {tr("0 fps"), tr("Min: 0"), tr("Avg: 0"), tr("Max: 0")};
+    m_next.frametime = {tr("0 ms"), tr("Min: 0"), tr("Avg: 0"), tr("Max: 0")};
+    updateContext();
+    publish();
+    resetPosition();
     QWidget::showEvent(event);
 }
 
@@ -164,6 +169,23 @@ void PerformanceOverlay::setFrameTimes(const std::vector<double>& frames_ms) {
     Common::OverlayFigures::Trim(m_tailSamples);
 }
 
+void PerformanceOverlay::setHostMetrics(const DesktopTheme::HostMetrics& metrics) {
+    m_host = metrics;
+}
+
+bool PerformanceOverlay::wantsHostMetrics() const {
+    using DesktopTheme::OverlayBlock;
+    const auto& shown = m_view->Blocks();
+    return std::ranges::any_of(shown, [](const OverlayView::Placed& placed) {
+        return placed.block == OverlayBlock::Ram || placed.block == OverlayBlock::RamFree ||
+               placed.block == OverlayBlock::Cpu;
+    });
+}
+
+void PerformanceOverlay::publish() {
+    m_view->SetSnapshot(std::make_shared<const OverlaySnapshot>(m_next));
+}
+
 void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
                                      const VideoCore::ShaderNotify& shaders) {
     if (!isVisible()) {
@@ -174,19 +196,15 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
         // don't sample measurements < 3 fps because they are probably outliers or freezes
         static constexpr double FPS_SAMPLE_THRESHOLD = 3.0;
 
-        QString fpsText = tr("%1 fps").arg(std::round(fps), 0, 'f', 0);
-        // if (!m_fpsSuffix.isEmpty()) fpsText = fpsText % QStringLiteral(" (%1)").arg(m_fpsSuffix);
-        ui->fps->setText(fpsText);
+        m_next.fps.value = tr("%1 fps").arg(std::round(fps), 0, 'f', 0);
 
         // sampling
         if (fps > FPS_SAMPLE_THRESHOLD) {
             m_fpsSamples.push_back(fps);
-            m_fpsPoints.push_back(QPointF{m_xPos++, fps});
         }
 
         if (m_fpsSamples.size() > NUM_FPS_SAMPLES) {
             m_fpsSamples.pop_front();
-            m_fpsPoints.pop_front();
         }
 
         // For the average only go back 10 samples max
@@ -195,24 +213,16 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
             double sum = std::accumulate(m_fpsSamples.end() - back_search, m_fpsSamples.end(), 0.0);
             double avg = sum / back_search;
 
-            ui->fps_avg->setText(tr("Avg: %1").arg(avg, 0, 'f', 0));
+            m_next.fps.avg = tr("Avg: %1").arg(avg, 0, 'f', 0);
         }
 
-        // chart it :)
-        if (!m_fpsPoints.empty()) {
+        // The graph: the samples as they are, drawn by the view as one polyline.
+        if (!m_fpsSamples.empty()) {
             auto [min_it, max_it] = std::minmax_element(m_fpsSamples.begin(), m_fpsSamples.end());
-            double min_fps = *min_it;
-            double max_fps = *max_it;
-
-            ui->fps_min->setText(tr("Min: %1").arg(min_fps, 0, 'f', 0));
-            ui->fps_max->setText(tr("Max: %1").arg(max_fps, 0, 'f', 0));
-
-            m_fpsSeries->replace(QList<QPointF>(m_fpsPoints.begin(), m_fpsPoints.end()));
-
-            qreal x_min = std::max(0.0, m_xPos - NUM_FPS_SAMPLES);
-            qreal x_max = std::max(qreal(10), m_xPos);
-            m_fpsX->setRange(x_min, x_max);
-            m_fpsY->setRange(0.0, max_fps);
+            m_next.fps.min = tr("Min: %1").arg(*min_it, 0, 'f', 0);
+            m_next.fps.max = tr("Max: %1").arg(*max_it, 0, 'f', 0);
+            m_next.graph.assign(m_fpsSamples.begin(), m_fpsSamples.end());
+            m_next.graph_max = *max_it;
         }
     }
 
@@ -222,7 +232,7 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
         static constexpr double FT_SAMPLE_THRESHOLD = 500.0;
 
         double ft_ms = results.frametime * 1000.0;
-        ui->frametime->setText(tr("%1 ms").arg(ft_ms, 0, 'f', 2));
+        m_next.frametime.value = tr("%1 ms").arg(ft_ms, 0, 'f', 2);
 
         // sampling
         if (ft_ms <= FT_SAMPLE_THRESHOLD)
@@ -234,8 +244,8 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
         if (!m_frametimeSamples.empty()) {
             auto [min_it, max_it] =
                 std::minmax_element(m_frametimeSamples.begin(), m_frametimeSamples.end());
-            ui->ft_min->setText(tr("Min: %1").arg(*min_it, 0, 'f', 1));
-            ui->ft_max->setText(tr("Max: %1").arg(*max_it, 0, 'f', 1));
+            m_next.frametime.min = tr("Min: %1").arg(*min_it, 0, 'f', 1);
+            m_next.frametime.max = tr("Max: %1").arg(*max_it, 0, 'f', 1);
         }
 
         // For the average only go back 10 samples max
@@ -245,7 +255,7 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
                                          m_frametimeSamples.end(), 0.0);
             double avg = sum / back_search;
 
-            ui->ft_avg->setText(tr("Avg: %1").arg(avg, 0, 'f', 1));
+            m_next.frametime.avg = tr("Avg: %1").arg(avg, 0, 'f', 1);
         }
     }
 
@@ -260,6 +270,11 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
     }
 
     updateContext();
+    publish();
+    // A detached render window may have moved or gone fullscreen: follow it at the stats rate.
+    if (AnchorArea(m_anchor.data(), m_mainWindow) != m_lastArea) {
+        resetPosition();
+    }
 }
 
 namespace {
@@ -330,41 +345,77 @@ void PerformanceOverlay::updateContext() {
                        .arg(static_cast<double>(m_vramBudget) / MIB, 0, 'f', 0);
     }
 
-    m_contextLabel->setText(QStringList{m_threadText, policyText, statsText + QStringLiteral(" | ") + upText, tailText,
-                                        settleText + QStringLiteral(" | ") + shaderText, vramText}
-                                .join(QLatin1Char('\n')));
-    // The context lines wrap at the overlay's width, so their height changes with the text: grow to what the layout
-    // asks for (the .ui height only fits the graph and the two figures). Never shrinks, so the overlay does not jitter.
-    const int needed = ui->verticalLayout->hasHeightForWidth() ? ui->verticalLayout->heightForWidth(width())
-                                                               : ui->verticalLayout->sizeHint().height();
-    if (needed > height()) {
-        resize(width(), needed);
+    m_next.threads = {m_threadText};
+    m_next.policies = {policyText};
+    m_next.stats = {statsText};
+    m_next.header = {upText};
+    m_next.tail = {tailText, TailLevel(tail)};
+    m_next.settling = {settleText, settle.state == F::SettleState::Settled ? OverlaySnapshot::Level::Good
+                                                                           : OverlaySnapshot::Level::Warn};
+    m_next.shaders = {shaderText};
+    m_next.vram = {vramText};
+    m_next.vram_fraction.reset();
+    if (m_vramAvailable && m_vramBudget != 0) {
+        const double fraction = static_cast<double>(m_vramUsed) / static_cast<double>(m_vramBudget);
+        m_next.vram_fraction = fraction;
+        // Video memory near the budget is where the driver starts to evict: warn at 75%, bad at 90%.
+        m_next.vram.level = fraction >= 0.9    ? OverlaySnapshot::Level::Bad
+                            : fraction >= 0.75 ? OverlaySnapshot::Level::Warn
+                                               : OverlaySnapshot::Level::Good;
     }
+
+    // Host figures (8.4 item 4): "n/a" where the platform or the call gave nothing.
+    constexpr double MIB = 1024.0 * 1024.0;
+    const auto mib = [](std::uint64_t bytes) { return static_cast<double>(bytes) / MIB; };
+    m_next.vram_free = {tr("vram free: n/a")};
+    if (m_vramAvailable && m_vramBudget != 0) {
+        const std::uint64_t free = m_vramBudget > m_vramUsed ? m_vramBudget - m_vramUsed : 0;
+        m_next.vram_free = {tr("vram free: %1 MiB").arg(mib(free), 0, 'f', 0), m_next.vram.level};
+    }
+    m_next.ram = {m_host.process_bytes ? tr("ram: %1 MiB").arg(mib(*m_host.process_bytes), 0, 'f', 0)
+                                       : tr("ram: n/a")};
+    m_next.ram_free = {tr("ram free: n/a")};
+    if (m_host.free_bytes && m_host.total_bytes && *m_host.total_bytes != 0) {
+        const double free = static_cast<double>(*m_host.free_bytes) / static_cast<double>(*m_host.total_bytes);
+        // Little free memory is where the system starts paging the emulator out: warn under 20%, bad under 10%.
+        m_next.ram_free = {tr("ram free: %1 / %2 MiB")
+                               .arg(mib(*m_host.free_bytes), 0, 'f', 0)
+                               .arg(mib(*m_host.total_bytes), 0, 'f', 0),
+                           free < 0.1   ? OverlaySnapshot::Level::Bad
+                           : free < 0.2 ? OverlaySnapshot::Level::Warn
+                                        : OverlaySnapshot::Level::Good};
+    }
+    m_next.cpu = {m_host.cpu_percent ? tr("cpu: %1%").arg(*m_host.cpu_percent, 0, 'f', 1) : tr("cpu: n/a")};
 }
 
 void PerformanceOverlay::paintEvent(QPaintEvent* event) {
-    QPainter painter(this);
-
-    painter.setRenderHint(QPainter::Antialiasing);
-
-    painter.setBrush(m_background);
-    painter.setPen(Qt::NoPen);
-
-    painter.drawRoundedRect(rect(), 10.0, 10.0);
+    // The view paints the panel; this window stays transparent around it.
+    QWidget::paintEvent(event);
 }
 
 void PerformanceOverlay::mousePressEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) {
-        m_drag_start_pos = event->pos();
+    // Embedded in a theme slot it does not move; only the floating overlay is dragged.
+    if (event->button() == Qt::LeftButton && isWindow()) {
+        m_dragPress = event->globalPosition().toPoint();
+        m_dragOffset = m_offset;
+        m_dragging = true;
     }
 }
 
 void PerformanceOverlay::mouseMoveEvent(QMouseEvent* event) {
-    // drag
-    if (event->buttons() & Qt::LeftButton) {
-        QPoint new_global_pos = event->globalPosition().toPoint() - m_drag_start_pos;
-        m_offset = new_global_pos - m_mainWindow->pos();
-        move(new_global_pos);
+    // The drag moves the panel away from its anchored place; the offset is what is kept.
+    if (m_dragging && (event->buttons() & Qt::LeftButton)) {
+        m_offset = m_dragOffset + (event->globalPosition().toPoint() - m_dragPress);
+        resetPosition();
+    }
+}
+
+void PerformanceOverlay::mouseReleaseEvent(QMouseEvent* event) {
+    if (m_dragging && event->button() == Qt::LeftButton) {
+        m_dragging = false;
+        if (m_offset != m_dragOffset) {
+            emit dragged(m_offset);
+        }
     }
 }
 
@@ -418,6 +469,10 @@ void PoliciesOverlay::updatePolicies() {
     const std::vector<std::string> env = F::EnvironmentSwitches(EnvironmentEntries());
     const bool no_policies = list.entries.empty();
     list.entries.insert(list.entries.end(), env.begin(), env.end());
+    // Obey the menu toggle strictly: when shown by the user, always display the panel (including
+    // "policies: default" when no overrides or EDEN_* env switches are active).
+    m_empty = false;
+    m_title->setVisible(true);
     m_title->setText(list.entries.empty() ? tr("policies: default")
                      : no_policies          ? tr("policies: default; environment")
                      : env.empty()          ? tr("policies")
@@ -436,6 +491,7 @@ void PoliciesOverlay::updatePolicies() {
             auto* label = new QLabel(this);
             label->setTextInteractionFlags(Qt::NoTextInteraction);
             label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+            label->setPalette(m_title->palette());
             m_columnsLayout->addWidget(label, 0, Qt::AlignTop);
             m_columns.push_back(label);
         }
@@ -456,13 +512,31 @@ void PoliciesOverlay::resetPosition() {
     move(topRight.x() - width() - POLICIES_EDGE, topRight.y() + POLICIES_EDGE);
 }
 
+void PoliciesOverlay::SetStyle(const DesktopTheme::OverlayStyle& style) {
+    m_style = style;
+    // The labels take the theme's text color; a style without one keeps the window text.
+    const OverlayColors colors = ResolveOverlayColors(m_style, QWidget::palette());
+    QPalette text = palette();
+    text.setColor(QPalette::WindowText, colors.text);
+    for (QLabel* label : findChildren<QLabel*>()) {
+        label->setPalette(text);
+    }
+    update();
+}
+
 void PoliciesOverlay::paintEvent(QPaintEvent* event) {
+    if (m_empty) {
+        return;
+    }
+    // The look of the active overlay theme (8.2 item 4): its background, border and radius, no glow.
+    const OverlayColors colors = ResolveOverlayColors(m_style, palette());
     QPainter painter(this);
 
     painter.setRenderHint(QPainter::Antialiasing);
 
-    painter.setBrush(m_background);
-    painter.setPen(Qt::NoPen);
+    painter.setBrush(colors.background);
+    painter.setPen(colors.border ? QPen(*colors.border, colors.border_width) : QPen(Qt::NoPen));
 
-    painter.drawRoundedRect(rect(), 10.0, 10.0);
+    const QRectF body = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    painter.drawRoundedRect(body, colors.radius, colors.radius);
 }

@@ -1,0 +1,4 @@
+{"header":{"APIversion":"2.0","success":"true","error":""},
+ "response":{"serveurs":{"cpu1":"12"},
+  "ssuser":{"id":"player","niveau":"1","maxthreads":"1","requeststoday":"120","requestskotoday":"3",
+            "maxrequestsperday":"20000","maxrequestskoperday":"2000"}}}

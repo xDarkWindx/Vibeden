@@ -1,0 +1,16 @@
+<!--
+SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<RCC>
+    <qresource prefix="/themes">
+        <file alias="classic/theme.json">packages/classic/theme.json</file>
+        <file alias="overlay-padrao/theme.json">packages/overlay-padrao/theme.json</file>
+        <file alias="neon/theme.json">packages/neon/theme.json</file>
+        <file alias="flat/theme.json">packages/flat/theme.json</file>
+        <file alias="compacto/theme.json">packages/compacto/theme.json</file>
+        <file alias="vidro/theme.json">packages/vidro/theme.json</file>
+        <file alias="structure.qss">structure.qss</file>
+    </qresource>
+</RCC>

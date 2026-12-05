@@ -297,3 +297,22 @@ TEST_CASE("Shader build counters from many threads: exact totals, each slow line
     }
     CHECK(numbers.size() == SlowLineLimit);
 }
+
+TEST_CASE("Pipeline waits: counted always, one per wait, from any thread", "[shader-build-stats]") {
+    // desenho-tecnico-ui-temas.md 8.4 item 5: the frontend keeps the difference between two reads.
+    const std::uint64_t before = PipelineWaits();
+    NotePipelineWait();
+    REQUIRE(PipelineWaits() == before + 1);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([] {
+            for (int i = 0; i < 1000; ++i) {
+                NotePipelineWait();
+            }
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    REQUIRE(PipelineWaits() == before + 4001);
+}

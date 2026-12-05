@@ -1483,6 +1483,8 @@ void ConfigureInputPlayer::HandleClick(
     button->setFocus();
 
     input_setter = std::move(new_input_setter);
+    // While a mapping waits for a button the controller belongs to this dialog, not to menu navigation.
+    setProperty("capturesController", true);
 
     input_subsystem->BeginMapping(type);
 
@@ -1516,6 +1518,7 @@ void ConfigureInputPlayer::SetPollingResult(const Common::ParamPackage& params, 
     ui->controllerFrame->EndMapping();
 
     input_setter = std::nullopt;
+    setProperty("capturesController", false);
 }
 
 bool ConfigureInputPlayer::IsInputAcceptable(const Common::ParamPackage& params) const {

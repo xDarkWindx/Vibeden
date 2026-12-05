@@ -8,7 +8,9 @@
 #undef VMA_IMPLEMENTATION
 #endif
 
+#include <algorithm>
 #include <boost/algorithm/string/split.hpp>
+#include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -42,6 +44,20 @@
 #include "set_play_time_dialog.h"
 #include "util/util.h"
 #include "yuzu/game/game_list.h"
+#include "yuzu/theme/catalog.h"
+#include "yuzu/theme/commands.h"
+#include "yuzu/theme/controller_router.h"
+#include "yuzu/theme/image.h"
+#include "yuzu/theme/path_util.h"
+#include "yuzu/theme/status_bar_gate.h"
+#include "yuzu/theme/search_keyboard.h"
+#include "yuzu/theme/setting_registry.h"
+#include "yuzu/theme/status.h"
+#include "yuzu/theme/status_chips.h"
+#include "yuzu/theme/status_leaf.h"
+#include "yuzu/theme/style_apply.h"
+#include "yuzu/game/metadata_dialog.h"
+#include "yuzu/theme/theme_host.h"
 
 #include "applets/qt_amiibo_settings.h"
 #include "applets/qt_controller.h"
@@ -69,10 +85,13 @@
 #endif
 
 #include <QActionGroup>
+#include <QApplication>
+#include <QTabWidget>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -82,7 +101,9 @@
 #include <QProgressDialog>
 #include <QScreen>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QStatusBar>
+#include <QTime>
 #include <QtConcurrentRun>
 
 // Qt Common //
@@ -126,6 +147,8 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "common/logging.h"
 #include "common/memory_detect.h"
 #include "common/scm_rev.h"
+#include "core/frontend/framebuffer_layout.h"
+#include "video_core/shader_build_stats.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
 #include "common/thread_budget.h"
@@ -328,34 +351,7 @@ const int MainWindow::max_recent_files_item;
 
 namespace {
 
-constexpr std::array<std::pair<u32, const char*>, 5> default_game_icon_sizes{
-    std::make_pair(0, QT_TRANSLATE_NOOP("MainWindow", "None")),
-    std::make_pair(32, QT_TRANSLATE_NOOP("MainWindow", "Small (32x32)")),
-    std::make_pair(64, QT_TRANSLATE_NOOP("MainWindow", "Standard (64x64)")),
-    std::make_pair(128, QT_TRANSLATE_NOOP("MainWindow", "Large (128x128)")),
-    std::make_pair(256, QT_TRANSLATE_NOOP("MainWindow", "Full Size (256x256)")),
-};
-
-QString GetTranslatedGameIconSize(size_t index) {
-    return QCoreApplication::translate("MainWindow", default_game_icon_sizes[index].second);
-}
-
 } // namespace
-
-#ifndef _WIN32
-// TODO(crueter): carboxyl does this, is it needed in qml?
-inline static bool isDarkMode() {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    const auto scheme = QGuiApplication::styleHints()->colorScheme();
-    return scheme == Qt::ColorScheme::Dark;
-#else
-    const QPalette defaultPalette;
-    const auto text = defaultPalette.color(QPalette::WindowText);
-    const auto window = defaultPalette.color(QPalette::Window);
-    return text.lightness() > window.lightness();
-#endif // QT_VERSION
-}
-#endif // _WIN32
 
 MainWindow::MainWindow(bool has_broken_vulkan)
     : ui{std::make_unique<Ui::MainWindow>()},
@@ -402,13 +398,11 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     ui->setupUi(this);
     statusBar()->hide();
 
-    startup_icon_theme = QIcon::themeName();
     // fallback can only be set once, colorful theme icons are okay on both light/dark
     QIcon::setFallbackThemeName(QStringLiteral("colorful"));
     QIcon::setFallbackSearchPaths(QStringList(QStringLiteral(":/icons")));
-
-    default_theme_paths = QIcon::themeSearchPaths();
-    UpdateUITheme();
+    // Until the theme applies its own (and if it never does), the default embedded set.
+    DesktopTheme::StyleApplier::ApplyIconSet(DesktopTheme::DefaultIconSet);
 
     SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
     discord_rpc->Update();
@@ -421,6 +415,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     InitializeHotkeys();
 
     SetDefaultUIGeometry();
+    // Before RestoreUIState: it hands the gate the player's status bar choice.
+    status_bar_gate = std::make_unique<DesktopTheme::StatusBarGate>(
+        ui->action_Show_Status_Bar, statusBar(), [this] { return !game_fullscreen; });
     RestoreUIState();
 
     ConnectMenuEvents();
@@ -461,8 +458,10 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     }
     game_list->PopulateAsync(UISettings::values.game_dirs);
 
-    // Set up game list mode checkboxes.
+    // The saved list mode picks the initial view (and the variant of a theme without one).
     SetGameListMode(UISettings::values.game_list_mode.GetValue());
+
+    InitializeTheme();
 
     // make sure menubar has the arrow cursor instead of inheriting from this
     ui->menubar->setCursor(QCursor());
@@ -493,6 +492,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     } else {
         VkDeviceInfo::PopulateRecords(vk_device_records, this->window()->windowHandle());
     }
+    UpdateVSyncOptions(); // the device list is known now
 
 #if !defined(_WIN32)
     SDL_InitSubSystem(SDL_INIT_VIDEO);
@@ -550,6 +550,10 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 }
 
 MainWindow::~MainWindow() {
+    if (return_filter_alive) {
+        return_filter_alive->store(false, std::memory_order_release);
+    }
+    ClearReturnToFrontendFilters();
     // will get automatically deleted otherwise
     if (render_window->parent() == nullptr) {
         delete render_window;
@@ -816,8 +820,9 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
         const auto scale_ratio = devicePixelRatioF();
         web_applet->resize(layout.screen.GetWidth() / scale_ratio,
                            layout.screen.GetHeight() / scale_ratio);
+        const int menu_height = menuBar()->isVisible() ? menuBar()->height() : 0;
         web_applet->move(layout.screen.left / scale_ratio,
-                         (layout.screen.top / scale_ratio) + menuBar()->height());
+                         (layout.screen.top / scale_ratio) + menu_height);
         web_applet->setZoomFactor(static_cast<qreal>(layout.screen.GetWidth() / scale_ratio) /
                                   static_cast<qreal>(Layout::ScreenUndocked::Width));
 
@@ -916,6 +921,511 @@ void MainWindow::WebBrowserRequestExit() {
 #endif
 }
 
+QWidget* MainWindow::LibrarySurface() const {
+    return theme_host != nullptr ? theme_host->HostWidget() : static_cast<QWidget*>(game_list);
+}
+
+void MainWindow::InitializeThemeSettings() {
+    // The settings a theme can show (8.20 item 1): the same reads and write paths as the status bar
+    // buttons, and the scope the option itself reports.
+    theme_settings = new DesktopTheme::SettingRegistry(this);
+    DesktopTheme::SettingEntry aa{.id = "video.antialiasing", .label = tr("Anti-aliasing")};
+    for (const auto& [mode, text] : ConfigurationShared::anti_aliasing_texts_map) {
+        aa.options.push_back({static_cast<int>(mode), tr(text.toUtf8().constData())});
+    }
+    aa.read = [] { return static_cast<int>(Settings::values.anti_aliasing.GetValue()); };
+    aa.write = [this](int mode) { SetAntiAliasing(static_cast<Settings::AntiAliasing>(mode)); };
+    aa.per_game = [] { return !Settings::values.anti_aliasing.UsingGlobal(); };
+    theme_settings->Register(std::move(aa));
+    DesktopTheme::SettingEntry volume{.id = "audio.volume", .label = tr("Volume"), .minimum = 0,
+                                      .maximum = 200, .step = 1, .page_step = 5};
+    volume.read = [] { return static_cast<int>(Settings::values.volume.GetValue()); };
+    volume.write = [this](int percent) { SetVolume(percent); };
+    volume.per_game = [] { return !Settings::values.volume.UsingGlobal(); };
+    theme_settings->Register(std::move(volume));
+    // The modes depend on the Vulkan devices, read later in the constructor: off until
+    // UpdateVSyncOptions gives the list.
+    DesktopTheme::SettingEntry vsync{.id = "video.vsync", .label = tr("VSync"), .available = false,
+                                     .reason = tr("Reading the Vulkan devices")};
+    vsync.value_text = [](int mode) {
+        if (mode < 0 || mode > static_cast<int>(Settings::VSyncMode::FifoRelaxed)) {
+            return QString{}; // not a mode at all: the registry shows the number
+        }
+        return VkDeviceInfo::TranslateVSyncMode(VSyncSettingToMode(static_cast<Settings::VSyncMode>(mode)),
+                                                Settings::values.renderer_backend.GetValue());
+    };
+    vsync.read = [] { return static_cast<int>(Settings::values.vsync_mode.GetValue()); };
+    vsync.write = [this](int mode) { SetVSyncMode(static_cast<Settings::VSyncMode>(mode)); };
+    vsync.per_game = [] { return !Settings::values.vsync_mode.UsingGlobal(); };
+    theme_settings->Register(std::move(vsync));
+}
+
+void MainWindow::UpdateVSyncOptions() {
+    if (theme_settings == nullptr) {
+        return;
+    }
+    const auto offer = VkDeviceInfo::OfferVSyncModes(Settings::values.renderer_backend.GetValue(),
+                                                     Settings::values.vulkan_device.GetValue(),
+                                                     vk_device_records);
+    // The registry holds Settings::VSyncMode values, what read and write use (8.22, review [D] 2).
+    std::vector<DesktopTheme::SettingOption> options;
+    options.reserve(offer.modes.size());
+    for (const auto& [present_mode, text] : offer.modes) {
+        options.push_back({static_cast<int>(PresentModeToSetting(present_mode)), text});
+    }
+    theme_settings->SetOptions("video.vsync", std::move(options), offer.reason.isEmpty(), offer.reason);
+    theme_settings->NotifyChanged("video.vsync");
+}
+
+void MainWindow::InitializeTheme() {
+    // Window commands and the game list's own actions: one QAction per format command, bound once.
+    theme_commands = new DesktopTheme::CommandRegistry(this);
+    theme_commands->Bind("open-file", ui->action_Load_File);
+    theme_commands->Bind("settings", ui->action_Configure);
+    theme_commands->Bind("play", game_list->PlayAction());
+    theme_commands->Bind("properties", game_list->PropertiesAction());
+    theme_commands->Bind("add-directory", game_list->AddDirectoryAction());
+    // Emulation commands: the window's own actions, so a theme button follows their enabled state.
+    theme_commands->Bind("fullscreen", ui->action_Fullscreen);
+    theme_commands->Bind("restart", ui->action_Restart);
+    theme_commands->Bind("stop", ui->action_Stop);
+    theme_commands->Bind("pause-toggle", ui->action_Pause);
+    theme_commands->Bind("screenshot", ui->action_Capture_Screenshot);
+    // The speed limit and the mute only have hotkeys and status bar buttons: one action each, running
+    // the same code as the hotkey, checked while the limit is on and while the audio is muted.
+    speed_toggle_action = new QAction(tr("Speed limit"), this);
+    speed_toggle_action->setCheckable(true);
+    speed_toggle_action->setChecked(Settings::values.use_speed_limit.GetValue());
+    connect(speed_toggle_action, &QAction::triggered, this, [this] {
+        Settings::ToggleStandardMode();
+        SetFPSSuffix();
+    });
+    theme_commands->Bind("speed-toggle", speed_toggle_action);
+    mute_toggle_action = new QAction(tr("Mute"), this);
+    mute_toggle_action->setCheckable(true);
+    mute_toggle_action->setChecked(Settings::values.audio_muted.GetValue());
+    connect(mute_toggle_action, &QAction::triggered, this, &MainWindow::OnMute);
+    theme_commands->Bind("mute-toggle", mute_toggle_action);
+    toggle_menu_bar_action = new QAction(tr("Show Menu Bar"), this);
+    toggle_menu_bar_action->setCheckable(true);
+    toggle_menu_bar_action->setChecked(true);
+    toggle_menu_bar_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+    toggle_menu_bar_action->setShortcutContext(Qt::WindowShortcut);
+    addAction(toggle_menu_bar_action);
+    connect(toggle_menu_bar_action, &QAction::triggered, this, [this](bool visible) {
+        menuBar()->setVisible(visible);
+    });
+    theme_commands->Bind("toggle-menu-bar", toggle_menu_bar_action);
+    // Browser-style bare Alt tap toggles the menu bar when a theme hides it (or after Ctrl+M).
+    struct AltMenuBarFilter final : QObject {
+        QPointer<QWidget> window;
+        std::function<bool()> can_toggle;
+        std::function<void()> on_toggle;
+        bool armed = false;
+
+        AltMenuBarFilter(QWidget* window_, std::function<bool()> can_toggle_,
+                         std::function<void()> on_toggle_, QObject* parent)
+            : QObject(parent), window(window_), can_toggle(std::move(can_toggle_)),
+              on_toggle(std::move(on_toggle_)) {}
+
+        bool eventFilter(QObject* obj, QEvent* event) override {
+            const auto* w = qobject_cast<QWidget*>(obj);
+            if (w == nullptr) {
+                return QObject::eventFilter(obj, event);
+            }
+            switch (event->type()) {
+            case QEvent::KeyPress: {
+                const auto* key = static_cast<QKeyEvent*>(event);
+                if (key->key() == Qt::Key_Alt && !key->isAutoRepeat() &&
+                    (key->modifiers() & ~Qt::AltModifier) == Qt::NoModifier) {
+                    armed = w->window() == window && window->isActiveWindow() &&
+                            QApplication::activePopupWidget() == nullptr && can_toggle();
+                } else {
+                    armed = false;
+                }
+                break;
+            }
+            case QEvent::KeyRelease: {
+                const auto* key = static_cast<QKeyEvent*>(event);
+                if (key->key() == Qt::Key_Alt && armed) {
+                    armed = false;
+                    if (w->window() == window && window->isActiveWindow() && can_toggle()) {
+                        on_toggle();
+                        return true;
+                    }
+                }
+                break;
+            }
+            case QEvent::MouseButtonPress:
+            case QEvent::WindowDeactivate:
+                armed = false;
+                break;
+            default:
+                break;
+            }
+            return QObject::eventFilter(obj, event);
+        }
+    };
+    auto* alt_menu_filter = new AltMenuBarFilter(
+        this,
+        [this] {
+            return !game_fullscreen && toggle_menu_bar_action != nullptr &&
+                   ((theme_host != nullptr && !theme_host->NativeMenuBar()) ||
+                    !menuBar()->isVisible());
+        },
+        [this] { toggle_menu_bar_action->trigger(); }, this);
+    qApp->installEventFilter(alt_menu_filter);
+    // Per-title art (cover, screenshot, logo) is read from <config>/media/<ID>/.
+    game_list->SetMediaDirectory(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "media");
+    ApplyImageSourceOrder();
+    // The search field shows the filter command's shortcut, which the hotkey settings may change.
+    game_list->SetSearchShortcutAction(ui->action_Show_Filter_Bar);
+    // The structural sheet goes under every theme; no style sheet per style is loaded.
+    QFile structure_file(QStringLiteral(":/themes/structure.qss"));
+    QString structure;
+    if (structure_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        structure = QString::fromUtf8(structure_file.readAll());
+    } else {
+        LOG_ERROR(Frontend, "The structural style sheet is missing from the resources");
+    }
+    qApp->setStyleSheet({});
+    setStyleSheet({});
+    style_applier = std::make_unique<DesktopTheme::StyleApplier>(
+        [this](std::optional<bool> dark) {
+#ifdef _WIN32
+            // Without a package style the window follows the active colors (the system's).
+            RemoveTitlebarFilter();
+            ApplyGlobalDarkTitlebar(dark.value_or(style_applier->IsDark()));
+#else
+            Q_UNUSED(dark);
+            Q_UNUSED(this);
+#endif
+        },
+        nullptr, std::move(structure));
+    InitializeThemeSettings();
+    theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands,
+                                             style_applier.get(), theme_settings, this);
+    // Applying a previewed choice saves both layers together.
+    connect(theme_host, &DesktopTheme::ThemeHost::Committed, this,
+            [this](const DesktopTheme::ThemeChoice& choice) {
+                UISettings::values.appearance_choice = DesktopTheme::FormatChoice(choice);
+                theme_recovery_note.clear();
+            });
+    // A new composition takes the running game (and the embedded overlay) before the old one goes.
+    connect(
+        theme_host, &DesktopTheme::ThemeHost::CompositionSwapped, this,
+        [this] {
+            PlaceGameSurface(theme_host->GameRunning());
+            status_bar_gate->SetThemeAllows(theme_host->NativeStatusBar());
+            const bool show_menu = theme_host->NativeMenuBar();
+            menuBar()->setVisible(show_menu);
+            if (toggle_menu_bar_action != nullptr) {
+                toggle_menu_bar_action->setChecked(show_menu);
+            }
+        },
+        Qt::DirectConnection);
+    connect(theme_host, &DesktopTheme::ThemeHost::VariantApplyFailed, this,
+            [this](const DesktopTheme::ApplyProblem& problem) {
+                QMessageBox::warning(
+                    this, tr("Theme"),
+                    tr("The theme \"%1\" could not be applied (%2): %3")
+                        .arg(QString::fromStdString(problem.package),
+                             QString::fromStdString(problem.json_path),
+                             QString::fromStdString(problem.message)));
+            });
+    ValidateOverlayPlayerSettings();
+    {
+        // Panel states: what can be read is kept, the rest is logged and written back formatted.
+        std::vector<std::string> problems;
+        auto& setting = UISettings::values.theme_panel_states;
+        auto states = DesktopTheme::ParsePanelStates(setting.GetValue(), problems);
+        for (const auto& problem : problems) {
+            LOG_WARNING(Frontend, "{}", problem);
+        }
+        if (!problems.empty()) {
+            setting = DesktopTheme::FormatPanelStates(states);
+        }
+        theme_host->SetPanelStates(std::move(states));
+    }
+    connect(theme_host, &DesktopTheme::ThemeHost::PanelStatesChanged, this, [this] {
+        UISettings::values.theme_panel_states =
+            DesktopTheme::FormatPanelStates(theme_host->GetPanelStates());
+    });
+    ApplyTheme(true);
+    // Without a game the status bar timer is off; the clock and the controller still change.
+    connect(&theme_status_timer, &QTimer::timeout, this, [this] {
+        if (!emulation_running) {
+            PublishThemeStatus(nullptr, 0);
+        }
+    });
+    theme_status_timer.start(500);
+
+    // Controller buttons go to the widget that has the focus (a dialog, an open menu, the library).
+    DesktopTheme::ControllerRouter::Env env;
+    env.game_owns_input = [this] {
+        return emulation_running &&
+               frontend_return.State() != DesktopTheme::FrontendReturnState::InFrontendMenu;
+    };
+    env.fallback = [this]() -> QWidget* { return game_list->CurrentView(); };
+    env.regions = [this] { return theme_host->FocusRegions(); };
+    env.open_search = [this] {
+        auto* search = game_list->SearchPart();
+        if (search == nullptr) {
+            return;
+        }
+        QPointer<QWidget> return_focus = QApplication::focusWidget();
+        const bool opened_transient = game_list->ShowTransientSearch();
+        auto* edit = search->findChild<QLineEdit*>();
+        if (edit == nullptr) {
+            if (opened_transient) {
+                game_list->HideTransientSearch();
+            }
+            return;
+        }
+        auto* keyboard = new DesktopTheme::SearchKeyboard(
+            edit, return_focus, [this] { return game_list->CurrentView(); },
+            [this, opened_transient] {
+                if (opened_transient) {
+                    game_list->HideTransientSearch();
+                }
+            },
+            this);
+        keyboard->setAttribute(Qt::WA_DeleteOnClose);
+        keyboard->open();
+    };
+    env.open_context_menu = [this] { game_list->OpenCurrentContextMenu(); };
+    env.open_filter_menu = [this] { theme_host->ShowFilterMenu(); };
+    env.open_main_menu = [this] { theme_host->ShowMainMenu(); };
+    controller_router = new DesktopTheme::ControllerRouter(this, std::move(env), this);
+    connect(game_list->Controller(), &ControllerNavigation::PadButtonChanged, controller_router,
+            &DesktopTheme::ControllerRouter::Press);
+    // Hint bars show what this router would do with the buttons, in every composition.
+    theme_host->SetControllerRouter(controller_router);
+}
+
+// The saved list mode as the name ChoiceForMode takes (a variant of that name, when the package has it).
+static const char* GameListModeName() {
+    switch (UISettings::values.game_list_mode.GetValue()) {
+    case Settings::GameListMode::GridView:
+        return "grid";
+    case Settings::GameListMode::CarouselView:
+        return "carousel";
+    case Settings::GameListMode::TreeView:
+        break;
+    }
+    return "tree";
+}
+
+DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery) const {
+    if (!allow_layer_recovery) {
+        return theme_host->Current();
+    }
+    DesktopTheme::ThemeChoice choice;
+    // Once: the old Qt style key leaves the ini on the next save (QtConfig::SaveUIValues), so its
+    // colors are folded into the choice here or the drop is logged (DesktopTheme::MigrateAppearance).
+    if (auto& legacy = UISettings::values.legacy_theme; !legacy.empty()) {
+        const auto migration = DesktopTheme::MigrateAppearance(
+            UISettings::values.appearance_choice.GetValue(), legacy);
+        UISettings::values.appearance_choice = migration.choice_text;
+        if (migration.warning) {
+            LOG_WARNING(Frontend, "{}", migration.log);
+        } else {
+            LOG_INFO(Frontend, "{}", migration.log);
+        }
+        legacy.clear();
+    }
+    auto saved = DesktopTheme::ParseChoice(UISettings::values.appearance_choice.GetValue());
+    if (auto* error = std::get_if<DesktopTheme::ChoiceError>(&saved)) {
+        LOG_ERROR(Frontend, "Saved appearance ignored, using Classic: {}", error->message);
+    } else {
+        choice = std::get<DesktopTheme::ThemeChoice>(saved);
+        if (UISettings::values.appearance_choice.GetValue().starts_with("v2|")) {
+            LOG_INFO(Frontend, "Appearance preference v2 read with the overlay theme '{}'; the next "
+                               "theme change saves it as v3",
+                     choice.overlay_id);
+        }
+    }
+    return DesktopTheme::ChoiceForMode(choice, GameListModeName(), theme_host->Packages());
+}
+
+void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
+    std::optional<DesktopTheme::Catalog> reloaded_catalog;
+    std::map<std::string, std::filesystem::path> external_roots;
+    std::vector<DesktopTheme::PackageProblem> skipped;
+    if (reload_catalog) {
+        // Every shipped package, Classic first (the fallback of each layer), from the resources.
+        std::vector<DesktopTheme::BuiltinSource> builtins;
+        for (const auto id : DesktopTheme::BuiltinIds) {
+            QFile file(QStringLiteral(":/themes/%1/theme.json")
+                           .arg(QLatin1String(id.data(), static_cast<qsizetype>(id.size()))));
+            const QByteArray bytes = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+            builtins.push_back({std::string(id), bytes.toStdString()});
+        }
+        auto image_validator = +[](const std::filesystem::path& path, std::string& error) {
+            return !DesktopTheme::ReadPackageImage(path, error).isNull();
+        };
+        // 8.12: the player's themes/ folder first, then the packages shipped next to the executable.
+        const auto shipped_dir =
+            DesktopTheme::PathFromUtf8(QCoreApplication::applicationDirPath().toStdString()) / "themes";
+        auto catalog = DesktopTheme::BuildCatalog(
+            builtins, Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes", shipped_dir,
+            image_validator);
+        for (const auto& over : catalog.overrides) {
+            LOG_INFO(Frontend, "Theme package '{}' from {} overrides the shipped one at {}", over.id,
+                     Common::FS::PathToUTF8String(over.player_manifest),
+                     Common::FS::PathToUTF8String(over.shipped_manifest));
+        }
+        if (catalog.missing_shipped_dir) {
+            LOG_ERROR(Frontend, "Shipped themes folder {} is missing: the themes the build copies next to "
+                                "the executable are not listed (rebuild, or copy dist/themes there)",
+                      Common::FS::PathToUTF8String(*catalog.missing_shipped_dir));
+        }
+        if (catalog.builtin_error) {
+            LOG_ERROR(Frontend, "Built-in theme '{}' is invalid: {} {}", DesktopTheme::BuiltinIds[0],
+                      catalog.builtin_error->path, catalog.builtin_error->message);
+        }
+        for (const auto& problem : catalog.problems) {
+            LOG_WARNING(Frontend, "Theme package '{}' skipped: {} {} ({})", problem.package,
+                        problem.json_path, problem.message, Common::FS::PathToUTF8String(problem.file));
+        }
+        for (const auto& cw : catalog.warnings) {
+            LOG_WARNING(Frontend, "Theme package '{}' ({}) {} clamped {} -> {}: {}", cw.package,
+                        Common::FS::PathToUTF8String(cw.file), cw.warning.json_path,
+                        cw.warning.raw_value, cw.warning.used_value, cw.warning.message);
+        }
+        for (const auto* entries : {&catalog.shipped, &catalog.externals}) {
+            for (const auto& entry : *entries) {
+                // A package folder may be a link: say which folder was listed and where its files are
+                // read from.
+                LOG_INFO(Frontend, "Theme package '{}' listed at {}, root {}", entry.manifest.id,
+                         Common::FS::PathToUTF8String(entry.listed_dir),
+                         Common::FS::PathToUTF8String(entry.root));
+                external_roots.emplace(entry.manifest.id, entry.root);
+            }
+        }
+        skipped = catalog.problems;
+        if (allow_layer_recovery) {
+            auto resources = DesktopTheme::ResourceIndex(catalog);
+            theme_host->SetPackages(std::move(catalog.manifests), std::move(resources),
+                                    std::move(catalog.warning_counts));
+            theme_external_roots = std::move(external_roots);
+        } else {
+            reloaded_catalog = std::move(catalog);
+        }
+    }
+
+    const auto choice = ReadThemeChoice(allow_layer_recovery);
+
+    const QSize ui_size = ui->centralwidget->size();
+    const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
+    std::optional<DesktopTheme::ApplyProblem> problem;
+    if (reloaded_catalog) {
+        auto resources = DesktopTheme::ResourceIndex(*reloaded_catalog);
+        problem = theme_host->ReloadTransactional(
+            std::move(reloaded_catalog->manifests), std::move(resources),
+            std::move(reloaded_catalog->warning_counts), choice, ui_size, library_size);
+        if (!problem) {
+            theme_external_roots = std::move(external_roots);
+        }
+    } else if (allow_layer_recovery) {
+        problem = theme_host->ApplyWithLayerRecovery(choice, ui_size, library_size);
+        theme_recovery_note.clear();
+        if (const auto& recovery = theme_host->LayerRecovery()) {
+            theme_recovery_note = DesktopTheme::AppearancePicker::LayerRecoveryNote(*recovery, skipped);
+            LOG_WARNING(Frontend, "{}", theme_recovery_note.toStdString());
+        }
+    } else {
+        problem = theme_host->Apply(choice, ui_size, library_size);
+    }
+    if (problem) {
+        // Opening fallback keeps direct GameList; reload/switch preserves the active composition.
+        LOG_ERROR(Frontend, "Theme '{}' not applied: {} {}", problem->package, problem->json_path,
+                  problem->message);
+        QMessageBox::warning(
+            this, tr("Theme"),
+            tr("The theme \"%1\" could not be applied (%2): %3")
+                .arg(QString::fromStdString(problem->package),
+                     QString::fromStdString(problem->json_path),
+                     QString::fromStdString(problem->message)));
+        // The overlay layer does not depend on the window's composition: it follows the catalog.
+        RefreshOverlayTheme();
+        return;
+    }
+    LOG_INFO(Frontend, "Theme applied: ui={}/{} library={}/{}", choice.ui_id, choice.ui_variant,
+             choice.library_id, choice.library_variant);
+    RefreshOverlayTheme();
+}
+
+void MainWindow::RefreshOverlayTheme() {
+    auto choice = theme_host->Current();
+    auto resolved = DesktopTheme::ResolveOverlayChoice(theme_host->Packages(), choice);
+    if (const auto* problem = std::get_if<DesktopTheme::OverlayResolveError>(&resolved)) {
+        LOG_WARNING(Frontend, "Overlay theme '{}' not applied ({} {}); using '{}'", problem->package,
+                    problem->json_path, problem->message, DesktopTheme::DefaultOverlayPackage);
+        choice.overlay_id = std::string(DesktopTheme::DefaultOverlayPackage);
+        choice.overlay_variant.clear();
+        choice.overlay_options.clear();
+        // Not announced: the saved choice stays, as for the other layers' opening recovery.
+        theme_host->SetOverlay(choice, false);
+        resolved = DesktopTheme::ResolveOverlayChoice(theme_host->Packages(), choice);
+    }
+    if (const auto* problem = std::get_if<DesktopTheme::OverlayResolveError>(&resolved)) {
+        LOG_ERROR(Frontend, "Built-in overlay theme '{}' is invalid ({} {}); the overlay shows every block",
+                  problem->package, problem->json_path, problem->message);
+        overlay_settings = DesktopTheme::FallbackOverlaySettings();
+    } else {
+        overlay_settings = std::get<DesktopTheme::OverlaySettings>(resolved);
+    }
+    LOG_INFO(Frontend, "Overlay theme: {}/{} ({} blocks)", theme_host->Current().overlay_id,
+             theme_host->Current().overlay_variant, overlay_settings.blocks.size());
+    PushOverlayTheme();
+}
+
+void MainWindow::PushOverlayTheme() {
+    const std::string& package = theme_host->Current().overlay_id;
+    // Already validated at start (ValidateOverlayPlayerSettings) and only written back formatted.
+    std::vector<std::string> problems;
+    const auto hidden =
+        DesktopTheme::ParseOverlayHiddenBlocks(UISettings::values.overlay_hidden_blocks.GetValue(), problems);
+    const auto positions =
+        DesktopTheme::ParseOverlayPositions(UISettings::values.overlay_positions.GetValue(), problems);
+    for (const auto& problem : problems) {
+        LOG_WARNING(Frontend, "{}", problem);
+    }
+    if (perf_overlay != nullptr) {
+        const auto hidden_it = hidden.find(package);
+        const auto position_it = positions.find(package);
+        perf_overlay->SetTheme(overlay_settings,
+                               hidden_it != hidden.end() ? hidden_it->second
+                                                         : std::vector<DesktopTheme::OverlayBlock>{},
+                               position_it != positions.end() ? position_it->second
+                                                              : DesktopTheme::OverlayPlayerPosition{});
+    }
+    if (policies_overlay != nullptr) {
+        policies_overlay->SetStyle(overlay_settings.style);
+    }
+}
+
+void MainWindow::ValidateOverlayPlayerSettings() {
+    std::vector<std::string> problems;
+    auto& hidden_setting = UISettings::values.overlay_hidden_blocks;
+    auto& positions_setting = UISettings::values.overlay_positions;
+    const auto hidden = DesktopTheme::ParseOverlayHiddenBlocks(hidden_setting.GetValue(), problems);
+    const auto positions = DesktopTheme::ParseOverlayPositions(positions_setting.GetValue(), problems);
+    if (problems.empty()) {
+        return;
+    }
+    for (const auto& problem : problems) {
+        LOG_WARNING(Frontend, "{}", problem);
+    }
+    hidden_setting = DesktopTheme::FormatOverlayHiddenBlocks(hidden);
+    positions_setting = DesktopTheme::FormatOverlayPositions(positions);
+}
+
+void MainWindow::OnReloadTheme() {
+    ApplyTheme(true, false);
+}
+
 void MainWindow::InitializeWidgets() {
     render_window = new GRenderWindow(this, input_subsystem);
     render_window->hide();
@@ -931,6 +1441,8 @@ void MainWindow::InitializeWidgets() {
     loading_screen = new LoadingScreen(this);
     loading_screen->hide();
     ui->horizontalLayout->addWidget(loading_screen);
+    game_surface = std::make_unique<DesktopTheme::GameSurfaceHost>(
+        *render_window, *ui->horizontalLayout, std::vector<QWidget*>{loading_screen});
     connect(loading_screen, &LoadingScreen::Hidden, this, [&] {
         loading_screen->Clear();
         if (emulation_running) {
@@ -1002,16 +1514,13 @@ void MainWindow::InitializeWidgets() {
     volume_popup->layout()->addWidget(volume_slider);
 
     volume_button = new VolumeButton();
+    volume_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("volume"));
     volume_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     volume_button->setFocusPolicy(Qt::NoFocus);
     volume_button->setCheckable(true);
     UpdateVolumeUI();
-    connect(volume_slider, &QSlider::valueChanged, this, [this](int percentage) {
-        Settings::values.audio_muted = false;
-        const auto volume = static_cast<u8>(percentage);
-        Settings::values.volume.SetValue(volume);
-        UpdateVolumeUI();
-    });
+    // UpdateVolumeUI puts values on the slider with its signals blocked, so this is the player's move.
+    connect(volume_slider, &QSlider::valueChanged, this, &MainWindow::SetVolume);
     connect(volume_button, &QPushButton::clicked, this, [&] {
         UpdateVolumeUI();
         volume_popup->setVisible(!volume_popup->isVisible());
@@ -1030,15 +1539,12 @@ void MainWindow::InitializeWidgets() {
                         UpdateVolumeUI();
                     });
 
-                context_menu.addAction(tr("Reset Volume"), [this] {
-                    Settings::values.volume.SetValue(100);
-                    UpdateVolumeUI();
-                });
+                context_menu.addAction(tr("Reset Volume"), [this] { SetVolume(100); });
 
                 context_menu.exec(volume_button->mapToGlobal(menu_location));
                 volume_button->repaint();
             });
-    connect(volume_button, &VolumeButton::VolumeChanged, this, &MainWindow::UpdateVolumeUI);
+    connect(volume_button, &VolumeButton::VolumeRequested, this, &MainWindow::SetVolume);
 
     statusBar()->insertPermanentWidget(0, volume_button);
 
@@ -1079,6 +1585,7 @@ void MainWindow::InitializeWidgets() {
 
     // setup AA button
     aa_status_button = new QPushButton();
+    aa_status_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("aa"));
     aa_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     aa_status_button->setFocusPolicy(Qt::NoFocus);
     connect(aa_status_button, &QPushButton::clicked, [&] {
@@ -1086,9 +1593,7 @@ void MainWindow::InitializeWidgets() {
         aa_mode = Settings::AntiAliasing(u32(aa_mode) + 1);
         if (u32(aa_mode) > u32(Settings::EnumMetadata<Settings::AntiAliasing>::GetLast()))
             aa_mode = Settings::EnumMetadata<Settings::AntiAliasing>::GetFirst();
-        Settings::values.anti_aliasing.SetValue(aa_mode);
-        aa_status_button->setChecked(true);
-        UpdateAAText();
+        SetAntiAliasing(aa_mode);
     });
     UpdateAAText();
     aa_status_button->setCheckable(true);
@@ -1099,8 +1604,7 @@ void MainWindow::InitializeWidgets() {
                 QMenu context_menu;
                 for (auto const& aa_text_pair : ConfigurationShared::anti_aliasing_texts_map) {
                     context_menu.addAction(aa_text_pair.second, [this, aa_text_pair] {
-                        Settings::values.anti_aliasing.SetValue(aa_text_pair.first);
-                        UpdateAAText();
+                        SetAntiAliasing(aa_text_pair.first);
                     });
                 }
                 context_menu.exec(aa_status_button->mapToGlobal(menu_location));
@@ -1110,6 +1614,7 @@ void MainWindow::InitializeWidgets() {
 
     // Setup Filter button
     filter_status_button = new QPushButton();
+    filter_status_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("filter"));
     filter_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     filter_status_button->setFocusPolicy(Qt::NoFocus);
     connect(filter_status_button, &QPushButton::clicked, this, &MainWindow::OnToggleAdaptingFilter);
@@ -1133,6 +1638,7 @@ void MainWindow::InitializeWidgets() {
 
     // Setup Dock button
     dock_status_button = new QPushButton();
+    dock_status_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("dock-mode"));
     dock_status_button->setObjectName(QStringLiteral("DockingStatusBarButton"));
     dock_status_button->setFocusPolicy(Qt::NoFocus);
     connect(dock_status_button, &QPushButton::clicked, this, &MainWindow::OnToggleDockedMode);
@@ -1157,6 +1663,7 @@ void MainWindow::InitializeWidgets() {
 
     // Setup GPU Accuracy button
     gpu_accuracy_button = new QPushButton();
+    gpu_accuracy_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("gpu-accuracy"));
     gpu_accuracy_button->setObjectName(QStringLiteral("GPUStatusBarButton"));
     gpu_accuracy_button->setCheckable(true);
     gpu_accuracy_button->setFocusPolicy(Qt::NoFocus);
@@ -1180,6 +1687,7 @@ void MainWindow::InitializeWidgets() {
 
     // Setup Renderer API button
     renderer_status_button = new QPushButton();
+    renderer_status_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("renderer"));
     renderer_status_button->setObjectName(QStringLiteral("RendererStatusBarButton"));
     renderer_status_button->setCheckable(true);
     renderer_status_button->setFocusPolicy(Qt::NoFocus);
@@ -1333,6 +1841,19 @@ void MainWindow::InitializeHotkeys() {
         SetFPSSuffix();
     });
 
+    const auto* return_hotkey =
+        hotkey_registry.GetHotkey(main_window.toStdString(), "Return to Frontend", this);
+    connect(return_hotkey, &QShortcut::activated, this, [this] {
+        if (frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
+            LeaveFrontendMenu(true);
+        } else {
+            EnterFrontendMenu(frontend_return.SessionGen());
+        }
+    });
+    if (emulation_running) {
+        ConfigureReturnToFrontendFilters();
+    }
+
     connect_shortcut(QStringLiteral("Toggle Turbo Speed"), [this] {
         Settings::ToggleTurboMode();
         SetFPSSuffix();
@@ -1359,12 +1880,12 @@ void MainWindow::InitializeHotkeys() {
 
 void MainWindow::SetDefaultUIGeometry() {
     // geometry: 53% of the window contents are in the upper screen half, 47% in the lower half
-    const QRect screenRect = QGuiApplication::primaryScreen()->geometry();
+    const QRect screenRect = QGuiApplication::primaryScreen()->availableGeometry();
 
-    const int w = screenRect.width() * 2 / 3;
-    const int h = screenRect.height() * 2 / 3;
-    const int x = (screenRect.x() + screenRect.width()) / 2 - w / 2;
-    const int y = (screenRect.y() + screenRect.height()) / 2 - h * 53 / 100;
+    const int w = screenRect.width() * 3 / 4;
+    const int h = screenRect.height() * 3 / 4;
+    const int x = screenRect.x() + (screenRect.width() - w) / 2;
+    const int y = screenRect.y() + (screenRect.height() - h) * 47 / 100;
 
     setGeometry(x, y, w, h);
 }
@@ -1392,12 +1913,12 @@ void MainWindow::RestoreUIState() {
     ui->action_Show_Filter_Bar->setChecked(UISettings::values.show_filter_bar.GetValue());
     game_list->SetFilterVisible(ui->action_Show_Filter_Bar->isChecked());
 
-    ui->action_Show_Status_Bar->setChecked(UISettings::values.show_status_bar.GetValue());
-    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+    // Through the gate: an interface with its own status bar keeps the window's hidden (8.6 item 4).
+    status_bar_gate->SetPlayerChoice(UISettings::values.show_status_bar.GetValue());
 
     ui->action_Show_Performance_Overlay->setChecked(
         UISettings::values.show_perf_overlay.GetValue());
-    if (perf_overlay)
+    if (perf_overlay != nullptr && perf_overlay->isWindow())
         perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
     ui->action_Show_Policies_Overlay->setChecked(
         UISettings::values.show_policies_overlay.GetValue());
@@ -1415,12 +1936,13 @@ void MainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
         return;
     }
     if (UISettings::values.pause_when_in_background) {
-        if (QtCommon::emu_thread->IsRunning() &&
-            (state & (Qt::ApplicationHidden | Qt::ApplicationInactive))) {
+        if ((state & (Qt::ApplicationHidden | Qt::ApplicationInactive)) &&
+            frontend_return.ShouldAutoPause(QtCommon::emu_thread->IsRunning())) {
             auto_paused = true;
             OnPauseGame();
-        } else if (!QtCommon::emu_thread->IsRunning() && auto_paused &&
-                   (state & Qt::ApplicationActive)) {
+        } else if ((state & Qt::ApplicationActive) &&
+                   frontend_return.ShouldAutoResume(QtCommon::emu_thread->IsRunning(),
+                                                    auto_paused)) {
             auto_paused = false;
             OnStartGame();
         }
@@ -1440,7 +1962,6 @@ void MainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
 
 void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::BootGame, this, &MainWindow::BootGameFromList);
-    connect(game_list, &GameList::GameChosen, this, &MainWindow::OnGameListLoadFile);
     connect(game_list, &GameList::OpenDirectory, this, &MainWindow::OnGameListOpenDirectory);
     connect(game_list, &GameList::OpenFolderRequested, this, &MainWindow::OnGameListOpenFolder);
     connect(game_list, &GameList::OpenTransferableShaderCacheRequested, this,
@@ -1466,6 +1987,8 @@ void MainWindow::ConnectWidgetEvents() {
 
     connect(game_list, &GameList::OpenPerGameGeneralRequested, this,
             &MainWindow::OnGameListOpenPerGameProperties);
+    connect(game_list, &GameList::EditMetadataRequested, this,
+            &MainWindow::OnGameListEditMetadata);
     connect(game_list, &GameList::LinkToRyujinxRequested, this, &MainWindow::OnLinkToRyujinx);
 
     connect(this, &MainWindow::UpdateInstallProgress, this, &MainWindow::IncrementInstallProgress);
@@ -1492,6 +2015,7 @@ void MainWindow::ConnectMenuEvents() {
     // File
     connect_menu(ui->action_Load_File, &MainWindow::OnMenuLoadFile);
     connect_menu(ui->action_Load_Folder, &MainWindow::OnMenuLoadFolder);
+    connect_menu(ui->action_Reload_Theme, &MainWindow::OnReloadTheme);
     connect_menu(ui->action_Install_File_NAND, &MainWindow::OnMenuInstallToNAND);
     connect_menu(ui->action_Exit, &QMainWindow::close);
     connect_menu(ui->action_Load_Amiibo, &MainWindow::OnLoadAmiibo);
@@ -1525,39 +2049,8 @@ void MainWindow::ConnectMenuEvents() {
                                             ui->action_Reset_Window_Size_900,
                                             ui->action_Reset_Window_Size_1080});
 
-    connect_menu(ui->action_Grid_View, &MainWindow::SetGridView);
-    connect_menu(ui->action_Tree_View, &MainWindow::SetTreeView);
-    connect_menu(ui->action_Carousel_View, &MainWindow::SetCarouselView);
-
-    game_size_actions = new QActionGroup(this);
-    game_size_actions->setExclusive(true);
-
-    for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-        const auto current_size = UISettings::values.game_icon_size.GetValue();
-        const auto size = default_game_icon_sizes[i].first;
-        QAction* action = ui->menuGame_Icon_Size->addAction(GetTranslatedGameIconSize(i));
-        action->setCheckable(true);
-
-        if (current_size == size)
-            action->setChecked(true);
-
-        game_size_actions->addAction(action);
-
-        connect(action, &QAction::triggered, this, [this, size](bool checked) {
-            if (checked) {
-                UISettings::values.game_icon_size.SetValue(size);
-                CheckIconSize();
-
-                game_list->UpdateIconSizes();
-                game_list->RefreshGameDirectory();
-            }
-        });
-    }
-
+    connect(ui->menu_View_Themes, &QMenu::aboutToShow, this, &MainWindow::PopulateThemesMenu);
     CheckIconSize();
-
-    ui->action_Show_Game_Name->setChecked(UISettings::values.show_game_name.GetValue());
-    connect(ui->action_Show_Game_Name, &QAction::triggered, this, &MainWindow::ToggleShowGameName);
 
     // Multiplayer
     connect(ui->action_View_Lobby, &QAction::triggered, multiplayer_state,
@@ -1701,12 +2194,12 @@ void MainWindow::OnPrepareForSleep(bool prepare_sleep) {
         return;
 
     if (prepare_sleep) {
-        if (QtCommon::emu_thread->IsRunning()) {
+        if (frontend_return.ShouldAutoPause(QtCommon::emu_thread->IsRunning())) {
             auto_paused = true;
             OnPauseGame();
         }
     } else {
-        if (!QtCommon::emu_thread->IsRunning() && auto_paused) {
+        if (frontend_return.ShouldAutoResume(QtCommon::emu_thread->IsRunning(), auto_paused)) {
             auto_paused = false;
             OnStartGame();
         }
@@ -1897,6 +2390,24 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
                           StartGameType type) {
     LOG_INFO(Frontend, "Vibeden starting...");
 
+    // Design 6: the library stops animating and fetching media before the expensive load. Every
+    // return before the game runs (user selection cancelled, LoadROM failed) restores it here;
+    // a game that ran restores it in OnEmulationStopped. Both sides are idempotent.
+    game_list->SuspendForGame();
+    if (controller_router != nullptr) {
+        controller_router->StopRepeat();
+    }
+    // 6b: the focus goes back here when a game that ran in the theme's game surface stops.
+    game_surface->RememberTrigger(QApplication::focusWidget());
+    SCOPE_EXIT {
+        if (!emulation_running) {
+            game_list->ResumeAfterGame();
+            // A cancelled or failed boot gives the surface back exactly as a stop does.
+            PlaceGameSurface(false);
+            game_surface->RestoreTrigger();
+        }
+    };
+
     if (params.program_id == 0 ||
         params.program_id > static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)) {
         StoreRecentFile(filename); // Put the filename on top of the list
@@ -1983,6 +2494,22 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     connect(QtCommon::emu_thread.get(), &EmuThread::LoadProgress, loading_screen,
             &LoadingScreen::OnLoadProgress, Qt::QueuedConnection);
+    // The shader light's `cache` state: while the disk cache builds, and for a moment after.
+    connect(
+        QtCommon::emu_thread.get(), &EmuThread::LoadProgress, this,
+        [this](VideoCore::LoadCallbackStage stage, std::size_t value, std::size_t) {
+            if (stage == VideoCore::LoadCallbackStage::Build) {
+                shader_cache_loading = true;
+                shader_cache_loaded = value;
+            } else if (stage == VideoCore::LoadCallbackStage::Complete && shader_cache_loading) {
+                shader_cache_loading = false;
+                shader_cache_finished_ns = static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count());
+            }
+        },
+        Qt::QueuedConnection);
 
     connect(
         QtCommon::emu_thread.get(), &EmuThread::ShaderCacheReloadStarted, this,
@@ -2002,8 +2529,12 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     // Update the GUI
     UpdateStatusButtons();
+    frontend_return.BeginSession();
+    ClearReturnToFrontendFilters();
+    ConfigureReturnToFrontendFilters();
+    // In the single window the game takes the theme's game surface, or the whole window without one.
+    PlaceGameSurface(true);
     if (ui->action_Single_Window_Mode->isChecked()) {
-        game_list->hide();
         game_list_placeholder->hide();
     }
     status_bar_update_timer.start(500);
@@ -2048,6 +2579,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     LOG_INFO(Frontend, "Booting game: {:016X} | {} | {}", title_id, title_name, title_version);
     const auto gpu_vendor = QtCommon::system->GPU().Renderer().GetDeviceVendor();
     UpdateWindowTitle(title_name, title_version, gpu_vendor);
+    theme_game_title = QString::fromStdString(title_name);
+    theme_game_started = std::chrono::steady_clock::now();
 
     loading_screen->Prepare(QtCommon::system->GetAppLoader());
     loading_screen->show();
@@ -2059,8 +2592,14 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     OnStartGame();
 }
 
-void MainWindow::BootGameFromList(const QString& filename, StartGameType with_config) {
-    BootGame(filename, ApplicationAppletParameters(), with_config);
+void MainWindow::BootGameFromList(const QString& filename, u64 program_id,
+                                  StartGameType with_config) {
+    auto params = ApplicationAppletParameters();
+    params.program_id = program_id;
+    BootGame(filename, params, with_config);
+    if (!emulation_running) {
+        game_list->RestoreAfterLaunch();
+    }
 }
 
 bool MainWindow::OnShutdownBegin() {
@@ -2093,6 +2632,12 @@ bool MainWindow::OnShutdownBegin() {
         policies_overlay = nullptr;
     }
 
+    frontend_return.BeginStopping();
+    ++frontend_return_menu_gen;
+    if (frontend_return_menu) {
+        frontend_return_menu->close();
+        frontend_return_menu.clear();
+    }
     QtCommon::system->SetShuttingDown(true);
     discord_rpc->Pause();
 
@@ -2150,12 +2695,29 @@ void MainWindow::OnEmulationStopped() {
     }
 
     emulation_running = false;
+    if (frontend_return_menu) {
+        frontend_return_menu->close();
+        frontend_return_menu.clear();
+    }
+    frontend_return.EndSession();
+    const u64 next_gen = frontend_return.SessionGen();
+    if (QtCommon::system) {
+        for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+            if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
+                ctrl->ReturnFilter().ClearCallback();
+                ctrl->ReturnFilter().SetSessionGeneration(next_gen);
+            }
+        }
+    }
 
     discord_rpc->Update();
     Common::FeralGamemode::Stop();
 
     // The emulation is stopped, so closing the window or not does not matter anymore
     disconnect(render_window, &GRenderWindow::Closed, this, &MainWindow::OnStopGame);
+    theme_game_title.clear();
+    shader_cache_loading = false;
+    shader_cache_finished_ns.reset();
 
     // Update the GUI
     UpdateMenuState();
@@ -2163,12 +2725,10 @@ void MainWindow::OnEmulationStopped() {
     render_window->hide();
     loading_screen->hide();
     loading_screen->Clear();
-    if (game_list->IsEmpty()) {
-        game_list_placeholder->show();
-    } else {
-        game_list->show();
-    }
-    game_list->SetFilterFocus();
+    PlaceGameSurface(false);
+    OnGameListShowList(!game_list->IsEmpty());
+    game_list->ResumeAfterGame();
+    game_list->RestoreAfterLaunch();
     tas_label->clear();
     input_subsystem->GetTas()->Stop();
     OnTasStateChanged();
@@ -2205,6 +2765,7 @@ void MainWindow::OnEmulationStopped() {
 
     // Enable game list
     game_list->setEnabled(true);
+    game_surface->RestoreTrigger();
 
     Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
     QtCommon::system->HIDCore().ReloadInputDevices();
@@ -2252,13 +2813,6 @@ void MainWindow::UpdateRecentFiles() {
 
     // Enable the recent files menu if the list isn't empty
     ui->menu_recent_files->setEnabled(num_recent_files != 0);
-}
-
-void MainWindow::OnGameListLoadFile(QString game_path, u64 program_id) {
-    auto params = ApplicationAppletParameters();
-    params.program_id = program_id;
-
-    BootGame(game_path, params);
 }
 
 // TODO(crueter): Common profile selector
@@ -2696,19 +3250,37 @@ void MainWindow::OnGameListAddDirectory() {
 void MainWindow::OnGameListShowList(bool show) {
     if (emulation_running && ui->action_Single_Window_Mode->isChecked())
         return;
-    game_list->setVisible(show);
+    LibrarySurface()->setVisible(show);
     game_list_placeholder->setVisible(!show);
 };
 
-void MainWindow::OnGameListOpenPerGameProperties(const std::string& file) {
-    u64 title_id{};
-    const auto v_file = Core::GetGameFileFromPath(QtCommon::vfs, file);
-    const auto loader = Loader::GetLoader(*QtCommon::system, v_file);
+void MainWindow::OnGameListEditMetadata(const std::string& file, u64 program_id) {
+    const auto config_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
+    MetadataDialog dialog(file, program_id, config_dir, config_dir / "media", this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    // The model has no per-entry refresh: a "this ID" edit can change several entries, so the
+    // whole list is rescanned (the worker reads the metadata files on every entry it builds).
+    game_list->PopulateAsync(UISettings::values.game_dirs);
+}
 
-    if (loader == nullptr || loader->ReadProgramId(title_id) != Loader::ResultStatus::Success) {
+void MainWindow::OnGameListOpenPerGameProperties(const std::string& file, u64 program_id) {
+    const auto v_file = Core::GetGameFileFromPath(QtCommon::vfs, file);
+    if (!v_file) {
         QMessageBox::information(this, tr("Properties"),
                                  tr("The game properties could not be loaded."));
         return;
+    }
+
+    // The catalog already identifies the configuration, even if the loader is unavailable.
+    u64 title_id = program_id;
+    if (title_id == 0) {
+        const auto loader = Loader::GetLoader(*QtCommon::system, v_file);
+        u64 loaded_id{};
+        if (loader && loader->ReadProgramId(loaded_id) == Loader::ResultStatus::Success) {
+            title_id = loaded_id;
+        }
     }
 
     OpenPerGameConfiguration(title_id, file);
@@ -3040,12 +3612,179 @@ void MainWindow::OnPauseGame() {
 }
 
 void MainWindow::OnPauseContinueGame() {
-    if (emulation_running) {
+    if (frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
+        LeaveFrontendMenu(true);
+        return;
+    }
+    if (emulation_running && frontend_return.AllowsPauseToggle()) {
         if (QtCommon::emu_thread->IsRunning()) {
             OnPauseGame();
         } else {
             OnStartGame();
         }
+    }
+}
+
+void MainWindow::ConfigureReturnToFrontendFilters() {
+    if (!QtCommon::system) {
+        return;
+    }
+    const u64 gen = frontend_return.SessionGen();
+    const auto alive = return_filter_alive;
+    const QPointer<MainWindow> self(this);
+    for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+        auto* controller = QtCommon::system->HIDCore().GetEmulatedController(id);
+        if (controller == nullptr) {
+            continue;
+        }
+        const auto* shortcut =
+            hotkey_registry.GetControllerHotkey("Main Window", "Return to Frontend", controller);
+        const auto seq = shortcut != nullptr ? shortcut->ButtonSequence() : ControllerButtonSequence{};
+        controller->ReturnFilter().Configure(
+            {.npad = seq.npad.raw, .home = seq.home.raw, .capture = seq.capture.raw}, gen,
+            [self, alive](u64 event_gen) {
+                if (!alive || !alive->load(std::memory_order_acquire)) {
+                    return;
+                }
+                if (auto* app = QCoreApplication::instance()) {
+                    QMetaObject::invokeMethod(
+                        app,
+                        [self, alive, event_gen] {
+                            if (alive->load(std::memory_order_acquire) && self) {
+                                self->EnterFrontendMenu(event_gen);
+                            }
+                        },
+                        Qt::QueuedConnection);
+                }
+            });
+    }
+}
+
+void MainWindow::ClearReturnToFrontendFilters() {
+    if (!QtCommon::system) {
+        return;
+    }
+    for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+        if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
+            ctrl->ReturnFilter().ClearCallback();
+        }
+    }
+}
+
+void MainWindow::EnterFrontendMenu(u64 session_gen) {
+    if (!emulation_running || !QtCommon::emu_thread) {
+        return;
+    }
+    if (!frontend_return.TryEnterMenu(session_gen, QtCommon::emu_thread->IsRunning(),
+                                      ui->action_Fullscreen->isChecked(),
+                                      ui->action_Single_Window_Mode->isChecked())) {
+        return;
+    }
+    if (QtCommon::system) {
+        for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+            if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
+                ctrl->ReturnFilter().LockForMenu();
+            }
+        }
+    }
+    if (controller_router != nullptr) {
+        controller_router->StopRepeat();
+    }
+    if (frontend_return.PausedByReturn()) {
+        OnPauseGame();
+    }
+    if (frontend_return.WasFullscreen()) {
+        ui->action_Fullscreen->setChecked(false);
+        ToggleFullscreen();
+    }
+    if (!frontend_return.SingleWindow()) {
+        show();
+        raise();
+    }
+    activateWindow();
+    ShowFrontendReturnMenu();
+}
+
+void MainWindow::ShowFrontendReturnMenu() {
+    if (frontend_return.State() != DesktopTheme::FrontendReturnState::InFrontendMenu) {
+        return;
+    }
+    if (frontend_return_menu) {
+        ++frontend_return_menu_gen;
+        frontend_return_menu->close();
+    }
+    const u64 menu_gen = ++frontend_return_menu_gen;
+    const u64 session_gen = frontend_return.SessionGen();
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName(QStringLiteral("frontendReturnMenu"));
+    frontend_return_menu = menu;
+
+    auto handled = std::make_shared<bool>(false);
+
+    menu->addAction(tr("Continue"), this, [this, handled] {
+        *handled = true;
+        LeaveFrontendMenu(true);
+    });
+    menu->addAction(tr("Settings"), this, [this, handled] {
+        *handled = true;
+        OnConfigure();
+        if (frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
+            ShowFrontendReturnMenu();
+        }
+    });
+    menu->addAction(tr("Stop Game"), this, [this, handled] {
+        *handled = true;
+        OnStopGame();
+        if (emulation_running &&
+            frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
+            ShowFrontendReturnMenu();
+        }
+    });
+    connect(menu, &QMenu::aboutToHide, this, [this, handled, menu_gen, session_gen] {
+        QTimer::singleShot(0, this, [this, handled, menu_gen, session_gen] {
+            if (*handled || session_gen != frontend_return.SessionGen() ||
+                menu_gen != frontend_return_menu_gen ||
+                frontend_return.State() != DesktopTheme::FrontendReturnState::InFrontendMenu ||
+                QApplication::activeModalWidget() != nullptr) {
+                return;
+            }
+            LeaveFrontendMenu(true);
+        });
+    });
+
+    menu->popup(mapToGlobal(rect().center()));
+    menu->setFocus();
+}
+
+void MainWindow::LeaveFrontendMenu(bool resume) {
+    const auto leave = frontend_return.LeaveMenu(resume);
+    if (!leave.transitioned) {
+        return;
+    }
+    ++frontend_return_menu_gen;
+    if (frontend_return_menu) {
+        frontend_return_menu->close();
+        frontend_return_menu.clear();
+    }
+    if (leave.restore_fullscreen && emulation_running && !ui->action_Fullscreen->isChecked()) {
+        ui->action_Fullscreen->setChecked(true);
+        ToggleFullscreen();
+    }
+    if (render_window != nullptr) {
+        render_window->activateWindow();
+        render_window->setFocus();
+    }
+    if (QtCommon::system) {
+        for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+            if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
+                ctrl->ReturnFilter().ArmReleaseGuard();
+            }
+        }
+    }
+    if (leave.should_resume && emulation_running && QtCommon::emu_thread &&
+        !QtCommon::emu_thread->IsRunning()) {
+        OnStartGame();
     }
 }
 
@@ -3088,13 +3827,27 @@ bool MainWindow::ConfirmShutdownGame() {
 void MainWindow::OnLoadComplete() {
     loading_screen->OnLoadComplete();
 
-    perf_overlay = new PerformanceOverlay(this);
-    perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
+    perf_overlay = new PerformanceOverlay(this, render_window);
 
-    connect(perf_overlay, &PerformanceOverlay::closed, perf_overlay,
-            [this]() { ui->action_Show_Performance_Overlay->setChecked(false); });
+    connect(perf_overlay, &PerformanceOverlay::closed, perf_overlay, [this]() {
+        if (perf_overlay != nullptr && perf_overlay->isWindow()) {
+            ui->action_Show_Performance_Overlay->setChecked(false);
+        }
+    });
+    // A drop keeps the offset for the active overlay package (overlay_positions).
+    connect(perf_overlay, &PerformanceOverlay::dragged, this, [this](QPoint offset) {
+        std::vector<std::string> problems;
+        auto positions = DesktopTheme::ParseOverlayPositions(
+            UISettings::values.overlay_positions.GetValue(), problems);
+        auto& position = positions[theme_host->Current().overlay_id];
+        position.offset = DesktopTheme::OverlayPoint{offset.x(), offset.y()};
+        UISettings::values.overlay_positions = DesktopTheme::FormatOverlayPositions(positions);
+    });
 
     policies_overlay = new PoliciesOverlay(this, render_window);
+    // Styled before they show, so the first frame already has the theme.
+    PushOverlayTheme();
+    PlacePerformanceOverlay();
     policies_overlay->setVisible(ui->action_Show_Policies_Overlay->isChecked());
 }
 
@@ -3255,20 +4008,47 @@ void MainWindow::ShowFullscreen() {
         window->showNormal();
     };
 
+    game_fullscreen = true;
     if (ui->action_Single_Window_Mode->isChecked()) {
         UISettings::values.geometry = saveGeometry();
+        // Only the game in fullscreen: it leaves the theme's game surface and the composition hides.
+        PlaceGameSurface(emulation_running);
 
         ui->menubar->hide();
         statusBar()->hide();
 
         show_fullscreen(this);
+        const auto sync_fullscreen = [this](const char* phase) {
+            if (!game_fullscreen || !ui->action_Single_Window_Mode->isChecked()) {
+                return;
+            }
+            if (QLayout* layout = ui->centralwidget->layout()) {
+                layout->activate();
+            }
+            if (render_window != nullptr) {
+                render_window->OnFramebufferSizeChanged();
+                const QRect rw = render_window->QWidget::geometry();
+                const auto fb = render_window->GetFramebufferLayout();
+                LOG_INFO(Frontend,
+                         "Fullscreen {} geometry: window={}x{}+{}+{}, render={}x{}+{}+{}, "
+                         "fb={}x{} screen={},{}-{},{}",
+                         phase, width(), height(), x(), y(), rw.width(), rw.height(), rw.x(),
+                         rw.y(), fb.width, fb.height, fb.screen.left, fb.screen.top,
+                         fb.screen.right, fb.screen.bottom);
+            }
+            PlacePerformanceOverlay();
+        };
+        sync_fullscreen("immediate");
+        QTimer::singleShot(0, this, [sync_fullscreen] { sync_fullscreen("settled"); });
     } else {
         UISettings::values.renderwindow_geometry = render_window->saveGeometry();
         show_fullscreen(render_window);
+        PlacePerformanceOverlay();
     }
 }
 
 void MainWindow::HideFullscreen() {
+    game_fullscreen = false;
     if (ui->action_Single_Window_Mode->isChecked()) {
         if (UsingExclusiveFullscreen()) {
             showNormal();
@@ -3281,19 +4061,41 @@ void MainWindow::HideFullscreen() {
             show();
         }
 
-        statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
-        ui->menubar->show();
+        const bool show_status = (status_bar_gate == nullptr || !status_bar_gate->HiddenByTheme()) &&
+                                 ui->action_Show_Status_Bar->isChecked();
+        statusBar()->setVisible(show_status);
+        const bool show_menu = toggle_menu_bar_action != nullptr
+                                   ? toggle_menu_bar_action->isChecked()
+                                   : (theme_host != nullptr ? theme_host->NativeMenuBar() : true);
+        ui->menubar->setVisible(show_menu);
+        // The composition comes back at the window's restored geometry, the game in its surface.
+        PlaceGameSurface(emulation_running);
+        const auto sync_windowed = [this] {
+            if (game_fullscreen || !ui->action_Single_Window_Mode->isChecked()) {
+                return;
+            }
+            if (QLayout* layout = ui->centralwidget->layout()) {
+                layout->activate();
+            }
+            if (render_window != nullptr) {
+                render_window->OnFramebufferSizeChanged();
+            }
+            PlacePerformanceOverlay();
+        };
+        sync_windowed();
+        QTimer::singleShot(0, this, sync_windowed);
     } else {
         if (UsingExclusiveFullscreen()) {
             render_window->showNormal();
             render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
         } else {
             render_window->hide();
-            render_window->setWindowFlags(windowFlags() & ~Qt::FramelessWindowHint);
+            render_window->setWindowFlags(render_window->windowFlags() & ~Qt::FramelessWindowHint);
             render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
             render_window->raise();
             render_window->show();
         }
+        PlacePerformanceOverlay();
     }
 }
 
@@ -3301,25 +4103,66 @@ void MainWindow::ToggleWindowMode() {
     if (ui->action_Single_Window_Mode->isChecked()) {
         // Render in the main window...
         render_window->BackupGeometry();
-        ui->horizontalLayout->addWidget(render_window);
+        // The main layout, or the theme's game surface while a game runs (the composition hides
+        // without one).
+        PlaceGameSurface(emulation_running);
         render_window->setFocusPolicy(Qt::StrongFocus);
         if (emulation_running) {
             render_window->setVisible(true);
             render_window->setFocus();
-            game_list->hide();
         }
 
     } else {
         // Render in a separate window...
-        ui->horizontalLayout->removeWidget(render_window);
-        render_window->setParent(nullptr);
+        PlaceGameSurface(emulation_running); // its own window
         render_window->setFocusPolicy(Qt::NoFocus);
         if (emulation_running) {
             render_window->setVisible(true);
             render_window->RestoreGeometry();
-            game_list->show();
+            LibrarySurface()->show();
         }
     }
+}
+
+void MainWindow::PlaceGameSurface(bool running) {
+    if (!game_surface) {
+        return;
+    }
+    QWidget* slot = theme_host != nullptr ? theme_host->GameSlot() : nullptr;
+    game_surface_state = {ui->action_Single_Window_Mode->isChecked(), running, game_fullscreen,
+                          slot != nullptr};
+    if (theme_host != nullptr) {
+        theme_host->SetGameRunning(running);
+    }
+    const auto plan = DesktopTheme::PlanGameSurface(game_surface_state);
+    if (game_surface->Apply(plan, slot, LibrarySurface()) > 0) {
+        LOG_INFO(Frontend, "Game surface: {} (single window {}, running {}, fullscreen {})",
+                 plan.game == DesktopTheme::GameHome::Slot         ? "theme slot"
+                 : plan.game == DesktopTheme::GameHome::MainLayout ? "main window"
+                                                                   : "own window",
+                 game_surface_state.single_window, running, game_fullscreen);
+    }
+    PlacePerformanceOverlay();
+}
+
+void MainWindow::PlacePerformanceOverlay() {
+    if (perf_overlay == nullptr) {
+        return;
+    }
+    QWidget* slot = theme_host != nullptr ? theme_host->OverlaySlot() : nullptr;
+    // Embedded only while the composition shows; fullscreen and a hidden composition float it again.
+    const bool shown = DesktopTheme::PlanGameSurface(game_surface_state).composition !=
+                       DesktopTheme::CompositionAction::Hide;
+    QWidget* target = shown ? slot : nullptr;
+    if (DesktopTheme::PlaceOverlay(*perf_overlay, target, *this, PerformanceOverlay::FloatingFlags())) {
+        LOG_INFO(Frontend, "Performance overlay: {}", target != nullptr ? "theme slot" : "floating");
+        perf_overlay->Placed();
+    } else if (target == nullptr) {
+        perf_overlay->Placed();
+    }
+    // Docked skin overlays stay visible inside their panel; Ctrl+V toggles only the floating overlay
+    // so hiding it in fullscreen never leaves the skin's monitor panel blank.
+    perf_overlay->setVisible(target != nullptr || ui->action_Show_Performance_Overlay->isChecked());
 }
 
 void MainWindow::ResetWindowSize(u32 width, u32 height) {
@@ -3330,7 +4173,8 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
     } else {
         const bool show_status_bar = ui->action_Show_Status_Bar->isChecked();
         const auto status_bar_height = show_status_bar ? statusBar()->height() : 0;
-        resize(height / aspect_ratio, height + menuBar()->height() + status_bar_height);
+        const auto menu_bar_height = menuBar()->isVisible() ? menuBar()->height() : 0;
+        resize(height / aspect_ratio, height + menu_bar_height + status_bar_height);
     }
 }
 
@@ -3347,70 +4191,497 @@ void MainWindow::ResetWindowSize1080() {
 }
 
 void MainWindow::SetGameListMode(Settings::GameListMode mode) {
-    ui->action_Grid_View->setChecked(mode == Settings::GameListMode::GridView);
-    ui->action_Tree_View->setChecked(mode == Settings::GameListMode::TreeView);
-    ui->action_Carousel_View->setChecked(mode == Settings::GameListMode::CarouselView);
-
     UISettings::values.game_list_mode = mode;
-    ui->action_Show_Game_Name->setEnabled(mode != Settings::GameListMode::TreeView);
-
     CheckIconSize();
-    game_list->ResetViewMode();
-}
-
-void MainWindow::SetGridView() {
-    SetGameListMode(Settings::GameListMode::GridView);
-}
-
-void MainWindow::SetTreeView() {
-    SetGameListMode(Settings::GameListMode::TreeView);
-}
-
-void MainWindow::SetCarouselView() {
-    SetGameListMode(Settings::GameListMode::CarouselView);
-}
-
-void MainWindow::CheckIconSize() {
-    // When in grid/carousel view mode, with text off
-    // there is no point in having icons turned off
-    auto actions = game_size_actions->actions();
-    if (UISettings::values.game_list_mode.GetValue() != Settings::GameListMode::TreeView &&
-        !UISettings::values.show_game_name.GetValue()) {
-        u32 newSize = UISettings::values.game_icon_size.GetValue();
-        if (newSize == 0) {
-            newSize = 64;
-            UISettings::values.game_icon_size.SetValue(newSize);
-        }
-
-        // Then disable the "none" action and update that menu.
-        for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-            const auto current_size = newSize;
-            const auto size = default_game_icon_sizes[i].first;
-            if (current_size == size)
-                actions.at(i)->setChecked(true);
-        }
-
-        // Update this if you add anything before None.
-        actions.at(0)->setEnabled(false);
+    if (theme_host != nullptr) {
+        // The saved mode picks the collection view of a theme without a saved variant.
+        ApplyTheme(false);
     } else {
-        actions.at(0)->setEnabled(true);
+        game_list->ResetViewMode();
     }
 }
 
-void MainWindow::ToggleShowGameName() {
-    auto& setting = UISettings::values.show_game_name;
-    const bool newValue = !setting.GetValue();
-    ui->action_Show_Game_Name->setChecked(newValue);
-    setting.SetValue(newValue);
+void MainWindow::CheckIconSize() {
+    // In grid and carousel views without names an entry with no icon shows nothing, so the size
+    // "None" (0) falls back to the standard 64.
+    if (UISettings::values.game_list_mode.GetValue() != Settings::GameListMode::TreeView &&
+        !UISettings::values.show_game_name.GetValue() &&
+        UISettings::values.game_icon_size.GetValue() == 0) {
+        UISettings::values.game_icon_size.SetValue(64);
+    }
+}
 
-    CheckIconSize();
+// The list mode that names the same view as a library variant (the inverse of GameListModeName):
+// "grid" and "carousel" are those modes, the base layout and any other variant are the tree.
+static Settings::GameListMode GameListModeForVariant(std::string_view variant) {
+    if (variant == "grid") {
+        return Settings::GameListMode::GridView;
+    }
+    if (variant == "carousel") {
+        return Settings::GameListMode::CarouselView;
+    }
+    return Settings::GameListMode::TreeView;
+}
 
-    game_list->UpdateIconSizes();
-    game_list->RefreshGameDirectory();
+std::optional<QString> MainWindow::ApplyThemeChoice(const DesktopTheme::ThemeChoice& picked) {
+    const auto choice =
+        DesktopTheme::ChoiceForMode(picked, GameListModeName(), theme_host->Packages());
+    // The overlay layer first: a package that does not resolve leaves everything as it was.
+    const auto overlay = DesktopTheme::ResolveOverlayChoice(theme_host->Packages(), choice);
+    if (const auto* problem = std::get_if<DesktopTheme::OverlayResolveError>(&overlay)) {
+        LOG_ERROR(Frontend, "Theme '{}' not applied: {} {}", problem->package, problem->json_path,
+                  problem->message);
+        return tr("The theme \"%1\" could not be applied (%2): %3")
+            .arg(QString::fromStdString(problem->package),
+                 QString::fromStdString(problem->json_path),
+                 QString::fromStdString(problem->message));
+    }
+    const auto previous = theme_host->Current();
+    if (DesktopTheme::SameWindowLayers(previous, choice) && previous != choice) {
+        // Only the overlay changed: the window keeps its composition.
+        if (!theme_host->SetOverlay(choice, true)) {
+            return tr("The overlay theme cannot be changed while another theme change runs.");
+        }
+        overlay_settings = std::get<DesktopTheme::OverlaySettings>(overlay);
+        PushOverlayTheme();
+        LOG_INFO(Frontend, "Theme applied: {}", DesktopTheme::FormatChoice(choice));
+        return std::nullopt;
+    }
+    const QSize ui_size = ui->centralwidget->size();
+    const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
+    if (const auto problem = theme_host->Preview(choice, ui_size, library_size)) {
+        theme_host->Cancel();
+        LOG_ERROR(Frontend, "Theme '{}' not applied: {} {}", problem->package, problem->json_path,
+                  problem->message);
+        return tr("The theme \"%1\" could not be applied (%2): %3")
+            .arg(QString::fromStdString(problem->package),
+                 QString::fromStdString(problem->json_path),
+                 QString::fromStdString(problem->message));
+    }
+    theme_host->Commit();
+    overlay_settings = std::get<DesktopTheme::OverlaySettings>(overlay);
+    PushOverlayTheme();
+    LOG_INFO(Frontend, "Theme applied: {}", DesktopTheme::FormatChoice(choice));
+    return std::nullopt;
+}
+
+void MainWindow::PopulateThemesMenu() {
+    QMenu* menu = ui->menu_View_Themes;
+    // clear() deletes only the actions this menu owns; a submenu made by addMenu() is a child QMenu
+    // that owns its own action, so it would survive and pile up on every aboutToShow.
+    qDeleteAll(menu->findChildren<QMenu*>(Qt::FindDirectChildrenOnly));
+    menu->clear();
+    const auto& packages = theme_host->Packages();
+    const DesktopTheme::ThemeChoice current = theme_host->Current();
+    const auto label = [](const std::string& name, const std::string& id) {
+        return QString::fromStdString(name.empty() ? id : name);
+    };
+    const auto apply = [this](const DesktopTheme::ThemeChoice& choice) {
+        if (const auto problem = ApplyThemeChoice(choice)) {
+            QMessageBox::warning(this, tr("Theme"), *problem);
+        }
+    };
+    const auto add_checked = [](QMenu* parent, QActionGroup* group, const QString& text,
+                                bool checked) {
+        QAction* action = parent->addAction(text);
+        action->setCheckable(true);
+        action->setChecked(checked);
+        group->addAction(action);
+        return action;
+    };
+
+    // One submenu per layer, one entry per package that declares it. A package with variants or
+    // option groups opens its own submenu with them, in the same tree (user, 2026-11-30): picking one
+    // there chooses that package with that setting. A single group without variants is listed flat.
+    using OptionMap = std::map<std::string, std::string>;
+    const auto add_package = [&](QMenu* layer_menu, QActionGroup* packages_group,
+                                 const DesktopTheme::Manifest& package, bool active,
+                                 const std::vector<std::string>& variant_names,
+                                 const QString& variants_title, const QString& base_variant,
+                                 const std::string& active_variant,
+                                 const auto& groups,
+                                 const OptionMap& active_options,
+                                 std::function<DesktopTheme::ThemeChoice()> pick,
+                                 std::function<void(DesktopTheme::ThemeChoice, std::string)> apply_variant,
+                                 std::function<void(DesktopTheme::ThemeChoice&, const std::string&,
+                                                    const std::string&)>
+                                     set_option) {
+        const QString name = label(package.name, package.id);
+        if (variant_names.empty() && groups.empty()) {
+            QAction* action = add_checked(layer_menu, packages_group, name, active);
+            connect(action, &QAction::triggered, this, [apply, pick] { apply(pick()); });
+            return;
+        }
+        QMenu* package_menu = layer_menu->addMenu(name);
+        package_menu->menuAction()->setCheckable(true);
+        package_menu->menuAction()->setChecked(active);
+        packages_group->addAction(package_menu->menuAction());
+        // The current settings of the active package; another package starts on its defaults.
+        const auto base = [this, active, pick] { return active ? theme_host->Current() : pick(); };
+        const bool flat = variant_names.empty() || groups.empty();
+        if (!variant_names.empty()) {
+            QMenu* variants_menu = flat ? package_menu : package_menu->addMenu(variants_title);
+            auto* variants_group = new QActionGroup(variants_menu);
+            for (const auto& variant : variant_names) {
+                QAction* action = add_checked(
+                    variants_menu, variants_group,
+                    variant.empty() ? base_variant : QString::fromStdString(variant),
+                    active && active_variant == variant);
+                connect(action, &QAction::triggered, this,
+                        [base, apply_variant, variant] { apply_variant(base(), variant); });
+            }
+        }
+        for (const auto& group : groups) {
+            QMenu* group_menu = flat && groups.size() == 1 ? package_menu
+                                                           : package_menu->addMenu(label(group.name, group.id));
+            auto* choices_group = new QActionGroup(group_menu);
+            const auto it = active_options.find(group.id);
+            const std::string& selected = it != active_options.end() ? it->second : group.default_choice;
+            for (const auto& option : group.choices) {
+                QAction* action = add_checked(group_menu, choices_group, label(option.name, option.id),
+                                              active && option.id == selected);
+                connect(action, &QAction::triggered, this,
+                        [apply, base, set_option, group_id = group.id, option_id = option.id] {
+                            DesktopTheme::ThemeChoice choice = base();
+                            set_option(choice, group_id, option_id);
+                            apply(choice);
+                        });
+            }
+        }
+    };
+    const auto variant_names_of = [](const auto& variants) {
+        std::vector<std::string> names;
+        if (!variants.empty()) {
+            names.emplace_back(); // the base layout comes first
+            for (const auto& [name, unused] : variants) {
+                names.push_back(name);
+            }
+        }
+        return names;
+    };
+
+    const auto apply_library_variant = [this](DesktopTheme::ThemeChoice choice, std::string name) {
+        // The list mode follows, so ChoiceForMode and the code that reads the mode agree
+        // with the variant picked here.
+        const auto previous_mode = UISettings::values.game_list_mode.GetValue();
+        UISettings::values.game_list_mode = GameListModeForVariant(name);
+        choice.library_variant = std::move(name);
+        if (const auto problem = ApplyThemeChoice(choice)) {
+            // The theme kept its old variant, so the list mode goes back with it.
+            UISettings::values.game_list_mode = previous_mode;
+            QMessageBox::warning(this, tr("Theme"), *problem);
+            return;
+        }
+        CheckIconSize();
+    };
+
+    // Unified themes at the top: every package that styles the window or the library. Picking one
+    // applies all layers it declares, and shared option groups stay in sync across its layers.
+    auto* unified_group = new QActionGroup(menu);
+    for (const auto& package : packages) {
+        if (!package.ui && !package.library) {
+            continue;
+        }
+        const bool active = (!package.ui || current.ui_id == package.id) &&
+                            (!package.library || current.library_id == package.id);
+        const auto pick_pkg = [this, id = package.id] {
+            return DesktopTheme::PickPackage(theme_host->Current(), id, theme_host->Packages()).choice;
+        };
+        const auto variants =
+            package.library ? variant_names_of(package.library->variants) : std::vector<std::string>{};
+        std::vector<DesktopTheme::OptionGroup> unified_options;
+        const auto append_unique = [&](const std::vector<DesktopTheme::OptionGroup>& src) {
+            for (const auto& g : src) {
+                if (std::ranges::none_of(unified_options, [&](const auto& e) { return e.id == g.id; })) {
+                    unified_options.push_back(g);
+                }
+            }
+        };
+        if (package.ui) {
+            append_unique(package.ui->options);
+        }
+        if (package.library) {
+            append_unique(package.library->options);
+        }
+        OptionMap active_options = current.library_options;
+        for (const auto& [k, v] : current.ui_options) {
+            active_options[k] = v;
+        }
+        const QString name = label(package.name, package.id);
+        if (variants.empty() && unified_options.empty()) {
+            QAction* action = add_checked(menu, unified_group, name, active);
+            connect(action, &QAction::triggered, this, [apply, pick_pkg] { apply(pick_pkg()); });
+            continue;
+        }
+        QMenu* package_menu = menu->addMenu(name);
+        package_menu->menuAction()->setCheckable(true);
+        package_menu->menuAction()->setChecked(active);
+        unified_group->addAction(package_menu->menuAction());
+        const auto base = [this, active, pick_pkg] { return active ? theme_host->Current() : pick_pkg(); };
+        const bool flat = variants.empty() || unified_options.empty();
+        if (!active && !(flat && unified_options.size() == 1)) {
+            QAction* use_default = package_menu->addAction(tr("Use %1").arg(name));
+            connect(use_default, &QAction::triggered, this, [apply, pick_pkg] { apply(pick_pkg()); });
+            package_menu->addSeparator();
+        }
+        if (!variants.empty()) {
+            QMenu* variants_menu = flat ? package_menu : package_menu->addMenu(tr("&Layout"));
+            auto* variants_group = new QActionGroup(variants_menu);
+            for (const auto& variant : variants) {
+                QAction* action = add_checked(
+                    variants_menu, variants_group,
+                    variant.empty() ? tr("Base layout") : QString::fromStdString(variant),
+                    active && current.library_variant == variant);
+                connect(action, &QAction::triggered, this,
+                        [base, apply_library_variant, variant] { apply_library_variant(base(), variant); });
+            }
+        }
+        for (const auto& group : unified_options) {
+            QMenu* group_menu = flat && unified_options.size() == 1
+                                    ? package_menu
+                                    : package_menu->addMenu(label(group.name, group.id));
+            auto* choices_group = new QActionGroup(group_menu);
+            const auto it = active_options.find(group.id);
+            const std::string& selected = it != active_options.end() ? it->second : group.default_choice;
+            for (const auto& option : group.choices) {
+                QAction* action = add_checked(group_menu, choices_group, label(option.name, option.id),
+                                              active && option.id == selected);
+                connect(action, &QAction::triggered, this,
+                        [this, apply, base, pkg_id = package.id, group_id = group.id,
+                         option_id = option.id] {
+                            DesktopTheme::ThemeChoice choice = base();
+                            DesktopTheme::SyncSharedOption(choice, pkg_id, group_id, option_id,
+                                                           theme_host->Packages());
+                            apply(choice);
+                        });
+            }
+        }
+    }
+
+    menu->addSeparator();
+
+    // Mix layers: independent Interface and Library pickers for combining different packages.
+    QMenu* mix_menu = menu->addMenu(tr("&Mix layers"));
+    for (const bool library : {false, true}) {
+        QMenu* layer_menu = mix_menu->addMenu(library ? tr("&Library") : tr("&Interface"));
+        auto* packages_group = new QActionGroup(layer_menu);
+        const auto& current_id = library ? current.library_id : current.ui_id;
+        for (const auto& package : packages) {
+            const auto& layer = library ? package.library : package.ui;
+            if (!layer) {
+                continue;
+            }
+            const auto pick = [this, library, id = package.id] {
+                DesktopTheme::ThemeChoice choice = theme_host->Current();
+                // A newly chosen package starts on its defaults, as in the Configure picker.
+                if (library) {
+                    choice.library_id = id;
+                    choice.library_variant.clear();
+                    choice.library_options.clear();
+                    return choice;
+                }
+                // A package's own library and overlay come along with its interface (8.6 item 5).
+                const auto picked = DesktopTheme::PickInterface(choice, id, theme_host->Packages());
+                if (const auto note = DesktopTheme::JoinedLayersNote(picked); !note.empty()) {
+                    LOG_INFO(Frontend, "{}", note);
+                }
+                return picked.choice;
+            };
+            add_package(layer_menu, packages_group, package, package.id == current_id,
+                        library ? variant_names_of(layer->variants) : std::vector<std::string>{},
+                        tr("&Layout"), tr("Base layout"), current.library_variant, layer->options,
+                        library ? current.library_options : current.ui_options, pick,
+                        apply_library_variant,
+                        [library](DesktopTheme::ThemeChoice& choice, const std::string& group,
+                                  const std::string& option) {
+                            (library ? choice.library_options : choice.ui_options)[group] = option;
+                        });
+        }
+    }
+
+    // Overlay: the packages that declare the layer (with their variants and option groups), then the
+    // player's blocks and position for it.
+    QMenu* overlay_menu = menu->addMenu(tr("&Overlay"));
+    auto* overlay_packages = new QActionGroup(overlay_menu);
+    for (const auto& package : packages) {
+        if (!package.overlay) {
+            continue;
+        }
+        add_package(
+            overlay_menu, overlay_packages, package, package.id == current.overlay_id,
+            variant_names_of(package.overlay->variants), tr("&Variant"), tr("Base"),
+            current.overlay_variant, package.overlay->options, current.overlay_options,
+            [this, id = package.id] {
+                DesktopTheme::ThemeChoice choice = theme_host->Current();
+                choice.overlay_id = id;
+                choice.overlay_variant.clear();
+                choice.overlay_options.clear();
+                return choice;
+            },
+            [apply](DesktopTheme::ThemeChoice choice, std::string name) {
+                choice.overlay_variant = std::move(name);
+                apply(choice);
+            },
+            [](DesktopTheme::ThemeChoice& choice, const std::string& group, const std::string& option) {
+                choice.overlay_options[group] = option;
+            });
+    }
+    overlay_menu->addSeparator();
+    AddOverlayPlayerMenus(overlay_menu);
+
+    // Panels of the interface: checked while shown; a closed one comes back from here.
+    QMenu* panels_menu = menu->addMenu(tr("&Panels"));
+    const auto panels = theme_host->Panels();
+    panels_menu->setEnabled(!panels.empty());
+    for (const auto& panel : panels) {
+        QAction* action = panels_menu->addAction(
+            panel.title.isEmpty() ? QString::fromStdString(panel.id) : panel.title);
+        action->setCheckable(true);
+        action->setChecked(panel.state != DesktopTheme::PanelState::Closed);
+        connect(action, &QAction::toggled, this, [this, id = panel.id](bool shown) {
+            theme_host->ChangePanel(id, shown ? DesktopTheme::PanelEvent::Show
+                                              : DesktopTheme::PanelEvent::Close);
+        });
+    }
+
+    menu->addSeparator();
+    if (toggle_menu_bar_action != nullptr) {
+        menu->addAction(toggle_menu_bar_action);
+    }
+    menu->addAction(ui->action_Reload_Theme);
+    QAction* settings = menu->addAction(tr("&Appearance settings..."));
+    connect(settings, &QAction::triggered, this, [this] { OpenConfigure(true); });
+}
+
+void MainWindow::AddOverlayPlayerMenus(QMenu* overlay_menu) {
+    using DesktopTheme::OverlayAnchor;
+    using DesktopTheme::OverlayBlock;
+    const std::string package = theme_host->Current().overlay_id;
+    std::vector<std::string> problems;
+    const auto hidden_all =
+        DesktopTheme::ParseOverlayHiddenBlocks(UISettings::values.overlay_hidden_blocks.GetValue(), problems);
+    const auto positions =
+        DesktopTheme::ParseOverlayPositions(UISettings::values.overlay_positions.GetValue(), problems);
+    for (const auto& problem : problems) {
+        LOG_WARNING(Frontend, "{}", problem);
+    }
+
+    // Blocks: each block the package shows, checked while the player keeps it on.
+    const auto block_label = [](OverlayBlock block) {
+        switch (block) {
+        case OverlayBlock::Header:
+            return tr("Time up");
+        case OverlayBlock::Fps:
+            return tr("FPS");
+        case OverlayBlock::Frametime:
+            return tr("Frame time");
+        case OverlayBlock::Graph:
+            return tr("FPS graph");
+        case OverlayBlock::Threads:
+            return tr("Threads");
+        case OverlayBlock::Tail:
+            return tr("Tail (1% low, >40 ms)");
+        case OverlayBlock::Settling:
+            return tr("Settling");
+        case OverlayBlock::Shaders:
+            return tr("Shaders building");
+        case OverlayBlock::Vram:
+            return tr("Video memory");
+        case OverlayBlock::Policies:
+            return tr("Policies");
+        case OverlayBlock::Stats:
+            return tr("Stats selection");
+        case OverlayBlock::Ram:
+            return tr("Emulator memory");
+        case OverlayBlock::RamFree:
+            return tr("Free system memory");
+        case OverlayBlock::Cpu:
+            return tr("Emulator CPU");
+        case OverlayBlock::VramFree:
+            return tr("Free video memory");
+        }
+        const auto name = DesktopTheme::OverlayBlockName(block);
+        return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
+    };
+    QMenu* blocks_menu = overlay_menu->addMenu(tr("&Blocks"));
+    const auto hidden_it = hidden_all.find(package);
+    for (const auto block : overlay_settings.blocks) {
+        QAction* action = blocks_menu->addAction(block_label(block));
+        action->setCheckable(true);
+        action->setChecked(hidden_it == hidden_all.end() ||
+                           std::ranges::find(hidden_it->second, block) == hidden_it->second.end());
+        connect(action, &QAction::toggled, this, [this, package, block](bool shown) {
+            std::vector<std::string> ignored;
+            auto hidden =
+                DesktopTheme::ParseOverlayHiddenBlocks(UISettings::values.overlay_hidden_blocks.GetValue(), ignored);
+            auto& list = hidden[package];
+            std::erase(list, block);
+            if (!shown) {
+                list.push_back(block);
+            }
+            UISettings::values.overlay_hidden_blocks = DesktopTheme::FormatOverlayHiddenBlocks(hidden);
+            PushOverlayTheme();
+        });
+    }
+
+    // Position: the anchors, the package's own checked until the player picks another.
+    const auto position_it = positions.find(package);
+    const DesktopTheme::OverlayPlayerPosition position =
+        position_it != positions.end() ? position_it->second : DesktopTheme::OverlayPlayerPosition{};
+    const OverlayAnchor anchor = position.anchor.value_or(overlay_settings.anchor);
+    QMenu* position_menu = overlay_menu->addMenu(tr("&Position"));
+    auto* anchors = new QActionGroup(position_menu);
+    const std::array<QString, 8> anchor_labels{tr("Top left"),   tr("Top"),         tr("Top right"),
+                                               tr("Left"),       tr("Right"),       tr("Bottom left"),
+                                               tr("Bottom"),     tr("Bottom right")};
+    for (std::size_t i = 0; i < DesktopTheme::OverlayAnchorNames.size(); ++i) {
+        const OverlayAnchor each = DesktopTheme::OverlayAnchorNames[i].first;
+        QAction* action = position_menu->addAction(anchor_labels[i]);
+        action->setCheckable(true);
+        action->setChecked(each == anchor);
+        anchors->addAction(action);
+        connect(action, &QAction::triggered, this, [this, package, each] {
+            std::vector<std::string> ignored;
+            auto saved =
+                DesktopTheme::ParseOverlayPositions(UISettings::values.overlay_positions.GetValue(), ignored);
+            // A new anchor starts at its own place: the old drag was relative to the old one.
+            saved[package] = DesktopTheme::OverlayPlayerPosition{each, {}};
+            UISettings::values.overlay_positions = DesktopTheme::FormatOverlayPositions(saved);
+            PushOverlayTheme();
+        });
+    }
+    QAction* reset = overlay_menu->addAction(tr("&Reset position"));
+    reset->setEnabled(position.offset != DesktopTheme::OverlayPoint{});
+    connect(reset, &QAction::triggered, this, [this, package] {
+        std::vector<std::string> ignored;
+        auto saved =
+            DesktopTheme::ParseOverlayPositions(UISettings::values.overlay_positions.GetValue(), ignored);
+        saved[package].offset = {};
+        UISettings::values.overlay_positions = DesktopTheme::FormatOverlayPositions(saved);
+        PushOverlayTheme();
+    });
 }
 
 void MainWindow::OnConfigure() {
-    const auto old_theme = UISettings::values.theme;
+    OpenConfigure(false);
+}
+
+// Shows the page that holds ConfigureUi (General -> UI, the dialog's first section) by walking the
+// dialog's tab widgets, so the dialog needs no tab-selection API of its own.
+static void SelectAppearanceTab(QDialog& dialog) {
+    const auto* page = dialog.findChild<QWidget*>(QStringLiteral("ConfigureUi"));
+    for (auto* tabs : dialog.findChildren<QTabWidget*>()) {
+        for (int i = 0; page != nullptr && i < tabs->count(); ++i) {
+            if (tabs->widget(i)->isAncestorOf(page)) {
+                tabs->setCurrentIndex(i);
+                return;
+            }
+        }
+    }
+    LOG_WARNING(Frontend, "Appearance settings: the UI page was not found in the dialog");
+}
+
+void MainWindow::OpenConfigure(bool appearance_tab) {
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
     const auto old_language_index = Settings::values.language_index.GetValue();
     const bool old_gamemode = UISettings::values.enable_gamemode.GetValue();
@@ -3419,13 +4690,28 @@ void MainWindow::OnConfigure() {
 #endif
 
     Settings::SetConfiguringGlobal(true);
+    DesktopTheme::AppearancePicker::Context theme;
+    theme.packages = {theme_host->Packages(), theme_external_roots};
+    theme.current = theme_host->Current();
+    theme.apply = [this](const DesktopTheme::ThemeChoice& picked) { return ApplyThemeChoice(picked); };
+    theme.reload = [this] {
+        OnReloadTheme();
+        return DesktopTheme::AppearancePicker::Packages{theme_host->Packages(), theme_external_roots};
+    };
+    theme.themes_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes";
+    theme.recovery_note = theme_recovery_note;
     ConfigureDialog configure_dialog(this, hotkey_registry, input_subsystem.get(),
-                                     vk_device_records, *QtCommon::system,
+                                     vk_device_records, *QtCommon::system, std::move(theme),
                                      !multiplayer_state->IsHostingPublicRoom());
     connect(&configure_dialog, &ConfigureDialog::LanguageChanged, this,
             &MainWindow::OnLanguageChanged);
     connect(&configure_dialog, &ConfigureDialog::ExternalContentDirsChanged, this,
             &MainWindow::OnGameListRefresh);
+    if (appearance_tab) {
+        SelectAppearanceTab(configure_dialog);
+    }
+    const auto old_game_icon_size = UISettings::values.game_icon_size.GetValue();
+    const bool old_show_game_name = UISettings::values.show_game_name.GetValue();
 
     const auto result = configure_dialog.exec();
     if (result != QDialog::Accepted && !UISettings::values.configuration_applied &&
@@ -3438,6 +4724,9 @@ void MainWindow::OnConfigure() {
         // This is here to avoid applying changes if the user hit Apply, made some changes, then hit
         // Cancel
         configure_dialog.ApplyConfiguration();
+        if (emulation_running) {
+            ConfigureReturnToFrontendFilters();
+        }
     } else if (UISettings::values.reset_to_defaults) {
         LOG_INFO(Frontend, "Resetting all settings to defaults");
         if (!Common::FS::RemoveFile(config->GetConfigFilePath())) {
@@ -3472,9 +4761,6 @@ void MainWindow::OnConfigure() {
     }
     InitializeHotkeys();
 
-    if (UISettings::values.theme != old_theme) {
-        UpdateUITheme();
-    }
     if (UISettings::values.enable_discord_presence.GetValue() != old_discord_presence) {
         SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
     }
@@ -3493,6 +4779,13 @@ void MainWindow::OnConfigure() {
 
     emit UpdateThemedIcons();
 
+    if (UISettings::values.game_icon_size.GetValue() != old_game_icon_size ||
+        UISettings::values.show_game_name.GetValue() != old_show_game_name) {
+        CheckIconSize();
+        game_list->UpdateIconSizes();
+    }
+
+    ApplyImageSourceOrder();
     const auto reload = UISettings::values.is_game_list_reload_pending.exchange(false);
     if (reload || Settings::values.language_index.GetValue() != old_language_index) {
         game_list->PopulateAsync(UISettings::values.game_dirs);
@@ -3633,7 +4926,6 @@ void MainWindow::OnMute() {
 }
 
 void MainWindow::OnDecreaseVolume() {
-    Settings::values.audio_muted = false;
     const auto current_volume = static_cast<s32>(Settings::values.volume.GetValue());
     int step = 5;
     if (current_volume <= 30) {
@@ -3642,12 +4934,10 @@ void MainWindow::OnDecreaseVolume() {
     if (current_volume <= 6) {
         step = 1;
     }
-    Settings::values.volume.SetValue((std::max)(current_volume - step, 0));
-    UpdateVolumeUI();
+    SetVolume((std::max)(current_volume - step, 0));
 }
 
 void MainWindow::OnIncreaseVolume() {
-    Settings::values.audio_muted = false;
     const auto current_volume = static_cast<s32>(Settings::values.volume.GetValue());
     int step = 5;
     if (current_volume < 30) {
@@ -3656,8 +4946,29 @@ void MainWindow::OnIncreaseVolume() {
     if (current_volume < 6) {
         step = 1;
     }
-    Settings::values.volume.SetValue(current_volume + step);
+    SetVolume(current_volume + step);
+}
+
+void MainWindow::SetVolume(int percent) {
+    // Choosing a volume unmutes, as the slider always did; the hotkeys and the wheel did the same.
+    Settings::values.audio_muted = false;
+    Settings::values.volume.SetValue(static_cast<u8>(std::clamp(percent, 0, 200)));
     UpdateVolumeUI();
+}
+
+void MainWindow::SetVSyncMode(Settings::VSyncMode mode) {
+    // In the scope the setting is in (global, or the running game's own config); applied when the
+    // swapchain is next created, as after OK in Configure -> Graphics (8.22 item 4).
+    Settings::values.vsync_mode.SetValue(mode);
+    if (theme_settings != nullptr) {
+        theme_settings->NotifyChanged("video.vsync");
+    }
+}
+
+void MainWindow::SetAntiAliasing(Settings::AntiAliasing mode) {
+    Settings::values.anti_aliasing.SetValue(mode);
+    aa_status_button->setChecked(true);
+    UpdateAAText();
 }
 
 void MainWindow::OnToggleAdaptingFilter() {
@@ -3738,6 +5049,8 @@ void MainWindow::OpenPerGameConfiguration(u64 title_id, const std::string& file_
     if (!is_powered_on) {
         config->SaveAllValues();
     }
+    // The game's own VSync, or the global one again (8.22 item 5).
+    UpdateVSyncOptions();
 }
 
 void MainWindow::OnLoadAmiibo() {
@@ -3900,8 +5213,9 @@ void MainWindow::OnToggleStatusBar() {
 }
 
 void MainWindow::OnTogglePerfOverlay() {
-    if (perf_overlay)
+    if (perf_overlay != nullptr && perf_overlay->isWindow()) {
         perf_overlay->setVisible(ui->action_Show_Performance_Overlay->isChecked());
+    }
 }
 
 void MainWindow::OnTogglePoliciesOverlay() {
@@ -4211,8 +5525,12 @@ void MainWindow::UpdateStatusBar() {
         u64 vram_budget{};
         const bool vram_known = QtCommon::system->GPU().Renderer().QueryVideoMemory(vram_used, vram_budget);
         perf_overlay->setHostContext(shaders_building, vram_known, vram_used, vram_budget);
+        if (const auto host = SampleHostMetrics(perf_overlay->wantsHostMetrics())) {
+            perf_overlay->setHostMetrics(*host);
+        }
         emit statsUpdated(results, shader_notify);
     }
+    PublishThemeStatus(&results, shaders_building);
     // The policies panel has its own action: it updates whenever it is visible, whatever the performance overlay does.
     if (policies_overlay != nullptr && policies_overlay->isVisible()) {
         policies_overlay->updatePolicies();
@@ -4253,10 +5571,178 @@ void MainWindow::UpdateStatusBar() {
     firmware_label->setVisible(false);
 }
 
+std::optional<DesktopTheme::HostMetrics> MainWindow::SampleHostMetrics(bool wanted) {
+    if (!wanted) {
+        return std::nullopt;
+    }
+    // One sample per update for every consumer: the overlay asks first and the status leaves reuse it.
+    const auto now = std::chrono::steady_clock::now();
+    if (!host_last || now - host_last_at > std::chrono::milliseconds{250}) {
+        if (now - host_last_at > std::chrono::seconds{2}) {
+            host_sampler.Reset(); // a gap in sampling: the CPU share starts a new window
+        }
+        host_last = host_sampler.Sample();
+        host_last_at = now;
+    }
+    return host_last;
+}
+
+// The status leaf mirrors the input layer's battery levels; the order is the contract of the cast.
+static_assert(static_cast<u32>(DesktopTheme::BatteryLevel::None) == static_cast<u32>(Common::Input::BatteryLevel::None) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Empty) == static_cast<u32>(Common::Input::BatteryLevel::Empty) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Critical) == static_cast<u32>(Common::Input::BatteryLevel::Critical) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Low) == static_cast<u32>(Common::Input::BatteryLevel::Low) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Medium) == static_cast<u32>(Common::Input::BatteryLevel::Medium) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Full) == static_cast<u32>(Common::Input::BatteryLevel::Full) &&
+              static_cast<u32>(DesktopTheme::BatteryLevel::Charging) == static_cast<u32>(Common::Input::BatteryLevel::Charging));
+
+void MainWindow::PublishThemeStatus(const Core::PerfStatsResults* results, int shaders_building) {
+    using DesktopTheme::StatusField;
+    if (theme_host == nullptr || isMinimized()) {
+        return;
+    }
+    const auto fields = theme_host->ShownStatusFields();
+    if (fields.empty()) {
+        return; // no leaf on screen: nothing is read
+    }
+    const auto wants = [&](StatusField field) { return std::ranges::find(fields, field) != fields.end(); };
+    const bool running = results != nullptr && QtCommon::system->IsPoweredOn();
+    DesktopTheme::StatusSnapshot snap;
+    constexpr double MIB = 1024.0 * 1024.0;
+    const auto mib = [](std::uint64_t bytes) { return static_cast<double>(bytes) / MIB; };
+
+    // Fields of the running game; without one they stay empty and show a dash.
+    if (running) {
+        snap[StatusField::GameTitle] = theme_game_title;
+        const auto up = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() -
+                                                                          theme_game_started)
+                            .count();
+        snap[StatusField::ActiveTime] = up >= 3600 ? QStringLiteral("%1:%2:%3")
+                                                         .arg(up / 3600)
+                                                         .arg((up / 60) % 60, 2, 10, QLatin1Char('0'))
+                                                         .arg(up % 60, 2, 10, QLatin1Char('0'))
+                                                   : QStringLiteral("%1:%2")
+                                                         .arg(up / 60, 2, 10, QLatin1Char('0'))
+                                                         .arg(up % 60, 2, 10, QLatin1Char('0'));
+        snap[StatusField::Fps] = tr("%1 FPS").arg(std::round(results->average_game_fps), 0, 'f', 0);
+        snap[StatusField::FrameTime] = tr("%1 ms").arg(results->frametime * 1000.0, 0, 'f', 2);
+        snap[StatusField::Speed] = tr("%1%").arg(results->emulation_speed * 100.0, 0, 'f', 0);
+        const float factor = Settings::values.resolution_info.up_factor;
+        snap[StatusField::Scale] = tr("%1x").arg(factor);
+        const bool docked = Settings::IsDockedMode();
+        const u32 width = docked ? Layout::ScreenDocked::Width : Layout::ScreenUndocked::Width;
+        const u32 height = docked ? Layout::ScreenDocked::Height : Layout::ScreenUndocked::Height;
+        snap[StatusField::Resolution] = QStringLiteral("%1x%2")
+                                            .arg(static_cast<u32>(std::lround(width * factor)))
+                                            .arg(static_cast<u32>(std::lround(height * factor)));
+        if (wants(StatusField::Vram) || wants(StatusField::VramFree)) {
+            u64 used{};
+            u64 budget{};
+            if (QtCommon::system->GPU().Renderer().QueryVideoMemory(used, budget) && budget != 0) {
+                snap[StatusField::Vram] = tr("%1 / %2 MiB").arg(mib(used), 0, 'f', 0).arg(mib(budget), 0, 'f', 0);
+                snap[StatusField::VramFree] = tr("%1 MiB").arg(mib(budget > used ? budget - used : 0), 0, 'f', 0);
+            }
+        }
+    }
+    // Settings and the host: known with or without a game.
+    const auto lookup_text = [](const auto& map, const auto key, const char* name) -> QString {
+        if (const auto it = map.find(key); it != map.end()) {
+            return it->second;
+        }
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in {}", static_cast<int>(key), name);
+        return {};
+    };
+    const QString rev = QString::fromUtf8(Common::g_scm_rev);
+    snap[StatusField::BuildName] =
+        rev.isEmpty() ? QString::fromUtf8(Common::g_build_fullname)
+                      : QStringLiteral("%1 %2")
+                            .arg(QString::fromUtf8(Common::g_build_name), rev.left(7));
+    snap[StatusField::Backend] = lookup_text(ConfigurationShared::renderer_backend_texts_map,
+                                             Settings::values.renderer_backend.GetValue(),
+                                             "renderer_backend_texts_map");
+    snap[StatusField::DockedMode] = Settings::IsDockedMode() ? tr("Docked") : tr("Handheld");
+    snap[StatusField::Clock] = QTime::currentTime().toString(QStringLiteral("HH:mm"));
+    if (const auto host = SampleHostMetrics(wants(StatusField::Ram) || wants(StatusField::RamFree) ||
+                                            wants(StatusField::Cpu))) {
+        if (host->process_bytes) {
+            snap[StatusField::Ram] = tr("%1 MiB").arg(mib(*host->process_bytes), 0, 'f', 0);
+        }
+        if (host->free_bytes) {
+            snap[StatusField::RamFree] = tr("%1 MiB").arg(mib(*host->free_bytes), 0, 'f', 0);
+        }
+        if (host->cpu_percent) {
+            snap[StatusField::Cpu] = tr("%1%").arg(*host->cpu_percent, 0, 'f', 0);
+        }
+    }
+
+    // Player 1's controller (the handheld one when player 1 is not connected): its type, or the
+    // keyboard, and the battery level the input driver reported (levels, no number).
+    if (wants(StatusField::Controller) || wants(StatusField::Battery)) {
+        auto& hid = QtCommon::system->HIDCore();
+        auto* pad = hid.GetEmulatedController(Core::HID::NpadIdType::Player1);
+        if (pad != nullptr && !pad->IsConnected()) {
+            pad = hid.GetEmulatedController(Core::HID::NpadIdType::Handheld);
+        }
+        if (pad != nullptr && pad->IsConnected()) {
+            const auto devices = pad->GetMappedDevices();
+            const bool keyboard = !devices.empty() && devices.front().Get("engine", "") == "keyboard";
+            QString type;
+            switch (pad->GetNpadStyleIndex()) {
+            case Core::HID::NpadStyleIndex::Handheld:
+                type = tr("Handheld");
+                break;
+            case Core::HID::NpadStyleIndex::JoyconDual:
+                type = tr("Dual Joy-Cons");
+                break;
+            case Core::HID::NpadStyleIndex::JoyconLeft:
+                type = tr("Left Joy-Con");
+                break;
+            case Core::HID::NpadStyleIndex::JoyconRight:
+                type = tr("Right Joy-Con");
+                break;
+            case Core::HID::NpadStyleIndex::GameCube:
+                type = tr("GameCube Controller");
+                break;
+            default:
+                type = tr("Pro Controller");
+                break;
+            }
+            snap[StatusField::Controller] = keyboard ? tr("Keyboard") : type;
+            const auto index = pad->GetNpadStyleIndex() == Core::HID::NpadStyleIndex::JoyconRight
+                                   ? Core::HID::RightIndex
+                                   : Core::HID::LeftIndex;
+            const auto level = pad->GetBatteryValues()[index];
+            snap.battery = DesktopTheme::MakeBatteryIndicator(
+                keyboard, static_cast<DesktopTheme::BatteryLevel>(static_cast<u32>(level)));
+        }
+    }
+
+    // The shader light: a wait since the last update, pipelines building, or the disk cache window.
+    const std::uint64_t waits = VideoCommon::ShaderBuildStats::PipelineWaits();
+    const std::uint64_t stalls = waits - theme_pipeline_waits;
+    theme_pipeline_waits = waits;
+    if (running) {
+        const auto now_ns = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+        const bool cache = DesktopTheme::InCacheWindow(shader_cache_loading, shader_cache_finished_ns, now_ns);
+        snap.shader = DesktopTheme::ClassifyShaderState(stalls, shaders_building, cache);
+        snap.shader_count = snap.shader == DesktopTheme::ShaderState::Compiling
+                                ? static_cast<std::uint64_t>(shaders_building)
+                                : snap.shader == DesktopTheme::ShaderState::Cache ? shader_cache_loaded : 0;
+    }
+    theme_host->SetStatus(snap);
+}
+
 void MainWindow::UpdateGPUAccuracyButton() {
     const auto gpu_accuracy = Settings::values.gpu_accuracy.GetValue();
-    const auto gpu_accuracy_text =
-        ConfigurationShared::gpu_accuracy_texts_map.find(gpu_accuracy)->second;
+    const auto it = ConfigurationShared::gpu_accuracy_texts_map.find(gpu_accuracy);
+    const QString gpu_accuracy_text =
+        it != ConfigurationShared::gpu_accuracy_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::gpu_accuracy_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in gpu_accuracy_texts_map",
+                    static_cast<int>(gpu_accuracy));
+    }
     gpu_accuracy_button->setText(gpu_accuracy_text.toUpper());
     gpu_accuracy_button->setChecked(gpu_accuracy != Settings::GpuAccuracy::Low);
 }
@@ -4264,29 +5750,61 @@ void MainWindow::UpdateGPUAccuracyButton() {
 void MainWindow::UpdateDockedButton() {
     const auto console_mode = Settings::values.use_docked_mode.GetValue();
     dock_status_button->setChecked(Settings::IsDockedMode());
-    dock_status_button->setText(
-        ConfigurationShared::use_docked_mode_texts_map.find(console_mode)->second.toUpper());
+    const auto it = ConfigurationShared::use_docked_mode_texts_map.find(console_mode);
+    const QString text =
+        it != ConfigurationShared::use_docked_mode_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::use_docked_mode_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in use_docked_mode_texts_map",
+                    static_cast<int>(console_mode));
+    }
+    dock_status_button->setText(text.toUpper());
 }
 
 void MainWindow::UpdateAPIText() {
     const auto api = Settings::values.renderer_backend.GetValue();
-    const auto renderer_status_text =
-        ConfigurationShared::renderer_backend_texts_map.find(api)->second;
+    const auto it = ConfigurationShared::renderer_backend_texts_map.find(api);
+    const QString renderer_status_text =
+        it != ConfigurationShared::renderer_backend_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::renderer_backend_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in renderer_backend_texts_map",
+                    static_cast<int>(api));
+    }
     renderer_status_button->setText(renderer_status_text.toUpper());
+    // The backend decides which VSync modes exist (8.22 item 5).
+    UpdateVSyncOptions();
 }
 
 void MainWindow::UpdateFilterText() {
     const auto filter = Settings::values.scaling_filter.GetValue();
-    const auto filter_text = ConfigurationShared::scaling_filter_texts_map.find(filter)->second;
+    const auto it = ConfigurationShared::scaling_filter_texts_map.find(filter);
+    const QString filter_text =
+        it != ConfigurationShared::scaling_filter_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::scaling_filter_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in scaling_filter_texts_map",
+                    static_cast<int>(filter));
+    }
     filter_status_button->setText(filter_text.toUpper());
 }
 
 void MainWindow::UpdateAAText() {
     const auto aa_mode = Settings::values.anti_aliasing.GetValue();
-    const auto aa_text = ConfigurationShared::anti_aliasing_texts_map.find(aa_mode)->second;
-    aa_status_button->setText(aa_mode == Settings::AntiAliasing::None
-                                  ? QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "NO AA"))
-                                  : aa_text.toUpper());
+    const auto it = ConfigurationShared::anti_aliasing_texts_map.find(aa_mode);
+    const QString aa_text =
+        it != ConfigurationShared::anti_aliasing_texts_map.end() ? it->second : QString{};
+    if (it == ConfigurationShared::anti_aliasing_texts_map.end()) {
+        LOG_WARNING(Frontend, "Status text lookup missed key {} in anti_aliasing_texts_map",
+                    static_cast<int>(aa_mode));
+    }
+    {
+        // A sync, not a gesture: nothing connected to the button may run from here (8.20 item 7).
+        const QSignalBlocker blocker(aa_status_button);
+        aa_status_button->setText(aa_mode == Settings::AntiAliasing::None
+                                      ? QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "NO AA"))
+                                      : aa_text.toUpper());
+    }
+    if (theme_settings != nullptr) {
+        theme_settings->NotifyChanged("video.antialiasing");
+    }
 }
 
 #ifdef HAS_RESHADE
@@ -4311,13 +5829,24 @@ void MainWindow::UpdatePostShaderText() {
 
 void MainWindow::UpdateVolumeUI() {
     const auto volume_value = static_cast<int>(Settings::values.volume.GetValue());
-    volume_slider->setValue(volume_value);
+    {
+        // A sync, not a gesture: the slider's valueChanged is SetVolume, which unmutes, so a value put
+        // here (a mute, the background auto-mute, a dialog) must not reach it (8.20-B2).
+        const QSignalBlocker blocker(volume_slider);
+        volume_slider->setValue(volume_value);
+    }
+    if (mute_toggle_action != nullptr) {
+        mute_toggle_action->setChecked(Settings::values.audio_muted.GetValue());
+    }
     if (Settings::values.audio_muted) {
         volume_button->setChecked(false);
         volume_button->setText(tr("VOLUME: MUTE"));
     } else {
         volume_button->setChecked(true);
         volume_button->setText(tr("VOLUME: %1%", "Volume percentage (e.g. 50%)").arg(volume_value));
+    }
+    if (theme_settings != nullptr) {
+        theme_settings->NotifyChanged("audio.volume");
     }
 }
 
@@ -4342,7 +5871,7 @@ void MainWindow::UpdateUISettings() {
     UISettings::values.single_window_mode = ui->action_Single_Window_Mode->isChecked();
     UISettings::values.fullscreen = ui->action_Fullscreen->isChecked();
     UISettings::values.show_filter_bar = ui->action_Show_Filter_Bar->isChecked();
-    UISettings::values.show_status_bar = ui->action_Show_Status_Bar->isChecked();
+    UISettings::values.show_status_bar = status_bar_gate->PlayerChoice();
     UISettings::values.show_perf_overlay = ui->action_Show_Performance_Overlay->isChecked();
     UISettings::values.show_policies_overlay = ui->action_Show_Policies_Overlay->isChecked();
 
@@ -4485,6 +6014,9 @@ void MainWindow::SetFPSSuffix() {
         const bool limited = Settings::values.use_speed_limit.GetValue();
         m_fpsSuffix = limited ? QString{} : tr("Unlocked");
         break;
+    }
+    if (speed_toggle_action != nullptr) {
+        speed_toggle_action->setChecked(Settings::values.use_speed_limit.GetValue());
     }
 }
 
@@ -4674,69 +6206,26 @@ void MainWindow::filterBarSetChecked(bool state) {
     emit(OnToggleFilterBar());
 }
 
-static void AdjustLinkColor() {
-    QPalette new_pal(qApp->palette());
-
-    if (UISettings::IsDarkTheme())
-        new_pal.setColor(QPalette::Link, QColor(0, 190, 255, 255));
-    else
-        new_pal.setColor(QPalette::Link, QColor(0, 140, 200, 255));
-
-    if (qApp->palette().color(QPalette::Link) != new_pal.color(QPalette::Link))
-        qApp->setPalette(new_pal);
+void MainWindow::ApplyImageSourceOrder() {
+    // The text order is read by each scan's worker; the image order lives in the media provider.
+    game_list->SetImageSourceOrder(
+        QtCommon::GameList::ParseMetadataSourceOrder(
+            UISettings::values.metadata_image_order.GetValue(),
+            QtCommon::GameList::DefaultImageSourceOrder(), "image")
+            .order);
 }
 
 void MainWindow::UpdateUITheme() {
-    const QString default_theme = QString::fromUtf8(UISettings::themes[size_t(UISettings::default_theme)].second);
-    QString current_theme = QString::fromStdString(UISettings::values.theme);
-
-    if (current_theme.isEmpty())
-        current_theme = default_theme;
-
-#ifdef _WIN32
-    QIcon::setThemeName(current_theme);
-    AdjustLinkColor();
-#else
-    if (current_theme == QStringLiteral("default") || current_theme == QStringLiteral("colorful")) {
-        QIcon::setThemeName(current_theme == QStringLiteral("colorful") ? current_theme : startup_icon_theme);
-        QIcon::setThemeSearchPaths(QStringList(default_theme_paths));
-        if (isDarkMode()) {
-            current_theme = QStringLiteral("default_dark");
-        }
-    } else {
-        QIcon::setThemeName(current_theme);
-        QIcon::setThemeSearchPaths(QStringList(QStringLiteral(":/icons")));
-        AdjustLinkColor();
+    // The application's own look changed (the system palette): take the package's styling off, take
+    // the new system colors as the originals and put the active theme back on top. The application
+    // writes no sheet of its own; the structural one and the theme's come from the applier.
+    if (!style_applier) {
+        return;
     }
-#endif
-
-    if (current_theme != default_theme) {
-        QString theme_uri{QStringLiteral(":%1/style.qss").arg(current_theme)};
-        QFile f(theme_uri);
-        if (!f.open(QFile::ReadOnly | QFile::Text)) {
-            LOG_ERROR(Frontend, "Unable to open style \"{}\", fallback to the default theme",
-                      UISettings::values.theme);
-            current_theme = default_theme;
-        }
-    }
-
-    QString theme_uri{QStringLiteral(":%1/style.qss").arg(current_theme)};
-    QFile f(theme_uri);
-    if (f.open(QFile::ReadOnly | QFile::Text)) {
-        QTextStream ts(&f);
-        qApp->setStyleSheet(ts.readAll());
-        setStyleSheet(ts.readAll());
-    } else {
-        LOG_ERROR(Frontend, "Unable to set style \"{}\", stylesheet file not found",
-                  UISettings::values.theme);
-        qApp->setStyleSheet({});
-        setStyleSheet({});
-    }
-
-#ifdef _WIN32
-    RemoveTitlebarFilter();
-    ApplyGlobalDarkTitlebar(UISettings::IsDarkTheme());
-#endif
+    style_applier->Restore();
+    qApp->setStyleSheet({});
+    setStyleSheet({});
+    style_applier->Rebase();
 }
 
 void MainWindow::LoadTranslation() {
@@ -4760,11 +6249,6 @@ void MainWindow::LoadTranslation() {
 void MainWindow::OnLanguageChanged(const QString& locale) {
     if (UISettings::values.language.GetValue() != std::string("en"))
         qApp->removeTranslator(&translator);
-
-    QList<QAction*> actions = game_size_actions->actions();
-    for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
-        actions.at(i)->setText(GetTranslatedGameIconSize(i));
-    }
 
     UISettings::values.language = locale.toStdString();
     LoadTranslation();
@@ -4797,15 +6281,15 @@ void MainWindow::SetGamemodeEnabled(bool state) {
 void MainWindow::changeEvent(QEvent* event) {
 #ifdef __unix__
     // PaletteChange event appears to only reach so far into the GUI, explicitly asking to
-    // UpdateUITheme is a decent work around
-    if (event->type() == QEvent::PaletteChange) {
+    // UpdateUITheme is a decent work around. Only while the active theme shows the system colors:
+    // a package palette is the theme's own.
+    if (event->type() == QEvent::PaletteChange && style_applier &&
+        style_applier->FollowsSystem()) {
         const QPalette test_palette(qApp->palette());
-        const QString current_theme = QString::fromStdString(UISettings::values.theme);
         // Keeping eye on QPalette::Window to avoid looping. QPalette::Text might be useful too
         static QColor last_window_color;
         const QColor window_color = test_palette.color(QPalette::Active, QPalette::Window);
-        if (last_window_color != window_color && (current_theme == QStringLiteral("default") ||
-                                                  current_theme == QStringLiteral("colorful"))) {
+        if (last_window_color != window_color) {
             UpdateUITheme();
         }
         last_window_color = window_color;
@@ -4837,18 +6321,13 @@ void VolumeButton::wheelEvent(QWheelEvent* event) {
     // Stated in QT docs: Most mouse types work in steps of 15 degrees, in which case the delta
     // value is a multiple of 120; i.e., 120 units * 1/8 = 15 degrees.
 
-    if (num_steps > 0) {
-        Settings::values.volume.SetValue(
-            (std::min)(200, Settings::values.volume.GetValue() + num_steps));
-    } else {
-        Settings::values.volume.SetValue(
-            (std::max)(0, Settings::values.volume.GetValue() + num_steps));
-    }
+    // The window writes it (SetVolume), like every other volume control.
+    const int requested = std::clamp(static_cast<int>(Settings::values.volume.GetValue()) + num_steps, 0, 200);
 
     scroll_multiplier = (std::min)(MaxMultiplier, scroll_multiplier * 2);
     scroll_timer.start(100); // reset the multiplier if no scroll event occurs within 100 ms
 
-    emit VolumeChanged();
+    emit VolumeRequested(requested);
     event->accept();
 }
 

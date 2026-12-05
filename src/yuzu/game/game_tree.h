@@ -15,8 +15,7 @@ public:
 
     void SetModel(GameListModel* model);
 
-    QString GetLastFilterResultItem() const;
-    int FilterClosedResultCount(GameListModel* model);
+    QModelIndex GetLastFilterResultItem() const;
     void ApplyFilter(const QString& edit_filter_text, GameListModel* model);
 
     void SaveInterfaceLayout();
@@ -30,4 +29,7 @@ signals:
 
 private slots:
     void OnItemExpanded(const QModelIndex& item);
+
+private:
+    QPersistentModelIndex last_filter_result;
 };

@@ -11,8 +11,12 @@
 #include <string>
 #include <utility>
 
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QImage>
+#include <QImageReader>
+#include <QPixmap>
 #include <QObject>
 #include <QRegularExpression>
 #include <QStandardItem>
@@ -36,6 +40,17 @@ enum class GameListItemType {
 };
 
 Q_DECLARE_METATYPE(GameListItemType);
+
+// The icon of each source kept apart (8.16 item 7): the MediaProvider orders them by the image
+// source order, so the Classic icon and the themes follow the same order.
+struct GameListIconSource {
+    QString manual_path;    // "icon" of vibeden-game.json or library-metadata/<ID>/metadata.json
+    QByteArray encoded_bytes; // the package's (NACP) icon
+    QString scraped_path;   // "icon" of library-metadata/<ID>/scraped/metadata.json
+    bool operator==(const GameListIconSource&) const = default;
+};
+
+Q_DECLARE_METATYPE(GameListIconSource);
 
 /**
  * Gets the default icon (for games without valid title metadata)
@@ -72,7 +87,7 @@ public:
  * A specialization of GameListItem for path values.
  * This class ensures that for every full path value it holds, a correct string representation
  * of just the filename (with no extension) will be displayed to the user.
- * If this class receives valid title metadata, it will also display game icons and titles.
+ * Encoded icon sources are kept un-decoded until DecorationRole or MediaProvider asks for them.
  */
 class GameListItemPath : public GameListItem {
 public:
@@ -80,16 +95,44 @@ public:
     static constexpr int FullPathRole = SortRole + 2;
     static constexpr int ProgramIdRole = SortRole + 3;
     static constexpr int FileTypeRole = SortRole + 4;
+    static constexpr int DescriptionRole = SortRole + 5;
+    static constexpr int IconSourceRole = SortRole + 6;
+    // Art a themed view asked the media provider for (a cover card, a row icon at its own size); kept
+    // apart from DecorationRole so the Classic icon of the same entry is never replaced by it.
+    static constexpr int ArtRole = SortRole + 7;
+    // The text fields of the local metadata beyond title and description (8.16), each holding the
+    // value the text source order chose; empty (rating: invalid) when no source had it.
+    static constexpr int DeveloperRole = SortRole + 8;
+    static constexpr int PublisherRole = SortRole + 9;
+    static constexpr int GenreRole = SortRole + 10;
+    static constexpr int ReleaseDateRole = SortRole + 11;
+    static constexpr int PlayersRole = SortRole + 12;
+    static constexpr int RatingRole = SortRole + 13; // double, 0 to 1
 
     GameListItemPath() = default;
+    GameListItemPath(const GameListItemPath& other)
+        : GameListItem(other), cached_icon(other.cached_icon),
+          cached_icon_size(other.cached_icon_size) {}
     GameListItemPath(const QString& game_path, const std::vector<u8>& picture_data,
                      const QString& game_name, const QString& game_type, u64 program_id,
-                     u64 play_time, const QString& patch_versions) {
+                     u64 play_time, const QString& patch_versions,
+                     const QString& custom_icon_path = {}, const QString& description = {},
+                     const QString& scraped_icon_path = {}) {
         setData(type(), TypeRole);
         setData(game_path, FullPathRole);
         setData(game_name, TitleRole);
         setData(qulonglong(program_id), ProgramIdRole);
         setData(game_type, FileTypeRole);
+        setData(description, DescriptionRole);
+
+        QByteArray encoded;
+        if (!picture_data.empty()) {
+            encoded = QByteArray(reinterpret_cast<const char*>(picture_data.data()),
+                                 static_cast<qsizetype>(picture_data.size()));
+        }
+        setData(QVariant::fromValue(
+                    GameListIconSource{custom_icon_path, std::move(encoded), scraped_icon_path}),
+                IconSourceRole);
 
         const auto readable_play_time =
             play_time > 0 ? QObject::tr("Play Time: %1")
@@ -111,23 +154,45 @@ public:
         const auto tooltip = QStringLiteral("%1\n%2").arg(readable_play_time, enabled_update);
 
         setData(tooltip, Qt::ToolTipRole);
-
-        const u32 size = UISettings::values.game_icon_size.GetValue();
-
-        QPixmap picture;
-        if (!picture.loadFromData(picture_data.data(), static_cast<u32>(picture_data.size()))) {
-            picture = GetDefaultIcon(size);
-        }
-        picture = picture.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-
-        setData(picture, Qt::DecorationRole);
     }
 
     int type() const override {
         return static_cast<int>(GameListItemType::Game);
     }
 
+    QStandardItem* clone() const override {
+        return new GameListItemPath(*this);
+    }
+
+    void setData(const QVariant& value, int role = Qt::UserRole + 1) override {
+        if (role == IconSourceRole || role == Qt::DecorationRole) {
+            cached_icon.reset();
+            cached_icon_size = 0;
+        }
+        if (role == IconSourceRole) {
+            GameListItem::setData({}, Qt::DecorationRole);
+        }
+        GameListItem::setData(value, role);
+    }
+
     QVariant data(int role) const override {
+        if (role == Qt::DecorationRole) {
+            const u32 size = UISettings::values.game_icon_size.GetValue();
+            if (size == 0) {
+                return {};
+            }
+            const auto explicit_deco = GameListItem::data(Qt::DecorationRole);
+            if (explicit_deco.isValid() && !explicit_deco.isNull()) {
+                return explicit_deco;
+            }
+            if (cached_icon && cached_icon_size == size) {
+                return *cached_icon;
+            }
+            cached_icon = GetDefaultIcon(size);
+            cached_icon_size = size;
+            return *cached_icon;
+        }
+
         if (role == Qt::DisplayRole || role == SortRole) {
             std::string filename;
             Common::SplitPath(data(FullPathRole).toString().toStdString(), nullptr, &filename,
@@ -174,6 +239,10 @@ public:
 
         return GameListItem::data(role);
     }
+
+private:
+    mutable std::optional<QPixmap> cached_icon;
+    mutable u32 cached_icon_size{0};
 };
 
 class GameListItemCompat : public GameListItem {

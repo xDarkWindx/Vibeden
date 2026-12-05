@@ -9,6 +9,7 @@ add_library(hid_core STATIC
     frontend/emulated_console.h
     frontend/emulated_controller.cpp
     frontend/emulated_controller.h
+    frontend/return_to_frontend_filter.h
     frontend/emulated_devices.cpp
     frontend/emulated_devices.h
     frontend/input_converter.cpp

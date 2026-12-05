@@ -154,10 +154,37 @@ add_executable(yuzu
     debugger/controller.h
 
     game/game_list.cpp game/game_list.h
+    game/game_list_projection.cpp game/game_list_projection.h
+    game/metadata_dialog.cpp game/metadata_dialog.h
+    theme/appearance_picker.cpp theme/appearance_picker.h
+    theme/manifest.cpp theme/manifest.h
+    theme/overlay.cpp theme/overlay.h
+    theme/catalog.cpp theme/catalog.h
+    theme/choice.cpp theme/choice.h
+    theme/command_ids.h theme/commands.cpp theme/commands.h
+    theme/setting_ids.h theme/setting_registry.cpp theme/setting_registry.h
+    theme/controller_router.cpp theme/controller_router.h theme/frontend_return.h
+    theme/pad.h
+    theme/search_keyboard.cpp theme/search_keyboard.h
+    theme/game_surface.cpp theme/game_surface.h
+    theme/host.cpp theme/host.h
+    theme/look.cpp theme/look.h
+    theme/panel.cpp theme/panel.h theme/panel_state.cpp theme/panel_state.h
+    theme/status.cpp theme/status.h theme/status_bar_gate.cpp theme/status_bar_gate.h theme/status_leaf.cpp theme/status_leaf.h
+    theme/host_metrics.cpp theme/host_metrics.h
+    theme/leaves.cpp theme/leaves.h theme/entry_snapshot.h
+    theme/image.cpp theme/image.h
+    theme/media_provider.cpp theme/media_provider.h
+    theme/theme_host.cpp theme/theme_host.h
+    theme/package.cpp theme/package.h
+    theme/validate_cli.cpp theme/validate_cli.h
+    theme/style.cpp theme/style.h
+    theme/style_apply.cpp theme/style_apply.h
     game/game_grid.cpp game/game_grid.h
 
     game/game_tree.h game/game_tree.cpp
     game/game_card.h game/game_card.cpp
+    game/game_row.h game/game_row.cpp game/row_fields.h
     game/search_field.h game/search_field.cpp
 
     hotkeys.cpp
@@ -207,6 +234,8 @@ add_executable(yuzu
     util/overlay_dialog.cpp
     util/overlay_dialog.h
     util/overlay_dialog.ui
+    util/scroll_page.cpp
+    util/scroll_page.h
     util/sequence_dialog/sequence_dialog.cpp
     util/sequence_dialog/sequence_dialog.h
     util/url_request_interceptor.cpp
@@ -217,6 +246,7 @@ add_executable(yuzu
     user_data_migration.h user_data_migration.cpp
 
     yuzu.qrc
+    theme/themes.qrc
     yuzu.rc
     migration_dialog.h migration_dialog.cpp
     migration_worker.h migration_worker.cpp
@@ -233,7 +263,8 @@ add_executable(yuzu
     configuration/system/profile_avatar_dialog.h configuration/system/profile_avatar_dialog.cpp
     configuration/addon/mod_select_dialog.h configuration/addon/mod_select_dialog.cpp configuration/addon/mod_select_dialog.ui
 
-    render/performance_overlay.h render/performance_overlay.cpp render/performance_overlay.ui
+    render/performance_overlay.h render/performance_overlay.cpp
+    render/overlay_view.h render/overlay_view.cpp
     updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
     game/common.h
     game/carousel.h game/carousel.cpp
@@ -417,7 +448,7 @@ endif()
 
 target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
-target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Charts Qt6::Concurrent)
+target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Concurrent)
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 if (ENABLE_OPENGL)
     target_link_libraries(yuzu PRIVATE glad)
@@ -441,9 +472,53 @@ if (YUZU_USE_QT_WEB_ENGINE)
     target_compile_definitions(yuzu PRIVATE YUZU_USE_QT_WEB_ENGINE)
 endif ()
 
-if(UNIX AND NOT APPLE)
-    install(TARGETS yuzu)
+# 8.12: the official theme packages are data, not resources. Each folder of dist/themes/ is copied to
+# <exe dir>/themes/<id>/ after every build (no install step needed to run from the build folder) and
+# installed next to the executable, where the catalog looks after the player's themes/ folder.
+file(GLOB YUZU_THEME_ENTRIES LIST_DIRECTORIES true CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/dist/themes/*")
+set(YUZU_THEME_PACKAGES)
+foreach(entry IN LISTS YUZU_THEME_ENTRIES)
+    if (IS_DIRECTORY "${entry}")
+        list(APPEND YUZU_THEME_PACKAGES "${entry}")
+    endif()
+endforeach()
+if (NOT YUZU_THEME_PACKAGES)
+    message(FATAL_ERROR "No theme package folder found in ${PROJECT_SOURCE_DIR}/dist/themes")
 endif()
+foreach(package_dir IN LISTS YUZU_THEME_PACKAGES)
+    get_filename_component(package_id "${package_dir}" NAME)
+    add_custom_command(TARGET yuzu POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${package_dir}"
+            "$<TARGET_FILE_DIR:yuzu>/themes/${package_id}"
+        VERBATIM)
+endforeach()
+
+if(UNIX AND NOT APPLE)
+    include(GNUInstallDirs)
+    install(TARGETS yuzu)
+    install(DIRECTORY ${YUZU_THEME_PACKAGES} DESTINATION "${CMAKE_INSTALL_BINDIR}/themes")
+    install(FILES
+        "${PROJECT_SOURCE_DIR}/dist/themes/THEMES.md"
+        "${PROJECT_SOURCE_DIR}/docs/config/theme-v1.schema.json"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}")
+elseif(WIN32)
+    install(DIRECTORY ${YUZU_THEME_PACKAGES} DESTINATION "themes")
+    install(FILES
+        "${PROJECT_SOURCE_DIR}/dist/themes/THEMES.md"
+        "${PROJECT_SOURCE_DIR}/docs/config/theme-v1.schema.json"
+        DESTINATION ".")
+endif()
+
+# The theme authoring files sit next to the executable: THEMES.md (the guide to paste into an AI agent)
+# and the manifest schema. The desktop target has no install step on Windows, so this is a post-build
+# copy; a missing source fails the build instead of shipping without it.
+add_custom_command(TARGET yuzu POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${PROJECT_SOURCE_DIR}/dist/themes/THEMES.md"
+        "${PROJECT_SOURCE_DIR}/docs/config/theme-v1.schema.json"
+        "$<TARGET_FILE_DIR:yuzu>"
+    VERBATIM)
 
 if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
     set(YUZU_EXE_DIR "$<TARGET_FILE_DIR:yuzu>")

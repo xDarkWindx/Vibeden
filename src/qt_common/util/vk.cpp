@@ -22,11 +22,7 @@
 class QWindow;
 
 namespace VkDeviceInfo {
-Record::Record(std::string_view name_, const std::vector<VkPresentModeKHR>& vsync_modes_,
-               bool has_broken_compute_)
-    : name{name_}, vsync_support{vsync_modes_}, has_broken_compute{has_broken_compute_} {}
-
-Record::~Record() = default;
+// Record and the VSync choice are in vk_modes.cpp, which needs no Vulkan instance.
 
 void PopulateRecords(std::vector<Record>& records, QWindow* window) try {
     using namespace Vulkan;

@@ -1,0 +1,13 @@
+{"formatVersion": 1, "id": "painel-jogo", "name": "Painel do jogo",
+ "ui": {"layout": {"type": "row", "gap": 8, "padding": 8, "children": [
+   {"type": "column", "id": "rail", "grow": 1, "gap": 8, "minSize": [260, 0], "children": [
+     {"type": "actions", "items": ["open-file", "add-directory", "settings"], "presentation": "iconButtons"},
+     {"type": "libraryHost", "grow": 1},
+     {"type": "overlay", "visibleWhen": "running"}]},
+   {"type": "column", "id": "stage", "grow": 3, "children": [
+     {"type": "gameSurface", "grow": 1, "visibleWhen": "running"},
+     {"type": "hints", "visibleWhen": "idle"}]}]},
+  "breakpoints": [{"maxWidth": 900, "patches": [{"target": "rail", "set": {"visibleWhen": "idle"}}]}]},
+ "library": {"layout": {"type": "column", "children": [
+   {"type": "search"},
+   {"type": "collection", "view": "list", "grow": 1}]}}}

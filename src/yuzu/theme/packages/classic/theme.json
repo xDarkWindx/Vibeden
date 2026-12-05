@@ -1,0 +1,41 @@
+{
+  "formatVersion": 1,
+  "id": "classic",
+  "name": "Classic",
+  "ui": {
+    "layout": {"type": "libraryHost"},
+    "options": {
+      "colors": {"name": "Colors", "default": "system", "choices": {
+        "system": {"name": "System", "style": {"iconSet": "colorful"}},
+        "default": {"name": "Default", "style": {"iconSet": "default",
+          "surface": "#f0f0f0", "text": "#000000", "accent": "#314fef", "focus": "#314fef",
+          "surfaceAlt": "#f5f5f5", "border": "#828790", "radius": 4}},
+        "default-colorful": {"name": "Default (colorful)", "style": {"iconSet": "colorful",
+          "surface": "#f0f0f0", "text": "#000000", "accent": "#314fef", "focus": "#314fef",
+          "surfaceAlt": "#f5f5f5", "border": "#828790", "radius": 4}},
+        "dark": {"name": "Dark", "style": {"iconSet": "dark",
+          "surface": "#31363b", "text": "#eff0f1", "accent": "#3daee9", "focus": "#3daee9",
+          "surfaceAlt": "#2c2f32", "border": "#54575b", "radius": 2}},
+        "dark-colorful": {"name": "Dark (colorful)", "style": {"iconSet": "colorful-dark",
+          "surface": "#31363b", "text": "#eff0f1", "accent": "#3daee9", "focus": "#3daee9",
+          "surfaceAlt": "#2c2f32", "border": "#54575b", "radius": 2}},
+        "midnight-blue": {"name": "Midnight blue", "style": {"iconSet": "midnight-blue",
+          "surface": "#19232d", "text": "#f0f0f0", "accent": "#1464a0", "focus": "#148cd2",
+          "surfaceAlt": "#1f2933", "border": "#32414b", "radius": 4}},
+        "midnight-blue-colorful": {"name": "Midnight blue (colorful)", "style": {"iconSet": "colorful-midnight-blue",
+          "surface": "#19232d", "text": "#f0f0f0", "accent": "#1464a0", "focus": "#148cd2",
+          "surfaceAlt": "#1f2933", "border": "#32414b", "radius": 4}}
+      }}
+    }
+  },
+  "library": {
+    "layout": {"type": "column", "children": [
+      {"id": "games", "type": "collection", "view": "tree", "grow": 1},
+      {"type": "search"}
+    ]},
+    "variants": {
+      "grid": [{"target": "games", "set": {"view": "grid"}}],
+      "carousel": [{"target": "games", "set": {"view": "carousel"}}]
+    }
+  }
+}

@@ -23,6 +23,7 @@
 #include "common/settings.h"
 #include "common/vector_math.h"
 #include "hid_core/frontend/motion_input.h"
+#include "hid_core/frontend/return_to_frontend_filter.h"
 #include "hid_core/hid_types.h"
 #include "hid_core/irsensor/irs_types.h"
 
@@ -349,6 +350,18 @@ public:
     /// Returns the latest status of button input for the hid::Npad service
     NpadButtonState GetNpadButtons() const;
 
+    /// Returns Npad buttons filtered by the synchronous Return to Frontend interceptor (3d-B1)
+    NpadButtonState GetGameNpadButtons();
+    HomeButtonState GetGameHomeButtons() const;
+    CaptureButtonState GetGameCaptureButtons() const;
+
+    ReturnToFrontendFilter& ReturnFilter() {
+        return return_filter;
+    }
+    const ReturnToFrontendFilter& ReturnFilter() const {
+        return return_filter;
+    }
+
     /// Returns the latest status of button input for the debug pad service
     DebugPadButton GetDebugPadButtons() const;
 
@@ -655,8 +668,13 @@ private:
     ::Common::unordered_map<int, ControllerUpdateCallback> callback_list;
     int last_callback_key = 0;
 
+    ReturnToFrontendFilter::ButtonSnapshot CurrentButtonSnapshotLocked() const;
+    void PublishButtonSnapshot(const ReturnToFrontendFilter::ButtonSnapshot& snapshot);
+
     /// The injector's input now, or nothing when none is installed (one acquire load then).
     std::optional<InjectedInput> Injected() const;
+    /// The state with the injector's buttons and stick directions laid over it, if one is installed.
+    NpadButtonState WithInjected(NpadButtonState state) const;
 
     mutable std::mutex injector_mutex;
     InputInjector injector;
@@ -664,6 +682,8 @@ private:
 
     // Stores the current status of all controller input
     ControllerStatus controller;
+    ReturnToFrontendFilter return_filter;
+    OrderedButtonPublisher button_publisher;
 };
 
 } // namespace Core::HID

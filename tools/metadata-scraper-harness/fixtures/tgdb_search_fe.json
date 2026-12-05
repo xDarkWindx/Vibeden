@@ -1,0 +1,11 @@
+{"code":200,"status":"Success",
+ "data":{"count":3,"games":[
+  {"id":120001,"game_title":"Fire Emblem: Fortune's Weave","release_date":"2026-03-20","platform":4971,
+   "region_id":0,"country_id":0,"players":1,"overview":"The TheGamesDB overview.",
+   "developers":[6046],"genres":[1,9],"publishers":[33]},
+  {"id":120002,"game_title":"Fire Emblem: Fortune's Weave","release_date":"2026-03-20","platform":4950,
+   "players":1,"developers":[6046],"genres":[1],"publishers":[33]},
+  {"id":120003,"game_title":"Fire Emblem: Three Houses","release_date":"2019-07-26","platform":4971,
+   "players":1,"developers":[6046],"genres":[1],"publishers":[33]}]},
+ "pages":{"previous":null,"current":"https://api.thegamesdb.net/v1.1/Games/ByGameName?page=1","next":null},
+ "remaining_monthly_allowance":2950,"extra_allowance":0,"allowance_refresh_timer":100000}

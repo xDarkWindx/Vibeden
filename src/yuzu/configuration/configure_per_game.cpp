@@ -16,6 +16,7 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QString>
 #include <QTimer>
 
@@ -45,6 +46,7 @@
 #include "yuzu/configuration/configure_per_game.h"
 #include "yuzu/configuration/configure_per_game_addons.h"
 #include "yuzu/configuration/configure_system.h"
+#include "yuzu/util/scroll_page.h"
 #include "yuzu/util/util.h"
 
 ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::string& file_name,
@@ -75,16 +77,16 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
 
     ui->setupUi(this);
 
-    ui->tabWidget->addTab(addons_tab.get(), tr("Add-Ons"));
-    ui->tabWidget->addTab(system_tab.get(), tr("System"));
-    ui->tabWidget->addTab(cpu_tab.get(), tr("CPU"));
-    ui->tabWidget->addTab(graphics_tab.get(), tr("Graphics"));
-    ui->tabWidget->addTab(graphics_advanced_tab.get(), tr("Adv. Graphics"));
-    ui->tabWidget->addTab(graphics_extensions_tab.get(), tr("Ext. Graphics"));
-    ui->tabWidget->addTab(audio_tab.get(), tr("Audio"));
-    ui->tabWidget->addTab(input_tab.get(), tr("Input Profiles"));
-    ui->tabWidget->addTab(network_tab.get(), tr("Network"));
-    ui->tabWidget->addTab(applets_tab.get(), tr("Applets"));
+    ui->tabWidget->addTab(Util::ScrollPage(addons_tab.get()), tr("Add-Ons"));
+    ui->tabWidget->addTab(Util::ScrollPage(system_tab.get()), tr("System"));
+    ui->tabWidget->addTab(Util::ScrollPage(cpu_tab.get()), tr("CPU"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_tab.get()), tr("Graphics"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_advanced_tab.get()), tr("Adv. Graphics"));
+    ui->tabWidget->addTab(Util::ScrollPage(graphics_extensions_tab.get()), tr("Ext. Graphics"));
+    ui->tabWidget->addTab(Util::ScrollPage(audio_tab.get()), tr("Audio"));
+    ui->tabWidget->addTab(Util::ScrollPage(input_tab.get()), tr("Input Profiles"));
+    ui->tabWidget->addTab(Util::ScrollPage(network_tab.get()), tr("Network"));
+    ui->tabWidget->addTab(Util::ScrollPage(applets_tab.get()), tr("Applets"));
 
     setFocusPolicy(Qt::ClickFocus);
     setWindowTitle(tr("Properties"));
@@ -101,6 +103,7 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     }
 
     LoadConfiguration();
+    Util::ClampToScreen(this, parentWidget());
 }
 
 ConfigurePerGame::~ConfigurePerGame() = default;
@@ -161,13 +164,16 @@ void ConfigurePerGame::LoadConfiguration() {
     const FileSys::PatchManager pm{title_id, system.GetFileSystemController(),
                                    system.GetContentProvider()};
     const auto control = pm.GetControlMetadata();
-    const auto loader = Loader::GetLoader(system, file);
+    const auto loader = Loader::GetLoader(system, file, title_id);
 
+    ui->display_version->clear();
+    ui->display_name->clear();
+    ui->display_developer->clear();
     if (control.first != nullptr) {
         ui->display_version->setText(QString::fromStdString(control.first->GetVersionString()));
         ui->display_name->setText(QString::fromStdString(control.first->GetApplicationName()));
         ui->display_developer->setText(QString::fromStdString(control.first->GetDeveloperName()));
-    } else {
+    } else if (loader) {
         std::string title;
         if (loader->ReadTitle(title) == Loader::ResultStatus::Success)
             ui->display_name->setText(QString::fromStdString(title));
@@ -179,32 +185,24 @@ void ConfigurePerGame::LoadConfiguration() {
         ui->display_version->setText(QStringLiteral("1.0.0"));
     }
 
+    scene->clear();
+    std::vector<u8> icon_bytes;
     if (control.second != nullptr) {
-        scene->clear();
-
-        QPixmap map;
-        const auto bytes = control.second->ReadAllBytes();
-        map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
-
-        scene->addPixmap(map.scaled(ui->icon_view->width(), ui->icon_view->height(),
-                                    Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-    } else {
-        std::vector<u8> bytes;
-        if (loader->ReadIcon(bytes) == Loader::ResultStatus::Success) {
-            scene->clear();
-
-            QPixmap map;
-            map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
-
-            scene->addPixmap(map.scaled(ui->icon_view->width(), ui->icon_view->height(),
-                                        Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-        }
+        icon_bytes = control.second->ReadAllBytes();
+    } else if (loader && loader->ReadIcon(icon_bytes) != Loader::ResultStatus::Success) {
+        icon_bytes.clear();
+    }
+    QPixmap icon;
+    if (!icon_bytes.empty() && icon.loadFromData(icon_bytes.data(),
+                                                static_cast<u32>(icon_bytes.size()))) {
+        scene->addPixmap(icon.scaled(ui->icon_view->size(), Qt::IgnoreAspectRatio,
+                                     Qt::SmoothTransformation));
     }
 
     ui->display_filename->setText(QString::fromStdString(file->GetName()));
 
-    ui->display_format->setText(
-        QString::fromStdString(Loader::GetFileTypeString(loader->GetFileType())));
+    const auto type = loader ? loader->GetFileType() : Loader::FileType::Unknown;
+    ui->display_format->setText(QString::fromStdString(Loader::GetFileTypeString(type)));
 
     const auto valueText = QtCommon::ReadableByteSize(file->GetSize());
     ui->display_size->setText(valueText);

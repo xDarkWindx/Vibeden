@@ -44,12 +44,12 @@ um: `docs/roles/`.
   verificar, revisão por lote. Localizada (decisão técnica simples): uma revisão do diff. Contrato (contrato,
   sincronização, coerência, kernel, mudança de padrão): desenho em rodada única, revisão do diff, A/B ou validação
   medida. Script de validação, teste e diagnóstico não são mecânicos por serem pequenos.
-- **Subagentes** (usuário, 2026-11-17), sempre com `effort: medium`: até três Sonnet juntos, em pedidos independentes
-  que não editam os mesmos arquivos; Opus, um por vez e sozinho; nunca outro Fable. **Sonnet**: código curto, pedido
-  delimitado, mutações, harnesses, `msvc-check`, pesquisa, logs. **Opus**: o resto, sobretudo desenho e pedido amplo, e
-  o pedido em que o Sonnet travou ou errou. O Fable não roda mutações. Quem roda no Opus delega ao Sonnet o que for
-  dele; no Sonnet, não abre subagentes. O que volta é relato: confira e diga o grau (5.4). Não se delega: decidir a
-  ordem, fechar desenho, analisar rodada, conferir entregas.
+- **Subagentes** (usuário, 2026-11-29): o planejador também orquestra e passa a um subagente o pedido da caixa de um
+  papel (ele segue `docs/roles/<papel>.md`). **Sonnet, `effort: high`**: tarefa menor ou fácil (código curto,
+  mutações, harnesses, pesquisa, logs). **Opus, `effort: low`**: a maioria. **Opus, `effort: medium`**: tarefa complexa
+  (desenho, contrato, pedido amplo) ou em que os outros falharam. No máximo um Sonnet e um Opus juntos, sem editar os
+  mesmos arquivos; nunca outro Fable, que não roda mutações; no Sonnet, sem subagentes. O que volta é relato: confira e
+  diga o grau (5.4). Não se delega: decidir a ordem, fechar desenho, analisar rodada, conferir entregas.
 - **Procure antes de construir e de pesquisar**, nesta ordem: `docs/findings.md`, `docs/code-index.md`,
   `tools/README.md`, os casos de teste da área (inclusive tags ocultas `[.…]`), `docs/env-switches.md`, os forks pela
   ponta mais nova (4). Achou parecido: amplie em commit próprio, não crie paralelo. Diga na entrega o que reaproveitou.

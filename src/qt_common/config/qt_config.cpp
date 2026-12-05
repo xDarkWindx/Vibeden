@@ -274,9 +274,8 @@ void QtConfig::ReadShortcutValues() {
 void QtConfig::ReadUIValues() {
     BeginGroup(Settings::TranslateCategory(Settings::Category::Ui));
 
-    UISettings::values.theme = ReadStringSetting(
-        std::string("theme"),
-        std::string(UISettings::themes[static_cast<size_t>(UISettings::default_theme)].second));
+    // Raw, without the default flag: the name the user saw is the one migrated (ReadThemeChoice).
+    UISettings::values.legacy_theme = ReadStringSetting(std::string("theme"));
 
     ReadUIGamelistValues();
     ReadUILayoutValues();
@@ -500,10 +499,12 @@ void QtConfig::SaveUIValues() {
     WriteCategory(Settings::Category::Ui);
     WriteCategory(Settings::Category::UiGeneral);
 
-    WriteStringSetting(
-        std::string("theme"), UISettings::values.theme,
-        std::make_optional(std::string(
-            UISettings::themes[static_cast<size_t>(UISettings::default_theme)].second)));
+    // The old Qt style key goes once an appearance choice (migrated or picked) is there to replace it.
+    if (!UISettings::values.appearance_choice.GetValue().empty()) {
+        for (const char* key : {"theme", "theme\\default"}) {
+            config->Delete(GetSection().c_str(), GetFullKey(std::string(key), false).c_str());
+        }
+    }
 
     SaveUIGamelistValues();
     SaveUILayoutValues();

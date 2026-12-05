@@ -3,17 +3,209 @@
 
 #include <QPainter>
 #include <QPainterPath>
+#include <qdrawutil.h>
 #include "game_card.h"
 #include "qt_common/config/uisettings.h"
 
+QPixmap CardDecorCache::Get(QSize logical, qreal dpr, bool selected, const CardStyle& s,
+                            bool glow_room, bool hovered) {
+    if (logical.isEmpty()) {
+        return {};
+    }
+    const bool hover = !selected && hovered;
+    const QString key = QStringLiteral("%1x%2@%3|%4|%5|%6|%7|%8|%9|%10|%11|%12|%13")
+                            .arg(logical.width())
+                            .arg(logical.height())
+                            .arg(dpr)
+                            .arg(selected)
+                            .arg(hover)
+                            .arg(s.surface.rgba())
+                            .arg(s.border.rgba())
+                            .arg(s.accent.rgba())
+                            .arg(s.gradient ? (*s.gradient)[0].rgba() ^ ((*s.gradient)[1].rgba() << 1) : 0U)
+                            .arg(s.radius)
+                            .arg(selected ? s.glow : 0)
+                            .arg(glow_room ? s.glow : 0)
+                            .arg(s.frame.cacheKey());
+    if (const auto* hit = cache.object(key)) {
+        return *hit;
+    }
+    ++renders;
+    const QSize physical(std::max(1, qRound(logical.width() * dpr)),
+                         std::max(1, qRound(logical.height() * dpr)));
+    QPixmap pixmap(physical);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const int glow = selected ? s.glow : 0;
+    // With room for the glow the body keeps the same rectangle selected or not, so what is drawn
+    // inside it (art, title) never moves nor reaches the border; without it only the selected
+    // body is inset (rows).
+    const int inset = glow_room ? s.glow : glow;
+    const QRectF card = QRectF(QPointF(0, 0), QSizeF(logical)).adjusted(inset + 0.5, inset + 0.5,
+                                                                         -inset - 0.5, -inset - 0.5);
+    const QColor glow_color = s.gradient ? (*s.gradient)[0] : s.accent;
+    for (int ring = glow; ring >= 1; --ring) {
+        // Fading rings outside the card: a soft glow without a blur pass.
+        QColor c = glow_color;
+        c.setAlphaF(0.45f * (1.0f - static_cast<float>(ring) / static_cast<float>(glow + 1)));
+        painter.setPen(QPen(c, 1.5));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(card.adjusted(-ring, -ring, ring, ring), s.radius + ring,
+                                s.radius + ring);
+    }
+    if (!s.frame.isNull()) {
+        const auto& cut = s.slice;
+        qDrawBorderPixmap(&painter, card.toAlignedRect(), QMargins(cut[3], cut[0], cut[1], cut[2]),
+                          QPixmap::fromImage(s.frame));
+    } else {
+        QBrush fill(s.surface);
+        QPen pen(s.border, 1);
+        if (selected && s.gradient) {
+            QLinearGradient gradient(card.topLeft(), card.topRight());
+            gradient.setColorAt(0, (*s.gradient)[0]);
+            gradient.setColorAt(1, (*s.gradient)[1]);
+            fill = QBrush(gradient);
+            pen = QPen(QBrush(gradient), 2);
+        } else if (selected) {
+            fill = QBrush(s.accent);
+            pen = QPen(s.accent.lighter(130), 2);
+        } else if (hover) {
+            const QColor tint = s.accent.isValid() ? s.accent : s.text;
+            const auto blend = [](const QColor& a, const QColor& b, qreal t) {
+                return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
+                                        a.greenF() + (b.greenF() - a.greenF()) * t,
+                                        a.blueF() + (b.blueF() - a.blueF()) * t, a.alphaF());
+            };
+            fill = QBrush(blend(s.surface, tint, 0.12));
+            pen = QPen(blend(s.border, tint, 0.55), 1.5);
+        }
+        painter.setPen(pen);
+        painter.setBrush(fill);
+        painter.drawRoundedRect(card, s.radius, s.radius);
+    }
+    painter.end();
+    auto* stored = new QPixmap(pixmap);
+    cache.insert(key, stored, std::max(1, physical.width() * physical.height() * 4 / 1024));
+    return pixmap;
+}
+
 GameCard::GameCard(QObject* parent) : QStyledItemDelegate{parent} {
     setObjectName("GameCard");
+}
+
+void GameCard::SetStyle(CardStyle style) {
+    card_style = std::move(style);
+    decor.Clear();
+}
+
+QSize GameCard::ArtSize() const {
+    // Cover art is portrait; a card with an `icon` field shows the game's square icon instead. The
+    // collection's cardSize sets the art's width, or with "fit" its height from the strip; without it
+    // the configured icon size does (zero, "no icons", still needs one).
+    const bool square = card_style.HasIconField();
+    if (card_style.card_size == DesktopTheme::CardSizeFit && fit_art_height > 0) {
+        return {square ? fit_art_height : std::max(1, fit_art_height * 3 / 4), fit_art_height};
+    }
+    const int width = card_style.card_size > 0
+                          ? card_style.card_size
+                          : std::max(96, static_cast<int>(UISettings::values.game_icon_size.GetValue()));
+    return {width, square ? width : width * 4 / 3};
+}
+
+void GameCard::SetFitHeight(int height, const QFont& font) {
+    // Never below a thumbnail: a strip too low for it cuts the card instead of drawing a speck.
+    fit_art_height = std::max(48, height - TextChrome(font) - card_style.glow * 2);
+}
+
+QSize GameCard::ThemedContentSize(const QFont& font) const {
+    const QSize art = ArtSize();
+    // The focus glow lives inside the cell, around the body (PaintThemed): it adds to the size
+    // instead of eating into the art and the title.
+    const int glow = card_style.glow;
+    return {art.width() + cardMargin * 2 + glow * 2, art.height() + TextChrome(font) + glow * 2};
+}
+
+int GameCard::TextChrome(const QFont& font) const {
+    const int lines = card_style.TextLines();
+    int height = cardMargin * 2 + (lines > 0 ? cardMargin : 0);
+    for (int line = 1; line <= lines; ++line) {
+        height += card_style.LineHeight(line, font);
+    }
+    return height;
+}
+
+void GameCard::PaintThemed(QPainter* painter, const QStyleOptionViewItem& option,
+                           const QModelIndex& index) const {
+    const bool selected = option.state & QStyle::State_Selected;
+    const bool hovered = option.state & QStyle::State_MouseOver;
+    const QRect card = getCardRect(option, index);
+    const qreal dpr = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
+    painter->drawPixmap(card.topLeft(), decor.Get(card.size(), dpr, selected, card_style, true, hovered));
+
+    // Art and title sit in the body, which leaves the glow's room around it.
+    const QRect body = card.adjusted(card_style.glow, card_style.glow, -card_style.glow, -card_style.glow);
+    const QSize art_size = ArtSize();
+    const QRect art_rect(body.left() + cardMargin, body.top() + cardMargin,
+                         body.width() - cardMargin * 2, std::min(art_size.height(), body.height()));
+    QPixmap art = index.data(GameListItemPath::ArtRole).value<QPixmap>();
+    if (art.isNull()) {
+        // No cover and no decoded icon yet: the entry's default icon keeps the card readable.
+        art = index.data(Qt::DecorationRole).value<QPixmap>();
+    }
+    if (!art.isNull()) {
+        QSizeF fit = art.deviceIndependentSize();
+        fit.scale(art_rect.size(), Qt::KeepAspectRatio);
+        const QPointF at(art_rect.left() + (art_rect.width() - fit.width()) / 2,
+                         art_rect.top() + (art_rect.height() - fit.height()) / 2);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+        if (card_style.art_radius > 0) {
+            painter->save();
+            QPainterPath corners;
+            corners.addRoundedRect(QRectF(at, fit), card_style.art_radius, card_style.art_radius);
+            painter->setClipPath(corners, Qt::IntersectClip);
+            painter->drawPixmap(QRectF(at, fit), art, QRectF(QPointF(0, 0), art.size()));
+            painter->restore();
+        } else {
+            painter->drawPixmap(QRectF(at, fit), art, QRectF(QPointF(0, 0), art.size()));
+        }
+    }
+
+    // The gradient's text was chosen over the whole gradient, not its first stop (4b-D3).
+    const QColor on_card = !selected ? card_style.text
+                           : card_style.gradient && card_style.on_gradient.isValid()
+                               ? card_style.on_gradient
+                               : ReadableOn(card_style.accent, card_style.text, card_style.surface);
+    const int ordinal = index.row() + 1;
+    int top = art_rect.bottom() + cardMargin;
+    for (int line = 1; line <= card_style.TextLines(); ++line) {
+        const int height = card_style.LineHeight(line, option.font);
+        const QRect text_rect(body.left() + cardMargin, top, body.width() - cardMargin * 2, height);
+        top += height;
+        // A field's look colors it when the card is not selected; a selected card's text reads on
+        // its fill.
+        DrawFieldLine(*painter, text_rect, line, card_style, index, ordinal, option.font, [&](std::size_t i) {
+            if (selected) {
+                return on_card;
+            }
+            return card_style.FieldColor(i).value_or(line == 1 ? on_card : card_style.text_muted);
+        });
+    }
 }
 
 void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
                      const QModelIndex& index) const {
     if (!index.isValid())
         return;
+
+    if (card_style.Themed()) {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        PaintThemed(painter, option, index);
+        painter->restore();
+        return;
+    }
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);

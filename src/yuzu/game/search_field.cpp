@@ -4,6 +4,7 @@
 #include "game/game_list.h"
 #include "game/search_field.h"
 
+#include <QAction>
 #include <QKeyEvent>
 #include <QToolButton>
 
@@ -13,50 +14,22 @@ GameListSearchField::KeyReleaseEater::KeyReleaseEater(GameList* gamelist_, QObje
 
 // EventFilter in order to process systemkeys while editing the searchfield
 bool GameListSearchField::KeyReleaseEater::eventFilter(QObject* obj, QEvent* event) {
-    // If it isn't a KeyRelease event then continue with standard event processing
-    if (event->type() != QEvent::KeyRelease)
+    if (event->type() != QEvent::KeyRelease) {
         return QObject::eventFilter(obj, event);
-
-    QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
-    QString edit_filter_text = gamelist->search_field->edit_filter->text().toLower();
-
-    // If the searchfield's text hasn't changed special function keys get checked
-    // If no function key changes the searchfield's text the filter doesn't need to get reloaded
-    if (edit_filter_text == edit_filter_text_old) {
-        switch (keyEvent->key()) {
-        // Escape: Resets the searchfield
-        case Qt::Key_Escape: {
-            if (edit_filter_text_old.isEmpty()) {
-                return QObject::eventFilter(obj, event);
-            } else {
-                gamelist->search_field->edit_filter->clear();
-                edit_filter_text.clear();
-            }
-            break;
-        }
-        // Return and Enter
-        // If the enter key gets pressed first checks how many and which entry is visible
-        // If there is only one result launch this game
-        case Qt::Key_Return:
-        case Qt::Key_Enter: {
-            if (gamelist->search_field->visible == 1) {
-                const QString file_path = gamelist->GetLastFilterResultItem();
-
-                // To avoid loading error dialog loops while confirming them using enter
-                // Also users usually want to run a different game after closing one
-                gamelist->search_field->edit_filter->clear();
-                edit_filter_text.clear();
-                emit gamelist->GameChosen(file_path);
-            } else {
-                return QObject::eventFilter(obj, event);
-            }
-            break;
-        }
-        default:
-            return QObject::eventFilter(obj, event);
-        }
     }
-    edit_filter_text_old = edit_filter_text;
+
+    const auto* key = static_cast<QKeyEvent*>(event);
+    auto* search = gamelist->search_field;
+    if (key->key() == Qt::Key_Escape && !search->filterText().isEmpty()) {
+        search->clear();
+        return true;
+    }
+    if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) && search->visible == 1) {
+        if (!key->isAutoRepeat()) {
+            gamelist->ActivateSingleFilterResult();
+        }
+        return true;
+    }
     return QObject::eventFilter(obj, event);
 }
 
@@ -69,6 +42,10 @@ void GameListSearchField::setFilterResult(int visible_, int total_) {
 
 QString GameListSearchField::filterText() const {
     return edit_filter->text();
+}
+
+void GameListSearchField::SetFilterText(const QString& text) {
+    edit_filter->setText(text);
 }
 
 void GameListSearchField::clear() {
@@ -118,7 +95,24 @@ void GameListSearchField::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
 }
 
+void GameListSearchField::SetShortcutAction(QAction* action) {
+    if (shortcut_action) {
+        disconnect(shortcut_action, nullptr, this, nullptr);
+    }
+    shortcut_action = action;
+    if (action != nullptr) {
+        // The shortcut is user-configurable: follow it instead of copying it once.
+        connect(action, &QAction::changed, this, &GameListSearchField::RetranslateUI);
+    }
+    RetranslateUI();
+}
+
 void GameListSearchField::RetranslateUI() {
     label_filter->setText(tr("Filter:"));
-    edit_filter->setPlaceholderText(tr("Enter pattern to filter"));
+    const QString shortcut = shortcut_action
+                                 ? shortcut_action->shortcut().toString(QKeySequence::NativeText)
+                                 : QString{};
+    edit_filter->setPlaceholderText(shortcut.isEmpty()
+                                        ? tr("Enter pattern to filter")
+                                        : tr("Enter pattern to filter (%1)").arg(shortcut));
 }

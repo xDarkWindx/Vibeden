@@ -39,8 +39,6 @@ extern template class Setting<unsigned long long>;
 
 namespace UISettings {
 
-bool IsDarkTheme();
-
 struct ContextualShortcut {
     std::string keyseq;
     std::string controller_keyseq;
@@ -53,26 +51,6 @@ struct Shortcut {
     std::string group;
     ContextualShortcut shortcut;
 };
-
-enum class Theme {
-    Default,
-    DefaultColorful,
-    Dark,
-    DarkColorful,
-    MidnightBlue,
-    MidnightBlueColorful,
-};
-
-static constexpr Theme default_theme{
-#ifdef _WIN32
-    Theme::DarkColorful
-#else
-    Theme::DefaultColorful
-#endif
-};
-
-using Themes = std::array<std::pair<const char*, const char*>, 6>;
-extern const Themes themes;
 
 struct GameDir {
     std::string path;
@@ -172,7 +150,10 @@ struct Values {
     QStringList recent_files;
     Setting<std::string> language{linkage, {}, "language", Category::Paths};
 
-    std::string theme;
+    // The old `theme` key (a Qt style name), read once by QtConfig: ReadThemeChoice maps it to
+    // Classic's colors when no appearance choice is saved yet, and the key leaves the ini on the next
+    // save that has a choice. Not a setting of its own.
+    std::string legacy_theme;
 
     // Shortcut name <Shortcut, context>
     std::vector<Shortcut> shortcuts;
@@ -211,6 +192,14 @@ struct Values {
     Setting<u8> row_2_text_id{linkage, 2, "row_2_text_id", Category::UiGameList};
     Setting<Settings::GameListMode> game_list_mode{linkage, Settings::GameListMode::TreeView, "game_list_mode", Category::UiGameList};
     Setting<bool> show_game_name{linkage, true, "show_game_name", Category::UiGameList};
+    // Versioned JSON of the chosen theme layers (yuzu/theme/choice.h); empty selects the built-in Classic.
+    Setting<std::string> appearance_choice{linkage, {}, "appearance_choice", Category::UiGameList};
+    // The metadata source orders (8.16; qt_common/game_list/library_metadata.h): comma-separated
+    // names, a source left out is off, "none" turns all off. Read once per library scan.
+    Setting<std::string> metadata_text_order{linkage, "manual,package,scraper",
+                                             "metadata_text_order", Category::UiGameList};
+    Setting<std::string> metadata_image_order{linkage, "manual,scraper,package",
+                                              "metadata_image_order", Category::UiGameList};
 
     std::atomic_bool is_game_list_reload_pending{false};
     Setting<bool> cache_game_list{linkage, true, "cache_game_list", Category::UiGameList};
@@ -221,6 +210,14 @@ struct Values {
     // perf overlay
     Setting<bool> show_perf_overlay{linkage, false, "show_perf_overlay", Category::UiGameList};
     Setting<bool> show_policies_overlay{linkage, false, "show_policies_overlay", Category::UiGameList};
+    // The player's overlay settings per overlay theme package, over what the package declares
+    // (yuzu/theme/overlay.h): the blocks turned off ("<package>=<block>+<block>|...") and the anchor
+    // and drag offset ("<package>=<anchor or empty>,<x>,<y>|...").
+    Setting<std::string> overlay_hidden_blocks{linkage, {}, "overlay_hidden_blocks", Category::UiGameList};
+    Setting<std::string> overlay_positions{linkage, {}, "overlay_positions", Category::UiGameList};
+    // The player's collapsed and closed theme panels per UI package (yuzu/theme/panel_state.h):
+    // "<package>=<panel>:collapsed+<panel>:closed|...".
+    Setting<std::string> theme_panel_states{linkage, {}, "theme_panel_states", Category::UiGameList};
 
     // Size & File Types Column
     Setting<bool> show_size{linkage, true, "show_size", Category::UiGameList};
@@ -245,7 +242,7 @@ void SaveWindowState();
 void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig);
 
 // sync with uisettings.cpp
-extern const std::array<Shortcut, 33> default_hotkeys;
+extern const std::array<Shortcut, 34> default_hotkeys;
 
 } // namespace UISettings
 
