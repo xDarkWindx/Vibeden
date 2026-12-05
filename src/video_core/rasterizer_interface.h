@@ -237,6 +237,10 @@ public:
     /// ranges no longer quiet told to the texture cache with its lock. The default renderer never leaves any: nothing.
     virtual void CompleteCPUWrite() {}
 
+    /// docs/critical-path-study.md 10.238, 10.240 (BW3): called by GPU::Impl::InvalidateGPUCache() with the
+    /// SessionBw3FallbackPublished() epoch observed BEFORE GatherGPUDirtyMemory once all gathered writes are applied.
+    virtual void NoteBw3FallbacksApplied([[maybe_unused]] u64 published_epoch) {}
+
     /// docs/draw-path-plan.md 11 (E2a), policy held_write_answer=mirror. Called by the guest thread BEFORE OnCPUWrite, with
     /// no lock, and it changes nothing (only the statistics selection `verify` takes the lock, to compare): whether a lock-free mirror of the buffer cache already
     /// knows that OnCPUWrite(addr, size) would answer "held" (every page of the range registered, GPU-modified and not

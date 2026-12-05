@@ -34,6 +34,7 @@
 #include "core/perf_stats.h"
 #include "core/policy_registry.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/buffer_cache/buffer_write_states.h"
 #include "video_core/cdma_pusher.h"
 #include "video_core/composite_owner.h"
 #include "video_core/control/channel_state.h"
@@ -187,6 +188,10 @@ struct GPU::Impl {
     /// Binds a renderer to the GPU.
     void BindRenderer(std::unique_ptr<VideoCore::RendererBase> renderer_) {
         renderer = std::move(renderer_);
+        if (Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Null &&
+            Core::Policy::Session().cpu_write_buffer_notice == Core::Policy::CpuWriteBufferNotice::Self) {
+            LOG_INFO(HW_GPU, "[CpuWriteBufferNotice] cpu_write_buffer_notice=self is inactive: Vulkan only; using locked");
+        }
         system.Host1x().memory_manager.BindInterface(renderer->ReadRasterizer());
         system.Host1x().gmmu_manager.BindRasterizer(renderer->ReadRasterizer());
     }
@@ -225,6 +230,10 @@ struct GPU::Impl {
         // takes the lot of each (docs/list-diag-design.md, 3.3); what is applied below is unchanged.
         // The session of this operation is resolved ONCE, here, and every step below is a method of this Op: the operation
         // cannot reach another session if one begins meanwhile (docs/list-diag-design.md 12.1b).
+        // BW3 (10.238, 10.240): observe the published fallback epoch BEFORE GatherGPUDirtyMemory so any fallback up to
+        // `bw3_published` is guaranteed gathered and applied by this drain, while a fallback published mid-drain stays
+        // above `bw3_published` for the next consumer.
+        const u64 bw3_published = VideoCommon::SessionBw3FallbackPublished().load(std::memory_order_acquire);
         auto diag_op = VideoCommon::ListDiag::EnterOp();
         const bool diag = diag_op.Notices();
         static thread_local VideoCommon::ListDiag::Impl::Gathered diag_gathered;
@@ -243,6 +252,7 @@ struct GPU::Impl {
             if (diag) {
                 diag_op.DrainLog();
             }
+            renderer->ReadRasterizer()->NoteBw3FallbacksApplied(bw3_published);
             return;
         }
         // Touching and overlapping writes to one 4 KiB page become one range: in the city plaza
@@ -276,9 +286,11 @@ struct GPU::Impl {
             renderer->ReadRasterizer()->OnCachedWrites(cached_writes);
             diag_op.EndApply();
             diag_op.DrainLog();
+            renderer->ReadRasterizer()->NoteBw3FallbacksApplied(bw3_published);
             return;
         }
         renderer->ReadRasterizer()->OnCachedWrites(cached_writes);
+        renderer->ReadRasterizer()->NoteBw3FallbacksApplied(bw3_published);
     }
 
     /// Signal the ending of command list.

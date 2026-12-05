@@ -44,6 +44,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/list_diag.h"
 #include "video_core/gpu.h"
+#include "video_core/buffer_cache/buffer_write_states.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/draw_shortcuts.h"
 #include "video_core/gpu_written_list.h"
@@ -67,6 +68,7 @@ static Common::LogBudget unmapped_write_budget{64};
 struct ThreadLandingGateState {
     u32 depth{0};
     std::size_t slot{Core::LandingWriteGate::kSharedSlot};
+    bool sys_core_locked{false};
 };
 thread_local ThreadLandingGateState thread_landing_gate{};
 
@@ -96,6 +98,8 @@ struct Memory::Impl {
         const auto& session = Core::Policy::Session();
         read_traps_policy = Core::Policy::NativeReadBackTraps(
             Core::Policy::NativeReadBackOnBackend(session.native_read_back, vulkan));
+        buffer_notice_self =
+            vulkan && session.cpu_write_buffer_notice == Core::Policy::CpuWriteBufferNotice::Self;
         // docs/critical-path-study.md 10.168 item 1 (GR-B1): one bit per page of this process's address space, fresh
         // storage (10.177 GR-D6: no memset over atomics). Before the process runs: no reader and no arm yet.
         if (read_traps_policy) {
@@ -1340,12 +1344,30 @@ struct Memory::Impl {
     /// verify, the same test in shadow (10.135 T2-B1); with the policy at locked, one test of a member. Every caller runs it after its store, or after a failed
     /// exclusive store, on the thread that ran HandleRasterizerWrite.
     void CompleteRasterizerWrite() {
-        // Release the landing write gate immediately after the RAM store, before CompleteGuestCpuWrite/CompleteCPUWrite.
+        // docs/critical-path-study.md 10.235, 10.238 (BW3-B2): Phase 2A runs AFTER the RAM store and BEFORE releasing
+        // LandingWriteGate (zero cache locks; only leaf gpu_dirty_managers[core].guard on fallback).
+        if (thread_landing_gate.depth == 1 && buffer_notice_self &&
+            VideoCommon::ThreadBufferNotices().count != 0) [[unlikely]] {
+            (void)VideoCommon::Bw3CompletePhase2A(
+                VideoCommon::SessionBufferWriteStates(), VideoCommon::ThreadBufferNotices(),
+                VideoCommon::ThreadBufferPhase2B(),
+                [this](std::size_t core, u64 sub_addr, u64 sub_size) {
+                    VideoCommon::ListDiag::CollectNotice(gpu_dirty_managers[core], static_cast<unsigned>(core),
+                                                         sub_addr, sub_size);
+                },
+                VideoCommon::SessionBw3FallbackPublished(), VideoCommon::SessionBw3SelfCounters());
+        }
+        // Release the landing write gate immediately after Phase 2A, before CompleteGuestCpuWrite/CompleteCPUWrite.
         if (thread_landing_gate.depth != 0 && --thread_landing_gate.depth == 0) {
             Core::SessionLandingWriteGate().EndGuestWrite(thread_landing_gate.slot);
+            if (thread_landing_gate.sys_core_locked) [[unlikely]] {
+                thread_landing_gate.sys_core_locked = false;
+                sys_core_guard.unlock();
+            }
         }
         VideoCommon::CompleteGuestCpuWrite();
-        if (texture_notice_after && VideoCommon::DrawShortcuts::ThreadTextureNotices().count != 0) [[unlikely]] {
+        if ((texture_notice_after && VideoCommon::DrawShortcuts::ThreadTextureNotices().count != 0) ||
+            (buffer_notice_self && !VideoCommon::ThreadBufferPhase2B().Empty())) [[unlikely]] {
             system.GPU().CompleteCPUWrite();
         }
     }
@@ -1365,12 +1387,16 @@ struct Memory::Impl {
         if (!gpu_device_memory) [[unlikely]] {
             gpu_device_memory = &system.Host1x().MemoryManager();
         }
-        // Guard on sys_core;
-        if (core == sys_core) [[unlikely]] {
+        // Guard on sys_core; when BW3 defers a write on guest core 5 (core == sys_core), hand sys_core_guard to
+        // CompleteRasterizerWrite so Phase 2A's CollectNotice on gpu_dirty_managers[5] preserves single-writer W1
+        // without acquiring sys_core_guard inside LandingWriteGate.
+        bool keep_sys_core_locked = false;
+        const bool need_sys_core_lock = (core == sys_core) && !thread_landing_gate.sys_core_locked;
+        if (need_sys_core_lock) [[unlikely]] {
             sys_core_guard.lock();
         }
         SCOPE_EXIT {
-            if (core == sys_core) [[unlikely]] {
+            if (need_sys_core_lock && !keep_sys_core_locked) [[unlikely]] {
                 sys_core_guard.unlock();
             }
         };
@@ -1380,6 +1406,8 @@ struct Memory::Impl {
         auto& scratch = host_thread_id < scratch_buffers.size() ? scratch_buffers[host_thread_id]
                                                                 : service_write_scratch;
         boost::container::small_vector<DAddr, 4> collect_addrs;
+        const VideoCommon::ScopedBw3CallerCore bw3_caller{buffer_notice_self ? host_thread_id
+                                                                             : Core::Hardware::NUM_CPU_CORES};
         gpu_device_memory->ApplyOpOnPointer(p, scratch, [&](DAddr address) {
             auto& current_area = rasterizer_write_areas[core];
             PAddr subaddress = address >> YUZU_PAGEBITS;
@@ -1428,9 +1456,10 @@ struct Memory::Impl {
             }
             collect_addrs.push_back(address);
         });
-        // Lock-order invariant (docs/critical-path-study.md 10.224 [B]): enter LandingWriteGate AFTER all OnCPUWrite
-        // calls finish (never while holding or about to acquire buffer_cache.mutex) and BEFORE CollectNotice + RAM store.
-        if (read_traps_policy) {
+        // Lock-order invariant (docs/critical-path-study.md 10.224 [B], 10.235 BW3-B2): enter LandingWriteGate AFTER
+        // all OnCPUWrite calls finish (never while holding or about to acquire buffer_cache.mutex) and BEFORE
+        // CollectNotice + RAM store.
+        if (read_traps_policy || buffer_notice_self) {
             static_assert(Core::Hardware::NUM_CPU_CORES <= Core::LandingWriteGate::kDedicatedSlots);
             const std::size_t gate_slot = host_thread_id < Core::Hardware::NUM_CPU_CORES
                                               ? host_thread_id
@@ -1438,6 +1467,10 @@ struct Memory::Impl {
             if (thread_landing_gate.depth++ == 0) {
                 thread_landing_gate.slot = gate_slot;
                 Core::SessionLandingWriteGate().BeginGuestWrite(gate_slot);
+                if (core == sys_core && buffer_notice_self && VideoCommon::ThreadBufferNotices().count != 0) [[unlikely]] {
+                    keep_sys_core_locked = true;
+                    thread_landing_gate.sys_core_locked = true;
+                }
             }
         }
         for (const DAddr address : collect_addrs) {
@@ -1522,6 +1555,10 @@ struct Memory::Impl {
     /// leaves any for CompleteRasterizerWrite.
     const bool texture_notice_after{Core::Policy::Session().cpu_write_texture_notice !=
                                     Core::Policy::CpuWriteTextureNotice::Locked};
+    /// docs/critical-path-study.md 10.232, 10.235 (BW3): cpu_write_buffer_notice=self on Vulkan.
+    bool buffer_notice_self{Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan &&
+                            Core::Policy::Session().cpu_write_buffer_notice ==
+                                Core::Policy::CpuWriteBufferNotice::Self};
     Tegra::MaxwellDeviceMemoryManager* gpu_device_memory{};
     Common::PageTable* current_page_table = nullptr;
 

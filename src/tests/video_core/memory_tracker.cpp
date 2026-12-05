@@ -2334,6 +2334,138 @@ TEST_CASE("BW3: concurrent core Claim and GPU MarkWrittenBuffer/download race (T
     CHECK(world.rasterizer.counts[page_idx - BasePage].load(std::memory_order_acquire) == 2);
 }
 
+TEST_CASE("BW3 self: two-phase completion and same-list GPUBack/terrain-reset consumer boundaries",
+          "[video_core][buffer-write-states][bw3-self]") {
+    using State = VideoCommon::BufferWriteStates::State;
+    VideoCommon::BufferWriteStates states;
+    VideoCommon::PendingBufferNotices notices;
+    VideoCommon::PendingBufferPhase2B phase2b;
+    std::atomic<u64> fallback_published{0};
+    VideoCommon::Bw3SelfCounters counters;
+    VideoCommon::Bw3ConsumerState consumer;
+
+    constexpr u64 kCleanPage = 0x10;
+    constexpr u64 kRevokedPage = 0x11;
+    constexpr u64 kQuietPage = 0x12;
+
+    // Seed Clean on kCleanPage/kRevokedPage and Quiet on kQuietPage via Put.
+    REQUIRE(states.Put(kCleanPage, State::Clean));
+    REQUIRE(states.Put(kRevokedPage, State::Clean));
+    REQUIRE(states.Put(kQuietPage, State::Quiet));
+    REQUIRE(states.Get(kCleanPage) == State::Clean);
+    REQUIRE(states.Get(kRevokedPage) == State::Clean);
+    REQUIRE(states.Get(kQuietPage) == State::Quiet);
+
+    // Service thread (core >= NUM_CPU_CORES) or GPU thread never defers.
+    CHECK_FALSE(VideoCommon::Bw3TryDeferBeforeStore(
+        true, &states, Core::Hardware::NUM_CPU_CORES, false, false, notices, kCleanPage << 12, 64, counters));
+    CHECK_FALSE(VideoCommon::Bw3TryDeferBeforeStore(
+        true, &states, 0, true, false, notices, kCleanPage << 12, 64, counters));
+
+    // Guest core 0 defers Clean, Revoked-to-be, and Quiet before store without buffer_cache.mutex.
+    REQUIRE(VideoCommon::Bw3TryDeferBeforeStore(
+        true, &states, 0, false, false, notices, kCleanPage << 12, 64, counters));
+    REQUIRE(VideoCommon::Bw3TryDeferBeforeStore(
+        true, &states, 0, false, false, notices, (kRevokedPage << 12) + 128, 64, counters));
+    REQUIRE(VideoCommon::Bw3TryDeferBeforeStore(
+        true, &states, 0, false, false, notices, kQuietPage << 12, 64, counters));
+    REQUIRE(notices.count == 3);
+
+    // Simulate concurrent revocation of kRevokedPage during the guest RAM store while inside LandingWriteGate.
+    u64 ram_clean = 0xAA55;
+    u64 ram_revoked = 0xCAFEBABE;
+    (void)states.RevokePages(kRevokedPage, kRevokedPage, [](u64, State) {});
+    REQUIRE(states.Get(kRevokedPage) == State::Ask);
+
+    // Phase 2A runs inside LandingWriteGate: claims kCleanPage, skips kQuietPage, collects fallback for kRevokedPage.
+    bool gate_held = true;
+    std::vector<VideoCommon::Bw3Range> dirty_collected;
+    const bool had_fallback = VideoCommon::Bw3CompletePhase2A(
+        &states, notices, phase2b,
+        [&](std::size_t core, u64 sub_addr, u64 sub_size) {
+            CHECK(gate_held);
+            CHECK(core == 0);
+            dirty_collected.push_back({sub_addr, sub_size});
+        },
+        fallback_published, counters);
+    gate_held = false; // EndGuestWrite happens strictly AFTER Phase 2A
+
+    REQUIRE(had_fallback);
+    CHECK(fallback_published.load(std::memory_order_acquire) == 1);
+    CHECK(counters.self_take.load() == 1);
+    CHECK(counters.self_skip.load() == 1);
+    CHECK(counters.phase2a_fallbacks.load() == 1);
+    REQUIRE(dirty_collected.size() == 1);
+    CHECK(dirty_collected[0].address == (kRevokedPage << 12) + 128);
+    CHECK(dirty_collected[0].size == 64);
+
+    // Phase 2B uncaches kCleanPage outside the lock and runs metadata finalization once for kRevokedPage.
+    std::vector<u64> uncached_pages;
+    std::size_t metadata_batches = 0;
+    VideoCommon::Bw3DrainPhase2B(
+        phase2b,
+        [&](u64 p) { uncached_pages.push_back(p); },
+        [&](std::span<const VideoCommon::Bw3Range> fb) {
+            ++metadata_batches;
+            REQUIRE(fb.size() == 1);
+            CHECK(fb[0].address == (kRevokedPage << 12) + 128);
+        });
+    CHECK(uncached_pages == std::vector<u64>{kCleanPage});
+    CHECK(metadata_batches == 1);
+    CHECK(ram_clean == 0xAA55);
+
+    // Same-list consumer boundary:
+    // 1) DrawIndirect lent to render drains on GPUBack (on_render=false) BEFORE LendDraw, and re-entry on R skips.
+    u64 applied_revoked_value = 0;
+    std::size_t gpuback_drains = 0;
+    const auto run_flush = [&](bool on_render) {
+        consumer.FlushPending(
+            true, on_render, fallback_published, counters, [] {},
+            [&] {
+                CHECK_FALSE(on_render);
+                ++gpuback_drains;
+                applied_revoked_value = ram_revoked;
+            });
+    };
+    // GPUBack entry of DrawIndirect before LendDraw:
+    VideoCommon::Bw3EnterReenteringConsumer(false, [&] { run_flush(false); });
+    CHECK(gpuback_drains == 1);
+    CHECK(applied_revoked_value == 0xCAFEBABE);
+    // Re-entry of DrawIndirect inside LendDraw on Thread R: zero calls, zero violations.
+    VideoCommon::Bw3EnterReenteringConsumer(true, [&] { run_flush(true); });
+    CHECK(gpuback_drains == 1);
+    CHECK(counters.render_thread_flush_violations.load() == 0);
+
+    // 2) Subsequent DispatchCompute / Draw with no new fallback does 0 Gather / 0 drains.
+    run_flush(false);
+    CHECK(gpuback_drains == 1);
+
+    // 3) Bananza terrain-reset inline upload on Thread R inside a lent Draw (10.243):
+    // Publish a second fallback after list start; Draw entry on GPUBack drains before LendDraw, then terrain reset
+    // calls AccelerateInlineToMemory on Thread R without triggering FlushPending or render_thread_flush_violations.
+    ram_revoked = 0xDEADBEEF;
+    fallback_published.fetch_add(1, std::memory_order_release);
+    run_flush(false); // Draw entry on GPUBack before LendDraw
+    CHECK(gpuback_drains == 2);
+    CHECK(applied_revoked_value == 0xDEADBEEF);
+    VideoCommon::Bw3EnterReenteringConsumer(true, [&] { run_flush(true); }); // terrain-reset inline upload on Thread R
+    CHECK(gpuback_drains == 2);
+    CHECK(counters.render_thread_flush_violations.load() == 0);
+
+    // 4) Normal AccelerateInlineToMemory on GPUBack detects a newly published fallback and drains on GPUBack.
+    ram_revoked = 0x12345678;
+    fallback_published.fetch_add(1, std::memory_order_release);
+    VideoCommon::Bw3EnterReenteringConsumer(false, [&] { run_flush(false); });
+    CHECK(gpuback_drains == 3);
+    CHECK(applied_revoked_value == 0x12345678);
+
+    // 5) Fallback published before next list's initial InvalidateGPUCache advances applied_epoch without extra drain.
+    fallback_published.fetch_add(1, std::memory_order_release);
+    consumer.NoteFallbacksApplied(fallback_published.load(std::memory_order_acquire), false);
+    run_flush(false);
+    CHECK(gpuback_drains == 3);
+}
+
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
     Core::DeviceMemory device_memory;
     Tegra::MaxwellDeviceMemoryManager manager(device_memory);

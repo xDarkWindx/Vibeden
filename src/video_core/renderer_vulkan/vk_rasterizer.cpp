@@ -4269,6 +4269,7 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
         NoteDiagSkipped(true);
         return;
     }
+    FlushPendingBw3Fallbacks();
     DiagDelaySpin(DiagDelayBackUs());
     // SL-5 (gpu_written_lists=indirect, the slots exist only then): an array draw may take carried words.
     if (list_slots && !is_indexed) [[unlikely]] {
@@ -4455,6 +4456,8 @@ void RasterizerVulkan::DrawIndirect() {
         NoteDiagSkipped(true);
         return;
     }
+    VideoCommon::Bw3EnterReenteringConsumer(render_thread && render_thread->OnRender(),
+                                            [this] { FlushPendingBw3Fallbacks(); });
     if (render_thread && !render_thread->OnRender()) [[unlikely]] {
         if (render_thread_on) {
             NoteLend(VideoCommon::RenderView::LendReason::Indirect);
@@ -4524,6 +4527,8 @@ void RasterizerVulkan::DrawIndirect() {
 }
 
 void RasterizerVulkan::DrawTexture() {
+    VideoCommon::Bw3EnterReenteringConsumer(render_thread && render_thread->OnRender(),
+                                            [this] { FlushPendingBw3Fallbacks(); });
     if (render_thread && !render_thread->OnRender()) [[unlikely]] {
         if (render_thread_on) {
             NoteLend(VideoCommon::RenderView::LendReason::DrawTexture);
@@ -5240,6 +5245,7 @@ void RasterizerVulkan::PlayDispatch(PostedSlot& slot) {
 }
 
 void RasterizerVulkan::DispatchCompute() {
+    FlushPendingBw3Fallbacks();
     DiagDelaySpin(DiagDelayBackUs());
     // docs/critical-path-study.md 10.153 DC3: a posted dispatch does not catch R up; a refusal takes the path of before.
     if (posted_dispatch_on && TryPostDispatch()) {
@@ -6671,48 +6677,57 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
     };
     VideoCommon::DeferredPageCaching deferred;
     bool handled = false;
-    {
-        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
-        std::scoped_lock lock{buffer_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-        const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCPUWriteBuffer, render_thread.get()};
-        lock_timer.Acquired();
-        VideoCommon::t_deferred_page_caching = &deferred;
-        SCOPE_EXIT {
-            VideoCommon::t_deferred_page_caching = nullptr;
-        };
-        if (VideoCommon::BackStats::WritePageCensusProbes()) { // statistics only: the one test of the path with them off
-            const u64 epoch = write_census_epoch.load(std::memory_order_relaxed);
-            const u64 last_page = (size != 0 ? addr + size - 1 : addr) >> 12;
-            for (u64 page = addr >> 12; page <= last_page; ++page) {
-                write_census.Note(page, epoch);
+    const bool on_gpu_thread = render_thread && (render_thread->OnLender() || render_thread->OnRender());
+    const bool probes_prevent =
+        VideoCommon::BackStats::WritePageCensusProbes() || VideoCommon::SessionVolatilePages() != nullptr;
+    if (!VideoCommon::Bw3TryDeferBeforeStore(bw3_self_active, buffer_cache.WriteStates(),
+                                             VideoCommon::CurrentBw3CallerCore(), on_gpu_thread, probes_prevent,
+                                             VideoCommon::ThreadBufferNotices(), addr, size,
+                                             VideoCommon::SessionBw3SelfCounters())) {
+        {
+            const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
+            std::scoped_lock lock{buffer_cache.mutex};
+            const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+            const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCPUWriteBuffer, render_thread.get()};
+            lock_timer.Acquired();
+            VideoCommon::t_deferred_page_caching = &deferred;
+            SCOPE_EXIT {
+                VideoCommon::t_deferred_page_caching = nullptr;
+            };
+            if (VideoCommon::BackStats::WritePageCensusProbes()) { // statistics only: the one test of the path with them off
+                const u64 epoch = write_census_epoch.load(std::memory_order_relaxed);
+                const u64 last_page = (size != 0 ? addr + size - 1 : addr) >> 12;
+                for (u64 page = addr >> 12; page <= last_page; ++page) {
+                    write_census.Note(page, epoch);
+                }
             }
-        }
-        if (VideoCommon::VolatilePages* const volatile_pages = VideoCommon::SessionVolatilePages()) {
-            // EDEN_VOLATILE_PAGES=1 (critical-path-study.md 10.113, experiment): classify by lock passages, before this
-            // write's own effects. Only pages the GPU never wrote qualify, so the kept page never hides GPU data.
-            const s64 now = VideoCommon::VolatilePages::Now();
-            const u64 last_page = (size != 0 ? addr + size - 1 : addr) >> 12;
-            for (u64 page = addr >> 12; page <= last_page; ++page) {
-                volatile_pages->NotePassage(page, now, [&] {
-                    return !VideoCommon::SessionGpuWrittenPages().Test(page << 12) &&
-                           !buffer_cache.IsRegionGpuModified(page << 12, 4096);
-                });
+            if (VideoCommon::VolatilePages* const volatile_pages = VideoCommon::SessionVolatilePages()) {
+                // EDEN_VOLATILE_PAGES=1 (critical-path-study.md 10.113, experiment): classify by lock passages, before this
+                // write's own effects. Only pages the GPU never wrote qualify, so the kept page never hides GPU data.
+                const s64 now = VideoCommon::VolatilePages::Now();
+                const u64 last_page = (size != 0 ? addr + size - 1 : addr) >> 12;
+                for (u64 page = addr >> 12; page <= last_page; ++page) {
+                    volatile_pages->NotePassage(page, now, [&] {
+                        return !VideoCommon::SessionGpuWrittenPages().Test(page << 12) &&
+                               !buffer_cache.IsRegionGpuModified(page << 12, 4096);
+                    });
+                }
+                volatile_pages->MaybeReport(now);
             }
-            volatile_pages->MaybeReport(now);
+            if (cpu_write_buffer_notice == Core::Policy::CpuWriteBufferNotice::Verify &&
+                buffer_cache.WriteStateKeeper() != nullptr) [[unlikely]] {
+                // docs/critical-path-study.md 10.143 (BW2), cpu_write_buffer_notice=verify: the states before this write's
+                // own effects (the write still goes by the lock below).
+                buffer_cache.CompareWriteStates(addr, size);
+            }
+            handled = buffer_cache.OnCPUWrite(addr, size);
         }
-        if (buffer_cache.WriteStateKeeper() != nullptr) [[unlikely]] {
-            // docs/critical-path-study.md 10.143 (BW2), cpu_write_buffer_notice=verify: the states before this write's
-            // own effects (the write still goes by the lock below).
-            buffer_cache.CompareWriteStates(addr, size);
+        if (!deferred.Empty()) {
+            deferred.ApplyAll();
         }
-        handled = buffer_cache.OnCPUWrite(addr, size);
-    }
-    if (!deferred.Empty()) {
-        deferred.ApplyAll();
-    }
-    if (handled) {
-        return true;
+        if (handled) {
+            return true;
+        }
     }
     // docs/critical-path-study.md 10.133 T2: the texture half. Locked (or no owner map): the code of before. Map and verify:
     // the component of draw_shortcuts.h (10.135 T2-B1), with this owner map and the locked notice. Map: a range whose
@@ -6746,14 +6761,46 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::CompleteCPUWrite() {
-    // docs/critical-path-study.md 10.133 T2, the after-test: the guest's store is in memory (or an exclusive store failed).
-    // The flow is the component of draw_shortcuts.h (10.135 T2-B1). The owner map is created before any guest thread runs
-    // and never freed; a null one (no Vulkan session) tells every noted range, so none is dropped.
-    VideoCommon::QuietPages* const owner = VideoCommon::SessionOwnerQuietPages(VideoCommon::QuietOwner::Texture);
     device_memory.BeginDeferredCachedUpdates(); // as OnCPUWrite: an unmap waits for this notice
     SCOPE_EXIT {
         device_memory.EndDeferredCachedUpdates();
     };
+    if (bw3_self_active) {
+        VideoCommon::Bw3DrainPhase2B(
+            VideoCommon::ThreadBufferPhase2B(),
+            [this](u64 page) {
+                device_memory.UpdatePagesCachedCount(page << 12, Core::DEVICE_PAGESIZE, -1);
+            },
+            [this](std::span<const VideoCommon::Bw3Range> fallbacks) {
+                VideoCommon::DeferredPageCaching deferred;
+                {
+                    const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
+                    std::scoped_lock lock{buffer_cache.mutex};
+                    const VideoCommon::RenderThread::CacheLockMark lock_mark;
+                    const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCPUWriteBuffer, render_thread.get()};
+                    lock_timer.Acquired();
+                    VideoCommon::t_deferred_page_caching = &deferred;
+                    SCOPE_EXIT {
+                        VideoCommon::t_deferred_page_caching = nullptr;
+                    };
+                    VideoCommon::SessionBw3SelfCounters().fallback_metadata_locks.fetch_add(
+                        1, std::memory_order_relaxed);
+                    for (const VideoCommon::Bw3Range& range : fallbacks) {
+                        buffer_cache.FinalizeDeferredFallbackMetadata(range.address, range.size);
+                    }
+                }
+                if (!deferred.Empty()) {
+                    deferred.ApplyAll();
+                }
+            });
+    }
+    if (VideoCommon::DrawShortcuts::ThreadTextureNotices().count == 0) {
+        return;
+    }
+    // docs/critical-path-study.md 10.133 T2, the after-test: the guest's store is in memory (or an exclusive store failed).
+    // The flow is the component of draw_shortcuts.h (10.135 T2-B1). The owner map is created before any guest thread runs
+    // and never freed; a null one (no Vulkan session) tells every noted range, so none is dropped.
+    VideoCommon::QuietPages* const owner = VideoCommon::SessionOwnerQuietPages(VideoCommon::QuietOwner::Texture);
     const VideoCommon::DrawShortcuts::TextureNoticeCompletion completion =
         VideoCommon::DrawShortcuts::TextureNoticeAfterStore(
             NoticeMode(cpu_write_texture_notice), static_cast<const VideoCommon::QuietPages*>(owner),
@@ -6878,6 +6925,26 @@ bool RasterizerVulkan::TryCacheInvalidation(DAddr addr, u64 size) {
 
 void RasterizerVulkan::InvalidateGPUCache() {
     gpu.InvalidateGPUCache();
+}
+
+void RasterizerVulkan::NoteBw3FallbacksApplied(u64 published_epoch) {
+    bw3_consumer.NoteFallbacksApplied(published_epoch, render_thread && render_thread->OnRender());
+}
+
+void RasterizerVulkan::FlushPendingBw3FallbacksSlow() {
+    (void)bw3_consumer.FlushPending(
+        bw3_self_active, render_thread && render_thread->OnRender(), VideoCommon::SessionBw3FallbackPublished(),
+        VideoCommon::SessionBw3SelfCounters(),
+        [] {
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(Render_Vulkan,
+                          "[CpuWriteBufferNotice] FlushPendingBw3Fallbacks called on GPURender (must run only on "
+                          "GPUBack before posting/lending; {} in this session; critical-path-study.md 10.240)",
+                          note.total);
+            }
+        },
+        [this] { gpu.InvalidateGPUCache(); });
 }
 
 void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
@@ -7606,6 +7673,7 @@ bool RasterizerVulkan::TryPostBlit(const Tegra::Engines::Fermi2D::Surface& src,
 }
 
 Tegra::Engines::AccelerateDMAInterface& RasterizerVulkan::AccessAccelerateDMA() {
+    FlushPendingBw3Fallbacks();
     // docs/draw-path-plan.md 29 (PD-2 E3): the DMA engine reaches the buffer cache, the texture cache and the scheduler through
     // this object right after it asks for it.
     CatchUpCensus::NoteBlit(CatchUpCensus::Blit::Dma, render_thread_on, render_thread.get(), false);
@@ -7918,6 +7986,10 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     if (copy_size == 0) {
         return;
     }
+    // 10.243 (BW3-B1): Bananza's terrain reset invokes AccelerateInlineToMemory on Thread R inside a lent Draw whose
+    // GPUBack entry already drained pending fallbacks before LendDraw; guard re-entry on Thread R.
+    VideoCommon::Bw3EnterReenteringConsumer(render_thread && render_thread->OnRender(),
+                                            [this] { FlushPendingBw3Fallbacks(); });
     const std::span<const u8> source_bytes = memory.subspan(0, copy_size);
     // XP-3 C2-4 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on): an inline upload to pages no cache holds
     // anything on (every page quiet, no shader removal pending, the statistics' comparison off) is written by E without

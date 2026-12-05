@@ -155,6 +155,7 @@ public:
     bool TryCacheInvalidation(DAddr addr, u64 size) override;
     bool OnCPUWrite(DAddr addr, u64 size) override;
     void CompleteCPUWrite() override;
+    void NoteBw3FallbacksApplied(u64 published_epoch) override;
     VideoCommon::HeldMirrorAnswer QueryHeldWriteMirror(DAddr addr, u64 size) override;
     void InvalidateGPUCache() override;
     void UnmapMemory(DAddr addr, u64 size) override;
@@ -516,6 +517,18 @@ private:
     /// docs/critical-path-study.md 10.133 T2: cpu_write_texture_notice (policy), read once; guest threads read it with no
     /// lock (it never changes). Locked: the texture half of OnCPUWrite is the code of before.
     const Core::Policy::CpuWriteTextureNotice cpu_write_texture_notice{Core::Policy::Session().cpu_write_texture_notice};
+    /// docs/critical-path-study.md 10.232, 10.238, 10.240, 10.243 (BW3): cpu_write_buffer_notice (policy) and GPUBack
+    /// same-list fallback consumer tracking.
+    const Core::Policy::CpuWriteBufferNotice cpu_write_buffer_notice{Core::Policy::Session().cpu_write_buffer_notice};
+    const bool bw3_self_active{cpu_write_buffer_notice == Core::Policy::CpuWriteBufferNotice::Self};
+    VideoCommon::Bw3ConsumerState bw3_consumer{};
+    void FlushPendingBw3Fallbacks() {
+        if (!bw3_self_active) [[likely]] {
+            return;
+        }
+        FlushPendingBw3FallbacksSlow();
+    }
+    void FlushPendingBw3FallbacksSlow();
     /// The texture half of a guest write with the texture cache lock (the path of before), and with `owner` (the texture
     /// owner's quiet map; null: the path of before alone) its setter: the epoch before the classification of the whole
     /// pages, the bits after the notice when no image would be marked (QuietPages::SetBatch). Any guest thread, before

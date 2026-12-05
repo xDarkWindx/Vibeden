@@ -36,6 +36,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "core/hardware_properties.h"
@@ -71,21 +72,33 @@ public:
         return Exchange(page, State::Clean, State::Claimed);
     }
 
+    static constexpr std::size_t ClaimRingPages = 512;
+
     /// A producer publishes after making the claim. In verify there are no publishing cores.
     void PublishClaim(std::size_t core, std::uint64_t page) noexcept {
         if (core >= claim_rings.size()) {
             claim_overflow.store(true, std::memory_order_release);
+            claim_overflow_count.fetch_add(1, std::memory_order_relaxed);
         } else {
             auto& ring = claim_rings[core];
             const auto next = ring.published.load(std::memory_order_relaxed);
             if (next - ring.drained.load(std::memory_order_acquire) >= ring.pages.size()) {
                 claim_overflow.store(true, std::memory_order_release);
+                claim_overflow_count.fetch_add(1, std::memory_order_relaxed);
             } else {
                 ring.pages[next % ring.pages.size()] = page;
                 ring.published.store(next + 1, std::memory_order_release);
             }
         }
         claimed_epoch.fetch_add(1, std::memory_order_release);
+    }
+
+    [[nodiscard]] std::uint64_t TakeClaimOverflows() noexcept {
+        return claim_overflow_count.exchange(0, std::memory_order_relaxed);
+    }
+
+    [[nodiscard]] std::uint64_t PeekClaimOverflows() const noexcept {
+        return claim_overflow_count.load(std::memory_order_relaxed);
     }
 
     [[nodiscard]] std::uint64_t ClaimedEpoch() const noexcept {
@@ -200,6 +213,7 @@ public:
             ring.drained.store(0, std::memory_order_relaxed);
         }
         claim_overflow.store(false, std::memory_order_relaxed);
+        claim_overflow_count.store(0, std::memory_order_relaxed);
         claimed_epoch.store(0, std::memory_order_relaxed);
     }
 
@@ -229,15 +243,16 @@ private:
         }
     }
 
-    // The core and the cache each write one cursor. The cache drains a snapshot so publishers cannot extend its pass.
+    // The core and the cache each write one cursor (1-to-1 exclusive SPSC per guest CPU core 0..5, 10.246 [D]).
     struct ClaimRing {
         alignas(64) std::atomic<std::uint64_t> published{};
         alignas(64) std::atomic<std::uint64_t> drained{};
-        std::array<std::uint64_t, 128> pages{};
+        std::array<std::uint64_t, ClaimRingPages> pages{};
     };
     std::array<ClaimRing, Core::Hardware::NUM_CPU_CORES> claim_rings{};
     std::atomic<std::uint64_t> claimed_epoch{};
     std::atomic<bool> claim_overflow{};
+    std::atomic<std::uint64_t> claim_overflow_count{};
     std::unique_ptr<std::atomic<std::uint64_t>[]> words; ///< 1 MiB, value-initialized (every page ask)
 };
 
@@ -490,5 +505,322 @@ private:
     Counters counters{};
     std::uint64_t folded_epoch{};
 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// BW3 (docs/critical-path-study.md 10.232, 10.235, 10.238, 10.240, 10.243, 10.246; cpu_write_buffer_notice=self):
+// pure two-phase guest CPU write protocol and GPUBack same-list fallback consumer boundary.
+
+struct Bw3Range {
+    std::uint64_t address{};
+    std::uint64_t size{};
+};
+
+/// Per-thread ranges noted before the guest RAM store (Phase 1) for completion after the store (Phase 2A).
+struct PendingBufferNotices {
+    static constexpr std::size_t Capacity = 16;
+    static constexpr std::uint64_t MaxPagesPerWrite = 8;
+    std::array<Bw3Range, Capacity> ranges{};
+    std::uint32_t count{};
+    std::uint32_t core{Core::Hardware::NUM_CPU_CORES};
+
+    constexpr void Clear() noexcept {
+        count = 0;
+        core = Core::Hardware::NUM_CPU_CORES;
+    }
+};
+
+/// Per-thread work produced by Phase 2A inside LandingWriteGate and drained by Phase 2B in CompleteCPUWrite.
+struct PendingBufferPhase2B {
+    static constexpr std::size_t MaxPages = PendingBufferNotices::Capacity * PendingBufferNotices::MaxPagesPerWrite;
+    static constexpr std::size_t MaxFallbacks = MaxPages;
+    std::array<std::uint64_t, MaxPages> claimed_pages{};
+    std::uint32_t claimed_count{};
+    std::array<Bw3Range, MaxFallbacks> fallback_ranges{};
+    std::uint32_t fallback_count{};
+
+    [[nodiscard]] constexpr bool Empty() const noexcept {
+        return claimed_count == 0 && fallback_count == 0;
+    }
+
+    constexpr void Clear() noexcept {
+        claimed_count = 0;
+        fallback_count = 0;
+    }
+};
+
+[[nodiscard]] inline PendingBufferNotices& ThreadBufferNotices() noexcept {
+    thread_local PendingBufferNotices pending;
+    return pending;
+}
+
+[[nodiscard]] inline PendingBufferPhase2B& ThreadBufferPhase2B() noexcept {
+    thread_local PendingBufferPhase2B pending;
+    return pending;
+}
+
+inline thread_local std::size_t t_bw3_caller_core{Core::Hardware::NUM_CPU_CORES};
+
+[[nodiscard]] inline std::size_t CurrentBw3CallerCore() noexcept {
+    return t_bw3_caller_core;
+}
+
+struct ScopedBw3CallerCore {
+    std::size_t previous;
+    explicit ScopedBw3CallerCore(std::size_t core) noexcept : previous{t_bw3_caller_core} {
+        t_bw3_caller_core = core;
+    }
+    ~ScopedBw3CallerCore() noexcept {
+        t_bw3_caller_core = previous;
+    }
+    ScopedBw3CallerCore(const ScopedBw3CallerCore&) = delete;
+    ScopedBw3CallerCore& operator=(const ScopedBw3CallerCore&) = delete;
+};
+
+struct Bw3SelfCounters {
+    std::atomic<std::uint64_t> self_take{};
+    std::atomic<std::uint64_t> self_skip{};
+    std::atomic<std::uint64_t> phase2a_fallbacks{};
+    std::atomic<std::uint64_t> fallback_metadata_locks{};
+    std::atomic<std::uint64_t> same_list_fallback_drains{};
+    std::atomic<std::uint64_t> locked_ask{};
+    std::atomic<std::uint64_t> render_thread_flush_violations{};
+
+    void Clear() noexcept {
+        self_take.store(0, std::memory_order_relaxed);
+        self_skip.store(0, std::memory_order_relaxed);
+        phase2a_fallbacks.store(0, std::memory_order_relaxed);
+        fallback_metadata_locks.store(0, std::memory_order_relaxed);
+        same_list_fallback_drains.store(0, std::memory_order_relaxed);
+        locked_ask.store(0, std::memory_order_relaxed);
+        render_thread_flush_violations.store(0, std::memory_order_relaxed);
+    }
+};
+
+struct Bw3SelfTotals {
+    std::uint64_t self_take{};
+    std::uint64_t self_skip{};
+    std::uint64_t phase2a_fallbacks{};
+    std::uint64_t fallback_metadata_locks{};
+    std::uint64_t same_list_fallback_drains{};
+    std::uint64_t locked_ask{};
+    std::uint64_t render_thread_flush_violations{};
+};
+
+[[nodiscard]] inline Bw3SelfTotals TakeBw3SelfCounters(Bw3SelfCounters& counters) noexcept {
+    return {
+        .self_take = counters.self_take.exchange(0, std::memory_order_relaxed),
+        .self_skip = counters.self_skip.exchange(0, std::memory_order_relaxed),
+        .phase2a_fallbacks = counters.phase2a_fallbacks.exchange(0, std::memory_order_relaxed),
+        .fallback_metadata_locks = counters.fallback_metadata_locks.exchange(0, std::memory_order_relaxed),
+        .same_list_fallback_drains = counters.same_list_fallback_drains.exchange(0, std::memory_order_relaxed),
+        .locked_ask = counters.locked_ask.exchange(0, std::memory_order_relaxed),
+        .render_thread_flush_violations =
+            counters.render_thread_flush_violations.exchange(0, std::memory_order_relaxed),
+    };
+}
+
+inline std::atomic<BufferWriteStates*> session_buffer_write_states{nullptr};
+inline std::atomic<std::uint64_t> session_bw3_fallback_published{0};
+inline Bw3SelfCounters session_bw3_self_counters{};
+
+[[nodiscard]] inline BufferWriteStates* SessionBufferWriteStates() noexcept {
+    return session_buffer_write_states.load(std::memory_order_acquire);
+}
+
+[[nodiscard]] inline std::atomic<std::uint64_t>& SessionBw3FallbackPublished() noexcept {
+    return session_bw3_fallback_published;
+}
+
+[[nodiscard]] inline Bw3SelfCounters& SessionBw3SelfCounters() noexcept {
+    return session_bw3_self_counters;
+}
+
+/// Allocates the session BufferWriteStates once (never freed, so lock-free guest-core readers never touch freed
+/// memory) and clears states, fallback epoch, and counters before any guest thread of the session runs.
+[[nodiscard]] inline BufferWriteStates& BeginSessionBufferWriteStates() {
+    static BufferWriteStates* const instance = new BufferWriteStates();
+    instance->Clear();
+    session_bw3_fallback_published.store(0, std::memory_order_release);
+    session_bw3_self_counters.Clear();
+    session_buffer_write_states.store(instance, std::memory_order_release);
+    return *instance;
+}
+
+inline void EndSessionBufferWriteStates() noexcept {
+    session_buffer_write_states.store(nullptr, std::memory_order_release);
+    session_bw3_fallback_published.store(0, std::memory_order_release);
+}
+
+/// Phase 1 (before guest RAM store): checks whether an eligible guest-core write sees every 4 KiB page in Clean or
+/// Quiet. When true, records `{address, size}` on `pending` without acquiring `buffer_cache.mutex`.
+[[nodiscard]] inline bool Bw3TryDeferBeforeStore(bool self_active, const BufferWriteStates* write_states,
+                                                 std::size_t caller_core, bool on_gpu_thread, bool probes_prevent,
+                                                 PendingBufferNotices& pending, std::uint64_t address,
+                                                 std::uint64_t size, Bw3SelfCounters& counters) noexcept {
+    if (!self_active || write_states == nullptr || caller_core >= Core::Hardware::NUM_CPU_CORES || on_gpu_thread ||
+        probes_prevent || size == 0) {
+        return false;
+    }
+    const std::uint64_t end = address + size - 1;
+    if (end < address) {
+        return false;
+    }
+    const std::uint64_t first_page = address >> BufferWriteStates::PageBits;
+    const std::uint64_t last_page = end >> BufferWriteStates::PageBits;
+    if (last_page >= BufferWriteStates::Pages ||
+        (last_page - first_page + 1) > PendingBufferNotices::MaxPagesPerWrite ||
+        pending.count >= PendingBufferNotices::Capacity) {
+        return false;
+    }
+    using State = BufferWriteStates::State;
+    for (std::uint64_t page = first_page; page <= last_page; ++page) {
+        const State state = write_states->Get(page);
+        if (state != State::Clean && state != State::Quiet) {
+            counters.locked_ask.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+    }
+    pending.ranges[pending.count++] = {address, size};
+    pending.core = static_cast<std::uint32_t>(caller_core);
+    return true;
+}
+
+/// Phase 2A (after guest RAM store, BEFORE releasing LandingWriteGate, zero rasterizer/cache locks): splits each
+/// noted range by 4 KiB page, claims Clean pages or skips Quiet pages, and publishes any revoked/contested subrange
+/// via `collect_fallback(core, sub_addr, sub_size)` before bumping `fallback_published`.
+template <class CollectFallbackFn>
+inline bool Bw3CompletePhase2A(BufferWriteStates* write_states, PendingBufferNotices& notices,
+                               PendingBufferPhase2B& phase2b, CollectFallbackFn&& collect_fallback,
+                               std::atomic<std::uint64_t>& fallback_published, Bw3SelfCounters& counters) {
+    const std::uint32_t count = notices.count;
+    if (count == 0) {
+        return false;
+    }
+    const std::size_t core = notices.core;
+    notices.Clear();
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wtsan"
+#endif
+    // Order the non-atomic guest RAM store before Get(page) reads State::Quiet.
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+    using State = BufferWriteStates::State;
+    bool any_fallback = false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint64_t cur = notices.ranges[i].address;
+        std::uint64_t rem = notices.ranges[i].size;
+        while (rem != 0) {
+            const std::uint64_t page = cur >> BufferWriteStates::PageBits;
+            const std::uint64_t page_offset = cur & (BufferWriteStates::PageSize - 1);
+            const std::uint64_t sub_size = (std::min)(rem, BufferWriteStates::PageSize - page_offset);
+            const std::uint64_t sub_addr = cur;
+            cur += sub_size;
+            rem -= sub_size;
+
+            const State state = write_states != nullptr ? write_states->Get(page) : State::Ask;
+            if (state == State::Quiet) {
+                counters.self_skip.fetch_add(1, std::memory_order_relaxed);
+            } else if (state == State::Clean && phase2b.claimed_count < PendingBufferPhase2B::MaxPages &&
+                       write_states->Claim(page)) {
+                counters.self_take.fetch_add(1, std::memory_order_relaxed);
+                write_states->PublishClaim(core, page);
+                phase2b.claimed_pages[phase2b.claimed_count++] = page;
+            } else {
+                counters.phase2a_fallbacks.fetch_add(1, std::memory_order_relaxed);
+                collect_fallback(core, sub_addr, sub_size);
+                if (phase2b.fallback_count < PendingBufferPhase2B::MaxFallbacks) {
+                    phase2b.fallback_ranges[phase2b.fallback_count++] = {sub_addr, sub_size};
+                }
+                any_fallback = true;
+            }
+        }
+    }
+    if (any_fallback) {
+        fallback_published.fetch_add(1, std::memory_order_release);
+    }
+    return any_fallback;
+}
+
+/// Phase 2B (in CompleteCPUWrite, outside LandingWriteGate): uncaches claimed pages outside buffer_cache.mutex and
+/// passes fallback subranges to a single locked metadata-finalization batch.
+template <class UncachePageFn, class ApplyFallbacksLockedFn>
+inline void Bw3DrainPhase2B(PendingBufferPhase2B& phase2b, UncachePageFn&& uncache_page,
+                            ApplyFallbacksLockedFn&& apply_fallbacks_locked) {
+    if (phase2b.Empty()) {
+        return;
+    }
+    const std::uint32_t claimed_count = phase2b.claimed_count;
+    const std::uint32_t fallback_count = phase2b.fallback_count;
+    phase2b.Clear();
+    for (std::uint32_t i = 0; i < claimed_count; ++i) {
+        uncache_page(phase2b.claimed_pages[i]);
+    }
+    if (fallback_count != 0) {
+        apply_fallbacks_locked(std::span<const Bw3Range>{phase2b.fallback_ranges.data(), fallback_count});
+    }
+}
+
+/// GPUBack (Thread E) same-list fallback consumer tracking (10.238, 10.240, 10.243).
+struct Bw3ConsumerState {
+    std::atomic<std::uint64_t> applied_epoch{0};
+
+    void Clear() noexcept {
+        applied_epoch.store(0, std::memory_order_relaxed);
+    }
+
+    [[nodiscard]] std::uint64_t AppliedEpoch() const noexcept {
+        return applied_epoch.load(std::memory_order_relaxed);
+    }
+
+    void RaiseApplied(std::uint64_t target) noexcept {
+        std::uint64_t cur = applied_epoch.load(std::memory_order_relaxed);
+        while (target > cur && !applied_epoch.compare_exchange_weak(cur, target, std::memory_order_relaxed)) {
+        }
+    }
+
+    /// Called by GPU::Impl::InvalidateGPUCache() with the epoch read BEFORE GatherGPUDirtyMemory.
+    /// Never updates on Thread R.
+    void NoteFallbacksApplied(std::uint64_t published_before_gather, bool on_render) noexcept {
+        if (on_render) {
+            return;
+        }
+        RaiseApplied(published_before_gather);
+    }
+
+    /// Public GPUBack entry check before choosing to post, lend, or run locally.
+    template <class OnRenderViolation, class DrainFn>
+    bool FlushPending(bool self_active, bool on_render, const std::atomic<std::uint64_t>& fallback_published,
+                      Bw3SelfCounters& counters, OnRenderViolation&& on_render_violation, DrainFn&& drain) {
+        if (!self_active) [[likely]] {
+            return false;
+        }
+        if (on_render) [[unlikely]] {
+            counters.render_thread_flush_violations.fetch_add(1, std::memory_order_relaxed);
+            on_render_violation();
+            return false;
+        }
+        const std::uint64_t published = fallback_published.load(std::memory_order_acquire);
+        if (published == applied_epoch.load(std::memory_order_relaxed)) [[likely]] {
+            return false;
+        }
+        counters.same_list_fallback_drains.fetch_add(1, std::memory_order_relaxed);
+        drain();
+        // Advance monotonically to `published` without re-reading fallback_published after the drain (10.188).
+        RaiseApplied(published);
+        return true;
+    }
+};
+
+/// Guard for public entries that re-enter on Thread R inside LendDraw (DrawIndirect, DrawTexture, and
+/// AccelerateInlineToMemory during terrain reset inside a lent Draw; 10.240 and 10.243).
+template <class FlushFn>
+inline void Bw3EnterReenteringConsumer(bool on_render, FlushFn&& flush) {
+    if (!on_render) {
+        flush();
+    }
+}
 
 } // namespace VideoCommon

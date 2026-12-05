@@ -370,6 +370,12 @@ public:
     /// BW2 (cpu_write_buffer_notice=verify): the states of the write's pages against the words of now, counted; a
     /// disagreement is logged. Under the cache's lock, before OnCPUWrite; only with WriteStateKeeper() not null.
     void CompareWriteStates(DAddr device_addr, u64 size);
+    /// BW3 (cpu_write_buffer_notice=self, 10.235): Phase 2B CPU-only metadata finalization under the cache's lock for
+    /// a subrange whose Phase 2A post-store Claim failed (never records Vulkan commands on the guest core).
+    void FinalizeDeferredFallbackMetadata(DAddr sub_addr, u64 sub_size);
+    [[nodiscard]] const VideoCommon::BufferWriteStates* WriteStates() const noexcept {
+        return write_states;
+    }
 
     /// docs/draw-path-plan.md 11 (E2a), the reader. Any thread, NO lock, relaxed loads: true only if the mirror
     /// (held_write_answer=mirror) has the bit of every page the range touches, which makes the answer of OnCPUWrite
@@ -1596,12 +1602,11 @@ private:
         return stage * NUM_GRAPHICS_UNIFORM_BUFFERS + slot;
     }
     UniformKeepPages* uniform_keep_pages = nullptr;
-    /// docs/critical-path-study.md 10.143 (BW1): the 2-bit write state of every page (owner "buffers") and its holder,
-    /// made by the constructor when cpu_write_buffer_notice keeps them and attached to the lock and the tracker before any
-    /// other thread runs; null otherwise. Owned here: nothing reads the states without the lock until BW3 (whose guest
-    /// core needs the ledger's lifetime). `write_keep_answered`: the keep question has an answer (BW-B1, 10.176 item 5:
+    /// docs/critical-path-study.md 10.143 (BW1), 10.232 (BW3): the session's never-freed 2-bit write state map (owner
+    /// "buffers") and its holder, attached to the lock and tracker when cpu_write_buffer_notice is verify or self; null
+    /// otherwise. `write_keep_answered`: the keep question has an answer (BW-B1, 10.176 item 5:
     /// uniform_keep_index=page, or no keep is ever set); without one only clean is put.
-    std::unique_ptr<VideoCommon::BufferWriteStates> write_states;
+    VideoCommon::BufferWriteStates* write_states = nullptr;
     std::unique_ptr<VideoCommon::BufferWriteStateKeeper> write_keeper;
     bool write_keep_answered = false;
     /// BW2: the comparisons since the last [CpuWriteBufferNotice] line, and the disagreements of the session before it.

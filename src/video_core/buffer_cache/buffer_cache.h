@@ -111,9 +111,12 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     } else if (Core::Policy::Session().uniform_keep_index != Core::Policy::UniformKeepIndex::Sweep) {
         LOG_INFO(HW_GPU, "[UniformKeepIndex] uniform_keep_index is inactive: OpenGL sets no uniform keep");
     }
-    // docs/critical-path-study.md 10.143 (BW2): cpu_write_buffer_notice=verify keeps the write states; locked (the
-    // default) makes nothing, and the lock's hooks and the tracker's sites test a null pointer.
-    if (Core::Policy::Session().cpu_write_buffer_notice == Core::Policy::CpuWriteBufferNotice::Verify) {
+    // docs/critical-path-study.md 10.143 (BW2) and 10.232 / 10.235 / 10.238 / 10.240 / 10.243 / 10.246 (BW3):
+    // cpu_write_buffer_notice=verify|self keeps the write states; locked (the default) makes nothing, and the lock's
+    // hooks and the tracker's sites test a null pointer.
+    const auto bw_notice_mode = Core::Policy::Session().cpu_write_buffer_notice;
+    if (bw_notice_mode == Core::Policy::CpuWriteBufferNotice::Verify ||
+        bw_notice_mode == Core::Policy::CpuWriteBufferNotice::Self) {
         if constexpr (!IS_OPENGL) {
             // BW-B1 with 10.176 item 5: quiet needs an answer about keeps, the page index or no keep at all.
             const bool no_keeps =
@@ -121,21 +124,37 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
             const bool page_index = Core::Policy::Session().uniform_keep_index == Core::Policy::UniformKeepIndex::Page &&
                                     uniform_keep_pages != nullptr;
             write_keep_answered = no_keeps || (page_index && !uniform_pool_enabled);
-            write_states = std::make_unique<VideoCommon::BufferWriteStates>();
+            write_states = &VideoCommon::BeginSessionBufferWriteStates();
             write_keeper = std::make_unique<VideoCommon::BufferWriteStateKeeper>(*write_states, this, &ClassifyWritePage,
                                                                                  &FoldWritePage);
             memory_tracker.SetWriteStateKeeper(write_keeper.get());
             mutex.Attach(write_keeper.get());
-            LOG_INFO(HW_GPU,
-                     "[CpuWriteBufferNotice] cpu_write_buffer_notice=verify (diagnostic, docs/critical-path-study.md "
-                     "10.143 BW2): guest CPU writes still take the buffer cache lock; the cache keeps a 2-bit write state "
-                     "per page (put at the lock's outermost release, revoked where the words change) and every OnCPUWrite "
-                     "compares it with the words of now ('disagree' must be 0, logged) and counts the writes that would "
-                     "take or skip without the lock; {}; counters on the [CpuWriteBufferNotice] line every 600 frames",
-                     write_keep_answered
-                         ? (no_keeps ? "quiet is put (uniform_keep_reuse=off: no keep is ever set)"
-                                     : "quiet is put (uniform_keep_index=page answers the keeps of a page)")
-                         : "only clean is put: quiet needs uniform_keep_index=page or uniform_keep_reuse=off (BW-B1)");
+            const char* const keep_note =
+                write_keep_answered
+                    ? (no_keeps ? "quiet is put (uniform_keep_reuse=off: no keep is ever set)"
+                                : "quiet is put (uniform_keep_index=page answers the keeps of a page)")
+                    : "only clean is put: quiet needs uniform_keep_index=page or uniform_keep_reuse=off (BW-B1)";
+            if (bw_notice_mode == Core::Policy::CpuWriteBufferNotice::Verify) {
+                LOG_INFO(HW_GPU,
+                         "[CpuWriteBufferNotice] cpu_write_buffer_notice=verify (diagnostic, docs/critical-path-study.md "
+                         "10.143 BW2): guest CPU writes still take the buffer cache lock; the cache keeps a 2-bit write "
+                         "state per page (put at the lock's outermost release, revoked where the words change) and every "
+                         "OnCPUWrite compares it with the words of now ('disagree' must be 0, logged) and counts the "
+                         "writes that would take or skip without the lock; {}; counters on the [CpuWriteBufferNotice] "
+                         "line every 600 frames",
+                         keep_note);
+            } else {
+                LOG_INFO(HW_GPU,
+                         "[CpuWriteBufferNotice] cpu_write_buffer_notice=self (docs/critical-path-study.md 10.232, "
+                         "10.235, 10.238, 10.240, 10.243, 10.246 BW3): guest CPU cores 0..{} ({}-page exclusive SPSC "
+                         "claim rings) skip buffer_cache.mutex before the store when all 4 KiB pages are clean or quiet, "
+                         "complete post-store Claim/skip or held fallback inside LandingWriteGate (Phase 2A) + CPU-only "
+                         "metadata (Phase 2B), and drain same-list fallbacks on GPUBack; {}; counters on the "
+                         "[CpuWriteBufferNotice] line every 600 frames",
+                         Core::Hardware::NUM_CPU_CORES - 1, VideoCommon::BufferWriteStates::ClaimRingPages, keep_note);
+            }
+        } else if (bw_notice_mode == Core::Policy::CpuWriteBufferNotice::Self) {
+            LOG_INFO(HW_GPU, "[CpuWriteBufferNotice] cpu_write_buffer_notice=self is inactive: Vulkan only; using locked");
         } else {
             LOG_INFO(HW_GPU, "[CpuWriteBufferNotice] cpu_write_buffer_notice=verify is inactive: Vulkan only; nothing is kept");
         }
@@ -198,6 +217,11 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
 
 template <class P>
 BufferCache<P>::~BufferCache() {
+    if (write_keeper) {
+        VideoCommon::EndSessionBufferWriteStates();
+        mutex.Attach(nullptr);
+        memory_tracker.SetWriteStateKeeper(nullptr);
+    }
     // LW3-D3: the stagings of the list page copies go back to the pool (the rasterizer destroys the runtime and the
     // pool after the cache).
     FreeListPageCopies(true);
@@ -385,6 +409,10 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
 
 template <class P>
 void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
+    if (write_keeper) {
+        // BW3 (10.232 item 5, 10.235): fold any unpublished Claim in range with DropPageCountChanges before touching words.
+        write_keeper->FoldClaimsInRange(device_addr, size);
+    }
     NoteUniformWrite(device_addr, size);
     if (read_back_early && !early_landed.Empty()) [[unlikely]] {
         early_landed.Subtract(device_addr, size); // docs/draw-path-plan.md 32.188, as WriteMemory
@@ -420,6 +448,10 @@ void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
 
 template <class P>
 bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
+    if (write_keeper) {
+        // BW3 (10.232 item 5, 10.235): fold any unpublished Claim in range with DropPageCountChanges before WriteMemory.
+        write_keeper->FoldClaimsInRange(device_addr, size);
+    }
     NoteUniformWrite(device_addr, size);
     namespace BackStats = VideoCommon::BackStats;
     // docs/gpu-produced-data-plan.md 15.13 step 6(iv) with the scope of 15.17: a CPU write (applied or held) over bytes
@@ -547,9 +579,69 @@ void BufferCache<P>::CompareWriteStates(DAddr device_addr, u64 size) {
 }
 
 template <class P>
+void BufferCache<P>::FinalizeDeferredFallbackMetadata(DAddr sub_addr, u64 sub_size) {
+    // docs/critical-path-study.md 10.235 (BW3-B1): Phase 2B CPU-only metadata on a guest core after Phase 2A queued
+    // CollectNotice inside LandingWriteGate. Never records Vulkan commands or touches the scheduler.
+    if (write_keeper) {
+        write_keeper->FoldClaimsInRange(sub_addr, sub_size);
+    }
+    NoteUniformWrite(sub_addr, sub_size);
+    namespace BackStats = VideoCommon::BackStats;
+    if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(sub_addr, sub_size)) {
+        // Post-store epoch bump (10.233 [D], 10.235): does not arm thread-local CpuOverwriteInFlight.
+        VideoCommon::GpuWrittenList::NoteCpuOverwrite();
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_WARNING(HW_GPU,
+                        "[GpuWrittenLists] CPU write at {:#x} ({} bytes) over GPU words on a known list page; writes "
+                        "before a page became a list page are not counted; {} in this session",
+                        sub_addr, sub_size, note.total);
+        }
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.gpu_lists.cpu_reuse, 1);
+        }
+    }
+    if (read_back_early && !early_landed.Empty()) [[unlikely]] {
+        early_landed.Subtract(sub_addr, sub_size);
+    }
+    if (!IsRegionRegistered(sub_addr, sub_size)) {
+        NoteCpuWriteApplied(sub_addr, sub_size);
+        if (write_keeper) {
+            write_keeper->NoteChanged(sub_addr, sub_size);
+        }
+        return;
+    }
+    const DAddr aligned_start = Common::AlignDown(sub_addr, DEVICE_PAGESIZE);
+    const DAddr aligned_end = Common::AlignUp(sub_addr + sub_size, DEVICE_PAGESIZE);
+    if (!IsRegionGpuModified(aligned_start, aligned_end - aligned_start)) {
+        NoteCpuWriteApplied(sub_addr, sub_size);
+        WriteMemory(sub_addr, sub_size);
+        if (write_keeper) {
+            write_keeper->NoteChanged(sub_addr, sub_size);
+        }
+    }
+}
+
+template <class P>
 void BufferCache<P>::ReportWriteStates() {
-    // BW2: the verify line, every 600 TickFrames (the cadence of the keep lines), under the lock; the counters restart.
+    // BW2 / BW3: the [CpuWriteBufferNotice] line every 600 TickFrames (under the lock); window counters restart.
     const VideoCommon::BufferWriteStateKeeper::Counters kept = write_keeper->TakeCounters();
+    if (Core::Policy::Session().cpu_write_buffer_notice == Core::Policy::CpuWriteBufferNotice::Self) {
+        const VideoCommon::Bw3SelfTotals self_totals =
+            VideoCommon::TakeBw3SelfCounters(VideoCommon::SessionBw3SelfCounters());
+        const u64 claim_overflows = write_states != nullptr ? write_states->TakeClaimOverflows() : 0;
+        LOG_INFO(HW_GPU,
+                 "[CpuWriteBufferNotice] self: frame={} self_take={} self_skip={} phase2a_fallbacks={} "
+                 "fallback_metadata_locks={} same_list_fallback_drains={} locked_ask={} folded={} claim_overflows={} "
+                 "render_flush_violations={}; lock takes={} empty releases={} releases that classified={} "
+                 "pages classified={} put clean={} put quiet={} revoked={} release time={:.0f} us",
+                 frame_tick, self_totals.self_take, self_totals.self_skip, self_totals.phase2a_fallbacks,
+                 self_totals.fallback_metadata_locks, self_totals.same_list_fallback_drains, self_totals.locked_ask,
+                 kept.folded, claim_overflows, self_totals.render_thread_flush_violations, kept.takes,
+                 kept.empty_releases, kept.releases, kept.classified, kept.put_clean, kept.put_quiet, kept.revoked,
+                 static_cast<double>(kept.release_ns) / 1e3);
+        return;
+    }
     LOG_INFO(HW_GPU,
              "[CpuWriteBufferNotice] verify: frame={} writes compared={} would take={} would skip={} would ask={} "
              "disagree={} (must be 0; {} in the session); lock takes={} empty releases={} releases that classified={} "
