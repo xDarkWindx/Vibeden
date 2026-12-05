@@ -2931,9 +2931,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     }();
     const bool use_fast_buffer = ShouldUseFastUniformBuffer(
         has_host_buffer, offset, alignment, size, channel_state->uniform_buffer_skip_cache_size,
-        has_host_buffer && size <= channel_state->uniform_buffer_skip_cache_size &&
-            UniformMaybeGpuModified(device_addr, size),
-        IS_OPENGL);
+        [&] { return UniformMaybeGpuModified(device_addr, size); }, IS_OPENGL);
     // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: the binding as this draw uses it, before the paths split.
     NoteUnifiedMemoryBinding(use_fast_buffer ? VideoCommon::UnifiedMemory::Kind::FastUniform
                                              : VideoCommon::UnifiedMemory::Kind::CachedUniform,

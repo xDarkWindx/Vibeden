@@ -1401,7 +1401,7 @@ struct PoolBindHarness {
         const u32 offset = static_cast<u32>(addr - real_gpu_buffer.base);
         const bool use_fast_buffer = VideoCommon::ShouldUseFastUniformBuffer(
             has_host_buffer, offset, alignment, size, skip_cache_size,
-            has_host_buffer && size <= skip_cache_size && region_gpu_modified);
+            [&] { return region_gpu_modified; });
         if (use_fast_buffer) {
             fast_bound_mask |= 1u << binding_index;
             pool.copied_bytes += size;
@@ -1449,7 +1449,8 @@ struct PoolBindHarness {
 
 TEST_CASE("UniformPoolState P2-A: cross-tick reuse, 2-way 512-slot eviction, and PoolVerify shadow+chunk check",
           "[uniform-pool-p2a][guest-write-notice]") {
-    static_assert(VideoCommon::UniformKeepPages::kSlots == 512);
+    static_assert(VideoCommon::UniformKeepPages::kSlots == 192);
+    static_assert(VideoCommon::UniformPoolPages::kSlots == 512);
     static_assert(VideoCommon::UniformPoolState::Slots == 512);
 
     VideoCommon::UniformPoolState pool;
@@ -1487,19 +1488,70 @@ TEST_CASE("UniformPoolState P2-A: cross-tick reuse, 2-way 512-slot eviction, and
     CHECK(pool.hit_bytes == 2 * size_a);
     CHECK(pool.chunks[a0->chunk].tick == 25);
 
-    // Verify PoolVerify checks BOTH `shadow_bytes` and `chunks[c].mapped` across ticks.
+    // Verify PoolVerify checks BOTH `shadow_bytes` and `chunks[c].mapped` through shared `VerifyEntryBytes`.
     const std::vector<u8> expected_ram(size_a, u8{0x5A});
-    const auto check_verify = [&](const VideoCommon::UniformPoolState::EntryState& e) {
-        return e.shadow_bytes.size() == expected_ram.size() &&
-               std::memcmp(e.shadow_bytes.data(), expected_ram.data(), expected_ram.size()) == 0 &&
-               std::memcmp(chunks_mem[e.chunk].data() + e.offset, expected_ram.data(),
-                           expected_ram.size()) == 0;
-    };
-    CHECK(check_verify(*cross_hit));
+    bool comparable = false;
+    CHECK(VideoCommon::UniformPoolState::VerifyEntryBytes(*cross_hit, chunks_mem[cross_hit->chunk],
+                                                          expected_ram, comparable));
+    CHECK(comparable);
     chunks_mem[cross_hit->chunk][cross_hit->offset + 7] ^= 0xFF; // corrupt mapped chunk only
-    CHECK_FALSE(check_verify(*cross_hit));
+    CHECK_FALSE(VideoCommon::UniformPoolState::VerifyEntryBytes(
+        *cross_hit, chunks_mem[cross_hit->chunk], expected_ram, comparable));
     chunks_mem[cross_hit->chunk][cross_hit->offset + 7] ^= 0xFF; // restore
-    CHECK(check_verify(*cross_hit));
+    auto corrupted_shadow = *cross_hit;
+    corrupted_shadow.shadow_bytes[3] ^= 0xFF;
+    CHECK_FALSE(VideoCommon::UniformPoolState::VerifyEntryBytes(
+        corrupted_shadow, chunks_mem[cross_hit->chunk], expected_ram, comparable));
+    const auto short_mapped =
+        std::span<const u8>{chunks_mem[cross_hit->chunk]}.first(cross_hit->offset + size_a - 1);
+    CHECK_FALSE(VideoCommon::UniformPoolState::VerifyEntryBytes(*cross_hit, short_mapped,
+                                                                expected_ram, comparable));
+    CHECK(VideoCommon::UniformPoolState::VerifyEntryBytes(*cross_hit, chunks_mem[cross_hit->chunk],
+                                                          expected_ram, comparable));
+
+    // P2-A-D1: `ShouldUseFastUniformBuffer` short-circuits misaligned / oversized / no-host bindings
+    // without invoking the GPU-modified lookup predicate.
+    {
+        int calls = 0;
+        CHECK(VideoCommon::ShouldUseFastUniformBuffer(true, /*offset=*/64, /*alignment=*/256, 256,
+                                                      4096, [&] {
+                                                          ++calls;
+                                                          return true;
+                                                      }));
+        CHECK(calls == 0);
+        CHECK_FALSE(VideoCommon::ShouldUseFastUniformBuffer(true, /*offset=*/0, /*alignment=*/256,
+                                                            8192, 4096, [&] {
+                                                                ++calls;
+                                                                return false;
+                                                            }));
+        CHECK(calls == 0);
+        CHECK_FALSE(VideoCommon::ShouldUseFastUniformBuffer(false, /*offset=*/64, /*alignment=*/256,
+                                                            256, 4096, [&] {
+                                                                ++calls;
+                                                                return false;
+                                                            }));
+        CHECK(calls == 0);
+        CHECK_FALSE(VideoCommon::ShouldUseFastUniformBuffer(true, /*offset=*/256, /*alignment=*/256,
+                                                            256, 4096, [&] {
+                                                                ++calls;
+                                                                return true;
+                                                            }));
+        CHECK(calls == 1);
+        CHECK(VideoCommon::ShouldUseFastUniformBuffer(true, /*offset=*/256, /*alignment=*/256, 256,
+                                                      4096, [&] {
+                                                          ++calls;
+                                                          return false;
+                                                      }));
+        CHECK(calls == 2);
+        CHECK_FALSE(VideoCommon::ShouldUseFastUniformBuffer(
+            true, /*offset=*/64, /*alignment=*/256, 256, 4096,
+            [&] {
+                ++calls;
+                return true;
+            },
+            /*is_opengl=*/true));
+        CHECK(calls == 3);
+    }
 
     // 2-way set associativity + slots in upper mask words (slot >= 192 up to 511):
     // Find three distinct addresses hashing to set 250 (slots 500 and 501 > 192).

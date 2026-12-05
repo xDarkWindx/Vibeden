@@ -473,11 +473,14 @@ struct LedgerWriter {
 /// one range at a time: Add over a live slot drops its old range first.
 ///
 /// Memory: one bit per page of the 34-bit device space (512 KiB), plus an open-addressed table of kTableEntries pages, each
-/// with the mask of its slots (160 KiB). The table holds kMaxPages pages at most; past that, or for a range past the space,
-/// the part is lost: every query answers Doubt (the caller sweeps) until Clear.
-class UniformKeepPages {
+/// with the mask of its slots. Default `UniformKeepPages` keeps `192` slots (`buffer_cache_base.h` `KEEP_SLOTS`, 3 u64 words/entry)
+/// while `UniformPoolPages` uses `512` slots (`P2-A` `UniformPoolState`). Past kMaxPages or the address space, `lost` turns
+/// queries to Doubt until Clear.
+template <std::size_t Slots>
+class UniformKeepPagesBase {
 public:
-    static constexpr std::size_t kSlots = 512;
+    static_assert(Slots > 0 && (Slots % 64) == 0, "UniformKeepPagesBase slots must be a positive multiple of 64");
+    static constexpr std::size_t kSlots = Slots;
     static constexpr std::size_t kMaskWords = kSlots / 64;
     using SlotMask = std::array<std::uint64_t, kMaskWords>;
     static constexpr std::size_t kTableEntries = 4096;
@@ -486,10 +489,10 @@ public:
     /// whose bytes the range meets). Doubt: the index cannot say (lost or inconsistent); the caller sweeps.
     enum class Answer : std::uint8_t { None, Some, Doubt };
 
-    explicit UniformKeepPages(std::size_t address_bits = RenderPages::kAddressBits)
+    explicit UniformKeepPagesBase(std::size_t address_bits = RenderPages::kAddressBits)
         : pages{std::size_t{1} << (address_bits - RenderPages::kPageBits)}, bits(pages / 64 + 1), table(kTableEntries) {}
-    UniformKeepPages(const UniformKeepPages&) = delete;
-    UniformKeepPages& operator=(const UniformKeepPages&) = delete;
+    UniformKeepPagesBase(const UniformKeepPagesBase&) = delete;
+    UniformKeepPagesBase& operator=(const UniformKeepPagesBase&) = delete;
 
     /// A keep is live in `slot` over [address, address + size). A zero-sized keep meets no write and owns no page.
     void Add(std::size_t slot, std::uint64_t address, std::uint64_t size) {
@@ -703,6 +706,10 @@ private:
     bool lost{};
 };
 
+/// The default buffer-cache keep owner (3 stages × 64 slots = 192 slots) and the P2-A pool owner (512 slots).
+using UniformKeepPages = UniformKeepPagesBase<192>;
+using UniformPoolPages = UniformKeepPagesBase<512>;
+
 /// docs/critical-path-study.md 10.145 (UB1): the decision of policy uniform_keep_index for one guest write, pure, over the
 /// owner above and the caller's keeps (`overlaps(slot)`: the slot's keep is live and its bytes meet the write). The caller
 /// ends the keeps of `ended` and takes them out of the owner.
@@ -782,8 +789,8 @@ template <class Overlaps>
 }
 
 /// Calls `visit(slot)` for each slot of `mask`, ascending.
-template <class Visit>
-void ForEachSlot(const SlotMask& mask, Visit&& visit) {
+template <std::size_t Words, class Visit>
+void ForEachSlot(const std::array<std::uint64_t, Words>& mask, Visit&& visit) {
     for (std::size_t word = 0; word < mask.size(); ++word) {
         for (std::uint64_t bits = mask[word]; bits != 0; bits &= bits - 1) {
             visit(word * 64 + static_cast<std::size_t>(std::countr_zero(bits)));

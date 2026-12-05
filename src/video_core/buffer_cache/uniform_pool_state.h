@@ -4,9 +4,12 @@
 #pragma once
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "common/common_types.h"
@@ -25,7 +28,7 @@ struct UniformPoolState {
     static constexpr std::size_t Ways = 2;
     static constexpr std::size_t Slots = NumSets * Ways;
     static constexpr std::size_t NumRootTables = Tegra::NativeRootTables::Count;
-    static_assert(Slots == UniformKeepPages::kSlots);
+    static_assert(Slots == UniformPoolPages::kSlots);
     static_assert(NumRootTables == 8);
 
     struct ChunkState {
@@ -62,7 +65,7 @@ struct UniformPoolState {
     u8 active_chunk{0};
     std::array<EntryState, Slots> entries{};
     std::array<u8, NumSets> next_way{};
-    UniformKeepPages pages;
+    UniformPoolPages pages;
     std::array<RootTableEntry, NumRootTables> root_tables{};
 
     u64 same_tick_hits{};
@@ -242,7 +245,7 @@ struct UniformPoolState {
         if (end <= addr) {
             return;
         }
-        UniformKeepPages::SlotMask candidates{};
+        UniformPoolPages::SlotMask candidates{};
         const auto answer = pages.Candidates(addr, end - addr, candidates);
         const auto remove = [&](std::size_t slot) {
             auto& entry = entries[slot];
@@ -258,7 +261,7 @@ struct UniformPoolState {
                 pages.Remove(slot);
             }
         };
-        if (answer == UniformKeepPages::Answer::Doubt) {
+        if (answer == UniformPoolPages::Answer::Doubt) {
             for (std::size_t slot = 0; slot < entries.size(); ++slot) {
                 remove(slot);
             }
@@ -278,6 +281,28 @@ struct UniformPoolState {
         }
         pages.Clear();
     }
+
+    /// Pure PoolVerify check shared between `BufferCacheRuntime::VerifyPooledUniform` and unit tests
+    /// (`10.255 P2-A-D2`): checks both `entry.shadow_bytes` and `chunk_mapped[entry.offset..+size]`.
+    [[nodiscard]] static bool VerifyEntryBytes(const EntryState& entry,
+                                               std::span<const u8> chunk_mapped,
+                                               std::span<const u8> guest_bytes,
+                                               bool& comparable) noexcept {
+        comparable = true;
+        if (entry.shadow_bytes.size() != guest_bytes.size()) {
+            return false;
+        }
+        if (static_cast<std::size_t>(entry.offset) > chunk_mapped.size() ||
+            guest_bytes.size() > chunk_mapped.size() - static_cast<std::size_t>(entry.offset)) {
+            return false;
+        }
+        if (guest_bytes.empty()) {
+            return true;
+        }
+        return std::memcmp(entry.shadow_bytes.data(), guest_bytes.data(), guest_bytes.size()) == 0 &&
+               std::memcmp(chunk_mapped.data() + entry.offset, guest_bytes.data(),
+                           guest_bytes.size()) == 0;
+    }
 };
 
 /// Fast-path gate at the top of `BindHostGraphicsUniformBuffer` (10.247 item 2).
@@ -291,6 +316,24 @@ struct UniformPoolState {
 }
 
 /// Fast-stream vs cached-GPU-buffer decision in `BindHostGraphicsUniformBuffer` (10.247 item 2).
+/// Overload taking a callable preserves short-circuit evaluation (`10.255 P2-A-D1`): misaligned Vulkan
+/// bindings return `true` without invoking `maybe_gpu_modified`.
+template <class MaybeGpuModifiedFn>
+    requires std::invocable<MaybeGpuModifiedFn&>
+[[nodiscard]] constexpr bool ShouldUseFastUniformBuffer(
+    bool has_host_buffer, u32 offset, u32 alignment, u32 size, u32 skip_cache_size,
+    MaybeGpuModifiedFn&& maybe_gpu_modified, bool is_opengl = false) {
+    const bool needs_alignment_stream =
+        !is_opengl && has_host_buffer && alignment > 1 && (offset % alignment) != 0;
+    if (needs_alignment_stream) {
+        return true;
+    }
+    if (!has_host_buffer || size > skip_cache_size) {
+        return false;
+    }
+    return !maybe_gpu_modified();
+}
+
 [[nodiscard]] constexpr bool ShouldUseFastUniformBuffer(bool has_host_buffer, u32 offset,
                                                         u32 alignment, u32 size,
                                                         u32 skip_cache_size,

@@ -305,16 +305,11 @@ public:
         const VideoCommon::UniformPoolState::EntryState& entry, std::span<const u8> guest_bytes,
         bool& comparable) const {
         comparable = true;
-        if (entry.shadow_bytes.size() != guest_bytes.size() ||
-            entry.chunk >= uniform_pool->chunks.size()) {
+        if (entry.chunk >= uniform_pool->chunks.size()) {
             return false;
         }
-        const auto mapped = uniform_pool->chunks[entry.chunk].mapped;
-        if (static_cast<std::size_t>(entry.offset) + guest_bytes.size() > mapped.size()) {
-            return false;
-        }
-        return std::memcmp(entry.shadow_bytes.data(), guest_bytes.data(), guest_bytes.size()) == 0 &&
-               std::memcmp(mapped.data() + entry.offset, guest_bytes.data(), guest_bytes.size()) == 0;
+        return VideoCommon::UniformPoolState::VerifyEntryBytes(
+            entry, uniform_pool->chunks[entry.chunk].mapped, guest_bytes, comparable);
     }
 
     std::span<u8> CopyPooledUniform(DAddr addr, u32 size,
