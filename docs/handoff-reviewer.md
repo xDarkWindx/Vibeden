@@ -1,11 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-12-05. Re-revisão do delta P2 em 10.248.
+Atualizado em 2026-12-05. Re-revisão de P2-B em 10.250.
 
 ## 1. Agora
 
 - Diffs `0e22be8..c47fcdb` (`10.183`): GR1 (`GR-B1..B6` fechados), BW1+BW2 (`BW-B1`), TEST-B1, FN2 + `4f073e5` (`FN2-B1`/`D1`), retirada HT1/HT2 (`6e3efda`), correções AMD/QCW (`09210ad`, `7b3e333`, `c097ae7`) e stats/harnesses `aprovados`.
-- BW3-B1 aprovado para implementação. P0 aprovado no diff para medição. P2-A aprovado para implementação. P2-B aguarda delta de visibilidade para o próximo leitor (10.248). GR2 segue liberado para A/B opt-in no Windows (10.242).
+- BW3-B1 aprovado para implementação. P0 aprovado no diff para medição. P2-A aprovado para implementação. P2-B aguarda delta sobre a confirmação da escrita no alvo (10.250). GR2 segue liberado para A/B opt-in no Windows (10.242).
 - HT3 aguarda build e A/B no FE. Conferir tempo de captura, submissão e cauda (10.220).
 - Deixas abertas de `10.183`: `GR1-D1` (ligar `ClearReadTrapPages`/`DisarmReadTrapArea` em `owner` no GR2), `BW-D1` (checar custo `BufferCacheMutex` no padrão `locked`), `FN2-D3` (somar `signal fence + memory invalidate`), `QCW-D1` (`MESA_RADV`).
 - GR1-F1, DC3-F2, FN2-F1 e BW-F1 aprovados no diff. U4 padrão aguarda par de cauda.

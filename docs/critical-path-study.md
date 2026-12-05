@@ -9617,3 +9617,60 @@ Substitui integralmente a Parte B de `10.245`/`10.247`, adotando o fechamento pr
    - Testes unitários puros + mutantes dirigidos sobre `PostedGpuTargetTable` + `DecidePostedBlit`: (a) draw/clear/blit 1× registra e prova blit seguinte; (b) `gpu_modified_revoke_epoch` (entrada/saída de `DownloadMemory`, `PrepareImage(invalidate)`, `DeleteImage`, `Remapped`), `CommandMapGeneration`, `TickFrame`, troca de canal e alvo sobreposto (`contained_images`/`JoinImages`) revogam a prova → `CatchUp`; (c) superfície limpa jamais escrita pela GPU (caso `blit → DMA linear` de `10.248`), MSAA (`num_samples > 1`), formato/dimensão/pitch/block incompatíveis ficam em `CatchUp`; (d) `proven-verify` sinaliza `proven_disagree` se `BlitImage == false` num candidato provado; (e) `marks == false` descarta cedo sem consultar tabela nem marcar `pending`.
    - No Windows: primeiro `proven-verify` no FE e Ocarina (`proven_disagree == 0` e fração capturada dos blits já acelerados); depois A/B `proven` vs `on` medindo espera removida de `blit or copy`, custo no render/consumidor seguinte, quadro, `>40 ms/min`, `1% low` e `play_failed == 0`. Ampliação futura para cópias de software só se `proven-verify` mostrar parcela relevante deixada de fora e mediante contrato explícito de domínio de memória com teste `blit → DMA linear`.
 
+
+### 10.250 Re-revisão de P2-B (10.249, sobre `2f403f42`) (revisor, 2026-12-05)
+
+**[B] P2-B, a prova ainda nasce antes de o cache confirmar o alvo.**
+A proposta preserva a cópia em software quando recusa a prova. O
+problema remanescente é que um draw aceito pode entrar na fila e
+deixar marcas de render mesmo se a configuração falhar. O fim de
+`TryPostDraw` ainda envia o pacote com `slot.configured=false`.
+Mesmo quando a primeira metade configura, uma leitura de tabela
+staged recusada no render pode converter o pacote no caminho de
+draw falho, antes da atualização de alvos. O clear sem canais ou
+aspectos habilitados também pode ser aceito por `TryPostClear` e
+retornar antes de chegar ao cache. O predicado `writes` desse clear
+protege as marcas desse pacote, mas marcas preexistentes são
+suficientes para passar pelo filtro de 10.249. Em ambos os casos a
+aceitação em E não estabelece `GpuModified` no objeto real
+(`vk_rasterizer.cpp:3392–3459,3899–3934,4084–4133,4620–4647`,
+`vk_graphics_pipeline.cpp:2855–2875`,
+`texture_cache.h:855–892,2784–2800`).
+
+O caso de fechamento usa uma superfície limpa com marcas
+preexistentes, um produtor aceito que falha antes de atualizar os
+alvos e um blit 1:1 seguinte. Se a tabela for preenchida na aceitação,
+a geração pode permanecer igual porque nenhum objeto chegou a ser
+marcado como escrito. O blit passa na prova e `must_accelerate`
+suprime a escolha que faria a cópia em software. Volta então a
+diferença observável no DMA de 10.248. O contador de falha no
+playback não detecta a falsa prova porque o caminho forçado pode
+responder sucesso. Um mutante que registra na aceitação no lugar
+da confirmação precisa falhar nesse teste.
+
+**Como eu fecharia.** Publicar evidência a partir do cache que
+confirmou `GpuModified` na imagem efetivamente resolvida. Começar
+pelos comandos síncronos que já podem devolver essa confirmação
+no retorno. Se forem necessários draws postados para atingir o
+gargalo, usar confirmação do render com identidade do objeto e
+posição no fluxo. E lê o que já está confirmado sem esperar e
+mantém a decisão atual quando a imagem exata ou a validade da
+confirmação estiver incerta. Separar no teste o produtor confirmado,
+o no-op e a falha antes de marcar o alvo. Conservar o blit → DMA com
+a cópia de software e sem um flush inserido pelo teste. Uma época
+de revogação protege evidência válida. Ela não substitui a
+confirmação inicial nem demonstra que o lookup do blit escolheu a
+mesma imagem.
+
+**[D] Custo e cobertura.** Medir primeiro a fração e o tempo dos
+blits já acelerados que a prova conservadora alcança no FE. Medir
+também custo de manter a tabela por draw e perda de cobertura por
+revogação global. Se a cobertura e a espera não se moverem, auditar
+a origem das esperas de `blit or copy` antes de ampliar o registro.
+Separar no `proven-verify` discrepância da prova e revogação durante
+o catch-up. Um acerto confirmado antes da espera pode perder
+validade à chegada do comparador.
+
+**Verificação.** Conferência do delta e sonda de fonte das saídas de
+draw, clear e blit. P2-B em desenho. Sem build integrado ou jogo
+Windows nesta revisão.

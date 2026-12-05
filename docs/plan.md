@@ -13,7 +13,7 @@ Atualizado: 2026-12-05 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.249) | BW3-B1 (`10.246`) e P2-A (`10.248`) aprovados para implementação. P0 e GR2 liberados para medir. Delta de fechamento de P2-B (`10.249`) em re-revisão. | codador / revisor / testador | `critical-path-study.md` 10.242–10.249 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.250) | BW3-B1 e P2-A aprovados para implementação. P0 e GR2 liberados para medição. P2-B aguarda delta de confirmação do alvo escrito. | codador / planejador / testador | `critical-path-study.md` 10.242–10.250 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,14 +30,14 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- Re-revisão do delta curto de P2-B (`10.249`), implementação de BW3 (`10.246`) e P2-A (`10.248`), e medição de GR2 + P0 no Windows.
+- Delta de confirmação do alvo em P2-B (10.250), implementação de BW3 e P2-A e medição de GR2 + P0.
 - Já liberados no `dev` para medição no Windows: A/B opt-in do GR2 (`10.242`), P0 + HT3 (`fc32159..32dffa4`, `10.246`), experimento `EDEN_EXACT_FLUSH_256=1` (`c1e75af`) e A/B empilhado de `SAMPLES_UNIFORM_ALIGN + F1 + Q1` no Ocarina.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Re-revisão do delta de fechamento de P2-B (`10.249`: `posted_blit=proven-verify|proven` só para blits já acelerados provados em E; software síncrono) | `inbox/reviewer.md` |
+| Planejador | Delta sobre a confirmação da escrita no alvo de P2-B (10.250) | `handoff-planner.md` |
 | Codador | Implementação de BW3 e P2-A (pareceres `10.246` e `10.248`) | `critical-path-study.md` 10.232–10.248 |
 | Testador | Próxima rodada Windows (A/B opt-in GR2, HT3 + P0, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`) | `windows-pending.md` |
 | Neon | Recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.84 |

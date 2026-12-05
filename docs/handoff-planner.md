@@ -4,13 +4,13 @@ Atualizado: 2026-12-05 · `dev` no commit deste handoff · todas as frentes fora
 
 ## 1. Agora
 - **`10.242` / `10.246` / `10.248`:** **GR2** (`eb13ab2`, `c418544`) e **P0** (`fc32159..32dffa4`) **aprovados no diff** para medição no Windows; **BW3-B1** (`10.243`) e **P2-A** (`10.247`: `UniformPool` + `NativeRootTables`) **aprovados para implementação** (em BW3 manter escopo de núcleos convidados de `10.232`, `10.246` `[D]`).
-- **`10.249` (P2-B):** delta curto fechando `10.248` enviado à re-revisão: zero promoção de cópias de software; `posted_blit=proven-verify|proven` (padrão `on`) posta somente blits já acelerados provados em E via `PostedGpuTargetTable` (1×, base `{0,0}` exata) + `gpu_modified_revoke_epoch` + evicção por sobreposição.
+- **`10.250` (P2-B):** confirmar a escrita na imagem real antes de usar a prova. Um draw ou clear aceito pode terminar sem marcar o alvo. O parecer propõe começar pela confirmação das operações síncronas e manter o fallback onde falta prova.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 10.242 a 10.249, `plan.md`, `windows-pending.md`.
+- `critical-path-study.md` 10.242 a 10.250, `plan.md`, `windows-pending.md`.
 
 ## 3. Passagens em aberto
-- Revisor: re-revisão do delta curto de P2-B (`10.249`).
+- Planejador: fechar a prova de produção de P2-B por 10.250.
 - Codador (aguarda "vai" do usuário): implementação de **BW3** (`10.232`–`10.246`) e **P2-A** (`10.245`, `10.247`, `10.248`).
 - Windows (já liberado): A/B opt-in do GR2, HT3 com o P0 (`MaxBytes=256 KiB`, `BANK_SIZE=4096`), `EDEN_EXACT_FLUSH_256=1`, A/B empilhado `SAMPLES_UNIFORM_ALIGN + F1 + Q1` e conferência visual de `a9fad6b`.
 
