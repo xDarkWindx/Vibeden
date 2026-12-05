@@ -492,11 +492,17 @@ void Maxwell3D::ApplyQuietMacroWrites(std::span<const u64> packed_writes) {
             tfb_active_since_wfi = true;
         }
         regs.reg_array[method] = value;
-        if (written != nullptr) {
+        if (written != nullptr) [[likely]] {
             written->Note(method);
         }
-        for (const auto& table : dirty.tables) {
-            dirty.flags[table[method]] = true;
+        if (const u8 f0 = dirty.tables[0][method]; f0 != 0) {
+            dirty.flags.set(f0);
+        }
+        if (const u8 f1 = dirty.tables[1][method]; f1 != 0) {
+            dirty.flags.set(f1);
+        }
+        if (const u8 f2 = dirty.tables[2][method]; f2 != 0) {
+            dirty.flags.set(f2);
         }
     }
 }
@@ -590,11 +596,18 @@ void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
         tfb_active_since_wfi = true;
     }
     regs.reg_array[method] = argument;
-    if (written_words != nullptr) [[unlikely]] {
+    if (written_words != nullptr) [[likely]] {
         written_words->Note(method);
     }
-    for (auto const& table : dirty.tables)
-        dirty.flags[table[method]] = true;
+    if (const u8 f0 = dirty.tables[0][method]; f0 != 0) {
+        dirty.flags.set(f0);
+    }
+    if (const u8 f1 = dirty.tables[1][method]; f1 != 0) {
+        dirty.flags.set(f1);
+    }
+    if (const u8 f2 = dirty.tables[2][method]; f2 != 0) {
+        dirty.flags.set(f2);
+    }
 }
 
 void Maxwell3D::ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argument, bool is_last_call) {

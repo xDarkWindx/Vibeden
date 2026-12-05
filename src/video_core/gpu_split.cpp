@@ -74,8 +74,8 @@ char SplitMode() {
 }
 
 /// Engine::ConsumeSink (the methods queued while not executable), timed with the stats on.
-void ConsumeSinkTimed(Tegra::Engines::EngineInterface* engine, Core::System& system) {
-    if (engine->method_sink.empty()) {
+inline void ConsumeSinkTimed(Tegra::Engines::EngineInterface* engine, Core::System& system) {
+    if (engine->method_sink.empty()) [[likely]] {
         return;
     }
     // docs/back-thread-split-plan.md 3.38: only the full ring lines read the method sink's time.
@@ -1014,14 +1014,7 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
         u64 entry_start = ring_probes ? busy_start : 0;
         while (read_position != available) {
             const size_t index = read_position & RingMask;
-            // Statistics: the entry's kind (method, macro write, multi-word method, call, other).
             const u64 head = ring[index];
-            const size_t kind = (head & 0xf) == static_cast<u64>(Kind::Method)
-                                    ? ((head & Direct) != 0 ? 1 : 0)
-                                : (head & 0xf) == static_cast<u64>(Kind::Run)   ? 1
-                                : (head & 0xf) == static_cast<u64>(Kind::Multi) ? 2
-                                : (head & 0xf) == static_cast<u64>(Kind::Call)  ? 3
-                                                                                : 4;
             if constexpr (Diagnostic) CmdDiag::owner_position = read_position;
             if (publishing) {
                 Tegra::Engines::AcquireAnswer::back_entry_position = read_position;
@@ -1031,7 +1024,14 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                 upload_runs && read_position + 1 != available ? &ring[(read_position + 1) & RingMask] : nullptr;
             const size_t size = Execute(&ring[index], next);
             const bool word_held = upload_runs && std::exchange(upload_word_held, false);
-            if (entry_start != 0) {
+            if (entry_start != 0) [[unlikely]] {
+                // Statistics: the entry's kind (method, macro write, multi-word method, call, other).
+                const size_t kind = (head & 0xf) == static_cast<u64>(Kind::Method)
+                                        ? ((head & Direct) != 0 ? 1 : 0)
+                                    : (head & 0xf) == static_cast<u64>(Kind::Run)   ? 1
+                                    : (head & 0xf) == static_cast<u64>(Kind::Multi) ? 2
+                                    : (head & 0xf) == static_cast<u64>(Kind::Call)  ? 3
+                                                                                    : 4;
                 const u64 now = BackStats::Stamp();
                 BackStats::draw_thread.ring_ticks[kind] += now - entry_start;
                 ++BackStats::draw_thread.ring_count[kind];
