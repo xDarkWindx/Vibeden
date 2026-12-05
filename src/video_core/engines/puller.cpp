@@ -42,9 +42,19 @@ namespace {
 constexpr u32 Gf100BindClassMask = 0xffff;
 constexpr u32 Gf100BindValidMask =  0x1f0000 | Gf100BindClassMask;
 
+// Guest CPU writes to cached memory may be held until the next command list (vk_rasterizer.cpp, OnCPUWrite). A
+// semaphore acquire is where an already-running command list waits for the guest CPU or GPU to release, so held writes
+// must be applied before a semaphore readback (which would otherwise overwrite them) and before the list continues.
+// Callers have drained the split's back thread, so the front may use the rasterizer safely.
+void ApplyHeldCpuWrites(DmaPusher& dma_pusher) {
+    dma_pusher.rasterizer->InvalidateGPUCache();
+}
+
 u32 ReadNativeSemaphoreWord(DmaPusher& dma_pusher, GPUVAddr address) {
     const auto cpu_address = dma_pusher.memory_manager.GpuToCpuAddress(address);
     if (cpu_address && dma_pusher.rasterizer->MustFlushRegion(*cpu_address, sizeof(u32), VideoCommon::CacheType::BufferCache)) {
+        // Held guest writes go in first: the readback would otherwise put the GPU's older copy over them.
+        ApplyHeldCpuWrites(dma_pusher);
         namespace BackStats = VideoCommon::BackStats;
         // docs/back-thread-split-plan.md 3.38: read by the medium "Fences" line only.
         const u64 readback_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
@@ -638,6 +648,9 @@ bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
     if (!native_acquire) return true;
     // A step of the channel (DmaPusher::Step), not an idle turn of the front loop.
     if (!CanResumeNativeAcquire(dma_pusher, false)) return false;
+    // Apply held guest CPU writes before the resumed command list continues. Using OnBack orders the flush on
+    // GPUBack when LookAtNativeAcquire resumed without DrainBack (acquire_equal=latched / acquire_answer=noted).
+    OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->InvalidateGPUCache(); });
     // Suspending a native channel on a semaphore and resuming it is the normal flow (Bananza: ~40/s each). Log the
     // first ones and then a running total, instead of a warning per event; the statistics count them all.
     static std::atomic<u64> resumes{};
@@ -826,6 +839,8 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                                         dma_pusher.channel_state.bind_id, native_acquire->address, word, native_acquire->value, count);
                         }
                     }
+                } else {
+                    ApplyHeldCpuWrites(dma_pusher);
                 }
                 break;
             }
@@ -854,6 +869,9 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 LOG_ERROR(HW_GPU, "Invalid semaphore operation");
             }
         } while (false);
+        if (!dma_pusher.channel_state.native_abi) {
+            ApplyHeldCpuWrites(dma_pusher);
+        }
     }
 }
 
@@ -873,17 +891,33 @@ void Puller::ProcessSemaphoreRelease(DmaPusher& dma_pusher) {
 
 void Puller::ProcessSemaphoreAcquire(DmaPusher& dma_pusher) {
     DrainBack(VideoCommon::BackStats::DrainAcquire);
-    u32 word = dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
+    const GPUVAddr address = regs.semaphore_address.SemaphoreAddress();
+    u32 word = dma_pusher.memory_manager.Read<u32>(address);
     const auto value = regs.semaphore_acquire;
+    const auto wait_start = std::chrono::steady_clock::now();
+    auto next_report = wait_start + std::chrono::seconds(5);
     while (word != value) {
+        // Stopping the game must not wait for a semaphore nothing will release.
+        if (dma_pusher.memory_manager.IsShuttingDown()) {
+            LOG_WARNING(HW_GPU, "Semaphore acquire abandoned for shutdown: address={:#x}, current={}, required={}",
+                        address, word, value);
+            return;
+        }
         regs.acquire_active = true;
         regs.acquire_value = value;
         dma_pusher.rasterizer->ReleaseFences();
-        word = dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
+        word = dma_pusher.memory_manager.Read<u32>(address);
+        if (const auto now = std::chrono::steady_clock::now(); now >= next_report) {
+            next_report = now + std::chrono::seconds(5);
+            LOG_WARNING(HW_GPU, "GPU waiting {} s for semaphore: address={:#x}, current={}, required={}",
+                        std::chrono::duration_cast<std::chrono::seconds>(now - wait_start).count(),
+                        address, word, value);
+        }
         // TODO(kemathe73) figure out how to do the acquire_timeout
         regs.acquire_mode = false;
         regs.acquire_source = false;
     }
+    ApplyHeldCpuWrites(dma_pusher);
 }
 
 /// Calls a GPU puller method.

@@ -149,18 +149,19 @@ inline constexpr std::array<Machine::Mode, 3> kGpuWrittenListsModes{{
      "default since draw-path-plan.md 32.215, SL-5: cut, with the entries of the kinds it carries not read back (only "
      "the Vulkan backend carries them; elsewhere they fall back to cut, counted)"},
 }};
-// docs/draw-path-plan.md 11 (E2a) and 15: who answers "held" to a guest write on a page the GPU modified. "mirror" is the
-// default since the 2026-11-15 round (about 10% of the frame in FE; the A/B against "lock" is owed before main). "lock"
-// is the behaviour before: RasterizerVulkan::OnCPUWrite takes the buffer cache lock and asks
-// BufferCache::OnCPUWrite; the mirror below is not kept at all. "mirror" keeps in the buffer cache a lock-free bitmap, one
-// bit per 4 KiB device page, that is set only for a page the tracker reports GPU-modified, inside a registered buffer
-// and not a list page of gpu_written_lists; a guest write whose pages all have the bit is held without the lock (the
-// same Collect follows); anything else takes the lock as before. The per-core last page (last_address) is not used in
-// "mirror". Read once by the buffer cache and by Memory. No alias.
-inline constexpr std::array<Machine::Mode, 2> kHeldWriteAnswerModes{{
+// docs/draw-path-plan.md 11 (E2a), 15, and FEFW 2d961222bd: who answers "held" to a guest write on a page in the buffer cache.
+// "lock" is the behaviour before: RasterizerVulkan::OnCPUWrite takes the buffer cache lock and asks BufferCache::OnCPUWrite.
+// "mirror" keeps in the buffer cache a lock-free bitmap, one bit per 4 KiB device page, set only for a page the tracker
+// reports GPU-modified, inside a registered buffer and not a list page of gpu_written_lists.
+// "registered" (the new default) sets the held bit for every registered non-list page without waiting for GPU modification
+// (avoiding OnCPUWrite lock stalls on pages before GPU write tracking marks them, paired with held-write flushing at
+// semaphore acquires). Read once by the buffer cache and by Memory. No alias.
+inline constexpr std::array<Machine::Mode, 3> kHeldWriteAnswerModes{{
     {"lock", "compat", ""},
     {"mirror", "experimental",
-     "new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "
+     "a held answer comes from a lock-free page bitmap of GPU-modified registered non-list pages"},
+    {"registered", "experimental",
+     "new default: a held answer covers every registered non-list page without the buffer cache lock; A/B against mirror "
      "owed before main"},
 }};
 // docs/draw-path-plan.md 14 and 14.4 (MD): how a native macro's memory read is answered on the split's front. "snapshot"
@@ -763,12 +764,43 @@ inline constexpr std::array<Machine::Mode, 3> kQueryCopyWaitModes{{
      "relaxed: an occlusion sample copy waits for the newest query of its packet only, assuming the queue completes "
      "queries in order"},
 }};
+// policy inline_upload_defer (caches is the default; ported/adapted from FEFW 74c9f38e78 / EDEN_INLINE_DEFER):
+// when RasterizerVulkan::AccelerateInlineToMemory falls back past quiet-page / posted paths and does not upload
+// in place, whether cache invalidations wait for the next FlushCaching (merged with other writes).
+// "immediate" (0): invalidate buffer, texture, and shader caches immediately.
+// "caches"    (1, default): defer buffer and shader cache invalidation to FlushCaching (texture still invalidated).
+// "all"       (2): defer texture cache invalidation as well (mitigation: readback/present before FlushCaching).
+// Alias EDEN_INLINE_DEFER accepts 0, 1 or 2. Read once by RasterizerVulkan.
+inline std::optional<size_t> InlineUploadDeferAlias(const char* raw) {
+    if (raw == nullptr) {
+        return std::nullopt;
+    }
+    const std::string_view value{raw};
+    if (value == "0") {
+        return 0;
+    }
+    if (value == "1") {
+        return 1;
+    }
+    if (value == "2") {
+        return 2;
+    }
+    return std::nullopt;
+}
+
+inline constexpr std::array<Machine::Mode, 3> kInlineUploadDeferModes{{
+    {"immediate", "compat", ""},
+    {"caches", "experimental",
+     "new default: non-quiet fallback inline uploads not uploaded in-place defer buffer and shader cache invalidations "
+     "to FlushCaching; A/B against immediate owed before main"},
+    {"all", "experimental", "mitigation: also defers texture cache invalidation to FlushCaching"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 48> kEntries{{
+inline constexpr std::array<Machine::Entry, 49> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -786,7 +818,7 @@ inline constexpr std::array<Machine::Entry, 48> kEntries{{
     {"native_acquire_fences", kNativeAcquireFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_written_lists", kGpuWrittenListsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"held_write_answer", kHeldWriteAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"held_write_answer", kHeldWriteAnswerModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_memory_reads", kMacroMemoryReadsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_skip", kDiagSkipModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_counter_read", kGuestCounterReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
@@ -824,6 +856,14 @@ inline constexpr std::array<Machine::Entry, 48> kEntries{{
     {"guest_read_protection", kGuestReadProtectionModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"cpu_write_buffer_notice", kCpuWriteBufferNoticeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"query_copy_wait", kQueryCopyWaitModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"inline_upload_defer",
+     kInlineUploadDeferModes,
+     1,
+     Machine::Boundary::Process,
+     "EDEN_INLINE_DEFER",
+     InlineUploadDeferAlias,
+     "0, 1 or 2",
+     {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -965,6 +1005,12 @@ enum class CpuWriteBufferNotice : std::uint8_t { Locked = 0, Verify = 1, Self = 
 /// (video_core/query_cache/sample_segments.h ResolveCopyWait takes the mode's index), not here.
 enum class QueryCopyWait : std::uint8_t { Auto = 0, Wait = 1, Last = 2 };
 
+/// Projection of held_write_answer, in the order of its modes.
+enum class HeldWriteAnswer : std::uint8_t { Lock = 0, Mirror = 1, Registered = 2 };
+
+/// Projection of inline_upload_defer, in the order of its modes (immediate=0, caches=1, all=2).
+enum class InlineUploadDefer : std::uint8_t { Immediate = 0, Caches = 1, All = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -979,7 +1025,7 @@ struct Snapshot {
     /// gpu_written_lists: true for "cut" (docs/gpu-produced-data-plan.md 15.13) and "indirect" (it is cut with the
     /// carried kinds on top), false for "off".
     bool gpu_written_lists_cut;
-    /// held_write_answer: true for "mirror" (docs/draw-path-plan.md 11), false for "lock".
+    /// held_write_answer: true when a lock-free mirror is active ("mirror" or "registered"), false for "lock".
     bool held_write_answer_mirror;
     /// macro_memory_reads (docs/draw-path-plan.md 14): the mode index, 0 drain, 1 verify, 2 snapshot.
     MacroMemoryReads macro_memory_reads;
@@ -1058,6 +1104,10 @@ struct Snapshot {
     CpuWriteBufferNotice cpu_write_buffer_notice;
     /// query_copy_wait (docs/env-switches.md): the mode asked for (QueryCopyWait); auto is resolved by the query cache.
     QueryCopyWait query_copy_wait;
+    /// held_write_answer: full mode (Lock, Mirror, Registered).
+    HeldWriteAnswer held_write_answer;
+    /// inline_upload_defer: fallback inline-upload cache invalidation deferral (Immediate, Caches, All).
+    InlineUploadDefer inline_upload_defer;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -1112,7 +1162,8 @@ Snapshot Resolve(Reader&& reader) {
         Sel(resolution, "vk_pipeline_cache").mode == 0 ? VkPipelineCacheOwner::Auto : VkPipelineCacheOwner::App;
     const bool gpu_written_lists_cut = Sel(resolution, "gpu_written_lists").mode != 1;
     const bool gpu_written_lists_indirect = Sel(resolution, "gpu_written_lists").mode == 2;
-    const bool held_write_answer_mirror = Sel(resolution, "held_write_answer").mode == 1;
+    const auto held_write_answer = static_cast<HeldWriteAnswer>(Sel(resolution, "held_write_answer").mode);
+    const bool held_write_answer_mirror = held_write_answer != HeldWriteAnswer::Lock;
     const MacroMemoryReads macro_memory_reads = Sel(resolution, "macro_memory_reads").mode == 0   ? MacroMemoryReads::Drain
                                                 : Sel(resolution, "macro_memory_reads").mode == 1 ? MacroMemoryReads::Verify
                                                                                     : MacroMemoryReads::Snapshot;
@@ -1162,6 +1213,7 @@ Snapshot Resolve(Reader&& reader) {
     const auto cpu_write_buffer_notice =
         static_cast<CpuWriteBufferNotice>(Sel(resolution, "cpu_write_buffer_notice").mode);
     const auto query_copy_wait = static_cast<QueryCopyWait>(Sel(resolution, "query_copy_wait").mode);
+    const auto inline_upload_defer = static_cast<InlineUploadDefer>(Sel(resolution, "inline_upload_defer").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -1172,7 +1224,7 @@ Snapshot Resolve(Reader&& reader) {
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
             posted_fence, handle_table_read,
             uniform_keep_index, render_marks, read_landing, posted_dispatch, download_lots, submit_in_packet,
-            guest_read_protection, cpu_write_buffer_notice, query_copy_wait};
+            guest_read_protection, cpu_write_buffer_notice, query_copy_wait, held_write_answer, inline_upload_defer};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
@@ -1194,14 +1246,13 @@ inline std::optional<std::string> ReadEnvironment(std::string_view name) {
     return Machine::NonDefault(kEntries, Session().resolution);
 }
 
-inline constexpr std::array<std::string_view, 17> kObservedNames{{
+inline constexpr std::array<std::string_view, 16> kObservedNames{{
     "EDEN_GPU_SPLIT",
     "EDEN_GPU_HIGH_PARTS",
     "EDEN_NX2_MACRO_REFRESH",
     "EDEN_FLUSH_DRAWS",
     "EDEN_MME_JIT",
     "EDEN_NATIVE_FRONTEND",
-    "EDEN_INLINE_DEFER",
     "EDEN_NX2_RESETFIX",
     "EDEN_NX2_VDEC_EOS_RELEASE_NOW",
     "EDEN_NO_HEAP_REUSE",

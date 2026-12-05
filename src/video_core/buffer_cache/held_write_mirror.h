@@ -44,18 +44,30 @@ public:
     }
 
     /// The tracker no longer reports the pages of `mask` of word `word` as GPU-modified (cleared, or hidden by the
-    /// Untracked bit).
+    /// Untracked bit). With held_write_answer=registered, non-list registered pages keep their held bit across GPU
+    /// cleanings until unregistered or marked as list pages.
     void NoteNotGpuModified(std::size_t word, std::uint64_t mask) {
-        held.UnmarkWord(word, mask);
+        if (!hold_all_registered) {
+            held.UnmarkWord(word, mask);
+        }
+    }
+
+    /// Enable holding all registered non-list pages without waiting for NoteGpuModified (held_write_answer=registered).
+    void SetHoldAllRegistered(bool enabled) noexcept {
+        hold_all_registered = enabled;
     }
 
     /// A buffer [address, address + size) was registered: its pages that lie wholly inside become eligible. Bits already
-    /// set elsewhere are not touched, and none is set here: a bit comes only from NoteGpuModified.
+    /// set elsewhere are not touched, and none is set here unless held_write_answer=registered is active (in which case
+    /// every non-list registered page becomes held immediately).
     void Registered(std::uint64_t address, std::uint64_t size) {
         const std::uint64_t first = (address + PageSize - 1) & ~(PageSize - 1);
         const std::uint64_t end = (address + size) & ~(PageSize - 1);
         if (size != 0 && end > first) {
             allowed.Mark(first, end - first);
+            if (hold_all_registered) {
+                MarkAllowedNotListed(first, end - first);
+            }
         }
     }
 
@@ -135,9 +147,33 @@ public:
         allowed.Clear();
         listed.Clear();
         held.Clear();
+        hold_all_registered = false;
     }
 
 private:
+    void MarkAllowedNotListed(std::uint64_t address, std::uint64_t size) {
+        if (size == 0) {
+            return;
+        }
+        const std::uint64_t first = address >> GpuWrittenPages::PageBits;
+        if (first >= GpuWrittenPages::Pages) {
+            return;
+        }
+        const std::uint64_t end = address + size - 1;
+        const std::uint64_t last =
+            end < address ? GpuWrittenPages::Pages - 1
+                          : (std::min)(end >> GpuWrittenPages::PageBits, GpuWrittenPages::Pages - 1);
+        for (std::uint64_t page = first; page <= last;) {
+            const std::uint64_t first_bit = page % 64;
+            const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);
+            const std::uint64_t mask = (bits == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1) << first_bit;
+            const std::size_t word = static_cast<std::size_t>(page / 64);
+            const std::uint64_t eligible = mask & ~listed.Word(word);
+            held.MarkWord(word, eligible);
+            page += bits;
+        }
+    }
+
     /// The held answers of this thread since its last CompleteHeldAnswers (one per device alias of the written page).
     struct HeldAnswers {
         static constexpr std::uint32_t Slots = 4;
@@ -157,6 +193,7 @@ private:
     GpuWrittenPages allowed;
     GpuWrittenPages listed;
     GpuWrittenPages held;
+    bool hold_all_registered{false};
 };
 
 /// What the memory layer runs after the store of a guest CPU write on a rasterizer page (core/memory.cpp): the second

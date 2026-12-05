@@ -2154,3 +2154,44 @@ TEST_CASE("GR1-F1: WriteMemory forgets read traps before uncaching so re-cache a
     CHECK(c.core_read_traps.Armed(1, 2));
     CHECK(c.ArmBufferReadTraps(page0 + 0x30, 4) == 0);
 }
+
+TEST_CASE("HeldWriteMirror::SetHoldAllRegistered holds registered non-list pages across NoteNotGpuModified and preserves "
+          "unregistration, list exclusion, and LW-B1 recheck",
+          "[gpu-written-hooks][held-write-registered]") {
+    using VideoCommon::HeldWriteMirror;
+    const u64 page = HookCache::Base;
+    const u64 page2 = page + Page;
+    const u64 page3 = page + 2 * Page;
+    const auto word_of = [](u64 address) { return static_cast<std::size_t>((address / Page) / 64); };
+    const auto bit_of = [](u64 address) { return u64{1} << ((address / Page) % 64); };
+
+    HeldWriteMirror mirror;
+    mirror.SetHoldAllRegistered(true);
+    // A page already marked as a list page before registration must stay unheld.
+    mirror.ListPages(page3, Page);
+    mirror.Registered(page, 4 * Page);
+
+    CHECK(mirror.AllHeld(page, Page));
+    CHECK(mirror.AllHeld(page2, Page));
+    CHECK_FALSE(mirror.AllHeld(page3, Page));
+    CHECK_FALSE(mirror.IsHeld(page3));
+
+    // NoteNotGpuModified keeps held bits intact under held_write_answer=registered.
+    mirror.NoteNotGpuModified(word_of(page), bit_of(page) | bit_of(page2));
+    CHECK(mirror.AllHeld(page, Page));
+    CHECK(mirror.AllHeld(page2, Page));
+
+    // Unregistered clears allowed and held bits.
+    mirror.Unregistered(page2, Page);
+    CHECK_FALSE(mirror.AllHeld(page2, Page));
+    CHECK(mirror.AllHeld(page, Page));
+
+    // AnswerHeld records held answer and CompleteHeldAnswers detects subsequent ListPages (LW-B1).
+    REQUIRE(mirror.AnswerHeld(page + 0x40, 4));
+    CHECK_FALSE(HeldWriteMirror::CompleteHeldAnswers());
+    REQUIRE(mirror.AnswerHeld(page + 0x40, 4));
+    mirror.ListPages(page, Page);
+    CHECK_FALSE(mirror.AllHeld(page, Page));
+    CHECK(HeldWriteMirror::CompleteHeldAnswers());
+}
+

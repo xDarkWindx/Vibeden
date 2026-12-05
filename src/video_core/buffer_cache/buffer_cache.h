@@ -71,13 +71,18 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
         // non-OpenGL path; with the policy at `lock` no object exists, the tracker has no pointer to one and
         // ChangeRegister tests a null pointer: nothing else changes.
         if (Core::Policy::Session().held_write_answer_mirror) {
+            const bool hold_registered =
+                Core::Policy::Session().held_write_answer == Core::Policy::HeldWriteAnswer::Registered;
             // 10.140 (U1): the page ledger's mirror, empty here (the session lifecycle cleared it, or it is new).
             held_write_mirror = VideoCommon::session_page_ledger.AttachHeldWriteMirror();
+            held_write_mirror->SetHoldAllRegistered(hold_registered);
             memory_tracker.SetHeldMirror(held_write_mirror);
             LOG_INFO(HW_GPU,
-                     "[HeldWriteAnswer] held_write_answer=mirror: a guest write whose 4 KiB pages all carry a bit of the "
-                     "lock-free mirror (GPU-modified, registered, not a list page) is answered held without the buffer "
-                     "cache lock; anything else takes the lock (docs/draw-path-plan.md 11)");
+                     "[HeldWriteAnswer] held_write_answer={}: a guest write whose 4 KiB pages all carry a bit of the "
+                     "lock-free mirror ({}, not a list page) is answered held without the buffer cache lock; anything "
+                     "else takes the lock (docs/draw-path-plan.md 11)",
+                     hold_registered ? "registered" : "mirror",
+                     hold_registered ? "registered" : "GPU-modified, registered");
         }
         // docs/critical-path-study.md 10.145 (UB1): with sweep (the default) no owner exists and NoteUniformWrite tests a
         // null pointer. Keeps are only set on this path, and only with uniform_keep_reuse other than off.
@@ -676,9 +681,15 @@ void BufferCache<P>::FoldWritePage(void* context, u64 page_addr) {
 
 template <class P>
 bool BufferCache<P>::HeldWriteAnswerLocked(DAddr device_addr, u64 size) {
-    // OnCPUWrite's two questions in its order, without its effects. A list page is not asked: the mirror never holds one
+    // OnCPUWrite's question(s) in order, without effects. A list page is not asked: the mirror never holds one
     // (OnCPUWrite's list counter does not change the answer either).
-    return IsRegionRegistered(device_addr, size) && memory_tracker.IsRegionGpuModified(device_addr, size);
+    if (!IsRegionRegistered(device_addr, size)) {
+        return false;
+    }
+    if (Core::Policy::Session().held_write_answer == Core::Policy::HeldWriteAnswer::Registered) {
+        return true;
+    }
+    return memory_tracker.IsRegionGpuModified(device_addr, size);
 }
 
 template <class P>

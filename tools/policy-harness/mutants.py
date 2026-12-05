@@ -127,11 +127,14 @@ MUTATIONS = [
     ("gpu-lists-cut-classified-compat", REGISTRY, r'\{"cut", "experimental",\n', '{"cut", "compat",\n'),
     ("gpu-lists-cut-named-exact", REGISTRY, r'\{"cut", "experimental",\n', '{"exact", "experimental",\n'),
     # held_write_answer (docs/draw-path-plan.md 11), the registry entry.
-    ("held-answer-default-lock", REGISTRY, r'kHeldWriteAnswerModes, 1,', 'kHeldWriteAnswerModes, 0,'),
-    ("held-answer-projection-inverted", REGISTRY, r'Sel\(resolution, "held_write_answer"\)\.mode == 1;', 'Sel(resolution, "held_write_answer").mode == 0;'),
-    ("held-answer-projection-reads-lists", REGISTRY, r'Sel\(resolution, "held_write_answer"\)\.mode == 1;', 'Sel(resolution, "gpu_written_lists").mode == 1;'),
+    ("held-answer-default-lock", REGISTRY, r'kHeldWriteAnswerModes, 2,', 'kHeldWriteAnswerModes, 0,'),
+    ("held-answer-default-mirror", REGISTRY, r'kHeldWriteAnswerModes, 2,', 'kHeldWriteAnswerModes, 1,'),
+    ("held-answer-projection-inverted", REGISTRY, r'held_write_answer != HeldWriteAnswer::Lock;', 'held_write_answer == HeldWriteAnswer::Lock;'),
+    ("held-answer-projection-reads-lists", REGISTRY, r'static_cast<HeldWriteAnswer>\(Sel\(resolution, "held_write_answer"\)\.mode\);', 'static_cast<HeldWriteAnswer>(Sel(resolution, "gpu_written_lists").mode);'),
+    ("held-answer-enum-order-swapped", REGISTRY, r'enum class HeldWriteAnswer : std::uint8_t \{ Lock = 0, Mirror = 1, Registered = 2 \};', 'enum class HeldWriteAnswer : std::uint8_t { Lock = 0, Registered = 1, Mirror = 2 };'),
     ("held-answer-mirror-classified-compat", REGISTRY, r'\{"mirror", "experimental",', '{"mirror", "compat",'),
-    ("held-answer-mirror-note-missing", REGISTRY, r'"new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "\n     "owed before main"', '""'),
+    ("held-answer-registered-classified-compat", REGISTRY, r'\{"registered", "experimental",', '{"registered", "compat",'),
+    ("held-answer-registered-note-missing", REGISTRY, r'"new default: a held answer covers every registered non-list page without the buffer cache lock; A/B against mirror "\n     "owed before main"', '""'),
     # held_write_answer (docs/draw-path-plan.md 11), the pure plan of the guest thread.
     ("hwa-mirror-read-in-lock-mode", HWA, re.escape("    if (policy_mirror) {\n        switch"), "    if (policy_mirror || true) {\n        switch"),
     ("hwa-covered-still-asks-the-lock", HWA, re.escape("case HeldMirrorAnswer::Covered:\n            return {.ask_locked = false, .remember_page = false};"), "case HeldMirrorAnswer::Covered:\n            return {.ask_locked = true, .remember_page = false};"),
@@ -632,6 +635,18 @@ MUTATIONS = [
     ("rtc-runs-join-processes", RTC, r'process != run_process \|\| ', ''),
     ("rtc-unarmed-runs-includes-armed", RTC, r'if \(Armed\(page, page \+ 1\)\) \{\n                flush\(\);\n                continue;\n            \}',
      'if (false && Armed(page, page + 1)) {\n                flush();\n                continue;\n            }'),
+    # inline_upload_defer: caches by default, EDEN_INLINE_DEFER=0|1|2 alias.
+    ("iud-default-immediate", REGISTRY, r'kInlineUploadDeferModes,\n     1,', 'kInlineUploadDeferModes,\n     0,'),
+    ("iud-default-all", REGISTRY, r'kInlineUploadDeferModes,\n     1,', 'kInlineUploadDeferModes,\n     2,'),
+    ("iud-caches-classified-compat", REGISTRY, r'\{"caches", "experimental",\n     "new default: non-quiet fallback inline uploads', '{"caches", "compat",\n     "new default: non-quiet fallback inline uploads'),
+    ("iud-caches-note-missing", REGISTRY, r'"new default: non-quiet fallback inline uploads not uploaded in-place defer buffer and shader cache invalidations "\n     "to FlushCaching; A/B against immediate owed before main"', '""'),
+    ("iud-all-classified-compat", REGISTRY, r'\{"all", "experimental", "mitigation: also defers texture cache invalidation to FlushCaching"\}', '{"all", "compat", "mitigation: also defers texture cache invalidation to FlushCaching"}'),
+    ("iud-projection-reads-neighbour", REGISTRY, r'static_cast<InlineUploadDefer>\(Sel\(resolution, "inline_upload_defer"\)\.mode\)', 'static_cast<InlineUploadDefer>(Sel(resolution, "query_copy_wait").mode)'),
+    ("iud-enum-order-swapped", REGISTRY, r'enum class InlineUploadDefer : std::uint8_t \{ Immediate = 0, Caches = 1, All = 2 \};', 'enum class InlineUploadDefer : std::uint8_t { Immediate = 0, All = 1, Caches = 2 };'),
+    ("iud-alias-accepts-three", REGISTRY, r'if \(value == "2"\) \{\n        return 2;\n    \}', 'if (value == "2") {\n        return 2;\n    }\n    if (value == "3") {\n        return 2;\n    }'),
+    ("iud-alias-ignores-zero", REGISTRY, r'if \(value == "0"\) \{\n        return 0;\n    \}', 'if (false && value == "0") {\n        return 0;\n    }'),
+    ("iud-alias-returns-wrong-mode", REGISTRY, r'if \(value == "1"\) \{\n        return 1;\n    \}', 'if (value == "1") {\n        return 2;\n    }'),
+    ("iud-alias-hint-wrong", REGISTRY, r'"EDEN_INLINE_DEFER",\n     InlineUploadDeferAlias,\n     "0, 1 or 2",', '"EDEN_INLINE_DEFER",\n     InlineUploadDeferAlias,\n     "4 or 64",'),
 ]
 
 # Source-contract mutations for files that no harness compiles directly: the baseline binary runs against a mutated

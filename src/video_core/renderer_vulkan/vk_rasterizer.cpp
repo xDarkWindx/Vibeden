@@ -8208,20 +8208,6 @@ void RasterizerVulkan::NoteInlineShaders(bool inline_upload, DAddr device_addres
     }
 }
 
-namespace {
-// EDEN_INLINE_DEFER (see AccelerateInlineToMemory), read once.
-int InlineDeferMode() {
-    static const int defer = [] {
-        const char* const value = std::getenv("EDEN_INLINE_DEFER");
-        return value != nullptr && (value[0] == '1' || value[0] == '2') ? value[0] - '0' : 0;
-    }();
-    return defer;
-}
-bool EDEN_INLINE_DEFER_ON() {
-    return InlineDeferMode() != 0;
-}
-} // namespace
-
 void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                                 std::span<const u8> memory) {
     // docs/draw-path-plan.md 32.199 (inline_upload_runs=run): the inline uploads made and their bytes, for its line.
@@ -8238,11 +8224,14 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     VideoCommon::Bw3EnterReenteringConsumer(render_thread && render_thread->OnRender(),
                                             [this] { FlushPendingBw3Fallbacks(); });
     const std::span<const u8> source_bytes = memory.subspan(0, copy_size);
+    const auto defer_mode = Core::Policy::Session().inline_upload_defer;
+    const bool defer_active = defer_mode != Core::Policy::InlineUploadDefer::Immediate;
+    const bool defer_all = defer_mode == Core::Policy::InlineUploadDefer::All;
     // XP-3 C2-4 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on): an inline upload to pages no cache holds
     // anything on (every page quiet, no shader removal pending, the statistics' comparison off) is written by E without
-    // catching the render thread up: R's earlier packets reach those pages through no cache. Anything else catches up first,
-    // as before. The bits are asked before the write (R must not see the new words if it is caught up).
-    const bool without_defer = render_thread_on && !EDEN_INLINE_DEFER_ON();
+    // catching the render thread up: R's earlier packets reach those pages through no cache. Quiet pages have nothing in
+    // any cache, so keeping this active even when inline_upload_defer defers non-quiet invalidations strictly helps.
+    const bool without_defer = render_thread_on;
     const bool compare = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                                         VideoCommon::BackStatsSelection::Level::Full);
     if (without_defer) {
@@ -8288,22 +8277,16 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
     // Run the stream-write guard before translating segments so a wait never strands a stale mapping.
     VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size);
-    // EDEN_INLINE_DEFER (from PokeDinner's EDEN_NX2_INLINE_DEFER): a write the buffer cache did not
-    // upload in place (no GPU-written data there) leaves caches' invalidation to the next
-    // FlushCaching, merged with the engine's other writes, instead of taking each cache's lock for
-    // every small inline write between draws. Guest memory has the words already; FlushCaching
-    // runs before draws, clears, dispatches, DMA and 2D copies.
-    //  1: the buffer and shader caches only. Safe: such a buffer range holds no GPU data to
-    //     download over the words, and every buffer bind and pipeline lookup follows a
-    //     FlushCaching.
-    //  2: the texture cache too (PokeDinner's behaviour). A guest CPU read that downloads a
-    //     GPU-written image over these words before the next FlushCaching would undo them, and a
-    //     present could show the image as it was.
-    static const int defer = InlineDeferMode();
-    VideoCommon::QuietPages* const quiet_pages = defer == 0 ? VideoCommon::SessionQuietPages() : nullptr;
+    // policy inline_upload_defer (caches is the default; ported/adapted from FEFW 74c9f38e78 / EDEN_INLINE_DEFER): a
+    // write the buffer cache did not upload in place leaves caches' invalidation to the next FlushCaching, merged with
+    // the engine's other writes, instead of taking each cache's lock for every small inline write between draws.
+    //  immediate (0): tells every cache straight away.
+    //  caches    (1): the buffer and shader caches only (texture cache still invalidated).
+    //  all       (2): the texture cache too (mitigation: guest read or present before FlushCaching could see stale image).
+    VideoCommon::QuietPages* const quiet_pages = VideoCommon::SessionQuietPages();
     // With the full statistics level of the group held the bits skip nothing: the classification runs and is compared.
-    const bool quiet_stats = defer == 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
-                                                                          VideoCommon::BackStatsSelection::Level::Full);
+    const bool quiet_stats = !defer_active && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                                                             VideoCommon::BackStatsSelection::Level::Full);
     // Apply guest write and cache notices per mapped contiguous device segment so discontinuous or sparse GPU
     // mappings never corrupt adjacent device pages or miss non-contiguous targets.
     const auto apply_segment = [&](GPUVAddr seg_gpu, DAddr seg_device, std::span<const u8> seg_bytes) {
@@ -8312,8 +8295,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         VideoCommon::BackStats::NoteUnifiedMemoryWrite(seg_device, seg_size);
         device_memory.WriteBlockUnsafe(seg_device, seg_bytes.data(), seg_size);
         // docs/draw-path-plan.md 20.1 (quiet invalidations), the reader: every page of the range carries the quiet bit and
-        // no shader entry waits for its removal: the caches are not told. Only the path that tells every cache here
-        // (EDEN_INLINE_DEFER unset). The guest words were written above; AllQuiet fences before it looks.
+        // no shader entry waits for its removal: the caches are not told. Kept active even under inline_upload_defer.
         const auto bits_quiet = [&] {
             return quiet_pages->AllQuiet(seg_device, seg_size) && !pipeline_cache.HasPendingRemovals();
         };
@@ -8326,8 +8308,8 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         // under the locks the upload takes anyway; with the policy on, the setter (the epoch is read before the first cache is
         // asked). Declared interference of the statistics: these queries.
         const auto [page_addr, page_size] = PageRange(seg_device, seg_size);
-        const bool classify = (quiet_stats || quiet_pages != nullptr) && page_size != 0;
-        const u64 quiet_epoch = quiet_pages != nullptr ? quiet_pages->Epoch() : 0;
+        const bool classify = !defer_active && (quiet_stats || quiet_pages != nullptr) && page_size != 0;
+        const u64 quiet_epoch = classify && quiet_pages != nullptr ? quiet_pages->Epoch() : 0;
         VideoCommon::DrawShortcuts::QuietProbe quiet{};
         bool uploaded;
         {
@@ -8338,7 +8320,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                 quiet.buffer_armed = impact == BufferCache::WriteImpact::Armed;
             }
             uploaded = buffer_cache.InlineMemory(seg_device, seg_size, seg_bytes);
-            if (!uploaded && defer == 0) {
+            if (!uploaded && !defer_active) {
                 buffer_cache.WriteMemory(seg_device, seg_size);
             }
         }
@@ -8347,11 +8329,11 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         }
         // Pending query results must not land over the new words later: drop them now.
         query_cache.InvalidateRegion(seg_device, seg_size);
-        if (!uploaded && defer != 0) {
+        if (!uploaded && defer_active) {
             // FlushCaching invalidates every cache over the range (texture cache included again in
-            // mode 1, which is harmless: the image was already told below).
+            // caches mode, which is harmless: the image was already told below).
             gpu_memory->AccumulateInvalidation(seg_gpu, seg_size);
-            if (defer == 2) {
+            if (defer_all) {
                 return;
             }
         }
@@ -8381,7 +8363,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                 quiet_pages->SetBatch(quiet_epoch, std::span{&range, 1});
             }
         }
-        if (uploaded || defer == 0) {
+        if (uploaded || !defer_active) {
             pipeline_cache.InvalidateRegion(seg_device, seg_size);
         }
     };
