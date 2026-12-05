@@ -622,6 +622,8 @@ MUTATIONS = [
     ("gr2-clear-area-ignores-read-traps", RDA, r'return read_traps && \(!buffers_clean', '(void)read_traps;\n        return (!buffers_clean'),
     ("rtc-clear-stale-count", RTC, r'count\.fetch_sub\(cleared, std::memory_order_relaxed\);', '(void)cleared;'),
     ("rtc-runs-join-processes", RTC, r'process != run_process \|\| ', ''),
+    ("rtc-unarmed-runs-includes-armed", RTC, r'if \(Armed\(page, page \+ 1\)\) \{\n                flush\(\);\n                continue;\n            \}',
+     'if (false && Armed(page, page + 1)) {\n                flush();\n                continue;\n            }'),
 ]
 
 # Source-contract mutations for files that no harness compiles directly: the baseline binary runs against a mutated
@@ -672,6 +674,9 @@ SOURCE_MUTATIONS = [
     ("gr2-mem-arm-image-rejects-owner", "VIBEDEN_MEMORY_SOURCE", MEM_SRC,
      r'if \(guest_read_protection != ReadTraps::Protection::Verify &&\n            guest_read_protection != ReadTraps::Protection::Owner\)',
      'if (guest_read_protection != ReadTraps::Protection::Verify)'),
+    ("gr2-mem-recache-grants-read-before-trap", "VIBEDEN_MEMORY_SOURCE", MEM_SRC,
+     r'if \(ReadTraps::ReprotectAfterCache\(read_traps_policy, true, perm != Common::MemoryPermission\{\}\)\)\n                \[\[unlikely\]\] \{\n                ProtectCachedRegionWithTraps\(vaddr, size, perm\);\n            \} else \{\n                host_buffer->Protect\(vaddr, size, perm\);\n            \}',
+     'host_buffer->Protect(vaddr, size, perm);\n            if (ReadTraps::ReprotectAfterCache(read_traps_policy, true, perm != Common::MemoryPermission{}))\n                [[unlikely]] {\n                ProtectCachedRegionWithTraps(vaddr, size, perm);\n            }'),
 ]
 
 

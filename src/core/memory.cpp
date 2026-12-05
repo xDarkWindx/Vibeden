@@ -604,12 +604,14 @@ struct Memory::Impl {
             if (!Settings::values.use_reactive_flushing.GetValue() || SelectiveReadTraps()) {
                 perm |= Common::MemoryPermission::Read;
             }
-            host_buffer->Protect(vaddr, size, perm);
-            // docs/draw-path-plan.md 32.182, critical-path-study.md 10.231: a page armed by a read trap that is cached
-            // again with read permission loses it.
+            // docs/draw-path-plan.md 32.182, critical-path-study.md 10.231: under selective read traps, serialize
+            // with read_trap_mutex and grant Read only to unarmed runs so an already-armed page never transiently
+            // regains read permission during recache.
             if (ReadTraps::ReprotectAfterCache(read_traps_policy, true, perm != Common::MemoryPermission{}))
                 [[unlikely]] {
-                ProtectArmedPages(vaddr, size);
+                ProtectCachedRegionWithTraps(vaddr, size, perm);
+            } else {
+                host_buffer->Protect(vaddr, size, perm);
             }
         }
 
@@ -903,15 +905,21 @@ struct Memory::Impl {
         return read_trap_pages.Armed(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1);
     }
 
-    /// RasterizerMarkRegionCached gave [vaddr, vaddr + size) read permission: its armed pages lose it again.
-    /// Synchronizes under read_trap_mutex so a concurrent Arm that protected before updating Count cannot be missed.
-    void ProtectArmedPages(u64 vaddr, u64 size) {
-        std::scoped_lock lock{read_trap_mutex};
-        if (read_trap_pages.Count() == 0) {
+    /// RasterizerMarkRegionCached caches [vaddr, vaddr + size) with selective read traps: serialize under
+    /// read_trap_mutex and grant `perm` only to unarmed runs so an already-armed page never transiently regains Read.
+    void ProtectCachedRegionWithTraps(u64 vaddr, u64 size, Common::MemoryPermission perm) {
+        if (size == 0) {
             return;
         }
-        read_trap_pages.Reprotect(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1, [this](u64 page) {
-            host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE, Common::MemoryPermission{});
+        std::scoped_lock lock{read_trap_mutex};
+        const u64 first = vaddr >> YUZU_PAGEBITS;
+        const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        if (read_trap_pages.Count() == 0 || !read_trap_pages.Armed(first, end)) {
+            host_buffer->Protect(vaddr, size, perm);
+            return;
+        }
+        read_trap_pages.ForEachUnarmedRun(first, end, [this, perm](u64 run_first, u64 run_pages) {
+            host_buffer->Protect(run_first << YUZU_PAGEBITS, run_pages << YUZU_PAGEBITS, perm);
         });
     }
 

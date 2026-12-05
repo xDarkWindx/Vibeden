@@ -299,6 +299,43 @@ public:
         return protected_pages;
     }
 
+    /// Each contiguous run of unarmed pages in [first, end), in order (`on_run(run_first, run_pages)`).
+    /// Used under the owner's mutex when caching a region with selective protection so already-armed pages never
+    /// transiently regain read permission.
+    template <typename OnRun>
+    void ForEachUnarmedRun(u64 first, u64 end, OnRun&& on_run) const {
+        if (first >= end) {
+            return;
+        }
+        u64 run_first = first;
+        u64 run_pages = 0;
+        const auto flush = [&] {
+            if (run_pages != 0) {
+                on_run(run_first, run_pages);
+                run_pages = 0;
+            }
+        };
+        const u64 limit = end > pages ? pages : end;
+        for (u64 page = first; page < limit; ++page) {
+            if (Armed(page, page + 1)) {
+                flush();
+                continue;
+            }
+            if (run_pages == 0) {
+                run_first = page;
+            }
+            ++run_pages;
+        }
+        if (end > limit) {
+            const u64 tail_first = first > limit ? first : limit;
+            if (run_pages == 0) {
+                run_first = tail_first;
+            }
+            run_pages += end - tail_first;
+        }
+        flush();
+    }
+
     /// 10.168 GR-B4: pages [first, end) left the rasterizer's cache or the address space (their page table entries are no
     /// longer RasterizerCachedMemory): their bits go to 0, with no protection call (the caller set the permissions).
     /// Returns how many were armed.

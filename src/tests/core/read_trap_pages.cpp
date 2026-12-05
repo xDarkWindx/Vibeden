@@ -2008,4 +2008,48 @@ TEST_CASE("GR2 source contracts: TextureCache image completion, RasterizerVulkan
     CHECK(download_body.find("if (!(tracked.track && tracked.armed_before) &&") != std::string::npos);
     CHECK(download_body.find("all_clean_for_disarm &= area.clean_for_disarm;") != std::string::npos);
     CHECK(download_body.find("FinishTrackedDisarm(") != std::string::npos);
+
+    // 5. Selective recache never transiently grants Read to an already-armed page.
+    const std::size_t recache_guard = mark_cached_body.find("if (ReadTraps::ReprotectAfterCache(");
+    const std::size_t recache_traps = mark_cached_body.find("ProtectCachedRegionWithTraps(vaddr, size, perm);");
+    const std::size_t recache_direct = mark_cached_body.find("host_buffer->Protect(vaddr, size, perm);");
+    REQUIRE(recache_guard != std::string::npos);
+    REQUIRE(recache_traps != std::string::npos);
+    REQUIRE(recache_direct != std::string::npos);
+    CHECK(recache_guard < recache_traps);
+    CHECK(recache_traps < recache_direct);
 }
+
+TEST_CASE("GR2 PageMap::ForEachUnarmedRun skips already-armed pages during selective recache",
+          "[policy-pure][gr2]") {
+    namespace RT = Core::Memory::ReadTraps;
+    RT::PageMap<VectorWords> map{};
+    map.Reset(16);
+    (void)map.Arm(4, 6, [](u64) { return true; }, false, [](u64, u64) {}, [] {});
+    (void)map.Arm(9, 10, [](u64) { return true; }, false, [](u64, u64) {}, [] {});
+
+    std::vector<std::pair<u64, u64>> runs;
+    map.ForEachUnarmedRun(2, 12, [&](u64 first, u64 count) { runs.emplace_back(first, count); });
+    REQUIRE(runs.size() == 3);
+    CHECK(runs[0] == std::pair<u64, u64>{2, 2});
+    CHECK(runs[1] == std::pair<u64, u64>{6, 3});
+    CHECK(runs[2] == std::pair<u64, u64>{10, 2});
+
+    // Empty / inverted range produces no runs; all-armed range produces no runs.
+    runs.clear();
+    map.ForEachUnarmedRun(5, 5, [&](u64 first, u64 count) { runs.emplace_back(first, count); });
+    map.ForEachUnarmedRun(4, 6, [&](u64 first, u64 count) { runs.emplace_back(first, count); });
+    CHECK(runs.empty());
+
+    // Pages past PageCount() are unarmed (both straddling and strictly past PageCount()).
+    runs.clear();
+    map.ForEachUnarmedRun(14, 20, [&](u64 first, u64 count) { runs.emplace_back(first, count); });
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0] == std::pair<u64, u64>{14, 6});
+
+    runs.clear();
+    map.ForEachUnarmedRun(18, 22, [&](u64 first, u64 count) { runs.emplace_back(first, count); });
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0] == std::pair<u64, u64>{18, 4});
+}
+
