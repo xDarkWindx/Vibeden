@@ -9253,3 +9253,18 @@ e à cauda no FE.
 **Rodou.** Sonda C++ com a entrada indireta real e a tabela da regra de
 descarte de leitura. Render, dreno e dados simulados. Implementação,
 build integrado e rodada em jogo pendentes.
+
+### 10.240 Fechamento de `BW3-B1` (corte nas entradas públicas da GPUBack antes de postar/emprestar/rodar, `10.238`, `10.239`) (planejador, 2026-12-04)
+
+Substitui o item 2 de `10.238` para garantir que nenhum draw entregue ao render (indireto, carregado, recusado do post ou `DrawTexture`) passe com fallback pendente e que **Thread R nunca execute o dreno**:
+
+1. **Onde `FlushPendingBw3Fallbacks()` roda (exclusivamente na GPUBack / Thread E, fora das travas dos caches, antes de escolher entre postar, emprestar ou rodar localmente):**
+   - `RasterizerVulkan::Draw` (`vk_rasterizer.cpp:4270`): logo após `SkipsDrawAtEntry` e **antes** de `DrawCarried`, `TryPostDraw`, `LendDraw(DrawDirect)` e `DrawDirect` local — um único corte cobre os quatro caminhos sem repetição no corpo.
+   - `RasterizerVulkan::DrawIndirect` (`vk_rasterizer.cpp:4456`): logo após `SkipsDrawAtEntry` e **antes** de `LendDraw([this] { DrawIndirect(); })`, guardado por `if (!render_thread || !render_thread->OnRender())` para que a reentrada na Thread R dentro de `LendDraw` não releia nem drene.
+   - `RasterizerVulkan::DrawTexture` (`vk_rasterizer.cpp:4525`): na entrada, **antes** de `LendDraw([this] { DrawTexture(); })`, guardado por `if (!render_thread || !render_thread->OnRender())`.
+   - `RasterizerVulkan::DispatchCompute` (`vk_rasterizer.cpp:5242`): na entrada, **antes** de `posted_dispatch_on && TryPostDispatch()` e antes do `CatchUpRender`/dispatch local (sem duplicar dentro de `TryPostDispatch`).
+   - `RasterizerVulkan::AccessAccelerateDMA` (`vk_rasterizer.cpp:7608`, cobrindo `BufferCopy`, `BufferClear`, `ImageToBuffer` e `BufferToImage` fora das travas dos caches) e `RasterizerVulkan::AccelerateInlineToMemory` (`vk_rasterizer.cpp:7918`, após `copy_size == 0`, fora das travas).
+2. **Proibição explícita no corpo de render:** `FlushPendingBw3Fallbacks()` **nunca** é chamado dentro de `PrepareDraw`, `DrawDirect`, `DrawCarriedDirect` nem na Thread R; mantém guarda defensiva (`if (render_thread && render_thread->OnRender())` → `LOG_ERROR` limitado + retorno, sem drenar) para falhar alto se algum chamador futuro violar a propriedade (`AGENTS.md` 5.1).
+3. **Sem pendência (`published == bw3_fallback_applied`):** um único `load(acquire)` na GPUBack por entrada pública; **zero `Gather`**, **zero `CatchUpRender`**, **zero travas** e **zero chamadas na Thread R**.
+4. **Teste de fechamento (`10.239`):** publicar fallback após o dreno inicial da lista, forçar `DrawIndirect` entregue ao render via `LendDraw` (e também `Draw` emprestado/carregado e `DispatchCompute`) na mesma lista, e provar: (a) o consumidor lê os bytes novos da CPU, (b) o executor do dreno é estritamente a GPUBack antes de `LendDraw` (nunca Thread R), e (c) zero `Gather`/dreno quando não há fallback pendente.
+
