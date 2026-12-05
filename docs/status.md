@@ -22,7 +22,7 @@ médias somadas e desserialização.
 
 | Prioridade | Item | Estado / próximo passo | Com quem |
 | --- | --- | --- | --- |
-| **1** | **Pós-desserialização (`GR-D1` e `BW3`)** | Padrões `3g` promovidos e validados (`db8a9291`); falta dedup de `GR-D1` no FE e A/B ativo de `BW3` | Planejador / Coder |
+| **1** | **Pós-desserialização (`GR-D1`, `BW3`, `T2` e caminho rápido de escrita)** | Promovidos a padrão no `dev` (`guest_read_protection=owner`, `cpu_write_buffer_notice=self`, `cpu_write_texture_notice=map`) com `GR-D1` corrigido, aviso de `UniformPool` na fase 2B do `BW3` e `HeldWriteMirror` inlined sem `LOCK OR`; validado no Ocarina (`28,1 ms`, `>40 ms 0/min`, `1% low 27,0 FPS`) e FE (`30,6 ms`, `>50 ms 0/min`) | Concluído no `dev` |
 | **2** | **Ocarina: recuperar ~5 ms do `macro_query_reads=exact`** | P1 já padrão; falta otimizar além de P1 (em investigação) | Planejador |
 | **3** | **Temas Qt (`ui/temas-v1` integrado ao `dev`)** | Validar visual/A-B no Windows; próximo item `4.1b` (tela do buscador) após `--scrape-metadata` | Windows / Planejador |
 | **4** | **Ocarina em `gpu_accuracy=High` sem grama/galhos** | Defeito visual relatado sem triagem (precisa build, log e comparação contra `Low`/Fritchii) | Windows |
@@ -31,26 +31,13 @@ médias somadas e desserialização.
 
 ## 2. Próxima rodada no Windows (pronto no `dev`)
 
-- **Padrões combinados validados (`db8a9291`, `medio`):** `uniform_keep_reuse=pool`, `handle_table_read=staged`,
-  `coalesced_signal_wait=none`, `payload_query_on_engine=fence` e `e2_samples_budget=e2-2` (com uniform-align)
-  entregaram `0` alarmes/mismatches no Ocarina (`96..130 s`: média `33,3 ms`, mediana `32,8 ms`) e no FE (`38..72 s`:
-  média `34,7 ms`, mediana `34,3 ms`, `Back 77,5%`).
-- **GR2 (`guest_read_protection=owner`, `eb13ab2`, `c418544`):** validado sem alarmes; no Ocarina caiu para
-  `31,63 ms` (`>40 ms` `7,1/min`), mas regrediu FE por `GR-D1` (re-armamento repetido em `texture_cache.h`).
-  Mantido opt-in até dedup de `GR-D1`.
-- **BW3 (`cpu_write_buffer_notice=self`, `db8a9291`):** corrigido bloqueio por `WritePageCensusProbes()` em `medio`
-  (`vk_rasterizer.cpp`). Pronto para A/B opt-in `self,uniform_keep_index=page` (+ T2 `map`) vs `locked` no FE e Ocarina.
-- **A/B devidos antes do `main`:** P1 (`exact_query_flush` / `payload_query_on_engine`), P2 (`e2_samples_budget=e2-2`),
-  W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`).
-- **Temas Qt (`932cc2f`):** conferência visual/funcional (Estúdio, Sala, Vitrine, Launcher, EmuAmp, overlay, temas
-  externos, `--scrape-metadata`) + A/B de suspensão e overlay contra build anterior (orçamento ≤ 3%).
-- **Porte de otimizações do FEFW (`588bab99`..`dc3135f3`):** `small_vector` + guarda ordenada em lotes de páginas,
-  `FindPageMemoEntry` inline + divisão `cpu_read_mutex`, `MayHaveGpuWrites` + `FeedbackBank` + `FramebufferViewIndex`,
-  comparação zero-cópia de descritores + `SharedCbufTextureArrays` + fila dedicada de `Present`, loteamento
-  `Kind::Regs`/`Kind::Run` em `gpu_split`, `held_write_answer=registered` com flush pós-acquire e
-  `inline_upload_defer=caches` (`EDEN_INLINE_DEFER`). Falta build MSVC no Windows e A/B medido
-  (`held_write_answer=registered` vs `mirror`, `inline_upload_defer=caches` vs `immediate`, e conferência de quadro/imagem
-  em FE, Ocarina, Bananza e Pokopia) antes do `main`.
+- **Rodada Windows FE + Ocarina (padrões `medio`, imagem conferida, `0` mismatches em `pool-verify` e `exact_query_flush=verify`):**
+  - `held_write_answer=mirror` restaurado como padrão (`registered` regrediu FE de `34,1` para `42,8 ms`); `GR-D1` corrigido em `texture_cache.h` (`pages protected by images 0/s`).
+  - `guest_read_protection=owner`, `cpu_write_buffer_notice=self` (com aviso de `UniformPool` na fase 2B e isolamento `alignas(64)`) e `cpu_write_texture_notice=map` promovidos a padrão.
+  - Otimizações de caminho quente (`WrittenWords` + `ViewFeed::FillStages`, `UniformPool` 32 B + drenagem 1×/draw + preservação em `SyncOperation`/WFI/compute, `CaptureHandles` rápido + `ExactFlushComparedBytes=256`, `GetGuestCounterTicks` sem divisão 64-bit, `HeldWriteMirror` inlined sem `LOCK OR` + `GPUDirtyMemoryManager` `alignas(64)`).
+  - Resultados limpos no `medio`: **Ocarina** `28,1 ms` mediana / `28,4 ms` média (`35,2 FPS`, `>40 ms 0/min`, `1% low 27,0 FPS`, `9,9 us/draw`); **FE** `30,6 ms` mediana / `31,0 ms` média (`32,2 FPS`, `>50 ms 0/min`, `1% low 23,3 FPS`, `6,5 us/draw`).
+- **A/B devidos antes do `main`:** Bananza e Pokopia na nova base; P1 (`exact_query_flush` / `payload_query_on_engine`), P2 (`e2_samples_budget=e2-2`), W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`), `inline_upload_defer=caches`.
+- **Temas Qt (`932cc2f`):** conferência visual/funcional (Estúdio, Sala, Vitrine, Launcher, EmuAmp, overlay, temas externos, `--scrape-metadata`) + A/B de suspensão e overlay contra build anterior (orçamento ≤ 3%).
 
 ---
 
