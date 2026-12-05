@@ -1471,7 +1471,8 @@ TEST_CASE("UniformPoolState P2-A: cross-tick reuse, 2-way 512-slot eviction, and
     CHECK(a0->offset == 0);
     std::fill_n(chunks_mem[a0->chunk].data() + a0->offset, size_a, u8{0x5A});
     const std::size_t slot_a = pool.InsertUniform(addr_a, size_a, a0->chunk, a0->offset, 10);
-    pool.entries[slot_a].shadow_bytes.assign(size_a, u8{0x5A});
+    const std::vector<u8> expected_ram(size_a, u8{0x5A});
+    pool.SetShadowBytes(slot_a, expected_ram);
     CHECK(pool.chunks[a0->chunk].tick == 10);
 
     const auto* same_hit = pool.FindUniform(addr_a, size_a, /*current_tick=*/10);
@@ -1489,24 +1490,26 @@ TEST_CASE("UniformPoolState P2-A: cross-tick reuse, 2-way 512-slot eviction, and
     CHECK(pool.chunks[a0->chunk].tick == 25);
 
     // Verify PoolVerify checks BOTH `shadow_bytes` and `chunks[c].mapped` through shared `VerifyEntryBytes`.
-    const std::vector<u8> expected_ram(size_a, u8{0x5A});
+    const std::span<const u8> shadow_a = pool.ShadowBytes(slot_a);
     bool comparable = false;
-    CHECK(VideoCommon::UniformPoolState::VerifyEntryBytes(*cross_hit, chunks_mem[cross_hit->chunk],
+    CHECK(VideoCommon::UniformPoolState::VerifyEntryBytes(*cross_hit, shadow_a,
+                                                          chunks_mem[cross_hit->chunk],
                                                           expected_ram, comparable));
     CHECK(comparable);
     chunks_mem[cross_hit->chunk][cross_hit->offset + 7] ^= 0xFF; // corrupt mapped chunk only
     CHECK_FALSE(VideoCommon::UniformPoolState::VerifyEntryBytes(
-        *cross_hit, chunks_mem[cross_hit->chunk], expected_ram, comparable));
+        *cross_hit, shadow_a, chunks_mem[cross_hit->chunk], expected_ram, comparable));
     chunks_mem[cross_hit->chunk][cross_hit->offset + 7] ^= 0xFF; // restore
-    auto corrupted_shadow = *cross_hit;
-    corrupted_shadow.shadow_bytes[3] ^= 0xFF;
+    auto corrupted_shadow = expected_ram;
+    corrupted_shadow[3] ^= 0xFF;
     CHECK_FALSE(VideoCommon::UniformPoolState::VerifyEntryBytes(
-        corrupted_shadow, chunks_mem[cross_hit->chunk], expected_ram, comparable));
+        *cross_hit, corrupted_shadow, chunks_mem[cross_hit->chunk], expected_ram, comparable));
     const auto short_mapped =
         std::span<const u8>{chunks_mem[cross_hit->chunk]}.first(cross_hit->offset + size_a - 1);
-    CHECK_FALSE(VideoCommon::UniformPoolState::VerifyEntryBytes(*cross_hit, short_mapped,
+    CHECK_FALSE(VideoCommon::UniformPoolState::VerifyEntryBytes(*cross_hit, shadow_a, short_mapped,
                                                                 expected_ram, comparable));
-    CHECK(VideoCommon::UniformPoolState::VerifyEntryBytes(*cross_hit, chunks_mem[cross_hit->chunk],
+    CHECK(VideoCommon::UniformPoolState::VerifyEntryBytes(*cross_hit, shadow_a,
+                                                          chunks_mem[cross_hit->chunk],
                                                           expected_ram, comparable));
 
     // P2-A-D1: `ShouldUseFastUniformBuffer` short-circuits misaligned / oversized / no-host bindings

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -44,13 +45,13 @@ struct UniformPoolState {
 
     struct EntryState {
         u64 guest_device_addr{};
+        u64 last_used_tick{};
         u32 offset{};
         u32 size{};
         u8 chunk{};
-        u64 last_used_tick{};
         bool valid{};
-        std::vector<u8> shadow_bytes;
     };
+    static_assert(sizeof(EntryState) == 32, "both ways of a 2-way set fit in one 64-byte cache line");
 
     struct RootTableEntry {
         const void* owner{};
@@ -63,10 +64,11 @@ struct UniformPoolState {
 
     std::array<ChunkState, NumChunks> chunks{};
     u8 active_chunk{0};
-    std::array<EntryState, Slots> entries{};
+    alignas(64) std::array<EntryState, Slots> entries{};
     std::array<u8, NumSets> next_way{};
     UniformPoolPages pages;
     std::array<RootTableEntry, NumRootTables> root_tables{};
+    std::unique_ptr<std::array<std::vector<u8>, Slots>> verify_shadows;
 
     u64 same_tick_hits{};
     u64 cross_tick_hits{};
@@ -204,7 +206,9 @@ struct UniformPoolState {
         entry.chunk = chunk;
         entry.last_used_tick = current_tick;
         entry.valid = true;
-        entry.shadow_bytes.clear();
+        if (verify_shadows) [[unlikely]] {
+            (*verify_shadows)[slot].clear();
+        }
         pages.Add(slot, addr, size);
         next_way[set_idx] = static_cast<u8>(chosen_way ^ 1);
         return slot;
@@ -242,7 +246,7 @@ struct UniformPoolState {
 
     /// Invalidates all pooled UBO entries overlapping `[addr, end)`.
     void InvalidateRange(u64 addr, u64 end) {
-        if (end <= addr) {
+        if (end <= addr || (pages.Pages() == 0 && !pages.Lost())) {
             return;
         }
         UniformPoolPages::SlotMask candidates{};
@@ -282,14 +286,32 @@ struct UniformPoolState {
         pages.Clear();
     }
 
+    void SetShadowBytes(std::size_t slot, std::span<const u8> bytes) {
+        if (slot >= Slots) {
+            return;
+        }
+        if (!verify_shadows) {
+            verify_shadows = std::make_unique<std::array<std::vector<u8>, Slots>>();
+        }
+        (*verify_shadows)[slot].assign(bytes.begin(), bytes.end());
+    }
+
+    [[nodiscard]] std::span<const u8> ShadowBytes(std::size_t slot) const noexcept {
+        if (!verify_shadows || slot >= Slots) {
+            return {};
+        }
+        return (*verify_shadows)[slot];
+    }
+
     /// Pure PoolVerify check shared between `BufferCacheRuntime::VerifyPooledUniform` and unit tests
-    /// (`10.255 P2-A-D2`): checks both `entry.shadow_bytes` and `chunk_mapped[entry.offset..+size]`.
+    /// (`10.255 P2-A-D2`): checks both `shadow_bytes` and `chunk_mapped[entry.offset..+size]`.
     [[nodiscard]] static bool VerifyEntryBytes(const EntryState& entry,
+                                               std::span<const u8> shadow_bytes,
                                                std::span<const u8> chunk_mapped,
                                                std::span<const u8> guest_bytes,
                                                bool& comparable) noexcept {
         comparable = true;
-        if (entry.shadow_bytes.size() != guest_bytes.size()) {
+        if (shadow_bytes.size() != guest_bytes.size()) {
             return false;
         }
         if (static_cast<std::size_t>(entry.offset) > chunk_mapped.size() ||
@@ -299,7 +321,7 @@ struct UniformPoolState {
         if (guest_bytes.empty()) {
             return true;
         }
-        return std::memcmp(entry.shadow_bytes.data(), guest_bytes.data(), guest_bytes.size()) == 0 &&
+        return std::memcmp(shadow_bytes.data(), guest_bytes.data(), guest_bytes.size()) == 0 &&
                std::memcmp(chunk_mapped.data() + entry.offset, guest_bytes.data(),
                            guest_bytes.size()) == 0;
     }

@@ -308,8 +308,10 @@ public:
         if (entry.chunk >= uniform_pool->chunks.size()) {
             return false;
         }
+        const std::size_t slot = static_cast<std::size_t>(&entry - uniform_pool->state.entries.data());
         return VideoCommon::UniformPoolState::VerifyEntryBytes(
-            entry, uniform_pool->chunks[entry.chunk].mapped, guest_bytes, comparable);
+            entry, uniform_pool->state.ShadowBytes(slot), uniform_pool->chunks[entry.chunk].mapped,
+            guest_bytes, comparable);
     }
 
     std::span<u8> CopyPooledUniform(DAddr addr, u32 size,
@@ -345,7 +347,7 @@ public:
         if (!slot || *slot >= VideoCommon::UniformPoolState::Slots) {
             return;
         }
-        uniform_pool->state.entries[*slot].shadow_bytes.assign(bytes.begin(), bytes.end());
+        uniform_pool->state.SetShadowBytes(*slot, bytes);
     }
 
     void BindOrCopyRootTable(const void* owner, u32 bank, u64 generation, std::span<const u8> data,
