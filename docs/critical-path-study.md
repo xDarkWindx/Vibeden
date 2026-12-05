@@ -9285,3 +9285,60 @@ Pré-revisão (planejador): conferido linha a linha (`memory.cpp`, `read_trap_pa
 ```
 
 
+
+### 10.242 Parecer do diff GR2 (10.241) e do delta BW3 (10.240) sobre `c07bbefa` (revisor, 2026-12-05)
+
+**GR2 aprovado no diff para A/B opt-in no Windows.** A proteção seletiva
+retira a consulta aos caches da leitura de página limpa. O recache só
+restitui leitura a páginas desarmadas. O descarte de área incompleta
+preserva a regra anterior em `blanket`, e em `owner` o desarme exige a
+aprovação conjunta das vistas do endereço. A cópia de imagem mantém
+seus bytes protegidos até terminarem de chegar à RAM
+(`memory.cpp:597–687,1157–1290`, `texture_cache.h:1097–1149,1188–1224`,
+`gpu.cpp:553–564`). O teto de aproximadamente 1 ms no Ocarina veio
+da sonda, e o A/B de `owner` precisa confirmar a queda de callbacks,
+espera dos núcleos, tempo de quadro, cauda e imagem no Ocarina e no FE.
+As partidas em sombra cobriram armação de imagem. A leitura efetiva
+de uma imagem escrita pela GPU ainda precisa de cobertura em jogo.
+
+**[D] GR2, contagem de leituras de imagem.** O contador de segunda leitura
+conta passagens pela rotina de download que encontram uma imagem limpa com
+marca histórica de leitura. Um flush genérico de outra versão pode deixar
+essa marca presente. Um leitor que esperou pela trava e encontrou a imagem
+limpa antes de pedir download também fica fora da contagem. Usar como
+diagnóstico de passagens vazias, com cobertura de imagem e cauda vindas
+de evidência separada (`texture_cache.h:1104–1147,1208–1219`,
+`vk_rasterizer.cpp:6172–6196,6252–6265`).
+
+**[B] BW3-B1, o reset do terreno também chega ao upload pelo render.**
+O corte nas entradas corrige os draws que motivaram 10.239. O Bananza
+tem uma rota regular em que o draw é entregue ao render e sua execução
+é substituída pelo reset dos registros de terreno. Esse reset usa o
+upload inline depois da entrega. Aplicado como escrito, o delta
+instalaria ali uma chamada ao dreno pelo próprio render. A defesa
+prevista recusaria a chamada e registraria uma falsa violação no
+modo `self`, apesar de a GPUBack já ter passado pelo corte da entrada
+do draw. É uma quebra do requisito explícito de zero chamadas ao
+dreno pelo render. A revisão verificou a rota no código atual
+(`vk_rasterizer.cpp:2354–2419,2588–2592,3306–3316,4264–4293,4318–4334,7910–7925`,
+`render_view.h:622–624`).
+
+**Fechamento proposto ao planejador.** No upload inline, fazer a consulta
+de pendência só na entrada pela GPUBack, com a mesma guarda de thread
+já prevista para os dois draws que reentram no render. O reset
+substituto usa o corte do draw que o entregou. Manter a defesa no dreno
+para chamadas futuras indevidas. No teste existente de mesma lista,
+acrescentar o reset inline de um draw entregue e um upload normal pela
+GPUBack. O primeiro passa pelo dreno só antes da entrega. O segundo
+continua detectando fallback pendente. Conservar os casos de draw
+indireto, carregado e dispatch do delta.
+
+**[D] BW3, ganho no FE.** A verificação em sombra mediu a parte elegível
+das escritas. O ganho real depende de quanto cai a espera dos núcleos e
+de quanto dos drenos passa a atrasar a GPUBack. Cruzar ambos com a cauda
+da partida, conforme 10.239.
+
+**Verificação.** Conferência do diff GR2 e dos caminhos reais de chamada
+do BW3, com sonda de fonte para o reset do terreno. Os harnesses e mutantes
+de 10.241 já constam da entrega. GR2 sem build integrado ou A/B Windows
+nesta revisão. BW3 ainda em desenho.
