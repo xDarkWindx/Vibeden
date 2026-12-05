@@ -371,12 +371,17 @@ def check():
     for doc, label, source, number in citations():
         full = os.path.join(DOCS, doc)
         if not os.path.exists(full):
-            problems.append('%s:%d: cites docs/%s, which does not exist' % (source, number, doc))
-            continue
+            archived = os.path.join(DOCS, '_archive', doc)
+            if os.path.exists(archived):
+                full = archived
+            else:
+                problems.append('%s:%d: cites docs/%s, which does not exist' % (source, number, doc))
+                continue
         if not label or os.sep in doc:
             continue
         if doc not in known:
-            known[doc] = labels_in(full) | labels_in(record_path(full))
+            archived_record = os.path.join(DOCS, '_archive', 'history', os.path.basename(doc)[:-3] + '-record.md')
+            known[doc] = labels_in(full) | labels_in(record_path(full)) | labels_in(archived_record)
         # Exact, or the cited label is an item whose sections exist ("12.6" when there is a "12.6.1").
         if not any(label == have or have.startswith(label + '.') for have in known[doc]):
             problems.append('%s:%d: cites docs/%s %s, a label found neither in the doc nor in its record'

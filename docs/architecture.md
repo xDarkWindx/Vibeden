@@ -1,0 +1,141 @@
+# Arquitetura do Vibeden
+
+Único documento de princípios e do desenho atual do emulador. Atualize no lugar quando uma mudança estrutural mudar
+contratos, threads ou donos de estado (não acrescente histórico por rodada).
+
+---
+
+## 1. Princípios de arquitetura (direção, não trava)
+
+No choque com compatibilidade ou desempenho real, vale a ordem de `AGENTS.md` 1 (**imagem certa > velocidade >
+exatidão > forma**). Estes princípios orientam o desenho para incorporar jogos e otimizações com mudanças localizadas:
+
+- **Separação entre dados, lógica e orquestração:**
+  - *Velocidade:* dados contíguos em cache (DOD/ECS), alocadores de memória customizados e paralelismo por tarefas
+    (Job Systems).
+  - *Segurança:* Generational Handles no lugar de ponteiros crus e snapshots imutáveis isolando simulação e
+    renderização.
+  - *Estabilidade:* Render Graph declarativo, simulação em fixed timestep e recursos de fallback contra falhas de
+    ativos.
+  - *Maleabilidade:* configurações orientadas a dados (data-driven), RHI enxuta para abstrair APIs gráficas e sistemas
+    sem estado que viabilizam hot-reloading seguro.
+- **Regras práticas do núcleo:**
+  1. **Zero `if` por jogo:** toda descoberta vira regra geral do hardware no contrato responsável, com teste.
+  2. **Paga quem usa:** caminho caro atrás de teste barato, sempre medido.
+  3. **Uma fonte de verdade por fato, com dono:** os caches (thread de trás) são donos do conteúdo e das faixas exatas;
+     outras threads consomem o que eles publicam, sem consultar os caches diretamente.
+  4. **Políticas como dados:** escolhas duradouras vivem em `src/core/policy_registry.h` (`EDEN_POLICY`), com modo
+     exato selecionável, log `[Policy] effective` e contador.
+  5. **Falha fechada e visível:** instrução/estado não suportado vira recusa contada ou erro logado, nunca lixo
+     silencioso.
+  6. **Defender no ponto de consumo:** dados vindos de produtores que podem falhar ou atrasar são validados antes de
+     alterar estado compartilhado.
+  7. **Concorrência sem degradar a trás:** todo pacote de desempenho declara travas novas, esperas novas e trabalho que
+     entra na trás; estrutura lida por outra thread prefere escritor único + leitura sem trava (*wait-free*/pré-filtro).
+
+---
+
+## 2. Os três contratos centrais e invariantes de núcleo
+
+| Contrato | Pergunta que responde | Dono principal |
+| --- | --- | --- |
+| **Memória** | Quem produziu estes bytes, qual versão o consumidor precisa e até quando vale? | Thread de trás (`BufferCache`, `TextureCache`, `QueryCache`) |
+| **Sincronização** | Qual condição precisa ser satisfeita, quem satisfaz e como esperar sem bloquear o produtor? | Frente (`puller.cpp`, `dma_pusher.cpp`) + `FenceManager` / `SyncpointManager` |
+| **Apresentação** | Quando a imagem está pronta, exibível e seus recursos podem ser reutilizados? | Serviços de vídeo (`vi2`, decodificador nativo) + thread de trás |
+
+**Invariantes de núcleo (não quebrar):**
+- `GPUDirtyMemoryManager` (`src/core/gpu_dirty_memory_manager.h`): preservar **W1** (um escritor por gerenciador) e
+  **P0** (um `Gather` por vez por gerenciador, aplicando na ordem das retiradas).
+- **Split frente/trás:** a frente não consulta caches nem o scheduler, nem após espera parcial. Única exceção: depois
+  de um `DrainBack` completo, a frente pode usar o rasterizador até enfileirar novo trabalho (`puller.cpp`,
+  `ProcessSemaphoreAcquire`).
+- **Ciclo de vida por sessão:** `SessionLifecycle::Reset` (`src/video_core/session_lifecycle.h`) limpa todo estado
+  por página/estatística na abertura de uma nova partida no mesmo processo.
+
+---
+
+## 3. Como o emulador é desenhado hoje (mapa do código)
+
+### 3.1 Pipeline multi-thread da GPU (Vulkan)
+
+```text
+[Threads do jogo (CPU/JIT)]
+       │ GPFIFO / escritas CPU / leituras CPU (armadilhas fastmem)
+       ▼
+[GPU — Frente]           puller.cpp, dma_pusher.cpp (EDEN_GPU_SPLIT=2)
+  • Consome GPFIFO, roda macros na frente e grava o anel da trás.
+  • Evita drenos via: acquire_answer=noted, acquire_equal=latched,
+    macro_memory_reads=snapshot, gpu_written_lists=indirect (SL-5 / cut).
+       │ ring de métodos/comandos
+       ▼
+[GPUBack — Trás (E)]     vk_rasterizer.cpp, caches, render_view.h
+  • Dona de BufferCache, TextureCache, QueryCache e PipelineCache.
+  • Prepara metade de buffers/estado e decide o que postar vs. emprestar.
+  • Políticas ativas padrão: exact_query_flush=on, payload_query_on_engine=on,
+    e2_samples_budget=e2-2, posted_blit=on, wfi_guest_sync=carry,
+    uniform_keep_reuse=on (opt-in: pool), native_acquire_fences=idle.
+       │ pacotes em anel SPSC (render_thread.h)
+       ▼
+[GPURender — Render (R)] render_thread.h (render_thread=on, só Vulkan)
+  • Consome pacotes postados por E (draws simples, tabelas de handle, clears,
+    blits, reports de amostras, WFI guest sync; opt-in: posted_dispatch,
+    posted_fence, posted_buffer_ops) e grava comandos Vulkan em paralelo.
+  • Casos fora do conjunto elegível usam LendDraw (E estaciona, R executa).
+  • Recusada automaticamente no driver proprietário AMD (OpenGL roda off).
+       │ command buffers / fences
+       ▼
+[Vulkan Worker + Fence Thread]  fence_manager.h, vk_scheduler.cpp
+  • Submete batches (EDEN_FLUSH_DRAWS=128 no Switch 2) e processa fences/downloads.
+  • Fixação de núcleos no Windows: gpu_thread_placement=pin (gpu_thread_placement.h).
+```
+
+### 3.2 Memória, coerência e `PageLedger`
+
+- **`PageLedger` (`src/video_core/page_ledger.h`):** dono único por sessão das estruturas por página de 4 KiB
+  (inicializado em `SessionLifecycle::Reset`):
+  - páginas quietas (`quiet_pages.h`, `QuietOwner`),
+  - páginas escritas pela GPU (`gpu_written_pages.h`, `gpu_written_registry.h`),
+  - espelho sem trava de escritas seguradas (`held_write_answer=mirror`, reduz disputa em `buffer_cache.mutex`),
+  - imagens vivas (`LiveImagePages`), keeps de uniforme (`UniformKeepPages` e `UniformPoolPages` sob
+    `uniform_keep_index=page`),
+  - marcas de render (`RenderMarks` sob `render_marks=ledger`) e reports ativos (`ActiveReportPages`).
+- **Escritas da CPU do convidado:** `GPUDirtyMemoryManager` com grão padrão de 4 B (`held_write_grain=grain-4`);
+  caminhos opt-in para reduzir espera em `OnCPUWrite`: `cpu_write_texture_notice=map` (texturas) e
+  `cpu_write_buffer_notice=self` (BW3, buffers com estado de 2 bits em `buffer_write_states.h`).
+- **Leituras da CPU do convidado (`native_read_back=trap-early`):** em canais nativos Vulkan, escritas da GPU armam
+  armadilhas nas páginas em vez de copiar tudo em cada fence; páginas já lidas recebem cópia adiantada e pousam em lote
+  (`read_landing=batch`, teto 8 MiB/quadro e 64 em voo). Proteção seletiva por dono opt-in:
+  `guest_read_protection=owner` (`src/core/read_trap_pages.h`).
+- **Command lists escritas pela GPU (`gpu_written_lists=indirect`):** entradas suportadas vão por draw indireto sem
+  leitura de volta pela frente (`gpu_written_list_indirect.h`); demais entradas caem no `cut` (`gpu_list_reads=auto`).
+- **Texturas e coletores:** mitigação padrão `contained_images=discard` e `superseded_targets=sweep` (com alarme
+  `[ContainedImages]` se houver leitura posterior); coletor `collector_reach=skip-free`; transcodificação ASTC→BC na
+  GPU (`bc_transcode.h`); `posted_blit=proven` opt-in (P2-B, `texture_cache/confirmed_gpu_images.h`) posta blits cuja
+  imagem modificada pela GPU já foi confirmada pelo `TextureCache`.
+- **Uniformes:** `uniform_keep_reuse=on` reaproveita fatia de fast-UBO no mesmo command buffer enquanto a faixa não for
+  invalidada; opt-in `pool` (P2-A) estende reuso entre ticks com cache de root tables.
+
+### 3.3 Shaders nativos (Switch 2) e cache em disco
+
+- Cadeia (`src/shader_recompiler/`): decodificação Ampere (`frontend/ampere/`) → lowering para Maxwell (incluindo
+  task/mesh shaders, HMMA compacto e `native_table_pointers=bind`) → IR → backend SPIR-V.
+- **Cache em disco:** guarda o programa **após o lowering nativo** (`shader_recompiler/translation_revision.h`).
+  - Subir `RECORD_REVISION` quando muda o lowering ou o significado do registro (invalida caches em disco).
+  - Subir `TRANSLATION_REVISION` quando muda só a tradução a partir do registro (IR/backend).
+  - Verificar sempre com `fingerprint.sh check` (`docs/tools.md`).
+
+### 3.4 Políticas L4 (`src/core/policy_registry.h`)
+
+- Fonte única de verdade das ~48 políticas (`EDEN_POLICY=nome=modo,...`), lidas uma vez por processo (transação
+  atômica: erro em qualquer item descarta o `EDEN_POLICY` e loga `LOG_ERROR`) e anunciadas em `[Policy] effective`.
+- Muitas políticas têm modo `verify` (roda o caminho exato e compara com o relaxado, exigindo `0` divergências antes
+  de virar padrão).
+
+### 3.5 Frontend Qt, temas e depuração
+
+- **Temas Qt (`src/yuzu/theme/`, `dist/themes/`):** interface, biblioteca e overlay orientados a manifesto JSON
+  validado por `docs/config/theme-v1.schema.json`; pacotes externos em `<exe>/themes/` com override na pasta do
+  usuário; buscador de metadados em `src/frontend_common/metadata_scraper/`.
+- **Observabilidade:** `BackStats` em níveis `basic`/`medium`/`full` (`src/video_core/back_stats_selection.h`, onde o
+  nível controla o que é **medido**, não só impresso), `ThreadBudget` no overlay (`src/common/thread_budget.h`) e
+  servidor de depuração in-process (`src/core/debugger/nx2_debug_server.h`).

@@ -330,6 +330,16 @@ class Check(Tree):
         self.assertNotIn('X1.2 Relato', self.get('docs/area.md'))
         self.assertEqual(self.problems(), (0, []))
 
+    def test_citation_resolves_through_archive(self):
+        os.makedirs(os.path.join(docs_check.DOCS, '_archive', 'history'), exist_ok=True)
+        self.put('docs/_archive/old.md', '# Old\n\n## 7.1 Live section\n')
+        self.put('docs/_archive/history/old-record.md', '# Record\n\n## 7.2 Moved section\n')
+        self.put('src/a.cpp', '// docs/old.md 7.1\n// docs/old.md 7.2\n// docs/old.md 7.9\n')
+        code, found = self.problems()
+        self.assertEqual(code, 1)
+        self.assertEqual(len(found), 1)
+        self.assertIn('src/a.cpp:3: cites docs/old.md 7.9', found[0])
+
     def test_tighten_only_lowers(self):
         self.put('docs/big.md', 'y' * 9000)
         self.put('docs/README.md', 'index: `area.md` `plan.md` `big.md`\n')
