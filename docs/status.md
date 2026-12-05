@@ -4,7 +4,7 @@ Painel único de estado. **Sobrescreva no lugar**; concluiu → tira. O históri
 Tarefas abertas entre sessões que precisem de desenho/parecer ficam em `docs/tasks/<item>.md` (apagar com `git rm` ao
 fechar).
 
-Atualizado: 2026-12-05 · `main` em `76f1eb3b` (base nova)
+Atualizado: 2026-12-05 · `main` em `3bc71689`
 
 ---
 
@@ -44,6 +44,13 @@ médias somadas e desserialização.
   W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`).
 - **Temas Qt (`932cc2f`):** conferência visual/funcional (Estúdio, Sala, Vitrine, Launcher, EmuAmp, overlay, temas
   externos, `--scrape-metadata`) + A/B de suspensão e overlay contra build anterior (orçamento ≤ 3%).
+- **Porte de otimizações do FEFW (`588bab99`..`dc3135f3`):** `small_vector` + guarda ordenada em lotes de páginas,
+  `FindPageMemoEntry` inline + divisão `cpu_read_mutex`, `MayHaveGpuWrites` + `FeedbackBank` + `FramebufferViewIndex`,
+  comparação zero-cópia de descritores + `SharedCbufTextureArrays` + fila dedicada de `Present`, loteamento
+  `Kind::Regs`/`Kind::Run` em `gpu_split`, `held_write_answer=registered` com flush pós-acquire e
+  `inline_upload_defer=caches` (`EDEN_INLINE_DEFER`). Falta build MSVC no Windows e A/B medido
+  (`held_write_answer=registered` vs `mirror`, `inline_upload_defer=caches` vs `immediate`, e conferência de quadro/imagem
+  em FE, Ocarina, Bananza e Pokopia) antes do `main`.
 
 ---
 

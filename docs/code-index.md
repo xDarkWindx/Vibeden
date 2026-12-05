@@ -184,6 +184,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/fence_shutdown.cpp` | teste do desligamento do gerenciador de fences sem notificação perdida (`[fence-shutdown]`) |
 | `src/tests/video_core/forced_wait_slice.cpp` | NAF-M (`clear-cover-harness`) against the real video_core/forced_wait_slice.h (the SP-T-M parts were removed, 32.134). |
 | `src/tests/video_core/fence_wait_stats.cpp` | D5 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/fence_wait_stats.h. |
+| `src/tests/video_core/framebuffer_view_index.cpp` | Testes do `FramebufferViewIndex` (índice reverso view -> framebuffers em cache e reciclagem de slots) contra o header real. |
 | `src/tests/video_core/frame_stats.cpp` | Tests of video_core/frame_stats.h (docs/frame-stats-design.md 8.9). T1..T27 follow that |
 | `src/tests/video_core/frame_stats_setting.cpp` | The FrameStats window option from the configuration file to the session's window (docs/ocarina-walk-design.md 21 and |
 | `src/tests/video_core/list_page_copies.cpp` | uma regra por caminho de mutação, uso da cópia, aposentadoria, guarda de tick e o segundo leitor (tabela de handles, HT1) de `list_page_copies.h` (`gpu-written-lists-harness`) |
@@ -396,6 +397,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/texture_cache/depth_color_conversion.h` | Which shader converter a copy between a depth and a colour image of the same bytes takes (CopyImage, ConvertImage); X8_D24 <-> A8B8G8R8 ported from Frizti/Fritchii 4f5c531. |
 | `src/video_core/texture_cache/discard_watch.h` | The alarms of the discard of contained images (docs/gpu-contract-inventory.md 7.10.18, step 2; a declared |
 | `src/video_core/texture_cache/discarded_ranges.h` | The record of the images discarded without a download (docs/gpu-contract-inventory.md 7.10.16 and 7.10.18, step 2). |
+| `src/video_core/texture_cache/framebuffer_view_index.h` | Índice reverso lock-free de `ImageViewId` -> `FramebufferId`s para poda em `DeleteImageView` e reciclagem de slots em `TextureCache`. |
 | `src/video_core/texture_cache/handle_table_cache.h` | Four-way LRU cache of decoded buffer-backed texture handle tables with MRU-first memcmp and in-place descriptor preservation (TC-M1, draw-path-plan.md 32.96, 32.100). |
 | `src/video_core/texture_cache/resolve_stats.h` | What the view resolution of a graphics draw (TextureCache::FillImageViews, the `resolve` span) spends its time on: |
 | `src/video_core/texture_cache/superseded_target.h`, `src/video_core/texture_cache/collector_budget.h` | 7.10.37: the superseded target sweep decision; the collector pass budget. |

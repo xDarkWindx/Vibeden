@@ -131,8 +131,8 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
 ## 5. Chaves de ambiente (`EDEN_*`) e políticas (`EDEN_POLICY`)
 
 - **Políticas L4 (`EDEN_POLICY=nome=modo,...`):** a fonte única e sempre atualizada é
-  `src/core/policy_registry.h` (~48 políticas, congeladas por processo, logadas em `[Policy] effective`).
-  Único apelido ativo: `EDEN_DIRTY_GRAIN=4|64` (`held_write_grain`).
+  `src/core/policy_registry.h` (~49 políticas, congeladas por processo, logadas em `[Policy] effective`).
+  Apelidos ativos: `EDEN_DIRTY_GRAIN=4|64` (`held_write_grain`), `EDEN_INLINE_DEFER=0|1|2` (`inline_upload_defer`).
 - **Principais chaves fora da L4:**
   - `EDEN_GPU_SPLIT=0|1|2` — 0: uma thread; 1: métodos na trás; 2 (padrão): também macros na frente.
   - `EDEN_FLUSH_DRAWS=N` — período de envio à GPU (padrão 128 no Switch 2).
@@ -148,4 +148,4 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
 - **Experimentos descartáveis ativos hoje (`AGENTS.md` 4.1, desligados por padrão):**
   - `EDEN_CAPTURE_FAST=1`, `EDEN_UBO_GPU_PAGE_FILTER=1`, `EDEN_CONSUMED_EARLY=1`, `EDEN_IDLE_SUBMIT_US=N`,
     `EDEN_VOLATILE_PAGES=1`, `EDEN_LIST_DRAW_FRONT=1`, `EDEN_EARLY_LAND_FIRST=1`, `EDEN_KEEP_PAGE_FILTER=1`,
-    `EDEN_HOST_TIMING_CPU=N`, `EDEN_INLINE_DEFER=1|2`.
+    `EDEN_HOST_TIMING_CPU=N`.
