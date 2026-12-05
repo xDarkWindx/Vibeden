@@ -566,9 +566,10 @@ MUTATIONS = {
                             "s.exact_flush_clean = exact_flush_clean.load(std::memory_order_relaxed);"),
     "qf-line-clean-as-payload": ('line += ": exact flush clean " + per_second(c.exact_flush_clean) + ", uncovered " +',
                                  'line += ": exact flush clean " + per_second(c.payload_reports_on_e) + ", uncovered " +'),
-    # docs/critical-path-study.md 10.133 P1-B1: on skips only what verify compares; the candidates said by route.
-    "eqf-on-skips-wide": ("    if (size > ExactFlushComparedBytes) {", "    if (verify && size > ExactFlushComparedBytes) {"),
-    "eqf-verify-compares-wide": ("    if (size > ExactFlushComparedBytes) {", "    if (!verify && size > ExactFlushComparedBytes) {"),
+    # docs/critical-path-study.md 10.133 P1-B1 and 10.226: on skips only what verify compares; explicit max_bytes applies.
+    "eqf-on-skips-wide": ("    if (size > max_bytes) {", "    if (verify && size > max_bytes) {"),
+    "eqf-verify-compares-wide": ("    if (size > max_bytes) {", "    if (!verify && size > max_bytes) {"),
+    "eqf-ignores-max-bytes": ("    if (size > max_bytes) {", "    if (((void)max_bytes, size > ExactFlushComparedBytes)) {"),
     "eqf-uncovered-not-candidate": ("candidates += route == ExactFlushRoute::Compare || route == ExactFlushRoute::Uncovered;",
                                     "candidates += route == ExactFlushRoute::Compare;"),
     "qf-take-keeps-uncovered": ("s.exact_flush_uncovered = take(exact_flush_uncovered);",
