@@ -5,7 +5,7 @@ Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não des
 
 **Entregue pós-`9f3f80ea` (`8917577..c1e75af`):** remoção `EDEN_UNIFORM_POOL_HASH`, diagnóstico de recusa HT3 (`[HandleTableStaged]`) e experimento `EDEN_EXACT_FLUSH_256=1`.
 
-**GR2 aprovado no diff para A/B opt-in no Windows** (10.242). **BW3** aguarda delta do planejador para o upload inline chamado pelo reset de terreno no render (10.242).
+**GR2 aprovado no diff para A/B opt-in no Windows** (10.242). **BW3-B1** aprovado para implementação segundo 10.243 e parecer 10.246. **P2** aguarda delta de contrato do planejador.
 
 **Não despachar:** commits de padrão fora da fila. O supervisor não desenha.
 

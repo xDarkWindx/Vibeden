@@ -9400,3 +9400,90 @@ Promove com contratos fechados as duas maiores alavancas restantes de `exp/perf-
 - **Verificação dirigida na nuvem (`AGENTS.md` 6):** extrair núcleo puro do `UniformPool` (gerenciamento de chunks/ticks/`IsFree`/2-way/`NativeRootTables` com `owner`) e estender `DecidePostedBlit` em `render_view.h`; testes e mutantes dirigidos cobrindo: (a) chunk ocupado (`IsFree == false` simulando `capped_ticks`) → fallback sem sobrescrever chunk vivo; (b) reciclagem de chunk livre evicta somente entradas e root tables daquele chunk; (c) 2-way + invalidação via `UniformKeepPages(kSlots=512)`; (d) dois `NativeRootTables` com `generation == 0` nunca colidem (`owner` distinto); (e) `ClearUniformPool()` preserva `offset` de chunks em voo; (f) `DecidePostedBlit` nos 5 modos com `touches_image` falso/verdadeiro promovendo `must_accelerate` só no ramo `Force` elegível.
 - **Critérios no Windows:** (1) `uniform_keep_reuse=pool-verify` com `0` divergências (UBOs e root tables) e A/B `pool` vs `on` no FE e Ocarina; (2) `posted_blit=force-verify` medindo `force_would_promote` e A/B `force` vs `on` com `play_failed == 0`, queda em `blit or copy` e imagem íntegra nos 4 jogos de referência.
 
+
+### 10.246 Parecer de BW3-B1, P0 e P2 (10.243–10.245, sobre `b0f2adb0`) (revisor, 2026-12-05)
+
+**BW3-B1 fechado para implementação.** O reset de terreno chega ao
+upload inline depois do corte na entrada do draw. A guarda no upload
+remove a chamada redundante no render e preserva o corte no upload
+normal pela GPUBack (`vk_rasterizer.cpp:2354–2419,4264–4293,7910–7925`).
+Manter no teste a escrita publicada depois do início da lista e
+conferir qual thread tratou a pendência nas duas rotas.
+
+**[D] BW3, escopo dos anéis.** O desenho original só admite núcleos
+convidados na classificação rápida (10.232). Com esse limite, 16
+anéis exclusivos não aceleram escritas de serviço. Manter esse limite
+na entrega e declarar a população realmente medida ou explicitar em
+delta o contrato que admitiria mais produtoras e cobriria sua
+participação antes de ampliar o caminho rápido. O índice exclusivo
+precisa acompanhar a instância dos anéis entre sessões. Conferir uso e
+overflow por sessão para atribuir o ganho
+(`buffer_write_states.h:75–116,193–238`, `memory.cpp:1434–1441`).
+
+**P0 aprovado no diff para medição no Windows.** Os limites maiores
+atuam nas duas recusas observadas. Os índices e os intervalos físicos
+do banco comportam os 4096 slots. A ampliação da tabela de handles
+preserva pinagem e alocação sob demanda. A fila usa a mesma substituição
+por época global em colisão, com publicação ordenada da entrada antes
+de sinalizar o consumidor. O bind ainda drena escritas antes do
+primeiro estágio com uniformes habilitados
+(`vk_query_cache.cpp:54–150,247–268,334–355`,
+`vk_graphics_pipeline.cpp:844–883`, `vk_rasterizer.cpp:3401–3403`,
+`verify_uniform_write_log.h:17–77`, `buffer_cache.h:1963–1974,2721–2743`).
+**[D]** No FE, medir a mudança em espera da GPUBack e cauda junto das
+recusas. O limite de bancos reduz rotações, enquanto o limite de
+pacotes de queries segue independente. Conferir também o custo de
+criação dos 66 bancos maiores e o tempo de staging. Os números da
+bateria local dão direção e a medição integrada continua pendente.
+
+**[B] P2-A, a decisão do pool pode perder validade dentro do próprio
+draw.** A atualização dos buffers é feita antes de ligar os estágios.
+O bind de storage gravável num estágio anterior pode invalidar a
+entrada do pool de um uniforme posterior e marcar a mesma faixa como
+escrita pela GPU, sob a própria trava do cache. A saída desenhada
+para um acerto perdido usa RAM e só verifica se existe registro. Um
+registro prova sobreposição, e a rota de RAM perde a ligação ao
+buffer real em um draw que lê pelo uniforme a faixa que outro
+estágio usa como storage. A rota de hoje ainda tem o buffer resolvido
+e pode ligar o original quando ele é alinhado e consta como
+GPU-modified. O teste de invalidação precisa cobrir os dois estágios
+no mesmo draw e a saída que preserva essa ligação
+(`vk_graphics_pipeline.cpp:2913–2925`, `buffer_cache.h:1963–1974,2501–2517,2790–2810,3001–3024,3327–3351,3947–3962,4670–4708`).
+Fechar a saída de todo acerto revogado. Preferir manter o buffer
+resolvido na primeira entrega ou carregar uma referência viva com
+cobertura integral para cair no bind original sem `FindBuffer` tardio.
+Recopiar RAM só onde a mesma regra do caminho original a admite.
+
+**[B] P2-B, tocar numa página de imagem não prova que o blit pode
+substituir a cópia em software.** Uma cópia 1:1 entre retângulos
+sobrepostos da mesma imagem limpa e já registrada satisfaz o filtro
+por página. Hoje o cache recusa acelerá-la sem a marca de GPU e o
+fallback guarda os pixels da origem antes de gravar o destino.
+Promovida, a cópia Vulkan de cor amostra a imagem enquanto também a
+usa como destino, sem cópia intermediária para garantir os pixels
+originais. Mesmo assim o cache retorna sucesso e `play_failed` fica
+zero. O modo de verificação proposto mede candidatos, portanto
+também não identifica essa diferença
+(`fermi_2d.cpp:84–116`, `texture_cache.h:1271–1285,1359–1365,2784–2800`,
+`sw_blitter/blitter.cpp:167–172,199–233`, `blit_image.cpp:665–680,708–738`).
+Usar as marcas só para descartar cedo. Preservar a saída atual onde
+a equivalência ainda não é demonstrada. Começar por um subconjunto
+com formato, operação e ausência de alias provados, incluindo alias
+por backing, e verificar os bytes do destino e as bordas preservadas
+numa cópia que hoje vai para software. Validar separadamente os blits
+que hoje já aceleram.
+
+**[D] P2, custo e ganho.** A evolução de vida útil do pool usa o dono
+certo do tick e permite reciclar sem esperar. O cache de root tables
+mantém a identidade por canal e a limpeza nos cortes já existentes
+(`vk_scheduler.h:237–244`, `vk_rasterizer.cpp:9259–9292`).
+No A/B, distinguir hit entre ticks, ida ao staging e cópias evitadas.
+O ganho local do pool foi de +0,71 FPS em um par. A redução de espera
+por blit no FE foi de 37,0 para 0,5 ms/s. Medir em tempo de quadro e
+cauda e separar espera removida da GPUBack de custo criado no render
+ou de espera até o próximo leitor.
+
+**Verificação.** Diff P0 e contratos do runtime lidos em `b0f2adb0`.
+Sonda de fonte confirmou a rota do reset e as sequências de
+configuração dos uniformes e do blit. Harnesses existentes de P0
+registrados em 10.244. Build integrado e partidas Windows pendentes.

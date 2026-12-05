@@ -13,7 +13,7 @@ Atualizado: 2026-12-05 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.245) | GR2 aprovado no diff (`10.242`, A/B opt-in liberado). Em revisão: delta `BW3-B1` (`10.243`), diff P0 (`fc32159..32dffa4`, `10.244`) e desenho de contrato P2 (`10.245`: `UniformPool` + `NativeRootTables` + `posted_blit=force`). | revisor / testador | `critical-path-study.md` 10.240–10.245 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.246) | BW3-B1 liberado para implementação. P0 e GR2 liberados para medir. P2 aguarda delta de pool e blits. | codador / planejador / testador | `critical-path-study.md` 10.240–10.246 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,15 +30,15 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- Revisão do delta `BW3-B1` (`10.243`), do diff P0 (`fc32159..32dffa4`, `10.244`) e do desenho de contrato P2 (`10.245`).
+- Implementação de BW3-B1, medição de P0 e GR2 e fechamento do delta de P2 (10.246).
 - Já liberados no `dev` para medição no Windows: A/B opt-in do GR2 (`10.242`), diagnóstico HT3 (`493421c`), experimento `EDEN_EXACT_FLUSH_256=1` (`c1e75af`) e A/B empilhado de `SAMPLES_UNIFORM_ALIGN + F1 + Q1` no Ocarina.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Delta `BW3-B1` (`10.243`), diff P0 (`fc32159..32dffa4`, `10.244`) e desenho de contrato P2 (`10.245`) | `inbox/reviewer.md` |
-| Testador | Próxima rodada Windows (A/B opt-in GR2, HT3 + P0 após parecer, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`) | `windows-pending.md` |
+| Planejador | Delta de P2. Preservar o bind após invalidação de uniforme e a equivalência dos blits promovidos (10.246) | `handoff-planner.md` |
+| Testador | Próxima rodada Windows (A/B opt-in GR2, HT3 + P0, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`) | `windows-pending.md` |
 | Neon | Recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.84 |
 
 Sem pedido nem dono: `backlog.md`.
