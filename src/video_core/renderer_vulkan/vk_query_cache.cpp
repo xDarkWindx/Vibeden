@@ -53,7 +53,9 @@ using VideoCommon::QueryType;
 namespace {
 class SamplesQueryBank : public VideoCommon::BankBase {
 public:
-    static constexpr size_t BANK_SIZE = 256;
+    // 4096 slots keep a whole frame of occlusion queries inside one bank instead of exhausting 256-slot banks mid-frame
+    // and lending draws synchronously to E for samples room; SamplesQueryBank is heap-allocated (32 KiB host_results).
+    static constexpr size_t BANK_SIZE = 4096;
     static constexpr size_t QUERY_SIZE = 8;
     explicit SamplesQueryBank(const Device& device_, Scheduler& scheduler_, size_t index_)
         : BankBase(BANK_SIZE), device{device_}, scheduler{scheduler_}, index{index_} {
