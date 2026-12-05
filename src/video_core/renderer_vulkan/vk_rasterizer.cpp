@@ -5872,11 +5872,47 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     // to ExactFlushComparedBytes (10.133 P1-B1): a wider clean range takes the full flush in either mode, counted as
     // uncovered, so verify covers every range on skips.
     bool verify_clean = false;
-    std::array<u8, VideoCommon::RenderView::ExactFlushComparedBytes> verify_before{};
+    std::array<u8, VideoCommon::RenderView::ExactFlushExperimentMaxBytes> verify_before{};
     if (exact_query_flush != ExactQueryFlushMode::Off && addr != 0 && size != 0) [[unlikely]] {
         namespace RV = VideoCommon::RenderView;
+        static const bool exact_flush_256 = [] {
+            const char* const raw = std::getenv("EDEN_EXACT_FLUSH_256");
+            if (raw == nullptr || raw[0] == '\0' || (raw[0] == '0' && raw[1] == '\0')) {
+                return false;
+            }
+            if (raw[0] == '1' && raw[1] == '\0') {
+                LOG_INFO(Render_Vulkan,
+                         "[ExactQueryFlush] EDEN_EXACT_FLUSH_256=1 (experiment): clean flushes up to 256 bytes "
+                         "skip/compare (default 64)");
+                return true;
+            }
+            LOG_ERROR(Render_Vulkan,
+                      "[ExactQueryFlush] invalid EDEN_EXACT_FLUSH_256='{}' (expected 0 or 1); using default 64 bytes",
+                      raw);
+            return false;
+        }();
         const bool verify = exact_query_flush == ExactQueryFlushMode::Verify;
-        const RV::ExactFlushRoute route = RV::RouteExactFlush(ExactFlushIsClean(addr, size, which), verify, size);
+        const u64 max_bytes = exact_flush_256 ? RV::ExactFlushExperimentMaxBytes : RV::ExactFlushComparedBytes;
+        const RV::ExactFlushRoute route =
+            RV::RouteExactFlush(ExactFlushIsClean(addr, size, which), verify, size, max_bytes);
+        if (exact_flush_256 && route != RV::ExactFlushRoute::CatchUp && size > RV::ExactFlushComparedBytes) {
+            // ExactFlushIsClean returns false off Thread E, so route != CatchUp runs exclusively on Thread E.
+            static u64 in_65_256{};
+            static u64 over_256{};
+            static u64 max_over_256{};
+            if (size <= RV::ExactFlushExperimentMaxBytes) {
+                ++in_65_256;
+            } else {
+                ++over_256;
+                max_over_256 = (std::max)(max_over_256, size);
+            }
+            const u64 total = in_65_256 + over_256;
+            if (total == 1 || (total & 4095) == 0) {
+                LOG_INFO(Render_Vulkan,
+                         "[ExactQueryFlush] EDEN_EXACT_FLUSH_256: in_65_256={} over_256={} max_over_256={}",
+                         in_65_256, over_256, max_over_256);
+            }
+        }
         if (verify) {
             exact_flush_counts.NoteRoute(route);
             if (route != RV::ExactFlushRoute::CatchUp && (exact_flush_counts.candidates & 0x3FFF) == 0) {
@@ -5925,7 +5961,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         query_cache.FlushRegion(addr, size);
     }
     if (verify_clean) [[unlikely]] {
-        std::array<u8, VideoCommon::RenderView::ExactFlushComparedBytes> verify_after{};
+        std::array<u8, VideoCommon::RenderView::ExactFlushExperimentMaxBytes> verify_after{};
         device_memory.ReadBlockUnsafe(addr, verify_after.data(), size);
         if (buffer_downloaded != 0 || std::memcmp(verify_before.data(), verify_after.data(), size) != 0) {
             static Common::LogBudget budget{16};

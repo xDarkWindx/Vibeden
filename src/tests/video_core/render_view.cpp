@@ -2506,6 +2506,22 @@ TEST_CASE("RouteExactFlush: on skips and verify compares only up to 64 bytes; wi
                                                "blocked(posted=1 active=2 tex=3 buf=4) buf_checked_clean=5");
 }
 
+TEST_CASE("RouteExactFlush: explicit max_bytes extends clean skip/compare up to 256 bytes without changing default 64",
+          "[render-view][exact-flush-256]") {
+    using Route = V::ExactFlushRoute;
+    CHECK(V::ExactFlushExperimentMaxBytes == 256);
+    CHECK(V::RouteExactFlush(true, false, 65) == Route::Uncovered);
+    CHECK(V::RouteExactFlush(true, true, 65) == Route::Uncovered);
+    CHECK(V::RouteExactFlush(false, false, 65, V::ExactFlushExperimentMaxBytes) == Route::CatchUp);
+    CHECK(V::RouteExactFlush(false, true, 256, V::ExactFlushExperimentMaxBytes) == Route::CatchUp);
+    CHECK(V::RouteExactFlush(true, false, 65, V::ExactFlushExperimentMaxBytes) == Route::Skip);
+    CHECK(V::RouteExactFlush(true, false, 256, V::ExactFlushExperimentMaxBytes) == Route::Skip);
+    CHECK(V::RouteExactFlush(true, true, 65, V::ExactFlushExperimentMaxBytes) == Route::Compare);
+    CHECK(V::RouteExactFlush(true, true, 256, V::ExactFlushExperimentMaxBytes) == Route::Compare);
+    CHECK(V::RouteExactFlush(true, false, 257, V::ExactFlushExperimentMaxBytes) == Route::Uncovered);
+    CHECK(V::RouteExactFlush(true, true, 257, V::ExactFlushExperimentMaxBytes) == Route::Uncovered);
+}
+
 TEST_CASE("DecidePayloadOnEngine: on E only when every condition holds, each one alone keeps the catch-up",
           "[render-view]") {
     V::PayloadOnEngineInputs all;

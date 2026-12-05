@@ -1762,6 +1762,8 @@ template <class Probe>
 /// docs/critical-path-study.md 10.133 P1-B1: the widest range exact_query_flush=verify compares around the catch-up. On
 /// skips only what verify can compare, so a run of verify with no mismatch covers every flush the on mode skips.
 inline constexpr std::uint64_t ExactFlushComparedBytes = 64;
+/// docs/critical-path-study.md 10.226: wider limit tested behind EDEN_EXACT_FLUSH_256=1 (off by default).
+inline constexpr std::uint64_t ExactFlushExperimentMaxBytes = 256;
 /// What FlushRegion does with a range once ExactFlushIsClean answered (`clean`), by mode (`verify`) and size.
 enum class ExactFlushRoute : std::uint8_t {
     CatchUp,   ///< not clean: the full flush
@@ -1769,11 +1771,12 @@ enum class ExactFlushRoute : std::uint8_t {
     Compare,   ///< verify: clean and within the compared bytes, the full flush with the bytes compared around it
     Uncovered, ///< clean but wider than verify compares: the full flush in either mode, counted
 };
-[[nodiscard]] constexpr ExactFlushRoute RouteExactFlush(bool clean, bool verify, std::uint64_t size) noexcept {
+[[nodiscard]] constexpr ExactFlushRoute RouteExactFlush(
+    bool clean, bool verify, std::uint64_t size, std::uint64_t max_bytes = ExactFlushComparedBytes) noexcept {
     if (!clean) {
         return ExactFlushRoute::CatchUp;
     }
-    if (size > ExactFlushComparedBytes) {
+    if (size > max_bytes) {
         return ExactFlushRoute::Uncovered;
     }
     return verify ? ExactFlushRoute::Compare : ExactFlushRoute::Skip;
