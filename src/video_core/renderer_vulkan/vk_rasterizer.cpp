@@ -6784,8 +6784,9 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
     VideoCommon::DeferredPageCaching deferred;
     bool handled = false;
     const bool on_gpu_thread = render_thread && (render_thread->OnLender() || render_thread->OnRender());
-    const bool probes_prevent =
-        VideoCommon::BackStats::WritePageCensusProbes() || VideoCommon::SessionVolatilePages() != nullptr;
+    // WritePageCensusProbes() runs at medium stats level and must not disable BW3 self-writes; the census records
+    // locked buffer-cache writes only.
+    const bool probes_prevent = VideoCommon::SessionVolatilePages() != nullptr;
     if (!VideoCommon::Bw3TryDeferBeforeStore(bw3_self_active, buffer_cache.WriteStates(),
                                              VideoCommon::CurrentBw3CallerCore(), on_gpu_thread, probes_prevent,
                                              VideoCommon::ThreadBufferNotices(), addr, size,
