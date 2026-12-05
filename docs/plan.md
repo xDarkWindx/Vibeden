@@ -13,7 +13,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.232) | `9f3f80ea` validou D1-B1 (`0` corridas), portões GR2/BW3/UB2 (`0` `disagree`) e ganhos ortogonais em queries no Ocarina (`−1,0`/`−1,2 ms`). Desenhos de GR2 (`10.231`) e BW3 (`10.232`) abertos para revisão; limpeza do hash, diag HT3 e experimento `EXACT_FLUSH_256` em código. | revisor / codador | `critical-path-study.md` 10.230–10.232 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.233) | D1-B1 e UB2 por slot validados em `9f3f80ea`. Deltas de GR2/BW3 aguardam desenho. Diagnóstico HT3 e flush de 256 B seguem para medir. | planejador / testador | `critical-path-study.md` 10.230–10.233 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,14 +30,14 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- Desenhos de contrato de **GR2 (`guest_read_protection=owner`, `10.231`)** e **BW3 (`cpu_write_buffer_notice=self`, `10.232`)** aguardando parecer único do revisor.
+- Desenhos de **GR2** e **BW3** aguardam os deltas do parecer 10.233.
 - Em paralelo: remoção de `EDEN_UNIFORM_POOL_HASH`, diagnóstico de recusa por motivo em `handle_table_read=staged` e experimento `EDEN_EXACT_FLUSH_256=1`.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Parecer dos desenhos `10.231` (GR2) e `10.232` (BW3) + diffs curtos pós-`a9fad6b` | `inbox/reviewer.md` |
+| Planejador | Deltas de GR2 e BW3 | `critical-path-study.md` 10.233 |
 | Codador | Remoção do hash, diagnóstico HT3 e experimento `EDEN_EXACT_FLUSH_256=1` (e GR2/BW3 após parecer) | `inbox/coder.md` |
 | Testador | Próxima rodada Windows (HT3 diag, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`, e GR2/BW3 quando prontos) | `windows-pending.md` |
 | Neon | Recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.84 |

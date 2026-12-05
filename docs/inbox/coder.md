@@ -5,7 +5,7 @@ Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não des
 
 **Entregue pós-`9f3f80ea` (`8917577..c1e75af`):** remoção `EDEN_UNIFORM_POOL_HASH`, diagnóstico de recusa HT3 (`[HandleTableStaged]`) e experimento `EDEN_EXACT_FLUSH_256=1`.
 
-**Aguardando parecer do revisor (`inbox/reviewer.md`) antes de codar:** `GR2` (`guest_read_protection=owner`, `10.231`) e `BW3` (`cpu_write_buffer_notice=self`, `10.232`).
+**Aguardando deltas do planejador antes de codar:** `GR2` e `BW3`, bloqueios e critérios no parecer `10.233`.
 
 **Não despachar:** commits de padrão fora da fila. O supervisor não desenha.
 

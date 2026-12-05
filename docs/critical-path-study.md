@@ -17,7 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | D1-B1 `aprovado` no diff. Faltam integridade e custo no Windows | 10.222, 10.224, 10.225 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
-| Desserialização (RFC externa) | Gates GR2/BW3, queries e inline esparso aprovados no diff. Validação integrada pendente. | 10.193–10.229 |
+| Desserialização (RFC externa) | Desenhos GR2/BW3 com bloqueios de ativação. Limpeza e diagnóstico aprovados. Experimento de flush liberado para medida. | 10.193–10.233 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -8939,3 +8939,105 @@ Build MSVC/Vulkan/OpenGL e jogo pendentes.
 
 **Testes, mutantes e queda.** Ampliar só os harnesses tocados (`memory_tracker` / `buffer_write_states` / `cache_hooks` / `policy`): (a) caminho `Clean` pós-store → `Claim` + `PublishClaim` + `FoldWritePage` enxerga bytes novos em RAM (sonda TSan concorrente núcleo × `GPUBack`); (b) revogação concorrente durante o store (por GPU write, pending download, uniform keep e list page) → `Claim` falha → fallback `ApplyDeferredCpuWrite` preserva bytes novos e sinaliza overwrite de lista; (c) dois núcleos escrevendo na mesma página `Clean` → um vence `Claim`, outro cai no fallback, contagem `cached_pages` exata sem underflow/vazamento; (d) `Quiet` sem trava e com revogação concorrente. Mutantes dirigidos em `buffer_write_states` / `bw3`. No Windows: FE na praça com `cpu_write_buffer_notice=self,uniform_keep_index=page` (e junto de `cpu_write_texture_notice=map`) contra `locked`, medindo saldo de `OnCPUWrite`, ocupação da trás (`< +3%`), cauda (`>40 ms/min`) e quadro; conferir Ocarina e imagem.
 
+
+### 10.233 Parecer dos desenhos GR2/BW3 e dos três diffs curtos (revisor, 2026-12-04)
+
+Base `02438a4c`. GR2 e BW3 voltam ao planejador. Remoção do hash e diagnóstico
+HT3 aprovados no diff. A faixa de 256 B pode ir à medição com a chave desligada
+por padrão.
+
+**GR2**
+
+- **[B] GR2-B1, leitura de imagem exige conclusão real.** Em #09 e #10 a
+  telemetria armou imagens, mas os relatórios da rodada mostram
+  `found an image 0/s` nos dois jogos. Zero desacordos mede a rota de
+  buffer e a armação, sem cumprir a cobertura de consumo de imagem. Na
+  sonda, o primeiro `GetFlushArea` marcou `forced_flushed` antes da
+  transferência. Outra leitura da mesma imagem recebeu `preemtive=true`
+  enquanto a imagem ainda estava modificada. Na rota real, esse valor faz
+  `OnCPURead` retornar sem esperar. Manter a página armada e recusar seu
+  desarme impede outro acesso direto, mas a própria leitura que entrou na
+  armadilha ainda pode retornar dados velhos. Já existia no caminho
+  anterior e o desenho de ativação depende dele
+  (`texture_cache.h:1175–1200`, `gpu.cpp:465–474`).
+  **Para fechar**, distinguir pedido em voo de cópia entregue. Em
+  `owner`, os leitores aguardam ou aproveitam uma cópia comprovadamente
+  concluída. Exercitar duas leituras com a primeira transferência suspensa
+  e verificar os bytes. Fazer também o caso com escrita e rearme de nova
+  imagem, conforme o portão de 10.191. Em página virtual com mais de um
+  endereço de dispositivo, testar a aprovação conjunta antes de recuperar
+  a permissão de leitura. A confirmação de uma das vistas hoje pode vir
+  antes da consulta à outra (`memory.cpp:1125–1171`).
+- **[B] GR2-B2, modo efetivo por backend.** O desenho acrescenta fastmem
+  e NCE, mas `Memory` e o cache de texturas recebem a política solicitada,
+  enquanto a GPU efetivamente usa `fence` no OpenGL. Ativar `owner` apenas
+  pelo pedido deixaria leituras limpas passarem direto onde o backend ainda
+  depende da consulta de área e da rota de fence. Resolver a capacidade
+  efetiva em comum, incluindo a arena real por processo, e manter o modo
+  de compatibilidade com motivo no log fora da combinação apoiada
+  (`memory.cpp:87–108,1416`, `video_core.cpp:52–65`,
+  `gl_rasterizer.cpp:584–604`, `texture_cache.h:3551–3558`).
+- **[D] Evidência de ganho.** A ordem descache → limpeza da armação →
+  permissão e a recusa por geração atendem à corrida de permissão em
+  análise. Medir proteção e desproteção, esperas do núcleo e cauda no
+  `owner`. O teto anterior de ~1 ms indica a direção. Os contadores da
+  sombra não medem o custo de conceder ou retirar permissões no modo ativo.
+
+**BW3**
+
+- **[B] BW3-B1, o fallback precisa rodar no dono da gravação Vulkan.**
+  O desenho chama `CachedWriteMemory` na conclusão do núcleo convidado.
+  Em página revogada por escrita da GPU, esse caminho lê RAM e grava uma
+  cópia no scheduler. A trava do buffer não exclui a thread de render,
+  que grava comandos no caminho de dispatch postado com a trava de
+  textura. A propriedade do scheduler também não é transferida por um
+  simples alcance inicial do render. Há risco de entrada concorrente no
+  bloco de gravação, que o scheduler já diagnostica como falha
+  (`vk_rasterizer.cpp:6716–6757,5156–5199`, `buffer_cache.h:397–427`,
+  `vk_buffer_cache.cpp:975–1031`, `vk_scheduler.h:177–197`).
+  **Para fechar**, deixar no núcleo apenas a publicação da escrita e
+  executar uploads no dono autorizado. Definir a ordem do fallback em
+  relação aos comandos já postados e o ponto em que o consumidor pode
+  seguir. Testar uma revogação real do atalho durante dispatch postado.
+- **[B] BW3-B2, proteger a escrita até que seu endereço fique visível a
+  quem pousa downloads.** O caminho rápido devolve `handled=false`, então
+  a escrita não entra nas faixas coletadas pela memória. Se a GPU revogar
+  a página e preparar um download durante essa janela, o desenho encerra
+  a proteção da gravação antes de publicar o claim ou o fallback. Um
+  pouso nesse intervalo pode sobrescrever a RAM, e o fallback lê o valor
+  já perdido. A classificação de BW3 em `verify` não executou claims
+  (`folded=0`). **Para fechar**, conservar a faixa do acesso pendente
+  desde a decisão até a publicação após o store. Quem carrega dados
+  para a GPU ou devolve dados à RAM precisa respeitar essa fase. Cobrir
+  bytes da CPU e da GPU disjuntos, além da interseção, com a revogação
+  antes da publicação
+  (`memory.cpp:1224–1232,1272–1341`, `buffer_cache.h:1059–1119`).
+- **[D] Custo e conservação.** Os 75,3% são elegibilidade em sombra.
+  `UpdatePagesCachedCount` pega a guarda da faixa, e pode mudar
+  permissões. A chamada inicial que alcança render e os custos de
+  textura e shader também ficam. Incluir o custo da fila do fallback
+  no saldo e separar esperas de CPU, GPUBack e cauda. A dobra compensar
+  o decremento só fecha com teste atravessando `Claim`, dobra e novo
+  cache antes do decremento tardio, conferindo contagem e permissões.
+  Na invalidação de lista pós-store, usar a publicação de época
+  pós-store, sem deixar um marcador de escrita futura na thread
+  (`device_memory_manager.inc:763–766`, `gpu_written_list.h:174–203`).
+
+**Diffs curtos**
+
+- `8917577` aprovado. Apaga o experimento e restaura o cálculo original
+  do slot. A decisão de desempenho da rodada permanece.
+- `493421c` aprovado para diagnóstico. Os motivos cobrem as recusas
+  medidas de tabela modificada. O contador `staged` é aceitação em
+  captura, anterior a postar e executar o draw. Cruzar com a submissão
+  HT3 antes de concluir que um limite foi superado.
+- `c1e75af` liberado para medir. O limite de 64 B permanece com a chave
+  desligada. Os caminhos de execução e comparação usam o mesmo limite
+  de 256 B quando ligada. Medir quadro e alcance de render com
+  `exact_query_flush=on` e conferir o conteúdo separadamente em `verify`.
+  O caminho comum ganha uma consulta à chave e a comparação passa a
+  reservar buffers maiores. Ganho e custo ainda sem medida.
+
+**Rodou.** Sonda C++ com o corpo real de `GetFlushArea` e cache simulado,
+revisão dos dois contratos e três diffs, e conferência dos logs #09–#11 de
+`9f3f80ea`. Build e novas partidas pendentes.
