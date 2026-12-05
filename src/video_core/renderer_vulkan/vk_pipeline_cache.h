@@ -261,6 +261,7 @@ private:
     u32 key_engine_state{};
     bool key_squashed_blend{};
 
+    SharedCbufTextureArrays shared_cbuf_arrays;
     ::Common::unordered_map<ComputePipelineCacheKey, std::unique_ptr<ComputePipeline>> compute_cache;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> graphics_cache;
 

@@ -11,6 +11,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <list>
 #include <cstdlib>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,7 @@
 
 #include <boost/container/static_vector.hpp>
 
+#include "common/container/unordered_map.h"
 #include "common/thread_worker.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/draw_path_stats.h"
@@ -61,6 +63,22 @@ struct HandleTableStaging {
     size_t bytes{};
 };
 
+struct SharedCbufTextureArray {
+    u64 key{};
+    u64 shape{};
+    u64 last_draw{};
+    u32 count{};
+    bool via_header_index{};
+    std::vector<u8> bytes;
+    VideoCommon::CompactTextureTable compact;
+};
+
+struct SharedCbufTextureArrays {
+    std::list<SharedCbufTextureArray> entries;
+    ::Common::unordered_map<u64, std::list<SharedCbufTextureArray>::iterator> by_key;
+    u64 draw{};
+};
+
 /// docs/draw-path-plan.md 29 (PD-2 E4b): which part of a draw ConfigureSplitImpl runs on the calling thread. Whole: the draw as
 /// before (every policy but render_thread=on, and every lent draw). EHalf (E, a posted draw): the buffer side, its descriptor
 /// ranges and its commands, which it detaches into the continuation instead of replaying. RHalf (the render thread, later):
@@ -70,6 +88,7 @@ enum class Phase : u8 { Whole, EHalf, RHalf };
 /// What E's half leaves for the render thread's half, by value (one per posted packet).
 struct Continuation {
     const void* descriptor_data{};            ///< the draw's payload (the queue's upload start at E's Acquire)
+    u64 descriptor_generation{};              ///< guest_descriptor_queue.Generation() at E's Acquire
     DescriptorUpdateEntry* draw_start{};      ///< the first entry of the draw's ranges
     /// The buffer side's commands, replayed by R before its descriptors; only those of packet `number` (PD2-E4-B4).
     VideoCommon::BufferCommands::SlotCommands commands;
@@ -137,7 +156,8 @@ public:
         vk::PipelineCache& pipeline_cache, VideoCore::ShaderNotify* shader_notify,
         const Device& device, DescriptorPool& descriptor_pool,
         GuestDescriptorQueue& guest_descriptor_queue,
-        DescriptorBufferRing& descriptor_buffer_ring, Common::ThreadWorker* worker_thread,
+        DescriptorBufferRing& descriptor_buffer_ring,
+        SharedCbufTextureArrays& shared_cbuf_arrays, Common::ThreadWorker* worker_thread,
         PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
         const GraphicsPipelineCacheKey& key,
         std::shared_ptr<const GraphicsShaderModules> modules,
@@ -269,7 +289,11 @@ private:
     bool ConfigureSplitImpl(bool is_indexed);
 
     bool ConfigureDraw(const RescalingPushConstant& rescaling, const RenderAreaPushConstant& render_are,
-                       const void* descriptor_data);
+                       const void* descriptor_data, u64 descriptor_generation);
+
+    const VideoCommon::CompactTextureTable* LookupOrDecodeSharedCbufArray(
+        const Shader::TextureDescriptor& desc, u64 span, bool via_header_index,
+        std::span<const u8> view, bool stats, VideoCommon::CompactTextureStats& compact_stats);
 
     void MakePipeline(VkRenderPass render_pass);
 
@@ -285,6 +309,7 @@ private:
     Scheduler& scheduler;
     GuestDescriptorQueue& guest_descriptor_queue;
     DescriptorBufferRing& descriptor_buffer_ring;
+    SharedCbufTextureArrays& shared_cbuf_arrays;
 
     bool (*configure_func)(GraphicsPipeline*, bool){};
 
@@ -299,6 +324,8 @@ private:
     /// four tables per descriptor (TC-M1, docs/draw-path-plan.md 32.96). Pure function of the inputs kept with each, so a draw
     /// whose handle records are byte-identical reuses them; the texture and sampler lookups still run on every draw.
     VideoCommon::HandleTableCache<4> buffer_texture_handles;
+    /// Per constant-buffer texture descriptor on this pipeline: the key of the shared decode it last used.
+    std::vector<std::pair<const Shader::TextureDescriptor*, u64>> shared_array_keys;
     /// The one record a one-element buffer-backed descriptor read at its last draw (S13c): its pair, and the table of
     /// one element built from it, kept while the pair is the same. Same lifetime rules as above.
     struct SingleRecordHandle {
@@ -333,7 +360,9 @@ private:
     vk::Pipeline pipeline;
 
     DescriptorBufferLayout descriptor_buffer_layout;
-    std::vector<DescriptorUpdateEntry> last_descriptor_payload;
+    /// The last payload this pipeline wrote, read in place from the descriptor queue's ring while unchanged.
+    const DescriptorUpdateEntry* last_descriptor_payload{};
+    u64 last_descriptor_payload_generation{};
     VkDeviceSize last_descriptor_buffer_offset{};
     u32 last_descriptor_buffer_chunk{};
     u64 last_descriptor_buffer_generation{};

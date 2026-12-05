@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <chrono>
 #include <filesystem>
@@ -749,6 +750,14 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
 
     graphics_queue = logical.GetQueue(graphics_family);
     present_queue = logical.GetQueue(present_family);
+    if (present_family != graphics_family) {
+        has_own_present_queue = true;
+    } else if (WantsOwnPresentQueue()) {
+        present_queue = logical.GetQueue(graphics_family, 1);
+        has_own_present_queue = true;
+        LOG_INFO(Render_Vulkan, "Using dedicated present queue (graphics family {}, queue 1)",
+                 graphics_family);
+    }
 
     VmaVulkanFunctions functions{};
     functions.vkGetInstanceProcAddr = dld.vkGetInstanceProcAddr;
@@ -1791,23 +1800,35 @@ void Device::CollectToolingInfo() {
 #endif
 }
 
+u32 Device::GraphicsFamilyQueueCount() const {
+    const std::vector queue_family_properties = physical.GetQueueFamilyProperties();
+    return graphics_family < queue_family_properties.size()
+               ? queue_family_properties[graphics_family].queueCount
+               : 1;
+}
+
+bool Device::WantsOwnPresentQueue() const {
+    return present_family == graphics_family && GraphicsFamilyQueueCount() >= 2;
+}
+
 std::vector<VkDeviceQueueCreateInfo> Device::GetDeviceQueueCreateInfos() const {
-    static constexpr float QUEUE_PRIORITY = 1.0f;
+    static constexpr std::array<float, 2> QUEUE_PRIORITIES{1.0f, 1.0f};
+    const bool own_present = WantsOwnPresentQueue();
 
     ::Common::unordered_set<u32> unique_queue_families{graphics_family, present_family};
     std::vector<VkDeviceQueueCreateInfo> queue_cis;
     queue_cis.reserve(unique_queue_families.size());
 
     for (const u32 queue_family : unique_queue_families) {
-        auto& ci = queue_cis.emplace_back(VkDeviceQueueCreateInfo{
+        const u32 count = own_present && queue_family == graphics_family ? 2U : 1U;
+        queue_cis.emplace_back(VkDeviceQueueCreateInfo{
             .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
             .queueFamilyIndex = queue_family,
-            .queueCount = 1,
-            .pQueuePriorities = nullptr,
+            .queueCount = count,
+            .pQueuePriorities = QUEUE_PRIORITIES.data(),
         });
-        ci.pQueuePriorities = &QUEUE_PRIORITY;
     }
 
     return queue_cis;

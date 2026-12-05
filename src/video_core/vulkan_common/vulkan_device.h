@@ -289,6 +289,11 @@ public:
         return present_queue;
     }
 
+    /// True if presents run on a separate VkQueue from graphics submissions.
+    [[nodiscard]] bool HasOwnPresentQueue() const noexcept {
+        return has_own_present_queue;
+    }
+
     /// Returns main graphics queue family index.
     u32 GetGraphicsFamily() const {
         return graphics_family;
@@ -1162,6 +1167,8 @@ private:
 
     /// Returns a list of queue initialization descriptors.
     std::vector<VkDeviceQueueCreateInfo> GetDeviceQueueCreateInfos() const;
+    u32 GraphicsFamilyQueueCount() const;
+    bool WantsOwnPresentQueue() const;
 
     /// Returns true if ASTC textures are natively supported.
     bool ComputeIsOptimalAstcSupported() const;
@@ -1180,6 +1187,7 @@ private:
     vk::Device logical;          ///< Logical device.
     vk::Queue graphics_queue;    ///< Main graphics queue.
     vk::Queue present_queue;     ///< Main present queue.
+    bool has_own_present_queue{};
     vk::PipelineCache static_pipeline_cache;
     bool owns_static_pipeline_cache{};
     u32 instance_version{};      ///< Vulkan instance version.

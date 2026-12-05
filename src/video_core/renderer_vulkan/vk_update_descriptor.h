@@ -6,11 +6,13 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <variant>
 #include <vector>
 #include "common/assert.h"
+#include "common/common_types.h"
 #include "video_core/draw_sides.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -135,6 +137,11 @@ public:
         return upload_start;
     }
 
+    /// Bumps on ring wrap, overflow reset, and reallocation so callers know cached ring pointers may be stale.
+    [[nodiscard]] u64 Generation() const noexcept {
+        return generation.load(std::memory_order_acquire);
+    }
+
     /// Where the next entry goes (the entries added since a call to this start there).
     [[nodiscard]] const DescriptorUpdateEntry* Cursor() const noexcept {
         return payload_cursor;
@@ -246,6 +253,7 @@ private:
     const size_t max_frame_payload_size;
     const bool supports_descriptor_buffer;
     bool use_descriptor_buffer{false};
+    std::atomic<u64> generation{0};
     size_t frame_index{0};
     DescriptorUpdateEntry* payload_cursor = nullptr;
     DescriptorUpdateEntry* payload_start = nullptr;

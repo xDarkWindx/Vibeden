@@ -740,4 +740,8 @@ void Scheduler::AcquireNewChunk() {
     }
 }
 
+std::mutex& Scheduler::PresentQueueMutex() {
+    return device.HasOwnPresentQueue() ? present_queue_mutex : submit_mutex;
+}
+
 } // namespace Vulkan

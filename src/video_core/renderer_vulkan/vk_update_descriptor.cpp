@@ -32,6 +32,7 @@ UpdateDescriptorQueue::~UpdateDescriptorQueue() = default;
 void UpdateDescriptorQueue::TickFrame() {
     if (++frame_index >= FRAMES_IN_FLIGHT) {
         frame_index = 0;
+        generation.fetch_add(1, std::memory_order_release);
     }
     payload_start = payload.data() + frame_index * frame_payload_size;
     payload_cursor = payload_start;
@@ -54,6 +55,7 @@ void UpdateDescriptorQueue::Acquire(Scheduler& scheduler, size_t required_entrie
         // hundreds of records per draw) and overflowed twice per frame, each time stalling the GPU
         // thread until the worker drained; a bigger slice stops the overflows.
         scheduler.WaitWorker();
+        generation.fetch_add(1, std::memory_order_release);
         if (frame_payload_size < max_frame_payload_size) {
             frame_payload_size *= 2;
             payload.assign(frame_payload_size * FRAMES_IN_FLIGHT, DescriptorUpdateEntry{});

@@ -11,6 +11,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 #include <span>
 #include <string>
@@ -447,14 +448,15 @@ GraphicsPipeline::GraphicsPipeline(
     vk::PipelineCache& pipeline_cache_, VideoCore::ShaderNotify* shader_notify,
     const Device& device_, DescriptorPool& descriptor_pool,
     GuestDescriptorQueue& guest_descriptor_queue_, DescriptorBufferRing& descriptor_buffer_ring_,
-    Common::ThreadWorker* worker_thread,
+    SharedCbufTextureArrays& shared_cbuf_arrays_, Common::ThreadWorker* worker_thread,
     PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
     const GraphicsPipelineCacheKey& key_, std::shared_ptr<const GraphicsShaderModules> modules,
     const std::array<const Shader::Info*, NUM_STAGES>& infos)
     : key{key_}, device{device_}, texture_cache{texture_cache_}, buffer_cache{buffer_cache_},
       pipeline_cache(pipeline_cache_), scheduler{scheduler_},
       guest_descriptor_queue{guest_descriptor_queue_},
-      descriptor_buffer_ring{descriptor_buffer_ring_}, spv_modules{std::move(modules)} {
+      descriptor_buffer_ring{descriptor_buffer_ring_},
+      shared_cbuf_arrays{shared_cbuf_arrays_}, spv_modules{std::move(modules)} {
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
@@ -602,6 +604,108 @@ GraphicsPipeline::GraphicsPipeline(
 void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
     transition_keys.push_back(transition->key);
     transitions.push_back(transition);
+}
+
+const VideoCommon::CompactTextureTable* GraphicsPipeline::LookupOrDecodeSharedCbufArray(
+    const Shader::TextureDescriptor& desc, u64 span, bool via_header_index,
+    std::span<const u8> view, bool stats, VideoCommon::CompactTextureStats& compact_stats) {
+    auto& shared = shared_cbuf_arrays;
+    const auto mix = [](u64 hash, u64 value) {
+        hash = (hash ^ value) * 0x9E3779B97F4A7C15ULL;
+        return hash ^ (hash >> 31);
+    };
+    u64 shape = 0x6A09E667F3BCC909ULL;
+    shape = mix(shape, static_cast<u64>(desc.type));
+    shape = mix(shape, (desc.is_depth ? 1ULL : 0ULL) | (desc.is_multisample ? 2ULL : 0ULL) |
+                           (desc.is_integer ? 4ULL : 0ULL) | (desc.has_secondary ? 8ULL : 0ULL) |
+                           (via_header_index ? 16ULL : 0ULL));
+    shape = mix(shape, desc.count);
+    shape = mix(shape, desc.size_shift);
+    shape = mix(shape, desc.shift_left);
+    shape = mix(shape, desc.secondary_shift_left);
+    const auto same_array = [&](const SharedCbufTextureArray& entry) {
+        return entry.shape == shape && entry.count == desc.count &&
+               entry.via_header_index == via_header_index &&
+               entry.bytes.size() == view.size() &&
+               (view.empty() || std::memcmp(entry.bytes.data(), view.data(), view.size()) == 0);
+    };
+    auto last_key = std::ranges::find(shared_array_keys, &desc,
+                                      &std::pair<const Shader::TextureDescriptor*, u64>::first);
+    const auto use = [&](std::list<SharedCbufTextureArray>::iterator it) {
+        it->last_draw = shared.draw;
+        shared.entries.splice(shared.entries.begin(), shared.entries, it);
+        if (last_key != shared_array_keys.end()) {
+            last_key->second = it->key;
+        } else {
+            shared_array_keys.emplace_back(&desc, it->key);
+        }
+        return &it->compact;
+    };
+    if (last_key != shared_array_keys.end()) {
+        if (const auto it = shared.by_key.find(last_key->second);
+            it != shared.by_key.end() && same_array(*it->second)) {
+            if (stats) {
+                ++compact_stats.cbuf_reused;
+            }
+            return use(it->second);
+        }
+    }
+    const u64 key_hash =
+        mix(Common::CityHash64(reinterpret_cast<const char*>(view.data()), view.size()), shape);
+    const auto existing = shared.by_key.find(key_hash);
+    if (existing != shared.by_key.end() && same_array(*existing->second)) {
+        if (stats) {
+            ++compact_stats.cbuf_reused;
+        }
+        return use(existing->second);
+    }
+    if (stats) {
+        ++compact_stats.cbuf_decoded;
+    }
+    constexpr size_t max_shared_arrays = 256;
+    std::list<SharedCbufTextureArray>::iterator slot;
+    if (existing != shared.by_key.end() && existing->second->last_draw != shared.draw) {
+        slot = existing->second;
+    } else if (shared.entries.size() >= max_shared_arrays &&
+               shared.entries.back().last_draw != shared.draw) {
+        slot = std::prev(shared.entries.end());
+        if (const auto old = shared.by_key.find(slot->key);
+            old != shared.by_key.end() && old->second == slot) {
+            shared.by_key.erase(old);
+        }
+    } else {
+        shared.entries.emplace_back();
+        slot = std::prev(shared.entries.end());
+    }
+    const auto word_at = [&](u64 offset) {
+        u32 word;
+        std::memcpy(&word, view.data() + offset, sizeof(word));
+        return word;
+    };
+    static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+    static thread_local std::vector<u8> decode_excluded;
+    decode_handles.clear();
+    for (u32 index = 0; index < desc.count; ++index) {
+        const u64 offset = u64{index} << desc.size_shift;
+        if (desc.has_secondary) {
+            const u32 lhs_raw{word_at(offset) << desc.shift_left};
+            const u32 rhs_raw{word_at(span + offset) << desc.secondary_shift_left};
+            decode_handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
+        } else {
+            decode_handles.push_back(TexturePair(word_at(offset), via_header_index));
+        }
+    }
+    decode_excluded.assign(desc.count, 0);
+    VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
+    SharedCbufTextureArray& decoded = *slot;
+    decoded.key = key_hash;
+    decoded.shape = shape;
+    decoded.count = desc.count;
+    decoded.via_header_index = via_header_index;
+    decoded.bytes.assign(view.begin(), view.end());
+    decoded.compact.Build(decode_handles, decode_excluded);
+    shared.by_key.insert_or_assign(key_hash, slot);
+    return use(slot);
 }
 
 VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
@@ -987,6 +1091,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     if (split_body) [[unlikely]] {
         return ConfigureSplitImpl<Spec>(is_indexed);
     }
+    ++shared_cbuf_arrays.draw;
     if (VideoCommon::BackStats::SidesProbes()) {
         VideoCommon::DrawSides::tracker.NoteLegacyUnderSplit(legacy_under_split_reason);
     }
@@ -1507,48 +1612,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             if (stats) {
                 compact_stats.cbuf_past_bound_bytes += past_bound;
             }
-            // TC-M1: the same four-way cache as the buffer-backed tables; the key has no source or limits.
-            const std::span<const u8> view{cbuf_words};
-            const VideoCommon::HandleTableKey table_key{{}, desc.count, via_header_index, 0, 0};
-            auto& group = buffer_texture_handles.GroupOf(&desc);
-            const auto probe = buffer_texture_handles.Find(group, table_key, view);
-            if (probe.hit != nullptr) {
-                if (stats) {
-                    ++compact_stats.cbuf_reused;
-                }
-                return &probe.hit->compact;
-            }
-            if (stats) {
-                ++compact_stats.cbuf_decoded;
-            }
-            const auto word_at = [&](u64 offset) {
-                u32 word;
-                std::memcpy(&word, view.data() + offset, sizeof(word));
-                return word;
-            };
-            // Decoded into scratch (nothing below throws), then into the entry in place: these arrays may change on every
-            // draw, and the table keeps its written descriptors for patching (the banks usually stay the same when the
-            // array changes).
-            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
-            static thread_local std::vector<u8> decode_excluded;
-            decode_handles.clear();
-            for (u32 index = 0; index < desc.count; ++index) {
-                const u64 offset = u64{index} << desc.size_shift;
-                if (desc.has_secondary) {
-                    const u32 lhs_raw{word_at(offset) << desc.shift_left};
-                    const u32 rhs_raw{word_at(span + offset) << desc.secondary_shift_left};
-                    decode_handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
-                } else {
-                    decode_handles.push_back(TexturePair(word_at(offset), via_header_index));
-                }
-            }
-            decode_excluded.assign(desc.count, 0);
-            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash,
-                                                      [&](VideoCommon::CompactTextureTable& compact) {
-                                                          compact.Build(decode_handles, decode_excluded);
-                                                      });
-            return &entry.compact;
+            return LookupOrDecodeSharedCbufArray(desc, span, via_header_index, std::span<const u8>{cbuf_words},
+                                                 stats, compact_stats);
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
@@ -1925,7 +1990,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     if (IsBuilt() && !pipeline) {
         return false;
     }
-    return ConfigureDraw(rescaling, render_area, guest_descriptor_queue.UpdateData());
+    return ConfigureDraw(rescaling, render_area, guest_descriptor_queue.UpdateData(),
+                         guest_descriptor_queue.Generation());
 }
 
 // docs/draw-path-plan.md 24.3 (PD-1a, policy draw_sides=split): the same draw as ConfigureImpl, prepared in the order
@@ -2620,48 +2686,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             if (stats) {
                 compact_stats.cbuf_past_bound_bytes += past_bound;
             }
-            // TC-M1: the same four-way cache as the buffer-backed tables; the key has no source or limits.
-            const std::span<const u8> view{cbuf_words_view};
-            const VideoCommon::HandleTableKey table_key{{}, desc.count, via_header_index, 0, 0};
-            auto& group = buffer_texture_handles.GroupOf(&desc);
-            const auto probe = buffer_texture_handles.Find(group, table_key, view);
-            if (probe.hit != nullptr) {
-                if (stats) {
-                    ++compact_stats.cbuf_reused;
-                }
-                return &probe.hit->compact;
-            }
-            if (stats) {
-                ++compact_stats.cbuf_decoded;
-            }
-            const auto word_at = [&](u64 offset) {
-                u32 word;
-                std::memcpy(&word, view.data() + offset, sizeof(word));
-                return word;
-            };
-            // Decoded into scratch (nothing below throws), then into the entry in place: these arrays may change on every
-            // draw, and the table keeps its written descriptors for patching (the banks usually stay the same when the
-            // array changes).
-            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
-            static thread_local std::vector<u8> decode_excluded;
-            decode_handles.clear();
-            for (u32 index = 0; index < desc.count; ++index) {
-                const u64 offset = u64{index} << desc.size_shift;
-                if (desc.has_secondary) {
-                    const u32 lhs_raw{word_at(offset) << desc.shift_left};
-                    const u32 rhs_raw{word_at(span + offset) << desc.secondary_shift_left};
-                    decode_handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
-                } else {
-                    decode_handles.push_back(TexturePair(word_at(offset), via_header_index));
-                }
-            }
-            decode_excluded.assign(desc.count, 0);
-            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash,
-                                                      [&](VideoCommon::CompactTextureTable& compact) {
-                                                          compact.Build(decode_handles, decode_excluded);
-                                                      });
-            return &entry.compact;
+            return LookupOrDecodeSharedCbufArray(desc, span, via_header_index, cbuf_words_view,
+                                                 stats, compact_stats);
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
@@ -2752,6 +2778,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         }
         if (phase == RenderHalves::Phase::EHalf) {
             continuation->descriptor_data = guest_descriptor_queue.UpdateData();
+            continuation->descriptor_generation = guest_descriptor_queue.Generation();
             continuation->draw_start = guest_descriptor_queue.DrawStart();
         }
     }
@@ -2771,6 +2798,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // Run by this thread: it touches only the texture cache, the scratch above, its own descriptor ranges and, through the
     // current overlay, the dirty flags.
     const auto texture_side{[&] {
+        ++shared_cbuf_arrays.draw;
         for_each_stage([&](size_t stage) { texture_stage(stage, false); });
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::Handles);
         if (view_count != views.size()) {
@@ -3080,11 +3108,14 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     }
     return ConfigureDraw(rescaling, render_area,
                          phase == RenderHalves::Phase::RHalf ? continuation->descriptor_data
-                                                             : guest_descriptor_queue.UpdateData());
+                                                             : guest_descriptor_queue.UpdateData(),
+                         phase == RenderHalves::Phase::RHalf ? continuation->descriptor_generation
+                                                             : guest_descriptor_queue.Generation());
 }
 
 bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
-                                     const RenderAreaPushConstant& render_area, const void* descriptor_data) {
+                                     const RenderAreaPushConstant& render_area,
+                                     const void* descriptor_data, u64 descriptor_generation) {
     namespace BackStats = VideoCommon::BackStats;
     const u64 payload_bytes = u64{num_descriptor_entries} * sizeof(DescriptorUpdateEntry);
     auto& draw_stats = BackStats::draw_thread;
@@ -3099,22 +3130,41 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         ++draw_stats.paths[path];
     }
 
+    const u64 queue_generation = guest_descriptor_queue.Generation();
+    const bool has_last_payload = last_descriptor_payload != nullptr &&
+                                  last_descriptor_payload_generation == descriptor_generation &&
+                                  descriptor_generation == queue_generation;
+    const auto same_as_last_payload = [&](const DescriptorUpdateEntry* entries) {
+        return has_last_payload &&
+               (payload_bytes == 0 ||
+                std::memcmp(last_descriptor_payload, entries, payload_bytes) == 0);
+    };
+    const auto keep_payload = [&](const DescriptorUpdateEntry* entries) {
+        if (descriptor_generation == queue_generation) {
+            last_descriptor_payload = entries;
+            last_descriptor_payload_generation = descriptor_generation;
+        } else {
+            last_descriptor_payload = nullptr;
+        }
+    };
+
     VkDeviceSize descriptor_buffer_offset{};
     u32 descriptor_buffer_chunk{};
     if (descriptor_set_layout && uses_descriptor_buffer) {
         const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
         const bool same_generation =
             last_descriptor_buffer_generation == descriptor_buffer_ring.CurrentGeneration() &&
-            last_descriptor_payload.size() == num_descriptor_entries;
+            has_last_payload;
         const bool reuse_allocation =
             same_generation &&
-            std::memcmp(last_descriptor_payload.data(), entries,
-                        num_descriptor_entries * sizeof(DescriptorUpdateEntry)) == 0;
+            (payload_bytes == 0 ||
+             std::memcmp(last_descriptor_payload, entries, payload_bytes) == 0);
         if (descriptor_stats && same_generation) {
             draw_stats.compared_bytes += payload_bytes;
         }
         BackStats::Mark(BackStats::DescCompare);
         if (reuse_allocation) {
+            keep_payload(entries);
             descriptor_buffer_offset = last_descriptor_buffer_offset;
             descriptor_buffer_chunk = last_descriptor_buffer_chunk;
             descriptor_buffer_ring.TouchFrame(scheduler);
@@ -3136,7 +3186,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             last_descriptor_buffer_offset = alloc.offset;
             last_descriptor_buffer_chunk = alloc.chunk;
             last_descriptor_buffer_generation = alloc.generation;
-            last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
+            keep_payload(entries);
             BackStats::Mark(BackStats::DescAssign);
             if (descriptor_stats) {
                 ++draw_stats.buffer_allocated;
@@ -3186,21 +3236,14 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     bool update_descriptors = true;
     if (descriptor_set_layout && !uses_push_descriptor && !uses_descriptor_buffer) {
         const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
-        // The comparison runs only when the pipeline stays bound and the sizes match.
-        const bool compares = !bind_pipeline && last_descriptor_payload.size() == num_descriptor_entries;
-        if (descriptor_stats && bind_pipeline && last_descriptor_payload.size() == num_descriptor_entries &&
-            std::memcmp(last_descriptor_payload.data(), entries,
-                        num_descriptor_entries * sizeof(DescriptorUpdateEntry)) == 0) {
+        // The comparison runs only when the pipeline stays bound and the ring generation still holds.
+        const bool compares = !bind_pipeline && has_last_payload;
+        if (descriptor_stats && bind_pipeline && same_as_last_payload(entries)) {
             // Statistics: a set this pipeline last wrote would have served (same entries).
             ++draw_stats.set_rebound_same;
         }
-        update_descriptors =
-            bind_pipeline || last_descriptor_payload.size() != num_descriptor_entries ||
-            std::memcmp(last_descriptor_payload.data(), entries,
-                        num_descriptor_entries * sizeof(DescriptorUpdateEntry)) != 0;
-        if (update_descriptors) {
-            last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
-        }
+        update_descriptors = bind_pipeline || !same_as_last_payload(entries);
+        keep_payload(entries);
         if (descriptor_stats) {
             if (compares) {
                 draw_stats.compared_bytes += payload_bytes;

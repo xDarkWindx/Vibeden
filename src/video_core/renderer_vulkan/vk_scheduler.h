@@ -385,6 +385,10 @@ public:
     }
 
     std::mutex submit_mutex;
+    std::mutex present_queue_mutex;
+
+    /// Returns present_queue_mutex when present uses a dedicated VkQueue, else submit_mutex.
+    [[nodiscard]] std::mutex& PresentQueueMutex();
 
 private:
     class Command {
