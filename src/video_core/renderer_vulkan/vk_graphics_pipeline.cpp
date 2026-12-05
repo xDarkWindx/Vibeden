@@ -76,6 +76,66 @@ constexpr size_t NUM_STAGES = Maxwell::MaxShaderStage;
     return (std::min)(u64{source.size}, u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
 }
 
+enum class StagedHandleTableOutcome : u8 {
+    None,
+    Staged,
+    SingleRecord,
+    TableSpanLimit,
+    TableCopiesLimit,
+    TableBytesLimit,
+    TableNoBuffer,
+};
+
+struct StagedHandleTableCounters {
+    u64 single_record{};
+    u64 table_span_limit{};
+    u64 table_copies_limit{};
+    u64 table_bytes_limit{};
+    u64 table_no_buffer{};
+    u64 table_staged{};
+    u64 max_span{};
+    u64 max_gpu_bytes{};
+};
+
+/// Diagnostic breakdown for handle_table_read=staged (docs/critical-path-study.md 10.226): called only when
+/// staged != nullptr, on Thread E (GPUBack), so plain counters suffice and lend pays zero overhead.
+void NoteStagedHandleTableOutcome(StagedHandleTableOutcome outcome, u64 bytes = 0) {
+    static StagedHandleTableCounters stats{};
+    switch (outcome) {
+    case StagedHandleTableOutcome::Staged:
+        ++stats.table_staged;
+        break;
+    case StagedHandleTableOutcome::SingleRecord:
+        ++stats.single_record;
+        break;
+    case StagedHandleTableOutcome::TableSpanLimit:
+        ++stats.table_span_limit;
+        stats.max_span = (std::max)(stats.max_span, bytes);
+        break;
+    case StagedHandleTableOutcome::TableCopiesLimit:
+        ++stats.table_copies_limit;
+        break;
+    case StagedHandleTableOutcome::TableBytesLimit:
+        ++stats.table_bytes_limit;
+        stats.max_gpu_bytes = (std::max)(stats.max_gpu_bytes, bytes);
+        break;
+    case StagedHandleTableOutcome::TableNoBuffer:
+        ++stats.table_no_buffer;
+        break;
+    case StagedHandleTableOutcome::None:
+        return;
+    }
+    const u64 total = stats.single_record + stats.table_span_limit + stats.table_copies_limit +
+                      stats.table_bytes_limit + stats.table_no_buffer + stats.table_staged;
+    if (total == 1 || (total & 127) == 0) {
+        LOG_INFO(Render_Vulkan,
+                 "[HandleTableStaged] staged={} refused(single_record={} span_limit={} copies_limit={} "
+                 "bytes_limit={} no_buffer={}) max_span={} max_gpu_bytes={}",
+                 stats.table_staged, stats.single_record, stats.table_span_limit, stats.table_copies_limit,
+                 stats.table_bytes_limit, stats.table_no_buffer, stats.max_span, stats.max_gpu_bytes);
+    }
+}
+
 /// Statistics (EDEN_BACK_THREAD_STATS): whether a buffer-backed handle table's bytes changed since
 /// its last download at the same address. One table for every ConfigureImpl specialization.
 void NoteHandleTableBytes(GPUVAddr base, std::span<const u8> bytes) {
@@ -749,6 +809,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 GPUVAddr base{};
                 // The bytes of the table the draw reads.
                 const u64 span = HandleTableSpan(desc);
+                // Commit refusal reason only after CaptureCleanRange succeeds so map-generation changes are not counted.
+                StagedHandleTableOutcome table_refusal = StagedHandleTableOutcome::None;
+                u64 table_refusal_bytes = 0;
                 // The root, the proof and the copy through one stable translation (PD2-E4e-B1).
                 const RV::LendReason taken = RV::CaptureCleanRange(
                     map_generation,
@@ -783,15 +846,30 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                     return RV::LendReason::HandleTables;
                                 }
                                 buffer_cache.ForEachGpuModifiedRange(*device_addr, count, [&](DAddr begin, DAddr end) {
+                                    if (source_missing) {
+                                        return;
+                                    }
                                     const auto size = static_cast<size_t>(end - begin);
-                                    if (source_missing || span > HandleTableStaging::MaxBytes ||
-                                        staged->copies.size() == HandleTableStaging::MaxCopies ||
-                                        size > HandleTableStaging::MaxBytes - staged->bytes) {
+                                    if (span > HandleTableStaging::MaxBytes) {
+                                        table_refusal = StagedHandleTableOutcome::TableSpanLimit;
+                                        table_refusal_bytes = span;
+                                        source_missing = true;
+                                        return;
+                                    }
+                                    if (staged->copies.size() == HandleTableStaging::MaxCopies) {
+                                        table_refusal = StagedHandleTableOutcome::TableCopiesLimit;
+                                        source_missing = true;
+                                        return;
+                                    }
+                                    if (size > HandleTableStaging::MaxBytes - staged->bytes) {
+                                        table_refusal = StagedHandleTableOutcome::TableBytesLimit;
+                                        table_refusal_bytes = static_cast<u64>(staged->bytes) + static_cast<u64>(size);
                                         source_missing = true;
                                         return;
                                     }
                                     auto* buffer = buffer_cache.FindExistingBufferForRead(begin, static_cast<u32>(size));
                                     if (!buffer) {
+                                        table_refusal = StagedHandleTableOutcome::TableNoBuffer;
                                         source_missing = true;
                                         return;
                                     }
@@ -830,6 +908,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 }
                 if (taken == RV::LendReason::HandleTableGpuModified) {
                     if (staged) {
+                        NoteStagedHandleTableOutcome(table_refusal, table_refusal_bytes);
                         capture.Clear();
                         return taken;
                     }
@@ -854,10 +933,17 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
         }
     }
     if (any_gpu_modified) {
+        if (staged) [[unlikely]] {
+            // Under staged, table refusals return early above; only single_record leaves any_gpu_modified set.
+            NoteStagedHandleTableOutcome(StagedHandleTableOutcome::SingleRecord);
+        }
         capture.Clear();
         return RV::LendReason::HandleTableGpuModified;
     }
     capture.Seal();
+    if (staged != nullptr && !staged->copies.empty()) [[unlikely]] {
+        NoteStagedHandleTableOutcome(StagedHandleTableOutcome::Staged);
+    }
     return RV::LendReason::Posted;
 }
 
