@@ -13,7 +13,7 @@ Atualizado: 2026-12-05 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.253) | BW3 (`94a848a`, `155d140`) e P2-A (`d8bcc40`) implementados e em revisão de diff; fechamento de P2-B (`10.251`) em re-revisão; GR2 e P0 liberados para medir. | revisor / testador | `critical-path-study.md` 10.246–10.253 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.256) | BW3 (`94a848a`, `155d140`) e P2-A (`d8bcc40`) aprovados no diff para A/B opt-in; P2-B bloqueado por P2-B-B1 (tardio), lookup linear; GR2 e P0 liberados para medir. | planejador / testador | `critical-path-study.md` 10.254–10.256 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,15 +30,15 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- Revisão dos diffs de BW3 (`94a848a`, `155d140`) e P2-A (`d8bcc40`), re-revisão do fechamento de P2-B (`10.251`) e medição de GR2 + P0 no Windows.
+- Diffs BW3 e P2-A aprovados (`10.254`–`10.255`); fechamento de P2-B-B1 (tardio, `10.256`) com o planejador. Medição opt-in de BW3/P2-A, GR2 + P0 no Windows.
 - Já liberados no `dev` para medição no Windows: A/B opt-in do GR2 (`10.242`), P0 + HT3 (`fc32159..32dffa4`, `10.246`), experimento `EDEN_EXACT_FLUSH_256=1` (`c1e75af`) e A/B empilhado de `SAMPLES_UNIFORM_ALIGN + F1 + Q1` no Ocarina.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Diffs de BW3 (`10.252`) e P2-A (`10.253`) + fechamento de P2-B (`10.251`) | `inbox/reviewer.md` |
-| Testador | Próxima rodada Windows (A/B opt-in GR2, HT3 + P0, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`, e BW3 + P2-A após parecer) | `windows-pending.md` |
+| Planejador | Fechamento de P2-B-B1 (tardio), lookup linear (`10.256`); decidir deixas de BW3/P2-A/P2-B | `critical-path-study.md` 10.254–10.256 |
+| Testador | Próxima rodada Windows (A/B opt-in GR2, HT3 + P0, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`, e BW3 + P2-A aprovados no diff) | `windows-pending.md` |
 | Neon | Recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.84 |
 
 Sem pedido nem dono: `backlog.md`.

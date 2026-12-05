@@ -1506,3 +1506,4 @@ Colunas: data; commit(s); item; quem; o que rodou; o que não rodou e por quê; 
 
 - 2026-12-03 · sobre `7d309e57`, fila 3g: UB2-A encaminhado à revisão e UB2-B ao codador. Conferidos resumo por 60 quadros e descarte do keep em Descriptors Full no bind. docs-check (43 docs) e code-index (523 arquivos) sem problemas. MSVC e jogos aguardam o fim do lote. Critério em `windows-pending.md`.
 
+| 2026-12-05 | `3b632cc` (`94a848a`, `155d140`, `d8bcc40`) | BW3/P2-A aprovados no diff; P2-B-B1 tardio (lookup linear) | revisor | sonda GCC O2: 1 caso/5 asserções; leitura; docs-check e code-index limpos | sem repetir harnesses; mutantes/msvc-check dispensados pelo usuário (10.252–10.253); sem build integrado/GPU/jogo/A-B, Windows pendente | `critical-path-study.md` 10.254–10.256 |

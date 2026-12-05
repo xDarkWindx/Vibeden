@@ -329,6 +329,7 @@ Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 | O que o ScreenScraper exige para buscar metadados? | `devid`, `devpassword` e `softname` em toda chamada; a conta do usuário é opcional e só aumenta limites; dev id se pede no fórum, só para app gratuito; ES-DE e Skyscraper embutem o deles ofuscado. | verificado (doc da API v2, código ES-DE e Skyscraper) | `desenho-tecnico-ui-temas.md` 8.24 |
 | Dá para casar jogo de Switch pelo ID do programa no ScreenScraper ou no TheGamesDB? | Não: os dois casam por nome (ou hash); Switch é `systemeid` 225 no ScreenScraper e plataforma 4971 no TheGamesDB. | verificado (docs e fontes do ES-DE) | `desenho-tecnico-ui-temas.md` 8.24 |
 | O `stb` do build decodifica PNG? E o `httplib` com TLS está em todo build? | Não: `common/stb.h` define `STBI_ONLY_JPEG` (decodifica só JPEG; grava PNG e JPEG). Sim: `common` liga `httplib` e OpenSSL sem depender de `ENABLE_WEB_SERVICE`, e `common/httplib.h` liga o TLS. | verificado (`common/stb.h`, `src/common/CMakeLists.txt`) | `desenho-tecnico-ui-temas.md` 8.25 |
+| Uma imagem única `GpuModified` depth prova blit pitch-linear de cor com os mesmos bytes/texel? | Não: `FindImage` linear exige `IsViewCompatible` mesmo com `RelaxedOptions::Format`; `D32_FLOAT` não prova `R32_FLOAT`. Forçar o blit suprimiria software; fechar P2-B-B1 antes de implementar. | verificado (sonda de lookup, 5 asserções; sem GPU) | `critical-path-study.md` 10.256 |
 
 ## Lacunas desta versão
 
