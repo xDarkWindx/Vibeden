@@ -149,8 +149,9 @@ public:
             throw std::logic_error("sample report registered with an active slice or past the report budget");
         }
         tail_reports.push_back({query, slices, address, width, 0});
-        // EDEN_SAMPLES_UNIFORM_ALIGN: whether every report on the tail is naturally aligned to one power-of-two width
-        // (such regions are identical or disjoint), kept here so the budget's room needs no walk of the tail.
+        // e2_samples_budget (promoted from EDEN_SAMPLES_UNIFORM_ALIGN, 10.259): whether every report on the tail is
+        // naturally aligned to one power-of-two width (such regions are identical or disjoint), kept here so the
+        // budget's room needs no walk of the tail.
         if (tail_uniform_aligned) {
             const bool aligned = width != 0 && std::has_single_bit(width) && (address & (width - 1)) == 0 &&
                                  address <= (std::numeric_limits<std::uint64_t>::max)() - width;

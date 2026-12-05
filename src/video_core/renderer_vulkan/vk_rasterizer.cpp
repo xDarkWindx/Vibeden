@@ -1997,11 +1997,12 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             // the statistics).
             const bool recharges = E2SB::Recharges(selected, diagnose_values);
             samples_budget.SetRecharge(recharges);
+            samples_budget.SetUniformAlign(true); // promoted from EDEN_SAMPLES_UNIFORM_ALIGN (10.230/10.259)
             E2SB::seals_paid.store(recharges, std::memory_order_relaxed);
             LOG_INFO(Render_Vulkan,
-                     "[E2SamplesBudget] e2_samples_budget={} (origin: {}; docs/critical-path-study.md 10.37.2 and 10.125 "
-                     "P2): a posted draw or clear with its zpass counter off is not charged to the samples budget{}; "
-                     "counted on the Render thread line",
+                     "[E2SamplesBudget] e2_samples_budget={} (origin: {}; docs/critical-path-study.md 10.37.2, 10.125 "
+                     "P2 and 10.259): a posted draw or clear with its zpass counter off is not charged to the samples "
+                     "budget; uniform-aligned reports skip charging a seal{}; counted on the Render thread line",
                      E2SB::Name(selected), e2sb_origin,
                      selected != E2SB::Mode::Full ? ""
                      : diagnose_values
@@ -2014,14 +2015,6 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "[E2SamplesBudget] e2_samples_budget={} (origin: {}) is inactive: it acts only with "
                         "render_thread=on (here render_thread is not running posted draws); every draw runs as with off",
                         E2SB::Name(selected), e2sb_origin);
-        }
-    }
-    // Experiments (docs/env-switches.md): off by default; each logs when on, and only with render_thread=on.
-    if (render_thread_on) {
-        if (const char* v = std::getenv("EDEN_SAMPLES_UNIFORM_ALIGN"); v != nullptr && v[0] == '1') {
-            samples_budget.SetUniformAlign(true);
-            LOG_INFO(Render_Vulkan, "[SamplesBudget] EDEN_SAMPLES_UNIFORM_ALIGN=1 (experiment): a naturally aligned report "
-                                    "of the tail's one power-of-two width does not charge a seal");
         }
     }
     // docs/critical-path-study.md 10.125 P1: exact_query_flush and payload_query_on_engine act only on the posted path

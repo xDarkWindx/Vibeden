@@ -257,12 +257,10 @@ public:
         pressure.packets = S::MaxPackets - ledger.InFlight();
         pressure.slices = S::MaxSlices - ledger.Slices();
         pressure.reports = S::MaxReports - ledger.TailReports();
-        // EDEN_SAMPLES_UNIFORM_ALIGN=1 (experiment): with 64 or more free slots in the current bank the next one is not
-        // asked (IsDead reads the device's timeline): fewer slots than the real room only makes the budget stricter.
-        static const bool uniform_fast = [] {
-            const char* v = std::getenv("EDEN_SAMPLES_UNIFORM_ALIGN");
-            return v != nullptr && v[0] == '1';
-        }();
+        // e2_samples_budget (promoted from EDEN_SAMPLES_UNIFORM_ALIGN, docs/critical-path-study.md 10.230/10.259):
+        // with 64 or more free slots in the current bank the next one is not asked (IsDead reads the device's
+        // timeline): fewer slots than the real room only makes the budget stricter.
+        const bool uniform_fast = Core::Policy::Session().e2_samples_budget != Core::Policy::E2SamplesBudget::Off;
         pressure.bank_slots = current_bank != nullptr ? current_bank->FreeSlots() : 0;
         if ((!uniform_fast || pressure.bank_slots < 64) && bank_pool[next_bank]->IsDead()) {
             pressure.bank_slots += SamplesQueryBank::BANK_SIZE;
