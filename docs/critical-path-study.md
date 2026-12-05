@@ -9041,3 +9041,65 @@ por padrão.
 **Rodou.** Sonda C++ com o corpo real de `GetFlushArea` e cache simulado,
 revisão dos dois contratos e três diffs, e conferência dos logs #09–#11 de
 `9f3f80ea`. Build e novas partidas pendentes.
+
+### 10.234 Delta de desenho (`em desenho`, classe: contrato): fechamento de `GR2-B1` e `GR2-B2` (`10.231`, `10.233`) (planejador, 2026-12-04)
+
+Substitui os pontos bloqueados de `10.231` (mantém a ordem de descache `PageType → ClearReadTrapPages → Protect(Read|Write)` e o padrão `blanket`).
+
+1. **Fecha `GR2-B1` (conclusão real de leitura de imagem, `texture_cache.h:1082–1201`, `gpu.cpp:464–562`):**
+   - Em `TextureCache<P>::GetFlushArea`, quando `image_read_traps` está ativo (`Owner` ou `Verify`; `Blanket` inalterado):
+     - Toda imagem na faixa com `True(image.flags & ImageFlagBits::GpuModified)` e `IsDownloadable(image)` força **`area->preemtive = false`** e **`area->found = VideoCore::FlushFound::Image`**, sem consultar nem ligar `image.info.forced_flushed` em `GetFlushArea`.
+     - Imagens com `!IsDownloadable(image)` não forçam `preemtive = false` (evita laço de flush vazio já que `DownloadMemory` as ignora).
+   - Em `TextureCache<P>::DownloadMemory` (que mantém `texture_cache.mutex` durante toda a cópia, `runtime.Finish()` e `SwizzleImage`): limpar `image.flags &= ~ImageFlagBits::GpuModified` e marcar `image.info.forced_flushed = true` **somente após `SwizzleImage` gravar os bytes finais em RAM** (não antes da transferência).
+   - **Efeito verificado nas duas corridas:**
+     - *Leitura 2 chega enquanto o `RequestSyncOperation` da leitura 1 ainda está na fila (fora de `texture_cache.mutex`):* `GpuModified` continua ligado → leitura 2 também recebe `preemtive = false`, entra em FIFO na fila síncrona atrás da leitura 1 e só retorna após `SwizzleImage` concluir (seu `DownloadMemory` já encontra `GpuModified` limpo e sai sem cópia dupla).
+     - *Leitura 2 chega durante `DownloadMemory` da leitura 1:* bloqueia em `texture_cache.mutex` até `SwizzleImage` terminar e limpar `GpuModified`, reaproveitando os bytes já entregues em RAM sem cópia extra.
+     - *Imagem v1 baixada → GPU escreve v2 (`MarkModification` rearma e avança geração mesmo com `forced_flushed == true`):* o desarme tardio de v1 é recusado por geração (`PageMap::Arm` avança `generation` e chama `bump()` incondicionalmente em `read_trap_pages.h:190–191`); a leitura de v2 vê `GpuModified && IsDownloadable`, recebe `preemtive = false` e aguarda a cópia de v2.
+   - Em `GPU::Impl::OnCPURead` (`gpu.cpp:556`), limpar `raster_area` também quando `!read_status.textures_clean` (não apenas `!buffers_clean`), impedindo cache de faixa parcialmente baixada em `rasterizer_read_areas[core]`.
+2. **Fecha `GR2-B1` (página virtual com múltiplos endereços de dispositivo, `core/memory.cpp:1100–1172`):**
+   - `ReadThroughRasterizer` não desarma mais dentro do callback de `ApplyOpOnPointer`.
+   - `HandleRasterizerDownload` captura `generation = read_trap_pages.Generation()` uma vez antes de `ApplyOpOnPointer`, exige aprovação conjunta (`all_clean_for_disarm &= area.clean_for_disarm`) e acumula as áreas retornadas em `small_vector<std::pair<DAddr, size_t>, 4>` na pilha. Quando `v_address` tem página armada em `Owner`/`Verify`, nenhum endereço de dispositivo do laço pula `ReadThroughRasterizer` via `current_area`.
+   - **Somente após `ApplyOpOnPointer` encerrar todas as vistas**, se `all_clean_for_disarm` for verdadeiro, chama `DisarmReadTrapsIfUnchanged(v_address, size, generation)` e, se inalterado, `DisarmReadTrapArea` para cada área acumulada. Se qualquer vista falhar ou tocar imagem (`buffer_only == false`), nenhuma vista nem `v_address` recupera permissão de leitura.
+3. **Fecha `GR2-B2` (modo efetivo único por backend, arena real por processo e NCE, `read_trap_pages.h`, `memory.cpp:80–147`, `texture_cache.h:3551–3558`, `vk_rasterizer.cpp:1626`, `gl_rasterizer.cpp:584–605`):**
+   - Estender o helper puro `ReadTraps::DecideProtection(Protection requested, bool read_traps, bool reactive_flushing, bool vulkan, bool fastmem, bool nce)` em `core/read_trap_pages.h`:
+     - `Blanket` → `{Blanket, None}`; `!vulkan` → `{Blanket, NonVulkanBackend}`; `!read_traps` → `{Blanket, NoReadTraps}`; `!reactive_flushing` → `{Blanket, ReactiveFlushingOff}`; `Owner && nce` → `{Blanket, Nce}`; `Owner && !fastmem` → `{Blanket, NoFastmem}`; senão `{requested, None}`.
+   - **Unificação entre componentes:**
+     - `Memory::Impl`: calcula `vulkan = (renderer_backend == Vulkan)`, `read_traps_policy = NativeReadBackTraps(NativeReadBackOnBackend(session.native_read_back, vulkan))` (mesma regra de `VideoCore::EffectiveNativeReadBack`), `fastmem = (current_page_table != nullptr && current_page_table->fastmem_arena != nullptr)` (**arena real do processo**), `nce = (cpu_backend == Nce)` e chama `DecideProtection`, logando uma vez por processo o modo efetivo ou o motivo de fallback em `[GuestReadProtection]`. Em processo não-aplicação que caiu em `Blanket` apenas por `NoFastmem` com `requested == Owner`, `ArmImageReadTraps` ignora sem alarme falso; qualquer outra armação indevida mantém `LOG_ERROR` + `grp_image_arms_dropped`.
+     - `TextureCache<P>::ImageReadTraps()`: passa `vulkan = !P::IS_OPENGL && (renderer_backend == Vulkan)`, `read_traps` via `NativeReadBackOnBackend(..., vulkan)`, `fastmem = Settings::IsFastmemEnabled()`, `nce = (cpu_backend == Nce)` e ativa armação para `Verify || Owner`.
+     - `RasterizerVulkan`: mesma chamada (`vulkan = true`) para `track_guest_read_protection` (`Verify || Owner`).
+     - `RasterizerOpenGL` / `RasterizerNull`: `vulkan = false` → `Memory`, `TextureCache` e `Rasterizer` convergem em `Blanket` + `Fence` (`NonVulkanBackend` no log), preservando integralmente `RasterizerOpenGL::GetFlushArea`.
+4. **Atende `GR2 [D]` (medida de custo no modo ativo):** contabilizar proteções e desarmes reais (`read_trap_pages_protected`, `grp_image_pages_armed`, `read_trap_pages_disarmed`, `grp_area_pages_disarmed`) no nível médio em `Owner`, para o A/B no Windows medir custo de `Protect`, espera de núcleo e cauda.
+5. **Testes e mutantes dirigidos:** (a) duas leituras concorrentes de imagem `GpuModified` com a 1ª cópia suspensa → 2ª aguarda e lê bytes finais; (b) ciclo v1 baixada → escrita GPU v2 + rearme (com `forced_flushed=true`) → desarme tardio de v1 recusado por geração → 2ª leitura vê `preemtive=false` e lê v2 (`10.191`); (c) página virtual com dois endereços de dispositivo `D1`/`D2` (só recupera `Read` após aprovação conjunta de ambos); (d) matriz `DecideProtection` por backend (Vulkan/OpenGL/Null), `fastmem` por processo e `NCE`; (e) descache concorrente com `Disarm` preserva `Read|Write`.
+
+### 10.235 Delta de desenho (`em desenho`, classe: contrato): fechamento de `BW3-B1` e `BW3-B2` (`10.232`, `10.233`) (planejador, 2026-12-04)
+
+Substitui a fase pós-store de `10.232` por **conclusão em duas fases (`2A` dentro de `LandingWriteGate`, `2B` fora dele)**, sem jamais gravar comandos Vulkan fora do dono do scheduler. Padrão segue `locked`.
+
+1. **Fecha `BW3-B2` (proteção contínua da escrita desde o store até publicação visível a downloads e uploads, `core/memory.cpp:1224–1345`, `buffer_cache.h:1059–1130`):**
+   - `HandleRasterizerWrite` entra em `LandingWriteGate::BeginGuestWrite(gate_slot)` sempre que `read_traps_policy || buffer_notice_self` (Vulkan com `cpu_write_buffer_notice=self`).
+   - O store em RAM ocorre sob `LandingWriteGate` (como hoje).
+   - **Fase `2A` (em `CompleteRasterizerWrite`, *antes* de `LandingWriteGate::EndGuestWrite`, sem tomar `buffer_cache.mutex` nem `texture_cache.mutex` — preserva a ordem de travas `10.224 [B]`):**
+     - Para cada faixa `{addr, size}` em `ThreadBufferNotices`, por página `P` (`sub_addr`, `sub_size`):
+       - Lê `state = write_states->Get(P)` (`seq_cst`, após o store em RAM):
+       - **`Quiet`:** segue `Quiet` (`HasPendingDownloadInPage` impede download em página `Quiet`) → `self_skip`, 0 travas.
+       - **`Clean`:** tenta `write_states->Claim(P)` (`Clean → Claimed`, CAS `seq_cst`, sem trava).
+         - **Sucesso:** store aconteceu antes de `Claim(P)` e nenhum download pendente existe em `P`. Chama `write_states->PublishClaim(core, P)` (sem trava) e anota `P` em `claimed_pages_to_uncache` (`self_take`).
+         - **Falha ou `Ask`/`Claimed` (revogado por escrita GPU, download pendente, keep, página de lista ou outro núcleo):** **ainda segurando `LandingWriteGate`**, chama **`CollectNotice(gpu_dirty_managers[core], core, sub_addr, sub_size)`** (toma apenas a trava folha `gpu_dirty_managers[core].guard`, idêntico a `memory.cpp:1342`!) e anota `(sub_addr, sub_size)` em `fallback_ranges` (`self_fallback`).
+     - **Só depois** de concluir a Fase `2A` para todas as faixas pendentes chama `LandingWriteGate::EndGuestWrite(slot)`.
+   - **Garantia contra `LandReadDownload` / `LandBatch`:** não existe janela sem proteção entre o store em RAM e a publicação em `gpu_dirty_managers[core]`. Qualquer `LandReadDownload` que acordar após `EndGuestWrite` enxerga `(sub_addr, sub_size)` em `ForEachHeld`: preserva os bytes da CPU na interseção (ou descarta a cópia `early`) e pousa normalmente bytes disjuntos da GPU na mesma página.
+2. **Fecha `BW3-B1` (dono da gravação Vulkan e ordem de stream, `vk_rasterizer.cpp:5156–5205,6570–6618,6709–6760`, `gpu_thread.cpp:161–191`, `buffer_cache.h:397–429`):**
+   - **O núcleo convidado nunca chama `CachedWriteMemory`, `InlineMemoryImplementation` nem `runtime.CopyBuffer`/`scheduler.Record`.**
+   - **Fase `2B` (em `CompleteCPUWrite`, após `EndGuestWrite`, sob `BeginDeferredCachedUpdates`/`EndDeferredCachedUpdates`):**
+     - Para cada `P` em `claimed_pages_to_uncache`: chama `device_memory.UpdatePagesCachedCount(P << 12, DEVICE_PAGESIZE, -1)` (sem `buffer_cache.mutex`, casando com `DropPageCountChanges` de `FoldWritePage`).
+     - Para cada `(sub_addr, sub_size)` em `fallback_ranges`, adquire `buffer_cache.mutex` e chama **`buffer_cache.FinalizeDeferredFallbackMetadata(sub_addr, sub_size)`** (somente metadados de CPU, **zero comandos Vulkan**):
+       1. `write_keeper->FoldClaimsInRange(sub_addr, sub_size)` (dobra eventual `Claim` ainda não publicado antes de mexer no tracker);
+       2. `NoteUniformWrite(sub_addr, sub_size)` (invalida keeps imediatamente);
+       3. Se `gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(sub_addr, sub_size)`: chama **`VideoCommon::GpuWrittenList::NoteCpuOverwrite()`** (publicação pós-store, sem ligar `CpuOverwriteInFlight`, fechando `10.233 [D]`!);
+       4. Se `read_back_early && !early_landed.Empty()`: `early_landed.Subtract(sub_addr, sub_size)`;
+       5. Se **`!IsRegionGpuModified(aligned_start, aligned_size)`** (revogação sem escrita GPU, ex.: keep ou outro núcleo): chama `WriteMemory(sub_addr, sub_size)` (somente bits de CPU + descache diferido, zero comandos Vulkan), garantindo upload no próximo draw mesmo sem `FlushCaching`;
+       6. Se **`IsRegionGpuModified(...) == true`**: **não grava nada no scheduler no núcleo convidado** — a faixa já está publicada em `gpu_dirty_managers[core]` (Fase `2A`), idêntica a uma escrita segurada padrão (`OnCPUWrite` retornando `true`).
+   - **Ordem de execução no dono Vulkan:** todo consumidor na **Thread E (`GPUBack`)** — cada submissão de lista (`gpu_thread.cpp:163,190`), `FlushCaching` (`maxwell_3d.cpp:612`), `OnCPURead` (`gpu.cpp:507`), `ReadGpuWrittenList` (`vk_rasterizer.cpp:5997`) e `ReleaseFences` (`fence_manager.h:253`) — chama `InvalidateGPUCache()` → `RasterizerVulkan::OnCachedWrites()` (`vk_rasterizer.cpp:6570`), que executa **`CatchUpRender(MemoryInvalidate)` primeiro** (drenando draws e `PlayDispatch` postados em `R`, garantindo propriedade exclusiva do `scheduler` em `E`) e só então chama `buffer_cache.CachedWriteMemory` → `InlineMemoryImplementation` em ordem de stream. `CachedWriteMemory` e `OnCPUWrite` bloqueado também chamam `write_keeper->FoldClaimsInRange` antes de `WriteMemory`.
+3. **Atende `BW3 [D]` (ganho real vs elegibilidade, custo e conservação):**
+   - Os 75,3% de `#11` são elegibilidade em `verify`; o saldo real no Windows será medido separando espera de `OnCPUWrite`, custo de `UpdatePagesCachedCount` (`counter_guard`), taxa/fila de fallback, `GPUBack` (`< +3%`), cauda (`>40 ms/min`, `1% low`) e combinação `BW3 self + T2 map`.
+   - **Testes e mutantes dirigidos:** (a) revogação concorrente por escrita GPU durante `posted_dispatch=on` (verifica zero entrada no `scheduler` pelo núcleo convidado, aplicação só em `OnCachedWrites` após `CatchUpRender`); (b) revogação antes da publicação pós-store concorrendo com `LandReadDownload` (bytes da CPU preservados na interseção e bytes disjuntos da GPU pousados na mesma página); (c) `Claim(P)` → `FoldWritePage(P)` → re-cache `UpdatePagesCachedCount(+1)` → decremento tardio `UpdatePagesCachedCount(-1)` conferindo contagem e permissões da página; (d) revogação por página de lista usando `NoteCpuOverwrite()` sem deixar `CpuOverwriteInFlight` ativo; (e) `Quiet` sem trava e com revogação concorrente.
+
