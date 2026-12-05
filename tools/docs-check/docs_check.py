@@ -33,6 +33,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 DOCS = os.path.join(ROOT, 'docs')
 BUDGETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'budgets.tsv')
 INHERITED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'inherited.txt')
+ARCHIVED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'archived.txt')
 
 HEADING = re.compile(r'^(#{1,6})\s+(.*\S)\s*$')
 # CommonMark fence: a run of three or more backticks or tildes. A block closes only on the same character with a run at
@@ -367,6 +368,7 @@ def check():
         folders = [ROOT] + [os.path.join(DOCS, folder) for folder in [''] + sorted(os.listdir(DOCS))]
         if not any(os.path.exists(os.path.join(folder, name)) for folder in folders):
             problems.append('docs/README.md: lists `%s`, which does not exist (the row leaves with the doc)' % name)
+    archived_list = set(read(ARCHIVED).split()) if os.path.exists(ARCHIVED) else set()
     known = {}
     for doc, label, source, number in citations():
         full = os.path.join(DOCS, doc)
@@ -374,6 +376,8 @@ def check():
             archived = os.path.join(DOCS, '_archive', doc)
             if os.path.exists(archived):
                 full = archived
+            elif doc in archived_list:
+                continue
             else:
                 problems.append('%s:%d: cites docs/%s, which does not exist' % (source, number, doc))
                 continue

@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(docs/_archive/**)",
+      "Edit(docs/_archive/**)",
+      "Write(docs/_archive/**)",
+      "Grep(docs/_archive/**)",
+      "Glob(docs/_archive/**)"
+    ]
+  }
+}

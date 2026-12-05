@@ -109,11 +109,12 @@ class Tree(unittest.TestCase):
         root = self.folder.name
         for path in ('docs/history', 'docs/inbox', 'src', 'tools/docs-check'):
             os.makedirs(os.path.join(root, path))
-        self.saved = (docs_check.ROOT, docs_check.DOCS, docs_check.BUDGETS, docs_check.INHERITED)
+        self.saved = (docs_check.ROOT, docs_check.DOCS, docs_check.BUDGETS, docs_check.INHERITED, docs_check.ARCHIVED)
         docs_check.ROOT = root
         docs_check.DOCS = os.path.join(root, 'docs')
         docs_check.BUDGETS = os.path.join(root, 'tools', 'docs-check', 'budgets.tsv')
         docs_check.INHERITED = os.path.join(root, 'tools', 'docs-check', 'inherited.txt')
+        docs_check.ARCHIVED = os.path.join(root, 'tools', 'docs-check', 'archived.txt')
         self.put('AGENTS.md', 'rules\n')
         self.put('docs/README.md', 'index: `area.md` `plan.md`\n')
         self.put('docs/area.md', DOC)
@@ -122,7 +123,7 @@ class Tree(unittest.TestCase):
         self.put('tools/docs-check/budgets.tsv', '# path\tKiB\tline\tfrom\ndocs/*.md\t4\t0\t1\n')
 
     def tearDown(self):
-        docs_check.ROOT, docs_check.DOCS, docs_check.BUDGETS, docs_check.INHERITED = self.saved
+        docs_check.ROOT, docs_check.DOCS, docs_check.BUDGETS, docs_check.INHERITED, docs_check.ARCHIVED = self.saved
         self.folder.cleanup()
 
     def put(self, path, text):
@@ -339,6 +340,14 @@ class Check(Tree):
         self.assertEqual(code, 1)
         self.assertEqual(len(found), 1)
         self.assertIn('src/a.cpp:3: cites docs/old.md 7.9', found[0])
+
+    def test_citation_resolves_through_archived_list(self):
+        self.put('tools/docs-check/archived.txt', 'packed-old.md\n')
+        self.put('src/a.cpp', '// docs/packed-old.md 10.1\n// docs/real-typo.md 1.0\n')
+        code, found = self.problems()
+        self.assertEqual(code, 1)
+        self.assertEqual(len(found), 1)
+        self.assertIn('src/a.cpp:2: cites docs/real-typo.md', found[0])
 
     def test_tighten_only_lowers(self):
         self.put('docs/big.md', 'y' * 9000)

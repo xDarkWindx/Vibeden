@@ -1,0 +1,2 @@
+# Hide archived legacy docs from ripgrep/fd/Grep/Glob searches (git still tracks it).
+docs/_archive/

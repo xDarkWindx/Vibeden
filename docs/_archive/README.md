@@ -1,7 +1,8 @@
 # Arquivo histórico — PROIBIDO AOS AGENTES
 
-Esta pasta guarda a documentação antiga congelada na limpeza de 2026-12-05.
+Todo o histórico antigo de documentação (docs legados de `docs/`, `docs/history/`, `docs/inbox/`, snapshots antigos de
+forks e os arquivos antigos da raiz `AnáliseArgon.md`, `ConversaDefinitiva.md`, `DesenhoArgon.md` e
+`PlanoCompartilhado.md`) foi compactado em `docs/_archive/legacy-docs-2026-12-05.tar.xz`.
 
-- **Agentes não devem ler, buscar nem atualizar** nenhum arquivo daqui, salvo pedido explícito do usuário.
-- As regras, arquitetura, ferramentas e estado atuais estão em `AGENTS.md` e nos poucos arquivos vivos listados em
-  `docs/README.md`.
+- **Agentes não devem extrair, ler, buscar nem atualizar** nada desta pasta, salvo pedido explícito do usuário.
+- Documentação viva: `AGENTS.md` e `docs/README.md`.
