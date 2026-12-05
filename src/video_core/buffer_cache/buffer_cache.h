@@ -666,7 +666,50 @@ void BufferCache<P>::ReportWriteStates() {
 
 template <class P>
 VideoCommon::BufferWriteStates::State BufferCache<P>::ClassifyWritePage(void* context, u64 page_addr) {
-    return VideoCommon::ClassifyBufferPage(static_cast<BufferCache*>(context)->WritePageFacts(page_addr));
+    using State = VideoCommon::BufferWriteStates::State;
+    BufferCache& self = *static_cast<BufferCache*>(context);
+    VideoCommon::BufferPageFacts facts{};
+    self.memory_tracker.PageWordBits(page_addr, facts);
+    if (!self.write_keep_answered) {
+        // Without keep_answered, ClassifyBufferPage can only produce State::Clean.
+        if (!facts.has_words || facts.cpu || facts.gpu || facts.cached || facts.untracked) {
+            return State::Ask;
+        }
+        if (!self.IsRegionRegistered(page_addr, DEVICE_PAGESIZE)) {
+            return State::Ask;
+        }
+        if (self.gpu_written_lists && self.gpu_written_registry.MeetsListPages(page_addr, DEVICE_PAGESIZE)) {
+            return State::Ask;
+        }
+        if (self.HasPendingDownloadInPage(page_addr)) {
+            return State::Ask;
+        }
+        return State::Clean;
+    }
+    facts.registered = self.IsRegionRegistered(page_addr, DEVICE_PAGESIZE);
+    if (facts.registered) {
+        if (!facts.has_words) {
+            return State::Ask;
+        }
+        const bool clean = !facts.cpu && !facts.gpu && !facts.cached && !facts.untracked;
+        const bool quiet = facts.cpu && facts.untracked && !facts.cached;
+        if (!clean && !quiet) {
+            return State::Ask;
+        }
+    }
+    facts.listed = self.gpu_written_lists && self.gpu_written_registry.MeetsListPages(page_addr, DEVICE_PAGESIZE);
+    if (facts.listed) {
+        return State::Ask;
+    }
+    facts.has_pending_download = self.HasPendingDownloadInPage(page_addr);
+    if (facts.has_pending_download) {
+        return State::Ask;
+    }
+    facts.keep_answered = true;
+    facts.keep_may_hold = self.uniform_keep_pages != nullptr
+                              ? self.uniform_keep_pages->MayHold(page_addr, DEVICE_PAGESIZE)
+                              : self.kept_uniform_count != 0;
+    return VideoCommon::ClassifyBufferPage(facts);
 }
 
 template <class P>
@@ -3935,8 +3978,7 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     auto& counters = BackStats::shared.geometry_bind_memo;
     const bool stats = BackStats::Enabled();
     if (write_keeper) {
-        write_keeper->FoldPendingClaims();
-        write_keeper->FoldClaimsInRange(device_addr, size);
+        write_keeper->FoldPendingAndRange(device_addr, size);
     }
     u64 before = 0;
     const bool have_before = memory_tracker.DirtyGenerationSum(device_addr, size, before);

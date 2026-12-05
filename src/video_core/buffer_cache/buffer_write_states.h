@@ -67,6 +67,28 @@ public:
         return Extract(words[Index(page)].load(std::memory_order_seq_cst), page);
     }
 
+    /// Relaxed state lookup for the mutex holder (which is the sole Ask -> Clean/Quiet writer).
+    [[nodiscard]] State GetRelaxed(std::uint64_t page) const noexcept {
+        if (page >= Pages) {
+            return State::Ask;
+        }
+        return Extract(words[Index(page)].load(std::memory_order_relaxed), page);
+    }
+
+    /// Brackets Claim(page) + PublishClaim(core, page) so GPUBack can skip multi-page DrainClaimsInRange
+    /// scans when no guest core is between Claim and PublishClaim.
+    void BeginClaimWindow() noexcept {
+        in_claim_window.fetch_add(1, std::memory_order_seq_cst);
+    }
+
+    void EndClaimWindow() noexcept {
+        in_claim_window.fetch_sub(1, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool HasInFlightClaims() const noexcept {
+        return in_claim_window.load(std::memory_order_acquire) != 0;
+    }
+
     /// A guest core (BW3): clean -> claimed. True when this call made the transition.
     bool Claim(std::uint64_t page) {
         return Exchange(page, State::Clean, State::Claimed);
@@ -149,7 +171,7 @@ public:
             const std::uint64_t mask = (count == PagesPerWord ? ~std::uint64_t{0} : (std::uint64_t{1} << (2 * count)) - 1)
                                        << (2 * (page % PagesPerWord));
             const std::size_t index = Index(page);
-            const std::uint64_t word = words[index].load(std::memory_order_seq_cst);
+            const std::uint64_t word = words[index].load(std::memory_order_acquire);
             std::uint64_t claims = ((word >> 1) & ~word & 0x5555555555555555ULL) & mask;
             while (claims != 0) {
                 const std::uint64_t claimed_page =
@@ -215,6 +237,7 @@ public:
         claim_overflow.store(false, std::memory_order_relaxed);
         claim_overflow_count.store(0, std::memory_order_relaxed);
         claimed_epoch.store(0, std::memory_order_relaxed);
+        in_claim_window.store(0, std::memory_order_relaxed);
     }
 
 private:
@@ -250,8 +273,9 @@ private:
         std::array<std::uint64_t, ClaimRingPages> pages{};
     };
     std::array<ClaimRing, Core::Hardware::NUM_CPU_CORES> claim_rings{};
-    std::atomic<std::uint64_t> claimed_epoch{};
-    std::atomic<bool> claim_overflow{};
+    alignas(64) std::atomic<std::uint64_t> claimed_epoch{};
+    alignas(64) std::atomic<std::uint64_t> in_claim_window{};
+    alignas(64) std::atomic<bool> claim_overflow{};
     std::atomic<std::uint64_t> claim_overflow_count{};
     std::unique_ptr<std::atomic<std::uint64_t>[]> words; ///< 1 MiB, value-initialized (every page ask)
 };
@@ -402,6 +426,16 @@ public:
         });
     }
 
+    /// Hot-path helper for SynchronizeMemoized: folds all published claims and only scans [address, address + size)
+    /// when a guest core is inside the narrow Claim -> PublishClaim window.
+    void FoldPendingAndRange(std::uint64_t address, std::uint64_t size) {
+        const bool in_flight = states->HasInFlightClaims();
+        FoldPendingClaims();
+        if (in_flight) [[unlikely]] {
+            FoldClaimsInRange(address, size);
+        }
+    }
+
     void OnOutermostTake() noexcept {
         ++counters.takes;
         FoldPendingClaims();
@@ -413,23 +447,20 @@ public:
             ++counters.empty_releases;
             return;
         }
-        const auto start = std::chrono::steady_clock::now();
         ++counters.releases;
         for (const PageRun& run : candidates) {
             for (std::uint64_t page = run.first; page <= run.last; ++page) {
-                if (states->Get(page) != State::Ask) {
+                if (states->GetRelaxed(page) != State::Ask) {
                     continue; // already put by an earlier run of this release
                 }
                 ++counters.classified;
                 const State state = classify(context, page << BufferWriteStates::PageBits);
-                if (states->Put(page, state)) {
+                if (state != State::Ask && states->Put(page, state)) {
                     ++(state == State::Clean ? counters.put_clean : counters.put_quiet);
                 }
             }
         }
         candidates.clear();
-        counters.release_ns += static_cast<std::uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
     }
 
     /// A site is about to change the words of [address, address + size) or needs those pages still (before its sync
@@ -739,13 +770,28 @@ inline bool Bw3CompletePhase2A(BufferWriteStates* write_states, PendingBufferNot
                 if (core < counters.per_core.size()) {
                     counters.per_core[core].self_skip.fetch_add(1, std::memory_order_relaxed);
                 }
-            } else if (state == State::Clean && phase2b.claimed_count < PendingBufferPhase2B::MaxPages &&
-                       write_states->Claim(page)) {
-                if (core < counters.per_core.size()) {
-                    counters.per_core[core].self_take.fetch_add(1, std::memory_order_relaxed);
+            } else if (state == State::Clean && phase2b.claimed_count < PendingBufferPhase2B::MaxPages) {
+                write_states->BeginClaimWindow();
+                const bool claimed = write_states->Claim(page);
+                if (claimed) {
+                    write_states->PublishClaim(core, page);
                 }
-                write_states->PublishClaim(core, page);
-                phase2b.claimed_pages[phase2b.claimed_count++] = page;
+                write_states->EndClaimWindow();
+                if (claimed) {
+                    if (core < counters.per_core.size()) {
+                        counters.per_core[core].self_take.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    phase2b.claimed_pages[phase2b.claimed_count++] = page;
+                } else {
+                    if (core < counters.per_core.size()) {
+                        counters.per_core[core].phase2a_fallbacks.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    collect_fallback(core, sub_addr, sub_size);
+                    if (phase2b.fallback_count < PendingBufferPhase2B::MaxFallbacks) {
+                        phase2b.fallback_ranges[phase2b.fallback_count++] = {sub_addr, sub_size};
+                    }
+                    any_fallback = true;
+                }
             } else {
                 if (core < counters.per_core.size()) {
                     counters.per_core[core].phase2a_fallbacks.fetch_add(1, std::memory_order_relaxed);
