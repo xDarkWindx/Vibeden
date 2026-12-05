@@ -1251,6 +1251,122 @@ struct RasterizerVulkan::PostedDraws {
     /// posted packet then played), when it clears.
     bool rt_marking_uncertain{};
 
+    /// P2-B (10.256): tracks E-posted render targets, blits, and dispatches in (played .. posted] while
+    /// posted_blit is proven or proven-verify.
+    bool track_pending_targets{false};
+    VideoCommon::ConfirmedGpuImages::PendingTargetExclusions pending_target_exclusions;
+
+    [[nodiscard]] static VideoCommon::ConfirmedGpuImages::SurfaceDescriptor MakeSurfaceDescriptor(
+        const VideoCommon::ImageInfo& info) noexcept {
+        namespace CGI = VideoCommon::ConfirmedGpuImages;
+        CGI::SurfaceDescriptor d;
+        d.format = static_cast<std::uint32_t>(info.format);
+        d.bytes_per_block = VideoCore::Surface::BytesPerBlock(info.format);
+        d.is_color = VideoCore::Surface::GetFormatType(info.format) == VideoCore::Surface::SurfaceType::ColorTexture;
+        const bool eligible_shape =
+            info.num_samples == 1 && info.resources.levels == 1 && info.resources.layers == 1 &&
+            info.tile_width_spacing == 0 && info.size.depth == 1;
+        if (!eligible_shape) {
+            d.kind = CGI::SurfaceKind::Other;
+        } else if (info.type == VideoCommon::ImageType::Linear) {
+            d.kind = CGI::SurfaceKind::Linear;
+        } else if (info.type == VideoCommon::ImageType::e2D && info.block.depth == 0) {
+            d.kind = CGI::SurfaceKind::BlockLinear2D;
+        } else {
+            d.kind = CGI::SurfaceKind::Other;
+        }
+        d.width = info.size.width;
+        d.height = info.size.height;
+        d.pitch = info.pitch;
+        d.block_width = info.block.width;
+        d.block_height = info.block.height;
+        d.block_depth = info.block.depth;
+        return d;
+    }
+
+    [[nodiscard]] static std::optional<DAddr> TranslateContiguousSurface(Tegra::MemoryManager& memory,
+                                                                         GPUVAddr gpu_addr, u64 size) noexcept {
+        if (gpu_addr == 0 || size == 0) {
+            return std::nullopt;
+        }
+        const std::optional<DAddr> cpu = memory.GpuToCpuAddress(gpu_addr);
+        if (!cpu || *cpu >= ~(u64{1} << 40)) {
+            return std::nullopt;
+        }
+        if (memory.DeviceContiguousSize(gpu_addr, size) < size) {
+            return std::nullopt;
+        }
+        return cpu;
+    }
+
+    void RecordPendingRenderTargets(Tegra::MemoryManager& memory, const Maxwell& regs, std::uint64_t packet) {
+        if (packet == 0) {
+            return;
+        }
+        const std::uint64_t as_id = memory.GetID();
+        const std::uint64_t gen_before = memory.CommandMapGeneration();
+        if (!VideoCommon::RenderPages::GuardStable(gen_before, gen_before)) {
+            pending_target_exclusions.RecordWildcard(packet);
+            return;
+        }
+        const std::size_t colors = (std::min<std::size_t>)(regs.rt_control.count, Maxwell::NumRenderTargets);
+        for (std::size_t index = 0; index < colors; ++index) {
+            const auto& rt = regs.rt[index];
+            if (rt.Address() == 0 || rt.format == Tegra::RenderTargetFormat::NONE) {
+                continue;
+            }
+            const VideoCommon::ImageInfo info(rt, regs.anti_alias_samples_mode);
+            const u64 size = VideoCommon::CalculateGuestSizeInBytes(info);
+            const auto cpu_addr = TranslateContiguousSurface(memory, rt.Address(), size);
+            if (!cpu_addr) {
+                pending_target_exclusions.RecordWildcard(packet);
+                return;
+            }
+            pending_target_exclusions.RecordExactTarget(packet, as_id, rt.Address(), *cpu_addr, size,
+                                                        MakeSurfaceDescriptor(info));
+        }
+        if (regs.zeta_enable && regs.zeta.Address() != 0) {
+            const VideoCommon::ImageInfo info(regs.zeta, regs.zeta_size, regs.anti_alias_samples_mode);
+            const u64 size = VideoCommon::CalculateGuestSizeInBytes(info);
+            const auto cpu_addr = TranslateContiguousSurface(memory, regs.zeta.Address(), size);
+            if (!cpu_addr) {
+                pending_target_exclusions.RecordWildcard(packet);
+                return;
+            }
+            pending_target_exclusions.RecordExactTarget(packet, as_id, regs.zeta.Address(), *cpu_addr, size,
+                                                        MakeSurfaceDescriptor(info));
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (!VideoCommon::RenderPages::GuardStable(gen_before, memory.CommandMapGeneration())) {
+            pending_target_exclusions.RecordWildcard(packet);
+        }
+    }
+
+    void RecordPendingFermiSurface(Tegra::MemoryManager& memory, const Tegra::Engines::Fermi2D::Surface& surface,
+                                   std::uint64_t packet) {
+        if (packet == 0) {
+            return;
+        }
+        const std::uint64_t as_id = memory.GetID();
+        const std::uint64_t gen_before = memory.CommandMapGeneration();
+        if (!VideoCommon::RenderPages::GuardStable(gen_before, gen_before)) {
+            pending_target_exclusions.RecordWildcard(packet);
+            return;
+        }
+        const VideoCommon::ImageInfo info(surface);
+        const u64 size = VideoCommon::CalculateGuestSizeInBytes(info);
+        const auto cpu_addr = TranslateContiguousSurface(memory, surface.Address(), size);
+        if (!cpu_addr) {
+            pending_target_exclusions.RecordWildcard(packet);
+            return;
+        }
+        pending_target_exclusions.RecordOpaqueRange(packet, as_id, surface.Address(), *cpu_addr, size);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (!VideoCommon::RenderPages::GuardStable(gen_before, memory.CommandMapGeneration())) {
+            pending_target_exclusions.RecordWildcard(packet);
+        }
+    }
+
     using ImageSurface = VideoCommon::RenderPages::MarkedRangeCache::Surface;
 
     struct DispatchImageMemo {
@@ -2035,23 +2151,42 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         verify ? "verify" : "carry");
         }
     }
-    // docs/critical-path-study.md 10.129 B1: posted_blit acts only on the posted path (render_thread=on); said once either
-    // way when not off. Off: nothing is said and every surface copy catches R up as before.
+    // docs/critical-path-study.md 10.129 B1 and 10.257 (P2-B): posted_blit acts only on the posted path
+    // (render_thread=on); said once either way when not off. Off: nothing is said and every surface copy catches R up.
+    static_assert(static_cast<int>(Core::Policy::PostedBlit::Off) ==
+                  static_cast<int>(VideoCommon::RenderView::PostedBlitMode::Off));
+    static_assert(static_cast<int>(Core::Policy::PostedBlit::On) ==
+                  static_cast<int>(VideoCommon::RenderView::PostedBlitMode::On));
+    static_assert(static_cast<int>(Core::Policy::PostedBlit::Verify) ==
+                  static_cast<int>(VideoCommon::RenderView::PostedBlitMode::Verify));
+    static_assert(static_cast<int>(Core::Policy::PostedBlit::ProvenVerify) ==
+                  static_cast<int>(VideoCommon::RenderView::PostedBlitMode::ProvenVerify));
+    static_assert(static_cast<int>(Core::Policy::PostedBlit::Proven) ==
+                  static_cast<int>(VideoCommon::RenderView::PostedBlitMode::Proven));
     if (const auto blit_selected = Core::Policy::Session().posted_blit; blit_selected != Core::Policy::PostedBlit::Off) {
-        const bool verify = blit_selected == Core::Policy::PostedBlit::Verify;
+        const auto mode = static_cast<VideoCommon::RenderView::PostedBlitMode>(blit_selected);
+        const char* const name = VideoCommon::RenderView::PostedBlitModeName(mode);
         if (render_thread_on) {
-            posted_blit = verify ? VideoCommon::RenderView::PostedBlitMode::Verify
-                                 : VideoCommon::RenderView::PostedBlitMode::On;
+            posted_blit = mode;
+            const bool proven_active = mode == VideoCommon::RenderView::PostedBlitMode::ProvenVerify ||
+                                       mode == VideoCommon::RenderView::PostedBlitMode::Proven;
+            texture_cache.SetConfirmedGpuImagesActive(proven_active);
+            posted_draws->track_pending_targets = proven_active;
+            const char* detail =
+                mode == VideoCommon::RenderView::PostedBlitMode::Verify
+                    ? "every surface copy catches the render thread up as with off; each one that would be posted is checked to answer true"
+                : mode == VideoCommon::RenderView::PostedBlitMode::ProvenVerify
+                    ? "every surface copy catches the render thread up; proven !must_accelerate candidates are checked against TextureCache::BlitImage"
+                : mode == VideoCommon::RenderView::PostedBlitMode::Proven
+                    ? "must_accelerate and proven !must_accelerate surface copies are posted to the render thread"
+                    : "a must_accelerate surface copy is posted to the render thread, its pages marked first";
             LOG_INFO(Render_Vulkan, "[PostedBlit] posted_blit={} (docs/critical-path-study.md 10.129 B1): {}",
-                     verify ? "verify" : "on",
-                     verify ? "every surface copy catches the render thread up as with off; each one that would be "
-                              "posted is checked to answer true"
-                            : "a must_accelerate surface copy is posted to the render thread, its pages marked first");
+                     name, detail);
         } else {
             LOG_WARNING(Render_Vulkan,
                         "[PostedBlit] posted_blit={} is inactive: it acts only with render_thread=on (here render_thread "
                         "is not running posted draws); every surface copy catches up as with off",
-                        verify ? "verify" : "on");
+                        name);
         }
     }
     // docs/critical-path-study.md 10.129 F1: coalesced_signal_wait acts only on the posted path (render_thread=on); said once
@@ -2764,6 +2899,7 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
             [&] {
                 // PD2-E5-M1: R played every packet posted so far, so no posted draw has an unmarked target any more.
                 posted_draws->rt_marking_uncertain = false;
+                posted_draws->pending_target_exclusions.Clear();
                 // E4c: what E wrote since the last packet reaches the view engine before E's entry reads it (R is idle).
                 // PD2-SYNC-DIRTY: skipped when nothing moved since the last sync (RV::ShouldSyncView).
                 const auto& v = *render_view;
@@ -3433,6 +3569,13 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off || posted.ledger_marks) {
         posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs, slot.number); // PD2-E5-M1: the targets this draw writes
     }
+    if (posted.track_pending_targets && slot.configured) {
+        if (pipeline->HasWrittenImages()) {
+            posted.pending_target_exclusions.RecordWildcard(slot.number);
+        } else {
+            posted.RecordPendingRenderTargets(*gpu_memory, maxwell3d->regs, slot.number);
+        }
+    }
     v.Fill(slot.update, *maxwell3d);
     // The shared flags (FlagOwner::Both): this draw's pipeline lookup (CurrentGraphicsPipeline above), E's only reader of
     // them, read them and the packet carries them to R, so E's copy is consumed. Nothing else on E clears VertexInput
@@ -3927,6 +4070,9 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     if (writes && (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off || posted_draws->ledger_marks)) {
         // PD2-E5-M1: with the targets this clear writes (10.153 U4: and their positions, under render_marks).
         posted_draws->NoteRenderTargets(*gpu_memory, maxwell3d->regs, slot->number);
+    }
+    if (writes && posted_draws->track_pending_targets) {
+        posted_draws->RecordPendingRenderTargets(*gpu_memory, maxwell3d->regs, slot->number);
     }
     EndPostedPacket(*slot);
     VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.posted_clears, 1);
@@ -5106,6 +5252,9 @@ bool RasterizerVulkan::TryPostDispatch() {
     if (slot.configured) {
         // DC3-B4: the compute TIC and TSC R reads join the guarded pools, this packet their last use.
         posted.NoteComputePools(*gpu_memory, slot.dispatch_half.tables, number);
+        if (posted.track_pending_targets && written_images > 0) {
+            posted.pending_target_exclusions.RecordWildcard(number);
+        }
     }
     // PD2-CARRY: the pending resets and reports ride in this packet (R plays them first).
     const bool took_carried = !posted.pending_carried.Empty();
@@ -7598,30 +7747,113 @@ bool RasterizerVulkan::HasDrawTransformFeedback() {
     return device.IsTransformFeedbackDrawSupported();
 }
 
+VideoCommon::ConfirmedGpuImages::BlitProof RasterizerVulkan::ProbeProvenBlit(
+    const Tegra::Engines::Fermi2D::Surface& src, const Tegra::Engines::Fermi2D::Surface& dst,
+    const Tegra::Engines::Fermi2D::Config& copy_config) {
+    namespace CGI = VideoCommon::ConfirmedGpuImages;
+    CGI::BlitProof out;
+    out.proven = false;
+    out.miss_reason = CGI::ProvenMissReason::Unnamed;
+    if (gpu_memory == nullptr || render_thread == nullptr || !posted_draws) {
+        return out;
+    }
+    Tegra::MemoryManager& memory = *gpu_memory;
+    const u64 as_id = memory.GetID();
+    const u64 gen_before = memory.CommandMapGeneration();
+    if (!VideoCommon::RenderPages::GuardStable(gen_before, gen_before)) {
+        out.miss_reason = CGI::ProvenMissReason::MapChanged;
+        return out;
+    }
+    const VideoCommon::ImageInfo src_info(src);
+    const VideoCommon::ImageInfo dst_info(dst);
+    const u64 src_size = VideoCommon::CalculateGuestSizeInBytes(src_info);
+    const u64 dst_size = VideoCommon::CalculateGuestSizeInBytes(dst_info);
+    const auto src_cpu = PostedDraws::TranslateContiguousSurface(memory, src.Address(), src_size);
+    const auto dst_cpu = PostedDraws::TranslateContiguousSurface(memory, dst.Address(), dst_size);
+    if (!src_cpu || !dst_cpu) {
+        out.miss_reason = CGI::ProvenMissReason::Unnamed;
+        return out;
+    }
+    const bool any_mark = posted_draws->marks.AnyImage(*src_cpu, src_size) ||
+                          posted_draws->marks.AnyRenderTarget(*src_cpu, src_size) ||
+                          posted_draws->marks.AnyImage(*dst_cpu, dst_size) ||
+                          posted_draws->marks.AnyRenderTarget(*dst_cpu, dst_size);
+    if (!any_mark) {
+        out.miss_reason = CGI::ProvenMissReason::CpuOnlyMarks;
+        return out;
+    }
+    const u64 played = render_thread->Played();
+    posted_draws->pending_target_exclusions.Prune(played);
+    const CGI::SurfaceQuery src_query{
+        .as_id = as_id,
+        .gpu_addr = src.Address(),
+        .cpu_addr = *src_cpu,
+        .size = src_size,
+        .surface = PostedDraws::MakeSurfaceDescriptor(src_info),
+    };
+    const CGI::SurfaceQuery dst_query{
+        .as_id = as_id,
+        .gpu_addr = dst.Address(),
+        .cpu_addr = *dst_cpu,
+        .size = dst_size,
+        .surface = PostedDraws::MakeSurfaceDescriptor(dst_info),
+    };
+    const bool allow_depth_color_relaxation =
+        src_info.format == dst_info.format && copy_config.filter == Tegra::Engines::Fermi2D::Filter::Point;
+    out = CGI::ProveBlitFromConfirmed(texture_cache.ConfirmedImages(), posted_draws->pending_target_exclusions,
+                                      played, gen_before, src_query, dst_query, allow_depth_color_relaxation);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (!VideoCommon::RenderPages::GuardStable(gen_before, memory.CommandMapGeneration())) {
+        out.proven = false;
+        out.miss_reason = CGI::ProvenMissReason::MapChanged;
+    }
+    return out;
+}
+
 bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surface& src,
                                              const Tegra::Engines::Fermi2D::Surface& dst,
                                              const Tegra::Engines::Fermi2D::Config& copy_config) {
     namespace RV = VideoCommon::RenderView;
+    namespace CGI = VideoCommon::ConfirmedGpuImages;
     CatchUpCensus::NoteBlit(CatchUpCensus::Blit::SurfaceCopy, render_thread_on, render_thread.get(),
                             copy_config.must_accelerate);
     RV::BlitRoute route = RV::BlitRoute::CatchUp;
+    CGI::BlitProof proof;
+    const bool proven_mode =
+        posted_blit == RV::PostedBlitMode::Proven || posted_blit == RV::PostedBlitMode::ProvenVerify;
+    bool probed_for_proven = false;
     if (posted_blit != RV::PostedBlitMode::Off) [[unlikely]] {
-        // docs/critical-path-study.md 10.129 B1: a must_accelerate copy answers true whatever R holds (GetBlitImages finds
-        // or makes both images), so E answers the engine now and R runs the copy in stream order. The pages are marked
-        // before the post (the decision's probe), so a stream write or an exact flush after it sees the pending packet.
+        // docs/critical-path-study.md 10.129 B1 and 10.257 (P2-B): a must_accelerate copy answers true whatever R holds,
+        // and under proven a !must_accelerate copy proven clean and GPU-modified does too (posting with
+        // must_accelerate=true so a concurrent DownloadMemory cannot make R decline after E answered true).
         RV::PostedBlitInputs in;
         in.mode = posted_blit;
         in.must_accelerate = copy_config.must_accelerate;
         in.can_post = CanPostPacket();
+        if (!in.must_accelerate && proven_mode && in.can_post) {
+            proof = ProbeProvenBlit(src, dst, copy_config);
+            probed_for_proven = true;
+            in.proven = proof.proven;
+        }
         bool unnamed = false;
         route = RV::DecidePostedBlit(in, [&] {
             // The copy rides in the next packet (TryPostBlit posts nothing before it).
             unnamed = !posted_draws->NoteBlitSurfaces(*gpu_memory, src, dst, render_thread->Posted() + 1);
             return !unnamed;
         });
-        if (route == RV::BlitRoute::Post && TryPostBlit(src, dst, copy_config)) {
-            RV::PostedBlitCounters::Add(RV::posted_blit_counters.posted, 1);
-            return true;
+        if (route == RV::BlitRoute::Post) {
+            Tegra::Engines::Fermi2D::Config posted_config = copy_config;
+            const bool from_proven = !copy_config.must_accelerate && proof.proven;
+            if (from_proven) {
+                posted_config.must_accelerate = true;
+            }
+            if (TryPostBlit(src, dst, posted_config)) {
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.posted, 1);
+                if (from_proven) {
+                    RV::PostedBlitCounters::Add(RV::posted_blit_counters.proven_posted, 1);
+                }
+                return true;
+            }
         }
         RV::PostedBlitCounters::Add(RV::posted_blit_counters.caught_up, 1);
         if (unnamed) {
@@ -7632,23 +7864,77 @@ bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surf
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     std::scoped_lock lock{texture_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+    const bool check_proven_verify =
+        route == RV::BlitRoute::Verify && !copy_config.must_accelerate && proof.proven;
+    const bool still_confirmed =
+        check_proven_verify &&
+        texture_cache.ConfirmedImages().StillConfirmed(proof.matched_entry.image_id,
+                                                       proof.matched_entry.slot_generation);
     const bool accelerated = texture_cache.BlitImage(dst, src, copy_config);
     if (!accelerated) {
         CatchUpCensus::NoteSurfaceCopyDeclined(copy_config.must_accelerate);
     }
     if (route == RV::BlitRoute::Verify) {
-        // posted_blit=verify: the copy ran once, here; a would-be-posted copy that answered false would have skipped the
-        // engine's software blit had it been posted.
-        RV::PostedBlitCounters::Add(RV::posted_blit_counters.compared, 1);
-        if (RV::PostedBlitDisagrees(route, accelerated)) [[unlikely]] {
-            RV::PostedBlitCounters::Add(RV::posted_blit_counters.disagree, 1);
-            static std::atomic<u64> seen{};
-            if (const u64 count = seen.fetch_add(1, std::memory_order_relaxed) + 1;
-                count <= 8 || std::has_single_bit(count)) {
-                LOG_ERROR(Render_Vulkan,
-                          "[PostedBlit] disagree: a must_accelerate surface copy (dst {:#x}, src {:#x}) answered false; "
-                          "posted, the engine's software blit would not have run ({} so far)",
-                          dst.Address(), src.Address(), count);
+        if (copy_config.must_accelerate) {
+            // posted_blit=verify/proven-verify: check must_accelerate copy answers true.
+            RV::PostedBlitCounters::Add(RV::posted_blit_counters.compared, 1);
+            if (RV::PostedBlitDisagrees(route, accelerated)) [[unlikely]] {
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.disagree, 1);
+                static std::atomic<u64> seen{};
+                if (const u64 count = seen.fetch_add(1, std::memory_order_relaxed) + 1;
+                    count <= 8 || std::has_single_bit(count)) {
+                    LOG_ERROR(Render_Vulkan,
+                              "[PostedBlit] disagree: a must_accelerate surface copy (dst {:#x}, src {:#x}) answered "
+                              "false; posted, the engine's software blit would not have run ({} so far)",
+                              dst.Address(), src.Address(), count);
+                }
+            }
+        } else if (proof.proven) {
+            if (accelerated) {
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.proven_hit, 1);
+            } else if (!still_confirmed) {
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.proven_revoked_during_catchup, 1);
+            } else {
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.proven_disagree, 1);
+                static std::atomic<u64> proven_seen{};
+                if (const u64 count = proven_seen.fetch_add(1, std::memory_order_relaxed) + 1;
+                    count <= 8 || std::has_single_bit(count)) {
+                    LOG_ERROR(Render_Vulkan,
+                              "[PostedBlit] proven-verify disagree: a proven surface copy (dst {:#x}, src {:#x}, "
+                              "image {}) answered false while still confirmed ({} so far)",
+                              dst.Address(), src.Address(), proof.matched_entry.image_id, count);
+                }
+            }
+        }
+    }
+    if (!copy_config.must_accelerate && proven_mode && (!probed_for_proven || !proof.proven)) {
+        if (!accelerated) {
+            RV::PostedBlitCounters::Add(RV::posted_blit_counters.sw_kept_sync, 1);
+        } else if (probed_for_proven) {
+            RV::PostedBlitCounters::Add(RV::posted_blit_counters.proven_miss_accelerated, 1);
+            switch (proof.miss_reason) {
+            case CGI::ProvenMissReason::CpuOnlyMarks:
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.miss_cpu_only_marks, 1);
+                break;
+            case CGI::ProvenMissReason::NotInTable:
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.miss_not_in_table, 1);
+                break;
+            case CGI::ProvenMissReason::PendingTarget:
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.miss_pending_target, 1);
+                break;
+            case CGI::ProvenMissReason::ConcurrentUpdate:
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.miss_concurrent_update, 1);
+                break;
+            case CGI::ProvenMissReason::MapChanged:
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.miss_map_changed, 1);
+                break;
+            case CGI::ProvenMissReason::GeomOrFormat:
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.miss_geom_or_format, 1);
+                break;
+            case CGI::ProvenMissReason::Unnamed:
+            case CGI::ProvenMissReason::None:
+                RV::PostedBlitCounters::Add(RV::posted_blit_counters.miss_unnamed, 1);
+                break;
             }
         }
     }
@@ -7668,6 +7954,10 @@ bool RasterizerVulkan::TryPostBlit(const Tegra::Engines::Fermi2D::Surface& src,
     slot->blit.src = src;
     slot->blit.dst = dst;
     slot->blit.config = copy_config;
+    if (posted_draws->track_pending_targets) {
+        posted_draws->RecordPendingFermiSurface(*gpu_memory, src, slot->number);
+        posted_draws->RecordPendingFermiSurface(*gpu_memory, dst, slot->number);
+    }
     EndPostedPacket(*slot);
     return true;
 }

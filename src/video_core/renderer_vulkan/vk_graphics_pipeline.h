@@ -161,6 +161,17 @@ public:
         }
         return false;
     }
+    /// P2-B (10.257): storage image descriptors written by any graphics stage (may modify/register overlapping images on R).
+    bool HasWrittenImages() const noexcept {
+        for (const Shader::Info& info : stage_infos) {
+            for (const auto& desc : info.image_descriptors) {
+                if (desc.is_written) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
     /// docs/draw-path-plan.md 29 (PD-2 E4a) and 31 (E4e): reads, on E at the draw's place, what this pipeline's texture side
     /// will read of the game's memory for its handles, from `engine`'s constant buffer bindings, into `capture` (sealed):
     /// the words of plain texture and image descriptors (the secondary bank included) and of index programs, the block of

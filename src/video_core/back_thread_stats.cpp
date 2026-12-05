@@ -469,7 +469,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // disagreement (both must be 0) are the line's alarm. Taken every window.
     if (const RenderView::PostedBlitCounters::Snapshot blit = RenderView::posted_blit_counters.Take();
         Core::Policy::Session().posted_blit != Core::Policy::PostedBlit::Off) {
-        STATS_LINE(Perf, Basic, blit.play_failed != 0 || blit.disagree != 0, "{}",
+        STATS_LINE(Perf, Basic, blit.play_failed != 0 || blit.disagree != 0 || blit.proven_disagree != 0, "{}",
                    RenderView::FormatPostedBlit(
                        blit, static_cast<RenderView::PostedBlitMode>(Core::Policy::Session().posted_blit), seconds));
     }

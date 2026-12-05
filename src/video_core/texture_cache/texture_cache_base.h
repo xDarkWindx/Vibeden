@@ -40,6 +40,7 @@
 #include "video_core/delayed_destruction_ring.h"
 #include "video_core/texture_cache/alias_cover.h"
 #include "video_core/texture_cache/clear_cover.h"
+#include "video_core/texture_cache/confirmed_gpu_images.h"
 #include "video_core/texture_cache/collector_budget.h"
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/page_ledger.h"
@@ -205,6 +206,20 @@ public:
 
     /// Get the imageview from the graphics descriptor table in the specified index
     [[nodiscard]] ImageView& GetImageView(u32 index) noexcept;
+
+    /// P2-B: enable or disable publication to confirmed_gpu_images (clears the table when turned off).
+    void SetConfirmedGpuImagesActive(bool active) noexcept {
+        confirmed_gpu_images_active = active;
+        if (!active) {
+            confirmed_gpu_images.EvictAll();
+        }
+    }
+
+    /// P2-B: lock-free publication table of clean, single-sample GPU-modified images (valid only while mutex or
+    /// atomic seqlock reads are used).
+    [[nodiscard]] const VideoCommon::ConfirmedGpuImages::Table& ConfirmedImages() const noexcept {
+        return confirmed_gpu_images;
+    }
 
     /// Mark an image as modified from the GPU
     void MarkModification(ImageId id) noexcept;
@@ -607,6 +622,12 @@ private:
     /// Mark an image as modified from the GPU
     void MarkModification(ImageBase& image, ImageId image_id) noexcept;
 
+    /// P2-B: returns true if `image` is non-sparse, single-sample, clean, and the sole registered image over its pages.
+    [[nodiscard]] bool IsSoleRegisteredImage(ImageId image_id, const ImageBase& image) const noexcept;
+
+    /// P2-B: publishes or refreshes `image` in confirmed_gpu_images when eligible; otherwise evicts `image_id`.
+    void TryPublishConfirmedGpuImage(ImageId image_id, const ImageBase& image) noexcept;
+
     /// docs/critical-path-study.md 10.164 "Quem arma" item 2 (GR1, verify): `image` became GPU-modified (MarkModification,
     /// a join, an alias): unless forced_flushed, its guest pages arm the core's owner map, as TrackImage walks them
     /// (sparse segments, sentinel addresses skipped).
@@ -820,7 +841,8 @@ private:
     std::function<void(DAddr, u64)> external_guest_write;
     std::function<void()> external_guest_write_fallback;
     std::function<VerifyUniformWriteLog::WriteScope()> begin_external_guest_write;
-
+    bool confirmed_gpu_images_active{false};
+    VideoCommon::ConfirmedGpuImages::Table confirmed_gpu_images;
 };
 
 } // namespace VideoCommon

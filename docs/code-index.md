@@ -392,6 +392,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/texture_cache/buffer_texture_record.h` | What the draw does with the one record of a buffer-backed texture table that a one-element descriptor names |
 | `src/video_core/texture_cache/buffer_texture_view.h` | The aspect an image view was created with, as the backend reports it (Vulkan: ImageView::ViewAspectMask). |
 | `src/video_core/texture_cache/clear_cover.h` | "The clear covers the image" (docs/gpu-contract-inventory.md 7.10.8 and 7.10.11, step 1). |
+| `src/video_core/texture_cache/confirmed_gpu_images.h` | Lock-free seqlock table of clean GPU-modified images & pending target exclusions (`posted_blit=proven`, 10.256). |
 | `src/video_core/texture_cache/depth_color_conversion.h` | Which shader converter a copy between a depth and a colour image of the same bytes takes (CopyImage, ConvertImage); X8_D24 <-> A8B8G8R8 ported from Frizti/Fritchii 4f5c531. |
 | `src/video_core/texture_cache/discard_watch.h` | The alarms of the discard of contained images (docs/gpu-contract-inventory.md 7.10.18, step 2; a declared |
 | `src/video_core/texture_cache/discarded_ranges.h` | The record of the images discarded without a download (docs/gpu-contract-inventory.md 7.10.16 and 7.10.18, step 2). |

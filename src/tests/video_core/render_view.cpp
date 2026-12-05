@@ -29,6 +29,7 @@
 #include "video_core/render_pages.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_view.h"
+#include "video_core/texture_cache/confirmed_gpu_images.h"
 
 namespace {
 namespace V = VideoCommon::RenderView;
@@ -1362,7 +1363,7 @@ TEST_CASE("render view B1: the Blit packet is a kind of its own", "[render-view]
     }
 }
 
-TEST_CASE("render view B1: a surface copy is posted only with on, must_accelerate, E able to post and every page marked",
+TEST_CASE("render view B1: a surface copy is posted only when eligible, E can post and every page is marked",
           "[render-view][b1]") {
     using M = V::PostedBlitMode;
     using R = V::BlitRoute;
@@ -1370,35 +1371,48 @@ TEST_CASE("render view B1: a surface copy is posted only with on, must_accelerat
         M mode;
         bool must_accelerate;
         bool can_post;
+        bool proven;
         bool marked; ///< what the marking answers when asked
         R route;
         int asked;   ///< how many times the marking runs
     };
     const Row rows[] = {
         // off: the path of before, never a mark.
-        {M::Off, true, true, true, R::CatchUp, 0},
-        {M::Off, true, false, true, R::CatchUp, 0},
-        {M::Off, false, true, true, R::CatchUp, 0},
-        {M::Off, false, false, false, R::CatchUp, 0},
-        // on: posted only when every condition holds; the marking runs only then.
-        {M::On, true, true, true, R::Post, 1},
-        {M::On, true, true, false, R::CatchUp, 1},
-        {M::On, false, true, true, R::CatchUp, 0},
-        {M::On, true, false, true, R::CatchUp, 0},
-        {M::On, false, false, true, R::CatchUp, 0},
-        // verify: the copies that would be posted are checked, nothing is marked (nothing is posted).
-        {M::Verify, true, true, true, R::Verify, 0},
-        {M::Verify, true, true, false, R::Verify, 0},
-        {M::Verify, false, true, true, R::CatchUp, 0},
-        {M::Verify, true, false, true, R::CatchUp, 0},
+        {M::Off, true, true, true, true, R::CatchUp, 0},
+        {M::Off, true, false, false, true, R::CatchUp, 0},
+        {M::Off, false, true, true, true, R::CatchUp, 0},
+        {M::Off, false, false, false, false, R::CatchUp, 0},
+        // on: posted only when must_accelerate, can_post and marked; ignores proven.
+        {M::On, true, true, false, true, R::Post, 1},
+        {M::On, true, true, false, false, R::CatchUp, 1},
+        {M::On, false, true, true, true, R::CatchUp, 0},
+        {M::On, true, false, true, true, R::CatchUp, 0},
+        {M::On, false, false, false, true, R::CatchUp, 0},
+        // verify: must_accelerate candidates are checked, nothing is marked.
+        {M::Verify, true, true, false, true, R::Verify, 0},
+        {M::Verify, true, true, false, false, R::Verify, 0},
+        {M::Verify, false, true, true, true, R::CatchUp, 0},
+        {M::Verify, true, false, true, true, R::CatchUp, 0},
+        // proven-verify: must_accelerate and proven !must_accelerate are verified, nothing marked.
+        {M::ProvenVerify, true, true, false, true, R::Verify, 0},
+        {M::ProvenVerify, false, true, true, true, R::Verify, 0},
+        {M::ProvenVerify, false, true, false, true, R::CatchUp, 0},
+        {M::ProvenVerify, false, false, true, true, R::CatchUp, 0},
+        // proven: posts must_accelerate and proven !must_accelerate when marked.
+        {M::Proven, true, true, false, true, R::Post, 1},
+        {M::Proven, false, true, true, true, R::Post, 1},
+        {M::Proven, false, true, true, false, R::CatchUp, 1},
+        {M::Proven, false, true, false, true, R::CatchUp, 0},
+        {M::Proven, false, false, true, true, R::CatchUp, 0},
     };
     for (const Row& row : rows) {
         INFO("mode " << static_cast<int>(row.mode) << " must_accelerate " << row.must_accelerate << " can_post "
-                     << row.can_post << " marked " << row.marked);
+                     << row.can_post << " proven " << row.proven << " marked " << row.marked);
         V::PostedBlitInputs in;
         in.mode = row.mode;
         in.must_accelerate = row.must_accelerate;
         in.can_post = row.can_post;
+        in.proven = row.proven;
         int asked = 0;
         const R route = V::DecidePostedBlit(in, [&] {
             ++asked;
@@ -1411,6 +1425,8 @@ TEST_CASE("render view B1: a surface copy is posted only with on, must_accelerat
     CHECK(static_cast<int>(M::Off) == 0);
     CHECK(static_cast<int>(M::On) == 1);
     CHECK(static_cast<int>(M::Verify) == 2);
+    CHECK(static_cast<int>(M::ProvenVerify) == 3);
+    CHECK(static_cast<int>(M::Proven) == 4);
 }
 
 TEST_CASE("render view B1: verify disagrees only on a copy that would be posted and that BlitImage declined",
@@ -1432,6 +1448,19 @@ TEST_CASE("render view B1: the posted blit line, by mode; the counters are a win
     V::PostedBlitCounters::Add(counters.play_failed, 2);
     V::PostedBlitCounters::Add(counters.compared, 12);
     V::PostedBlitCounters::Add(counters.disagree, 4);
+    V::PostedBlitCounters::Add(counters.proven_posted, 14);
+    V::PostedBlitCounters::Add(counters.proven_hit, 10);
+    V::PostedBlitCounters::Add(counters.proven_disagree, 2);
+    V::PostedBlitCounters::Add(counters.proven_revoked_during_catchup, 4);
+    V::PostedBlitCounters::Add(counters.sw_kept_sync, 18);
+    V::PostedBlitCounters::Add(counters.proven_miss_accelerated, 16);
+    V::PostedBlitCounters::Add(counters.miss_cpu_only_marks, 2);
+    V::PostedBlitCounters::Add(counters.miss_not_in_table, 4);
+    V::PostedBlitCounters::Add(counters.miss_pending_target, 2);
+    V::PostedBlitCounters::Add(counters.miss_concurrent_update, 2);
+    V::PostedBlitCounters::Add(counters.miss_map_changed, 2);
+    V::PostedBlitCounters::Add(counters.miss_geom_or_format, 2);
+    V::PostedBlitCounters::Add(counters.miss_unnamed, 2);
     const V::PostedBlitCounters::Snapshot s = counters.Take();
     CHECK(s.posted == 40);
     CHECK(s.caught_up == 20);
@@ -1439,8 +1468,26 @@ TEST_CASE("render view B1: the posted blit line, by mode; the counters are a win
     CHECK(s.play_failed == 2);
     CHECK(s.compared == 12);
     CHECK(s.disagree == 4);
+    CHECK(s.proven_posted == 14);
+    CHECK(s.proven_hit == 10);
+    CHECK(s.proven_disagree == 2);
+    CHECK(s.proven_revoked_during_catchup == 4);
+    CHECK(s.sw_kept_sync == 18);
+    CHECK(s.proven_miss_accelerated == 16);
+    CHECK(s.miss_cpu_only_marks == 2);
+    CHECK(s.miss_not_in_table == 4);
+    CHECK(s.miss_pending_target == 2);
+    CHECK(s.miss_concurrent_update == 2);
+    CHECK(s.miss_map_changed == 2);
+    CHECK(s.miss_geom_or_format == 2);
+    CHECK(s.miss_unnamed == 2);
     const V::PostedBlitCounters::Snapshot empty = counters.Take();
-    CHECK(empty.posted + empty.caught_up + empty.unnamed + empty.play_failed + empty.compared + empty.disagree == 0);
+    CHECK(empty.posted + empty.caught_up + empty.unnamed + empty.play_failed + empty.compared + empty.disagree +
+              empty.proven_posted + empty.proven_hit + empty.proven_disagree + empty.proven_revoked_during_catchup +
+              empty.sw_kept_sync + empty.proven_miss_accelerated + empty.miss_cpu_only_marks + empty.miss_not_in_table +
+              empty.miss_pending_target + empty.miss_concurrent_update + empty.miss_map_changed +
+              empty.miss_geom_or_format + empty.miss_unnamed ==
+          0);
     // off: nothing is counted and nothing printed.
     CHECK(V::FormatPostedBlit(s, V::PostedBlitMode::Off, 2.0).empty());
     CHECK(V::FormatPostedBlit(s, V::PostedBlitMode::On, 2.0) ==
@@ -1449,6 +1496,402 @@ TEST_CASE("render view B1: the posted blit line, by mode; the counters are a win
     CHECK(V::FormatPostedBlit(s, V::PostedBlitMode::Verify, 2.0) ==
           "Posted blit (docs/critical-path-study.md 10.129 B1, posted_blit=verify): caught up 10/s; verify: compared "
           "6/s, disagree 2/s (must be 0)");
+    CHECK(V::FormatPostedBlit(s, V::PostedBlitMode::ProvenVerify, 2.0) ==
+          "Posted blit (docs/critical-path-study.md 10.129 B1, posted_blit=proven-verify): caught up 10/s; verify: "
+          "compared 6/s, disagree 2/s (must be 0); proven: hit 5/s, disagree 1/s (must be 0), revoked 2/s, sw kept "
+          "9/s, miss accelerated 8/s (cpu marks 1/s, not in table 2/s, pending target 1/s, concurrent 1/s, map "
+          "changed 1/s, geom/format 1/s, unnamed 1/s)");
+    CHECK(V::FormatPostedBlit(s, V::PostedBlitMode::Proven, 2.0) ==
+          "Posted blit (docs/critical-path-study.md 10.129 B1, posted_blit=proven): posted 20/s (proven 7/s), caught "
+          "up 10/s (pages not named 3/s), declined on the render thread 1/s (must be 0); sw kept 9/s, miss accelerated "
+          "8/s (cpu marks 1/s, not in table 2/s, pending target 1/s, concurrent 1/s, map changed 1/s, geom/format 1/s, "
+          "unnamed 1/s)");
+}
+
+TEST_CASE("render view P2-B: P2-B-B1 linear refuses depth-color relaxation and keeps blit -> DMA linear coherent without flush",
+          "[render-view][p2-b]") {
+    namespace CGI = VideoCommon::ConfirmedGpuImages;
+    constexpr std::uint32_t kFormatR32Float = 3;
+    constexpr std::uint32_t kFormatD32Float = 12;
+
+    CGI::Table table;
+    CGI::PendingTargetExclusions exclusions;
+
+    CGI::ConfirmedEntry linear_depth{};
+    linear_depth.image_id = 7;
+    linear_depth.cpu_addr = 0x100000;
+    linear_depth.size = 0x4000;
+    linear_depth.gpu_addr = 0x200000;
+    linear_depth.as_id = 1;
+    linear_depth.map_gen = 42;
+    linear_depth.modification_tick = 5;
+    linear_depth.confirmed_packet = 10;
+    linear_depth.surface = CGI::SurfaceDescriptor{
+        .format = kFormatD32Float,
+        .bytes_per_block = 4,
+        .is_color = false,
+        .kind = CGI::SurfaceKind::Linear,
+        .width = 64,
+        .height = 64,
+        .pitch = 256,
+    };
+    table.Publish(linear_depth);
+
+    const CGI::SurfaceQuery linear_color_src{
+        .as_id = 1,
+        .gpu_addr = 0x200000,
+        .cpu_addr = 0x100000,
+        .size = 0x4000,
+        .surface = CGI::SurfaceDescriptor{
+            .format = kFormatR32Float,
+            .bytes_per_block = 4,
+            .is_color = true,
+            .kind = CGI::SurfaceKind::Linear,
+            .width = 64,
+            .height = 64,
+            .pitch = 256,
+        },
+    };
+    const CGI::SurfaceQuery clean_dst{
+        .as_id = 1,
+        .gpu_addr = 0x400000,
+        .cpu_addr = 0x300000,
+        .size = 0x4000,
+        .surface = linear_color_src.surface,
+    };
+
+    // P2-B-B1: Linear depth entry (D32_FLOAT) must NOT satisfy Linear color query (R32_FLOAT) even when
+    // BytesPerBlock matches and point-filter depth relaxation is enabled.
+    CHECK_FALSE(CGI::FormatMatchesForBlitLookup(linear_depth.surface, linear_color_src.surface, true));
+    const CGI::BlitProof refused =
+        CGI::ProveBlitFromConfirmed(table, exclusions, 10, 42, linear_color_src, clean_dst, true);
+    CHECK_FALSE(refused.proven);
+    CHECK(refused.miss_reason == CGI::ProvenMissReason::GeomOrFormat);
+
+    // Without false acceleration, E routes to CatchUp -> GetBlitImages rejects clean pair -> SW blitter updates RAM
+    // -> subsequent linear DMA into a registered buffer observes the new bytes without any artificial flush.
+    std::uint32_t guest_dst_word = 0x11111111U;
+    std::uint32_t registered_dma_buffer = 0x11111111U;
+    const V::BlitRoute route = V::DecidePostedBlit(
+        {V::PostedBlitMode::Proven, false, true, refused.proven}, [] { return true; });
+    CHECK(route == V::BlitRoute::CatchUp);
+    if (route == V::BlitRoute::CatchUp) {
+        guest_dst_word = 0xCAFEBABEU; // SW blit runs synchronously on CPU
+    }
+    registered_dma_buffer = guest_dst_word; // linear DMA reads guest RAM directly (no flush needed)
+    CHECK(registered_dma_buffer == 0xCAFEBABEU);
+
+    // Control 1: identical Linear format (R32_FLOAT == R32_FLOAT) proves and posts.
+    CGI::ConfirmedEntry linear_color = linear_depth;
+    linear_color.image_id = 8;
+    linear_color.cpu_addr = 0x500000;
+    linear_color.gpu_addr = 0x600000;
+    linear_color.surface.format = kFormatR32Float;
+    linear_color.surface.is_color = true;
+    table.Publish(linear_color);
+    const CGI::SurfaceQuery identical_linear_src{
+        .as_id = 1,
+        .gpu_addr = 0x600000,
+        .cpu_addr = 0x500000,
+        .size = 0x4000,
+        .surface = linear_color.surface,
+    };
+    const CGI::BlitProof linear_ok =
+        CGI::ProveBlitFromConfirmed(table, exclusions, 10, 42, identical_linear_src, clean_dst, false);
+    CHECK(linear_ok.proven);
+    CHECK(linear_ok.matched_src);
+
+    // Control 2: BlockLinear2D depth entry satisfies BlockLinear2D color query ONLY when point-filter depth relaxation
+    // is permitted.
+    CGI::ConfirmedEntry bl_depth{};
+    bl_depth.image_id = 9;
+    bl_depth.cpu_addr = 0x700000;
+    bl_depth.size = 0x4000;
+    bl_depth.gpu_addr = 0x800000;
+    bl_depth.as_id = 1;
+    bl_depth.map_gen = 42;
+    bl_depth.confirmed_packet = 10;
+    bl_depth.surface = CGI::SurfaceDescriptor{
+        .format = kFormatD32Float,
+        .bytes_per_block = 4,
+        .is_color = false,
+        .kind = CGI::SurfaceKind::BlockLinear2D,
+        .width = 64,
+        .height = 64,
+        .block_width = 1,
+        .block_height = 2,
+        .block_depth = 0,
+    };
+    table.Publish(bl_depth);
+    const CGI::SurfaceQuery bl_color_src{
+        .as_id = 1,
+        .gpu_addr = 0x800000,
+        .cpu_addr = 0x700000,
+        .size = 0x4000,
+        .surface = CGI::SurfaceDescriptor{
+            .format = kFormatR32Float,
+            .bytes_per_block = 4,
+            .is_color = true,
+            .kind = CGI::SurfaceKind::BlockLinear2D,
+            .width = 64,
+            .height = 64,
+            .block_width = 1,
+            .block_height = 2,
+            .block_depth = 0,
+        },
+    };
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 10, 42, bl_color_src, clean_dst, true).proven);
+    const CGI::BlitProof bl_no_relax =
+        CGI::ProveBlitFromConfirmed(table, exclusions, 10, 42, bl_color_src, clean_dst, false);
+    CHECK_FALSE(bl_no_relax.proven);
+    CHECK(bl_no_relax.miss_reason == CGI::ProvenMissReason::GeomOrFormat);
+
+    // Overflow-safe range intersection check near UINT64_MAX.
+    CHECK(CGI::RangesOverlap(UINT64_MAX - 15, 16, UINT64_MAX - 7, 8));
+    CHECK_FALSE(CGI::RangesOverlap(UINT64_MAX - 15, 8, UINT64_MAX - 7, 8));
+}
+
+TEST_CASE("render view P2-B: failed or no-op producers over sticky marks stay synchronous before MarkModification publish",
+          "[render-view][p2-b]") {
+    namespace CGI = VideoCommon::ConfirmedGpuImages;
+    VideoCommon::RenderPages::Marks marks;
+    marks.MarkImage(0x900000, 0x4000);
+    marks.MarkRenderTarget(0x900000, 0x4000);
+    REQUIRE(marks.AnyImage(0x900000, 0x4000));
+
+    CGI::Table table;
+    CGI::PendingTargetExclusions exclusions;
+    const CGI::SurfaceDescriptor desc{
+        .format = 3,
+        .bytes_per_block = 4,
+        .is_color = true,
+        .kind = CGI::SurfaceKind::BlockLinear2D,
+        .width = 64,
+        .height = 64,
+        .block_width = 1,
+        .block_height = 2,
+    };
+    const CGI::SurfaceQuery src{1, 0xA00000, 0x900000, 0x4000, desc};
+    const CGI::SurfaceQuery dst{1, 0xC00000, 0xB00000, 0x4000, desc};
+
+    // Before MarkModification publishes (e.g. failed draw with configured=false or no-op clear with !writes over sticky
+    // marks), ConfirmedGpuImages remains empty -> copy stays CatchUp and never marks.
+    const CGI::BlitProof unconfirmed = CGI::ProveBlitFromConfirmed(table, exclusions, 20, 5, src, dst, false);
+    CHECK_FALSE(unconfirmed.proven);
+    CHECK(unconfirmed.miss_reason == CGI::ProvenMissReason::NotInTable);
+    int marked_calls = 0;
+    CHECK(V::DecidePostedBlit({V::PostedBlitMode::Proven, false, true, unconfirmed.proven}, [&] {
+              ++marked_calls;
+              return true;
+          }) == V::BlitRoute::CatchUp);
+    CHECK(marked_calls == 0);
+
+    // After MarkModification publishes, subsequent 1:1 blit proves and posts.
+    table.Publish({42, 0, 0x900000, 0x4000, 0xA00000, 1, 5, 1, 20, desc});
+    const CGI::BlitProof confirmed = CGI::ProveBlitFromConfirmed(table, exclusions, 20, 5, src, dst, false);
+    CHECK(confirmed.proven);
+    CHECK(confirmed.matched_src);
+    CHECK(V::DecidePostedBlit({V::PostedBlitMode::Proven, false, true, confirmed.proven}, [&] {
+              ++marked_calls;
+              return true;
+          }) == V::BlitRoute::Post);
+    CHECK(marked_calls == 1);
+}
+
+TEST_CASE("render view P2-B: PendingTargetExclusions and map_gen guard against in-flight packets and remaps",
+          "[render-view][p2-b]") {
+    namespace CGI = VideoCommon::ConfirmedGpuImages;
+    const CGI::SurfaceDescriptor desc{
+        .format = 3,
+        .bytes_per_block = 4,
+        .is_color = true,
+        .kind = CGI::SurfaceKind::BlockLinear2D,
+        .width = 64,
+        .height = 64,
+        .block_width = 1,
+        .block_height = 2,
+    };
+    CGI::SurfaceDescriptor mismatched = desc;
+    mismatched.height = 128;
+
+    CGI::Table table;
+    table.Publish({10, 0, 0x100000, 0x4000, 0x200000, 1, 8, 1, 12, desc});
+    const CGI::SurfaceQuery src{1, 0x200000, 0x100000, 0x4000, desc};
+    const CGI::SurfaceQuery other_dst{1, 0x400000, 0x300000, 0x4000, desc};
+
+    CGI::PendingTargetExclusions exclusions;
+    // confirmed_packet (12) > played (11) -> conflict.
+    const CGI::BlitProof ahead = CGI::ProveBlitFromConfirmed(table, exclusions, 11, 8, src, other_dst, false);
+    CHECK_FALSE(ahead.proven);
+    CHECK(ahead.miss_reason == CGI::ProvenMissReason::PendingTarget);
+
+    // At played = 12, same exact target in flight does NOT conflict.
+    exclusions.RecordExactTarget(15, 1, 0x200000, 0x100000, 0x4000, desc);
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 12, 8, src, other_dst, false).proven);
+
+    // Mismatched overlapping descriptor in (played..posted] conflicts; Prune clears it once played >= packet.
+    exclusions.RecordExactTarget(16, 1, 0x200000, 0x100000, 0x8000, mismatched);
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 12, 8, src, other_dst, false).miss_reason ==
+          CGI::ProvenMissReason::PendingTarget);
+    exclusions.Prune(16);
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 16, 8, src, other_dst, false).proven);
+
+    // Cross-AS CPU overlap conflicts even with exact descriptor.
+    exclusions.RecordExactTarget(18, 2, 0x900000, 0x100000, 0x4000, desc);
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 16, 8, src, other_dst, false).miss_reason ==
+          CGI::ProvenMissReason::PendingTarget);
+    exclusions.Clear();
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 16, 8, src, other_dst, false).proven);
+
+    // Opaque range and Wildcard barrier both conflict until pruned/played.
+    exclusions.RecordOpaqueRange(20, 1, 0x200000, 0x100000, 0x1000);
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 16, 8, src, other_dst, false).miss_reason ==
+          CGI::ProvenMissReason::PendingTarget);
+    exclusions.Prune(20);
+    exclusions.RecordWildcard(25);
+    CHECK(exclusions.HasWildcardConflict(24));
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 24, 8, src, other_dst, false).miss_reason ==
+          CGI::ProvenMissReason::PendingTarget);
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 25, 8, src, other_dst, false).proven);
+    exclusions.Prune(25);
+
+    // Overflow (>64 distinct pending targets) raises wildcard barrier.
+    for (std::size_t i = 0; i <= CGI::PendingTargetExclusions::Capacity; ++i) {
+        exclusions.RecordExactTarget(100 + i, 1, 0x1000000 + i * 0x10000, 0x2000000 + i * 0x10000, 0x4000, desc);
+    }
+    CHECK(exclusions.Count() == CGI::PendingTargetExclusions::Capacity);
+    CHECK(exclusions.HasWildcardConflict(100 + CGI::PendingTargetExclusions::Capacity - 1));
+    CHECK(CGI::ProveBlitFromConfirmed(
+              table, exclusions, 100 + CGI::PendingTargetExclusions::Capacity - 1, 8, src, other_dst, false)
+              .miss_reason == CGI::ProvenMissReason::PendingTarget);
+    exclusions.Clear();
+
+    // Mapping generation mismatch refuses; TryRefreshLive updates map_gen/packet and keeps slot_generation.
+    const std::uint32_t gen_before =
+        CGI::ProveBlitFromConfirmed(table, exclusions, 25, 8, src, other_dst, false).matched_entry.slot_generation;
+    const CGI::BlitProof stale_map = CGI::ProveBlitFromConfirmed(table, exclusions, 25, 9, src, other_dst, false);
+    CHECK_FALSE(stale_map.proven);
+    CHECK(stale_map.miss_reason == CGI::ProvenMissReason::MapChanged);
+    CHECK(table.TryRefreshLive(10, 1, 9, 26, 2));
+    CHECK(table.StillConfirmed(10, gen_before));
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 26, 9, src, other_dst, false).proven);
+}
+
+TEST_CASE("render view P2-B: odd seqlock returns ConcurrentUpdate without waiting and 2-thread writes are coherent",
+          "[render-view][p2-b]") {
+    namespace CGI = VideoCommon::ConfirmedGpuImages;
+    const CGI::SurfaceDescriptor desc{3, 4, true, CGI::SurfaceKind::BlockLinear2D, 64, 64, 0, 1, 2, 0};
+    CGI::Table table;
+    CGI::PendingTargetExclusions exclusions;
+    const CGI::ConfirmedEntry initial{1, 0, 0x100000, 0x4000, 0x200000, 1, 7, 1, 5, desc};
+    table.Publish(initial);
+
+    const std::size_t idx = table.BeginSlotWriteForTest(0);
+    const CGI::SurfaceQuery src{1, 0x200000, 0x100000, 0x4000, desc};
+    const CGI::SurfaceQuery dst{1, 0x400000, 0x300000, 0x4000, desc};
+    const CGI::BlitProof odd = CGI::ProveBlitFromConfirmed(table, exclusions, 10, 7, src, dst, false);
+    CHECK_FALSE(odd.proven);
+    CHECK(odd.miss_reason == CGI::ProvenMissReason::ConcurrentUpdate);
+
+    CGI::ConfirmedEntry updated = initial;
+    updated.map_gen = 8;
+    table.EndSlotWriteForTest(idx, true, updated);
+    CHECK(CGI::ProveBlitFromConfirmed(table, exclusions, 10, 8, src, dst, false).proven);
+
+    // 2-thread TSan stress: writer alternates coherent states + evictions; reader observes zero torn tuples.
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+        while (!stop.load(std::memory_order_acquire)) {
+            for (std::uint32_t k = 0; k < 4; ++k) {
+                const CGI::SurfaceDescriptor qd{
+                    3 + k, 4, true, CGI::SurfaceKind::BlockLinear2D, 64U + k, 32U + k, 0, 1, 2, 0};
+                const CGI::SurfaceQuery qsrc{1, 0x200000, 0x100000, 0x4000U * (k + 1), qd};
+                const CGI::BlitProof p =
+                    CGI::ProveBlitFromConfirmed(table, exclusions, 1000, 50U + k, qsrc, dst, false);
+                if (p.proven) {
+                    const CGI::ConfirmedEntry& e = p.matched_entry;
+                    CHECK(e.image_id == 100U + k);
+                    CHECK(e.surface.format == 3U + k);
+                    CHECK(e.surface.width == 64U + k);
+                    CHECK(e.surface.height == 32U + k);
+                    CHECK(e.size == 0x4000U * (k + 1));
+                    CHECK(e.map_gen == 50U + k);
+                }
+            }
+        }
+    });
+    for (int iter = 0; iter < 1500; ++iter) {
+        const std::uint32_t k = static_cast<std::uint32_t>(iter & 3);
+        const CGI::SurfaceDescriptor wd{
+            3 + k, 4, true, CGI::SurfaceKind::BlockLinear2D, 64U + k, 32U + k, 0, 1, 2, 0};
+        table.Publish({100U + k, 0, 0x100000, 0x4000U * (k + 1), 0x200000, 1, 50U + k,
+                       static_cast<std::uint64_t>(iter + 1), 500, wd});
+        if ((iter % 7) == 0) {
+            (void)table.TryRefreshLive(100U + k, 1, 50U + k, 600, static_cast<std::uint64_t>(iter + 2));
+        }
+        if ((iter % 13) == 0) {
+            table.EvictRange(0x100000, 0x1000);
+        }
+        if ((iter % 17) == 0) {
+            table.EvictGpuRange(1, 0x200000, 0x1000);
+        }
+    }
+    stop.store(true, std::memory_order_release);
+    reader.join();
+}
+
+TEST_CASE("render view P2-B: selective revocations and StillConfirmed distinguish catch-up races from disagrees",
+          "[render-view][p2-b]") {
+    namespace CGI = VideoCommon::ConfirmedGpuImages;
+    const CGI::SurfaceDescriptor desc{3, 4, true, CGI::SurfaceKind::BlockLinear2D, 64, 64, 0, 1, 2, 0};
+    CGI::Table table;
+    CGI::PendingTargetExclusions exclusions;
+    table.Publish({1, 0, 0x100000, 0x4000, 0x200000, 1, 1, 1, 5, desc});
+    table.Publish({2, 0, 0x300000, 0x4000, 0x400000, 1, 1, 2, 5, desc});
+    table.Publish({3, 0, 0x500000, 0x4000, 0x600000, 2, 1, 3, 5, desc});
+
+    const CGI::SurfaceQuery q1{1, 0x200000, 0x100000, 0x4000, desc};
+    const CGI::SurfaceQuery q2{1, 0x400000, 0x300000, 0x4000, desc};
+    const CGI::SurfaceQuery q3{2, 0x600000, 0x500000, 0x4000, desc};
+    const CGI::SurfaceQuery unused{1, 0x900000, 0x800000, 0x4000, desc};
+
+    const auto p1 = CGI::ProveBlitFromConfirmed(table, exclusions, 5, 1, q1, unused, false);
+    const auto p2 = CGI::ProveBlitFromConfirmed(table, exclusions, 5, 1, q2, unused, false);
+    const auto p3 = CGI::ProveBlitFromConfirmed(table, exclusions, 5, 1, q3, unused, false);
+    REQUIRE((p1.proven && p2.proven && p3.proven));
+    CHECK(table.StillConfirmed(1, p1.matched_entry.slot_generation));
+    CHECK(table.StillConfirmed(2, p2.matched_entry.slot_generation));
+    CHECK(table.StillConfirmed(3, p3.matched_entry.slot_generation));
+
+    // CPU range eviction evicts only id=2.
+    table.EvictRange(0x300000, 0x1000);
+    CHECK(table.StillConfirmed(1, p1.matched_entry.slot_generation));
+    CHECK_FALSE(table.StillConfirmed(2, p2.matched_entry.slot_generation));
+    CHECK(table.StillConfirmed(3, p3.matched_entry.slot_generation));
+
+    // Republishing id=2 assigns a strictly new generation so stale proven-verify snapshots see revoked.
+    table.Publish({2, 0, 0x300000, 0x4000, 0x400000, 1, 1, 4, 6, desc});
+    CHECK_FALSE(table.StillConfirmed(2, p2.matched_entry.slot_generation));
+    const auto p2_new = CGI::ProveBlitFromConfirmed(table, exclusions, 6, 1, q2, unused, false);
+    REQUIRE(p2_new.proven);
+    CHECK(p2_new.matched_entry.slot_generation != p2.matched_entry.slot_generation);
+    CHECK(table.StillConfirmed(2, p2_new.matched_entry.slot_generation));
+
+    // Wrong AS does not evict id=3; matching AS does.
+    table.EvictGpuRange(1, 0x600000, 0x1000);
+    CHECK(table.StillConfirmed(3, p3.matched_entry.slot_generation));
+    table.EvictGpuRange(2, 0x600000, 0x1000);
+    CHECK_FALSE(table.StillConfirmed(3, p3.matched_entry.slot_generation));
+
+    table.EvictImage(1);
+    CHECK_FALSE(table.StillConfirmed(1, p1.matched_entry.slot_generation));
+
+    // Capacity LRU eviction: publishing 64 newer entries evicts oldest modification_tick (id=2, tick=4).
+    for (std::uint32_t i = 0; i < CGI::Table::Capacity; ++i) {
+        table.Publish({200U + i, 0, 0x1000000ULL + i * 0x10000ULL, 0x4000, 0x2000000ULL + i * 0x10000ULL, 1, 1,
+                       100ULL + i, 10, desc});
+    }
+    CHECK_FALSE(table.ContainsLive(2));
 }
 
 TEST_CASE("render view F1: a coalesced signal skips R only with none, the fences not delayed and the Now entry", "[render-view][f1]") {

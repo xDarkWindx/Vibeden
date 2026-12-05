@@ -1927,7 +1927,22 @@ private:
 /// BlitImage declines a copy only when GetBlitImages finds no image and the copy is not must_accelerate; a
 /// must_accelerate copy always gets its images, so the engine's software fallback can never be needed for it. The
 /// values are core/policy_registry.h PostedBlit's.
-enum class PostedBlitMode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+enum class PostedBlitMode : std::uint8_t { Off = 0, On = 1, Verify = 2, ProvenVerify = 3, Proven = 4 };
+[[nodiscard]] constexpr const char* PostedBlitModeName(PostedBlitMode mode) noexcept {
+    switch (mode) {
+    case PostedBlitMode::Off:
+        return "off";
+    case PostedBlitMode::On:
+        return "on";
+    case PostedBlitMode::Verify:
+        return "verify";
+    case PostedBlitMode::ProvenVerify:
+        return "proven-verify";
+    case PostedBlitMode::Proven:
+        return "proven";
+    }
+    return "off";
+}
 /// What E does with one surface copy.
 enum class BlitRoute : std::uint8_t {
     CatchUp, ///< the path of before: R caught up, BlitImage on E, its answer to the engine
@@ -1938,23 +1953,30 @@ struct PostedBlitInputs {
     PostedBlitMode mode{PostedBlitMode::Off};
     bool must_accelerate{}; ///< the copy's Fermi2D::Config::must_accelerate
     bool can_post{};        ///< E with R's view attached (the test BeginPostedPacket makes)
+    bool proven{};          ///< P2-B: !must_accelerate copy proven GPU-accelerated by ConfirmedGpuImages
 };
 /// `mark_surfaces()` marks the pages of both surfaces as a posted packet's (sticky, so a page marked for a copy that is not
 /// posted after all only makes later checks stricter) and answers whether every page was named in a stable mapping
-/// generation. It runs only for a copy that would be posted with the mode on, before the post: a page not named would
-/// let a stream write or an exact flush miss the packet, so the copy then takes the path of before.
+/// generation. It runs only for a copy that would be posted with the mode on/proven, before the post: a page not named
+/// would let a stream write or an exact flush miss the packet, so the copy then takes the path of before.
 template <class MarkSurfaces>
 [[nodiscard]] constexpr BlitRoute DecidePostedBlit(const PostedBlitInputs& in, MarkSurfaces&& mark_surfaces) {
-    if (in.mode == PostedBlitMode::Off || !in.must_accelerate || !in.can_post) {
+    if (in.mode == PostedBlitMode::Off || !in.can_post) {
         return BlitRoute::CatchUp;
     }
-    if (in.mode == PostedBlitMode::Verify) {
+    const bool eligible =
+        in.must_accelerate ||
+        ((in.mode == PostedBlitMode::Proven || in.mode == PostedBlitMode::ProvenVerify) && in.proven);
+    if (!eligible) {
+        return BlitRoute::CatchUp;
+    }
+    if (in.mode == PostedBlitMode::Verify || in.mode == PostedBlitMode::ProvenVerify) {
         return BlitRoute::Verify;
     }
     return mark_surfaces() ? BlitRoute::Post : BlitRoute::CatchUp;
 }
-/// verify: a copy that would have been posted whose BlitImage answered false. Posted, the engine would not have run its
-/// software blit, so the image would differ.
+/// verify/proven-verify: a copy that would have been posted whose BlitImage answered false. Posted, the engine would not
+/// have run its software blit, so the image would differ.
 [[nodiscard]] constexpr bool PostedBlitDisagrees(BlitRoute route, bool accelerated) noexcept {
     return route == BlitRoute::Verify && !accelerated;
 }
@@ -1962,15 +1984,32 @@ template <class MarkSurfaces>
 /// posted_blit, the counters of the "Posted blit" line (printed while the mode is not off). Written by E at its surface
 /// copies and by R at a played Blit packet (relaxed), taken by the report.
 struct PostedBlitCounters {
-    std::atomic<std::uint64_t> posted{};      ///< on: copies posted (E did not catch R up for them)
-    std::atomic<std::uint64_t> caught_up{};   ///< copies that took the path of before, whatever the reason
-    std::atomic<std::uint64_t> unnamed{};     ///< on: ... of them, a candidate with a page not named in a stable mapping
-    std::atomic<std::uint64_t> play_failed{}; ///< on: posted copies whose BlitImage answered false on R (must be 0)
-    std::atomic<std::uint64_t> compared{};    ///< verify: copies that would have been posted, their answer checked
-    std::atomic<std::uint64_t> disagree{};    ///< verify: ... that answered false (must be 0)
+    std::atomic<std::uint64_t> posted{};                     ///< on/proven: copies posted (E did not catch R up for them)
+    std::atomic<std::uint64_t> caught_up{};                  ///< copies that took the path of before, whatever the reason
+    std::atomic<std::uint64_t> unnamed{};                    ///< on/proven: ... of them, a candidate with an unnamed page
+    std::atomic<std::uint64_t> play_failed{};                ///< on/proven: posted copies declined on R (must be 0)
+    std::atomic<std::uint64_t> compared{};                   ///< verify/proven-verify: must_accelerate copies compared
+    std::atomic<std::uint64_t> disagree{};                   ///< verify/proven-verify: must_accelerate that answered false
+    std::atomic<std::uint64_t> proven_posted{};              ///< proven: !must_accelerate copies proven and posted
+    std::atomic<std::uint64_t> proven_hit{};                 ///< proven-verify: !must_accelerate proven copies confirmed true
+    std::atomic<std::uint64_t> proven_disagree{};            ///< proven-verify: !must_accelerate proven copies still confirmed yet false
+    std::atomic<std::uint64_t> proven_revoked_during_catchup{}; ///< proven-verify: proof evicted/changed while catching up
+    std::atomic<std::uint64_t> sw_kept_sync{};               ///< proven*/sw: !must_accelerate copies that declined GPU acceleration
+    std::atomic<std::uint64_t> proven_miss_accelerated{};    ///< proven*: unproven !must_accelerate copies that accelerated synchronously
+    std::atomic<std::uint64_t> miss_cpu_only_marks{};
+    std::atomic<std::uint64_t> miss_not_in_table{};
+    std::atomic<std::uint64_t> miss_pending_target{};
+    std::atomic<std::uint64_t> miss_concurrent_update{};
+    std::atomic<std::uint64_t> miss_map_changed{};
+    std::atomic<std::uint64_t> miss_geom_or_format{};
+    std::atomic<std::uint64_t> miss_unnamed{};
 
     struct Snapshot {
         std::uint64_t posted{}, caught_up{}, unnamed{}, play_failed{}, compared{}, disagree{};
+        std::uint64_t proven_posted{}, proven_hit{}, proven_disagree{}, proven_revoked_during_catchup{};
+        std::uint64_t sw_kept_sync{}, proven_miss_accelerated{};
+        std::uint64_t miss_cpu_only_marks{}, miss_not_in_table{}, miss_pending_target{};
+        std::uint64_t miss_concurrent_update{}, miss_map_changed{}, miss_geom_or_format{}, miss_unnamed{};
     };
     [[nodiscard]] Snapshot Take() {
         const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
@@ -1981,6 +2020,19 @@ struct PostedBlitCounters {
         s.play_failed = take(play_failed);
         s.compared = take(compared);
         s.disagree = take(disagree);
+        s.proven_posted = take(proven_posted);
+        s.proven_hit = take(proven_hit);
+        s.proven_disagree = take(proven_disagree);
+        s.proven_revoked_during_catchup = take(proven_revoked_during_catchup);
+        s.sw_kept_sync = take(sw_kept_sync);
+        s.proven_miss_accelerated = take(proven_miss_accelerated);
+        s.miss_cpu_only_marks = take(miss_cpu_only_marks);
+        s.miss_not_in_table = take(miss_not_in_table);
+        s.miss_pending_target = take(miss_pending_target);
+        s.miss_concurrent_update = take(miss_concurrent_update);
+        s.miss_map_changed = take(miss_map_changed);
+        s.miss_geom_or_format = take(miss_geom_or_format);
+        s.miss_unnamed = take(miss_unnamed);
         return s;
     }
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
@@ -2000,14 +2052,32 @@ inline PostedBlitCounters posted_blit_counters;
     const auto per_s = [seconds](std::uint64_t count) {
         return Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
     };
+    const auto miss_breakdown = [&] {
+        return " (cpu marks " + per_s(s.miss_cpu_only_marks) + ", not in table " + per_s(s.miss_not_in_table) +
+               ", pending target " + per_s(s.miss_pending_target) + ", concurrent " + per_s(s.miss_concurrent_update) +
+               ", map changed " + per_s(s.miss_map_changed) + ", geom/format " + per_s(s.miss_geom_or_format) +
+               ", unnamed " + per_s(s.miss_unnamed) + ")";
+    };
     std::string line = std::string{"Posted blit (docs/critical-path-study.md 10.129 B1, posted_blit="} +
-                       (mode == PostedBlitMode::On ? "on" : "verify") + "): ";
+                       PostedBlitModeName(mode) + "): ";
     if (mode == PostedBlitMode::On) {
         line += "posted " + per_s(s.posted) + ", caught up " + per_s(s.caught_up) + " (pages not named " +
                 per_s(s.unnamed) + "), declined on the render thread " + per_s(s.play_failed) + " (must be 0)";
-    } else {
+    } else if (mode == PostedBlitMode::Verify) {
         line += "caught up " + per_s(s.caught_up) + "; verify: compared " + per_s(s.compared) + ", disagree " +
                 per_s(s.disagree) + " (must be 0)";
+    } else if (mode == PostedBlitMode::ProvenVerify) {
+        line += "caught up " + per_s(s.caught_up) + "; verify: compared " + per_s(s.compared) + ", disagree " +
+                per_s(s.disagree) + " (must be 0); proven: hit " + per_s(s.proven_hit) + ", disagree " +
+                per_s(s.proven_disagree) + " (must be 0), revoked " + per_s(s.proven_revoked_during_catchup) +
+                ", sw kept " + per_s(s.sw_kept_sync) + ", miss accelerated " + per_s(s.proven_miss_accelerated) +
+                miss_breakdown();
+    } else {
+        line += "posted " + per_s(s.posted) + " (proven " + per_s(s.proven_posted) + "), caught up " +
+                per_s(s.caught_up) + " (pages not named " + per_s(s.unnamed) +
+                "), declined on the render thread " + per_s(s.play_failed) + " (must be 0); sw kept " +
+                per_s(s.sw_kept_sync) + ", miss accelerated " + per_s(s.proven_miss_accelerated) +
+                miss_breakdown();
     }
     return line;
 }

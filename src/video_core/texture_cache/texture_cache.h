@@ -1096,6 +1096,9 @@ bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
 template <class P>
 void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size, bool from_cpu_read) {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcDownloadMemory);
+    if (confirmed_gpu_images_active) [[unlikely]] {
+        confirmed_gpu_images.EvictRange(cpu_addr, size);
+    }
     if (!discarded_ranges.Empty()) {
         // Before anything else, and whether or not an image is downloaded below: the reader is about to use these
         // bytes of the guest memory, and an image discarded here would have been written back to them.
@@ -1226,6 +1229,9 @@ std::optional<VideoCore::RasterizerDownloadArea> TextureCache<P>::GetFlushArea(D
 
 template <class P>
 void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
+    if (confirmed_gpu_images_active) [[unlikely]] {
+        confirmed_gpu_images.EvictRange(cpu_addr, size);
+    }
     boost::container::small_vector<ImageId, 16> deleted_images;
     ForEachImageInRegion(cpu_addr, size, [&](ImageId id, Image&) { deleted_images.push_back(id); });
     for (const ImageId id : deleted_images) {
@@ -1248,6 +1254,9 @@ void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
 
 template <class P>
 void TextureCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size) {
+    if (confirmed_gpu_images_active) [[unlikely]] {
+        confirmed_gpu_images.EvictGpuRange(as_id, gpu_addr, size);
+    }
     boost::container::small_vector<ImageId, 16> deleted_images;
     ForEachImageInRegionGPU(as_id, gpu_addr, size,
                             [&](ImageId id, Image&) { deleted_images.push_back(id); });
@@ -1259,6 +1268,9 @@ void TextureCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t siz
             if (True(image.flags & ImageFlagBits::Tracked)) {
                 UntrackImage(image, id);
             }
+        }
+        if (confirmed_gpu_images_active) [[unlikely]] {
+            confirmed_gpu_images.EvictImage(id.Value());
         }
         if (True(image.flags & ImageFlagBits::Remapped)) {
             continue;
@@ -2671,6 +2683,9 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         DiscardContainedImages(*target, new_image_id);
     }
     RegisterImage(new_image_id);
+    if (confirmed_gpu_images_active && True(slot_images[new_image_id].flags & ImageFlagBits::GpuModified)) [[unlikely]] {
+        TryPublishConfirmedGpuImage(new_image_id, slot_images[new_image_id]);
+    }
     if (True(slot_images[new_image_id].flags & ImageFlagBits::Sparse)) {
         // 10.163 ([D] of U3): RegisterImage translated the sparse image again; what the preliminary mapping above made
         // live and no registered view holds now (a remap in between) goes off with the retire position.
@@ -3203,6 +3218,12 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
         (*channel_state->gpu_page_table)[page].push_back(image_id);
     });
     if (False(image.flags & ImageFlagBits::Sparse)) {
+        if (confirmed_gpu_images_active) [[unlikely]] {
+            confirmed_gpu_images.EvictRange(image.cpu_addr, image.guest_size_bytes);
+            if (gpu_memory != nullptr) {
+                confirmed_gpu_images.EvictGpuRange(gpu_memory->GetID(), image.gpu_addr, image.guest_size_bytes);
+            }
+        }
         auto map_id =
             slot_map_views.insert(image.gpu_addr, image.cpu_addr, image.guest_size_bytes, image_id);
         ForEachCPUPage(image.cpu_addr, image.guest_size_bytes,
@@ -3218,6 +3239,12 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
         image, [this, image_id, &sparse_maps](GPUVAddr gpu_addr, DAddr cpu_addr, size_t size) {
             // docs/draw-path-plan.md 20.1, and the texture owner (docs/critical-path-study.md 10.126)
             ArmSessionQuietPages(QuietOwner::Texture, cpu_addr, size);
+            if (confirmed_gpu_images_active) [[unlikely]] {
+                confirmed_gpu_images.EvictRange(cpu_addr, size);
+                if (gpu_memory != nullptr) {
+                    confirmed_gpu_images.EvictGpuRange(gpu_memory->GetID(), gpu_addr, size);
+                }
+            }
             auto map_id = slot_map_views.insert(gpu_addr, cpu_addr, size, image_id);
             ForEachCPUPage(cpu_addr, size,
                            [this, map_id](u64 page) { page_table[page].push_back(map_id); });
@@ -3242,6 +3269,9 @@ void TextureCache<P>::UnregisterImage(ImageId image_id, std::span<const LiveImag
     // segments its register recorded, not by the GPU mapping now.
     LiveImage::Leave(session_page_ledger, LiveImageTable{*this}, image_id, incoming, live_image_scratch);
     image.flags &= ~ImageFlagBits::Registered;
+    if (confirmed_gpu_images_active) [[unlikely]] {
+        confirmed_gpu_images.EvictImage(image_id.Value());
+    }
     image.flags &= ~ImageFlagBits::BadOverlap;
     ++bank_generation;
     lru_cache.Free(image.lru_index);
@@ -3429,6 +3459,9 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
     }
     ASSERT_MSG(False(image.flags & ImageFlagBits::Tracked), "Image was not untracked");
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered), "Image was not unregistered");
+    if (confirmed_gpu_images_active) [[unlikely]] {
+        confirmed_gpu_images.EvictImage(image_id.Value());
+    }
 
     // Mark render targets as dirty
     auto& dirty = maxwell3d->dirty.flags;
@@ -3569,6 +3602,122 @@ void TextureCache<P>::MarkModification(ImageBase& image, ImageId image_id) noexc
     if (image_read_traps && !was_modified) [[unlikely]] {
         ArmImageReadTraps(image_id, image);
     }
+    if (confirmed_gpu_images_active) [[unlikely]] {
+        TryPublishConfirmedGpuImage(image_id, image);
+    }
+}
+
+template <class P>
+bool TextureCache<P>::IsSoleRegisteredImage(ImageId image_id, const ImageBase& image) const noexcept {
+    if (gpu_memory == nullptr || channel_state == nullptr || channel_state->gpu_page_table == nullptr) {
+        return false;
+    }
+    if (image.cpu_addr == 0 || image.guest_size_bytes == 0 || image.gpu_addr == 0 ||
+        image.cpu_addr >= ~(u64{1} << 40)) {
+        return false;
+    }
+    if (!True(image.flags & ImageFlagBits::Registered) || !True(image.flags & ImageFlagBits::GpuModified) ||
+        True(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::Remapped |
+                            ImageFlagBits::BadOverlap))) {
+        return false;
+    }
+    const auto& info = image.info;
+    if (info.num_samples != 1 || info.resources.levels != 1 || info.resources.layers != 1 ||
+        info.tile_width_spacing != 0 || info.size.depth != 1 || info.block.depth != 0 ||
+        (info.type != ImageType::e2D && info.type != ImageType::Linear)) {
+        return false;
+    }
+    const u64 cpu_first = image.cpu_addr >> YUZU_PAGEBITS;
+    const u64 cpu_last = (image.cpu_addr + image.guest_size_bytes - 1) >> YUZU_PAGEBITS;
+    for (u64 page = cpu_first; page <= cpu_last; ++page) {
+        const auto it = page_table.find(page);
+        if (it == page_table.end()) {
+            continue;
+        }
+        for (const ImageMapId map_id : it->second) {
+            const ImageMapView& map = slot_map_views[map_id];
+            if (map.image_id == image_id) {
+                continue;
+            }
+            if (True(slot_images[map.image_id].flags & ImageFlagBits::Registered) &&
+                map.Overlaps(image.cpu_addr, image.guest_size_bytes)) {
+                return false;
+            }
+        }
+    }
+    const u64 gpu_first = image.gpu_addr >> YUZU_PAGEBITS;
+    const u64 gpu_last = (image.gpu_addr + image.guest_size_bytes - 1) >> YUZU_PAGEBITS;
+    const auto& gpu_table = *channel_state->gpu_page_table;
+    for (u64 page = gpu_first; page <= gpu_last; ++page) {
+        const auto it = gpu_table.find(page);
+        if (it == gpu_table.end()) {
+            continue;
+        }
+        for (const ImageId other_id : it->second) {
+            if (other_id == image_id) {
+                continue;
+            }
+            const ImageBase& other = slot_images[other_id];
+            if (True(other.flags & ImageFlagBits::Registered) &&
+                other.OverlapsGPU(image.gpu_addr, image.guest_size_bytes)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+template <class P>
+void TextureCache<P>::TryPublishConfirmedGpuImage(ImageId image_id, const ImageBase& image) noexcept {
+    if (gpu_memory == nullptr || image.cpu_addr == 0 || image.guest_size_bytes == 0 || image.gpu_addr == 0 ||
+        image.cpu_addr >= ~(u64{1} << 40) ||
+        !True(image.flags & ImageFlagBits::Registered) || !True(image.flags & ImageFlagBits::GpuModified) ||
+        True(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::Remapped |
+                            ImageFlagBits::BadOverlap)) ||
+        image.info.num_samples != 1 || image.info.resources.levels != 1 || image.info.resources.layers != 1 ||
+        image.info.tile_width_spacing != 0 || image.info.size.depth != 1 || image.info.block.depth != 0 ||
+        (image.info.type != ImageType::e2D && image.info.type != ImageType::Linear)) {
+        confirmed_gpu_images.EvictImage(image_id.Value());
+        return;
+    }
+    const u64 map_gen = gpu_memory->CommandMapGeneration();
+    if (!VideoCommon::RenderPages::GuardStable(map_gen, map_gen)) {
+        confirmed_gpu_images.EvictImage(image_id.Value());
+        return;
+    }
+    const u64 as_id = gpu_memory->GetID();
+    const u64 packet = VideoCommon::RenderPages::playing_packet;
+    if (confirmed_gpu_images.TryRefreshLive(image_id.Value(), as_id, map_gen, packet, image.modification_tick)) {
+        return;
+    }
+    if (!IsSoleRegisteredImage(image_id, image)) {
+        confirmed_gpu_images.EvictImage(image_id.Value());
+        return;
+    }
+    const VideoCore::Surface::PixelFormat format = image.info.format;
+    ConfirmedGpuImages::ConfirmedEntry entry;
+    entry.image_id = image_id.Value();
+    entry.cpu_addr = image.cpu_addr;
+    entry.size = image.guest_size_bytes;
+    entry.gpu_addr = image.gpu_addr;
+    entry.as_id = as_id;
+    entry.map_gen = map_gen;
+    entry.modification_tick = image.modification_tick;
+    entry.confirmed_packet = packet;
+    entry.surface.format = static_cast<std::uint32_t>(format);
+    entry.surface.bytes_per_block = VideoCore::Surface::BytesPerBlock(format);
+    entry.surface.is_color =
+        VideoCore::Surface::GetFormatType(format) == VideoCore::Surface::SurfaceType::ColorTexture;
+    entry.surface.kind = image.info.type == ImageType::e2D
+                             ? ConfirmedGpuImages::SurfaceKind::BlockLinear2D
+                             : ConfirmedGpuImages::SurfaceKind::Linear;
+    entry.surface.width = image.info.size.width;
+    entry.surface.height = image.info.size.height;
+    entry.surface.pitch = image.info.pitch;
+    entry.surface.block_width = image.info.block.width;
+    entry.surface.block_height = image.info.block.height;
+    entry.surface.block_depth = image.info.block.depth;
+    confirmed_gpu_images.Publish(entry);
 }
 
 template <class P>
@@ -3648,6 +3797,9 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
         if (image_read_traps && !was_modified) [[unlikely]] {
             ArmImageReadTraps(image_id, image); // docs/critical-path-study.md 10.164: the alias propagation
         }
+        if (confirmed_gpu_images_active) [[unlikely]] {
+            TryPublishConfirmedGpuImage(image_id, image);
+        }
     }
     std::ranges::sort(aliased_images, [this](const AliasedImage* lhs, const AliasedImage* rhs) {
         const ImageBase& lhs_image = slot_images[lhs->id];
@@ -3680,6 +3832,9 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
             ArmQuietPages(image_id, image); // docs/draw-path-plan.md 20.1, as in RefreshContents
         }
         image.flags &= ~(ImageFlagBits::CpuModified | ImageFlagBits::GpuModified);
+        if (confirmed_gpu_images_active && !is_modification) [[unlikely]] {
+            confirmed_gpu_images.EvictImage(image_id.Value());
+        }
         if (False(image.flags & ImageFlagBits::Tracked)) {
             TrackImage(image, image_id);
         }

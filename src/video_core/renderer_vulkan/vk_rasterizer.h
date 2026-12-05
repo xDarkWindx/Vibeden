@@ -22,6 +22,7 @@
 #include "video_core/diag_skip.h"
 #include "video_core/e2_samples_budget.h"
 #include "video_core/render_thread.h"
+#include "video_core/texture_cache/confirmed_gpu_images.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/rasterizer_interface.h"
@@ -622,6 +623,10 @@ private:
     /// posted_blit (policy, docs/critical-path-study.md 10.129 B1) as in effect: the selection with render_thread=on, off
     /// otherwise (said in the log). Read once by the constructor; off: every surface copy runs as before.
     VideoCommon::RenderView::PostedBlitMode posted_blit{VideoCommon::RenderView::PostedBlitMode::Off};
+    /// P2-B (posted_blit=proven|proven-verify): probes ConfirmedGpuImages without waiting or taking locks.
+    [[nodiscard]] VideoCommon::ConfirmedGpuImages::BlitProof ProbeProvenBlit(
+        const Tegra::Engines::Fermi2D::Surface& src, const Tegra::Engines::Fermi2D::Surface& dst,
+        const Tegra::Engines::Fermi2D::Config& copy_config);
     /// coalesced_signal_wait (policy, docs/critical-path-study.md 10.129 F1) as in effect: the selection with render_thread=on,
     /// catchup otherwise (said in the log). Read once by the constructor; catchup: every coalesced signal catches R up.
     VideoCommon::RenderView::CoalescedSignalWaitMode coalesced_signal_wait{

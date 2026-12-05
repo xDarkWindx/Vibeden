@@ -141,16 +141,16 @@ MUTATIONS = {
     "packet-end-merged": ('enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit, BufferOp };', 'enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering = ResetCounter, FragmentBarrier, CarriedOnly, WaitForIdle, Blit, BufferOp };'),
     # docs/critical-path-study.md 10.129 B1 (posted_blit): the Blit packet, the decision to post and verify's disagreement.
     "b1-packet-blit-merged": ('CarriedOnly, WaitForIdle, Blit, BufferOp };', 'CarriedOnly, WaitForIdle, Blit = Clear, BufferOp };'),
-    "b1-off-posts": ('    if (in.mode == PostedBlitMode::Off || !in.must_accelerate || !in.can_post) {',
-                     '    if (((void)PostedBlitMode::Off, false) || !in.must_accelerate || !in.can_post) {'),
-    "b1-must-accelerate-ignored": ('    if (in.mode == PostedBlitMode::Off || !in.must_accelerate || !in.can_post) {',
-                                   '    if (in.mode == PostedBlitMode::Off || ((void)in.must_accelerate, false) || !in.can_post) {'),
-    "b1-can-post-ignored": ('    if (in.mode == PostedBlitMode::Off || !in.must_accelerate || !in.can_post) {',
-                            '    if (in.mode == PostedBlitMode::Off || !in.must_accelerate || ((void)in.can_post, false)) {'),
-    "b1-verify-posts": ('    if (in.mode == PostedBlitMode::Verify) {\n        return BlitRoute::Verify;',
-                        '    if (in.mode == PostedBlitMode::Verify) {\n        return BlitRoute::Post;'),
-    "b1-verify-marks": ('    if (in.mode == PostedBlitMode::Verify) {\n        return BlitRoute::Verify;',
-                        '    if (in.mode == PostedBlitMode::Verify) {\n        (void)mark_surfaces();\n        return BlitRoute::Verify;'),
+    "b1-off-posts": ('    if (in.mode == PostedBlitMode::Off || !in.can_post) {',
+                     '    if (((void)PostedBlitMode::Off, false) || !in.can_post) {'),
+    "b1-must-accelerate-ignored": ('    const bool eligible =\n        in.must_accelerate ||',
+                                   '    const bool eligible =\n        ((void)in.must_accelerate, false) ||'),
+    "b1-can-post-ignored": ('    if (in.mode == PostedBlitMode::Off || !in.can_post) {',
+                            '    if (in.mode == PostedBlitMode::Off || ((void)in.can_post, false)) {'),
+    "b1-verify-posts": ('    if (in.mode == PostedBlitMode::Verify || in.mode == PostedBlitMode::ProvenVerify) {\n        return BlitRoute::Verify;',
+                        '    if (in.mode == PostedBlitMode::Verify || in.mode == PostedBlitMode::ProvenVerify) {\n        return BlitRoute::Post;'),
+    "b1-verify-marks": ('    if (in.mode == PostedBlitMode::Verify || in.mode == PostedBlitMode::ProvenVerify) {\n        return BlitRoute::Verify;',
+                        '    if (in.mode == PostedBlitMode::Verify || in.mode == PostedBlitMode::ProvenVerify) {\n        (void)mark_surfaces();\n        return BlitRoute::Verify;'),
     "b1-unnamed-posts": ('    return mark_surfaces() ? BlitRoute::Post : BlitRoute::CatchUp;',
                          '    return ((void)mark_surfaces(), BlitRoute::Post);'),
     "b1-marks-before-conditions": ('[[nodiscard]] constexpr BlitRoute DecidePostedBlit(const PostedBlitInputs& in, MarkSurfaces&& mark_surfaces) {\n',
@@ -160,12 +160,25 @@ MUTATIONS = {
     # B1: the posted blit line and its counters.
     "b1-line-off-printed": ("    if (mode == PostedBlitMode::Off) {\n        return {};\n    }\n    using ShaderBuildStats::Fixed;",
                             "    if (((void)PostedBlitMode::Off, false)) {\n        return {};\n    }\n    using ShaderBuildStats::Fixed;"),
-    "b1-take-keeps-disagree": ("        s.disagree = take(disagree);\n        return s;\n    }\n    static void Add",
-                               "        s.disagree = disagree.load(std::memory_order_relaxed);\n        return s;\n    }\n    static void Add"),
-    "b1-take-keeps-play-failed": ("        s.play_failed = take(play_failed);", "        s.play_failed = play_failed.load(std::memory_order_relaxed);"),
-    "b1-line-disagree-as-compared": ('", disagree " +\n                per_s(s.disagree)', '", disagree " +\n                per_s(s.compared)'),
-    "b1-line-failed-as-posted": ('"), declined on the render thread " + per_s(s.play_failed)', '"), declined on the render thread " + per_s(s.posted)'),
-    "b1-line-unnamed-dropped": ('" (pages not named " +\n                per_s(s.unnamed)', '" (pages not named " +\n                per_s(0 * s.unnamed)'),
+    "b1-take-keeps-disagree": ("        s.disagree = take(disagree);\n        s.proven_posted = take(proven_posted);",
+                               "        s.disagree = disagree.load(std::memory_order_relaxed);\n        s.proven_posted = take(proven_posted);"),
+    "b1-take-keeps-play-failed": ("        s.play_failed = take(play_failed);\n        s.compared = take(compared);",
+                                  "        s.play_failed = play_failed.load(std::memory_order_relaxed);\n        s.compared = take(compared);"),
+    "b1-line-disagree-as-compared": ('        line += "caught up " + per_s(s.caught_up) + "; verify: compared " + per_s(s.compared) + ", disagree " +\n                per_s(s.disagree) + " (must be 0)";',
+                                     '        line += "caught up " + per_s(s.caught_up) + "; verify: compared " + per_s(s.compared) + ", disagree " +\n                per_s(s.compared) + " (must be 0)";'),
+    "b1-line-failed-as-posted": ('"), declined on the render thread " + per_s(s.play_failed) + " (must be 0)";',
+                                  '"), declined on the render thread " + per_s(s.posted) + " (must be 0)";'),
+    "b1-line-unnamed-dropped": ('per_s(s.posted) + ", caught up " + per_s(s.caught_up) + " (pages not named " +\n                per_s(s.unnamed)',
+                                'per_s(s.posted) + ", caught up " + per_s(s.caught_up) + " (pages not named " +\n                per_s(0 * s.unnamed)'),
+    # P2-B (10.257): proven/proven-verify posted_blit routing and counter snapshot.
+    "p2b-proven-ignores-proven-flag": ("((in.mode == PostedBlitMode::Proven || in.mode == PostedBlitMode::ProvenVerify) && in.proven);",
+                                       "((in.mode == PostedBlitMode::Proven || in.mode == PostedBlitMode::ProvenVerify) && ((void)in.proven, false));"),
+    "p2b-proven-verify-posts": ("    if (in.mode == PostedBlitMode::Verify || in.mode == PostedBlitMode::ProvenVerify) {\n        return BlitRoute::Verify;",
+                                "    if (in.mode == PostedBlitMode::Verify) {\n        return BlitRoute::Verify;"),
+    "p2b-on-uses-proven": ("((in.mode == PostedBlitMode::Proven || in.mode == PostedBlitMode::ProvenVerify) && in.proven);",
+                           "((in.mode == PostedBlitMode::On || in.mode == PostedBlitMode::Proven || in.mode == PostedBlitMode::ProvenVerify) && in.proven);"),
+    "p2b-take-keeps-proven-disagree": ("        s.proven_disagree = take(proven_disagree);",
+                                       "        s.proven_disagree = proven_disagree.load(std::memory_order_relaxed);"),
     # docs/critical-path-study.md 10.129 W1 (wfi_guest_sync): the guest streamer's refusal, verify's comparison, the line.
     "w1-carry-refuses": ("    if (guest_mode != WfiGuestSyncMode::Carry && guest_sync()) {",
                          "    if (((void)guest_mode, true) && guest_sync()) {"),
@@ -818,10 +831,51 @@ RT_MUTATIONS = {
         "            if (spins == 0)"),
 }
 
+CGI_HEADER = ROOT / "src/video_core/texture_cache/confirmed_gpu_images.h"
+CGI_MUTATIONS = {
+    "p2b-linear-relaxes-depth": (
+        "    if (entry.kind == SurfaceKind::Linear || query.kind == SurfaceKind::Linear) {\n        return false;\n    }",
+        "    if (false && (entry.kind == SurfaceKind::Linear || query.kind == SurfaceKind::Linear)) {\n        return false;\n    }",
+    ),
+    "p2b-blocklinear-ignores-relax-flag": (
+        "    return allow_depth_color_relaxation && !entry.is_color && query.is_color;",
+        "    return ((void)allow_depth_color_relaxation, true) && !entry.is_color && query.is_color;",
+    ),
+    "p2b-map-gen-ignored": (
+        "                if (cand.map_gen == map_gen) {\n                    miss_reason = ProvenMissReason::None;",
+        "                if (((void)cand.map_gen, (void)map_gen, true)) {\n                    miss_reason = ProvenMissReason::None;",
+    ),
+    "p2b-confirmed-packet-gt-played-ignored": (
+        "        if (entry.confirmed_packet > played) {\n            return true;\n        }",
+        "        if (((void)entry.confirmed_packet, (void)played, false)) {\n            return true;\n        }",
+    ),
+    "p2b-cross-as-overlap-ignored": (
+        "            const bool cpu_overlap = RangesOverlap(rec.cpu_addr, rec.size, entry.cpu_addr, entry.size);\n            const bool gpu_overlap =",
+        "            const bool cpu_overlap =\n                rec.as_id == entry.as_id && RangesOverlap(rec.cpu_addr, rec.size, entry.cpu_addr, entry.size);\n            const bool gpu_overlap =",
+    ),
+    "p2b-wildcard-barrier-ignored": (
+        "    [[nodiscard]] bool HasWildcardConflict(std::uint64_t played) const noexcept {\n        return played < wildcard_barrier_packet_;\n    }",
+        "    [[nodiscard]] bool HasWildcardConflict(std::uint64_t played) const noexcept {\n        return ((void)played, (void)wildcard_barrier_packet_, false);\n    }",
+    ),
+    "p2b-odd-seqlock-accepted": (
+        "        if ((s1 & 1ULL) != 0ULL) {\n            return ReadStatus::ConcurrentUpdate;\n        }",
+        "        if (((void)s1, false)) {\n            return ReadStatus::ConcurrentUpdate;\n        }",
+    ),
+    "p2b-still-confirmed-ignores-generation": (
+        "            if (shadow_[idx].image_id == image_id && shadow_[idx].slot_generation == slot_generation) {",
+        "            if (shadow_[idx].image_id == image_id && ((void)slot_generation, true)) {",
+    ),
+    "p2b-evict-range-noop": (
+        "    void EvictRange(std::uint64_t cpu_addr, std::uint64_t size) noexcept {\n        if (size == 0) {",
+        "    void EvictRange(std::uint64_t cpu_addr, std::uint64_t size) noexcept {\n        (void)cpu_addr;\n        (void)size;\n        return;\n        if (size == 0) {",
+    ),
+}
+
 if __name__ == "__main__":
     names = sys.argv[1:]
     rt_names = [name for name in names if name in RT_MUTATIONS]
-    view_names = [name for name in names if name not in RT_MUTATIONS]
+    cgi_names = [name for name in names if name in CGI_MUTATIONS]
+    view_names = [name for name in names if name not in RT_MUTATIONS and name not in CGI_MUTATIONS]
     status = 0
     if not names or view_names:
         status = header_mutants.main(ROOT, HEADER, "video_core/render_view.h", TEST, "[render-view]", MUTATIONS,
@@ -829,4 +883,8 @@ if __name__ == "__main__":
     if status == 0 and (not names or rt_names):
         status = header_mutants.main(ROOT, RT_HEADER, "video_core/render_thread.h", TEST, "[bc1-b5]", RT_MUTATIONS,
                                      OUT.parent / (OUT.name + "-halt"), "render-thread halt mutants", rt_names)
+    if status == 0 and (not names or cgi_names):
+        status = header_mutants.main(ROOT, CGI_HEADER, "video_core/texture_cache/confirmed_gpu_images.h", TEST,
+                                     "[p2-b]", CGI_MUTATIONS, OUT.parent / (OUT.name + "-p2b"),
+                                     "confirmed-gpu-images mutants", cgi_names)
     sys.exit(status)
