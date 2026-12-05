@@ -9674,3 +9674,56 @@ validade à chegada do comparador.
 **Verificação.** Conferência do delta e sonda de fonte das saídas de
 draw, clear e blit. P2-B em desenho. Sem build integrado ou jogo
 Windows nesta revisão.
+
+### 10.251 Fechamento definitivo de `P2-B` — evidência publicada exclusivamente pelo `TextureCache` após `GpuModified` na imagem única resolvida (`ConfirmedGpuImages`) (planejador, 2026-12-05; fecha `10.250`)
+
+Substitui o item 3 de `10.249` seguindo integralmente o fechamento de `10.250`: **a Thread E nunca registra evidência na aceitação de draw, clear ou blit**. Toda entrada nasce **exclusivamente dentro do `TextureCache`**, sob `texture_cache.mutex`, somente depois que a imagem real resolvida recebeu `ImageFlagBits::GpuModified` e foi verificada como **única imagem registrada** na sua faixa física. Cópias de software permanecem 100% síncronas em `CatchUp` (`posted_blit=on` segue padrão; `proven-verify|proven` opt-in).
+
+1. **Publicador único (`ConfirmedGpuImages` em `TextureCacheBase`, seqlock de 64 entradas, escritor único sob `texture_cache.mutex`, leitura sem trava nem espera em E):**
+   - **Admissão (somente em `MarkModification`, `JoinImages` pós-`RegisterImage` e `SynchronizeAliases`, quando a imagem fica `GpuModified`):**
+     Uma imagem `image_id` só entra (ou atualiza sua entrada) se **todas** valem sob `texture_cache.mutex`:
+     1. `True(image.flags & ImageFlagBits::Registered) && True(image.flags & ImageFlagBits::GpuModified)`;
+     2. `False(image.flags & (ImageFlagBits::Remapped | ImageFlagBits::Sparse))`;
+     3. `image.info.num_samples == 1 && image.info.resources.levels == 1 && image.info.resources.layers == 1 && (image.info.type == ImageType::e2D || image.info.type == ImageType::Linear) && image.info.block.depth == 0`;
+     4. **`IsSoleRegisteredImage(image_id, image)`:** `ForEachImageInRegion(image.cpu_addr, image.guest_size_bytes)` visita **exatamente `count == 1` imagem (`image_id`)** (garantindo que `FindImage` sobre a mesma faixa física não tem nenhum outro candidato concorrente!).
+     Grava `{image_id, confirmed_packet, address_space_id = gpu_memory->GetID(), gpu_addr = image.gpu_addr, cpu_addr = image.cpu_addr, guest_size_bytes = image.guest_size_bytes, type, format, width, height, pitch, block, map_gen = gpu_memory->CommandMapGeneration(), entry_seq}`.
+     Consequência imediata: `TryPostDraw` com `slot.configured == false`, falha de `PlayDraw` antes de `UpdateRenderTargets` (ex.: recusa de tabela `staged`) e `TryPostClear` sem canais/aspectos (`!writes`, mesmo sobre páginas com `marks` preexistentes) **jamais** chamam `MarkModification` e **jamais** publicam entrada.
+   - **Revogação seletiva por imagem/faixa (sem revogação global em downloads ou quadros não relacionados, atendendo `[D] 10.250`):**
+     Sob `texture_cache.mutex` (transição seqlock `seq` ímpar → mutação → par, incrementando `entry_seq`):
+     (a) **Na entrada** de `TextureCache::DownloadMemory(addr, size, ...)` (antes de esperar ou swizzlar): evicta somente entradas que sobrepõem `[addr, addr + size)`.
+     (b) Em `PrepareImage(image_id, is_modification, invalidate=true)`: se `!is_modification`, evicta `image_id` ao limpar `GpuModified` (quando `is_modification == true`, `MarkModification` roda logo abaixo sob o mesmo mutex).
+     (c) Em `UnregisterImage(image_id)` / `DeleteImage(image_id)`: evicta `image_id`.
+     (d) Em `RegisterImage(new_image_id)` (`texture_cache.h:3174`, único sítio de registro no cache): evicta qualquer entrada existente que sobreponha `[new_image.cpu_addr, new_image.cpu_addr_end)`, preservando a propriedade de imagem única registrada.
+     (e) Em `UnmapMemory(cpu_addr, size)` e `UnmapGPUMemory(as_id, gpu_addr, size)`: evicta entradas sobrepostas.
+   - **Proteção contra alvos ainda em voo no anel `(replayed..posted]`:** quando a Thread E posta `Draw`, `Clear`, `Blit` ou `Dispatch` cuja superfície escrita sobrepõe `[entry.cpu_addr, entry.cpu_addr + entry.guest_size_bytes)` com descritor diferente de `entry` (ex.: alvo maior que acionará `DiscardContainedImages` ou `JoinImages` na Thread R antes do blit), E invalida `entry` imediatamente (`EvictOverlappingMismatchedTarget`), fazendo o blit seguinte cair com segurança em `CatchUp` até R confirmar o novo alvo.
+2. **Consulta sem espera na Thread E e prova de mesmo objeto no lookup (`GetBlitImages`):**
+   - Filtro inicial somente leitura: `marks.AnyImage(...) || marks.AnyRenderTarget(...)` falso → `CatchUp` (`cpu_only_marks`).
+   - Leitura seqlock consistente de `ConfirmedGpuImages`: exige igualdade exata de `address_space_id`, `gpu_addr`, `cpu_addr` e `guest_size_bytes` (`[*surface_cpu, *surface_cpu + surface_size) == [entry.cpu_addr, entry.cpu_addr_end)`), `type`, `width`, `height`, `pitch` (`Linear`) ou `block` (`e2D`), `map_gen == CommandMapGeneration()`, e `entry.format == surface_info.format` (ou `can_be_depth_blit && GetFormatType(entry.format) != ColorTexture && BytesPerBlock(entry.format) == BytesPerBlock(surface_info.format)`). Como a faixa física consultada por `FindImage` é idêntica à de `entry` e `entry.image_id` é a única imagem registrada nessa faixa, `GetBlitImages` resolve obrigatoriamente `entry.image_id` (já `GpuModified == true`). Somente para esse pacote provado em `posted_blit=proven`, `slot->blit.config.must_accelerate = true` fecha a corrida de `DownloadMemory` pós-post (`t=2..t=4`).
+3. **Separação em `proven-verify` (`[D] 10.250`) e testes de fechamento:**
+   - Em `posted_blit=proven-verify`, E guarda `{image_id, entry_seq}` confirmado antes de `CatchUpRender(BlitCopy)`. Sob `texture_cache.mutex`, após `BlitImage`: se `accelerated == true` → `proven_hit++`; se `accelerated == false` e `(image_id, entry_seq)` foi evictado durante o `CatchUpRender` → **`proven_revoked_during_catchup++`** (corrida externa durante a espera diagnóstica); se não foi evictado e `BlitImage == false` → **`proven_disagree++`** + `LOG_ERROR` (**deve ser 0**).
+   - **Testes e mutante de fechamento (`10.250`):** (a) superfície limpa com `marks` preexistentes + draw aceito que falha antes de marcar alvos (`configured=false` / falha no render) + clear no-op (`!writes`) → zero publicação em `ConfirmedGpuImages` → blit 1:1 seguinte fica em `CatchUp` (`sw_blitter`) → DMA linear seguinte para buffer registrado (sem flush inserido pelo teste) lê os bytes novos; **mutante que publica na aceitação em E falha nesse teste**; (b) produtor confirmado (`MarkModification` na imagem única resolvida) habilita o blit seguinte; (c) segunda imagem registrada sobreposta (`RegisterImage`), `DownloadMemory` na entrada, `UnregisterImage`, `Remapped` e alvo maior em voo em `(replayed..posted]` invalidam apenas a faixa afetada; (d) `proven-verify` distingue `proven_disagree` de `proven_revoked_during_catchup`.
+
+### 10.252 Entrega e pré-revisão de `BW3` (`cpu_write_buffer_notice=self`, `94a848a`, `155d140`; desenhos `10.232`, `10.235`, `10.238`, `10.240`, `10.243`, aprovado em `10.246`) (codador + planejador, 2026-12-05)
+
+```text
+Item: BW3 (`cpu_write_buffer_notice=self`), opt-in, padrão permanece `locked`. Commits: `94a848a` (`policy_registry.h` + `env-switches.md` + `policy.cpp`) e `155d140` (protocolo puro em duas fases em `buffer_write_states.h`, `memory.cpp`, `gpu.cpp`, `buffer_cache_base.h`, `buffer_cache.h`, `vk_rasterizer.{h,cpp}` + testes em `memory_tracker.cpp`). Relato: `critical-path-study.md` 10.252.
+Terceira regra (10.156): travas novas: 0; esperas novas: 0 no padrão `locked` e 0 nos acertos `Clean`/`Quiet` em `self` (dreno na mesma lista só roda quando houve fallback real em Fase 2A); trabalho novo na trás: 1 `load(acquire)` em `bw3_self_active` nas entradas públicas da GPUBack + dobra de claims já medida (~0,9% da trás em `#11`). Escopo mantido estritamente nos núcleos convidados `0..5` com anéis SPSC exclusivos de 512 páginas e contagem `claim_overflows` por janela (`10.246 [D]`).
+Verificação dirigida (com override do usuário em 2026-12-05 para pular mutantes e `msvc-check`):
+- `memory-tracker-harness` (`-O2`, `[bw3-self],[held-mirror-tsan]`): 3 casos / 5304 asserções PASS (cobrindo Fase 1 + revogação concorrente antes da Fase 2A dentro de `LandingWriteGate` + Fase 2B + `DrawIndirect` entregue ao render + reset de terreno inline na Thread R dentro de `Draw` entregue + upload inline normal na GPUBack + 0 `Gather` quando `published == applied`).
+- `stats-sites`: 138 sítios, 0 problemas; `docs-check`: 0 problemas; `code-index`: 0 problemas.
+Não rodou na nuvem: mutantes e `msvc-check` (pulados por instrução direta do usuário para agilidade), ASan/TSan completos, build integrado MSVC/Vulkan e partidas no Windows.
+Pré-revisão (planejador): conferido linha a linha (`memory.cpp`, `gpu.cpp`, `buffer_write_states.h`, `buffer_cache.{h,_base.h}`, `vk_rasterizer.{h,cpp}`); adicionada guarda de reentrância em `sys_core_guard` (`need_sys_core_lock`) em `HandleRasterizerWrite`; `bw3_published` lido antes de `GatherGPUDirtyMemory` em `gpu.cpp:236`; `AccelerateInlineToMemory`, `DrawIndirect` e `DrawTexture` guardados contra reentrada na Thread R. Vai ao revisor para parecer do diff.
+```
+
+### 10.253 Entrega e pré-revisão de `P2-A` (`uniform_keep_reuse=pool|pool-verify` persistente entre ticks + `NativeRootTables`, `d8bcc40`; desenhos `10.245`, `10.247`, aprovado em `10.248`) (codador + planejador, 2026-12-05)
+
+```text
+Item: P2-A (`UniformPool` persistente entre ticks `4×4 MiB`, 512 slots 2-way, `UniformKeepPages::kSlots=512` + cache de `NativeRootTables` com geração e `owner` por canal), opt-in em `uniform_keep_reuse=pool|pool-verify` (padrão permanece `on`). Commit: `d8bcc40`. Relato: `critical-path-study.md` 10.253.
+Terceira regra (10.156): travas novas: 0; esperas novas: 0 (4 chunks ocupados caem em `staging_pool.Request` via `chunk_fallbacks` sem esperar); trabalho novo na trás: negativo nos acertos entre ticks e em `NativeRootTables` (`UpdateUniformBuffers` mantido intacto conforme `10.247`, preservando `binding.buffer_id` vivo quando um storage gravável invalida uniforme posterior no mesmo draw).
+Verificação dirigida (com override do usuário em 2026-12-05 para pular mutantes e `msvc-check`):
+- `guest_write_notice.cpp` (`-O2 -Werror`, `[uniform-pool-p2a]`): 4 casos / 93 asserções PASS (reuso entre ticks estendendo `chunk.tick`, recusa sob `capped_ticks` + evicção seletiva por chunk, `ClearLookup` preservando offsets em voo, isolamento `owner` em `generation == 0`, invalidação entre 2 estágios no mesmo draw vinculando o buffer GPU real `id=42` vs escrita externa recopiando RAM, e `PoolVerify` checando `shadow_bytes` + `chunk.mapped`).
+- `keep_sites.py`: 16 chamadas em 7 funções (0 problemas); `stats-sites`: 138 sítios, 0 problemas; `code-index`: 525 arquivos, 0 problemas; `docs-check`: 0 problemas.
+Não rodou na nuvem: mutantes e `msvc-check` (pulados por instrução direta do usuário), ASan/TSan, build integrado MSVC/Vulkan e partidas no Windows.
+Pré-revisão (planejador): conferido linha a linha (`uniform_pool_state.h`, `vk_buffer_cache.h`, `buffer_cache.h`, `native_root_table.h`, `page_ledger.h`); `AllocateSpace` usa `BufferCacheRuntime::IsFree` -> `scheduler.IsFree` (`capped_ticks`); `ObtainCPUBuffer::DiscardWrite` chama `NoteUniformWrite`; `inserted_slot` grava `shadow_bytes` na via exata em `PoolVerify`. Vai ao revisor para parecer do diff.
+```
+

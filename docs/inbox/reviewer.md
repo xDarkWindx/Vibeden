@@ -1,6 +1,9 @@
 # Pedido em aberto ao revisor
 
-- **P2-B (10.249)** aguarda delta sobre a confirmação do alvo escrito antes de liberar o blit postado (10.250).
-- **P2-A (10.248)** e **BW3-B1 (10.246)** aprovados para implementação. Os diffs voltam ao revisor quando entregues.
-- **P0 (10.246)** e **GR2 (10.242)** liberados para medição no Windows.
+1. **Revisão do diff de `BW3` (`cpu_write_buffer_notice=self`, commits `94a848a` e `155d140`, relato `critical-path-study.md` 10.252; desenhos `10.232`–`10.243`, aprovado em `10.246`):** protocolo em duas fases (`Fase 2A` dentro de `LandingWriteGate` antes de `EndGuestWrite`, `Fase 2B` fora dele só com metadados de CPU), escopo estrito nos núcleos `0..5` com anéis SPSC exclusivos de 512 páginas + `claim_overflows`, época `bw3_published` lida antes de `GatherGPUDirtyMemory` e cortes nas entradas públicas da GPUBack com guarda `!OnRender()` em `DrawIndirect`, `DrawTexture` e `AccelerateInlineToMemory` (reset de terreno).
+2. **Revisão do diff de `P2-A` (`uniform_keep_reuse=pool|pool-verify`, commit `d8bcc40`, relato `critical-path-study.md` 10.253; desenhos `10.245` e `10.247`, aprovado em `10.248`):** `UniformPoolState` puro (`4×4 MiB`, 512 slots 2-way, `UniformKeepPages::kSlots=512`, reciclagem via `BufferCacheRuntime::IsFree`→`scheduler.IsFree`, `ClearLookup` preservando chunks em voo), cache de `NativeRootTables` com `generations` e `owner` por canal, `NoteUniformWrite` em `ObtainCPUBuffer::DiscardWrite`, `UpdateUniformBuffers` intacto preservando `binding.buffer_id` vivo na queda de mesmo draw, e `PoolVerify` entre ticks (`shadow_bytes` + `chunk.mapped`). *(Nota: mutantes e `msvc-check` pulados nesta rodada por instrução direta do usuário.)*
+3. **Re-revisão do fechamento de `P2-B` (`critical-path-study.md` 10.251, fecha `10.250`):** Thread E nunca publica evidência na aceitação; `ConfirmedGpuImages` (seqlock 64 entradas em `TextureCacheBase`) é publicado exclusivamente pelo `TextureCache` sob `texture_cache.mutex` após `GpuModified` na imagem resolvida quando `IsSoleRegisteredImage` (`count == 1`), com revogação seletiva por imagem/faixa (`DownloadMemory` na entrada, `PrepareImage(invalidate)`, `UnregisterImage`, `RegisterImage` sobreposto, `Unmap`/`Remapped` + alvos díspares em voo em `(replayed..posted]`) e separação `proven_disagree` vs `proven_revoked_during_catchup` em `proven-verify`.
+
+- **P0 (`10.246`)** e **GR2 (`10.242`)** aprovados no diff e liberados para medição no Windows.
 - Páginas voláteis (`10.112`) aguardam F3 com os três bloqueios de `10.113`.
+
