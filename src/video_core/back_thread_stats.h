@@ -554,19 +554,20 @@ struct Shared {
     /// longest.
     std::atomic<u64> read_landing_batches{}, read_landing_entries{}, read_landing_entries_max{}, read_landing_photos{},
         read_landing_held{}, read_landing_held_max{}, read_landing_ticks{}, read_landing_ticks_max{};
-    /// docs/critical-path-study.md 10.164 (GR1, guest_read_protection=verify): set by the core when a process runs verify
-    /// (the line prints then).
+    /// docs/critical-path-study.md 10.164 (GR1, guest_read_protection=verify) and 10.231 (GR2, owner): set by the core
+    /// when a process runs verify or owner (the matching Guest read protection line prints then).
     std::atomic<bool> guest_read_verify_active{};
-    /// docs/critical-path-study.md 10.164 (GR1, verify; Storage, medium, by the arming thread): guest pages the shadow map
-    /// armed for buffer owners and for image owners; images that became GPU-modified without forced_flushed (texture
-    /// cache); by the reading guest thread: pages a read disarmed, areas handed back that it disarmed (runs, their pages,
-    /// runs refused because an arm ran since, 10.178 GR-D5); pages that left the map by uncache or unmap; GetFlushArea
-    /// calls compared and what they found (an image, buffer bytes on the read's pages, only beside them).
+    std::atomic<bool> guest_read_owner_active{};
+    /// docs/critical-path-study.md 10.164 (GR1, verify; Storage, medium, by the arming thread) and 10.231 / 10.237 (GR2,
+    /// owner): guest pages armed for buffer owners and image owners; images that became GPU-modified (texture cache);
+    /// pages a read disarmed, areas handed back that it disarmed (runs, their pages, runs refused because an arm ran
+    /// since, 10.178 GR-D5); pages that left the map by uncache or unmap; second-reader image queue passes that found
+    /// the image already clean (10.236 [D], 10.237); GetFlushArea calls compared and what they found (verify only).
     std::atomic<u64> grp_buffer_pages_armed{}, grp_image_pages_armed{}, grp_image_transitions{}, grp_read_pages_disarmed{},
-        grp_area_disarms{}, grp_area_pages_disarmed{}, grp_area_refused{}, grp_pages_cleared{}, grp_compared{},
-        grp_found_image{}, grp_found_buffer{}, grp_found_beside{};
+        grp_area_disarms{}, grp_area_pages_disarmed{}, grp_area_refused{}, grp_pages_cleared{},
+        grp_image_second_reader_empty{}, grp_compared{}, grp_found_image{}, grp_found_buffer{}, grp_found_beside{};
     /// The same, always counted (must be 0): reads whose flush lay on pages none armed, by the site that should have armed;
-    /// image arms the core dropped because verify was not in effect there.
+    /// image arms the core dropped because neither verify nor owner was in effect there.
     std::atomic<u64> grp_disagree_image{}, grp_disagree_buffer{}, grp_image_arms_dropped{};
     /// The same, always counted: findings on pages none armed when the read looked, armed by the time it compared (an
     /// owner's arm raced the read; not disagree).

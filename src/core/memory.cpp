@@ -91,25 +91,44 @@ struct Memory::Impl {
 #else
         host_buffer = std::addressof(system.DeviceMemory().buffer);
 #endif
+        const bool vulkan =
+            Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
+        const auto& session = Core::Policy::Session();
+        read_traps_policy = Core::Policy::NativeReadBackTraps(
+            Core::Policy::NativeReadBackOnBackend(session.native_read_back, vulkan));
         // docs/critical-path-study.md 10.168 item 1 (GR-B1): one bit per page of this process's address space, fresh
         // storage (10.177 GR-D6: no memset over atomics). Before the process runs: no reader and no arm yet.
         if (read_traps_policy) {
             read_trap_pages.Reset(u64{1} << (current_page_table->GetAddressSpaceBits() - YUZU_PAGEBITS));
         }
-        // docs/critical-path-study.md 10.164 (GR1): the protection in effect (the texture cache decides its image arms
-        // with the same call), said once per process.
-        const auto requested = static_cast<ReadTraps::Protection>(Core::Policy::Session().guest_read_protection);
+        // docs/critical-path-study.md 10.164 (GR1), 10.231, 10.234 (GR2-B2): the protection in effect (TextureCache
+        // and RasterizerVulkan decide with the same call), said once per process.
+        const auto requested = static_cast<ReadTraps::Protection>(session.guest_read_protection);
+        const bool reactive_flushing = Settings::values.use_reactive_flushing.GetValue();
+        const bool fastmem = current_page_table != nullptr && current_page_table->fastmem_arena != nullptr;
+        const bool nce = Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::Nce;
         const ReadTraps::EffectiveProtection effective = ReadTraps::DecideProtection(
-            requested, read_traps_policy, Settings::values.use_reactive_flushing.GetValue());
+            requested, read_traps_policy, reactive_flushing, vulkan, fastmem, nce);
         guest_read_protection = effective.mode;
+        owner_fallback_no_fastmem =
+            requested == ReadTraps::Protection::Owner && effective.fallback == ReadTraps::ProtectionFallback::NoFastmem;
         LogGuestReadProtection(requested, effective);
     }
 
-    /// docs/critical-path-study.md 10.164: what the protection of guest reads runs as, and why when it is not the mode
-    /// asked for.
+    /// docs/critical-path-study.md 10.164, 10.231, 10.234: what the protection of guest reads runs as, and why when it
+    /// is not the mode asked for.
     void LogGuestReadProtection(ReadTraps::Protection requested, ReadTraps::EffectiveProtection effective) {
         constexpr std::array<const char*, 3> names{"blanket", "owner", "verify"};
         const char* const asked = names[static_cast<size_t>(requested)];
+        if (effective.mode == ReadTraps::Protection::Owner) {
+            VideoCommon::BackStats::shared.guest_read_owner_active.store(true, std::memory_order_relaxed);
+            LOG_INFO(HW_Memory,
+                     "[GuestReadProtection] guest_read_protection=owner: only guest pages with a GPU owner trap reads "
+                     "(map of {} guest pages; buffer and image owners drop read permission, post-flush "
+                     "generation-checked disarm restores read; line \"Guest read protection\")",
+                     read_trap_pages.PageCount());
+            return;
+        }
         if (effective.mode == ReadTraps::Protection::Verify) {
             VideoCommon::BackStats::shared.guest_read_verify_active.store(true, std::memory_order_relaxed);
             LOG_INFO(HW_Memory,
@@ -130,6 +149,9 @@ struct Memory::Impl {
         }
         const char* reason = "";
         switch (effective.fallback) {
+        case ReadTraps::ProtectionFallback::NonVulkanBackend:
+            reason = "non-Vulkan backend runs native_read_back as fence (critical-path-study.md 10.234 GR2-B2)";
+            break;
         case ReadTraps::ProtectionFallback::NoReadTraps:
             reason = "native_read_back=fence arms no read trap (critical-path-study.md 10.168 GR-B3)";
             break;
@@ -137,8 +159,12 @@ struct Memory::Impl {
             reason = "reactive flushing is off: the selective read traps of before run, with no blanket protection to "
                      "keep or compare against";
             break;
-        case ReadTraps::ProtectionFallback::OwnerNotYet:
-            reason = "owner lands with GR2 (critical-path-study.md 10.164)";
+        case ReadTraps::ProtectionFallback::Nce:
+            reason = "NCE takes every fault as a write (critical-path-study.md 10.231, 10.234 GR2-B2)";
+            break;
+        case ReadTraps::ProtectionFallback::NoFastmem:
+            reason = "no fastmem arena on this process: every cached read is a callback (critical-path-study.md 10.231, "
+                     "10.234 GR2-B2)";
             break;
         case ReadTraps::ProtectionFallback::None:
             break;
@@ -168,12 +194,13 @@ struct Memory::Impl {
         MapPages(page_table, base / YUZU_PAGESIZE, size / YUZU_PAGESIZE, 0,
                  Common::PageType::Unmapped);
 
+        if (&page_table == current_page_table) {
+            // docs/critical-path-study.md 10.168 GR-B4, 10.231: after entries became Unmapped and before host Unmap,
+            // drain any concurrent Arm/Disarm under read_trap_mutex.
+            ClearReadTrapPages(GetInteger(base) >> YUZU_PAGEBITS, (GetInteger(base) + size) >> YUZU_PAGEBITS);
+        }
         if (current_page_table->fastmem_arena) {
             host_buffer->Unmap(GetInteger(base), size, separate_heap);
-        }
-        if (&page_table == current_page_table) {
-            // docs/critical-path-study.md 10.168 GR-B4 (verify): after the entries became Unmapped.
-            ClearReadTrapPages(GetInteger(base) >> YUZU_PAGEBITS, (GetInteger(base) + size) >> YUZU_PAGEBITS);
         }
     }
 
@@ -572,17 +599,15 @@ struct Memory::Impl {
             return;
         }
 
-        if (current_page_table->fastmem_arena) {
+        if (cached && current_page_table->fastmem_arena) {
             Common::MemoryPermission perm{};
-            if (!Settings::values.use_reactive_flushing.GetValue() || !cached) {
+            if (!Settings::values.use_reactive_flushing.GetValue() || SelectiveReadTraps()) {
                 perm |= Common::MemoryPermission::Read;
             }
-            if (!cached) {
-                perm |= Common::MemoryPermission::Write;
-            }
             host_buffer->Protect(vaddr, size, perm);
-            // docs/draw-path-plan.md 32.182: a page armed by a read trap that is cached again with read permission loses it.
-            if (ReadTraps::ReprotectAfterCache(read_traps_policy, cached, perm != Common::MemoryPermission{}))
+            // docs/draw-path-plan.md 32.182, critical-path-study.md 10.231: a page armed by a read trap that is cached
+            // again with read permission loses it.
+            if (ReadTraps::ReprotectAfterCache(read_traps_policy, true, perm != Common::MemoryPermission{}))
                 [[unlikely]] {
                 ProtectArmedPages(vaddr, size);
             }
@@ -593,11 +618,11 @@ struct Memory::Impl {
         // granularity of CPU pages, hence why we iterate on a CPU page basis (note: GPU page size
         // is different). This assumes the specified GPU address region is contiguous as well.
 
-        const u64 num_pages = ((vaddr + size - 1) >> YUZU_PAGEBITS) - (vaddr >> YUZU_PAGEBITS) + 1;
         const u64 first_page = vaddr >> YUZU_PAGEBITS;
-        current_page_table->entries.CommitRegion(vaddr >> YUZU_PAGEBITS, (vaddr >> YUZU_PAGEBITS) + num_pages);
-        for (u64 i = 0; i < num_pages; ++i, vaddr += YUZU_PAGESIZE) {
-            auto& entry = current_page_table->entries.GetUnchecked(vaddr >> YUZU_PAGEBITS);
+        const u64 num_pages = ((vaddr + size - 1) >> YUZU_PAGEBITS) - first_page + 1;
+        current_page_table->entries.CommitRegion(first_page, first_page + num_pages);
+        for (u64 i = 0; i < num_pages; ++i) {
+            auto& entry = current_page_table->entries.GetUnchecked(first_page + i);
             const Common::PageType page_type = entry.Type();
             if (cached) {
                 // Switch page type to cached if now cached
@@ -646,21 +671,30 @@ struct Memory::Impl {
             }
         }
         if (!cached) {
-            // docs/critical-path-study.md 10.168 GR-B4, 10.177 GR-D6: after the entries left RasterizerCachedMemory.
+            // docs/critical-path-study.md 10.168 GR-B4, 10.177 GR-D6, 10.231: strict uncache order
+            // (PageType -> ClearReadTrapPages under read_trap_mutex -> Protect(Read|Write)) prevents a concurrent
+            // Disarm or Arm from leaving an uncached page with Read-only or None permission.
             ClearReadTrapPages(first_page, first_page + num_pages);
+            if (current_page_table->fastmem_arena) {
+                host_buffer->Protect(vaddr, size,
+                                     Common::MemoryPermission::Read | Common::MemoryPermission::Write);
+            }
         }
     }
 
-    /// docs/critical-path-study.md 10.168 GR-B4 (verify): pages that left the rasterizer's cache or the address space
-    /// leave the owner map (no protection call: the caller set the permissions). Blanket keeps the path of before.
+    /// docs/critical-path-study.md 10.168 GR-B4 (verify), 10.231 (owner): pages that left the rasterizer's cache or the
+    /// address space leave the owner map under read_trap_mutex (serializing with any concurrent Arm or Disarm before
+    /// the caller restores Read|Write or unmaps). Blanket with reactive flushing keeps the lock-free path of before.
     void ClearReadTrapPages(u64 first, u64 end) {
-        if (guest_read_protection != ReadTraps::Protection::Verify || read_trap_pages.Count() == 0) {
+        if (guest_read_protection == ReadTraps::Protection::Blanket && !SelectiveReadTraps()) {
             return;
         }
         u64 cleared = 0;
         {
             std::scoped_lock lock{read_trap_mutex};
-            cleared = read_trap_pages.Clear(first, end);
+            if (read_trap_pages.Count() != 0) {
+                cleared = read_trap_pages.Clear(first, end);
+            }
         }
         if (cleared != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                            VideoCommon::BackStatsSelection::Level::Medium)) {
@@ -668,12 +702,13 @@ struct Memory::Impl {
         }
     }
 
-    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; port of ReadTrapsEnabled of xLichx 1d471c6): the
-    /// core protects armed pages itself only without reactive flushing (core/read_trap_pages.h, SelectiveProtection).
+    /// docs/draw-path-plan.md 32.182 and critical-path-study.md 10.231 (GR2): the core protects armed pages itself when
+    /// reactive flushing is off (legacy selective) or guest_read_protection=owner is active, with fastmem and not NCE.
     [[nodiscard]] bool SelectiveReadTraps() const {
-        return ReadTraps::SelectiveProtection(read_traps_policy, Settings::values.use_reactive_flushing.GetValue(),
-                                              current_page_table != nullptr && current_page_table->fastmem_arena != nullptr,
-                                              Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::Nce);
+        return ReadTraps::SelectiveProtectionFor(
+            guest_read_protection, read_traps_policy, Settings::values.use_reactive_flushing.GetValue(),
+            current_page_table != nullptr && current_page_table->fastmem_arena != nullptr,
+            Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::Nce);
     }
 
     /// docs/critical-path-study.md 10.168 GR-B3 (a): the one decision of every caller of HandleRasterizerDownload
@@ -723,12 +758,14 @@ struct Memory::Impl {
         }
         const bool selective = SelectiveReadTraps();
         static std::once_flag mode_logged;
-        std::call_once(mode_logged, [selective] {
+        std::call_once(mode_logged, [selective, mode = guest_read_protection] {
             LOG_INFO(HW_Memory,
                      "[ReadBack] native_read_back with traps: GPU writes of native channels arm read traps; read protection: {}",
-                     selective ? "selective (reactive flushing off: only armed pages, until their first read)"
-                               : "the blanket one (reactive flushing on, or no fastmem): armed pages drop the cores' "
-                                 "read areas");
+                     mode == ReadTraps::Protection::Owner
+                         ? "selective (guest_read_protection=owner: only GPU-owned pages, until post-flush disarm)"
+                     : selective ? "selective (reactive flushing off: only armed pages, until their first read)"
+                                 : "the blanket one (reactive flushing on, or no fastmem): armed pages drop the cores' "
+                                   "read areas");
         });
         if (stats) {
             BackStats::Add(BackStats::shared.read_trap_core_arms, 1);
@@ -760,9 +797,13 @@ struct Memory::Impl {
                 bump);
         }
         if (stats) {
-            BackStats::Add(selective ? BackStats::shared.read_trap_pages_protected
-                                     : BackStats::shared.grp_buffer_pages_armed,
-                           armed.armed);
+            if (selective) {
+                BackStats::Add(BackStats::shared.read_trap_pages_protected, armed.armed);
+            }
+            if (guest_read_protection == ReadTraps::Protection::Verify ||
+                guest_read_protection == ReadTraps::Protection::Owner) {
+                BackStats::Add(BackStats::shared.grp_buffer_pages_armed, armed.armed);
+            }
             if (armed.outside != 0) {
                 BackStats::Add(BackStats::shared.read_trap_arm_outside, 1);
             }
@@ -773,41 +814,55 @@ struct Memory::Impl {
         return std::as_const(current_page_table->entries)[page].Type() == Common::PageType::RasterizerCachedMemory;
     }
 
-    /// docs/critical-path-study.md 10.164 "Quem arma" item 2 (verify): an image that became GPU-modified without
-    /// forced_flushed (TextureCache, under its mutex, through the device memory manager) arms the owner map with no
-    /// protection, and drops the cores' read areas as a buffer arm does (one bump): a read inside an area kept from before
-    /// would disarm the image's page without asking, and the owner mode bumps there too (10.168 GR-B2, arm row).
+    /// docs/critical-path-study.md 10.164 "Quem arma" item 2 (verify), 10.231 / 10.234 (owner): an image that became
+    /// GPU-modified (TextureCache, under its mutex, through the device memory manager) arms the owner map and drops
+    /// the cores' read areas. In Owner, selective protection drops host Read permission; in Verify, shadow only.
     void ArmImageReadTraps(u64 vaddr, u64 size, bool stats) {
         namespace BackStats = VideoCommon::BackStats;
-        if (guest_read_protection != ReadTraps::Protection::Verify) [[unlikely]] {
-            // The texture cache arms images only when DecideProtection gives verify, with the same inputs: a defect of
-            // the caller (or a setting that changed between the two), said and dropped.
+        if (guest_read_protection != ReadTraps::Protection::Verify &&
+            guest_read_protection != ReadTraps::Protection::Owner) [[unlikely]] {
+            if (owner_fallback_no_fastmem) {
+                // docs/critical-path-study.md 10.234 (GR2-B2), 10.236: a non-application process without a fastmem
+                // arena legitimately runs Blanket while TextureCache enabled Owner for the application process.
+                return;
+            }
+            // The texture cache arms images only when DecideProtection gives verify or owner, with the same inputs: a
+            // defect of the caller (or a setting that changed between the two), said and dropped.
             BackStats::Add(BackStats::shared.grp_image_arms_dropped, 1);
             static Common::LogBudget budget{4};
             if (const auto note = budget.Next(); note.log) {
                 LOG_ERROR(HW_Memory, "[GuestReadProtection] image read trap at {:#x} ({} bytes) while the protection in "
-                                     "effect is not verify; ignored; {} in this session", vaddr, size, note.total);
+                                     "effect is neither verify nor owner; ignored; {} in this session",
+                          vaddr, size, note.total);
             }
             return;
         }
+        const bool selective = SelectiveReadTraps();
         ReadTraps::PageMap<TrapWords>::ArmResult armed{};
         {
             std::scoped_lock lock{read_trap_mutex};
             armed = read_trap_pages.Arm(
                 vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1,
-                [this](u64 page) { return IsCachedPage(page); }, false, [](u64, u64) {},
+                [this](u64 page) { return IsCachedPage(page); }, selective,
+                [this](u64 run_first, u64 run_pages) {
+                    host_buffer->Protect(run_first << YUZU_PAGEBITS, run_pages << YUZU_PAGEBITS,
+                                         Common::MemoryPermission{});
+                },
                 [this] { read_trap_generation.fetch_add(1, std::memory_order_release); });
         }
         if (stats) {
             BackStats::Add(BackStats::shared.grp_image_pages_armed, armed.armed);
+            if (selective && armed.armed != 0) {
+                BackStats::Add(BackStats::shared.read_trap_pages_protected, armed.armed);
+            }
             if (armed.outside != 0) {
                 BackStats::Add(BackStats::shared.read_trap_arm_outside, 1);
             }
         }
     }
 
-    /// docs/critical-path-study.md 10.168 GR-B4 (3) with 10.178 GR-B6: a run of guest pages of the area a read was handed
-    /// back (the device memory manager walks the area to runs) leaves the map unless an arm ran since `generation`.
+    /// docs/critical-path-study.md 10.168 GR-B4 (3), 10.178 GR-B6, 10.231 (owner): a run of guest pages leaves the map
+    /// (and restores Read in Owner if still cached) unless an arm ran since `generation`.
     bool DisarmReadTrapsIfUnchanged(u64 vaddr, u64 size, u64 generation) {
         if (size == 0) {
             return false;
@@ -819,7 +874,7 @@ struct Memory::Impl {
             result = read_trap_pages.DisarmArea(
                 vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1, generation,
                 [this, selective](u64 page) {
-                    if (selective) {
+                    if (selective && IsCachedPage(page)) {
                         host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE, Common::MemoryPermission::Read);
                     }
                 });
@@ -829,6 +884,9 @@ struct Memory::Impl {
             namespace BackStats = VideoCommon::BackStats;
             BackStats::Add(BackStats::shared.grp_area_disarms, 1);
             BackStats::Add(BackStats::shared.grp_area_pages_disarmed, result.disarmed);
+            if (selective && result.disarmed != 0) {
+                BackStats::Add(BackStats::shared.read_trap_pages_disarmed, result.disarmed);
+            }
             if (result.refused) {
                 BackStats::Add(BackStats::shared.grp_area_refused, 1); // 10.178 GR-D5
             }
@@ -846,18 +904,19 @@ struct Memory::Impl {
     }
 
     /// RasterizerMarkRegionCached gave [vaddr, vaddr + size) read permission: its armed pages lose it again.
+    /// Synchronizes under read_trap_mutex so a concurrent Arm that protected before updating Count cannot be missed.
     void ProtectArmedPages(u64 vaddr, u64 size) {
+        std::scoped_lock lock{read_trap_mutex};
         if (read_trap_pages.Count() == 0) {
             return;
         }
-        std::scoped_lock lock{read_trap_mutex};
         read_trap_pages.Reprotect(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1, [this](u64 page) {
             host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE, Common::MemoryPermission{});
         });
     }
 
-    /// A read of a cached page reached the rasterizer: the traps of its pages did their job. The page stays cached, so it
-    /// gets read permission only (writes stay trapped).
+    /// A read of a cached page reached the rasterizer (legacy selective mode with reactive flushing off only): the traps
+    /// of its pages did their job. The page stays cached, so it gets read permission only (writes stay trapped).
     void DisarmReadTraps(u64 vaddr, size_t size) {
         if (read_trap_pages.Count() == 0) {
             return;
@@ -869,7 +928,7 @@ struct Memory::Impl {
             std::scoped_lock lock{read_trap_mutex};
             disarmed = read_trap_pages.Disarm(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1,
                                               [this, selective](u64 page) {
-                                                  if (selective) {
+                                                  if (selective && IsCachedPage(page)) {
                                                       host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE,
                                                                            Common::MemoryPermission::Read);
                                                   }
@@ -1095,25 +1154,44 @@ struct Memory::Impl {
         }
         const size_t core = system.GetCurrentHostThreadID();
         VideoCommon::BackStats::NoteGuestCore(core);
-        // docs/critical-path-study.md 10.168 GR-B5 (verify): whether a page under the read was armed, before this read
-        // disarms it, and the map's generation before OnCPURead (GR-B4 (3)).
-        ShadowRead shadow{};
-        if (guest_read_protection == ReadTraps::Protection::Verify) [[unlikely]] {
-            shadow.active = true;
-            shadow.armed_before = ReadTrapArmed(v_address & 0xffffffffffffULL, size);
-            shadow.generation = read_trap_pages.Generation();
+        // docs/critical-path-study.md 10.168 GR-B5 (verify), 10.231 / 10.234 GR2-B1 (owner): capture generation and
+        // armed state once before ApplyOpOnPointer; never disarm before OnCPURead, and disarm only after joint
+        // approval of every device view under v_address.
+        const u64 masked_vaddr = v_address & 0xffffffffffffULL;
+        TrackedRead tracked{};
+        if (guest_read_protection == ReadTraps::Protection::Owner ||
+            guest_read_protection == ReadTraps::Protection::Verify) [[unlikely]] {
+            tracked.track = true;
+            tracked.verify = guest_read_protection == ReadTraps::Protection::Verify;
+            tracked.generation = read_trap_pages.Generation();
+            tracked.armed_before = ReadTrapArmed(masked_vaddr, size);
         }
+        boost::container::small_vector<std::pair<DAddr, size_t>, 4> areas_to_disarm;
+        bool all_clean_for_disarm = true;
+        size_t views_checked = 0;
         if (core >= rasterizer_read_areas.size()) [[unlikely]] {
             // docs/draw-path-plan.md 32.216 (D8): a thread that is not a guest core (a service thread, id at or above
             // NUM_CPU_CORES) indexed the per-core arrays past their end. It keeps no area and asks every time, with its
             // own scratch, so no lock is held across OnCPURead (which may wait for a read back) and core 3 is untouched.
-            if (read_traps_policy && !shadow.active) [[unlikely]] {
-                DisarmReadTraps(v_address & 0xffffffffffffULL, size);
+            if (read_traps_policy && !tracked.track) [[unlikely]] {
+                DisarmReadTraps(masked_vaddr, size);
             }
             static thread_local Common::ScratchBuffer<u32> service_scratch;
             gpu_device_memory->ApplyOpOnPointer(p, service_scratch, [&](DAddr address) {
-                (void)ReadThroughRasterizer(address, size, v_address, shadow);
+                const auto area = ReadThroughRasterizer(address, size, v_address, tracked);
+                if (tracked.track) {
+                    ++views_checked;
+                    all_clean_for_disarm &= area.clean_for_disarm;
+                    if (area.clean_for_disarm && area.end_address > area.start_address) {
+                        areas_to_disarm.emplace_back(static_cast<DAddr>(area.start_address),
+                                                     static_cast<size_t>(area.end_address - area.start_address));
+                    }
+                }
             });
+            if (tracked.track) {
+                (void)FinishTrackedDisarm(masked_vaddr, size, tracked.generation, views_checked != 0,
+                                          all_clean_for_disarm, areas_to_disarm);
+            }
             return;
         }
         auto& current_area = rasterizer_read_areas[core];
@@ -1129,59 +1207,91 @@ struct Memory::Impl {
                 current_area = {};
                 read_area_generations[core] = generation;
             }
-            if (!shadow.active) {
-                DisarmReadTraps(v_address & 0xffffffffffffULL, size);
+            if (!tracked.track) {
+                DisarmReadTraps(masked_vaddr, size);
             }
         }
+        VideoCore::RasterizerDownloadArea last_area{};
         gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
             const DAddr end_address = address + size;
-            if (current_area.start_address <= address && end_address <= current_area.end_address)
-                [[likely]] {
+            if (!(tracked.track && tracked.armed_before) &&
+                current_area.start_address <= address && end_address <= current_area.end_address) [[likely]] {
                 return;
             }
-            current_area = ReadThroughRasterizer(address, size, v_address, shadow);
+            const auto area = ReadThroughRasterizer(address, size, v_address, tracked);
+            if (!tracked.track) [[likely]] {
+                current_area = area;
+                return;
+            }
+            ++views_checked;
+            all_clean_for_disarm &= area.clean_for_disarm;
+            last_area = area;
+            if (area.clean_for_disarm && area.end_address > area.start_address) {
+                areas_to_disarm.emplace_back(static_cast<DAddr>(area.start_address),
+                                             static_cast<size_t>(area.end_address - area.start_address));
+            }
         });
+        if (tracked.track && views_checked != 0) [[unlikely]] {
+            if (FinishTrackedDisarm(masked_vaddr, size, tracked.generation, true, all_clean_for_disarm,
+                                    areas_to_disarm) &&
+                views_checked == 1) {
+                current_area = last_area;
+            } else {
+                current_area = {};
+            }
+        }
     }
 
-    /// What HandleRasterizerDownload took before the read disarmed its pages (verify only).
-    struct ShadowRead {
-        bool active{};
+    /// What HandleRasterizerDownload captured before ApplyOpOnPointer in Owner and Verify modes.
+    struct TrackedRead {
+        bool track{};
+        bool verify{};
         bool armed_before{};
         u64 generation{};
     };
 
-    /// One OnCPURead; in verify, its finding against the map (10.168 GR-B5) and the area it handed back disarmed
-    /// (GR-B4 (3), 10.178 GR-B6: through the device memory manager, by the guest pages behind the device range).
+    /// One OnCPURead; in verify, compares its finding against the map (10.168 GR-B5). Disarm never runs inside
+    /// ApplyOpOnPointer: FinishTrackedDisarm runs once after every device view approves (10.234 GR2-B1).
     VideoCore::RasterizerDownloadArea ReadThroughRasterizer(DAddr address, size_t size, VAddr v_address,
-                                                            const ShadowRead& shadow) {
+                                                            const TrackedRead& tracked) {
         VideoCore::RasterizerDownloadArea area = system.GPU().OnCPURead(address, size);
-        if (!shadow.active) [[likely]] {
-            return area;
-        }
-        VerifyRead(area, v_address, size, shadow);
-        if (!area.clean_for_disarm ||
-            !DisarmReadTrapsIfUnchanged(v_address & 0xffffffffffffULL, size, shadow.generation)) {
-            return {};
-        }
-        if (area.end_address > area.start_address && read_trap_pages.Count() != 0) {
-            gpu_device_memory->DisarmReadTrapArea(static_cast<DAddr>(area.start_address),
-                                                  static_cast<size_t>(area.end_address - area.start_address), self,
-                                                  shadow.generation);
+        if (tracked.verify) [[unlikely]] {
+            VerifyRead(area, v_address, size, tracked);
         }
         return area;
+    }
+
+    /// docs/critical-path-study.md 10.234 (GR2-B1): after ApplyOpOnPointer checked every device view of v_address,
+    /// disarm v_address and each handed-back device area only when every view approved (clean_for_disarm) and no arm
+    /// ran since `generation`.
+    bool FinishTrackedDisarm(u64 masked_vaddr, size_t size, u64 generation, bool any_view_checked,
+                             bool all_clean_for_disarm,
+                             const boost::container::small_vector<std::pair<DAddr, size_t>, 4>& areas_to_disarm) {
+        if (!any_view_checked || !all_clean_for_disarm) {
+            return false;
+        }
+        if (!DisarmReadTrapsIfUnchanged(masked_vaddr, size, generation)) {
+            return false;
+        }
+        if (read_trap_pages.Count() != 0) {
+            for (const auto& [area_start, area_size] : areas_to_disarm) {
+                gpu_device_memory->DisarmReadTrapArea(area_start, area_size, self, generation);
+            }
+        }
+        return true;
     }
 
     /// docs/critical-path-study.md 10.164 (verify): a flush GetFlushArea found on the read's pages with none of them
     /// armed before the read is what the owner mode would have read stale: counted (must be 0) and logged with the site
     /// that should have armed.
     void VerifyRead(const VideoCore::RasterizerDownloadArea& area, VAddr v_address, size_t size,
-                    const ShadowRead& shadow) {
+                    const TrackedRead& tracked) {
         namespace BackStats = VideoCommon::BackStats;
         const bool image = area.found == VideoCore::FlushFound::Image;
         const bool on_read = image || area.found == VideoCore::FlushFound::Buffer;
         ReadTraps::Verdict verdict =
-            ReadTraps::JudgeRead(on_read, area.found == VideoCore::FlushFound::BufferBeside, shadow.armed_before);
-        if (verdict == ReadTraps::Verdict::Disagree && read_trap_pages.Generation() != shadow.generation &&
+            ReadTraps::JudgeRead(on_read, area.found == VideoCore::FlushFound::BufferBeside, tracked.armed_before);
+        if (verdict == ReadTraps::Verdict::Disagree && read_trap_pages.Generation() != tracked.generation &&
             ReadTrapArmed(v_address & 0xffffffffffffULL, size)) {
             // An owner armed the read's pages after the read looked (the GPU write raced the read, as with owner): the
             // finding has its arm; counted apart.
@@ -1408,15 +1518,19 @@ struct Memory::Impl {
     Common::PageTable* current_page_table = nullptr;
 
     std::array<VideoCore::RasterizerDownloadArea, Core::Hardware::NUM_CPU_CORES> rasterizer_read_areas{};
-    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, read once; the policy is frozen per process): the arm count
-    /// each core's area was made under, the count, and the armed pages of selective protection (under read_trap_mutex,
-    /// a leaf: nothing else is taken under it).
-    const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
+    /// docs/draw-path-plan.md 32.182, critical-path-study.md 10.234 (GR2-B2): effective read-traps flag on this
+    /// backend (recomputed in SetCurrentPageTable before the process runs), arm count per core, and armed pages under
+    /// read_trap_mutex (a leaf: nothing else is taken under it).
+    bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::NativeReadBackOnBackend(
+        Core::Policy::Session().native_read_back,
+        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan))};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
-    /// docs/critical-path-study.md 10.164: who stops a guest read of a cached page, in effect (SetCurrentPageTable, before
-    /// the process runs; blanket until then).
+    /// docs/critical-path-study.md 10.164, 10.231: who stops a guest read of a cached page, in effect
+    /// (SetCurrentPageTable, before the process runs; blanket until then).
     ReadTraps::Protection guest_read_protection{ReadTraps::Protection::Blanket};
+    /// True when requested == Owner fell back to Blanket solely because this process has no fastmem arena (10.234 GR2-B2).
+    bool owner_fallback_no_fastmem{false};
     /// The Memory this implements: the device memory manager keys its processes by it (DisarmReadTrapArea).
     const Memory* self{};
     std::mutex read_trap_mutex;

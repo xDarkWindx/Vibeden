@@ -566,7 +566,7 @@ private:
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; read once, the policy is frozen per process): guest
     /// reads of native channels take the buffer cache's read traps (GetFlushArea, FlushRegionForRead).
     const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
-    bool verify_guest_read_protection{};
+    bool track_guest_read_protection{};
     /// FlushRegion of a macro's read of a counter report: whether the range is only a report's page, so it may be read
     /// without catching R up (render_view.h DecideMacroQueryRead).
     [[nodiscard]] bool MacroQueryReadIsStale(DAddr addr, u64 size);

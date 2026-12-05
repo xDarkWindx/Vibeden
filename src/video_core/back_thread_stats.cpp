@@ -1631,8 +1631,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        dropped_for_batch_bytes);
         }
     }
-    // docs/critical-path-study.md 10.164 (GR1): printed while a process runs guest_read_protection=verify, or when a
-    // "must be 0" counter is not; taken every window.
+    // docs/critical-path-study.md 10.164 (GR1), 10.231 (GR2): printed while a process runs guest_read_protection=verify
+    // or owner, or when a "must be 0" counter is not; taken every window.
     {
         const u64 buffer_pages = Take(shared.grp_buffer_pages_armed);
         const u64 image_pages = Take(shared.grp_image_pages_armed);
@@ -1642,6 +1642,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 area_pages = Take(shared.grp_area_pages_disarmed);
         const u64 area_refused = Take(shared.grp_area_refused);
         const u64 cleared = Take(shared.grp_pages_cleared);
+        const u64 image_second_empty = Take(shared.grp_image_second_reader_empty);
         const u64 compared = Take(shared.grp_compared);
         const u64 found_image = Take(shared.grp_found_image);
         const u64 found_buffer = Take(shared.grp_found_buffer);
@@ -1650,15 +1651,19 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 disagree_buffer = Take(shared.grp_disagree_buffer);
         const u64 arms_dropped = Take(shared.grp_image_arms_dropped);
         const u64 armed_during = Take(shared.grp_armed_during);
+        const bool verify_active = shared.guest_read_verify_active.load(std::memory_order_relaxed);
+        const bool owner_active = shared.guest_read_owner_active.load(std::memory_order_relaxed);
         const bool alarm = disagree_image != 0 || disagree_buffer != 0 || arms_dropped != 0;
         if (!full_form(BackStatsSelection::Group::Storage, BackStatsSelection::Level::Medium)) {
             // 3.38: the other fields are measured at the medium storage level only; below it the alarm says its own.
             STATS_ALARM_ONLY(alarm,
-                             "Guest read protection (guest_read_protection=verify, critical-path-study 10.164): must be "
+                             "Guest read protection (guest_read_protection={}, critical-path-study {}): must be "
                              "0: disagree {} (image {}, buffer {}), image arms dropped {} (alarm; {})",
+                             owner_active && !verify_active ? "owner" : "verify",
+                             owner_active && !verify_active ? "10.231" : "10.164",
                              disagree_image + disagree_buffer, disagree_image, disagree_buffer, arms_dropped,
                              NOT_MEASURED);
-        } else if (shared.guest_read_verify_active.load(std::memory_order_relaxed) || alarm) {
+        } else if (verify_active || (alarm && !owner_active)) {
             STATS_LINE(Storage, Medium, alarm,
                        "Guest read protection (guest_read_protection=verify, critical-path-study 10.164): pages armed "
                        "in shadow by buffers {:.0f}/s, by images {:.0f}/s ({:.0f} images became GPU-modified/s); "
@@ -1672,6 +1677,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        per_s(found_image), per_s(found_buffer), per_s(found_beside), armed_during,
                        disagree_image + disagree_buffer,
                        disagree_image, disagree_buffer, arms_dropped);
+        } else if (owner_active) {
+            STATS_LINE(Storage, Medium, alarm,
+                       "Guest read protection (guest_read_protection=owner, critical-path-study 10.231): pages protected "
+                       "by buffers {:.0f}/s, by images {:.0f}/s ({:.0f} images became GPU-modified/s); "
+                       "disarmed restoring read {:.0f}/s ({:.0f} runs/s, {:.0f}/s refused by an arm since), "
+                       "left by uncache or unmap {:.0f}/s; image second-reader empty passes {:.0f}/s; "
+                       "must be 0: image arms dropped {} (slow reads: Guest callbacks by core)",
+                       per_s(buffer_pages), per_s(image_pages), per_s(image_transitions),
+                       per_s(area_pages), per_s(area_disarms), per_s(area_refused),
+                       per_s(cleared), per_s(image_second_empty), arms_dropped);
         }
     }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.

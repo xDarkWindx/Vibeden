@@ -31,15 +31,27 @@ namespace Core::Memory::ReadTraps {
 
 /// docs/critical-path-study.md 10.164 (policy guest_read_protection, same values and order): who stops a guest read of a
 /// cached page. Blanket: every cached page traps every read (reactive flushing), today's path. Owner: only pages with a GPU
-/// owner (critical-path-study.md 10.164 GR2). Verify: blanket, with the owner map kept in shadow and compared.
+/// owner (critical-path-study.md 10.231 GR2). Verify: blanket, with the owner map kept in shadow and compared.
 enum class Protection : u8 { Blanket = 0, Owner = 1, Verify = 2 };
+
+/// docs/critical-path-study.md 10.231 (GR2): whether the core protects armed pages itself in `mode` — either legacy
+/// selective protection (reactive flushing off) or owner mode (reactive flushing on, fastmem, not NCE).
+[[nodiscard]] constexpr bool SelectiveProtectionFor(Protection mode, bool active, bool reactive_flushing, bool fastmem,
+                                                    bool nce) {
+    if (mode == Protection::Owner) {
+        return active && fastmem && !nce;
+    }
+    return SelectiveProtection(active, reactive_flushing, fastmem, nce);
+}
 
 /// Why the protection in effect is not the one asked for.
 enum class ProtectionFallback : u8 {
     None,                ///< the mode asked for runs
+    NonVulkanBackend,    ///< non-Vulkan backend runs native_read_back as fence (critical-path-study.md 10.234 GR2-B2)
     NoReadTraps,         ///< native_read_back=fence: no owner arms anything (10.168 GR-B3 b)
     ReactiveFlushingOff, ///< no blanket protection to keep or to compare against (selective protection runs instead)
-    OwnerNotYet,         ///< owner lands with GR2 (critical-path-study.md 10.164)
+    Nce,                 ///< NCE takes every fault as a write (critical-path-study.md 10.231, 10.234 GR2-B2)
+    NoFastmem,           ///< no fastmem arena on this process: every cached read is a callback (10.231, 10.234 GR2-B2)
 };
 
 struct EffectiveProtection {
@@ -47,13 +59,17 @@ struct EffectiveProtection {
     ProtectionFallback fallback;
 };
 
-/// docs/critical-path-study.md 10.164 with 10.168 GR-B3 (b): the protection in effect for the policy `requested`, with
-/// `read_traps` (native_read_back other than fence) and the player's `reactive_flushing`. Anything but blanket needs read
-/// traps and reactive flushing; owner runs as blanket until GR2. The core and the texture cache decide with the same call.
+/// docs/critical-path-study.md 10.164 with 10.168 GR-B3 (b), 10.231 and 10.234 GR2-B2: the protection in effect for the
+/// policy `requested`, with backend (`vulkan`), effective `read_traps`, `reactive_flushing`, `fastmem` (real per-process
+/// arena in Core::Memory, setting in caches) and `nce`. Core, TextureCache and RasterizerVulkan decide with the same call.
 [[nodiscard]] constexpr EffectiveProtection DecideProtection(Protection requested, bool read_traps,
-                                                             bool reactive_flushing) {
+                                                             bool reactive_flushing, bool vulkan, bool fastmem,
+                                                             bool nce) {
     if (requested == Protection::Blanket) {
         return {Protection::Blanket, ProtectionFallback::None};
+    }
+    if (!vulkan) {
+        return {Protection::Blanket, ProtectionFallback::NonVulkanBackend};
     }
     if (!read_traps) {
         return {Protection::Blanket, ProtectionFallback::NoReadTraps};
@@ -61,10 +77,13 @@ struct EffectiveProtection {
     if (!reactive_flushing) {
         return {Protection::Blanket, ProtectionFallback::ReactiveFlushingOff};
     }
-    if (requested == Protection::Owner) {
-        return {Protection::Blanket, ProtectionFallback::OwnerNotYet};
+    if (requested == Protection::Owner && nce) {
+        return {Protection::Blanket, ProtectionFallback::Nce};
     }
-    return {Protection::Verify, ProtectionFallback::None};
+    if (requested == Protection::Owner && !fastmem) {
+        return {Protection::Blanket, ProtectionFallback::NoFastmem};
+    }
+    return {requested, ProtectionFallback::None};
 }
 
 /// Who armed a page (the sites of 10.164 "Quem arma", items 1 and 2).

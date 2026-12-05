@@ -7,14 +7,18 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -71,31 +75,87 @@ TEST_CASE("policy native_read_back, read trap pages: the core protects armed pag
     CHECK_FALSE(RT::ReprotectAfterCache(true, true, false)); // no permission given: nothing to take back
 }
 
-TEST_CASE("policy guest_read_protection, mode in effect: anything but blanket needs read traps and reactive flushing; "
-          "owner runs as blanket until GR2 (critical-path-study.md 10.164, 10.168 GR-B3 b)",
-          "[policy-pure]") {
+TEST_CASE("policy guest_read_protection, mode in effect: unified Vulkan/traps/RF/fastmem/NCE matrix and "
+          "SelectiveProtectionFor (critical-path-study.md 10.164, 10.231, 10.234 GR2-B2, 10.237)",
+          "[policy-pure][gr2]") {
     using RT::Protection;
     using RT::ProtectionFallback;
     const auto is = [](RT::EffectiveProtection effective, Protection mode, ProtectionFallback fallback) {
         return effective.mode == mode && effective.fallback == fallback;
     };
+    // Blanket always runs as Blanket with Fallback::None regardless of backend, traps, reactive flushing, fastmem, NCE.
     for (const bool traps : {false, true}) {
         for (const bool reactive : {false, true}) {
-            CHECK(is(RT::DecideProtection(Protection::Blanket, traps, reactive), Protection::Blanket,
+            for (const bool vulkan : {false, true}) {
+                for (const bool fastmem : {false, true}) {
+                    for (const bool nce : {false, true}) {
+                        CHECK(is(RT::DecideProtection(Protection::Blanket, traps, reactive, vulkan, fastmem, nce),
+                                 Protection::Blanket, ProtectionFallback::None));
+                    }
+                }
+            }
+        }
+    }
+    // Non-Vulkan backend (OpenGL/Null): always falls back to Blanket with NonVulkanBackend (takes precedence over traps).
+    for (const Protection req : {Protection::Owner, Protection::Verify}) {
+        CHECK(is(RT::DecideProtection(req, false, true, false, true, false), Protection::Blanket,
+                 ProtectionFallback::NonVulkanBackend));
+        CHECK(is(RT::DecideProtection(req, true, true, false, true, false), Protection::Blanket,
+                 ProtectionFallback::NonVulkanBackend));
+        CHECK(is(RT::DecideProtection(req, false, false, false, false, true), Protection::Blanket,
+                 ProtectionFallback::NonVulkanBackend));
+    }
+    // Vulkan + native_read_back=fence: NoReadTraps wins over reactive flushing / NCE / fastmem.
+    CHECK(is(RT::DecideProtection(Protection::Verify, false, true, true, true, false), Protection::Blanket,
+             ProtectionFallback::NoReadTraps));
+    CHECK(is(RT::DecideProtection(Protection::Verify, false, false, true, true, false), Protection::Blanket,
+             ProtectionFallback::NoReadTraps));
+    CHECK(is(RT::DecideProtection(Protection::Owner, false, true, true, true, false), Protection::Blanket,
+             ProtectionFallback::NoReadTraps));
+    // Reactive flushing off: ReactiveFlushingOff for both Owner and Verify.
+    CHECK(is(RT::DecideProtection(Protection::Verify, true, false, true, true, false), Protection::Blanket,
+             ProtectionFallback::ReactiveFlushingOff));
+    CHECK(is(RT::DecideProtection(Protection::Owner, true, false, true, true, false), Protection::Blanket,
+             ProtectionFallback::ReactiveFlushingOff));
+    // Verify runs on Vulkan + traps + reactive flushing regardless of fastmem or NCE (shadow map only).
+    for (const bool fastmem : {false, true}) {
+        for (const bool nce : {false, true}) {
+            CHECK(is(RT::DecideProtection(Protection::Verify, true, true, true, fastmem, nce), Protection::Verify,
                      ProtectionFallback::None));
         }
     }
-    CHECK(is(RT::DecideProtection(Protection::Verify, true, true), Protection::Verify, ProtectionFallback::None));
-    // native_read_back=fence: no owner arms; said first, whatever reactive flushing is.
-    CHECK(is(RT::DecideProtection(Protection::Verify, false, true), Protection::Blanket, ProtectionFallback::NoReadTraps));
-    CHECK(is(RT::DecideProtection(Protection::Verify, false, false), Protection::Blanket, ProtectionFallback::NoReadTraps));
-    CHECK(is(RT::DecideProtection(Protection::Owner, false, true), Protection::Blanket, ProtectionFallback::NoReadTraps));
-    // Reactive flushing off: the selective protection of before runs; no blanket protection to compare against.
-    CHECK(is(RT::DecideProtection(Protection::Verify, true, false), Protection::Blanket,
-             ProtectionFallback::ReactiveFlushingOff));
-    CHECK(is(RT::DecideProtection(Protection::Owner, true, false), Protection::Blanket,
-             ProtectionFallback::ReactiveFlushingOff));
-    CHECK(is(RT::DecideProtection(Protection::Owner, true, true), Protection::Blanket, ProtectionFallback::OwnerNotYet));
+    // Owner activates on Vulkan + traps + reactive flushing + fastmem + !NCE; falls back explicitly under NCE / !fastmem.
+    CHECK(is(RT::DecideProtection(Protection::Owner, true, true, true, true, false), Protection::Owner,
+             ProtectionFallback::None));
+    CHECK(is(RT::DecideProtection(Protection::Owner, true, true, true, true, true), Protection::Blanket,
+             ProtectionFallback::Nce));
+    CHECK(is(RT::DecideProtection(Protection::Owner, true, true, true, false, true), Protection::Blanket,
+             ProtectionFallback::Nce));
+    CHECK(is(RT::DecideProtection(Protection::Owner, true, true, true, false, false), Protection::Blanket,
+             ProtectionFallback::NoFastmem));
+
+    // SelectiveProtectionFor: Owner protects armed pages with reactive_flushing on when active && fastmem && !nce.
+    CHECK(RT::SelectiveProtectionFor(Protection::Owner, true, true, true, false));
+    CHECK_FALSE(RT::SelectiveProtectionFor(Protection::Owner, false, true, true, false));
+    CHECK_FALSE(RT::SelectiveProtectionFor(Protection::Owner, true, true, false, false));
+    CHECK_FALSE(RT::SelectiveProtectionFor(Protection::Owner, true, true, true, true));
+    CHECK_FALSE(RT::SelectiveProtectionFor(Protection::Verify, true, true, true, false));
+    CHECK_FALSE(RT::SelectiveProtectionFor(Protection::Blanket, true, true, true, false));
+    CHECK(RT::SelectiveProtectionFor(Protection::Blanket, true, false, true, false));
+
+    // ReadFlushStatus::ShouldClearCachedArea (10.237 GR2-B3): preserves Blanket when textures_checked is false.
+    CHECK_FALSE(VideoCore::ReadFlushStatus{.textures_checked = false, .textures_clean = false, .buffers_clean = true}
+                    .ShouldClearCachedArea(true));
+    CHECK(VideoCore::ReadFlushStatus{.textures_checked = false, .textures_clean = false, .buffers_clean = false}
+              .ShouldClearCachedArea(true));
+    CHECK(VideoCore::ReadFlushStatus{.textures_checked = true, .textures_clean = false, .buffers_clean = true}
+              .ShouldClearCachedArea(true));
+    CHECK_FALSE(VideoCore::ReadFlushStatus{.textures_checked = true, .textures_clean = true, .buffers_clean = true}
+                    .ShouldClearCachedArea(true));
+    CHECK(VideoCore::ReadFlushStatus{.textures_checked = true, .textures_clean = true, .buffers_clean = false}
+              .ShouldClearCachedArea(true));
+    CHECK_FALSE(VideoCore::ReadFlushStatus{.textures_checked = true, .textures_clean = false, .buffers_clean = false}
+                    .ShouldClearCachedArea(false));
 }
 
 TEST_CASE("policy guest_read_protection, verify: a flush found on the read's pages with no armed page is disagree; "
@@ -417,17 +477,22 @@ struct ReadOutcome {
     VideoCore::RasterizerDownloadArea flush_area{};
 };
 
-/// Models Core::Memory::Memory's read-trap state and Verify/Owner interactions using the real PageMap, JudgeRead,
-/// SiteAsksRasterizer, and ReprotectAfterCache helpers.
+/// Models Core::Memory::Memory's read-trap state, host permissions, and Verify/Owner interactions using the real
+/// PageMap, JudgeRead, SiteAsksRasterizer, SelectiveProtectionFor, and ReprotectAfterCache helpers.
 struct MemoryModel {
+    enum class HostPerm : u8 { None = 0, Read = 1, ReadWrite = 3 };
+
     Map read_trap_pages{};
-    std::vector<bool> cached_pages{};
+    std::vector<std::atomic<bool>> cached_pages{};
+    std::vector<std::atomic<u8>> host_perms{};
+    mutable std::mutex read_trap_mutex;
     bool read_traps_policy{true};
     bool reactive_flushing{true};
     bool fastmem{true};
     bool nce{false};
     RT::Protection guest_read_protection{RT::Protection::Verify};
-    u64 read_trap_generation{0};
+    bool owner_fallback_no_fastmem{false};
+    std::atomic<u64> read_trap_generation{0};
     VideoCore::RasterizerDownloadArea cached_read_area{};
     u64 cached_read_area_generation{0};
     u64 agree_count{0};
@@ -440,18 +505,46 @@ struct MemoryModel {
     u64 disarm_refused_count{0};
     u64 disarm_pages_count{0};
     u64 clear_pages_count{0};
+    u64 image_arms_dropped{0};
 
-    explicit MemoryModel(u64 virtual_page_count) {
+    explicit MemoryModel(u64 virtual_page_count)
+        : cached_pages(static_cast<std::size_t>(virtual_page_count)),
+          host_perms(static_cast<std::size_t>(virtual_page_count)) {
         read_trap_pages.Reset(virtual_page_count);
-        cached_pages.assign(static_cast<std::size_t>(virtual_page_count), false);
+        for (std::size_t i = 0; i < cached_pages.size(); ++i) {
+            cached_pages[i].store(false, std::memory_order_relaxed);
+            host_perms[i].store(static_cast<u8>(HostPerm::ReadWrite), std::memory_order_relaxed);
+        }
+    }
+
+    void ConfigureProtection(RT::Protection requested, bool vulkan, bool traps_selected, bool reactive,
+                             bool has_fastmem_arena, bool is_nce) {
+        read_traps_policy = vulkan && traps_selected;
+        reactive_flushing = reactive;
+        fastmem = has_fastmem_arena;
+        nce = is_nce;
+        const auto eff = RT::DecideProtection(requested, read_traps_policy, reactive_flushing, vulkan, fastmem, nce);
+        guest_read_protection = eff.mode;
+        owner_fallback_no_fastmem =
+            requested == RT::Protection::Owner && eff.fallback == RT::ProtectionFallback::NoFastmem;
     }
 
     [[nodiscard]] bool SelectiveReadTraps() const {
-        return RT::SelectiveProtection(read_traps_policy, reactive_flushing, fastmem, nce);
+        return RT::SelectiveProtectionFor(guest_read_protection, read_traps_policy, reactive_flushing, fastmem, nce);
     }
 
     [[nodiscard]] bool IsCachedPage(u64 vpage) const {
-        return vpage < cached_pages.size() && cached_pages[static_cast<std::size_t>(vpage)];
+        return vpage < cached_pages.size() && cached_pages[static_cast<std::size_t>(vpage)].load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] HostPerm PermOf(u64 vpage) const {
+        return static_cast<HostPerm>(host_perms[static_cast<std::size_t>(vpage)].load(std::memory_order_acquire));
+    }
+
+    void SetRangePerm(u64 first_page, u64 end_page, HostPerm perm) {
+        for (u64 p = first_page; p < end_page && p < host_perms.size(); ++p) {
+            host_perms[static_cast<std::size_t>(p)].store(static_cast<u8>(perm), std::memory_order_release);
+        }
     }
 
     [[nodiscard]] bool ReadTrapArmed(u64 vaddr, u64 size) const {
@@ -471,58 +564,86 @@ struct MemoryModel {
         }
         const u64 first_page = vaddr >> kPageBits;
         const u64 end_page = ((vaddr + size - 1) >> kPageBits) + 1;
-        // Mirrors memory.cpp:585: recaching with reactive flushing off restores read permission, so armed pages must
-        // be reprotected.
-        const bool gives_permission = !cached || !reactive_flushing;
-        if (RT::ReprotectAfterCache(read_traps_policy, cached, gives_permission) && read_trap_pages.Count() != 0) {
-            reprotect_count += read_trap_pages.Reprotect(first_page, end_page, [](u64) {});
+        if (cached && fastmem) {
+            const bool gives_read = !reactive_flushing || SelectiveReadTraps();
+            SetRangePerm(first_page, end_page, gives_read ? HostPerm::Read : HostPerm::None);
+            if (RT::ReprotectAfterCache(read_traps_policy, true, gives_read)) {
+                std::scoped_lock lock{read_trap_mutex};
+                if (read_trap_pages.Count() != 0) {
+                    reprotect_count += read_trap_pages.Reprotect(first_page, end_page, [this](u64 page) {
+                        SetRangePerm(page, page + 1, HostPerm::None);
+                    });
+                }
+            }
         }
         for (u64 page = first_page; page < end_page; ++page) {
             if (page < cached_pages.size()) {
-                cached_pages[static_cast<std::size_t>(page)] = cached;
+                cached_pages[static_cast<std::size_t>(page)].store(cached, std::memory_order_release);
             }
         }
         if (!cached) {
-            // Mirrors memory.cpp:648-669 ClearReadTrapPages: pages leaving the cache drop their owner-map arm bits.
-            if (guest_read_protection == RT::Protection::Verify && read_trap_pages.Count() != 0) {
-                clear_pages_count += read_trap_pages.Clear(first_page, end_page);
+            // Strict uncache order (10.231, 10.234): PageType -> ClearReadTrapPages under read_trap_mutex -> ReadWrite.
+            if (guest_read_protection != RT::Protection::Blanket || SelectiveReadTraps()) {
+                std::scoped_lock lock{read_trap_mutex};
+                if (read_trap_pages.Count() != 0) {
+                    clear_pages_count += read_trap_pages.Clear(first_page, end_page);
+                }
+            }
+            if (fastmem) {
+                SetRangePerm(first_page, end_page, HostPerm::ReadWrite);
             }
         }
     }
 
     void RasterizerArmReadTraps(u64 vaddr, u64 size, RT::Owner owner) {
-        if (size == 0) {
+        if (size == 0 || !read_traps_policy) {
             return;
         }
         const u64 first_page = vaddr >> kPageBits;
         const u64 end_page = ((vaddr + size - 1) >> kPageBits) + 1;
         const bool selective = SelectiveReadTraps();
         if (owner == RT::Owner::Image) {
-            if (guest_read_protection != RT::Protection::Verify) {
+            if (guest_read_protection != RT::Protection::Verify && guest_read_protection != RT::Protection::Owner) {
+                if (!owner_fallback_no_fastmem) {
+                    ++image_arms_dropped;
+                }
                 return;
             }
+            std::scoped_lock lock{read_trap_mutex};
             (void)read_trap_pages.Arm(
-                first_page, end_page, [&](u64 page) { return IsCachedPage(page); }, false, [](u64, u64) {},
-                [&] { ++read_trap_generation; });
+                first_page, end_page, [&](u64 page) { return IsCachedPage(page); }, selective,
+                [this](u64 run_first, u64 run_pages) { SetRangePerm(run_first, run_first + run_pages, HostPerm::None); },
+                [&] { read_trap_generation.fetch_add(1, std::memory_order_release); });
             return;
         }
         const bool shadow = !selective && guest_read_protection == RT::Protection::Verify;
         if (!selective && !shadow) {
-            ++read_trap_generation;
+            read_trap_generation.fetch_add(1, std::memory_order_release);
             return;
         }
+        std::scoped_lock lock{read_trap_mutex};
         (void)read_trap_pages.Arm(
-            first_page, end_page, [&](u64 page) { return IsCachedPage(page); }, selective, [](u64, u64) {},
-            [&] { ++read_trap_generation; });
+            first_page, end_page, [&](u64 page) { return IsCachedPage(page); }, selective,
+            [this](u64 run_first, u64 run_pages) { SetRangePerm(run_first, run_first + run_pages, HostPerm::None); },
+            [&] { read_trap_generation.fetch_add(1, std::memory_order_release); });
     }
 
     bool DisarmReadTrapsIfUnchanged(u64 vaddr, u64 size, u64 generation) {
         if (size == 0) {
-            return true;
+            return false;
         }
         const u64 first_page = vaddr >> kPageBits;
         const u64 end_page = ((vaddr + size - 1) >> kPageBits) + 1;
-        const auto result = read_trap_pages.DisarmArea(first_page, end_page, generation, [](u64) {});
+        const bool selective = SelectiveReadTraps();
+        RT::PageMap<VectorWords>::AreaResult result{};
+        {
+            std::scoped_lock lock{read_trap_mutex};
+            result = read_trap_pages.DisarmArea(first_page, end_page, generation, [this, selective](u64 page) {
+                if (selective && IsCachedPage(page)) {
+                    SetRangePerm(page, page + 1, HostPerm::Read);
+                }
+            });
+        }
         if (result.refused) {
             ++disarm_refused_count;
             return false;
@@ -563,47 +684,75 @@ struct MemoryModel {
     }
 
     template <typename DeviceMem, typename OnCpuRead>
-    ReadOutcome ReadThroughRasterizer(DeviceMem& dev_mem, DAddr daddr, std::size_t size, u64 vaddr,
-                                      OnCpuRead&& on_cpu_read) {
+    ReadOutcome HandleRasterizerDownloadMulti(DeviceMem& dev_mem, const std::vector<DAddr>& daddrs, std::size_t size,
+                                              u64 vaddr, OnCpuRead&& on_cpu_read) {
         const u64 read_size = static_cast<u64>(size);
-        const bool armed_before = ReadTrapArmed(vaddr, read_size);
-        const u64 generation = read_trap_pages.Generation();
+        const bool track = guest_read_protection == RT::Protection::Owner || guest_read_protection == RT::Protection::Verify;
+        const bool verify = guest_read_protection == RT::Protection::Verify;
+        const u64 generation = track ? read_trap_pages.Generation() : 0;
+        const bool armed_before = track && ReadTrapArmed(vaddr, read_size);
         const bool owner_would_ask =
             ReadAsksRasterizer(RT::Protection::Owner, vaddr, read_size, RT::ReadSite::Value);
 
-        if (cached_read_area_generation != read_trap_generation) {
+        const u64 area_gen = read_trap_generation.load(std::memory_order_acquire);
+        if (cached_read_area_generation != area_gen) {
             cached_read_area = {};
-            cached_read_area_generation = read_trap_generation;
+            cached_read_area_generation = area_gen;
         }
 
-        const VideoCore::RasterizerDownloadArea area = on_cpu_read(daddr, read_size);
-        const RT::Verdict verdict = VerifyRead(area, vaddr, read_size, armed_before, generation);
+        std::vector<std::pair<DAddr, std::size_t>> areas_to_disarm;
+        bool all_clean = true;
+        std::size_t views_checked = 0;
+        VideoCore::RasterizerDownloadArea last_area{};
+        RT::Verdict last_verdict{RT::Verdict::NotFound};
 
-        if (!area.clean_for_disarm || !DisarmReadTrapsIfUnchanged(vaddr, read_size, generation)) {
-            cached_read_area = {};
-            return {
-                .verdict = verdict,
-                .armed_before = armed_before,
-                .owner_would_ask = owner_would_ask,
-                .disarmed_area = false,
-                .returned_area = {},
-                .flush_area = area,
-            };
+        for (const DAddr daddr : daddrs) {
+            const DAddr end_address = daddr + read_size;
+            if (!(track && armed_before) && cached_read_area.start_address <= daddr &&
+                end_address <= cached_read_area.end_address) {
+                continue;
+            }
+            const VideoCore::RasterizerDownloadArea area = on_cpu_read(daddr, read_size);
+            if (verify) {
+                last_verdict = VerifyRead(area, vaddr, read_size, armed_before, generation);
+            }
+            last_area = area;
+            ++views_checked;
+            all_clean &= area.clean_for_disarm;
+            if (area.clean_for_disarm && area.end_address > area.start_address) {
+                areas_to_disarm.emplace_back(static_cast<DAddr>(area.start_address),
+                                             static_cast<std::size_t>(area.end_address - area.start_address));
+            }
         }
-        if (area.end_address > area.start_address && read_trap_pages.Count() != 0) {
-            dev_mem.DisarmReadTrapArea(static_cast<DAddr>(area.start_address),
-                                       static_cast<std::size_t>(area.end_address - area.start_address), this,
-                                       generation);
+
+        bool disarmed = false;
+        if (track && views_checked != 0) {
+            if (all_clean && DisarmReadTrapsIfUnchanged(vaddr, read_size, generation)) {
+                disarmed = true;
+                if (read_trap_pages.Count() != 0) {
+                    for (const auto& [start, len] : areas_to_disarm) {
+                        dev_mem.DisarmReadTrapArea(start, len, this, generation);
+                    }
+                }
+                cached_read_area = views_checked == 1 ? last_area : VideoCore::RasterizerDownloadArea{};
+            } else {
+                cached_read_area = {};
+            }
         }
-        cached_read_area = area;
         return {
-            .verdict = verdict,
+            .verdict = last_verdict,
             .armed_before = armed_before,
             .owner_would_ask = owner_would_ask,
-            .disarmed_area = true,
-            .returned_area = area,
-            .flush_area = area,
+            .disarmed_area = disarmed,
+            .returned_area = disarmed && views_checked == 1 ? last_area : VideoCore::RasterizerDownloadArea{},
+            .flush_area = last_area,
         };
+    }
+
+    template <typename DeviceMem, typename OnCpuRead>
+    ReadOutcome ReadThroughRasterizer(DeviceMem& dev_mem, DAddr daddr, std::size_t size, u64 vaddr,
+                                      OnCpuRead&& on_cpu_read) {
+        return HandleRasterizerDownloadMulti(dev_mem, {daddr}, size, vaddr, std::forward<OnCpuRead>(on_cpu_read));
     }
 };
 
@@ -746,7 +895,7 @@ struct DeviceMemoryModel {
     }
 };
 
-/// Models TextureCache<P>'s tracking, modification, flush-area, download, and region-query semantics.
+/// Models TextureCache<P>'s tracking, modification, flush-area, download, and region-query semantics (including GR2-B1/B3).
 struct TextureCacheModel {
     struct Segment {
         DAddr cpu_addr{};
@@ -763,14 +912,24 @@ struct TextureCacheModel {
         bool cpu_modified{};
         bool gpu_modified{};
         bool forced_flushed{};
+        bool downloadable{true};
+        u32 gpu_value{};
         u64 download_count{};
     };
 
     DeviceMemoryModel& device_memory;
     bool image_read_traps{true};
+    mutable std::mutex mutex;
     std::vector<Image> images{};
+    std::unordered_map<DAddr, u32> guest_ram{};
+    u64 second_reader_empty_count{0};
+    std::function<void()> before_swizzle_hook{};
 
     explicit TextureCacheModel(DeviceMemoryModel& dev_mem) : device_memory{dev_mem} {}
+
+    [[nodiscard]] static bool IsDownloadable(const Image& image) {
+        return image.gpu_modified && !image.cpu_modified && image.downloadable;
+    }
 
     [[nodiscard]] static bool ImageOverlaps(const Image& image, DAddr addr, std::size_t size) {
         if (!image.sparse) {
@@ -784,9 +943,10 @@ struct TextureCacheModel {
         return false;
     }
 
-    std::size_t AddImage(DAddr cpu_addr, std::size_t size) {
+    std::size_t AddImage(DAddr cpu_addr, std::size_t size, bool downloadable = true) {
         const std::size_t id = images.size();
-        images.push_back(Image{.cpu_addr = cpu_addr, .size = size, .sparse = false, .registered = true});
+        images.push_back(Image{
+            .cpu_addr = cpu_addr, .size = size, .sparse = false, .registered = true, .downloadable = downloadable});
         TrackImage(id);
         return id;
     }
@@ -815,10 +975,6 @@ struct TextureCacheModel {
         image.tracked = true;
         if (!image.sparse) {
             device_memory.UpdatePagesCachedCount(image.cpu_addr, image.size, 1);
-        } else if (image.registered) {
-            for (const Segment& seg : image.segments) {
-                device_memory.UpdatePagesCachedCount(seg.cpu_addr, seg.size, 1);
-            }
         } else {
             for (const Segment& seg : image.segments) {
                 device_memory.UpdatePagesCachedCount(seg.cpu_addr, seg.size, 1);
@@ -849,7 +1005,6 @@ struct TextureCacheModel {
                 continue;
             }
             image.cpu_modified = true;
-            // Preserves gpu_modified, matching TextureCache<P>::WriteMemory.
             if (image.tracked) {
                 UntrackImage(id);
             }
@@ -865,10 +1020,11 @@ struct TextureCacheModel {
         TrackImage(id);
     }
 
-    void MarkModification(std::size_t id) {
+    void MarkModification(std::size_t id, u32 new_gpu_value = 0) {
         Image& image = images[id];
         const bool was_modified = image.gpu_modified;
         image.gpu_modified = true;
+        image.gpu_value = new_gpu_value;
         if (image_read_traps && !was_modified) {
             ArmImageReadTraps(id);
         }
@@ -897,8 +1053,14 @@ struct TextureCacheModel {
                     }
                 }
             }
-            area->preemtive &= image.forced_flushed;
-            image.forced_flushed = true;
+            if (image_read_traps) {
+                if (IsDownloadable(image)) {
+                    area->preemtive = false;
+                }
+            } else {
+                area->preemtive &= image.forced_flushed;
+                image.forced_flushed = true;
+            }
         }
         if (area && !area->preemtive) {
             area->found = VideoCore::FlushFound::Image;
@@ -906,13 +1068,41 @@ struct TextureCacheModel {
         return area;
     }
 
-    void DownloadMemory(DAddr cpu_addr, std::size_t size) {
-        for (Image& image : images) {
-            if (!ImageOverlaps(image, cpu_addr, size) || !image.gpu_modified) {
+    void DownloadMemory(DAddr cpu_addr, std::size_t size, bool from_cpu_read = false) {
+        std::vector<std::size_t> to_download;
+        bool saw_clean_image = false;
+        for (std::size_t id = 0; id < images.size(); ++id) {
+            const Image& image = images[id];
+            if (!ImageOverlaps(image, cpu_addr, size)) {
                 continue;
             }
-            image.gpu_modified = false;
+            if (!IsDownloadable(image)) {
+                if (!image.gpu_modified && image.forced_flushed) {
+                    saw_clean_image = true;
+                }
+                continue;
+            }
+            to_download.push_back(id);
+        }
+        if (to_download.empty()) {
+            if (image_read_traps && from_cpu_read && saw_clean_image) {
+                ++second_reader_empty_count;
+            }
+            return;
+        }
+        for (const std::size_t id : to_download) {
+            Image& image = images[id];
+            if (before_swizzle_hook) {
+                before_swizzle_hook();
+            }
+            if (!image.sparse) {
+                guest_ram[image.cpu_addr] = image.gpu_value;
+            }
             ++image.download_count;
+            image.gpu_modified = false;
+            if (image_read_traps && from_cpu_read) {
+                image.forced_flushed = true;
+            }
         }
     }
 
@@ -988,23 +1178,28 @@ struct BufferCacheModel {
     }
 };
 
-/// Models RasterizerVulkan::GetFlushArea (vk_rasterizer.cpp:6137-6155) and GPU::OnCPURead (gpu.cpp:464-555).
+/// Models RasterizerVulkan::GetFlushArea, FlushRegionForRead, and GPU::OnCPURead (including GR2-B1/B3).
 struct RasterizerModel {
     TextureCacheModel& texture_cache;
     BufferCacheModel& buffer_cache;
-    bool verify_guest_read_protection{true};
+    bool track_guest_read_protection{true};
+    bool read_traps_policy{true};
 
     RasterizerModel(TextureCacheModel& tex_cache, BufferCacheModel& buf_cache)
         : texture_cache{tex_cache}, buffer_cache{buf_cache} {}
 
     VideoCore::RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) {
-        const std::optional<VideoCore::RasterizerDownloadArea> texture_area = texture_cache.GetFlushArea(addr, size);
+        std::optional<VideoCore::RasterizerDownloadArea> texture_area;
         bool buffer_only = false;
-        if (verify_guest_read_protection && !texture_area) {
-            const DAddr page_begin = Common::AlignDown(addr, kPageSize);
-            const DAddr page_end = Common::AlignUp(addr + size, kPageSize);
-            buffer_only = page_end > page_begin &&
-                          !texture_cache.HasImageInRegion(page_begin, static_cast<std::size_t>(page_end - page_begin));
+        {
+            std::scoped_lock lock{texture_cache.mutex};
+            texture_area = texture_cache.GetFlushArea(addr, size);
+            if (track_guest_read_protection && !texture_area) {
+                const DAddr page_begin = Common::AlignDown(addr, kPageSize);
+                const DAddr page_end = Common::AlignUp(addr + size, kPageSize);
+                buffer_only = page_end > page_begin &&
+                              !texture_cache.HasImageInRegion(page_begin, static_cast<std::size_t>(page_end - page_begin));
+            }
         }
         VideoCore::RasterizerDownloadArea area = buffer_cache.ReadTrapFlushArea(addr, size, texture_area);
         area.buffer_only = buffer_only;
@@ -1019,11 +1214,20 @@ struct RasterizerModel {
         }
         area.preemtive = true;
         const std::size_t area_size = static_cast<std::size_t>(area.end_address - area.start_address);
-        texture_cache.DownloadMemory(static_cast<DAddr>(area.start_address), area_size);
-        const bool buffers_clean = buffer_cache.DownloadMemory(static_cast<DAddr>(area.start_address), area_size);
-        const bool textures_clean =
-            !texture_cache.IsRegionGpuModified(static_cast<DAddr>(area.start_address), area_size);
-        area.ConfirmBufferDisarm(textures_clean && buffers_clean);
+        VideoCore::ReadFlushStatus status{};
+        {
+            std::scoped_lock lock{texture_cache.mutex};
+            texture_cache.DownloadMemory(static_cast<DAddr>(area.start_address), area_size, track_guest_read_protection);
+            status.textures_checked = track_guest_read_protection;
+            status.textures_clean = track_guest_read_protection &&
+                                    !texture_cache.IsRegionGpuModified(static_cast<DAddr>(area.start_address), area_size);
+        }
+        status.buffers_clean = buffer_cache.DownloadMemory(static_cast<DAddr>(area.start_address), area_size);
+        area.ConfirmBufferDisarm(status.textures_clean && status.buffers_clean);
+        if (status.ShouldClearCachedArea(read_traps_policy)) {
+            area.start_address = 0;
+            area.end_address = 0;
+        }
         return area;
     }
 };
@@ -1347,4 +1551,461 @@ TEST_CASE("GR1-F1 source contract: TrackImage rearms GPU-modified images and Get
           std::string::npos);
     CHECK(flush_body.find("area.buffer_only = buffer_only;") != std::string::npos);
     CHECK(flush_body.find("area.ConfirmBufferDisarm(area.preemtive);") != std::string::npos);
+}
+
+TEST_CASE("GR2 concurrent image reads wait for real DownloadMemory completion without double copy "
+          "(10.234 GR2-B1, 10.237)",
+          "[policy-pure][gr2]") {
+    using namespace Gr2Model;
+    MemoryModel memory{256};
+    memory.ConfigureProtection(RT::Protection::Owner, true, true, true, true, false);
+    REQUIRE(memory.guest_read_protection == RT::Protection::Owner);
+    REQUIRE(memory.SelectiveReadTraps());
+
+    DeviceMemoryModel device_memory;
+    TextureCacheModel texture_cache{device_memory};
+    BufferCacheModel buffer_cache{device_memory};
+    RasterizerModel rasterizer{texture_cache, buffer_cache};
+
+    device_memory.MapDeviceRange(0x10000, 0x1000, &memory, 0x10000);
+    texture_cache.guest_ram[0x10000] = 0x11111111U;
+    const std::size_t img = texture_cache.AddImage(0x10000, 0x1000);
+    // Clean cached image page in Owner has HostPerm::Read; MarkModification arms it and drops to HostPerm::None.
+    CHECK(memory.PermOf(0x10) == MemoryModel::HostPerm::Read);
+    texture_cache.MarkModification(img, 0xCAFEBABEU);
+    CHECK(memory.read_trap_pages.Armed(0x10, 0x11));
+    CHECK(memory.PermOf(0x10) == MemoryModel::HostPerm::None);
+
+    // Subcase 1 (10.234): Reader 1 calls GetFlushArea and queues its sync op; while still queued (before DownloadMemory
+    // runs), Reader 2 calls GetFlushArea -> MUST see preemtive=false and queue FIFO behind Reader 1.
+    const auto r1_area = rasterizer.GetFlushArea(0x10000, 4);
+    CHECK_FALSE(r1_area.preemtive);
+    CHECK(r1_area.found == VideoCore::FlushFound::Image);
+    CHECK_FALSE(texture_cache.images[img].forced_flushed);
+
+    const auto r2_area = rasterizer.GetFlushArea(0x10000, 4);
+    CHECK_FALSE(r2_area.preemtive);
+    CHECK(r2_area.found == VideoCore::FlushFound::Image);
+
+    // Reader 1's DownloadMemory pauses before SwizzleImage while Reader 2 enters FIFO behind it on a second thread.
+    std::mutex sync_mu;
+    std::condition_variable sync_cv;
+    bool r1_paused = false;
+    bool allow_r1_finish = false;
+    texture_cache.before_swizzle_hook = [&] {
+        std::unique_lock lk{sync_mu};
+        r1_paused = true;
+        sync_cv.notify_all();
+        sync_cv.wait(lk, [&] { return allow_r1_finish; });
+    };
+
+    u32 r1_read_value = 0;
+    u32 r2_read_value = 0;
+    std::thread reader1([&] {
+        {
+            std::scoped_lock lock{texture_cache.mutex};
+            texture_cache.DownloadMemory(static_cast<DAddr>(r1_area.start_address),
+                                         static_cast<std::size_t>(r1_area.end_address - r1_area.start_address), true);
+            r1_read_value = texture_cache.guest_ram[0x10000];
+        }
+    });
+
+    {
+        std::unique_lock lk{sync_mu};
+        sync_cv.wait(lk, [&] { return r1_paused; });
+    }
+    // While Reader 1 is suspended before SwizzleImage, guest RAM still holds stale bytes and gpu_modified is still true.
+    CHECK(texture_cache.guest_ram[0x10000] == 0x11111111U);
+    CHECK(texture_cache.images[img].gpu_modified);
+
+    // Reader 2 executes its queued DownloadMemory behind Reader 1 (blocks on texture_cache.mutex until R1 swizzles).
+    std::atomic<bool> r2_done{false};
+    std::thread reader2([&] {
+        {
+            std::scoped_lock lock{texture_cache.mutex};
+            texture_cache.DownloadMemory(static_cast<DAddr>(r2_area.start_address),
+                                         static_cast<std::size_t>(r2_area.end_address - r2_area.start_address), true);
+            r2_read_value = texture_cache.guest_ram[0x10000];
+        }
+        r2_done.store(true, std::memory_order_release);
+    });
+
+    // Release Reader 1; both threads must observe final GPU bytes 0xCAFEBABE, exactly 1 download, 1 second-reader empty pass.
+    {
+        std::scoped_lock lk{sync_mu};
+        allow_r1_finish = true;
+        sync_cv.notify_all();
+    }
+    reader1.join();
+    reader2.join();
+    texture_cache.before_swizzle_hook = {};
+
+    CHECK(r2_done.load(std::memory_order_acquire));
+    CHECK(r1_read_value == 0xCAFEBABEU);
+    CHECK(r2_read_value == 0xCAFEBABEU);
+    CHECK(texture_cache.images[img].download_count == 1);
+    CHECK(texture_cache.second_reader_empty_count == 1);
+    CHECK_FALSE(texture_cache.images[img].gpu_modified);
+    CHECK(texture_cache.images[img].forced_flushed);
+
+    // Non-downloadable GPU-modified image does not force preemtive=false (avoids futile flush loop), and if flushed via
+    // sibling buffer dirty read, FlushRegionForRead reports textures_clean=false so cached area is cleared.
+    device_memory.MapDeviceRange(0x20000, 0x1000, &memory, 0x20000);
+    const std::size_t non_dl = texture_cache.AddImage(0x20000, 0x1000, false);
+    texture_cache.MarkModification(non_dl, 0xDEADBEEFU);
+    const auto non_dl_area = rasterizer.GetFlushArea(0x20000, 4);
+    CHECK(non_dl_area.preemtive);
+    CHECK(non_dl_area.found == VideoCore::FlushFound::Nothing);
+    CHECK_FALSE(non_dl_area.clean_for_disarm);
+}
+
+TEST_CASE("GR2 image v1 downloaded -> GPU writes v2 + rearm with forced_flushed=true -> stale disarm refused -> "
+          "v2 read sees new bytes (10.191, 10.234)",
+          "[policy-pure][gr2]") {
+    using namespace Gr2Model;
+    MemoryModel memory{256};
+    memory.ConfigureProtection(RT::Protection::Owner, true, true, true, true, false);
+    DeviceMemoryModel device_memory;
+    TextureCacheModel texture_cache{device_memory};
+    BufferCacheModel buffer_cache{device_memory};
+    RasterizerModel rasterizer{texture_cache, buffer_cache};
+
+    device_memory.MapDeviceRange(0x10000, 0x1000, &memory, 0x10000);
+    texture_cache.guest_ram[0x10000] = 0x00000000U;
+    const std::size_t img = texture_cache.AddImage(0x10000, 0x1000);
+
+    // v1: GPU writes 0xAAAA0001 -> CPU reads -> downloads v1 and sets forced_flushed = true; image page stays armed.
+    texture_cache.MarkModification(img, 0xAAAA0001U);
+    const u64 gen_v1 = memory.read_trap_pages.Generation();
+    const ReadOutcome read_v1 = memory.ReadThroughRasterizer(
+        device_memory, 0x10000, 4, 0x10000, [&](DAddr addr, u64 sz) { return rasterizer.OnCPURead(addr, sz); });
+    CHECK(read_v1.armed_before);
+    CHECK(read_v1.flush_area.found == VideoCore::FlushFound::Image);
+    CHECK_FALSE(read_v1.disarmed_area);
+    CHECK(texture_cache.guest_ram[0x10000] == 0xAAAA0001U);
+    CHECK(texture_cache.images[img].forced_flushed);
+    CHECK_FALSE(texture_cache.images[img].gpu_modified);
+    CHECK(memory.read_trap_pages.Armed(0x10, 0x11));
+    CHECK(memory.PermOf(0x10) == MemoryModel::HostPerm::None);
+
+    // v2: GPU writes 0xBBBB0002 while forced_flushed is already true -> MarkModification re-arms and bumps generation.
+    texture_cache.MarkModification(img, 0xBBBB0002U);
+    CHECK(memory.read_trap_pages.Generation() > gen_v1);
+    CHECK(memory.read_trap_pages.Armed(0x10, 0x11));
+
+    // Any stale v1 disarm is refused by generation and leaves HostPerm::None intact.
+    CHECK_FALSE(memory.DisarmReadTrapsIfUnchanged(0x10000, 0x1000, gen_v1));
+    CHECK(memory.read_trap_pages.Armed(0x10, 0x11));
+    CHECK(memory.PermOf(0x10) == MemoryModel::HostPerm::None);
+
+    // v2 CPU read sees preemtive=false despite forced_flushed==true, downloads v2, and observes 0xBBBB0002.
+    const auto v2_flush = rasterizer.GetFlushArea(0x10000, 4);
+    CHECK_FALSE(v2_flush.preemtive);
+    CHECK(v2_flush.found == VideoCore::FlushFound::Image);
+    const ReadOutcome read_v2 = memory.ReadThroughRasterizer(
+        device_memory, 0x10000, 4, 0x10000, [&](DAddr addr, u64 sz) { return rasterizer.OnCPURead(addr, sz); });
+    CHECK(read_v2.armed_before);
+    CHECK(read_v2.flush_area.found == VideoCore::FlushFound::Image);
+    CHECK(texture_cache.guest_ram[0x10000] == 0xBBBB0002U);
+    CHECK(texture_cache.images[img].download_count == 2);
+}
+
+TEST_CASE("GR2 multi-device-address virtual page joint approval and shared views in same process "
+          "(10.234 GR2-B1, 10.237)",
+          "[policy-pure][gr2]") {
+    using namespace Gr2Model;
+    MemoryModel memory{256};
+    memory.ConfigureProtection(RT::Protection::Owner, true, true, true, true, false);
+    MemoryModel other_process{256};
+    other_process.ConfigureProtection(RT::Protection::Owner, true, true, true, true, false);
+
+    DeviceMemoryModel device_memory;
+    TextureCacheModel texture_cache{device_memory};
+    BufferCacheModel buffer_cache{device_memory};
+    RasterizerModel rasterizer{texture_cache, buffer_cache};
+
+    // Part 1: Virtual page V (0x18) backed by TWO device addresses D1 (0x40, clean buffer) and D2 (0x60, image).
+    constexpr DAddr kD1 = 0x40000;
+    constexpr DAddr kD2 = 0x60000;
+    constexpr u64 kV = 0x18000;
+    device_memory.MapDeviceRange(kD1, kPageSize, &memory, kV);
+    device_memory.MapDeviceRange(kD2, kPageSize, &memory, kV);
+    const std::size_t buf_d1 = buffer_cache.AddBuffer(kD1, 0x100);
+    const std::size_t img_d2 = texture_cache.AddImage(kD2, kPageSize);
+    texture_cache.MarkModification(img_d2, 0x12345678U);
+    REQUIRE(memory.read_trap_pages.Armed(kV >> kPageBits, (kV >> kPageBits) + 1));
+    REQUIRE(memory.PermOf(kV >> kPageBits) == MemoryModel::HostPerm::None);
+
+    // Pre-populate cached_read_area with D1 to prove armed_before=true forbids skipping D1 via current_area.
+    memory.cached_read_area = {.start_address = kD1, .end_address = kD1 + kPageSize, .preemtive = true};
+    memory.cached_read_area_generation = memory.read_trap_generation.load();
+    std::vector<DAddr> visited;
+    const ReadOutcome mixed = memory.HandleRasterizerDownloadMulti(
+        device_memory, {kD1, kD2}, 4, kV, [&](DAddr daddr, u64 sz) {
+            visited.push_back(daddr);
+            return rasterizer.OnCPURead(daddr, sz);
+        });
+    CHECK(visited == std::vector<DAddr>{kD1, kD2}); // neither view skipped while V is armed
+    CHECK_FALSE(mixed.disarmed_area);
+    CHECK(memory.read_trap_pages.Armed(kV >> kPageBits, (kV >> kPageBits) + 1));
+    CHECK(memory.PermOf(kV >> kPageBits) == MemoryModel::HostPerm::None);
+
+    // Now test TWO clean buffer views D3 (0x70) and D4 (0x80) aliasing V2 (0x20): both approve -> V2 restores Read.
+    constexpr DAddr kD3 = 0x70000;
+    constexpr DAddr kD4 = 0x80000;
+    constexpr u64 kV2 = 0x20000;
+    device_memory.MapDeviceRange(kD3, kPageSize, &memory, kV2);
+    device_memory.MapDeviceRange(kD4, kPageSize, &memory, kV2);
+    const std::size_t buf_d3 = buffer_cache.AddBuffer(kD3, 0x100);
+    const std::size_t buf_d4 = buffer_cache.AddBuffer(kD4, 0x100);
+    buffer_cache.MarkGpuModified(buf_d3);
+    buffer_cache.MarkGpuModified(buf_d4);
+    REQUIRE(memory.PermOf(kV2 >> kPageBits) == MemoryModel::HostPerm::None);
+
+    // If an intervening arm happens during D4, joint disarm is refused and V2 keeps HostPerm::None.
+    const ReadOutcome raced_multi = memory.HandleRasterizerDownloadMulti(
+        device_memory, {kD3, kD4}, 4, kV2, [&](DAddr daddr, u64 sz) {
+            const auto area = rasterizer.OnCPURead(daddr, sz);
+            if (daddr == kD4) {
+                buffer_cache.MarkGpuModified(buf_d3);
+            }
+            return area;
+        });
+    CHECK_FALSE(raced_multi.disarmed_area);
+    CHECK(memory.read_trap_pages.Armed(kV2 >> kPageBits, (kV2 >> kPageBits) + 1));
+    CHECK(memory.PermOf(kV2 >> kPageBits) == MemoryModel::HostPerm::None);
+
+    // Without intervening arm, joint approval of D3 and D4 disarms V2 and restores HostPerm::Read.
+    const ReadOutcome joint_ok = memory.HandleRasterizerDownloadMulti(
+        device_memory, {kD3, kD4}, 4, kV2, [&](DAddr daddr, u64 sz) { return rasterizer.OnCPURead(daddr, sz); });
+    CHECK(joint_ok.disarmed_area);
+    CHECK_FALSE(memory.read_trap_pages.Armed(kV2 >> kPageBits, (kV2 >> kPageBits) + 1));
+    CHECK(memory.PermOf(kV2 >> kPageBits) == MemoryModel::HostPerm::Read);
+
+    // Part 2 (10.237 h): Shared views in the same process: D5 (0x90) backs V_primary (0x30) in `memory`, while V_alias
+    // (0x32) in `memory` reads the same physical page -> D5. Neighbor D5+1 page belongs to `other_process`.
+    constexpr DAddr kD5 = 0x90000;
+    constexpr u64 kVPrimary = 0x30000;
+    constexpr u64 kVAlias = 0x32000;
+    device_memory.MapDeviceRange(kD5, kPageSize, &memory, kVPrimary);
+    device_memory.MapDeviceRange(kD5 + kPageSize, kPageSize, &other_process, 0x30000);
+    const std::size_t shared_buf = buffer_cache.AddBuffer(kD5, kPageSize * 2);
+    // Mark V_alias cached and armed in `memory` as well (shared virtual view of the same physical page).
+    memory.RasterizerMarkRegionCached(kVAlias, kPageSize, true);
+    memory.RasterizerArmReadTraps(kVAlias, kPageSize, RT::Owner::Buffer);
+    buffer_cache.MarkGpuModified(shared_buf);
+    REQUIRE(memory.PermOf(kVPrimary >> kPageBits) == MemoryModel::HostPerm::None);
+    REQUIRE(memory.PermOf(kVAlias >> kPageBits) == MemoryModel::HostPerm::None);
+    REQUIRE(other_process.PermOf(0x30) == MemoryModel::HostPerm::None);
+
+    // Reading via V_alias resolves D5; joint approval disarms both V_alias and V_primary in `memory`, leaving
+    // `other_process` armed (DisarmReadTrapArea filters by target_process == self).
+    const ReadOutcome shared_read = memory.HandleRasterizerDownloadMulti(
+        device_memory, {kD5}, 4, kVAlias, [&](DAddr daddr, u64 sz) { return rasterizer.OnCPURead(daddr, sz); });
+    CHECK(shared_read.disarmed_area);
+    CHECK_FALSE(memory.read_trap_pages.Armed(kVAlias >> kPageBits, (kVAlias >> kPageBits) + 1));
+    CHECK_FALSE(memory.read_trap_pages.Armed(kVPrimary >> kPageBits, (kVPrimary >> kPageBits) + 1));
+    CHECK(memory.PermOf(kVAlias >> kPageBits) == MemoryModel::HostPerm::Read);
+    CHECK(memory.PermOf(kVPrimary >> kPageBits) == MemoryModel::HostPerm::Read);
+    CHECK(other_process.read_trap_pages.Armed(0x30, 0x31));
+    CHECK(other_process.PermOf(0x30) == MemoryModel::HostPerm::None);
+    (void)buf_d1;
+}
+
+TEST_CASE("GR2 non-app process without fastmem coexists with Owner rasterizer; Blanket preserves generic "
+          "DownloadMemory and cached read areas (10.234 GR2-B2, 10.237 GR2-B3)",
+          "[policy-pure][gr2]") {
+    using namespace Gr2Model;
+    // Non-app process without fastmem arena falls back to Blanket with NoFastmem while app process runs Owner.
+    MemoryModel app_proc{64};
+    app_proc.ConfigureProtection(RT::Protection::Owner, true, true, true, true, false);
+    CHECK(app_proc.guest_read_protection == RT::Protection::Owner);
+    CHECK_FALSE(app_proc.owner_fallback_no_fastmem);
+
+    MemoryModel sys_proc{64};
+    sys_proc.ConfigureProtection(RT::Protection::Owner, true, true, true, false, false);
+    CHECK(sys_proc.guest_read_protection == RT::Protection::Blanket);
+    CHECK(sys_proc.owner_fallback_no_fastmem);
+
+    // An image arm reaching sys_proc while TextureCache enabled Owner for app_proc is silently ignored (0 dropped alarms).
+    sys_proc.RasterizerMarkRegionCached(0x1000, kPageSize, true);
+    sys_proc.RasterizerArmReadTraps(0x1000, kPageSize, RT::Owner::Image);
+    CHECK(sys_proc.image_arms_dropped == 0);
+    CHECK_FALSE(sys_proc.read_trap_pages.Armed(1, 2));
+
+    // Contrast: a process that explicitly asked Blanket MUST still flag an unexpected image arm as dropped!
+    MemoryModel blanket_proc{64};
+    blanket_proc.ConfigureProtection(RT::Protection::Blanket, true, true, true, true, false);
+    blanket_proc.RasterizerMarkRegionCached(0x1000, kPageSize, true);
+    blanket_proc.RasterizerArmReadTraps(0x1000, kPageSize, RT::Owner::Image);
+    CHECK(blanket_proc.image_arms_dropped == 1);
+
+    // Blanket preservation (10.237 GR2-B3): generic DownloadMemory(from_cpu_read=false) must NOT set forced_flushed,
+    // so after a subsequent GPU write the first CPU read returns preemtive=false (never skips the GPU update).
+    DeviceMemoryModel dev_mem;
+    TextureCacheModel tc_blanket{dev_mem};
+    tc_blanket.image_read_traps = false;
+    BufferCacheModel bc_blanket{dev_mem};
+    RasterizerModel rast_blanket{tc_blanket, bc_blanket};
+    rast_blanket.track_guest_read_protection = false;
+
+    dev_mem.MapDeviceRange(0x10000, kPageSize, &blanket_proc, 0x10000);
+    const std::size_t img = tc_blanket.AddImage(0x10000, kPageSize);
+    tc_blanket.MarkModification(img, 0x11110001U);
+    tc_blanket.DownloadMemory(0x10000, kPageSize, false); // generic FlushRegion
+    CHECK_FALSE(tc_blanket.images[img].gpu_modified);
+    CHECK_FALSE(tc_blanket.images[img].forced_flushed);
+
+    tc_blanket.MarkModification(img, 0x22220002U);
+    const auto first_read_area = tc_blanket.GetFlushArea(0x10000, 4);
+    REQUIRE(first_read_area.has_value());
+    CHECK_FALSE(first_read_area->preemtive); // MUST NOT skip the GPU update!
+
+    // Blanket OnCPURead with buffers_clean=true and textures_checked=false preserves valid raster_area span.
+    const std::size_t buf = bc_blanket.AddBuffer(0x20000, kPageSize);
+    dev_mem.MapDeviceRange(0x20000, kPageSize, &blanket_proc, 0x20000);
+    bc_blanket.MarkGpuModified(buf);
+    const auto blanket_read = rast_blanket.OnCPURead(0x20000, 4);
+    CHECK(blanket_read.start_address == 0x20000);
+    CHECK(blanket_read.end_address == 0x21000);
+}
+
+TEST_CASE("GR2 concurrent Uncache x Disarm and Uncache x Arm always leave uncached pages ReadWrite (10.231, 10.234)",
+          "[policy-pure][gr2]") {
+    using namespace Gr2Model;
+    MemoryModel memory{64};
+    memory.ConfigureProtection(RT::Protection::Owner, true, true, true, true, false);
+    constexpr u64 kPage = 8;
+    constexpr u64 kAddr = kPage << kPageBits;
+
+    for (int iter = 0; iter < 64; ++iter) {
+        memory.RasterizerMarkRegionCached(kAddr, kPageSize, true);
+        memory.RasterizerArmReadTraps(kAddr, kPageSize, RT::Owner::Buffer);
+        REQUIRE(memory.IsCachedPage(kPage));
+        REQUIRE(memory.read_trap_pages.Armed(kPage, kPage + 1));
+        REQUIRE(memory.PermOf(kPage) == MemoryModel::HostPerm::None);
+
+        const u64 gen = memory.read_trap_pages.Generation();
+        std::atomic<bool> go{false};
+        std::thread uncache_thread([&] {
+            while (!go.load(std::memory_order_acquire)) {}
+            memory.RasterizerMarkRegionCached(kAddr, kPageSize, false);
+        });
+        std::thread racer_thread([&] {
+            while (!go.load(std::memory_order_acquire)) {}
+            if ((iter & 1) == 0) {
+                (void)memory.DisarmReadTrapsIfUnchanged(kAddr, kPageSize, gen);
+            } else {
+                memory.RasterizerArmReadTraps(kAddr, kPageSize, RT::Owner::Buffer);
+            }
+        });
+        go.store(true, std::memory_order_release);
+        uncache_thread.join();
+        racer_thread.join();
+
+        CHECK_FALSE(memory.IsCachedPage(kPage));
+        CHECK_FALSE(memory.read_trap_pages.Armed(kPage, kPage + 1));
+        CHECK(memory.read_trap_pages.Count() == 0);
+        CHECK(memory.PermOf(kPage) == MemoryModel::HostPerm::ReadWrite);
+    }
+}
+
+TEST_CASE("GR2 source contracts: TextureCache image completion, RasterizerVulkan, GPU::OnCPURead, and Memory uncache/"
+          "joint-disarm invariants (10.231, 10.234, 10.237)",
+          "[policy-pure][gr2]") {
+    using namespace Gr2Model;
+
+    // 1. TextureCache<P>: DownloadMemory, GetFlushArea, and ImageReadTraps.
+    const std::string tc_source =
+        ReadSourceContractFile("VIBEDEN_TEXTURE_CACHE_SOURCE", "src/video_core/texture_cache/texture_cache.h");
+
+    const std::string dl_body =
+        ExtractBetween(tc_source, "void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size, bool from_cpu_read) {",
+                       "void TextureCache<P>::ObserveDiscardedRead(");
+    const std::size_t swizzle_call = dl_body.find("swizzle();");
+    const std::size_t clear_gpu_mod = dl_body.find("image.flags &= ~ImageFlagBits::GpuModified;");
+    const std::size_t forced_guard = dl_body.find("if (image_read_traps && from_cpu_read) {");
+    const std::size_t set_forced = dl_body.find("image.info.forced_flushed = true;");
+    REQUIRE(swizzle_call != std::string::npos);
+    REQUIRE(clear_gpu_mod != std::string::npos);
+    REQUIRE(forced_guard != std::string::npos);
+    REQUIRE(set_forced != std::string::npos);
+    CHECK(swizzle_call < clear_gpu_mod); // GpuModified cleared strictly after SwizzleImage writes final bytes
+    CHECK(clear_gpu_mod < forced_guard);
+    CHECK(forced_guard < set_forced);
+    CHECK(dl_body.find("grp_image_second_reader_empty") != std::string::npos);
+
+    const std::string gfa_body =
+        ExtractBetween(tc_source, "TextureCache<P>::GetFlushArea(DAddr cpu_addr,", "void TextureCache<P>::UnmapMemory(");
+    const std::size_t trap_branch = gfa_body.find("if (image_read_traps) {");
+    const std::size_t dl_check = gfa_body.find("if (IsDownloadable(image)) {", trap_branch);
+    const std::size_t else_branch = gfa_body.find("} else {", dl_check);
+    const std::size_t forced_in_gfa = gfa_body.find("image.info.forced_flushed", trap_branch);
+    REQUIRE(trap_branch != std::string::npos);
+    REQUIRE(dl_check != std::string::npos);
+    REQUIRE(else_branch != std::string::npos);
+    REQUIRE(forced_in_gfa != std::string::npos);
+    CHECK(else_branch < forced_in_gfa); // Owner/Verify branch must never touch forced_flushed
+
+    const std::string irt_body =
+        ExtractBetween(tc_source, "bool TextureCache<P>::ImageReadTraps() {", "void TextureCache<P>::ArmImageReadTraps(");
+    CHECK(irt_body.find("!P::IS_OPENGL") != std::string::npos);
+    CHECK(irt_body.find("NativeReadBackOnBackend") != std::string::npos);
+    CHECK(irt_body.find("Settings::IsFastmemEnabled()") != std::string::npos);
+    CHECK(irt_body.find("Settings::CpuBackend::Nce") != std::string::npos);
+    CHECK(irt_body.find("effective.mode == RT::Protection::Verify || effective.mode == RT::Protection::Owner") !=
+          std::string::npos);
+
+    // 2. RasterizerVulkan: track_guest_read_protection and FlushRegionForRead.
+    const std::string vkr_source =
+        ReadSourceContractFile("VIBEDEN_VK_RASTERIZER_SOURCE", "src/video_core/renderer_vulkan/vk_rasterizer.cpp");
+    const std::string flush_read_body =
+        ExtractBetween(vkr_source, "VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(",
+                       "query_cache.FlushRegion(addr, size);");
+    CHECK(flush_read_body.find("texture_cache.DownloadMemory(addr, size, track_guest_read_protection);") !=
+          std::string::npos);
+    CHECK(flush_read_body.find("status.textures_checked = track_guest_read_protection;") != std::string::npos);
+    CHECK(flush_read_body.find("status.textures_clean = track_guest_read_protection && !texture_cache.IsRegionGpuModified(addr, size);") !=
+          std::string::npos);
+
+    // 3. GPU::Impl::OnCPURead: uses ReadFlushStatus::ShouldClearCachedArea(read_traps).
+    const std::string gpu_source = ReadSourceContractFile("VIBEDEN_GPU_SOURCE", "src/video_core/gpu.cpp");
+    const std::string on_cpu_read_body =
+        ExtractBetween(gpu_source, "VideoCore::RasterizerDownloadArea OnCPURead(DAddr addr, u64 size) {",
+                       "if (read_stats) {");
+    CHECK(on_cpu_read_body.find("if (read_status.ShouldClearCachedArea(read_traps))") != std::string::npos);
+
+    // 4. Core::Memory::Impl: strict uncache order, Owner image arming, post-flush joint multi-view disarm.
+    const std::string mem_source = ReadSourceContractFile("VIBEDEN_MEMORY_SOURCE", "src/core/memory.cpp");
+    const std::string mark_cached_body =
+        ExtractBetween(mem_source, "void RasterizerMarkRegionCached(u64 vaddr, u64 size, bool cached) {",
+                       "void ClearReadTrapPages(u64 first, u64 end) {");
+    const std::size_t uncache_block = mark_cached_body.find("if (!cached) {");
+    REQUIRE(uncache_block != std::string::npos);
+    const std::size_t clear_call = mark_cached_body.find("ClearReadTrapPages(first_page, first_page + num_pages);", uncache_block);
+    const std::size_t rw_protect = mark_cached_body.find("Common::MemoryPermission::Read | Common::MemoryPermission::Write", uncache_block);
+    REQUIRE(clear_call != std::string::npos);
+    REQUIRE(rw_protect != std::string::npos);
+    CHECK(clear_call < rw_protect);
+
+    const std::string clear_body =
+        ExtractBetween(mem_source, "void ClearReadTrapPages(u64 first, u64 end) {", "[[nodiscard]] bool SelectiveReadTraps() const {");
+    CHECK(clear_body.find("guest_read_protection == ReadTraps::Protection::Blanket && !SelectiveReadTraps()") !=
+          std::string::npos);
+
+    const std::string arm_img_body =
+        ExtractBetween(mem_source, "void ArmImageReadTraps(u64 vaddr, u64 size, bool stats) {",
+                       "bool DisarmReadTrapsIfUnchanged(");
+    CHECK(arm_img_body.find("guest_read_protection != ReadTraps::Protection::Verify &&\n            guest_read_protection != ReadTraps::Protection::Owner") !=
+          std::string::npos);
+    CHECK(arm_img_body.find("if (owner_fallback_no_fastmem)") != std::string::npos);
+
+    const std::string download_body =
+        ExtractBetween(mem_source, "void HandleRasterizerDownload(VAddr v_address, size_t size, const u8* host_ptr = nullptr) {",
+                       "void VerifyRead(");
+    CHECK(download_body.find("if (read_traps_policy && !tracked.track)") != std::string::npos);
+    CHECK(download_body.find("if (!tracked.track) {\n                DisarmReadTraps(") != std::string::npos);
+    CHECK(download_body.find("if (!(tracked.track && tracked.armed_before) &&") != std::string::npos);
+    CHECK(download_body.find("all_clean_for_disarm &= area.clean_for_disarm;") != std::string::npos);
+    CHECK(download_body.find("FinishTrackedDisarm(") != std::string::npos);
 }

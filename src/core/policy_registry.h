@@ -698,20 +698,19 @@ inline constexpr std::array<Machine::Mode, 2> kSubmitInPacketModes{{
      "publishing a cap and waits for its recording tick on the device (render_thread=on; inactive otherwise, said in "
      "the log)"},
 }};
-// guest_read_protection (docs/critical-path-study.md 10.164 with 10.168 item 1 and 10.178; core/read_trap_pages.h
-// Protection, same values): who stops a guest read of a cached page. "blanket": every cached page traps every read
-// (reactive flushing), the path of before. "owner": only pages with a GPU owner trap (GR2; until it lands, and without
-// read traps (native_read_back=fence) or with reactive flushing off, it runs as blanket, said in the log). "verify":
+// guest_read_protection (docs/critical-path-study.md 10.164 with 10.168 item 1, 10.178, 10.231, 10.234, 10.237;
+// core/read_trap_pages.h Protection, same values): who stops a guest read of a cached page. "blanket": every cached
+// page traps every read (reactive flushing), the path of before. "owner": only pages with a GPU owner trap (GR2; Vulkan
+// with read traps, reactive flushing, fastmem and not NCE, otherwise runs as blanket, said in the log). "verify":
 // blanket, with the owner map kept in shadow (buffer and image owners arm it and drop the cores' read areas, reads
-// disarm it) and every GetFlushArea
-// that finds a flush compared with it (a finding with no armed page under the read is disagree, counted and logged);
-// only with read traps and reactive flushing on, otherwise blanket, said in the log. Said once as [GuestReadProtection];
-// counters on the "Guest read protection" line. No alias.
+// disarm it) and every GetFlushArea that finds a flush compared with it (a finding with no armed page under the read is
+// disagree, counted and logged); only on Vulkan with read traps and reactive flushing on, otherwise blanket, said in the
+// log. Said once as [GuestReadProtection]; counters on the "Guest read protection" line. No alias.
 inline constexpr std::array<Machine::Mode, 3> kGuestReadProtectionModes{{
     {"blanket", "compat", ""},
     {"owner", "experimental",
-     "only guest pages with a GPU owner stop the guest's reads (critical-path-study.md 10.164 GR2; runs as blanket "
-     "until then, said in the log)"},
+     "only guest pages with a GPU owner stop the guest's reads (critical-path-study.md 10.231 GR2; Vulkan, read traps, "
+     "reactive flushing, fastmem, not NCE; runs as blanket otherwise, said in the log)"},
     {"verify", "experimental",
      "diagnostic: the blanket protection, with the owner map kept in shadow; a flush a read finds over no armed page "
      "is counted (disagree) and logged (critical-path-study.md 10.164)"},

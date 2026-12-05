@@ -1623,10 +1623,12 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
       accelerate_dma(*this, buffer_cache, texture_cache, scheduler),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler) {
     namespace GuestTraps = Core::Memory::ReadTraps;
-    verify_guest_read_protection =
-        GuestTraps::DecideProtection(static_cast<GuestTraps::Protection>(Core::Policy::Session().guest_read_protection),
-                                     read_traps_policy, Settings::values.use_reactive_flushing.GetValue()).mode ==
-        GuestTraps::Protection::Verify;
+    const auto effective_guest_read = GuestTraps::DecideProtection(
+        static_cast<GuestTraps::Protection>(Core::Policy::Session().guest_read_protection), read_traps_policy,
+        Settings::values.use_reactive_flushing.GetValue(), true, Settings::IsFastmemEnabled(),
+        Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::Nce);
+    track_guest_read_protection = effective_guest_read.mode == GuestTraps::Protection::Verify ||
+                                  effective_guest_read.mode == GuestTraps::Protection::Owner;
     scheduler.SetQueryCache(query_cache);
     write_census_source = {&RasterizerVulkan::TakeWriteCensus, this};
     VideoCommon::BackStats::SetWriteCensusSource(&write_census_source);
@@ -6172,7 +6174,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
             lock_timer.Acquired();
             texture_area = texture_cache.GetFlushArea(addr, size);
             // Even a short buffer read would disarm whole pages. Keep image protection if they overlap a texture.
-            if (verify_guest_read_protection && !texture_area) {
+            if (track_guest_read_protection && !texture_area) {
                 const DAddr page_begin = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
                 const DAddr page_end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
                 buffer_only = page_end > page_begin && !texture_cache.HasImageInRegion(page_begin, page_end - page_begin);
@@ -6257,8 +6259,9 @@ VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         const LockHoldCensus::Hold hold{LockHoldCensus::Site::FlushRegionForReadTexture, render_thread.get()};
         lock_timer.Acquired();
-        texture_cache.DownloadMemory(addr, size);
-        status.textures_clean = verify_guest_read_protection && !texture_cache.IsRegionGpuModified(addr, size);
+        texture_cache.DownloadMemory(addr, size, track_guest_read_protection);
+        status.textures_checked = track_guest_read_protection;
+        status.textures_clean = track_guest_read_protection && !texture_cache.IsRegionGpuModified(addr, size);
     }
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};

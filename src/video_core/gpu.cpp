@@ -553,9 +553,10 @@ struct GPU::Impl {
             break;
         }
         raster_area.ConfirmBufferDisarm(read_status.textures_clean && read_status.buffers_clean);
-        if (read_traps && !read_status.buffers_clean) {
-            // Sibling bytes outside [req_start, req_end) stayed GPU-modified (dropped early bytes): clear the cached
-            // span so neither blanket nor verify caches a partially-flushed area in rasterizer_read_areas[core].
+        if (read_status.ShouldClearCachedArea(read_traps)) {
+            // Sibling bytes outside [req_start, req_end) stayed GPU-modified (dropped early bytes), or a tracked
+            // texture check left a GPU-modified image: clear the cached span so neither blanket, verify, nor owner
+            // caches a partially-flushed area in rasterizer_read_areas[core] (critical-path-study.md 10.237 GR2-B3).
             raster_area.start_address = 0;
             raster_area.end_address = 0;
         }

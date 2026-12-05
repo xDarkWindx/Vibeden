@@ -369,6 +369,7 @@ private:
 };
 
 struct TextureCacheParams {
+    static constexpr bool IS_OPENGL = true;
     static constexpr bool ENABLE_VALIDATION = true;
     static constexpr bool FRAMEBUFFER_BLITS = true;
     static constexpr bool HAS_EMULATED_COPIES = true;

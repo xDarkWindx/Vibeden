@@ -27,9 +27,17 @@ struct RasterizerDownloadArea {
 };
 
 struct ReadFlushStatus {
+    bool textures_checked{};
     bool textures_clean{};
     bool buffers_clean{};
     u64 dropped_required_epoch{};
+
+    /// docs/critical-path-study.md 10.234, 10.237 (GR2-B3): clear the cached read area when read traps are active and
+    /// either buffers stayed GPU-modified or a tracked texture check left a GPU-modified image. When textures_checked
+    /// is false (Blanket), textures_clean is ignored so valid areas are never discarded on the default path.
+    [[nodiscard]] constexpr bool ShouldClearCachedArea(bool read_traps) const noexcept {
+        return read_traps && (!buffers_clean || (textures_checked && !textures_clean));
+    }
 };
 
 struct FinishReadResult {

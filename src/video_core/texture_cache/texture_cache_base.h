@@ -267,7 +267,7 @@ public:
     void ArmQuietPages(ImageId image_id, const ImageBase& image);
 
     /// Download contents of host images to guest memory in a region
-    void DownloadMemory(DAddr cpu_addr, size_t size);
+    void DownloadMemory(DAddr cpu_addr, size_t size, bool from_cpu_read = false);
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr cpu_addr, u64 size);
 
@@ -612,8 +612,8 @@ private:
     /// (sparse segments, sentinel addresses skipped).
     void ArmImageReadTraps(ImageId image_id, ImageBase& image);
 
-    /// Whether ArmImageReadTraps runs: the protection in effect is verify (core/read_trap_pages.h DecideProtection, with
-    /// the inputs the core uses).
+    /// Whether ArmImageReadTraps runs: the protection in effect is verify or owner (core/read_trap_pages.h
+    /// DecideProtection, with the same backend/fastmem/NCE inputs the core uses; 10.234 GR2-B2).
     [[nodiscard]] static bool ImageReadTraps();
 
     /// Synchronize image aliases, copying data if needed

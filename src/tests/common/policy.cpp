@@ -3366,8 +3366,8 @@ TEST_CASE("policy guest_read_protection: blanket by default, owner and verify se
         CHECK(s.guest_read_protection == P::GuestReadProtection::Owner);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", guest_read_protection=owner (origin: EDEN_POLICY; experimental: only guest pages with a GPU owner stop the "
-            "guest's reads (critical-path-study.md 10.164 GR2; runs as blanket until then, said in the log); boundary: "
-            "process)" +
+            "guest's reads (critical-path-study.md 10.231 GR2; Vulkan, read traps, reactive flushing, fastmem, not NCE; "
+            "runs as blanket otherwise, said in the log); boundary: process)" +
             cpu_write_buffer_notice_default));
     }
     {

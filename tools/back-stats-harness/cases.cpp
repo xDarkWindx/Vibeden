@@ -2341,3 +2341,46 @@ TEST_CASE("BackStats cost: the split front's drain waits print on the basic Spli
     }
     NewGame("3");
 }
+
+TEST_CASE("BackStats GR2: Guest read protection owner line prints at Storage/Medium without altering verify or blanket",
+          "[back-stats][gr2]") {
+    NewGame("2");
+    shared.guest_read_verify_active.store(false, std::memory_order_relaxed);
+    shared.guest_read_owner_active.store(false, std::memory_order_relaxed);
+    {
+        const std::vector<std::string> lines = Window();
+        CHECK_FALSE(Has(lines, "Guest read protection ("));
+    }
+
+    shared.guest_read_owner_active.store(true, std::memory_order_relaxed);
+    Add(shared.grp_buffer_pages_armed, 30);
+    Add(shared.grp_image_pages_armed, 20);
+    Add(shared.grp_image_transitions, 10);
+    Add(shared.grp_area_pages_disarmed, 40);
+    Add(shared.grp_area_disarms, 20);
+    Add(shared.grp_area_refused, 10);
+    Add(shared.grp_pages_cleared, 50);
+    Add(shared.grp_image_second_reader_empty, 10);
+    {
+        const std::vector<std::string> lines = Window();
+        const std::string line = Find(lines, "Guest read protection (guest_read_protection=owner, critical-path-study 10.231): ");
+        REQUIRE_FALSE(line.empty());
+        CHECK(Contains(line, "pages protected by buffers 3/s, by images 2/s (1 images became GPU-modified/s)"));
+        CHECK(Contains(line, "disarmed restoring read 4/s (2 runs/s, 1/s refused by an arm since)"));
+        CHECK(Contains(line, "left by uncache or unmap 5/s; image second-reader empty passes 1/s"));
+        CHECK(Contains(line, "must be 0: image arms dropped 0"));
+        CHECK_FALSE(Has(lines, "Guest read protection (guest_read_protection=verify"));
+        CHECK(shared.grp_image_second_reader_empty.load() == 0);
+    }
+
+    // Verify line stays intact when guest_read_verify_active is set.
+    shared.guest_read_owner_active.store(false, std::memory_order_relaxed);
+    shared.guest_read_verify_active.store(true, std::memory_order_relaxed);
+    {
+        const std::vector<std::string> lines = Window();
+        CHECK(Has(lines, "Guest read protection (guest_read_protection=verify, critical-path-study 10.164): "));
+        CHECK_FALSE(Has(lines, "Guest read protection (guest_read_protection=owner"));
+    }
+    shared.guest_read_verify_active.store(false, std::memory_order_relaxed);
+    NewGame("3");
+}

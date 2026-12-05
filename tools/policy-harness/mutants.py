@@ -39,6 +39,8 @@ LWG = "core/landing_write_gate.h"
 RDA = "video_core/rasterizer_download_area.h"
 TC_SRC = "video_core/texture_cache/texture_cache.h"
 VKR_SRC = "video_core/renderer_vulkan/vk_rasterizer.cpp"
+GPU_SRC = "video_core/gpu.cpp"
+MEM_SRC = "core/memory.cpp"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -178,6 +180,7 @@ MUTATIONS = [
     ("cwbn-default-verify", REGISTRY, r'kCpuWriteBufferNoticeModes, 0,', 'kCpuWriteBufferNoticeModes, 1,'),
     ("cwbn-projection-reads-neighbour", REGISTRY, r'static_cast<CpuWriteBufferNotice>\(Sel\(resolution, "cpu_write_buffer_notice"\)\.mode\)', 'static_cast<CpuWriteBufferNotice>(Sel(resolution, "guest_read_protection").mode)'),
     ("grp-default-verify", REGISTRY, r'kGuestReadProtectionModes, 0,', 'kGuestReadProtectionModes, 2,'),
+    ("grp-default-owner", REGISTRY, r'kGuestReadProtectionModes, 0,', 'kGuestReadProtectionModes, 1,'),
     ("grp-projection-reads-neighbour", REGISTRY, r'static_cast<GuestReadProtection>\(Sel\(resolution, "guest_read_protection"\)\.mode\)', 'static_cast<GuestReadProtection>(Sel(resolution, "submit_in_packet").mode)'),
     ("grp-enum-order-swapped", REGISTRY, r'Blanket = 0, Owner = 1, Verify = 2 \};\n\nstruct Snapshot', 'Blanket = 0, Owner = 2, Verify = 1 };\n\nstruct Snapshot'),
     # submit_in_packet (docs/critical-path-study.md 10.152 SB3): off, the path of before, is the default.
@@ -525,10 +528,16 @@ MUTATIONS = [
     ("rtc-runs-device-pages", RTC, r'release\(\);\n            run_process = process;\n            run_begin = guest_page;', 'release();\n            run_process = process;\n            run_begin = page;'),
     ("rtc-runs-join-gaps", RTC, r' \|\| guest_page != run_begin \+ run_pages\) \{', ') {'),
     ("rtc-runs-keep-unbacked", RTC, r'if \(guest_page == 0\) \{\n            release\(\);\n            continue;\n        \}', ''),
-    # 10.164 and 10.168 GR-B3 (b), GR-B5: the mode in effect and the verdict of verify.
+    # 10.164, 10.168 GR-B3 (b), GR-B5, 10.231, 10.234 GR2-B2: the mode in effect and the verdict of verify.
+    ("rtc-non-vulkan-allows-owner", RTC, r'if \(!vulkan\) \{\n        return \{Protection::Blanket, ProtectionFallback::NonVulkanBackend\};\n    \}', '(void)vulkan;'),
     ("rtc-verify-without-traps", RTC, r'if \(!read_traps\) \{\n        return \{Protection::Blanket, ProtectionFallback::NoReadTraps\};\n    \}', '(void)read_traps;'),
     ("rtc-verify-without-reactive", RTC, r'if \(!reactive_flushing\) \{\n        return \{Protection::Blanket, ProtectionFallback::ReactiveFlushingOff\};\n    \}', '(void)reactive_flushing;'),
-    ("rtc-owner-runs-early", RTC, r'return \{Protection::Blanket, ProtectionFallback::OwnerNotYet\};', 'return {Protection::Owner, ProtectionFallback::None};'),
+    ("rtc-owner-under-nce", RTC, r'if \(requested == Protection::Owner && nce\) \{\n        return \{Protection::Blanket, ProtectionFallback::Nce\};\n    \}', '(void)nce;'),
+    ("rtc-owner-without-fastmem", RTC, r'if \(requested == Protection::Owner && !fastmem\) \{\n        return \{Protection::Blanket, ProtectionFallback::NoFastmem\};\n    \}', '(void)fastmem;'),
+    ("rtc-owner-stays-blanket", RTC, r'return \{requested, ProtectionFallback::None\};', 'return {requested == Protection::Owner ? Protection::Blanket : requested, ProtectionFallback::None};'),
+    ("rtc-selective-for-owner-off", RTC, r'if \(mode == Protection::Owner\) \{\n        return active && fastmem && !nce;\n    \}', 'if (mode == Protection::Owner) {\n        return false;\n    }'),
+    ("rtc-selective-for-owner-under-nce", RTC, r'return active && fastmem && !nce;', 'return active && fastmem;'),
+    ("rtc-selective-for-owner-no-fastmem", RTC, r'return active && fastmem && !nce;', 'return active && !nce;'),
     ("rtc-verdict-ignores-armed", RTC, r'return armed_before \? Verdict::Agree : Verdict::Disagree;', 'return armed_before ? Verdict::Agree : Verdict::Agree;'),
     ("rtc-verdict-beside-disagrees", RTC, r'return found_beside \? Verdict::Beside : Verdict::NotFound;', 'return found_beside ? (armed_before ? Verdict::Agree : Verdict::Disagree) : Verdict::NotFound;'),
     ("rtc-arm-past-uncounted", RTC, r'result\.outside = end - \(first > pages \? first : pages\);', 'result.outside = 0;'),
@@ -608,6 +617,9 @@ MUTATIONS = [
     # GR1/GR2 gate (read_trap_pages.h & rasterizer_download_area.h): disarm guards, clear count, process run boundaries.
     ("gr1-confirm-disarm-ignores-buffer-only", RDA, r'clean_for_disarm = buffer_only && clean;', 'clean_for_disarm = clean;'),
     ("gr1-confirm-disarm-ignores-clean", RDA, r'clean_for_disarm = buffer_only && clean;', '(void)clean;\n        clean_for_disarm = buffer_only;'),
+    ("gr2-clear-area-ignores-textures-checked", RDA, r'\(textures_checked && !textures_clean\)', '(!textures_clean)'),
+    ("gr2-clear-area-ignores-textures-dirty", RDA, r'\(textures_checked && !textures_clean\)', 'false'),
+    ("gr2-clear-area-ignores-read-traps", RDA, r'return read_traps && \(!buffers_clean', '(void)read_traps;\n        return (!buffers_clean'),
     ("rtc-clear-stale-count", RTC, r'count\.fetch_sub\(cleared, std::memory_order_relaxed\);', '(void)cleared;'),
     ("rtc-runs-join-processes", RTC, r'process != run_process \|\| ', ''),
 ]
@@ -627,6 +639,39 @@ SOURCE_MUTATIONS = [
     ("gr2-get-flush-area-skips-has-image", "VIBEDEN_VK_RASTERIZER_SOURCE", VKR_SRC,
      r'buffer_only = page_end > page_begin && !texture_cache\.HasImageInRegion\(page_begin, page_end - page_begin\);',
      'buffer_only = page_end > page_begin;'),
+    ("gr2-tc-get-flush-area-anticipates-forced", "VIBEDEN_TEXTURE_CACHE_SOURCE", TC_SRC,
+     r'if \(IsDownloadable\(image\)\) \{\n                area->preemtive = false;\n            \}',
+     'area->preemtive &= image.info.forced_flushed;\n            image.info.forced_flushed = true;'),
+    ("gr2-tc-download-clears-gpu-modified-early", "VIBEDEN_TEXTURE_CACHE_SOURCE", TC_SRC,
+     r'images\.push_back\(image_id\);\n    \}\);\n    if \(images\.empty\(\)\) \{',
+     'image.flags &= ~ImageFlagBits::GpuModified;\n        images.push_back(image_id);\n    });\n    if (images.empty()) {'),
+    ("gr2-tc-download-marks-forced-unconditional", "VIBEDEN_TEXTURE_CACHE_SOURCE", TC_SRC,
+     r'if \(image_read_traps && from_cpu_read\) \{\n            image\.info\.forced_flushed = true;\n        \}',
+     'image.info.forced_flushed = true;'),
+    ("gr2-tc-image-read-traps-ignores-owner", "VIBEDEN_TEXTURE_CACHE_SOURCE", TC_SRC,
+     r'return effective\.mode == RT::Protection::Verify \|\| effective\.mode == RT::Protection::Owner;',
+     'return effective.mode == RT::Protection::Verify;'),
+    ("gr2-vkr-flush-for-read-omits-from-cpu-read", "VIBEDEN_VK_RASTERIZER_SOURCE", VKR_SRC,
+     r'texture_cache\.DownloadMemory\(addr, size, track_guest_read_protection\);',
+     'texture_cache.DownloadMemory(addr, size);'),
+    ("gr2-vkr-flush-for-read-omits-textures-checked", "VIBEDEN_VK_RASTERIZER_SOURCE", VKR_SRC,
+     r'status\.textures_checked = track_guest_read_protection;',
+     'status.textures_checked = false;'),
+    ("gr2-gpu-on-cpu-read-omits-textures-checked", "VIBEDEN_GPU_SOURCE", GPU_SRC,
+     r'if \(read_status\.ShouldClearCachedArea\(read_traps\)\)',
+     'if (read_traps && !read_status.buffers_clean)'),
+    ("gr2-mem-uncache-protects-before-clear", "VIBEDEN_MEMORY_SOURCE", MEM_SRC,
+     r'ClearReadTrapPages\(first_page, first_page \+ num_pages\);\n            if \(current_page_table->fastmem_arena\) \{\n                host_buffer->Protect\(vaddr, size,\n                                     Common::MemoryPermission::Read \| Common::MemoryPermission::Write\);\n            \}',
+     'if (current_page_table->fastmem_arena) {\n                host_buffer->Protect(vaddr, size,\n                                     Common::MemoryPermission::Read | Common::MemoryPermission::Write);\n            }\n            ClearReadTrapPages(first_page, first_page + num_pages);'),
+    ("gr2-mem-handle-download-pre-disarms-owner", "VIBEDEN_MEMORY_SOURCE", MEM_SRC,
+     r'if \(!tracked\.track\) \{\n                DisarmReadTraps\(masked_vaddr, size\);\n            \}',
+     'DisarmReadTraps(masked_vaddr, size);'),
+    ("gr2-mem-handle-download-skips-joint-disarm", "VIBEDEN_MEMORY_SOURCE", MEM_SRC,
+     r'all_clean_for_disarm &= area\.clean_for_disarm;',
+     'all_clean_for_disarm |= area.clean_for_disarm;', 2),
+    ("gr2-mem-arm-image-rejects-owner", "VIBEDEN_MEMORY_SOURCE", MEM_SRC,
+     r'if \(guest_read_protection != ReadTraps::Protection::Verify &&\n            guest_read_protection != ReadTraps::Protection::Owner\)',
+     'if (guest_read_protection != ReadTraps::Protection::Verify)'),
 ]
 
 
@@ -711,7 +756,7 @@ def compile_binary(directory, baseline_objs=None, mutated_header=None):
 def targets(binary):
     listing = subprocess.run([str(binary), "[policy-pure]", "--list-tests", "--verbosity", "quiet"],
                              check=True, text=True, stdout=subprocess.PIPE).stdout.strip().splitlines()
-    if not listing or any(not name.startswith(("policy", "compute write order", "GR1-F1")) for name in listing):
+    if not listing or any(not name.startswith(("policy", "compute write order", "GR1-F1", "GR2")) for name in listing):
         raise RuntimeError("invalid pure test listing")
     result = [(name, name.replace(",", r"\,"), {}) for name in listing]
     result += [
@@ -734,6 +779,8 @@ def exercise(binary, directory, extra_env=None):
         env = clean_env()
         env.pop("VIBEDEN_TEXTURE_CACHE_SOURCE", None)
         env.pop("VIBEDEN_VK_RASTERIZER_SOURCE", None)
+        env.pop("VIBEDEN_GPU_SOURCE", None)
+        env.pop("VIBEDEN_MEMORY_SOURCE", None)
         if extra_env:
             env.update(extra_env)
         env.update(inputs)

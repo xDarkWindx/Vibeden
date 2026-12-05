@@ -1094,7 +1094,7 @@ bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
 }
 
 template <class P>
-void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
+void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size, bool from_cpu_read) {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcDownloadMemory);
     if (!discarded_ranges.Empty()) {
         // Before anything else, and whether or not an image is downloaded below: the reader is about to use these
@@ -1102,14 +1102,21 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         ObserveDiscardedRead(cpu_addr, size);
     }
     boost::container::small_vector<ImageId, 16> images;
-    ForEachImageInRegion(cpu_addr, size, [this, &images](ImageId image_id, ImageBase& image) {
+    bool saw_clean_image = false;
+    ForEachImageInRegion(cpu_addr, size, [this, &images, &saw_clean_image](ImageId image_id, ImageBase& image) {
         if (!IsDownloadable(image)) {
+            if (False(image.flags & ImageFlagBits::GpuModified) && image.info.forced_flushed) {
+                saw_clean_image = true;
+            }
             return;
         }
-        image.flags &= ~ImageFlagBits::GpuModified;
         images.push_back(image_id);
     });
     if (images.empty()) {
+        if (image_read_traps && from_cpu_read && saw_clean_image &&
+            BackStats::Probes(BackStatsSelection::Group::Storage, BackStatsSelection::Level::Medium)) {
+            BackStats::Add(BackStats::shared.grp_image_second_reader_empty, 1);
+        }
         return;
     }
     std::ranges::sort(images, [this](ImageId lhs, ImageId rhs) {
@@ -1130,6 +1137,13 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
                                         external_guest_write, external_guest_write_fallback);
         } else {
             swizzle();
+        }
+        // docs/critical-path-study.md 10.234 (GR2-B1), 10.237 (GR2-B3): clear GpuModified only after SwizzleImage
+        // writes the final bytes to guest RAM, and mark forced_flushed only for an Owner/Verify CPU read (generic
+        // FlushRegion and Blanket must never set forced_flushed here).
+        image.flags &= ~ImageFlagBits::GpuModified;
+        if (image_read_traps && from_cpu_read) {
+            image.info.forced_flushed = true;
         }
     }
 }
@@ -1191,8 +1205,18 @@ std::optional<VideoCore::RasterizerDownloadArea> TextureCache<P>::GetFlushArea(D
             auto& image_view = slot_image_views[image_view_id];
             image_view.flags |= ImageViewFlagBits::PreemtiveDownload;
         }
-        area->preemtive &= image.info.forced_flushed;
-        image.info.forced_flushed = true;
+        if (image_read_traps) {
+            // docs/critical-path-study.md 10.234 (GR2-B1), 10.237 (GR2-B3): in Owner/Verify, never anticipate
+            // download completion via forced_flushed; any downloadable GPU-modified image forces preemtive = false so
+            // concurrent readers wait until SwizzleImage clears GpuModified. Non-downloadable images do not force a
+            // futile flush loop since DownloadMemory skips them.
+            if (IsDownloadable(image)) {
+                area->preemtive = false;
+            }
+        } else {
+            area->preemtive &= image.info.forced_flushed;
+            image.info.forced_flushed = true;
+        }
     });
     if (area && !area->preemtive) {
         area->found = VideoCore::FlushFound::Image; // docs/critical-path-study.md 10.164 (verify)
@@ -3551,10 +3575,15 @@ template <class P>
 bool TextureCache<P>::ImageReadTraps() {
     namespace RT = Core::Memory::ReadTraps;
     const auto& session = Core::Policy::Session();
-    return RT::DecideProtection(static_cast<RT::Protection>(session.guest_read_protection),
-                                Core::Policy::NativeReadBackTraps(session.native_read_back),
-                                Settings::values.use_reactive_flushing.GetValue())
-               .mode == RT::Protection::Verify;
+    const bool vulkan =
+        !P::IS_OPENGL && (Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan);
+    const bool read_traps =
+        Core::Policy::NativeReadBackTraps(Core::Policy::NativeReadBackOnBackend(session.native_read_back, vulkan));
+    const auto effective = RT::DecideProtection(
+        static_cast<RT::Protection>(session.guest_read_protection), read_traps,
+        Settings::values.use_reactive_flushing.GetValue(), vulkan, Settings::IsFastmemEnabled(),
+        Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::Nce);
+    return effective.mode == RT::Protection::Verify || effective.mode == RT::Protection::Owner;
 }
 
 template <class P>
