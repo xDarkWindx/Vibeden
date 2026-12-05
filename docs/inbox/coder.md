@@ -1,11 +1,12 @@
 # Pedido em aberto ao codador
 
 Para o supervisor, pelo roteiro de `critical-path-study.md` 10.125 ("Roteiro do supervisor").
-Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não descartar boas mudanças estruturais nem que liberem gargalos irmãos; conferir sempre regressão no caminho quente. Todo pacote novo entra com o padrão no caminho de hoje (exceto commits de padrão explicitamente liberados) e leva as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás.
+Usuário, 2026-11-30 e 2026-12-03: desserializar independente do ganho; não descartar boas mudanças estruturais nem que liberem gargalos irmãos; conferir sempre regressão no caminho quente. Todo pacote novo entra com o padrão no caminho de hoje (exceto commits de padrão explicitamente liberados) e leva as três linhas da terceira regra (10.156): travas novas, esperas novas, trabalho que entra na trás. **Regra do usuário (2026-12-04): rodar testes, harnesses e mutantes apenas no código tocado.**
 
-**Leva revisada em 10.225.** D1-B1 passa no diff e vai ao Windows. DMA e aviso QMD passaram no diff para os casos de 10.223. DC3 e HT3 aguardam diagnóstico por motivo.
-
-**No `dev` (`5393bad`):** leva 1, T1, T2, N1, N2+N2-F1, B1 (`on` padrão), B2, B2a, F1, Q1, W1 (`carry` padrão), E1–E3, U1–U4, FN1, FN2+FN2-F1 (`f43c9dce`), DC1–DC3+DC3-F1+DC3-F2 (`1c76d897`), UB0 retirado (`7a64354e`), Dekker (`1d0715d3`), UB1, HD1–HD2, HT1/HT2 retirados (`6e3efda5`), SB1–SB3, LR1 (`batch` padrão), IU1, GR1+GR1-F1 (`cef42c45`), BW1–BW2+BW-F1 (`67b93a5f`), QCW (`query_copy_wait`).
+**Lote atual pós-`9f3f80ea` (`10.230`):**
+1. Limpeza: remover experimento descartado `EDEN_UNIFORM_POOL_HASH` (`vk_buffer_cache.h`, `docs/env-switches.md`).
+2. Diagnóstico HT3 (`10.226`): contar recusas de `handle_table_read=staged` por motivo (`single_record`, `span > 64 KiB` + `max_span`, `max_copies`, `max_bytes`, `no_buffer`, `staged_draws`), custo zero em `lend`.
+3. Experimento (`10.226`, `AGENTS.md` 4.1): `EDEN_EXACT_FLUSH_256=1` (desligado por padrão, compara integral até 256 B em `verify`, conta parcela `(64, 256]` vs `> 256` B).
+4. **Aguardando parecer do revisor (`inbox/reviewer.md`):** `GR2` (`10.231`) e `BW3` (`10.232`).
 
 **Não despachar:** commits de padrão fora da fila. O supervisor não desenha.
-

@@ -13,32 +13,33 @@ Atualizado: 2026-12-04 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.225) | D1-B1, DMA e aviso QMD aprovados no diff. GR1 passou em buffer. Hash em A/B. | planejador / codador | `critical-path-study.md` 10.225 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.232) | `9f3f80ea` validou D1-B1 (`0` corridas), portões GR2/BW3/UB2 (`0` `disagree`) e ganhos ortogonais em queries no Ocarina (`−1,0`/`−1,2 ms`). Desenhos de GR2 (`10.231`) e BW3 (`10.232`) abertos para revisão; limpeza do hash, diag HT3 e experimento `EXACT_FLUSH_256` em código. | revisor / codador | `critical-path-study.md` 10.230–10.232 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
 | 3 | **Lote 2 do porte** | medido (`10.89`): chaves sem ganho apagadas; ficam as partes exatas | — | `critical-path-study.md` 10.88, 10.89 |
 | 3b | **Cortes na trás** (`10.91`): `CaptureHandles` numa caminhada | atrás da linha 3g (`capture handles` 4,1% em `E`, `10.100`) | planejador | `critical-path-study.md` 10.91, 10.100 |
 | 3c | **Spans de draw por thread** | `aprovado` (`10.105`) e conferido no Windows (`10.99`) | — | `critical-path-study.md` 10.99, 10.105 |
-| 3d | **Chaves das notas de patch** (`10.106`–`10.108`) | P1 padrão; três pequenas na rodada de grupo do testador; quatro saem | testador; codador (remoção) | `critical-path-study.md` 10.108 |
+| 3d | **Chaves das notas de patch** (`10.106`–`10.108`) | P1 padrão; `EDEN_SAMPLES_UNIFORM_ALIGN=1` deu −1,0 ms no Ocarina (`10.230`); duas pequenas na rodada de grupo; quatro saem | testador; codador (remoção) | `critical-path-study.md` 10.108, 10.230 |
 | 3e | **Fortune's Eden: o que portar** (`10.109`) | `render_thread=off` pior nos dois jogos (`10.170`); mod `60 FPS` validado; faltam chaves do binário deles na praça | testador / usuário | `critical-path-study.md` 10.109, 10.170 |
 | 3f | **Páginas voláteis** (`10.110`) | `em desenho`; três [B] do planejador em `10.113` | autor do rascunho | `critical-path-study.md` 10.111–10.113 |
-| 4 | **D1** (integridade das cópias da GPU) | D1-B1 `aprovado` no diff. Integridade e custo em jogo pendentes | testador | `critical-path-study.md` 10.225 |
+| 4 | **D1** (integridade das cópias da GPU) | D1-B1 (`f9d2d0c`) `validado` em `9f3f80ea` (`0` corridas Gather nos dois jogos); falta conferência visual | usuário (imagem) | `critical-path-study.md` 10.225, 10.230 |
 | 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo em 30/30 partidas de `fa8f6f1` (`10.185`) | — | `critical-path-study.md` 10.43, 10.185 |
 
-Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `off`). **E3** e **E4** seguem `parado` (tetos `0,0 ms`). **`OP_DISPATCH`** saiu (`10.65.3`). **PGO (`SL-0`)** fora da régua (usuário, 2026-11-28: "PGO é cheat").
+Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `off`). **E3** e **E4** seguem `parado` (tetos `0,0 ms`). **`OP_DISPATCH`** saiu (`10.65.3`). **PGO (`SL-0`)** fora da régua (usuário, 2026-11-28: "PGO é cheat"). **`EDEN_UNIFORM_POOL_HASH`** descartado (`10.230`, `< 1 ms`).
 
 ## 2. Em foco
 
-- D1-B1 em validação. Os portões seguintes são rearme de textura para GR2 e corrida com escrita GPU pendente para BW3.
+- Desenhos de contrato de **GR2 (`guest_read_protection=owner`, `10.231`)** e **BW3 (`cpu_write_buffer_notice=self`, `10.232`)** aguardando parecer único do revisor.
+- Em paralelo: remoção de `EDEN_UNIFORM_POOL_HASH`, diagnóstico de recusa por motivo em `handle_table_read=staged` e experimento `EDEN_EXACT_FLUSH_256=1`.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Responder aos bloqueios do parecer | `inbox/coder.md` |
-| Testador | Cobertura restante de 10.222 | `windows-pending.md` |
-
+| Revisor | Parecer dos desenhos `10.231` (GR2) e `10.232` (BW3) + diffs curtos pós-`a9fad6b` | `inbox/reviewer.md` |
+| Codador | Remoção do hash, diagnóstico HT3 e experimento `EDEN_EXACT_FLUSH_256=1` (e GR2/BW3 após parecer) | `inbox/coder.md` |
+| Testador | Próxima rodada Windows (HT3 diag, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`, e GR2/BW3 quando prontos) | `windows-pending.md` |
 | Neon | Recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.84 |
 
 Sem pedido nem dono: `backlog.md`.
