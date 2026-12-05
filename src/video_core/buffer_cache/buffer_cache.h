@@ -125,7 +125,8 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
             const bool page_index = Core::Policy::Session().uniform_keep_index == Core::Policy::UniformKeepIndex::Page &&
                                     uniform_keep_pages != nullptr;
             write_keep_answered = no_keeps || (page_index && !uniform_pool_enabled);
-            write_states = &VideoCommon::BeginSessionBufferWriteStates();
+            write_states = &VideoCommon::BeginSessionBufferWriteStates(
+                bw_notice_mode == Core::Policy::CpuWriteBufferNotice::Self);
             write_keeper = std::make_unique<VideoCommon::BufferWriteStateKeeper>(*write_states, this, &ClassifyWritePage,
                                                                                  &FoldWritePage);
             memory_tracker.SetWriteStateKeeper(write_keeper.get());

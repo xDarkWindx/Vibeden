@@ -2392,12 +2392,53 @@ TEST_CASE("BW3 self: two-phase completion and same-list GPUBack/terrain-reset co
 
     REQUIRE(had_fallback);
     CHECK(fallback_published.load(std::memory_order_acquire) == 1);
-    CHECK(counters.self_take.load() == 1);
-    CHECK(counters.self_skip.load() == 1);
-    CHECK(counters.phase2a_fallbacks.load() == 1);
+    {
+        const auto totals = VideoCommon::TakeBw3SelfCounters(counters);
+        CHECK(totals.self_take == 1);
+        CHECK(totals.self_skip == 1);
+        CHECK(totals.phase2a_fallbacks == 1);
+        CHECK(totals.locked_ask == 0);
+    }
     REQUIRE(dirty_collected.size() == 1);
     CHECK(dirty_collected[0].address == (kRevokedPage << 12) + 128);
     CHECK(dirty_collected[0].size == 64);
+
+    // Distinct producer cores use isolated CoreSlots (64-byte aligned) and TakeBw3SelfCounters aggregates + clears.
+    constexpr u64 kAskPage = 0x13;
+    constexpr u64 kCleanPage2 = 0x14;
+    VideoCommon::PendingBufferNotices core1_notices;
+    VideoCommon::PendingBufferNotices core2_notices;
+    VideoCommon::PendingBufferPhase2B core2_phase2b;
+    CHECK_FALSE(VideoCommon::Bw3TryDeferBeforeStore(
+        true, &states, 1, false, false, core1_notices, kAskPage << 12, 64, counters));
+    REQUIRE(states.Put(kCleanPage2, State::Clean));
+    REQUIRE(VideoCommon::Bw3TryDeferBeforeStore(
+        true, &states, 2, false, false, core2_notices, kCleanPage2 << 12, 64, counters));
+    REQUIRE(VideoCommon::Bw3TryDeferBeforeStore(
+        true, &states, 2, false, false, core2_notices, kQuietPage << 12, 64, counters));
+    CHECK_FALSE(VideoCommon::Bw3CompletePhase2A(
+        &states, core2_notices, core2_phase2b, [](std::size_t, u64, u64) {}, fallback_published, counters));
+    {
+        const auto totals = VideoCommon::TakeBw3SelfCounters(counters);
+        CHECK(totals.locked_ask == 1);
+        CHECK(totals.self_take == 1);
+        CHECK(totals.self_skip == 1);
+        CHECK(totals.phase2a_fallbacks == 0);
+        const auto cleared = VideoCommon::TakeBw3SelfCounters(counters);
+        CHECK(cleared.locked_ask == 0);
+        CHECK(cleared.self_take == 0);
+        CHECK(cleared.self_skip == 0);
+    }
+
+    // SessionBw3SelfActive toggles cleanly across BeginSessionBufferWriteStates(false|true) / End.
+    VideoCommon::EndSessionBufferWriteStates();
+    CHECK_FALSE(VideoCommon::SessionBw3SelfActive());
+    (void)VideoCommon::BeginSessionBufferWriteStates(false);
+    CHECK_FALSE(VideoCommon::SessionBw3SelfActive());
+    (void)VideoCommon::BeginSessionBufferWriteStates(true);
+    CHECK(VideoCommon::SessionBw3SelfActive());
+    VideoCommon::EndSessionBufferWriteStates();
+    CHECK_FALSE(VideoCommon::SessionBw3SelfActive());
 
     // Phase 2B uncaches kCleanPage outside the lock and runs metadata finalization once for kRevokedPage.
     std::vector<u64> uncached_pages;

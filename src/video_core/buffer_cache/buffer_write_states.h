@@ -577,21 +577,26 @@ struct ScopedBw3CallerCore {
 };
 
 struct Bw3SelfCounters {
-    std::atomic<std::uint64_t> self_take{};
-    std::atomic<std::uint64_t> self_skip{};
-    std::atomic<std::uint64_t> phase2a_fallbacks{};
-    std::atomic<std::uint64_t> fallback_metadata_locks{};
+    struct alignas(64) CoreSlot {
+        std::atomic<std::uint64_t> self_take{};
+        std::atomic<std::uint64_t> self_skip{};
+        std::atomic<std::uint64_t> phase2a_fallbacks{};
+        std::atomic<std::uint64_t> locked_ask{};
+    };
+    std::array<CoreSlot, Core::Hardware::NUM_CPU_CORES> per_core{};
+    alignas(64) std::atomic<std::uint64_t> fallback_metadata_locks{};
     std::atomic<std::uint64_t> same_list_fallback_drains{};
-    std::atomic<std::uint64_t> locked_ask{};
     std::atomic<std::uint64_t> render_thread_flush_violations{};
 
     void Clear() noexcept {
-        self_take.store(0, std::memory_order_relaxed);
-        self_skip.store(0, std::memory_order_relaxed);
-        phase2a_fallbacks.store(0, std::memory_order_relaxed);
+        for (auto& slot : per_core) {
+            slot.self_take.store(0, std::memory_order_relaxed);
+            slot.self_skip.store(0, std::memory_order_relaxed);
+            slot.phase2a_fallbacks.store(0, std::memory_order_relaxed);
+            slot.locked_ask.store(0, std::memory_order_relaxed);
+        }
         fallback_metadata_locks.store(0, std::memory_order_relaxed);
         same_list_fallback_drains.store(0, std::memory_order_relaxed);
-        locked_ask.store(0, std::memory_order_relaxed);
         render_thread_flush_violations.store(0, std::memory_order_relaxed);
     }
 };
@@ -607,20 +612,23 @@ struct Bw3SelfTotals {
 };
 
 [[nodiscard]] inline Bw3SelfTotals TakeBw3SelfCounters(Bw3SelfCounters& counters) noexcept {
-    return {
-        .self_take = counters.self_take.exchange(0, std::memory_order_relaxed),
-        .self_skip = counters.self_skip.exchange(0, std::memory_order_relaxed),
-        .phase2a_fallbacks = counters.phase2a_fallbacks.exchange(0, std::memory_order_relaxed),
-        .fallback_metadata_locks = counters.fallback_metadata_locks.exchange(0, std::memory_order_relaxed),
-        .same_list_fallback_drains = counters.same_list_fallback_drains.exchange(0, std::memory_order_relaxed),
-        .locked_ask = counters.locked_ask.exchange(0, std::memory_order_relaxed),
-        .render_thread_flush_violations =
-            counters.render_thread_flush_violations.exchange(0, std::memory_order_relaxed),
-    };
+    Bw3SelfTotals totals{};
+    for (auto& slot : counters.per_core) {
+        totals.self_take += slot.self_take.exchange(0, std::memory_order_relaxed);
+        totals.self_skip += slot.self_skip.exchange(0, std::memory_order_relaxed);
+        totals.phase2a_fallbacks += slot.phase2a_fallbacks.exchange(0, std::memory_order_relaxed);
+        totals.locked_ask += slot.locked_ask.exchange(0, std::memory_order_relaxed);
+    }
+    totals.fallback_metadata_locks = counters.fallback_metadata_locks.exchange(0, std::memory_order_relaxed);
+    totals.same_list_fallback_drains = counters.same_list_fallback_drains.exchange(0, std::memory_order_relaxed);
+    totals.render_thread_flush_violations =
+        counters.render_thread_flush_violations.exchange(0, std::memory_order_relaxed);
+    return totals;
 }
 
 inline std::atomic<BufferWriteStates*> session_buffer_write_states{nullptr};
 inline std::atomic<std::uint64_t> session_bw3_fallback_published{0};
+inline std::atomic<bool> session_bw3_self_active{false};
 inline Bw3SelfCounters session_bw3_self_counters{};
 
 [[nodiscard]] inline BufferWriteStates* SessionBufferWriteStates() noexcept {
@@ -631,22 +639,28 @@ inline Bw3SelfCounters session_bw3_self_counters{};
     return session_bw3_fallback_published;
 }
 
+[[nodiscard]] inline bool SessionBw3SelfActive() noexcept {
+    return session_bw3_self_active.load(std::memory_order_acquire);
+}
+
 [[nodiscard]] inline Bw3SelfCounters& SessionBw3SelfCounters() noexcept {
     return session_bw3_self_counters;
 }
 
 /// Allocates the session BufferWriteStates once (never freed, so lock-free guest-core readers never touch freed
 /// memory) and clears states, fallback epoch, and counters before any guest thread of the session runs.
-[[nodiscard]] inline BufferWriteStates& BeginSessionBufferWriteStates() {
+[[nodiscard]] inline BufferWriteStates& BeginSessionBufferWriteStates(bool self_active = false) {
     static BufferWriteStates* const instance = new BufferWriteStates();
     instance->Clear();
     session_bw3_fallback_published.store(0, std::memory_order_release);
     session_bw3_self_counters.Clear();
+    session_bw3_self_active.store(self_active, std::memory_order_release);
     session_buffer_write_states.store(instance, std::memory_order_release);
     return *instance;
 }
 
 inline void EndSessionBufferWriteStates() noexcept {
+    session_bw3_self_active.store(false, std::memory_order_release);
     session_buffer_write_states.store(nullptr, std::memory_order_release);
     session_bw3_fallback_published.store(0, std::memory_order_release);
 }
@@ -676,7 +690,7 @@ inline void EndSessionBufferWriteStates() noexcept {
     for (std::uint64_t page = first_page; page <= last_page; ++page) {
         const State state = write_states->Get(page);
         if (state != State::Clean && state != State::Quiet) {
-            counters.locked_ask.fetch_add(1, std::memory_order_relaxed);
+            counters.per_core[caller_core].locked_ask.fetch_add(1, std::memory_order_relaxed);
             return false;
         }
     }
@@ -722,14 +736,20 @@ inline bool Bw3CompletePhase2A(BufferWriteStates* write_states, PendingBufferNot
 
             const State state = write_states != nullptr ? write_states->Get(page) : State::Ask;
             if (state == State::Quiet) {
-                counters.self_skip.fetch_add(1, std::memory_order_relaxed);
+                if (core < counters.per_core.size()) {
+                    counters.per_core[core].self_skip.fetch_add(1, std::memory_order_relaxed);
+                }
             } else if (state == State::Clean && phase2b.claimed_count < PendingBufferPhase2B::MaxPages &&
                        write_states->Claim(page)) {
-                counters.self_take.fetch_add(1, std::memory_order_relaxed);
+                if (core < counters.per_core.size()) {
+                    counters.per_core[core].self_take.fetch_add(1, std::memory_order_relaxed);
+                }
                 write_states->PublishClaim(core, page);
                 phase2b.claimed_pages[phase2b.claimed_count++] = page;
             } else {
-                counters.phase2a_fallbacks.fetch_add(1, std::memory_order_relaxed);
+                if (core < counters.per_core.size()) {
+                    counters.per_core[core].phase2a_fallbacks.fetch_add(1, std::memory_order_relaxed);
+                }
                 collect_fallback(core, sub_addr, sub_size);
                 if (phase2b.fallback_count < PendingBufferPhase2B::MaxFallbacks) {
                     phase2b.fallback_ranges[phase2b.fallback_count++] = {sub_addr, sub_size};
