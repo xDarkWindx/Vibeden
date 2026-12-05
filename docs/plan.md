@@ -13,7 +13,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.240) | GR2 aprovado (`10.239`) e em implementação; delta `10.240` (`BW3-B1` nas entradas públicas da GPUBack) em re-revisão. Diagnóstico HT3 e flush de 256 B seguem para medir. | codador / revisor / testador | `critical-path-study.md` 10.234–10.240 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.241) | GR2 implementado (`eb13ab2`, `c418544`, `10.241`) em revisão de diff; delta `10.240` (`BW3-B1` nas entradas públicas da GPUBack) em re-revisão de desenho. Diagnóstico HT3 e flush de 256 B seguem para medir. | revisor / testador | `critical-path-study.md` 10.237–10.241 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,16 +30,15 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- GR2 em implementação (`10.239`); delta `10.240` (`BW3-B1`) em re-revisão.
+- Revisão do diff de GR2 (`eb13ab2`, `c418544`, `10.241`) e re-revisão do delta `10.240` (`BW3-B1`).
 - Já liberados no `dev` para medição no Windows: diagnóstico de recusa HT3 (`493421c`), experimento `EDEN_EXACT_FLUSH_256=1` (`c1e75af`) e A/B empilhado de `SAMPLES_UNIFORM_ALIGN + F1 + Q1` no Ocarina.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Re-revisão do delta curto `10.240` (`BW3-B1`) | `inbox/reviewer.md` |
-| Codador | Implementação de GR2 (`10.231`+`10.234`+`10.237`, aprovado em `10.239`) | `inbox/coder.md` |
-| Testador | Próxima rodada Windows (HT3 diag, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`, e GR2/BW3 quando prontos) | `windows-pending.md` |
+| Revisor | Revisão do diff de GR2 (`eb13ab2`, `c418544`, `10.241`) e re-revisão do delta curto `10.240` (`BW3-B1`) | `inbox/reviewer.md` |
+| Testador | Próxima rodada Windows (HT3 diag, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`, e GR2/BW3 após parecer) | `windows-pending.md` |
 | Neon | Recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.84 |
 
 Sem pedido nem dono: `backlog.md`.

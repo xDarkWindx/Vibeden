@@ -9268,3 +9268,20 @@ Substitui o item 2 de `10.238` para garantir que nenhum draw entregue ao render 
 3. **Sem pendência (`published == bw3_fallback_applied`):** um único `load(acquire)` na GPUBack por entrada pública; **zero `Gather`**, **zero `CatchUpRender`**, **zero travas** e **zero chamadas na Thread R**.
 4. **Teste de fechamento (`10.239`):** publicar fallback após o dreno inicial da lista, forçar `DrawIndirect` entregue ao render via `LendDraw` (e também `Draw` emprestado/carregado e `DispatchCompute`) na mesma lista, e provar: (a) o consumidor lê os bytes novos da CPU, (b) o executor do dreno é estritamente a GPUBack antes de `LendDraw` (nunca Thread R), e (c) zero `Gather`/dreno quando não há fallback pendente.
 
+### 10.241 Entrega e pré-revisão de `GR2` (`guest_read_protection=owner`, `eb13ab2`, `c418544`; desenhos `10.231`, `10.234`, `10.237`, `10.239`) (codador + planejador, 2026-12-04)
+
+```text
+Item: GR2 (`guest_read_protection=owner`), opt-in, padrão permanece `blanket`. Commits: `eb13ab2` (ativação GR2) + `c418544` (endurecimento do recache seletivo em `ProtectCachedRegionWithTraps`/`ForEachUnarmedRun`, eliminando janela de `Read` transitório em página já armada). Relato: `critical-path-study.md` 10.241.
+Terceira regra (10.156): travas novas: 0 (reusa `read_trap_mutex` folha, sem trava no padrão `blanket`); esperas novas: 0 em `blanket`, e em `owner`/`verify` leitor concorrente de imagem `GpuModified && IsDownloadable` aguarda na fila FIFO / `texture_cache.mutex` até `SwizzleImage` concluir; trabalho novo na trás: zero além de `verify` (armação só em transição/re-track `GpuModified`; limpeza de `GpuModified` movida para após `SwizzleImage` sob o mesmo mutex; contador `grp_image_second_reader_empty` só em `Storage/Medium`).
+Verificação dirigida (regra 2026-12-04, só código tocado):
+- `policy-harness` (`read_trap_pages.cpp` + `policy.cpp` + `policy_session_peer.cpp`): `[gr2],[gr1-f1],*guest_read_protection*,*read trap pages*` 25 casos / 1031 asserções (`-O2` e `ASan+UBSan`, ordem declarada + sementes 11 e 12) em `eb13ab2`; após `c418544`, `[gr2],[gr1-f1]` 14 casos / 854 asserções (`-O2` e `ASan+UBSan`).
+- Mutações dirigidas (`tools/policy-harness/mutants.py`): 32/32 mutantes tocados mortos por asserção (15 de contrato puro + 14 de contrato de fonte em `eb13ab2` + `gr2-clear-area-ignores-read-traps` + `rtc-unarmed-runs-includes-armed` e `gr2-mem-recache-grants-read-before-trap` em `c418544`; controle 0/208).
+- `back-stats-harness` (`[gr2],[policy-lines]`): 2 casos / 37 asserções (`-O2` e `ASan+UBSan`).
+- `msvc-check` (`sh tools/msvc-check/run.sh 56f7a46`): 15/15 arquivos verificados, 0 parciais, 0 não verificados, 0 achados.
+- `stats-sites`: 138 sítios, 0 problemas; `docs-check`: 0 problemas; `code-index`: 0 problemas.
+Não rodou na nuvem: build integrado MSVC/Vulkan (`memory.cpp`, `gpu.cpp`, `vk_rasterizer.cpp`, `vk_texture_cache_base.cpp`, `gl_texture_cache_base.cpp` só verificados por `msvc-check` e contratos de fonte), suítes fora do código tocado e partidas no Windows.
+Só o Windows confirma: build Release MSVC, imagem certa, `[GuestReadProtection]`, linhas `Guest read protection (guest_read_protection=owner, ...)` e `Read back` (taxas reais de `Protect`/`Disarm` e `image second-reader empty passes`), `Guest callbacks by core`, A/B `owner` vs `blanket` (quadro, `>40 ms/min`, `1% low`) e cobertura real de leitura de imagem.
+Pré-revisão (planejador): conferido linha a linha (`memory.cpp`, `read_trap_pages.h`, `texture_cache.h`, `vk_rasterizer.{h,cpp}`, `gpu.cpp`, `rasterizer_download_area.h`, `gl_texture_cache.h`, `vk_texture_cache.h`, `back_thread_stats.{h,cpp}`, `policy_registry.h`, `env-switches.md`); `ForEachImageInRegion` deduplica por `ImageFlagBits::Picked`; `ReadArea` não expande além das páginas da leitura quando `!texture`; `Blanket` intacto; adicionado `c418544` para fechar janela de `Read` transitório no recache de faixa com página já armada. Aprovado na pré-revisão; vai ao revisor para parecer do diff.
+```
+
+
