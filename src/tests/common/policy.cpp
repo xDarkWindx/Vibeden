@@ -59,14 +59,14 @@ const std::string gpu_lists_text =
 const std::string gpu_lists_indirect_text =
     "experimental: default since draw-path-plan.md 32.215, SL-5: cut, with the entries of the kinds it carries not read "
     "back (only the Vulkan backend carries them; elsewhere they fall back to cut, counted); boundary: process)";
-// The seventeenth (docs/draw-path-plan.md 11 and 15, held_write_answer) at its default (registered).
+// The seventeenth (docs/draw-path-plan.md 11 and 15, held_write_answer) at its default (mirror).
 const std::string held_answer_registered_text =
-    "experimental: new default: a held answer covers every registered non-list page without the buffer cache lock; A/B "
-    "against mirror owed before main; boundary: process)";
-const std::string held_answer_mirror_text =
-    "experimental: a held answer comes from a lock-free page bitmap of GPU-modified registered non-list pages; "
+    "experimental: a held answer covers every registered non-list page without the buffer cache lock; "
     "boundary: process)";
-const std::string held_answer_default = ", held_write_answer=registered (origin: default; " + held_answer_registered_text;
+const std::string held_answer_mirror_text =
+    "experimental: new default: a held answer comes from a lock-free page bitmap of GPU-modified registered non-list "
+    "pages; A/B against lock owed before main; boundary: process)";
+const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_mirror_text;
 // inline_upload_defer at its default (caches) is the last on every line.
 const std::string inline_upload_defer_caches_text =
     "experimental: new default: non-quiet fallback inline uploads not uploaded in-place defer buffer and shader cache "
@@ -1073,13 +1073,13 @@ TEST_CASE("policy gpu_written_lists: indirect by default (32.215), cut and off s
     CHECK(P::kEntries[P::IndexOf("gpu_written_lists")].parse_alias == nullptr);
 }
 
-TEST_CASE("policy held_write_answer: registered by default, lock and mirror selectable, said in the effective line; no alias",
+TEST_CASE("policy held_write_answer: mirror by default, lock and registered selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/draw-path-plan.md 11 (E2a) and 15: registered is the default; lock and mirror are selectable.
-    CHECK(Resolve().held_write_answer == P::HeldWriteAnswer::Registered);
+    // docs/draw-path-plan.md 11 (E2a) and 15: mirror is the default; lock and registered are selectable.
+    CHECK(Resolve().held_write_answer == P::HeldWriteAnswer::Mirror);
     CHECK(Resolve().held_write_answer_mirror);
     CHECK(P::Sel(Resolve().resolution, "held_write_answer").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "held_write_answer").mode == 2);
+    CHECK(P::Sel(Resolve().resolution, "held_write_answer").mode == 1);
     {
         const auto s = Resolve({{"EDEN_POLICY", "held_write_answer=registered"}});
         CHECK(s.held_write_answer == P::HeldWriteAnswer::Registered);
@@ -1128,8 +1128,8 @@ TEST_CASE("policy held_write_answer: registered by default, lock and mirror sele
                             "held_write_answer=on", "held_write_answer=mirror,held_write_answer=lock"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (registered), with an error.
-        CHECK(s.held_write_answer == P::HeldWriteAnswer::Registered);
+        // An invalid value keeps the default (mirror), with an error.
+        CHECK(s.held_write_answer == P::HeldWriteAnswer::Mirror);
         CHECK(s.held_write_answer_mirror);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
@@ -1143,7 +1143,7 @@ TEST_CASE("policy held_write_answer: registered by default, lock and mirror sele
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "registered");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 2);
+    CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::HeldWriteAnswer::Lock) == 0);

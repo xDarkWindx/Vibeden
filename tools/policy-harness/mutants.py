@@ -127,14 +127,14 @@ MUTATIONS = [
     ("gpu-lists-cut-classified-compat", REGISTRY, r'\{"cut", "experimental",\n', '{"cut", "compat",\n'),
     ("gpu-lists-cut-named-exact", REGISTRY, r'\{"cut", "experimental",\n', '{"exact", "experimental",\n'),
     # held_write_answer (docs/draw-path-plan.md 11), the registry entry.
-    ("held-answer-default-lock", REGISTRY, r'kHeldWriteAnswerModes, 2,', 'kHeldWriteAnswerModes, 0,'),
-    ("held-answer-default-mirror", REGISTRY, r'kHeldWriteAnswerModes, 2,', 'kHeldWriteAnswerModes, 1,'),
+    ("held-answer-default-lock", REGISTRY, r'kHeldWriteAnswerModes, 1,', 'kHeldWriteAnswerModes, 0,'),
+    ("held-answer-default-registered", REGISTRY, r'kHeldWriteAnswerModes, 1,', 'kHeldWriteAnswerModes, 2,'),
     ("held-answer-projection-inverted", REGISTRY, r'held_write_answer != HeldWriteAnswer::Lock;', 'held_write_answer == HeldWriteAnswer::Lock;'),
     ("held-answer-projection-reads-lists", REGISTRY, r'static_cast<HeldWriteAnswer>\(Sel\(resolution, "held_write_answer"\)\.mode\);', 'static_cast<HeldWriteAnswer>(Sel(resolution, "gpu_written_lists").mode);'),
     ("held-answer-enum-order-swapped", REGISTRY, r'enum class HeldWriteAnswer : std::uint8_t \{ Lock = 0, Mirror = 1, Registered = 2 \};', 'enum class HeldWriteAnswer : std::uint8_t { Lock = 0, Registered = 1, Mirror = 2 };'),
     ("held-answer-mirror-classified-compat", REGISTRY, r'\{"mirror", "experimental",', '{"mirror", "compat",'),
     ("held-answer-registered-classified-compat", REGISTRY, r'\{"registered", "experimental",', '{"registered", "compat",'),
-    ("held-answer-registered-note-missing", REGISTRY, r'"new default: a held answer covers every registered non-list page without the buffer cache lock; A/B against mirror "\n     "owed before main"', '""'),
+    ("held-answer-mirror-note-missing", REGISTRY, r'"new default: a held answer comes from a lock-free page bitmap of GPU-modified registered non-list pages; "\n     "A/B against lock owed before main"', '""'),
     # held_write_answer (docs/draw-path-plan.md 11), the pure plan of the guest thread.
     ("hwa-mirror-read-in-lock-mode", HWA, re.escape("    if (policy_mirror) {\n        switch"), "    if (policy_mirror || true) {\n        switch"),
     ("hwa-covered-still-asks-the-lock", HWA, re.escape("case HeldMirrorAnswer::Covered:\n            return {.ask_locked = false, .remember_page = false};"), "case HeldMirrorAnswer::Covered:\n            return {.ask_locked = true, .remember_page = false};"),

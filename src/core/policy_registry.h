@@ -159,10 +159,10 @@ inline constexpr std::array<Machine::Mode, 3> kGpuWrittenListsModes{{
 inline constexpr std::array<Machine::Mode, 3> kHeldWriteAnswerModes{{
     {"lock", "compat", ""},
     {"mirror", "experimental",
-     "a held answer comes from a lock-free page bitmap of GPU-modified registered non-list pages"},
+     "new default: a held answer comes from a lock-free page bitmap of GPU-modified registered non-list pages; "
+     "A/B against lock owed before main"},
     {"registered", "experimental",
-     "new default: a held answer covers every registered non-list page without the buffer cache lock; A/B against mirror "
-     "owed before main"},
+     "a held answer covers every registered non-list page without the buffer cache lock"},
 }};
 // docs/draw-path-plan.md 14 and 14.4 (MD): how a native macro's memory read is answered on the split's front. "snapshot"
 // is the default since 2026-11-16 (verify: 0 different words in 21 thousand reads/s in Ocarina; the A/B and verify on the
@@ -818,7 +818,7 @@ inline constexpr std::array<Machine::Entry, 49> kEntries{{
     {"native_acquire_fences", kNativeAcquireFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_written_lists", kGpuWrittenListsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"held_write_answer", kHeldWriteAnswerModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"held_write_answer", kHeldWriteAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_memory_reads", kMacroMemoryReadsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_skip", kDiagSkipModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_counter_read", kGuestCounterReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
