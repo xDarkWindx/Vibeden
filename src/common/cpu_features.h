@@ -14,6 +14,10 @@
 #include <ratio>
 
 #include "common/common_types.h"
+#if defined(ARCHITECTURE_x86_64)
+#include "common/uint128.h"
+#include "common/x64/rdtsc.h"
+#endif
 
 namespace Common {
 
@@ -40,7 +44,16 @@ public:
     /// @returns The same value and scale as GetCNTPCT, read without the serialising fences of the host counter (where the
     /// host counter has them). Only for the guest's own CNTPCT reads (policy guest_counter_read=plain); every other user
     /// of the clock keeps GetCNTPCT.
+#if defined(ARCHITECTURE_x86_64)
+    inline s64 GetGuestCNTPCT() const {
+        if (!invariant) [[unlikely]] {
+            return GetCNTPCT();
+        }
+        return MultiplyHigh(s64(Common::X64::RDTSC()), cntpct_rdtsc_factor);
+    }
+#else
     s64 GetGuestCNTPCT() const;
+#endif
 
     /// @returns The guest GPU ticks since the construction of this clock.
     s64 GetGPUTick() const;
