@@ -1,0 +1,305 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "common/common_types.h"
+#include "video_core/native_root_table.h"
+#include "video_core/page_ledger.h"
+
+namespace VideoCommon {
+
+/// P2-A (docs/critical-path-study.md 10.245, 10.247, 10.248): pure cross-tick state machine of
+/// BufferCacheRuntime::UniformPool (`uniform_keep_reuse=pool|pool-verify`) and NativeRootTables
+/// upload caching, kept free of Vulkan types so unit tests exercise the production logic directly.
+struct UniformPoolState {
+    static constexpr std::size_t NumChunks = 4;
+    static constexpr u32 ChunkSize = 4u * 1024u * 1024u;
+    static constexpr std::size_t NumSets = 256;
+    static constexpr std::size_t Ways = 2;
+    static constexpr std::size_t Slots = NumSets * Ways;
+    static constexpr std::size_t NumRootTables = Tegra::NativeRootTables::Count;
+    static_assert(Slots == UniformKeepPages::kSlots);
+    static_assert(NumRootTables == 8);
+
+    struct ChunkState {
+        u32 offset{};
+        u64 tick{};
+        bool allocated{};
+    };
+
+    struct Allocation {
+        u8 chunk{};
+        u32 offset{};
+    };
+
+    struct EntryState {
+        u64 guest_device_addr{};
+        u32 offset{};
+        u32 size{};
+        u8 chunk{};
+        u64 last_used_tick{};
+        bool valid{};
+        std::vector<u8> shadow_bytes;
+    };
+
+    struct RootTableEntry {
+        const void* owner{};
+        u64 generation{};
+        u32 offset{};
+        u32 size{};
+        u8 chunk{};
+        bool valid{};
+    };
+
+    std::array<ChunkState, NumChunks> chunks{};
+    u8 active_chunk{0};
+    std::array<EntryState, Slots> entries{};
+    std::array<u8, NumSets> next_way{};
+    UniformKeepPages pages;
+    std::array<RootTableEntry, NumRootTables> root_tables{};
+
+    u64 same_tick_hits{};
+    u64 cross_tick_hits{};
+    u64 hit_bytes{};
+    u64 copied_bytes{};
+    u64 evictions{};
+    u64 chunk_fallbacks{};
+    u64 root_hits{};
+    u64 root_misses{};
+    u64 root_verify_mismatches{};
+
+    [[nodiscard]] static constexpr u64 AlignOffset(u32 value, u32 alignment) noexcept {
+        if (alignment <= 1) {
+            return value;
+        }
+        const u64 mask = static_cast<u64>(alignment) - 1;
+        return (static_cast<u64>(value) + mask) & ~mask;
+    }
+
+    [[nodiscard]] static constexpr std::size_t SetIndex(u64 addr, u32 size) noexcept {
+        return static_cast<std::size_t>(((addr >> 4) ^ (addr >> 15) ^ size) & (NumSets - 1));
+    }
+
+    [[nodiscard]] static constexpr std::size_t SlotIndex(std::size_t set_idx,
+                                                         std::size_t way) noexcept {
+        return set_idx * Ways + way;
+    }
+
+    /// Reserves `size` bytes aligned to `alignment` in an upload chunk, recycling a full chunk
+    /// only when `is_free(chunks[cand].tick)` confirms both the GPU and any render-thread cap
+    /// (`scheduler.IsFree`) have retired its last recorded read. Returns nullopt without waiting
+    /// when all 4 chunks are still in flight so the caller falls back to `staging_pool.Request`.
+    template <class IsFreeFn, class AllocateChunkFn>
+    [[nodiscard]] std::optional<Allocation> AllocateSpace(u32 size, u32 alignment, u64 current_tick,
+                                                          IsFreeFn&& is_free,
+                                                          AllocateChunkFn&& allocate_chunk) {
+        if (size == 0 || size > ChunkSize) {
+            ++chunk_fallbacks;
+            return std::nullopt;
+        }
+        if (chunks[active_chunk].allocated) {
+            const u64 aligned_offset = AlignOffset(chunks[active_chunk].offset, alignment);
+            if (aligned_offset + size <= ChunkSize) {
+                chunks[active_chunk].offset = static_cast<u32>(aligned_offset + size);
+                chunks[active_chunk].tick = current_tick;
+                return Allocation{active_chunk, static_cast<u32>(aligned_offset)};
+            }
+        }
+        for (std::size_t step = 0; step < NumChunks; ++step) {
+            const auto cand = static_cast<u8>((active_chunk + 1 + step) % NumChunks);
+            if (!chunks[cand].allocated) {
+                if (!allocate_chunk(cand)) {
+                    break;
+                }
+                chunks[cand].allocated = true;
+                chunks[cand].offset = size;
+                chunks[cand].tick = current_tick;
+                active_chunk = cand;
+                return Allocation{cand, 0};
+            }
+            if (is_free(chunks[cand].tick)) {
+                for (std::size_t s = 0; s < Slots; ++s) {
+                    if (entries[s].valid && entries[s].chunk == cand) {
+                        entries[s].valid = false;
+                        pages.Remove(s);
+                    }
+                }
+                for (std::size_t r = 0; r < NumRootTables; ++r) {
+                    if (root_tables[r].valid && root_tables[r].chunk == cand) {
+                        root_tables[r].valid = false;
+                    }
+                }
+                chunks[cand].offset = size;
+                chunks[cand].tick = current_tick;
+                active_chunk = cand;
+                return Allocation{cand, 0};
+            }
+        }
+        ++chunk_fallbacks;
+        return std::nullopt;
+    }
+
+    /// Looks up a live pooled UBO across ticks and extends its backing chunk's GPU lifetime tick
+    /// to `current_tick` so a subsequent recycle never overwrites a re-bound chunk in flight.
+    [[nodiscard]] EntryState* FindUniform(u64 addr, u32 size, u64 current_tick) noexcept {
+        const std::size_t set_idx = SetIndex(addr, size);
+        for (std::size_t way = 0; way < Ways; ++way) {
+            EntryState& entry = entries[SlotIndex(set_idx, way)];
+            if (entry.valid && entry.guest_device_addr == addr && entry.size == size) {
+                if (entry.last_used_tick == current_tick) {
+                    ++same_tick_hits;
+                } else {
+                    ++cross_tick_hits;
+                }
+                entry.last_used_tick = current_tick;
+                chunks[entry.chunk].tick = current_tick;
+                hit_bytes += size;
+                next_way[set_idx] = static_cast<u8>(way ^ 1);
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+
+    /// Inserts or replaces an entry in the 2-way set and registers its pages in `pages`.
+    std::size_t InsertUniform(u64 addr, u32 size, u8 chunk, u32 chunk_offset, u64 current_tick) {
+        const std::size_t set_idx = SetIndex(addr, size);
+        std::size_t chosen_way = next_way[set_idx];
+        bool matched_existing = false;
+        for (std::size_t way = 0; way < Ways; ++way) {
+            const EntryState& cand = entries[SlotIndex(set_idx, way)];
+            if (cand.valid && cand.guest_device_addr == addr && cand.size == size) {
+                chosen_way = way;
+                matched_existing = true;
+                break;
+            }
+        }
+        if (!matched_existing) {
+            for (std::size_t way = 0; way < Ways; ++way) {
+                if (!entries[SlotIndex(set_idx, way)].valid) {
+                    chosen_way = way;
+                    break;
+                }
+            }
+        }
+        const std::size_t slot = SlotIndex(set_idx, chosen_way);
+        EntryState& entry = entries[slot];
+        if (entry.valid && (entry.guest_device_addr != addr || entry.size != size)) {
+            ++evictions;
+            pages.Remove(slot);
+        }
+        entry.guest_device_addr = addr;
+        entry.offset = chunk_offset;
+        entry.size = size;
+        entry.chunk = chunk;
+        entry.last_used_tick = current_tick;
+        entry.valid = true;
+        entry.shadow_bytes.clear();
+        pages.Add(slot, addr, size);
+        next_way[set_idx] = static_cast<u8>(chosen_way ^ 1);
+        return slot;
+    }
+
+    /// Looks up a cached NativeRootTables bank keyed by `{owner, bank, generation, size}` so two
+    /// channels at `generation == 0` never alias, stamping the backing chunk's tick on a hit.
+    [[nodiscard]] RootTableEntry* FindRootTable(const void* owner, u32 bank, u64 generation,
+                                                u32 size, u64 current_tick) noexcept {
+        if (owner == nullptr || !Tegra::NativeRootTables::IsBank(bank)) {
+            return nullptr;
+        }
+        RootTableEntry& rt = root_tables[bank - Tegra::NativeRootTables::FirstBank];
+        if (!rt.valid || rt.owner != owner || rt.generation != generation || rt.size != size) {
+            return nullptr;
+        }
+        chunks[rt.chunk].tick = current_tick;
+        ++root_hits;
+        return &rt;
+    }
+
+    void InsertRootTable(const void* owner, u32 bank, u64 generation, u32 size, u8 chunk,
+                         u32 chunk_offset) noexcept {
+        if (owner == nullptr || !Tegra::NativeRootTables::IsBank(bank)) {
+            return;
+        }
+        RootTableEntry& rt = root_tables[bank - Tegra::NativeRootTables::FirstBank];
+        rt.owner = owner;
+        rt.generation = generation;
+        rt.offset = chunk_offset;
+        rt.size = size;
+        rt.chunk = chunk;
+        rt.valid = true;
+    }
+
+    /// Invalidates all pooled UBO entries overlapping `[addr, end)`.
+    void InvalidateRange(u64 addr, u64 end) {
+        if (end <= addr) {
+            return;
+        }
+        UniformKeepPages::SlotMask candidates{};
+        const auto answer = pages.Candidates(addr, end - addr, candidates);
+        const auto remove = [&](std::size_t slot) {
+            auto& entry = entries[slot];
+            if (!entry.valid) {
+                return;
+            }
+            const u64 entry_end = entry.size > ~u64{0} - entry.guest_device_addr
+                                      ? ~u64{0}
+                                      : entry.guest_device_addr + entry.size;
+            if (entry.guest_device_addr < end && addr < entry_end) {
+                // Drop only the lookup. The chunk retains the upload until its GPU tick completes.
+                entry.valid = false;
+                pages.Remove(slot);
+            }
+        };
+        if (answer == UniformKeepPages::Answer::Doubt) {
+            for (std::size_t slot = 0; slot < entries.size(); ++slot) {
+                remove(slot);
+            }
+        } else {
+            UniformKeepIndex::ForEachSlot(candidates, remove);
+        }
+    }
+
+    /// Drops all lookup entries (`entries`, `root_tables`, `pages`) while leaving every chunk's
+    /// `offset`, `tick`, and `allocated` state untouched so in-flight GPU reads remain intact.
+    void ClearLookup() {
+        for (auto& entry : entries) {
+            entry.valid = false;
+        }
+        for (auto& rt : root_tables) {
+            rt.valid = false;
+        }
+        pages.Clear();
+    }
+};
+
+/// Fast-path gate at the top of `BindHostGraphicsUniformBuffer` (10.247 item 2).
+[[nodiscard]] constexpr bool CanTryUniformPoolFastPath(bool uniform_pool_enabled, bool is_pool_mode,
+                                                       u64 device_addr, u32 size,
+                                                       bool has_host_buffer,
+                                                       bool descriptors_full_probe,
+                                                       bool unified_memory_probe) noexcept {
+    return uniform_pool_enabled && is_pool_mode && device_addr != 0 && size != 0 &&
+           has_host_buffer && !descriptors_full_probe && !unified_memory_probe;
+}
+
+/// Fast-stream vs cached-GPU-buffer decision in `BindHostGraphicsUniformBuffer` (10.247 item 2).
+[[nodiscard]] constexpr bool ShouldUseFastUniformBuffer(bool has_host_buffer, u32 offset,
+                                                        u32 alignment, u32 size,
+                                                        u32 skip_cache_size,
+                                                        bool maybe_gpu_modified,
+                                                        bool is_opengl = false) noexcept {
+    const bool needs_alignment_stream =
+        !is_opengl && has_host_buffer && alignment > 1 && (offset % alignment) != 0;
+    return needs_alignment_stream ||
+           (has_host_buffer && size <= skip_cache_size && !maybe_gpu_modified);
+}
+
+} // namespace VideoCommon

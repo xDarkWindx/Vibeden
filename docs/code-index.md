@@ -255,6 +255,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/buffer_cache/upload_reorder_flow.h` | The upload reordering flow (docs/t4-coherence-fix-plan.md, 10.5.7 and 10.5.13), taken out of the Vulkan and BufferCache code so |
 | `src/video_core/buffer_cache/volatile_pages.h` | critical-path-study.md 10.113, throwaway ceiling experiment (`EDEN_VOLATILE_PAGES=1`): table of the pages that reach `OnCPUWrite`'s lock often; the volatile ones stay CPU-modified after upload (`WordManager::ForEachModifiedRange`); no test (throwaway) |
 | `src/video_core/buffer_cache/write_page_census.h` | critical-path-study.md 10.110, statistics only: table of the 4 KiB pages the guest writes of `OnCPUWrite` touch, by batch (steady pages and their share of the calls); pure, no test (throwaway measurement) |
+| `src/video_core/buffer_cache/uniform_pool_state.h` | P2-A (`critical-path-study.md` 10.245, 10.247, 10.248): máquina de estados pura entre ticks do `UniformPool` (`uniform_keep_reuse=pool\|pool-verify`, chunks 4 × 4 MiB guardados por `IsFree`, 256 × 2 vias sobre `UniformKeepPages(kSlots=512)`, cache de `NativeRootTables` por `{owner, bank, generation, size}`) e predicados de bind (`[uniform-pool-p2a]` em `guest_write_notice.cpp`) |
 
 ### `src/video_core/`
 

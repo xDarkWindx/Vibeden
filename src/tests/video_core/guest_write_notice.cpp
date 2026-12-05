@@ -21,7 +21,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstring>
+
 #include "video_core/buffer_cache/guest_write_notice.h"
+#include "video_core/buffer_cache/uniform_pool_state.h"
 #include "video_core/buffer_cache/verify_uniform_write_log.h"
 
 namespace {
@@ -1304,3 +1307,410 @@ TEST_CASE("ExternalUniformPageQueue concurrent Publish and Drain never loses a p
     }
 }
 
+namespace {
+
+/// Stand-in harness driving the real `UniformPoolState`, `CanTryUniformPoolFastPath`, and
+/// `ShouldUseFastUniformBuffer` through multi-stage draw binds (10.245, 10.247, 10.248).
+struct PoolBindHarness {
+    enum class Source : u8 { None, PoolChunk, StagingFallback, CachedGpuBuffer };
+
+    struct BoundDescriptor {
+        Source source{Source::None};
+        u32 buffer_id{};
+        u32 offset{};
+        u32 size{};
+        std::vector<u8> observed_bytes;
+    };
+
+    struct ResolvedBuffer {
+        u32 id{};
+        DAddr base{};
+        u32 size{};
+        std::vector<u8> gpu_bytes;
+    };
+
+    VideoCommon::UniformPoolState pool;
+    std::array<std::vector<u8>, VideoCommon::UniformPoolState::NumChunks> chunk_backing{};
+    std::vector<u8> guest_ram;
+    ResolvedBuffer real_gpu_buffer{};
+    bool region_gpu_modified{false};
+    u64 current_tick{1};
+    u64 capped_free_tick{0};
+    u32 alignment{256};
+    u32 skip_cache_size{4096};
+    u32 fast_bound_mask{0};
+    u32 find_buffer_calls{0};
+    u32 pre_resolved_buffer_id{0};
+
+    explicit PoolBindHarness(std::size_t ram_size = 0x20000) : guest_ram(ram_size, 0) {}
+
+    bool AllocateChunk(std::size_t idx) {
+        chunk_backing[idx].assign(VideoCommon::UniformPoolState::ChunkSize, 0);
+        return true;
+    }
+
+    bool IsFree(u64 tick) const noexcept {
+        return tick <= capped_free_tick;
+    }
+
+    /// Models `DoUpdateGraphicsBuffers -> UpdateUniformBuffers` before any stage binds.
+    void ResolveUniformBuffersBeforeBinds(DAddr addr, u32 size) {
+        ++find_buffer_calls;
+        pre_resolved_buffer_id = real_gpu_buffer.id;
+        (void)addr;
+        (void)size;
+    }
+
+    /// Models an earlier stage binding a writable storage buffer (`MarkWrittenBuffer`):
+    /// calls `NoteUniformWrite` (`pool.InvalidateRange`) and marks the range GPU-modified.
+    void StageBindWritableStorage(DAddr addr, u32 size, u8 gpu_fill_byte) {
+        pool.InvalidateRange(addr, addr + size);
+        region_gpu_modified = true;
+        const std::size_t off = static_cast<std::size_t>(addr - real_gpu_buffer.base);
+        std::fill_n(real_gpu_buffer.gpu_bytes.begin() + static_cast<std::ptrdiff_t>(off), size,
+                    gpu_fill_byte);
+    }
+
+    /// Models an external CPU write drained before bind (`DrainQuietUniformWrites` / `OnCPUWrite`):
+    /// updates guest RAM and calls `NoteUniformWrite`, leaving `region_gpu_modified == false`.
+    void ExternalCpuWrite(DAddr addr, u32 size, u8 cpu_fill_byte) {
+        std::fill_n(guest_ram.begin() + static_cast<std::ptrdiff_t>(addr), size, cpu_fill_byte);
+        pool.InvalidateRange(addr, addr + size);
+    }
+
+    /// Models `BindHostGraphicsUniformBuffer` in `UniformKeepReuse::Pool` mode (10.247 item 2).
+    BoundDescriptor BindStageUniformPool(u32 binding_index, DAddr addr, u32 size) {
+        const bool has_host_buffer = pre_resolved_buffer_id != 0;
+        if (VideoCommon::CanTryUniformPoolFastPath(
+                /*uniform_pool_enabled=*/true, /*is_pool_mode=*/true, addr, size, has_host_buffer,
+                /*descriptors_full_probe=*/false, /*unified_memory_probe=*/false)) {
+            if (const auto* entry = pool.FindUniform(addr, size, current_tick)) {
+                fast_bound_mask |= 1u << binding_index;
+                const auto* begin = chunk_backing[entry->chunk].data() + entry->offset;
+                return BoundDescriptor{
+                    .source = Source::PoolChunk,
+                    .buffer_id = 1000u + entry->chunk,
+                    .offset = entry->offset,
+                    .size = size,
+                    .observed_bytes = std::vector<u8>(begin, begin + size),
+                };
+            }
+        }
+
+        // Miss: fall straight through to the pre-resolved buffer_id (zero late FindBuffer!).
+        const u32 offset = static_cast<u32>(addr - real_gpu_buffer.base);
+        const bool use_fast_buffer = VideoCommon::ShouldUseFastUniformBuffer(
+            has_host_buffer, offset, alignment, size, skip_cache_size,
+            has_host_buffer && size <= skip_cache_size && region_gpu_modified);
+        if (use_fast_buffer) {
+            fast_bound_mask |= 1u << binding_index;
+            pool.copied_bytes += size;
+            const auto alloc = pool.AllocateSpace(
+                size, alignment, current_tick,
+                [this](u64 tick) { return IsFree(tick); },
+                [this](std::size_t idx) { return AllocateChunk(idx); });
+            if (!alloc) {
+                std::vector<u8> staging(guest_ram.begin() + static_cast<std::ptrdiff_t>(addr),
+                                        guest_ram.begin() + static_cast<std::ptrdiff_t>(addr + size));
+                return BoundDescriptor{
+                    .source = Source::StagingFallback,
+                    .buffer_id = 2000u,
+                    .offset = 0,
+                    .size = size,
+                    .observed_bytes = std::move(staging),
+                };
+            }
+            u8* dst = chunk_backing[alloc->chunk].data() + alloc->offset;
+            std::memcpy(dst, guest_ram.data() + addr, size);
+            (void)pool.InsertUniform(addr, size, alloc->chunk, alloc->offset, current_tick);
+            return BoundDescriptor{
+                .source = Source::PoolChunk,
+                .buffer_id = 1000u + alloc->chunk,
+                .offset = alloc->offset,
+                .size = size,
+                .observed_bytes = std::vector<u8>(dst, dst + size),
+            };
+        }
+
+        // Classic cached GPU buffer path (`use_fast_buffer == false`).
+        fast_bound_mask &= ~(1u << binding_index);
+        const auto* begin = real_gpu_buffer.gpu_bytes.data() + offset;
+        return BoundDescriptor{
+            .source = Source::CachedGpuBuffer,
+            .buffer_id = pre_resolved_buffer_id,
+            .offset = offset,
+            .size = size,
+            .observed_bytes = std::vector<u8>(begin, begin + size),
+        };
+    }
+};
+
+} // namespace
+
+TEST_CASE("UniformPoolState P2-A: cross-tick reuse, 2-way 512-slot eviction, and PoolVerify shadow+chunk check",
+          "[uniform-pool-p2a][guest-write-notice]") {
+    static_assert(VideoCommon::UniformKeepPages::kSlots == 512);
+    static_assert(VideoCommon::UniformPoolState::Slots == 512);
+
+    VideoCommon::UniformPoolState pool;
+    std::array<std::vector<u8>, VideoCommon::UniformPoolState::NumChunks> chunks_mem{};
+    const auto alloc_chunk = [&](std::size_t idx) {
+        chunks_mem[idx].assign(VideoCommon::UniformPoolState::ChunkSize, 0);
+        return true;
+    };
+    const auto never_free = [](u64) { return false; };
+
+    // (a) Insert on tick 10, hit on tick 10 (`same_tick_hits`), then hit on tick 25 (`cross_tick_hits`),
+    // verifying `chunks[entry.chunk].tick` extends to 25.
+    constexpr DAddr addr_a = 0x10f00; // high set index so slots >= 192 are also exercised below
+    constexpr u32 size_a = 0x100;
+    const auto a0 = pool.AllocateSpace(size_a, 256, /*current_tick=*/10, never_free, alloc_chunk);
+    REQUIRE(a0.has_value());
+    CHECK(a0->chunk == 1);
+    CHECK(a0->offset == 0);
+    std::fill_n(chunks_mem[a0->chunk].data() + a0->offset, size_a, u8{0x5A});
+    const std::size_t slot_a = pool.InsertUniform(addr_a, size_a, a0->chunk, a0->offset, 10);
+    pool.entries[slot_a].shadow_bytes.assign(size_a, u8{0x5A});
+    CHECK(pool.chunks[a0->chunk].tick == 10);
+
+    const auto* same_hit = pool.FindUniform(addr_a, size_a, /*current_tick=*/10);
+    REQUIRE(same_hit != nullptr);
+    CHECK(pool.same_tick_hits == 1);
+    CHECK(pool.cross_tick_hits == 0);
+    CHECK(pool.hit_bytes == size_a);
+    CHECK(pool.chunks[a0->chunk].tick == 10);
+
+    const auto* cross_hit = pool.FindUniform(addr_a, size_a, /*current_tick=*/25);
+    REQUIRE(cross_hit != nullptr);
+    CHECK(pool.same_tick_hits == 1);
+    CHECK(pool.cross_tick_hits == 1);
+    CHECK(pool.hit_bytes == 2 * size_a);
+    CHECK(pool.chunks[a0->chunk].tick == 25);
+
+    // Verify PoolVerify checks BOTH `shadow_bytes` and `chunks[c].mapped` across ticks.
+    const std::vector<u8> expected_ram(size_a, u8{0x5A});
+    const auto check_verify = [&](const VideoCommon::UniformPoolState::EntryState& e) {
+        return e.shadow_bytes.size() == expected_ram.size() &&
+               std::memcmp(e.shadow_bytes.data(), expected_ram.data(), expected_ram.size()) == 0 &&
+               std::memcmp(chunks_mem[e.chunk].data() + e.offset, expected_ram.data(),
+                           expected_ram.size()) == 0;
+    };
+    CHECK(check_verify(*cross_hit));
+    chunks_mem[cross_hit->chunk][cross_hit->offset + 7] ^= 0xFF; // corrupt mapped chunk only
+    CHECK_FALSE(check_verify(*cross_hit));
+    chunks_mem[cross_hit->chunk][cross_hit->offset + 7] ^= 0xFF; // restore
+    CHECK(check_verify(*cross_hit));
+
+    // 2-way set associativity + slots in upper mask words (slot >= 192 up to 511):
+    // Find three distinct addresses hashing to set 250 (slots 500 and 501 > 192).
+    std::vector<DAddr> colliding;
+    for (DAddr page = 0x20000; colliding.size() < 3; page += 0x1000) {
+        for (u32 in_page = 0; in_page < 0x1000 && colliding.size() < 3; in_page += 0x100) {
+            const DAddr cand = page + in_page;
+            if (VideoCommon::UniformPoolState::SetIndex(cand, 0x80) == 250) {
+                colliding.push_back(cand);
+                break; // distinct 4 KiB pages so UniformKeepPages ownership is distinct per entry
+            }
+        }
+    }
+    REQUIRE(colliding.size() == 3);
+    const auto c0 = pool.AllocateSpace(0x80, 256, 26, never_free, alloc_chunk);
+    const auto c1 = pool.AllocateSpace(0x80, 256, 26, never_free, alloc_chunk);
+    const auto c2 = pool.AllocateSpace(0x80, 256, 26, never_free, alloc_chunk);
+    REQUIRE((c0.has_value() && c1.has_value() && c2.has_value()));
+    const std::size_t s0 = pool.InsertUniform(colliding[0], 0x80, c0->chunk, c0->offset, 26);
+    const std::size_t s1 = pool.InsertUniform(colliding[1], 0x80, c1->chunk, c1->offset, 26);
+    CHECK(s0 == 500);
+    CHECK(s1 == 501);
+    REQUIRE_FALSE(pool.pages.Lost());
+    CHECK(pool.evictions == 0);
+
+    // Touch way 0 (`colliding[0]`) so `next_way[250]` points to way 1 (`colliding[1]`).
+    REQUIRE(pool.FindUniform(colliding[0], 0x80, 27) != nullptr);
+    const std::size_t s2 = pool.InsertUniform(colliding[2], 0x80, c2->chunk, c2->offset, 27);
+    CHECK(s2 == 501);
+    CHECK(pool.evictions == 1);
+    CHECK(pool.FindUniform(colliding[0], 0x80, 27) != nullptr);
+    CHECK(pool.FindUniform(colliding[1], 0x80, 27) == nullptr);
+    CHECK(pool.FindUniform(colliding[2], 0x80, 27) != nullptr);
+    CHECK_FALSE(pool.pages.MayHold(colliding[1], 0x80));
+    CHECK(pool.pages.MayHold(colliding[2], 0x80));
+}
+
+TEST_CASE("UniformPoolState P2-A: capped_ticks IsFree guard, per-chunk eviction, and ClearLookup safety",
+          "[uniform-pool-p2a][guest-write-notice]") {
+    using State = VideoCommon::UniformPoolState;
+    State pool;
+    std::size_t allocated_chunks = 0;
+    u64 capped_free_up_to = 0;
+    const auto is_free = [&](u64 tick) { return tick <= capped_free_up_to; };
+    const auto alloc_chunk = [&](std::size_t) {
+        ++allocated_chunks;
+        return true;
+    };
+
+    Tegra::NativeRootTables owner_rt;
+    constexpr u32 kFillChunk = State::ChunkSize - 256;
+
+    // Starting from `active_chunk == 0`, `(active_chunk + 1 + step) % 4` allocates chunks 1, 2, 3, 0
+    // at ticks 10, 11, 12, 13 respectively.
+    const auto ch0 = pool.AllocateSpace(kFillChunk, 256, 10, is_free, alloc_chunk);
+    REQUIRE((ch0.has_value() && ch0->chunk == 1));
+    (void)pool.InsertUniform(0x10000, 256, ch0->chunk, 0, 10);
+    pool.InsertRootTable(&owner_rt, 24, 0, 256, ch0->chunk, 256);
+
+    const auto ch1 = pool.AllocateSpace(kFillChunk, 256, 11, is_free, alloc_chunk);
+    REQUIRE((ch1.has_value() && ch1->chunk == 2));
+    (void)pool.InsertUniform(0x20000, 256, ch1->chunk, 0, 11);
+    pool.InsertRootTable(&owner_rt, 25, 0, 256, ch1->chunk, 256);
+
+    const auto ch2 = pool.AllocateSpace(kFillChunk, 256, 12, is_free, alloc_chunk);
+    REQUIRE((ch2.has_value() && ch2->chunk == 3));
+    const auto ch3 = pool.AllocateSpace(kFillChunk, 256, 13, is_free, alloc_chunk);
+    REQUIRE((ch3.has_value() && ch3->chunk == 0));
+    CHECK(allocated_chunks == 4);
+
+    // (b) All 4 chunks busy under `capped_ticks` (`capped_free_up_to == 9`): refuses recycle,
+    // increments `chunk_fallbacks`, and leaves every chunk's offset/tick and entries intact.
+    capped_free_up_to = 9;
+    const auto busy = pool.AllocateSpace(512, 256, 14, is_free, alloc_chunk);
+    CHECK_FALSE(busy.has_value());
+    CHECK(pool.chunk_fallbacks == 1);
+    CHECK(pool.chunks[ch0->chunk].offset == kFillChunk);
+    CHECK(pool.chunks[ch0->chunk].tick == 10);
+
+    // Cross-tick hit on UBO0 at tick 14 extends `ch0->chunk`'s tick from 10 to 14!
+    REQUIRE(pool.FindUniform(0x10000, 256, 14) != nullptr);
+    CHECK(pool.chunks[ch0->chunk].tick == 14);
+
+    // Advance `capped_free_up_to` to 11: `ch0->chunk` (`tick == 14`) MUST stay protected, while
+    // `ch1->chunk` (`tick == 11`) IS free and gets recycled — evicting ONLY `ch1->chunk`'s UBO1 and
+    // root bank 25!
+    capped_free_up_to = 11;
+    const auto recycled = pool.AllocateSpace(512, 256, 15, is_free, alloc_chunk);
+    REQUIRE(recycled.has_value());
+    CHECK(recycled->chunk == ch1->chunk);
+    CHECK(recycled->offset == 0);
+    CHECK(pool.chunks[ch1->chunk].offset == 512);
+    CHECK(pool.chunks[ch1->chunk].tick == 15);
+    CHECK(pool.FindUniform(0x20000, 256, 15) == nullptr);
+    CHECK_FALSE(pool.pages.MayHold(0x20000, 256));
+    CHECK(pool.FindRootTable(&owner_rt, 25, 0, 256, 15) == nullptr);
+    // `ch0->chunk`'s UBO0 and root bank 24 remain live!
+    CHECK(pool.FindUniform(0x10000, 256, 15) != nullptr);
+    CHECK(pool.FindRootTable(&owner_rt, 24, 0, 256, 15) != nullptr);
+
+    // (c) `ClearLookup()` clears `entries`, `root_tables`, and `pages` while leaving `chunks[c].offset`,
+    // `tick`, and `allocated` untouched so in-flight GPU reads are never overwritten.
+    pool.ClearLookup();
+    CHECK(pool.FindUniform(0x10000, 256, 16) == nullptr);
+    CHECK(pool.FindRootTable(&owner_rt, 24, 0, 256, 16) == nullptr);
+    CHECK(pool.pages.Pages() == 0);
+    CHECK(pool.chunks[ch1->chunk].allocated);
+    CHECK(pool.chunks[ch1->chunk].offset == 512);
+    CHECK(pool.chunks[ch1->chunk].tick == 15);
+
+    const auto after_clear = pool.AllocateSpace(256, 256, 16, is_free, alloc_chunk);
+    REQUIRE(after_clear.has_value());
+    CHECK(after_clear->chunk == ch1->chunk);
+    CHECK(after_clear->offset == 512); // appends after in-flight bytes at [0, 512), never overwrites 0!
+}
+
+TEST_CASE("UniformPoolState P2-A: NativeRootTables generation increments on change only and isolates channels at gen 0",
+          "[uniform-pool-p2a][guest-write-notice]") {
+    Tegra::NativeRootTables ch_a;
+    Tegra::NativeRootTables ch_b;
+    CHECK(ch_a.Generation(24) == 0);
+    CHECK(ch_b.Generation(24) == 0);
+    CHECK(ch_a.Generation(23) == 0); // out-of-range bank
+
+    // Writing 0 over initial 0 does NOT bump generation.
+    ch_a.Select(0); // bank index 0 -> bank 24, offset 0
+    REQUIRE(ch_a.Load(0));
+    CHECK(ch_a.Generation(24) == 0);
+
+    // Writing a new value bumps generation; repeating the same value does NOT bump again.
+    ch_a.Select(0);
+    REQUIRE(ch_a.Load(0x12345678u));
+    CHECK(ch_a.Generation(24) == 1);
+    ch_a.Select(0);
+    REQUIRE(ch_a.Load(0x12345678u));
+    CHECK(ch_a.Generation(24) == 1);
+    CHECK(ch_a.Generation(25) == 0);
+
+    // Two distinct channels (`&rt_one != &rt_two`) both at `generation == 0` on bank 24 NEVER alias.
+    Tegra::NativeRootTables rt_one;
+    Tegra::NativeRootTables rt_two;
+    REQUIRE(rt_one.Generation(24) == 0);
+    REQUIRE(rt_two.Generation(24) == 0);
+
+    VideoCommon::UniformPoolState pool;
+    const auto alloc = pool.AllocateSpace(256, 256, 5, [](u64) { return false; },
+                                          [](std::size_t) { return true; });
+    REQUIRE(alloc.has_value());
+    pool.InsertRootTable(&rt_one, 24, rt_one.Generation(24), 256, alloc->chunk, alloc->offset);
+
+    CHECK(pool.FindRootTable(&rt_one, 24, rt_one.Generation(24), 256, 6) != nullptr);
+    CHECK(pool.root_hits == 1);
+    CHECK(pool.chunks[alloc->chunk].tick == 6);
+    CHECK(pool.FindRootTable(&rt_two, 24, rt_two.Generation(24), 256, 6) == nullptr);
+    CHECK(pool.root_hits == 1);
+}
+
+TEST_CASE("UniformPoolState P2-A: same-draw stage 0 writable storage binds real GPU buffer on stage 4, while external CPU write recopies RAM",
+          "[uniform-pool-p2a][guest-write-notice]") {
+    PoolBindHarness h;
+    constexpr DAddr kUboAddr = 0x4000;
+    constexpr u32 kUboSize = 0x100;
+    h.real_gpu_buffer = PoolBindHarness::ResolvedBuffer{
+        .id = 42,
+        .base = 0x4000,
+        .size = 0x1000,
+        .gpu_bytes = std::vector<u8>(0x1000, u8{0x11}),
+    };
+    std::fill_n(h.guest_ram.begin() + kUboAddr, kUboSize, u8{0xAA});
+
+    // Draw 1 (tick 10): cold miss copies `0xAA` from guest RAM into pool chunk 1.
+    h.current_tick = 10;
+    h.ResolveUniformBuffersBeforeBinds(kUboAddr, kUboSize);
+    const auto draw1 = h.BindStageUniformPool(/*binding_index=*/2, kUboAddr, kUboSize);
+    CHECK(draw1.source == PoolBindHarness::Source::PoolChunk);
+    CHECK(draw1.buffer_id == 1001u);
+    CHECK(draw1.observed_bytes == std::vector<u8>(kUboSize, u8{0xAA}));
+    CHECK((h.fast_bound_mask & (1u << 2)) != 0);
+
+    // Draw 2 (tick 11): external CPU write updates guest RAM to `0xCC` (`region_gpu_modified == false`)
+    // -> pool misses, `use_fast_buffer == true`, re-copies `0xCC` from RAM into the pool!
+    h.current_tick = 11;
+    h.ResolveUniformBuffersBeforeBinds(kUboAddr, kUboSize);
+    h.ExternalCpuWrite(kUboAddr, kUboSize, u8{0xCC});
+    const auto draw2 = h.BindStageUniformPool(/*binding_index=*/2, kUboAddr, kUboSize);
+    CHECK(draw2.source == PoolBindHarness::Source::PoolChunk);
+    CHECK(draw2.observed_bytes == std::vector<u8>(kUboSize, u8{0xCC}));
+
+    // Draw 3 (tick 12): untouched -> cross-tick pool hit directly from chunk 0!
+    h.current_tick = 12;
+    h.ResolveUniformBuffersBeforeBinds(kUboAddr, kUboSize);
+    const auto draw3 = h.BindStageUniformPool(/*binding_index=*/2, kUboAddr, kUboSize);
+    CHECK(draw3.source == PoolBindHarness::Source::PoolChunk);
+    CHECK(h.pool.cross_tick_hits == 1);
+    CHECK(draw3.observed_bytes == std::vector<u8>(kUboSize, u8{0xCC}));
+
+    // Draw 4 (tick 13), TWO-STAGE SAME-DRAW INVALIDATION (10.247 item 3 / 10.248):
+    // 1. `UpdateUniformBuffers` resolves `buffer_id = 42` before any stage binds.
+    // 2. Stage 0 binds writable storage overlapping `[0x4000, 0x4100)` (`gpu_bytes = 0x77`,
+    //    `InvalidateRange` + `region_gpu_modified = true`), while guest RAM still holds stale `0xCC`.
+    // 3. Stage 4's top `FindUniform` misses, falls back to pre-resolved `buffer_id = 42` (no late
+    //    `FindBuffer`!), sees `gpu_modified && aligned` (`use_fast_buffer == false`), clears
+    //    `fast_bound_mask`, and binds the REAL GPU buffer `42` with `0x77` (NEVER pool/RAM `0xCC`)!
+    h.current_tick = 13;
+    h.ResolveUniformBuffersBeforeBinds(kUboAddr, kUboSize);
+    const u32 finds_before_stage_binds = h.find_buffer_calls;
+    h.StageBindWritableStorage(kUboAddr, kUboSize, u8{0x77});
+    const auto draw4_stage4 = h.BindStageUniformPool(/*binding_index=*/2, kUboAddr, kUboSize);
+    CHECK(h.find_buffer_calls == finds_before_stage_binds); // zero late FindBuffer!
+    CHECK(draw4_stage4.source == PoolBindHarness::Source::CachedGpuBuffer);
+    CHECK(draw4_stage4.buffer_id == 42u);
+    CHECK(draw4_stage4.observed_bytes == std::vector<u8>(kUboSize, u8{0x77}));
+    CHECK((h.fast_bound_mask & (1u << 2)) == 0);
+}

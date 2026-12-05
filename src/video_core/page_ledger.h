@@ -477,7 +477,7 @@ struct LedgerWriter {
 /// the part is lost: every query answers Doubt (the caller sweeps) until Clear.
 class UniformKeepPages {
 public:
-    static constexpr std::size_t kSlots = 192;
+    static constexpr std::size_t kSlots = 512;
     static constexpr std::size_t kMaskWords = kSlots / 64;
     using SlotMask = std::array<std::uint64_t, kMaskWords>;
     static constexpr std::size_t kTableEntries = 4096;

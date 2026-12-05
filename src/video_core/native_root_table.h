@@ -27,9 +27,17 @@ public:
 
     bool Load(std::uint32_t value) {
         if (offset % 4 || offset >= Size) return false;
-        tables[selected][offset / 4] = value;
+        auto& dst = tables[selected][offset / 4];
+        if (dst != value) {
+            dst = value;
+            ++generations[selected];
+        }
         offset += 4;
         return true;
+    }
+
+    [[nodiscard]] std::uint64_t Generation(std::uint32_t bank) const noexcept {
+        return IsBank(bank) ? generations[bank - FirstBank] : 0;
     }
 
     const Table& Data(std::uint32_t bank) const {
@@ -43,6 +51,7 @@ public:
 
 private:
     std::array<Table, Count> tables{};
+    std::array<std::uint64_t, Count> generations{};
     std::uint32_t selected{}, offset{};
 };
 

@@ -36,6 +36,7 @@
 #include "video_core/list_diag.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
+#include "video_core/buffer_cache/uniform_pool_state.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -1904,6 +1905,7 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
         MarkWrittenBuffer(buffer_id, device_addr, size);
         break;
     case ObtainBufferOperation::DiscardWrite: {
+        NoteUniformWrite(device_addr, size);
         ClearDownload(device_addr, size, VideoCommon::LotCensus::ClearSite::DiscardWrite);
         gpu_modified_ranges.Subtract(device_addr, size);
         // LW-2 (32.42): counted with the GPU writes that are not producers (no kind of its own).
@@ -2847,18 +2849,35 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         const std::span<const u8> data{reinterpret_cast<const u8*>(words.data()), sizeof(words)};
         if ((*channel_state->uniform_buffer_sizes)[stage][index] > data.size())
             throw Shader::NotImplementedException("Native root-table access exceeds table size");
+        namespace BackStats = VideoCommon::BackStats;
+        using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
+        using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
         if constexpr (IS_OPENGL) {
             runtime.BindFastUniformBuffer(stage, binding_index, static_cast<u32>(data.size()));
             runtime.PushFastUniformBuffer(stage, binding_index, data);
         } else {
-            const auto mapped = runtime.BindMappedUniformBuffer(stage, binding_index, static_cast<u32>(data.size()));
-            std::memcpy(mapped.data(), data.data(), data.size());
+            bool used_root_pool = false;
+            if constexpr (requires {
+                              runtime.BindOrCopyRootTable(nullptr, u32{}, u64{}, data, false);
+                          }) {
+                if (uniform_pool_enabled &&
+                    !BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full)) {
+                    const auto keep_mode = Core::Policy::Session().uniform_keep_reuse;
+                    runtime.BindOrCopyRootTable(
+                        &maxwell3d->native_root_tables, index,
+                        maxwell3d->native_root_tables.Generation(index), data,
+                        keep_mode == Core::Policy::UniformKeepReuse::PoolVerify);
+                    used_root_pool = true;
+                }
+            }
+            if (!used_root_pool) {
+                const auto mapped = runtime.BindMappedUniformBuffer(stage, binding_index,
+                                                                    static_cast<u32>(data.size()));
+                std::memcpy(mapped.data(), data.data(), data.size());
+            }
         }
         // V10.3 item 1 (docs/speed-round.md), statistics only: a root table's bytes are copied too; item 2, how many.
         // V10.7: each only when its line prints (item 1, the draw coherence line; item 2, the fast uniform line).
-        namespace BackStats = VideoCommon::BackStats;
-        using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
-        using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
         auto& draw_stats = BackStats::draw_thread;
         if (BackStats::Probes(BackStatsGroup::Storage, BackStatsLevel::Full)) {
             ++draw_stats.uniform_root_calls;
@@ -2877,23 +2896,43 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     const Binding& binding = channel_state->uniform_buffers[stage][index];
     const DAddr device_addr = binding.device_addr;
     const u32 size = (std::min)(binding.size, (*channel_state->uniform_buffer_sizes)[stage][index]);
-    Buffer& buffer = slot_buffers[binding.buffer_id];
     const bool has_host_buffer = binding.buffer_id != NULL_BUFFER_ID;
-    const u32 offset = has_host_buffer ? buffer.Offset(device_addr) : 0;
-    const bool needs_alignment_stream = [&]() {
-        if constexpr (IS_OPENGL) {
-            return false;
-        } else {
-            if (!has_host_buffer) {
-                return false;
+    bool pool_fast_checked = false;
+    if constexpr (!IS_OPENGL && requires(DAddr addr, u32 sz) { runtime.BindPooledUniform(addr, sz); }) {
+        namespace BackStats = VideoCommon::BackStats;
+        using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
+        using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
+        // P2-A (10.247 item 2): fast-path rebind before slot_buffers/UniformMaybeGpuModified/TouchBuffer.
+        // On miss (including same-draw invalidation by an earlier stage's writable storage), fall straight
+        // through to the resolved binding.buffer_id so GPU-modified buffers bind the real GPU buffer.
+        if (CanTryUniformPoolFastPath(
+                uniform_pool_enabled,
+                Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Pool,
+                device_addr, size, has_host_buffer,
+                BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full),
+                BackStats::UnifiedMemoryProbes())) {
+            if (runtime.BindPooledUniform(device_addr, size)) {
+                channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
+                channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
+                return;
             }
-            const u32 alignment = runtime.GetUniformBufferAlignment();
-            return alignment > 1 && (offset % alignment) != 0;
+            pool_fast_checked = true;
+        }
+    }
+    Buffer& buffer = slot_buffers[binding.buffer_id];
+    const u32 offset = has_host_buffer ? buffer.Offset(device_addr) : 0;
+    const u32 alignment = [&]() -> u32 {
+        if constexpr (IS_OPENGL) {
+            return 1;
+        } else {
+            return has_host_buffer ? runtime.GetUniformBufferAlignment() : 1;
         }
     }();
-    const bool use_fast_buffer = needs_alignment_stream
-        || (has_host_buffer && size <= channel_state->uniform_buffer_skip_cache_size
-            && !UniformMaybeGpuModified(device_addr, size));
+    const bool use_fast_buffer = ShouldUseFastUniformBuffer(
+        has_host_buffer, offset, alignment, size, channel_state->uniform_buffer_skip_cache_size,
+        has_host_buffer && size <= channel_state->uniform_buffer_skip_cache_size &&
+            UniformMaybeGpuModified(device_addr, size),
+        IS_OPENGL);
     // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: the binding as this draw uses it, before the paths split.
     NoteUnifiedMemoryBinding(use_fast_buffer ? VideoCommon::UnifiedMemory::Kind::FastUniform
                                              : VideoCommon::UnifiedMemory::Kind::CachedUniform,
@@ -2976,32 +3015,30 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
                 channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
                 const bool shadow_mode = keep_mode == Core::Policy::UniformKeepReuse::PoolVerify;
-                const auto shadow = shadow_mode ? runtime.PooledUniformShadow(device_addr, size)
-                                                : std::span<const u8>{};
-                if (!shadow.empty()) {
-                    verify([&](std::span<const u8> bytes, bool& comparable) {
-                        comparable = shadow.size() == bytes.size();
-                        return comparable && std::memcmp(shadow.data(), bytes.data(), bytes.size()) == 0;
-                    });
-                    TouchBuffer(buffer, binding.buffer_id);
-                    const auto upload = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-                    device_memory.ReadBlockUnsafe(device_addr, upload.data(), size);
-                    runtime.NoteUniformPoolCopy(size);
-                    return;
-                }
-                if (!shadow_mode && runtime.BindPooledUniform(device_addr, size)) {
+                if (shadow_mode) {
+                    if (const auto* pooled = runtime.FindPooledUniform(device_addr, size)) {
+                        verify([&](std::span<const u8> bytes, bool& comparable) {
+                            return runtime.VerifyPooledUniform(*pooled, bytes, comparable);
+                        });
+                        TouchBuffer(buffer, binding.buffer_id);
+                        const auto upload = runtime.BindMappedUniformBuffer(stage, binding_index, size);
+                        device_memory.ReadBlockUnsafe(device_addr, upload.data(), size);
+                        return;
+                    }
+                } else if (!pool_fast_checked && runtime.BindPooledUniform(device_addr, size)) {
                     return;
                 }
 
                 TouchBuffer(buffer, binding.buffer_id);
                 PublishUniformKeepPages(device_addr, size);
-                const auto upload = runtime.CopyPooledUniform(device_addr, size);
+                std::optional<std::size_t> inserted_slot;
+                const auto upload = runtime.CopyPooledUniform(device_addr, size, &inserted_slot);
                 if (shadow_mode) {
                     tmp_buffer.resize_destructive(size);
                     device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size);
                     const std::span<const u8> bytes{tmp_buffer.data(), size};
                     std::memcpy(upload.data(), bytes.data(), size);
-                    runtime.RecordPooledUniformShadow(device_addr, size, bytes);
+                    runtime.RecordPooledUniformShadow(inserted_slot, bytes);
                 } else {
                     device_memory.ReadBlockUnsafe(device_addr, upload.data(), size);
                 }

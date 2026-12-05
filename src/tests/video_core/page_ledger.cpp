@@ -1062,10 +1062,10 @@ TEST_CASE("uniform keep owner: the ledger makes it once, clears it at a begin an
 }
 
 TEST_CASE("uniform keep owner: a table near its limit finds every page after half the keeps end", "[page-ledger]") {
-    // 192 keeps of 10 pages each, scattered over the whole 34-bit space: 1920 pages, the table near half full, so many
+    // 512 keeps of 3 pages each, scattered over the whole 34-bit space: 1536 pages, the table near half full, so many
     // pages sit in probe chains and removing one must shift the chain back for the next lookups.
     UniformKeepPages keeps;
-    constexpr std::uint64_t PagesPerKeep = 10;
+    constexpr std::uint64_t PagesPerKeep = 3;
     std::array<std::uint64_t, UniformKeepPages::kSlots> start{};
     std::uint64_t seed = 0x9e3779b9;
     for (std::size_t slot = 0; slot < UniformKeepPages::kSlots; ++slot) {

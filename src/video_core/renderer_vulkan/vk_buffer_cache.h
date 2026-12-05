@@ -11,16 +11,20 @@
 
 #include <boost/container/small_vector.hpp>
 
+#include "common/log_budget.h"
 #include "video_core/page_ledger.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
+#include "video_core/buffer_cache/uniform_pool_state.h"
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/buffer_commands.h"
 #include "video_core/list_diag/counters.h"
 #include "video_core/engines/maxwell_3d.h"
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <vector>
+#include <fmt/format.h>
 
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
@@ -279,7 +283,12 @@ public:
     }
 
     void NoteUniformPoolCopy(u32 size) {
-        uniform_pool->copied += size;
+        uniform_pool->state.copied_bytes += size;
+    }
+
+    [[nodiscard]] const VideoCommon::UniformPoolState::EntryState* FindPooledUniform(
+        DAddr addr, u32 size) {
+        return uniform_pool->state.FindUniform(addr, size, CurrentTick());
     }
 
     bool BindPooledUniform(DAddr addr, u32 size) {
@@ -287,80 +296,132 @@ public:
         if (!entry) {
             return false;
         }
-        guest_descriptor_queue.AddBuffer(entry->buffer, entry->device_address, entry->offset, size);
+        const auto& chunk = uniform_pool->chunks[entry->chunk];
+        guest_descriptor_queue.AddBuffer(*chunk.buffer, chunk.device_address, entry->offset, size);
         return true;
     }
 
-    std::span<const u8> PooledUniformShadow(DAddr addr, u32 size) {
-        const auto* entry = FindPooledUniform(addr, size);
-        return entry ? std::span<const u8>{entry->shadow_bytes} : std::span<const u8>{};
-    }
-
-    std::span<u8> CopyPooledUniform(DAddr addr, u32 size) {
-        const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
-        const auto offset = static_cast<u32>(ref.offset);
-        guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address, offset, size);
-        auto& pool = *uniform_pool;
-        const u64 tick = CurrentTick();
-        if (pool.tick != tick) {
-            ClearUniformPool();
-            pool.tick = tick;
+    [[nodiscard]] bool VerifyPooledUniform(
+        const VideoCommon::UniformPoolState::EntryState& entry, std::span<const u8> guest_bytes,
+        bool& comparable) const {
+        comparable = true;
+        if (entry.shadow_bytes.size() != guest_bytes.size() ||
+            entry.chunk >= uniform_pool->chunks.size()) {
+            return false;
         }
-        const size_t slot = UniformPoolSlot(addr, size);
-        auto& entry = pool.entries[slot];
-        pool.evictions += entry.valid && (entry.guest_device_addr != addr || entry.size != size);
-        entry.buffer = ref.buffer;
-        entry.device_address = ref.device_address;
-        entry.offset = offset;
-        entry.size = size;
-        entry.guest_device_addr = addr;
-        entry.valid = true;
-        pool.pages.Add(slot, addr, size);
-        NoteUniformPoolCopy(size);
-        return ref.mapped_span;
+        const auto mapped = uniform_pool->chunks[entry.chunk].mapped;
+        if (static_cast<std::size_t>(entry.offset) + guest_bytes.size() > mapped.size()) {
+            return false;
+        }
+        return std::memcmp(entry.shadow_bytes.data(), guest_bytes.data(), guest_bytes.size()) == 0 &&
+               std::memcmp(mapped.data() + entry.offset, guest_bytes.data(), guest_bytes.size()) == 0;
     }
 
-    void RecordPooledUniformShadow(DAddr addr, u32 size, std::span<const u8> bytes) {
-        auto& shadow = uniform_pool->entries[UniformPoolSlot(addr, size)].shadow_bytes;
-        shadow.assign(bytes.begin(), bytes.end());
+    std::span<u8> CopyPooledUniform(DAddr addr, u32 size,
+                                    std::optional<std::size_t>* inserted_slot = nullptr) {
+        if (inserted_slot != nullptr) {
+            *inserted_slot = std::nullopt;
+        }
+        auto& pool = *uniform_pool;
+        const u64 current_tick = CurrentTick();
+        const u32 alignment = (std::max)(u32{256}, GetUniformBufferAlignment());
+        const auto alloc = pool.state.AllocateSpace(
+            size, alignment, current_tick,
+            [this](u64 tick) { return IsFree(tick); },
+            [this](std::size_t chunk_index) { return AllocateUniformPoolChunk(chunk_index); });
+        NoteUniformPoolCopy(size);
+        if (!alloc) {
+            const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
+            guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address,
+                                             static_cast<u32>(ref.offset), size);
+            return ref.mapped_span;
+        }
+        auto& chunk = pool.chunks[alloc->chunk];
+        guest_descriptor_queue.AddBuffer(*chunk.buffer, chunk.device_address, alloc->offset, size);
+        const std::size_t slot =
+            pool.state.InsertUniform(addr, size, alloc->chunk, alloc->offset, current_tick);
+        if (inserted_slot != nullptr) {
+            *inserted_slot = slot;
+        }
+        return chunk.mapped.subspan(alloc->offset, size);
+    }
+
+    void RecordPooledUniformShadow(std::optional<std::size_t> slot, std::span<const u8> bytes) {
+        if (!slot || *slot >= VideoCommon::UniformPoolState::Slots) {
+            return;
+        }
+        uniform_pool->state.entries[*slot].shadow_bytes.assign(bytes.begin(), bytes.end());
+    }
+
+    void BindOrCopyRootTable(const void* owner, u32 bank, u64 generation, std::span<const u8> data,
+                             bool verify_mode) {
+        auto& pool = *uniform_pool;
+        const auto size = static_cast<u32>(data.size());
+        const u64 current_tick = CurrentTick();
+        if (const auto* rt = pool.state.FindRootTable(owner, bank, generation, size, current_tick)) {
+            const auto& chunk = pool.chunks[rt->chunk];
+            if (verify_mode) {
+                if (static_cast<std::size_t>(rt->offset) + size > chunk.mapped.size() ||
+                    std::memcmp(chunk.mapped.data() + rt->offset, data.data(), size) != 0) {
+                    ++pool.state.root_verify_mismatches;
+                    static Common::LogBudget root_mismatch_budget{20};
+                    if (const auto note = root_mismatch_budget.Next(); note.log) {
+                        LOG_ERROR(
+                            HW_GPU,
+                            "[UniformKeep] root table verify mismatch #{}: bank={} gen={} size={:#x}",
+                            note.total, bank, generation, size);
+                    }
+                }
+                const auto mapped = BindMappedUniformBuffer(0, 0, size);
+                std::memcpy(mapped.data(), data.data(), size);
+                return;
+            }
+            guest_descriptor_queue.AddBuffer(*chunk.buffer, chunk.device_address, rt->offset, size);
+            return;
+        }
+
+        ++pool.state.root_misses;
+        const u32 alignment = (std::max)(u32{256}, GetUniformBufferAlignment());
+        const auto alloc = pool.state.AllocateSpace(
+            size, alignment, current_tick,
+            [this](u64 tick) { return IsFree(tick); },
+            [this](std::size_t chunk_index) { return AllocateUniformPoolChunk(chunk_index); });
+        if (!alloc) {
+            const auto mapped = BindMappedUniformBuffer(0, 0, size);
+            std::memcpy(mapped.data(), data.data(), size);
+            return;
+        }
+        auto& chunk = pool.chunks[alloc->chunk];
+        std::memcpy(chunk.mapped.data() + alloc->offset, data.data(), size);
+        pool.state.InsertRootTable(owner, bank, generation, size, alloc->chunk, alloc->offset);
+        if (verify_mode) {
+            const auto mapped = BindMappedUniformBuffer(0, 0, size);
+            std::memcpy(mapped.data(), data.data(), size);
+            return;
+        }
+        guest_descriptor_queue.AddBuffer(*chunk.buffer, chunk.device_address, alloc->offset, size);
     }
 
     void InvalidateUniformPoolRange(DAddr addr, DAddr end) {
-        auto& pool = *uniform_pool;
-        VideoCommon::UniformKeepPages::SlotMask candidates{};
-        const auto answer = pool.pages.Candidates(addr, end - addr, candidates);
-        const auto remove = [&](size_t slot) {
-            auto& entry = pool.entries[slot];
-            if (entry.valid && entry.guest_device_addr < end &&
-                addr < entry.guest_device_addr + entry.size) {
-                // Drop only the lookup. The allocator retains the upload until its GPU tick completes.
-                entry.valid = false;
-                pool.pages.Remove(slot);
-            }
-        };
-        if (answer == VideoCommon::UniformKeepPages::Answer::Doubt) {
-            for (size_t slot = 0; slot < pool.entries.size(); ++slot) {
-                remove(slot);
-            }
-        } else {
-            VideoCommon::UniformKeepIndex::ForEachSlot(candidates, remove);
-        }
+        uniform_pool->state.InvalidateRange(addr, end);
     }
 
     void ClearUniformPool() {
         if (uniform_pool) {
-            for (auto& entry : uniform_pool->entries) {
-                entry.valid = false;
-            }
-            uniform_pool->pages.Clear();
+            uniform_pool->state.ClearLookup();
         }
     }
 
     void LogUniformPool() const {
         if (uniform_pool) {
-            const auto& pool = *uniform_pool;
-            LOG_INFO(HW_GPU, "[UniformKeep] pool hits={} hit_bytes={} copied_bytes={} evictions={}",
-                     pool.hits, pool.hit_bytes, pool.copied, pool.evictions);
+            const auto& s = uniform_pool->state;
+            LOG_INFO(HW_GPU,
+                     "[UniformKeep] pool same_tick_hits={} cross_tick_hits={} hit_bytes={} "
+                     "copied_bytes={} evictions={} chunk_fallbacks={} root_hits={} root_misses={} "
+                     "root_verify_mismatches={}",
+                     s.same_tick_hits, s.cross_tick_hits, s.hit_bytes, s.copied_bytes,
+                     s.evictions, s.chunk_fallbacks, s.root_hits, s.root_misses,
+                     s.root_verify_mismatches);
         }
     }
 
@@ -555,31 +616,58 @@ private:
         std::vector<u8> shadow_bytes;
     };
 
-    struct UniformPool {
-        static constexpr size_t Slots = 64;
-        std::array<KeptUniform, Slots> entries{};
-        VideoCommon::UniformKeepPages pages;
-        u64 tick{};
-        u64 hits{};
-        u64 hit_bytes{};
-        u64 copied{};
-        u64 evictions{};
+    struct UniformPoolChunk {
+        vk::Buffer buffer;
+        VkDeviceAddress device_address{};
+        std::span<u8> mapped{};
     };
 
-    static size_t UniformPoolSlot(DAddr addr, u32 size) noexcept {
-        return ((addr >> 4) ^ (addr >> 15) ^ size) % UniformPool::Slots;
-    }
+    struct UniformPool {
+        VideoCommon::UniformPoolState state;
+        std::array<UniformPoolChunk, VideoCommon::UniformPoolState::NumChunks> chunks{};
+    };
 
-    const KeptUniform* FindPooledUniform(DAddr addr, u32 size) {
-        auto& pool = *uniform_pool;
-        const auto& entry = pool.entries[UniformPoolSlot(addr, size)];
-        if (pool.tick != CurrentTick() || !entry.valid || entry.guest_device_addr != addr ||
-            entry.size != size) {
-            return nullptr;
+    bool AllocateUniformPoolChunk(std::size_t chunk_index) {
+        auto& chunk = uniform_pool->chunks[chunk_index];
+        VkBufferUsageFlags usage_flags = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        if (device.IsBufferDeviceAddressSupported()) {
+            usage_flags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
         }
-        ++pool.hits;
-        pool.hit_bytes += size;
-        return &entry;
+        const VkBufferCreateInfo buffer_ci{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .size = VideoCommon::UniformPoolState::ChunkSize,
+            .usage = usage_flags,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = 0,
+            .pQueueFamilyIndices = nullptr,
+        };
+        try {
+            chunk.buffer = memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::Upload);
+        } catch (const vk::Exception& ex) {
+            static Common::LogBudget alloc_fail_budget{8};
+            if (const auto note = alloc_fail_budget.Next(); note.log) {
+                LOG_WARNING(Render_Vulkan,
+                            "[UniformKeep] uniform pool chunk {} allocation failed (#{}): {}",
+                            chunk_index, note.total, ex.what());
+            }
+            return false;
+        }
+        if (device.HasDebuggingToolAttached()) {
+            chunk.buffer.SetObjectNameEXT(fmt::format("Uniform Pool Chunk {}", chunk_index).c_str());
+        }
+        chunk.mapped = chunk.buffer.Mapped();
+        if (chunk.mapped.empty()) {
+            LOG_ERROR(Render_Vulkan, "[UniformKeep] uniform pool chunk {} is not host visible",
+                      chunk_index);
+            chunk.buffer = {};
+            return false;
+        }
+        chunk.device_address = device.IsBufferDeviceAddressSupported()
+                                   ? device.GetLogical().GetBufferDeviceAddress(*chunk.buffer)
+                                   : VkDeviceAddress{};
+        return true;
     }
 
     std::unique_ptr<UniformPool> uniform_pool;
