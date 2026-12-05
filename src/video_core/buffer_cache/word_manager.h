@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include <boost/container/small_vector.hpp>
+
 #include "common/alignment.h"
 #include "common/common_funcs.h"
 #include "common/common_types.h"
@@ -54,7 +56,7 @@ public:
     using Ranges = std::vector<std::pair<VAddr, size_t>>;
     using Apply = void (*)(void* tracker, std::span<const std::pair<VAddr, size_t>>, s32 delta);
 
-    void Add(void* tracker, Apply apply, const Ranges& ranges, s32 delta) {
+    void Add(void* tracker, Apply apply, std::span<const std::pair<VAddr, size_t>> ranges, s32 delta) {
         batches.push_back(Batch{tracker, apply, delta, collected.size(), ranges.size()});
         collected.insert(collected.end(), ranges.begin(), ranges.end());
     }
@@ -111,6 +113,8 @@ private:
 
 template <class DeviceTracker, size_t stack_words, size_t size_bytes>
 struct WordManager {
+    using RangeList = boost::container::small_vector<std::pair<VAddr, u64>, 16>;
+
     static constexpr size_t num_words = Common::DivCeil(size_bytes, BYTES_PER_WORD);
 
     explicit WordManager(VAddr cpu_addr_, DeviceTracker& tracker_) : tracker{&tracker_}, cpu_addr{cpu_addr_} {
@@ -266,7 +270,7 @@ struct WordManager {
             cpu_hint = true;
             RaiseDirtyGeneration();
         }
-        std::vector<std::pair<VAddr, u64>> ranges;
+        RangeList ranges;
         // Quiet pages leave their state when CPU is disabled or a cached write is enabled or disabled (CachedCPU enable sets
         // the cached bit, its disable clears Untracked). Enabling CPU only makes pages quieter.
         QuietPages::Arming arming{(type == Type::CPU && !enable) || type == Type::CachedCPU ? SessionQuietPages() : nullptr};
@@ -339,7 +343,7 @@ struct WordManager {
             func(cpu_addr + pending_offset * BYTES_PER_PAGE,
                  (pending_pointer - pending_offset) * BYTES_PER_PAGE);
         };
-        std::vector<std::pair<VAddr, u64>> ranges;
+        RangeList ranges;
         // docs/draw-path-plan.md 20.1: clearing CPU or CachedCPU takes pages out of the quiet state, and `func` below reads
         // guest memory for them: the arming of a word comes before any call of `func` for its pages.
         QuietPages::Arming arming{clear && (type == Type::CPU || type == Type::CachedCPU) ? SessionQuietPages() : nullptr};
@@ -488,7 +492,7 @@ struct WordManager {
         auto const cached_words = Span(Type::CachedCPU);
         auto const untracked_words = Span(Type::Untracked);
         auto const cpu_words = Span(Type::CPU);
-        std::vector<std::pair<VAddr, u64>> ranges;
+        RangeList ranges;
         for (u64 word_index = 0; word_index < num_words; ++word_index) {
             const u64 cached_bits = cached_words[word_index];
             if (mirror) {
@@ -511,7 +515,7 @@ struct WordManager {
     /// @param current_bits   Current state of the word
     /// @param new_bits       New state of the word
     /// @tparam add_to_tracker True when the tracker should start tracking the new pages
-    void CollectChangedRanges(bool add_to_tracker, u64 word_index, u64 current_bits, u64 new_bits, std::vector<std::pair<VAddr, u64>>& out_ranges) const {
+    void CollectChangedRanges(bool add_to_tracker, u64 word_index, u64 current_bits, u64 new_bits, RangeList& out_ranges) const {
         u64 changed_bits = (add_to_tracker ? current_bits : ~current_bits) & new_bits;
         VAddr addr = cpu_addr + word_index * BYTES_PER_WORD;
         IteratePages(changed_bits, [&](size_t offset, size_t size) {
@@ -519,13 +523,15 @@ struct WordManager {
         });
     }
 
-    void ApplyCollectedRanges(std::vector<std::pair<VAddr, u64>>& ranges, int delta) const {
+    void ApplyCollectedRanges(RangeList& ranges, int delta) const {
         if (ranges.empty())
             return;
-        std::sort(ranges.begin(), ranges.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        const auto by_address = [](const auto& a, const auto& b) { return a.first < b.first; };
+        if (!std::is_sorted(ranges.begin(), ranges.end(), by_address)) {
+            std::sort(ranges.begin(), ranges.end(), by_address);
+        }
         // Coalesce adjacent/contiguous ranges
-        std::vector<std::pair<VAddr, size_t>> coalesced;
-        coalesced.reserve(ranges.size());
+        boost::container::small_vector<std::pair<VAddr, size_t>, 16> coalesced;
         VAddr cur_addr = ranges[0].first;
         size_t cur_size = static_cast<size_t>(ranges[0].second);
         for (size_t i = 1; i < ranges.size(); ++i) {
@@ -544,16 +550,17 @@ struct WordManager {
                 write_states->NoteChanged(changed_addr, changed_size);
             }
         }
+        const std::span<const std::pair<VAddr, size_t>> coalesced_span(coalesced.data(), coalesced.size());
         if (t_deferred_page_caching != nullptr && delta < 0) {
             t_deferred_page_caching->Add(
                 tracker,
                 [](void* t, std::span<const std::pair<VAddr, size_t>> batch, s32 d) {
                     static_cast<DeviceTracker*>(t)->UpdatePagesCachedBatch(batch, d);
                 },
-                coalesced, delta);
+                coalesced_span, delta);
         } else {
             // Use batch API to reduce lock acquisitions and contention.
-            tracker->UpdatePagesCachedBatch(coalesced, delta);
+            tracker->UpdatePagesCachedBatch(coalesced_span, delta);
         }
         ranges.clear();
     }
