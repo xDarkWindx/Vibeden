@@ -1,6 +1,9 @@
 # Pedido em aberto ao revisor
 
-- **BW3-B1** aguarda delta curto para o upload inline chamado pelo reset do terreno no render (`critical-path-study.md` 10.242).
-- **GR2** aprovado no diff em 10.242 e liberado para A/B opt-in no Windows.
+1. **Re-revisão do fechamento de `BW3-B1` (`critical-path-study.md` 10.243, fecha `10.242`):** guarda `if (!render_thread || !render_thread->OnRender())` em `AccelerateInlineToMemory` para o reset de terreno do Bananza no render (que já passa pelo corte na entrada do `Draw` na GPUBack), dimensionamento SPSC de `claim_rings` (`16` anéis exclusivos por thread produtora) e casos de teste do reset inline entregue + upload normal na GPUBack.
+2. **Revisão do diff do lote curto P0 (`fc32159`, `83daebe`, `32dffa4`; relato `critical-path-study.md` 10.244):** `HandleTableStaging::MaxBytes` `64 → 256 KiB`, `SamplesQueryBank::BANK_SIZE` `256 → 4096`, `ExternalUniformPageQueue` (256 slots + bitmask `4×u64` `seq_cst`) e skip de estágios vazios em `BindHostStageBuffers`/`DoUpdateGraphicsBuffers`. Verificação dirigida: `276` asserções em `2` casos (`-O2`, `ASan+UBSan`, `TSan`), `5/5` mutantes `eupq-*` mortos, `keep_sites` `16/7`, `msvc-check` `6/6` com `0` achados, `stats-sites` `0` problemas.
+3. **Revisão do desenho curto de contrato P2 (`critical-path-study.md` 10.245):** (A) `UniformPool` persistente entre ticks (`BufferCacheRuntime::IsFree`→`scheduler.IsFree`, `4×4 MiB`, 512 slots 2-way, `UniformKeepPages::kSlots=512`, `ClearUniformPool` sem zerar chunks em voo) + cache de `NativeRootTables` com chave `owner` por canal + `ObtainCPUBuffer::DiscardWrite`→`NoteUniformWrite` + skip de `FindBuffer` condicionado a `HasPooledUniform` (`uniform_keep_reuse=pool|pool-verify`, padrão `on`); (B) blits postados seguros (`posted_blit=force-verify|force`, padrão `on`, probe somente leitura `AnyImage || AnyRenderTarget` e promoção de `slot->blit.config.must_accelerate = true` garantindo `play_failed == 0`).
 
-Páginas voláteis (`10.112`) aguardam F3 com os três bloqueios de `10.113`.
+- **GR2** aprovado no diff em `10.242` e liberado para A/B opt-in no Windows.
+- Páginas voláteis (`10.112`) aguardam F3 com os três bloqueios de `10.113`.
+
