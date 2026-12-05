@@ -3181,6 +3181,8 @@ public:
         };
 
         std::array<ShaderStageInfo, Regs::MaxShaderStage> shader_stages;
+        std::array<u32, Regs::MaxShaderStage> dirty_cbuf_masks{};
+        u8 dirty_cbuf_stages{};
     };
 
     State state{};

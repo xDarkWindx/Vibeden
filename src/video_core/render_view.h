@@ -168,15 +168,22 @@ struct FlagOwnership {
 template <std::size_t Words>
 class WrittenWords {
 public:
+    static constexpr std::size_t kBitWords = (Words + 63) / 64;
+    static constexpr bool kUseSummary = kBitWords <= 64;
+
     void Note(std::uint32_t index) {
         if (index >= Words) [[unlikely]] {
             ++out_of_range;
             return;
         }
-        std::uint64_t& word = bits[index / 64];
+        const std::size_t word_idx = index / 64;
+        std::uint64_t& word = bits[word_idx];
         const std::uint64_t bit = std::uint64_t{1} << (index % 64);
         count += (word & bit) == 0 ? 1 : 0;
         word |= bit;
+        if constexpr (kUseSummary) {
+            summary_mask |= std::uint64_t{1} << word_idx;
+        }
     }
     [[nodiscard]] std::size_t Count() const {
         return count;
@@ -187,21 +194,65 @@ public:
     /// Visits the written indices in increasing order.
     template <class F>
     void ForEach(F&& visit) const {
-        for (std::size_t i = 0; i < bits.size(); ++i) {
-            for (std::uint64_t word = bits[i]; word != 0; word &= word - 1) {
-                visit(static_cast<std::uint32_t>(i * 64 + static_cast<std::size_t>(std::countr_zero(word))));
+        if constexpr (kUseSummary) {
+            for (std::uint64_t s = summary_mask; s != 0; s &= s - 1) {
+                const std::size_t i = static_cast<std::size_t>(std::countr_zero(s));
+                for (std::uint64_t word = bits[i]; word != 0; word &= word - 1) {
+                    visit(static_cast<std::uint32_t>(i * 64 + static_cast<std::size_t>(std::countr_zero(word))));
+                }
+            }
+        } else {
+            for (std::size_t i = 0; i < bits.size(); ++i) {
+                for (std::uint64_t word = bits[i]; word != 0; word &= word - 1) {
+                    visit(static_cast<std::uint32_t>(i * 64 + static_cast<std::size_t>(std::countr_zero(word))));
+                }
             }
         }
     }
+    /// Visits the written indices in increasing order and clears the set in a single pass.
+    template <class F>
+    void TakeEach(F&& visit) {
+        if constexpr (kUseSummary) {
+            for (std::uint64_t s = summary_mask; s != 0; s &= s - 1) {
+                const std::size_t i = static_cast<std::size_t>(std::countr_zero(s));
+                std::uint64_t word = bits[i];
+                bits[i] = 0;
+                for (; word != 0; word &= word - 1) {
+                    visit(static_cast<std::uint32_t>(i * 64 + static_cast<std::size_t>(std::countr_zero(word))));
+                }
+            }
+            summary_mask = 0;
+        } else {
+            for (std::size_t i = 0; i < bits.size(); ++i) {
+                std::uint64_t word = bits[i];
+                if (word == 0) {
+                    continue;
+                }
+                bits[i] = 0;
+                for (; word != 0; word &= word - 1) {
+                    visit(static_cast<std::uint32_t>(i * 64 + static_cast<std::size_t>(std::countr_zero(word))));
+                }
+            }
+        }
+        count = 0;
+    }
     void Clear() {
-        bits = {};
+        if constexpr (kUseSummary) {
+            for (std::uint64_t s = summary_mask; s != 0; s &= s - 1) {
+                bits[static_cast<std::size_t>(std::countr_zero(s))] = 0;
+            }
+            summary_mask = 0;
+        } else {
+            bits = {};
+        }
         count = 0;
     }
     /// Notes of an index past the register file (an engine bug; counted by the caller's checks).
     std::uint64_t out_of_range{};
 
 private:
-    std::array<std::uint64_t, (Words + 63) / 64> bits{};
+    std::array<std::uint64_t, kBitWords> bits{};
+    std::uint64_t summary_mask{};
     std::size_t count{};
 };
 
@@ -232,26 +283,33 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
         out.count = 0;
         out.overflow = false;
         out.seed = false;
-        out.raised = {};
+        if constexpr (ComputeRaised) {
+            out.raised = {};
+        }
         return;
     }
     out.count = 0;
     out.overflow = written.Count() > MaxPairs;
-    out.raised = {};
-    written.ForEach([&](std::uint32_t index) {
-        if (!out.overflow) {
-            out.pairs[out.count++] = WordPair{index, words[index]};
-        }
-        if constexpr (ComputeRaised) {
+    if constexpr (ComputeRaised) {
+        out.raised = {};
+        written.TakeEach([&](std::uint32_t index) {
+            if (!out.overflow) {
+                out.pairs[out.count++] = WordPair{index, words[index]};
+            }
             for (const Table& table : tables) {
                 if (const std::size_t flag = table[index]; flag != 0) {
                     out.raised.Set(flag);
                 }
             }
-        }
-    });
+        });
+    } else if (out.overflow) {
+        written.Clear();
+    } else {
+        written.TakeEach([&](std::uint32_t index) {
+            out.pairs[out.count++] = WordPair{index, words[index]};
+        });
+    }
     out.seed = seed || out.overflow;
-    written.Clear();
 }
 
 /// E4's flag move (the reference's rule 1, one_follower.h PacketRenderState), run by E at a posted packet: the forwarded
@@ -366,13 +424,22 @@ struct ViewFeed {
     /// bind funnel, a channel change, an HLE macro), so a binding changed outside the funnel still goes.
     std::array<typename Update::StageInfo, Regs::MaxShaderStage> sent_stages{};
     const Engine* sent_engine{};
-    void FillStages(Update& update, const Engine& bound) {
+    const Engine* sent_bound{};
+    void FillStages(Update& update, Engine& bound) {
         const auto& stages = bound.state.shader_stages;
-        if (update.delta.seed || sent_engine != engine || !render_thread_on_policy) {
+        if (update.delta.seed || sent_engine != engine || sent_bound != &bound || !render_thread_on_policy) {
             update.stages_full = true;
             update.stages = stages;
             sent_stages = stages;
             sent_engine = engine;
+            sent_bound = &bound;
+            if constexpr (requires {
+                              bound.state.dirty_cbuf_stages;
+                              bound.state.dirty_cbuf_masks;
+                          }) {
+                bound.state.dirty_cbuf_stages = 0;
+                bound.state.dirty_cbuf_masks = {};
+            }
             if (render_thread_on_policy) {
                 Stats::StagesWhole(); // the medium XP-3 line (3.38)
             }
@@ -380,13 +447,37 @@ struct ViewFeed {
         }
         update.stages_full = false;
         std::uint32_t count = 0;
-        for (std::uint8_t stage = 0; stage < Regs::MaxShaderStage; ++stage) {
-            for (std::uint8_t index = 0; index < Regs::MaxConstBuffers; ++index) {
-                const auto& now = stages[stage].const_buffers[index];
-                auto& sent = sent_stages[stage].const_buffers[index];
-                if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
-                    update.cbuf_changes[count++] = {stage, index, now};
-                    sent = now;
+        if constexpr (requires {
+                          bound.state.dirty_cbuf_stages;
+                          bound.state.dirty_cbuf_masks;
+                      }) {
+            std::uint8_t dirty_stages = bound.state.dirty_cbuf_stages;
+            if (dirty_stages != 0) {
+                bound.state.dirty_cbuf_stages = 0;
+                for (; dirty_stages != 0; dirty_stages &= static_cast<std::uint8_t>(dirty_stages - 1)) {
+                    const std::uint8_t stage = static_cast<std::uint8_t>(std::countr_zero(dirty_stages));
+                    std::uint32_t mask = bound.state.dirty_cbuf_masks[stage];
+                    bound.state.dirty_cbuf_masks[stage] = 0;
+                    for (; mask != 0; mask &= mask - 1) {
+                        const std::uint8_t index = static_cast<std::uint8_t>(std::countr_zero(mask));
+                        const auto& now = stages[stage].const_buffers[index];
+                        auto& sent = sent_stages[stage].const_buffers[index];
+                        if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
+                            update.cbuf_changes[count++] = {stage, index, now};
+                            sent = now;
+                        }
+                    }
+                }
+            }
+        } else {
+            for (std::uint8_t stage = 0; stage < Regs::MaxShaderStage; ++stage) {
+                for (std::uint8_t index = 0; index < Regs::MaxConstBuffers; ++index) {
+                    const auto& now = stages[stage].const_buffers[index];
+                    auto& sent = sent_stages[stage].const_buffers[index];
+                    if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
+                        update.cbuf_changes[count++] = {stage, index, now};
+                        sent = now;
+                    }
                 }
             }
         }

@@ -465,10 +465,39 @@ void Maxwell3D::ApplyQuietMacroWrites(std::span<const u64> packed_writes) {
         return;
     }
     ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
+    const bool full_probes = VideoCommon::BackStats::Probes(
+        VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full);
+    const auto shadow_ctrl = shadow_state.shadow_ram_control;
+    if (full_probes || shadow_ctrl == Regs::ShadowRamControl::Replay) [[unlikely]] {
+        for (const u64 write : packed_writes) {
+            const u32 method = static_cast<u32>(write >> 32);
+            const u32 value = static_cast<u32>(write);
+            ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
+        }
+        return;
+    }
+    const bool track_shadow = shadow_ctrl == Regs::ShadowRamControl::Track ||
+                              shadow_ctrl == Regs::ShadowRamControl::TrackWithFilter;
+    auto* const written = written_words;
     for (const u64 write : packed_writes) {
         const u32 method = static_cast<u32>(write >> 32);
         const u32 value = static_cast<u32>(write);
-        ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
+        if (draw_manager.HasDeferredDraw() && !DrawManager::IsInstanceLoopMethod(method)) [[unlikely]] {
+            draw_manager.DrawDeferred(*this);
+        }
+        if (track_shadow) {
+            shadow_state.reg_array[method] = value;
+        }
+        if (method == MAXWELL3D_REG_INDEX(transform_feedback_enabled) && value != 0) [[unlikely]] {
+            tfb_active_since_wfi = true;
+        }
+        regs.reg_array[method] = value;
+        if (written != nullptr) {
+            written->Note(method);
+        }
+        for (const auto& table : dirty.tables) {
+            dirty.flags[table[method]] = true;
+        }
     }
 }
 
@@ -479,8 +508,15 @@ void Maxwell3D::CallMacroRun(Core::System& system, u32 method, const u32* words,
         return;
     }
     ++view_epoch;
-    for (u32 i = 0; i < count; ++i) {
-        ProcessDirtyRegisters(method, ProcessShadowRam(method, words[i]));
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
+                                       VideoCommon::BackStatsSelection::Level::Full)) [[unlikely]] {
+        for (u32 i = 0; i < count; ++i) {
+            ProcessDirtyRegisters(method, ProcessShadowRam(method, words[i]));
+        }
+    } else {
+        // Every word targets the exact same inline_data register and raises the same dirty flags;
+        // only the last value persists in regs/shadow_state.
+        ProcessDirtyRegisters(method, ProcessShadowRam(method, words[count - 1]));
     }
     upload_state.ProcessDataRun(words, count);
 }
@@ -913,6 +949,8 @@ void Maxwell3D::ProcessCBBind(size_t stage_index) {
     buffer.enabled = bind_data.valid.Value() != 0;
     buffer.address = regs.const_buffer.Address();
     buffer.size = regs.const_buffer.size;
+    state.dirty_cbuf_masks[stage_index] |= u32{1} << bind_data.shader_slot;
+    state.dirty_cbuf_stages |= static_cast<u8>(u8{1} << stage_index);
 
     const bool is_enabled = bind_data.valid.Value() != 0;
     if (!is_enabled) {
