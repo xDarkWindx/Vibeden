@@ -421,9 +421,12 @@ void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
     }
     // EDEN_LIST_DIAG (parts pop, blk): observe this application BEFORE anything below subtracts from
     // gpu_modified_ranges or uploads (docs/list-diag-design.md, 4 and 5). Off: the flag, a branch.
-    VideoCommon::ListDiag::NoteApplyHook(
-        device_addr, size, gpu_modified_ranges.Exact(), cpu_read_ranges, !AsyncBufferDownloads(),
-        [this](u64 address, u8* out, size_t length) { device_memory.ReadBlockUnsafe(address, out, length); });
+    if (VideoCommon::ListDiag::BindingPossible()) [[unlikely]] {
+        std::scoped_lock cpu_read_lock{cpu_read_mutex};
+        VideoCommon::ListDiag::NoteApplyHook(
+            device_addr, size, gpu_modified_ranges.Exact(), cpu_read_ranges, !AsyncBufferDownloads(),
+            [this](u64 address, u8* out, size_t length) { device_memory.ReadBlockUnsafe(address, out, length); });
+    }
     // docs/gpu-produced-data-plan.md 15.36 with 15.38: the application of held CPU notices (in a batch or alone) retires
     // the GPU words of list pages over the range as applied (rounded to the grain, joined per page). Here and not in
     // WriteMemory, which the branch below delegates to and invalidations also call.
@@ -768,10 +771,13 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr req
             download_cpu_read_ranges = false;
             // Collected first: collecting takes the ranges out of gpu_modified_ranges while they are walked otherwise.
             boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges;
-            cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
-                gpu_modified_ranges.ForEachInRange(lower, upper - lower,
-                                                   [&](DAddr start, DAddr end) { ranges.emplace_back(start, end - start); });
-            });
+            {
+                std::scoped_lock cpu_read_lock{cpu_read_mutex};
+                cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
+                    gpu_modified_ranges.ForEachInRange(lower, upper - lower,
+                                                       [&](DAddr start, DAddr end) { ranges.emplace_back(start, end - start); });
+                });
+            }
             for (const auto& [start, length] : ranges) {
                 before += collect(start, length);
             }
@@ -845,10 +851,13 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr req
         download_cpu_read_ranges = false;
         // Collected first: DownloadMemory takes the ranges out of gpu_modified_ranges while they are walked otherwise.
         boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges;
-        cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
-            gpu_modified_ranges.ForEachInRange(lower, upper - lower,
-                                               [&](DAddr start, DAddr end) { ranges.emplace_back(start, end - start); });
-        });
+        {
+            std::scoped_lock cpu_read_lock{cpu_read_mutex};
+            cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
+                gpu_modified_ranges.ForEachInRange(lower, upper - lower,
+                                                   [&](DAddr start, DAddr end) { ranges.emplace_back(start, end - start); });
+            });
+        }
         for (const auto& [start, length] : ranges) {
             before += DownloadMemory(start, length);
         }
@@ -1688,7 +1697,10 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
     if (!area.preemtive) {
         const DAddr begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
         const DAddr end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
-        cpu_read_ranges.Add(begin, end - begin);
+        {
+            std::scoped_lock cpu_read_lock{cpu_read_mutex};
+            cpu_read_ranges.Add(begin, end - begin);
+        }
         download_cpu_read_ranges = true;
     }
     return area;
@@ -2523,6 +2535,7 @@ void BufferCache<P>::NoteCpuRead(DAddr addr, size_t size) {
     if (AsyncBufferDownloads() || size == 0) {
         return;
     }
+    std::scoped_lock lock{cpu_read_mutex};
     size_t covered = 0;
     cpu_read_ranges.ForEachInRange(addr, size,
                                    [&](DAddr start, DAddr end) { covered += end - start; });
@@ -4532,24 +4545,27 @@ BufferId BufferCache<P>::FindBuffer(DAddr device_addr, u32 size, bool sparse_com
         buffer_id = entry.buffer_id;
     } else {
         buffer_id = page_table[page];
-        entry = FindPageMemoEntry{page, binding_epoch, buffer_id};
+        if (buffer_id) {
+            const Buffer& buf = slot_buffers[buffer_id];
+            bool sparse_compat = true;
+            if constexpr (requires { buf.IsSparseCompatible(); }) {
+                sparse_compat = buf.IsSparseCompatible();
+            }
+            entry = FindPageMemoEntry{page, binding_epoch, buffer_id, buf.CpuAddr(), buf.SizeBytes(),
+                                      sparse_compat};
+        } else {
+            entry = FindPageMemoEntry{page, binding_epoch, BufferId{}, 0, 0, false};
+        }
     }
     if (buffer_id) {
-        Buffer& buffer = slot_buffers[buffer_id];
-        if (buffer.IsInBounds(device_addr, size)) {
-            const bool should_sync = WriteSyncWaits(false);
-            if (should_sync) {
-                SynchronizeBufferWrites(buffer);
+        if (device_addr >= entry.buffer_addr &&
+            device_addr - entry.buffer_addr <= entry.buffer_size &&
+            u64{size} <= entry.buffer_size - (device_addr - entry.buffer_addr) &&
+            (!sparse_compatible || entry.sparse_compatible)) {
+            if (WriteSyncWaits(false)) {
+                SynchronizeBufferWrites(slot_buffers[buffer_id]);
             }
-            bool usable = true;
-            if constexpr (requires { buffer.IsSparseCompatible(); }) {
-                if (sparse_compatible && !buffer.IsSparseCompatible()) {
-                    usable = false;
-                }
-            }
-            if (usable) {
-                return buffer_id;
-            }
+            return buffer_id;
         }
     }
     return CreateBuffer(device_addr, size, sparse_compatible);
@@ -4636,6 +4652,7 @@ typename BufferCache<P>::OverlapResult BufferCache<P>::ResolveOverlaps(DAddr dev
                           candidate ? candidate->SizeBytes() : 0);
             }
             page_table[device_addr >> CACHING_PAGEBITS] = BufferId{};
+            ++binding_epoch;
             continue;
         }
         Buffer& overlap = slot_buffers[overlap_id];

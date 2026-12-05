@@ -6324,14 +6324,10 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
     }
     {
         // Guest CPU reads of buffer memory decide which GPU-written buffer data is copied back.
-        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
-        std::scoped_lock lock{buffer_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-        const LockHoldCensus::Hold hold{LockHoldCensus::Site::GetFlushAreaBuffer, render_thread.get()};
-        lock_timer.Acquired();
-        buffer_cache.NoteCpuRead(Common::AlignDown(addr, Core::DEVICE_PAGESIZE),
-                                 Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE) -
-                                     Common::AlignDown(addr, Core::DEVICE_PAGESIZE));
+        // NoteCpuRead synchronizes cpu_read_ranges with cpu_read_mutex, avoiding buffer_cache.mutex contention.
+        const DAddr aligned_start = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
+        const DAddr aligned_end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
+        buffer_cache.NoteCpuRead(aligned_start, aligned_end - aligned_start);
     }
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};

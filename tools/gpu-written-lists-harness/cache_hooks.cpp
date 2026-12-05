@@ -133,6 +133,9 @@ private:
 } // namespace VideoCommon::BackStats
 
 namespace VideoCommon::ListDiag {
+inline bool BindingPossible() {
+    return false;
+}
 template <typename... Args>
 void NoteApplyHook(Args&&...) {}
 struct BlkcmpScope {
@@ -356,6 +359,7 @@ struct HookCache {
             return bytes;
         }
     } tmp_buffer;
+    mutable std::mutex cpu_read_mutex;
     int cpu_read_ranges{};
     /// docs/draw-path-plan.md 32.188 (native_read_back=trap-early): off here, as the policy's default.
     bool read_back_early = false;
@@ -493,6 +497,9 @@ struct HookCache {
         u64 page{~u64{0}};
         u64 epoch{};
         BufferId buffer_id{};
+        DAddr buffer_addr{};
+        u64 buffer_size{};
+        bool sparse_compatible{};
     };
     std::array<FindPageMemoEntry, FIND_PAGE_MEMO_SIZE> find_page_memo{};
     u64 binding_epoch{1};

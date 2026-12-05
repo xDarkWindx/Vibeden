@@ -1293,7 +1293,9 @@ private:
     bool AsyncBufferDownloads() const {
         return gpu_memory == nullptr || !gpu_memory->UsesNativeTiling();
     }
-    /// Buffer pages the guest CPU reads (NoteCpuRead).
+    /// Buffer pages the guest CPU reads (NoteCpuRead). Protected by cpu_read_mutex (lock order:
+    /// buffer_cache.mutex before cpu_read_mutex when both are held; NoteCpuRead takes only cpu_read_mutex).
+    mutable std::mutex cpu_read_mutex;
     Common::RangeSet<DAddr> cpu_read_ranges;
 
     /// Queues the parts of a GPU write to [addr, addr + size) that are copied back at the next
@@ -1328,6 +1330,7 @@ private:
             if (read_back_early) {
                 // docs/draw-path-plan.md 32.188 (trap-early): the parts over pages the guest read before are copied back
                 // at the next RecordEarlyDownloads (after the dispatch, or at the frame's end).
+                std::scoped_lock cpu_read_lock{cpu_read_mutex};
                 cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
                     AddToLot(VideoCommon::DownloadLots::Kind::Early, start, end - start);
                     VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Early); // EDEN_LOT_CENSUS (SB1)
@@ -1346,6 +1349,7 @@ private:
             }
             return;
         }
+        std::scoped_lock cpu_read_lock{cpu_read_mutex};
         cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
             AddToLot(VideoCommon::DownloadLots::Kind::Download, start, end - start);
             VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Download); // EDEN_LOT_CENSUS (SB1)
@@ -1564,6 +1568,9 @@ private:
         u64 page{~u64{0}};
         u64 epoch{};
         BufferId buffer_id{};
+        DAddr buffer_addr{};
+        u64 buffer_size{};
+        bool sparse_compatible{};
     };
     std::array<FindPageMemoEntry, FIND_PAGE_MEMO_SIZE> find_page_memo{};
 
