@@ -13,7 +13,7 @@ Atualizado: 2026-12-05 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.247) | BW3-B1 liberado para implementação (`10.246`). P0 e GR2 liberados para medir. Delta de fechamento de P2 (`10.247`) em re-revisão. | codador / revisor / testador | `critical-path-study.md` 10.242–10.247 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.248) | BW3-B1 e P2-A aprovados para implementação. P0 e GR2 liberados para medir. P2-B aguarda delta de visibilidade do destino. | codador / planejador / testador | `critical-path-study.md` 10.242–10.248 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,15 +30,15 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- Re-revisão do delta curto de P2 (`10.247`), implementação de BW3 (`10.246`) e medição de GR2 + P0 no Windows.
+- Implementação de BW3 e P2-A, delta de P2-B e medição de GR2 + P0 no Windows.
 - Já liberados no `dev` para medição no Windows: A/B opt-in do GR2 (`10.242`), P0 + HT3 (`fc32159..32dffa4`, `10.246`), experimento `EDEN_EXACT_FLUSH_256=1` (`c1e75af`) e A/B empilhado de `SAMPLES_UNIFORM_ALIGN + F1 + Q1` no Ocarina.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Re-revisão do delta de fechamento de P2 (`10.247`: pool sem skip de `FindBuffer` + blit UNORM 1:1 com snapshot de backing alias e `force-verify` byte-a-byte) | `inbox/reviewer.md` |
-| Codador | Implementação de BW3 (`cpu_write_buffer_notice=self`, aprovado em `10.246`) | `critical-path-study.md` 10.232–10.246 |
+| Planejador | Delta de visibilidade do destino de P2-B para o próximo consumidor (10.248) | `handoff-planner.md` |
+| Codador | Implementação de BW3 e P2-A (pareceres 10.246 e 10.248) | `critical-path-study.md` 10.232–10.248 |
 | Testador | Próxima rodada Windows (A/B opt-in GR2, HT3 + P0, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`) | `windows-pending.md` |
 | Neon | Recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.84 |
 

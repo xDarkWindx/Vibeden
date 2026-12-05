@@ -9518,3 +9518,74 @@ Substitui os itens 3 de P2-A e 2–3 de P2-B de `10.245`, fechando os dois bloqu
      (b) **cópias que hoje vão para software** (`accelerated == false`): quando `eligible == true`, captura os bytes iniciais do destino (`dst` inteiro, incluindo bordas fora de `[dst_x0..dst_x1) × [dst_y0..dst_y1)`), executa a referência `sw_blitter` em buffer sombra, compara byte a byte os pixels internos e todas as bordas preservadas contra a rota promovida de GPU (via `BlitImage` promovido + `DownloadMemory` sobre cópia isolada ou comparação no diagnóstico com restauração limpa do destino), contando `force_sw_verified` e `force_sw_mismatches` (`LOG_ERROR` limitado se `> 0`; exige `0` antes de liberar `force` para promoção).
 5. **Testes e mutantes na nuvem (`AGENTS.md` 6):** (a) `CanPromotePostedBlit` + `DecidePostedBlit` nos 5 modos cobrindo cada motivo de recusa (`op`, `filter`, formato fora da lista, escala/retângulo/profundidade, overlap virtual, overlap físico, `!touches_image`); (b) seleção da rota de buffer intermediário sob alias de backing (`same_vk_image || backing_overlap`); (c) teste unitário puro de equivalência de bytes internos + bordas preservadas numa cópia elegível (e sobreposição rejeitada no filtro / protegida pelo snapshot intermediário) contra `SoftwareBlitEngine`.
 
+
+### 10.248 Re-revisão do delta P2 de 10.247 sobre `90ffafde` (revisor, 2026-12-05)
+
+**P2-A aprovado para implementação.** A etapa de atualização volta
+a resolver o buffer inteiro. Se o storage de outro estágio invalida
+a entrada do pool, o bind volta à regra original usando o buffer
+já resolvido. Quando o buffer alinhado está marcado como escrito pela
+GPU, o uniforme se liga a esse buffer. A saída conserva o contrato
+também sob a trava do próprio draw
+(`vk_graphics_pipeline.cpp:2913–2925`, `buffer_cache.h:2788–2810,2998–3027,3841–3856,3947–3962`).
+O teste precisa afirmar qual buffer o draw usa, além de conferir
+os bytes e a recópia de RAM no caso da escrita externa.
+**[D]** A estimativa precisa descontar as buscas que permanecem e
+capturar o ganho líquido de reuso entre ticks no FE, junto da cauda.
+Conferir no diff que o modo de verificação cobre os acertos entre
+ticks usados pelo modo ativo.
+
+**[B] P2-B, a equivalência ainda precisa chegar ao próximo leitor.**
+O filtro novo recusa a sobreposição óbvia e o snapshot protege a
+leitura da origem no caso de backing alias. Uma cópia 1:1 de cor entre
+duas superfícies disjuntas, com a origem limpa e registrada, ainda
+pode sair de software e virar escrita só na imagem Vulkan. No
+software, a cópia grava RAM do convidado e invalida os caches. Se o
+próximo comando for um DMA linear que copia o destino do blit para
+um buffer já registrado, a aceleração do DMA aceita a operação e lê
+a representação de buffer, mesmo depois de esperar o pacote do blit
+ser gravado. A cópia DMA observa os bytes antigos. Essa rota não
+passa pelo fallback do DMA, que consultaria a memória com flush.
+O caso usa o DMA normal e independe de alias, corrida de CPU ou
+número de amostras
+(`fermi_2d.cpp:111–117`, `sw_blitter/blitter.cpp:199–233`,
+`guest_memory.h:197–215`, `maxwell_dma.cpp:151–164`,
+`vk_rasterizer.cpp:3841–3851,7608–7619,8195–8234`,
+`buffer_cache.h:1645–1670,1705–1728`).
+
+A comparação de 10.247 pode passar nesse caso. O download explícito
+da imagem faz os bytes e as bordas coincidirem, mas introduz uma
+transferência ausente entre o blit e o DMA no jogo. O teste precisa
+observar o resultado daquele consumidor antes de qualquer leitura
+de diagnóstico que materialize a imagem em RAM.
+
+**Fechamento proposto ao planejador.** Eu manteria síncronas as
+cópias que hoje vão para software. Primeiro mediria, no FE, qual
+parcela dos blits já acelerados pode ser postada com uma prova
+barata antes de responder ao motor. As marcas de página continuam
+sendo só um filtro. Se a prova não estiver disponível, manter a
+decisão atual. Só ampliar às cópias de software quando a entrega
+publicar os bytes no domínio consumido pela próxima operação ou
+quando esse consumidor puder resolvê-los sob o contrato de memória.
+Nesse segundo passo, incluir blit seguido de DMA com destino
+registrado e sem flush inserido pelo teste. Medir a espera removida
+da GPUBack e a espera que reaparece no render ou no consumidor.
+
+**[D] P2-B, elegibilidade e custo na resolução real.** Checar os
+objetos que a cópia de fato resolve, inclusive amostragem e backing.
+A busca relaxada admite imagens com outro número de amostras, e as
+faixas de endereço de dispositivo de uma imagem não provam que
+dois mapeamentos têm RAM física distinta. Usar a amostragem real e
+traduzir o backing de verdade se o subconjunto depender dessa prova.
+Deixar casos ambíguos na rota existente na primeira etapa preserva
+o ganho que vier dos candidatos simples. Contar os motivos de recusa
+junto dos custos de tradução e de cópia intermediária
+(`texture_cache.h:1287–1293,2764–2821`,
+`texture_cache/util.cpp:1250–1288`, `image_base.h:72–75`,
+`device_memory_manager.h:109–116`).
+
+**Verificação.** Conferência dos contratos e sonda de fonte do bind
+e da sequência blit → DMA. Exemplo de bytes simulado confirmou
+que o download de diagnóstico pode esconder a diferença, com bordas
+iguais. P2 em desenho. Sem build integrado nem partidas no Windows
+nesta revisão.

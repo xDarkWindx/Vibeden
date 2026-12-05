@@ -4,13 +4,13 @@ Atualizado: 2026-12-05 · `dev` no commit deste handoff · todas as frentes fora
 
 ## 1. Agora
 - **`10.242` / `10.246`:** **GR2** (`eb13ab2`, `c418544`) e **P0** (`fc32159..32dffa4`) **aprovados no diff** para medição no Windows; **BW3-B1** (`10.243`) **aprovado para implementação** (manter escopo original de núcleos convidados de `10.232`, `10.246` `[D]`).
-- **`10.247` (P2):** delta curto fechando os dois `[B]` de `10.246` enviado à re-revisão (P2-A mantém `UpdateUniformBuffers` resolvendo `binding.buffer_id` e cai fielmente no caminho original após revogação no mesmo draw; P2-B restringe promoção a subconjunto UNORM 1:1 `SrcCopy`/`Point` 1× com páginas disjuntas, fecha alias de backing via `CopyImageToBuffer→CopyBufferToImage` e valida bytes+bordas em `force-verify` separando blits já acelerados).
+- **`10.248` (P2):** pool aprovado para implementação. Blit aguarda delta. A cópia promovida precisa preservar os bytes observados pelo próximo consumidor, inclusive DMA linear. Começar pelos blits que já aceleram e manter em software os casos cuja visibilidade ainda falta provar.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 10.242 a 10.247, `plan.md`, `windows-pending.md`.
+- `critical-path-study.md` 10.242 a 10.248, `plan.md`, `windows-pending.md`.
 
 ## 3. Passagens em aberto
-- Revisor: re-revisão do delta curto de P2 (`10.247`).
+- Planejador: delta de P2-B após 10.248. P2-A pode seguir separado para implementação.
 - Codador (aguarda "vai" do usuário): implementação de BW3 (`cpu_write_buffer_notice=self`, `10.232`–`10.243`, `10.246`).
 - Windows (já liberado): A/B opt-in do GR2, HT3 com o P0 (`MaxBytes=256 KiB`, `BANK_SIZE=4096`), `EDEN_EXACT_FLUSH_256=1`, A/B empilhado `SAMPLES_UNIFORM_ALIGN + F1 + Q1` e conferência visual de `a9fad6b`.
 
