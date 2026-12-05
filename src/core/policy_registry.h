@@ -476,13 +476,14 @@ inline constexpr std::array<Machine::Mode, 3> kListCutTargetModes{{
      "diagnostic: the wait of sync, the entry classified at the writer's target and again at the sync one; a "
      "difference is counted (disagree) and logged"},
 }};
-// posted_blit (docs/critical-path-study.md 10.129 B1 and 10.163 item 5; video_core/render_view.h PostedBlitMode, same
-// values): a Fermi2D surface copy whose answer is known before it runs (must_accelerate: the texture cache always finds
-// or makes its images). "off" (the default until 10.163 item 5): E catches the render thread up and runs the copy, as
-// before. "on" (the default since 10.163 item 5): E marks both surfaces' pages and posts the copy as a packet the render thread plays in stream order. "verify": the path of off, each copy that would be
-// posted checked to answer true (render_view.h PostedBlitDisagrees). Acts only with render_thread=on (inactive
-// otherwise, said in the log). No alias.
-inline constexpr std::array<Machine::Mode, 3> kPostedBlitModes{{
+// posted_blit (docs/critical-path-study.md 10.129 B1, 10.163 item 5, and 10.251/10.257 P2-B; video_core/render_view.h
+// PostedBlitMode, same values): a Fermi2D surface copy whose acceleration is known before it runs. "off" (default until
+// 10.163 item 5): E catches the render thread up and runs the copy. "on" (default since 10.163 item 5): E posts must_accelerate
+// copies. "verify": path of off checking must_accelerate copies. "proven-verify": diagnostic checking non-must_accelerate
+// copies proved by TextureCache::ConfirmedGpuImages. "proven": on, plus non-must_accelerate copies proved by
+// ConfirmedGpuImages posted with must_accelerate=true on the proven packet; software copies stay synchronous. Acts only
+// with render_thread=on (inactive otherwise, said in the log). No alias.
+inline constexpr std::array<Machine::Mode, 5> kPostedBlitModes{{
     {"off", "compat", ""},
     {"on", "experimental",
      "default since critical-path-study.md 10.163 item 5, relaxed, declared (10.129 B1): a must_accelerate surface "
@@ -491,6 +492,14 @@ inline constexpr std::array<Machine::Mode, 3> kPostedBlitModes{{
     {"verify", "experimental",
      "diagnostic: the path of off, each copy that would be posted checked to answer true; a false answer is counted "
      "(disagree) and logged"},
+    {"proven-verify", "experimental",
+     "diagnostic (critical-path-study.md 10.251, 10.257 P2-B): the path of off, checks non-must_accelerate copies "
+     "proved by TextureCache::ConfirmedGpuImages against BlitImage; a false answer without external eviction is "
+     "counted (proven_disagree) and logged"},
+    {"proven", "experimental",
+     "relaxed, declared (critical-path-study.md 10.251, 10.257 P2-B): on, plus non-must_accelerate copies proved by "
+     "TextureCache::ConfirmedGpuImages posted with must_accelerate=true on the proven packet; software copies stay "
+     "synchronous (render_thread=on; inactive otherwise, said in the log)"},
 }};
 // wfi_guest_sync (docs/critical-path-study.md 10.129 W1 and 10.163 item 5; video_core/render_view.h WfiGuestSyncMode, same
 // values): the values the guest (Payload) streamer has still to copy into the host buffers when a wait for idle is posted
@@ -891,9 +900,9 @@ enum class ListCutRenderWait : std::uint8_t { All = 0, Mark = 1, Verify = 2 };
 /// video_core/render_thread.h CutTarget has the same values).
 enum class ListCutTarget : std::uint8_t { Sync = 0, Writer = 1, Verify = 2 };
 
-/// Projection of posted_blit, in the order of its modes (docs/critical-path-study.md 10.129 B1;
+/// Projection of posted_blit, in the order of its modes (docs/critical-path-study.md 10.129 B1 and 10.251/10.257 P2-B;
 /// video_core/render_view.h PostedBlitMode has the same values).
-enum class PostedBlit : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+enum class PostedBlit : std::uint8_t { Off = 0, On = 1, Verify = 2, ProvenVerify = 3, Proven = 4 };
 
 /// Projection of wfi_guest_sync, in the order of its modes (docs/critical-path-study.md 10.129 W1;
 /// video_core/render_view.h WfiGuestSyncMode has the same values).

@@ -2452,11 +2452,10 @@ TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable
     CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 18);
 }
 
-TEST_CASE("policy posted_blit: on by default (10.163 item 5), off and verify selectable, said in the effective line; no "
-          "alias",
+TEST_CASE("policy posted_blit: on by default (10.163 item 5), off, verify, proven-verify and proven selectable, "
+          "said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.129 B1 and 10.163 item 5: a must_accelerate surface copy posted to the render
-    // thread; off is the path of before.
+    // docs/critical-path-study.md 10.129 B1, 10.163 item 5, and 10.251/10.257 P2-B: surface copy posting modes.
     CHECK(Resolve().posted_blit == P::PostedBlit::On);
     CHECK(P::Sel(Resolve().resolution, "posted_blit").origin == M::Origin::Default);
     CHECK(P::Sel(Resolve().resolution, "posted_blit").mode == 1);
@@ -2483,6 +2482,30 @@ TEST_CASE("policy posted_blit: on by default (10.163 item 5), off and verify sel
             "process)" + wfi_guest_sync_default));
     }
     {
+        const auto s = Resolve({{"EDEN_POLICY", "posted_blit=proven-verify"}});
+        CHECK(s.posted_blit == P::PostedBlit::ProvenVerify);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "posted_blit").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", posted_blit=proven-verify (origin: EDEN_POLICY; experimental: diagnostic (critical-path-study.md "
+            "10.251, 10.257 P2-B): the path of off, checks non-must_accelerate copies proved by "
+            "TextureCache::ConfirmedGpuImages against BlitImage; a false answer without external eviction is counted "
+            "(proven_disagree) and logged; boundary: process)" +
+            wfi_guest_sync_default));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "posted_blit=proven"}});
+        CHECK(s.posted_blit == P::PostedBlit::Proven);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "posted_blit").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", posted_blit=proven (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
+            "10.251, 10.257 P2-B): on, plus non-must_accelerate copies proved by TextureCache::ConfirmedGpuImages "
+            "posted with must_accelerate=true on the proven packet; software copies stay synchronous "
+            "(render_thread=on; inactive otherwise, said in the log); boundary: process)" +
+            wfi_guest_sync_default));
+    }
+    {
         const auto s = Resolve({{"EDEN_POLICY", "posted_blit=off"}});
         CHECK(s.posted_blit == P::PostedBlit::Off);
         CHECK(P::Sel(s.resolution, "posted_blit").origin == M::Origin::Policy);
@@ -2492,7 +2515,7 @@ TEST_CASE("policy posted_blit: on by default (10.163 item 5), off and verify sel
     // The policy is read whatever render_thread says; the rasterizer says it is inactive without render_thread=on.
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=off,posted_blit=on"}}).posted_blit == P::PostedBlit::On);
     for (const char* raw : {"posted_blit=On", "posted_blit=1", "posted_blit=", "posted_blit=sync",
-                            "posted_blit=off,posted_blit=on"}) {
+                            "posted_blit=force", "posted_blit=off,posted_blit=on"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
         CHECK(s.posted_blit == P::PostedBlit::On); // an invalid value keeps the default, with an error
@@ -2501,13 +2524,17 @@ TEST_CASE("policy posted_blit: on by default (10.163 item 5), off and verify sel
     }
     const auto& entry = P::kEntries[P::IndexOf("posted_blit")];
     CHECK(entry.name == "posted_blit");
-    REQUIRE(entry.modes.size() == 3);
+    REQUIRE(entry.modes.size() == 5);
     CHECK(entry.modes[0].name == "off");
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.modes[1].name == "on");
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "verify");
     CHECK(entry.modes[2].classification == "experimental");
+    CHECK(entry.modes[3].name == "proven-verify");
+    CHECK(entry.modes[3].classification == "experimental");
+    CHECK(entry.modes[4].name == "proven");
+    CHECK(entry.modes[4].classification == "experimental");
     CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
@@ -2515,6 +2542,8 @@ TEST_CASE("policy posted_blit: on by default (10.163 item 5), off and verify sel
     CHECK(static_cast<int>(P::PostedBlit::Off) == 0);
     CHECK(static_cast<int>(P::PostedBlit::On) == 1);
     CHECK(static_cast<int>(P::PostedBlit::Verify) == 2);
+    CHECK(static_cast<int>(P::PostedBlit::ProvenVerify) == 3);
+    CHECK(static_cast<int>(P::PostedBlit::Proven) == 4);
     CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 17);
 }
 
