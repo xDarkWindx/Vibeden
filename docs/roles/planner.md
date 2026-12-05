@@ -14,10 +14,12 @@ Leia junto com `AGENTS.md` e `docs/status.md`. Não leia `docs/_archive/`.
 
 ## 2. Desenho, experimentos e passagem de tarefas
 
-- **Experimento de desempenho (`AGENTS.md` 4.1):** barato e descartável. Não abra desenho, `policy_registry`, harness,
-  mutante, doc nem revisão antes de provar ganho ≥ 1 ms no jogo (ou no menor grupo somado). Pedido curto: referência
-  (arquivo/símbolo na ponta mais nova de `xLichx` `nx2` / `xFritchx` `main`), implementação mínima no `tempo` ou atrás
-  de `getenv` (~20 linhas, desligada, 1 linha de log), grandeza alvo e critério de queda. < 1 ms → apaga no ato.
+- **Experimento (`AGENTS.md` 4.1):** barato e descartável. **Não peça nem rode testes completos, harnesses (novos nem
+  existentes), sanitizers, mutantes, desenho, `policy_registry`, docs nem revisão antes de provar resultado real no
+  jogo** (≥ 1 ms, ou no menor grupo somado). Pedido curto: referência (arquivo/símbolo na ponta mais nova de `xLichx`
+  `nx2` / `xFritchx` `main`), implementação mínima no `tempo` ou atrás de `getenv` (~20 linhas, desligada, 1 linha de
+  log), grandeza alvo e critério de queda. Só o mínimo para compilar e medir; sem resultado → apaga no ato. Testes
+  completos, harnesses, mutantes e revisão entram só depois, na promoção.
 - **Fundação (`AGENTS.md` 4.2):** teto medido antes (sonda limpa sem desligar trabalho útil, ou ETL), desenho curto
   antes do código, caminho antigo sob política. Anti-pingue-pongue: teto de **1 desenho + 1 delta**; passou disso,
   fatie no menor contrato que destrava a fase seguinte.

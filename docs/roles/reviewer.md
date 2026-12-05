@@ -30,8 +30,9 @@ Ao revisar planos ou diffs, sua prioridade não é checar sintaxe, mas evitar ot
 
 ## 2. Ciclo de revisão (sem pingue-pongue)
 
-- Desenho de contrato e código que fica passam pelo revisor ≥ 1 vez; experimento descartável (`AGENTS.md` 4.1) só é
-  revisado na **promoção** (após provar ganho ≥ 1 ms no jogo).
+- Desenho de contrato e código que fica passam pelo revisor ≥ 1 vez; experimento descartável (`AGENTS.md` 4.1) não roda
+  testes completos, harnesses, sanitizers nem mutantes e só passa por revisão na **promoção** (depois de provar
+  resultado no jogo).
 - **Só `[B]` prático volta**, e apenas como delta (o bloqueante e o que a correção toca). `[D]` não volta: o planejador
   decide no fechamento e você confere no diff. `[B]` teórico pode ser rebaixado para `[D]` aceito pelo planejador
   (`docs/roles/planner.md` 3).

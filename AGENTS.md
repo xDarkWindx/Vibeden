@@ -98,17 +98,18 @@ verbosidade ou atraso desnecessários.
 Quando o modo exato impede o jogo de rodar ou o deixa lento demais, entra mitigação **declarada** (exato selecionável,
 log, contador). **Nunca relaxam:** zero `if` por jogo (4), 5.1, 5.6 e critérios do `main` (3 e 4).
 
-**Experimento de desempenho = barato e descartável:** `tempo` ou `getenv` (~20 linhas, desligado, 1 linha de log) →
-`tools/msvc-check` na nuvem ou build direto no Windows → mede no jogo. Vale para contador de medida. **Sem
-`policy_registry`, harness, mutante, docs nem revisão antes de provar ganho.** < 1 ms: apaga; ≥ 1 ms (chave ou menor
-grupo) e imagem certa: **promove** (política, testes/mutantes, revisão, A/B; salvo fundação, 4.2).
+**Experimento = barato e descartável:** `tempo` ou `getenv` (~20 linhas, desligado, 1 linha de log) → só o mínimo para
+compilar (`tools/msvc-check` na nuvem ou build direto no Windows) → testa/mede no jogo (vale para contador de medida).
+**Não rode testes completos, harnesses (novos nem existentes), sanitizers, mutantes, `policy_registry`, docs nem
+revisão antes de dar resultado.** Sem resultado (< 1 ms): apaga. **Só se der resultado** (≥ 1 ms, chave ou menor
+grupo, imagem certa) entra a **promoção** — aí rodam harnesses, testes, mutantes, política, revisão e A/B (salvo 4.2).
 
 ### 4.2 Fundação
 
 Mudança estrutural que organiza ou habilita outra é **fundação**: teto medido antes quando aplicável, desenho curto,
-caminho antigo sob política; julga-se pela grandeza direta e orçamento (4), não pelo quadro imediato. Boa organização
-dentro do orçamento não se descarta por não mover o quadro; defeito se corrige, e só sai se piorar imagem/estourar
-orçamento ou perder propósito.
+caminho antigo sob política; julga-se pela grandeza direta e orçamento (4), não pelo quadro. Boa organização no
+orçamento não se descarta por não mover o quadro; defeito se corrige, e só sai se piorar imagem/estourar orçamento ou
+perder propósito.
 
 ## 5. Contra erros difíceis de rastrear
 
@@ -127,11 +128,12 @@ orçamento ou perder propósito.
 
 ## 6. Verificação
 
-Com o ambiente alvo disponível (Windows/MSVC/jogo), valide direto nele (0). Na nuvem, para código que fica
-(experimentos: 4.1; UI visual pequena: `qt-check` + visual): harnesses do código tocado (lendo contagem; 0 casos e
-SIGSEGV não contam), `sh tools/msvc-check/run.sh <base>` (0 achados) e `fingerprint.sh check` se tocou
-`shader_recompiler/` (com revisão do cache em disco). Comandos: `docs/tools.md`. Não apague `[!shouldfail]`.
-**Mutantes: só do código tocado**; bateria inteira só ao mudar padrão/contrato do header ou a pedido do revisor.
+**Experimentos (4.1) pulam testes completos, harnesses, sanitizers e mutantes** — só compilam e medem no jogo; o resto
+roda só depois, se der resultado. Código que fica: valide no alvo se disponível (0). Na nuvem (UI visual pequena:
+`qt-check` + visual): harnesses do código tocado (lendo contagem; 0 casos/SIGSEGV não contam),
+`sh tools/msvc-check/run.sh <base>` (0 achados) e `fingerprint.sh check` se tocou `shader_recompiler/` (com revisão do
+cache). Comandos: `docs/tools.md`. Não apague `[!shouldfail]`. **Mutantes: só do código tocado**; bateria inteira só
+ao mudar padrão/contrato ou a pedido do revisor.
 
 ## 7. Medição em casa
 
@@ -145,18 +147,17 @@ certa (reprodução → localização → draw/shader/recursos → 1 política p
 
 ## 9. Mapa dos docs
 
-Carregue só o que o papel e a tarefa pedem (`docs/README.md`) e confira no código o que for usar. **Nunca leia
-`docs/_archive/`** sem pedido explícito do usuário.
+Carregue só o que o papel e a tarefa pedem (`docs/README.md`) e confira no código o que for usar (`docs/_archive/` é
+proibido).
 
 ## 10. Documentação leve (sem histórico infinito)
 
-- **Poucos arquivos, atualizados no lugar:** nunca crie doc por rodada, data, branch ou entrega; o histórico é o `git`.
+- **Poucos arquivos, no lugar:** nunca crie doc por rodada, data, branch ou entrega; o histórico é o `git`.
 - **Estado vivo** (`docs/status.md`): fila, pendências de Windows, âncoras e becos sem saída (teto ~20 linhas — podar
   antes de acrescentar, apagar se obsoleto).
 - **Tarefas entre sessões** (`docs/tasks/<item>.md`): sobrescrever no lugar e `git rm` ao fechar.
-- **Índices automáticos** (só ao tocar o que cobrem): `docs/code-index.md` (`code_index.py --check`) e
-  `docs/logs/INDEX.md` (`logs_index.py --check`).
-- **Antes do push** (tocando docs ou arquivos rastreados): `docs_check.py --check` e `code_index.py --check`.
+- **Índices e push** (só ao tocar o que cobrem): `docs/code-index.md` (`code_index.py --check`), `docs/logs/INDEX.md`
+  (`logs_index.py --check`) e `docs_check.py --check` antes do push.
 - **Sem prosa descrevendo código:** cite arquivo e símbolo, não resuma o diff.
 
 ## 11. Armadilhas
