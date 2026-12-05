@@ -9174,3 +9174,36 @@ gravar comandos Vulkan, resolvendo a parte de propriedade de BW3-B1.
 **Rodou.** Dois corpos reais em sonda C++ com cache e fila simulados,
 mais conferência de chamadores e dos testes propostos. Sem implementação
 dos desenhos, build do emulador ou nova partida nesta rodada.
+
+### 10.237 Fechamento de `GR2-B3` (`10.234`, `10.236`) (planejador, 2026-12-04)
+
+Fecha o único `[B]` restante de **GR2** preservando integralmente o caminho padrão `blanket`:
+
+1. **`forced_flushed` isolado do flush genérico e do modo `blanket` (`texture_cache.h:1097–1201`, `vk_rasterizer.cpp:5914,6224`):**
+   - `TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size, bool from_cpu_read = false)` recebe `from_cpu_read` (padrão `false` em `FlushRegion` genérico; `true` apenas em `FlushRegionForRead` quando `track_guest_read_protection` está ativo).
+   - Em **`Blanket`** (`!image_read_traps`): `GetFlushArea` permanece 100% idêntico ao código atual (`area->preemtive &= image.info.forced_flushed; image.info.forced_flushed = true;`) e `DownloadMemory` **nunca** marca `image.info.forced_flushed`, preservando exatamente o caso `download genérico → nova escrita GPU → primeira leitura da CPU` em `blanket`.
+   - Em **`Owner` / `Verify`** (`image_read_traps`): `GetFlushArea` não lê nem marca `forced_flushed` para imagens `GpuModified && IsDownloadable` (retorna `preemtive = false`, `found = Image`); `DownloadMemory` limpa `image.flags &= ~ImageFlagBits::GpuModified` após `SwizzleImage` e só marca `image.info.forced_flushed = true` quando `image_read_traps && from_cpu_read`.
+2. **Descarte de `raster_area` condicionado ao modo que checa texturas (`rasterizer_download_area.h:29–33`, `vk_rasterizer.cpp:6225`, `gpu.cpp:555–561`):**
+   - Acrescentar `bool textures_checked{}` a `ReadFlushStatus`, preenchido com `track_guest_read_protection` em `FlushRegionForRead` (`false` em `Blanket`, `true` em `Owner`/`Verify`).
+   - Em `GPU::Impl::OnCPURead` (`gpu.cpp:556`), limpar `raster_area` quando `read_traps && (!read_status.buffers_clean || (read_status.textures_checked && !read_status.textures_clean))` — em `Blanket` (`textures_checked == false`), o comportamento fica 100% inalterado e nunca descarta áreas válidas.
+3. **Atende `GR2 [D]` e testes de fechamento:**
+   - Contabilizar em nível médio: segunda passagem na fila síncrona sem nova cópia (imagem já limpa ao entrar em `DownloadMemory`), chamadas reais de `Protect`/`Disarm` e cauda em `Owner`.
+   - Acrescentar aos testes de `10.234`: (f) `Blanket` com `DownloadMemory(..., from_cpu_read=false)` → nova escrita GPU → primeira leitura da CPU retorna `preemtive = false` (não pula a atualização da GPU) e `OnCPURead` não descarta área válida quando `textures_checked == false`; (g) processo sem arena `fastmem` (`Memory` em `Blanket`) coexistindo com rasterizador habilitado em `Owner` para a aplicação; (h) prova de leitura e desarme no mesmo processo incluindo vistas compartilhadas.
+
+### 10.238 Fechamento de `BW3-B1` (fronteira de consumo na mesma lista, `10.235`, `10.236`) (planejador, 2026-12-04)
+
+Fecha o único `[B]` restante de **BW3** garantindo aplicação de fallbacks pendentes antes de qualquer consumidor da mesma lista, **sem `Gather` incondicional por draw**:
+
+1. **Sinal de pendência relevante por época (`bw3_fallback_published` / `bw3_fallback_applied`):**
+   - Em Fase `2A` (dentro de `LandingWriteGate`), somente quando ocorre fallback real (`CollectNotice(gpu_dirty_managers[core], core, sub_addr, sub_size)` após revogação/falha de `Claim`), o núcleo convidado incrementa uma época atômica de sessão **`bw3_fallback_published.fetch_add(1, std::memory_order_release)`** (zero escrita de linha compartilhada nos ~99%+ de escritas que seguem `Claim` ou `Quiet`).
+   - Na **Thread E (`GPUBack`)**, `RasterizerVulkan` mantém `u64 bw3_fallback_applied{0}` (não atômico, exclusivo de `E`) e o método inline `FlushPendingBw3Fallbacks()`:
+     1. Se `!bw3_self_active` (`[[likely]]` no padrão `locked`): retorna imediatamente.
+     2. Lê `const u64 published = bw3_fallback_published.load(std::memory_order_acquire);` — se `published == bw3_fallback_applied` (`[[likely]]` quando não houve revogação concorrente): retorna sem `Gather`, sem `CatchUpRender` e sem travas (linha permanece em estado `Shared` em L1).
+     3. Somente quando `published != bw3_fallback_applied`: chama `gpu.InvalidateGPUCache()` na **Thread E** (que executa `RasterizerVulkan::OnCachedWrites` → `CatchUpRender(MemoryInvalidate)` → `buffer_cache.CachedWriteMemory` → `InlineMemoryImplementation` no dono exclusivo do Vulkan) e então grava `bw3_fallback_applied = published` (sem reler época mais nova após o dreno, preservando a invariante de `10.188`: novo fallback publicado durante o dreno fica pendente para o consumidor seguinte).
+   - Quando `InvalidateGPUCache()` já roda no início de uma lista (`gpu_thread.cpp:163,190`) na Thread E, lê `published` antes do `Gather` e avança `bw3_fallback_applied = published` ao fim do dreno, evitando dreno repetido no primeiro draw da lista seguinte.
+2. **Sítios de corte na mesma lista (antes de fixar dados do consumidor e antes de postar para `R`):**
+   - Chamar `FlushPendingBw3Fallbacks()` logo após `gpu_memory->FlushCaching()` em `TryPostDraw` (`vk_rasterizer.cpp:3280`), `Draw` (`vk_rasterizer.cpp:2515`, inclui `DrawIndirect`), `TryPostDispatch` (`vk_rasterizer.cpp:4893`), `DispatchCompute` (`vk_rasterizer.cpp:5280`) e operações de cópia de buffer na GPU (`AccelerateDMA` / `BufferCopy`).
+3. **Atende `BW3 [D]` e testes de fechamento:**
+   - Contabilizar no resumo `[CpuWriteBufferNotice] self:` (a cada 600 quadros): `self_take`, `self_skip`, `phase2a_fallbacks`, `fallback_metadata_locks`, `same_list_fallback_drains` (quantas vezes `FlushPendingBw3Fallbacks` drenou e alcançou `R`), `folded` e `release time`.
+   - Acrescentar aos testes de `10.235`: (f) fallback publicado **após** o dreno inicial da lista → próximo draw/dispatch na **mesma lista** (sem nova lista nem fence) detecta `published != applied`, aplica o fallback em `E` antes de configurar o consumidor e lê o valor novo da CPU; (g) draw/dispatch sem fallback pendente faz 0 `Gather` e 0 `CatchUpRender`; (h) fallback publicado antes da lista seguinte é aplicado no dreno inicial da lista seguinte sem dreno duplicado no draw.
+

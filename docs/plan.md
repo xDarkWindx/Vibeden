@@ -13,7 +13,7 @@ Atualizado: 2026-12-04 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.236) | GR2/BW3 aguardam os deltas de 10.236. Diagnóstico HT3 e experimento de flush de 256 B seguem para medida. | planejador / testador | `critical-path-study.md` 10.233–10.236 |
+| **→ 3g** | **Desserialização + alavancas medidas** (10.123 a 10.238) | Fechamento final de GR2-B3 (`10.237`) e BW3-B1 (`10.238`) na caixa do revisor. Diagnóstico HT3 e experimento de flush de 256 B seguem liberados para medir. | revisor / testador | `critical-path-study.md` 10.234–10.238 |
 | 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); P1 (`exact_query_flush` + `payload_query_on_engine`) já padrão no `dev`, A/B devido antes do `main` | Windows (A/B) | `critical-path-study.md` 10.84, 10.108, 10.125 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
@@ -30,14 +30,14 @@ Fechado nesta rodada: **E2** (`E2-1`/`E2-3` apagados em `10.55`; `E2-2` fica `of
 
 ## 2. Em foco
 
-- GR2 e BW3 aguardam deltas do parecer 10.236.
+- Fechamento final de **GR2-B3 (`10.237`)** e **BW3-B1 (`10.238`)** na caixa do revisor.
 - Já liberados no `dev` para medição no Windows: diagnóstico de recusa HT3 (`493421c`), experimento `EDEN_EXACT_FLUSH_256=1` (`c1e75af`) e A/B empilhado de `SAMPLES_UNIFORM_ALIGN + F1 + Q1` no Ocarina.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador | Deltas de GR2-B3 e BW3-B1 | `critical-path-study.md` 10.236 |
+| Revisor | Parecer final dos deltas `10.237` (GR2-B3) e `10.238` (BW3-B1) | `inbox/reviewer.md` |
 | Codador | Implementação de GR2 e BW3 após fechamento dos deltas | `inbox/coder.md` |
 | Testador | Próxima rodada Windows (HT3 diag, `EXACT_FLUSH_256`, Ocarina `SAMPLES_UNIFORM_ALIGN + F1 + Q1`, e GR2/BW3 quando prontos) | `windows-pending.md` |
 | Neon | Recuperar os ~5 ms do `exact` além de P1 (`10.84`) | `critical-path-study.md` 10.84 |
