@@ -19,7 +19,6 @@
 #include "video_core/list_diag/counters.h"
 #include "video_core/engines/maxwell_3d.h"
 #include <array>
-#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -276,7 +275,6 @@ public:
     }
 
     void EnableUniformPool() {
-        (void)UniformPoolBetterHash();
         uniform_pool = std::make_unique<UniformPool>();
     }
 
@@ -568,32 +566,7 @@ private:
         u64 evictions{};
     };
 
-    static bool UniformPoolBetterHash() noexcept {
-        static const bool better_hash = [] {
-            const char* const raw = std::getenv("EDEN_UNIFORM_POOL_HASH");
-            if (raw == nullptr || raw[0] == '\0' || (raw[0] == '0' && raw[1] == '\0')) {
-                return false;
-            }
-            if (raw[0] == '1' && raw[1] == '\0') {
-                LOG_INFO(HW_GPU,
-                         "[UniformKeep] EDEN_UNIFORM_POOL_HASH=1 (experiment): using folded 6-bit address/size hash "
-                         "for uniform pool");
-                return true;
-            }
-            LOG_ERROR(HW_GPU,
-                      "[UniformKeep] invalid EDEN_UNIFORM_POOL_HASH='{}' (expected 0 or 1); using default hash", raw);
-            return false;
-        }();
-        return better_hash;
-    }
-
     static size_t UniformPoolSlot(DAddr addr, u32 size) noexcept {
-        static_assert((UniformPool::Slots & (UniformPool::Slots - 1)) == 0);
-        if (UniformPoolBetterHash()) [[unlikely]] {
-            const u64 folded = (addr >> 4) ^ (addr >> 10) ^ (addr >> 16) ^ (addr >> 22) ^ (addr >> 28) ^
-                               (static_cast<u64>(size) >> 4);
-            return static_cast<size_t>(folded) & (UniformPool::Slots - 1);
-        }
         return ((addr >> 4) ^ (addr >> 15) ^ size) % UniformPool::Slots;
     }
 
