@@ -6875,6 +6875,8 @@ void RasterizerVulkan::CompleteCPUWrite() {
         VideoCommon::Bw3DrainPhase2B(
             VideoCommon::ThreadBufferPhase2B(),
             [this](u64 page) {
+                // Claiming a Clean page skips buffer_cache.OnCPUWrite; notify UniformPool before unprotecting the page.
+                buffer_cache.NoteExternalUniformWrite(page << 12, Core::DEVICE_PAGESIZE);
                 device_memory.UpdatePagesCachedCount(page << 12, Core::DEVICE_PAGESIZE, -1);
             },
             [this](std::span<const VideoCommon::Bw3Range> fallbacks) {
@@ -7177,7 +7179,11 @@ void RasterizerVulkan::SignalFenceBehind(std::function<void()>&& func) {
 void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
     NoteFenceEntry(VideoCommon::RenderView::FenceEntry::SyncOperation);
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
-    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+    // Every Vulkan SyncOperation that writes guest memory (QueryCacheBase) already reports its
+    // exact range via NoteExternalUniformWrite; keep the coarse epoch bump only for legacy On/Verify.
+    const auto keep_mode = Core::Policy::Session().uniform_keep_reuse;
+    if (keep_mode == Core::Policy::UniformKeepReuse::On ||
+        keep_mode == Core::Policy::UniformKeepReuse::Verify) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }
     fence_manager.SyncOperation(std::move(func));
@@ -7399,6 +7405,7 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
                                 RV::WfiDestinationOperation<VideoCommon::ObtainBufferOperation>);
                             // A CPU upload must stay behind the query write in this tick.
                             buffer->MarkUsage(offset, end - first);
+                            buffer_cache.NoteUniformWrite(first, end - first);
                             slot->wfi_targets.push_back({first, end, buffer->Handle(), offset});
                         }
                     });
@@ -7456,11 +7463,11 @@ void RasterizerVulkan::WaitForIdle() {
     if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium compute write order line (3.38)
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.wait_for_idle_calls, 1);
     }
-    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
-        buffer_cache.NoteExternalQuietUniformWrite();
-    }
     if (render_thread_on && TryPostWaitForIdle()) {
         return;
+    }
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::WaitForIdle);
     if (wfi_guest_sync == VideoCommon::RenderView::WfiGuestSyncMode::Verify) [[unlikely]] {
@@ -8320,8 +8327,14 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                 quiet.buffer_armed = impact == BufferCache::WriteImpact::Armed;
             }
             uploaded = buffer_cache.InlineMemory(seg_device, seg_size, seg_bytes);
-            if (!uploaded && !defer_active) {
-                buffer_cache.WriteMemory(seg_device, seg_size);
+            if (!uploaded) {
+                if (!defer_active) {
+                    buffer_cache.WriteMemory(seg_device, seg_size);
+                } else {
+                    // Guest RAM was overwritten above; drop overlapping uniform pool entries now
+                    // even though buffer cache WriteMemory is deferred to FlushCaching.
+                    buffer_cache.NoteUniformWrite(seg_device, seg_size);
+                }
             }
         }
         if (classify) {

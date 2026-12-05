@@ -306,14 +306,7 @@ void BufferCache<P>::TickFrame() {
     if (!channel_state) {
         return;
     }
-    if (!uniform_pool_enabled) {
-        InvalidateAllUniformKeeps();
-    } else if constexpr (requires { runtime.UniformPoolLivePageFilter(KeepPageMask); }) {
-        // Keep cross-tick pooled UBOs and root tables alive; scrub stale bits from the
-        // 64-bit external write filter (live bits stay 1 across the store).
-        kept_page_filter.store(runtime.UniformPoolLivePageFilter(KeepPageMask),
-                               std::memory_order_release);
-    }
+    InvalidateAllUniformKeeps();
     if (uniform_keep_pages != nullptr) {
         // 10.145 UB1: the frame's counts, once per frame, to the statistics' window.
         auto& shared = VideoCommon::BackStats::shared;

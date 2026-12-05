@@ -729,7 +729,7 @@ public:
         if (quiet_uniform_writes_lost) {
             return;
         }
-        if (pending_quiet_uniform_writes.size() >= 16) {
+        if (pending_quiet_uniform_writes.size() >= 64) {
             quiet_uniform_writes_lost = true;
             pending_quiet_uniform_writes.clear();
             return;
@@ -1657,7 +1657,7 @@ private:
     ExternalUniformPageQueue external_uniform_pages{};
     alignas(64) std::atomic<u64> external_quiet_epoch{0};
     alignas(64) u64 seen_external_quiet_epoch = 0;
-    boost::container::small_vector<std::pair<DAddr, u64>, 16> pending_quiet_uniform_writes{};
+    boost::container::small_vector<std::pair<DAddr, u64>, 64> pending_quiet_uniform_writes{};
     bool quiet_uniform_writes_lost = false;
     bool uniform_pool_enabled{};
     std::unique_ptr<VerifyUniformWriteLog> verify_uniform_writes;
