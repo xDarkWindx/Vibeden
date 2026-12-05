@@ -619,7 +619,8 @@ void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
 
 template <class P>
 void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views,
-                                        std::span<const ImageViewId> more_ids) {
+                                        std::span<const ImageViewId> more_ids,
+                                        std::span<const FeedbackBank> banks) {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcCheckFeedbackLoop);
     if (!Settings::values.barrier_feedback_loops.GetValue()) {
         return;
@@ -663,11 +664,68 @@ void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views,
         }
         return depth_active && view_image_id == rt_depth_image_id;
     };
+    const bool depth_can_feed_back = [&] {
+        if (!depth_active) {
+            return false;
+        }
+        for (size_t i = 0; i < 8; ++i) {
+            if ((rt_active_mask & (1u << i)) && rt_depth_image_id == rt_image_id[i]) {
+                return false;
+            }
+        }
+        return true;
+    }();
+    const auto bank_needs_barrier = [&](const FeedbackBank& bank) {
+        if (bank.stamp == 0) {
+            for (const ImageViewId view_id : bank.ids) {
+                if (needs_barrier(view_id)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        auto [it, is_new] = feedback_bank_images.try_emplace(bank.stamp);
+        auto& pairs = it->second;
+        if (is_new) {
+            pairs.reserve(bank.ids.size());
+            for (const ImageViewId view_id : bank.ids) {
+                if (view_id) {
+                    pairs.emplace_back(slot_image_views[view_id].image_id, view_id);
+                }
+            }
+            std::ranges::sort(pairs, [](const auto& lhs, const auto& rhs) {
+                return lhs.first.index < rhs.first.index;
+            });
+        }
+        auto first = std::ranges::lower_bound(pairs, rt_depth_image_id.index, {},
+                                              [](const auto& pair) { return pair.first.index; });
+        for (; first != pairs.end() && first->first == rt_depth_image_id; ++first) {
+            if (needs_barrier(first->second)) {
+                return true;
+            }
+        }
+        return false;
+    };
     const bool requires_barrier = [&] {
+        if (!depth_can_feed_back) {
+            return false;
+        }
         for (const auto& view : views) {
             if (needs_barrier(view.id)) {
                 return true;
             }
+        }
+        if (!banks.empty()) {
+            if (feedback_bank_generation != view_generation || feedback_bank_images.size() > 4096) {
+                feedback_bank_images.clear();
+                feedback_bank_generation = view_generation;
+            }
+            for (const FeedbackBank& bank : banks) {
+                if (bank_needs_barrier(bank)) {
+                    return true;
+                }
+            }
+            return false;
         }
         for (const ImageViewId view_id : more_ids) {
             if (needs_barrier(view_id)) {
@@ -1002,9 +1060,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
 template <class P>
 FramebufferId TextureCache<P>::GetFramebufferId(const RenderTargets& key) {
     DrainPendingFramebufferRemovals(); // PD2-E5-T1: the slot insert below must not find a deferred one beside it
-    const auto [pair, is_new] = framebuffers.try_emplace(key);
-    FramebufferId& framebuffer_id = pair->second;
-    if (!is_new) {
+    if (const FramebufferId framebuffer_id = framebuffers.Find(key); framebuffer_id) {
         return framebuffer_id;
     }
     std::array<ImageView*, NUM_RT> color_buffers;
@@ -1013,7 +1069,11 @@ FramebufferId TextureCache<P>::GetFramebufferId(const RenderTargets& key) {
     });
     ImageView* const depth_buffer = key.depth_buffer_id ? &slot_image_views[key.depth_buffer_id] : nullptr;
     runtime.FlushDeferredClear();
-    framebuffer_id = slot_framebuffers.insert(runtime, color_buffers, depth_buffer, key);
+    const FramebufferId framebuffer_id = slot_framebuffers.insert(runtime, color_buffers, depth_buffer, key);
+    std::array<ImageViewId, NUM_RT + 1> views;
+    std::ranges::copy(key.color_buffer_ids, views.begin());
+    views.back() = key.depth_buffer_id;
+    framebuffers.Insert(key, framebuffer_id, views);
     return framebuffer_id;
 }
 
@@ -3232,6 +3292,9 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
         // docs/critical-path-study.md 10.140 (U3): the image's pages are live while it is registered.
         LiveImage::Arrive(session_page_ledger, LiveImageTable{*this}, image_id, true, live_image_scratch,
                           live_registered);
+        if (True(image.flags & ImageFlagBits::GpuModified)) {
+            NoteGpuModifiedPages(image_id, image);
+        }
         return;
     }
     boost::container::small_vector<ImageViewId, 16> sparse_maps;
@@ -3257,6 +3320,9 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     // U3: a sparse image is live by the segments just recorded, which translate to unrelated device pages (the sticky
     // mark above takes the contiguous range, 10.140's finding).
     LiveImage::Arrive(session_page_ledger, LiveImageTable{*this}, image_id, true, live_image_scratch, live_registered);
+    if (True(image.flags & ImageFlagBits::GpuModified)) {
+        NoteGpuModifiedPages(image_id, image);
+    }
 }
 
 template <class P>
@@ -3520,6 +3586,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
     alloc_images.erase(alloc_image_it);
     if (alloc_images.empty()) {
         image_allocs_table.erase(alloc_it);
+        slot_image_allocs.erase(alloc_id);
     }
     const u64 tables_start = time_delete ? BackStats::Stamp() : 0;
     for (size_t c : active_channel_ids) {
@@ -3561,7 +3628,10 @@ template <class P>
 void TextureCache<P>::DrainPendingFramebufferRemovals() {
     pending_framebuffer_removals.Drain(
         [this] { runtime.FlushDeferredClear(); },
-        [this](FramebufferId id) { sentenced_framebuffers.Push(std::move(slot_framebuffers[id])); });
+        [this](FramebufferId id) {
+            sentenced_framebuffers.Push(std::move(slot_framebuffers[id]));
+            slot_framebuffers.erase(id);
+        });
 }
 
 template <class P>
@@ -3571,24 +3641,32 @@ void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_vi
         DrainPendingFramebufferRemovals();
         runtime.FlushDeferredClear();
     }
-    auto it = framebuffers.begin();
-    while (it != framebuffers.end()) {
-        if (it->first.Contains(removed_views)) {
-            auto framebuffer_id = it->second;
-            ASSERT(framebuffer_id);
-            if (framebuffer_id == last_framebuffer_id) {
-                last_framebuffer_id = {};
-                last_framebuffer_serial = 0;
-            }
-            if (defer) {
-                // The object stays in its slot (the scheduler's deferred clear may point at it): see the plan's header.
-                pending_framebuffer_removals.Defer(framebuffer_id);
-            } else {
-                sentenced_framebuffers.Push(std::move(slot_framebuffers[framebuffer_id]));
-            }
-            it = framebuffers.erase(it);
+    framebuffers.EraseByDependencies(removed_views, [&](FramebufferId framebuffer_id) {
+        ASSERT(framebuffer_id);
+        if (framebuffer_id == last_framebuffer_id) {
+            last_framebuffer_id = {};
+            last_framebuffer_serial = 0;
+        }
+        if (defer) {
+            // The object stays in its slot (the scheduler's deferred clear may point at it): see the plan's header.
+            pending_framebuffer_removals.Defer(framebuffer_id);
         } else {
-            ++it;
+            sentenced_framebuffers.Push(std::move(slot_framebuffers[framebuffer_id]));
+            slot_framebuffers.erase(framebuffer_id);
+        }
+    });
+}
+
+template <class P>
+void TextureCache<P>::NoteGpuModifiedPages(ImageId image_id, const ImageBase& image) noexcept {
+    if (False(image.flags & ImageFlagBits::Sparse)) {
+        gpu_written_pages.Mark(image.cpu_addr, image.guest_size_bytes);
+        return;
+    }
+    if (const auto it = sparse_views.find(image_id); it != sparse_views.end()) {
+        for (const auto map_id : it->second) {
+            const auto& map = slot_map_views[map_id];
+            gpu_written_pages.Mark(map.cpu_addr, map.size);
         }
     }
 }
@@ -3597,6 +3675,9 @@ template <class P>
 void TextureCache<P>::MarkModification(ImageBase& image, ImageId image_id) noexcept {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcMarkModification);
     const bool was_modified = True(image.flags & ImageFlagBits::GpuModified);
+    if (!was_modified && True(image.flags & ImageFlagBits::Registered)) {
+        NoteGpuModifiedPages(image_id, image);
+    }
     image.flags |= ImageFlagBits::GpuModified;
     image.modification_tick = ++modification_tick;
     if (image_read_traps && !was_modified) [[unlikely]] {
@@ -3793,6 +3874,9 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
     image.modification_tick = most_recent_tick;
     if (any_modified) {
         const bool was_modified = True(image.flags & ImageFlagBits::GpuModified);
+        if (!was_modified && True(image.flags & ImageFlagBits::Registered)) {
+            NoteGpuModifiedPages(image_id, image);
+        }
         image.flags |= ImageFlagBits::GpuModified;
         if (image_read_traps && !was_modified) [[unlikely]] {
             ArmImageReadTraps(image_id, image); // docs/critical-path-study.md 10.164: the alias propagation

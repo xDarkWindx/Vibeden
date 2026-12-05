@@ -6262,6 +6262,9 @@ bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheT
         return false;
     }
     if (True(which & VideoCommon::CacheType::TextureCache)) {
+        if (!texture_cache.MayHaveGpuWrites(addr, size)) {
+            return false;
+        }
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
@@ -6278,7 +6281,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         // over the area the core will keep; in a native channel the read then flushes GPU-written buffer bytes too.
         std::optional<VideoCore::RasterizerDownloadArea> texture_area;
         bool buffer_only = false;
-        {
+        if (track_guest_read_protection || texture_cache.MayHaveGpuWrites(addr, size)) {
             const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
             std::scoped_lock lock{texture_cache.mutex};
             const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
@@ -6329,7 +6332,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         const DAddr aligned_end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
         buffer_cache.NoteCpuRead(aligned_start, aligned_end - aligned_start);
     }
-    {
+    if (texture_cache.MayHaveGpuWrites(addr, size)) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it

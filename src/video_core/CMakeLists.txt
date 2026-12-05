@@ -309,6 +309,7 @@ add_library(video_core STATIC
     texture_cache/image_view_info.cpp
     texture_cache/image_view_info.h
     texture_cache/lookup_memo.h
+    texture_cache/framebuffer_view_index.h
     texture_cache/render_targets.h
     texture_cache/alias_cover.h
     texture_cache/depth_color_conversion.h

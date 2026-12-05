@@ -155,6 +155,7 @@ add_executable(tests
     video_core/pipeline_cache_compaction.cpp
     video_core/descriptor_table.cpp
     video_core/view_descriptor_index.cpp
+    video_core/framebuffer_view_index.cpp
     input_common/calibration_configuration_job.cpp
 )
 

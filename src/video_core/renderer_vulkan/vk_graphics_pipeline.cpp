@@ -1866,9 +1866,18 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     } else {
         // The views outside the blocks and the blocks' lookups (compact_fill), plus every block's
         // resolved ids (reused blocks are not in compact_fill): the same set of ids as the elements.
+        boost::container::small_vector<VideoCommon::FeedbackBank, 8> feedback_banks;
+        feedback_banks.reserve(compact_blocks.size());
+        for (const auto& block : compact_blocks) {
+            feedback_banks.push_back(VideoCommon::FeedbackBank{
+                .stamp = block.view_stamp,
+                .ids = std::span<const VideoCommon::ImageViewId>(
+                    compact_view_ids.data() + block.view_ids, block.table->unique_tics.size()),
+            });
+        }
         texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{compact_fill.data(),
                                                                                      compact_fill.size()},
-                                        compact_view_ids);
+                                        compact_view_ids, feedback_banks);
     }
     targets_side.End();
     if (measure_coherence) {
@@ -2877,9 +2886,18 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         } else {
             // The views outside the blocks and the blocks' lookups (compact_fill), plus every block's
             // resolved ids (reused blocks are not in compact_fill): the same set of ids as the elements.
+            boost::container::small_vector<VideoCommon::FeedbackBank, 8> feedback_banks;
+            feedback_banks.reserve(compact_blocks.size());
+            for (const auto& block : compact_blocks) {
+                feedback_banks.push_back(VideoCommon::FeedbackBank{
+                    .stamp = block.view_stamp,
+                    .ids = std::span<const VideoCommon::ImageViewId>(
+                        compact_view_ids.data() + block.view_ids, block.table->unique_tics.size()),
+                });
+            }
             texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{compact_fill.data(),
                                                                                          compact_fill.size()},
-                                            compact_view_ids);
+                                            compact_view_ids, feedback_banks);
         }
     }};
 

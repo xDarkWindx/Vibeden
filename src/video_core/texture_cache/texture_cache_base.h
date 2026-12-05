@@ -43,10 +43,12 @@
 #include "video_core/texture_cache/confirmed_gpu_images.h"
 #include "video_core/texture_cache/collector_budget.h"
 #include "video_core/engines/fermi_2d.h"
+#include "video_core/gpu_written_pages.h"
 #include "video_core/page_ledger.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/descriptor_table.h"
 #include "video_core/texture_cache/discarded_ranges.h"
+#include "video_core/texture_cache/framebuffer_view_index.h"
 #include "video_core/texture_cache/image_base.h"
 #include "video_core/texture_cache/image_info.h"
 #include "video_core/texture_cache/image_view_base.h"
@@ -83,6 +85,12 @@ struct ImageViewInOut {
     u32 index{};
     bool blacklist{};
     ImageViewId id{};
+};
+
+/// A compact table's resolved bank as CheckFeedbackLoop sees it: the stamp identifies these unique view ids.
+struct FeedbackBank {
+    u64 stamp{};
+    std::span<const ImageViewId> ids;
 };
 
 struct AsyncDecodeContext {
@@ -232,7 +240,13 @@ public:
 
     /// As above, for the views plus more_ids (views bound without an element-by-element copy, see
     /// compact_texture_table.h). Only which ids are bound matters, not how often.
-    void CheckFeedbackLoop(std::span<const ImageViewInOut> views, std::span<const ImageViewId> more_ids);
+    void CheckFeedbackLoop(std::span<const ImageViewInOut> views, std::span<const ImageViewId> more_ids,
+                           std::span<const FeedbackBank> banks = {});
+
+    /// True if [addr, addr + size) may hold an image ever marked GpuModified in this session (lock-free).
+    [[nodiscard]] bool MayHaveGpuWrites(DAddr addr, size_t size) const noexcept {
+        return gpu_written_pages.Any(addr, size, std::memory_order_acquire);
+    }
 
     /// Get the sampler from the graphics/compute descriptor table in the specified index
     Sampler* GetSampler(u32 index, bool compute);
@@ -622,6 +636,9 @@ private:
     /// Mark an image as modified from the GPU
     void MarkModification(ImageBase& image, ImageId image_id) noexcept;
 
+    /// Records the guest device pages covered by `image` in gpu_written_pages (before GpuModified is set).
+    void NoteGpuModifiedPages(ImageId image_id, const ImageBase& image) noexcept;
+
     /// P2-B: returns true if `image` is non-sparse, single-sample, clean, and the sole registered image over its pages.
     [[nodiscard]] bool IsSoleRegisteredImage(ImageId image_id, const ImageBase& image) const noexcept;
 
@@ -685,11 +702,14 @@ private:
     u64 last_feedback_loop_serial = 0;
     u64 last_feedback_texture_serial = 0;
     bool last_feedback_loop_result = false;
+    ::Common::unordered_map<u64, std::vector<std::pair<ImageId, ImageViewId>>> feedback_bank_images;
+    u64 feedback_bank_generation = 0;
     FramebufferId last_framebuffer_id{};
     u64 last_framebuffer_serial = 0;
     PendingRemovalPlan<FramebufferId> pending_framebuffer_removals; ///< PD2-E5-T1; guarded by `mutex`
 
-    ::Common::unordered_map<RenderTargets, FramebufferId> framebuffers;
+    VideoCommon::GpuWrittenPages gpu_written_pages;
+    VideoCommon::FramebufferViewIndex<RenderTargets, FramebufferId, ImageViewId, NUM_RT + 1> framebuffers;
     ::Common::unordered_map<u64, std::vector<ImageMapId>, Common::IdentityHash<u64>> page_table;
     ::Common::unordered_map<ImageId, boost::container::small_vector<ImageViewId, 16>> sparse_views;
 

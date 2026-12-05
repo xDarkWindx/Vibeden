@@ -77,7 +77,8 @@ public:
 
     /// False only when no page of [address, address + size) is marked. A range that leaves the address space (or
     /// wraps) answers true: the caller cannot rule it out.
-    [[nodiscard]] bool Any(std::uint64_t address, std::uint64_t size) const {
+    [[nodiscard]] bool Any(std::uint64_t address, std::uint64_t size,
+                           std::memory_order order = std::memory_order_relaxed) const {
         if (size == 0) {
             return false;
         }
@@ -91,7 +92,7 @@ public:
             return true;
         }
         for (std::uint64_t page = first; page <= last; ++page) {
-            if (((words[static_cast<std::size_t>(page / 64)].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0) {
+            if (((words[static_cast<std::size_t>(page / 64)].load(order) >> (page % 64)) & 1) != 0) {
                 return true;
             }
         }
