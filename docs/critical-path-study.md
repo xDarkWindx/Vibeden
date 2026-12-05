@@ -9768,3 +9768,36 @@ com/sem broken views e aceite dos formatos idênticos. Arquivos da sonda em
 mutantes/`msvc-check` (dispensa registrada), build integrado, GPU, blit/DMA real e jogo Windows
 (nuvem não roda os jogos). A diferença de seleção do lookup é verificada; o efeito visual precisa
 ser validado na implementação/Windows.
+
+### 10.257 Entrega de `BW3-D1`, `P2-A-D1/D2` e fechamento/implementação `P2-B` (planejador, 2026-12-05; `e0e456f..b3e03a3`)
+
+**Conferência dos pareceres (`10.254`–`10.256`):** todos os pontos conferidos antes do código.
+- **`10.254` (`BW3-D1`, verificado -> corrigido em `12ae35d`):** `Bw3SelfCounters` partilhava linha de cache entre produtores em `buffer_write_states.h` e `gpu.cpp:236,255` executava `SessionBw3FallbackPublished().load(acquire)` e `NoteBw3FallbacksApplied` mesmo com `cpu_write_buffer_notice=locked`. Corrigido com `alignas(64) CoreSlot per_core[NUM_CPU_CORES]` + `SessionBw3SelfActive()` guardando os desvios em `gpu.cpp` (bounds check preservado em `Bw3CompletePhase2A`).
+- **`10.255` (`P2-A-D1/D2`, verificado -> corrigido em `b7426b0`):** `buffer_cache.h:2931–2934` avaliava `UniformMaybeGpuModified` antes do atalho de alinhamento de `ShouldUseFastUniformBuffer`, `UniformKeepPages::kSlots=512` crescia também no caminho padrão `on`/`off`, e `vk_buffer_cache.h:305–318` duplicava a checagem de `guest_write_notice.cpp:1491`. Restaurada avaliação preguiçosa via predicado lambda, separado `UniformKeepPages=192` de `UniformPoolPages=512` e extraído `UniformPoolState::VerifyEntryBytes`.
+- **`10.256` (`P2-B-B1 (tardio)` e `P2-B-D1`, verificado -> fechado em `47f449d`, `b3e03a3`):** confirmado que `TextureCache::FindImage` no ramo `Linear` (`texture_cache.h:2051–2063`) exige `IsViewCompatible` mesmo com `RelaxedOptions::Format` (enquanto `IsSubresource` em `util.cpp:1250–1256` relaxa por `BytesPerBlock`), `ImageInfo(Zeta)` aceita `Linear` depth (`image_info.cpp:185–207`) e `GetBlitImages` (`texture_cache.h:2842–2855`) rejeita a mistura depth/color no retorno de formato. Fechado e implementado:
+  1. `ConfirmedGpuImages::Table` (`src/video_core/texture_cache/confirmed_gpu_images.h`): tabela seqlock DRF C++20 (atômicos lock-free + fences; em `__SANITIZE_THREAD__`, `fence_stand_in` como `render_view.h:1047`) com **escritor único** sob `texture_cache.mutex` (`MarkModification`, `JoinImages` pós-`RegisterImage`, `SynchronizeAliases`; exclui `Sparse`, `Remapped`, `BadOverlap`, MSAA, arrays, mips, 3D, `tile_width_spacing`, sentinelas; aceita `Rescaled` por não mudar faixa/geometria em guest), `map_gen`, `IsSoleRegisteredImage` (páginas CPU `page_table` + GPU `gpu_page_table`) e revogações seletivas em `DownloadMemory`, `UnmapMemory`, `UnmapGPUMemory`, `RegisterImage`, `UnregisterImage`, `DeleteImage`, `PrepareImage(..., invalidate=true)`.
+  2. `FormatMatchesForBlitLookup`: exige `entry.format == query.format` quando `Linear` e restringe `allow_depth_color_relaxation` ao `BlockLinear2D` quando `src.format == dst.format` e filtro `Point` (fecha `P2-B-B1`).
+  3. `PendingTargetExclusions` pertencente à Thread E (`vk_rasterizer.cpp`, fecha `P2-B-D1`): grava alvos de `TryPostDraw` (`HasWrittenImages()` emite wildcard; senão render targets com `MakeSurfaceDescriptor` exigindo 1 amostra/nível/camada/sem espaçamento/2D), `TryPostClear` (`writes`), `TryPostBlit` (`RecordOpaqueRange` para cobrir reescrita de formato de `DeduceBlitImages`) e `TryPostDispatch` (`written_images > 0` -> wildcard); podado por `played` e limpo em `CatchUpRender`; recusa se `confirmed_packet > played` ou `map_gen` divergir antes/depois.
+  4. Modos `posted_blit=proven-verify` (`3`) e `proven` (`4`) (padrão mantido em `on=1`): `proven` promove `posted_config.must_accelerate = true` apenas no pacote provado; `proven-verify` separa `proven_hit`, `proven_revoked_during_catchup` (`!StillConfirmed`) e `proven_disagree` (`LOG_ERROR` + alarme em `back_thread_stats.cpp`).
+
+```text
+Item: BW3-D1, P2-A-D1/D2 e P2-B (posted_blit=proven|proven-verify). Commits: `e0e456f..b3e03a3` (`12ae35d`, `b7426b0`, `47f449d`, `b3e03a3`). Relato: `docs/critical-path-study.md` 10.257.
+Terceira regra (10.156): travas novas: 0; esperas novas: 0 no hot path (`ProbeProvenBlit` consulta tabela seqlock sem espera e cai em `CatchUp` em atualização concorrente); trabalho novo no padrão: 1 `load(acquire)` em `SessionBw3SelfActive()` em `gpu.cpp:236` (`BW3-D1`, eliminado o load de época + chamada virtual anteriores), 0 no keep/pool (`P2-A-D1`), 0 em `posted_blit=on` (`confirmed_gpu_images_active=false` e `track_pending_targets=false`, checado em `[[unlikely]]`).
+Harnesses:
+- `memory-tracker-harness` (`[bw3-self]`, `-O2` e `ASan+UBSan`): 1 caso / 60 asserções PASS em cada (`12ae35d`).
+- `guest-write-notice-harness` (`[uniform-pool-p2a]`, `-O2` e `ASan+UBSan -D_GLIBCXX_ASSERTIONS`): 4 casos / 108 asserções PASS em cada (`b7426b0`).
+- `page-ledger-harness` (`*uniform keep*`, `-O2` e `ASan+UBSan`): 11 casos / 3080 asserções PASS em cada (`b7426b0`).
+- `policy-harness` (`[policy-pure],[policy-e2e],[policy-capture]`): 206 casos / 7500 asserções PASS (`47f449d`).
+- `back-stats-harness` (`-O2` e `ASan+UBSan`, ordem declarada + seeds 11 e 12): 50 casos / 1318 asserções PASS em todas as 6 execuções (`b3e03a3`).
+- `frame-stats-harness` (`[b1],[p2-b]`): `o2` 9 casos / 146 asserções PASS; `tsan` 9 casos / 3704 asserções PASS; `asan` 9 casos / 2456 asserções PASS (`b3e03a3`).
+Mutações:
+- `policy-harness`: 9 de 9 (`pb-*`) derrubadas; controles: 11/11; base: 0/208 falhas (`47f449d`).
+- `frame-stats-harness` (`render-view-mutants.py`): 28 de 28 (`b1-*` + `p2b-*`) derrubadas por asserção — 19 em `render_view.h` (base 0/132 falhas) e 9 em `confirmed_gpu_images.h` (base 0/5 falhas); controles: 11/11 em ambas (`b3e03a3`).
+msvc-check (`07fd993`): `20 file(s): 17 checked, 0 partial, 3 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope`.
+Não compilou na nuvem: `src/video_core/gpu.cpp`, `src/video_core/buffer_cache/buffer_cache.h`, `src/video_core/renderer_vulkan/vk_buffer_cache.h`, `src/video_core/texture_cache/texture_cache.h`, `src/video_core/renderer_vulkan/vk_graphics_pipeline.h`, `src/video_core/renderer_vulkan/vk_rasterizer.h`, `src/video_core/renderer_vulkan/vk_rasterizer.cpp` (`buffer_cache.h`, `vk_buffer_cache.h`, `texture_cache.h` e `vk_graphics_pipeline.h` checados por Clang AST no `msvc-check`; `gpu.cpp` e `vk_rasterizer.{h,cpp}` pulados por falta de `libavcodec/avcodec.h`; `back_thread_stats.cpp` compilou no `back-stats-harness`).
+Só o Windows confirma: build MSVC/Vulkan completo, `BW3 self` + `P2-A pool-verify/pool`, e `posted_blit=proven-verify` (`proven_disagree=0`, `play_failed=0`, cobertura `P2-B-D2`, custo de manutenção no `TextureCache`, imagem certa e cauda no FE e Ocarina).
+Custo esperado: nenhum caminho por draw extra no padrão (`locked`, `on`, `on`); em opt-in `proven`/`proven-verify`, `TryPublishConfirmedGpuImage` (sob `texture_cache.mutex`) e `PendingTargetExclusions` (na Thread E) a medir em `P2-B-D2` no FE e Ocarina.
+Lacunas locais decididas: nenhuma.
+Parei por: fim da entrega; vai ao revisor para revisão de diff (`12ae35d..b3e03a3`).
+```
+
