@@ -76,6 +76,9 @@ public:
     /// `segment`: the engine's current_dma_segment for the call, when the engine reads it.
     void Method(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument, bool is_last,
                 const GPUVAddr* segment) {
+        if (segment == nullptr && BatchWrite(engine, method, argument, false)) {
+            return;
+        }
         SelectEngine(engine);
         const size_t words = segment != nullptr ? 2 : 1;
         u64* const entry = Reserve(words);
@@ -96,6 +99,12 @@ public:
     /// (docs/draw-path-plan.md 23, RR1 item 1; only Maxwell3D sends it): the method executes nothing, so the back may apply
     /// the write with Maxwell3D::ApplyQuietMacroWrite instead of CallMethod (it checks the claim again).
     void MacroWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument, bool quiet = false) {
+        if (quiet && BatchWrite(engine, method, argument, true)) {
+            return;
+        }
+        if (!quiet && RunWrite(engine, method, argument)) {
+            return;
+        }
         SelectEngine(engine);
         u64* const entry = Reserve(1);
         entry[0] = static_cast<u64>(Kind::Method) | IsLast | Direct | (quiet ? Quiet : 0) |
@@ -177,8 +186,9 @@ public:
     /// does it after each method it executes, and the front's macros at their end.
     static void ClearNativeFailures(Tegra::Engines::EngineInterface* engine);
 
-    /// Makes what was sent visible to the back.
-    u64 CommandCapturePosition() const { return write_position; }
+    /// Makes what was sent visible to the back. Includes uncommitted words in an open batch/run entry so
+    /// per-word front notes keep monotonic non-stale positions without breaking Kind::Run coalescing.
+    u64 CommandCapturePosition() const { return write_position + PendingWords(); }
     /// docs/draw-path-plan.md 27 (C-3): the ring position the back has executed up to, as it last published it (a lower
     /// bound: it stores it every 4096 words and when it runs dry, always at an entry boundary). The acquire load pairs
     /// with the back's seq_cst store (StoreConsumed), so guest memory the back wrote while running the entries below
@@ -239,6 +249,7 @@ public:
     /// drain it replaces did (the reference's NoteSync(release)). The cut epoch and the MD snapshots do not move: the
     /// drain did not move them either. Front only.
     void NoteQueuedRelease(u64 position) {
+        ClosePending();
         // A position past what was sent would make WaitListCut wait forever: never more than write_position.
         position = (std::min)(position, write_position);
         if (active && position > cut_target) {
@@ -268,7 +279,7 @@ public:
     /// writer without a range. Called after the entry was sent. Front only.
     void NoteUnnoted3DEntry() {
         if (macro_md != nullptr) [[unlikely]] {
-            macro_md->NoteUnranged(write_position, MacroReadSim::Source::Unnoted3D);
+            macro_md->NoteUnranged(CommandCapturePosition(), MacroReadSim::Source::Unnoted3D);
         }
     }
     /// MD: a host-level wait on the front (the puller's WaitForIdle, a list cut): the snapshots taken before it are
@@ -302,6 +313,7 @@ public:
     /// work sent before it is the cut: the version a later entry in a page the GPU wrote consumes. Front only.
     void NoteListCut() {
         if (active) {
+            ClosePending();
             // docs/critical-path-study.md 10.129 N2 (list_cut_target): with sync, everything sent, as before.
             cut_target = note_writers ? NoteCutTargets() : write_position;
             ++list_cut_epoch;
@@ -332,16 +344,18 @@ public:
 
 private:
     enum class Kind : u64 {
-        Wrap,   ///< The rest of the ring is unused: continue at its start
-        Engine, ///< The engine the next methods go to: word 1
-        Method, ///< Bits 8-23 method, 32-63 argument; flags IsLast, HasSegment (word 1), Direct, Quiet
-        Multi,  ///< Bits 8-23 method, 32-63 amount; word 1 methods pending, [segment], words
-        Call,   ///< Bits 8-31 payload size in words; word 1 thunk, then the payload
+        Wrap,     ///< The rest of the ring is unused: continue at its start
+        Engine,   ///< The engine the next methods go to: word 1
+        Method,   ///< Bits 8-23 method, 32-63 argument; flags IsLast, HasSegment (word 1), Direct, Quiet
+        Multi,    ///< Bits 8-23 method, 32-63 amount; word 1 methods pending, [segment], words
+        Call,     ///< Bits 8-31 payload size in words; word 1 thunk, then the payload
         MacroEnd, ///< Word 1 the engine whose native failure flags clear (ClearNativeFailures), as a Call of it would
+        Regs,     ///< Bits 8-31 count (flag Direct: macro quiet writes); then 1 word/write: bits 32-47 method, 0-31 value
+        Run,      ///< Bits 8-23 method, 32-63 count; then packed 32-bit words (two per entry word, zero-padded)
     };
     static constexpr u64 IsLast = 1 << 4;
     static constexpr u64 HasSegment = 1 << 5;
-    static constexpr u64 Direct = 1 << 6; ///< Method: call it even if not executable (macros)
+    static constexpr u64 Direct = 1 << 6; ///< Method/Regs: macro quiet or executable writes
     static constexpr u64 Quiet = 1 << 7;  ///< Method, with Direct: the 3D engine's method executes nothing (RR1 item 1)
 
     static constexpr size_t RingWords = size_t{1} << 20; // 8 MiB
@@ -350,8 +364,63 @@ private:
     /// methods_pending as continued, which inline uploads (non-linear ones, Maxwell3D inline_data)
     /// do not handle. Larger runs (over 1 MiB of data) go in pieces so they fit the ring.
     static constexpr u32 MaxMultiWords = static_cast<u32>(RingWords / 4);
+    static constexpr u32 MaxBatch = 64;
+    static constexpr u32 MaxRun = 128;
     static constexpr size_t PublishEvery = 256;
     static constexpr u64 ConsumedEarlyStep = 256; ///< EDEN_CONSUMED_EARLY's step (the default step is 4096)
+
+    bool BatchWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument, bool direct);
+    bool RunWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument);
+
+    void CloseBatch() {
+        if (!batch_open) {
+            return;
+        }
+        batch_open = false;
+        const u32 count = batch_count;
+        const bool direct = batch_direct;
+        Tegra::Engines::EngineInterface* const engine = batch_engine;
+        batch_count = 0;
+        batch_entry[0] = static_cast<u64>(Kind::Regs) | (direct ? Direct : 0) | (u64{count} << 8);
+        Commit(1 + count);
+        if (direct) {
+            NoteCutWriter(RenderThread::CutRingEntry::MacroWrite, engine, 0);
+        }
+    }
+
+    void CloseRun() {
+        if (!run_open) {
+            return;
+        }
+        run_open = false;
+        const u32 count = run_count;
+        const u32 method = run_method;
+        Tegra::Engines::EngineInterface* const engine = run_engine;
+        u64* const entry = run_entry;
+        run_count = 0;
+        if ((count & 1U) != 0) {
+            std::memset(reinterpret_cast<u8*>(entry + 1) + size_t{count} * sizeof(u32), 0, sizeof(u32));
+        }
+        entry[0] = static_cast<u64>(Kind::Run) | (u64{method & 0xffff} << 8) | (u64{count} << 32);
+        Commit(1 + (count + 1) / 2);
+        NoteOtherEngineEntry(method, reinterpret_cast<const u32*>(entry + 1), count);
+        NoteCutWriter(RenderThread::CutRingEntry::MacroWrite, engine, method);
+    }
+
+    [[nodiscard]] u64 PendingWords() const {
+        if (batch_open) {
+            return 1 + u64{batch_count};
+        }
+        if (run_open) {
+            return 1 + u64{(run_count + 1) / 2};
+        }
+        return 0;
+    }
+
+    void ClosePending() {
+        CloseRun();
+        CloseBatch();
+    }
 
     template <typename Func>
     void DeferEntry(const Func& func) {
@@ -411,6 +480,7 @@ private:
 
     /// Room for an entry of `words` at the write position (never across the ring's end).
     u64* Reserve(size_t words) {
+        ClosePending();
         const size_t index = write_position & RingMask;
         if (index + words <= RingWords && write_position + words - consumed_cache <= RingWords)
             [[likely]] {
@@ -509,6 +579,16 @@ private:
     RingPublish::Mode publish_mode{RingPublish::Mode::Batch};
     u64 publish_check{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};
+    bool batch_open{};
+    bool batch_direct{};
+    u32 batch_count{};
+    u64* batch_entry{};
+    Tegra::Engines::EngineInterface* batch_engine{};
+    bool run_open{};
+    u32 run_count{};
+    u32 run_method{};
+    u64* run_entry{};
+    Tegra::Engines::EngineInterface* run_engine{};
     /// MD-0 (statistics only, front only): the simulation while the line prints and the front runs macros; the same
     /// pointer in other_engine_sim while the engine entries go to is not the 3D one.
     std::unique_ptr<MacroReadSim::Simulation> macro_sim;

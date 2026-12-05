@@ -173,6 +173,8 @@ Maxwell3D::Maxwell3D(MemoryManager& memory_manager_)
     execution_mask.reset();
     for (size_t i = 0; i < execution_mask.size(); i++)
         execution_mask[i] = IsMethodExecutable(u32(i));
+    macro_writes_may_sink = true;
+    inline_run_method = MAXWELL3D_REG_INDEX(inline_data);
 }
 
 Maxwell3D::~Maxwell3D() = default;
@@ -432,6 +434,9 @@ u32 Maxwell3D::ProcessShadowRam(u32 method, u32 argument) {
 }
 
 void Maxwell3D::ConsumeSinkImpl(Core::System& system) {
+    if (!method_sink.empty()) {
+        ++view_epoch;
+    }
     const auto control = shadow_state.shadow_ram_control;
     if (control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter) {
         for (auto [method, value] : method_sink) {
@@ -453,6 +458,31 @@ void Maxwell3D::ApplyQuietMacroWrite(u32 method, u32 value) {
     // CallMethod for a method that executes nothing is these two calls and then ProcessMethodCall, whose switch and the draw
     // manager's find no label for it (src/tests/video_core/front_method_class.cpp pins that every label is executable).
     ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
+}
+
+void Maxwell3D::ApplyQuietMacroWrites(std::span<const u64> packed_writes) {
+    if (packed_writes.empty()) {
+        return;
+    }
+    ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
+    for (const u64 write : packed_writes) {
+        const u32 method = static_cast<u32>(write >> 32);
+        const u32 value = static_cast<u32>(write);
+        ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
+    }
+}
+
+void Maxwell3D::CallMacroRun(Core::System& system, u32 method, const u32* words, u32 count) {
+    if (method != MAXWELL3D_REG_INDEX(inline_data) || count == 0 || executing_macro != 0 ||
+        shadow_state.shadow_ram_control == Regs::ShadowRamControl::Replay) {
+        EngineInterface::CallMacroRun(system, method, words, count);
+        return;
+    }
+    ++view_epoch;
+    for (u32 i = 0; i < count; ++i) {
+        ProcessDirtyRegisters(method, ProcessShadowRam(method, words[i]));
+    }
+    upload_state.ProcessDataRun(words, count);
 }
 
 void Maxwell3D::NoteDirectWrite(u32 method) {

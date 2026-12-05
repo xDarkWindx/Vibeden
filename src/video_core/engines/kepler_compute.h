@@ -277,6 +277,7 @@ public:
     void FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                               const u32* base_start, u32 amount, u32 methods_pending,
                               const GPUVAddr* segment);
+    void CallMacroRun(Core::System& system, u32 method, const u32* words, u32 count) override;
 
 private:
     bool DispatchNativeCompute(const NativeQmdScheduler::Descriptor& descriptor);

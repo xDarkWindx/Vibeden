@@ -58,6 +58,28 @@ void State::ProcessData(const u32 data, const bool is_last_call) {
     ProcessData(inner_buffer);
 }
 
+void State::ProcessDataRun(const u32* data, size_t num_data) {
+    if (num_data == 0) {
+        return;
+    }
+    if (!DefersPartialFlush()) {
+        for (size_t i = 0; i < num_data; ++i) {
+            ProcessData(data[i], true);
+        }
+        return;
+    }
+    for (size_t i = 0; i < num_data; ++i) {
+        const u32 remaining = write_offset < copy_size ? copy_size - write_offset : 0;
+        const u32 sub_copy_size = (std::min)(4U, remaining);
+        if (sub_copy_size == 0) {
+            break;
+        }
+        std::memcpy(inner_buffer.data() + write_offset, &data[i], sub_copy_size);
+        write_offset += sub_copy_size;
+    }
+    FlushPartial();
+}
+
 void State::FlushPartial() {
     if (!DefersPartialFlush()) {
         return;

@@ -43,6 +43,13 @@ public:
     /// Write multiple values to the register identified by method.
     virtual void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) = 0;
 
+    /// Consecutive macro writes to `inline_run_method`, executed together in order.
+    virtual void CallMacroRun(Core::System& system, u32 method, const u32* words, u32 count) {
+        for (u32 i = 0; i < count; ++i) {
+            CallMethod(system, method, words[i], true);
+        }
+    }
+
     /// inline_upload_runs=run (docs/draw-path-plan.md 32.199), the back thread with the GPU thread split: a macro write of
     /// `method` whose next ring entry is the same engine's macro write of the same method, asked right before the call.
     /// Hold: the engine's upload keeps the word, and the call is made as a non-last one; anything else, as before.
@@ -58,6 +65,8 @@ public:
     }
 
     std::bitset<(std::numeric_limits<u16>::max)()> execution_mask{};
+    bool macro_writes_may_sink{};
+    u32 inline_run_method{~u32{0}};
     std::vector<std::pair<u32, u32>> method_sink{};
     GPUVAddr current_dma_segment;
     bool current_dirty{};

@@ -144,8 +144,8 @@ struct Totals {
 };
 
 /// A macro write applied on the back: by the short path or by CallMethod.
-inline void NoteMacroWrite(Counters& counters, bool short_path) {
-    Detail::Add(short_path ? counters.macro_short : counters.macro_full, 1);
+inline void NoteMacroWrite(Counters& counters, bool short_path, std::uint64_t count = 1) {
+    Detail::Add(short_path ? counters.macro_short : counters.macro_full, count);
 }
 
 /// A constant buffer write by the memo path: `memo_hit` when the translation came from the memo, `left_out` when the range

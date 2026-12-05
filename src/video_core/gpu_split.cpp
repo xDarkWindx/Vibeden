@@ -281,6 +281,10 @@ void GpuSplit::Stop(bool session_end) {
     // reading at 0: with the old positions kept it would skip through the new, empty ring a
     // wrap at a time and never reach the old write position (Eglantine 092c16d6).
     ring.reset();
+    batch_open = false;
+    batch_count = 0;
+    run_open = false;
+    run_count = 0;
     write_position = 0;
     published_local = 0;
     consumed_cache = 0;
@@ -394,6 +398,7 @@ void GpuSplit::Publish() {
 }
 
 void GpuSplit::PublishFor(RingPublish::Cause cause) {
+    ClosePending();
     if (published_local == write_position) {
         return;
     }
@@ -423,6 +428,7 @@ bool GpuSplit::Drain(u32 site) {
     if (!active) {
         return false;
     }
+    ClosePending();
     consumed_cache = consumed.load(std::memory_order_acquire);
     bool waited = false;
     if (consumed_cache != write_position) {
@@ -445,6 +451,7 @@ bool GpuSplit::WaitUntil(u64 position, u32 site) {
     if (!active) {
         return false;
     }
+    ClosePending();
     if (position > write_position) [[unlikely]] {
         // Nothing sent can end such a wait: the caller kept a position of another ring (the split stopped and started).
         LOG_ERROR(HW_GPU, "GPU thread split: WaitUntil({:#x}) past the write position {:#x}; waiting for everything sent",
@@ -610,6 +617,7 @@ void GpuSplit::NoteComputeEntryClass(u32 method, const u32* words, u32 count) {
 }
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
+    ClosePending();
     front_engine = engine;
     if (front_notes || release_notes != nullptr) [[unlikely]] {
         NoteEngineSwitch(engine);
@@ -705,6 +713,7 @@ void GpuSplit::CompareCutClass(EntryDigest classify, void* context, bool covered
 }
 
 bool GpuSplit::TryCommandCapture(void (*execute)(void*), void* context) {
+    ClosePending();
     struct Call { void (*execute)(void*); void* context; void operator()() const { execute(context); } };
     constexpr size_t payload = (sizeof(Call) + 7) / 8;
     constexpr size_t words = 2 + payload;
@@ -730,6 +739,53 @@ void GpuSplit::DeferFunction(std::function<void()>&& func) {
         (*heap)();
         delete heap;
     });
+}
+
+bool GpuSplit::BatchWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument, bool direct) {
+    if (!engine->macro_writes_may_sink || method >= engine->execution_mask.size() || engine->execution_mask[method]) {
+        return false;
+    }
+    if (direct && method >= Tegra::Engines::Maxwell3D::Regs::NUM_REGS) {
+        return false;
+    }
+    SelectEngine(engine);
+    if (batch_open && (batch_direct != direct || batch_engine != engine)) {
+        CloseBatch();
+    }
+    if (!batch_open) {
+        batch_entry = Reserve(1 + MaxBatch);
+        batch_open = true;
+        batch_direct = direct;
+        batch_count = 0;
+        batch_engine = engine;
+    }
+    batch_entry[1 + batch_count] = (u64{method & 0xffff} << 32) | argument;
+    if (++batch_count == MaxBatch) {
+        CloseBatch();
+    }
+    return true;
+}
+
+bool GpuSplit::RunWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument) {
+    if (method != engine->inline_run_method) {
+        return false;
+    }
+    SelectEngine(engine);
+    if (run_open && (run_method != method || run_engine != engine)) {
+        CloseRun();
+    }
+    if (!run_open) {
+        run_entry = Reserve(1 + (MaxRun + 1) / 2);
+        run_open = true;
+        run_count = 0;
+        run_method = method;
+        run_engine = engine;
+    }
+    std::memcpy(reinterpret_cast<u8*>(run_entry + 1) + size_t{run_count} * sizeof(u32), &argument, sizeof(u32));
+    if (++run_count == MaxRun) {
+        CloseRun();
+    }
+    return true;
 }
 
 bool GpuSplit::HoldMacroWord(Tegra::Engines::EngineInterface* engine, u32 method, u64 next_head) {
@@ -823,6 +879,40 @@ size_t GpuSplit::Execute(const u64* entry, const u64* next) {
     case Kind::MacroEnd:
         ClearNativeFailures(reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]));
         return 2;
+    case Kind::Regs: {
+        const u32 count = static_cast<u32>((head >> 8) & 0xffffff);
+        auto* const engine = back_engine;
+        if ((head & Direct) != 0) {
+            ConsumeSinkTimed(engine, *system);
+            const BackStats::MacroWriteScope macro_writes;
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full))
+                [[unlikely]] {
+                VideoCommon::RingShortcuts::NoteMacroWrite(BackStats::shared.ring_shortcuts, true, count);
+            }
+            static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrites(
+                std::span<const u64>{entry + 1, count});
+        } else {
+            auto& sink = engine->method_sink;
+            for (u32 i = 1; i <= count; ++i) {
+                const u64 write = entry[i];
+                sink.emplace_back(static_cast<u32>(write >> 32), static_cast<u32>(write));
+            }
+        }
+        return 1 + count;
+    }
+    case Kind::Run: {
+        const u32 method = static_cast<u32>((head >> 8) & 0xffff);
+        const u32 count = static_cast<u32>(head >> 32);
+        auto* const engine = back_engine;
+        ConsumeSinkTimed(engine, *system);
+        const BackStats::MacroWriteScope macro_writes;
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full))
+            [[unlikely]] {
+            VideoCommon::RingShortcuts::NoteMacroWrite(BackStats::shared.ring_shortcuts, false, count);
+        }
+        engine->CallMacroRun(*system, method, reinterpret_cast<const u32*>(entry + 1), count);
+        return 1 + (count + 1) / 2;
+    }
     }
     return 1;
 }
@@ -928,6 +1018,7 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             const u64 head = ring[index];
             const size_t kind = (head & 0xf) == static_cast<u64>(Kind::Method)
                                     ? ((head & Direct) != 0 ? 1 : 0)
+                                : (head & 0xf) == static_cast<u64>(Kind::Run)   ? 1
                                 : (head & 0xf) == static_cast<u64>(Kind::Multi) ? 2
                                 : (head & 0xf) == static_cast<u64>(Kind::Call)  ? 3
                                                                                 : 4;

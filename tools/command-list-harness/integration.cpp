@@ -63,12 +63,14 @@ namespace VideoCommon {
 struct CommandListDiagnosticHarness {
     static void Init(GpuSplit& s,Core::System& sys,bool front=false) {
         s.active=true; s.front_macros=front; s.system=&sys; s.ring=std::make_unique<u64[]>(s.RingWords);
+        s.batch_open=false; s.batch_count=0; s.run_open=false; s.run_count=0;
         s.write_position=s.published_local=s.consumed_cache=s.cut_target=0;
         s.consumed=0; s.published=0; s.front_engine=s.back_engine=nullptr;
         CutTargetMode(s,RenderThread::CutTarget::Sync);
     }
     static void Start(GpuSplit& s) { s.back_thread=std::jthread([&s](std::stop_token token) { s.BackLoop(token); }); }
     static void End(GpuSplit& s) { if (s.back_thread.joinable()) { s.Stop(false); return; } s.active=false; s.ring.reset(); s.front_engine=s.back_engine=nullptr; }
+    static void ClosePending(GpuSplit& s) { s.ClosePending(); }
     static void CutPosition(GpuSplit& split, u64 target, u64 consumed) {
         split.write_position = split.cut_target = target;
         split.consumed.store(consumed, std::memory_order_relaxed);
@@ -746,6 +748,7 @@ TEST_CASE("N2: the front notes the last entry that may write guest memory, and a
             other.execution_mask.reset();
             u64 expected = 0;
             const auto writes = [&](bool writer) {
+                SplitHarness::ClosePending(split);
                 if (writer && notes) {
                     expected = SplitHarness::WritePosition(split);
                 }
@@ -913,3 +916,99 @@ TEST_CASE("N2 verify: a cut with no classification to read is counted as not com
     CHECK(s.uncovered == 1);
     CHECK(s.disagree == 0);
 }
+
+TEST_CASE("cmd split Kind::Regs batches quiet writes and Kind::Run coalesces inline runs across CommandCapturePosition",
+          "[cmd-integration][split-batch]") {
+    using H = VideoCommon::CommandListDiagnosticHarness;
+    using Tegra::Engines::Maxwell3D;
+    Fixture f;
+    auto& split = f.split;
+    H::Start(split);
+    Maxwell3D engine;
+    auto& iface = static_cast<Tegra::Engines::EngineInterface&>(engine);
+    constexpr u32 inline_data = MAXWELL3D_REG_INDEX(inline_data);
+    iface.execution_mask.reset();
+    iface.execution_mask[inline_data] = true;
+
+    // 70 quiet Method writes span MaxBatch (64 + 6) into engine.method_sink via Kind::Regs.
+    for (u32 i = 0; i < 70; ++i) {
+        split.Method(&engine, 0x200 + i, 0x1000 + i, true, nullptr);
+    }
+    split.Drain();
+    REQUIRE(engine.method_sink.size() == 70);
+    CHECK(engine.method_sink.front() == std::pair<u32, u32>{0x200, 0x1000});
+    CHECK(engine.method_sink.back() == std::pair<u32, u32>{0x200 + 69, 0x1000 + 69});
+
+    // Direct quiet MacroWrites close any prior non-direct batch, consume the sink, and apply via ApplyQuietMacroWrites.
+    for (u32 i = 0; i < 70; ++i) {
+        split.MacroWrite(&engine, 0x200 + i, 0x2000 + i, true);
+    }
+    split.MacroWrite(&engine, 0x200, 0x2999, true);
+    split.Method(&engine, 0x290, 0x3333, true, nullptr);
+    split.Drain();
+    CHECK(engine.method_sink == std::vector<std::pair<u32, u32>>{{0x290, 0x3333}});
+    CHECK(engine.state.regs[0x200] == 0x2999);
+    for (u32 i = 1; i < 70; ++i) {
+        CHECK(engine.state.regs[0x200 + i] == 0x2000 + i);
+    }
+
+    // Kind::Run coalesces even when CommandCapturePosition() is polled on every word.
+    u64 prev_pos = split.CommandCapturePosition();
+    std::vector<u32> expected_10;
+    for (u32 i = 0; i < 10; ++i) {
+        const u32 word = 0x5000 + i;
+        expected_10.push_back(word);
+        split.MacroWrite(&engine, inline_data, word, false);
+        const u64 pos = split.CommandCapturePosition();
+        CHECK(pos >= prev_pos);
+        CHECK(pos > H::WritePosition(split));
+        prev_pos = pos;
+    }
+    split.Drain();
+    CHECK(H::WritePosition(split) == prev_pos);
+    REQUIRE(engine.macro_runs.size() == 1);
+    CHECK(engine.macro_runs[0].method == inline_data);
+    CHECK(engine.macro_runs[0].words == expected_10);
+
+    // 130 words split cleanly across MaxRun (128 + 2) while CommandCapturePosition() stays monotonic.
+    engine.macro_runs.clear();
+    std::vector<u32> expected_130;
+    for (u32 i = 0; i < 130; ++i) {
+        const u32 word = 0x6000 + i;
+        expected_130.push_back(word);
+        split.MacroWrite(&engine, inline_data, word, false);
+        const u64 pos = split.CommandCapturePosition();
+        CHECK(pos >= prev_pos);
+        prev_pos = pos;
+    }
+    split.Drain();
+    CHECK(H::WritePosition(split) == prev_pos);
+    REQUIRE(engine.macro_runs.size() == 2);
+    CHECK(engine.macro_runs[0].words == std::vector<u32>(expected_130.begin(), expected_130.begin() + 128));
+    CHECK(engine.macro_runs[1].words == std::vector<u32>(expected_130.begin() + 128, expected_130.end()));
+
+    // NoteListCut() closes open Kind::Regs | Direct, Kind::Run, and non-direct Kind::Regs entries.
+    H::CutTargetMode(split, RT::CutTarget::Writer);
+    const u64 before_direct = H::WritePosition(split);
+    split.MacroWrite(&engine, 0x200, 1, true);
+    split.NoteListCut();
+    CHECK(H::WritePosition(split) > before_direct);
+    CHECK(H::LastWriter(split) == H::WritePosition(split));
+    CHECK(H::CutTarget(split) == H::LastWriter(split));
+
+    const u64 before_run = H::WritePosition(split);
+    split.MacroWrite(&engine, inline_data, 777, false);
+    split.NoteListCut();
+    CHECK(H::WritePosition(split) > before_run);
+    CHECK(H::LastWriter(split) == H::WritePosition(split));
+    CHECK(H::CutTarget(split) == H::LastWriter(split));
+
+    const u64 writer_after_run = H::LastWriter(split);
+    split.Method(&engine, 0x200, 55, true, nullptr);
+    split.NoteListCut();
+    CHECK(H::WritePosition(split) > writer_after_run);
+    CHECK(H::LastWriter(split) == writer_after_run);
+    CHECK(H::CutTarget(split) == writer_after_run);
+    split.Drain();
+}
+

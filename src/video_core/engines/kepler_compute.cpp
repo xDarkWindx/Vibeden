@@ -150,6 +150,7 @@ KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
     execution_mask.reset();
     execution_mask[KEPLER_COMPUTE_REG_INDEX(exec_upload)] = true;
     execution_mask[KEPLER_COMPUTE_REG_INDEX(data_upload)] = true;
+    inline_run_method = KEPLER_COMPUTE_REG_INDEX(data_upload);
     execution_mask[KEPLER_COMPUTE_REG_INDEX(launch)] = true;
     // QR-1: said once per process.
     static std::atomic<bool> qmd_read_said{false};
@@ -173,6 +174,21 @@ void KeplerCompute::ConsumeSinkImpl(Core::System& system) {
         regs.reg_array[method] = value;
     }
     method_sink.clear();
+}
+
+void KeplerCompute::CallMacroRun(Core::System& system, u32 method, const u32* words, u32 count) {
+    if (method != KEPLER_COMPUTE_REG_INDEX(data_upload) || count == 0) {
+        EngineInterface::CallMacroRun(system, method, words, count);
+        return;
+    }
+    if (native_mode) {
+        native_registers[method] = words[count - 1];
+    }
+    regs.reg_array[method] = words[count - 1];
+    upload_address = current_dma_segment;
+    upload_dirty = current_dirty;
+    current_dirty = false;
+    upload_state.ProcessDataRun(words, count);
 }
 
 bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 argument, bool is_last_call) {

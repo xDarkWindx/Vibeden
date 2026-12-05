@@ -82,6 +82,15 @@ public:
     void FinishFrontMacro(Core::System&) {}
     // RR1 item 1: a quiet macro write (execution_mask false) is applied as the register store; the fixture records it.
     void ApplyQuietMacroWrite(u32 method, u32 value);
+    void ApplyQuietMacroWrites(std::span<const u64> writes);
+    struct MacroRunRecord {
+        u32 method{};
+        std::vector<u32> words;
+    };
+    std::vector<MacroRunRecord> macro_runs;
+    void CallMacroRun(Core::System&, u32 method, const u32* words, u32 count) override {
+        macro_runs.push_back(MacroRunRecord{method, {words, words + count}});
+    }
     void CallMethod(Core::System&,u32,u32,bool) override {}
     void CallMultiMethod(Core::System&,u32,const u32*,u32,u32) override {}
 };
@@ -131,7 +140,15 @@ inline VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommo
     else split.Method(this,method,value,last,nullptr);
     return VideoCommon::DrawPathStats::WriteOutcome::ExecutableSent;
 }
-inline Maxwell3D::Maxwell3D() : EngineInterface{EngineTypes::Maxwell3D}, state_owner{std::make_unique<FrontState>()}, state{*state_owner} {}
+inline Maxwell3D::Maxwell3D() : EngineInterface{EngineTypes::Maxwell3D}, state_owner{std::make_unique<FrontState>()}, state{*state_owner} {
+    macro_writes_may_sink = true;
+    inline_run_method = MAXWELL3D_REG_INDEX(inline_data);
+}
 inline Maxwell3D::~Maxwell3D() = default;
 inline void Maxwell3D::ApplyQuietMacroWrite(u32 method, u32 value) { state.regs[method] = value; }
+inline void Maxwell3D::ApplyQuietMacroWrites(std::span<const u64> writes) {
+    for (const u64 write : writes) {
+        ApplyQuietMacroWrite(static_cast<u32>(write >> 32), static_cast<u32>(write));
+    }
+}
 }
