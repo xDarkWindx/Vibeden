@@ -330,7 +330,7 @@ void ComputePipeline::BindTexelBuffers(BufferCache& buffer_cache, TextureCache& 
 void ComputePipeline::UpdateBufferSide(BufferCache& buffer_cache, SidesScratch& scratch) {
     {
         const VideoCommon::BackStats::SideScope buffers_side{scratch.sides_on, VideoCommon::DrawSides::Side::Buffer};
-        buffer_cache.UpdateComputeBuffers();
+        buffer_cache.UpdateComputeBuffers(info.stores_global_memory);
         buffer_cache.BindHostComputeBuffers();
     }
     if (buffer_cache.any_buffer_uploaded) {

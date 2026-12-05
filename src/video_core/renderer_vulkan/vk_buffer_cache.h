@@ -409,6 +409,20 @@ public:
         }
     }
 
+    void ClearUniformPoolEntries() {
+        if (uniform_pool) {
+            uniform_pool->state.ClearUniformEntries();
+        }
+    }
+
+    template <class PageMaskFn>
+    [[nodiscard]] u64 UniformPoolLivePageFilter(PageMaskFn&& page_mask) const noexcept {
+        if (!uniform_pool) {
+            return 0;
+        }
+        return uniform_pool->state.LivePageFilterMask(std::forward<PageMaskFn>(page_mask));
+    }
+
     void LogUniformPool() const {
         if (uniform_pool) {
             const auto& s = uniform_pool->state;

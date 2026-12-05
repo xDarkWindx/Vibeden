@@ -274,6 +274,28 @@ struct UniformPoolState {
         }
     }
 
+    /// Drops only guest-RAM uniform entries (`entries`, `pages`) while leaving `root_tables`
+    /// (CPU-side command-stream constants keyed by owner/generation) and chunks untouched.
+    void ClearUniformEntries() {
+        for (auto& entry : entries) {
+            entry.valid = false;
+        }
+        pages.Clear();
+    }
+
+    /// Recomputes a 64-bit page filter mask over the currently live uniform entries so stale
+    /// bits from evicted/invalidated entries can be scrubbed without clearing the pool.
+    template <class PageMaskFn>
+    [[nodiscard]] u64 LivePageFilterMask(PageMaskFn&& page_mask) const noexcept {
+        u64 mask = 0;
+        for (const auto& entry : entries) {
+            if (entry.valid) {
+                mask |= page_mask(entry.guest_device_addr, entry.size);
+            }
+        }
+        return mask;
+    }
+
     /// Drops all lookup entries (`entries`, `root_tables`, `pages`) while leaving every chunk's
     /// `offset`, `tick`, and `allocated` state untouched so in-flight GPU reads remain intact.
     void ClearLookup() {

@@ -306,7 +306,14 @@ void BufferCache<P>::TickFrame() {
     if (!channel_state) {
         return;
     }
-    InvalidateAllUniformKeeps();
+    if (!uniform_pool_enabled) {
+        InvalidateAllUniformKeeps();
+    } else if constexpr (requires { runtime.UniformPoolLivePageFilter(KeepPageMask); }) {
+        // Keep cross-tick pooled UBOs and root tables alive; scrub stale bits from the
+        // 64-bit external write filter (live bits stay 1 across the store).
+        kept_page_filter.store(runtime.UniformPoolLivePageFilter(KeepPageMask),
+                               std::memory_order_release);
+    }
     if (uniform_keep_pages != nullptr) {
         // 10.145 UB1: the frame's counts, once per frame, to the statistics' window.
         auto& shared = VideoCommon::BackStats::shared;
@@ -1441,9 +1448,30 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
         auto& registry = Core::SessionDirtyGuardRegistry();
         // The device reached every entry's tick (the reader waited for the newest, or HostReadDoneTick said so).
         boost::container::small_vector<const u8*, 16> bases;
+        DAddr batch_min = (std::numeric_limits<DAddr>::max)();
+        DAddr batch_max = 0;
         for (const RD::Entry<Async_Buffer>& entry : entries) {
             bases.push_back(VideoCommon::ReadDownload(runtime, entry.staging, [] {}).data());
+            for (const RD::Copy& copy : entry.copies) {
+                if (copy.size == 0) {
+                    continue;
+                }
+                batch_min = (std::min)(batch_min, copy.addr);
+                const DAddr end = copy.size > (std::numeric_limits<DAddr>::max)() - copy.addr
+                                      ? (std::numeric_limits<DAddr>::max)()
+                                      : copy.addr + copy.size;
+                batch_max = (std::max)(batch_max, end);
+            }
         }
+        const auto overlaps_batch = [batch_min, batch_max](DAddr addr, u64 size) noexcept {
+            if (size == 0 || batch_min >= batch_max) {
+                return false;
+            }
+            const DAddr end = size > (std::numeric_limits<DAddr>::max)() - addr
+                                  ? (std::numeric_limits<DAddr>::max)()
+                                  : addr + size;
+            return addr < batch_max && batch_min < end;
+        };
         RD::BatchLanding batch;
         {
             const Core::LandingWriteGate::LandingScope landing_guard{Core::SessionLandingWriteGate()};
@@ -1460,12 +1488,16 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
                         }
                         registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
                             before.epoch += manager.GatherEpoch();
-                            manager.ForEachHeld([&before](PAddr addr, size_t size) {
-                                before.held.emplace_back(addr, size);
+                            manager.ForEachHeld([&](PAddr addr, size_t size) {
+                                if (overlaps_batch(addr, size)) {
+                                    before.held.emplace_back(addr, size);
+                                }
                             });
                         });
-                        if (registry.SnapshotApplying([&before](DAddr addr, u64 size) {
-                                before.held.emplace_back(addr, size);
+                        if (registry.SnapshotApplying([&](DAddr addr, u64 size) {
+                                if (overlaps_batch(addr, size)) {
+                                    before.held.emplace_back(addr, size);
+                                }
                             }) == 0) {
                             break;
                         }
@@ -1492,10 +1524,16 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
                     RD::PostState<Held> after;
                     registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
                         after.epoch += manager.GatherEpoch();
-                        manager.ForEachHeld([&after](PAddr addr, size_t size) { after.held.emplace_back(addr, size); });
+                        manager.ForEachHeld([&](PAddr addr, size_t size) {
+                            if (overlaps_batch(addr, size)) {
+                                after.held.emplace_back(addr, size);
+                            }
+                        });
                     });
-                    after.pending = registry.SnapshotApplying([&after](DAddr addr, u64 size) {
-                        after.held.emplace_back(addr, size);
+                    after.pending = registry.SnapshotApplying([&](DAddr addr, u64 size) {
+                        if (overlaps_batch(addr, size)) {
+                            after.held.emplace_back(addr, size);
+                        }
                     });
                     return after;
                 },
@@ -2091,8 +2129,10 @@ void BufferCache<P>::UpdateGraphicsBuffers(bool is_indexed, bool geometry) {
 }
 
 template <class P>
-void BufferCache<P>::UpdateComputeBuffers() {
-    InvalidateAllUniformKeeps();
+void BufferCache<P>::UpdateComputeBuffers(bool invalidate_uniforms) {
+    if (invalidate_uniforms || !uniform_pool_enabled) {
+        InvalidateAllUniformKeeps();
+    }
     DrawSides::BufferCacheEntry(DrawSides::Site::BcUpdateComputeBuffers);
     do {
         channel_state->has_deleted_buffers = false;

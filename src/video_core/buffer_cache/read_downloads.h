@@ -248,6 +248,9 @@ struct HeldRange {
 /// touch, built once per landing: every byte is then in one range or in none, and counted once.
 template <class Held>
 [[nodiscard]] std::vector<HeldRange> MergeHeld(const Held& held) {
+    if (held.empty()) {
+        return {};
+    }
     std::vector<HeldRange> ranges;
     ranges.reserve(held.size());
     for (const auto& [addr, size] : held) {

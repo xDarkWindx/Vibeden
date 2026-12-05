@@ -587,7 +587,7 @@ public:
     /// geometry: false for a mesh draw (B4), which has no index, vertex or transform feedback buffers.
     void UpdateGraphicsBuffers(bool is_indexed, bool geometry = true);
 
-    void UpdateComputeBuffers();
+    void UpdateComputeBuffers(bool invalidate_uniforms = true);
 
     void BindHostGeometryBuffers(bool is_indexed);
 
@@ -788,7 +788,12 @@ public:
     }
 
     void InvalidateAllUniformKeeps() noexcept {
-        if constexpr (requires { runtime.ClearUniformPool(); }) {
+        if constexpr (requires { runtime.ClearUniformPoolEntries(); }) {
+            if (uniform_pool_enabled) [[likely]] {
+                runtime.ClearUniformPoolEntries();
+                kept_page_filter.store(0, std::memory_order_relaxed);
+            }
+        } else if constexpr (requires { runtime.ClearUniformPool(); }) {
             if (uniform_pool_enabled) [[likely]] {
                 runtime.ClearUniformPool();
                 kept_page_filter.store(0, std::memory_order_relaxed);
