@@ -714,15 +714,14 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                                                      bool record_index_words,
                                                                      HandleTableStaging* staged) const {
     namespace RV = VideoCommon::RenderView;
-    // EDEN_CAPTURE_FAST=1 (experiment, docs/env-switches.md): a range inside one 4 KiB device page skips the submapped
-    // walk, and with gpu_written_lists cut a page the GPU never wrote skips the buffer cache's mutex (its bits are a
-    // sticky superset of what IsRegionGpuModified can answer true for).
+    // Single-page fast path (default on; opt-out via EDEN_CAPTURE_FAST=0): a range inside one
+    // 4 KiB device page skips the submapped walk, and with gpu_written_lists cut a page the GPU
+    // never wrote skips buffer_cache.mutex (the bits are a sticky superset of IsRegionGpuModified).
     static const bool fast_capture = [] {
         const char* v = std::getenv("EDEN_CAPTURE_FAST");
-        const bool on = v != nullptr && v[0] == '1';
-        if (on) {
-            LOG_INFO(Render_Vulkan, "[CaptureHandles] EDEN_CAPTURE_FAST=1 (experiment): single-page fast path, index "
-                                    "words not captured on posted draws");
+        const bool on = v == nullptr || v[0] != '0';
+        if (!on) {
+            LOG_INFO(Render_Vulkan, "[CaptureHandles] EDEN_CAPTURE_FAST=0: single-page fast path disabled");
         }
         return on;
     }();

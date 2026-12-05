@@ -3421,10 +3421,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         facts.texel_buffers = pipeline->HasTexelBuffers() || !pipeline->UsesSplitBody();
         // E4e: before BeginPrepare and with no cache lock held (CaptureHandles takes the buffer cache's for its lookups).
         BackStats::Mark(BackStats::PostEntry);
-        // EDEN_CAPTURE_FAST=1: the index program's words are not captured here (PrepareDraw keeps them for Compare).
+        // Index program words are not read on posted draws (default skip; opt-out via EDEN_CAPTURE_FAST=0).
         static const bool skip_index_words = [] {
             const char* v = std::getenv("EDEN_CAPTURE_FAST");
-            return v != nullptr && v[0] == '1';
+            return v == nullptr || v[0] != '0';
         }();
         const RV::LendReason capture = pipeline->CaptureHandles(
             *maxwell3d, *gpu_memory, slot.capture, !skip_index_words,
@@ -6022,7 +6022,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     // to ExactFlushComparedBytes (10.133 P1-B1): a wider clean range takes the full flush in either mode, counted as
     // uncovered, so verify covers every range on skips.
     bool verify_clean = false;
-    std::array<u8, VideoCommon::RenderView::ExactFlushComparedBytes> verify_before{};
+    std::array<u8, VideoCommon::RenderView::ExactFlushComparedBytes> verify_before;
     if (exact_query_flush != ExactQueryFlushMode::Off && addr != 0 && size != 0) [[unlikely]] {
         namespace RV = VideoCommon::RenderView;
         const bool verify = exact_query_flush == ExactQueryFlushMode::Verify;

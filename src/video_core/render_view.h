@@ -1852,7 +1852,8 @@ template <class Probe>
 
 /// docs/critical-path-study.md 10.133 P1-B1: the widest range exact_query_flush=verify compares around the catch-up. On
 /// skips only what verify can compare, so a run of verify with no mismatch covers every flush the on mode skips.
-inline constexpr std::uint64_t ExactFlushComparedBytes = 64;
+/// 256 bytes covers 256-byte QMD reads as well as smaller query/macro reads.
+inline constexpr std::uint64_t ExactFlushComparedBytes = 256;
 /// What FlushRegion does with a range once ExactFlushIsClean answered (`clean`), by mode (`verify`) and size.
 enum class ExactFlushRoute : std::uint8_t {
     CatchUp,   ///< not clean: the full flush

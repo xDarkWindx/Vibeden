@@ -2911,15 +2911,15 @@ TEST_CASE("DecideExactFlush: each input alone catches R up, in ExactFlushIsClean
 }
 
 // docs/critical-path-study.md 10.133 P1-B1.
-TEST_CASE("RouteExactFlush: on skips and verify compares only up to 64 bytes; wider clean ranges are uncovered in both",
+TEST_CASE("RouteExactFlush: on skips and verify compares only up to 256 bytes; wider clean ranges are uncovered in both",
           "[render-view]") {
     using Route = V::ExactFlushRoute;
     // The limit is the verify comparison's (a "does not change" of P1).
-    CHECK(V::ExactFlushComparedBytes == 64);
+    CHECK(V::ExactFlushComparedBytes == 256);
     for (const bool verify : {false, true}) {
         INFO(verify);
-        for (const std::uint64_t size : {std::uint64_t{1}, std::uint64_t{4}, std::uint64_t{64}, std::uint64_t{65},
-                                         std::uint64_t{4096}}) {
+        for (const std::uint64_t size : {std::uint64_t{1}, std::uint64_t{4}, std::uint64_t{64}, std::uint64_t{256},
+                                         std::uint64_t{257}, std::uint64_t{4096}}) {
             INFO(size);
             CHECK(V::RouteExactFlush(false, verify, size) == Route::CatchUp);
         }
@@ -2927,7 +2927,8 @@ TEST_CASE("RouteExactFlush: on skips and verify compares only up to 64 bytes; wi
         CHECK(V::RouteExactFlush(true, verify, 1) == covered);
         CHECK(V::RouteExactFlush(true, verify, 16) == covered);
         CHECK(V::RouteExactFlush(true, verify, 64) == covered);
-        CHECK(V::RouteExactFlush(true, verify, 65) == Route::Uncovered);
+        CHECK(V::RouteExactFlush(true, verify, 256) == covered);
+        CHECK(V::RouteExactFlush(true, verify, 257) == Route::Uncovered);
         CHECK(V::RouteExactFlush(true, verify, 0x1000) == Route::Uncovered);
     }
     // verify's totals: every candidate is either compared or uncovered; a catch-up is not a candidate.
@@ -2945,7 +2946,7 @@ TEST_CASE("RouteExactFlush: on skips and verify compares only up to 64 bytes; wi
     counts.texture = 3;
     counts.buffer = 4;
     counts.buffer_checked_clean = 5;
-    CHECK(V::FormatExactFlushVerify(counts) == "asked=9 candidates=3 (compared=2 uncovered=1, wider than 64 bytes) "
+    CHECK(V::FormatExactFlushVerify(counts) == "asked=9 candidates=3 (compared=2 uncovered=1, wider than 256 bytes) "
                                                "blocked(posted=1 active=2 tex=3 buf=4) buf_checked_clean=5");
 }
 
