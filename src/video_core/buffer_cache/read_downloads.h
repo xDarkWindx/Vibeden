@@ -24,6 +24,10 @@
 // Pure: the cache calls these under its mutex; the tests drive them alone (src/tests/video_core/read_downloads.cpp).
 namespace VideoCommon::ReadDownloads {
 
+/// High-bit tag in TakeReadDownloadTick()/WaitReadDownloadTick()/LandReadDownloads() distinguishing a
+/// dedicated side-queue timeline value from a main-queue tick.
+inline constexpr u64 kSideTickBit = u64{1} << 63;
+
 /// One copy of an entry: guest bytes [addr, addr + size) are at `offset` of the entry's staging span.
 struct Copy {
     DAddr addr;
@@ -34,6 +38,10 @@ struct Copy {
 template <class Staging>
 struct Entry {
     u64 tick{};
+    u64 side_value{}; ///< Non-zero when copied on the dedicated side queue.
+    u64 seq{};        ///< Monotonic insertion sequence across main and side queues.
+    bool verify_side{};
+    Staging verify_staging{};
     Staging staging{};
     /// The staging bytes the entry holds until it lands.
     u64 staging_bytes{};
@@ -61,6 +69,14 @@ public:
     /// Moves an entry in. Ticks do not go down (the GPU side submits each entry after the one before); an entry with a lower
     /// tick is refused (false, the entry left as it was), and the caller says it.
     [[nodiscard]] bool Push(Entry<Staging>& entry) {
+        entry.seq = ++next_seq;
+        if (entry.side_value != 0 && !entry.verify_side) {
+            if (!side_entries.empty() && entry.side_value < side_entries.back().side_value) {
+                return false;
+            }
+            side_entries.push_back(std::move(entry));
+            return true;
+        }
         if (!entries.empty() && entry.tick < entries.back().tick) {
             return false;
         }
@@ -77,6 +93,9 @@ public:
         for (Entry<Staging>& entry : entries) {
             entry.clean.Subtract(addr, size);
         }
+        for (Entry<Staging>& entry : side_entries) {
+            entry.clean.Subtract(addr, size);
+        }
     }
 
     /// Guest memory over [addr, addr + size) got newer bytes than the copies. Returns the bytes taken out of the landings.
@@ -85,22 +104,28 @@ public:
             return 0;
         }
         u64 taken = 0;
-        for (Entry<Staging>& entry : entries) {
+        const auto strip = [&](Entry<Staging>& entry) {
             entry.land.ForEachInRange(addr, size, [&taken](DAddr lower, DAddr upper) { taken += upper - lower; });
             entry.land.Subtract(addr, size);
             entry.clean.Subtract(addr, size);
             entry.required.Subtract(addr, size);
+        };
+        for (Entry<Staging>& entry : entries) {
+            strip(entry);
+        }
+        for (Entry<Staging>& entry : side_entries) {
+            strip(entry);
         }
         return taken;
     }
 
     [[nodiscard]] bool Empty() const {
-        return entries.empty();
+        return entries.empty() && side_entries.empty();
     }
     [[nodiscard]] std::size_t Size() const {
-        return entries.size();
+        return entries.size() + side_entries.size();
     }
-    /// The tick of the newest entry (0 when there is none).
+    /// The tick of the newest main entry (0 when there is none).
     [[nodiscard]] u64 NewestTick() const {
         return entries.empty() ? 0 : entries.back().tick;
     }
@@ -116,6 +141,9 @@ public:
         for (const Entry<Staging>& entry : entries) {
             entry.clean.ForEachInRange(addr, size, fresh);
         }
+        for (const Entry<Staging>& entry : side_entries) {
+            entry.clean.ForEachInRange(addr, size, fresh);
+        }
     }
 
     /// Like ForEachFresh, and marks the served bytes of each early entry as required by a waiting reader so guarded
@@ -125,31 +153,61 @@ public:
         if (size == 0) {
             return;
         }
-        for (Entry<Staging>& entry : entries) {
+        const auto claim = [&](Entry<Staging>& entry) {
             entry.clean.ForEachInRange(addr, size, [&](DAddr lower, DAddr upper) {
                 if (entry.early) {
                     entry.required.Add(lower, upper - lower);
                 }
                 fresh(lower, upper);
             });
+        };
+        for (Entry<Staging>& entry : entries) {
+            claim(entry);
+        }
+        for (Entry<Staging>& entry : side_entries) {
+            claim(entry);
         }
     }
 
-    /// The newest entry that still lands bytes of [addr, addr + size): its tick (0: none) and whether it is early. Landing
-    /// up to that tick lands every entry over the range.
+    /// The newest entry that still lands bytes of [addr, addr + size): its tick (0: none), whether it is early,
+    /// and its side_value if it can be waited/landed via the side queue without an overlapping older main entry.
     struct Newest {
         u64 tick{};
         bool early{};
+        u64 side_value{};
     };
     [[nodiscard]] Newest NewestOver(DAddr addr, u64 size) const {
         Newest newest;
         if (size == 0) {
             return newest;
         }
+        u64 best_main_seq = 0;
+        u64 best_main_tick = 0;
+        bool best_main_early = false;
         for (const Entry<Staging>& entry : entries) {
             if (entry.land.Intersects(addr, size)) {
-                newest = Newest{entry.tick, entry.early};
+                best_main_seq = entry.seq;
+                best_main_tick = entry.tick;
+                best_main_early = entry.early;
             }
+        }
+        u64 best_side_seq = 0;
+        u64 best_side_val = 0;
+        u64 best_side_tick = 0;
+        bool best_side_early = false;
+        for (const Entry<Staging>& entry : side_entries) {
+            if (entry.land.Intersects(addr, size)) {
+                best_side_seq = entry.seq;
+                best_side_val = entry.side_value;
+                best_side_tick = entry.tick;
+                best_side_early = entry.early;
+            }
+        }
+        if (best_side_seq > best_main_seq && best_main_seq == 0) {
+            return Newest{best_side_tick, best_side_early, best_side_val};
+        }
+        if (best_main_seq != 0) {
+            return Newest{best_main_tick, best_main_early, 0};
         }
         return newest;
     }
@@ -167,8 +225,48 @@ public:
         return popped;
     }
 
+    /// Takes out side-queue entries with side_value <= `side_value` that do not overlap any older pending main entry.
+    template <class Land>
+    std::size_t PopSideUpTo(u64 side_value, Land&& land) {
+        std::size_t popped = 0;
+        while (!side_entries.empty() && side_entries.front().side_value <= side_value) {
+            const Entry<Staging>& front = side_entries.front();
+            bool blocked_by_main = false;
+            if (!entries.empty()) {
+                for (const Entry<Staging>& main_e : entries) {
+                    if (main_e.seq >= front.seq) {
+                        break;
+                    }
+                    for (const Copy& c : front.copies) {
+                        if (main_e.land.Intersects(c.addr, c.size)) {
+                            blocked_by_main = true;
+                            break;
+                        }
+                    }
+                    if (blocked_by_main) {
+                        break;
+                    }
+                }
+            }
+            if (blocked_by_main) {
+                break;
+            }
+            Entry<Staging> entry = std::move(side_entries.front());
+            side_entries.pop_front();
+            land(entry);
+            ++popped;
+        }
+        return popped;
+    }
+
+    [[nodiscard]] bool HasSideEntries() const noexcept {
+        return !side_entries.empty();
+    }
+
 private:
     std::deque<Entry<Staging>> entries;
+    std::deque<Entry<Staging>> side_entries;
+    u64 next_seq{};
 };
 
 /// docs/draw-path-plan.md 32.188 (trap-early): the bound of the early copies' staging. A batch of early copies is recorded

@@ -27,6 +27,7 @@
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_side_queue.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/vulkan_common/oom_fallback.h"
@@ -972,6 +973,57 @@ u64 BufferCacheRuntime::HostReadDoneTick() {
     MasterSemaphore& semaphore = scheduler.GetMasterSemaphore();
     semaphore.Refresh();
     return semaphore.KnownGpuTick();
+}
+
+bool BufferCacheRuntime::SideCopyReady() {
+    if (side_queue_failed || !device.HasSideQueue() || !device.HasTimelineSemaphore()) {
+        return false;
+    }
+    if (!side_queue) {
+        try {
+            side_queue = std::make_unique<SideQueue>(device, scheduler.GetMasterSemaphore());
+        } catch (const std::exception& error) {
+            side_queue_failed = true;
+            LOG_ERROR(Render_Vulkan, "[SideQueue] failed to create side queue: {}", error.what());
+            return false;
+        }
+    }
+    return true;
+}
+
+u64 BufferCacheRuntime::SideCopy(u64 main_tick, std::span<const SideCopyRegion> regions) {
+    if (!side_queue || regions.empty()) {
+        return 0;
+    }
+    boost::container::small_vector<SideQueue::Copy, 8> copies;
+    copies.reserve(regions.size());
+    for (const SideCopyRegion& r : regions) {
+        copies.push_back(SideQueue::Copy{
+            .src = r.src,
+            .dst = r.dst,
+            .region = VkBufferCopy{.srcOffset = r.src_offset, .dstOffset = r.dst_offset, .size = r.size},
+        });
+    }
+    return side_queue->Submit(main_tick, copies);
+}
+
+bool BufferCacheRuntime::SideCopyDone(u64 value) {
+    return side_queue && side_queue->IsDone(value);
+}
+
+u64 BufferCacheRuntime::SideCopyDoneValue() {
+    return side_queue ? side_queue->RefreshDone() : 0;
+}
+
+void BufferCacheRuntime::WaitSideCopy(u64 value) {
+    if (side_queue) {
+        const VideoCommon::BackStats::WaitOriginScope origin{VideoCommon::GpuWaitOrigins::Origin::BufferCache};
+        side_queue->Wait(value);
+    }
+}
+
+u64 BufferCacheRuntime::QueueSubmittedTick() const noexcept {
+    return master_semaphore.QueueSubmittedTick();
 }
 
 bool BufferCacheRuntime::CanReorderUpload(const Buffer& buffer,

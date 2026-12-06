@@ -758,6 +758,13 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         LOG_INFO(Render_Vulkan, "Using dedicated present queue (graphics family {}, queue 1)",
                  graphics_family);
     }
+    if (WantsSideQueue()) {
+        const u32 side_index = (present_family == graphics_family && WantsOwnPresentQueue()) ? 2U : 1U;
+        side_queue = logical.GetQueue(graphics_family, side_index);
+        has_side_queue = true;
+        LOG_INFO(Render_Vulkan, "[SideQueue] dedicated read-back copy queue ready (graphics family {}, queue {})",
+                 graphics_family, side_index);
+    }
 
     VmaVulkanFunctions functions{};
     functions.vkGetInstanceProcAddr = dld.vkGetInstanceProcAddr;
@@ -1811,16 +1818,31 @@ bool Device::WantsOwnPresentQueue() const {
     return present_family == graphics_family && GraphicsFamilyQueueCount() >= 2;
 }
 
+bool Device::WantsSideQueue() const {
+    static const bool enabled = [] {
+        const char* v = std::getenv("EDEN_READ_SIDE_COPY");
+        return v == nullptr || v[0] != '0';
+    }();
+    if (!enabled) {
+        return false;
+    }
+    const u32 needed = WantsOwnPresentQueue() ? 3U : 2U;
+    return GraphicsFamilyQueueCount() >= needed;
+}
+
 std::vector<VkDeviceQueueCreateInfo> Device::GetDeviceQueueCreateInfos() const {
-    static constexpr std::array<float, 2> QUEUE_PRIORITIES{1.0f, 1.0f};
+    static constexpr std::array<float, 3> QUEUE_PRIORITIES{1.0f, 1.0f, 1.0f};
     const bool own_present = WantsOwnPresentQueue();
+    const bool want_side = WantsSideQueue();
 
     ::Common::unordered_set<u32> unique_queue_families{graphics_family, present_family};
     std::vector<VkDeviceQueueCreateInfo> queue_cis;
     queue_cis.reserve(unique_queue_families.size());
 
     for (const u32 queue_family : unique_queue_families) {
-        const u32 count = own_present && queue_family == graphics_family ? 2U : 1U;
+        const u32 count = queue_family == graphics_family
+                              ? (1U + (own_present ? 1U : 0U) + (want_side ? 1U : 0U))
+                              : 1U;
         queue_cis.emplace_back(VkDeviceQueueCreateInfo{
             .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
             .pNext = nullptr,

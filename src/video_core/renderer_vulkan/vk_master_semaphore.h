@@ -12,6 +12,7 @@
 #include <mutex>
 #include <thread>
 #include <queue>
+#include <vector>
 
 #include "common/common_types.h"
 #include "common/polyfill_thread.h"
@@ -62,6 +63,33 @@ public:
     VkResult SubmitQueue(vk::CommandBuffer& cmdbuf, vk::CommandBuffer& upload_cmdbuf,
                          VkSemaphore signal_semaphore, VkSemaphore wait_semaphore, u64 host_tick);
 
+    /// The newest tick vkQueueSubmit has actually submitted on the main graphics queue.
+    [[nodiscard]] u64 QueueSubmittedTick() const noexcept {
+        return queue_submitted_tick.load(std::memory_order_acquire);
+    }
+
+    /// Raw handle of the master timeline semaphore (VK_NULL_HANDLE without timeline semaphores).
+    [[nodiscard]] VkSemaphore TimelineHandle() const noexcept {
+        return semaphore ? *semaphore : VK_NULL_HANDLE;
+    }
+
+    void SetSideSemaphore(const vk::Semaphore* side) noexcept {
+        side_semaphore.store(side, std::memory_order_release);
+    }
+
+    void RequireSide(u64 value, u64 after_tick, u64 submitted);
+
+    struct SideStats {
+        u64 waits;
+        u64 unsubmitted;
+    };
+    [[nodiscard]] SideStats TakeSideStats() noexcept {
+        return SideStats{
+            .waits = side_main_waits.exchange(0, std::memory_order_relaxed),
+            .unsubmitted = side_unsubmitted.exchange(0, std::memory_order_relaxed),
+        };
+    }
+
 private:
     VkResult SubmitQueueTimeline(vk::CommandBuffer& cmdbuf, vk::CommandBuffer& upload_cmdbuf,
                                  VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
@@ -77,9 +105,23 @@ private:
 private:
     const Device& device;             ///< Device.
     vk::Semaphore semaphore;          ///< Timeline semaphore.
-    std::atomic<u64> gpu_tick{0};     ///< Current known GPU tick.
-    std::atomic<u64> current_tick{1}; ///< Current logical tick.
-    std::mutex wait_mutex;
+    std::atomic<const vk::Semaphore*> side_semaphore{nullptr};
+    struct SideWait {
+        u64 value;
+        u64 after_tick;
+    };
+    std::mutex side_mutex;
+    std::vector<SideWait> side_waits;
+    std::atomic<u64> side_pending{0};
+    u64 side_submitted{0};
+    std::atomic<u64> side_main_waits{0};
+    std::atomic<u64> queue_submitted_tick{0};
+    std::atomic<u64> side_unsubmitted{0};
+    u64 side_reported{0};
+    [[nodiscard]] u64 SideWaitValue(u64 host_tick, VkSemaphore& side_handle);
+    alignas(64) std::atomic<u64> gpu_tick{0};     ///< Current known GPU tick.
+    alignas(64) std::atomic<u64> current_tick{1}; ///< Current logical tick.
+    alignas(64) std::mutex wait_mutex;
     std::mutex free_mutex;
     std::condition_variable_any wait_cv;
     std::queue<Waitable> wait_queue;  ///< Queue for the fences to be waited on by the wait thread.

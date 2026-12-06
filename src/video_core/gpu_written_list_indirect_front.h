@@ -1235,6 +1235,7 @@ private:
     template <typename Context>
     void DryRun(Context& ctx, std::span<const std::uint32_t> params) {
         params_tagged.assign(params.size(), std::uint8_t{1});
+        bool back_owned_read = false;
         RunTagged(
             ctx.code, ctx.start, params, std::span<const std::uint8_t>{params_tagged},
             [&](std::uint32_t word) -> std::pair<std::uint32_t, bool> {
@@ -1244,10 +1245,19 @@ private:
                 if (address >= ctx.registers.size()) {
                     return {0U, false};
                 }
+                if constexpr (requires { ctx.IsRegisterBackOwned(address); }) {
+                    if (ctx.IsRegisterBackOwned(address)) {
+                        back_owned_read = true;
+                        return {0U, true};
+                    }
+                }
                 const std::uint32_t value = ctx.registers[address];
                 return {value, Holds(address, value)};
             },
             run);
+        if (back_owned_read) {
+            run.status = TaggedRun::Outcome::Escaped;
+        }
     }
 
     /// Applies the run: its emits through the engine, and where carried words are now.

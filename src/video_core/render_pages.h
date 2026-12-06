@@ -461,6 +461,8 @@ private:
 
 
 /// R, at an image registration: counts the leftover; returns true when it applies (the caller logs within a budget).
+inline thread_local std::uint64_t preparing_packet{};
+
 [[nodiscard]] inline bool ImageRegistered(std::uint64_t address, std::uint64_t size) {
     Marks* const marks = SessionLifecycle::Current().Hooks().render_pages.load(std::memory_order_acquire);
     if (marks == nullptr) {

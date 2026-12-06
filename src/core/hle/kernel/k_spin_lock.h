@@ -23,6 +23,11 @@ public:
     void Unlock();
     bool TryLock();
 
+    /// True when no thread currently holds the lock (acquire pairs with Unlock's release).
+    [[nodiscard]] bool IsFree() const noexcept {
+        return m_state.load(std::memory_order_acquire) == 0;
+    }
+
 private:
     // 0 free, 1 held, 2 held with (possible) sleepers. The scheduler lock is taken by every
     // core thousands of times a frame and held for microseconds: a contended Lock spins briefly

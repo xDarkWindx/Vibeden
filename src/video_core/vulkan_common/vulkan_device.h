@@ -294,6 +294,15 @@ public:
         return has_own_present_queue;
     }
 
+    /// Dedicated side copy queue in the graphics family (for host read-back downloads).
+    vk::Queue GetSideQueue() const {
+        return side_queue;
+    }
+
+    [[nodiscard]] bool HasSideQueue() const noexcept {
+        return has_side_queue;
+    }
+
     /// Returns main graphics queue family index.
     u32 GetGraphicsFamily() const {
         return graphics_family;
@@ -1159,6 +1168,8 @@ private:
     /// Sets up queue families.
     void SetupFamilies(VkSurfaceKHR surface);
 
+    [[nodiscard]] bool WantsSideQueue() const;
+
     /// Collects information about attached tools.
     void CollectToolingInfo();
 
@@ -1187,7 +1198,9 @@ private:
     vk::Device logical;          ///< Logical device.
     vk::Queue graphics_queue;    ///< Main graphics queue.
     vk::Queue present_queue;     ///< Main present queue.
+    vk::Queue side_queue;        ///< Dedicated read-back copy queue in graphics family.
     bool has_own_present_queue{};
+    bool has_side_queue{};
     vk::PipelineCache static_pipeline_cache;
     bool owns_static_pipeline_cache{};
     u32 instance_version{};      ///< Vulkan instance version.

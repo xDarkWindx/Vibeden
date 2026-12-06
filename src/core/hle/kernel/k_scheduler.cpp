@@ -4,7 +4,14 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
+#include <atomic>
 #include <bit>
+#include <cstdlib>
+
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 #include "common/assert.h"
 #include "common/bit_util.h"
@@ -24,7 +31,90 @@
 
 namespace Kernel {
 
+namespace {
+
+/// Per-core yield generation cache (adapted from Frizti/Fritchii EXP98, opt-out via EDEN_FAST_YIELD=0).
+/// Avoids taking the global KSpinLock scheduler lock on repeated no-op guest yields, and avoids
+/// bumping the process-wide scheduled count on no-op yields that rotated/migrated nothing.
+[[nodiscard]] bool FastYieldEnabled() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("EDEN_FAST_YIELD");
+        return v == nullptr || v[0] != '0';
+    }();
+    return enabled;
+}
+
+struct alignas(64) YieldGen {
+    std::atomic<u64> value{1};
+};
+std::array<YieldGen, Core::Hardware::NUM_CPU_CORES> g_yield_gen;
+std::atomic<bool> g_yield_gens_live{false};
+
+void BumpYieldGens(u64 mask) noexcept {
+    while (mask != 0) {
+        const auto core = static_cast<size_t>(std::countr_zero(mask));
+        mask &= mask - 1;
+        if (core < g_yield_gen.size()) {
+            auto& gen = g_yield_gen[core].value;
+            gen.store(gen.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        }
+    }
+}
+
+void NoteYieldGens(u64 mask) noexcept {
+    if (g_yield_gens_live.load(std::memory_order_relaxed)) [[likely]] {
+        BumpYieldGens(mask);
+    }
+}
+
+void NoteScheduleChange(const KThread* thread) noexcept {
+    if (!g_yield_gens_live.load(std::memory_order_relaxed)) [[unlikely]] {
+        return;
+    }
+    if (thread->IsDummyThread()) {
+        return;
+    }
+    u64 mask = thread->GetAffinityMask().GetAffinityMask();
+    if (const s32 core = thread->GetActiveCore(); core >= 0) {
+        mask |= u64{1} << core;
+    }
+    BumpYieldGens(mask);
+}
+
+[[nodiscard]] u64 YieldGenOf(s32 core) noexcept {
+    return g_yield_gen[static_cast<size_t>(core)].value.load(std::memory_order_relaxed);
+}
+
+void YieldCpuPause() noexcept {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+    _mm_pause();
+#elif defined(__aarch64__)
+    asm volatile("yield");
+#endif
+}
+
+[[nodiscard]] bool YieldIsKnownNoOp(KernelCore& kernel, const KThread& cur, u8 kind) noexcept {
+    const s32 core = cur.GetYieldCore();
+    if (core < 0 || cur.GetYieldKind() < kind) {
+        return false;
+    }
+    const auto& lock = kernel.GlobalSchedulerContext().SchedulerLock();
+    if (lock.IsFree()) [[likely]] {
+        return YieldGenOf(core) == cur.GetYieldGen();
+    }
+    for (int spin = 0; spin < 64; ++spin) {
+        YieldCpuPause();
+        if (lock.IsFree()) {
+            return YieldGenOf(core) == cur.GetYieldGen();
+        }
+    }
+    return false;
+}
+
+} // Anonymous namespace
+
 static void IncrementScheduledCount(Kernel::KThread* thread) {
+    NoteScheduleChange(thread);
     if (auto process = thread->GetOwnerProcess(); process) {
         process->IncrementScheduledCount();
     }
@@ -270,6 +360,7 @@ u64 KScheduler::UpdateHighestPriorityThreadsImpl(KernelCore& kernel) {
                     // The suggested thread isn't bound to its core, so we can migrate it!
                     suggested->SetActiveCore(core_id);
                     priority_queue.ChangeCore(suggested_core, suggested);
+                    NoteScheduleChange(suggested);
                     top_threads[core_id] = suggested;
                     cores_needing_scheduling |= kernel.Scheduler(core_id).UpdateHighestPriorityThread(kernel, top_threads[core_id]);
                     break;
@@ -299,6 +390,7 @@ u64 KScheduler::UpdateHighestPriorityThreadsImpl(KernelCore& kernel) {
                         // Perform the migration.
                         suggested->SetActiveCore(core_id);
                         priority_queue.ChangeCore(candidate_core, suggested);
+                        NoteScheduleChange(suggested);
                         top_threads[core_id] = suggested;
                         cores_needing_scheduling |= kernel.Scheduler(core_id).UpdateHighestPriorityThread(kernel, top_threads[core_id]);
                         break;
@@ -572,6 +664,8 @@ void KScheduler::OnThreadAffinityMaskChanged(KernelCore& kernel, KThread* thread
     if (thread->GetRawState() == ThreadState::Runnable) {
         GetPriorityQueue(kernel).ChangeAffinityMask(old_core, old_affinity, thread);
         IncrementScheduledCount(thread);
+        NoteYieldGens(old_affinity.GetAffinityMask() |
+                      (old_core >= 0 ? u64{1} << old_core : u64{0}));
         SetSchedulerUpdateNeeded(kernel);
     }
 }
@@ -683,8 +777,12 @@ void KScheduler::YieldWithoutCoreMigration(KernelCore& kernel) {
     KThread& cur_thread = GetCurrentThread(kernel);
     KProcess& cur_process = GetCurrentProcess(kernel);
 
-    // If the thread's yield count matches, there's nothing for us to do.
-    if (cur_thread.GetYieldScheduleCount() == cur_process.GetScheduledCount()) {
+    const bool fast_yield = FastYieldEnabled();
+    if (fast_yield) {
+        if (YieldIsKnownNoOp(kernel, cur_thread, 1)) {
+            return;
+        }
+    } else if (cur_thread.GetYieldScheduleCount() == cur_process.GetScheduledCount()) {
         return;
     }
 
@@ -695,19 +793,29 @@ void KScheduler::YieldWithoutCoreMigration(KernelCore& kernel) {
     {
         KScopedSchedulerLock sl{kernel};
 
+        if (fast_yield && !g_yield_gens_live.load(std::memory_order_relaxed)) [[unlikely]] {
+            g_yield_gens_live.store(true, std::memory_order_relaxed);
+        }
+
         const auto cur_state = cur_thread.GetRawState();
         if (cur_state == ThreadState::Runnable) {
+            const s32 core_id = cur_thread.GetActiveCore();
             // Put the current thread at the back of the queue.
             KThread* next_thread = priority_queue.MoveToScheduledBack(std::addressof(cur_thread));
-            IncrementScheduledCount(std::addressof(cur_thread));
 
             // If the next thread is different, we have an update to perform.
             if (next_thread != std::addressof(cur_thread)) {
+                IncrementScheduledCount(std::addressof(cur_thread));
                 SetSchedulerUpdateNeeded(kernel);
             } else {
-                // Otherwise, set the thread's yield count so that we won't waste work until the
-                // process is scheduled again.
+                // No-op yield: stamp thread without invalidating other cores' yield caches.
+                if (!fast_yield) {
+                    IncrementScheduledCount(std::addressof(cur_thread));
+                }
                 cur_thread.SetYieldScheduleCount(cur_process.GetScheduledCount());
+                if (fast_yield && core_id >= 0 && core_id < static_cast<s32>(g_yield_gen.size())) {
+                    cur_thread.SetYieldCache(core_id, YieldGenOf(core_id), 1);
+                }
             }
         }
     }
@@ -722,8 +830,12 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
     KThread& cur_thread = GetCurrentThread(kernel);
     KProcess& cur_process = GetCurrentProcess(kernel);
 
-    // If the thread's yield count matches, there's nothing for us to do.
-    if (cur_thread.GetYieldScheduleCount() == cur_process.GetScheduledCount()) {
+    const bool fast_yield = FastYieldEnabled();
+    if (fast_yield) {
+        if (YieldIsKnownNoOp(kernel, cur_thread, 2)) {
+            return;
+        }
+    } else if (cur_thread.GetYieldScheduleCount() == cur_process.GetScheduledCount()) {
         return;
     }
 
@@ -734,6 +846,10 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
     {
         KScopedSchedulerLock sl{kernel};
 
+        if (fast_yield && !g_yield_gens_live.load(std::memory_order_relaxed)) [[unlikely]] {
+            g_yield_gens_live.store(true, std::memory_order_relaxed);
+        }
+
         const auto cur_state = cur_thread.GetRawState();
         if (cur_state == ThreadState::Runnable) {
             // Get the current active core.
@@ -741,7 +857,9 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
 
             // Put the current thread at the back of the queue.
             KThread* next_thread = priority_queue.MoveToScheduledBack(std::addressof(cur_thread));
-            IncrementScheduledCount(std::addressof(cur_thread));
+            if (!fast_yield) {
+                IncrementScheduledCount(std::addressof(cur_thread));
+            }
 
             // While we have a suggested thread, try to migrate it!
             bool recheck = false;
@@ -791,11 +909,17 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
             // If we still have a suggestion or the next thread is different, we have an update to
             // perform.
             if (suggested != nullptr || next_thread != std::addressof(cur_thread)) {
+                if (fast_yield) {
+                    IncrementScheduledCount(std::addressof(cur_thread));
+                }
                 SetSchedulerUpdateNeeded(kernel);
             } else if (!recheck) {
-                // Otherwise if we don't need to re-check, set the thread's yield count so that we
-                // won't waste work until the process is scheduled again.
+                // Otherwise if we don't need to re-check, stamp the thread so repeated no-op yields
+                // return lock-free until this core's scheduling changes.
                 cur_thread.SetYieldScheduleCount(cur_process.GetScheduledCount());
+                if (fast_yield && core_id >= 0 && core_id < static_cast<s32>(g_yield_gen.size())) {
+                    cur_thread.SetYieldCache(core_id, YieldGenOf(core_id), 2);
+                }
             }
         }
     }

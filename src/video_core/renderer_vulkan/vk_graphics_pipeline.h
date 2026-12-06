@@ -307,8 +307,9 @@ private:
                        const void* descriptor_data, u64 descriptor_generation);
 
     const VideoCommon::CompactTextureTable* LookupOrDecodeSharedCbufArray(
-        const Shader::TextureDescriptor& desc, u64 span, bool via_header_index,
-        std::span<const u8> view, bool stats, VideoCommon::CompactTextureStats& compact_stats);
+        const Shader::TextureDescriptor& desc, u64 primary_inside, u64 secondary_inside,
+        bool via_header_index, std::span<const u8> view, bool stats,
+        VideoCommon::CompactTextureStats& compact_stats);
 
     void MakePipeline(VkRenderPass render_pass);
 

@@ -863,18 +863,22 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr req
                     if (stats) {
                         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_missed, 1);
                     }
-                } else if (served.tick != 0) {
+                } else if (served.tick != 0 || served.side_value != 0) {
                     // Served by entries in flight: the reader waits for the newest over its bytes (its own entry, if
                     // the pages read before made one, is newer and lands them too).
                     if (last_read_download_tick == 0) {
-                        last_read_download_tick = served.tick;
-                        if constexpr (requires { runtime.SubmitForHostRead(); }) {
-                            if (served.tick >= runtime.CurrentTick()) [[unlikely]] {
-                                // Not submitted yet (the hook that recorded it flushes after its locks; never expected
-                                // here): submitted now, so the reader's wait can end.
-                                (void)runtime.SubmitForHostRead();
-                                if (stats) {
-                                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_late_submits, 1);
+                        if (served.side_value != 0) {
+                            last_read_download_tick = VideoCommon::ReadDownloads::kSideTickBit | served.side_value;
+                        } else {
+                            last_read_download_tick = served.tick;
+                            if constexpr (requires { runtime.SubmitForHostRead(); }) {
+                                if (served.tick >= runtime.CurrentTick()) [[unlikely]] {
+                                    // Not submitted yet (the hook that recorded it flushes after its locks; never expected
+                                    // here): submitted now, so the reader's wait can end.
+                                    (void)runtime.SubmitForHostRead();
+                                    if (stats) {
+                                        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_late_submits, 1);
+                                    }
                                 }
                             }
                         }
@@ -1144,10 +1148,39 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
             return 0;
         }
         VideoCommon::ReadDownloads::Entry<Async_Buffer> entry;
-        // Deferred: freed only after the reader landed it (the death ring, at the next TickFrame).
         entry.staging = runtime.DownloadStagingBuffer(copies.total_size_bytes, true);
         entry.staging_bytes = copies.total_size_bytes;
         entry.early = early;
+
+        bool do_side = false;
+        bool do_main = true;
+        u64 side_writer_tick = 0;
+        if constexpr (requires { runtime.SideCopyReady(); }) {
+            if (side_copy_mode >= 1 && !early) {
+                const u64 current_tick = runtime.CurrentTick();
+                u64 wtick = 0;
+                if (!FindNewestWriterTick(copies, wtick)) {
+                    ++side_copy_counters.main_no_mark;
+                } else if (wtick >= current_tick) {
+                    ++side_copy_counters.main_open_tick;
+                } else if (wtick > runtime.QueueSubmittedTick()) {
+                    ++side_copy_counters.main_not_queued;
+                } else if (runtime.SideCopyReady()) {
+                    do_side = true;
+                    side_writer_tick = wtick;
+                    do_main = (side_copy_mode == 2);
+                } else {
+                    ++side_copy_counters.main_other;
+                }
+            }
+        }
+
+        std::optional<Async_Buffer> verify_staging;
+        if (do_side && side_copy_mode == 2) {
+            verify_staging = runtime.DownloadStagingBuffer(copies.total_size_bytes, true);
+        }
+
+        boost::container::small_vector<typename P::Runtime::SideCopyRegion, 8> side_regions;
         for (size_t first = 0; first < copies.copies.size();) {
             size_t end = first;
             const BufferId buffer_id = copies.copies[first].buffer_id;
@@ -1155,20 +1188,34 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
             Buffer& buffer = slot_buffers[buffer_id];
             while (end < copies.copies.size() && copies.copies[end].buffer_id == buffer_id) {
                 BufferCopy copy = copies.copies[end].copy;
+                const u64 rel_dst = copy.dst_offset;
                 entry.AddCopy(buffer.CpuAddr() + copy.src_offset, copy.dst_offset, copy.size);
                 copy.dst_offset += entry.staging.offset;
                 buffer.MarkUsage(copy.src_offset, copy.size);
-                run.push_back(copy);
+                if (do_main) {
+                    run.push_back(copy);
+                }
+                if constexpr (requires { runtime.SideCopyReady(); }) {
+                    if (do_side) {
+                        const Async_Buffer& target = verify_staging ? *verify_staging : entry.staging;
+                        side_regions.push_back({
+                            .src = buffer.Handle(),
+                            .dst = target.buffer,
+                            .src_offset = copy.src_offset,
+                            .dst_offset = target.offset + rel_dst,
+                            .size = copy.size,
+                        });
+                    }
+                }
                 ++end;
             }
-            runtime.CopyBuffer(entry.staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
-            ++groups;
+            if (do_main) {
+                runtime.CopyBuffer(entry.staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+                ++groups;
+            }
             first = end;
         }
         if (download_lots_positional && !lot_ring.Empty()) [[unlikely]] {
-            // docs/critical-path-study.md 10.159 SB2-B2 for the early copy and the read downloads (download_lots=positional):
-            // the GPU writes waiting in a lot after this thread's position are not the bytes these copies take; their
-            // landing leaves them GPU-written, as ReadDownloads::GpuRewrote does for a write after the copy.
             const u64 position = LotSeat().position;
             u64 later = 0;
             for (const VideoCommon::ReadDownloads::Copy& copy : entry.copies) {
@@ -1180,22 +1227,80 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_lots_later_bytes, later);
             }
         }
-        // docs/draw-path-plan.md 32.188: an early entry goes with the next submission (its hook flushes after the locks).
-        entry.tick = early ? runtime.CurrentTick() : runtime.SubmitForHostRead();
-        const u64 tick = entry.tick;
+        u64 side_value = 0;
+        if constexpr (requires { runtime.SideCopyReady(); }) {
+            if (do_side) {
+                side_value = runtime.SideCopy(side_writer_tick, side_regions);
+                if (side_value != 0) {
+                    ++side_copy_counters.side_submitted;
+                    entry.side_value = side_value;
+                    if (verify_staging) {
+                        entry.verify_side = true;
+                        entry.verify_staging = *verify_staging;
+                    }
+                } else {
+                    ++side_copy_counters.main_other;
+                    if (verify_staging) {
+                        async_buffers_death_ring.emplace_back(*verify_staging);
+                    }
+                    if (!do_main) {
+                        // Side submit refused (e.g. main_tick not yet submitted): record on main queue.
+                        for (size_t first = 0; first < copies.copies.size();) {
+                            size_t end = first;
+                            const BufferId buffer_id = copies.copies[first].buffer_id;
+                            boost::container::small_vector<BufferCopy, 4> run;
+                            Buffer& buffer = slot_buffers[buffer_id];
+                            while (end < copies.copies.size() && copies.copies[end].buffer_id == buffer_id) {
+                                BufferCopy copy = copies.copies[end].copy;
+                                copy.dst_offset += entry.staging.offset;
+                                run.push_back(copy);
+                                ++end;
+                            }
+                            runtime.CopyBuffer(entry.staging.buffer, buffer,
+                                               std::span<BufferCopy>(run.data(), run.size()), true);
+                            ++groups;
+                            first = end;
+                        }
+                        do_main = true;
+                    }
+                }
+            }
+            if (side_copy_mode >= 1 && !early) {
+                const u64 total_ops = side_copy_counters.side_submitted + side_copy_counters.main_open_tick +
+                                      side_copy_counters.main_not_queued + side_copy_counters.main_no_mark +
+                                      side_copy_counters.main_other;
+                if (total_ops == 1 || (total_ops != 0 && (total_ops & 511) == 0)) {
+                    LOG_INFO(HW_GPU,
+                             "[SideQueue] mode={} side={} main_open={} main_not_queued={} main_no_mark={} main_other={} verify_ok={} verify_mismatches={}",
+                             side_copy_mode, side_copy_counters.side_submitted, side_copy_counters.main_open_tick,
+                             side_copy_counters.main_not_queued, side_copy_counters.main_no_mark,
+                             side_copy_counters.main_other, side_copy_counters.verify_ok,
+                             side_copy_counters.verify_mismatches);
+                }
+            }
+        }
+        const bool side_only = side_value != 0 && !entry.verify_side;
+        entry.tick = side_only ? runtime.CurrentTick()
+                               : (early ? runtime.CurrentTick() : runtime.SubmitForHostRead());
+        const u64 tick = side_only ? (VideoCommon::ReadDownloads::kSideTickBit | side_value) : entry.tick;
         const u64 staging_bytes = entry.staging_bytes;
         if (!read_downloads.Push(entry)) [[unlikely]] {
-            // Never expected (each entry is submitted after the one before): landed here, synchronously.
             static Common::LogBudget budget{8};
             if (const auto note = budget.Next(); note.log) {
                 LOG_ERROR(HW_GPU, "[ReadBack] read download tick {} below the newest in flight {}; landed at once; {} in "
-                                  "this session", tick, read_downloads.NewestTick(), note.total);
+                                  "this session", entry.tick, read_downloads.NewestTick(), note.total);
             }
-            if (early) {
-                (void)runtime.SubmitForHostRead(); // its tick was the open one: the wait below needs it submitted
+            if (side_only) {
+                if constexpr (requires { runtime.WaitSideCopy(side_value); }) {
+                    runtime.WaitSideCopy(side_value);
+                }
+            } else {
+                if (early) {
+                    (void)runtime.SubmitForHostRead();
+                }
+                runtime.WaitForHostRead(entry.tick);
             }
-            runtime.WaitForHostRead(tick);
-            read_download_staging_bytes += staging_bytes; // LandReadDownload takes it out
+            read_download_staging_bytes += staging_bytes;
             LandReadDownload(entry);
             return 0;
         }
@@ -1208,6 +1313,38 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
         return tick;
     } else {
         return 0;
+    }
+}
+
+template <class P>
+void BufferCache<P>::VerifySideEntry(VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        if (!entry.verify_side) {
+            return;
+        }
+        if constexpr (requires { runtime.WaitSideCopy(entry.side_value); }) {
+            runtime.WaitSideCopy(entry.side_value);
+        }
+        const u8* const main_base = VideoCommon::ReadDownload(runtime, entry.staging, [] {}).data();
+        const u8* const side_base = VideoCommon::ReadDownload(runtime, entry.verify_staging, [] {}).data();
+        bool differed = false;
+        for (const VideoCommon::ReadDownloads::Copy& c : entry.copies) {
+            if (std::memcmp(main_base + c.offset, side_base + c.offset, c.size) != 0) {
+                differed = true;
+                ++side_copy_counters.verify_mismatches;
+                static Common::LogBudget budget{16};
+                if (const auto note = budget.Next(); note.log) {
+                    LOG_ERROR(HW_GPU, "[SideQueue] VERIFY MISMATCH: addr={:#x} size={} side_val={} tick={} ({} so far)",
+                              c.addr, c.size, entry.side_value, entry.tick, note.total);
+                }
+                break;
+            }
+        }
+        if (!differed) {
+            ++side_copy_counters.verify_ok;
+        }
+        async_buffers_death_ring.emplace_back(entry.verify_staging);
+        entry.verify_side = false;
     }
 }
 
@@ -1294,6 +1431,9 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
         }
         if (landed.landing.landed_required_only) {
             entry.required.ForEach([this](DAddr lower, DAddr upper) { early_landed.Subtract(lower, upper - lower); });
+        }
+        if (entry.verify_side) [[unlikely]] {
+            VerifySideEntry(entry);
         }
         async_buffers_death_ring.emplace_back(entry.staging);
         read_download_staging_bytes -= (std::min)(read_download_staging_bytes, entry.staging_bytes);
@@ -1550,6 +1690,9 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
             if (batch.entries[index].landing.landed_required_only) {
                 entry.required.ForEach([this](DAddr lower, DAddr upper) { early_landed.Subtract(lower, upper - lower); });
             }
+            if (entry.verify_side) [[unlikely]] {
+                VerifySideEntry(entry);
+            }
             async_buffers_death_ring.emplace_back(entry.staging);
             read_download_staging_bytes -= (std::min)(read_download_staging_bytes, entry.staging_bytes);
             ReportReadLanding(entry, batch.entries[index], stats);
@@ -1641,8 +1784,8 @@ bool BufferCache<P>::RecordEarlyDownloads() {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_entries, 1);
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_bytes, bytes);
         }
-        // A refused entry (tick 0) was landed at once, submitted and waited for: nothing left to flush.
-        return tick != 0;
+        // Only flush the main queue if the early entry was recorded on the main queue (not SideQueue).
+        return tick != 0 && (tick & VideoCommon::ReadDownloads::kSideTickBit) == 0;
     } else {
         return false;
     }
@@ -1653,12 +1796,19 @@ void BufferCache<P>::CheckEarlyLanded(DAddr device_addr, u64 size) {
     if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
         // docs/draw-path-plan.md 32.188 (trap-early-check; after EDEN_NX2_READ_CHECK of xLichx 1d471c6, smaller: the
         // early bytes a read finds landed are compared with the GPU's bytes now). The entries over the range land first.
-        if (const auto newest = read_downloads.NewestOver(device_addr, size); newest.tick != 0) {
-            if (newest.tick >= runtime.CurrentTick()) {
-                (void)runtime.SubmitForHostRead();
+        if (const auto newest = read_downloads.NewestOver(device_addr, size);
+            newest.tick != 0 || newest.side_value != 0) {
+            if (newest.side_value != 0) {
+                const u64 token = VideoCommon::ReadDownloads::kSideTickBit | newest.side_value;
+                WaitReadDownloadTick(token);
+                (void)LandReadDownloads(token);
+            } else {
+                if (newest.tick >= runtime.CurrentTick()) {
+                    (void)runtime.SubmitForHostRead();
+                }
+                runtime.WaitForHostRead(newest.tick);
+                (void)LandReadDownloads(newest.tick);
             }
-            runtime.WaitForHostRead(newest.tick);
-            (void)LandReadDownloads(newest.tick);
         }
         if (early_landed.Empty()) {
             return;

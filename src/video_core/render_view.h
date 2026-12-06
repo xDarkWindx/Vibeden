@@ -873,6 +873,8 @@ struct BlockCapture {
     std::uint32_t key{};
     std::uint64_t base{};             ///< a table: its validated base; an array: 0
     std::uint64_t past_bound_bytes{}; ///< an array: bytes past the bound buffer, read as zero (the statistic)
+    std::uint32_t primary_inside_bytes{};
+    std::uint32_t secondary_inside_bytes{};
     std::size_t offset{};
     std::size_t size{};
 };
@@ -929,6 +931,8 @@ public:
         block.key = key;
         block.base = 0;
         block.past_bound_bytes = 0;
+        block.primary_inside_bytes = 0;
+        block.secondary_inside_bytes = 0;
         block.offset = arena_used;
         block.size = 0;
         sealed = false;
@@ -1258,12 +1262,13 @@ enum class CatchUpSite : std::uint8_t {
 /// Dispatch (docs/critical-path-study.md 10.153 DC3, posted_dispatch=on): a direct compute dispatch whose buffer half E ran;
 /// R replays E's segment before, runs the texture half and the dispatch, then replays the segment after.
 /// Fence: posted_fence=post (docs/critical-path-study.md 10.176 item 2, FN2), a sync point or a reference fence R signals.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit, BufferOp, Dispatch, Fence };
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle, Blit, BufferOp, Dispatch, Fence, ListSnapshot };
 
-/// These three packets post without filling a view update. An update filled for any other packet must
+/// These packets post without filling a view update. An update filled for any other packet must
 /// be applied, since filling consumes pending register and binding changes and moves render-owned flags.
 [[nodiscard]] constexpr bool PacketCarriesViewUpdate(PacketKind kind) noexcept {
-    return kind != PacketKind::CarriedOnly && kind != PacketKind::WaitForIdle && kind != PacketKind::BufferOp;
+    return kind != PacketKind::CarriedOnly && kind != PacketKind::WaitForIdle && kind != PacketKind::BufferOp &&
+           kind != PacketKind::ListSnapshot;
 }
 
 /// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): a samples-counter reset or report E accepted for R that rides in the

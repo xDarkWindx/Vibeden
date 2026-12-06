@@ -77,13 +77,18 @@ void ListSlotBuffer::Snapshot(VkBuffer src, VkDeviceSize src_offset, u32 count, 
     }
     Prepare();
     draw_built[slot] = false;
+    RecordSnapshot(src, src_offset, count, slot);
+}
+
+void ListSlotBuffer::RecordSnapshot(VkBuffer src, VkDeviceSize src_offset, u32 count, u32 slot) {
+    if (!buffer || src == VK_NULL_HANDLE || slot >= LI::SlotCount || count == 0 || count > LI::SlotWords) {
+        return;
+    }
     const VkDeviceSize base = VkDeviceSize{slot} * SlotBytes;
     std::array<VkBufferCopy, 4> copies{};
     u32 regions = 0;
     copies[regions++] = VkBufferCopy{src_offset, base, VkDeviceSize{count} * sizeof(u32)};
     if (count == LI::SlotWords) {
-        // The grid as DispatchNativeCompute takes it: height and depth are 16 bits; the upper halves of their words in
-        // the slot stay 0 from the fill (Prepare).
         copies[regions++] = VkBufferCopy{src_offset, base + DispatchOffset, 4};
         copies[regions++] = VkBufferCopy{src_offset + 4, base + DispatchOffset + 4, 2};
         copies[regions++] = VkBufferCopy{src_offset + 8, base + DispatchOffset + 8, 2};
@@ -197,13 +202,21 @@ void ListSlotBuffer::SnapshotDraw(VkBuffer src, VkDeviceSize src_offset, u32 slo
     Prepare();
     draw_words[slot] = words;
     draw_built[slot] = true;
+    RecordSnapshotDraw(src, src_offset, slot, words);
+}
+
+void ListSlotBuffer::RecordSnapshotDraw(VkBuffer src, VkDeviceSize src_offset, u32 slot, LI::DrawWords words) {
+    if (!buffer || src == VK_NULL_HANDLE || slot >= LI::SlotCount || words.count >= LI::DrawCallWords ||
+        words.first >= LI::DrawCallWords) {
+        return;
+    }
     const VkDeviceSize base = VkDeviceSize{slot} * SlotBytes;
-    // The raw words (Read), and the vertex count and first vertex of the draw command; the instance count (1) and the
-    // first instance (0) are filled in the same recording, so that no earlier use of the slot shows through.
-    const std::array<VkBufferCopy, 3> copies{
+    // Raw words, VkDrawIndirectCommand ({count, 1, first, 0}), and VkDrawMeshTasksIndirectCommandEXT ({count, 1, 1}).
+    const std::array<VkBufferCopy, 4> copies{
         VkBufferCopy{src_offset, base, VkDeviceSize{LI::DrawCallWords} * sizeof(u32)},
         VkBufferCopy{src_offset + VkDeviceSize{words.count} * sizeof(u32), base + DrawOffset, sizeof(u32)},
         VkBufferCopy{src_offset + VkDeviceSize{words.first} * sizeof(u32), base + DrawOffset + 8, sizeof(u32)},
+        VkBufferCopy{src_offset + VkDeviceSize{words.count} * sizeof(u32), base + MeshDrawOffset, sizeof(u32)},
     };
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([src, dst = *buffer, copies, base](vk::CommandBuffer cmdbuf) {
@@ -211,6 +224,7 @@ void ListSlotBuffer::SnapshotDraw(VkBuffer src, VkDeviceSize src_offset, u32 slo
         cmdbuf.CopyBuffer(src, dst, std::span<const VkBufferCopy>{copies});
         cmdbuf.FillBuffer(dst, base + DrawOffset + 4, sizeof(u32), 1);
         cmdbuf.FillBuffer(dst, base + DrawOffset + 12, sizeof(u32), 0);
+        cmdbuf.FillBuffer(dst, base + MeshDrawOffset + 4, sizeof(u32) * 2, 1);
         BarrierAfterWrite(cmdbuf);
     });
 }
@@ -231,6 +245,8 @@ void ListSlotBuffer::SnapshotDrawWords(std::span<const u32, 2> raw, u32 slot, LI
         for (u32 k = 0; k < 4; ++k) {
             cmdbuf.FillBuffer(dst, base + DrawOffset + VkDeviceSize{k} * sizeof(u32), sizeof(u32), values[2 + k]);
         }
+        cmdbuf.FillBuffer(dst, base + MeshDrawOffset, sizeof(u32), values[2]);
+        cmdbuf.FillBuffer(dst, base + MeshDrawOffset + 4, sizeof(u32) * 2, 1);
         BarrierAfterWrite(cmdbuf);
     });
 }
@@ -244,6 +260,10 @@ std::optional<LI::DrawWords> ListSlotBuffer::DrawCommand(u32 slot) const {
 
 std::pair<VkBuffer, VkDeviceSize> ListSlotBuffer::DrawArguments(u32 slot) const {
     return {buffer ? *buffer : VkBuffer{VK_NULL_HANDLE}, VkDeviceSize{slot} * SlotBytes + DrawOffset};
+}
+
+std::pair<VkBuffer, VkDeviceSize> ListSlotBuffer::MeshDrawArguments(u32 slot) const {
+    return {buffer ? *buffer : VkBuffer{VK_NULL_HANDLE}, VkDeviceSize{slot} * SlotBytes + MeshDrawOffset};
 }
 
 } // namespace Vulkan

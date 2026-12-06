@@ -29,9 +29,10 @@ class Scheduler;
 /// back drained, Read), outside a render pass, between full barriers.
 class ListSlotBuffer {
 public:
-    static constexpr u32 SlotBytes = 48;
+    static constexpr u32 SlotBytes = 64;
     static constexpr u32 DispatchOffset = 16;
     static constexpr u32 DrawOffset = 32;
+    static constexpr u32 MeshDrawOffset = 48;
 
     explicit ListSlotBuffer(MemoryAllocator& memory_allocator_, Scheduler& scheduler_);
     ~ListSlotBuffer();
@@ -60,6 +61,27 @@ public:
     [[nodiscard]] std::optional<VideoCommon::ListIndirect::DrawWords> DrawCommand(u32 slot) const;
     /// The buffer and offset of `slot`'s VkDrawIndirectCommand.
     [[nodiscard]] std::pair<VkBuffer, VkDeviceSize> DrawArguments(u32 slot) const;
+    /// The buffer and offset of `slot`'s VkDrawMeshTasksIndirectCommandEXT ({count, 1, 1}).
+    [[nodiscard]] std::pair<VkBuffer, VkDeviceSize> MeshDrawArguments(u32 slot) const;
+
+    [[nodiscard]] bool HasBuffer() const noexcept {
+        return static_cast<bool>(buffer);
+    }
+    void MarkDrawCommand(u32 slot, VideoCommon::ListIndirect::DrawWords words) noexcept {
+        if (slot < VideoCommon::ListIndirect::SlotCount) {
+            draw_words[slot] = words;
+            draw_built[slot] = true;
+        }
+    }
+    void ClearDrawCommand(u32 slot) noexcept {
+        if (slot < VideoCommon::ListIndirect::SlotCount) {
+            draw_built[slot] = false;
+        }
+    }
+    /// R-thread recording of Snapshot / SnapshotDraw (buffer already created; draw_words already set by E).
+    void RecordSnapshot(VkBuffer src, VkDeviceSize src_offset, u32 count, u32 slot);
+    void RecordSnapshotDraw(VkBuffer src, VkDeviceSize src_offset, u32 slot,
+                            VideoCommon::ListIndirect::DrawWords words);
 
 private:
     /// The slots' buffer, created on first use and filled with zeros (the upper halves of height and depth stay 0).

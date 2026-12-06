@@ -280,7 +280,8 @@ private:
     template <typename Func>
     /// `indirect`: a mesh pipeline refuses the draw (B4, S15.37 contract 3); `instances`: a mesh draw launches its
     /// groups once (counted in [Mesh]). Arguments, not members, so no caller inherits the previous draw's (Smell-D6).
-    void PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&&, const DrawLookup* lookup = nullptr);
+    void PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&&, const DrawLookup* lookup = nullptr,
+                     bool allow_carried_mesh = false);
 
     /// docs/draw-path-plan.md 16.1 (policy diag_skip): the bookkeeping a skipped Draw, DrawIndirect or DispatchCompute
     /// still does, so that the statistics report and the work ticks go on without the draw.
@@ -332,15 +333,20 @@ private:
     /// E4d: one posted draw by value, and the slots (vk_rasterizer.cpp).
     struct PostedSlot;
     struct PostedDraws;
-    /// E4d, E: posts a plain draw (render_thread=on) or returns false with its lend reason counted.
-    bool TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup);
+    struct CarriedIndirectArgs {
+        VkBuffer buffer{VK_NULL_HANDLE};
+        VkDeviceSize offset{};
+    };
+    /// E4d, E: posts a plain (or carried indirect) draw (render_thread=on) or returns false with its lend reason counted.
+    bool TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup,
+                     std::optional<CarriedIndirectArgs> carried_indirect = std::nullopt);
     void DrawDirect(bool is_indexed, u32 instance_count, const DrawLookup* lookup);
     /// docs/critical-path-study.md 8.6, SL-5, the draw kind: a non-indexed draw whose parameters name a slot (only with
-    /// the slots). True: drawn indirectly from the slot's draw command (lent to the render thread when it runs); false:
+    /// the slots). True: drawn indirectly from the slot's draw command (posted to the render thread when possible); false:
     /// the words were read back into the draw state (counted by reason), and the caller draws as before.
     bool DrawCarried(u32 instance_count);
     /// The indirect draw from `slot`'s draw command, on the thread that owns the draw (`lookup`: E's, reused).
-    void DrawCarriedDirect(u32 slot, const DrawLookup* lookup);
+    void DrawCarriedDirect(u32 slot, const DrawLookup* lookup, bool is_mesh = false);
     /// Replaces the draw state's placeholders by their words, read back from the slots (waits for the host GPU).
     void ReadCarriedDraw(VideoCommon::ListIndirect::DrawReadBack reason);
     /// SnapshotListWords and SnapshotListDraw (`draw`: the draw kind's command words).

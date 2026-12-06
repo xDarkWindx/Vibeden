@@ -1069,9 +1069,13 @@ struct ListDrawContext {
     LI::SlotTable& slot_table;
     VideoCommon::GpuSplit& split;
     VideoCore::RasterizerInterface* rasterizer;
+    const VideoCommon::MacroOnBack::Ownership* owner{};
     const Write& write;
     const Set& set;
 
+    [[nodiscard]] bool IsRegisterBackOwned(u32 method) const {
+        return owner != nullptr && owner->RegisterUntil(method) != 0;
+    }
     void Emit(u32 method, u32 value) const {
         write(method, value);
     }
@@ -1088,7 +1092,8 @@ struct ListDrawContext {
 
 template <typename Write, typename Set>
 ListDrawContext(std::span<const LI::MacroInstruction>, u32, std::span<const u32>, std::span<const u32>,
-                LI::SlotTable&, VideoCommon::GpuSplit&, VideoCore::RasterizerInterface*, const Write&, const Set&)
+                LI::SlotTable&, VideoCommon::GpuSplit&, VideoCore::RasterizerInterface*,
+                const VideoCommon::MacroOnBack::Ownership*, const Write&, const Set&)
     -> ListDrawContext<Write, Set>;
 
 } // Anonymous namespace
@@ -1116,26 +1121,19 @@ LI::FallBack Maxwell3D::FrontTakeListDraw(Core::System& system, VideoCommon::Gpu
         return LI::FallBack::ShadowReplay;
     }
     if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off) {
-        // Experiment EDEN_LIST_DRAW_FRONT=1 (docs/critical-path-study.md 10.125, X4): the registers the call reads and
-        // writes are the front's own while no copy is the back's (Ownership::Any, front thread only), so the carry
-        // needs the fall back only while a back-run call owns one. Off (the default): always the fall back, as before.
-        static const bool owner_only = [] {
+        // Carry indirect list draws under macro_on_back by default (opt-out via EDEN_LIST_DRAW_FRONT=0).
+        // Per-register ownership is checked inside DrawFront::DryRun (IsRegisterBackOwned), so unrelated
+        // back-owned registers no longer force a synchronous front cut.
+        static const bool allow_under_mob = [] {
             const char* const value = std::getenv("EDEN_LIST_DRAW_FRONT");
-            const bool on = value != nullptr && value[0] == '1' && value[1] == '\0';
-            if (on) {
-                LOG_INFO(HW_GPU, "[ListDrawFront] experiment on: a carried list draw falls back to macro_on_back only "
-                                 "while a back-run call owns a register (EDEN_LIST_DRAW_FRONT=1)");
+            const bool on = value == nullptr || value[0] != '0';
+            if (!on) {
+                LOG_INFO(HW_GPU, "[ListDrawFront] disabled via EDEN_LIST_DRAW_FRONT=0");
             }
             return on;
         }();
-        if (!owner_only || fs.owner.Any()) {
+        if (!allow_under_mob) {
             return LI::FallBack::MacroOnBack;
-        }
-        static Common::LogBudget budget{4};
-        if (const auto note = budget.Next(); note.log) {
-            LOG_INFO(HW_GPU, "[ListDrawFront] list draw prepared under macro_on_back with no register owned by the back; "
-                             "{} in this session",
-                     note.total);
         }
     }
     LI::SlotTable* const table = rasterizer->ListSlots();
@@ -1150,7 +1148,7 @@ LI::FallBack Maxwell3D::FrontTakeListDraw(Core::System& system, VideoCommon::Gpu
     const auto no_write = [](u32, u32) {};
     const auto set = [&](u32 register_method, u32 value) { FrontWrite(split, fs, register_method, value, true, false); };
     ListDrawContext context{GetNativeMacroEngine().native_decoded_code, start, native_interpreter.dram, fs.regs, *table,
-                            split, rasterizer, no_write, set};
+                            split, rasterizer, fs.owner.Any() ? &fs.owner : nullptr, no_write, set};
     LI::ReadBack refusal{};
     return list_draw_front->PrepareCall(context, slot, words, refusal) ? LI::FallBack::Count : LI::FallBack::Refused;
 }
@@ -1169,7 +1167,7 @@ bool Maxwell3D::FrontRunCarriedDraw(VideoCommon::GpuSplit& split, FrontState& fs
     const auto write = [&](u32 method, u32 value) { (void)emit(method, value); };
     const auto set = [&](u32 method, u32 value) { FrontWrite(split, fs, method, value, true, false); };
     ListDrawContext context{GetNativeMacroEngine().native_decoded_code, start, native_interpreter.dram, fs.regs, *table,
-                            split, rasterizer, write, set};
+                            split, rasterizer, fs.owner.Any() ? &fs.owner : nullptr, write, set};
     bool concretized{};
     LI::ReadBack reason{};
     if (list_draw_front->Run(context, std::span<u32>{list_draw_params}, concretized, reason)) {
@@ -1188,22 +1186,26 @@ void Maxwell3D::FrontConcretizeListDraws(VideoCommon::GpuSplit& split, FrontStat
         return;
     }
     const auto no_write = [](u32, u32) {};
-    const auto set = [&](u32 method, u32 value) { FrontWrite(split, fs, method, value, true, false); };
+    const auto set = [&](u32 method, u32 value) {
+        if (fs.control == Regs::ShadowRamControl::Passthrough && method < Regs::NUM_REGS) {
+            fs.shadow[method] = value;
+        }
+        FrontWrite(split, fs, method, value, true, false);
+    };
     ListDrawContext context{GetNativeMacroEngine().native_decoded_code, 0, native_interpreter.dram, fs.regs, *table,
-                            split, rasterizer, no_write, set};
+                            split, rasterizer, nullptr, no_write, set};
     list_draw_front->ConcretizeAll(context);
     LI::EngineSide::NoteReadBack(reason);
 }
 
 void Maxwell3D::FrontListDrawsShadowMode(VideoCommon::GpuSplit& split, FrontState& fs, u32 mode) {
-    // While the shadow RAM tracks, it takes every write of the two registers as they do; once it stops (passthrough or
-    // replay), a register written over would leave its placeholder in the shadow for a later replay. Read back first,
-    // in the mode before this write.
-    const auto control = static_cast<Regs::ShadowRamControl>(mode);
-    if (control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter) {
-        return;
-    }
-    FrontConcretizeListDraws(split, fs, LI::ReadBack::ShadowMode);
+    // Switching shadow_ram_control to Passthrough or Replay does not itself read vertex_buffer.{first,count}
+    // from shadow RAM. Only an actual Replay write of a held draw register (checked in FrontWrite) or a
+    // Passthrough overwrite of one needs concretization — avoiding ~100/s spurious GPU slot readbacks when
+    // Replay/Passthrough is used for unrelated state registers.
+    (void)split;
+    (void)fs;
+    (void)mode;
 }
 
 // SL-4 (front_release_notes=all, docs/critical-path-study.md 8.6): what ProcessQueryGet writes on the back for the
@@ -1301,7 +1303,8 @@ void Maxwell3D::LeaveFront() {
                 front->regs[method] = value;
             };
             ListDrawContext context{GetNativeMacroEngine().native_decoded_code, 0, native_interpreter.dram,
-                                   front->regs, *table, VideoCommon::GpuSplit::Get(), rasterizer, no_write, set};
+                                    front->regs, *table, VideoCommon::GpuSplit::Get(), rasterizer, nullptr, no_write,
+                                    set};
             list_draw_front->ConcretizeAll(context, std::span<u32>{front->parameters});
             LI::EngineSide::NoteReadBack(LI::ReadBack::Stop);
         }
@@ -1330,6 +1333,15 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     bool back_owned = false;
     if (fs.owner.Any()) [[unlikely]] {
         back_owned = FrontTakeOver(split, fs, method);
+    }
+    // Only concretize a held draw placeholder if Replay actually replays it from shadow RAM, or if
+    // Passthrough overwrites the register (which would leave the placeholder orphaned in fs.shadow).
+    if ((fs.control == Regs::ShadowRamControl::Replay || fs.control == Regs::ShadowRamControl::Passthrough) &&
+        list_draw_front != nullptr &&
+        (method == LI::DrawFirstRegister || method == LI::DrawCountRegister) &&
+        (list_draw_front->Holds(method, fs.regs[method]) || list_draw_front->Holds(method, fs.shadow[method])))
+        [[unlikely]] {
+        FrontConcretizeListDraws(split, fs, LI::ReadBack::ShadowMode);
     }
     // As ProcessShadowRam does on the back.
     u32 value = argument;
@@ -1856,6 +1868,13 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
             }
         }
         return false;
+    }
+    if (list_draw_front != nullptr && list_draw_front->Busy()) [[unlikely]] {
+        for (const u32 w : plan.writes) {
+            if (w == LI::DrawFirstRegister || w == LI::DrawCountRegister) {
+                return false;
+            }
+        }
     }
     // verify: one call in four is checked (FrontVerifyBefore and FrontVerifyAfter, two full drains).
     const bool check = fs.on_back == MOB::Mode::Verify && (fs.verify_count++ % 4) == 0;

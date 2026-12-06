@@ -363,6 +363,22 @@ public:
         m_schedule_count = count;
     }
 
+    /// Per-core yield cache (EXP98): the last no-op yield's core, per-core generation, and yield kind.
+    [[nodiscard]] s32 GetYieldCore() const noexcept {
+        return m_yield_core;
+    }
+    [[nodiscard]] u64 GetYieldGen() const noexcept {
+        return m_yield_gen;
+    }
+    [[nodiscard]] u8 GetYieldKind() const noexcept {
+        return m_yield_kind;
+    }
+    void SetYieldCache(s32 core, u64 gen, u8 kind) noexcept {
+        m_yield_core = core;
+        m_yield_gen = gen;
+        m_yield_kind = kind;
+    }
+
     void WaitCancel(KernelCore& kernel);
 
     bool IsWaitCancelled() const {
@@ -888,6 +904,9 @@ private:
     KLightLock m_activity_pause_lock;
     SyncObjectBuffer m_sync_object_buffer{};
     s64 m_schedule_count{};
+    u64 m_yield_gen{};
+    s32 m_yield_core{-1};
+    u8 m_yield_kind{};
     s64 m_last_scheduled_tick{};
     std::array<QueueEntry, Core::Hardware::NUM_CPU_CORES> m_per_core_priority_queue_entry{};
     KThreadQueue* m_wait_queue{};

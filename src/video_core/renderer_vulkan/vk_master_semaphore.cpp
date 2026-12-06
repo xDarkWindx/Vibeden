@@ -6,7 +6,9 @@
 
 #include <thread>
 
+#include <algorithm>
 #include <ranges>
+#include "common/logging.h"
 #include "common/settings.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
@@ -130,15 +132,57 @@ bool MasterSemaphore::WaitFor(u64 tick, u64 timeout_ns) {
     return true;
 }
 
+void MasterSemaphore::RequireSide(u64 value, u64 after_tick, u64 submitted) {
+    std::scoped_lock lock{side_mutex};
+    side_submitted = (std::max)(side_submitted, submitted);
+    side_waits.push_back(SideWait{value, after_tick});
+    side_pending.store(side_waits.size(), std::memory_order_release);
+}
+
+u64 MasterSemaphore::SideWaitValue(u64 host_tick, VkSemaphore& side_handle) {
+    if (side_pending.load(std::memory_order_acquire) == 0) {
+        return 0;
+    }
+    const vk::Semaphore* const side = side_semaphore.load(std::memory_order_acquire);
+    if (side == nullptr) {
+        return 0;
+    }
+    side_reported = (std::max)(side_reported, side->GetCounter());
+    std::scoped_lock lock{side_mutex};
+    std::erase_if(side_waits, [this](const SideWait& wait) { return wait.value <= side_reported; });
+    side_pending.store(side_waits.size(), std::memory_order_release);
+    u64 value = 0;
+    for (const SideWait& wait : side_waits) {
+        if (wait.after_tick < host_tick) {
+            value = (std::max)(value, wait.value);
+        }
+    }
+    if (value > side_submitted) [[unlikely]] {
+        side_unsubmitted.fetch_add(1, std::memory_order_relaxed);
+        LOG_ERROR(Render_Vulkan,
+                  "[SideQueue] main tick {} would wait for side value {}, newest submitted {}: wait dropped",
+                  host_tick, value, side_submitted);
+        value = side_submitted > side_reported ? side_submitted : 0;
+    }
+    if (value != 0) {
+        side_handle = **side;
+        side_main_waits.fetch_add(1, std::memory_order_relaxed);
+    }
+    return value;
+}
+
 VkResult MasterSemaphore::SubmitQueue(vk::CommandBuffer& cmdbuf, vk::CommandBuffer& upload_cmdbuf,
                                       VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
                                       u64 host_tick) {
-    if (semaphore) {
-        return SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore,
-                                   host_tick);
-    } else {
-        return SubmitQueueFence(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, host_tick);
+    const VkResult result =
+        semaphore ? SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore,
+                                        host_tick)
+                  : SubmitQueueFence(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore,
+                                     host_tick);
+    if (result == VK_SUCCESS) {
+        queue_submitted_tick.store(host_tick, std::memory_order_release);
     }
+    return result;
 }
 
 namespace {
@@ -193,22 +237,37 @@ VkResult MasterSemaphore::SubmitQueueTimeline(vk::CommandBuffer& cmdbuf,
             num_signal_semaphores = 2;
         }
 
-        const u32 num_wait_semaphores = wait_semaphore ? 1 : 0;
-        const VkSemaphoreSubmitInfo wait_info{
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-            .pNext = nullptr,
-            .semaphore = wait_semaphore,
-            .value = 0,
-            .stageMask = static_cast<VkPipelineStageFlags2>(wait_stage_mask),
-            .deviceIndex = 0,
-        };
+        VkSemaphore side_handle = VK_NULL_HANDLE;
+        const u64 side_value = SideWaitValue(host_tick, side_handle);
+        std::array<VkSemaphoreSubmitInfo, 2> wait_infos{};
+        u32 num_wait_semaphores = 0;
+        if (wait_semaphore) {
+            wait_infos[num_wait_semaphores++] = VkSemaphoreSubmitInfo{
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+                .pNext = nullptr,
+                .semaphore = wait_semaphore,
+                .value = 0,
+                .stageMask = static_cast<VkPipelineStageFlags2>(wait_stage_mask),
+                .deviceIndex = 0,
+            };
+        }
+        if (side_value != 0) {
+            wait_infos[num_wait_semaphores++] = VkSemaphoreSubmitInfo{
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+                .pNext = nullptr,
+                .semaphore = side_handle,
+                .value = side_value,
+                .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                .deviceIndex = 0,
+            };
+        }
 
         const VkSubmitInfo2 submit_info2{
             .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
             .pNext = nullptr,
             .flags = 0,
             .waitSemaphoreInfoCount = num_wait_semaphores,
-            .pWaitSemaphoreInfos = num_wait_semaphores ? &wait_info : nullptr,
+            .pWaitSemaphoreInfos = num_wait_semaphores ? wait_infos.data() : nullptr,
             .commandBufferInfoCount = static_cast<u32>(cmdbuffer_infos.size()),
             .pCommandBufferInfos = cmdbuffer_infos.data(),
             .signalSemaphoreInfoCount = num_signal_semaphores,
@@ -224,20 +283,35 @@ VkResult MasterSemaphore::SubmitQueueTimeline(vk::CommandBuffer& cmdbuf,
     const std::array<VkCommandBuffer, 2> cmdbuffers =
         VideoCommon::UploadFlow::SubmitOrder<VkCommandBuffer>(*upload_cmdbuf, *cmdbuf);
 
-    const u32 num_wait_semaphores = wait_semaphore ? 1 : 0;
+    VkSemaphore side_handle = VK_NULL_HANDLE;
+    const u64 side_value = SideWaitValue(host_tick, side_handle);
+    std::array<VkSemaphore, 2> wait_sems{};
+    std::array<VkPipelineStageFlags, 2> wait_masks{};
+    std::array<u64, 2> wait_values{};
+    u32 num_wait_semaphores = 0;
+    if (wait_semaphore) {
+        wait_sems[num_wait_semaphores] = wait_semaphore;
+        wait_masks[num_wait_semaphores] = wait_stage_mask;
+        ++num_wait_semaphores;
+    }
+    if (side_value != 0) {
+        wait_sems[num_wait_semaphores] = side_handle;
+        wait_masks[num_wait_semaphores] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        wait_values[num_wait_semaphores] = side_value;
+        ++num_wait_semaphores;
+    }
     // Pointers must be null when the count is zero (best-practices)
     const VkSemaphore* p_wait_sems =
-        (num_wait_semaphores > 0) ? &wait_semaphore : nullptr;
+        (num_wait_semaphores > 0) ? wait_sems.data() : nullptr;
     const VkPipelineStageFlags* p_wait_masks =
-        (num_wait_semaphores > 0) ? &wait_stage_mask : nullptr;
+        (num_wait_semaphores > 0) ? wait_masks.data() : nullptr;
     const VkSemaphore* p_signal_sems =
         (num_signal_semaphores > 0) ? signal_semaphores.data() : nullptr;
-    const u64 wait_zero = 0; // dummy for binary wait
     const VkTimelineSemaphoreSubmitInfo timeline_si{
         .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
         .pNext = nullptr,
         .waitSemaphoreValueCount = num_wait_semaphores,
-        .pWaitSemaphoreValues    = num_wait_semaphores ? &wait_zero : nullptr,
+        .pWaitSemaphoreValues    = num_wait_semaphores ? wait_values.data() : nullptr,
         .signalSemaphoreValueCount = num_signal_semaphores,
         .pSignalSemaphoreValues = signal_values.data(),
     };

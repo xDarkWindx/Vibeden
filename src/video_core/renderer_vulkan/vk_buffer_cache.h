@@ -29,6 +29,7 @@
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/renderer_vulkan/vk_multi_range_buffer.h"
+#include "video_core/renderer_vulkan/vk_side_queue.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/render_view.h"
@@ -41,6 +42,7 @@ namespace Vulkan {
 class Device;
 class DescriptorPool;
 class Scheduler;
+class SideQueue;
 struct HostVertexBinding;
 
 class BufferCacheRuntime;
@@ -167,6 +169,21 @@ public:
     /// docs/draw-path-plan.md 32.188 (trap-early): the newest tick the device reached, asked of it now (the master
     /// semaphore's counter, never the render thread's cap: a read download's staging is the entry's alone). Any thread.
     [[nodiscard]] u64 HostReadDoneTick();
+
+    /// Dedicated side copy queue (EDEN_READ_SIDE_COPY, default 1 = on, 0 = off, 2 = verify).
+    struct SideCopyRegion {
+        VkBuffer src;
+        VkBuffer dst;
+        u64 src_offset;
+        u64 dst_offset;
+        u64 size;
+    };
+    [[nodiscard]] bool SideCopyReady();
+    [[nodiscard]] u64 SideCopy(u64 main_tick, std::span<const SideCopyRegion> regions);
+    [[nodiscard]] bool SideCopyDone(u64 value);
+    [[nodiscard]] u64 SideCopyDoneValue();
+    void WaitSideCopy(u64 value);
+    [[nodiscard]] u64 QueueSubmittedTick() const noexcept;
 
     u64 GetDeviceLocalMemory() const;
 
@@ -726,6 +743,8 @@ private:
     u64 max_storage_buffer_range = 0;
 
     VideoCommon::BufferCommands::Stager command_stager;
+    std::unique_ptr<SideQueue> side_queue;
+    bool side_queue_failed{};
 };
 
 struct BufferCacheParams {

@@ -1107,8 +1107,17 @@ struct RasterizerVulkan::PostedSlot {
     std::optional<StagingBufferRef> handle_table_slice;
     u64 handle_table_tick{};
     DrawParams params{};
+    VkBuffer carried_indirect_buffer{VK_NULL_HANDLE};
+    VkDeviceSize carried_indirect_offset{};
     bool is_mesh{};
     u32 mesh_groups{};
+    struct ListSnapshotArgs {
+        VkBuffer src{VK_NULL_HANDLE};
+        VkDeviceSize src_offset{};
+        u32 count{};
+        u32 slot{};
+        std::optional<VideoCommon::ListIndirect::DrawWords> draw{};
+    } list_snapshot{};
     GraphicsPipeline* pipeline{};
     RasterizerVulkan* rasterizer{};
     std::uint64_t number{};
@@ -2606,7 +2615,8 @@ static void NoteMeshLaunch(const VideoCommon::MeshDraw::Launch& mesh_launch, u32
 }
 
 template <typename Func>
-void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&& draw_func, const DrawLookup* lookup) {
+void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&& draw_func,
+                                   const DrawLookup* lookup, bool allow_carried_mesh) {
     namespace BackStats = VideoCommon::BackStats;
     BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
     const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
@@ -2712,12 +2722,14 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     VideoCommon::MeshDraw::Launch mesh_launch{};
     if (mesh) {
         // Smell-D7: the registers, not MakeDrawParams (its quad conversion and index rewrite are for vertices).
-        mesh_launch = MeshLaunchOf(maxwell3d->draw_manager.draw_state, is_indexed);
+        if (!allow_carried_mesh) {
+            mesh_launch = MeshLaunchOf(maxwell3d->draw_manager.draw_state, is_indexed);
+        }
         const VideoCommon::MeshDraw::Draw mesh_draw{
-            .indirect = indirect,
+            .indirect = indirect && !allow_carried_mesh,
             .transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0,
             .has_task = pipeline->HasTaskProgram(),
-            .groups = mesh_launch.groups,
+            .groups = allow_carried_mesh ? 0U : mesh_launch.groups,
         };
         const auto refusal{VideoCommon::MeshDraw::CheckDraw(device.MeshLimits(), mesh_draw)};
         if (refusal != VideoCommon::MeshDraw::DrawRefusal::None) {
@@ -2789,7 +2801,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     HandleTransformFeedback();
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, RenderEngine()->regs.zpass_pixel_count_enable);
     BackStats::Mark(BackStats::Queries);
-    if (mesh) {
+    if (mesh && !allow_carried_mesh) {
         // diag_skip=draw-calls leaves out the mesh launch as well: it is the draw call of this pipeline.
         if (!VideoCommon::DiagSkip::SkipsDrawCall(diag_skip)) {
             scheduler.Record([groups = mesh_launch.groups](vk::CommandBuffer cmdbuf) {
@@ -3396,7 +3408,8 @@ void RasterizerVulkan::TakeNativeFailures() {
     }
 }
 
-bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup) {
+bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup,
+                                   std::optional<CarriedIndirectArgs> carried_indirect) {
     VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
     namespace BackStats = VideoCommon::BackStats;
@@ -3508,7 +3521,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         return false;
     }
     VideoCommon::MeshDraw::Launch mesh_launch{};
-    if (facts.mesh) {
+    if (facts.mesh && !carried_indirect) {
         mesh_launch = MeshLaunchOf(maxwell3d->draw_manager.draw_state, is_indexed);
         if (const auto reason = RV::CheckPostedMesh(device.MeshLimits(), pipeline->HasTaskProgram(), mesh_launch);
             reason != RV::LendReason::Posted) {
@@ -3580,7 +3593,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     slot.is_indexed = is_indexed;
     slot.is_mesh = facts.mesh;
     slot.mesh_groups = mesh_launch.groups;
-    if (!slot.is_mesh) {
+    slot.carried_indirect_buffer = carried_indirect ? carried_indirect->buffer : VK_NULL_HANDLE;
+    slot.carried_indirect_offset = carried_indirect ? carried_indirect->offset : 0;
+    if (!slot.is_mesh && !carried_indirect) {
         slot.params = MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed);
     }
     slot.configured = false;
@@ -3599,8 +3614,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         pipeline->SetEngine(maxwell3d, gpu_memory);
         RenderHalves::phase = RenderHalves::Phase::EHalf;
         RenderHalves::continuation = &slot.cont;
+        VideoCommon::RenderPages::preparing_packet = number;
         buffer_cache.runtime.SetDeferRetireWaits(true); // PD2-E4-B3: nothing in the half waits for a tick
         SCOPE_EXIT {
+            VideoCommon::RenderPages::preparing_packet = 0;
             RenderHalves::phase = RenderHalves::Phase::Whole;
             RenderHalves::continuation = nullptr;
             buffer_cache.runtime.SetDeferRetireWaits(false);
@@ -3678,6 +3695,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
 }
 
 void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
+    buffer_cache.RecordPacketTick(number, scheduler.CurrentTick());
     // Only with nothing posted after this packet (their stamped ticks would complete before their commands are recorded)
     // and E not preparing one (the gate); otherwise held, counted, and a later packet or a catch-up entry submits.
     // A held draw is still counted in draw_counter (R owns it while it plays; E reads it only after a catch-up): the idle
@@ -4011,6 +4029,25 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
         MaybeSubmitAfterPlay(slot.number);
         return;
     }
+    if (slot.kind == RV::PacketKind::ListSnapshot) {
+        VideoCommon::RenderThread::PublishHaltOnFailure([&] {
+            PlayCarried(slot);
+            buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number), slot.cont.retained_wfi_joins,
+                                                slot.number);
+            if (list_slots) {
+                if (slot.list_snapshot.draw) {
+                    list_slots->RecordSnapshotDraw(slot.list_snapshot.src, slot.list_snapshot.src_offset,
+                                                   slot.list_snapshot.slot, *slot.list_snapshot.draw);
+                } else {
+                    list_slots->RecordSnapshot(slot.list_snapshot.src, slot.list_snapshot.src_offset,
+                                               slot.list_snapshot.count, slot.list_snapshot.slot);
+                }
+            }
+            played.Done();
+        });
+        MaybeSubmitAfterPlay(slot.number);
+        return;
+    }
     played.Done();
     PlayCarried(slot); // PD2-CARRY: the resets and reports E accepted before this packet, in order
     SCOPE_EXIT {
@@ -4063,6 +4100,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     case RV::PacketKind::WaitForIdle:
     case RV::PacketKind::Draw:
     case RV::PacketKind::BufferOp: // played above
+    case RV::PacketKind::ListSnapshot: // played above
     case RV::PacketKind::Dispatch: // PlayDispatch
         break;
     }
@@ -4346,7 +4384,16 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     query_cache.NotifySegment(true);
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, engine.regs.zpass_pixel_count_enable);
     if (!VideoCommon::DiagSkip::SkipsDrawCall(diag_skip)) {
-        if (slot.is_mesh) {
+        if (slot.carried_indirect_buffer != VK_NULL_HANDLE) {
+            scheduler.Record([buf = slot.carried_indirect_buffer, off = slot.carried_indirect_offset,
+                              is_mesh = slot.is_mesh](vk::CommandBuffer cmdbuf) {
+                if (is_mesh) {
+                    cmdbuf.DrawMeshTasksIndirectEXT(buf, off, 1, 0);
+                } else {
+                    cmdbuf.DrawIndirect(buf, off, 1, static_cast<u32>(sizeof(VkDrawIndirectCommand)));
+                }
+            });
+        } else if (slot.is_mesh) {
             scheduler.Record([groups = slot.mesh_groups](vk::CommandBuffer cmdbuf) {
                 cmdbuf.DrawMeshTasksEXT(groups, 1, 1);
             });
@@ -4577,8 +4624,12 @@ bool RasterizerVulkan::DrawCarried(u32 instance_count) {
                       .view_epoch = maxwell3d->ViewEpoch(),
                       .squashed_blend = Settings::values.use_squashed_iterated_blend};
     lookup.pipeline = pipeline_cache.CurrentGraphicsPipeline();
-    if (lookup.pipeline != nullptr && lookup.pipeline->IsMeshPipeline()) {
-        // A mesh pipeline launches as many groups as the count, from the CPU (MeshLaunchOf); an indirect draw is refused.
+    if (lookup.pipeline != nullptr && lookup.pipeline->IsBuilt()) {
+        lookup.pipeline = pipeline_cache.OcclLeanPipeline(lookup.pipeline, maxwell3d->regs);
+    }
+    const bool is_mesh = lookup.pipeline != nullptr && lookup.pipeline->IsMeshPipeline();
+    if (is_mesh && (!device.MeshLimits().supported || device.MeshLimits().amd_driver ||
+                    device.GetDispatchLoader().vkCmdDrawMeshTasksIndirectEXT == nullptr)) {
         ReadCarriedDraw(LI::DrawReadBack::Mesh);
         return false;
     }
@@ -4586,15 +4637,24 @@ bool RasterizerVulkan::DrawCarried(u32 instance_count) {
         ReadCarriedDraw(LI::DrawReadBack::ResetShader); // TryNx2IndirectReset reads the count in place of the draw
         return false;
     }
-    const bool lent = render_thread && !render_thread->OnRender();
-    if (lent) [[unlikely]] {
-        // As DrawIndirect: the draw is lent (the render thread runs it with this thread parked), never posted.
-        if (render_thread_on) {
-            NoteLend(VideoCommon::RenderView::LendReason::Indirect);
+    const auto [indirect_buf, indirect_off] =
+        is_mesh ? list_slots->MeshDrawArguments(*slot) : list_slots->DrawArguments(*slot);
+    bool posted = false;
+    bool lent = false;
+    if (render_thread_on && render_thread && !render_thread->OnRender() && indirect_buf != VK_NULL_HANDLE) {
+        std::optional<DrawLookup> post_lookup;
+        posted = TryPostDraw(false, 1, post_lookup, CarriedIndirectArgs{indirect_buf, indirect_off});
+    }
+    if (!posted) {
+        lent = render_thread && !render_thread->OnRender();
+        if (lent) [[unlikely]] {
+            if (render_thread_on) {
+                NoteLend(VideoCommon::RenderView::LendReason::Indirect);
+            }
+            LendDraw([this, carried = *slot, &lookup, is_mesh] { DrawCarriedDirect(carried, &lookup, is_mesh); });
+        } else {
+            DrawCarriedDirect(*slot, &lookup, is_mesh);
         }
-        LendDraw([this, carried = *slot, &lookup] { DrawCarriedDirect(carried, &lookup); });
-    } else {
-        DrawCarriedDirect(*slot, &lookup);
     }
     if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium indirect lists line (3.38)
         BackStats::Add(BackStats::shared.list_indirect.indirect_draws, 1);
@@ -4603,17 +4663,24 @@ bool RasterizerVulkan::DrawCarried(u32 instance_count) {
     return true;
 }
 
-void RasterizerVulkan::DrawCarriedDirect(u32 slot, const DrawLookup* lookup) {
+void RasterizerVulkan::DrawCarriedDirect(u32 slot, const DrawLookup* lookup, bool is_mesh) {
     if (VideoCommon::DiagSkip::SkipsDraw(diag_skip)) [[unlikely]] {
         NoteDiagSkipped(true);
         return;
     }
-    const auto [buffer, offset] = list_slots->DrawArguments(slot);
-    PrepareDraw(false, true, 1, [this, buffer, offset] {
-        scheduler.Record([buffer, offset](vk::CommandBuffer cmdbuf) {
-            cmdbuf.DrawIndirect(buffer, offset, 1, static_cast<u32>(sizeof(VkDrawIndirectCommand)));
-        });
-    }, lookup);
+    const auto [buffer, offset] = is_mesh ? list_slots->MeshDrawArguments(slot) : list_slots->DrawArguments(slot);
+    PrepareDraw(
+        false, true, 1,
+        [this, buffer, offset, is_mesh] {
+            scheduler.Record([buffer, offset, is_mesh](vk::CommandBuffer cmdbuf) {
+                if (is_mesh) {
+                    cmdbuf.DrawMeshTasksIndirectEXT(buffer, offset, 1, 0);
+                } else {
+                    cmdbuf.DrawIndirect(buffer, offset, 1, static_cast<u32>(sizeof(VkDrawIndirectCommand)));
+                }
+            });
+        },
+        lookup, is_mesh);
 }
 
 void RasterizerVulkan::ReadCarriedDraw(VideoCommon::ListIndirect::DrawReadBack reason) {
@@ -5250,8 +5317,10 @@ bool RasterizerVulkan::TryPostDispatch() {
         buffer_cache.BeginListCopyProducer();
         RenderHalves::phase = RenderHalves::Phase::EHalf;
         RenderHalves::continuation = &slot.cont;
+        VideoCommon::RenderPages::preparing_packet = slot.number;
         buffer_cache.runtime.SetDeferRetireWaits(true); // PD2-E4-B3: nothing in the half waits for a tick
         SCOPE_EXIT {
+            VideoCommon::RenderPages::preparing_packet = 0;
             buffer_cache.runtime.SetDeferRetireWaits(false);
             RenderHalves::continuation = nullptr;
             RenderHalves::phase = RenderHalves::Phase::Whole;
@@ -6235,9 +6304,73 @@ void RasterizerVulkan::SnapshotList(GPUVAddr gpu_addr, u32 count, u32 slot,
     if (!list_slots) {
         return;
     }
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::DispatchCompute);
     namespace BackStats = VideoCommon::BackStats;
+    namespace RV = VideoCommon::RenderView;
     const u32 bytes = count * static_cast<u32>(sizeof(u32));
+    // Async posted path: avoid CatchUpRender (DispatchCompute) on E for every carried indirect list entry!
+    if (render_thread_on && render_thread && list_slots->HasBuffer() && !buffer_cache.runtime.CommandsOpen() &&
+        !Settings::IsGPUFenceBehaviorAccurate() && gpu_memory->GpuToCpuAddress(gpu_addr)) {
+        if (PostedSlot* const pslot = BeginPostedPacket()) {
+            if (render_thread->CaughtUp()) {
+                capped_ticks.Arm(scheduler.CurrentTick());
+            }
+            submit_gate.BeginPrepare();
+            auto end_prepare = SCOPE_GUARD { submit_gate.EndPrepare(); };
+            VkBuffer src_handle = VK_NULL_HANDLE;
+            VkDeviceSize src_offset = 0;
+            {
+                std::scoped_lock lock{buffer_cache.mutex};
+                const VideoCommon::RenderThread::CacheLockMark lock_mark;
+                (void)RunBufferOpDetached(pslot->cont.commands.Target(), pslot, [&] {
+                    const auto [buffer, offset] = buffer_cache.ObtainBuffer(
+                        gpu_addr, bytes, VideoCommon::ObtainBufferSynchronize::FullSynchronize,
+                        VideoCommon::ObtainBufferOperation::DoNothing);
+                    if (buffer != nullptr && buffer->Handle() != VK_NULL_HANDLE) {
+                        buffer->MarkUsage(offset, bytes);
+                        src_handle = buffer->Handle();
+                        src_offset = offset;
+                        return true;
+                    }
+                    return false;
+                });
+            }
+            if (src_handle != VK_NULL_HANDLE) {
+                if (draw) {
+                    list_slots->MarkDrawCommand(slot, *draw);
+                } else {
+                    list_slots->ClearDrawCommand(slot);
+                }
+                pslot->kind = RV::PacketKind::ListSnapshot;
+                pslot->list_snapshot = PostedSlot::ListSnapshotArgs{
+                    .src = src_handle,
+                    .src_offset = src_offset,
+                    .count = count,
+                    .slot = slot,
+                    .draw = draw,
+                };
+                auto& posted = *posted_draws;
+                const bool took_carried = !posted.pending_carried.Empty();
+                if (took_carried) {
+                    posted.pending_carried.TakeAll(pslot->carried);
+                    RV::CheckCounters::Add(RV::checks.carried_in_other, pslot->carried.Size());
+                } else {
+                    pslot->carried.Clear();
+                }
+                (void)render_thread->Post(&RasterizerVulkan::PlayPosted, pslot);
+                if (took_carried) {
+                    posted.has_pending_carried.store(false, std::memory_order_release);
+                }
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                      VideoCommon::BackStatsSelection::Level::Medium)) {
+                    BackStats::Add(BackStats::shared.list_indirect.snapshots, 1);
+                }
+                return;
+            }
+            // Buffer unavailable (unmapped race): clear detached commands and fall back below.
+            pslot->cont.commands.Begin(pslot->number);
+        }
+    }
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::DispatchCompute);
     {
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
@@ -7451,8 +7584,10 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
         const RT::CacheLockMark lock_mark;
         RenderHalves::phase = RenderHalves::Phase::EHalf;
         RenderHalves::continuation = &slot->cont;
+        VideoCommon::RenderPages::preparing_packet = slot->number;
         buffer_cache.runtime.SetDeferRetireWaits(true);
         SCOPE_EXIT {
+            VideoCommon::RenderPages::preparing_packet = 0;
             buffer_cache.runtime.SetDeferRetireWaits(false);
             RenderHalves::continuation = nullptr;
             RenderHalves::phase = RenderHalves::Phase::Whole;
@@ -8024,10 +8159,12 @@ bool RasterizerVulkan::RunBufferOpDetached(VideoCommon::BufferCommands::Packet& 
         // As a posted WFI's E half: the deleted buffers the commands use stay until R records them.
         RenderHalves::phase = RenderHalves::Phase::EHalf;
         RenderHalves::continuation = &slot->cont;
+        VideoCommon::RenderPages::preparing_packet = slot->number;
         buffer_cache.runtime.SetDeferRetireWaits(true);
     }
     SCOPE_EXIT {
         if (slot != nullptr) {
+            VideoCommon::RenderPages::preparing_packet = 0;
             buffer_cache.runtime.SetDeferRetireWaits(false);
             RenderHalves::continuation = nullptr;
             RenderHalves::phase = RenderHalves::Phase::Whole;

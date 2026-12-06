@@ -50,6 +50,7 @@
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/buffer_cache/read_downloads.h"
+#include "video_core/render_pages.h"
 #include "video_core/buffer_cache/read_traps.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
@@ -427,31 +428,60 @@ public:
         return dropped_required_epoch;
     }
 
-    /// The reader's side, without the cache's lock: waits for the device to reach `tick`.
+    /// Records the exact main-queue tick that render-thread packet `packet` was recorded into (lock-free, from R).
+    void RecordPacketTick(u64 packet, u64 tick) noexcept {
+        auto& slot = packet_ticks[packet & (kPacketTickSlots - 1)];
+        slot.tick.store(tick, std::memory_order_relaxed);
+        slot.packet.store(packet, std::memory_order_release);
+    }
+
+    /// The reader's side, without the cache's lock: waits for the device to reach `tick` (or side-queue value).
     void WaitReadDownloadTick(u64 tick) {
         if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+            if constexpr (requires { runtime.WaitSideCopy(tick); }) {
+                if ((tick & VideoCommon::ReadDownloads::kSideTickBit) != 0) {
+                    runtime.WaitSideCopy(tick & ~VideoCommon::ReadDownloads::kSideTickBit);
+                    return;
+                }
+            }
             runtime.WaitForHostRead(tick);
         }
     }
 
-    /// The reader's side, under the cache's lock: lands every read download up to `tick`, oldest first. Returns the
-    /// entries landed.
+    /// The reader's side, under the cache's lock: lands every read download up to `tick` (or side value), oldest first.
     std::size_t LandReadDownloads(u64 tick) {
-        if (read_landing_batch) {
-            // docs/critical-path-study.md 10.163 item 2 (LR1): popped first, then landed together (a landing does not
-            // touch read_downloads: the entries left in it are not seen by the ones landing).
-            std::vector<VideoCommon::ReadDownloads::Entry<Async_Buffer>> batch;
-            batch.reserve(read_downloads.Size());
-            const std::size_t popped =
-                read_downloads.PopUpTo(tick, [&batch](VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
+        if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+            const bool is_side = (tick & VideoCommon::ReadDownloads::kSideTickBit) != 0;
+            const u64 main_tick = is_side ? runtime.HostReadDoneTick() : tick;
+            u64 side_val = 0;
+            if constexpr (requires { runtime.SideCopyDoneValue(); }) {
+                side_val = is_side ? (tick & ~VideoCommon::ReadDownloads::kSideTickBit)
+                                   : (read_downloads.HasSideEntries() ? runtime.SideCopyDoneValue() : u64{0});
+            }
+            if (read_landing_batch) {
+                std::vector<VideoCommon::ReadDownloads::Entry<Async_Buffer>> batch;
+                batch.reserve(read_downloads.Size());
+                const auto push = [&batch](VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
                     batch.push_back(std::move(entry));
-                });
-            LandReadDownloadBatch(batch);
+                };
+                std::size_t popped = read_downloads.PopUpTo(main_tick, push);
+                if (side_val != 0) {
+                    popped += read_downloads.PopSideUpTo(side_val, push);
+                }
+                LandReadDownloadBatch(batch);
+                return popped;
+            }
+            const auto land_one = [this](VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
+                LandReadDownload(entry);
+            };
+            std::size_t popped = read_downloads.PopUpTo(main_tick, land_one);
+            if (side_val != 0) {
+                popped += read_downloads.PopSideUpTo(side_val, land_one);
+            }
             return popped;
+        } else {
+            return 0;
         }
-        return read_downloads.PopUpTo(tick, [this](VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
-            LandReadDownload(entry);
-        });
     }
 
     /// docs/draw-path-plan.md 32.188 (native_read_back=trap-early; after BufferCache::RecordEarlyDownloads of xLichx
@@ -1318,6 +1348,18 @@ private:
         if (size == 0) {
             return;
         }
+        if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+            if (side_copy_mode != 0) {
+                const u64 pkt = VideoCommon::RenderPages::preparing_packet;
+                write_tick_ring[write_tick_head & (kWriteTickSlots - 1)] = WriteTickEntry{
+                    .begin = addr,
+                    .end = addr + size,
+                    .tick = pkt == 0 ? runtime.CurrentTick() : u64{0},
+                    .packet = pkt,
+                };
+                ++write_tick_head;
+            }
+        }
         if (write_keeper) {
             // BW3: a page receiving a queued download must immediately leave Clean/Quiet.
             write_keeper->Revoke(addr, size);
@@ -1474,6 +1516,81 @@ private:
     VideoCommon::ReadDownloads::EarlyBudget early_budget;
     /// The staging bytes of the read downloads in flight (for the high-water mark).
     u64 read_download_staging_bytes{};
+    /// Dedicated side copy queue mode (EDEN_READ_SIDE_COPY: 0 = off, 1 = on (default), 2 = verify).
+    const int side_copy_mode{[] {
+        const char* v = std::getenv("EDEN_READ_SIDE_COPY");
+        if (v == nullptr) {
+            return 1;
+        }
+        if (v[0] == '0') {
+            return 0;
+        }
+        if (v[0] == '2') {
+            return 2;
+        }
+        return 1;
+    }()};
+    static constexpr std::size_t kWriteTickSlots = 2048;
+    static constexpr std::size_t kPacketTickSlots = 1024;
+    struct WriteTickEntry {
+        DAddr begin{};
+        DAddr end{};
+        u64 tick{};
+        u64 packet{};
+    };
+    struct PacketTickSlot {
+        std::atomic<u64> packet{0};
+        std::atomic<u64> tick{0};
+    };
+    std::array<WriteTickEntry, kWriteTickSlots> write_tick_ring{};
+    u64 write_tick_head{};
+    std::array<PacketTickSlot, kPacketTickSlots> packet_ticks{};
+    struct SideCopyCounters {
+        u64 side_submitted{};
+        u64 main_open_tick{};
+        u64 main_not_queued{};
+        u64 main_no_mark{};
+        u64 main_other{};
+        u64 verify_ok{};
+        u64 verify_mismatches{};
+    } side_copy_counters{};
+    [[nodiscard]] bool FindNewestWriterTick(const ReadCopies& copies, u64& out_tick) const noexcept {
+        const u64 count = (std::min<u64>)(write_tick_head, kWriteTickSlots);
+        if (count == 0) {
+            return false;
+        }
+        u64 max_tick = 0;
+        for (const ReadCopy& rc : copies.copies) {
+            const DAddr b_addr = slot_buffers[rc.buffer_id].CpuAddr();
+            const DAddr r_begin = b_addr + rc.copy.src_offset;
+            const DAddr r_end = r_begin + rc.copy.size;
+            bool found = false;
+            for (u64 i = 0; i < count; ++i) {
+                const WriteTickEntry& e = write_tick_ring[(write_tick_head - 1 - i) & (kWriteTickSlots - 1)];
+                if (e.begin < r_end && r_begin < e.end) {
+                    u64 t = e.tick;
+                    if (e.packet != 0) {
+                        const auto& ps = packet_ticks[e.packet & (kPacketTickSlots - 1)];
+                        if (ps.packet.load(std::memory_order_acquire) != e.packet) {
+                            return false;
+                        }
+                        t = ps.tick.load(std::memory_order_relaxed);
+                    }
+                    if (t > max_tick) {
+                        max_tick = t;
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        out_tick = max_tick;
+        return true;
+    }
+    void VerifySideEntry(VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry);
     /// trap-early-check, by the sync operation: waits for the read downloads over the range, lands them and compares the
     /// early bytes landed there with a synchronous download of the same bytes; a difference is counted and logged.
     void CheckEarlyLanded(DAddr device_addr, u64 size);
