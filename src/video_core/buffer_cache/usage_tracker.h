@@ -34,48 +34,94 @@ public:
     }
 
     void Reset() noexcept {
-        recent.fill(NO_RANGE);
-        // Only the pages tracked since the last reset can be set.
-        if (dirty_begin < dirty_end) {
-            std::fill(pages.begin() + dirty_begin, pages.begin() + dirty_end, 0ULL);
-            std::fill(full.begin() + (dirty_begin >> 6), full.begin() + ((dirty_end - 1) >> 6) + 1, 0ULL);
+        last_offset = (std::numeric_limits<u64>::max)();
+        last_size = 0;
+        if (recent_used) {
+            recent.fill(NO_RANGE);
+            recent_used = false;
         }
+        // Clear only the words actually dirtied since the last reset.
+        if (dirty_pages_overflow) {
+            if (dirty_begin < dirty_end) {
+                std::fill(pages.begin() + static_cast<std::ptrdiff_t>(dirty_begin),
+                          pages.begin() + static_cast<std::ptrdiff_t>(dirty_end), 0ULL);
+            }
+            dirty_pages_overflow = false;
+        } else if (dirty_page_count != 0) {
+            for (u32 i = 0; i < dirty_page_count; ++i) {
+                pages[dirty_pages[i]] = 0ULL;
+            }
+        }
+        dirty_page_count = 0;
         dirty_begin = (std::numeric_limits<size_t>::max)();
         dirty_end = 0;
+        if (dirty_full_begin < dirty_full_end) {
+            std::fill(full.begin() + static_cast<std::ptrdiff_t>(dirty_full_begin),
+                      full.begin() + static_cast<std::ptrdiff_t>(dirty_full_end), 0ULL);
+            dirty_full_begin = (std::numeric_limits<size_t>::max)();
+            dirty_full_end = 0;
+        }
     }
 
     void Track(u64 offset, u64 size) noexcept {
         if (size == 0) {
             return; // touches no block; handled before any `size - 1`
         }
-        // Consecutive draws keep binding the same ranges (a vertex buffer can span tens of MiB);
-        // tracking a range again changes nothing until the next reset.
-        for (const Range& range : recent) {
-            if (range.offset == offset && range.size == size) {
-                return;
-            }
+        if (offset == last_offset && size == last_size) {
+            return;
         }
-        recent[recent_next++ % recent.size()] = Range{offset, size};
         const Blocks blocks = BlocksOf(offset, size);
         // Only the intersection with the pages that exist; none: nothing is touched, dirty_* stay as they are.
         if (pages.empty() || blocks.first_page >= pages.size()) {
             return;
         }
+        last_offset = offset;
+        last_size = size;
         const size_t first = static_cast<size_t>(blocks.first_page);
         const size_t last = static_cast<size_t>((std::min<u64>)(blocks.last_page, pages.size() - 1));
-        dirty_begin = (std::min)(dirty_begin, first);
-        dirty_end = (std::max)(dirty_end, last + 1);
         const u64 first_mask = FirstMask(blocks);
         const u64 last_mask = LastMask(blocks, last);
         if (first == last) {
-            pages[first] |= first_mask & last_mask;
+            // Single 4 KiB word: direct bitmask update is much cheaper than scanning a recent-range ring.
+            const u64 mask = first_mask & last_mask;
+            u64& word = pages[first];
+            if ((word & mask) != mask) {
+                if (word == 0) {
+                    MarkDirtyPage(first);
+                }
+                word |= mask;
+            }
             return;
+        }
+        // Keep the recent-range ring exclusively for larger multi-page ranges so small uniforms do not evict them.
+        if (last - first >= 4) {
+            if (recent_used) {
+                for (const Range& range : recent) {
+                    if (range.offset == offset && range.size == size) {
+                        return;
+                    }
+                }
+            }
+            recent[recent_next++ & (recent.size() - 1)] = Range{offset, size};
+            recent_used = true;
         }
         // A mask only on the first and the last word; the words in between are whole and go to the summary, one bit
         // each, so a range of hundreds of MiB costs what its two edges cost plus a few words of `full`.
-        pages[first] |= first_mask;
+        u64& first_word = pages[first];
+        if ((first_word & first_mask) != first_mask) {
+            if (first_word == 0) {
+                MarkDirtyPage(first);
+            }
+            first_word |= first_mask;
+        }
         SetFull(first + 1, last);
-        pages[last] |= last_mask;
+        u64& last_word = pages[last];
+        if ((last_word & last_mask) != last_mask) {
+            if (last_word == 0) {
+                MarkDirtyPage(last);
+            }
+            last_word |= last_mask;
+        }
     }
 
     [[nodiscard]] bool IsUsed(u64 offset, u64 size) const noexcept {
@@ -85,6 +131,9 @@ public:
         const Blocks blocks = BlocksOf(offset, size);
         if (pages.empty() || blocks.last_page >= pages.size()) {
             return true; // a non-empty range past the extent: unknown counts as in use
+        }
+        if (dirty_page_count == 0 && !dirty_pages_overflow && dirty_full_begin >= dirty_full_end) {
+            return false;
         }
         const size_t first = static_cast<size_t>(blocks.first_page);
         const size_t last = static_cast<size_t>(blocks.last_page);
@@ -115,6 +164,22 @@ private:
         u64 first_page;
         u64 last_page;
     };
+
+    void MarkDirtyPage(size_t page) noexcept {
+        if (!dirty_pages_overflow) {
+            if (dirty_page_count < dirty_pages.size() && page <= (std::numeric_limits<u32>::max)()) {
+                dirty_pages[dirty_page_count++] = static_cast<u32>(page);
+            } else {
+                dirty_pages_overflow = true;
+            }
+        }
+        if (page < dirty_begin) {
+            dirty_begin = page;
+        }
+        if (page + 1 > dirty_end) {
+            dirty_end = page + 1;
+        }
+    }
 
     /// The blocks of 64 B a non-empty range touches: from the block of its first byte to the block of its last byte
     /// (saturated: `offset + (size - 1)` does not wrap).
@@ -156,6 +221,12 @@ private:
         }
         const size_t first = begin >> 6;
         const size_t last = (end - 1) >> 6;
+        if (first < dirty_full_begin) {
+            dirty_full_begin = first;
+        }
+        if (last + 1 > dirty_full_end) {
+            dirty_full_end = last + 1;
+        }
         const u64 first_mask = ~u64{0} << (begin & 63);
         const u64 last_mask = ~u64{0} >> (63 - ((end - 1) & 63));
         if (first == last) {
@@ -178,16 +249,24 @@ private:
     /// One bit per word of `pages`: the word is whole (all its 64 blocks in use) without `pages` saying so. A block is
     /// in use when its bit in `pages` is set OR the bit of its word here is set.
     std::vector<u64> full;
-    /// A draw can bind more than four ranges of one buffer (storage buffers carved from one pool):
-    /// with too few slots each draw forgot the others and filled their pages again.
-    std::array<Range, 16> recent = [] {
-        std::array<Range, 16> ranges;
+    u64 last_offset{(std::numeric_limits<u64>::max)()};
+    u64 last_size{};
+    /// Compact cache for repeated large multi-page bindings (power-of-2 size for cheap masking).
+    std::array<Range, 8> recent = [] {
+        std::array<Range, 8> ranges;
         ranges.fill(NO_RANGE);
         return ranges;
     }();
     size_t recent_next{};
+    bool recent_used{};
+    /// Sparse list of dirtied `pages` indices so Reset avoids zeroing huge spans between distant draws.
+    std::array<u32, 64> dirty_pages{};
+    u32 dirty_page_count{};
+    bool dirty_pages_overflow{};
     size_t dirty_begin{(std::numeric_limits<size_t>::max)()};
     size_t dirty_end{};
+    size_t dirty_full_begin{(std::numeric_limits<size_t>::max)()};
+    size_t dirty_full_end{};
 };
 
 } // namespace VideoCommon

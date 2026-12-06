@@ -7,8 +7,10 @@
 #pragma once
 
 #include <atomic>
+#include <mutex>
 #include <span>
 
+#include "common/container/unordered_set.h"
 #include "video_core/texture_cache/texture_cache_base.h"
 
 #include "shader_recompiler/shader_info.h"
@@ -60,6 +62,51 @@ public:
     void InvalidateStaging(const StagingBufferRef& ref);
 
     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
+
+    struct PooledImageKey {
+        VkImageCreateFlags flags{};
+        VkImageType image_type{};
+        VkFormat format{};
+        u32 width{};
+        u32 height{};
+        u32 depth{};
+        u32 mip_levels{};
+        u32 array_layers{};
+        VkSampleCountFlagBits samples{};
+        VkImageTiling tiling{};
+        VkImageUsageFlags usage{};
+        u64 view_formats_hash{};
+
+        bool operator==(const PooledImageKey&) const noexcept = default;
+    };
+
+    struct PooledImageKeyHash {
+        size_t operator()(const PooledImageKey& k) const noexcept {
+            u64 h = 14695981039346656037ULL;
+            auto mix = [&h](u64 v) noexcept {
+                h ^= v;
+                h *= 1099511628211ULL;
+            };
+            mix(static_cast<u64>(k.flags));
+            mix(static_cast<u64>(k.image_type));
+            mix(static_cast<u64>(k.format));
+            mix((static_cast<u64>(k.width) << 32) | k.height);
+            mix((static_cast<u64>(k.depth) << 32) | k.mip_levels);
+            mix((static_cast<u64>(k.array_layers) << 32) | static_cast<u64>(k.samples));
+            mix((static_cast<u64>(k.tiling) << 32) | static_cast<u64>(k.usage));
+            mix(k.view_formats_hash);
+            return static_cast<size_t>(h);
+        }
+    };
+
+    [[nodiscard]] vk::Image AcquireOrCreateImage(const VideoCommon::ImageInfo& info,
+                                                 std::span<const VkFormat> format_views,
+                                                 PooledImageKey& out_key, u64& out_bytes,
+                                                 std::optional<VkFormat> format_override = {});
+
+    void ReturnPooledImage(const PooledImageKey& key, vk::Image&& image, u64 bytes);
+
+    void FlushImagePool();
 
     void TickFrame();
 
@@ -251,6 +298,25 @@ public:
     u64 allocator_stats_interval{~u64{0}};
     ::Common::unordered_map<VkImage, ResolveShadow> resolve_shadows;
     std::vector<std::pair<u64, ResolveShadow>> pending_resolve_shadows;
+
+    struct PooledImageEntry {
+        PooledImageKey key;
+        vk::Image image;
+        u64 bytes{};
+        u64 tick{};
+        u32 unused_frames{};
+    };
+    std::mutex image_pool_mutex;
+    std::vector<PooledImageEntry> retiring_image_pool;
+    ::Common::unordered_map<PooledImageKey, std::vector<PooledImageEntry>, PooledImageKeyHash>
+        free_image_pool;
+    ::Common::unordered_set<PooledImageKey, PooledImageKeyHash> proven_image_shapes;
+    u64 image_pool_free_bytes{};
+    u64 image_pool_retiring_bytes{};
+    u64 image_pool_hits{};
+    u64 image_pool_misses{};
+    u64 image_pool_evicts{};
+    u64 image_pool_frame_counter{};
 };
 
 class Framebuffer {
@@ -448,6 +514,10 @@ private:
 
     vk::Image original_image;
     vk::Image scaled_image;
+    TextureCacheRuntime::PooledImageKey original_pool_key{};
+    u64 original_pool_bytes{};
+    TextureCacheRuntime::PooledImageKey scaled_pool_key{};
+    u64 scaled_pool_bytes{};
 
     vk::Buffer compute_unswizzle_buffer;
     VkDeviceSize compute_unswizzle_buffer_size = 0;

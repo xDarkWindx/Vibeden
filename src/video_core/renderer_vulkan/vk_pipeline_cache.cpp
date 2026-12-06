@@ -725,6 +725,185 @@ GraphicsPipeline* PipelineCache::LookupCurrentKey() {
     return CurrentGraphicsPipelineSlowPath();
 }
 
+namespace {
+
+int OcclLeanMode() noexcept {
+    static const int mode = [] {
+        const char* val = std::getenv("EDEN_OCCL_LEAN");
+        if (val == nullptr || val[0] == '\0') {
+            return 1; // Default ON: verified pixel-less sibling for color-off occlusion draws.
+        }
+        const int parsed = std::atoi(val);
+        LOG_INFO(Render_Vulkan, "[OcclLean] EDEN_OCCL_LEAN={}", parsed);
+        return parsed >= 0 && parsed <= 2 ? parsed : 1;
+    }();
+    return mode;
+}
+
+bool IsColorWriteOffForOcclLean(const Maxwell& regs) noexcept {
+    if (regs.anti_alias_alpha_control.alpha_to_coverage != 0 ||
+        regs.anti_alias_alpha_control.alpha_to_one != 0) {
+        return false;
+    }
+    if (regs.alpha_test_enabled != 0 &&
+        regs.alpha_test_func != Maxwell::ComparisonOp::Always_GL &&
+        regs.alpha_test_func != Maxwell::ComparisonOp::Always_D3D) {
+        return false;
+    }
+    const auto mask_of = [&regs](u32 idx) noexcept -> u32 {
+        return regs.color_mask[regs.color_mask_common ? 0U : idx].raw & 0x1111U;
+    };
+    const u32 count = (std::min)(static_cast<u32>(regs.rt_control.count),
+                                 static_cast<u32>(Maxwell::NumRenderTargets));
+    // Check both direct slot indexing and rt_control.Map(slot) so no writable color attachment slips through.
+    for (u32 slot = 0; slot < count; ++slot) {
+        const u32 mask = mask_of(slot);
+        if (mask == 0) {
+            continue;
+        }
+        if (regs.rt[slot].Address() != 0 &&
+            regs.rt[slot].format != Tegra::RenderTargetFormat::NONE) {
+            return false;
+        }
+        const u32 mapped = regs.rt_control.Map(slot);
+        if (mapped < Maxwell::NumRenderTargets && regs.rt[mapped].Address() != 0 &&
+            regs.rt[mapped].format != Tegra::RenderTargetFormat::NONE) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool OcclVertexSideMatches(const GraphicsPipeline& full, const GraphicsPipeline& sibling) noexcept {
+    if (full.HasDynamicVertexInput() != sibling.HasDynamicVertexInput() ||
+        full.UsesDescriptorBuffer() != sibling.UsesDescriptorBuffer() ||
+        full.HasTexelBuffers() != sibling.HasTexelBuffers() ||
+        full.UsesSplitBody() != sibling.UsesSplitBody() ||
+        full.IsMeshPipeline() != sibling.IsMeshPipeline()) {
+        return false;
+    }
+    const auto& full_masks = full.UniformBufferMasks();
+    const auto& sib_masks = sibling.UniformBufferMasks();
+    const auto& full_sizes = full.UniformBufferSizes();
+    const auto& sib_sizes = sibling.UniformBufferSizes();
+    const auto& full_infos = full.StageInfos();
+    const auto& sib_infos = sibling.StageInfos();
+    // Stages 0..3 (vertex, tess control, tess eval, geometry) must match identically.
+    for (size_t stage = 0; stage + 1 < full_infos.size(); ++stage) {
+        if (full_masks[stage] != sib_masks[stage] || full_sizes[stage] != sib_sizes[stage]) {
+            return false;
+        }
+        const Shader::Info& a = full_infos[stage];
+        const Shader::Info& b = sib_infos[stage];
+        if (a.constant_buffer_mask != b.constant_buffer_mask ||
+            a.storage_buffers_descriptors != b.storage_buffers_descriptors ||
+            a.texture_descriptors != b.texture_descriptors ||
+            a.image_descriptors != b.image_descriptors ||
+            a.texture_buffer_descriptors != b.texture_buffer_descriptors ||
+            a.image_buffer_descriptors != b.image_buffer_descriptors ||
+            a.index_programs != b.index_programs) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+GraphicsPipeline* PipelineCache::FindOrMakeOcclSibling(GraphicsPipeline& full) {
+    GraphicsPipelineCacheKey sib_key = full.Key();
+    sib_key.unique_hashes[5] = 0;
+    if (const auto it = graphics_cache.find(sib_key); it != graphics_cache.end()) {
+        return it->second.get();
+    }
+    // Only translate from current shader_infos while graphics_key matches full's programs.
+    if (graphics_key.unique_hashes != full.Key().unique_hashes) {
+        return nullptr;
+    }
+    // Cap sibling translations on E to at most 2 per 16 ms window to avoid hitching.
+    const auto now = std::chrono::steady_clock::now();
+    if (now - occl_budget_window >= std::chrono::milliseconds(16)) {
+        occl_budget_window = now;
+        occl_builds_in_window = 0;
+    }
+    if (occl_builds_in_window >= 2) {
+        return nullptr;
+    }
+    ++occl_builds_in_window;
+
+    std::unique_ptr<GraphicsPipeline> made;
+    try {
+        GraphicsEnvironments environments;
+        GetGraphicsEnvironments(environments, sib_key.unique_hashes);
+        main_pools.ReleaseContents();
+        // Build Vulkan pipeline asynchronously on workers; never serialize lean siblings to disk cache.
+        made = CreateGraphicsPipeline(main_pools, sib_key, environments.Span(), nullptr, true);
+    } catch (const std::exception& exception) {
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_WARNING(Render_Vulkan, "[OcclLean] sibling build failed: {} ({} total)",
+                        exception.what(), note.total);
+        }
+        made.reset();
+    }
+    if (!made) {
+        ++occl_lean_failed;
+        full.occl_sibling_state = 2;
+        return nullptr;
+    }
+    ++occl_lean_made;
+    GraphicsPipeline* const ptr = made.get();
+    graphics_cache.emplace(sib_key, std::move(made));
+    return ptr;
+}
+
+GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs) {
+    const int mode = OcclLeanMode();
+    if (mode == 0 || full == nullptr || !full->IsFragmentOcclLeanEligible() ||
+        full->occl_sibling_state == 2) {
+        return full;
+    }
+    if (!IsColorWriteOffForOcclLean(regs)) {
+        return full;
+    }
+    GraphicsPipeline* sibling = full->occl_sibling;
+    if (full->occl_sibling_state == 0) {
+        sibling = FindOrMakeOcclSibling(*full);
+        if (sibling == nullptr) {
+            return full;
+        }
+        if (!OcclVertexSideMatches(*full, *sibling)) {
+            ++occl_lean_differ;
+            full->occl_sibling_state = 2;
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_WARNING(Render_Vulkan,
+                            "[OcclLean] sibling vertex side differs for pipeline {:016x}; keeping full ({} total)",
+                            full->PipelineHash(), note.total);
+            }
+            return full;
+        }
+        full->occl_sibling = sibling;
+        full->occl_sibling_state = 1;
+    }
+    if (sibling == nullptr || !sibling->IsBuilt()) {
+        return full;
+    }
+    ++occl_lean_draws;
+    if ((occl_lean_draws & 4095U) == 0) [[unlikely]] {
+        const auto now = std::chrono::steady_clock::now();
+        if (occl_last_report.time_since_epoch().count() == 0) {
+            occl_last_report = now;
+        } else if (now - occl_last_report >= std::chrono::seconds(10)) {
+            LOG_INFO(Render_Vulkan,
+                     "[OcclLean] draws={} siblings_made={} failed={} vertex_differs={} (mode={})",
+                     occl_lean_draws, occl_lean_made, occl_lean_failed, occl_lean_differ, mode);
+            occl_last_report = now;
+        }
+    }
+    return mode == 1 ? sibling : full;
+}
+
 ComputePipeline* PipelineCache::CurrentComputePipeline() {
 
     const ShaderInfo* const shader{ComputeShader()};

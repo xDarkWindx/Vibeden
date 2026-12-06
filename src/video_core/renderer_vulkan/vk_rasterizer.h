@@ -203,6 +203,29 @@ public:
     };
     VertexInputSnapshot last_vertex_input{};
 
+    struct PackedVertexBinding {
+        u32 stride{};
+        u32 divisor{};
+        u8 binding{};
+        u8 input_rate{};
+        u16 pad{};
+    };
+    struct PackedVertexAttribute {
+        VkFormat format{};
+        u32 offset{};
+        u8 location{};
+        u8 binding{};
+        u16 pad{};
+    };
+    struct CompactVertexInputSnapshot {
+        std::array<PackedVertexBinding, Tegra::Engines::Maxwell3D::Regs::NumVertexArrays> bindings{};
+        std::array<PackedVertexAttribute, Tegra::Engines::Maxwell3D::Regs::NumVertexAttributes> attributes{};
+        u8 num_bindings{};
+        u8 num_attributes{};
+        bool valid{};
+    };
+    CompactVertexInputSnapshot last_compact_vertex_input{};
+
     void AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                   std::span<const u8> memory) override;
     void LoadDiskResources(u64 title_id, std::stop_token stop_loading,

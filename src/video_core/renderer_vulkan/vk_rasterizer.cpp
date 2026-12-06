@@ -2654,7 +2654,10 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     if (lookup && !reuse) {
         (void)pipeline_cache.TakeDeferredDraw(); // A fresh lookup owns the deferred-build result.
     }
-    GraphicsPipeline* const pipeline = reuse ? lookup->pipeline : pipeline_cache.CurrentGraphicsPipeline();
+    GraphicsPipeline* pipeline = reuse ? lookup->pipeline : pipeline_cache.CurrentGraphicsPipeline();
+    if (!reuse && pipeline != nullptr && pipeline->IsBuilt()) {
+        pipeline = pipeline_cache.OcclLeanPipeline(pipeline, maxwell3d->regs);
+    }
     BackStats::Mark(BackStats::Pipeline);
     // docs/draw-path-plan.md 29 (PD-2 E4a, render_thread=verify): the handle words E would capture for a posted draw, read
     // here and compared with every handle read of the texture side below (misses and differences must be 0).
@@ -3413,7 +3416,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
                                .map_generation = gpu_memory->CommandMapGeneration(),
                                .view_epoch = maxwell3d->ViewEpoch(),
                                .squashed_blend = Settings::values.use_squashed_iterated_blend});
-    GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
+    GraphicsPipeline* pipeline = pipeline_cache.CurrentGraphicsPipeline();
+    if (pipeline != nullptr && pipeline->IsBuilt()) {
+        pipeline = pipeline_cache.OcclLeanPipeline(pipeline, maxwell3d->regs);
+    }
     lookup->pipeline = pipeline;
     facts.pipeline_ready = pipeline != nullptr && pipeline->IsBuilt();
     if (facts.pipeline_ready) {
@@ -9442,6 +9448,75 @@ void RasterizerVulkan::UpdateStencilTestEnable(Tegra::Engines::Maxwell3D::Regs& 
     });
 }
 
+namespace {
+
+bool VertexInputCompactEnabled() noexcept {
+    static const bool enabled = [] {
+        const char* val = std::getenv("EDEN_VERTEX_INPUT_COMPACT");
+        if (val != nullptr && val[0] == '0') {
+            LOG_INFO(Render_Vulkan, "[VertexInput] EDEN_VERTEX_INPUT_COMPACT=0 (legacy 32-binding path)");
+            return false;
+        }
+        return true;
+    }();
+    return enabled;
+}
+
+template <size_t NumBindings, size_t NumAttributes, typename BindingT, typename AttrT>
+struct CompactVertexInputCommand {
+    std::array<BindingT, NumBindings> bindings;
+    std::array<AttrT, NumAttributes> attributes;
+    u8 num_bindings;
+    u8 num_attributes;
+
+    void operator()(vk::CommandBuffer cmdbuf) const {
+        std::array<VkVertexInputBindingDescription2EXT, NumBindings> vk_bindings;
+        std::array<VkVertexInputAttributeDescription2EXT, NumAttributes> vk_attributes;
+        for (u32 i = 0; i < num_bindings; ++i) {
+            const auto& b = bindings[i];
+            vk_bindings[i] = {
+                .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT,
+                .pNext = nullptr,
+                .binding = b.binding,
+                .stride = b.stride,
+                .inputRate = static_cast<VkVertexInputRate>(b.input_rate),
+                .divisor = b.divisor,
+            };
+        }
+        for (u32 i = 0; i < num_attributes; ++i) {
+            const auto& a = attributes[i];
+            vk_attributes[i] = {
+                .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT,
+                .pNext = nullptr,
+                .location = a.location,
+                .binding = a.binding,
+                .format = a.format,
+                .offset = a.offset,
+            };
+        }
+        cmdbuf.SetVertexInputEXT(
+            vk::Span<VkVertexInputBindingDescription2EXT>(vk_bindings.data(), num_bindings),
+            vk::Span<VkVertexInputAttributeDescription2EXT>(vk_attributes.data(), num_attributes));
+    }
+};
+
+template <size_t NumBindings, size_t NumAttributes, typename BindingT, typename AttrT>
+void RecordCompactVertexInput(Scheduler& scheduler, const BindingT* bindings, u8 num_bindings,
+                              const AttrT* attributes, u8 num_attributes) {
+    CompactVertexInputCommand<NumBindings, NumAttributes, BindingT, AttrT> cmd;
+    cmd.num_bindings = num_bindings;
+    cmd.num_attributes = num_attributes;
+    if (num_bindings != 0) {
+        std::memcpy(cmd.bindings.data(), bindings, size_t{num_bindings} * sizeof(BindingT));
+    }
+    if (num_attributes != 0) {
+        std::memcpy(cmd.attributes.data(), attributes, size_t{num_attributes} * sizeof(AttrT));
+    }
+    scheduler.Record(std::move(cmd));
+}
+
+} // Anonymous namespace
+
 void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) {
     Tegra::Engines::Maxwell3D* const engine = RenderEngine();
     auto& dirty{engine->dirty.flags};
@@ -9468,6 +9543,85 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
         static_cast<u32>(std::min<size_t>(Maxwell::NumVertexArrays,
                                           device.GetMaxVertexInputBindings()));
 
+    if (vertex_input_dirty || vertex_buffers_dirty || reset) {
+        for (size_t index = 0; index < Maxwell::NumVertexAttributes; ++index) {
+            dirty[Dirty::VertexAttribute0 + index] = false;
+        }
+        for (size_t index = 0; index < Maxwell::NumVertexArrays; ++index) {
+            dirty[Dirty::VertexBinding0 + index] = false;
+        }
+    }
+
+    if (VertexInputCompactEnabled()) {
+        std::array<PackedVertexAttribute, Maxwell::NumVertexAttributes> packed_attrs;
+        std::array<PackedVertexBinding, Maxwell::NumVertexArrays> packed_bindings;
+        u8 num_attrs = 0;
+        u32 referenced_bindings = 0;
+        for (u32 index = 0; index < max_attributes; ++index) {
+            const Maxwell::VertexAttribute attribute{regs.vertex_attrib_format[index]};
+            const u32 binding{attribute.buffer};
+            if (attribute.constant || binding >= max_bindings) {
+                continue;
+            }
+            referenced_bindings |= 1U << binding;
+            packed_attrs[num_attrs++] = PackedVertexAttribute{
+                .format = MaxwellToVK::VertexFormat(device, attribute.type, attribute.size),
+                .offset = attribute.offset,
+                .location = static_cast<u8>(index),
+                .binding = static_cast<u8>(binding),
+                .pad = 0,
+            };
+        }
+        u8 num_bindings = 0;
+        for (u32 mask = referenced_bindings; mask != 0; mask &= mask - 1) {
+            const u32 binding = static_cast<u32>(std::countr_zero(mask));
+            const auto& input_binding{regs.vertex_streams[binding]};
+            const bool is_instanced{regs.vertex_stream_instances.IsInstancingEnabled(binding)};
+            packed_bindings[num_bindings++] = PackedVertexBinding{
+                .stride = static_cast<u32>(input_binding.stride.Value()),
+                .divisor = is_instanced ? input_binding.frequency : 1U,
+                .binding = static_cast<u8>(binding),
+                .input_rate = static_cast<u8>(is_instanced ? VK_VERTEX_INPUT_RATE_INSTANCE
+                                                           : VK_VERTEX_INPUT_RATE_VERTEX),
+                .pad = 0,
+            };
+        }
+        if (!reset && last_compact_vertex_input.valid &&
+            last_compact_vertex_input.num_bindings == num_bindings &&
+            last_compact_vertex_input.num_attributes == num_attrs &&
+            (num_bindings == 0 ||
+             std::memcmp(last_compact_vertex_input.bindings.data(), packed_bindings.data(),
+                         size_t{num_bindings} * sizeof(PackedVertexBinding)) == 0) &&
+            (num_attrs == 0 ||
+             std::memcmp(last_compact_vertex_input.attributes.data(), packed_attrs.data(),
+                         size_t{num_attrs} * sizeof(PackedVertexAttribute)) == 0)) {
+            return;
+        }
+        last_compact_vertex_input.num_bindings = num_bindings;
+        last_compact_vertex_input.num_attributes = num_attrs;
+        last_compact_vertex_input.valid = true;
+        if (num_bindings != 0) {
+            std::memcpy(last_compact_vertex_input.bindings.data(), packed_bindings.data(),
+                        size_t{num_bindings} * sizeof(PackedVertexBinding));
+        }
+        if (num_attrs != 0) {
+            std::memcpy(last_compact_vertex_input.attributes.data(), packed_attrs.data(),
+                        size_t{num_attrs} * sizeof(PackedVertexAttribute));
+        }
+        state_tracker.ClearVertexInputReset();
+        if (num_bindings <= 4 && num_attrs <= 8) {
+            RecordCompactVertexInput<4, 8>(scheduler, packed_bindings.data(), num_bindings,
+                                           packed_attrs.data(), num_attrs);
+        } else if (num_bindings <= 8 && num_attrs <= 16) {
+            RecordCompactVertexInput<8, 16>(scheduler, packed_bindings.data(), num_bindings,
+                                            packed_attrs.data(), num_attrs);
+        } else {
+            RecordCompactVertexInput<32, 32>(scheduler, packed_bindings.data(), num_bindings,
+                                             packed_attrs.data(), num_attrs);
+        }
+        return;
+    }
+
     VertexInputSnapshot snapshot{};
     snapshot.max_attributes = max_attributes;
     snapshot.max_bindings = max_bindings;
@@ -9483,15 +9637,6 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
         instancing_mask |= static_cast<u32>(is_instanced) << binding;
     }
     snapshot.instancing_mask = instancing_mask;
-
-    if (vertex_input_dirty || vertex_buffers_dirty || reset) {
-        for (size_t index = 0; index < Maxwell::NumVertexAttributes; ++index) {
-            dirty[Dirty::VertexAttribute0 + index] = false;
-        }
-        for (size_t index = 0; index < Maxwell::NumVertexArrays; ++index) {
-            dirty[Dirty::VertexBinding0 + index] = false;
-        }
-    }
 
     if (!reset && snapshot == last_vertex_input) {
         return;

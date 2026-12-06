@@ -3,13 +3,14 @@
 
 #pragma once
 
+#include <algorithm>
 #include <limits>
 #include <utility>
+#include <vector>
 
 #include <boost/icl/interval.hpp>
 #include <boost/icl/interval_base_set.hpp>
 #include <boost/icl/interval_map.hpp>
-#include <boost/icl/interval_set.hpp>
 #include <boost/icl/split_interval_map.hpp>
 #include <boost/pool/pool.hpp>
 #include <boost/pool/pool_alloc.hpp>
@@ -28,67 +29,168 @@ using RangeSetsAllocator =
 
 template <typename AddressType>
 struct RangeSet<AddressType>::RangeSetImpl {
-    using IntervalSet = boost::icl::interval_set<
-        AddressType, std::less, ICL_INTERVAL_INSTANCE(ICL_INTERVAL_DEFAULT, AddressType, std::less),
-        RangeSetsAllocator>;
-    using IntervalType = typename IntervalSet::interval_type;
+    // Sorted, disjoint, non-adjacent right-open intervals [lo, hi):
+    //   lo < hi, and m_intervals[i].hi < m_intervals[i + 1].lo.
+    // Replaces boost::icl::interval_set (red-black tree + global pool mutex)
+    // with a cache-friendly contiguous vector and O(1) bounding-box rejection.
+    struct Interval {
+        AddressType lo;
+        AddressType hi;
+    };
 
     RangeSetImpl() = default;
     ~RangeSetImpl() = default;
 
     void Add(AddressType base_address, size_t size) {
-        AddressType end_address = base_address + static_cast<AddressType>(size);
-        IntervalType interval{base_address, end_address};
-        m_ranges_set.add(interval);
+        if (size == 0) {
+            return;
+        }
+        const AddressType hi = base_address + static_cast<AddressType>(size);
+        if (hi <= base_address) {
+            return;
+        }
+        const AddressType lo = base_address;
+        if (m_intervals.empty()) {
+            m_intervals.push_back(Interval{lo, hi});
+            return;
+        }
+        // Fast path: tail append or coalesce with last interval.
+        Interval& back = m_intervals.back();
+        if (lo > back.hi) {
+            m_intervals.push_back(Interval{lo, hi});
+            return;
+        }
+        if (lo >= back.lo) {
+            if (hi > back.hi) {
+                back.hi = hi;
+            }
+            return;
+        }
+        // Fast path: prepend strictly before first interval.
+        if (hi < m_intervals.front().lo) {
+            m_intervals.insert(m_intervals.begin(), Interval{lo, hi});
+            return;
+        }
+        // First interval with iv.hi >= lo (adjacent intervals merge).
+        auto it = std::lower_bound(m_intervals.begin(), m_intervals.end(), lo,
+                                   [](const Interval& iv, AddressType val) { return iv.hi < val; });
+        if (it == m_intervals.end() || hi < it->lo) {
+            m_intervals.insert(it, Interval{lo, hi});
+            return;
+        }
+        // Already completely covered by *it.
+        if (lo >= it->lo && hi <= it->hi) {
+            return;
+        }
+        const AddressType new_lo = (std::min)(lo, it->lo);
+        AddressType new_hi = (std::max)(hi, it->hi);
+        auto merge_end = it + 1;
+        while (merge_end != m_intervals.end() && merge_end->lo <= new_hi) {
+            if (merge_end->hi > new_hi) {
+                new_hi = merge_end->hi;
+            }
+            ++merge_end;
+        }
+        it->lo = new_lo;
+        it->hi = new_hi;
+        if (merge_end != it + 1) {
+            m_intervals.erase(it + 1, merge_end);
+        }
     }
 
     void Subtract(AddressType base_address, size_t size) {
-        AddressType end_address = base_address + static_cast<AddressType>(size);
-        IntervalType interval{base_address, end_address};
-        m_ranges_set.subtract(interval);
+        if (m_intervals.empty() || size == 0) {
+            return;
+        }
+        const AddressType hi = base_address + static_cast<AddressType>(size);
+        if (hi <= base_address) {
+            return;
+        }
+        const AddressType lo = base_address;
+        // O(1) bounding-box fast reject.
+        if (hi <= m_intervals.front().lo || lo >= m_intervals.back().hi) {
+            return;
+        }
+        // First interval with iv.hi > lo (touching endpoints do not overlap).
+        auto it = std::lower_bound(m_intervals.begin(), m_intervals.end(), lo,
+                                   [](const Interval& iv, AddressType val) { return iv.hi <= val; });
+        if (it == m_intervals.end() || it->lo >= hi) {
+            return;
+        }
+        // Split a single interval in two.
+        if (it->lo < lo && it->hi > hi) {
+            const AddressType old_hi = it->hi;
+            it->hi = lo;
+            m_intervals.insert(it + 1, Interval{hi, old_hi});
+            return;
+        }
+        if (it->lo < lo) {
+            it->hi = lo;
+            ++it;
+        }
+        auto erase_begin = it;
+        while (it != m_intervals.end() && it->hi <= hi) {
+            ++it;
+        }
+        if (it != m_intervals.end() && it->lo < hi) {
+            it->lo = hi;
+        }
+        if (erase_begin != it) {
+            m_intervals.erase(erase_begin, it);
+        }
+    }
+
+    bool Intersects(AddressType base_address, size_t size) const {
+        if (m_intervals.empty() || size == 0) {
+            return false;
+        }
+        const AddressType hi = base_address + static_cast<AddressType>(size);
+        if (hi <= base_address) {
+            return false;
+        }
+        if (hi <= m_intervals.front().lo || base_address >= m_intervals.back().hi) {
+            return false;
+        }
+        if (m_intervals.size() == 1) {
+            return true;
+        }
+        const auto it =
+            std::lower_bound(m_intervals.begin(), m_intervals.end(), base_address,
+                             [](const Interval& iv, AddressType val) { return iv.hi <= val; });
+        return it != m_intervals.end() && it->lo < hi;
     }
 
     template <typename Func>
     void ForEach(Func&& func) const {
-        if (m_ranges_set.empty()) {
-            return;
-        }
-        auto it = m_ranges_set.begin();
-        auto end_it = m_ranges_set.end();
-        for (; it != end_it; it++) {
-            const AddressType inter_addr_end = it->upper();
-            const AddressType inter_addr = it->lower();
-            func(inter_addr, inter_addr_end);
+        for (const Interval& iv : m_intervals) {
+            func(iv.lo, iv.hi);
         }
     }
 
     template <typename Func>
     void ForEachInRange(AddressType base_addr, size_t size, Func&& func) const {
-        if (m_ranges_set.empty()) {
+        if (m_intervals.empty() || size == 0) {
             return;
         }
         const AddressType start_address = base_addr;
-        const AddressType end_address = start_address + size;
-        const RangeSetImpl::IntervalType search_interval{start_address, end_address};
-        auto it = m_ranges_set.lower_bound(search_interval);
-        if (it == m_ranges_set.end()) {
+        const AddressType end_address = start_address + static_cast<AddressType>(size);
+        if (end_address <= start_address) {
             return;
         }
-        auto end_it = m_ranges_set.upper_bound(search_interval);
-        for (; it != end_it; it++) {
-            AddressType inter_addr_end = it->upper();
-            AddressType inter_addr = it->lower();
-            if (inter_addr_end > end_address) {
-                inter_addr_end = end_address;
-            }
-            if (inter_addr < start_address) {
-                inter_addr = start_address;
-            }
+        if (end_address <= m_intervals.front().lo || start_address >= m_intervals.back().hi) {
+            return;
+        }
+        auto it =
+            std::lower_bound(m_intervals.begin(), m_intervals.end(), start_address,
+                             [](const Interval& iv, AddressType val) { return iv.hi <= val; });
+        for (; it != m_intervals.end() && it->lo < end_address; ++it) {
+            const AddressType inter_addr = (std::max)(it->lo, start_address);
+            const AddressType inter_addr_end = (std::min)(it->hi, end_address);
             func(inter_addr, inter_addr_end);
         }
     }
 
-    IntervalSet m_ranges_set;
+    std::vector<Interval> m_intervals;
 };
 
 template <typename AddressType>
@@ -195,12 +297,13 @@ RangeSet<AddressType>::~RangeSet() = default;
 template <typename AddressType>
 RangeSet<AddressType>::RangeSet(RangeSet&& other) {
     m_impl = std::make_unique<RangeSet<AddressType>::RangeSetImpl>();
-    m_impl->m_ranges_set = std::move(other.m_impl->m_ranges_set);
+    m_impl->m_intervals = std::move(other.m_impl->m_intervals);
 }
 
 template <typename AddressType>
 RangeSet<AddressType>& RangeSet<AddressType>::operator=(RangeSet&& other) {
-    m_impl->m_ranges_set = std::move(other.m_impl->m_ranges_set);
+    m_impl->m_intervals = std::move(other.m_impl->m_intervals);
+    return *this;
 }
 
 template <typename AddressType>
@@ -215,29 +318,22 @@ void RangeSet<AddressType>::Subtract(AddressType base_address, size_t size) {
 
 template <typename AddressType>
 void RangeSet<AddressType>::Clear() {
-    m_impl->m_ranges_set.clear();
+    m_impl->m_intervals.clear();
 }
 
 template <typename AddressType>
 bool RangeSet<AddressType>::Empty() const {
-    return m_impl->m_ranges_set.empty();
+    return m_impl->m_intervals.empty();
 }
 
 template <typename AddressType>
 size_t RangeSet<AddressType>::IntervalCount() const {
-    return m_impl->m_ranges_set.iterative_size();
+    return m_impl->m_intervals.size();
 }
 
 template <typename AddressType>
 bool RangeSet<AddressType>::Intersects(AddressType base_address, size_t size) const {
-    const auto& set = m_impl->m_ranges_set;
-    if (set.empty() || size == 0) {
-        return false;
-    }
-    const AddressType end_address = base_address + static_cast<AddressType>(size);
-    // The first range not entirely below the query; it overlaps when it starts before its end.
-    const auto it = set.lower_bound(typename RangeSetImpl::IntervalType{base_address, end_address});
-    return it != set.end() && it->lower() < end_address;
+    return m_impl->Intersects(base_address, size);
 }
 
 template <typename AddressType>
@@ -270,6 +366,7 @@ OverlapRangeSet<AddressType>::OverlapRangeSet(OverlapRangeSet&& other) {
 template <typename AddressType>
 OverlapRangeSet<AddressType>& OverlapRangeSet<AddressType>::operator=(OverlapRangeSet&& other) {
     m_impl->m_split_ranges_set = std::move(other.m_impl->m_split_ranges_set);
+    return *this;
 }
 
 template <typename AddressType>

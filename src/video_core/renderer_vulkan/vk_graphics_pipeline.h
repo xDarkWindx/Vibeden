@@ -166,9 +166,24 @@ public:
     bool HasDynamicVertexInput() const noexcept { return key.state.dynamic_vertex_input; }
     /// A task/mesh pipeline (B4, docs/native-shader-gaps.md S15.44 step 7): no vertex input, no index buffer.
     bool IsMeshPipeline() const noexcept { return is_mesh_pipeline; }
-    /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: the fragment shader writes no depth, sample mask or
-    /// memory and binds no image or storage buffer, so a draw with no color write could skip its fragment stage (OCCL_LEAN).
+    /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5): the fragment shader writes no depth, sample mask or
+    /// memory and binds no image or storage buffer, so a draw with no color write can skip its fragment stage (OCCL_LEAN).
     bool IsFragmentOcclLeanEligible() const noexcept { return fragment_occl_lean_eligible; }
+    [[nodiscard]] const GraphicsPipelineCacheKey& Key() const noexcept { return key; }
+    [[nodiscard]] const std::array<Shader::Info, NUM_STAGES>& StageInfos() const noexcept {
+        return stage_infos;
+    }
+    [[nodiscard]] const std::array<u32, 5>& UniformBufferMasks() const noexcept {
+        return enabled_uniform_buffer_masks;
+    }
+    [[nodiscard]] const VideoCommon::UniformBufferSizes& UniformBufferSizes() const noexcept {
+        return uniform_buffer_sizes;
+    }
+    [[nodiscard]] bool UsesDescriptorBuffer() const noexcept { return uses_descriptor_buffer; }
+    /// OCCL_LEAN (pipeline cache owned, draw thread only): cached pixel-less sibling and state
+    /// (0 = unchecked, 1 = sibling ready, 2 = ineligible/failed/vertex-differs).
+    GraphicsPipeline* occl_sibling{};
+    u8 occl_sibling_state{};
     /// With a task program the draw launches task workgroups, else mesh workgroups.
     bool HasTaskProgram() const noexcept { return has_task_program; }
     /// docs/draw-path-plan.md 29 (PD-2 E3 forecast): texture or image buffer descriptors in any stage (the buffer cache

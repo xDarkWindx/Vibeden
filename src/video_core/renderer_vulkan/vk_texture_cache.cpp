@@ -227,6 +227,34 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
     return image_ci;
 }
 
+[[nodiscard]] bool ImagePoolEnabled() noexcept {
+    static const bool enabled = [] {
+        const char* val = std::getenv("EDEN_IMAGE_POOL");
+        if (val != nullptr && val[0] == '0') {
+            LOG_INFO(Render_Vulkan, "[ImagePool] EDEN_IMAGE_POOL=0 (disabled)");
+            return false;
+        }
+        return true;
+    }();
+    return enabled;
+}
+
+constexpr u64 MIN_POOLED_IMAGE_BYTES = 64ULL << 10;   // 64 KiB
+constexpr u64 MAX_POOLED_IMAGE_BYTES = 512ULL << 20;  // 512 MiB
+constexpr u32 UNPROVEN_IMAGE_POOL_TTL = 180;
+constexpr u32 PROVEN_IMAGE_POOL_TTL = 1800;
+
+[[nodiscard]] u64 HashViewFormats(std::span<const VkFormat> view_formats) noexcept {
+    u64 h = 14695981039346656037ULL;
+    h ^= static_cast<u64>(view_formats.size());
+    h *= 1099511628211ULL;
+    for (const VkFormat fmt : view_formats) {
+        h ^= static_cast<u64>(fmt);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
 [[nodiscard]] vk::Image MakeImage(const Device& device, const MemoryAllocator& allocator,
                                   const ImageInfo& info, std::span<const VkFormat> view_formats,
                                   std::optional<VkFormat> format_override = {}) {
@@ -2161,6 +2189,141 @@ void TextureCacheRuntime::TranscodeAstcToBc(Image& image, const StagingBufferRef
     }
 }
 
+vk::Image TextureCacheRuntime::AcquireOrCreateImage(const VideoCommon::ImageInfo& info,
+                                                    std::span<const VkFormat> format_views,
+                                                    PooledImageKey& out_key, u64& out_bytes,
+                                                    std::optional<VkFormat> format_override) {
+    out_bytes = 0;
+    if (info.type == ImageType::Buffer) {
+        return vk::Image{};
+    }
+    VkImageCreateInfo image_ci = MakeImageCreateInfo(device, info, format_override);
+    const VkImageFormatListCreateInfo image_format_list = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
+        .pNext = nullptr,
+        .viewFormatCount = static_cast<u32>(format_views.size()),
+        .pViewFormats = format_views.data(),
+    };
+    u64 vf_hash = 0;
+    if (format_views.size() > 1) {
+        image_ci.flags |=
+            VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+
+        const bool has_storage_compatible_view =
+            std::any_of(format_views.begin(), format_views.end(), [this](VkFormat view_format) {
+                return device.IsFormatSupported(view_format, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
+                                                FormatType::Optimal);
+            });
+        if (has_storage_compatible_view) {
+            image_ci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        }
+
+        if (device.IsKhrImageFormatListSupported()) {
+            image_ci.pNext = &image_format_list;
+            vf_hash = HashViewFormats(format_views);
+        }
+    }
+    out_key = PooledImageKey{
+        .flags = image_ci.flags,
+        .image_type = image_ci.imageType,
+        .format = image_ci.format,
+        .width = image_ci.extent.width,
+        .height = image_ci.extent.height,
+        .depth = image_ci.extent.depth,
+        .mip_levels = image_ci.mipLevels,
+        .array_layers = image_ci.arrayLayers,
+        .samples = image_ci.samples,
+        .tiling = image_ci.tiling,
+        .usage = image_ci.usage,
+        .view_formats_hash = vf_hash,
+    };
+
+    const bool pool_on = ImagePoolEnabled();
+    if (pool_on) {
+        std::scoped_lock lk{image_pool_mutex};
+        if (const auto it = free_image_pool.find(out_key);
+            it != free_image_pool.end() && !it->second.empty()) {
+            PooledImageEntry entry = std::move(it->second.back());
+            it->second.pop_back();
+            image_pool_free_bytes -= entry.bytes;
+            proven_image_shapes.insert(out_key);
+            ++image_pool_hits;
+            out_bytes = entry.bytes;
+            return std::move(entry.image);
+        }
+        // Mid-frame reuse: check if a retiring image of the exact shape is already GPU-free.
+        for (size_t i = 0; i < retiring_image_pool.size(); ++i) {
+            auto& entry = retiring_image_pool[i];
+            if (entry.key == out_key && scheduler.IsFree(entry.tick)) {
+                vk::Image recycled = std::move(entry.image);
+                out_bytes = entry.bytes;
+                image_pool_retiring_bytes -= entry.bytes;
+                retiring_image_pool[i] = std::move(retiring_image_pool.back());
+                retiring_image_pool.pop_back();
+                proven_image_shapes.insert(out_key);
+                ++image_pool_hits;
+                return recycled;
+            }
+        }
+        ++image_pool_misses;
+    }
+
+    vk::Image created;
+    try {
+        created = memory_allocator.CreateImage(image_ci);
+    } catch (const vk::Exception& e) {
+        if (pool_on && (e.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY ||
+                        e.GetResult() == VK_ERROR_OUT_OF_HOST_MEMORY)) {
+            FlushImagePool();
+            created = memory_allocator.CreateImage(image_ci);
+        } else {
+            throw;
+        }
+    }
+    if (pool_on && created) {
+        const u64 req_bytes = device.GetLogical().GetImageMemoryRequirements(*created).size;
+        if (req_bytes >= MIN_POOLED_IMAGE_BYTES) {
+            out_bytes = req_bytes;
+        }
+    }
+    return created;
+}
+
+void TextureCacheRuntime::ReturnPooledImage(const PooledImageKey& key, vk::Image&& image,
+                                            u64 bytes) {
+    if (!ImagePoolEnabled() || !image || bytes < MIN_POOLED_IMAGE_BYTES) {
+        return;
+    }
+    std::scoped_lock lk{image_pool_mutex};
+    if (image_pool_free_bytes + image_pool_retiring_bytes + bytes > MAX_POOLED_IMAGE_BYTES) {
+        ++image_pool_evicts;
+        return;
+    }
+    image_pool_retiring_bytes += bytes;
+    retiring_image_pool.push_back(PooledImageEntry{
+        .key = key,
+        .image = std::move(image),
+        .bytes = bytes,
+        .tick = scheduler.CurrentTick(),
+        .unused_frames = 0,
+    });
+}
+
+void TextureCacheRuntime::FlushImagePool() {
+    std::vector<vk::Image> to_destroy;
+    {
+        std::scoped_lock lk{image_pool_mutex};
+        for (auto& [key, list] : free_image_pool) {
+            for (auto& entry : list) {
+                ++image_pool_evicts;
+                to_destroy.push_back(std::move(entry.image));
+            }
+        }
+        free_image_pool.clear();
+        image_pool_free_bytes = 0;
+    }
+}
+
 void TextureCacheRuntime::TickFrame() {
     static constexpr u32 MAX_UNUSED_SCRATCH_FRAMES = 60;
     // Inventory 7.11.12, items 6 and 7: free transcode temporaries unused for 60 frames are
@@ -2198,6 +2361,89 @@ void TextureCacheRuntime::TickFrame() {
     std::erase_if(pending_resolve_shadows, [this](const auto& pending) {
         return scheduler.IsFree(pending.first);
     });
+    if (ImagePoolEnabled()) {
+        std::vector<vk::Image> to_destroy;
+        bool log_stats = false;
+        u64 hits_snap = 0;
+        u64 misses_snap = 0;
+        u64 evicts_snap = 0;
+        u64 free_snap = 0;
+        u64 retiring_snap = 0;
+        {
+            std::scoped_lock lk{image_pool_mutex};
+            // Promote GPU-finished retiring images into the reusable free pool.
+            size_t write_idx = 0;
+            for (size_t i = 0; i < retiring_image_pool.size(); ++i) {
+                auto& entry = retiring_image_pool[i];
+                if (scheduler.IsFree(entry.tick)) {
+                    image_pool_retiring_bytes -= entry.bytes;
+                    if (image_pool_free_bytes + entry.bytes <= MAX_POOLED_IMAGE_BYTES) {
+                        image_pool_free_bytes += entry.bytes;
+                        entry.unused_frames = 0;
+                        const PooledImageKey key = entry.key;
+                        free_image_pool[key].push_back(std::move(entry));
+                    } else {
+                        ++image_pool_evicts;
+                        to_destroy.push_back(std::move(entry.image));
+                    }
+                } else {
+                    if (write_idx != i) {
+                        retiring_image_pool[write_idx] = std::move(entry);
+                    }
+                    ++write_idx;
+                }
+            }
+            retiring_image_pool.resize(write_idx);
+
+            // Age out stale free images (proven shapes stay warm up to 1800 frames).
+            const bool vram_high = CanReportMemoryUsage() &&
+                                   image_pool_free_bytes > (32ULL << 20) &&
+                                   GetDeviceMemoryUsage() * 100 > GetDeviceLocalMemory() * 85;
+            for (auto it = free_image_pool.begin(); it != free_image_pool.end();) {
+                const u32 ttl =
+                    proven_image_shapes.contains(it->first) ? PROVEN_IMAGE_POOL_TTL
+                                                            : UNPROVEN_IMAGE_POOL_TTL;
+                auto& list = it->second;
+                size_t keep = 0;
+                for (size_t i = 0; i < list.size(); ++i) {
+                    if (vram_high || ++list[i].unused_frames > ttl) {
+                        image_pool_free_bytes -= list[i].bytes;
+                        ++image_pool_evicts;
+                        to_destroy.push_back(std::move(list[i].image));
+                    } else {
+                        if (keep != i) {
+                            list[keep] = std::move(list[i]);
+                        }
+                        ++keep;
+                    }
+                }
+                list.resize(keep);
+                if (list.empty()) {
+                    it = free_image_pool.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            if (++image_pool_frame_counter % 600 == 0 && (image_pool_hits + image_pool_misses) > 0) {
+                log_stats = true;
+                hits_snap = image_pool_hits;
+                misses_snap = image_pool_misses;
+                evicts_snap = image_pool_evicts;
+                free_snap = image_pool_free_bytes;
+                retiring_snap = image_pool_retiring_bytes;
+            }
+        }
+        // Destroy evicted VkImages outside the mutex.
+        to_destroy.clear();
+        if (log_stats) {
+            const u64 total = hits_snap + misses_snap;
+            LOG_INFO(Render_Vulkan,
+                     "[ImagePool] hits={} misses={} ({:.1f}%) free={:.1f} MiB retiring={:.1f} MiB evicts={}",
+                     hits_snap, misses_snap, 100.0 * static_cast<double>(hits_snap) / static_cast<double>(total),
+                     static_cast<double>(free_snap) / (1024.0 * 1024.0),
+                     static_cast<double>(retiring_snap) / (1024.0 * 1024.0), evicts_snap);
+        }
+    }
     namespace BackStats = VideoCommon::BackStats;
     if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) { // item (12) of the full P8 line (3.38)
         // Statistics (docs/perf-ledger.md 6.2, docs/gpu-contract-inventory.md 7.10.19): what the allocator holds,
@@ -2220,10 +2466,9 @@ void TextureCacheRuntime::TickFrame() {
 Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu_addr_,
              VAddr cpu_addr_)
     : VideoCommon::ImageBase(info_, gpu_addr_, cpu_addr_), scheduler{&runtime_.scheduler},
-      runtime{&runtime_},
-      original_image(MakeImage(runtime_.device, runtime_.memory_allocator, info,
-                               runtime->ViewFormats(info.format))),
-      aspect_mask(ImageAspectMask(info.format)) {
+      runtime{&runtime_}, aspect_mask(ImageAspectMask(info.format)) {
+    original_image = runtime->AcquireOrCreateImage(info, runtime->ViewFormats(info.format),
+                                                   original_pool_key, original_pool_bytes);
     if (IsPixelFormatASTC(info.format) && !runtime->device.IsOptimalAstcSupported()) {
         switch (Settings::values.accelerate_astc.GetValue()) {
         case Settings::AstcDecodeMode::Gpu:
@@ -2273,6 +2518,22 @@ Image::~Image() {
         }
         if (scaled_image) {
             runtime->EraseResolveShadow(*scaled_image);
+        }
+    }
+    if (runtime != nullptr) {
+        // Destroy views and framebuffers before returning the VkImage handles to the pool.
+        scale_framebuffer.reset();
+        normal_framebuffer.reset();
+        scale_view.reset();
+        normal_view.reset();
+        storage_image_views.clear();
+        if (original_image && original_pool_bytes != 0) {
+            runtime->ReturnPooledImage(original_pool_key, std::move(original_image),
+                                       original_pool_bytes);
+        }
+        if (scaled_image && scaled_pool_bytes != 0) {
+            runtime->ReturnPooledImage(scaled_pool_key, std::move(scaled_image),
+                                       scaled_pool_bytes);
         }
     }
 }
@@ -2712,8 +2973,8 @@ bool Image::ScaleUp(bool ignore) {
         auto scaled_info = info;
         scaled_info.size.width = scaled_width;
         scaled_info.size.height = scaled_height;
-        scaled_image = MakeImage(runtime->device, runtime->memory_allocator, scaled_info,
-                                 runtime->ViewFormats(info.format));
+        scaled_image = runtime->AcquireOrCreateImage(scaled_info, runtime->ViewFormats(info.format),
+                                                     scaled_pool_key, scaled_pool_bytes);
         ignore = false;
     }
     current_image = &Image::scaled_image;

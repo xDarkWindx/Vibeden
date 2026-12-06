@@ -129,6 +129,10 @@ public:
 
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipeline();
 
+    /// OCCL_LEAN: for a draw that writes no color and whose fragment stage has no side effects,
+    /// lazily builds and returns a verified pixel-less sibling pipeline (EDEN_OCCL_LEAN=1 default, 0 off).
+    [[nodiscard]] GraphicsPipeline* OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs);
+
     [[nodiscard]] ComputePipeline* CurrentComputePipeline();
 
     /// Diagnostic: a second build of the current compute shader with the given frontend
@@ -176,6 +180,9 @@ private:
 
     /// D2: notes a refused build of `key` (statistics on, from any thread that builds).
     void NoteRefusal(const GraphicsPipelineCacheKey& key, const std::string& message) const;
+
+    /// Builds or looks up the pixel-less sibling of `full` for OCCL_LEAN (not serialized to disk).
+    [[nodiscard]] GraphicsPipeline* FindOrMakeOcclSibling(GraphicsPipeline& full);
 
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline();
 
@@ -294,6 +301,13 @@ private:
     /// Declared last so it is destroyed first: its threads finish the translation they are
     /// running (and drop the queued ones) while everything they use is still alive.
     Common::ThreadWorker translation_workers;
+    std::chrono::steady_clock::time_point occl_budget_window{};
+    u32 occl_builds_in_window{};
+    u64 occl_lean_draws{};
+    u64 occl_lean_made{};
+    u64 occl_lean_failed{};
+    u64 occl_lean_differ{};
+    std::chrono::steady_clock::time_point occl_last_report{};
     VideoCommon::FrameStats::Recorder* frame_stats{};
 };
 

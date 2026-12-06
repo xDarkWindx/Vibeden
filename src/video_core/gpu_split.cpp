@@ -84,16 +84,21 @@ inline void ConsumeSinkTimed(Tegra::Engines::EngineInterface* engine, Core::Syst
     engine->ConsumeSink(system);
 }
 
+inline void ClearNativeFailuresFast(Tegra::Engines::EngineInterface* engine) noexcept {
+    // Only store when a flag is actually set so hot ring entries avoid dirtying cache lines.
+    for (bool* const flag : engine->native_failure_flags) {
+        if (flag != nullptr && *flag) [[unlikely]] {
+            *flag = false;
+        }
+    }
+}
+
 } // Anonymous namespace
 
 GpuSplit GpuSplit::instance;
 
 void GpuSplit::ClearNativeFailures(Tegra::Engines::EngineInterface* engine) {
-    for (bool* const flag : engine->native_failure_flags) {
-        if (flag != nullptr) {
-            *flag = false;
-        }
-    }
+    ClearNativeFailuresFast(engine);
 }
 
 void GpuSplit::MaybeStart(Core::System& system_) {
@@ -808,7 +813,7 @@ bool GpuSplit::HoldMacroWord(Tegra::Engines::EngineInterface* engine, u32 method
     return hold == IR::Hold::Hold;
 }
 
-size_t GpuSplit::Execute(const u64* entry, const u64* next) {
+inline size_t GpuSplit::Execute(const u64* entry, const u64* next) {
     const u64 head = entry[0];
     switch (static_cast<Kind>(head & 0xf)) {
     case Kind::Wrap:
@@ -853,7 +858,7 @@ size_t GpuSplit::Execute(const u64* entry, const u64* next) {
                 engine->current_dma_segment = entry[1];
             }
             engine->CallMethod(*system, method, argument, (head & IsLast) != 0);
-            ClearNativeFailures(engine);
+            ClearNativeFailuresFast(engine);
         }
         return (head & HasSegment) != 0 ? 2 : 1;
     }
@@ -868,7 +873,7 @@ size_t GpuSplit::Execute(const u64* entry, const u64* next) {
         }
         engine->CallMultiMethod(*system, method, reinterpret_cast<const u32*>(entry + data),
                                 amount, static_cast<u32>(entry[1]));
-        ClearNativeFailures(engine);
+        ClearNativeFailuresFast(engine);
         return data + (amount + 1) / 2;
     }
     case Kind::Call: {
@@ -877,7 +882,7 @@ size_t GpuSplit::Execute(const u64* entry, const u64* next) {
         return 2 + payload;
     }
     case Kind::MacroEnd:
-        ClearNativeFailures(reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]));
+        ClearNativeFailuresFast(reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]));
         return 2;
     case Kind::Regs: {
         const u32 count = static_cast<u32>((head >> 8) & 0xffffff);
@@ -893,6 +898,9 @@ size_t GpuSplit::Execute(const u64* entry, const u64* next) {
                 std::span<const u64>{entry + 1, count});
         } else {
             auto& sink = engine->method_sink;
+            if (sink.capacity() < sink.size() + count) [[unlikely]] {
+                sink.reserve(sink.size() + count);
+            }
             for (u32 i = 1; i <= count; ++i) {
                 const u64 write = entry[i];
                 sink.emplace_back(static_cast<u32>(write >> 32), static_cast<u32>(write));
@@ -1010,20 +1018,26 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             BackStats::draw_thread.back_loop = true;
         }
         u64 last_store = read_position;
+        const u64 store_step = consumed_early ? ConsumedEarlyStep : 4096;
+        const u64* const ring_ptr = ring.get();
         // 3.38: a stamp per ring entry only while the full ring lines print (ring_probes); busy and idle stay basic.
         u64 entry_start = ring_probes ? busy_start : 0;
         while (read_position != available) {
             const size_t index = read_position & RingMask;
-            const u64 head = ring[index];
+            const u64 head = ring_ptr[index];
             if constexpr (Diagnostic) CmdDiag::owner_position = read_position;
             if (publishing) {
                 Tegra::Engines::AcquireAnswer::back_entry_position = read_position;
             }
             // inline_upload_runs=run: the next entry's first word, when published (a one-word entry's next one).
             const u64* const next =
-                upload_runs && read_position + 1 != available ? &ring[(read_position + 1) & RingMask] : nullptr;
-            const size_t size = Execute(&ring[index], next);
-            const bool word_held = upload_runs && std::exchange(upload_word_held, false);
+                upload_runs && read_position + 1 != available ? &ring_ptr[(read_position + 1) & RingMask] : nullptr;
+            const size_t size = Execute(&ring_ptr[index], next);
+            bool word_held = false;
+            if (upload_word_held) [[unlikely]] {
+                word_held = true;
+                upload_word_held = false;
+            }
             if (entry_start != 0) [[unlikely]] {
                 // Statistics: the entry's kind (method, macro write, multi-word method, call, other).
                 const size_t kind = (head & 0xf) == static_cast<u64>(Kind::Method)
@@ -1060,8 +1074,8 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             // Not between a held upload word and the entry that writes it (inline_upload_runs=run): the front reads the
             // position as "the back ran these entries", the word's write included.
             const u64 run = read_position - last_store;
-            if (run >= ConsumedEarlyStep && read_position != available && !word_held &&
-                (run >= 4096 || (consumed_early && front_wants_cut.load(std::memory_order_relaxed)))) {
+            if (run >= store_step && read_position != available && !word_held &&
+                (run >= 4096 || (consumed_early && front_wants_cut.load(std::memory_order_relaxed)))) [[unlikely]] {
                 StoreConsumed(read_position);
                 last_store = read_position;
             }
