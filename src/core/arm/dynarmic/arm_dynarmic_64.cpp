@@ -442,6 +442,26 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
         config.optimizations |= Dynarmic::OptimizationFlag::Unsafe_UnfuseFMA;
         config.fastmem_address_space_bits = 64;
         config.optimizations |= Dynarmic::OptimizationFlag::Unsafe_IgnoreGlobalMonitor;
+        {
+            static const int unsafe_extra = [] {
+                const char* value = std::getenv("EDEN_JIT_UNSAFE_EXTRA");
+                if (value == nullptr || *value == '\0') {
+                    value = std::getenv("FRITCHII_JIT_UNSAFE_EXTRA");
+                }
+                const int mode = (value != nullptr && *value != '\0') ? std::atoi(value) : 0;
+                if (mode != 0) {
+                    LOG_INFO(Core_ARM, "EDEN_JIT_UNSAFE_EXTRA={}: ReducedErrorFP={}, InaccurateNaN={}",
+                             mode, (mode & 1) != 0, (mode & 2) != 0);
+                }
+                return mode;
+            }();
+            if ((unsafe_extra & 1) != 0) {
+                config.optimizations |= Dynarmic::OptimizationFlag::Unsafe_ReducedErrorFP;
+            }
+            if ((unsafe_extra & 2) != 0) {
+                config.optimizations |= Dynarmic::OptimizationFlag::Unsafe_InaccurateNaN;
+            }
+        }
         break;
     // Paranoia mode for debugging optimizations
     case Settings::CpuAccuracy::Paranoid:

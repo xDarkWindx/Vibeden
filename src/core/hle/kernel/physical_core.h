@@ -14,6 +14,7 @@
 #include <mutex>
 
 #include "core/arm/arm_interface.h"
+#include "core/hle/kernel/k_spin_lock.h"
 
 namespace Kernel {
 class KernelCore;
@@ -72,8 +73,14 @@ public:
     }
 
 private:
+    class ScopedGuard;
+
     const std::size_t m_core_index;
+    // EDEN_CORE_LOCK (default 1, 0 = legacy std::mutex): replaces m_guard + m_on_interrupt with
+    // KSpinLock + std::atomic::wait (WaitOnAddress) on the high-frequency SVC Enter/ExitContext path.
+    const bool m_core_lock;
     std::mutex m_guard;
+    KSpinLock m_fast_guard;
     std::condition_variable m_on_interrupt;
     Core::ArmInterface* m_arm_interface{};
     KThread* m_current_thread{};

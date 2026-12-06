@@ -350,17 +350,23 @@ void GpuSplit::WaitForBack(u32 spin_limit, std::atomic<bool>& waiting, Done&& do
     // consumed store and waiting flag load (all seq_cst), so a wake-up is never missed.
     // The overlay's thread rows (common/thread_budget.h): the spin is stamped at its two edges, not per pause.
     u64 spin = 0;
+    const bool use_mwaitx = spin_limit >= 256 && Common::SpinMwaitxEnabled();
+    const u32 effective_limit = use_mwaitx ? (64u + (spin_limit >> 7)) : spin_limit;
     for (u32 spins = 0;; ++spins) {
         consumed_cache = consumed.load(std::memory_order_acquire);
         if (done()) {
             Common::ThreadBudget::SpinEnd(spin);
             return;
         }
-        if (spins < spin_limit) {
+        if (spins < effective_limit) {
             if (spins == 0) {
                 spin = Common::ThreadBudget::SpinBegin();
             }
-            Pause();
+            if (use_mwaitx && spins >= 64) {
+                (void)Common::MonitorWaitU64Change(consumed, consumed_cache, 12000u);
+            } else {
+                Pause();
+            }
             continue;
         }
         Common::ThreadBudget::SpinEnd(spin);

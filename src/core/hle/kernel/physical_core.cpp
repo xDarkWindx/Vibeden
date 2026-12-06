@@ -19,8 +19,48 @@
 
 namespace Kernel {
 
+namespace {
+
+bool CoreLockEnabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_CORE_LOCK");
+        if (value == nullptr || value[0] == '\0') {
+            value = std::getenv("EDEN_NX2_CORE_LOCK");
+        }
+        return value == nullptr || value[0] == '\0' || value[0] != '0';
+    }();
+    return enabled;
+}
+
+} // namespace
+
+class PhysicalCore::ScopedGuard {
+public:
+    explicit ScopedGuard(PhysicalCore& core) : m_core{core} {
+        if (m_core.m_core_lock) {
+            m_core.m_fast_guard.Lock();
+        } else {
+            m_core.m_guard.lock();
+        }
+    }
+
+    ~ScopedGuard() {
+        if (m_core.m_core_lock) {
+            m_core.m_fast_guard.Unlock();
+        } else {
+            m_core.m_guard.unlock();
+        }
+    }
+
+    YUZU_NON_COPYABLE(ScopedGuard);
+    YUZU_NON_MOVEABLE(ScopedGuard);
+
+private:
+    PhysicalCore& m_core;
+};
+
 PhysicalCore::PhysicalCore(KernelCore& kernel, std::size_t core_index)
-    : m_core_index{core_index}
+    : m_core_index{core_index}, m_core_lock{CoreLockEnabled()}
 {
     m_is_single_core = !kernel.IsMulticore();
 }
@@ -35,7 +75,7 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
 
     const auto EnterContext = [&]() {
         // Lock the core context.
-        std::scoped_lock lk{m_guard};
+        ScopedGuard lk{*this};
 
         // Check if we are already interrupted. If we are, we can just stop immediately.
         if (m_is_interrupted) {
@@ -66,7 +106,7 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
         interface->UnlockThread(thread);
 
         // Lock the core context.
-        std::scoped_lock lk{m_guard};
+        ScopedGuard lk{*this};
 
         // On exit, we no longer are running.
         m_arm_interface = nullptr;
@@ -245,7 +285,11 @@ void PhysicalCore::Idle() {
             m_idle_poll = Common::NextPollWindow(m_idle_poll, actual, spin_limit);
             return;
         }
-        {
+        if (m_core_lock) {
+            while (!m_is_interrupted.load(std::memory_order_acquire)) {
+                m_is_interrupted.wait(false, std::memory_order_acquire);
+            }
+        } else {
             std::unique_lock lk{m_guard};
             m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(std::memory_order_acquire); });
         }
@@ -253,8 +297,14 @@ void PhysicalCore::Idle() {
         m_idle_poll = Common::NextPollWindow(m_idle_poll, actual, spin_limit);
         return;
     }
-    std::unique_lock lk{m_guard};
-    m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(std::memory_order_acquire); });
+    if (m_core_lock) {
+        while (!m_is_interrupted.load(std::memory_order_acquire)) {
+            m_is_interrupted.wait(false, std::memory_order_acquire);
+        }
+    } else {
+        std::unique_lock lk{m_guard};
+        m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(std::memory_order_acquire); });
+    }
 }
 
 bool PhysicalCore::GetLiveContextForDebugging(Svc::ThreadContext& ctx) const {
@@ -270,30 +320,33 @@ bool PhysicalCore::IsInterrupted() const {
 }
 
 void PhysicalCore::Interrupt() {
-    // Lock core context.
-    std::scoped_lock lk{m_guard};
+    {
+        // Lock core context.
+        ScopedGuard lk{*this};
 
-    // Load members.
-    auto* arm_interface = m_arm_interface;
-    auto* thread = m_current_thread;
+        // Load members.
+        auto* arm_interface = m_arm_interface;
+        auto* thread = m_current_thread;
 
-    // Add interrupt flag.
-    m_is_interrupted.store(true, std::memory_order_release);
+        // Add interrupt flag.
+        m_is_interrupted.store(true, std::memory_order_release);
 
-    // Interrupt ourselves.
-    m_on_interrupt.notify_one();
+        if (!m_core_lock) {
+            m_on_interrupt.notify_one();
+        }
 
-    // If there is no thread running, we are done.
-    if (arm_interface == nullptr) {
-        return;
+        // If a thread is running, interrupt the CPU.
+        if (arm_interface != nullptr) {
+            arm_interface->SignalInterrupt(thread);
+        }
     }
-
-    // Interrupt the CPU.
-    arm_interface->SignalInterrupt(thread);
+    if (m_core_lock) {
+        m_is_interrupted.notify_one();
+    }
 }
 
 void PhysicalCore::ClearInterrupt() {
-    std::scoped_lock lk{m_guard};
+    ScopedGuard lk{*this};
     m_is_interrupted.store(false, std::memory_order_release);
 }
 

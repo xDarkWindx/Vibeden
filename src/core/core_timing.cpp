@@ -123,10 +123,17 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
             PinHostTimingFromEnv();
             on_thread_init();
             has_started = true;
+            u64 applied_gpu_exclude_mask = 0;
 
             // base frequency in MHz: 1ns (10^-9) = 1GHz (10^9)
             while (!stop_token.stop_requested()) {
                 while (!paused && !stop_token.stop_requested()) {
+                    if (applied_gpu_exclude_mask == 0 && std::getenv("EDEN_HOST_TIMING_CPU") == nullptr) {
+                        if (const u64 mask = Common::GetGpuExcludedAffinityMask(); mask != 0) {
+                            Common::ApplyGpuExcludedAffinityMask();
+                            applied_gpu_exclude_mask = mask;
+                        }
+                    }
                     paused_set = false;
                     if (auto const next_time = Advance(); next_time) {
                         // There are more events left in the queue, wait until the next event.
@@ -348,6 +355,9 @@ std::optional<s64> CoreTiming::Advance() {
                 event_queue.update(evt.handle, Event{next_time, event_fifo_id++, evt.type,
                                                      next_schedule_time, evt.handle});
             }
+        } else {
+            // Drop due events whose owner expired so the timer thread never spins on them.
+            event_queue.pop();
         }
 
         global_timer = GetGlobalTimeNs().count();

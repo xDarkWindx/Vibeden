@@ -825,6 +825,61 @@ bool WaitForFlag(const std::atomic<bool>& flag, std::chrono::steady_clock::time_
     return flag.load(std::memory_order_acquire);
 }
 
+bool SpinMwaitxEnabled() noexcept {
+#if defined(ARCHITECTURE_x86_64) && defined(_WIN32)
+    static const bool enabled = [] {
+        const auto& caps = Common::g_cpu_caps;
+        if (!caps.monitorx && !caps.waitpkg) {
+            return false;
+        }
+        const char* env = std::getenv("EDEN_SPIN_MWAITX");
+        return env == nullptr || env[0] == '\0' || env[0] != '0';
+    }();
+    return enabled;
+#else
+    return false;
+#endif
+}
+
+#if defined(ARCHITECTURE_x86_64) && defined(__clang__)
+__attribute__((target("waitpkg,mwaitx")))
+#elif defined(ARCHITECTURE_x86_64) && defined(__GNUC__)
+#pragma GCC target("waitpkg")
+#pragma GCC target("mwaitx")
+#endif
+bool MonitorWaitU64Change(const std::atomic<u64>& atom, u64 unchanged_value, u32 max_cycles) noexcept {
+    if (atom.load(std::memory_order_acquire) != unchanged_value) {
+        return true;
+    }
+#if defined(ARCHITECTURE_x86_64) && defined(_WIN32)
+    const auto& caps = Common::g_cpu_caps;
+    auto* const line = const_cast<std::atomic<u64>*>(std::addressof(atom));
+    if (caps.monitorx) {
+        // Arm monitor BEFORE re-loading so a concurrent store breaks MWAITX immediately.
+        _mm_monitorx(line, 0, 0);
+        if (atom.load(std::memory_order_acquire) != unchanged_value) {
+            return true;
+        }
+        _mm_mwaitx(1 << 1, 0u, max_cycles);
+        return atom.load(std::memory_order_acquire) != unchanged_value;
+    }
+    if (caps.waitpkg) {
+        _umonitor(line);
+        if (atom.load(std::memory_order_acquire) != unchanged_value) {
+            return true;
+        }
+#ifdef _MSC_VER
+        const u64 deadline = __rdtsc() + max_cycles;
+#else
+        const u64 deadline = _rdtsc() + max_cycles;
+#endif
+        _umwait(0, deadline);
+        return atom.load(std::memory_order_acquire) != unchanged_value;
+    }
+#endif
+    return atom.load(std::memory_order_acquire) != unchanged_value;
+}
+
 std::chrono::nanoseconds NextPollWindow(std::chrono::nanoseconds current,
                                         std::chrono::nanoseconds actual,
                                         std::chrono::nanoseconds limit) {

@@ -121,6 +121,13 @@ void PollThreadPolicies();
 /// Returns true if `flag` became true, false on timeout.
 bool WaitForFlag(const std::atomic<bool>& flag, std::chrono::steady_clock::time_point deadline);
 
+/// True when hardware low-power MWAITX/UMWAIT spin-waiting is enabled (EDEN_SPIN_MWAITX, default 1).
+bool SpinMwaitxEnabled() noexcept;
+
+/// Hardware-assisted low-power wait (MWAITX / UMWAIT) until `atom != unchanged_value` or `max_cycles` elapse.
+/// Returns true if `atom` changed from `unchanged_value`.
+bool MonitorWaitU64Change(const std::atomic<u64>& atom, u64 unchanged_value, u32 max_cycles = 12000) noexcept;
+
 /// Adaptive poll window (cpuidle-haltpoll style) used by PhysicalCore::Idle.
 std::chrono::nanoseconds NextPollWindow(std::chrono::nanoseconds current,
                                         std::chrono::nanoseconds actual,

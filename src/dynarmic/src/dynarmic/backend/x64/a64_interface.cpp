@@ -1143,6 +1143,7 @@ private:
         if (seen_removal < shared->removal_base) {
             ResetOwnTables(true);  // fell behind the log
         } else {
+            const u64 removed_count = seq - seen_removal;
             if (conf.HasOptimization(OptimizationFlag::FastDispatch) && emitter.fast_dispatch_table_lookup_in != nullptr) {
                 for (u64 i = seen_removal; i < seq; ++i) {
                     const u64 key = shared->removal_log[size_t(i - shared->removal_base)];
@@ -1152,7 +1153,42 @@ private:
                     }
                 }
             }
-            ResetOwnTables(false);
+            // Selectively invalidate only matching indirect slots & RSB entries on small removals
+            // instead of wiping all ~45k warm monomorphic branch sites on every fastmem recompile.
+            if (removed_count <= 8) {
+                std::array<u64, 8> keys{};
+                for (u64 i = 0; i < removed_count; ++i) {
+                    keys[size_t(i)] = shared->removal_log[size_t(seen_removal + i - shared->removal_base)];
+                }
+                if (indirect_slots != nullptr) {
+                    const size_t used = (std::min)(emitter.indirect_slots_used.load(std::memory_order_relaxed),
+                                                   A64EmitX64::indirect_slot_capacity);
+                    for (size_t s = 0; s < used; ++s) {
+                        const u64 desc = indirect_slots[s].location_descriptor;
+                        if (desc == 0) {
+                            continue;
+                        }
+                        for (u64 k = 0; k < removed_count; ++k) {
+                            if (desc == keys[size_t(k)]) {
+                                indirect_slots[s] = {};
+                                break;
+                            }
+                        }
+                    }
+                }
+                for (size_t r = 0; r < jit_state.rsb_location_descriptors.size(); ++r) {
+                    const u64 desc = jit_state.rsb_location_descriptors[r];
+                    for (u64 k = 0; k < removed_count; ++k) {
+                        if (desc == keys[size_t(k)]) {
+                            jit_state.rsb_location_descriptors[r] = 0xFFFFFFFFFFFFFFFFull;
+                            jit_state.rsb_codeptrs[r] = 0;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                ResetOwnTables(false);
+            }
         }
         seen_removal = seq;
     }

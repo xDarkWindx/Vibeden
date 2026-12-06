@@ -1389,11 +1389,11 @@ struct Memory::Impl {
                                    VideoCommon::BackStats::DirtySource::Other,
                                const u8* host_ptr = nullptr) {
         const auto* p = host_ptr != nullptr ? host_ptr : GetPointerImpl(v_address, []() {}, []() {});
-        constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
+        constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES;
         const size_t host_thread_id = system.GetCurrentHostThreadID();
         VideoCommon::BackStats::NoteGuestCore(host_thread_id);
         const size_t core = (std::min)(host_thread_id,
-                                     sys_core); // any other calls threads go to syscore.
+                                     sys_core); // guest cores 0..NUM_CPU_CORES-1 are lock-free; service threads share slot NUM_CPU_CORES.
         if (!gpu_device_memory) [[unlikely]] {
             gpu_device_memory = &system.Host1x().MemoryManager();
         }
@@ -1642,7 +1642,7 @@ struct Memory::Impl {
         }
     };
     ReadTraps::PageMap<TrapWords> read_trap_pages;
-    std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES> rasterizer_write_areas{};
+    std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES + 1> rasterizer_write_areas{};
     std::array<Common::ScratchBuffer<u32>, Core::Hardware::NUM_CPU_CORES> scratch_buffers{};
     std::span<Core::GPUDirtyMemoryManager> gpu_dirty_managers;
     std::mutex sys_core_guard;

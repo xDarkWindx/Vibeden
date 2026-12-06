@@ -19,6 +19,7 @@
 #include <immintrin.h>
 #endif
 
+#include "common/thread.h"
 #include "common/thread_budget.h"
 #include "video_core/session_lifecycle.h"
 #include "video_core/shader_build_stats.h"
@@ -120,6 +121,12 @@ public:
     /// Consumer: whether the producer published a packet not taken yet (sequentially consistent: R's sleep check).
     [[nodiscard]] bool HasPacket() const {
         return head.load(std::memory_order_relaxed) != tail.load(std::memory_order_seq_cst);
+    }
+    [[nodiscard]] std::uint64_t HeadRelaxed() const noexcept {
+        return head.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] const std::atomic<std::uint64_t>& TailAtomic() const noexcept {
+        return tail;
     }
     static constexpr std::size_t capacity = Capacity;
 
@@ -549,19 +556,26 @@ private:
     std::uint64_t Park(std::uint64_t number) {
         std::uint64_t slept = 0;
         std::uint64_t spin = 0; // the overlay's thread rows (common/thread_budget.h): stamped at the spin's edges only
+        const bool use_mwaitx = spins >= 256 && Common::SpinMwaitxEnabled();
+        const std::uint32_t mwait_budget = use_mwaitx ? (64u + (spins >> 7)) : spins;
         for (std::uint32_t round = 0;; ++round) {
-            if (played.load(std::memory_order_acquire) >= number) {
+            const std::uint64_t cur_played = played.load(std::memory_order_acquire);
+            if (cur_played >= number) {
                 Common::ThreadBudget::SpinEnd(spin);
                 if (slept != 0) {
                     Detail::Add(counters.e_sleep_ticks, slept);
                 }
                 return slept;
             }
-            if (round < spins) {
+            if (round < mwait_budget) {
                 if (round == 0) {
                     spin = Common::ThreadBudget::SpinBegin();
                 }
-                Detail::Relax();
+                if (use_mwaitx && round >= 64) {
+                    (void)Common::MonitorWaitU64Change(played, cur_played, 12000u);
+                } else {
+                    Detail::Relax();
+                }
                 continue;
             }
             Common::ThreadBudget::SpinEnd(spin);
@@ -663,12 +677,22 @@ private:
     void WaitForPacket() {
         // The overlay's thread rows (common/thread_budget.h): R's spin between packets, stamped at its edges only.
         std::uint64_t spin = Common::ThreadBudget::SpinBegin();
-        for (std::uint32_t round = 0; round < spins; ++round) {
+        const bool use_mwaitx = spins >= 256 && Common::SpinMwaitxEnabled();
+        const std::uint32_t limit = use_mwaitx ? (64u + (spins >> 7)) : spins;
+        const std::uint64_t cur_head = ring.HeadRelaxed();
+        for (std::uint32_t round = 0; round < limit; ++round) {
             if (ring.HasPacket() || stopping.load(std::memory_order_relaxed)) {
                 Common::ThreadBudget::SpinEnd(spin);
                 return;
             }
-            Detail::Relax();
+            if (use_mwaitx && round >= 64) {
+                if (Common::MonitorWaitU64Change(ring.TailAtomic(), cur_head, 12000u)) {
+                    Common::ThreadBudget::SpinEnd(spin);
+                    return;
+                }
+            } else {
+                Detail::Relax();
+            }
         }
         Common::ThreadBudget::SpinEnd(spin);
         r_sleeping.store(true, std::memory_order_seq_cst);
