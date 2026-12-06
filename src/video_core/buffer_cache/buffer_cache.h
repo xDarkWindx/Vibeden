@@ -6092,7 +6092,7 @@ Binding BufferCache<P>::NativeStorageBindingAt(size_t memo_stage, size_t memo_in
                                     write_reach);
     }
     if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (3.38)
-        BackStats::Add(BackStats::shared.native_storage_memo_calls, 1);
+        BackStats::AddSingleWriter(BackStats::shared.native_storage_memo_calls, 1);
     }
     auto& memo = native_storage_memo[memo_stage][memo_index];
     const VideoCommon::NativeStorageMemoKey key{
@@ -6107,14 +6107,14 @@ Binding BufferCache<P>::NativeStorageBindingAt(size_t memo_stage, size_t memo_in
     const NativeStorageMemoValue* const hit = binding_memos_enabled ? memo.Find(key) : nullptr;
     if (hit && !BackStats::VerifyBindingMemos()) {
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
-            BackStats::Add(BackStats::shared.native_storage_memo_hits, 1);
+            BackStats::AddSingleWriter(BackStats::shared.native_storage_memo_hits, 1);
         }
         ApplyNativeStorageEffects(hit->effects, cbuf_index);
         return hit->binding;
     }
     if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
-        BackStats::Add(hit ? BackStats::shared.native_storage_memo_hits : BackStats::shared.native_storage_memo_misses,
-                       1);
+        BackStats::AddSingleWriter(hit ? BackStats::shared.native_storage_memo_hits : BackStats::shared.native_storage_memo_misses,
+                                   1);
     }
     VideoCommon::NativeStorageEffects effects;
     const Binding binding = ComputeNativeStorageBinding(gpu_addr, is_written, gpu_memory->GetMemoryLayoutSize(gpu_addr),
@@ -6246,10 +6246,10 @@ void BufferCache<P>::ApplyNativeStorageEffects(const VideoCommon::NativeStorageE
     }
     if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         namespace BackStats = VideoCommon::BackStats;
-        BackStats::Add(BackStats::shared.native_ssbo_bindings, 1);
-        BackStats::Add(effects.is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);
-        BackStats::Add(effects.is_written ? BackStats::shared.native_ssbo_written_bytes : BackStats::shared.native_ssbo_read_bytes,
-                       effects.binding_size);
+        BackStats::AddSingleWriter(BackStats::shared.native_ssbo_bindings, 1);
+        BackStats::AddSingleWriter(effects.is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);
+        BackStats::AddSingleWriter(effects.is_written ? BackStats::shared.native_ssbo_written_bytes : BackStats::shared.native_ssbo_read_bytes,
+                                   effects.binding_size);
     }
     if (effects.is_written && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Full)) {
         namespace BackStats = VideoCommon::BackStats;

@@ -1125,21 +1125,27 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     }
 
     {
-        const u64 native_bindings = Take(shared.native_ssbo_bindings);
-        const u64 native_written = Take(shared.native_ssbo_written_bytes);
-        const u64 native_read = Take(shared.native_ssbo_read_bytes);
+        const auto take_mono = [](const std::atomic<u64>& value, u64& prev) noexcept {
+            const u64 now = value.load(std::memory_order_relaxed);
+            const u64 delta = now >= prev ? now - prev : now;
+            prev = now;
+            return delta;
+        };
+        const u64 native_bindings = take_mono(shared.native_ssbo_bindings, shared.native_ssbo_bindings_last);
+        const u64 native_written = take_mono(shared.native_ssbo_written_bytes, shared.native_ssbo_written_bytes_last);
+        const u64 native_read = take_mono(shared.native_ssbo_read_bytes, shared.native_ssbo_read_bytes_last);
         const u64 queued = Take(shared.buffer_download_queued_bytes);
         const u64 copied = Take(shared.buffer_download_copied_bytes);
         const u64 native_dispatches = Take(shared.native_dispatches);
-        const u64 written_bindings = Take(shared.native_ssbo_written_bindings);
-        const u64 read_bindings = Take(shared.native_ssbo_read_bindings);
+        const u64 written_bindings = take_mono(shared.native_ssbo_written_bindings, shared.native_ssbo_written_bindings_last);
+        const u64 read_bindings = take_mono(shared.native_ssbo_read_bindings, shared.native_ssbo_read_bindings_last);
         // Inventory 7.9.37 (7.9-D23): per draw, so that rounds compare within the same scene.
         const auto per_draw = [&d](u64 value) {
             return d.draws != 0 ? static_cast<double>(value) / static_cast<double>(d.draws) : 0.0;
         };
-        const u64 memo_calls = Take(shared.native_storage_memo_calls);
-        const u64 memo_hits = Take(shared.native_storage_memo_hits);
-        const u64 memo_misses = Take(shared.native_storage_memo_misses);
+        const u64 memo_calls = take_mono(shared.native_storage_memo_calls, shared.native_storage_memo_calls_last);
+        const u64 memo_hits = take_mono(shared.native_storage_memo_hits, shared.native_storage_memo_hits_last);
+        const u64 memo_misses = take_mono(shared.native_storage_memo_misses, shared.native_storage_memo_misses_last);
         const u64 contiguous_walks = Take(shared.device_contiguous_walks);
         const u64 contiguous_changes = Take(shared.contiguous_mapping_changes);
         const u64 contiguous_dropped = Take(shared.contiguous_runs_dropped);
@@ -1152,12 +1158,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 wide_nulls = Take(shared.wide_compute_storage_nulls);
         const u64 resolve_hits = Take(shared.storage_resolve_memo_hits);
         const u64 resolve_misses = Take(shared.storage_resolve_memo_misses);
-        const auto take_mono = [](const std::atomic<u64>& value, u64& prev) noexcept {
-            const u64 now = value.load(std::memory_order_relaxed);
-            const u64 delta = now >= prev ? now - prev : now;
-            prev = now;
-            return delta;
-        };
         const u64 uniform_hits = take_mono(shared.uniform_memo_hits, shared.uniform_memo_hits_last);
         const u64 uniform_misses = take_mono(shared.uniform_memo_misses, shared.uniform_memo_misses_last);
         const auto mismatch_total = [](BindingMemoKind kind) {

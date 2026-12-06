@@ -8662,11 +8662,33 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         const VideoCommon::PendingPositions* const pending_pos = ledger.Pending();
         if (pages != nullptr || can_skip_caches) {
             bool need_invalidate = false;
-            // Single-pass TryQuietInlineWrite: either every page is quiet, or (EXP85) under
-            // inline_upload_defer != Immediate no GPU write ever touched the 4 KiB pages, no live
-            // or pending texture overlaps them (checked lock-free via session_page_ledger), and no
-            // active/posted query overlaps them — write guest RAM, notify UniformPool/HandleSnap,
-            // and defer buffer+shader invalidation without CatchUpRender or cache mutexes.
+            bool need_bc_lock = false;
+            bool handled = true;
+            const auto has_image_or_query = [&](DAddr inline_device) {
+                const bool has_image =
+                    (live_images != nullptr && pending_pos != nullptr)
+                        ? VideoCommon::RenderMarks::LedgerImage(
+                              *live_images, *pending_pos, inline_device, copy_size,
+                              render_thread->Played())
+                        : posted_draws->marks.AnyImage(inline_device, copy_size);
+                if (has_image) {
+                    return true;
+                }
+                const bool has_posted_query =
+                    exact_query_flush != ExactQueryFlushMode::Off
+                        ? posted_draws->posted_queries.HasPending(inline_device, copy_size,
+                                                                  render_thread->Played())
+                        : posted_draws->marks.AnyQuery(inline_device, copy_size);
+                return query_cache.HasActiveQueryInRange(inline_device, copy_size) || has_posted_query;
+            };
+            // Single-pass TryQuietInlineWrite:
+            // 1) AllQuiet: write lock-free with no invalidation.
+            // 2) EXP85 lock-free: under inline_upload_defer != Immediate, never-GPU-written pages with
+            //    no live/pending image and no active/posted query write lock-free + AccumulateInvalidation.
+            // 3) EXP85 locked-clean: even when sticky SessionGpuWrittenPages is set on the 4 KiB page,
+            //    after NoteStreamWrite (no lock held, PD2-E4-B2), lock buffer_cache.mutex and verify
+            //    !IsRegionGpuModified on the aligned range — avoiding CatchUpRender(BlitCopy) and
+            //    texture/query cache locks whenever the page is not currently GPU-modified.
             if (VideoCommon::TryQuietInlineWrite(
                     *gpu_memory, address, copy_size,
                     [&](DAddr inline_device) {
@@ -8675,50 +8697,48 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                         }
                         if (pages != nullptr && pages->AllQuiet(inline_device, copy_size)) {
                             need_invalidate = false;
+                            need_bc_lock = false;
                             return true;
                         }
                         if (!can_skip_caches) {
                             return false;
                         }
                         const auto [p_addr, p_size] = PageRange(inline_device, copy_size);
-                        static u64 miss_gpu_written = 0, miss_image = 0, miss_query = 0, miss_total = 0;
-                        const auto note_miss = [&](u64& bucket) {
-                            ++bucket;
-                            const u64 m = ++miss_total;
-                            if (m == 1024 || (m & 0xFFFF) == 0) {
-                                LOG_INFO(Render_Vulkan,
-                                         "[InlineSkip] misses={} (gpu_written={} image={} query={})",
-                                         m, miss_gpu_written, miss_image, miss_query);
-                            }
-                        };
-                        if (p_size == 0 || VideoCommon::SessionGpuWrittenPages().Any(p_addr, p_size)) {
-                            note_miss(miss_gpu_written);
-                            return false;
-                        }
-                        const bool has_image =
-                            (live_images != nullptr && pending_pos != nullptr)
-                                ? VideoCommon::RenderMarks::LedgerImage(
-                                      *live_images, *pending_pos, inline_device, copy_size,
-                                      render_thread->Played())
-                                : posted_draws->marks.AnyImage(inline_device, copy_size);
-                        if (has_image) {
-                            note_miss(miss_image);
-                            return false;
-                        }
-                        const bool has_posted_query =
-                            exact_query_flush != ExactQueryFlushMode::Off
-                                ? posted_draws->posted_queries.HasPending(inline_device, copy_size,
-                                                                          render_thread->Played())
-                                : posted_draws->marks.AnyQuery(inline_device, copy_size);
-                        if (query_cache.HasActiveQueryInRange(inline_device, copy_size) || has_posted_query) {
-                            note_miss(miss_query);
+                        if (p_size == 0 || has_image_or_query(inline_device)) {
                             return false;
                         }
                         need_invalidate = true;
+                        need_bc_lock = VideoCommon::SessionGpuWrittenPages().Any(p_addr, p_size);
                         return true;
                     },
                     [&] { VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size); },
                     [&](DAddr inline_device) {
+                        if (need_invalidate && has_image_or_query(inline_device)) [[unlikely]] {
+                            handled = false;
+                            return;
+                        }
+                        if (need_bc_lock) {
+                            std::scoped_lock lock{buffer_cache.mutex};
+                            const VideoCommon::RenderThread::CacheLockMark lock_mark;
+                            const DAddr aligned_start =
+                                Common::AlignDown(inline_device, Core::DEVICE_PAGESIZE);
+                            const DAddr aligned_end =
+                                Common::AlignUp(inline_device + copy_size, Core::DEVICE_PAGESIZE);
+                            if (buffer_cache.IsRegionRegistered(inline_device, copy_size) &&
+                                buffer_cache.IsRegionGpuModified(aligned_start,
+                                                                 aligned_end - aligned_start)) {
+                                handled = false;
+                                return;
+                            }
+                            const VideoCommon::BackStats::ScopedSharedTime upload_time{
+                                VideoCommon::BackStats::shared.inline_upload};
+                            VideoCommon::BackStats::NoteUnifiedMemoryWrite(inline_device, copy_size);
+                            device_memory.WriteBlockUnsafe(inline_device, source_bytes.data(),
+                                                           copy_size);
+                            buffer_cache.NoteUniformWrite(inline_device, copy_size);
+                            gpu_memory->AccumulateInvalidation(address, copy_size);
+                            return;
+                        }
                         const VideoCommon::BackStats::ScopedSharedTime upload_time{
                             VideoCommon::BackStats::shared.inline_upload};
                         VideoCommon::BackStats::NoteUnifiedMemoryWrite(inline_device, copy_size);
@@ -8728,12 +8748,19 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                         if (need_invalidate) {
                             gpu_memory->AccumulateInvalidation(address, copy_size);
                         }
-                    })) {
+                    }) &&
+                handled) {
                 if (need_invalidate) {
-                    static u64 skip_hits = 0;
-                    const u64 n = ++skip_hits;
+                    static u64 fast_hits = 0, lock_hits = 0;
+                    if (need_bc_lock) {
+                        ++lock_hits;
+                    } else {
+                        ++fast_hits;
+                    }
+                    const u64 n = fast_hits + lock_hits;
                     if (n == 16 || (n & 0xFFFF) == 0) {
-                        LOG_INFO(Render_Vulkan, "[InlineSkip] fast_hits={}", n);
+                        LOG_INFO(Render_Vulkan, "[InlineSkip] hits={} (lockfree={} locked_clean={})",
+                                 n, fast_hits, lock_hits);
                     }
                 }
                 if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,

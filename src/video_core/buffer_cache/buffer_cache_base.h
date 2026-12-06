@@ -763,7 +763,7 @@ public:
         if (quiet_uniform_writes_lost) {
             return;
         }
-        if (pending_quiet_uniform_writes.size() >= 64) {
+        if (pending_quiet_uniform_writes.size() >= 256) {
             quiet_uniform_writes_lost = true;
             pending_quiet_uniform_writes.clear();
             return;

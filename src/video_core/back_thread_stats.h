@@ -645,6 +645,7 @@ struct Shared {
     /// MarkWrittenBuffer marks BEFORE the CPU-read filter, not transferred bytes; the line prints them as "bound range", the
     /// size of each use added up, not traffic).
     std::atomic<u64> native_ssbo_bindings{}, native_ssbo_written_bytes{}, native_ssbo_read_bytes{};
+    u64 native_ssbo_bindings_last{}, native_ssbo_written_bytes_last{}, native_ssbo_read_bytes_last{};
     /// Inventory 7.9.19: bytes written native bindings mark (their window), and once-per-frame synchronizations
     /// of what native bindings bind past their window.
     std::atomic<u64> native_ssbo_marked_bytes{}, native_ssbo_far_syncs{};
@@ -664,6 +665,7 @@ struct Shared {
     /// Inventory 7.9.37 (P2): native storage bindings looked up in their position's memo, hits and misses; and the
     /// DeviceContiguousSize calls that walked the page table (its only caller is the native storage binding).
     std::atomic<u64> native_storage_memo_calls{}, native_storage_memo_hits{}, native_storage_memo_misses{};
+    u64 native_storage_memo_calls_last{}, native_storage_memo_hits_last{}, native_storage_memo_misses_last{};
     std::atomic<u64> device_contiguous_walks{};
     /// docs/speed-round.md V8.3 (video_core/contiguous_run_cache.h): changes of a page table (Map, MapSparse, Unmap),
     /// kept runs they dropped (at their start and end), valid runs evicted by a new one, and walks not kept because a
@@ -885,6 +887,7 @@ struct Shared {
     std::atomic<u64> buffer_view_null_no_depth_compare{};
     /// Inventory 7.9.11 (E1-C): the same bindings split by side.
     std::atomic<u64> native_ssbo_written_bindings{}, native_ssbo_read_bindings{};
+    u64 native_ssbo_written_bindings_last{}, native_ssbo_read_bindings_last{};
     /// Actual queued spans after the CPU-read filter (before coalescing, repeated requests count again), and guest copies
     /// in PopAsyncBuffers after its live-range intersection. All buffer downloads, not just native SSBOs.
     std::atomic<u64> buffer_download_queued_bytes{}, buffer_download_copied_bytes{};
