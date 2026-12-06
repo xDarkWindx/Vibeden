@@ -117,4 +117,18 @@ void SetCurrentThreadToAllCores();
 void RefreshThreadPolicies();
 void PollThreadPolicies();
 
+/// Hardware-assisted wait (MWAITX / UMWAIT where available) for `flag` to become true before `deadline`.
+/// Returns true if `flag` became true, false on timeout.
+bool WaitForFlag(const std::atomic<bool>& flag, std::chrono::steady_clock::time_point deadline);
+
+/// Adaptive poll window (cpuidle-haltpoll style) used by PhysicalCore::Idle.
+std::chrono::nanoseconds NextPollWindow(std::chrono::nanoseconds current,
+                                        std::chrono::nanoseconds actual,
+                                        std::chrono::nanoseconds limit);
+
+/// Background worker affinity mask excluding cores reserved for GPU front/back/render threads.
+void SetGpuExcludedAffinityMask(u64 mask);
+u64 GetGpuExcludedAffinityMask();
+void ApplyGpuExcludedAffinityMask();
+
 } // namespace Common

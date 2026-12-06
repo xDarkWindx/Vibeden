@@ -664,59 +664,78 @@ __attribute__((target("waitpkg,mwaitx")))
 #endif
 bool Event::WaitFor(const std::chrono::nanoseconds time) {
 #ifdef _WIN32
+    if (time <= std::chrono::nanoseconds::zero()) {
+        bool expected = true;
+        return is_set.compare_exchange_strong(expected, false, std::memory_order_acq_rel);
+    }
     auto const start = Common::X64::FencedRDTSC();
     auto const& caps = Common::g_cpu_caps;
-    [[maybe_unused]] auto const end = start + Common::g_wall_clock.NsToTicks(time);
+    auto const ticks = Common::g_wall_clock.NsToTicks(time);
+    auto const end = start + ticks;
     if (caps.monitorx) {
         while (true) {
-            // Armed monitor, as per manual, MWAITX must be conditional if the condition isn't satisfied
-            // to prevent a race condition.
+            // Armed monitor before load so a store after load breaks MWAITX.
+            // Interrupts/APIC ticks/IPIs also break MWAITX early: loop until is_set or end.
             _mm_monitorx(reinterpret_cast<u64*>(std::addressof(is_set)), 0, 0);
-            if (!is_set.load()) {
-                // RDTSC may be fenced here due to atomic load
+            if (!is_set.load(std::memory_order_acquire)) {
 #ifdef _MSC_VER
                 auto const now = __rdtsc();
 #else
                 auto const now = _rdtsc();
 #endif
                 if (end > now) {
-                    u32 const cycles = std::min<u32>((std::numeric_limits<u32>::max)(), s64(end) - s64(now));
-                    // See here: https://github.com/torvalds/linux/blob/948a64995aca6820abefd17f1a4258f5835c5ad9/arch/x86/lib/delay.c#L93
-                    // MWAITX accepts a 32-bit input timer which determines the total number of cycles to wait for
-                    // NOT THE TOTAL ABSOLUTE TSC VALUE, it's just a delta
-                    // BIT[1] = use a timer
-                    // Hint = 0: Use C1 state when sleepy (means slower wakeup but better savings)
+                    const u64 remaining = end - now;
+                    const u32 cycles = static_cast<u32>(
+                        (std::min<u64>)(remaining, (std::numeric_limits<u32>::max)()));
                     _mm_mwaitx(1 << 1, 0u, cycles);
-                    if (!is_set.load())
-                        return false;
-                } else
-                    return false; //timeout
+                    if (!is_set.load(std::memory_order_acquire)) {
+                        continue;
+                    }
+                } else {
+                    return false; // timeout
+                }
             }
             bool expected = true;
-            if (is_set.compare_exchange_weak(expected, false, std::memory_order_release))
+            if (is_set.compare_exchange_weak(expected, false, std::memory_order_acq_rel)) {
                 return true;
+            }
         }
     } else if (caps.waitpkg) {
         // #UD If CPUID.7.0:ECX.WAITPKG[bit 5]=0.
         while (true) {
             _umonitor(std::addressof(is_set));
-            if (!is_set.load() && !_umwait(0, end)) //umwait is absolute time!!!
-                return false;
+            if (!is_set.load(std::memory_order_acquire)) {
+#ifdef _MSC_VER
+                auto const now = __rdtsc();
+#else
+                auto const now = _rdtsc();
+#endif
+                if (end <= now) {
+                    return false;
+                }
+                _umwait(0, end);
+                if (!is_set.load(std::memory_order_acquire)) {
+                    continue;
+                }
+            }
             bool expected = true;
-            if (is_set.compare_exchange_weak(expected, false, std::memory_order_release))
+            if (is_set.compare_exchange_weak(expected, false, std::memory_order_acq_rel)) {
                 return true;
+            }
         }
     } else {
 #ifdef _MSC_VER
-        while (!is_set.load() && end > __rdtsc())
+        while (!is_set.load(std::memory_order_acquire) && end > __rdtsc())
             Common::Windows::SleepForOneTick();
 #else
-        while (!is_set.load() && end > _rdtsc())
+        while (!is_set.load(std::memory_order_acquire) && end > _rdtsc())
             Common::Windows::SleepForOneTick();
 #endif
-        if (is_set.load())
+        if (is_set.load(std::memory_order_acquire)) {
             Reset();
-        return true;
+            return true;
+        }
+        return false;
     }
 #else
     std::unique_lock lk{mutex};
@@ -732,9 +751,11 @@ bool Event::WaitFor(const std::chrono::nanoseconds time) {
     auto const end = Common::g_wall_clock.GetTimeNS() + time;
     while (!is_set.load() && end > Common::g_wall_clock.GetTimeNS())
         Common::Windows::SleepForOneTick();
-    if (is_set.load())
+    if (is_set.load()) {
         Reset();
-    return true;
+        return true;
+    }
+    return false;
 #else
     std::unique_lock lk{mutex};
     if (!condvar.wait_for(lk, time, [this] { return is_set.load(); }))
@@ -744,5 +765,105 @@ bool Event::WaitFor(const std::chrono::nanoseconds time) {
 #endif
 }
 #endif
+
+#if defined(ARCHITECTURE_x86_64) && defined(__clang__)
+__attribute__((target("waitpkg,mwaitx")))
+#elif defined(ARCHITECTURE_x86_64) && defined(__GNUC__)
+#pragma GCC target("waitpkg")
+#pragma GCC target("mwaitx")
+#endif
+bool WaitForFlag(const std::atomic<bool>& flag, std::chrono::steady_clock::time_point deadline) {
+    if (flag.load(std::memory_order_acquire)) {
+        return true;
+    }
+#if defined(ARCHITECTURE_x86_64) && defined(_WIN32)
+    if (const auto& caps = Common::g_cpu_caps; caps.monitorx || caps.waitpkg) {
+        auto* const line = const_cast<std::atomic<bool>*>(std::addressof(flag));
+        const auto now0 = std::chrono::steady_clock::now();
+        if (now0 >= deadline) {
+            return flag.load(std::memory_order_acquire);
+        }
+        const u64 end_tsc =
+            Common::X64::FencedRDTSC() +
+            Common::g_wall_clock.NsToTicks(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - now0));
+        while (true) {
+            if (caps.monitorx) {
+                _mm_monitorx(line, 0, 0);
+            } else {
+                _umonitor(line);
+            }
+            if (flag.load(std::memory_order_acquire)) {
+                return true;
+            }
+#ifdef _MSC_VER
+            const u64 now_tsc = __rdtsc();
+#else
+            const u64 now_tsc = _rdtsc();
+#endif
+            if (end_tsc <= now_tsc) {
+                return flag.load(std::memory_order_acquire);
+            }
+            const u64 remaining = end_tsc - now_tsc;
+            if (caps.monitorx) {
+                const u32 cycles = static_cast<u32>(
+                    (std::min<u64>)(remaining, (std::numeric_limits<u32>::max)()));
+                _mm_mwaitx(1 << 1, 0u, cycles);
+            } else {
+                _umwait(0, end_tsc);
+            }
+        }
+    }
+#endif
+    while (!flag.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+        _mm_pause();
+#else
+        std::this_thread::yield();
+#endif
+    }
+    return flag.load(std::memory_order_acquire);
+}
+
+std::chrono::nanoseconds NextPollWindow(std::chrono::nanoseconds current,
+                                        std::chrono::nanoseconds actual,
+                                        std::chrono::nanoseconds limit) {
+    using namespace std::chrono_literals;
+    constexpr auto MinWindow = 10us;
+    if (limit <= 0ns) {
+        return 0ns;
+    }
+    if (actual <= current) {
+        const auto grown = current * 2;
+        return grown > limit ? limit : (grown < MinWindow ? MinWindow : grown);
+    }
+    const auto shrunk = current / 2;
+    return shrunk < MinWindow ? MinWindow : shrunk;
+}
+
+namespace {
+std::atomic<u64> g_gpu_excluded_affinity_mask{0};
+} // namespace
+
+void SetGpuExcludedAffinityMask(u64 mask) {
+    g_gpu_excluded_affinity_mask.store(mask, std::memory_order_release);
+}
+
+u64 GetGpuExcludedAffinityMask() {
+    return g_gpu_excluded_affinity_mask.load(std::memory_order_acquire);
+}
+
+void ApplyGpuExcludedAffinityMask() {
+#ifdef _WIN32
+    const u64 mask = g_gpu_excluded_affinity_mask.load(std::memory_order_acquire);
+    if (mask == 0) {
+        return;
+    }
+    GROUP_AFFINITY affinity{};
+    affinity.Mask = static_cast<KAFFINITY>(mask);
+    affinity.Group = 0;
+    SetThreadGroupAffinity(GetCurrentThread(), &affinity, nullptr);
+#endif
+}
 
 } // namespace Common

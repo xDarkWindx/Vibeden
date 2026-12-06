@@ -13,8 +13,8 @@
 // take the lock; `depth` is guarded by the mutex itself.
 
 #include <cstdint>
-#include <mutex>
 
+#include "common/spin_recursive_mutex.h"
 #include "video_core/buffer_cache/buffer_write_states.h"
 
 namespace VideoCommon {
@@ -67,7 +67,7 @@ private:
         --depth;
     }
 
-    std::recursive_mutex inner;
+    Common::SpinRecursiveMutex inner;
     BufferWriteStateKeeper* keeper{};
     std::uint32_t depth{};
 };

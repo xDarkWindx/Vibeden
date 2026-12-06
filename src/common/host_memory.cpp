@@ -6,6 +6,7 @@
 
 #ifdef _WIN32
 
+#include <atomic>
 #include <iterator>
 #include "common/container/unordered_map.h"
 #include <boost/icl/separate_interval_set.hpp>
@@ -223,6 +224,21 @@ public:
         }
         const size_t virtual_end = virtual_offset + length;
 
+        // Lock-free fast path (Lichii #1780 / Fritchii FRITCHII_PROTECT_UNLOCKED):
+        // nearly every Protect covers a single mapped view; VirtualProtect succeeds without
+        // placeholder_mutex unless the range crosses views or races a split unmap (guarded by
+        // split_unmap_seq seqlock).
+        const u64 seq_before = split_unmap_seq.load(std::memory_order_seq_cst);
+        if ((seq_before & 1ULL) == 0) {
+            DWORD old_flags{};
+            if (VirtualProtect(virtual_base + virtual_offset, length, new_flags, &old_flags)) {
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                if (split_unmap_seq.load(std::memory_order_seq_cst) == seq_before) {
+                    return;
+                }
+            }
+        }
+
         std::scoped_lock lock{placeholder_mutex};
         auto [it, end] = placeholders.equal_range({virtual_offset, virtual_end});
         while (it != end) {
@@ -301,6 +317,9 @@ private:
         const bool split_right = unmap_end < placeholder_end;
         const bool splits = split_left || split_right;
         if (splits) {
+            // Make split_unmap_seq odd across SaveKeptProtections -> Unmap -> Remap ->
+            // RestoreKeptProtections so any concurrent lock-free Protect redoes under the lock.
+            split_unmap_seq.fetch_add(1, std::memory_order_seq_cst);
             // A view is mapped again whole with one protection (MapView, read-write), which would
             // wipe the write traps of the kept parts while the page table still says
             // RasterizerCachedMemory: CPU writes there would be missed. Read their protections
@@ -336,6 +355,7 @@ private:
         // End panic region
         if (splits) {
             RestoreKeptProtections();
+            split_unmap_seq.fetch_add(1, std::memory_order_seq_cst);
         }
 
         size_t coalesce_begin = unmap_begin;
@@ -477,6 +497,7 @@ private:
     PFN_UnmapViewOfFile2 pfn_UnmapViewOfFile2{};
 
     std::mutex placeholder_mutex;                                 ///< Mutex for placeholders
+    std::atomic<u64> split_unmap_seq{0};                          ///< Odd during split-unmap remap/restore
     /// A split Unmap's kept-part protections, between its unmap and its remap. Under
     /// placeholder_mutex; kept to reuse its storage.
     std::vector<KeptProtection> kept_protections;

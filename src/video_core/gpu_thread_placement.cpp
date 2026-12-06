@@ -13,6 +13,7 @@
 
 #include "common/error.h"
 #include "common/logging.h"
+#include "common/thread.h"
 #include "core/policy_registry.h"
 
 namespace VideoCommon::GpuThreadPlacement {
@@ -67,6 +68,18 @@ const Plan& SessionPlan() {
         const Topology topology = ReadTopology();
         const Plan made = MakePlan(topology, render_core);
         LOG_INFO(HW_GPU, "[Policy] gpu_thread_placement=pin: {}", Describe(made, topology));
+        if (made.guest != 0) {
+            Common::SetGpuExcludedAffinityMask(made.guest);
+        }
+        // Raise WDDM GPU scheduling priority class to HIGH (2) on Windows (Fritchii FRITCHII_GPU_PRIORITY=2).
+        if (HMODULE gdi = GetModuleHandleW(L"gdi32.dll"); gdi != nullptr) {
+            using SetGpuPriorityFn = long(WINAPI*)(HANDLE, int);
+            if (auto fn = reinterpret_cast<SetGpuPriorityFn>(
+                    reinterpret_cast<void*>(GetProcAddress(gdi, "D3DKMTSetProcessSchedulingPriorityClass")));
+                fn != nullptr) {
+                (void)fn(GetCurrentProcess(), 2);
+            }
+        }
         return made;
 #else
         LOG_WARNING(HW_GPU, "[Policy] gpu_thread_placement=pin: not placed: only Windows applies it");

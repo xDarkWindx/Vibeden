@@ -13,6 +13,9 @@
 #include <mutex>
 #include <thread>
 #include <utility>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 #include <fmt/format.h>
 
@@ -27,6 +30,7 @@
 #include "common/thread.h"
 #include "core/policy_registry.h"
 #include "video_core/gpu_logging/gpu_logging.h"
+#include "video_core/gpu_thread_placement.h"
 #include "video_core/renderer_vulkan/vk_command_pool.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
@@ -214,6 +218,7 @@ void Scheduler::DispatchWork() {
                 BackStats::Max(BackStats::shared.dispatch_queue_max, queued);
             }
             work_queue.push(std::move(chunk));
+            dispatch_serial.fetch_add(1, std::memory_order_release);
             wake = worker_waiting;
         }
         if (wake) {
@@ -313,6 +318,9 @@ void Scheduler::RealizeDeferredClear() {
         dc.color_clear_mask, dc.depth_stencil, color_discard_mask, depth_stencil_discard);
     EndRenderPass();
     BeginRenderPassImpl(dc.framebuffer, renderpass, clear_values.data(), count);
+    // Without MSAA discards, the clear variant shares store ops, layouts, and attachments with
+    // the framebuffer's load render pass, so subsequent draws can stay in the same pass.
+    state.clear_variant = color_discard_mask == 0 && !depth_stencil_discard;
 }
 
 bool Scheduler::DeferColorClear(const Framebuffer* framebuffer, u32 rt_slot,
@@ -365,7 +373,9 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
     const VkRenderPass renderpass = framebuffer->RenderPass();
     const VkFramebuffer framebuffer_handle = framebuffer->Handle();
     const VkExtent2D render_area = framebuffer->RenderArea();
-    if (renderpass == state.renderpass && framebuffer_handle == state.framebuffer &&
+    if (state.renderpass != VK_NULL_HANDLE &&
+        (renderpass == state.renderpass || state.clear_variant) &&
+        framebuffer_handle == state.framebuffer &&
         render_area.width == state.render_area.width &&
         render_area.height == state.render_area.height) {
         return;
@@ -451,6 +461,15 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
 
+    static const int worker_spin_us = [] {
+        const char* text = std::getenv("EDEN_WORKER_SPIN_US");
+        if (text != nullptr) {
+            const int v = std::atoi(text);
+            return v > 0 ? v : 0;
+        }
+        return 0;
+    }();
+
     const auto TryPopQueue{[this](auto& work) -> bool {
         if (work_queue.empty()) {
             return false;
@@ -468,6 +487,27 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
 
         {
             std::unique_lock lk{queue_mutex};
+
+            // Short unlocked spin before sleeping avoids notify_all() kernel syscalls on GPURender/GPUBack
+            // (ported from Frizti/Fritchii v65 FRITCHII_WORKER_SPIN).
+            if (worker_spin_us > 0 && work_queue.empty() && !stop_token.stop_requested()) {
+                const u64 seen = dispatch_serial.load(std::memory_order_acquire);
+                lk.unlock();
+                const auto deadline =
+                    std::chrono::steady_clock::now() + std::chrono::microseconds{worker_spin_us};
+                while (dispatch_serial.load(std::memory_order_acquire) == seen &&
+                       !stop_token.stop_requested()) {
+                    for (int i = 0; i < 32; ++i) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+                        _mm_pause();
+#endif
+                    }
+                    if (std::chrono::steady_clock::now() >= deadline) {
+                        break;
+                    }
+                }
+                lk.lock();
+            }
 
             // Wait for work.
             event_cv.wait(lk, stop_token, [&] {
@@ -715,6 +755,7 @@ void Scheduler::EndRenderPass()
         });
 
         state.renderpass = VkRenderPass{};
+        state.clear_variant = false;
         num_renderpass_images = 0;
     }
 

@@ -2150,10 +2150,15 @@ void TextureCacheRuntime::TranscodeAstcToBc(Image& image, const StagingBufferRef
         BackStats::Add(BackStats::shared.astc_gpu_transcodes, 1);
         BackStats::Add(BackStats::shared.astc_gpu_transcode_bytes, image.guest_size_bytes);
     }
-    // Like the GPU decode without recompression: later GPU work is ordered by the barriers, the
-    // buffer and descriptors are recycled by tick, so the CPU does not wait.
-    const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::AstcTexture}; // EDEN_LOT_CENSUS (SB1)
-    scheduler.Flush();
+    // Batch ASTC transcode submits (8 textures or 16 MiB scratch) instead of flushing per texture.
+    unflushed_astc_transcodes += 1;
+    unflushed_astc_transcode_bytes += retiring_transcodes.back().bytes;
+    if (unflushed_astc_transcodes >= 8 || unflushed_astc_transcode_bytes >= (16ULL << 20)) {
+        const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::AstcTexture}; // EDEN_LOT_CENSUS (SB1)
+        scheduler.Flush();
+        unflushed_astc_transcodes = 0;
+        unflushed_astc_transcode_bytes = 0;
+    }
 }
 
 void TextureCacheRuntime::TickFrame() {

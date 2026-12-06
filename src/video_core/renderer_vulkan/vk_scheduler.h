@@ -493,6 +493,7 @@ private:
         VkFramebuffer framebuffer{};
         VkExtent2D render_area = {0, 0};
         GraphicsPipeline* graphics_pipeline = nullptr;
+        bool clear_variant = false;
         bool is_rescaling = false;
         bool rescaling_defined = false;
         bool needs_state_enable_refresh = false;
@@ -633,6 +634,7 @@ private:
     std::mutex queue_mutex;
     std::condition_variable_any event_cv;
     bool worker_waiting{}; ///< The worker is waiting for work (guarded by queue_mutex)
+    std::atomic<u64> dispatch_serial{0}; ///< Bumped on each chunk push for short worker spin
     std::jthread worker_thread;
 
     std::chrono::steady_clock::duration frame_interval{};

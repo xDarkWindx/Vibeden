@@ -29,6 +29,7 @@
 #include <ranges>
 #include "common/scratch_buffer.h"
 #include "common/slot_vector.h"
+#include "common/spin_recursive_mutex.h"
 #include "video_core/buffer_cache/verify_uniform_write_log.h"
 #include "video_core/texture_cache/pending_download.h"
 #include "video_core/texture_cache/pending_framebuffer_removals.h"
@@ -384,7 +385,7 @@ public:
     /// As StoreViewBank, for sampler ids of TSC indices.
     u64 StoreSamplerBank(u64 hash, std::span<const u32> tscs, std::span<const SamplerId> ids);
 
-    std::recursive_mutex mutex;
+    Common::SpinRecursiveMutex mutex;
 
 private:
     /// Iterate over all page indices in a range

@@ -619,11 +619,18 @@ void ASTCDecoderPass::Assemble(Image& image, const StagingBufferRef& map,
         .level_view = [&image](s32 level) { return image.StorageImageView(level); },
     };
     AssembleInto(image.info, image.guest_size_bytes, target, map, swizzles);
-    // Only later GPU work reads the decoded image, ordered by the barrier at the end of
-    // AssembleInto, and the staging buffer and descriptor sets are recycled by tick, so the CPU
-    // does not have to wait. Waiting here stalled emulation once per streamed ASTC texture.
-    const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::AstcComputePass}; // EDEN_LOT_CENSUS (SB1)
-    scheduler.Flush();
+    // Batch ASTC decode submits (8 textures or 16 MiB decoded RGBA8) instead of flushing on every
+    // single texture upload (FEFW-Stable vk_compute_pass.cpp).
+    const u64 block_w = VideoCore::Surface::DefaultBlockWidth(image.info.format);
+    const u64 block_h = VideoCore::Surface::DefaultBlockHeight(image.info.format);
+    unflushed_decodes += 1;
+    unflushed_bytes += (image.guest_size_bytes * block_w * block_h) / 4;
+    if (unflushed_decodes >= 8 || unflushed_bytes >= (16ULL << 20)) {
+        const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::AstcComputePass}; // EDEN_LOT_CENSUS (SB1)
+        scheduler.Flush();
+        unflushed_decodes = 0;
+        unflushed_bytes = 0;
+    }
 }
 
 void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, size_t guest_size_bytes,

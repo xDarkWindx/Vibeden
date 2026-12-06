@@ -143,12 +143,8 @@ static u32 DecodeAdpcm(Core::Memory::Memory& memory, std::span<s16> out_buffer, 
     auto yn0 = context->yn0;
     auto yn1 = context->yn1;
     auto const get_step = [](u32 index) {
-        // Emulates the following table
-        // 0, 1, 2, 3, 4, 5, 6, 7, -8, -7, -6, -5, -4, -3, -2, -1,
-        constexpr u64 steps_table = 0x1234567876543210ull;
-        constexpr u64 steps_sign = 0b1111111100000000ull;
-        auto const r = s32((steps_table >> (index * 4)) & 0xf);
-        return ((steps_sign >> index) & 1) == 0 ? -r : r;
+        // Maps 4-bit two's complement nibbles: 0..7 -> 0..7, 8..15 -> -8..-1.
+        return (s32(index & 0xF) ^ 8) - 8;
     };
     auto const decode_sample = [&](const s32 code) -> s16 {
         const auto xn = code * (1 << scale);
@@ -252,7 +248,8 @@ void DecodeFromWaveBuffers(Core::Memory::Memory& memory, const DecodeFromWaveBuf
     u32 offset{voice_state.offset};
 
     auto output_buffer = args.output;
-    std::array<s16, TempBufferSize> temp_buffer{};
+    // Avoid zero-initializing 32 KiB per voice every 5 ms; Decode + tail memset populate all used samples.
+    std::array<s16, TempBufferSize> temp_buffer;
 
     while (remaining_sample_count > 0) {
         const auto samples_to_write{(std::min)(remaining_sample_count, max_remaining_sample_count)};

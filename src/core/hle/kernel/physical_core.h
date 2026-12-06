@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <memory>
@@ -75,7 +77,8 @@ private:
     std::condition_variable m_on_interrupt;
     Core::ArmInterface* m_arm_interface{};
     KThread* m_current_thread{};
-    bool m_is_interrupted{};
+    alignas(64) std::atomic<bool> m_is_interrupted{false};
+    std::chrono::nanoseconds m_idle_poll{};
     bool m_is_single_core{};
 };
 

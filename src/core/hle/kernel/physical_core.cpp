@@ -4,8 +4,11 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
+
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/thread.h"
 #include "core/core.h"
 #include "core/debugger/debugger.h"
 #include "core/hle/kernel/k_process.h"
@@ -222,8 +225,36 @@ void PhysicalCore::LogBacktrace(KernelCore& kernel) {
 }
 
 void PhysicalCore::Idle() {
+    // Hardware-assisted adaptive MWAITX/UMWAIT poll before OS condvar sleep (Fritchii EXP79/EXP113).
+    // Default 0 on SMT 8-core CPUs where guest cores share physical cores; override via EDEN_IDLE_SPIN_US.
+    static const std::chrono::microseconds spin_limit = [] {
+        const char* text = std::getenv("EDEN_IDLE_SPIN_US");
+        if (text != nullptr) {
+            const long long us = std::strtoll(text, nullptr, 10);
+            return std::chrono::microseconds{us > 0 ? us : 0};
+        }
+        return std::chrono::microseconds{0};
+    }();
+    if (spin_limit.count() > 0) {
+        const auto start = std::chrono::steady_clock::now();
+        if (m_idle_poll.count() <= 0 || m_idle_poll > spin_limit) {
+            m_idle_poll = spin_limit;
+        }
+        if (Common::WaitForFlag(m_is_interrupted, start + m_idle_poll)) {
+            const auto actual = std::chrono::steady_clock::now() - start;
+            m_idle_poll = Common::NextPollWindow(m_idle_poll, actual, spin_limit);
+            return;
+        }
+        {
+            std::unique_lock lk{m_guard};
+            m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(std::memory_order_acquire); });
+        }
+        const auto actual = std::chrono::steady_clock::now() - start;
+        m_idle_poll = Common::NextPollWindow(m_idle_poll, actual, spin_limit);
+        return;
+    }
     std::unique_lock lk{m_guard};
-    m_on_interrupt.wait(lk, [this] { return m_is_interrupted; });
+    m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(std::memory_order_acquire); });
 }
 
 bool PhysicalCore::GetLiveContextForDebugging(Svc::ThreadContext& ctx) const {
@@ -235,7 +266,7 @@ bool PhysicalCore::GetLiveContextForDebugging(Svc::ThreadContext& ctx) const {
 }
 
 bool PhysicalCore::IsInterrupted() const {
-    return m_is_interrupted;
+    return m_is_interrupted.load(std::memory_order_acquire);
 }
 
 void PhysicalCore::Interrupt() {
@@ -247,7 +278,7 @@ void PhysicalCore::Interrupt() {
     auto* thread = m_current_thread;
 
     // Add interrupt flag.
-    m_is_interrupted = true;
+    m_is_interrupted.store(true, std::memory_order_release);
 
     // Interrupt ourselves.
     m_on_interrupt.notify_one();
@@ -263,7 +294,7 @@ void PhysicalCore::Interrupt() {
 
 void PhysicalCore::ClearInterrupt() {
     std::scoped_lock lk{m_guard};
-    m_is_interrupted = false;
+    m_is_interrupted.store(false, std::memory_order_release);
 }
 
 } // namespace Kernel

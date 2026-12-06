@@ -245,6 +245,8 @@ public:
     std::vector<AstcTranscodeTemporary> free_transcodes;
     u64 astc_temporary_in_flight_bytes = 0;
     u64 astc_temporary_free_bytes = 0;
+    u32 unflushed_astc_transcodes = 0;
+    u64 unflushed_astc_transcode_bytes = 0;
     /// The report interval of the last reading of the allocator's statistics (statistics only).
     u64 allocator_stats_interval{~u64{0}};
     ::Common::unordered_map<VkImage, ResolveShadow> resolve_shadows;

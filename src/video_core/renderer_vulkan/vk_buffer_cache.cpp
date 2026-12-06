@@ -626,9 +626,20 @@ public:
             return;
         }
 
-        scheduler.Finish();
+        // Retire the previous index buffer asynchronously instead of stalling the GPU with
+        // scheduler.Finish(), and over-allocate by 1.5x to avoid repeated growth stalls.
+        std::erase_if(retired_buffers,
+                      [this](const RetiredBuffer& r) { return scheduler.IsFree(r.tick); });
+        if (buffer) {
+            retired_buffers.push_back(RetiredBuffer{
+                .buffer = std::move(buffer),
+                .commit = std::move(memory_commit),
+                .tick = scheduler.CurrentTick(),
+            });
+        }
 
-        num_indices = num_indices_;
+        const u32 grown = num_indices > 0 ? (num_indices + num_indices / 2) : num_indices_;
+        num_indices = (std::max)(num_indices_, grown);
         index_type = IndexTypeFromNumElements(device, num_indices);
 
         const u32 num_quads = GetQuadsNum(num_indices);
@@ -721,6 +732,12 @@ protected:
     Scheduler& scheduler;
     StagingBufferPool& staging_pool;
 
+    struct RetiredBuffer {
+        vk::Buffer buffer{};
+        MemoryCommit commit{};
+        u64 tick{};
+    };
+    std::vector<RetiredBuffer> retired_buffers;
     vk::Buffer buffer{};
     MemoryCommit memory_commit{};
     VkIndexType index_type{};
