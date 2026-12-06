@@ -35,4 +35,20 @@ std::chrono::nanoseconds SetCurrentTimerResolutionToMaximum();
 /// Sleep for one tick of the current timer resolution.
 void SleepForOneTick();
 
+/// High-resolution waitable timer (~0.5 ms precision independent of system timer resolution,
+/// Windows 10 1803+), or nullptr when unavailable. Close with CloseWaitHandle.
+void* CreateHighResolutionTimer();
+
+/// Auto-reset event for waking WaitHighResolution early. Close with CloseWaitHandle.
+void* CreateWakeEvent();
+
+/// Signals an event returned by CreateWakeEvent (no-op for nullptr).
+void SignalWakeEvent(void* wake_event);
+
+/// Waits up to `ns` on `timer` or until `wake_event` is signalled. Returns false if the wait
+/// could not be armed (caller falls back to its regular wait).
+bool WaitHighResolution(void* timer, void* wake_event, std::chrono::nanoseconds ns);
+
+void CloseWaitHandle(void* handle);
+
 } // namespace Common::Windows

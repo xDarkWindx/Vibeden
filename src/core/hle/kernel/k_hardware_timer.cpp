@@ -18,6 +18,8 @@ void KHardwareTimer::Initialize() {
                                                  this->DoTask();
                                                  return std::nullopt;
                                              });
+    // Guest sleeps and timeouts wake on time instead of rounding up to the OS timer tick.
+    m_event_type->precise = true;
 }
 
 void KHardwareTimer::Finalize() {

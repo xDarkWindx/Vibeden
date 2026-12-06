@@ -875,6 +875,61 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size, DAddr req
         }
         const u64 own = collect(device_addr, size);
         u64 before = 0;
+        // EXP112 (adapted from Fritchii): when a guest read actually has to submit a GPU download
+        // round-trip (`own != 0`), piggyback the contiguous GPU-modified page run around it (up to
+        // EDEN_READ_RUN_KB, default 256 KiB) inside the same buffer so burst reads finish in one trip.
+        static const u64 read_run_bytes = [] {
+            const char* val = std::getenv("EDEN_READ_RUN_KB");
+            const long long kb = (val != nullptr && *val != '\0') ? std::strtoll(val, nullptr, 10) : 256LL;
+            const u64 bytes = kb > 0 ? static_cast<u64>(kb) * 1024ULL : 0ULL;
+            LOG_INFO(HW_GPU, "[ReadRun] EDEN_READ_RUN_KB={} ({} KiB contiguous GPU-modified read-back)",
+                     bytes >> 10, bytes >> 10);
+            return bytes;
+        }();
+        if (own != 0 && read_run_bytes > Core::DEVICE_PAGESIZE && size < read_run_bytes) {
+            const DAddr begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
+            const DAddr end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
+            DAddr buf_begin = 0;
+            DAddr buf_end = 0;
+            ForEachBufferInRange(begin, Core::DEVICE_PAGESIZE, [&](BufferId, Buffer& buffer) {
+                if (buf_end == 0) {
+                    buf_begin = buffer.CpuAddr();
+                    buf_end = buf_begin + buffer.SizeBytes();
+                }
+            });
+            if (buf_end == 0) {
+                ForEachBufferInRange(begin, end - begin, [&](BufferId, Buffer& buffer) {
+                    if (buf_end == 0) {
+                        buf_begin = buffer.CpuAddr();
+                        buf_end = buf_begin + buffer.SizeBytes();
+                    }
+                });
+            }
+            if (buf_end > buf_begin) {
+                const auto page_gpu_modified = [&](DAddr page) noexcept -> bool {
+                    const DAddr lo = (std::max)(page, buf_begin);
+                    const DAddr hi = (std::min)(page + Core::DEVICE_PAGESIZE, buf_end);
+                    return lo < hi && gpu_modified_ranges.Intersects(lo, hi - lo);
+                };
+                DAddr run_begin = begin;
+                DAddr run_end = end;
+                while (run_end < buf_end && (run_end - run_begin) < read_run_bytes &&
+                       page_gpu_modified(run_end)) {
+                    run_end += Core::DEVICE_PAGESIZE;
+                }
+                while (run_begin > buf_begin && run_begin >= Core::DEVICE_PAGESIZE &&
+                       (run_end - run_begin) < read_run_bytes &&
+                       page_gpu_modified(run_begin - Core::DEVICE_PAGESIZE)) {
+                    run_begin -= Core::DEVICE_PAGESIZE;
+                }
+                if (run_begin < begin) {
+                    before += collect(run_begin, begin - run_begin);
+                }
+                if (run_end > end) {
+                    before += collect(end, run_end - end);
+                }
+            }
+        }
         if (download_cpu_read_ranges) {
             download_cpu_read_ranges = false;
             // Collected first: collecting takes the ranges out of gpu_modified_ranges while they are walked otherwise.

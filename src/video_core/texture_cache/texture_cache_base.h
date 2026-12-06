@@ -248,6 +248,13 @@ public:
     void CheckFeedbackLoop(std::span<const ImageViewInOut> views, std::span<const ImageViewId> more_ids,
                            std::span<const FeedbackBank> banks = {});
 
+    /// True if any bound texture view (direct or inside compact feedback banks) aliases a currently
+    /// active color or depth render target image. Used by deferred FragmentBarrier to break the
+    /// render pass only when the next draw actually reads what the pass wrote.
+    [[nodiscard]] bool SamplesRenderTarget(std::span<const ImageViewInOut> views,
+                                           std::span<const ImageViewId> more_ids = {},
+                                           std::span<const FeedbackBank> banks = {});
+
     /// True if [addr, addr + size) may hold an image ever marked GpuModified in this session (lock-free).
     [[nodiscard]] bool MayHaveGpuWrites(DAddr addr, size_t size) const noexcept {
         return gpu_written_pages.Any(addr, size, std::memory_order_acquire);

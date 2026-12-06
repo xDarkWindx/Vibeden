@@ -933,6 +933,11 @@ bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLo
 
 template <typename Traits>
 void QueryCacheBase<Traits>::RequestGuestHostSync() {
+    static std::atomic<u64> query_forced{};
+    const u64 n = query_forced.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n == 1 || (n & 0x3F) == 0) {
+        LOG_INFO(HW_GPU, "[ForcedWaitCaller] QueryCache::RequestGuestHostSync forced={}", n);
+    }
     impl->rasterizer.ReleaseFences();
 }
 

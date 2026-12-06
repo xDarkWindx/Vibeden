@@ -744,6 +744,88 @@ void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views,
 }
 
 template <class P>
+bool TextureCache<P>::SamplesRenderTarget(std::span<const ImageViewInOut> views,
+                                          std::span<const ImageViewId> more_ids,
+                                          std::span<const FeedbackBank> banks) {
+    if (rt_active_mask == 0) {
+        return false;
+    }
+    const bool depth_active = (rt_active_mask & (1u << NUM_RT)) != 0;
+    const u32 color_mask = rt_active_mask & ((1u << NUM_RT) - 1u);
+    const auto matches_image = [&](ImageId img) noexcept -> bool {
+        if (depth_active && img == rt_depth_image_id) {
+            return true;
+        }
+        for (u32 m = color_mask; m != 0; m &= m - 1) {
+            if (img == rt_image_id[std::countr_zero(m)]) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto matches_view = [&](ImageViewId view_id) noexcept -> bool {
+        if (!view_id) {
+            return false;
+        }
+        return matches_image(slot_image_views[view_id].image_id);
+    };
+    for (const auto& view : views) {
+        if (matches_view(view.id)) {
+            return true;
+        }
+    }
+    if (!banks.empty()) {
+        if (feedback_bank_generation != view_generation || feedback_bank_images.size() > 4096) {
+            feedback_bank_images.clear();
+            feedback_bank_generation = view_generation;
+        }
+        const auto bank_has_image = [&](const auto& pairs, ImageId target) noexcept -> bool {
+            const auto it = std::ranges::lower_bound(pairs, target.index, {},
+                                                     [](const auto& pair) { return pair.first.index; });
+            return it != pairs.end() && it->first == target;
+        };
+        for (const FeedbackBank& bank : banks) {
+            if (bank.stamp == 0) {
+                for (const ImageViewId view_id : bank.ids) {
+                    if (matches_view(view_id)) {
+                        return true;
+                    }
+                }
+                continue;
+            }
+            auto [it, is_new] = feedback_bank_images.try_emplace(bank.stamp);
+            auto& pairs = it->second;
+            if (is_new) {
+                pairs.reserve(bank.ids.size());
+                for (const ImageViewId view_id : bank.ids) {
+                    if (view_id) {
+                        pairs.emplace_back(slot_image_views[view_id].image_id, view_id);
+                    }
+                }
+                std::ranges::sort(pairs, [](const auto& lhs, const auto& rhs) {
+                    return lhs.first.index < rhs.first.index;
+                });
+            }
+            if (depth_active && bank_has_image(pairs, rt_depth_image_id)) {
+                return true;
+            }
+            for (u32 m = color_mask; m != 0; m &= m - 1) {
+                if (bank_has_image(pairs, rt_image_id[std::countr_zero(m)])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    for (const ImageViewId view_id : more_ids) {
+        if (matches_view(view_id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <class P>
 typename P::Sampler* TextureCache<P>::GetSampler(u32 index, bool compute) {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcGetSampler);
     return &slot_samplers[GetSamplerId(index, compute)];

@@ -757,6 +757,8 @@ void Scheduler::EndRenderPass()
         state.renderpass = VkRenderPass{};
         state.clear_variant = false;
         num_renderpass_images = 0;
+        fragment_barrier_pending = false;
+        render_pass_has_stores = false;
     }
 
 

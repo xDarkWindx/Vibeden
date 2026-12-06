@@ -4088,9 +4088,20 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
         // PD2-E5-A2: touches neither the samples counter nor the buffer cache (no samples_budget).
         query_cache_runtime.EndHostConditionalRendering();
         break;
-    case RV::PacketKind::FragmentBarrier:
-        scheduler.RequestOutsideRenderPassOperationContext();
+    case RV::PacketKind::FragmentBarrier: {
+        static const bool defer_fb = [] {
+            const char* val = std::getenv("EDEN_DEFER_FRAGMENT_BARRIER");
+            const bool on = val == nullptr || *val == '\0' || val[0] != '0';
+            LOG_INFO(Render_Vulkan, "[DeferFragmentBarrier] EDEN_DEFER_FRAGMENT_BARRIER={}", on ? 1 : 0);
+            return on;
+        }();
+        if (defer_fb) {
+            scheduler.DeferFragmentBarrier();
+        } else {
+            scheduler.RequestOutsideRenderPassOperationContext();
+        }
         break;
+    }
     case RV::PacketKind::Blit: {
         // docs/critical-path-study.md 10.129 B1: under the texture cache's lock, as a posted draw's texture side (PlayDraw).
         std::scoped_lock lock{texture_cache.mutex};
@@ -7819,8 +7830,16 @@ void RasterizerVulkan::FragmentBarrier() {
         return;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
-    // We already put barriers when a render pass finishes
-    scheduler.RequestOutsideRenderPassOperationContext();
+    static const bool defer_fb = [] {
+        const char* val = std::getenv("EDEN_DEFER_FRAGMENT_BARRIER");
+        return val == nullptr || *val == '\0' || val[0] != '0';
+    }();
+    if (defer_fb) {
+        scheduler.DeferFragmentBarrier();
+    } else {
+        // We already put barriers when a render pass finishes
+        scheduler.RequestOutsideRenderPassOperationContext();
+    }
 }
 
 void RasterizerVulkan::TiledCacheBarrier() {

@@ -518,6 +518,24 @@ GraphicsPipeline::GraphicsPipeline(
         bool texture_buffers = false;
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             const Shader::Info& info{stage_infos[stage]};
+            if (info.stores_global_memory || info.uses_typeless_image_writes) {
+                has_shader_stores = true;
+            }
+            for (const auto& desc : info.storage_buffers_descriptors) {
+                if (desc.is_written) {
+                    has_shader_stores = true;
+                }
+            }
+            for (const auto& desc : info.image_descriptors) {
+                if (desc.is_written) {
+                    has_shader_stores = true;
+                }
+            }
+            for (const auto& desc : info.image_buffer_descriptors) {
+                if (desc.is_written) {
+                    has_shader_stores = true;
+                }
+            }
             // Per DescriptorLayoutBuilder::Add and NumDescriptorEntries: the buffer side writes the constant buffer, storage
             // buffer, texture buffer and image buffer entries of a stage (BindHostStageBuffers); the texture side writes the
             // texture and image entries (PushImageDescriptors).
@@ -2311,8 +2329,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     VideoCommon::BackStats::SideScope targets_side{sides_on, VideoCommon::DrawSides::Side::Texture};
     texture_cache.UpdateRenderTargets(false);
     if (blocks_expanded) {
-        texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{views.data(),
-                                                                                     view_count});
+        const std::span<const VideoCommon::ImageViewInOut> view_span{views.data(), view_count};
+        texture_cache.CheckFeedbackLoop(view_span);
+        if (scheduler.HasFragmentBarrier() &&
+            (scheduler.RenderPassHasStores() || texture_cache.SamplesRenderTarget(view_span))) {
+            scheduler.RequestOutsideRenderPassOperationContext();
+        }
     } else {
         // The views outside the blocks and the blocks' lookups (compact_fill), plus every block's
         // resolved ids (reused blocks are not in compact_fill): the same set of ids as the elements.
@@ -2325,9 +2347,16 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                     compact_view_ids.data() + block.view_ids, block.table->unique_tics.size()),
             });
         }
-        texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{compact_fill.data(),
-                                                                                     compact_fill.size()},
-                                        compact_view_ids, feedback_banks);
+        const std::span<const VideoCommon::ImageViewInOut> fill_span{compact_fill.data(), compact_fill.size()};
+        texture_cache.CheckFeedbackLoop(fill_span, compact_view_ids, feedback_banks);
+        if (scheduler.HasFragmentBarrier() &&
+            (scheduler.RenderPassHasStores() ||
+             texture_cache.SamplesRenderTarget(fill_span, compact_view_ids, feedback_banks))) {
+            scheduler.RequestOutsideRenderPassOperationContext();
+        }
+    }
+    if (has_shader_stores) [[unlikely]] {
+        scheduler.NoteRenderPassStores();
     }
     targets_side.End();
     if (measure_coherence) {
@@ -3295,8 +3324,12 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         // After the image descriptors: PushImageDescriptors fills the rescaling words that the render target update reads.
         texture_cache.UpdateRenderTargets(false);
         if (blocks_expanded) {
-            texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{views.data(),
-                                                                                         view_count});
+            const std::span<const VideoCommon::ImageViewInOut> view_span{views.data(), view_count};
+            texture_cache.CheckFeedbackLoop(view_span);
+            if (scheduler.HasFragmentBarrier() &&
+                (scheduler.RenderPassHasStores() || texture_cache.SamplesRenderTarget(view_span))) {
+                scheduler.RequestOutsideRenderPassOperationContext();
+            }
         } else {
             // The views outside the blocks and the blocks' lookups (compact_fill), plus every block's
             // resolved ids (reused blocks are not in compact_fill): the same set of ids as the elements.
@@ -3309,9 +3342,16 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                         compact_view_ids.data() + block.view_ids, block.table->unique_tics.size()),
                 });
             }
-            texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{compact_fill.data(),
-                                                                                         compact_fill.size()},
-                                            compact_view_ids, feedback_banks);
+            const std::span<const VideoCommon::ImageViewInOut> fill_span{compact_fill.data(), compact_fill.size()};
+            texture_cache.CheckFeedbackLoop(fill_span, compact_view_ids, feedback_banks);
+            if (scheduler.HasFragmentBarrier() &&
+                (scheduler.RenderPassHasStores() ||
+                 texture_cache.SamplesRenderTarget(fill_span, compact_view_ids, feedback_banks))) {
+                scheduler.RequestOutsideRenderPassOperationContext();
+            }
+        }
+        if (has_shader_stores) [[unlikely]] {
+            scheduler.NoteRenderPassStores();
         }
     }};
 

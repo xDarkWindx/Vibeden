@@ -385,6 +385,7 @@ private:
     u32 num_textures{};
     bool fragment_has_color0_output{};
     bool fragment_occl_lean_eligible{}; ///< computed once in the constructor, see IsFragmentOcclLeanEligible
+    bool has_shader_stores{}; ///< any graphics stage writes storage buffers, storage images, or global memory
     bool is_mesh_pipeline{};
     bool has_task_program{};
     /// Stages of the push constant range: every graphics stage, plus task and mesh in a mesh pipeline.

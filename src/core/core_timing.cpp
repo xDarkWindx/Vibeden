@@ -18,11 +18,16 @@
 
 #include "common/error.h"
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/timing_thread_stop.h"
 #include "core/policy_registry.h"
 #include "core/hardware_properties.h"
+
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#endif
 
 #ifdef _WIN32
 // Last, after every project header: <windows.h> defines CreateEvent as CreateEventW, which would rename
@@ -63,6 +68,47 @@ void PinHostTimingFromEnv() {
     LOG_WARNING(Core, "EDEN_HOST_TIMING_CPU={}: not supported here, only Windows pins HostTiming", cpu);
 #endif
 }
+
+inline void SpinPause() noexcept {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+    _mm_pause();
+#elif defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    asm volatile("yield");
+#endif
+}
+
+// Precise guest timer spin tail (adapted from Fritchii EXP75 + Lichii #1733 20% budget).
+// Prevents OS timer tick quantization from stretching short guest sleeps (100 us..1 ms) while
+// capping CPU burn with a token bucket so long polls/freezes never saturate a core.
+s64 PreciseTimerSpinNs() {
+    static const s64 ns = [] {
+        const char* val = std::getenv("EDEN_PRECISE_TIMER_SPIN_US");
+        const long long us = (val != nullptr && *val != '\0') ? std::strtoll(val, nullptr, 10) : 600LL;
+        return us > 0 ? static_cast<s64>(us) * 1000 : s64{0};
+    }();
+    return ns;
+}
+
+int HostTimingSpinBudgetPercent() {
+    static const int pct = [] {
+        const char* val = std::getenv("EDEN_HOSTTIMING_SPIN_BUDGET");
+        const int v = (val != nullptr && *val != '\0') ? std::atoi(val) : 20;
+        return std::clamp(v, 0, 100);
+    }();
+    return pct;
+}
+
+bool HostTimingCriticalPriority() {
+    static const bool crit = [] {
+        const char* val = std::getenv("EDEN_HOSTTIMING_CRITICAL");
+        return val == nullptr || *val == '\0' || val[0] != '0';
+    }();
+    return crit;
+}
+
+constexpr s64 kSpinBurstNs = 2'000'000;
 
 } // namespace
 
@@ -108,6 +154,18 @@ struct CoreTiming::Event {
 CoreTiming::CoreTiming() : guest_counter_plain{Policy::Session().guest_counter_plain} {}
 CoreTiming::~CoreTiming() {
     Reset();
+#ifdef _WIN32
+    Common::Windows::CloseWaitHandle(wake_handle);
+    wake_handle = nullptr;
+#endif
+}
+
+void CoreTiming::Wake() {
+    wake_count.fetch_add(1, std::memory_order_release);
+    event.Set();
+#ifdef _WIN32
+    Common::Windows::SignalWakeEvent(wake_handle);
+#endif
 }
 
 void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
@@ -116,36 +174,104 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
     event_fifo_id = 0;
     cpu_ticks = 0;
     if (is_multicore) {
+#ifdef _WIN32
+        if (wake_handle == nullptr) {
+            wake_handle = Common::Windows::CreateWakeEvent();
+        }
+#endif
         timer_thread = std::jthread([this](std::stop_token stop_token) {
             Common::SetCurrentThreadName("HostTiming");
-            Common::SetCurrentThreadPriority(Common::ThreadPriority::VeryHigh);
+            const bool critical_prio = HostTimingCriticalPriority();
+            Common::SetCurrentThreadPriority(critical_prio ? Common::ThreadPriority::Critical
+                                                           : Common::ThreadPriority::VeryHigh);
             Common::SetCurrentThreadToPerformanceCores();
             PinHostTimingFromEnv();
             on_thread_init();
+#ifdef _WIN32
+            const char* const hires_switch = std::getenv("EDEN_HIRES_CLOCK");
+            void* const hires_timer = (hires_switch != nullptr && hires_switch[0] == '0')
+                                          ? nullptr
+                                          : Common::Windows::CreateHighResolutionTimer();
+            SCOPE_EXIT {
+                Common::Windows::CloseWaitHandle(hires_timer);
+            };
+#endif
+            const s64 spin_window = PreciseTimerSpinNs();
+            const int spin_budget_pct = HostTimingSpinBudgetPercent();
+#ifdef _WIN32
+            const char* const hires_label = hires_timer != nullptr ? "on" : "off";
+#else
+            const char* const hires_label = "n/a";
+#endif
+            LOG_INFO(Core,
+                     "[HostTiming] hires_timer={} spin_us={} spin_budget={}% priority={}",
+                     hires_label, spin_window / 1000, spin_budget_pct,
+                     critical_prio ? "critical" : "very_high");
             has_started = true;
             u64 applied_gpu_exclude_mask = 0;
+            s64 spin_budget_ns = kSpinBurstNs;
+            s64 spin_budget_at = 0;
 
             // base frequency in MHz: 1ns (10^-9) = 1GHz (10^9)
             while (!stop_token.stop_requested()) {
                 while (!paused && !stop_token.stop_requested()) {
-                    if (applied_gpu_exclude_mask == 0 && std::getenv("EDEN_HOST_TIMING_CPU") == nullptr) {
-                        if (const u64 mask = Common::GetGpuExcludedAffinityMask(); mask != 0) {
+                    if (std::getenv("EDEN_HOST_TIMING_CPU") == nullptr) {
+                        const u64 mask = Common::GetGpuExcludedAffinityMask();
+                        if (mask != 0 && mask != applied_gpu_exclude_mask) {
                             Common::ApplyGpuExcludedAffinityMask();
                             applied_gpu_exclude_mask = mask;
                         }
                     }
                     paused_set = false;
+                    const u32 wake_before = wake_count.load(std::memory_order_acquire);
                     if (auto const next_time = Advance(); next_time) {
+                        const s64 now_ns = GetGlobalTimeNs().count();
                         // There are more events left in the queue, wait until the next event.
-                        auto const wait_time = *next_time - GetGlobalTimeNs().count();
-                        if (wait_time > 0) {
-                            event.WaitFor(std::chrono::nanoseconds(wait_time));
+                        s64 wait_time = *next_time - now_ns;
+                        if (spin_window > 0 && wait_time > 0 &&
+                            next_precise_ns != (std::numeric_limits<s64>::max)()) {
+                            const s64 precise_in = next_precise_ns - now_ns;
+                            s64 spin_ns = spin_window;
+                            if (spin_budget_pct > 0) {
+                                if (spin_budget_at != 0) {
+                                    spin_budget_ns = (std::min)(
+                                        kSpinBurstNs,
+                                        spin_budget_ns + (now_ns - spin_budget_at) * spin_budget_pct / 100);
+                                }
+                                spin_budget_at = now_ns;
+                                spin_ns = std::clamp<s64>(spin_budget_ns, 0, spin_window);
+                            } else {
+                                spin_budget_ns = kSpinBurstNs;
+                                spin_budget_at = 0;
+                            }
+                            if (precise_in <= spin_ns) {
+                                s64 spun_until = now_ns;
+                                while ((spun_until = GetGlobalTimeNs().count()) < *next_time &&
+                                       wake_count.load(std::memory_order_acquire) == wake_before &&
+                                       !paused && !stop_token.stop_requested()) {
+                                    SpinPause();
+                                }
+                                spin_budget_ns -= spun_until - now_ns;
+                                continue;
+                            }
+                            wait_time = (std::min)(wait_time, precise_in - spin_ns);
+                        }
+                        if (wait_time > 0 && wake_count.load(std::memory_order_acquire) == wake_before &&
+                            !paused && !stop_token.stop_requested()) {
+#ifdef _WIN32
+                            if (!Common::Windows::WaitHighResolution(
+                                    hires_timer, wake_handle, std::chrono::nanoseconds(wait_time)))
+#endif
+                                event.WaitFor(std::chrono::nanoseconds(wait_time));
                         }
                     } else {
                         // Queue is empty, wait until another event is scheduled and signals us to
                         // continue.
                         wait_set = true;
-                        event.Wait();
+                        if (wake_count.load(std::memory_order_acquire) == wake_before &&
+                            !paused && !stop_token.stop_requested()) {
+                            event.Wait();
+                        }
                     }
                     wait_set = false;
                 }
@@ -159,7 +285,7 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
 void CoreTiming::ClearPendingEvents() {
     std::scoped_lock lock{advance_lock, basic_lock};
     event_queue.clear();
-    event.Set();
+    Wake();
 }
 
 void CoreTiming::Pause(bool is_paused) {
@@ -181,7 +307,7 @@ void CoreTiming::SyncPause(bool is_paused) {
         if (!is_paused) {
             pause_event.Set();
         }
-        event.Set();
+        Wake();
         while (paused_set != is_paused)
             ;
     }
@@ -210,7 +336,7 @@ void CoreTiming::ScheduleEvent(std::chrono::nanoseconds ns_into_future,
         (*h).handle = h;
     }
 
-    event.Set();
+    Wake();
 }
 
 void CoreTiming::ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
@@ -226,7 +352,7 @@ void CoreTiming::ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
         (*h).handle = h;
     }
 
-    event.Set();
+    Wake();
 }
 
 void CoreTiming::UnscheduleEvent(const std::shared_ptr<EventType>& event_type,
@@ -363,7 +489,15 @@ std::optional<s64> CoreTiming::Advance() {
         global_timer = GetGlobalTimeNs().count();
     }
 
+    next_precise_ns = (std::numeric_limits<s64>::max)();
     if (!event_queue.empty()) {
+        for (const Event& e : event_queue) {
+            if (e.time < next_precise_ns) {
+                if (const auto t = e.type.lock(); t && t->precise) {
+                    next_precise_ns = e.time;
+                }
+            }
+        }
         return event_queue.top().time;
     } else {
         return std::nullopt;
@@ -372,8 +506,13 @@ std::optional<s64> CoreTiming::Advance() {
 
 void CoreTiming::Reset() {
     paused = true;
-    // Stop requested before the wake (timing_thread_stop.h): the old Set-then-stop order could leave HostTiming parked.
-    StopAndJoin(timer_thread, pause_event, event);
+    // Stop requested before the wake (timing_thread_stop.h): also signal the Windows high-res wait handle.
+    if (timer_thread.joinable()) {
+        timer_thread.request_stop();
+        pause_event.Set();
+        Wake();
+        timer_thread.join();
+    }
     has_started = false;
 }
 

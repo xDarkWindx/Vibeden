@@ -39,6 +39,8 @@ struct EventType {
     /// A monotonic sequence number, incremented when this event is
     /// changed externally.
     size_t sequence_number;
+    /// Guest sleeps/timeouts (KHardwareTimer) wake accurately via precise spin window.
+    bool precise{false};
 };
 
 enum class UnscheduleEventType {
@@ -144,14 +146,20 @@ public:
 
     struct Event;
 
+    void Wake();
+
     void Reset();
 
     using heap_t = boost::heap::fibonacci_heap<CoreTiming::Event, boost::heap::compare<std::greater<>>>;
     heap_t event_queue;
     s64 global_timer = 0;
+    /// Earliest scheduled due time among EventTypes marked `precise`, updated by Advance().
+    s64 next_precise_ns = (std::numeric_limits<s64>::max)();
 #ifdef _WIN32
-    s64 timer_resolution_ns;
+    s64 timer_resolution_ns{};
+    void* wake_handle{nullptr};
 #endif
+    std::atomic<u32> wake_count{0};
     u64 event_fifo_id = 0;
     s64 pause_end_time{};
     /// Cycle timing

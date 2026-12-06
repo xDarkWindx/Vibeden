@@ -26,6 +26,7 @@
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/engines/puller.h"
 #include "video_core/gpu.h"
+#include "video_core/host1x/host1x.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
 #include "video_core/accuracy_parts.h"
@@ -422,11 +423,32 @@ void Puller::ProcessBindMethod(DmaPusher& dma_pusher, const MethodCall& method_c
 
 void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
     switch (regs.fence_action.op) {
-    case Puller::FenceOperation::Acquire:
-        // UNIMPLEMENTED_MSG("Channel Scheduling pending.");
-        // WaitFence(regs.fence_action.syncpoint_id, regs.fence_value);
-        OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->ReleaseFences(); });
+    case Puller::FenceOperation::Acquire: {
+        const u32 sp_id = static_cast<u32>(regs.fence_action.syncpoint_id.Value());
+        const u32 sp_val = regs.fence_value;
+        OnBack([rasterizer = dma_pusher.rasterizer,
+                &syncpoints = dma_pusher.system.GPU().Host1x().GetSyncpointManager(), sp_id, sp_val] {
+            static std::atomic<u64> acq_skipped{};
+            static std::atomic<u64> acq_forced{};
+            if (syncpoints.IsReadyHost(sp_id, sp_val)) {
+                const u64 s = acq_skipped.fetch_add(1, std::memory_order_relaxed) + 1;
+                if (s == 1 || (s & 0xFF) == 0) {
+                    LOG_INFO(HW_GPU, "[ForcedWaitCaller] Puller::Acquire skipped_ready={} forced={}", s,
+                             acq_forced.load(std::memory_order_relaxed));
+                }
+                rasterizer->ReleaseFences(false);
+                return;
+            }
+            const u64 f = acq_forced.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (f == 1 || (f & 0x3F) == 0) {
+                LOG_INFO(HW_GPU, "[ForcedWaitCaller] Puller::Acquire forced={} skipped_ready={} (sp={} want={} host={})",
+                         f, acq_skipped.load(std::memory_order_relaxed), sp_id, sp_val,
+                         syncpoints.GetHostSyncpointValue(sp_id));
+            }
+            rasterizer->ReleaseFences(true);
+        });
         break;
+    }
     case Puller::FenceOperation::Increment:
         OnBack([rasterizer = dma_pusher.rasterizer,
                 id = static_cast<u32>(regs.fence_action.syncpoint_id.Value())] {

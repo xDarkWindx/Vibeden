@@ -111,6 +111,28 @@ public:
         return state.renderpass != VK_NULL_HANDLE;
     }
 
+    /// Defers a FragmentBarrier until a subsequent draw actually reads a render target or a
+    /// shader in the current render pass writes to storage memory (adapted from Fritchii).
+    void DeferFragmentBarrier() {
+        SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
+        if (state.renderpass != VK_NULL_HANDLE) {
+            fragment_barrier_pending = true;
+        }
+    }
+
+    [[nodiscard]] bool HasFragmentBarrier() const noexcept {
+        return fragment_barrier_pending;
+    }
+
+    void NoteRenderPassStores() {
+        SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
+        render_pass_has_stores = true;
+    }
+
+    [[nodiscard]] bool RenderPassHasStores() const noexcept {
+        return render_pass_has_stores;
+    }
+
     /// Update the pipeline to the current execution context.
     bool UpdateGraphicsPipeline(GraphicsPipeline* pipeline);
 
@@ -564,6 +586,9 @@ private:
     VideoCommon::UploadFlow::UploadBeginGate upload_begin_gate;
 
     DeferredClear deferred_clear;
+
+    bool fragment_barrier_pending{};
+    bool render_pass_has_stores{};
 
     /// SCHEDULER_BUFFER_COMMANDS_GATE: the runtime whose packet is pending, null otherwise (the owner gate instead while
     /// SetOwnerCheck holds one).
