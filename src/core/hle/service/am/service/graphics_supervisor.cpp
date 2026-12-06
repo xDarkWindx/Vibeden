@@ -200,9 +200,12 @@ private:
                     host_syncpoints.DeregisterHostAction(m_wait_ids[slot], m_wait_handles[slot]);
                     m_wait_handles[slot] = {};
                 }
-                ++m_wait_gen[slot];
-                m_waits[slot].reset();
-                if (m_events[slot]) m_events[slot]->Clear(kernel);
+                {
+                    std::scoped_lock lk{m_slot_mutex};
+                    ++m_wait_gen[slot];
+                    m_waits[slot].reset();
+                    if (m_events[slot]) m_events[slot]->Clear(kernel);
+                }
             }
             m_event_count = packet[2];
             result = ResultSuccess;
@@ -268,31 +271,37 @@ private:
                                                                  m_wait_handles[request->slot]);
                             m_wait_handles[request->slot] = {};
                         }
-                        const u64 gen = ++m_wait_gen[request->slot];
-                        event->Clear(kernel);
-                        if (GraphicsSupervisorProtocol::IsSyncpointWaitSatisfied(
-                                *current, request->threshold, request->wide)) {
-                            m_waits[request->slot].reset();
-                            event->Signal(kernel);
-                        } else {
-                            m_waits[request->slot] = *request;
+                        u64 gen{};
+                        bool satisfied_now = false;
+                        {
+                            std::scoped_lock lk{m_slot_mutex};
+                            gen = ++m_wait_gen[request->slot];
+                            event->Clear(kernel);
+                            if (GraphicsSupervisorProtocol::IsSyncpointWaitSatisfied(
+                                    *current, request->threshold, request->wide)) {
+                                m_waits[request->slot].reset();
+                                event->Signal(kernel);
+                                satisfied_now = true;
+                            } else {
+                                m_waits[request->slot] = *request;
+                            }
+                        }
+                        if (!satisfied_now) {
                             m_wait_ids[request->slot] = request->id;
                             const u32 slot = request->slot;
                             const std::weak_ptr<ISyncpointSupervisor> weak =
                                 std::static_pointer_cast<ISyncpointSupervisor>(shared_from_this());
                             m_wait_handles[slot] = host_syncpoints.RegisterHostAction(
                                 request->id, static_cast<u32>(request->threshold),
-                                [weak, slot, gen] {
+                                [weak, slot, gen, event] {
                                     if (const auto self = weak.lock()) {
-                                        const auto guard = self->LockService();
+                                        std::scoped_lock lk{self->m_slot_mutex};
                                         if (self->m_wait_gen[slot] != gen || !self->m_waits[slot]) {
                                             return;
                                         }
-                                        self->m_wait_handles[slot] = {};
+                                        ++self->m_wait_gen[slot];
                                         self->m_waits[slot].reset();
-                                        if (self->m_events[slot]) {
-                                            self->m_events[slot]->Signal(self->kernel);
-                                        }
+                                        event->Signal(self->kernel);
                                     }
                                 });
                         }
@@ -317,9 +326,12 @@ private:
                         m_wait_ids[packet[2]], m_wait_handles[packet[2]]);
                     m_wait_handles[packet[2]] = {};
                 }
-                ++m_wait_gen[packet[2]];
-                m_waits[packet[2]].reset();
-                if (m_events[packet[2]]) m_events[packet[2]]->Signal(kernel);
+                {
+                    std::scoped_lock lk{m_slot_mutex};
+                    ++m_wait_gen[packet[2]];
+                    m_waits[packet[2]].reset();
+                    if (m_events[packet[2]]) m_events[packet[2]]->Signal(kernel);
+                }
                 result = ResultSuccess;
             }
         }
@@ -346,6 +358,7 @@ private:
 
     std::shared_ptr<Nvidia::Module> m_module;
     u32 m_event_count{};
+    std::mutex m_slot_mutex;
     std::array<std::optional<GraphicsSupervisorProtocol::SyncpointWait>, MaximumEventCount> m_waits{};
     std::array<Tegra::Host1x::SyncpointManager::ActionHandle, MaximumEventCount> m_wait_handles{};
     std::array<u32, MaximumEventCount> m_wait_ids{};
@@ -1063,9 +1076,11 @@ private:
                             self->m_client_states,
                             [](const ClientState& s) { return OutstandingPresents(s) != 0; });
                         if (any_queued) {
-                            return std::chrono::milliseconds{1};
+                            self->system.CoreTiming().ScheduleEvent(std::chrono::milliseconds{1},
+                                                                    self->m_release_poll);
+                        } else {
+                            self->m_release_poll_active = false;
                         }
-                        self->m_release_poll_active = false;
                     }
                     return std::nullopt;
                 });
