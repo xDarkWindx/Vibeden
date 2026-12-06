@@ -908,7 +908,11 @@ inline std::atomic<std::uint64_t> capture_stream_hits{}, capture_stream_sorts{};
 
 class HandleCapture {
 public:
+    ~HandleCapture() {
+        FlushStreamHits();
+    }
     void Clear() {
+        FlushStreamHits();
         words.clear();
         blocks_used = 0;
         records_used = 0;
@@ -1049,7 +1053,8 @@ public:
             if (!sorted_ready) {
                 if (cursor < words.size() && words[cursor].first == address) {
                     value = words[cursor++].second;
-                    capture_stream_hits.fetch_add(1, std::memory_order_relaxed);
+                    // Batched per-draw to avoid an atomic LOCK XADD on every handle word on R.
+                    ++stream_hits;
                     return true;
                 }
                 // Out of the stream's order: the sorted copy Seal used to make, made here once for this draw.
@@ -1080,7 +1085,14 @@ private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> words;
     /// C2-3, R only: the position of the next word of the stream, and the sorted copy made at the first read out of order.
     mutable std::size_t cursor{};
+    mutable std::uint32_t stream_hits{};
     mutable bool sorted_ready{};
+    void FlushStreamHits() const noexcept {
+        if (stream_hits != 0) {
+            capture_stream_hits.fetch_add(stream_hits, std::memory_order_relaxed);
+            stream_hits = 0;
+        }
+    }
     mutable std::vector<std::pair<std::uint64_t, std::uint32_t>> sorted;
     std::vector<BlockCapture> blocks;
     std::vector<RecordCapture> records;
@@ -3395,7 +3407,36 @@ public:
     static constexpr std::size_t Margin = 1;
 
     void Refresh(const SamplesPressure& pressure) {
-        room = pressure; // without the regions, region_count is 0 and regions_known false: every report spends a packet
+        // Copy scalars and only the active prefix of `regions` (often 0 entries under uniform alignment).
+        room.packets = pressure.packets;
+        room.slices = pressure.slices;
+        room.reports = pressure.reports;
+        room.bank_slots = pressure.bank_slots;
+        room.region_count = pressure.region_count;
+        for (std::size_t i = 0; i < pressure.region_count; ++i) {
+            room.regions[i] = pressure.regions[i];
+        }
+        room.regions_known = pressure.regions_known;
+        room.regions_overflow = pressure.regions_overflow;
+        room.uniform_from_notes = pressure.uniform_from_notes;
+        room.uniform_aligned = pressure.uniform_aligned;
+        room.uniform_width = pressure.uniform_width;
+        room.tail_has_report = pressure.tail_has_report;
+        room.last_is_zeroing = pressure.last_is_zeroing;
+        room.unbudgeted_mutations = pressure.unbudgeted_mutations;
+        FinalizeRefresh();
+    }
+    template <class Pressure>
+    void RefreshFrom(Pressure&& pressure) {
+        if constexpr (requires { pressure(room, true); }) {
+            // Fill `room` directly in place to avoid zero-initializing and copying the 1 KiB `regions` array.
+            pressure(room, true);
+            FinalizeRefresh();
+        } else {
+            Refresh(pressure(true));
+        }
+    }
+    void FinalizeRefresh() noexcept {
         if (!room.uniform_from_notes) {
             // A room built without NoteRegion (tests, older callers): derive the facts from the kept regions; with an
             // overflow the unkept ones are unknown, so no uniformity is claimed.
@@ -3439,7 +3480,7 @@ public:
             return;
         }
         if (needs_refresh || foreign) {
-            Refresh(pressure(true));
+            RefreshFrom(pressure);
         }
     }
     /// The forms the rasterizer uses. The room is re-read only on demand (RefreshIfNeeded), or when the reservation would
@@ -3462,7 +3503,7 @@ public:
     [[nodiscard]] bool TryReserveReset(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
         RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
         if (ResetWouldFail() && valid && caught_up) {
-            Refresh(pressure(true));
+            RefreshFrom(pressure);
         }
         return TryReserveReset();
     }
@@ -3471,7 +3512,7 @@ public:
                                        std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
         RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
         if ((QueryWouldFail() || MaySeal(address, width)) && valid && caught_up) {
-            Refresh(pressure(true));
+            RefreshFrom(pressure);
         }
         return TryReserveQuery(address, width);
     }
@@ -3479,7 +3520,7 @@ public:
     [[nodiscard]] bool TryReserveWfi(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
         RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
         if (!TryReserveWfi() && valid && caught_up) {
-            Refresh(pressure(true));
+            RefreshFrom(pressure);
         }
         return TryReserveWfi();
     }
@@ -3623,7 +3664,7 @@ private:
     [[nodiscard]] bool TryReserveStepWith(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
         RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
         if (!HasStepRoom() && valid && caught_up) {
-            Refresh(pressure(true)); // R retired packets or banks since: the limit may have grown back
+            RefreshFrom(pressure); // R retired packets or banks since: the limit may have grown back
         }
         return TryReserveStep();
     }

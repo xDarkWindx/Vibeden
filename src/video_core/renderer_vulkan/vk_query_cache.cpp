@@ -247,10 +247,9 @@ public:
     /// up (render_view.h SamplesPostBudget). Only the next bank is counted, and only when it is already free.
     /// L4-1 (32.53, L4-D6, L4-D11): retires first (R stopped; the fence thread only touches atomics of this path), and with
     /// `with_regions` copies the regions of the tail's reports (the first MaxSampleRegions; more marks the overflow).
-    VideoCommon::RenderView::SamplesPressure Pressure(bool with_regions) {
+    void FillPressure(VideoCommon::RenderView::SamplesPressure& pressure, bool with_regions) {
         namespace S = VideoCommon::Samples;
         ledger.Retire();
-        VideoCommon::RenderView::SamplesPressure pressure;
         pressure.unbudgeted_mutations = UnbudgetedLedgerMutations(); // BC1-B3: read with the ledger state it describes
         pressure.tail_has_report = ledger.TailHasReport();           // BC1-TRAP-4: a reset's outcome is predicted
         pressure.last_is_zeroing = ledger.LastStepIsZeroing();
@@ -265,9 +264,13 @@ public:
         if ((!uniform_fast || pressure.bank_slots < 64) && bank_pool[next_bank]->IsDead()) {
             pressure.bank_slots += SamplesQueryBank::BANK_SIZE;
         }
+        pressure.region_count = 0;
+        pressure.regions_known = with_regions;
+        pressure.regions_overflow = false;
+        pressure.uniform_from_notes = with_regions;
+        pressure.uniform_aligned = true;
+        pressure.uniform_width = 0;
         if (with_regions) {
-            pressure.regions_known = true;
-            pressure.uniform_from_notes = true;
             if (uniform_fast && ledger.TailUniformAligned()) {
                 // O(1): no walk of the tail. The regions are not copied, so they count as overflowed: a report that is
                 // not of the tail's aligned width then takes the conservative answer (MaySeal true).
@@ -280,6 +283,11 @@ public:
                 });
             }
         }
+    }
+
+    VideoCommon::RenderView::SamplesPressure Pressure(bool with_regions) {
+        VideoCommon::RenderView::SamplesPressure pressure;
+        FillPressure(pressure, with_regions);
         return pressure;
     }
 
@@ -1510,6 +1518,10 @@ QueryCacheRuntime::QueryCacheRuntime(VideoCore::RasterizerInterface* rasterizer,
 
 VideoCommon::RenderView::SamplesPressure QueryCacheRuntime::SamplesPressure(bool with_regions) {
     return impl->sample_streamer.Pressure(with_regions);
+}
+
+void QueryCacheRuntime::FillSamplesPressure(VideoCommon::RenderView::SamplesPressure& out, bool with_regions) {
+    impl->sample_streamer.FillPressure(out, with_regions);
 }
 
 std::uint64_t QueryCacheRuntime::UnbudgetedLedgerMutations() const {

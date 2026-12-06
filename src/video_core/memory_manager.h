@@ -98,6 +98,13 @@ public:
     }
     [[nodiscard]] const u8* GetPointer(GPUVAddr addr) const;
 
+    struct TranslatedPage {
+        DAddr device_page{};
+        const u8* host_ptr{};
+    };
+    /// Translates an aligned GPU page to both its device page address and host pointer in one lookup.
+    [[nodiscard]] std::optional<TranslatedPage> TranslatePage(GPUVAddr gpu_page) const;
+
     template <typename T>
     [[nodiscard]] inline T* GetPointer(GPUVAddr addr) noexcept {
         const auto address = GpuToCpuAddress(addr);

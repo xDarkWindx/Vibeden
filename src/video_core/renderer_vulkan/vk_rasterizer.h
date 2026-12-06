@@ -699,8 +699,17 @@ private:
     std::vector<VideoCommon::RenderView::WfiGuestValue> wfi_guest_written;
     bool wfi_guest_verify_armed{};
     /// L4-1 (32.53): the samples counter's room for SamplesPostBudget::RefreshIfCaughtUp, read with R idle.
-    [[nodiscard]] auto SamplesPressureSource() {
-        return [this](bool with_regions) { return query_cache_runtime.SamplesPressure(with_regions); };
+    struct SamplesPressureReader {
+        QueryCacheRuntime& runtime;
+        [[nodiscard]] VideoCommon::RenderView::SamplesPressure operator()(bool with_regions) const {
+            return runtime.SamplesPressure(with_regions);
+        }
+        void operator()(VideoCommon::RenderView::SamplesPressure& out, bool with_regions) const {
+            runtime.FillSamplesPressure(out, with_regions);
+        }
+    };
+    [[nodiscard]] SamplesPressureReader SamplesPressureSource() noexcept {
+        return SamplesPressureReader{query_cache_runtime};
     }
     /// PD2-E5-D1, statistics only: counts the draw if it is an OCCL_LEAN candidate (render_view.h IsOcclLeanDraw).
     void NoteOcclLeanCandidate(const GraphicsPipeline& pipeline);

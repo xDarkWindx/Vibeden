@@ -471,6 +471,14 @@ const u8* MemoryManager::GetPointer(GPUVAddr gpu_addr) const {
     return memory.GetPointer<u8>(*address);
 }
 
+std::optional<MemoryManager::TranslatedPage> MemoryManager::TranslatePage(GPUVAddr gpu_page) const {
+    const auto address{GpuToCpuAddress(gpu_page)};
+    if (!address) {
+        return std::nullopt;
+    }
+    return TranslatedPage{*address, memory.GetPointer<u8>(*address)};
+}
+
 #if defined(_MSC_VER) && !defined(__clang__) // no need for gcc / clang but msvc's compiler is more conservative with inlining.
 #pragma inline_recursion(on)
 #endif

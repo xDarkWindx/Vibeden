@@ -729,9 +729,68 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
     const auto& regs{engine.regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
     const bool page_bits_fed = fast_capture && Core::Policy::Session().gpu_written_lists_cut;
+    const bool fast_read = fast_capture && !VideoCommon::BackStats::SidesProbes() &&
+                           memory.PageBits() >= Core::DEVICE_PAGEBITS;
     const auto single_page = [&](GPUVAddr address, u64 size) noexcept {
         return fast_capture && size != 0 && memory.PageBits() >= Core::DEVICE_PAGEBITS &&
                (address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE;
+    };
+    // Small per-draw 4 KiB page translation cache so repeated cbuf handle reads, root pairs,
+    // gpu_modified checks and ResolveSingleRecord reads on the same page translate once.
+    struct LocalPage {
+        GPUVAddr gpu_page{~GPUVAddr{0}};
+        DAddr dev_page{};
+        const u8* host_ptr{};
+        bool overlaps_shim{};
+    };
+    std::array<LocalPage, 4> page_cache{};
+    u32 page_cache_next = 0;
+    u64 cache_map_gen = memory.CommandMapGeneration();
+    const auto clear_page_cache = [&]() noexcept {
+        for (auto& e : page_cache) {
+            e.gpu_page = ~GPUVAddr{0};
+        }
+        page_cache_next = 0;
+    };
+    const auto lookup_page = [&](GPUVAddr addr) -> const LocalPage* {
+        const GPUVAddr gpu_page = addr & ~Core::DEVICE_PAGEMASK;
+        for (const auto& e : page_cache) {
+            if (e.gpu_page == gpu_page) {
+                return &e;
+            }
+        }
+        const auto translated = memory.TranslatePage(gpu_page);
+        if (!translated) {
+            return nullptr;
+        }
+        LocalPage& slot = page_cache[page_cache_next++ & 3];
+        slot = LocalPage{
+            .gpu_page = gpu_page,
+            .dev_page = translated->device_page,
+            .host_ptr = translated->host_ptr,
+            .overlaps_shim = memory.OverlapsSyncpointShim(gpu_page, Core::DEVICE_PAGESIZE),
+        };
+        return &slot;
+    };
+    const auto read_u32 = [&](GPUVAddr addr) -> u32 {
+        if (fast_read && (addr & Core::DEVICE_PAGEMASK) + sizeof(u32) <= Core::DEVICE_PAGESIZE) {
+            if (const LocalPage* const page = lookup_page(addr); page && page->host_ptr && !page->overlaps_shim) {
+                u32 value;
+                std::memcpy(&value, page->host_ptr + (addr & Core::DEVICE_PAGEMASK), sizeof(u32));
+                return value;
+            }
+        }
+        return memory.Read<u32>(addr);
+    };
+    const auto read_u64 = [&](GPUVAddr addr) -> u64 {
+        if (fast_read && (addr & Core::DEVICE_PAGEMASK) + sizeof(u64) <= Core::DEVICE_PAGESIZE) {
+            if (const LocalPage* const page = lookup_page(addr); page && page->host_ptr) {
+                u64 value;
+                std::memcpy(&value, page->host_ptr + (addr & Core::DEVICE_PAGEMASK), sizeof(u64));
+                return value;
+            }
+        }
+        return memory.Read<u64>(addr);
     };
     // docs/draw-path-plan.md 31 (PD-2 E4e): whether the bytes of [address, address + size) were written by the GPU, walked by
     // device range as the legacy download walks them; false when a range is not mapped in order (the legacy path throws or
@@ -741,16 +800,17 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
     const auto gpu_modified = [&](GPUVAddr address, u64 size, bool& modified) {
         if (single_page(address, size)) {
             // One GPU page (GPU pages are at least a device page): one translation, mapped in order by construction.
-            const auto device_address = memory.GpuToCpuAddress(address);
-            if (!device_address) {
+            const LocalPage* const page = lookup_page(address);
+            if (!page) {
                 return false;
             }
-            if (page_bits_fed && !VideoCommon::SessionGpuWrittenPages().Any(*device_address, size)) {
+            const DAddr device_address = page->dev_page + (address & Core::DEVICE_PAGEMASK);
+            if (page_bits_fed && !VideoCommon::SessionGpuWrittenPages().Any(device_address, size)) {
                 return true;
             }
             std::scoped_lock lock{buffer_cache.mutex};
             const VideoCommon::RenderThread::CacheLockMark lock_mark;
-            modified = modified || buffer_cache.IsRegionGpuModified(*device_address, size);
+            modified = modified || buffer_cache.IsRegionGpuModified(device_address, size);
             return true;
         }
         std::scoped_lock lock{buffer_cache.mutex};
@@ -774,7 +834,14 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
         return RV::LendReason::HandleTables;
     };
     // PD2-E4e-B1: the proof that a range is clean and its copy go through one translation (render_view.h).
-    const auto map_generation = [&] { return memory.CommandMapGeneration(); };
+    const auto map_generation = [&] {
+        const u64 gen = memory.CommandMapGeneration();
+        if (gen != cache_map_gen) [[unlikely]] {
+            clear_page_cache();
+            cache_map_gen = gen;
+        }
+        return gen;
+    };
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine.state.shader_stages[stage].const_buffers};
@@ -789,7 +856,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 return;
             }
             const GPUVAddr address{cbufs[bank].address + offset};
-            capture.Add(address, memory.Read<u32>(address));
+            capture.Add(address, read_u32(address));
         };
         const auto bound = [&](u32 bank) { return bank < cbufs.size() && cbufs[bank].enabled; };
         for (size_t desc_index = 0; desc_index < info.texture_descriptors.size(); ++desc_index) {
@@ -815,7 +882,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                         return 0U;
                     }
                     const GPUVAddr address{cbufs[bank].address + offset};
-                    const u32 word = memory.Read<u32>(address);
+                    const u32 word = read_u32(address);
                     if (record_index_words) {
                         capture.Add(address, word);
                     }
@@ -830,8 +897,8 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                     [&] {
                         if (bound(desc.cbuf_index)) {
                             const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-                            base = memory.Read<u64>(root);
-                            size = memory.Read<u64>(root + 8);
+                            base = read_u64(root);
+                            size = read_u64(root + 8);
                         }
                         bool modified = false;
                         record = VideoCommon::ResolveSingleRecord(
@@ -842,7 +909,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                 const bool walked = known && gpu_modified(address, bytes, modified);
                                 return walked && !modified;
                             },
-                            [&](GPUVAddr address) -> u32 { return memory.Read<u32>(address); },
+                            [&](GPUVAddr address) -> u32 { return read_u32(address); },
                             [&](u32 raw) { return TexturePair(raw, via_header_index); });
                         if (modified) {
                             return RV::LendReason::HandleTableGpuModified;
@@ -891,7 +958,15 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 RV::BlockCapture& block = capture.AddBlock(desc_key);
                 const std::span<u8> dst = capture.AllocateBlockBytes(block, desc.has_secondary ? span * 2 : span);
                 const auto read_from = [&](GPUVAddr base) {
-                    return [&, base](u64, u8* out, u64 bytes) { memory.ReadBlockUnsafe(base, out, bytes); };
+                    return [&, base](u64, u8* out, u64 bytes) {
+                        if (fast_read && single_page(base, bytes)) {
+                            if (const LocalPage* const page = lookup_page(base); page && page->host_ptr) {
+                                std::memcpy(out, page->host_ptr + (base & Core::DEVICE_PAGEMASK), bytes);
+                                return;
+                            }
+                        }
+                        memory.ReadBlockUnsafe(base, out, bytes);
+                    };
                 };
                 block.past_bound_bytes = VideoCommon::CbufArrayRead::ReadBlock(
                     dst.subspan(0, span), desc.cbuf_offset, cbufs[desc.cbuf_index].size, read_from(primary));
@@ -920,9 +995,10 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                     map_generation,
                     [&] {
                         const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-                        base = memory.Read<u64>(root);
-                        if (memory.Read<u64>(root + 8) != source.size || !base || base + source.size < base ||
-                            !memory.IsFullyMappedRange(base, source.size)) {
+                        base = read_u64(root);
+                        if (read_u64(root + 8) != source.size || !base || base + source.size < base ||
+                            !(single_page(base, source.size) ? (lookup_page(base) != nullptr)
+                                                             : memory.IsFullyMappedRange(base, source.size))) {
                             return RV::LendReason::HandleTables;
                         }
                         if (staged) {
@@ -1002,6 +1078,12 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                             }
                         } else {
                             const auto dst = capture.AllocateBlockBytes(block, span);
+                            if (fast_read && single_page(base, span)) {
+                                if (const LocalPage* const page = lookup_page(base); page && page->host_ptr) {
+                                    std::memcpy(dst.data(), page->host_ptr + (base & Core::DEVICE_PAGEMASK), span);
+                                    return RV::LendReason::Posted;
+                                }
+                            }
                             memory.ReadBlockUnsafe(base, dst.data(), span);
                         }
                         return RV::LendReason::Posted;
@@ -1123,9 +1205,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     // heap for every draw. Sized up front and written in place.
     static thread_local std::vector<VideoCommon::ImageViewInOut> views;
     static thread_local std::vector<VideoCommon::SamplerId> samplers;
-    views.clear();
-    samplers.clear();
-    views.resize(num_image_elements);
+    // Keep high-water sizes so alternating small and large draws never zero-initialize views/samplers per draw.
+    if (views.size() < num_image_elements) {
+        views.resize(num_image_elements);
+    }
     // Buffer-backed texture arrays bound as compact tables (compact_texture_table.h): per array, its
     // place in views/samplers and its resolved ids (one per distinct TIC and TSC).
     static thread_local std::vector<VideoCommon::CompactTextureBlock> compact_blocks;
@@ -1157,7 +1240,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         }
         ++view_count;
     }};
-    samplers.resize(num_textures);
+    if (samplers.size() < num_textures) {
+        samplers.resize(num_textures);
+    }
     size_t sampler_count{};
 
     {
@@ -1687,16 +1772,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::Handles);
     VideoCommon::BackStats::SideScope resolve_side{sides_on, VideoCommon::DrawSides::Side::Texture};
-    if (view_count != views.size()) {
-        views.resize(view_count);
-    }
-    ASSERT(views.size() == num_image_elements);
-    if (sampler_count != samplers.size()) {
-        samplers.resize(sampler_count);
-    }
-    ASSERT(samplers.size() == num_textures);
+    ASSERT(view_count == num_image_elements);
+    ASSERT(sampler_count == num_textures);
+    const std::span<VideoCommon::ImageViewInOut> views_span(views.data(), view_count);
+    const std::span<VideoCommon::SamplerId> samplers_span(samplers.data(), sampler_count);
     if (compact_blocks.empty()) {
-        texture_cache.FillImageViews(std::span(views.data(), views.size()), false, Spec::has_images);
+        texture_cache.FillImageViews(views_span, false, Spec::has_images);
     } else {
         // Banks resolved at an earlier draw and still valid skip their lookups.
         bool any_reused = false;
@@ -1727,13 +1808,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             // Same lookups in the same order as for the elements (first occurrences), minus the
             // repeats and the reused banks.
             if (!VideoCommon::CompactViewLookups<VideoCommon::ImageViewInOut>(
-                    views, compact_blocks, compact_fill, compact_positions, compact_fill_offsets)) {
+                    views_span, compact_blocks, compact_fill, compact_positions, compact_fill_offsets)) {
                 throw Shader::RuntimeError("Compact texture table outside the draw's views");
             }
             texture_cache.FillImageViews(std::span(compact_fill.data(), compact_fill.size()), false,
                                          Spec::has_images);
             VideoCommon::ExpandViewLookups<VideoCommon::ImageViewInOut>(
-                views, samplers, compact_blocks, compact_fill, compact_positions, compact_fill_offsets,
+                views_span, samplers_span, compact_blocks, compact_fill, compact_positions, compact_fill_offsets,
                 compact_view_ids, compact_sampler_ids, blocks_expanded);
         }};
         const u64 generation = texture_cache.BankGeneration();
@@ -1927,7 +2008,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     texture_cache.UpdateRenderTargets(false);
     if (blocks_expanded) {
         texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{views.data(),
-                                                                                     views.size()});
+                                                                                     view_count});
     } else {
         // The views outside the blocks and the blocks' lookups (compact_fill), plus every block's
         // resolved ids (reused blocks are not in compact_fill): the same set of ids as the elements.
@@ -1950,8 +2031,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // hashes) lands in the post configure span; the uniform bytes' hash in the stage buffers span.
         namespace DrawPathStats = VideoCommon::DrawPathStats;
         const auto [handles_hash, banks_hash] = HashDrawTextures(
-            std::span<const VideoCommon::ImageViewInOut>{views.data(), views.size()},
-            std::span<const VideoCommon::SamplerId>{samplers.data(), samplers.size()}, compact_blocks,
+            std::span<const VideoCommon::ImageViewInOut>{views.data(), view_count},
+            std::span<const VideoCommon::SamplerId>{samplers.data(), sampler_count}, compact_blocks,
             compact_view_ids, compact_sampler_ids);
         const DrawPathStats::BindingHashes bindings = buffer_cache.HashDrawBindings();
         DrawPathStats::Snapshot now;
@@ -2074,9 +2155,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // XP-3 C2-1 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on only): E's half runs the buffer side alone and
     // goes straight to it; what only the texture side reads (the views, the samplers, the sampler memo) is not prepared.
     if (run_texture) {
-        views.clear();
-        samplers.clear();
-        views.resize(num_image_elements);
+        // Keep high-water sizes so alternating small and large draws never zero-initialize views/samplers per draw.
+        if (views.size() < num_image_elements) {
+            views.resize(num_image_elements);
+        }
     }
     // Buffer-backed texture arrays bound as compact tables (compact_texture_table.h): per array, its
     // place in views/samplers and its resolved ids (one per distinct TIC and TSC).
@@ -2110,7 +2192,9 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         ++view_count;
     }};
     if (run_texture) {
-        samplers.resize(num_textures);
+        if (samplers.size() < num_textures) {
+            samplers.resize(num_textures);
+        }
     }
     size_t sampler_count{};
 
@@ -2801,16 +2885,12 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         ++shared_cbuf_arrays.draw;
         for_each_stage([&](size_t stage) { texture_stage(stage, false); });
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::Handles);
-        if (view_count != views.size()) {
-            views.resize(view_count);
-        }
-        ASSERT(views.size() == num_image_elements);
-        if (sampler_count != samplers.size()) {
-            samplers.resize(sampler_count);
-        }
-        ASSERT(samplers.size() == num_textures);
+        ASSERT(view_count == num_image_elements);
+        ASSERT(sampler_count == num_textures);
+        const std::span<VideoCommon::ImageViewInOut> views_span(views.data(), view_count);
+        const std::span<VideoCommon::SamplerId> samplers_span(samplers.data(), sampler_count);
         if (compact_blocks.empty()) {
-            texture_cache.FillImageViews(std::span(views.data(), views.size()), false, Spec::has_images);
+            texture_cache.FillImageViews(views_span, false, Spec::has_images);
         } else {
             // Banks resolved at an earlier draw and still valid skip their lookups.
             bool any_reused = false;
@@ -2841,13 +2921,13 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 // Same lookups in the same order as for the elements (first occurrences), minus the
                 // repeats and the reused banks.
                 if (!VideoCommon::CompactViewLookups<VideoCommon::ImageViewInOut>(
-                        views, compact_blocks, compact_fill, compact_positions, compact_fill_offsets)) {
+                        views_span, compact_blocks, compact_fill, compact_positions, compact_fill_offsets)) {
                     throw Shader::RuntimeError("Compact texture table outside the draw's views");
                 }
                 texture_cache.FillImageViews(std::span(compact_fill.data(), compact_fill.size()), false,
                                              Spec::has_images);
                 VideoCommon::ExpandViewLookups<VideoCommon::ImageViewInOut>(
-                    views, samplers, compact_blocks, compact_fill, compact_positions, compact_fill_offsets,
+                    views_span, samplers_span, compact_blocks, compact_fill, compact_positions, compact_fill_offsets,
                     compact_view_ids, compact_sampler_ids, blocks_expanded);
             }};
             const u64 generation = texture_cache.BankGeneration();
@@ -2910,7 +2990,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         texture_cache.UpdateRenderTargets(false);
         if (blocks_expanded) {
             texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{views.data(),
-                                                                                         views.size()});
+                                                                                         view_count});
         } else {
             // The views outside the blocks and the blocks' lookups (compact_fill), plus every block's
             // resolved ids (reused blocks are not in compact_fill): the same set of ids as the elements.
@@ -3063,8 +3143,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         // hashes) lands in the post configure span; the uniform bytes' hash in the stage buffers span.
         namespace DrawPathStats = VideoCommon::DrawPathStats;
         const auto [handles_hash, banks_hash] = HashDrawTextures(
-            std::span<const VideoCommon::ImageViewInOut>{views.data(), views.size()},
-            std::span<const VideoCommon::SamplerId>{samplers.data(), samplers.size()}, compact_blocks,
+            std::span<const VideoCommon::ImageViewInOut>{views.data(), view_count},
+            std::span<const VideoCommon::SamplerId>{samplers.data(), sampler_count}, compact_blocks,
             compact_view_ids, compact_sampler_ids);
         const DrawPathStats::BindingHashes bindings = buffer_cache.HashDrawBindings();
         DrawPathStats::Snapshot now;

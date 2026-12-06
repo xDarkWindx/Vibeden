@@ -78,6 +78,8 @@ public:
     /// PD2-E5-B2: the samples counter's room (E, with the render thread caught up).
     /// L4-1: not const (it retires finished packets first, R stopped); `with_regions`: the tail's report regions too.
     [[nodiscard]] VideoCommon::RenderView::SamplesPressure SamplesPressure(bool with_regions);
+    /// In-place variant avoiding zero-initialization and copy of the 1 KiB `regions` array on the common path.
+    void FillSamplesPressure(VideoCommon::RenderView::SamplesPressure& out, bool with_regions);
     /// BC1-B3: the count of samples-ledger mutations made outside a posted packet (one relaxed load).
     [[nodiscard]] std::uint64_t UnbudgetedLedgerMutations() const;
     /// docs/critical-path-study.md 10.37.2 (e2_samples_budget=e2-2): EDEN_QUERY_SEGMENT_VALUES=1, whose seals download
