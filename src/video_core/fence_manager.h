@@ -482,6 +482,7 @@ public:
             dropped_operations.swap(pending_operations);
             pending_seqs.clear();
             pending_has_tex_flush.clear();
+            committed_tex_flushes_in_flight.store(0, std::memory_order_release);
             fences_in_flight.store(0, std::memory_order_release);
         }
         // The fences and the callables die here, outside `guard`.
@@ -644,8 +645,8 @@ private:
         }
     }
 
-    bool ShouldWait(bool has_tex_flush) const {
-        if (has_tex_flush) {
+    bool ShouldWait(bool has_tex_flush = true) const {
+        if (has_tex_flush && committed_tex_flushes_in_flight.load(std::memory_order_acquire) != 0) {
             std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
             return texture_cache.ShouldWaitAsyncFlushes() || buffer_cache.ShouldWaitAsyncFlushes() ||
                    query_cache.ShouldWaitAsyncFlushes();
@@ -698,10 +699,13 @@ private:
 
     void PopAsyncFlushes(bool has_tex_flush) {
         if (has_tex_flush) {
-            std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
-            texture_cache.PopAsyncFlushes(
-                [this](DAddr addr, u64 size) { buffer_cache.NoteGuestWrite(addr, size); },
-                [this] { buffer_cache.NoteExternalQuietUniformWrite(); });
+            {
+                std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+                texture_cache.PopAsyncFlushes(
+                    [this](DAddr addr, u64 size) { buffer_cache.NoteGuestWrite(addr, size); },
+                    [this] { buffer_cache.NoteExternalQuietUniformWrite(); });
+            }
+            committed_tex_flushes_in_flight.fetch_sub(1, std::memory_order_release);
         }
         {
             std::scoped_lock lock{buffer_cache.mutex};
@@ -718,6 +722,7 @@ private:
             if (texture_cache.HasUncommittedFlushes()) {
                 texture_cache.CommitAsyncFlushes();
                 committed_tex = true;
+                committed_tex_flushes_in_flight.fetch_add(1, std::memory_order_release);
             }
             buffer_cache.CommitAsyncFlushes();
         } else {
@@ -739,6 +744,7 @@ private:
             if (texture_cache.HasUncommittedFlushes()) {
                 texture_cache.CommitAsyncFlushes();
                 committed_tex = true;
+                committed_tex_flushes_in_flight.fetch_add(1, std::memory_order_release);
             }
             buffer_cache.CommitAsyncFlushes();
         } else {
@@ -783,6 +789,7 @@ private:
     std::queue<TFence> fences;
     std::deque<u64> pending_seqs;
     std::deque<u8> pending_has_tex_flush;
+    std::atomic<u32> committed_tex_flushes_in_flight{0};
     std::atomic<u64> next_commit_seq{1};
     std::atomic<u64> completed_commit_seq{0};
     std::atomic<u32> seq_waiters{0};
