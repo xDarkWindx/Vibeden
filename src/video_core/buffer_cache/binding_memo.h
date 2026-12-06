@@ -81,6 +81,15 @@ public:
         }
     }
 
+    template <class Fn>
+    void PatchMatchingValue(Fn&& fn) {
+        for (std::size_t i = 0; i < count; ++i) {
+            if (fn(entries[i].key, entries[i].value)) {
+                return;
+            }
+        }
+    }
+
     void Clear() {
         count = 0;
     }

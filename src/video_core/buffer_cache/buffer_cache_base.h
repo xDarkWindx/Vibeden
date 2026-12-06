@@ -1867,7 +1867,7 @@ private:
         DAddr device_addr{};
         BufferId buffer_id{};
     };
-    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey, UniformBindMemoValue, 1>,
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey, UniformBindMemoValue, 4>,
                           NUM_GRAPHICS_UNIFORM_BUFFERS>,
                NUM_STAGES>
         uniform_bind_memo{};
@@ -1901,8 +1901,10 @@ private:
     struct SingleSegMemoEntry {
         size_t address_space{};
         u64 generation{};
+        u64 binding_epoch{};
         GPUVAddr gpu_addr{};
         DAddr device_addr{};
+        BufferId buffer_id{};
         u32 size{};
         bool valid{};
     };

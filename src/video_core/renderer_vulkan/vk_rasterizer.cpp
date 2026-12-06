@@ -8632,76 +8632,84 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     const bool without_defer = render_thread_on;
     const bool compare = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                                         VideoCommon::BackStatsSelection::Level::Full);
-    if (without_defer) {
+    if (without_defer && !compare) {
         VideoCommon::QuietPages* const pages = VideoCommon::SessionQuietPages();
-        // Keep a cached translation only while one stable CommandMapGeneration covers contiguity,
-        // AllQuiet, and the render guard; a remap during NoteStreamWrite falls through to re-decide
-        // and write using the current mapping.
-        if (pages != nullptr && !compare &&
-            VideoCommon::TryQuietInlineWrite(
-                *gpu_memory, address, copy_size,
-                [&](DAddr inline_device) {
-                    return pages->AllQuiet(inline_device, copy_size) && !pipeline_cache.HasPendingRemovals();
-                },
-                [&] { VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size); },
-                [&](DAddr inline_device) {
-                    const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
-                    VideoCommon::BackStats::NoteUnifiedMemoryWrite(inline_device, copy_size);
-                    const auto uniform_write = buffer_cache.BeginExternalUniformWrite();
-                    device_memory.WriteBlockUnsafe(inline_device, source_bytes.data(), copy_size);
-                    NoteQuietUniformWrite(inline_device, copy_size);
-                })) {
-            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
-                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_without_catch_up, 1);
-            }
-            return;
-        }
-        // EXP85: even when BufferCache holds a non-quiet buffer on these pages, if no GPU write
-        // ever touched the 4 KiB page range (so BufferCache::InlineMemory is guaranteed to return
-        // false), no texture lives on the pages, and no active/posted query overlaps them, under
-        // inline_upload_defer != Immediate we can write guest RAM, notify UniformPool/HandleSnap,
-        // and defer buffer+shader invalidation via AccumulateInvalidation without CatchUpRender
-        // or taking buffer_cache/texture_cache/query_cache mutexes.
         static const bool inline_skip_caches = [] {
             const char* val = std::getenv("EDEN_INLINE_SKIP_CACHES");
             const bool on = !(val != nullptr && val[0] == '0');
             LOG_INFO(Render_Vulkan, "[InlineSkip] EDEN_INLINE_SKIP_CACHES={}", on ? 1 : 0);
             return on;
         }();
-        VideoCommon::QuietPages* const tex_quiet =
-            VideoCommon::SessionOwnerQuietPages(VideoCommon::QuietOwner::Texture);
-        if (inline_skip_caches && defer_active && !compare &&
-            Core::Policy::Session().gpu_written_lists_cut && tex_quiet != nullptr &&
-            posted_draws != nullptr &&
-            VideoCommon::TryQuietInlineWrite(
-                *gpu_memory, address, copy_size,
-                [&](DAddr inline_device) {
-                    const auto [p_addr, p_size] = PageRange(inline_device, copy_size);
-                    return p_size != 0 &&
-                           !VideoCommon::SessionGpuWrittenPages().Any(p_addr, p_size) &&
-                           tex_quiet->AllQuiet(inline_device, copy_size) &&
-                           !query_cache.HasActiveQueryInRange(inline_device, copy_size) &&
-                           !posted_draws->marks.AnyQuery(inline_device, copy_size) &&
-                           !pipeline_cache.HasPendingRemovals();
-                },
-                [&] { VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size); },
-                [&](DAddr inline_device) {
-                    const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
-                    VideoCommon::BackStats::NoteUnifiedMemoryWrite(inline_device, copy_size);
-                    const auto uniform_write = buffer_cache.BeginExternalUniformWrite();
-                    device_memory.WriteBlockUnsafe(inline_device, source_bytes.data(), copy_size);
-                    NoteQuietUniformWrite(inline_device, copy_size);
-                    gpu_memory->AccumulateInvalidation(address, copy_size);
-                })) {
-            static u64 skip_hits = 0;
-            const u64 n = ++skip_hits;
-            if (n == 16 || (n & 0xFFFF) == 0) {
-                LOG_INFO(Render_Vulkan, "[InlineSkip] fast_hits={}", n);
+        const bool can_skip_caches = inline_skip_caches && defer_active &&
+                                     Core::Policy::Session().gpu_written_lists_cut &&
+                                     posted_draws != nullptr;
+        const auto& ledger = VideoCommon::session_page_ledger;
+        const VideoCommon::LiveImagePages* const live_images = ledger.LiveImages();
+        const VideoCommon::PendingPositions* const pending_pos = ledger.Pending();
+        if (pages != nullptr || can_skip_caches) {
+            bool need_invalidate = false;
+            // Single-pass TryQuietInlineWrite: either every page is quiet, or (EXP85) under
+            // inline_upload_defer != Immediate no GPU write ever touched the 4 KiB pages, no live
+            // or pending texture overlaps them (checked lock-free via session_page_ledger), and no
+            // active/posted query overlaps them — write guest RAM, notify UniformPool/HandleSnap,
+            // and defer buffer+shader invalidation without CatchUpRender or cache mutexes.
+            if (VideoCommon::TryQuietInlineWrite(
+                    *gpu_memory, address, copy_size,
+                    [&](DAddr inline_device) {
+                        if (pipeline_cache.HasPendingRemovals()) {
+                            return false;
+                        }
+                        if (pages != nullptr && pages->AllQuiet(inline_device, copy_size)) {
+                            need_invalidate = false;
+                            return true;
+                        }
+                        if (!can_skip_caches) {
+                            return false;
+                        }
+                        const auto [p_addr, p_size] = PageRange(inline_device, copy_size);
+                        if (p_size == 0 || VideoCommon::SessionGpuWrittenPages().Any(p_addr, p_size)) {
+                            return false;
+                        }
+                        const bool has_image =
+                            (live_images != nullptr && pending_pos != nullptr)
+                                ? VideoCommon::RenderMarks::LedgerImage(
+                                      *live_images, *pending_pos, inline_device, copy_size,
+                                      render_thread->Played())
+                                : posted_draws->marks.AnyImage(inline_device, copy_size);
+                        if (has_image ||
+                            query_cache.HasActiveQueryInRange(inline_device, copy_size) ||
+                            posted_draws->marks.AnyQuery(inline_device, copy_size)) {
+                            return false;
+                        }
+                        need_invalidate = true;
+                        return true;
+                    },
+                    [&] { VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size); },
+                    [&](DAddr inline_device) {
+                        const VideoCommon::BackStats::ScopedSharedTime upload_time{
+                            VideoCommon::BackStats::shared.inline_upload};
+                        VideoCommon::BackStats::NoteUnifiedMemoryWrite(inline_device, copy_size);
+                        const auto uniform_write = buffer_cache.BeginExternalUniformWrite();
+                        device_memory.WriteBlockUnsafe(inline_device, source_bytes.data(), copy_size);
+                        NoteQuietUniformWrite(inline_device, copy_size);
+                        if (need_invalidate) {
+                            gpu_memory->AccumulateInvalidation(address, copy_size);
+                        }
+                    })) {
+                if (need_invalidate) {
+                    static u64 skip_hits = 0;
+                    const u64 n = ++skip_hits;
+                    if (n == 16 || (n & 0xFFFF) == 0) {
+                        LOG_INFO(Render_Vulkan, "[InlineSkip] fast_hits={}", n);
+                    }
+                }
+                if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                                   VideoCommon::BackStatsSelection::Level::Medium)) {
+                    VideoCommon::BackStats::Add(
+                        VideoCommon::BackStats::shared.xp3_inline_without_catch_up, 1);
+                }
+                return;
             }
-            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
-                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_without_catch_up, 1);
-            }
-            return;
         }
     }
     // docs/critical-path-study.md 10.141 IU1 (posted_buffer_ops other than off, which needs render_thread=on): pages some

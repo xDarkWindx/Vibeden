@@ -1122,13 +1122,17 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                             return RV::LendReason::HandleTables;
                         }
                         if (staged && handle_snap_enabled && page_bits_fed && fast_read &&
-                            handle_snap_cache.count > 0 && handle_snap_cache.owner == &buffer_cache &&
-                            handle_snap_cache.seen_epoch == buffer_cache.HandleSnapEpoch()) {
+                            handle_snap_cache.count > 0 && handle_snap_cache.owner == &buffer_cache) {
                             for (std::size_t i = 0; i < handle_snap_cache.count; ++i) {
                                 const HandleSnapEntry& e = handle_snap_cache.entries[i];
                                 if (e.base == base && e.span == span && e.source_size >= source.size &&
                                     e.map_gen == cache_map_gen && e.memory_id == memory_id && e.data) {
-                                    matched_snap = &e;
+                                    if (i > 0) {
+                                        std::swap(handle_snap_cache.entries[i], handle_snap_cache.entries[i - 1]);
+                                        matched_snap = &handle_snap_cache.entries[i - 1];
+                                    } else {
+                                        matched_snap = &handle_snap_cache.entries[0];
+                                    }
                                     return RV::LendReason::Posted;
                                 }
                             }

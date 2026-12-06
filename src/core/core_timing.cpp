@@ -208,6 +208,7 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
                      hires_label, spin_window / 1000, spin_budget_pct,
                      critical_prio ? "critical" : "very_high");
             has_started = true;
+            const bool has_host_timing_cpu_pin = std::getenv("EDEN_HOST_TIMING_CPU") != nullptr;
             u64 applied_gpu_exclude_mask = 0;
             s64 spin_budget_ns = kSpinBurstNs;
             s64 spin_budget_at = 0;
@@ -215,7 +216,7 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
             // base frequency in MHz: 1ns (10^-9) = 1GHz (10^9)
             while (!stop_token.stop_requested()) {
                 while (!paused && !stop_token.stop_requested()) {
-                    if (std::getenv("EDEN_HOST_TIMING_CPU") == nullptr) {
+                    if (!has_host_timing_cpu_pin) {
                         const u64 mask = Common::GetGpuExcludedAffinityMask();
                         if (mask != 0 && mask != applied_gpu_exclude_mask) {
                             Common::ApplyGpuExcludedAffinityMask();

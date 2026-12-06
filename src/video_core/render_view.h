@@ -918,7 +918,7 @@ inline std::atomic<std::uint64_t> capture_stream_hits{}, capture_stream_sorts{};
 class HandleCapture {
 public:
     ~HandleCapture() {
-        FlushStreamHits();
+        FlushStreamHits(true);
     }
     void Clear() {
         FlushStreamHits();
@@ -1115,10 +1115,15 @@ private:
     mutable std::size_t cursor{};
     mutable std::uint32_t stream_hits{};
     mutable bool sorted_ready{};
-    void FlushStreamHits() const noexcept {
+    void FlushStreamHits(bool force = false) const noexcept {
+        thread_local std::uint64_t batched_hits = 0;
         if (stream_hits != 0) {
-            capture_stream_hits.fetch_add(stream_hits, std::memory_order_relaxed);
+            batched_hits += stream_hits;
             stream_hits = 0;
+        }
+        if (batched_hits != 0 && (force || batched_hits >= 1024)) {
+            capture_stream_hits.fetch_add(batched_hits, std::memory_order_relaxed);
+            batched_hits = 0;
         }
     }
     mutable std::vector<std::pair<std::uint64_t, std::uint32_t>> sorted;

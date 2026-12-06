@@ -2382,8 +2382,8 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
 
 template <class P>
 void BufferCache<P>::DisableGraphicsUniformBuffer(size_t stage, u32 index) {
-    // Inventory 7.9.37 (P4): the next bind of the slot translates again.
-    uniform_bind_memo[stage][index].Clear();
+    // Keep uniform_bind_memo[stage][index]: its key carries channel, address_space, map generation,
+    // binding_epoch, gpu_addr, and size, and BindGraphicsUniformBuffer updates `current` from NULL_BINDING on hit.
     if (!uniform_pool_enabled) [[unlikely]] {
         ClearUniformKeep(stage, index);
     }
@@ -3588,43 +3588,66 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
             return static_cast<size_t>(((addr >> 8) ^ (addr >> 18) ^ (u64{sz} * 0x9E3779B97F4A7C15ULL)) &
                                        (SINGLE_SEG_MEMO_SIZE - 1));
         };
-        const auto try_single_seg_hit = [&](GPUVAddr addr, u32 sz, DAddr& out_dev) noexcept -> bool {
-            const SingleSegMemoEntry& entry = single_seg_memo[single_seg_slot(addr, sz)];
+        const auto try_single_seg_hit = [&](GPUVAddr addr, u32 sz, DAddr& out_dev,
+                                            SingleSegMemoEntry*& out_entry) noexcept -> bool {
+            SingleSegMemoEntry& entry = single_seg_memo[single_seg_slot(addr, sz)];
             if (entry.valid && entry.address_space == memo_as_id && entry.generation == memo_gen &&
                 entry.gpu_addr == addr && entry.size == sz) {
                 out_dev = entry.device_addr;
+                out_entry = &entry;
                 return true;
             }
+            out_entry = nullptr;
             return false;
         };
-        const auto store_single_seg = [&](GPUVAddr addr, DAddr dev_addr, u32 sz) noexcept {
+        const auto store_single_seg = [&](GPUVAddr addr, DAddr dev_addr, u32 sz,
+                                          BufferId buf_id = NULL_BUFFER_ID,
+                                          u64 buf_epoch = 0) noexcept {
             // Reader protocol: keep only when no mapping change was in progress or completed during Query.
             std::atomic_thread_fence(std::memory_order_acquire);
             if (VideoCommon::MapGeneration::Stable(memo_gen) && gpu_memory->CommandMapGeneration() == memo_gen) {
                 single_seg_memo[single_seg_slot(addr, sz)] = SingleSegMemoEntry{
                     .address_space = memo_as_id,
                     .generation = memo_gen,
+                    .binding_epoch = buf_epoch,
                     .gpu_addr = addr,
                     .device_addr = dev_addr,
+                    .buffer_id = buf_id,
                     .size = sz,
                     .valid = true,
                 };
             }
         };
+        const bool can_reuse_buf_id = binding_memos_enabled && !WriteSyncWaits(false);
         if (valid_count == 1) {
             // Single binding cannot overlap or alias another group: skip sorting, grouping, and alias checks.
             auto& [binding_ptr, written] = bindings[first_valid];
             Binding& binding = *binding_ptr;
             DAddr single_dev = 0;
-            if (try_single_seg_hit(binding.gpu_addr, binding.size, single_dev)) {
-                binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+            SingleSegMemoEntry* hit_entry = nullptr;
+            if (try_single_seg_hit(binding.gpu_addr, binding.size, single_dev, hit_entry)) {
+                if (can_reuse_buf_id && hit_entry->binding_epoch == binding_epoch &&
+                    hit_entry->buffer_id && hit_entry->device_addr == binding.device_addr) {
+                    binding.buffer_id = hit_entry->buffer_id;
+                    return;
+                }
+                const BufferId id = FindBuffer(binding.device_addr, binding.size, false);
+                binding.buffer_id = id;
+                if (can_reuse_buf_id && id && hit_entry->device_addr == binding.device_addr) {
+                    hit_entry->binding_epoch = binding_epoch;
+                    hit_entry->buffer_id = id;
+                }
                 return;
             }
             const VirtualSegments* found = virtual_ranges.Query(*gpu_memory, binding.gpu_addr, binding.size);
             if (!found || found->empty()) throw Shader::RuntimeError("Unmapped grouped storage range");
             if (found->size() == 1) {
-                store_single_seg(binding.gpu_addr, (*found)[0].device_addr, binding.size);
-                binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+                const DAddr seg_dev = (*found)[0].device_addr;
+                const BufferId id = FindBuffer(binding.device_addr, binding.size, false);
+                binding.buffer_id = id;
+                const bool cache_buf = can_reuse_buf_id && id && seg_dev == binding.device_addr;
+                store_single_seg(binding.gpu_addr, seg_dev, binding.size,
+                                 cache_buf ? id : NULL_BUFFER_ID, cache_buf ? binding_epoch : 0);
                 return;
             }
             const VirtualSegments segments = *found;
@@ -3666,7 +3689,8 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
             const bool written = any_written && std::any_of(group.members.begin(), group.members.end(),
                 [&](size_t member) { return bindings[member].second; });
             DAddr single_dev = 0;
-            bool is_single = try_single_seg_hit(group.address, size32, single_dev);
+            SingleSegMemoEntry* hit_entry = nullptr;
+            bool is_single = try_single_seg_hit(group.address, size32, single_dev, hit_entry);
             const VirtualSegments* found = nullptr;
             if (!is_single) {
                 found = virtual_ranges.Query(*gpu_memory, group.address, size32);
@@ -3694,9 +3718,30 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
                     }
                     single_physical.push_back({single_dev, size32, written});
                 }
-                for (size_t member : group.members) {
-                    auto& binding = *bindings[member].first;
-                    binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+                if (group.members.size() == 1) {
+                    auto& binding = *bindings[group.members[0]].first;
+                    if (hit_entry != nullptr && can_reuse_buf_id &&
+                        hit_entry->binding_epoch == binding_epoch && hit_entry->buffer_id &&
+                        hit_entry->device_addr == binding.device_addr) {
+                        binding.buffer_id = hit_entry->buffer_id;
+                    } else {
+                        const BufferId id = FindBuffer(binding.device_addr, binding.size, false);
+                        binding.buffer_id = id;
+                        if (can_reuse_buf_id && id && single_dev == binding.device_addr) {
+                            SingleSegMemoEntry& slot = single_seg_memo[single_seg_slot(group.address, size32)];
+                            if (slot.valid && slot.address_space == memo_as_id &&
+                                slot.generation == memo_gen && slot.gpu_addr == group.address &&
+                                slot.size == size32) {
+                                slot.binding_epoch = binding_epoch;
+                                slot.buffer_id = id;
+                            }
+                        }
+                    }
+                } else {
+                    for (size_t member : group.members) {
+                        auto& binding = *bindings[member].first;
+                        binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+                    }
                 }
                 continue;
             }
@@ -4529,10 +4574,13 @@ void BufferCache<P>::UpdateUniformBuffers(size_t stage) {
         binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
         if (binding_epoch == epoch_before && binding.buffer_id != NULL_BUFFER_ID &&
             binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate()) {
-            uniform_bind_memo[stage][index].PatchFrontValue([&](const auto& k, auto& v) {
-                if (k.epoch == epoch_before && v.device_addr == binding.device_addr) {
+            uniform_bind_memo[stage][index].PatchMatchingValue([&](const auto& k, auto& v) {
+                if (k.epoch == epoch_before && v.device_addr == binding.device_addr &&
+                    k.size == binding.size) {
                     v.buffer_id = binding.buffer_id;
+                    return true;
                 }
+                return false;
             });
         }
     });

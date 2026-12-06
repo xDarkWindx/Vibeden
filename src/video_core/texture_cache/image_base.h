@@ -109,6 +109,7 @@ struct ImageBase {
     size_t lru_index = SIZE_MAX;
     u64 lru_touched_tick = ~u64{0};
     u64 last_write_frame = ~u64{0};
+    u64 collect_cooldown_frame = 0;
     u8 relocation_guard_noted = 0;
 
     std::array<u32, MAX_MIP_LEVELS> mip_level_offsets{};

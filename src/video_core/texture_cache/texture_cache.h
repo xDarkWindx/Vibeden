@@ -226,8 +226,9 @@ void TextureCache<P>::DropCollectDownloadsIn(DAddr cpu_addr, size_t size) {
         return;
     }
     for (size_t i = collect_downloads.size(); i-- > 0;) {
-        const ImageBase& image = slot_images[collect_downloads[i].image_id];
+        ImageBase& image = slot_images[collect_downloads[i].image_id];
         if (image.cpu_addr < cpu_addr + size && cpu_addr < image.cpu_addr + image.guest_size_bytes) {
+            image.collect_cooldown_frame = frame_tick + 120;
             DropCollectDownload(i);
             ++collect_async_dropped;
         }
@@ -245,6 +246,9 @@ void TextureCache<P>::LandCollectDownloads() {
             Image& image = slot_images[entry.image_id];
             if (False(image.flags & ImageFlagBits::Registered) ||
                 lru_cache.Tick(image.lru_index) != entry.lru_tick) {
+                if (True(image.flags & ImageFlagBits::Registered)) {
+                    image.collect_cooldown_frame = frame_tick + 120;
+                }
                 DropCollectDownload(i);
                 ++collect_async_dropped;
                 continue;
@@ -265,6 +269,7 @@ void TextureCache<P>::LandCollectDownloads() {
                                      });
             }
             if (written) {
+                image.collect_cooldown_frame = frame_tick + 120;
                 DropCollectDownload(i);
                 ++collect_async_dropped;
                 continue;
@@ -363,13 +368,17 @@ void TextureCache<P>::RunGarbageCollector() {
             NoteSkipped(1);
             return false;
         }
-        budget.Deleted();
         static const bool async_gc = [] {
             const char* val = std::getenv("EDEN_TC_ASYNC_GC");
             const bool on = !(val != nullptr && val[0] == '0');
             LOG_INFO(HW_GPU, "[TextureGC] EDEN_TC_ASYNC_GC={}", on ? 1 : 0);
             return on;
         }();
+        if (must_download && async_gc && frame_tick < image.collect_cooldown_frame) {
+            NoteSkipped(1);
+            return false;
+        }
+        budget.Deleted();
         if (must_download && async_gc && QueueCollectDownload(image_id)) {
             if (reach_stats) {
                 ++record.downloads;
