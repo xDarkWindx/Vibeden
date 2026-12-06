@@ -182,22 +182,28 @@ public:
     /// [query_cpu_addr, query_cpu_addr + query_size), without creating any. False (nothing to compare) when a part of the
     /// range has no manager, the range is empty or larger than 64 MiB.
     [[nodiscard]] bool DirtyGenerationSum(VAddr query_cpu_addr, u64 query_size, u64& out_sum) {
-        if (query_size == 0 || query_size > (u64{64} << 20)) {
+        if (query_size == 0 || query_size > (u64{64} << 20)) [[unlikely]] {
             return false;
         }
-        u64 sum = 0;
-        bool missing = false;
         std::size_t page_index{query_cpu_addr >> HIGHER_PAGE_BITS};
         const std::size_t last_index{(query_cpu_addr + query_size - 1) >> HIGHER_PAGE_BITS};
+        if (page_index == last_index) [[likely]] {
+            if (page_index >= top_tier.size()) [[unlikely]] {
+                return false;
+            }
+            const Manager* const manager = top_tier[page_index];
+            if (manager == nullptr) [[unlikely]] {
+                return false;
+            }
+            out_sum = manager->dirty_gen;
+            return true;
+        }
+        u64 sum = 0;
         for (; page_index <= last_index; ++page_index) {
             if (page_index >= top_tier.size() || top_tier[page_index] == nullptr) {
-                missing = true;
-                break;
+                return false;
             }
             sum += top_tier[page_index]->dirty_gen;
-        }
-        if (missing) {
-            return false;
         }
         out_sum = sum;
         return true;

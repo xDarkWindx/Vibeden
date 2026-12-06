@@ -414,7 +414,8 @@ private:
     /// a bit that disagrees with the register R's CounterEnable reads is counted and logged (and prepared anyway).
     [[nodiscard]] bool PreparesZpass(bool slot_bit, bool register_enabled, std::uint64_t packet);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
-    void GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
+    void GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                          std::optional<DAddr> device_range = std::nullopt);
     /// The stream-write guard's answer for a write of [address, + size) by E (docs/critical-path-study.md 10.133 B2: the
     /// guard and a DMA buffer operation ask the same test).
     enum class StreamGuardAnswer : u8 {

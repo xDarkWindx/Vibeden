@@ -1193,6 +1193,16 @@ struct RasterizerVulkan::PostedDraws {
     /// (render_view.h PostedQueryWords). E's only.
     VideoCommon::RenderView::PostedQueryWords posted_queries;
 
+    /// 1-slot L1 fast cache for consecutive single-page clean stream writes (ProcessCBMultiData):
+    /// valid only while `posted_num`, `map_gen`, and `memory` are unchanged and no shader removal is pending.
+    struct CleanStreamPageCache {
+        const void* memory{};
+        DAddr device_page{~DAddr{0}};
+        u64 posted_num{};
+        u64 map_gen{};
+        u64 run_ahead_batch{};
+    } clean_stream_cache{};
+
     /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22), only with macro_query_reads=stale: the device pages of the
     /// render targets (color and zeta) the posted draws and clears write, marked by contiguous segment. The registers the
     /// last marking was made for are kept and compared as words, not through the engine's dirty flag: any posted packet's
@@ -1873,6 +1883,14 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                     [](void* self, void* memory, std::uint64_t address, std::uint64_t size) {
                         static_cast<RasterizerVulkan*>(self)->GuardStreamWrite(
                             *static_cast<Tegra::MemoryManager*>(memory), address, size);
+                    },
+                    this, this);
+                lifecycle.ArmStreamWriteDevice(
+                    [](void* self, void* memory, std::uint64_t address, std::uint64_t device_address,
+                       std::uint64_t size) {
+                        static_cast<RasterizerVulkan*>(self)->GuardStreamWrite(
+                            *static_cast<Tegra::MemoryManager*>(memory), address, size,
+                            std::optional<DAddr>{device_address});
                     },
                     this, this);
                 // BC1-D7 (PD2-CARRY): the front's drain waits for R and for E's pending carried operations.
@@ -3270,16 +3288,46 @@ void RasterizerVulkan::StampStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
     });
 }
 
-void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
+void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                                        std::optional<DAddr> device_range) {
     namespace RP = VideoCommon::RenderPages;
+    // Ultra-fast 1-slot cache for back-to-back single-page clean stream writes (e.g. ProcessCBMultiData)
+    // when render_marks is Sticky: same page, same posted packet, same map generation, no pending shader removals.
+    if (device_range && size != 0 && render_marks == VideoCommon::RenderMarks::Mode::Sticky &&
+        render_thread->OnLender() && !render_thread->OnRender() && HasUnplayedWork()) [[likely]] {
+        const DAddr dev = *device_range;
+        if ((dev & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) [[likely]] {
+            auto& cache = posted_draws->clean_stream_cache;
+            const DAddr page = dev >> Core::DEVICE_PAGEBITS;
+            const u64 posted_now = render_thread->Posted();
+            const u64 gen_now = memory.CommandMapGeneration();
+            if (cache.device_page == page && cache.posted_num == posted_now &&
+                cache.map_gen == gen_now && cache.memory == &memory &&
+                !pipeline_cache.HasPendingRemovals()) {
+                // Re-verify map generation after check? No mapping lookup was done; StampWrite for
+                // (page, posted_now + 1) already ran when this page populated `cache`.
+                if (++cache.run_ahead_batch >= 64) [[unlikely]] {
+                    RP::counters.run_ahead_writes.fetch_add(cache.run_ahead_batch, std::memory_order_relaxed);
+                    cache.run_ahead_batch = 0;
+                }
+                return;
+            }
+        }
+    }
     // The test is ProbeStreamWrite's (docs/critical-path-study.md 10.133 B2 asks it too, for a DMA buffer operation); what
     // follows from each answer is the guard's.
-    const StreamGuardProbe probe = ProbeStreamWrite(memory, address, size);
+    const StreamGuardProbe probe = ProbeStreamWrite(memory, address, size, device_range);
     if (probe.answer == StreamGuardAnswer::Idle) {
         return;
     }
     auto& posted = *posted_draws;
+    if (posted.clean_stream_cache.run_ahead_batch != 0) {
+        RP::counters.run_ahead_writes.fetch_add(posted.clean_stream_cache.run_ahead_batch,
+                                                std::memory_order_relaxed);
+        posted.clean_stream_cache.run_ahead_batch = 0;
+    }
     if (probe.answer == StreamGuardAnswer::Remapped) [[unlikely]] {
+        posted.clean_stream_cache.device_page = ~DAddr{0};
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.guard_remap_retries, 1);
         NoteWaitInsideHalf();
         const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::StreamGuard),
@@ -3293,6 +3341,7 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
     }
     namespace RM = VideoCommon::RenderMarks;
     if (probe.answer == StreamGuardAnswer::PostedUse) {
+        posted.clean_stream_cache.device_page = ~DAddr{0};
         // A page R may still read for an earlier draw (an image, a shader, a pool, a counter report it registers): R plays
         // everything first, or (render_marks=ledger, 10.153 U4) up to the newest packet that uses the pages.
         NoteWaitInsideHalf();
@@ -3328,7 +3377,16 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
     CompareRenderMarks(memory, address, size, probe, false);
     RP::counters.run_ahead_writes.fetch_add(1, std::memory_order_relaxed);
     // Only E posts, so Posted() here is the one before the test.
-    StampStreamWrite(memory, address, size, probe, render_thread->Posted() + 1);
+    const u64 posted_now = render_thread->Posted();
+    StampStreamWrite(memory, address, size, probe, posted_now + 1);
+    if (probe.contained && probe.single_page && render_marks == RM::Mode::Sticky &&
+        ((*probe.single_page & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE)) {
+        auto& cache = posted.clean_stream_cache;
+        cache.memory = &memory;
+        cache.device_page = *probe.single_page >> Core::DEVICE_PAGEBITS;
+        cache.posted_num = posted_now;
+        cache.map_gen = memory.CommandMapGeneration();
+    }
 }
 
 void RasterizerVulkan::TakeNativeFailures() {

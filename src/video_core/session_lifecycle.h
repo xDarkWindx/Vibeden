@@ -121,6 +121,8 @@ struct SessionHooks {
     SessionHook<void(void*)> draw_thread;
     /// E's stream writes, before the memory manager writes (RenderPages::NoteStreamWrite).
     SessionHook<void(void*, void*, std::uint64_t, std::uint64_t)> stream_write;
+    /// E's stream writes with an already-translated single-page device address (RenderPages::NoteStreamWriteDevice).
+    SessionHook<void(void*, void*, std::uint64_t, std::uint64_t, std::uint64_t)> stream_write_device;
     /// The front's drain waits for R (RenderThread::WaitForRenderAtDrain).
     SessionHook<bool(void*)> front_drain;
     /// The back flushes E's carried operations (RenderThread::FlushCarriedOnBack).
@@ -310,6 +312,10 @@ public:
     }
     bool ArmStreamWrite(void (*function)(void*, void*, std::uint64_t, std::uint64_t), void* context, const void* by) {
         return Arm(hooks.stream_write, function, context, by, "stream_write");
+    }
+    bool ArmStreamWriteDevice(void (*function)(void*, void*, std::uint64_t, std::uint64_t, std::uint64_t),
+                              void* context, const void* by) {
+        return Arm(hooks.stream_write_device, function, context, by, "stream_write_device");
     }
     bool ArmFrontDrain(bool (*function)(void*), void* context, const void* by) {
         return Arm(hooks.front_drain, function, context, by, "front_drain");
@@ -617,8 +623,8 @@ private:
     }
 
     [[nodiscard]] bool FrontBackArmed() const noexcept {
-        return hooks.draw_thread.Armed() || hooks.stream_write.Armed() || hooks.front_drain.Armed() ||
-               hooks.flush_carried.Armed();
+        return hooks.draw_thread.Armed() || hooks.stream_write.Armed() || hooks.stream_write_device.Armed() ||
+               hooks.front_drain.Armed() || hooks.flush_carried.Armed();
     }
     [[nodiscard]] bool AnyArmed() const noexcept {
         return FrontBackArmed() || hooks.render_pages.load(std::memory_order_acquire) != nullptr;
@@ -627,6 +633,7 @@ private:
     void DisarmFrontBack() noexcept {
         hooks.draw_thread.function.store(nullptr, std::memory_order_release);
         hooks.stream_write.function.store(nullptr, std::memory_order_release);
+        hooks.stream_write_device.function.store(nullptr, std::memory_order_release);
         hooks.front_drain.function.store(nullptr, std::memory_order_release);
         hooks.flush_carried.function.store(nullptr, std::memory_order_release);
     }

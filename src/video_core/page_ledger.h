@@ -483,7 +483,7 @@ public:
     static constexpr std::size_t kSlots = Slots;
     static constexpr std::size_t kMaskWords = kSlots / 64;
     using SlotMask = std::array<std::uint64_t, kMaskWords>;
-    static constexpr std::size_t kTableEntries = 4096;
+    static constexpr std::size_t kTableEntries = Slots > 512 ? 8192 : 4096;
     static constexpr std::size_t kMaxPages = kTableEntries / 2; ///< half full at most: probes stay short
     /// None: no page of the range holds a live keep. Some: the slots of the keeps on those pages (a superset of the keeps
     /// whose bytes the range meets). Doubt: the index cannot say (lost or inconsistent); the caller sweeps.
@@ -582,6 +582,17 @@ public:
         lost = false;
     }
 
+    /// Fast O(1) single-page membership test before touching any SlotMask on the stack.
+    [[nodiscard]] bool MayHoldSinglePage(std::uint64_t page) const noexcept {
+        if (lost) [[unlikely]] {
+            return true;
+        }
+        if (page >= pages) [[unlikely]] {
+            return false;
+        }
+        return ((bits[page >> 6] >> (page & 63)) & 1ULL) != 0;
+    }
+
     /// The owner's question: may a page of [address, address + size) hold a live keep? True in doubt.
     [[nodiscard]] bool MayHold(std::uint64_t address, std::uint64_t size) const {
         if (lost) {
@@ -592,10 +603,11 @@ public:
         return any;
     }
 
-    /// The index's question: the slots of the keeps on the pages of [address, address + size), in `out` (cleared first).
+    /// The index's question: the slots of the keeps on the pages of [address, address + size), in `out`.
+    /// Leaves `out` untouched when Answer::None (avoids zeroing wide SlotMasks on clean writes).
     [[nodiscard]] Answer Candidates(std::uint64_t address, std::uint64_t size, SlotMask& out) const {
-        out = SlotMask{};
-        if (lost) {
+        if (lost) [[unlikely]] {
+            out = SlotMask{};
             return Answer::Doubt;
         }
         bool found = false;
@@ -608,13 +620,18 @@ public:
                     broken = true; // a bit with no entry: the index is inconsistent, so it does not answer
                     continue;
                 }
-                for (std::size_t i = 0; i < kMaskWords; ++i) {
-                    out[i] |= table[table_index].members[i];
+                if (!found) {
+                    out = table[table_index].members;
+                    found = true;
+                } else {
+                    for (std::size_t i = 0; i < kMaskWords; ++i) {
+                        out[i] |= table[table_index].members[i];
+                    }
                 }
-                found = true;
             }
         });
         if (broken) {
+            out = SlotMask{};
             return Answer::Doubt;
         }
         return found ? Answer::Some : Answer::None;
@@ -722,9 +739,9 @@ private:
     bool lost{};
 };
 
-/// The default buffer-cache keep owner (3 stages × 64 slots = 192 slots) and the P2-A pool owner (512 slots).
+/// The default buffer-cache keep owner (3 stages × 64 slots = 192 slots) and the P2-A pool owner (2048 slots).
 using UniformKeepPages = UniformKeepPagesBase<192>;
-using UniformPoolPages = UniformKeepPagesBase<512>;
+using UniformPoolPages = UniformKeepPagesBase<2048>;
 
 /// docs/critical-path-study.md 10.145 (UB1): the decision of policy uniform_keep_index for one guest write, pure, over the
 /// owner above and the caller's keeps (`overlaps(slot)`: the slot's keep is live and its bytes meet the write). The caller

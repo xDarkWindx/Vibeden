@@ -64,18 +64,34 @@ class UpdateMemo {
 
 public:
     [[nodiscard]] const Binding* Find(std::size_t slot, const UpdateKey& key) const {
+        if (slot < NumSlots) [[likely]] {
+            const Entry& hot = hot_slots[slot];
+            if (hot.valid && hot.key == key) {
+                return &hot.binding;
+            }
+        }
         const Entry& entry = entries[Bucket(slot, key)];
-        return entry.valid && entry.slot == slot && entry.key == key ? &entry.binding : nullptr;
+        if (entry.valid && entry.slot == slot && entry.key == key) {
+            if (slot < NumSlots) [[likely]] {
+                hot_slots[slot] = entry;
+            }
+            return &entry.binding;
+        }
+        return nullptr;
     }
     void Store(std::size_t slot, const UpdateKey& key, const Binding& binding) {
-        entries[Bucket(slot, key)] = {key, binding, slot, true};
+        const Entry stored{key, binding, static_cast<std::uint16_t>(slot), true};
+        if (slot < NumSlots) [[likely]] {
+            hot_slots[slot] = stored;
+        }
+        entries[Bucket(slot, key)] = stored;
     }
 
 private:
     struct Entry {
         UpdateKey key{};
         Binding binding{};
-        std::size_t slot{};
+        std::uint16_t slot{};
         bool valid{};
     };
     // Keyed by (slot, gpu_begin, gpu_end, size) so active slots share all buckets while a newer
@@ -88,6 +104,7 @@ private:
         h *= 0xBF58476D1CE4E5B9ULL;
         return static_cast<std::size_t>((h >> 27) & (NumBuckets - 1));
     }
+    mutable std::array<Entry, NumSlots> hot_slots{};
     std::array<Entry, NumBuckets> entries{};
 };
 
@@ -119,22 +136,34 @@ public:
 
     /// Whether the range was left clean at this key (the sync can be skipped).
     [[nodiscard]] bool Clean(std::size_t slot, const SyncKey& key) const {
-        if (slot >= N) {
+        if (slot >= N) [[unlikely]] {
             return false; // a slot out of range is never clean
         }
+        const std::uint64_t epoch = slot_epochs[slot];
+        const Entry& hot = hot_slots[slot];
+        if (hot.slot_epoch == epoch && hot.key == key) {
+            return true;
+        }
         const Entry& entry = entries[Bucket(slot, key)];
-        return entry.slot_epoch == slot_epochs[slot] && entry.slot == slot && entry.key == key;
+        if (entry.slot_epoch == epoch && entry.slot == slot && entry.key == key) {
+            hot_slots[slot] = entry;
+            return true;
+        }
+        return false;
     }
     void Store(std::size_t slot, const SyncKey& key) {
         // AUD-D7: the slot layout is tied to N by the static_asserts of buffer_cache_base.h; out of range is a bug.
         assert(slot < N && "SyncMemo slot out of range");
-        entries[Bucket(slot, key)] = {key, slot_epochs[slot], slot};
+        const Entry stored{key, slot_epochs[slot], static_cast<std::uint16_t>(slot)};
+        hot_slots[slot] = stored;
+        entries[Bucket(slot, key)] = stored;
     }
     void Forget(std::size_t slot) {
         assert(slot < N && "SyncMemo slot out of range");
         // Bumping the per-slot epoch invalidates all entries for this slot in O(1) without affecting others.
         if (++slot_epochs[slot] == 0) [[unlikely]] {
             slot_epochs[slot] = 1;
+            hot_slots[slot].slot_epoch = 0;
             for (Entry& entry : entries) {
                 if (entry.slot == slot) {
                     entry.slot_epoch = 0;
@@ -147,7 +176,7 @@ private:
     struct Entry {
         SyncKey key{};
         std::uint64_t slot_epoch{};
-        std::size_t slot{};
+        std::uint16_t slot{};
     };
     [[nodiscard]] static constexpr std::size_t Bucket(std::size_t slot, const SyncKey& key) noexcept {
         std::uint64_t h = key.device_addr ^ (key.size * 0x9E3779B97F4A7C15ULL) ^
@@ -157,6 +186,7 @@ private:
         h *= 0xBF58476D1CE4E5B9ULL;
         return static_cast<std::size_t>((h >> 27) & (NumBuckets - 1));
     }
+    mutable std::array<Entry, N> hot_slots{};
     std::array<Entry, NumBuckets> entries{};
     std::array<std::uint64_t, N> slot_epochs{};
 };

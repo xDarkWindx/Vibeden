@@ -1605,6 +1605,7 @@ private:
         DAddr cpu_page{};
         bool valid{};
     };
+    BindAddrMemoEntry last_bind_addr{};
     std::array<BindAddrMemoEntry, BIND_ADDR_MEMO_SIZE> bind_addr_memo{};
 
     struct UniformKeepEntry {
@@ -1668,6 +1669,7 @@ private:
     boost::container::small_vector<std::pair<DAddr, u64>, 64> pending_quiet_uniform_writes{};
     bool quiet_uniform_writes_lost = false;
     bool uniform_pool_enabled{};
+    bool uniform_pool_fast_policy{};
     std::unique_ptr<VerifyUniformWriteLog> verify_uniform_writes;
     u64 uniform_stage_drain_seq{};
     bool defer_uniform_index_log{};

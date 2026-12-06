@@ -89,6 +89,7 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
         const auto reuse = Core::Policy::Session().uniform_keep_reuse;
         uniform_pool_enabled = reuse == Core::Policy::UniformKeepReuse::Pool ||
                                reuse == Core::Policy::UniformKeepReuse::PoolVerify;
+        uniform_pool_fast_policy = reuse == Core::Policy::UniformKeepReuse::Pool;
         if (uniform_pool_enabled) {
             runtime.EnableUniformPool();
         }
@@ -277,16 +278,21 @@ void BufferCache<P>::DrainQuietUniformWrites() noexcept {
 
 template <class P>
 std::optional<DAddr> BufferCache<P>::TranslateBindGpuAddr(GPUVAddr gpu_addr) {
-    if (gpu_memory->PageBits() < 12) {
+    if (gpu_memory->PageBits() < 12) [[unlikely]] {
         return gpu_memory->GpuToCpuAddress(gpu_addr);
     }
     const size_t as_id = gpu_memory->GetID();
     const u64 gen = gpu_memory->CommandMapGeneration();
     const u64 gpu_page = gpu_addr >> 12;
     const u64 page_off = gpu_addr & 0xFFFULL;
+    if (last_bind_addr.valid && last_bind_addr.gpu_page == gpu_page &&
+        last_bind_addr.generation == gen && last_bind_addr.address_space == as_id) {
+        return last_bind_addr.cpu_page + page_off;
+    }
     BindAddrMemoEntry& entry = bind_addr_memo[(gpu_page ^ (gpu_page >> 9)) & (BIND_ADDR_MEMO_SIZE - 1)];
     if (entry.valid && entry.address_space == as_id && entry.generation == gen &&
         entry.gpu_page == gpu_page) {
+        last_bind_addr = entry;
         return entry.cpu_page + page_off;
     }
     const std::optional<DAddr> resolved = gpu_memory->GpuToCpuAddress(gpu_addr);
@@ -296,6 +302,7 @@ std::optional<DAddr> BufferCache<P>::TranslateBindGpuAddr(GPUVAddr gpu_addr) {
         entry.gpu_page = gpu_page;
         entry.cpu_page = *resolved & ~0xFFFULL;
         entry.valid = true;
+        last_bind_addr = entry;
     }
     return resolved;
 }
@@ -2077,7 +2084,9 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
             return;
         }
     }
-    ClearUniformKeep(stage, index);
+    if (!uniform_pool_enabled) [[unlikely]] {
+        ClearUniformKeep(stage, index);
+    }
     const std::optional<DAddr> device_addr = TranslateBindGpuAddr(gpu_addr);
     if (!device_addr) {
         const u64 total = ++VideoCommon::uniform_binding_unmapped;
@@ -2108,7 +2117,9 @@ template <class P>
 void BufferCache<P>::DisableGraphicsUniformBuffer(size_t stage, u32 index) {
     // Inventory 7.9.37 (P4): the next bind of the slot translates again.
     uniform_bind_memo[stage][index].Clear();
-    ClearUniformKeep(stage, index);
+    if (!uniform_pool_enabled) [[unlikely]] {
+        ClearUniformKeep(stage, index);
+    }
     channel_state->uniform_buffers[stage][index] = NULL_BINDING;
 }
 
@@ -2958,7 +2969,9 @@ template <class P>
 void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind) {
     ++channel_state->uniform_cache_shots[0];
     if (maxwell3d->GetNativeMacroEngine().native_turing && Tegra::NativeRootTables::IsBank(index)) {
-        ClearUniformKeep(stage, index);
+        if (!uniform_pool_enabled) [[unlikely]] {
+            ClearUniformKeep(stage, index);
+        }
         const auto& words = maxwell3d->native_root_tables.Data(index);
         const std::span<const u8> data{reinterpret_cast<const u8*>(words.data()), sizeof(words)};
         if ((*channel_state->uniform_buffer_sizes)[stage][index] > data.size())
@@ -3021,7 +3034,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         // through to the resolved binding.buffer_id so GPU-modified buffers bind the real GPU buffer.
         if (CanTryUniformPoolFastPath(
                 uniform_pool_enabled,
-                Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Pool,
+                uniform_pool_fast_policy,
                 device_addr, size, has_host_buffer,
                 BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full),
                 BackStats::UnifiedMemoryProbes())) {
@@ -3202,7 +3215,9 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 }
                 return;
             }
-            ClearUniformKeep(stage, index);
+            if (!uniform_pool_enabled) [[unlikely]] {
+                ClearUniformKeep(stage, index);
+            }
             // V10.3 item 1, statistics only (V10.7: only for the draw coherence line): the bytes this draw copied, chained
             // by slot. The span is mapped GPU memory (write-combined on the host): reading it back to hash cost hundreds of
             // microseconds per draw, so the bytes are read once into ordinary memory, hashed there and copied to the span.
@@ -3236,7 +3251,9 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             return;
         }
     }
-    ClearUniformKeep(stage, index);
+    if (!uniform_pool_enabled) [[unlikely]] {
+        ClearUniformKeep(stage, index);
+    }
     TouchBuffer(buffer, binding.buffer_id);
     // Classic cached path
     if (SynchronizeBuffer(buffer, device_addr, size)) {

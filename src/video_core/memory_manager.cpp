@@ -727,7 +727,7 @@ bool MemoryManager::WriteBlockCachedMemo(VideoCommon::RingShortcuts::Translation
         }
         return false;
     }
-    VideoCommon::RenderPages::NoteStreamWrite(this, gpu_dest_addr, size); // E4d: the render thread's guard
+    VideoCommon::RenderPages::NoteStreamWriteDevice(this, gpu_dest_addr, *dev_addr, size); // E4d: the render thread's guard
     std::memcpy(host, src_buffer, size);
     // Write first, then ask the bits (the order of draw-path-plan.md 20.1; the rasterizer fences).
     const bool left_out = quiet_skip && rasterizer != nullptr && rasterizer->QuietCommandWrite(*dev_addr, size);

@@ -24,9 +24,9 @@ namespace VideoCommon {
 /// upload caching, kept free of Vulkan types so unit tests exercise the production logic directly.
 struct UniformPoolState {
     static constexpr std::size_t NumChunks = 4;
-    static constexpr u32 ChunkSize = 4u * 1024u * 1024u;
-    static constexpr std::size_t NumSets = 256;
-    static constexpr std::size_t Ways = 2;
+    static constexpr u32 ChunkSize = 8u * 1024u * 1024u;
+    static constexpr std::size_t NumSets = 512;
+    static constexpr std::size_t Ways = 4;
     static constexpr std::size_t Slots = NumSets * Ways;
     static constexpr std::size_t NumRootTables = Tegra::NativeRootTables::Count;
     static_assert(Slots == UniformPoolPages::kSlots);
@@ -155,25 +155,28 @@ struct UniformPoolState {
     /// to `current_tick` so a subsequent recycle never overwrites a re-bound chunk in flight.
     [[nodiscard]] EntryState* FindUniform(u64 addr, u32 size, u64 current_tick) noexcept {
         const std::size_t set_idx = SetIndex(addr, size);
+        EntryState* const set_base = &entries[set_idx * Ways];
         for (std::size_t way = 0; way < Ways; ++way) {
-            EntryState& entry = entries[SlotIndex(set_idx, way)];
+            EntryState& entry = set_base[way];
             if (entry.valid && entry.guest_device_addr == addr && entry.size == size) {
-                if (entry.last_used_tick == current_tick) {
+                if (entry.last_used_tick == current_tick) [[likely]] {
                     ++same_tick_hits;
                 } else {
                     ++cross_tick_hits;
+                    entry.last_used_tick = current_tick;
+                    chunks[entry.chunk].tick = current_tick;
                 }
-                entry.last_used_tick = current_tick;
-                chunks[entry.chunk].tick = current_tick;
                 hit_bytes += size;
-                next_way[set_idx] = static_cast<u8>(way ^ 1);
+                if (next_way[set_idx] == way) {
+                    next_way[set_idx] = static_cast<u8>((way + 1) & (Ways - 1));
+                }
                 return &entry;
             }
         }
         return nullptr;
     }
 
-    /// Inserts or replaces an entry in the 2-way set and registers its pages in `pages`.
+    /// Inserts or replaces an entry in the set and registers its pages in `pages`.
     std::size_t InsertUniform(u64 addr, u32 size, u8 chunk, u32 chunk_offset, u64 current_tick) {
         const std::size_t set_idx = SetIndex(addr, size);
         std::size_t chosen_way = next_way[set_idx];
@@ -210,7 +213,7 @@ struct UniformPoolState {
         }
         // pages.Add updates slot ownership in place (no-op when the replacement stays on the same page span).
         pages.Add(slot, addr, size);
-        next_way[set_idx] = static_cast<u8>(chosen_way ^ 1);
+        next_way[set_idx] = static_cast<u8>((chosen_way + 1) & (Ways - 1));
         return slot;
     }
 
@@ -249,8 +252,17 @@ struct UniformPoolState {
         if (end <= addr || (pages.Pages() == 0 && !pages.Lost())) {
             return;
         }
-        UniformPoolPages::SlotMask candidates{};
+        // Single-page fast reject: ~95% of writes touch pages with no live pooled UBO.
+        const u64 first_page = addr >> RenderPages::kPageBits;
+        const u64 last_page = (end - 1) >> RenderPages::kPageBits;
+        if (first_page == last_page && !pages.MayHoldSinglePage(first_page)) [[likely]] {
+            return;
+        }
+        UniformPoolPages::SlotMask candidates;
         const auto answer = pages.Candidates(addr, end - addr, candidates);
+        if (answer == UniformPoolPages::Answer::None) {
+            return;
+        }
         const auto remove = [&](std::size_t slot) {
             auto& entry = entries[slot];
             if (!entry.valid) {

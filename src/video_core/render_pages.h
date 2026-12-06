@@ -332,6 +332,20 @@ inline void NoteStreamWrite(void* memory, std::uint64_t gpu_address, std::uint64
     }
 }
 
+/// Fast path for WriteBlockCachedMemo: passes the already-translated single-page device address so the guard avoids
+/// re-translating `gpu_address` via GpuToCpuAddress (~750k calls/s).
+inline void NoteStreamWriteDevice(void* memory, std::uint64_t gpu_address, std::uint64_t device_address,
+                                  std::uint64_t size) {
+    const auto& hooks = SessionLifecycle::Current().Hooks();
+    if (const auto function = hooks.stream_write_device.function.load(std::memory_order_acquire);
+        function != nullptr) [[likely]] {
+        function(hooks.stream_write_device.context.load(std::memory_order_relaxed), memory, gpu_address,
+                 device_address, size);
+        return;
+    }
+    NoteStreamWrite(memory, gpu_address, size);
+}
+
 /// The counters of the guard and the leftover (relaxed; printed on the "Render thread" line).
 struct Counters {
     std::atomic<std::uint64_t> guard_catch_ups{};  ///< stream writes that caught R up first (window)

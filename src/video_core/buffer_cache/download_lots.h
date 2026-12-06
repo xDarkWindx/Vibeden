@@ -40,7 +40,7 @@ inline constexpr std::size_t kKinds = 2;
 inline constexpr std::uint64_t kEverything = (std::numeric_limits<std::uint64_t>::max)();
 
 /// The slots of the render thread's packet ring (render_thread.h RingCapacity; the rasterizer checks they agree).
-inline constexpr std::size_t kSlots = 64;
+inline constexpr std::size_t kSlots = 256;
 
 /// Set once by the fence thread when it starts (fence_manager.h), its own: a subtraction there acts at the played position.
 inline thread_local bool fence_thread{false};
@@ -90,7 +90,8 @@ struct AddOutcome {
 /// The pending lots, one per slot of the render thread's packet ring (packet n in slot (n - 1) % Slots).
 template <std::size_t Slots = kSlots>
 class Ring {
-    static_assert(Slots > 0 && Slots <= 64, "one bit per slot");
+    static_assert(Slots > 0, "at least one slot");
+    static constexpr std::size_t kWords = (Slots + 63) / 64;
 
 public:
     using Set = Common::RangeSet<DAddr>;
@@ -105,13 +106,18 @@ public:
             return outcome;
         }
         const std::size_t index = static_cast<std::size_t>((number - 1) % Slots);
+        const std::size_t word = index >> 6;
+        const std::uint64_t bit = std::uint64_t{1} << (index & 63);
         Slot& slot = slots[index];
-        const std::uint64_t bit = std::uint64_t{1} << index;
-        if ((occupied & bit) != 0 && slot.number != number) {
-            return outcome;
+        if ((occupied[word] & bit) != 0) {
+            if (slot.number != number) {
+                return outcome;
+            }
+        } else {
+            occupied[word] |= bit;
+            ++occupied_count;
+            slot.number = number;
         }
-        occupied |= bit;
-        slot.number = number;
         if (size != 0) {
             slot.sets[static_cast<std::size_t>(kind)].Add(addr, size);
         }
@@ -123,40 +129,50 @@ public:
     /// into the cache's lots. Returns the lots folded that held something.
     template <class CacheOf>
     std::uint32_t FoldUpTo(std::uint64_t position, CacheOf&& cache_of) {
+        if (occupied_count == 0) {
+            return 0;
+        }
         std::uint32_t folded = 0;
-        for (std::uint64_t mask = occupied; mask != 0; mask &= mask - 1) {
-            const std::size_t index = static_cast<std::size_t>(std::countr_zero(mask));
-            Slot& slot = slots[index];
-            if (slot.number > position) {
-                continue;
-            }
-            bool held = false;
-            for (std::size_t kind = 0; kind < kKinds; ++kind) {
-                Set& set = slot.sets[kind];
-                if (set.Empty()) {
+        for (std::size_t w = 0; w < kWords; ++w) {
+            for (std::uint64_t mask = occupied[w]; mask != 0; mask &= mask - 1) {
+                const std::size_t bit_idx = static_cast<std::size_t>(std::countr_zero(mask));
+                const std::size_t index = (w << 6) | bit_idx;
+                Slot& slot = slots[index];
+                if (slot.number > position) {
                     continue;
                 }
-                held = true;
-                Set& cache = cache_of(static_cast<Kind>(kind));
-                set.ForEach([&cache](DAddr lower, DAddr upper) { cache.Add(lower, upper - lower); });
-                set.Clear();
+                bool held = false;
+                for (std::size_t kind = 0; kind < kKinds; ++kind) {
+                    Set& set = slot.sets[kind];
+                    if (set.Empty()) {
+                        continue;
+                    }
+                    held = true;
+                    Set& cache = cache_of(static_cast<Kind>(kind));
+                    set.ForEach([&cache](DAddr lower, DAddr upper) { cache.Add(lower, upper - lower); });
+                    set.Clear();
+                }
+                folded += held ? 1 : 0;
+                slot.number = 0;
+                occupied[w] &= ~(std::uint64_t{1} << bit_idx);
+                --occupied_count;
             }
-            folded += held ? 1 : 0;
-            slot.number = 0;
-            occupied &= ~(std::uint64_t{1} << index);
         }
         return folded;
     }
 
     /// Rule 2: [addr, addr + size) leaves the `kind` lot of every pending packet up to `reach` (SubtractReach).
     void Subtract(Kind kind, DAddr addr, u64 size, std::uint64_t reach) {
-        if (size == 0) {
+        if (size == 0 || occupied_count == 0) {
             return;
         }
-        for (std::uint64_t mask = occupied; mask != 0; mask &= mask - 1) {
-            Slot& slot = slots[static_cast<std::size_t>(std::countr_zero(mask))];
-            if (slot.number <= reach) {
-                slot.sets[static_cast<std::size_t>(kind)].Subtract(addr, size);
+        for (std::size_t w = 0; w < kWords; ++w) {
+            for (std::uint64_t mask = occupied[w]; mask != 0; mask &= mask - 1) {
+                const std::size_t index = (w << 6) | static_cast<std::size_t>(std::countr_zero(mask));
+                Slot& slot = slots[index];
+                if (slot.number <= reach) {
+                    slot.sets[static_cast<std::size_t>(kind)].Subtract(addr, size);
+                }
             }
         }
     }
@@ -165,25 +181,34 @@ public:
     /// position `after` does not take (SB2-B2 for the positional path). Pieces of different lots may overlap.
     template <class Func>
     void ForEachPendingAfter(std::uint64_t after, DAddr addr, u64 size, Func&& func) const {
-        if (size == 0) {
+        if (size == 0 || occupied_count == 0) {
             return;
         }
-        for (std::uint64_t mask = occupied; mask != 0; mask &= mask - 1) {
-            const Slot& slot = slots[static_cast<std::size_t>(std::countr_zero(mask))];
-            if (slot.number <= after) {
-                continue;
-            }
-            for (const Set& set : slot.sets) {
-                set.ForEachInRange(addr, size, func);
+        for (std::size_t w = 0; w < kWords; ++w) {
+            for (std::uint64_t mask = occupied[w]; mask != 0; mask &= mask - 1) {
+                const std::size_t index = (w << 6) | static_cast<std::size_t>(std::countr_zero(mask));
+                const Slot& slot = slots[index];
+                if (slot.number <= after) {
+                    continue;
+                }
+                for (const Set& set : slot.sets) {
+                    set.ForEachInRange(addr, size, func);
+                }
             }
         }
     }
 
     /// Whether a pending lot of `kind` holds something (a fence or an early copy has work).
     [[nodiscard]] bool HasPending(Kind kind) const {
-        for (std::uint64_t mask = occupied; mask != 0; mask &= mask - 1) {
-            if (!slots[static_cast<std::size_t>(std::countr_zero(mask))].sets[static_cast<std::size_t>(kind)].Empty()) {
-                return true;
+        if (occupied_count == 0) {
+            return false;
+        }
+        for (std::size_t w = 0; w < kWords; ++w) {
+            for (std::uint64_t mask = occupied[w]; mask != 0; mask &= mask - 1) {
+                const std::size_t index = (w << 6) | static_cast<std::size_t>(std::countr_zero(mask));
+                if (!slots[index].sets[static_cast<std::size_t>(kind)].Empty()) {
+                    return true;
+                }
             }
         }
         return false;
@@ -192,10 +217,16 @@ public:
     /// docs/critical-path-study.md 10.178 FN2-D1: whether a pending lot of `kind` of a packet up to `position` holds something
     /// (the render thread playing a posted fence asks it at its position: lots of later packets are not this fence's).
     [[nodiscard]] bool HasPendingUpTo(Kind kind, std::uint64_t position) const {
-        for (std::uint64_t mask = occupied; mask != 0; mask &= mask - 1) {
-            const Slot& slot = slots[static_cast<std::size_t>(std::countr_zero(mask))];
-            if (slot.number <= position && !slot.sets[static_cast<std::size_t>(kind)].Empty()) {
-                return true;
+        if (occupied_count == 0) {
+            return false;
+        }
+        for (std::size_t w = 0; w < kWords; ++w) {
+            for (std::uint64_t mask = occupied[w]; mask != 0; mask &= mask - 1) {
+                const std::size_t index = (w << 6) | static_cast<std::size_t>(std::countr_zero(mask));
+                const Slot& slot = slots[index];
+                if (slot.number <= position && !slot.sets[static_cast<std::size_t>(kind)].Empty()) {
+                    return true;
+                }
             }
         }
         return false;
@@ -204,11 +235,17 @@ public:
     /// The lots that hold something of packets up to `position` (after a commit at a position at least the packets played:
     /// must be 0).
     [[nodiscard]] std::uint32_t HeldUpTo(std::uint64_t position) const {
+        if (occupied_count == 0) {
+            return 0;
+        }
         std::uint32_t held = 0;
-        for (std::uint64_t mask = occupied; mask != 0; mask &= mask - 1) {
-            const Slot& slot = slots[static_cast<std::size_t>(std::countr_zero(mask))];
-            if (slot.number <= position && (!slot.sets[0].Empty() || !slot.sets[1].Empty())) {
-                ++held;
+        for (std::size_t w = 0; w < kWords; ++w) {
+            for (std::uint64_t mask = occupied[w]; mask != 0; mask &= mask - 1) {
+                const std::size_t index = (w << 6) | static_cast<std::size_t>(std::countr_zero(mask));
+                const Slot& slot = slots[index];
+                if (slot.number <= position && (!slot.sets[0].Empty() || !slot.sets[1].Empty())) {
+                    ++held;
+                }
             }
         }
         return held;
@@ -216,7 +253,7 @@ public:
 
     /// Whether no slot is taken.
     [[nodiscard]] bool Empty() const {
-        return occupied == 0;
+        return occupied_count == 0;
     }
 
 private:
@@ -225,7 +262,8 @@ private:
         std::array<Set, kKinds> sets;
     };
     std::array<Slot, Slots> slots;
-    std::uint64_t occupied{};
+    std::array<std::uint64_t, kWords> occupied{};
+    std::uint32_t occupied_count{};
 };
 
 } // namespace VideoCommon::DownloadLots

@@ -239,10 +239,16 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
     return enabled;
 }
 
-constexpr u64 MIN_POOLED_IMAGE_BYTES = 64ULL << 10;   // 64 KiB
-constexpr u64 MAX_POOLED_IMAGE_BYTES = 512ULL << 20;  // 512 MiB
+constexpr u64 MIN_POOLED_IMAGE_BYTES = 64ULL << 10;    // 64 KiB
+constexpr u64 MIN_IMAGE_POOL_CAP_BYTES = 256ULL << 20; // 256 MiB
+constexpr u64 MAX_IMAGE_POOL_CAP_BYTES = 1024ULL << 20; // 1024 MiB on 12-16 GB GPUs
 constexpr u32 UNPROVEN_IMAGE_POOL_TTL = 180;
 constexpr u32 PROVEN_IMAGE_POOL_TTL = 1800;
+
+[[nodiscard]] u64 ImagePoolCapBytes(u64 device_local_bytes) noexcept {
+    return std::clamp(device_local_bytes / 12ULL, MIN_IMAGE_POOL_CAP_BYTES,
+                      MAX_IMAGE_POOL_CAP_BYTES);
+}
 
 [[nodiscard]] u64 HashViewFormats(std::span<const VkFormat> view_formats) noexcept {
     u64 h = 14695981039346656037ULL;
@@ -2295,7 +2301,8 @@ void TextureCacheRuntime::ReturnPooledImage(const PooledImageKey& key, vk::Image
         return;
     }
     std::scoped_lock lk{image_pool_mutex};
-    if (image_pool_free_bytes + image_pool_retiring_bytes + bytes > MAX_POOLED_IMAGE_BYTES) {
+    const u64 cap = ImagePoolCapBytes(GetDeviceLocalMemory());
+    if (image_pool_free_bytes + image_pool_retiring_bytes + bytes > cap) {
         ++image_pool_evicts;
         return;
     }
@@ -2372,12 +2379,13 @@ void TextureCacheRuntime::TickFrame() {
         {
             std::scoped_lock lk{image_pool_mutex};
             // Promote GPU-finished retiring images into the reusable free pool.
+            const u64 cap = ImagePoolCapBytes(GetDeviceLocalMemory());
             size_t write_idx = 0;
             for (size_t i = 0; i < retiring_image_pool.size(); ++i) {
                 auto& entry = retiring_image_pool[i];
                 if (scheduler.IsFree(entry.tick)) {
                     image_pool_retiring_bytes -= entry.bytes;
-                    if (image_pool_free_bytes + entry.bytes <= MAX_POOLED_IMAGE_BYTES) {
+                    if (image_pool_free_bytes + entry.bytes <= cap) {
                         image_pool_free_bytes += entry.bytes;
                         entry.unused_frames = 0;
                         const PooledImageKey key = entry.key;
