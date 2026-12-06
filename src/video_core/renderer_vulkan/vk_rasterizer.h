@@ -191,6 +191,18 @@ public:
     /// The last pipeline drawn with was a mesh pipeline (S15-D28).
     bool last_draw_was_mesh{};
 
+    /// Compact snapshot of the last SetVertexInputEXT emitted on the current command buffer (recording thread only).
+    struct VertexInputSnapshot {
+        std::array<u32, Tegra::Engines::Maxwell3D::Regs::NumVertexAttributes> attrib_raw{};
+        std::array<u16, Tegra::Engines::Maxwell3D::Regs::NumVertexArrays> strides{};
+        std::array<u32, Tegra::Engines::Maxwell3D::Regs::NumVertexArrays> frequencies{};
+        u32 instancing_mask{};
+        u32 max_attributes{};
+        u32 max_bindings{};
+        bool operator==(const VertexInputSnapshot&) const = default;
+    };
+    VertexInputSnapshot last_vertex_input{};
+
     void AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                   std::span<const u8> memory) override;
     void LoadDiskResources(u64 title_id, std::stop_token stop_loading,

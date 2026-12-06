@@ -8610,6 +8610,7 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
     } else if (last_draw_was_mesh) {
         last_draw_was_mesh = false;
         state_tracker.InvalidatePrimitiveTopology();
+        state_tracker.InvalidateVertexInput();
         flags[Dirty::PrimitiveRestartEnable] = true;
         flags[Dirty::VertexInput] = true;
     }
@@ -9442,16 +9443,23 @@ void RasterizerVulkan::UpdateStencilTestEnable(Tegra::Engines::Maxwell3D::Regs& 
 }
 
 void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) {
-    auto& dirty{RenderEngine()->dirty.flags};
+    Tegra::Engines::Maxwell3D* const engine = RenderEngine();
+    auto& dirty{engine->dirty.flags};
     const bool vertex_input_dirty = dirty[Dirty::VertexInput];
     const bool vertex_buffers_dirty = dirty[VideoCommon::Dirty::VertexBuffers];
-    if (!vertex_input_dirty && !vertex_buffers_dirty) {
+    const bool reset = state_tracker.VertexInputReset();
+    // On R's view engine, BufferCache::UpdateVertexBuffers never runs to clear Dirty::VertexBuffers after
+    // InvalidateCommandBufferState/InvalidateState; clear it here so it does not stay stuck true on every draw.
+    // With EXT_extended_dynamic_state, BindVertexBuffers already updates dynamic strides via BindVertexBuffers2EXT;
+    // without it, re-check strides below even if VertexInput was not raised.
+    if (engine != maxwell3d && vertex_buffers_dirty) {
+        dirty[VideoCommon::Dirty::VertexBuffers] = false;
+    }
+    const bool check_without_dirty = !device.IsExtExtendedDynamicStateSupported();
+    if (!reset && !vertex_input_dirty && !vertex_buffers_dirty && !check_without_dirty) {
         return;
     }
     dirty[Dirty::VertexInput] = false;
-
-    boost::container::static_vector<VkVertexInputBindingDescription2EXT, 32> bindings;
-    boost::container::static_vector<VkVertexInputAttributeDescription2EXT, 32> attributes;
 
     const u32 max_attributes =
         static_cast<u32>(std::min<size_t>(Maxwell::NumVertexAttributes,
@@ -9460,6 +9468,39 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
         static_cast<u32>(std::min<size_t>(Maxwell::NumVertexArrays,
                                           device.GetMaxVertexInputBindings()));
 
+    VertexInputSnapshot snapshot{};
+    snapshot.max_attributes = max_attributes;
+    snapshot.max_bindings = max_bindings;
+    for (u32 index = 0; index < max_attributes; ++index) {
+        snapshot.attrib_raw[index] = regs.vertex_attrib_format[index].hex;
+    }
+    u32 instancing_mask = 0;
+    for (u32 binding = 0; binding < max_bindings; ++binding) {
+        const auto& input_binding{regs.vertex_streams[binding]};
+        const bool is_instanced{regs.vertex_stream_instances.IsInstancingEnabled(binding)};
+        snapshot.strides[binding] = static_cast<u16>(input_binding.stride.Value());
+        snapshot.frequencies[binding] = is_instanced ? input_binding.frequency : 1U;
+        instancing_mask |= static_cast<u32>(is_instanced) << binding;
+    }
+    snapshot.instancing_mask = instancing_mask;
+
+    if (vertex_input_dirty || vertex_buffers_dirty || reset) {
+        for (size_t index = 0; index < Maxwell::NumVertexAttributes; ++index) {
+            dirty[Dirty::VertexAttribute0 + index] = false;
+        }
+        for (size_t index = 0; index < Maxwell::NumVertexArrays; ++index) {
+            dirty[Dirty::VertexBinding0 + index] = false;
+        }
+    }
+
+    if (!reset && snapshot == last_vertex_input) {
+        return;
+    }
+    last_vertex_input = snapshot;
+    state_tracker.ClearVertexInputReset();
+
+    boost::container::static_vector<VkVertexInputBindingDescription2EXT, 32> bindings;
+    boost::container::static_vector<VkVertexInputAttributeDescription2EXT, 32> attributes;
 
     for (u32 index = 0; index < max_attributes; ++index) {
         const Maxwell::VertexAttribute attribute{regs.vertex_attrib_format[index]};
@@ -9478,23 +9519,15 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
     }
 
     for (u32 binding = 0; binding < max_bindings; ++binding) {
-        const auto& input_binding{regs.vertex_streams[binding]};
-        const bool is_instanced{regs.vertex_stream_instances.IsInstancingEnabled(binding)};
+        const bool is_instanced = ((instancing_mask >> binding) & 1U) != 0;
         bindings.push_back({
             .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT,
             .pNext = nullptr,
             .binding = binding,
-            .stride = input_binding.stride,
+            .stride = snapshot.strides[binding],
             .inputRate = is_instanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX,
-            .divisor = is_instanced ? input_binding.frequency : 1,
+            .divisor = snapshot.frequencies[binding],
         });
-    }
-
-    for (size_t index = 0; index < Maxwell::NumVertexAttributes; ++index) {
-        dirty[Dirty::VertexAttribute0 + index] = false;
-    }
-    for (size_t index = 0; index < Maxwell::NumVertexArrays; ++index) {
-        dirty[Dirty::VertexBinding0 + index] = false;
     }
 
     scheduler.Record([bindings, attributes](vk::CommandBuffer cmdbuf) {

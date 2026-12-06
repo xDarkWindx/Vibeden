@@ -66,9 +66,9 @@ inline constexpr std::array kRanges{
     PIPELINE_KEY_REGISTER(rt),
     PIPELINE_KEY_REGISTER(point_size),
     // VertexInput sub-block (attribute formats, instancing, divisors) and the strides of DynamicState::Refresh.
+    // vertex_streams is handled per-word in Fill/IsListed so address_high/address_low writes do not dirty PipelineKey.
     PIPELINE_KEY_REGISTER(vertex_attrib_format),
     PIPELINE_KEY_REGISTER(vertex_stream_instances),
-    PIPELINE_KEY_REGISTER(vertex_streams),
     // ViewportSwizzles sub-block.
     PIPELINE_KEY_REGISTER(viewport_transform),
     // DynamicState::Refresh, Refresh2, Refresh3.
@@ -109,6 +109,15 @@ constexpr void Fill(Table& table, u8 flag) {
             table[method] = flag;
         }
     }
+    // FixedPipelineState::Refresh reads only word 0 (stride) and word 3 (frequency) of each VertexStream, never
+    // address_high (word 1) or address_low (word 2).
+    constexpr std::size_t vs_base = MAXWELL3D_REG_INDEX(vertex_streams);
+    constexpr std::size_t vs_words = sizeof(Maxwell3D::Regs::VertexStream) / sizeof(u32);
+    static_assert(vs_words == 4);
+    for (std::size_t i = 0; i < Maxwell3D::Regs::NumVertexArrays; ++i) {
+        table[vs_base + i * vs_words + 0] = flag;
+        table[vs_base + i * vs_words + 3] = flag;
+    }
 }
 
 [[nodiscard]] constexpr bool IsListed(std::size_t method) noexcept {
@@ -116,6 +125,13 @@ constexpr void Fill(Table& table, u8 flag) {
         if (method >= range.first && method < range.first + range.count) {
             return true;
         }
+    }
+    constexpr std::size_t vs_base = MAXWELL3D_REG_INDEX(vertex_streams);
+    constexpr std::size_t vs_words = sizeof(Maxwell3D::Regs::VertexStream) / sizeof(u32);
+    constexpr std::size_t vs_end = vs_base + Maxwell3D::Regs::NumVertexArrays * vs_words;
+    if (method >= vs_base && method < vs_end) {
+        const std::size_t word = (method - vs_base) % vs_words;
+        return word == 0 || word == 3;
     }
     return false;
 }

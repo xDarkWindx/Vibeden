@@ -274,6 +274,7 @@ void StateTracker::InvalidateState() {
     flags->set();
     current_topology = INVALID_TOPOLOGY;
     stencil_reset = true;
+    vertex_input_reset = true;
 }
 
 StateTracker::StateTracker()

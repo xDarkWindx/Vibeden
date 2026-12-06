@@ -94,6 +94,7 @@ public:
         VideoCommon::DrawSplit::TrackerSets(*flags, invalidation_flags);
         current_topology = INVALID_TOPOLOGY;
         stencil_reset = true;
+        vertex_input_reset = true;
     }
 
     void InvalidateViewports() {
@@ -186,6 +187,18 @@ public:
 
     void ClearStencilReset() {
         stencil_reset = false;
+    }
+
+    [[nodiscard]] bool VertexInputReset() const noexcept {
+        return vertex_input_reset;
+    }
+
+    void InvalidateVertexInput() noexcept {
+        vertex_input_reset = true;
+    }
+
+    void ClearVertexInputReset() noexcept {
+        vertex_input_reset = false;
     }
 
     bool TouchLineWidth() const {
@@ -332,6 +345,7 @@ private:
     StencilProperties front{};
     StencilProperties back{};
     bool stencil_reset = false;
+    bool vertex_input_reset = true;
 };
 
 } // namespace Vulkan

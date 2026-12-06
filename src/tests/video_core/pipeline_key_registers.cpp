@@ -109,6 +109,8 @@ TEST_CASE("pipeline key registers: the registers FixedPipelineState::Refresh rea
         MAXWELL3D_REG_INDEX(index_buffer),
         MAXWELL3D_REG_INDEX(tex_header),
         MAXWELL3D_REG_INDEX(blend_color),
+        MAXWELL3D_REG_INDEX(vertex_streams) + 1,
+        MAXWELL3D_REG_INDEX(vertex_streams) + 2,
     };
     for (const std::size_t method : must_not_be_listed) {
         INFO(method);
