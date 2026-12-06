@@ -14,6 +14,7 @@ add_library(dynarmic STATIC
     backend/exception_handler.h
     common/always_false.h
     common/cast_util.h
+    common/fritchii_cheap_barriers.h
     common/crypto/aes.cpp
     common/crypto/aes.h
     common/crypto/crc32.cpp
@@ -179,6 +180,7 @@ if ("x86_64" IN_LIST ARCHITECTURE)
         backend/x64/perf_map.h
         backend/x64/reg_alloc.cpp
         backend/x64/reg_alloc.h
+        backend/x64/shared_code.h
         backend/x64/stack_layout.h
         backend/x64/verbose_debugging_output.cpp
         backend/x64/verbose_debugging_output.h

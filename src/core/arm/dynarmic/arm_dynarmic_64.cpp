@@ -5,15 +5,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <mutex>
 #include <ranges>
 #include <unordered_map>
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#endif
 
 #include "common/cpu_features.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/uint128.h"
 #include "core/arm/debug.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/arm_dynarmic_64.h"
@@ -181,10 +187,60 @@ u64 DynarmicCallbacks64::GetTicksRemaining() {
     return std::max<s64>(m_parent.m_system.CoreTiming().downcount, 0);
 }
 
+namespace {
+
+bool CntpctPauseOn() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_JIT_CNTPCT_PAUSE");
+        if (value == nullptr || *value == '\0') {
+            value = std::getenv("EDEN_NX2_CNTPCT_PAUSE");
+        }
+        return value == nullptr || value[0] != '0';
+    }();
+    return enabled;
+}
+
+#if defined(ARCHITECTURE_x86_64)
+std::array<std::atomic<u64>, 2> g_inline_cntpct_factors{};
+static_assert(sizeof(std::atomic<u64>) == sizeof(u64) && std::atomic<u64>::is_always_lock_free);
+
+bool InlineCntpctEnabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_JIT_INLINE_CNTPCT");
+        if (value == nullptr || *value == '\0') {
+            value = std::getenv("FRITCHII_JIT_INLINE_CNTPCT");
+        }
+        if (value != nullptr && value[0] == '0') {
+            LOG_INFO(Core_ARM, "EDEN_JIT_INLINE_CNTPCT=0: guest counter reads stay host calls");
+            return false;
+        }
+        if (!Common::g_wall_clock.IsNative()) {
+            LOG_INFO(Core_ARM, "EDEN_JIT_INLINE_CNTPCT: off, host wall clock is not invariant TSC");
+            return false;
+        }
+        LOG_INFO(Core_ARM, "EDEN_JIT_INLINE_CNTPCT=1: guest counter reads computed inline in JIT");
+        return true;
+    }();
+    return enabled;
+}
+#endif
+
+} // namespace
+
 u64 DynarmicCallbacks64::GetCNTPCT() {
     BackStats::NoteGuestCallback(m_parent.m_core_index, GuestKind::CounterRead);
-    return Timing::GetGuestCounterTicks(m_parent.m_system.CoreTiming().GetGuestClockTicks(),
-                                        m_process && m_process->UsesPAuthReturns());
+    const u64 ticks = Timing::GetGuestCounterTicks(m_parent.m_system.CoreTiming().GetGuestClockTicks(),
+                                                   m_process && m_process->UsesPAuthReturns());
+    if (CntpctPauseOn() && ticks - m_last_cntpct < m_spin_ticks) {
+#if defined(_M_X64) || defined(__x86_64__)
+        _mm_pause();
+        _mm_pause();
+#elif defined(__aarch64__)
+        asm volatile("yield");
+#endif
+    }
+    m_last_cntpct = ticks;
+    return ticks;
 }
 
 bool DynarmicCallbacks64::CheckMemoryAccess(u64 addr, u64 size, Kernel::DebugWatchpointType type) {
@@ -260,6 +316,7 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     // Multi-process state
     config.processor_id = std::uint8_t(m_core_index);
     config.global_monitor = &m_exclusive_monitor.monitor;
+    config.image_base = m_cb->m_process ? GetInteger(m_cb->m_process->GetEntryPoint()) : 0ULL;
 
     // System registers
     config.tpidrro_el0 = &m_cb->m_tpidrro_el0;
@@ -267,6 +324,7 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     config.dczid_el0 = 4;
     config.ctr_el0 = 0x8444c004;
     config.cntfrq_el0 = Timing::GetGuestCounterFrequency(config.enable_pauth_returns);
+    m_cb->m_spin_ticks = config.cntfrq_el0 / 600'000;
 
     // Unpredictable instructions
     config.define_unpredictable_behaviour = true;
@@ -274,6 +332,28 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     // Timing
     config.wall_clock_cntpct = m_uses_wall_clock;
     config.enable_cycle_counting = !m_uses_wall_clock;
+#if defined(ARCHITECTURE_x86_64)
+    if (m_uses_wall_clock && page_table != nullptr && InlineCntpctEnabled()) {
+        const std::size_t abi_idx = config.enable_pauth_returns ? 1U : 0U;
+        const bool normal_clock =
+            Settings::values.cpu_clock.GetValue() == Settings::CpuClock::Normal &&
+            !Settings::values.sync_core_speed.GetValue();
+        u64 factor = 0;
+        if (normal_clock && Common::g_wall_clock.IsNative() &&
+            config.cntfrq_el0 < Common::g_wall_clock.rdtsc_frequency) {
+            factor = config.enable_pauth_returns
+                         ? Common::GetFixedPoint64Factor(config.cntfrq_el0,
+                                                         Common::g_wall_clock.rdtsc_frequency)
+                         : Common::g_wall_clock.cntpct_rdtsc_factor;
+        }
+        g_inline_cntpct_factors[abi_idx].store(factor, std::memory_order_relaxed);
+        config.inline_cntpct_factor =
+            reinterpret_cast<const std::uint64_t*>(&g_inline_cntpct_factors[abi_idx]);
+        config.inline_cntpct_last = CntpctPauseOn() ? &m_cb->m_last_cntpct : nullptr;
+        config.inline_cntpct_spin_ticks = static_cast<std::uint32_t>(m_cb->m_spin_ticks);
+        config.inline_cntpct_fenced = !Policy::Session().guest_counter_plain;
+    }
+#endif
     // Code cache size
 #if defined(ARCHITECTURE_arm64) || defined(__sun__) || defined(__NetBSD__) || defined(__DragonFly__) || defined(__OpenBSD__)
     config.code_cache_size = std::uint32_t(128_MiB);
@@ -375,6 +455,19 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     if (!Settings::IsFastmemEnabled()) {
         config.fastmem_pointer = std::nullopt;
         config.fastmem_exclusive_access = false;
+    }
+    static const bool fast_compile = [] {
+        const char* value = std::getenv("EDEN_JIT_FAST_COMPILE");
+        if (value == nullptr || *value == '\0') {
+            value = std::getenv("EDEN_NX2_JIT_FAST_COMPILE");
+        }
+        const bool enabled = value == nullptr || value[0] != '0';
+        LOG_INFO(Core_ARM, "EDEN_JIT_FAST_COMPILE: IR verification {}", enabled ? "skipped" : "kept");
+        return enabled;
+    }();
+    if (fast_compile && Settings::values.cpu_accuracy.GetValue() != Settings::CpuAccuracy::Debugging &&
+        Settings::values.cpu_accuracy.GetValue() != Settings::CpuAccuracy::Paranoid) {
+        config.optimizations |= Dynarmic::OptimizationFlag::DisableVerification;
     }
     m_jit.emplace(config);
 }

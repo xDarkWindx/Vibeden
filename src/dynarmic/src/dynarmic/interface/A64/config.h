@@ -211,6 +211,17 @@ struct UserConfig {
     // Maximum size is limited by the maximum length of a x86_64 / arm64 jump.
     std::uint32_t code_cache_size = 128 * 1024 * 1024;  // bytes
 
+    /// The guest address the main image (its first module) was loaded at, 0 when not known.
+    std::uint64_t image_base = 0;
+
+    /// Optional per-core JIT dispatcher/compile counters.
+    struct Counters {
+        std::uint64_t block_lookups = 0;
+        std::uint64_t blocks_compiled = 0;
+        std::uint64_t cache_clears = 0;
+    };
+    Counters* counters = nullptr;
+
     /// Determines if we should detect memory accesses via page_table that straddle are
     /// misaligned. Accesses that straddle page boundaries will fallback to the relevant
     /// memory callback.
@@ -297,15 +308,17 @@ struct UserConfig {
     /// to avoid writting certain unnecessary code only needed for cycle timers.
     bool wall_clock_cntpct = false;
 
-    /// x86-64 backend, with wall_clock_cntpct: CNTPCT_EL0 is read in the block, with no GetCNTPCT call, while the aligned
-    /// 8-byte word at inline_cntpct_fallback is zero: value = high64(rdtsc * inline_cntpct_factor), then, when
-    /// inline_cntpct_multiplier is not zero, value * inline_cntpct_multiplier / inline_cntpct_divisor (a 128-bit product,
-    /// the quotient must fit 64 bits). With the word non-zero, GetCNTPCT is called instead. Null (the default): every read
-    /// calls GetCNTPCT. Other backends ignore these.
-    const void* inline_cntpct_fallback = nullptr;
-    std::uint64_t inline_cntpct_factor = 0;
-    std::uint64_t inline_cntpct_multiplier = 0;
-    std::uint64_t inline_cntpct_divisor = 1;
+    /// x86-64 backend, with wall_clock_cntpct: CNTPCT_EL0 reads are computed in the block as the
+    /// high 64 bits of rdtsc (fenced if inline_cntpct_fenced is true) times *inline_cntpct_factor.
+    /// A factor of 0 (read at run time) calls GetCNTPCT through a register-preserving thunk.
+    /// nullptr = always the host call.
+    const std::uint64_t* inline_cntpct_factor = nullptr;
+    /// With inline_cntpct_factor: the previous read (shared with the host callback). Two reads
+    /// closer than inline_cntpct_spin_ticks pause twice. nullptr = no pause.
+    std::uint64_t* inline_cntpct_last = nullptr;
+    std::uint32_t inline_cntpct_spin_ticks = 0;
+    /// When true, surround inline rdtsc with lfence (guest_counter_read=fenced).
+    bool inline_cntpct_fenced = false;
 
     /// This allows accurately emulating protection fault handlers. If true, we check
     /// for exit after every data memory access by the emulated program.
