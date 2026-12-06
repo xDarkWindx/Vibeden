@@ -193,9 +193,7 @@ public:
     bool TryNx2IndirectReset();
     /// The last pipeline drawn with was a mesh pipeline (S15-D28).
     bool last_draw_was_mesh{};
-    /// Recording-thread command serial right after the most recent RecordWfiBarrier (for redundant WFI detection).
-    u64 last_wfi_record_serial{0};
-    /// E-only diagnostic tag for ExactFlushIsClean failure reason (0=none, 1=tex, 2=posted, 3=active, 4=buf, 5=thread).
+    /// E-only tag for ExactFlushIsClean failure reason (0=none, 1=tex, 2=posted, 3=active, 4=buf, 5=thread).
     u8 last_exact_flush_fail{0};
 
     /// Compact snapshot of the last SetVertexInputEXT emitted on the current command buffer (recording thread only).

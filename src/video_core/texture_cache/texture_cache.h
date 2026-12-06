@@ -150,6 +150,14 @@ TextureCache<P>::~TextureCache() {
     while (!collect_downloads.empty()) {
         DropCollectDownload(collect_downloads.size() - 1);
     }
+    if (rt_churn_relocated != 0 || rt_churn_retired != 0 || rt_churn_clear_exact != 0 ||
+        rt_churn_depth_skip != 0 || collect_async_queued != 0) {
+        LOG_INFO(HW_GPU,
+                 "[TextureChurn] session relocated={} retired={} clear_exact={} depth_skip={} "
+                 "async_gc(queued={} landed={} dropped={})",
+                 rt_churn_relocated, rt_churn_retired, rt_churn_clear_exact, rt_churn_depth_skip,
+                 collect_async_queued, collect_async_landed, collect_async_dropped);
+    }
     DiscardWatch::Unpublish();
 }
 
@@ -724,16 +732,6 @@ void TextureCache<P>::TickFrame() {
 
     runtime.TickFrame();
     ++frame_tick;
-    if ((frame_tick % 600) == 0 &&
-        (rt_churn_relocated != 0 || rt_churn_retired != 0 || rt_churn_clear_exact != 0 ||
-         rt_churn_depth_skip != 0 || collect_async_queued != 0)) {
-        LOG_INFO(HW_GPU,
-                 "[TextureChurn] frame={} relocated={} retired={} clear_exact={} depth_skip={} "
-                 "async_gc(queued={} landed={} dropped={})",
-                 frame_tick, rt_churn_relocated, rt_churn_retired, rt_churn_clear_exact,
-                 rt_churn_depth_skip, collect_async_queued, collect_async_landed,
-                 collect_async_dropped);
-    }
 
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         for (auto& buffer : async_buffers_death_ring) {

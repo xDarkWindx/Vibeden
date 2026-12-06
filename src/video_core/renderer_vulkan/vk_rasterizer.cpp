@@ -6285,21 +6285,6 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
             verify_clean = true;
         }
     }
-    if (render_thread_on && render_thread && render_thread->OnLender() && !render_thread->OnRender() &&
-        !render_thread->CaughtUp()) {
-        static std::array<u64, 8> flush_sub{};
-        const u8 idx = (size > VideoCommon::RenderView::ExactFlushComparedBytes && last_exact_flush_fail == 0)
-                           ? 6u
-                           : (last_exact_flush_fail < 6u ? last_exact_flush_fail : 7u);
-        ++flush_sub[idx];
-        const u64 tot = ++flush_sub[7];
-        if (tot == 16 || (tot & 0x1FFF) == 0) {
-            LOG_INFO(Render_Vulkan,
-                     "[MemFlushCatchUp] FlushRegion behind total={} tex={} posted_q={} active_q={} buf={} wide={} other={}",
-                     tot, flush_sub[1], flush_sub[2], flush_sub[3], flush_sub[4], flush_sub[6],
-                     flush_sub[0] + flush_sub[5]);
-        }
-    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     if (addr == 0 || size == 0) {
         return;
@@ -7583,24 +7568,13 @@ void RasterizerVulkan::WaitForFenceSeq(u64 seq) {
     if (seq != 0 && fence_manager.CompletedCommitSeq() >= seq) {
         return;
     }
-    static u64 wait_calls = 0;
-    const u64 next_before = fence_manager.NextCommitSeq();
-    const u64 done_before = fence_manager.CompletedCommitSeq();
-    if (seq != 0 && seq < next_before) {
+    if (seq != 0 && seq < fence_manager.NextCommitSeq()) {
         // Fence `seq` is already committed and queued for GPUFencingThread: wait directly
         // without parking GPURender so R keeps recording and submitting in parallel.
         fence_manager.WaitForCommittedSeqOnly(seq);
     } else {
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
         fence_manager.WaitForCommitSeq(seq);
-    }
-    const u64 n = ++wait_calls;
-    if (n <= 8 || (n & 0xFF) == 0) {
-        const u64 skipped = next_before > seq + 1 ? next_before - 1 - seq : 0;
-        LOG_INFO(Render_Vulkan,
-                 "[QuerySyncSeq] n={} target={} next_before={} done_before={} done_after={} fences_ahead_skipped={} parked_r={}",
-                 n, seq, next_before, done_before, fence_manager.CompletedCommitSeq(), skipped,
-                 (seq == 0 || seq >= next_before) ? 1 : 0);
     }
 }
 
@@ -7895,32 +7869,6 @@ void RasterizerVulkan::NotifyWfiWithGuestVerify() {
 }
 
 void RasterizerVulkan::RecordWfiBarrier() {
-    static const bool elide_redundant = [] {
-        const char* val = std::getenv("EDEN_WFI_ELIDE_REDUNDANT");
-        const bool on = val != nullptr && val[0] == '1';
-        if (on) {
-            LOG_INFO(Render_Vulkan, "[Experiment] EDEN_WFI_ELIDE_REDUNDANT=1 enabled");
-        }
-        return on;
-    }();
-    static u64 wfi_seen = 0;
-    static u64 wfi_same_serial = 0;
-    ++wfi_seen;
-    const bool redundant = last_wfi_record_serial != 0 &&
-                           scheduler.RecordSerial() == last_wfi_record_serial &&
-                           !scheduler.IsRenderPassActive();
-    if (redundant) {
-        ++wfi_same_serial;
-    }
-    if (wfi_seen == 256 || (wfi_seen & 0x3FFF) == 0) {
-        LOG_INFO(Render_Vulkan, "[WfiDiag] total={} redundant_no_cmd={} ({:.1f}%) elide={}",
-                 wfi_seen, wfi_same_serial,
-                 100.0 * static_cast<double>(wfi_same_serial) / static_cast<double>(wfi_seen),
-                 elide_redundant ? 1 : 0);
-    }
-    if (elide_redundant && redundant) {
-        return;
-    }
     // Everything but wait pixel operations. This intentionally includes FRAGMENT_SHADER_BIT because
     // fragment shaders can still write storage buffers.
     VkPipelineStageFlags flags =
@@ -7950,7 +7898,6 @@ void RasterizerVulkan::RecordWfiBarrier() {
         };
         cmdbuf.PipelineBarrier(flags, order.dst_stage, 0, barrier);
     });
-    last_wfi_record_serial = scheduler.RecordSerial();
 }
 
 bool RasterizerVulkan::TryPostFragmentBarrier() {
@@ -8750,19 +8697,6 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                         }
                     }) &&
                 handled) {
-                if (need_invalidate) {
-                    static u64 fast_hits = 0, lock_hits = 0;
-                    if (need_bc_lock) {
-                        ++lock_hits;
-                    } else {
-                        ++fast_hits;
-                    }
-                    const u64 n = fast_hits + lock_hits;
-                    if (n == 16 || (n & 0xFFFF) == 0) {
-                        LOG_INFO(Render_Vulkan, "[InlineSkip] hits={} (lockfree={} locked_clean={})",
-                                 n, fast_hits, lock_hits);
-                    }
-                }
                 if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
                                                    VideoCommon::BackStatsSelection::Level::Medium)) {
                     VideoCommon::BackStats::Add(

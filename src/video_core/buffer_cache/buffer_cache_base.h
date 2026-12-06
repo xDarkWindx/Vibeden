@@ -1867,7 +1867,7 @@ private:
         DAddr device_addr{};
         BufferId buffer_id{};
     };
-    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey, UniformBindMemoValue, 4>,
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey, UniformBindMemoValue, 1>,
                           NUM_GRAPHICS_UNIFORM_BUFFERS>,
                NUM_STAGES>
         uniform_bind_memo{};

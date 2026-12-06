@@ -981,33 +981,19 @@ void QueryCacheBase<Traits>::RequestGuestHostSync() {
 }
 
 template <typename Traits>
-void QueryCacheBase<Traits>::RequestGuestHostSyncForSeq(u64 target_seq, const char* caller,
-                                                        u32 stream_id, u32 flags, DAddr addr,
-                                                        std::size_t size) {
+void QueryCacheBase<Traits>::RequestGuestHostSyncForSeq(u64 target_seq, const char* /*caller*/,
+                                                        u32 /*stream_id*/, u32 /*flags*/,
+                                                        DAddr /*addr*/, std::size_t /*size*/) {
     static const bool targeted_wait = [] {
         const char* val = std::getenv("EDEN_QUERY_TARGETED_WAIT");
         const bool on = !(val != nullptr && val[0] == '0');
         LOG_INFO(HW_GPU, "[QuerySync] EDEN_QUERY_TARGETED_WAIT={}", on ? 1 : 0);
         return on;
     }();
-    static std::atomic<u64> sync_count{};
-    static std::atomic<u64> total_wait_us{};
-    const auto t0 = std::chrono::steady_clock::now();
     if (targeted_wait && target_seq != 0) {
         impl->rasterizer.WaitForFenceSeq(target_seq);
     } else {
         impl->rasterizer.ReleaseFences();
-    }
-    const u64 waited_us = static_cast<u64>(
-        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
-    const u64 n = sync_count.fetch_add(1, std::memory_order_relaxed) + 1;
-    const u64 sum_us = total_wait_us.fetch_add(waited_us, std::memory_order_relaxed) + waited_us;
-    if (n <= 8 || (n & 0xFF) == 0) {
-        LOG_INFO(HW_GPU,
-                 "[QuerySyncDiag] n={} caller={} stream={} flags={:#x} addr={:#x} size={} target_seq={} "
-                 "waited_us={} avg_us={:.1f} targeted={}",
-                 n, caller ? caller : "?", stream_id, flags, addr, size, target_seq, waited_us,
-                 static_cast<double>(sum_us) / static_cast<double>(n), targeted_wait ? 1 : 0);
     }
 }
 
