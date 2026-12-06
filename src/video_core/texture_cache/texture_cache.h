@@ -1811,6 +1811,7 @@ void TextureCache<P>::CommitAsyncFlushes() {
         if (download_ids.empty()) {
             committed_downloads.emplace_back(std::move(uncommitted_downloads));
             uncommitted_downloads.clear();
+            has_uncommitted_downloads.store(false, std::memory_order_release);
             async_buffers.emplace_back(std::move(uncommitted_async_buffers));
             uncommitted_async_buffers.clear();
             return;
@@ -1845,6 +1846,7 @@ void TextureCache<P>::CommitAsyncFlushes() {
     }
     committed_downloads.emplace_back(std::move(uncommitted_downloads));
     uncommitted_downloads.clear();
+    has_uncommitted_downloads.store(false, std::memory_order_release);
 }
 
 template <class P>
@@ -2076,6 +2078,7 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
         auto slot = slot_buffer_downloads.insert(new_buffer_download);
         const PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
         uncommitted_downloads.emplace_back(new_download);
+        has_uncommitted_downloads.store(true, std::memory_order_release);
         VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Texture); // EDEN_LOT_CENSUS (SB1)
         auto download_map = runtime.DownloadStagingBuffer(size, true);
         uncommitted_async_buffers.emplace_back(download_map);
@@ -4838,6 +4841,7 @@ void TextureCache<P>::BindRenderTarget(ImageViewId* old_id, ImageViewId new_id) 
         if (True(old_view.flags & ImageViewFlagBits::PreemtiveDownload)) {
             const PendingDownload new_download{true, 0, old_view.image_id};
             uncommitted_downloads.emplace_back(new_download);
+            has_uncommitted_downloads.store(true, std::memory_order_release);
             VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Texture); // EDEN_LOT_CENSUS (SB1)
         }
     }

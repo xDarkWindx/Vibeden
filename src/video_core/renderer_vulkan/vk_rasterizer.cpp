@@ -6588,7 +6588,15 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         // over the area the core will keep; in a native channel the read then flushes GPU-written buffer bytes too.
         std::optional<VideoCore::RasterizerDownloadArea> texture_area;
         bool buffer_only = false;
-        if (track_guest_read_protection || texture_cache.MayHaveGpuWrites(addr, size)) {
+        const DAddr page_begin = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
+        const DAddr page_end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
+        const VideoCommon::LiveImagePages* const live_images =
+            VideoCommon::session_page_ledger.LiveImages();
+        const bool may_have_image =
+            live_images == nullptr ||
+            (page_end > page_begin && live_images->Any(page_begin, page_end - page_begin));
+        if ((track_guest_read_protection && may_have_image) ||
+            texture_cache.MayHaveGpuWrites(addr, size)) {
             const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
             std::scoped_lock lock{texture_cache.mutex};
             const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
@@ -6597,10 +6605,10 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
             texture_area = texture_cache.GetFlushArea(addr, size);
             // Even a short buffer read would disarm whole pages. Keep image protection if they overlap a texture.
             if (track_guest_read_protection && !texture_area) {
-                const DAddr page_begin = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
-                const DAddr page_end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
                 buffer_only = page_end > page_begin && !texture_cache.HasImageInRegion(page_begin, page_end - page_begin);
             }
+        } else if (track_guest_read_protection) {
+            buffer_only = page_end > page_begin;
         }
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
@@ -6842,7 +6850,20 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
     const bool classify = stats || quiet_pages != nullptr;
     const u64 quiet_epoch = quiet_pages != nullptr ? quiet_pages->Epoch() : 0;
     VideoCommon::DrawShortcuts::QuietProbe quiet{};
-    {
+    // Skip texture_cache.mutex entirely when lock-free LiveImages proves no range overlaps a live image.
+    const VideoCommon::LiveImagePages* const live_images =
+        VideoCommon::session_page_ledger.LiveImages();
+    bool need_texture_lock = (live_images == nullptr);
+    if (!need_texture_lock) {
+        for (const auto& [addr, size] : sequences) {
+            const auto [page_addr, page_size] = PageRange(addr, size);
+            if (page_size != 0 && live_images->Any(page_addr, page_size)) {
+                need_texture_lock = true;
+                break;
+            }
+        }
+    }
+    if (need_texture_lock) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it

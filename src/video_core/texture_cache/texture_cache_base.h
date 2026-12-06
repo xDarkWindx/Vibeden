@@ -330,6 +330,11 @@ public:
     /// Return true when there are uncommitted images to be downloaded
     [[nodiscard]] bool HasUncommittedFlushes() const noexcept;
 
+    /// Lock-free check for whether uncommitted_downloads is non-empty (updated under texture_cache.mutex).
+    [[nodiscard]] bool HasPendingUncommittedDownloads() const noexcept {
+        return has_uncommitted_downloads.load(std::memory_order_acquire);
+    }
+
     /// Return true when the caller should wait for async downloads
     [[nodiscard]] bool ShouldWaitAsyncFlushes() const noexcept;
 
@@ -867,6 +872,7 @@ private:
     // TODO: This data structure is not optimal and it should be reworked
 
     std::vector<PendingDownload> uncommitted_downloads;
+    std::atomic<bool> has_uncommitted_downloads{false};
     std::deque<std::vector<PendingDownload>> committed_downloads;
     std::vector<AsyncBuffer> uncommitted_async_buffers;
     std::deque<std::vector<AsyncBuffer>> async_buffers;

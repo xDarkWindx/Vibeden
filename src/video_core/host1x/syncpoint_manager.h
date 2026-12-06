@@ -60,6 +60,15 @@ public:
 
     bool DeregisterHostAction(u32 syncpoint_id, const ActionHandle& handle);
 
+    /// Called when IncrementHost advances a syncpoint, outside `guard` and before waking waiters.
+    using HostMirrorFn = void (*)(void* owner, u32 syncpoint_id, u32 new_value);
+    using HostIncrementHookFn = void (*)(void* owner, u32 syncpoint_id);
+
+    void SetHostMirror(void* owner, HostMirrorFn fn);
+    void ClearHostMirror(void* owner);
+    void SetHostIncrementHook(void* owner, HostIncrementHookFn fn);
+    void ClearHostIncrementHook(void* owner);
+
     void IncrementGuest(u32 syncpoint_id);
 
     void IncrementHost(u32 syncpoint_id);
@@ -77,10 +86,9 @@ public:
     /// captures GPU::Impl*) without running them. Returns how many were dropped.
     [[nodiscard]] u64 ClearPendingActions();
 
-    /// E1-A-B1 (docs/critical-path-study.md 10.12): returns once no action is running. Increment runs the actions under
-    /// `guard`, so taking and releasing it is an exact barrier: an action that already left the list (deregistering it
-    /// finds nothing) has returned when this does. For an owner that frees what its actions touch (nvhost_ctrl's events);
-    /// nothing on the increment path changes.
+    /// E1-A-B1 (docs/critical-path-study.md 10.12): returns once no action/hook is running. Increment splices due
+    /// actions out under `guard` and runs them unlocked while `active_action_runners > 0`, so waiting until it reaches
+    /// zero is an exact barrier without holding `guard` during callbacks.
     void FlushHostActions();
 
     [[nodiscard]] bool WaitsCancelled() const {
@@ -97,7 +105,7 @@ public:
 
 private:
     void Increment(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
-                   std::list<RegisteredAction>& action_storage);
+                   std::list<RegisteredAction>& action_storage, u32 syncpoint_id, bool is_host);
 
     ActionHandle RegisterAction(std::atomic<u32>& syncpoint,
                                 std::list<RegisteredAction>& action_storage, u32 expected_value,
@@ -119,10 +127,16 @@ private:
 
     /// The last action ID handed out; under `guard`. 64 bits do not wrap within a session.
     u64 last_action_id{};
+    u32 active_action_runners{};
+    void* host_mirror_owner{};
+    HostMirrorFn host_mirror_fn{};
+    void* host_increment_hook_owner{};
+    HostIncrementHookFn host_increment_hook_fn{};
 
     std::mutex guard;
     std::condition_variable wait_guest_cv;
     std::condition_variable wait_host_cv;
+    std::condition_variable action_flush_cv;
 };
 
 } // namespace Host1x

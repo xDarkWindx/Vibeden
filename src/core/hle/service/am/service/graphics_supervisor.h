@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <vector>
 
 #include "core/hle/service/service.h"
@@ -82,6 +83,7 @@ private:
     void GetSyncpointSession(HLERequestContext& ctx);
     void BindSyncpointMemory(HLERequestContext& ctx);
     void RefreshSyncpointCache();
+    void OnHostSyncpointIncrement();
 
     std::vector<std::weak_ptr<IGpuSession>> m_gpu_sessions;
     std::shared_ptr<Nvidia::Module> m_nv_module;
@@ -91,6 +93,9 @@ private:
     u32 m_next_native_image_id{1};
     u32 m_next_chat_image_pool{1};
     std::shared_ptr<Core::Timing::EventType> m_cache_poll;
+    std::shared_ptr<Core::Timing::EventType> m_cache_poll_now;
+    std::atomic<bool> m_cache_poll_now_pending{false};
+    bool m_host_syncpt_hooks_registered{false};
     std::array<GraphicsSyncpointCache::CounterValue, GraphicsSyncpointCache::CounterCount>
         m_counter_values{};
     Kernel::KTransferMemory* m_syncpoint_rw{};

@@ -45,6 +45,8 @@
 #include "core/hle/service/vi/container.h"
 #include "core/hle/service/vi/manager_root_service.h"
 #include "core/hle/service/vi/vi_types.h"
+#include "video_core/host1x/host1x.h"
+#include "video_core/host1x/syncpoint_manager.h"
 
 namespace Service::AM {
 struct NativeImageRegistry {
@@ -150,6 +152,14 @@ public:
     }
 
     ~ISyncpointSupervisor() override {
+        auto& host_syncpoints = system.Host1x().GetSyncpointManager();
+        for (u32 slot = 0; slot < MaximumEventCount; ++slot) {
+            if (m_wait_handles[slot].id != 0) {
+                host_syncpoints.DeregisterHostAction(m_wait_ids[slot], m_wait_handles[slot]);
+                m_wait_handles[slot] = {};
+            }
+        }
+        host_syncpoints.FlushHostActions();
         if (m_wait_poll) system.CoreTiming().UnscheduleEvent(m_wait_poll);
         for (auto* event : m_events) if (event) m_context.CloseEvent(event);
     }
@@ -184,7 +194,13 @@ private:
         const auto* packet = ctx.CommandBuffer();
         Result result = Kernel::ResultInvalidCombination;
         if (packet[0] == 0x25 && packet[1] == 1 && packet[2] <= MaximumEventCount) {
+            auto& host_syncpoints = system.Host1x().GetSyncpointManager();
             for (u32 slot = packet[2]; slot < MaximumEventCount; ++slot) {
+                if (m_wait_handles[slot].id != 0) {
+                    host_syncpoints.DeregisterHostAction(m_wait_ids[slot], m_wait_handles[slot]);
+                    m_wait_handles[slot] = {};
+                }
+                ++m_wait_gen[slot];
                 m_waits[slot].reset();
                 if (m_events[slot]) m_events[slot]->Clear(kernel);
             }
@@ -246,22 +262,39 @@ private:
                     if (!event) {
                         result = Kernel::ResultOutOfResource;
                     } else {
+                        auto& host_syncpoints = system.Host1x().GetSyncpointManager();
+                        if (m_wait_handles[request->slot].id != 0) {
+                            host_syncpoints.DeregisterHostAction(m_wait_ids[request->slot],
+                                                                 m_wait_handles[request->slot]);
+                            m_wait_handles[request->slot] = {};
+                        }
+                        const u64 gen = ++m_wait_gen[request->slot];
                         event->Clear(kernel);
-                        m_waits[request->slot] = *request;
-                        PollWaits();
-                        if (!m_wait_poll) {
+                        if (GraphicsSupervisorProtocol::IsSyncpointWaitSatisfied(
+                                *current, request->threshold, request->wide)) {
+                            m_waits[request->slot].reset();
+                            event->Signal(kernel);
+                        } else {
+                            m_waits[request->slot] = *request;
+                            m_wait_ids[request->slot] = request->id;
+                            const u32 slot = request->slot;
                             const std::weak_ptr<ISyncpointSupervisor> weak =
                                 std::static_pointer_cast<ISyncpointSupervisor>(shared_from_this());
-                            m_wait_poll = Core::Timing::CreateEvent("NativeSyncpointWait",
-                                [weak](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
+                            m_wait_handles[slot] = host_syncpoints.RegisterHostAction(
+                                request->id, static_cast<u32>(request->threshold),
+                                [weak, slot, gen] {
                                     if (const auto self = weak.lock()) {
                                         const auto guard = self->LockService();
-                                        self->PollWaits();
+                                        if (self->m_wait_gen[slot] != gen || !self->m_waits[slot]) {
+                                            return;
+                                        }
+                                        self->m_wait_handles[slot] = {};
+                                        self->m_waits[slot].reset();
+                                        if (self->m_events[slot]) {
+                                            self->m_events[slot]->Signal(self->kernel);
+                                        }
                                     }
-                                    return std::nullopt;
                                 });
-                            system.CoreTiming().ScheduleLoopingEvent(std::chrono::milliseconds{1},
-                                std::chrono::milliseconds{1}, m_wait_poll);
                         }
                     }
                 }
@@ -279,6 +312,12 @@ private:
         if (packet[0] == 0xda && packet[1] == 1) {
             result = Kernel::ResultInvalidArgument;
             if (packet[2] < m_event_count) {
+                if (m_wait_handles[packet[2]].id != 0) {
+                    system.Host1x().GetSyncpointManager().DeregisterHostAction(
+                        m_wait_ids[packet[2]], m_wait_handles[packet[2]]);
+                    m_wait_handles[packet[2]] = {};
+                }
+                ++m_wait_gen[packet[2]];
                 m_waits[packet[2]].reset();
                 if (m_events[packet[2]]) m_events[packet[2]]->Signal(kernel);
                 result = ResultSuccess;
@@ -308,6 +347,9 @@ private:
     std::shared_ptr<Nvidia::Module> m_module;
     u32 m_event_count{};
     std::array<std::optional<GraphicsSupervisorProtocol::SyncpointWait>, MaximumEventCount> m_waits{};
+    std::array<Tegra::Host1x::SyncpointManager::ActionHandle, MaximumEventCount> m_wait_handles{};
+    std::array<u32, MaximumEventCount> m_wait_ids{};
+    std::array<u64, MaximumEventCount> m_wait_gen{};
     std::shared_ptr<Core::Timing::EventType> m_wait_poll;
     KernelHelpers::ServiceContext m_context;
     std::array<Kernel::KEvent*, MaximumEventCount> m_events{};
@@ -645,6 +687,8 @@ public:
                                  "is logged for the first 8 and then for the powers of two)",
                      m_images_queued);
         }
+        system.Host1x().GetSyncpointManager().FlushHostActions();
+        if (m_release_now) system.CoreTiming().UnscheduleEvent(m_release_now);
         if (m_release_poll) system.CoreTiming().UnscheduleEvent(m_release_poll);
         if (m_group_tick) system.CoreTiming().UnscheduleEvent(m_group_tick);
         if (m_display_service) {
@@ -979,13 +1023,56 @@ private:
         }
         state.queued[slot] = queue_slot;
         state.available &= ~(u64{1} << slot);
+        if (!m_release_now) {
+            const std::weak_ptr<IVi2Session> weak =
+                std::static_pointer_cast<IVi2Session>(shared_from_this());
+            m_release_now = Core::Timing::CreateEvent(
+                "NativeViBufferReleaseNow",
+                [weak](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
+                    if (const auto self = weak.lock()) {
+                        self->m_release_now_pending.store(false, std::memory_order_release);
+                        const auto guard = self->LockService();
+                        self->RefreshReleasedBuffers();
+                    }
+                    return std::nullopt;
+                });
+        }
+        if (fence_id != ~u32{0}) {
+            const std::weak_ptr<IVi2Session> weak =
+                std::static_pointer_cast<IVi2Session>(shared_from_this());
+            system.Host1x().GetSyncpointManager().RegisterHostAction(
+                fence_id, packet[24], [weak] {
+                    if (const auto self = weak.lock()) {
+                        if (!self->m_release_now_pending.exchange(true, std::memory_order_acq_rel)) {
+                            self->system.CoreTiming().ScheduleEvent(std::chrono::nanoseconds{0},
+                                                                    self->m_release_now);
+                        }
+                    }
+                });
+        }
         if (!m_release_poll) {
-            m_release_poll = Core::Timing::CreateEvent("NativeViBufferRelease", [this](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
-                const auto guard = LockService();
-                RefreshReleasedBuffers();
-                return std::nullopt;
-            });
-            system.CoreTiming().ScheduleLoopingEvent(std::chrono::milliseconds{1}, std::chrono::milliseconds{1}, m_release_poll);
+            const std::weak_ptr<IVi2Session> weak =
+                std::static_pointer_cast<IVi2Session>(shared_from_this());
+            m_release_poll = Core::Timing::CreateEvent(
+                "NativeViBufferRelease",
+                [weak](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
+                    if (const auto self = weak.lock()) {
+                        const auto guard = self->LockService();
+                        self->RefreshReleasedBuffers();
+                        const bool any_queued = std::ranges::any_of(
+                            self->m_client_states,
+                            [](const ClientState& s) { return OutstandingPresents(s) != 0; });
+                        if (any_queued) {
+                            return std::chrono::milliseconds{1};
+                        }
+                        self->m_release_poll_active = false;
+                    }
+                    return std::nullopt;
+                });
+        }
+        if (!m_release_poll_active) {
+            m_release_poll_active = true;
+            system.CoreTiming().ScheduleEvent(std::chrono::milliseconds{1}, m_release_poll);
         }
         // One line per presented frame was 29 to 42% of the logs read in docs/back-thread-split-plan.md 3.29 (point 7):
         // the first 8 of the game and then the powers of two, each with the running total of this session.
@@ -1498,6 +1585,9 @@ private:
     u64 m_images_queued{};              ///< images queued for display by this session (QueueNativeImage), exact
     Common::LogBudget m_queued_budget{}; ///< which of them get a log line
     std::shared_ptr<Core::Timing::EventType> m_release_poll;
+    std::shared_ptr<Core::Timing::EventType> m_release_now;
+    std::atomic<bool> m_release_now_pending{false};
+    bool m_release_poll_active{false};
     std::shared_ptr<Core::Timing::EventType> m_group_tick;
     std::array<ClientState, 16> m_client_states{};
     u32 m_client_slots{};
@@ -1589,6 +1679,15 @@ IGraphicsSupervisor::IGraphicsSupervisor(Core::System& system, Kernel::KProcess*
 }
 
 IGraphicsSupervisor::~IGraphicsSupervisor() {
+    if (m_host_syncpt_hooks_registered) {
+        auto& host_syncpoints = system.Host1x().GetSyncpointManager();
+        host_syncpoints.ClearHostMirror(this);
+        host_syncpoints.ClearHostIncrementHook(this);
+        m_host_syncpt_hooks_registered = false;
+    }
+    if (m_cache_poll_now) {
+        system.CoreTiming().UnscheduleEvent(m_cache_poll_now);
+    }
     if (m_cache_poll) {
         system.CoreTiming().UnscheduleEvent(m_cache_poll);
     }
@@ -2299,14 +2398,64 @@ void IGraphicsSupervisor::BindSyncpointMemory(HLERequestContext& ctx) {
     for (u32 id = 0; id < CounterCount; ++id) {
         memory.Write64(ro_base + ValuesOffset + id * sizeof(u64), Unallocated);
     }
+    m_cache_poll_now = Core::Timing::CreateEvent(
+        "GraphicsSyncpointCacheNow",
+        [this](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
+            m_cache_poll_now_pending.store(false, std::memory_order_release);
+            const auto guard = LockService();
+            this->RefreshSyncpointCache();
+            return std::nullopt;
+        });
+    auto& host_syncpoints = system.Host1x().GetSyncpointManager();
+    host_syncpoints.SetHostMirror(
+        this, [](void* owner, u32 id, u32 value) {
+            auto* self = static_cast<IGraphicsSupervisor*>(owner);
+            if (id >= GraphicsSyncpointCache::CounterCount || !self->m_syncpoint_ro ||
+                !self->m_nv_module || !self->system.IsPoweredOn()) {
+                return;
+            }
+            if (!self->m_nv_module->GetContainer().GetSyncpointManager().IsSyncpointAllocated(id)) {
+                return;
+            }
+            const auto addr =
+                self->m_syncpoint_ro->GetSourceAddress() + GraphicsSyncpointCache::ValuesOffset +
+                u64{id} * sizeof(u64);
+            u8* const ptr = self->m_process->GetMemory().GetPointerSilent(addr);
+            if (ptr == nullptr || (reinterpret_cast<uintptr_t>(ptr) & 7) != 0) {
+                return;
+            }
+            std::atomic_ref<u64> slot{*reinterpret_cast<u64*>(ptr)};
+            u64 current = slot.load(std::memory_order_relaxed);
+            for (;;) {
+                u64 next{};
+                if (current == GraphicsSyncpointCache::Unallocated) {
+                    next = u64{value};
+                } else {
+                    const s32 delta = static_cast<s32>(value - static_cast<u32>(current));
+                    if (delta <= 0) {
+                        return;
+                    }
+                    next = current + static_cast<u64>(static_cast<u32>(delta));
+                }
+                if (slot.compare_exchange_weak(current, next, std::memory_order_release,
+                                               std::memory_order_relaxed)) {
+                    return;
+                }
+            }
+        });
+    host_syncpoints.SetHostIncrementHook(
+        this, [](void* owner, u32) {
+            static_cast<IGraphicsSupervisor*>(owner)->OnHostSyncpointIncrement();
+        });
+    m_host_syncpt_hooks_registered = true;
     m_cache_poll = Core::Timing::CreateEvent("GraphicsSyncpointCache",
         [this](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
             const auto guard = LockService();
             this->RefreshSyncpointCache();
             return std::nullopt;
         });
-    system.CoreTiming().ScheduleLoopingEvent(std::chrono::milliseconds{1},
-                                             std::chrono::milliseconds{1}, m_cache_poll);
+    system.CoreTiming().ScheduleLoopingEvent(std::chrono::milliseconds{2},
+                                             std::chrono::milliseconds{2}, m_cache_poll);
     request_event->Open(kernel);
     auto* completed = m_syncpoint_cache_event.GetHandle();
     completed->Open(kernel);
@@ -2316,6 +2465,27 @@ void IGraphicsSupervisor::BindSyncpointMemory(HLERequestContext& ctx) {
     ctx.AddMoveObject(completed);
     LOG_DEBUG(Service_AM, "bound syncpoint cache: {} real counters, rw={:#x}, ro={:#x}",
               CounterCount, GetInteger(rw_base), GetInteger(ro_base));
+}
+
+void IGraphicsSupervisor::OnHostSyncpointIncrement() {
+    using namespace GraphicsSyncpointCache;
+    if (!m_syncpoint_rw || !m_syncpoint_ro || !system.IsPoweredOn()) {
+        return;
+    }
+    auto& memory = m_process->GetMemory();
+    u8* const rw_ptr = memory.GetPointerSilent(m_syncpoint_rw->GetSourceAddress() + GroupRequestOffset);
+    u8* const ro_ptr = memory.GetPointerSilent(m_syncpoint_ro->GetSourceAddress() + GroupAckOffset);
+    if (rw_ptr == nullptr || ro_ptr == nullptr) {
+        return;
+    }
+    const u64 requests = std::atomic_ref<u64>{*reinterpret_cast<u64*>(rw_ptr)}.load(std::memory_order_relaxed);
+    const u64 acks = std::atomic_ref<u64>{*reinterpret_cast<u64*>(ro_ptr)}.load(std::memory_order_relaxed);
+    if (((requests ^ acks) & ((1ULL << GroupCount) - 1)) == 0) {
+        return;
+    }
+    if (!m_cache_poll_now_pending.exchange(true, std::memory_order_acq_rel)) {
+        system.CoreTiming().ScheduleEvent(std::chrono::nanoseconds{0}, m_cache_poll_now);
+    }
 }
 
 void IGraphicsSupervisor::RefreshSyncpointCache() {
@@ -2345,7 +2515,31 @@ void IGraphicsSupervisor::RefreshSyncpointCache() {
             const auto address = ro + ValuesOffset + id * sizeof(u64);
             const auto value = syncpoints.ReadAllocatedSyncpoint(id);
             const u64 updated = m_counter_values[id].Observe(value);
-            memory.Write64(address, updated);
+            if (!value) {
+                memory.Write64(address, updated);
+            } else if (u8* const ptr = memory.GetPointerSilent(address);
+                       ptr != nullptr && (reinterpret_cast<uintptr_t>(ptr) & 7) == 0) {
+                std::atomic_ref<u64> slot{*reinterpret_cast<u64*>(ptr)};
+                u64 current = slot.load(std::memory_order_relaxed);
+                for (;;) {
+                    u64 next{};
+                    if (current == Unallocated) {
+                        next = updated;
+                    } else {
+                        const s32 delta = static_cast<s32>(*value - static_cast<u32>(current));
+                        if (delta <= 0) {
+                            break;
+                        }
+                        next = current + static_cast<u64>(static_cast<u32>(delta));
+                    }
+                    if (slot.compare_exchange_weak(current, next, std::memory_order_release,
+                                                   std::memory_order_relaxed)) {
+                        break;
+                    }
+                }
+            } else {
+                memory.Write64(address, updated);
+            }
         }
         std::atomic_thread_fence(std::memory_order_release);
         memory.Write64(ro + SlotAckOffset + group * sizeof(u64), requested_slots);

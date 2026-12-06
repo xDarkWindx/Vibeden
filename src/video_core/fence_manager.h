@@ -212,10 +212,11 @@ private:
         if constexpr (!can_async_check) {
             TryReleasePendingFences<false>();
         }
+        bool has_tex_flush = false;
         if constexpr (Posted) {
-            CommitAsyncFlushesPosted();
+            has_tex_flush = CommitAsyncFlushesPosted();
         } else {
-            CommitAsyncFlushes();
+            has_tex_flush = CommitAsyncFlushes();
         }
         TFence new_fence = CreateFence(!should_flush);
         std::unique_lock lock{guard, std::defer_lock};
@@ -229,6 +230,7 @@ private:
         }
         pending_operations.emplace_back(std::move(uncommitted_operations));
         pending_seqs.push_back(seq);
+        pending_has_tex_flush.push_back(has_tex_flush ? 1 : 0);
         TakeSpareOperations();
         QueueFence(new_fence);
         if (!delay_fence) {
@@ -479,6 +481,7 @@ public:
             dropped_fences.swap(fences);
             dropped_operations.swap(pending_operations);
             pending_seqs.clear();
+            pending_has_tex_flush.clear();
             fences_in_flight.store(0, std::memory_order_release);
         }
         // The fences and the callables die here, outside `guard`.
@@ -543,18 +546,22 @@ private:
     void TryReleasePendingFences() {
         while (!fences.empty()) {
             TFence& current_fence = fences.front();
-            if (ShouldWait() && !IsFenceSignaled(current_fence)) {
+            const bool has_tex_flush = !pending_has_tex_flush.empty() && pending_has_tex_flush.front() != 0;
+            if (ShouldWait(has_tex_flush) && !IsFenceSignaled(current_fence)) {
                 if constexpr (force_wait) {
                     WaitFence(current_fence);
                 } else {
                     return;
                 }
             }
-            PopAsyncFlushes();
+            PopAsyncFlushes(has_tex_flush);
             auto operations = std::move(pending_operations.front());
             pending_operations.pop_front();
             const u64 current_seq = pending_seqs.front();
             pending_seqs.pop_front();
+            if (!pending_has_tex_flush.empty()) {
+                pending_has_tex_flush.pop_front();
+            }
             for (auto& operation : operations) {
                 operation();
             }
@@ -583,6 +590,7 @@ private:
         TFence current_fence;
         OperationList current_operations;
         u64 current_seq = 0;
+        bool current_has_tex_flush = false;
         while (!stop_token.stop_requested()) {
             {
                 std::unique_lock lock(guard);
@@ -596,9 +604,13 @@ private:
                 current_fence = std::move(fences.front());
                 current_operations = std::move(pending_operations.front());
                 current_seq = pending_seqs.front();
+                current_has_tex_flush = !pending_has_tex_flush.empty() && pending_has_tex_flush.front() != 0;
                 fences.pop();
                 pending_operations.pop_front();
                 pending_seqs.pop_front();
+                if (!pending_has_tex_flush.empty()) {
+                    pending_has_tex_flush.pop_front();
+                }
             }
             if (!current_fence->IsStubbed()) {
                 WaitFence(current_fence);
@@ -608,7 +620,7 @@ private:
                 while (std::chrono::steady_clock::now() < deadline) {
                 }
             }
-            PopAsyncFlushes();
+            PopAsyncFlushes(current_has_tex_flush);
             for (auto& operation : current_operations) {
                 operation();
             }
@@ -632,16 +644,24 @@ private:
         }
     }
 
-    bool ShouldWait() const {
-        std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
-        return texture_cache.ShouldWaitAsyncFlushes() || buffer_cache.ShouldWaitAsyncFlushes() ||
-               query_cache.ShouldWaitAsyncFlushes();
+    bool ShouldWait(bool has_tex_flush) const {
+        if (has_tex_flush) {
+            std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+            return texture_cache.ShouldWaitAsyncFlushes() || buffer_cache.ShouldWaitAsyncFlushes() ||
+                   query_cache.ShouldWaitAsyncFlushes();
+        }
+        std::scoped_lock lock{buffer_cache.mutex};
+        return buffer_cache.ShouldWaitAsyncFlushes() || query_cache.ShouldWaitAsyncFlushes();
     }
 
     bool ShouldFlush() const {
-        std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
-        return texture_cache.HasUncommittedFlushes() || buffer_cache.HasUncommittedFlushes() ||
-               query_cache.HasUncommittedFlushes();
+        if (texture_cache.HasPendingUncommittedDownloads()) {
+            std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+            return texture_cache.HasUncommittedFlushes() || buffer_cache.HasUncommittedFlushes() ||
+                   query_cache.HasUncommittedFlushes();
+        }
+        std::scoped_lock lock{buffer_cache.mutex};
+        return buffer_cache.HasUncommittedFlushes() || query_cache.HasUncommittedFlushes();
     }
 
     /// FN2, the render thread at a posted fence: the two cache locks, the wait for them counted (TakePostedLockWaits).
@@ -662,44 +682,67 @@ private:
     /// FN2-D1 and FN2-B1 item 3: the buffer cache's lots only up to the render thread's position, the query cache's render
     /// streamers only (the back's have nothing up to the packet: it required them quiet at the post).
     bool ShouldFlushPosted() {
-        {
+        if (texture_cache.HasPendingUncommittedDownloads()) {
             const auto locks = LockCachesPosted();
             if (texture_cache.HasUncommittedFlushes() || buffer_cache.HasUncommittedFlushesAtSeat()) {
+                return true;
+            }
+        } else {
+            std::scoped_lock lock{buffer_cache.mutex};
+            if (buffer_cache.HasUncommittedFlushesAtSeat()) {
                 return true;
             }
         }
         return query_cache.HasUncommittedRenderFlushes();
     }
 
-    void PopAsyncFlushes() {
-        {
+    void PopAsyncFlushes(bool has_tex_flush) {
+        if (has_tex_flush) {
             std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
             texture_cache.PopAsyncFlushes(
                 [this](DAddr addr, u64 size) { buffer_cache.NoteGuestWrite(addr, size); },
                 [this] { buffer_cache.NoteExternalQuietUniformWrite(); });
+        }
+        {
+            std::scoped_lock lock{buffer_cache.mutex};
             buffer_cache.PopAsyncFlushes();
         }
         query_cache.PopAsyncFlushes();
     }
 
-    void CommitAsyncFlushes() {
+    [[nodiscard]] bool CommitAsyncFlushes() {
         VideoCommon::LotCensus::NoteFenceCommit(); // EDEN_LOT_CENSUS (SB1): once per fence, before the caches' own commits
-        {
+        bool committed_tex = false;
+        if (texture_cache.HasPendingUncommittedDownloads()) {
             std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
-            texture_cache.CommitAsyncFlushes();
+            if (texture_cache.HasUncommittedFlushes()) {
+                texture_cache.CommitAsyncFlushes();
+                committed_tex = true;
+            }
+            buffer_cache.CommitAsyncFlushes();
+        } else {
+            std::scoped_lock lock{buffer_cache.mutex};
             buffer_cache.CommitAsyncFlushes();
         }
         query_cache.CommitAsyncFlushes();
+        return committed_tex;
     }
 
     /// FN2: the commit of a posted fence. The buffer cache takes its lots up to the render thread's position (SB2 rule 3, its
     /// seat); the query cache commits its render streamers and hands UnregisterPending's operation straight to the list, which
     /// is the render thread's (FN1-B2), instead of RasterizerInterface::SyncOperation, which would reach the render thread.
-    void CommitAsyncFlushesPosted() {
+    [[nodiscard]] bool CommitAsyncFlushesPosted() {
         VideoCommon::LotCensus::NoteFenceCommit(); // EDEN_LOT_CENSUS (SB1): once per fence, as CommitAsyncFlushes
-        {
+        bool committed_tex = false;
+        if (texture_cache.HasPendingUncommittedDownloads()) {
             const auto locks = LockCachesPosted();
-            texture_cache.CommitAsyncFlushes();
+            if (texture_cache.HasUncommittedFlushes()) {
+                texture_cache.CommitAsyncFlushes();
+                committed_tex = true;
+            }
+            buffer_cache.CommitAsyncFlushes();
+        } else {
+            std::scoped_lock lock{buffer_cache.mutex};
             buffer_cache.CommitAsyncFlushes();
         }
         query_cache.CommitRenderAsyncFlushes(
@@ -707,6 +750,7 @@ private:
                 static_cast<FenceManager*>(self)->uncommitted_operations.emplace_back(std::move(func));
             },
             this);
+        return committed_tex;
     }
 
     /// The mark and the count of the coalesced signals whose fence is not created yet (F1-B1). Written by the two signals
@@ -738,6 +782,7 @@ private:
     std::atomic<u32> diag_delay_us{0};
     std::queue<TFence> fences;
     std::deque<u64> pending_seqs;
+    std::deque<u8> pending_has_tex_flush;
     std::atomic<u64> next_commit_seq{1};
     std::atomic<u64> completed_commit_seq{0};
     std::atomic<u32> seq_waiters{0};
