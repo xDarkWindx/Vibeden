@@ -253,10 +253,26 @@ template <class Held>
     }
     std::vector<HeldRange> ranges;
     ranges.reserve(held.size());
+    bool sorted = true;
+    DAddr prev_lower = 0;
     for (const auto& [addr, size] : held) {
-        if (size != 0) {
-            ranges.push_back(HeldRange{addr, addr + size});
+        if (size == 0) {
+            continue;
         }
+        const DAddr upper = addr + size;
+        if (!ranges.empty()) {
+            if (addr < prev_lower) {
+                sorted = false;
+            } else if (addr <= ranges.back().upper) {
+                ranges.back().upper = (std::max)(ranges.back().upper, upper);
+                continue;
+            }
+        }
+        prev_lower = addr;
+        ranges.push_back(HeldRange{addr, upper});
+    }
+    if (sorted || ranges.size() <= 1) {
+        return ranges;
     }
     std::sort(ranges.begin(), ranges.end(), [](const HeldRange& a, const HeldRange& b) { return a.lower < b.lower; });
     std::size_t out = 0;

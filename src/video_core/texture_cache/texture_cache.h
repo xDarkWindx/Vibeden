@@ -762,14 +762,17 @@ SamplerId TextureCache<P>::GetSamplerId(u32 index, bool compute) {
         }
         return NULL_SAMPLER_ID;
     }
-    auto const map_index = index | (compute ? Common::SlotId::TAGGED_VALUE : 0);
-    auto const [descriptor, is_new] = table.Read(*gpu_memory, index);
-    if (is_new) {
+    auto& sampler_ids = compute ? channel_state->compute_sampler_ids : channel_state->graphics_sampler_ids;
+    TSCEntry descriptor;
+    if (table.ReadIfChanged(*gpu_memory, index, descriptor)) {
         auto const id = FindSampler(descriptor, compute);
-        channel_state->sampler_ids.insert_or_assign(map_index, id);
+        if (index >= sampler_ids.size()) {
+            sampler_ids.resize(size_t{index} + 1);
+        }
+        sampler_ids[index] = id;
         return id;
     }
-    return channel_state->sampler_ids.find(map_index)->second;
+    return sampler_ids[index];
 }
 
 template <class P>
@@ -1011,18 +1014,21 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
         }
         return NULL_IMAGE_VIEW_ID;
     }
-    auto const map_index = index | (compute ? Common::SlotId::TAGGED_VALUE : 0);
+    auto& view_ids = compute ? channel_state->compute_image_view_ids : channel_state->graphics_image_view_ids;
     // Statistics: whether the entry was read before, to tell a rewritten entry from a first read (Read says "new" for both).
     const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full); // the full P8 line (3.38)
     const bool read_before = stats && table.IsRead(index);
     // Is new (on the tegra engine side)?
-    auto const [descriptor, is_new] = table.Read(*gpu_memory, index);
-    if (is_new) {
+    TICEntry descriptor;
+    if (table.ReadIfChanged(*gpu_memory, index, descriptor)) {
         if (stats) {
             BackStats::Add(read_before ? BackStats::shared.image_entry_rewritten : BackStats::shared.image_entry_first, 1);
             ++ResolveStats::call.new_entries;
         }
         const ResolveStats::Scope scope{ResolveStats::NewEntry};
+        if (index >= view_ids.size()) {
+            view_ids.resize(size_t{index} + 1);
+        }
         if (IsValidEntry(*gpu_memory, descriptor)) {
             // Is new (registered view) on the texture cache side?
             const auto [pair, is_new_tc] = channel_state->image_views.try_emplace(descriptor);
@@ -1034,7 +1040,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
                 }
             }
             PrepareImageView(pair->second, false, false);
-            channel_state->image_view_ids.insert_or_assign(map_index, pair->second);
+            view_ids[index] = pair->second;
             return pair->second;
         }
         // R5 (S16.16 M-6): why the entry got the null view, classified only now that IsValidEntry said no.
@@ -1048,13 +1054,13 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
                             entry_address, total);
             }
         }
-        channel_state->image_view_ids.insert_or_assign(map_index, NULL_IMAGE_VIEW_ID);
+        view_ids[index] = NULL_IMAGE_VIEW_ID;
         return NULL_IMAGE_VIEW_ID;
     }
-    auto const it = channel_state->image_view_ids.find(map_index);
-    if (it->second != NULL_IMAGE_VIEW_ID)
-        PrepareImageView(it->second, false, false);
-    return it->second;
+    const ImageViewId view_id = view_ids[index];
+    if (view_id != NULL_IMAGE_VIEW_ID)
+        PrepareImageView(view_id, false, false);
+    return view_id;
 }
 
 template <class P>
@@ -2200,9 +2206,10 @@ void TextureCache<P>::InvalidateScale(Image& image) {
         // A walk over every entry of every channel for each image: debug builds only (V2.1 of
         // docs/speed-round.md; Frizti/Fritchii dbd9572a, Eglantine). The tables are invalidated
         // below, so every entry is written again before VisitImageView reads it.
-        if constexpr (ENABLE_VALIDATION)
-            for (auto& e : channel_info.image_view_ids)
-                e.second = CORRUPT_ID;
+        if constexpr (ENABLE_VALIDATION) {
+            std::ranges::fill(channel_info.graphics_image_view_ids, CORRUPT_ID);
+            std::ranges::fill(channel_info.compute_image_view_ids, CORRUPT_ID);
+        }
 #endif
         channel_info.graphics_image_table.Invalidate();
         channel_info.compute_image_table.Invalidate();
@@ -3593,9 +3600,10 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
         auto& channel_info = channel_storage[c];
 #ifndef NDEBUG
         // Debug builds only, as in InvalidateScale (V2.1 of docs/speed-round.md).
-        if constexpr (ENABLE_VALIDATION)
-            for (auto& e : channel_info.image_view_ids)
-                e.second = CORRUPT_ID;
+        if constexpr (ENABLE_VALIDATION) {
+            std::ranges::fill(channel_info.graphics_image_view_ids, CORRUPT_ID);
+            std::ranges::fill(channel_info.compute_image_view_ids, CORRUPT_ID);
+        }
 #endif
         channel_info.graphics_image_table.Invalidate();
         channel_info.compute_image_table.Invalidate();

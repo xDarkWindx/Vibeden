@@ -112,6 +112,15 @@ struct OffsetOfCalculator {
     }
 
     static constexpr std::ptrdiff_t OffsetOf(MemberType ParentType::*member) {
+        if (!std::is_constant_evaluated()) {
+            // Avoid executing the constexpr union walk at runtime when the compiler does not
+            // constant-fold a non-constexpr local offset (e.g. MSVC Release).
+            const auto* const base =
+                static_cast<const u8*>(static_cast<const void*>(std::addressof(U.parent)));
+            const auto* const target = static_cast<const u8*>(
+                static_cast<const void*>(std::addressof(GetPointer(U.parent)->*member)));
+            return target - base;
+        }
         return OffsetOfImpl(member, U.first_union);
     }
 };

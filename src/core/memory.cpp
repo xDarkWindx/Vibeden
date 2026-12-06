@@ -723,6 +723,11 @@ struct Memory::Impl {
         if (!read_traps_policy) {
             return true;
         }
+        // Fast path for Owner mode: SiteAsksRasterizer checks only armed() and does not depend on
+        // SelectiveReadTraps() (which reads multiple settings).
+        if (guest_read_protection == ReadTraps::Protection::Owner) [[likely]] {
+            return ReadTrapArmed(vaddr & 0xffffffffffffULL, size);
+        }
         // AARCH64 masks the upper 16 bits, as GetPointerImpl.
         return ReadTraps::SiteAsksRasterizer(guest_read_protection, SelectiveReadTraps(), site,
                                              [&] { return ReadTrapArmed(vaddr & 0xffffffffffffULL, size); });
@@ -1011,10 +1016,14 @@ struct Memory::Impl {
                 case Common::PageType::Memory:
                     ASSERT_MSG(false, "Mapped memory page without a pointer @ {:#016x}", vaddr);
                     return nullptr;
-                case Common::PageType::DebugMemory:
-                    return GetPointerFromDebugMemory(vaddr);
+                case Common::PageType::DebugMemory: {
+                    // Reuse the atomic page-table snapshot loaded above instead of indexing entries again.
+                    const u64 paddr = Common::PageTable::PageEntryData::ExtractPointer(raw, true);
+                    return paddr ? reinterpret_cast<u8*>(paddr) + vaddr : nullptr;
+                }
                 case Common::PageType::RasterizerCachedMemory: {
-                    u8* const host_ptr{GetPointerFromRasterizerCachedMemory(vaddr)};
+                    const u64 paddr = Common::PageTable::PageEntryData::ExtractPointer(raw, true);
+                    u8* const host_ptr{paddr ? reinterpret_cast<u8*>(paddr) + vaddr : nullptr};
                     // docs/critical-path-study.md 10.65.1 piece 1: a callback that takes the pointer gets the one this walk
                     // found, so HandleRasterizerWrite does not walk the page table a second time for it.
                     if constexpr (std::is_invocable_v<G, u8*>) {

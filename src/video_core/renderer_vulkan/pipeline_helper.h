@@ -583,6 +583,16 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
             }
             continue;
         }
+        if (desc.count == 1) [[likely]] {
+            // Single-element descriptors never repeat within themselves: skip memo reset/probe/store.
+            const auto& guest_view = *views++;
+            const VideoCommon::ImageViewId image_view_id{guest_view.id};
+            const VideoCommon::SamplerId sampler_id{*(samplers++)};
+            const SampledImage image = make_sampled(image_view_id, sampler_id, 0, guest_view.index);
+            guest_descriptor_queue.AddSampledImage(image.view, image.sampler);
+            rescaling.PushTexture(image.rescaled);
+            continue;
+        }
         bool is_rescaled{};
         memo.Reset();
         for (u32 index = 0; index < desc.count; ++index) {
