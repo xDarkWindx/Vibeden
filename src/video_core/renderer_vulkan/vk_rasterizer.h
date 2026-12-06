@@ -150,6 +150,7 @@ public:
                           VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     void InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>> sequences) override;
     [[nodiscard]] bool QuietCommandWrite(DAddr addr, std::size_t size) override;
+    [[nodiscard]] bool CanSkipEqualCommandWrite(DAddr addr, std::size_t size) const override;
     void OnCacheInvalidation(DAddr addr, u64 size) override;
     void OnCachedWrite(DAddr addr, u64 size) override;
     void OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) override;
@@ -353,9 +354,9 @@ private:
     void SnapshotList(GPUVAddr gpu_addr, u32 count, u32 slot, std::optional<VideoCommon::ListIndirect::DrawWords> draw);
     /// E4d, R: plays a posted draw from its slot.
     static void PlayPosted(void* slot);
-    /// PD2-E4-B3, R at the end of a posted draw: the periodic submission, only when nothing was posted after `number`
-    /// and E is not preparing a draw.
-    void MaybeSubmitAfterPlay(std::uint64_t number);
+    /// PD2-E4-B3, R at the end of a posted draw/dispatch: the periodic submission, only when nothing was posted after `number`
+    /// and E is not preparing a packet. `force_flush`: posted dispatch detached early read-back copies that want a flush.
+    void MaybeSubmitAfterPlay(std::uint64_t number, bool force_flush = false);
     /// PD2-E4-B4, E: the render thread's native failures reach the shared context.
     void TakeNativeFailures();
     void PlayDraw(PostedSlot& slot);
@@ -759,6 +760,8 @@ private:
     void NoteQuietUniformWriteRange(GPUVAddr gpu_addr, DAddr first_device, u64 size);
     /// PD2-E4-B4: native draws the render thread could not record, handed to E (the shared context's owner).
     std::atomic<std::uint64_t> native_failures{0};
+    /// R only: a played posted dispatch detached early read-back copies that want a submission once caught up.
+    bool pending_early_flush{false};
 };
 
 } // namespace Vulkan

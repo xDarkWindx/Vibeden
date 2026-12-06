@@ -75,23 +75,81 @@ public:
         return Extract(words[Index(page)].load(std::memory_order_relaxed), page);
     }
 
-    /// Brackets Claim(page) + PublishClaim(core, page) so GPUBack can skip multi-page DrainClaimsInRange
-    /// scans when no guest core is between Claim and PublishClaim.
+    static constexpr std::uint64_t kNoInFlightPage = ~std::uint64_t{0};
+
+    /// Brackets Claim(page) + PublishClaim(core, page) so GPUBack can inspect only the exact in-flight
+    /// per-core page(s) instead of scanning multi-megabyte ranges in DrainClaimsInRange.
     void BeginClaimWindow() noexcept {
+        overflow_in_flight.fetch_add(1, std::memory_order_seq_cst);
         in_claim_window.fetch_add(1, std::memory_order_seq_cst);
     }
 
     void EndClaimWindow() noexcept {
         in_claim_window.fetch_sub(1, std::memory_order_release);
+        overflow_in_flight.fetch_sub(1, std::memory_order_release);
+    }
+
+    void BeginClaimWindow(std::size_t core, std::uint64_t page) noexcept {
+        if (core < claim_rings.size()) [[likely]] {
+            claim_rings[core].in_flight_page.store(page, std::memory_order_seq_cst);
+        } else {
+            overflow_in_flight.fetch_add(1, std::memory_order_seq_cst);
+        }
+        in_claim_window.fetch_add(1, std::memory_order_seq_cst);
+    }
+
+    void EndClaimWindow(std::size_t core) noexcept {
+        in_claim_window.fetch_sub(1, std::memory_order_release);
+        if (core < claim_rings.size()) [[likely]] {
+            claim_rings[core].in_flight_page.store(kNoInFlightPage, std::memory_order_release);
+        } else {
+            overflow_in_flight.fetch_sub(1, std::memory_order_release);
+        }
     }
 
     [[nodiscard]] bool HasInFlightClaims() const noexcept {
-        return in_claim_window.load(std::memory_order_acquire) != 0;
+        return (in_claim_window.load(std::memory_order_acquire) | unbracketed_claims.load(std::memory_order_acquire)) !=
+               0;
     }
 
-    /// A guest core (BW3): clean -> claimed. True when this call made the transition.
-    bool Claim(std::uint64_t page) {
+    /// O(NUM_CPU_CORES) check for in-flight claims overlapping [first, last], falling back to the full
+    /// range scan only if an unindexed caller used the legacy BeginClaimWindow() or unbracketed Claim().
+    template <class Fold>
+    std::uint64_t DrainInFlightClaimsInRange(std::uint64_t first, std::uint64_t last, Fold&& fold) {
+        if (first >= Pages || last < first) {
+            return 0;
+        }
+        last = (std::min)(last, Pages - 1);
+        if ((overflow_in_flight.load(std::memory_order_acquire) |
+             unbracketed_claims.load(std::memory_order_acquire)) != 0) [[unlikely]] {
+            return DrainClaimsInRange(first, last, std::forward<Fold>(fold));
+        }
+        std::uint64_t folded = 0;
+        for (const auto& ring : claim_rings) {
+            const std::uint64_t page = ring.in_flight_page.load(std::memory_order_acquire);
+            if (page >= first && page <= last) {
+                if (Exchange(page, State::Claimed, State::Ask)) {
+                    ++folded;
+                    fold(page);
+                }
+            }
+        }
+        return folded;
+    }
+
+    /// A guest core inside BeginClaimWindow(core, page) .. EndClaimWindow(core): clean -> claimed.
+    bool ClaimInWindow(std::uint64_t page) {
         return Exchange(page, State::Clean, State::Claimed);
+    }
+
+    /// A guest core (BW3): clean -> claimed without a BeginClaimWindow bracket (legacy/test path).
+    bool Claim(std::uint64_t page) {
+        unbracketed_claims.fetch_add(1, std::memory_order_seq_cst);
+        if (!Exchange(page, State::Clean, State::Claimed)) {
+            unbracketed_claims.fetch_sub(1, std::memory_order_release);
+            return false;
+        }
+        return true;
     }
 
     static constexpr std::size_t ClaimRingPages = 512;
@@ -233,11 +291,13 @@ public:
         for (auto& ring : claim_rings) {
             ring.published.store(0, std::memory_order_relaxed);
             ring.drained.store(0, std::memory_order_relaxed);
+            ring.in_flight_page.store(kNoInFlightPage, std::memory_order_relaxed);
         }
         claim_overflow.store(false, std::memory_order_relaxed);
         claim_overflow_count.store(0, std::memory_order_relaxed);
         claimed_epoch.store(0, std::memory_order_relaxed);
         in_claim_window.store(0, std::memory_order_relaxed);
+        overflow_in_flight.store(0, std::memory_order_relaxed);
     }
 
 private:
@@ -270,11 +330,14 @@ private:
     struct ClaimRing {
         alignas(64) std::atomic<std::uint64_t> published{};
         alignas(64) std::atomic<std::uint64_t> drained{};
+        alignas(64) std::atomic<std::uint64_t> in_flight_page{kNoInFlightPage};
         std::array<std::uint64_t, ClaimRingPages> pages{};
     };
     std::array<ClaimRing, Core::Hardware::NUM_CPU_CORES> claim_rings{};
     alignas(64) std::atomic<std::uint64_t> claimed_epoch{};
     alignas(64) std::atomic<std::uint64_t> in_claim_window{};
+    std::atomic<std::uint64_t> overflow_in_flight{};
+    std::atomic<std::uint64_t> unbracketed_claims{};
     alignas(64) std::atomic<bool> claim_overflow{};
     std::atomic<std::uint64_t> claim_overflow_count{};
     std::unique_ptr<std::atomic<std::uint64_t>[]> words; ///< 1 MiB, value-initialized (every page ask)
@@ -426,13 +489,24 @@ public:
         });
     }
 
-    /// Hot-path helper for SynchronizeMemoized: folds all published claims and only scans [address, address + size)
-    /// when a guest core is inside the narrow Claim -> PublishClaim window.
+    /// Hot-path helper for SynchronizeMemoized: folds all published claims and checks only the exact
+    /// per-core in-flight page slots when a guest core is inside the Claim -> PublishClaim window.
     void FoldPendingAndRange(std::uint64_t address, std::uint64_t size) {
         const bool in_flight = states->HasInFlightClaims();
         FoldPendingClaims();
-        if (in_flight) [[unlikely]] {
-            FoldClaimsInRange(address, size);
+        if (in_flight && size != 0) [[unlikely]] {
+            const std::uint64_t first = address >> BufferWriteStates::PageBits;
+            if (first < BufferWriteStates::Pages) {
+                const std::uint64_t end = address + size - 1;
+                const std::uint64_t last = end < address ? BufferWriteStates::Pages - 1
+                                                         : (std::min)(end >> BufferWriteStates::PageBits,
+                                                                      BufferWriteStates::Pages - 1);
+                states->DrainInFlightClaimsInRange(first, last, [this](std::uint64_t page) {
+                    AddCandidate(page, page);
+                    ++counters.folded;
+                    fold(context, page << BufferWriteStates::PageBits);
+                });
+            }
         }
     }
 
@@ -771,12 +845,12 @@ inline bool Bw3CompletePhase2A(BufferWriteStates* write_states, PendingBufferNot
                     counters.per_core[core].self_skip.fetch_add(1, std::memory_order_relaxed);
                 }
             } else if (state == State::Clean && phase2b.claimed_count < PendingBufferPhase2B::MaxPages) {
-                write_states->BeginClaimWindow();
-                const bool claimed = write_states->Claim(page);
+                write_states->BeginClaimWindow(core, page);
+                const bool claimed = write_states->ClaimInWindow(page);
                 if (claimed) {
                     write_states->PublishClaim(core, page);
                 }
-                write_states->EndClaimWindow();
+                write_states->EndClaimWindow(core);
                 if (claimed) {
                     if (core < counters.per_core.size()) {
                         counters.per_core[core].self_take.fetch_add(1, std::memory_order_relaxed);

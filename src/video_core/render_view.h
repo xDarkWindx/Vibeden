@@ -866,6 +866,12 @@ private:
     return static_cast<std::uint32_t>(stage << 16 | (index & 0xffff));
 }
 
+/// E4e: immutable shared byte buffer for zero-copy clean handle-table snapshots (allocated without zero-init).
+struct SharedBlockBytes {
+    std::unique_ptr<std::uint8_t[]> data;
+    std::size_t size{};
+};
+
 /// E4e: the bytes R's texture side would read in one block for a descriptor: a constant buffer array (the words, the
 /// secondary bank's after the primary's) or a buffer-backed table (the records' span from the validated base).
 /// Stored as an offset/size into HandleCapture's contiguous arena (PD2-E5-H1).
@@ -877,6 +883,7 @@ struct BlockCapture {
     std::uint32_t secondary_inside_bytes{};
     std::size_t offset{};
     std::size_t size{};
+    std::shared_ptr<const SharedBlockBytes> shared_bytes;
 };
 
 /// E4e: the one record of a one-element descriptor as E resolved it (SingleRecord with the index and its cbuf words).
@@ -916,6 +923,12 @@ public:
     void Clear() {
         FlushStreamHits();
         words.clear();
+        if (has_shared_blocks) {
+            for (std::size_t i = 0; i < blocks_used; ++i) {
+                blocks[i].shared_bytes.reset();
+            }
+            has_shared_blocks = false;
+        }
         blocks_used = 0;
         records_used = 0;
         arena_used = 0;
@@ -935,8 +948,16 @@ public:
         block.secondary_inside_bytes = 0;
         block.offset = arena_used;
         block.size = 0;
+        if (block.shared_bytes) {
+            block.shared_bytes.reset();
+        }
         sealed = false;
         return block;
+    }
+    void AttachSharedBlockBytes(BlockCapture& block, std::shared_ptr<const SharedBlockBytes> bytes) noexcept {
+        block.size = bytes ? bytes->size : 0;
+        block.shared_bytes = std::move(bytes);
+        has_shared_blocks = true;
     }
     /// E: allocates `size` uninitialized bytes in the contiguous arena for `block`.
     /// Contract (H1-D1): the returned span is invalidated by the next call to AllocateBlockBytes (the arena may grow
@@ -970,6 +991,9 @@ public:
     }
     /// R: read-only view of `block`'s bytes in the arena; empty when `block.size == 0`.
     [[nodiscard]] std::span<const std::uint8_t> BlockBytes(const BlockCapture& block) const noexcept {
+        if (block.shared_bytes) {
+            return {block.shared_bytes->data.get(), block.shared_bytes->size};
+        }
         if (block.size == 0) {
             return {};
         }
@@ -1105,6 +1129,7 @@ private:
     std::size_t arena_used{};
     std::size_t blocks_used{};
     std::size_t records_used{};
+    bool has_shared_blocks{false};
     bool sealed{true};
 };
 

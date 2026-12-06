@@ -258,13 +258,32 @@ public:
         return configure_func(this, is_indexed);
     }
 
+    [[nodiscard]] static constexpr u64 PipelineKeyFingerprint(const GraphicsPipelineCacheKey& k) noexcept {
+        return k.unique_hashes[1] ^ (k.unique_hashes[5] * 0x9E3779B97F4A7C15ULL) ^
+               (k.unique_hashes[0] * 0xBF58476D1CE4E5B9ULL) ^
+               static_cast<u64>(k.state.raw1) ^ (static_cast<u64>(k.state.raw2) << 32);
+    }
+
     [[nodiscard]] GraphicsPipeline* Next(const GraphicsPipelineCacheKey& current_key) noexcept {
-        if (key == current_key) {
+        const u64 fp = PipelineKeyFingerprint(current_key);
+        if (pipeline_key_hash == fp && key == current_key) {
             return this;
         }
-        const auto it{std::find(transition_keys.begin(), transition_keys.end(), current_key)};
-        return it != transition_keys.end() ? transitions[std::distance(transition_keys.begin(), it)]
-                                           : nullptr;
+        const std::size_t n = transition_hashes.size();
+        if (n == 0) {
+            return nullptr;
+        }
+        const std::size_t hint = last_transition_hint;
+        if (hint < n && transition_hashes[hint] == fp && transition_keys[hint] == current_key) [[likely]] {
+            return transitions[hint];
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (transition_hashes[i] == fp && transition_keys[i] == current_key) {
+                last_transition_hint = static_cast<u32>(i);
+                return transitions[i];
+            }
+        }
+        return nullptr;
     }
 
     [[nodiscard]] bool IsBuilt() const noexcept {
@@ -316,6 +335,8 @@ private:
     void Validate();
 
     const GraphicsPipelineCacheKey key;
+    const u64 pipeline_key_hash{PipelineKeyFingerprint(key)};
+    u32 last_transition_hint{0};
     Tegra::Engines::Maxwell3D* maxwell3d;
     Tegra::MemoryManager* gpu_memory;
     const Device& device;
@@ -329,6 +350,7 @@ private:
 
     bool (*configure_func)(GraphicsPipeline*, bool){};
 
+    std::vector<u64> transition_hashes;
     std::vector<GraphicsPipelineCacheKey> transition_keys;
     std::vector<GraphicsPipeline*> transitions;
 

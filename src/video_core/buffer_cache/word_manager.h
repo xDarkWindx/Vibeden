@@ -217,9 +217,8 @@ struct WordManager {
             return;
         }
         const std::span<const u64> cpu_words = Span(Type::CPU);
-        const std::span<const u64> untracked_words = Span(Type::Untracked);
         const std::span<const u64> cached_words = Span(Type::CachedCPU);
-        arming.Word(MirrorWord(index), mask & cpu_words[index] & untracked_words[index] & ~cached_words[index]);
+        arming.Word(MirrorWord(index), mask & cpu_words[index] & ~cached_words[index]);
     }
 
     /// docs/critical-path-study.md 10.143 (BW1): the pages of [address, address + size) that lie in this manager leave
@@ -249,6 +248,21 @@ struct WordManager {
         facts.gpu = (Span(Type::GPU)[index] & bit) != 0;
         facts.cached = (Span(Type::CachedCPU)[index] & bit) != 0;
         facts.untracked = (Span(Type::Untracked)[index] & bit) != 0;
+    }
+
+    /// @brief Mark pages CPU-modified for a GPU engine write while leaving Untracked untouched so tracked host pages
+    /// avoid an unprotect/reprotect VirtualProtect + TLB-shootdown pair on every write/draw cycle.
+    /// Caller guarantees no visible GPU-modified bits overlap the range.
+    void MarkWrittenTracked(u64 dirty_addr, u64 size) noexcept {
+        RevokeWriteStates(dirty_addr, size);
+        std::span<u64> cpu_words = Span(Type::CPU);
+        std::span<u64> cached_words = Span(Type::CachedCPU);
+        cpu_hint = true;
+        RaiseDirtyGeneration();
+        IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, u64 mask) {
+            cpu_words[index] |= mask;
+            cached_words[index] &= ~mask;
+        });
     }
 
     /// @brief Change the state of a range of pages
@@ -324,10 +338,8 @@ struct WordManager {
         // A binding can span hundreds of MiB that nobody wrote: with no CPU and no Untracked bit in the whole manager
         // the body below changes no word, emits no range and calls no tracker, so the answer is the same without the walk.
         if (clear && write_states != nullptr) {
-            write_states->FoldPendingClaims();
-            if (size > 0) {
-                write_states->FoldClaimsInRange(static_cast<u64>(query_cpu_range), static_cast<u64>(size));
-            }
+            write_states->FoldPendingAndRange(static_cast<u64>(query_cpu_range),
+                                              size > 0 ? static_cast<u64>(size) : 0);
         }
         if (clear && type == Type::CPU && !cpu_hint) {
             return;
@@ -454,6 +466,20 @@ struct WordManager {
         IterateWords(offset, size, [&](size_t index, u64 mask) {
             if ((cpu_words[index] & mask) != mask || (untracked_words[index] & mask) != mask ||
                 (cached_words[index] & mask) != 0) {
+                quiet = false;
+            }
+            return !quiet;
+        });
+        return quiet;
+    }
+
+    /// @brief True when an engine write via MarkWrittenTracked would change nothing: CPU set, CachedCPU clear.
+    [[nodiscard]] bool IsEngineWriteQuiet(u64 offset, u64 size) const noexcept {
+        const std::span<const u64> cpu_words = Span(Type::CPU);
+        const std::span<const u64> cached_words = Span(Type::CachedCPU);
+        bool quiet = true;
+        IterateWords(offset, size, [&](size_t index, u64 mask) {
+            if ((cpu_words[index] & mask) != mask || (cached_words[index] & mask) != 0) {
                 quiet = false;
             }
             return !quiet;

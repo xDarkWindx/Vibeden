@@ -93,16 +93,14 @@ public:
             }
             return;
         }
-        // Keep the recent-range ring exclusively for larger multi-page ranges so small uniforms do not evict them.
-        if (last - first >= 4) {
-            if (recent_used) {
-                for (const Range& range : recent) {
-                    if (range.offset == offset && range.size == size) {
-                        return;
-                    }
-                }
+        // Keep the 16-entry O(1) direct-mapped recent-range cache exclusively for multi-page bindings.
+        if (last - first >= 2) {
+            const size_t recent_slot =
+                static_cast<size_t>(((offset >> 8) ^ (size >> 6) ^ (offset >> 16)) & (recent.size() - 1));
+            if (recent_used && recent[recent_slot].offset == offset && recent[recent_slot].size == size) [[likely]] {
+                return;
             }
-            recent[recent_next++ & (recent.size() - 1)] = Range{offset, size};
+            recent[recent_slot] = Range{offset, size};
             recent_used = true;
         }
         // A mask only on the first and the last word; the words in between are whole and go to the summary, one bit
@@ -251,13 +249,12 @@ private:
     std::vector<u64> full;
     u64 last_offset{(std::numeric_limits<u64>::max)()};
     u64 last_size{};
-    /// Compact cache for repeated large multi-page bindings (power-of-2 size for cheap masking).
-    std::array<Range, 8> recent = [] {
-        std::array<Range, 8> ranges;
+    /// Direct-mapped O(1) cache for repeated multi-page storage/vertex bindings.
+    std::array<Range, 16> recent = [] {
+        std::array<Range, 16> ranges;
         ranges.fill(NO_RANGE);
         return ranges;
     }();
-    size_t recent_next{};
     bool recent_used{};
     /// Sparse list of dirtied `pages` indices so Reset avoids zeroing huge spans between distant draws.
     std::array<u32, 64> dirty_pages{};

@@ -93,22 +93,40 @@ void YieldCpuPause() noexcept {
 #endif
 }
 
+[[nodiscard]] int FastYieldPauses() noexcept {
+    static const int pauses = [] {
+        const char* v = std::getenv("EDEN_FAST_YIELD_PAUSES");
+        return (v != nullptr && v[0] != '\0') ? std::atoi(v) : 0;
+    }();
+    return pauses;
+}
+
 [[nodiscard]] bool YieldIsKnownNoOp(KernelCore& kernel, const KThread& cur, u8 kind) noexcept {
     const s32 core = cur.GetYieldCore();
     if (core < 0 || cur.GetYieldKind() < kind) {
         return false;
     }
     const auto& lock = kernel.GlobalSchedulerContext().SchedulerLock();
+    bool no_op = false;
     if (lock.IsFree()) [[likely]] {
-        return YieldGenOf(core) == cur.GetYieldGen();
-    }
-    for (int spin = 0; spin < 64; ++spin) {
-        YieldCpuPause();
-        if (lock.IsFree()) {
-            return YieldGenOf(core) == cur.GetYieldGen();
+        no_op = YieldGenOf(core) == cur.GetYieldGen();
+    } else {
+        for (int spin = 0; spin < 64; ++spin) {
+            YieldCpuPause();
+            if (lock.IsFree()) {
+                no_op = YieldGenOf(core) == cur.GetYieldGen();
+                break;
+            }
         }
     }
-    return false;
+    if (no_op) {
+        if (const int pauses = FastYieldPauses(); pauses > 0) [[unlikely]] {
+            for (int i = 0; i < pauses; ++i) {
+                YieldCpuPause();
+            }
+        }
+    }
+    return no_op;
 }
 
 } // Anonymous namespace

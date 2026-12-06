@@ -347,7 +347,7 @@ public:
 
     void UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size);
 
-    void WriteMemory(DAddr device_addr, u64 size);
+    void WriteMemory(DAddr device_addr, u64 size, bool engine_write = false);
 
     void CachedWriteMemory(DAddr device_addr, u64 size);
     /// Caller holds mutex. A guest write that bypassed the CPU dirty-bit path.
@@ -497,6 +497,9 @@ public:
         // download_lots=positional (docs/critical-path-study.md 10.152 SB2): or waiting in a packet's lot.
         return !early_pending.Empty() ||
                (download_lots_positional && lot_ring.HasPending(VideoCommon::DownloadLots::Kind::Early));
+    }
+    [[nodiscard]] bool DownloadLotsPositional() const noexcept {
+        return download_lots_positional;
     }
 
     /// docs/critical-path-study.md 10.152 SB2 (download_lots=positional): the rasterizer hands its seat probe before the
@@ -756,6 +759,7 @@ public:
     }
 
     void NoteQuietUniformWrite(DAddr addr, u64 size) {
+        NoteHandleSnapWriteNoLock(addr, size);
         if (quiet_uniform_writes_lost) {
             return;
         }
@@ -777,6 +781,7 @@ public:
             return;
         }
         std::atomic_thread_fence(std::memory_order_seq_cst);
+        NoteHandleSnapWriteNoLock(addr, size);
         if ((kept_page_filter.load(std::memory_order_relaxed) & KeepPageMask(addr, size)) == 0) {
             return;
         }
@@ -806,6 +811,7 @@ public:
     }
 
     void NoteExternalQuietUniformWrite() noexcept {
+        NoteHandleSnapWriteAllNoLock();
         const auto publish = [&] {
             external_quiet_epoch.fetch_add(1, std::memory_order_release);
             return true;
@@ -917,7 +923,190 @@ public:
         }
     }
 
+    [[nodiscard]] u64 HandleSnapEpoch() const noexcept {
+        return handle_snap_epoch.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] u64 HandleSnapEpochSeqCst() const noexcept {
+        return handle_snap_epoch.load(std::memory_order_seq_cst);
+    }
+
+    static constexpr std::uint64_t kHandleSnapBitmapPages = std::uint64_t{1} << (34 - Core::DEVICE_PAGEBITS);
+    static constexpr std::size_t kHandleSnapBitmapWords = static_cast<std::size_t>(kHandleSnapBitmapPages / 64);
+
+    [[nodiscard]] bool HandleSnapBitmapAny(DAddr addr, u64 size) const noexcept {
+        if (watched_handle_page_count.load(std::memory_order_relaxed) == 0 || size == 0) [[likely]] {
+            return false;
+        }
+        const auto* const words = handle_snap_bitmap_ptr.load(std::memory_order_acquire);
+        if (words == nullptr) [[unlikely]] {
+            return false;
+        }
+        const u64 first = addr >> Core::DEVICE_PAGEBITS;
+        if (first >= kHandleSnapBitmapPages) {
+            return false;
+        }
+        const u64 end = addr + size - 1;
+        const u64 last = end < addr ? kHandleSnapBitmapPages - 1
+                                    : (std::min)(end >> Core::DEVICE_PAGEBITS, kHandleSnapBitmapPages - 1);
+        if (first == last) [[likely]] {
+            return ((words[first >> 6].load(std::memory_order_relaxed) >> (first & 63)) & 1) != 0;
+        }
+        for (u64 page = first; page <= last;) {
+            const u64 bit_off = page & 63;
+            const u64 bits = (std::min)(u64{64} - bit_off, last - page + 1);
+            const u64 mask = (bits == 64 ? ~u64{0} : (u64{1} << bits) - 1) << bit_off;
+            if ((words[page >> 6].load(std::memory_order_relaxed) & mask) != 0) [[unlikely]] {
+                return true;
+            }
+            page += bits;
+        }
+        return false;
+    }
+
+    void NoteHandleSnapWriteNoLock(DAddr addr, u64 size) noexcept {
+        if (HandleSnapBitmapAny(addr, size)) [[unlikely]] {
+            handle_snap_epoch.fetch_add(1, std::memory_order_release);
+        }
+    }
+
+    void NoteHandleSnapWriteAllNoLock() noexcept {
+        if (watched_handle_page_count.load(std::memory_order_relaxed) != 0) [[unlikely]] {
+            handle_snap_epoch.fetch_add(1, std::memory_order_release);
+        }
+    }
+
+    /// Caller holds buffer_cache.mutex.
+    [[nodiscard]] bool HandleSnapMayHoldPageLocked(DAddr page_addr) const noexcept {
+        if (watched_handle_page_count.load(std::memory_order_relaxed) == 0) [[likely]] {
+            return false;
+        }
+        const auto* const words = handle_snap_bitmap_ptr.load(std::memory_order_acquire);
+        const u64 page = page_addr >> Core::DEVICE_PAGEBITS;
+        if (words == nullptr || page >= kHandleSnapBitmapPages) {
+            return false;
+        }
+        return ((words[page >> 6].load(std::memory_order_relaxed) >> (page & 63)) & 1) != 0;
+    }
+
+    /// Caller holds buffer_cache.mutex. Registers write-protection watches on clean handle-table pages so any
+    /// guest CPU store traps through OnCPUWrite -> NoteUniformWrite -> InvalidateHandleSnapRangeLocked.
+    void WatchHandleSnapPages(std::span<const DAddr> pages) {
+        static constexpr std::size_t kMaxWatchedHandlePages = 512;
+        if (pages.empty() || pages.size() > kMaxWatchedHandlePages) {
+            return;
+        }
+        auto* words = handle_snap_bitmap_ptr.load(std::memory_order_relaxed);
+        if (words == nullptr) [[unlikely]] {
+            handle_snap_bitmap_storage = std::make_unique<std::atomic<u64>[]>(kHandleSnapBitmapWords);
+            words = handle_snap_bitmap_storage.get();
+            handle_snap_bitmap_ptr.store(words, std::memory_order_release);
+        }
+        if (watched_handle_page_count.load(std::memory_order_relaxed) + pages.size() > kMaxWatchedHandlePages) {
+            ClearAllHandleSnapWatchesLocked();
+        }
+        for (const DAddr raw_page : pages) {
+            const u64 page_idx = raw_page >> Core::DEVICE_PAGEBITS;
+            if (page_idx >= kHandleSnapBitmapPages) {
+                continue;
+            }
+            const u64 bit = u64{1} << (page_idx & 63);
+            if ((words[page_idx >> 6].load(std::memory_order_relaxed) & bit) != 0) {
+                continue;
+            }
+            const DAddr page = page_idx << Core::DEVICE_PAGEBITS;
+            if (write_keeper) {
+                write_keeper->Revoke(page, Core::DEVICE_PAGESIZE);
+            }
+            words[page_idx >> 6].fetch_or(bit, std::memory_order_seq_cst);
+            watched_handle_page_count.fetch_add(1, std::memory_order_release);
+            watched_handle_pages.push_back(page);
+            device_memory.UpdatePagesCachedCount(page, Core::DEVICE_PAGESIZE, 1);
+        }
+    }
+
+    /// Caller holds buffer_cache.mutex. Releases watched handle-table pages overlapping [addr, addr + size) in O(pages).
+    void InvalidateHandleSnapRangeLocked(DAddr addr, u64 size) {
+        if (watched_handle_page_count.load(std::memory_order_relaxed) == 0 || size == 0) [[likely]] {
+            return;
+        }
+        auto* const words = handle_snap_bitmap_ptr.load(std::memory_order_relaxed);
+        if (words == nullptr) [[unlikely]] {
+            return;
+        }
+        const u64 first = addr >> Core::DEVICE_PAGEBITS;
+        if (first >= kHandleSnapBitmapPages) {
+            return;
+        }
+        const u64 end = addr + size - 1;
+        const u64 last = end < addr ? kHandleSnapBitmapPages - 1
+                                    : (std::min)(end >> Core::DEVICE_PAGEBITS, kHandleSnapBitmapPages - 1);
+        if (first == last) [[likely]] {
+            auto& word = words[first >> 6];
+            const u64 bit = u64{1} << (first & 63);
+            if ((word.load(std::memory_order_relaxed) & bit) == 0) [[likely]] {
+                return;
+            }
+            word.fetch_and(~bit, std::memory_order_release);
+            watched_handle_page_count.fetch_sub(1, std::memory_order_release);
+            handle_snap_epoch.fetch_add(1, std::memory_order_release);
+            device_memory.UpdatePagesCachedCount(first << Core::DEVICE_PAGEBITS, Core::DEVICE_PAGESIZE, -1);
+            return;
+        }
+        boost::container::small_vector<DAddr, 16> removed;
+        for (u64 page = first; page <= last;) {
+            const u64 bit_off = page & 63;
+            const u64 bits = (std::min)(u64{64} - bit_off, last - page + 1);
+            const u64 mask = (bits == 64 ? ~u64{0} : (u64{1} << bits) - 1) << bit_off;
+            auto& word = words[page >> 6];
+            const u64 hit = word.load(std::memory_order_relaxed) & mask;
+            if (hit != 0) [[unlikely]] {
+                word.fetch_and(~hit, std::memory_order_release);
+                u64 rem = hit;
+                const u64 word_base = (page >> 6) << 6;
+                while (rem != 0) {
+                    const u64 b = static_cast<u64>(std::countr_zero(rem));
+                    removed.push_back((word_base + b) << Core::DEVICE_PAGEBITS);
+                    rem &= rem - 1;
+                }
+            }
+            page += bits;
+        }
+        if (removed.empty()) [[likely]] {
+            return;
+        }
+        watched_handle_page_count.fetch_sub(static_cast<u32>(removed.size()), std::memory_order_release);
+        handle_snap_epoch.fetch_add(1, std::memory_order_release);
+        for (const DAddr page : removed) {
+            device_memory.UpdatePagesCachedCount(page, Core::DEVICE_PAGESIZE, -1);
+        }
+    }
+
+    /// Caller holds buffer_cache.mutex (or destructor).
+    void ClearAllHandleSnapWatchesLocked() {
+        auto* const words = handle_snap_bitmap_ptr.load(std::memory_order_relaxed);
+        if (words == nullptr || watched_handle_pages.empty()) {
+            watched_handle_pages.clear();
+            return;
+        }
+        u32 released = 0;
+        for (const DAddr page : watched_handle_pages) {
+            const u64 page_idx = page >> Core::DEVICE_PAGEBITS;
+            const u64 bit = u64{1} << (page_idx & 63);
+            if ((words[page_idx >> 6].fetch_and(~bit, std::memory_order_release) & bit) != 0) {
+                ++released;
+                device_memory.UpdatePagesCachedCount(page, Core::DEVICE_PAGESIZE, -1);
+            }
+        }
+        watched_handle_pages.clear();
+        if (released != 0) {
+            watched_handle_page_count.fetch_sub(released, std::memory_order_release);
+            handle_snap_epoch.fetch_add(1, std::memory_order_release);
+        }
+    }
+
     void NoteUniformWrite(DAddr addr, u64 size) noexcept {
+        InvalidateHandleSnapRangeLocked(addr, size);
         if (size == 0 || (kept_uniform_count == 0 && !uniform_pool_enabled)) {
             return;
         }
@@ -1666,21 +1855,25 @@ private:
         Binding binding;
         VideoCommon::NativeStorageEffects effects;
     };
-    mutable std::array<std::array<VideoCommon::BindingMemo<VideoCommon::NativeStorageMemoKey, NativeStorageMemoValue>,
+    mutable std::array<std::array<VideoCommon::BindingMemo<VideoCommon::NativeStorageMemoKey, NativeStorageMemoValue, 4>,
                                   NUM_COMPUTE_STORAGE_BUFFERS>,
                        NUM_STAGES + 1>
         native_storage_memo{};
     /// Inventory 7.9.37 (P3): bumped whenever a buffer is registered or unregistered (ChangeRegister: creation, join,
     /// deletion); a buffer id kept by a memo is valid only for the epoch it was found in.
     u64 binding_epoch = 1;
-    /// Inventory 7.9.37 (P4): the last BindGraphicsUniformBuffer of each (stage, slot) and the device address it
-    /// translated to.
-    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey, DAddr>, NUM_GRAPHICS_UNIFORM_BUFFERS>,
+    /// Inventory 7.9.37 (P4): recent BindGraphicsUniformBuffer translations and resolved buffer ids of each (stage, slot).
+    struct UniformBindMemoValue {
+        DAddr device_addr{};
+        BufferId buffer_id{};
+    };
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey, UniformBindMemoValue, 1>,
+                          NUM_GRAPHICS_UNIFORM_BUFFERS>,
                NUM_STAGES>
         uniform_bind_memo{};
     /// Inventory 7.9.37 (P3): the buffer the last resolution of each storage position found when it found a single
     /// range (no segments). Row NUM_STAGES is compute (7.9.50: NUM_COMPUTE_STORAGE_BUFFERS wide, graphics as before).
-    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey, BufferId>,
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey, BufferId, 4>,
                           NUM_COMPUTE_STORAGE_BUFFERS>,
                NUM_STAGES + 1>
         storage_resolve_memo{};
@@ -1777,6 +1970,13 @@ private:
     } keep_index_counts{};
     u64 keep_filter_skips = 0;
     u64 keep_filter_sweeps = 0;
+    u64 written_tracked_hits = 0;
+    u64 written_tracked_fallbacks = 0;
+    std::unique_ptr<std::atomic<u64>[]> handle_snap_bitmap_storage;
+    std::atomic<std::atomic<u64>*> handle_snap_bitmap_ptr{nullptr};
+    std::atomic<u32> watched_handle_page_count{0};
+    std::atomic<u64> handle_snap_epoch{1};
+    std::vector<DAddr> watched_handle_pages;
     const void* last_ubo_channel_state = nullptr;
     const void* last_ubo_gpu_memory = nullptr;
     u64 last_ubo_map_gen = 0;

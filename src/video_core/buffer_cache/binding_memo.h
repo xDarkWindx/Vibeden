@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <string_view>
+#include <utility>
 
 #include "common/common_types.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
@@ -16,32 +17,86 @@ namespace VideoCommon {
 /// constant for the cache is in the key; a key field that can change behind the cache's back (the mapping) is a
 /// generation read BEFORE the computation (video_core/map_generation.h, reader protocol). Owned by the thread that binds
 /// and updates the buffers (the GPU back thread, under the buffer cache mutex): no synchronization of its own.
-template <class Key, class Value>
+template <class Key, class Value, std::size_t Ways = 1>
 class BindingMemo {
+    static_assert(Ways >= 1);
+
 public:
     [[nodiscard]] const Value* Find(const Key& key) const {
-        return valid && stored_key == key ? &stored_value : nullptr;
+        if constexpr (Ways == 1) {
+            return count != 0 && entries[0].key == key ? &entries[0].value : nullptr;
+        } else {
+            const std::size_t n = count;
+            if (n == 0) {
+                return nullptr;
+            }
+            if (entries[0].key == key) [[likely]] {
+                return &entries[0].value;
+            }
+            for (std::size_t i = 1; i < n; ++i) {
+                if (entries[i].key == key) {
+                    std::swap(entries[i], entries[i - 1]);
+                    return &entries[i - 1].value;
+                }
+            }
+            return nullptr;
+        }
     }
 
     void Store(const Key& key, const Value& value) {
-        stored_key = key;
-        stored_value = value;
-        valid = true;
+        if constexpr (Ways == 1) {
+            entries[0].key = key;
+            entries[0].value = value;
+            count = 1;
+        } else {
+            for (std::size_t i = 0; i < count; ++i) {
+                if (entries[i].key == key) {
+                    entries[i].value = value;
+                    if (i > 0) {
+                        std::swap(entries[i], entries[i - 1]);
+                    }
+                    return;
+                }
+            }
+            if (count < Ways) {
+                const std::size_t slot = count++;
+                entries[slot].key = key;
+                entries[slot].value = value;
+                if (slot > 0) {
+                    std::swap(entries[slot], entries[0]);
+                }
+            } else {
+                // Evict the tail (least-promoted) entry and place the newest at front.
+                entries[Ways - 1].key = key;
+                entries[Ways - 1].value = value;
+                std::swap(entries[Ways - 1], entries[0]);
+            }
+        }
+    }
+
+    template <class Fn>
+    void PatchFrontValue(Fn&& fn) {
+        if (count != 0) {
+            fn(entries[0].key, entries[0].value);
+        }
     }
 
     void Clear() {
-        valid = false;
+        count = 0;
     }
 
     /// The key kept, or nullptr (docs/speed-round.md V10.3 item 2: why a lookup missed; statistics only).
     [[nodiscard]] const Key* StoredKey() const {
-        return valid ? &stored_key : nullptr;
+        return count != 0 ? &entries[0].key : nullptr;
     }
 
 private:
-    Key stored_key{};
-    Value stored_value{};
-    bool valid{};
+    struct Entry {
+        Key key{};
+        Value value{};
+    };
+    mutable std::array<Entry, Ways> entries{};
+    std::size_t count{};
 };
 
 /// P2: the key of a native storage binding (BufferCache::NativeStorageBindingAt). Left out, with the reason (7.9-D18):

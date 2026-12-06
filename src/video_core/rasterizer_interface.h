@@ -206,6 +206,13 @@ public:
         return false;
     }
 
+    /// True when an inline command write whose bytes already match guest RAM at [addr, addr + size) can be skipped
+    /// completely without corrupting GPU-modified buffers, render targets, textures, descriptor pools, or queries.
+    [[nodiscard]] virtual bool CanSkipEqualCommandWrite([[maybe_unused]] DAddr addr,
+                                                        [[maybe_unused]] std::size_t size) const {
+        return false;
+    }
+
     /// Notify rasterizer that any caches of the specified region are desync with guest
     virtual void OnCacheInvalidation(PAddr addr, u64 size) = 0;
 

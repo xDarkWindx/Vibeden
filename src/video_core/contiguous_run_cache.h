@@ -3,9 +3,11 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <utility>
 
 // docs/speed-round.md V8.3: the memo of MemoryManager::DeviceContiguousSize. A run is a stretch of GPU addresses mapped
 // to one contiguous range of device addresses, found by walking the page table. Before V8.3 every run was dropped by
@@ -62,7 +64,32 @@ public:
     /// The same answer as before V8.3 for a valid run that contains the address: the request when the run reaches it,
     /// what is left of a complete run otherwise; an incomplete run that ends short is not an answer (walk again).
     [[nodiscard]] FindResult Find(std::uint64_t gpu_addr, std::uint64_t max_size) const {
+        // Lock-free thread-local 16-entry MTF L1 cache validated against atomic invalidation epoch.
+        // Any BeginChange bumps atomic_epoch and increments atomic_changes before mutating page tables,
+        // so hits here are never stale (mapping changes occur ~23/s vs ~230k/s reads).
+        auto& tl = ThreadLocalCache();
+        if (atomic_changes.load(std::memory_order_relaxed) == 0) [[likely]] {
+            const std::uint64_t cur_epoch = atomic_epoch.load(std::memory_order_acquire);
+            if (tl.instance_id == instance_id && tl.epoch == cur_epoch) [[likely]] {
+                for (std::size_t i = 0; i < tl.count; ++i) {
+                    const ContiguousRun& run = tl.entries[i];
+                    if (gpu_addr < run.gpu_addr || gpu_addr - run.gpu_addr >= run.size) {
+                        continue;
+                    }
+                    const std::uint64_t remaining = run.gpu_addr + run.size - gpu_addr;
+                    if (remaining >= max_size || run.complete) {
+                        if (i > 0) {
+                            std::swap(tl.entries[i], tl.entries[i - 1]);
+                        }
+                        return {.hit = true, .size = remaining >= max_size ? max_size : remaining};
+                    }
+                }
+            }
+        }
+
         std::scoped_lock lock{mutex};
+        const std::uint64_t cur_epoch = atomic_epoch.load(std::memory_order_relaxed);
+        const bool can_cache_tl = changes_in_progress == 0;
         for (const Slot& slot : slots) {
             const ContiguousRun& run = slot.run;
             if (!slot.valid || gpu_addr < run.gpu_addr || gpu_addr - run.gpu_addr >= run.size) {
@@ -70,9 +97,15 @@ public:
             }
             const std::uint64_t remaining = run.gpu_addr + run.size - gpu_addr;
             if (remaining >= max_size) {
+                if (can_cache_tl) {
+                    tl.Insert(instance_id, cur_epoch, run);
+                }
                 return {.hit = true, .size = max_size};
             }
             if (run.complete) {
+                if (can_cache_tl) {
+                    tl.Insert(instance_id, cur_epoch, run);
+                }
                 return {.hit = true, .size = remaining};
             }
         }
@@ -91,6 +124,7 @@ public:
         next = (next + 1) % Capacity;
         const bool evicted = slot.valid;
         slot = Slot{.run = run, .valid = true};
+        ThreadLocalCache().Insert(instance_id, atomic_epoch.load(std::memory_order_relaxed), run);
         return evicted ? StoreResult::KeptEvictingValid : StoreResult::Kept;
     }
 
@@ -99,6 +133,8 @@ public:
         std::scoped_lock lock{mutex};
         // No epoch bump here: a walk that overlaps this change sees it in progress at Store, or its end's bump.
         ++changes_in_progress;
+        atomic_changes.fetch_add(1, std::memory_order_relaxed);
+        atomic_epoch.fetch_add(1, std::memory_order_release);
         return DropTouched(gpu_addr, size, big_page_size);
     }
 
@@ -106,9 +142,12 @@ public:
     /// dropped (none expected: nothing is kept while a change is in progress).
     std::size_t EndChange(std::uint64_t gpu_addr, std::uint64_t size, std::uint64_t big_page_size) {
         std::scoped_lock lock{mutex};
+        const std::size_t dropped = DropTouched(gpu_addr, size, big_page_size);
         --changes_in_progress;
         ++epoch;
-        return DropTouched(gpu_addr, size, big_page_size);
+        atomic_epoch.fetch_add(1, std::memory_order_release);
+        atomic_changes.fetch_sub(1, std::memory_order_release);
+        return dropped;
     }
 
     /// Whether a change is in progress (BeginChange without its EndChange yet); for tests and assertions.
@@ -153,6 +192,46 @@ private:
         return dropped;
     }
 
+    struct ThreadCache {
+        static constexpr std::size_t kCapacity = 16;
+        std::uint64_t instance_id{};
+        std::uint64_t epoch{};
+        std::size_t count{};
+        std::array<ContiguousRun, kCapacity> entries{};
+
+        void Insert(std::uint64_t id, std::uint64_t ep, const ContiguousRun& run) noexcept {
+            if (instance_id != id || epoch != ep) {
+                instance_id = id;
+                epoch = ep;
+                count = 0;
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                if (entries[i].gpu_addr == run.gpu_addr && entries[i].size == run.size) {
+                    entries[i] = run;
+                    return;
+                }
+            }
+            if (count < kCapacity) {
+                entries[count++] = run;
+            } else {
+                entries[kCapacity - 1] = run;
+            }
+        }
+    };
+
+    static ThreadCache& ThreadLocalCache() noexcept {
+        thread_local ThreadCache cache{};
+        return cache;
+    }
+
+    static std::uint64_t NextInstanceId() noexcept {
+        static std::atomic<std::uint64_t> next_id{1};
+        return next_id.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    const std::uint64_t instance_id{NextInstanceId()};
+    std::atomic<std::uint64_t> atomic_epoch{1};
+    std::atomic<std::uint32_t> atomic_changes{0};
     mutable std::mutex mutex;
     mutable std::array<Slot, Capacity> slots{};
     mutable std::size_t next{};

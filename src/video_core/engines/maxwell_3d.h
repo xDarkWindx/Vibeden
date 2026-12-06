@@ -3266,6 +3266,35 @@ public:
 
         Flags flags;
         Tables tables{};
+        /// L1d-resident packed view of `tables` (14 KiB): non-zero dirty flag indices compacted into bytes [0..2]
+        /// so ProcessDirtyRegisters / ApplyQuietMacroWrites perform 1 L1d read instead of 3 strided cache-line reads.
+        alignas(64) std::array<u32, Regs::NUM_REGS> packed_tables{};
+
+        void RebuildPackedTables() noexcept {
+            for (std::size_t m = 0; m < Regs::NUM_REGS; ++m) {
+                u32 packed = 0;
+                u32 shift = 0;
+                for (std::size_t t = 0; t < 3; ++t) {
+                    if (const u8 f = tables[t][m]; f != 0) {
+                        packed |= static_cast<u32>(f) << shift;
+                        shift += 8;
+                    }
+                }
+                packed_tables[m] = packed;
+            }
+        }
+
+        void SetMethodDirty(u32 method) noexcept {
+            if (const u32 packed = packed_tables[method]; packed != 0) {
+                flags.set(packed & 0xFFu);
+                if (const u32 f1 = (packed >> 8) & 0xFFu; f1 != 0) {
+                    flags.set(f1);
+                    if (const u32 f2 = (packed >> 16) & 0xFFu; f2 != 0) {
+                        flags.set(f2);
+                    }
+                }
+            }
+        }
     } dirty;
 
     /// docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): the register words written since the render thread's last

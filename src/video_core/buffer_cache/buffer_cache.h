@@ -225,6 +225,7 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
 
 template <class P>
 BufferCache<P>::~BufferCache() {
+    ClearAllHandleSnapWatchesLocked();
     if (write_keeper) {
         VideoCommon::EndSessionBufferWriteStates();
         mutex.Attach(nullptr);
@@ -343,8 +344,20 @@ void BufferCache<P>::TickFrame() {
     channel_state->uniform_cache_hits[0] = 0;
     channel_state->uniform_cache_shots[0] = 0;
 
+    static const u32 skip_cache_size = [] {
+        const char* const env = std::getenv("EDEN_SKIP_CACHE_SIZE_KB");
+        if (env != nullptr && env[0] != '\0') {
+            const int kb = std::atoi(env);
+            if (kb >= 0 && kb <= 64) {
+                LOG_INFO(HW_GPU, "[BufferCache] EDEN_SKIP_CACHE_SIZE_KB={} ({} bytes)", kb,
+                         static_cast<u32>(kb) * 1024u);
+                return static_cast<u32>(kb) * 1024u;
+            }
+        }
+        return DEFAULT_SKIP_CACHE_SIZE;
+    }();
     const bool skip_preferred = hits * 256 < shots * 251;
-    channel_state->uniform_buffer_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
+    channel_state->uniform_buffer_skip_cache_size = skip_preferred ? skip_cache_size : 0;
 
     // If we can obtain the memory info, use it instead of the estimate.
     if (runtime.CanReportMemoryUsage()) {
@@ -384,6 +397,10 @@ void BufferCache<P>::TickFrame() {
         LOG_INFO(HW_GPU, "[UniformKeep] page filter: frame={} skipped_sweeps={} swept={}", frame_tick, keep_filter_skips,
                  keep_filter_sweeps);
     }
+    if ((frame_tick % 600) == 0 && written_tracked_hits + written_tracked_fallbacks > 0) {
+        LOG_INFO(HW_GPU, "[WrittenTracked] frame={} kept_tracked={} fallback_untracked={}", frame_tick,
+                 written_tracked_hits, written_tracked_fallbacks);
+    }
     if (write_keeper && (frame_tick % 600) == 0) [[unlikely]] {
         ReportWriteStates();
     }
@@ -396,8 +413,21 @@ void BufferCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size
     }
 }
 
+namespace {
+[[nodiscard]] bool WrittenTrackedEnabled() noexcept {
+    static const bool enabled = [] {
+        const char* const env = std::getenv("EDEN_WRITTEN_TRACKED");
+        const bool on = env == nullptr || env[0] != '0';
+        LOG_INFO(HW_GPU, "[WrittenTracked] EDEN_WRITTEN_TRACKED={} (engine writes keep host page tracking)",
+                 on ? "on" : "off");
+        return on;
+    }();
+    return enabled;
+}
+} // namespace
+
 template <class P>
-void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
+void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool engine_write) {
     NoteUniformWrite(device_addr, size);
     DrawSides::BufferCacheEntry(DrawSides::Site::BcWriteMemory);
     if (read_back_early && !early_landed.Empty()) [[unlikely]] {
@@ -411,9 +441,20 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
     if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {
         VideoCommon::GpuWrittenList::NoteCpuOverwrite();
     }
-    if (IsRegionGpuModified(device_addr, size)) {
+    const bool was_gpu = IsRegionGpuModified(device_addr, size);
+    if (was_gpu) {
         ClearDownload(device_addr, size);
         gpu_modified_ranges.Subtract(device_addr, size);
+    }
+    if (engine_write && WrittenTrackedEnabled() && !was_gpu && !memory_tracker.IsRegionGpuModified(device_addr, size)) {
+        // Engine write to non-GPU-modified pages: mark CPU-dirty while keeping host write-protection armed so
+        // VirtualProtect(-1)/VirtualProtect(+1) and cross-core TLB shootdowns are skipped.
+        ++written_tracked_hits;
+        memory_tracker.MarkRegionAsWrittenTracked(device_addr, size);
+        return;
+    }
+    if (engine_write && WrittenTrackedEnabled()) {
+        ++written_tracked_fallbacks;
     }
     // GR1-F1: MarkRegionAsCpuModified uncaches pages and clears Memory::read_trap_pages; forget them here so a later
     // re-cache and GPU write re-arms the core's read trap map.
@@ -425,7 +466,7 @@ template <class P>
 void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
     if (write_keeper) {
         // BW3 (10.232 item 5, 10.235): fold any unpublished Claim in range with DropPageCountChanges before touching words.
-        write_keeper->FoldClaimsInRange(device_addr, size);
+        write_keeper->FoldPendingAndRange(device_addr, size);
     }
     NoteUniformWrite(device_addr, size);
     if (read_back_early && !early_landed.Empty()) [[unlikely]] {
@@ -467,7 +508,7 @@ template <class P>
 bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     if (write_keeper) {
         // BW3 (10.232 item 5, 10.235): fold any unpublished Claim in range with DropPageCountChanges before WriteMemory.
-        write_keeper->FoldClaimsInRange(device_addr, size);
+        write_keeper->FoldPendingAndRange(device_addr, size);
     }
     NoteUniformWrite(device_addr, size);
     namespace BackStats = VideoCommon::BackStats;
@@ -600,7 +641,7 @@ void BufferCache<P>::FinalizeDeferredFallbackMetadata(DAddr sub_addr, u64 sub_si
     // docs/critical-path-study.md 10.235 (BW3-B1): Phase 2B CPU-only metadata on a guest core after Phase 2A queued
     // CollectNotice inside LandingWriteGate. Never records Vulkan commands or touches the scheduler.
     if (write_keeper) {
-        write_keeper->FoldClaimsInRange(sub_addr, sub_size);
+        write_keeper->FoldPendingAndRange(sub_addr, sub_size);
     }
     NoteUniformWrite(sub_addr, sub_size);
     namespace BackStats = VideoCommon::BackStats;
@@ -679,6 +720,9 @@ VideoCommon::BufferWriteStates::State BufferCache<P>::ClassifyWritePage(void* co
     self.memory_tracker.PageWordBits(page_addr, facts);
     if (!self.write_keep_answered) {
         // Without keep_answered, ClassifyBufferPage can only produce State::Clean.
+        if (self.HandleSnapMayHoldPageLocked(page_addr)) {
+            return State::Ask;
+        }
         if (!facts.has_words || facts.cpu || facts.gpu || facts.cached || facts.untracked) {
             return State::Ask;
         }
@@ -710,6 +754,9 @@ VideoCommon::BufferWriteStates::State BufferCache<P>::ClassifyWritePage(void* co
     }
     facts.has_pending_download = self.HasPendingDownloadInPage(page_addr);
     if (facts.has_pending_download) {
+        return State::Ask;
+    }
+    if (self.HandleSnapMayHoldPageLocked(page_addr)) {
         return State::Ask;
     }
     facts.keep_answered = true;
@@ -2198,9 +2245,8 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
         .gpu_addr = gpu_addr,
         .size = size,
     };
-    const DAddr* const found = use_memo ? memo.Find(key) : nullptr;
-    // The binding must still be the one the memo left.
-    const bool hit = found != nullptr && current.device_addr == *found && current.size == size;
+    const UniformBindMemoValue* const found = use_memo ? memo.Find(key) : nullptr;
+    const bool hit = found != nullptr;
     if (use_memo && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(hit ? BackStats::shared.uniform_memo_hits : BackStats::shared.uniform_memo_misses, 1);
         if (!hit && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
@@ -2216,18 +2262,31 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
         // 7.9-D24 (EDEN_BACK_THREAD_STATS=...,verify): translate and resolve again and compare; the computation wins.
         if (BackStats::VerifyBindingMemos()) {
             const std::optional<DAddr> fresh = gpu_memory->GpuToCpuAddress(gpu_addr);
-            const bool same_buffer = !current.buffer_id || (fresh && FindBuffer(*fresh, size, false) == current.buffer_id);
-            keep = fresh && *fresh == current.device_addr && same_buffer;
+            const bool same_buffer =
+                !found->buffer_id || (fresh && FindBuffer(*fresh, size, false) == found->buffer_id);
+            keep = fresh && *fresh == found->device_addr && same_buffer;
             if (!keep && VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::Uniform)) {
                 LOG_ERROR(HW_GPU,
                           "binding memo mismatch ({}), first one: stage {} slot {} gpu_addr={:#x} size={:#x}: kept "
                           "device_addr={:#x} buffer {}, translated {}",
                           VideoCommon::Name(VideoCommon::BindingMemoKind::Uniform), stage, index, gpu_addr, size,
-                          current.device_addr, current.buffer_id.index,
+                          found->device_addr, found->buffer_id.index,
                           fresh ? fmt::format("{:#x}", *fresh) : std::string{"nothing"});
             }
         }
         if (keep) {
+            if (current.device_addr != found->device_addr || current.size != size) {
+                if (!uniform_pool_enabled) [[unlikely]] {
+                    ClearUniformKeep(stage, index);
+                }
+                current = Binding{
+                    .device_addr = found->device_addr,
+                    .size = size,
+                    .buffer_id = found->buffer_id,
+                };
+            } else if (!current.buffer_id && found->buffer_id) {
+                current.buffer_id = found->buffer_id;
+            }
             if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
                 channel_state->dirty_uniform_buffers[stage] |= 1U << index;
             }
@@ -2257,7 +2316,7 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
         .buffer_id = BufferId{},
     };
     if (use_memo) {
-        memo.Store(key, *device_addr);
+        memo.Store(key, UniformBindMemoValue{*device_addr, BufferId{}});
     } else {
         memo.Clear();
     }
@@ -2898,6 +2957,9 @@ typename BufferCache<P>::WriteImpact BufferCache<P>::ClassifyWrite(DAddr addr, s
     bool by_map = false;
     if (gpu_modified_ranges.Intersects(addr, size, by_map)) {
         return WriteImpact::GpuModified;
+    }
+    if (WrittenTrackedEnabled()) {
+        return memory_tracker.IsEngineWriteQuiet(addr, size) ? WriteImpact::Quiet : WriteImpact::Armed;
     }
     return memory_tracker.IsCpuWriteQuiet(addr, size) ? WriteImpact::Quiet : WriteImpact::Armed;
 }
@@ -4216,7 +4278,9 @@ void BufferCache<P>::UpdateVertexBuffers() {
     DrawSplit::WriteFlag(flags, Dirty::VertexBuffers, false, DrawSides::Site::DirtyVertexBuffers);
 
     for (u32 index = 0; index < NUM_VERTEX_BUFFERS; ++index) {
-        UpdateVertexBuffer(index);
+        if (DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + index)) [[unlikely]] {
+            UpdateVertexBuffer(index);
+        }
     }
 }
 
@@ -4329,11 +4393,19 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     if (write_keeper) {
         write_keeper->FoldPendingAndRange(device_addr, size);
     }
+    // O(1) exact fast path: next_dirty_generation increments on every manager dirty_gen bump process-wide.
+    const u64 global_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
+    if (sync_memo.FastClean(slot, buffer_id.index, binding_epoch, device_addr, size, global_gen)) [[likely]] {
+        if (stats) {
+            BackStats::Add(hits, 1);
+        }
+        return;
+    }
     u64 before = 0;
     const bool have_before = memory_tracker.DirtyGenerationSum(device_addr, size, before);
     G::SyncKey key{.buffer_id = buffer_id.index, .binding_epoch = binding_epoch, .device_addr = device_addr,
                    .size = size, .dirty_sum = before};
-    if (have_before && sync_memo.Clean(slot, key)) {
+    if (have_before && sync_memo.Clean(slot, key, global_gen)) {
         if (stats) {
             BackStats::Add(hits, 1);
         }
@@ -4348,7 +4420,8 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     const bool have_after = memory_tracker.DirtyGenerationSum(device_addr, size, after);
     if (G::AfterSync(have_before, before, have_after, after) == G::SyncStep::Store) {
         key.dirty_sum = after;
-        sync_memo.Store(slot, key);
+        const u64 post_global_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
+        sync_memo.Store(slot, key, post_global_gen);
     } else {
         sync_memo.Forget(slot);
     }
@@ -4394,7 +4467,16 @@ void BufferCache<P>::UpdateUniformBuffers(size_t stage) {
             channel_state->dirty_uniform_buffers[stage] |= 1U << index;
         }
         // Resolve buffer
+        const u64 epoch_before = binding_epoch;
         binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+        if (binding_epoch == epoch_before && binding.buffer_id != NULL_BUFFER_ID &&
+            binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate()) {
+            uniform_bind_memo[stage][index].PatchFrontValue([&](const auto& k, auto& v) {
+                if (k.epoch == epoch_before && v.device_addr == binding.device_addr) {
+                    v.buffer_id = binding.buffer_id;
+                }
+            });
+        }
     });
 }
 

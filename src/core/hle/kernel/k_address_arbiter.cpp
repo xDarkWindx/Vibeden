@@ -4,6 +4,15 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#elif defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
+
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_address_arbiter.h"
@@ -15,6 +24,7 @@
 #include "core/hle/kernel/k_thread_queue.h"
 #include "core/hle/kernel/k_typed_address.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/hle/kernel/physical_core.h"
 #include "core/hle/kernel/svc_results.h"
 #include "core/memory.h"
 
@@ -30,6 +40,78 @@ namespace {
 bool ReadFromUser(KernelCore& kernel, s32* out, KProcessAddress address) {
     *out = GetCurrentMemory(kernel).Read32(GetInteger(address));
     return true;
+}
+
+/// Adaptive lock-free pre-sleep spin for short guest futex handoffs (adapted from Fritchii EDEN_NX2_ARB_SPIN).
+/// EDEN_ARB_SPIN=<us> (default 0 = off, capped at 1000 us).
+s64 ArbSpinMicroseconds() noexcept {
+    static const s64 spin_us = [] {
+        const char* v = std::getenv("EDEN_ARB_SPIN");
+        if (v == nullptr || v[0] == '\0') {
+            v = std::getenv("EDEN_NX2_ARB_SPIN");
+        }
+        if (v == nullptr || v[0] == '\0') {
+            return s64{0};
+        }
+        const long long parsed = std::strtoll(v, nullptr, 10);
+        return parsed <= 0 ? s64{0} : (std::min)(s64{parsed}, s64{1000});
+    }();
+    return spin_us;
+}
+
+void ArbSpinPause() noexcept {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+    _mm_pause();
+#elif defined(__aarch64__)
+    asm volatile("yield");
+#endif
+}
+
+template <typename StillWaits>
+bool SpinBeforeWait(KernelCore& kernel, KThread* cur_thread, uint64_t addr, bool is_64_bit,
+                    StillWaits&& still_waits) {
+    const s64 spin_us = ArbSpinMicroseconds();
+    if (spin_us == 0 || !kernel.IsMulticore() || (addr & (is_64_bit ? 7 : 3)) != 0) {
+        return false;
+    }
+    u8& credit = cur_thread->ArbSpinCredit();
+    if (credit == 0 && (++cur_thread->ArbSpinProbe() & 15) != 0) {
+        return false;
+    }
+    const u8* const pointer = GetCurrentMemory(kernel).GetPointerSilent(addr);
+    if (pointer == nullptr) {
+        return false;
+    }
+    const auto load_word = [&]() -> s64 {
+        if (is_64_bit) {
+            return *reinterpret_cast<const volatile s64*>(pointer);
+        }
+        return *reinterpret_cast<const volatile s32*>(pointer);
+    };
+    if (!still_waits(load_word())) {
+        return !cur_thread->IsTerminationRequested();
+    }
+    const PhysicalCore& core = kernel.CurrentPhysicalCore();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds{spin_us};
+    for (u32 spin = 1;; ++spin) {
+        ArbSpinPause();
+        if (!still_waits(load_word())) {
+            credit = static_cast<u8>((std::min)(static_cast<int>(credit) + 2, 16));
+            return !cur_thread->IsTerminationRequested();
+        }
+        if ((spin & 15) == 0) {
+            if (core.IsInterrupted()) {
+                return false;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                break;
+            }
+        }
+    }
+    if (credit > 0) {
+        --credit;
+    }
+    return false;
 }
 
 bool ReadFromUser64(KernelCore& kernel, s64* out, KProcessAddress address) {
@@ -260,6 +342,11 @@ Result KAddressArbiter::SignalAndModifyByWaitingCountIfEqual(uint64_t addr, s32 
 Result KAddressArbiter::WaitIfLessThan(uint64_t addr, s64 value, bool decrement, s64 timeout) {
     // Prepare to wait.
     KThread* cur_thread = GetCurrentThreadPointer(system.Kernel());
+    if (!decrement && timeout != 0 &&
+        SpinBeforeWait(system.Kernel(), cur_thread, addr, false,
+                       [value](s64 w) { return AddressArbiterContract::Less32(static_cast<s32>(w), value); })) {
+        R_THROW(ResultInvalidState);
+    }
     KHardwareTimer* timer{};
     ThreadQueueImplForKAddressArbiter wait_queue(system.Kernel(), std::addressof(m_tree));
 
@@ -315,6 +402,11 @@ Result KAddressArbiter::WaitIfLessThan(uint64_t addr, s64 value, bool decrement,
 Result KAddressArbiter::WaitIfEqual(uint64_t addr, s64 value, s64 timeout) {
     // Prepare to wait.
     KThread* cur_thread = GetCurrentThreadPointer(system.Kernel());
+    if (timeout != 0 &&
+        SpinBeforeWait(system.Kernel(), cur_thread, addr, false,
+                       [value](s64 w) { return AddressArbiterContract::Equal32(static_cast<s32>(w), value); })) {
+        R_THROW(ResultInvalidState);
+    }
     KHardwareTimer* timer{};
     ThreadQueueImplForKAddressArbiter wait_queue(system.Kernel(), std::addressof(m_tree));
 
@@ -363,6 +455,11 @@ Result KAddressArbiter::WaitIfEqual(uint64_t addr, s64 value, s64 timeout) {
 Result KAddressArbiter::WaitIfEqual64(uint64_t addr, s64 value, s64 timeout) {
     // Prepare to wait.
     KThread* cur_thread = GetCurrentThreadPointer(system.Kernel());
+    if (timeout != 0 &&
+        SpinBeforeWait(system.Kernel(), cur_thread, addr, true,
+                       [value](s64 w) { return AddressArbiterContract::Equal64(w, value); })) {
+        R_THROW(ResultInvalidState);
+    }
     KHardwareTimer* timer{};
     ThreadQueueImplForKAddressArbiter wait_queue(system.Kernel(), std::addressof(m_tree));
 

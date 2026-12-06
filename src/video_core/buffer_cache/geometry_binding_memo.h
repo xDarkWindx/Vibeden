@@ -11,6 +11,7 @@
 #include <locale>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include "video_core/map_generation.h"
 
@@ -65,15 +66,21 @@ class UpdateMemo {
 public:
     [[nodiscard]] const Binding* Find(std::size_t slot, const UpdateKey& key) const {
         if (slot < NumSlots) [[likely]] {
-            const Entry& hot = hot_slots[slot];
-            if (hot.valid && hot.key == key) {
-                return &hot.binding;
+            auto& pair = hot_slots[slot];
+            if (pair[0].valid && pair[0].key == key) [[likely]] {
+                return &pair[0].binding;
+            }
+            if (pair[1].valid && pair[1].key == key) {
+                std::swap(pair[0], pair[1]);
+                return &pair[0].binding;
             }
         }
         const Entry& entry = entries[Bucket(slot, key)];
         if (entry.valid && entry.slot == slot && entry.key == key) {
             if (slot < NumSlots) [[likely]] {
-                hot_slots[slot] = entry;
+                auto& pair = hot_slots[slot];
+                pair[1] = pair[0];
+                pair[0] = entry;
             }
             return &entry.binding;
         }
@@ -82,7 +89,11 @@ public:
     void Store(std::size_t slot, const UpdateKey& key, const Binding& binding) {
         const Entry stored{key, binding, static_cast<std::uint16_t>(slot), true};
         if (slot < NumSlots) [[likely]] {
-            hot_slots[slot] = stored;
+            auto& pair = hot_slots[slot];
+            if (!(pair[0].valid && pair[0].key == key)) {
+                pair[1] = pair[0];
+            }
+            pair[0] = stored;
         }
         entries[Bucket(slot, key)] = stored;
     }
@@ -104,7 +115,7 @@ private:
         h *= 0xBF58476D1CE4E5B9ULL;
         return static_cast<std::size_t>((h >> 27) & (NumBuckets - 1));
     }
-    mutable std::array<Entry, NumSlots> hot_slots{};
+    mutable std::array<std::array<Entry, 2>, NumSlots> hot_slots{};
     std::array<Entry, NumBuckets> entries{};
 };
 
@@ -134,27 +145,46 @@ public:
         slot_epochs.fill(1);
     }
 
+    /// O(1) fast-path check when no manager's dirty_gen changed anywhere since this slot was last proved clean.
+    [[nodiscard]] bool FastClean(std::size_t slot, std::uint64_t buffer_id, std::uint64_t binding_epoch,
+                                 std::uint64_t device_addr, std::uint64_t size,
+                                 std::uint64_t global_dirty_gen) const noexcept {
+        if (slot >= N) [[unlikely]] {
+            return false;
+        }
+        const Entry& hot = hot_slots[slot];
+        return hot.global_dirty_gen == global_dirty_gen && hot.slot_epoch == slot_epochs[slot] &&
+               hot.key.buffer_id == buffer_id && hot.key.binding_epoch == binding_epoch &&
+               hot.key.device_addr == device_addr && hot.key.size == size;
+    }
+
     /// Whether the range was left clean at this key (the sync can be skipped).
-    [[nodiscard]] bool Clean(std::size_t slot, const SyncKey& key) const {
+    [[nodiscard]] bool Clean(std::size_t slot, const SyncKey& key, std::uint64_t global_dirty_gen = 0) const {
         if (slot >= N) [[unlikely]] {
             return false; // a slot out of range is never clean
         }
         const std::uint64_t epoch = slot_epochs[slot];
-        const Entry& hot = hot_slots[slot];
+        Entry& hot = hot_slots[slot];
         if (hot.slot_epoch == epoch && hot.key == key) {
+            if (global_dirty_gen != 0) {
+                hot.global_dirty_gen = global_dirty_gen;
+            }
             return true;
         }
         const Entry& entry = entries[Bucket(slot, key)];
         if (entry.slot_epoch == epoch && entry.slot == slot && entry.key == key) {
-            hot_slots[slot] = entry;
+            hot = entry;
+            if (global_dirty_gen != 0) {
+                hot.global_dirty_gen = global_dirty_gen;
+            }
             return true;
         }
         return false;
     }
-    void Store(std::size_t slot, const SyncKey& key) {
+    void Store(std::size_t slot, const SyncKey& key, std::uint64_t global_dirty_gen = 0) {
         // AUD-D7: the slot layout is tied to N by the static_asserts of buffer_cache_base.h; out of range is a bug.
         assert(slot < N && "SyncMemo slot out of range");
-        const Entry stored{key, slot_epochs[slot], static_cast<std::uint16_t>(slot)};
+        const Entry stored{key, slot_epochs[slot], global_dirty_gen, static_cast<std::uint16_t>(slot)};
         hot_slots[slot] = stored;
         entries[Bucket(slot, key)] = stored;
     }
@@ -176,6 +206,7 @@ private:
     struct Entry {
         SyncKey key{};
         std::uint64_t slot_epoch{};
+        std::uint64_t global_dirty_gen{};
         std::uint16_t slot{};
     };
     [[nodiscard]] static constexpr std::size_t Bucket(std::size_t slot, const SyncKey& key) noexcept {

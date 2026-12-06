@@ -98,6 +98,13 @@ public:
         });
     }
 
+    /// Returns true when MarkRegionAsWrittenTracked over the region would change nothing. Creates no region.
+    [[nodiscard]] bool IsEngineWriteQuiet(VAddr query_cpu_addr, u64 query_size) noexcept {
+        return !IteratePages<false>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
+            return !manager->IsEngineWriteQuiet(offset, size);
+        });
+    }
+
     /// Returns true if a region has been modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr query_cpu_addr, u64 query_size) noexcept {
         return IteratePages<false>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
@@ -116,6 +123,13 @@ public:
     void MarkRegionAsCpuModified(VAddr dirty_cpu_addr, u64 query_size) {
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::CPU, true, manager->cpu_addr + offset, size);
+        });
+    }
+
+    /// Mark region CPU-modified for an engine write without unprotecting host pages (skips VirtualProtect pair).
+    void MarkRegionAsWrittenTracked(VAddr dirty_cpu_addr, u64 query_size) noexcept {
+        IteratePages<false>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
+            manager->MarkWrittenTracked(manager->cpu_addr + offset, size);
         });
     }
 

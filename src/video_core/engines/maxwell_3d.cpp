@@ -479,11 +479,13 @@ void Maxwell3D::ApplyQuietMacroWrites(std::span<const u64> packed_writes) {
     const bool track_shadow = shadow_ctrl == Regs::ShadowRamControl::Track ||
                               shadow_ctrl == Regs::ShadowRamControl::TrackWithFilter;
     auto* const written = written_words;
+    bool has_deferred = draw_manager.HasDeferredDraw();
     for (const u64 write : packed_writes) {
         const u32 method = static_cast<u32>(write >> 32);
         const u32 value = static_cast<u32>(write);
-        if (draw_manager.HasDeferredDraw() && !DrawManager::IsInstanceLoopMethod(method)) [[unlikely]] {
+        if (has_deferred && !DrawManager::IsInstanceLoopMethod(method)) [[unlikely]] {
             draw_manager.DrawDeferred(*this);
+            has_deferred = draw_manager.HasDeferredDraw();
         }
         if (track_shadow) {
             shadow_state.reg_array[method] = value;
@@ -491,19 +493,14 @@ void Maxwell3D::ApplyQuietMacroWrites(std::span<const u64> packed_writes) {
         if (method == MAXWELL3D_REG_INDEX(transform_feedback_enabled) && value != 0) [[unlikely]] {
             tfb_active_since_wfi = true;
         }
-        regs.reg_array[method] = value;
-        if (written != nullptr) [[likely]] {
-            written->Note(method);
+        u32& reg_slot = regs.reg_array[method];
+        if (reg_slot != value) {
+            reg_slot = value;
+            if (written != nullptr) [[likely]] {
+                written->Note(method);
+            }
         }
-        if (const u8 f0 = dirty.tables[0][method]; f0 != 0) {
-            dirty.flags.set(f0);
-        }
-        if (const u8 f1 = dirty.tables[1][method]; f1 != 0) {
-            dirty.flags.set(f1);
-        }
-        if (const u8 f2 = dirty.tables[2][method]; f2 != 0) {
-            dirty.flags.set(f2);
-        }
+        dirty.SetMethodDirty(method);
     }
 }
 
@@ -592,22 +589,17 @@ void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
         // docs/back-thread-split-plan.md 3.38).
         VideoCommon::BackStats::NoteRegisterWrite(method, regs.reg_array[method] == argument);
     }
-    if (method == MAXWELL3D_REG_INDEX(transform_feedback_enabled) && argument != 0) {
+    if (method == MAXWELL3D_REG_INDEX(transform_feedback_enabled) && argument != 0) [[unlikely]] {
         tfb_active_since_wfi = true;
     }
-    regs.reg_array[method] = argument;
-    if (written_words != nullptr) [[likely]] {
-        written_words->Note(method);
+    u32& reg_slot = regs.reg_array[method];
+    if (reg_slot != argument) {
+        reg_slot = argument;
+        if (written_words != nullptr) [[likely]] {
+            written_words->Note(method);
+        }
     }
-    if (const u8 f0 = dirty.tables[0][method]; f0 != 0) {
-        dirty.flags.set(f0);
-    }
-    if (const u8 f1 = dirty.tables[1][method]; f1 != 0) {
-        dirty.flags.set(f1);
-    }
-    if (const u8 f2 = dirty.tables[2][method]; f2 != 0) {
-        dirty.flags.set(f2);
-    }
+    dirty.SetMethodDirty(method);
 }
 
 void Maxwell3D::ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argument, bool is_last_call) {

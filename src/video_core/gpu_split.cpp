@@ -73,15 +73,24 @@ char SplitMode() {
     return mode;
 }
 
-/// Engine::ConsumeSink (the methods queued while not executable), timed with the stats on.
-inline void ConsumeSinkTimed(Tegra::Engines::EngineInterface* engine, Core::System& system) {
-    if (engine->method_sink.empty()) [[likely]] {
-        return;
-    }
+/// Out-of-line slow path when method_sink is non-empty so the common empty() check always inlines.
+void ConsumeSinkSlow(Tegra::Engines::EngineInterface* engine, Core::System& system) {
     // docs/back-thread-split-plan.md 3.38: only the full ring lines read the method sink's time.
     const VideoCommon::BackStats::ScopedTime sink_time{VideoCommon::BackStats::draw_thread.sink_ticks,
                                                        VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)};
     engine->ConsumeSink(system);
+}
+
+/// Engine::ConsumeSink (the methods queued while not executable), timed with the stats on.
+#if defined(_MSC_VER)
+__forceinline
+#else
+inline __attribute__((always_inline))
+#endif
+void ConsumeSinkTimed(Tegra::Engines::EngineInterface* engine, Core::System& system) {
+    if (!engine->method_sink.empty()) [[unlikely]] {
+        ConsumeSinkSlow(engine, system);
+    }
 }
 
 inline void ClearNativeFailuresFast(Tegra::Engines::EngineInterface* engine) noexcept {
@@ -994,10 +1003,16 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             if (idle_start != 0) {
                 ++BackStats::draw_thread.back_idle_episodes;
             }
-            // The front usually sends more within microseconds: spin briefly before sleeping.
+            // The front usually sends more within microseconds: spin briefly then low-power MWAITX before OS sleep.
             u64 spin = Common::ThreadBudget::SpinBegin();
-            for (u32 spins = 0; spins < 8192 && available == read_position; ++spins) {
-                Pause();
+            const bool use_mwaitx = Common::SpinMwaitxEnabled();
+            const u32 spin_limit = use_mwaitx ? (64u + (8192u >> 7)) : 8192u;
+            for (u32 spins = 0; spins < spin_limit && available == read_position; ++spins) {
+                if (use_mwaitx && spins >= 64) {
+                    (void)Common::MonitorWaitU64Change(published, read_position, 12000u);
+                } else {
+                    Pause();
+                }
                 available = published.load(std::memory_order_acquire);
             }
             Common::ThreadBudget::SpinEnd(spin);

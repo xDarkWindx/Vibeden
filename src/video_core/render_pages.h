@@ -83,7 +83,11 @@ public:
     /// R (the texture cache, under its lock): the pages of an image registered at [address, address + size).
     void MarkImage(std::uint64_t address, std::uint64_t size) {
         ForEachPage(address, size, [&](std::size_t page) {
-            image_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            const std::uint64_t bit = std::uint64_t{1} << (page % 64);
+            auto& word = image_words[page / 64];
+            if ((word.load(std::memory_order_relaxed) & bit) == 0) {
+                word.fetch_or(bit, std::memory_order_relaxed);
+            }
             return false;
         });
     }
@@ -97,7 +101,11 @@ public:
     /// Sticky, by device page (an alias of the same page is the same page).
     void MarkPool(std::uint64_t address, std::uint64_t size) {
         ForEachPage(address, size, [&](std::size_t page) {
-            pool_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            const std::uint64_t bit = std::uint64_t{1} << (page % 64);
+            auto& word = pool_words[page / 64];
+            if ((word.load(std::memory_order_relaxed) & bit) == 0) {
+                word.fetch_or(bit, std::memory_order_relaxed);
+            }
             return false;
         });
     }
@@ -112,7 +120,11 @@ public:
     /// write invalidates it) before the write lands, never after.
     void MarkQuery(std::uint64_t address, std::uint64_t size) {
         ForEachPage(address, size, [&](std::size_t page) {
-            query_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            const std::uint64_t bit = std::uint64_t{1} << (page % 64);
+            auto& word = query_words[page / 64];
+            if ((word.load(std::memory_order_relaxed) & bit) == 0) {
+                word.fetch_or(bit, std::memory_order_relaxed);
+            }
             return false;
         });
     }
@@ -127,7 +139,11 @@ public:
     /// one always asks R to be caught up before a macro reads it stale (32.21 M1-D2).
     void MarkRenderTarget(std::uint64_t address, std::uint64_t size) {
         ForEachPage(address, size, [&](std::size_t page) {
-            render_target_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            const std::uint64_t bit = std::uint64_t{1} << (page % 64);
+            auto& word = render_target_words[page / 64];
+            if ((word.load(std::memory_order_relaxed) & bit) == 0) {
+                word.fetch_or(bit, std::memory_order_relaxed);
+            }
             return false;
         });
     }
@@ -140,7 +156,26 @@ public:
     /// E, the stream-write guard: whether R may still read or write the range for a packet already posted (an image, a
     /// descriptor pool, a counter report). The shader pages are the pipeline cache's (asked apart).
     [[nodiscard]] bool AnyPostedUse(std::uint64_t address, std::uint64_t size) const {
-        return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);
+        return ForEachPage(address, size, [&](std::size_t page) {
+            const std::size_t w = page / 64;
+            const std::uint64_t bit = std::uint64_t{1} << (page % 64);
+            const std::uint64_t combined = image_words[w].load(std::memory_order_relaxed) |
+                                           pool_words[w].load(std::memory_order_relaxed) |
+                                           query_words[w].load(std::memory_order_relaxed);
+            return (combined & bit) != 0;
+        });
+    }
+    /// E: whether any sticky mark (image, descriptor pool, query report, or render target) covers a page of the range.
+    [[nodiscard]] bool AnyMark(std::uint64_t address, std::uint64_t size) const {
+        return ForEachPage(address, size, [&](std::size_t page) {
+            const std::size_t w = page / 64;
+            const std::uint64_t bit = std::uint64_t{1} << (page % 64);
+            const std::uint64_t combined = image_words[w].load(std::memory_order_relaxed) |
+                                           pool_words[w].load(std::memory_order_relaxed) |
+                                           query_words[w].load(std::memory_order_relaxed) |
+                                           render_target_words[w].load(std::memory_order_relaxed);
+            return (combined & bit) != 0;
+        });
     }
     /// E: the range was written ahead of R; `packet` is the first packet posted after the write. The serial maximum
     /// (10.140 U2): a plain u32 comparison stopped recording once the packet number passed 2^32, and a stamp from

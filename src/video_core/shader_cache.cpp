@@ -434,13 +434,32 @@ void ShaderCache::RememberRejection(VAddr cpu_addr, GPUVAddr gpu_addr, const cha
 }
 
 ShaderInfo* ShaderCache::TryGet(VAddr addr) const {
+    static constexpr std::size_t kFastShaderEntries = 256;
+    struct FastShaderSlot {
+        const ShaderCache* owner{};
+        u64 gen{};
+        VAddr addr{~VAddr{0}};
+        ShaderInfo* info{};
+    };
+    thread_local std::array<FastShaderSlot, kFastShaderEntries> fast_cache{};
+    const u64 gen = invalidation_generation.load(std::memory_order_acquire);
+    const std::size_t idx = static_cast<std::size_t>(((addr >> 6) ^ (addr >> 14)) & (kFastShaderEntries - 1));
+    FastShaderSlot& slot = fast_cache[idx];
+    if (slot.owner == this && slot.gen == gen && slot.addr == addr) [[likely]] {
+        return slot.info;
+    }
+
     std::scoped_lock lock{lookup_mutex};
 
     const auto it = lookup_cache.find(addr);
     if (it == lookup_cache.end()) {
         return nullptr;
     }
-    return it->second->data;
+    ShaderInfo* const info = it->second->data;
+    if (invalidation_generation.load(std::memory_order_acquire) == gen) {
+        slot = FastShaderSlot{.owner = this, .gen = gen, .addr = addr, .info = info};
+    }
+    return info;
 }
 
 void ShaderCache::Register(std::unique_ptr<ShaderInfo> data, VAddr addr, size_t size) {

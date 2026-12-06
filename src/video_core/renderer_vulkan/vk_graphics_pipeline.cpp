@@ -617,6 +617,7 @@ GraphicsPipeline::GraphicsPipeline(
 }
 
 void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
+    transition_hashes.push_back(transition->pipeline_key_hash);
     transition_keys.push_back(transition->key);
     transitions.push_back(transition);
 }
@@ -765,35 +766,97 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
         return fast_capture && size != 0 && memory.PageBits() >= Core::DEVICE_PAGEBITS &&
                (address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE;
     };
-    // Small per-draw 4 KiB page translation cache so repeated cbuf handle reads, root pairs,
-    // gpu_modified checks and ResolveSingleRecord reads on the same page translate once.
+    // Persistent thread-local 64-entry direct-mapped 4 KiB page translation cache validated by
+    // (memory_id, CommandMapGeneration()) so repeated cbuf handle reads, root pairs, gpu_modified checks,
+    // and ResolveSingleRecord reads across draws avoid re-translating the same pages.
     struct LocalPage {
         GPUVAddr gpu_page{~GPUVAddr{0}};
         DAddr dev_page{};
         const u8* host_ptr{};
         bool overlaps_shim{};
     };
-    std::array<LocalPage, 4> page_cache{};
-    u32 page_cache_next = 0;
-    u64 cache_map_gen = memory.CommandMapGeneration();
-    const auto clear_page_cache = [&]() noexcept {
-        for (auto& e : page_cache) {
-            e.gpu_page = ~GPUVAddr{0};
+    static constexpr std::size_t kCapturePageEntries = 64;
+    struct CapturePageCache {
+        std::size_t memory_id{~std::size_t{0}};
+        u64 generation{};
+        std::array<LocalPage, kCapturePageEntries> entries{};
+
+        void Reset(std::size_t id, u64 gen) noexcept {
+            for (auto& e : entries) {
+                e.gpu_page = ~GPUVAddr{0};
+            }
+            memory_id = id;
+            generation = gen;
         }
-        page_cache_next = 0;
     };
+    thread_local CapturePageCache page_cache{};
+    const std::size_t memory_id = memory.GetID();
+    u64 cache_map_gen = memory.CommandMapGeneration();
+    if (page_cache.memory_id != memory_id || page_cache.generation != cache_map_gen ||
+        !VideoCommon::MapGeneration::Stable(cache_map_gen)) [[unlikely]] {
+        page_cache.Reset(memory_id, cache_map_gen);
+    }
+    static const bool handle_snap_enabled = [] {
+        const char* v = std::getenv("EDEN_HANDLE_SNAP");
+        const bool on = v == nullptr || v[0] != '0';
+        LOG_INFO(Render_Vulkan, "[HandleSnap] EDEN_HANDLE_SNAP={} (zero-copy clean handle-table snapshots)",
+                 on ? "on" : "off");
+        return on;
+    }();
+    static constexpr std::size_t kHandleSnapEntries = 32;
+    struct HandleSnapEntry {
+        std::size_t memory_id{~std::size_t{0}};
+        u64 map_gen{};
+        GPUVAddr base{};
+        u64 span{};
+        u64 source_size{};
+        std::shared_ptr<const RV::SharedBlockBytes> data;
+    };
+    struct HandleSnapLocalCache {
+        const void* owner{};
+        u64 seen_epoch{};
+        std::size_t count{};
+        std::size_t next_evict{};
+        u64 hits{};
+        u64 misses{};
+        u64 epoch_resets{};
+        u64 bytes_saved{};
+        std::array<HandleSnapEntry, kHandleSnapEntries> entries{};
+
+        void Clear(const void* new_owner, u64 new_epoch) noexcept {
+            for (std::size_t i = 0; i < count; ++i) {
+                entries[i].data.reset();
+                entries[i].base = 0;
+            }
+            if (owner == new_owner && seen_epoch != new_epoch) {
+                ++epoch_resets;
+            }
+            owner = new_owner;
+            seen_epoch = new_epoch;
+            count = 0;
+            next_evict = 0;
+        }
+    };
+    thread_local HandleSnapLocalCache handle_snap_cache{};
+    const u64 snap_epoch_entry = handle_snap_enabled ? buffer_cache.HandleSnapEpoch() : 0;
+    if (handle_snap_enabled &&
+        (handle_snap_cache.owner != &buffer_cache || handle_snap_cache.seen_epoch != snap_epoch_entry)) [[unlikely]] {
+        handle_snap_cache.Clear(&buffer_cache, snap_epoch_entry);
+    }
+    const auto clear_page_cache = [&]() noexcept { page_cache.Reset(memory_id, cache_map_gen); };
     const auto lookup_page = [&](GPUVAddr addr) -> const LocalPage* {
         const GPUVAddr gpu_page = addr & ~Core::DEVICE_PAGEMASK;
-        for (const auto& e : page_cache) {
-            if (e.gpu_page == gpu_page) {
-                return &e;
-            }
+        const std::size_t idx =
+            static_cast<std::size_t>(((gpu_page >> Core::DEVICE_PAGEBITS) ^ (gpu_page >> (Core::DEVICE_PAGEBITS + 6))) &
+                                     (kCapturePageEntries - 1));
+        LocalPage& slot = page_cache.entries[idx];
+        if (slot.gpu_page == gpu_page) [[likely]] {
+            return &slot;
         }
         const auto translated = memory.TranslatePage(gpu_page);
         if (!translated) {
             return nullptr;
         }
-        LocalPage& slot = page_cache[page_cache_next++ & 3];
         slot = LocalPage{
             .gpu_page = gpu_page,
             .dev_page = translated->device_page,
@@ -867,8 +930,8 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
     const auto map_generation = [&] {
         const u64 gen = memory.CommandMapGeneration();
         if (gen != cache_map_gen) [[unlikely]] {
-            clear_page_cache();
             cache_map_gen = gen;
+            clear_page_cache();
         }
         return gen;
     };
@@ -1029,14 +1092,30 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 // Commit refusal reason only after CaptureCleanRange succeeds so map-generation changes are not counted.
                 StagedHandleTableOutcome table_refusal = StagedHandleTableOutcome::None;
                 u64 table_refusal_bytes = 0;
+                const HandleSnapEntry* matched_snap = nullptr;
                 // The root, the proof and the copy through one stable translation (PD2-E4e-B1).
                 const RV::LendReason taken = RV::CaptureCleanRange(
                     map_generation,
                     [&] {
+                        matched_snap = nullptr;
                         const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
                         base = read_u64(root);
-                        if (read_u64(root + 8) != source.size || !base || base + source.size < base ||
-                            !(single_page(base, source.size) ? (lookup_page(base) != nullptr)
+                        if (read_u64(root + 8) != source.size || !base || base + source.size < base) {
+                            return RV::LendReason::HandleTables;
+                        }
+                        if (staged && handle_snap_enabled && page_bits_fed && fast_read &&
+                            handle_snap_cache.count > 0 && handle_snap_cache.owner == &buffer_cache &&
+                            handle_snap_cache.seen_epoch == buffer_cache.HandleSnapEpoch()) {
+                            for (std::size_t i = 0; i < handle_snap_cache.count; ++i) {
+                                const HandleSnapEntry& e = handle_snap_cache.entries[i];
+                                if (e.base == base && e.span == span && e.source_size >= source.size &&
+                                    e.map_gen == cache_map_gen && e.memory_id == memory_id && e.data) {
+                                    matched_snap = &e;
+                                    return RV::LendReason::Posted;
+                                }
+                            }
+                        }
+                        if (!(single_page(base, source.size) ? (lookup_page(base) != nullptr)
                                                              : memory.IsFullyMappedRange(base, source.size))) {
                             return RV::LendReason::HandleTables;
                         }
@@ -1053,6 +1132,190 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                         RV::BlockCapture& block = capture.AddBlock(desc_key);
                         block.base = base;
                         if (staged) {
+                            if (matched_snap != nullptr &&
+                                handle_snap_cache.seen_epoch == buffer_cache.HandleSnapEpoch()) [[likely]] {
+                                capture.AttachSharedBlockBytes(block, matched_snap->data);
+                                ++handle_snap_cache.hits;
+                                handle_snap_cache.bytes_saved += span;
+                                const u64 total = handle_snap_cache.hits + handle_snap_cache.misses;
+                                if ((total & 0x3FFFFULL) == 0) [[unlikely]] {
+                                    LOG_INFO(Render_Vulkan,
+                                             "[HandleSnap] hits={} misses={} ({:.1f}%) resets={} bytes_saved={:.1f} MiB",
+                                             handle_snap_cache.hits, handle_snap_cache.misses,
+                                             100.0 * static_cast<double>(handle_snap_cache.hits) /
+                                                 static_cast<double>(total),
+                                             handle_snap_cache.epoch_resets,
+                                             static_cast<double>(handle_snap_cache.bytes_saved) / (1024.0 * 1024.0));
+                                }
+                                return RV::LendReason::Posted;
+                            }
+                            // Fast path: when SessionGpuWrittenPages proves none of the table's device pages
+                            // were ever GPU-written, skip buffer_cache.mutex, GetSubmappedRange, and ForEachGpuModifiedRange.
+                            if (page_bits_fed && fast_read) [[likely]] {
+                                if (single_page(base, span)) {
+                                    if (const LocalPage* const page = lookup_page(base); page && page->host_ptr) {
+                                        const DAddr dev_addr = page->dev_page + (base & Core::DEVICE_PAGEMASK);
+                                        if (!VideoCommon::SessionGpuWrittenPages().Any(dev_addr, span)) {
+                                            if (handle_snap_enabled && span >= 64) {
+                                                {
+                                                    std::scoped_lock lock{buffer_cache.mutex};
+                                                    const VideoCommon::RenderThread::CacheLockMark lock_mark;
+                                                    const std::array<DAddr, 1> pages{page->dev_page};
+                                                    buffer_cache.WatchHandleSnapPages(pages);
+                                                }
+                                                const u64 epoch_before = buffer_cache.HandleSnapEpochSeqCst();
+                                                auto raw = std::make_unique_for_overwrite<u8[]>(span);
+                                                std::memcpy(raw.get(), page->host_ptr + (base & Core::DEVICE_PAGEMASK),
+                                                            span);
+                                                auto shared = std::make_shared<RV::SharedBlockBytes>(
+                                                    RV::SharedBlockBytes{std::move(raw), span});
+                                                if (buffer_cache.HandleSnapEpoch() == epoch_before &&
+                                                    memory.CommandMapGeneration() == cache_map_gen &&
+                                                    !VideoCommon::SessionGpuWrittenPages().Any(dev_addr, span)) {
+                                                    if (handle_snap_cache.owner != &buffer_cache ||
+                                                        handle_snap_cache.seen_epoch != epoch_before) {
+                                                        handle_snap_cache.Clear(&buffer_cache, epoch_before);
+                                                    }
+                                                    const std::size_t idx =
+                                                        handle_snap_cache.count < kHandleSnapEntries
+                                                            ? handle_snap_cache.count++
+                                                            : (handle_snap_cache.next_evict++ % kHandleSnapEntries);
+                                                    handle_snap_cache.entries[idx] = HandleSnapEntry{
+                                                        .memory_id = memory_id,
+                                                        .map_gen = cache_map_gen,
+                                                        .base = base,
+                                                        .span = span,
+                                                        .source_size = source.size,
+                                                        .data = shared,
+                                                    };
+                                                }
+                                                ++handle_snap_cache.misses;
+                                                const u64 total = handle_snap_cache.hits + handle_snap_cache.misses;
+                                                if ((total & 0x3FFFFULL) == 0) [[unlikely]] {
+                                                    LOG_INFO(Render_Vulkan,
+                                                             "[HandleSnap] hits={} misses={} ({:.1f}%) resets={} "
+                                                             "bytes_saved={:.1f} MiB",
+                                                             handle_snap_cache.hits, handle_snap_cache.misses,
+                                                             100.0 * static_cast<double>(handle_snap_cache.hits) /
+                                                                 static_cast<double>(total),
+                                                             handle_snap_cache.epoch_resets,
+                                                             static_cast<double>(handle_snap_cache.bytes_saved) /
+                                                                 (1024.0 * 1024.0));
+                                                }
+                                                capture.AttachSharedBlockBytes(block, std::move(shared));
+                                                return RV::LendReason::Posted;
+                                            }
+                                            const auto dst = capture.AllocateBlockBytes(block, span);
+                                            std::memcpy(dst.data(), page->host_ptr + (base & Core::DEVICE_PAGEMASK), span);
+                                            return RV::LendReason::Posted;
+                                        }
+                                    }
+                                } else {
+                                    bool all_clean = true;
+                                    boost::container::small_vector<DAddr, 16> unique_pages;
+                                    const bool try_snap = handle_snap_enabled && span >= 64 && span <= 256 * 1024;
+                                    GPUVAddr cur = base;
+                                    u64 rem = span;
+                                    while (rem != 0) {
+                                        const u64 page_off = cur & Core::DEVICE_PAGEMASK;
+                                        const u64 chunk = (std::min)(rem, Core::DEVICE_PAGESIZE - page_off);
+                                        const LocalPage* const page = lookup_page(cur);
+                                        if (!page || !page->host_ptr ||
+                                            VideoCommon::SessionGpuWrittenPages().Any(page->dev_page + page_off, chunk)) {
+                                            all_clean = false;
+                                            break;
+                                        }
+                                        if (try_snap &&
+                                            std::ranges::find(unique_pages, page->dev_page) == unique_pages.end()) {
+                                            unique_pages.push_back(page->dev_page);
+                                        }
+                                        cur += chunk;
+                                        rem -= chunk;
+                                    }
+                                    if (all_clean) {
+                                        if (try_snap && !unique_pages.empty()) {
+                                            {
+                                                std::scoped_lock lock{buffer_cache.mutex};
+                                                const VideoCommon::RenderThread::CacheLockMark lock_mark;
+                                                buffer_cache.WatchHandleSnapPages(unique_pages);
+                                            }
+                                            const u64 epoch_before = buffer_cache.HandleSnapEpochSeqCst();
+                                            auto raw = std::make_unique_for_overwrite<u8[]>(span);
+                                            u8* out = raw.get();
+                                            bool still_clean = true;
+                                            cur = base;
+                                            rem = span;
+                                            while (rem != 0) {
+                                                const u64 page_off = cur & Core::DEVICE_PAGEMASK;
+                                                const u64 chunk = (std::min)(rem, Core::DEVICE_PAGESIZE - page_off);
+                                                const LocalPage* const page = lookup_page(cur);
+                                                if (!page || !page->host_ptr ||
+                                                    VideoCommon::SessionGpuWrittenPages().Any(page->dev_page + page_off,
+                                                                                              chunk)) {
+                                                    still_clean = false;
+                                                    break;
+                                                }
+                                                std::memcpy(out, page->host_ptr + page_off, chunk);
+                                                out += chunk;
+                                                cur += chunk;
+                                                rem -= chunk;
+                                            }
+                                            if (still_clean) {
+                                                auto shared = std::make_shared<RV::SharedBlockBytes>(
+                                                    RV::SharedBlockBytes{std::move(raw), span});
+                                                if (buffer_cache.HandleSnapEpoch() == epoch_before &&
+                                                    memory.CommandMapGeneration() == cache_map_gen) {
+                                                    if (handle_snap_cache.owner != &buffer_cache ||
+                                                        handle_snap_cache.seen_epoch != epoch_before) {
+                                                        handle_snap_cache.Clear(&buffer_cache, epoch_before);
+                                                    }
+                                                    const std::size_t idx =
+                                                        handle_snap_cache.count < kHandleSnapEntries
+                                                            ? handle_snap_cache.count++
+                                                            : (handle_snap_cache.next_evict++ % kHandleSnapEntries);
+                                                    handle_snap_cache.entries[idx] = HandleSnapEntry{
+                                                        .memory_id = memory_id,
+                                                        .map_gen = cache_map_gen,
+                                                        .base = base,
+                                                        .span = span,
+                                                        .source_size = source.size,
+                                                        .data = shared,
+                                                    };
+                                                }
+                                                ++handle_snap_cache.misses;
+                                                const u64 total = handle_snap_cache.hits + handle_snap_cache.misses;
+                                                if ((total & 0x3FFFFULL) == 0) [[unlikely]] {
+                                                    LOG_INFO(Render_Vulkan,
+                                                             "[HandleSnap] hits={} misses={} ({:.1f}%) resets={} "
+                                                             "bytes_saved={:.1f} MiB",
+                                                             handle_snap_cache.hits, handle_snap_cache.misses,
+                                                             100.0 * static_cast<double>(handle_snap_cache.hits) /
+                                                                 static_cast<double>(total),
+                                                             handle_snap_cache.epoch_resets,
+                                                             static_cast<double>(handle_snap_cache.bytes_saved) /
+                                                                 (1024.0 * 1024.0));
+                                                }
+                                                capture.AttachSharedBlockBytes(block, std::move(shared));
+                                                return RV::LendReason::Posted;
+                                            }
+                                        }
+                                        const auto dst = capture.AllocateBlockBytes(block, span);
+                                        u8* out = dst.data();
+                                        cur = base;
+                                        rem = span;
+                                        while (rem != 0) {
+                                            const u64 page_off = cur & Core::DEVICE_PAGEMASK;
+                                            const u64 chunk = (std::min)(rem, Core::DEVICE_PAGESIZE - page_off);
+                                            const LocalPage* const page = lookup_page(cur);
+                                            std::memcpy(out, page->host_ptr + page_off, chunk);
+                                            out += chunk;
+                                            cur += chunk;
+                                            rem -= chunk;
+                                        }
+                                        return RV::LendReason::Posted;
+                                    }
+                                }
+                            }
                             std::scoped_lock lock{buffer_cache.mutex};
                             const VideoCommon::RenderThread::CacheLockMark lock_mark;
                             const size_t first_copy = staged->copies.size();

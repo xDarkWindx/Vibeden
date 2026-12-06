@@ -5,6 +5,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
 #include <utility>
 
 #include "common/alignment.h"
@@ -364,6 +367,29 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
     if (!IsWithinGPUAddressRange(gpu_addr)) [[unlikely]] {
         return std::nullopt;
     }
+    // Lock-free 64-entry direct-mapped thread-local Big-Page TLB validated by CommandMapGeneration().
+    // Every Map/MapSparse/Unmap opens mapping_generation.Change() (odd during change, bumped on exit).
+    static constexpr std::size_t kBigPageTlbEntries = 64;
+    struct BigPageTlb {
+        struct Entry {
+            std::uint64_t tag{~std::uint64_t{0}};
+            DAddr dev_base{};
+        };
+        std::size_t as_id{~std::size_t{0}};
+        u64 generation{};
+        std::array<Entry, kBigPageTlbEntries> entries{};
+    };
+    thread_local BigPageTlb tlb{};
+    const u64 gen = CommandMapGeneration();
+    const bool stable = VideoCommon::MapGeneration::Stable(gen);
+    const std::uint64_t big_page_idx = static_cast<std::uint64_t>(gpu_addr >> big_page_bits);
+    const std::size_t slot = static_cast<std::size_t>((big_page_idx ^ (big_page_idx >> 6)) & (kBigPageTlbEntries - 1));
+    if (stable && tlb.as_id == unique_identifier && tlb.generation == gen) [[likely]] {
+        const auto& e = tlb.entries[slot];
+        if (e.tag == big_page_idx) [[likely]] {
+            return e.dev_base + (gpu_addr & big_page_mask);
+        }
+    }
     if (GetEntry(gpu_addr, true) != EntryType::Mapped) [[unlikely]] {
         if (GetEntry(gpu_addr, false) != EntryType::Mapped)
             return std::nullopt;
@@ -371,6 +397,19 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
         return dev_addr_base + (gpu_addr & page_mask);
     }
     const DAddr dev_addr_base = DAddr(big_page_table_dev[PageEntryIndex(gpu_addr, true)]) << cpu_page_bits;
+    if (stable) [[likely]] {
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (CommandMapGeneration() == gen) [[likely]] {
+            if (tlb.as_id != unique_identifier || tlb.generation != gen) [[unlikely]] {
+                for (auto& e : tlb.entries) {
+                    e.tag = ~std::uint64_t{0};
+                }
+                tlb.as_id = unique_identifier;
+                tlb.generation = gen;
+            }
+            tlb.entries[slot] = {big_page_idx, dev_addr_base};
+        }
+    }
     return dev_addr_base + (gpu_addr & big_page_mask);
 }
 
@@ -727,6 +766,62 @@ bool MemoryManager::WriteBlockCachedMemo(VideoCommon::RingShortcuts::Translation
         }
         return false;
     }
+    if (quiet_skip && rasterizer != nullptr) {
+        static const bool cb_equal_skip = [] {
+            const char* const env = std::getenv("EDEN_CB_EQUAL_SKIP");
+            const bool on = env == nullptr || env[0] != '0';
+            LOG_INFO(HW_GPU, "[CbEqualSkip] EDEN_CB_EQUAL_SKIP={} (skip identical inline CB writes)",
+                     on ? "on" : "off");
+            return on;
+        }();
+        if (cb_equal_skip) {
+            thread_local u64 equal_checks = 0;
+            thread_local u64 equal_skips = 0;
+            thread_local u64 equal_skip_bytes = 0;
+            const u64 checks = ++equal_checks;
+            bool same;
+            if (size == 4) {
+                u32 a;
+                u32 b;
+                std::memcpy(&a, host, 4);
+                std::memcpy(&b, src_buffer, 4);
+                same = a == b;
+            } else if (size == 8) {
+                u64 a;
+                u64 b;
+                std::memcpy(&a, host, 8);
+                std::memcpy(&b, src_buffer, 8);
+                same = a == b;
+            } else if (size == 16) {
+                u64 a0, a1, b0, b1;
+                std::memcpy(&a0, host, 8);
+                std::memcpy(&a1, host + 8, 8);
+                std::memcpy(&b0, src_buffer, 8);
+                std::memcpy(&b1, static_cast<const u8*>(src_buffer) + 8, 8);
+                same = a0 == b0 && a1 == b1;
+            } else {
+                same = std::memcmp(host, src_buffer, size) == 0;
+            }
+            if (same && rasterizer->CanSkipEqualCommandWrite(*dev_addr, size)) {
+                ++equal_skips;
+                equal_skip_bytes += size;
+                if ((checks & 0xFFFFFULL) == 0) [[unlikely]] {
+                    LOG_INFO(HW_GPU, "[CbEqualSkip] checks={} skipped={} ({:.1f}%) bytes_saved={:.1f} MiB",
+                             checks, equal_skips, 100.0 * static_cast<double>(equal_skips) / static_cast<double>(checks),
+                             static_cast<double>(equal_skip_bytes) / (1024.0 * 1024.0));
+                }
+                if (probes) {
+                    RS::NoteConstBufferWrite(VideoCommon::BackStats::shared.ring_shortcuts, memo_hit, true);
+                }
+                return true;
+            }
+            if ((checks & 0xFFFFFULL) == 0) [[unlikely]] {
+                LOG_INFO(HW_GPU, "[CbEqualSkip] checks={} skipped={} ({:.1f}%) bytes_saved={:.1f} MiB",
+                         checks, equal_skips, 100.0 * static_cast<double>(equal_skips) / static_cast<double>(checks),
+                         static_cast<double>(equal_skip_bytes) / (1024.0 * 1024.0));
+            }
+        }
+    }
     VideoCommon::RenderPages::NoteStreamWriteDevice(this, gpu_dest_addr, *dev_addr, size); // E4d: the render thread's guard
     std::memcpy(host, src_buffer, size);
     // Write first, then ask the bits (the order of draw-path-plan.md 20.1; the rasterizer fences).
@@ -996,7 +1091,7 @@ std::size_t MemoryManager::DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t m
     // Walk past the request so bindings that slide forward through the same run hit the cache.
     const VideoCommon::ContiguousRun run = WalkContiguousRun(gpu_addr, max_size * 2);
     const std::size_t result = static_cast<std::size_t>((std::min<u64>)(run.size, max_size));
-    using Store = VideoCommon::ContiguousRunCache<128>::StoreResult;
+    using Store = decltype(contiguous_runs)::StoreResult;
     const Store stored = contiguous_runs.Store(found.ticket, run);
     if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         if (stored == Store::KeptEvictingValid) {

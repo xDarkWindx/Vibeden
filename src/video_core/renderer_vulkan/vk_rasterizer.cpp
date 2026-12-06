@@ -1161,6 +1161,7 @@ struct RasterizerVulkan::PostedSlot {
     ComputePipeline::PostedHalf dispatch_half;
     std::array<u32, 3> grid{};
     bool native_dispatch{};
+    bool early_flush{};
     VideoCommon::BufferCommands::SlotCommands after_commands;
     /// PD2-CARRY: the counter resets and reports E accepted before this packet; R plays them first, in order.
     VideoCommon::RenderView::CarriedQueue<> carried{};
@@ -1437,7 +1438,9 @@ struct RasterizerVulkan::PostedDraws {
                 marks.MarkImage(*device_address, length);
             }
             marks.MarkRenderTarget(*device_address, length);
-            pending.Raise(*device_address, length, packet, kind);
+            if (ledger_marks) {
+                pending.Raise(*device_address, length, packet, kind);
+            }
             ++segment_count;
             if (marked_pages != nullptr) {
                 *marked_pages += VideoCommon::RenderView::PagesSpanned(*device_address, length, Core::DEVICE_PAGEBITS);
@@ -1586,7 +1589,9 @@ struct RasterizerVulkan::PostedDraws {
             }
             marks.MarkImage(*device_address, segment_size);
             marks.MarkRenderTarget(*device_address, segment_size);
-            pending.Raise(*device_address, segment_size, packet, VideoCommon::PendingKind::Blit);
+            if (ledger_marks) {
+                pending.Raise(*device_address, segment_size, packet, VideoCommon::PendingKind::Blit);
+            }
             expected += segment_size;
         }
         return expected == gpu_addr + size; // false: an unmapped tail
@@ -1624,7 +1629,9 @@ struct RasterizerVulkan::PostedDraws {
             const u64 length = (std::min)(page + Core::DEVICE_PAGESIZE, end) - from;
             if (const auto device_address = memory.GpuToCpuAddress(from)) {
                 marks.MarkPool(*device_address, length);
-                pending.Raise(*device_address, length, packet, VideoCommon::PendingKind::Pool);
+                if (ledger_marks) {
+                    pending.Raise(*device_address, length, packet, VideoCommon::PendingKind::Pool);
+                }
                 if (!ranges.empty() && ranges.back().address + ranges.back().size == *device_address) {
                     ranges.back().size += length;
                 } else {
@@ -1638,6 +1645,9 @@ struct RasterizerVulkan::PostedDraws {
     /// 10.153 U4: the ranges a kept pool stops guarding take its last use as their pages' position (a posted packet up to
     /// it still reads them).
     void ReleasePool(std::span<const VideoCommon::RenderPages::PoolSet::DeviceRange> ranges, std::uint64_t last_use) {
+        if (!ledger_marks) {
+            return;
+        }
         for (const auto& range : ranges) {
             pending.Raise(range.address, range.size, last_use, VideoCommon::PendingKind::Pool);
         }
@@ -3694,22 +3704,28 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     return true;
 }
 
-void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
+void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number, bool force_flush) {
     buffer_cache.RecordPacketTick(number, scheduler.CurrentTick());
+    if (force_flush) {
+        pending_early_flush = true;
+    }
     // Only with nothing posted after this packet (their stamped ticks would complete before their commands are recorded)
     // and E not preparing one (the gate); otherwise held, counted, and a later packet or a catch-up entry submits.
-    // A held draw is still counted in draw_counter (R owns it while it plays; E reads it only after a catch-up): the idle
-    // flush (FlushCommands) and the batched one submit what it recorded. Uncounted, the last draw before E went idle could
-    // stay recorded and unsent with the counter at zero.
     if (!submit_gate.TryBeginSubmit()) {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
         ++draw_counter;
         return;
     }
     if (render_thread->PostedPublished() == number) {
-        // PD2-E4-B3: caught up with E not preparing: the cap moves to the open tick, which holds this draw's commands.
+        // PD2-E4-B3: caught up with E not preparing: the cap moves to the open tick, which holds this packet's commands.
         capped_ticks.Publish(scheduler.CurrentTick());
-        FlushWork();
+        if (pending_early_flush) {
+            pending_early_flush = false;
+            draw_counter = 0;
+            scheduler.Flush();
+        } else {
+            FlushWork();
+        }
     } else {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
         ++draw_counter;
@@ -4219,8 +4235,10 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     // have posted the full list first; every Post takes pending_carried, so this op travels in Posted() + 1.
     if (CarryOp(op)) {
         // 10.140 U2: after CarryOp, as the word index below: the op travels in Posted() + 1, maybe not posted yet.
-        posted_draws->pending.Raise(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1,
-                                    VideoCommon::PendingKind::Report);
+        if (posted_draws->ledger_marks) {
+            posted_draws->pending.Raise(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1,
+                                        VideoCommon::PendingKind::Report);
+        }
         if (exact_query_flush != ExactQueryFlushMode::Off) {
             posted_draws->posted_queries.Mark(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
         }
@@ -5296,6 +5314,7 @@ bool RasterizerVulkan::TryPostDispatch() {
     slot.number = number;
     slot.grid = grid;
     slot.native_dispatch = kepler_compute->IsNativeMode();
+    slot.early_flush = false;
     slot.cont.commands.Begin(number);
     slot.cont.retained_wfi_joins.clear();
     slot.cont.number = number;
@@ -5352,9 +5371,13 @@ bool RasterizerVulkan::TryPostDispatch() {
                 },
                 [&] { detach_into(slot.cont.commands); },
                 [&] {
-                    // After the dispatch on R: the scatter of written grouped storage (nothing without one).
+                    // After the dispatch on R: scatter of written grouped storage plus early readback copies so E
+                    // does not catch R up after every posted dispatch.
                     scope.emplace(buffer_cache.runtime);
                     buffer_cache.runtime.FlushStorageWrites();
+                    if (!buffer_cache.DownloadLotsPositional() && buffer_cache.HasEarlyPending()) {
+                        slot.early_flush = buffer_cache.RecordEarlyDownloads();
+                    }
                 },
                 [&] { detach_into(slot.after_commands); });
             slot.configured = true;
@@ -5448,7 +5471,7 @@ void RasterizerVulkan::PlayDispatch(PostedSlot& slot) {
     // PD2-E4-B3: until Done below, a wait R makes publishes no cap; the submission comes after every command of the packet.
     VideoCommon::RenderThread::RenderCap::Played played;
     SCOPE_EXIT {
-        MaybeSubmitAfterPlay(slot.number);
+        MaybeSubmitAfterPlay(slot.number, slot.early_flush);
     };
     std::unique_lock texture_lock{texture_cache.mutex, std::defer_lock};
     std::optional<VideoCommon::RenderThread::CacheLockMark> lock_mark; // PD2-E4-B2: waits for R check it
@@ -5845,6 +5868,10 @@ struct RasterizerVulkan::QueryFlushProbe {
 
 bool RasterizerVulkan::ReportAt(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
                                 u32 payload, u32 subreport, bool fences_delayed) {
+    if (posted_draws != nullptr) {
+        const bool has_timestamp = True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout);
+        posted_draws->marks.MarkQuery(device_addr, has_timestamp ? 16 : sizeof(u32));
+    }
     const bool fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
     if (fence) {
         // CounterReportAt hands the report to a coalesced signal, whose wrapper takes this answer instead of reading the
@@ -6156,7 +6183,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     // uncovered, so verify covers every range on skips.
     bool verify_clean = false;
     std::array<u8, VideoCommon::RenderView::ExactFlushComparedBytes> verify_before;
-    if (exact_query_flush != ExactQueryFlushMode::Off && addr != 0 && size != 0) [[unlikely]] {
+    if (exact_query_flush != ExactQueryFlushMode::Off && addr != 0 && size != 0) [[likely]] {
         namespace RV = VideoCommon::RenderView;
         const bool verify = exact_query_flush == ExactQueryFlushMode::Verify;
         const RV::ExactFlushRoute route = RV::RouteExactFlush(ExactFlushIsClean(addr, size, which), verify, size);
@@ -6641,7 +6668,11 @@ void RasterizerVulkan::NoteDirectGuestWrite(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::NoteQuietUniformWrite(DAddr addr, u64 size) {
-    if (size == 0 || Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Off) {
+    if (size == 0) {
+        return;
+    }
+    buffer_cache.NoteHandleSnapWriteNoLock(addr, size);
+    if (Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Off) {
         return;
     }
     if (!render_thread || (render_thread->OnLender() && !render_thread->OnRender())) {
@@ -6773,7 +6804,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
             }
         }
         for (const auto& [addr, size] : sequences) {
-            buffer_cache.WriteMemory(addr, size);
+            buffer_cache.WriteMemory(addr, size, true);
         }
     }
     if (stats) {
@@ -6814,6 +6845,15 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
         query_cache.InvalidateRegion(addr, size);
     }
     pipeline_cache.InvalidateRegions(sequences);
+}
+
+bool RasterizerVulkan::CanSkipEqualCommandWrite(DAddr addr, std::size_t size) const {
+    if (!Core::Policy::Session().gpu_written_lists_cut || posted_draws == nullptr ||
+        VideoCommon::ListDiag::BindingPossible()) {
+        return false;
+    }
+    return !VideoCommon::SessionGpuWrittenPages().Any(addr, size) &&
+           !posted_draws->marks.AnyMark(addr, size);
 }
 
 bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
@@ -7628,7 +7668,9 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
 
     for (const auto& [first, end] : ranges) {
         posted.marks.MarkQuery(first, end - first);
-        posted.pending.Raise(first, end - first, slot->number, VideoCommon::PendingKind::Report);
+        if (posted.ledger_marks) {
+            posted.pending.Raise(first, end - first, slot->number, VideoCommon::PendingKind::Report);
+        }
     }
     const bool took_carried = !posted.pending_carried.Empty();
     if (took_carried) {
@@ -8530,7 +8572,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
             uploaded = buffer_cache.InlineMemory(seg_device, seg_size, seg_bytes);
             if (!uploaded) {
                 if (!defer_active) {
-                    buffer_cache.WriteMemory(seg_device, seg_size);
+                    buffer_cache.WriteMemory(seg_device, seg_size, true);
                 } else {
                     // Guest RAM was overwritten above; drop overlapping uniform pool entries now
                     // even though buffer cache WriteMemory is deferred to FlushCaching.

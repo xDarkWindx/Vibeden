@@ -994,6 +994,18 @@ public:
     ConditionVariableThreadTree* GetConditionVariableTree() const {
         return m_condvar_tree;
     }
+
+    /// Adaptive credit for lock-free KAddressArbiter pre-sleep spin (EDEN_ARB_SPIN).
+    u8& ArbSpinCredit() noexcept {
+        return m_arb_spin_credit;
+    }
+    u8& ArbSpinProbe() noexcept {
+        return m_arb_spin_probe;
+    }
+
+private:
+    u8 m_arb_spin_credit{4};
+    u8 m_arb_spin_probe{0};
 };
 
 class KScopedDisableDispatch {

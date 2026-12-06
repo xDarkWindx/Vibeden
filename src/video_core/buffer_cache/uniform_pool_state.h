@@ -179,25 +179,25 @@ struct UniformPoolState {
     /// Inserts or replaces an entry in the set and registers its pages in `pages`.
     std::size_t InsertUniform(u64 addr, u32 size, u8 chunk, u32 chunk_offset, u64 current_tick) {
         const std::size_t set_idx = SetIndex(addr, size);
+        EntryState* const set_base = &entries[set_idx * Ways];
         std::size_t chosen_way = next_way[set_idx];
-        bool matched_existing = false;
+        std::size_t empty_way = Ways;
         for (std::size_t way = 0; way < Ways; ++way) {
-            const EntryState& cand = entries[SlotIndex(set_idx, way)];
-            if (cand.valid && cand.guest_device_addr == addr && cand.size == size) {
+            const EntryState& cand = set_base[way];
+            if (!cand.valid) {
+                if (empty_way == Ways) {
+                    empty_way = way;
+                }
+            } else if (cand.guest_device_addr == addr && cand.size == size) {
                 chosen_way = way;
-                matched_existing = true;
+                empty_way = Ways;
                 break;
             }
         }
-        if (!matched_existing) {
-            for (std::size_t way = 0; way < Ways; ++way) {
-                if (!entries[SlotIndex(set_idx, way)].valid) {
-                    chosen_way = way;
-                    break;
-                }
-            }
+        if (empty_way != Ways) {
+            chosen_way = empty_way;
         }
-        const std::size_t slot = SlotIndex(set_idx, chosen_way);
+        const std::size_t slot = set_idx * Ways + chosen_way;
         EntryState& entry = entries[slot];
         if (entry.valid && (entry.guest_device_addr != addr || entry.size != size)) {
             ++evictions;
@@ -258,11 +258,6 @@ struct UniformPoolState {
         if (first_page == last_page && !pages.MayHoldSinglePage(first_page)) [[likely]] {
             return;
         }
-        UniformPoolPages::SlotMask candidates;
-        const auto answer = pages.Candidates(addr, end - addr, candidates);
-        if (answer == UniformPoolPages::Answer::None) {
-            return;
-        }
         const auto remove = [&](std::size_t slot) {
             auto& entry = entries[slot];
             if (!entry.valid) {
@@ -277,12 +272,11 @@ struct UniformPoolState {
                 pages.Remove(slot);
             }
         };
-        if (answer == UniformPoolPages::Answer::Doubt) {
+        const auto answer = pages.ForEachCandidate(addr, end - addr, remove);
+        if (answer == UniformPoolPages::Answer::Doubt) [[unlikely]] {
             for (std::size_t slot = 0; slot < entries.size(); ++slot) {
                 remove(slot);
             }
-        } else {
-            UniformKeepIndex::ForEachSlot(candidates, remove);
         }
     }
 
